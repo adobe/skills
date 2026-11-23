@@ -19,6 +19,7 @@ To create a new component `{componentname}` at version v1, the following files a
 | 4 | `java/.../internal/models/v1/form/{ComponentName}ImplTest.java` | Unit tests |
 | 5 | `resources/form/{componentname}/test-content.json` | Mock JCR content |
 | 6 | `resources/form/{componentname}/exporter-{componentname}.json` | Expected JSON export |
+| 6a | `resources/form/{componentname}/exporter-{componentname}-customized.json`, `-disabled`, `-without-fieldtype` | Variants the sibling has: a test loads each. The validator warns on a missing one |
 
 ### UI AF Apps (ui.af.apps/src/main/content/jcr_root/apps/core/fd/components/form/)
 
@@ -27,19 +28,23 @@ To create a new component `{componentname}` at version v1, the following files a
 | 7 | `{componentname}/v1/{componentname}/.content.xml` | Component definition |
 | 8 | `{componentname}/v1/{componentname}/{componentname}.html` | HTL template |
 | 9 | `{componentname}/v1/{componentname}/{componentname}.js` | Renderer path config |
-| 10 | `{componentname}/v1/{componentname}/_cq_dialog/.content.xml` | Author dialog |
+| 10 | `{componentname}/v1/{componentname}/_cq_dialog/.content.xml` | Author dialog (constraint fields come with `<x>Message` fields) |
+| 10a | `{componentname}/v1/{componentname}/_cq_template.xml` | Default title and `fieldType` of a dropped component |
 | 11 | `{componentname}/v1/{componentname}/clientlibs/site/.content.xml` | Runtime clientlib definition |
 | 12 | `{componentname}/v1/{componentname}/clientlibs/site/js/{componentname}view.js` | Client-side view class |
 | 13 | `{componentname}/v1/{componentname}/clientlibs/site/js.txt` | JS manifest |
 | 14 | `{componentname}/v1/{componentname}/clientlibs/site/css/{componentname}.less` | Styles |
 | 15 | `{componentname}/v1/{componentname}/clientlibs/site/css.txt` | CSS manifest |
 | 16 | `{componentname}/v1/{componentname}/clientlibs/editor/.content.xml` | Editor clientlib |
+| 16a | `{componentname}/v1/{componentname}/clientlibs/editor/js/editDialog.js` and `editor/js.txt` | Dialog behaviour, only if the dialog needs it. The name is fixed |
+| 16b | `{componentname}/v1/{componentname}/clientlibs/.content.xml` | Parent clientlib folder, as in the sibling |
 
 ### Examples
 
 | # | File | Purpose |
 |---|------|---------|
 | 17 | `examples/ui.apps/.../form/{componentname}/.content.xml` | Example proxy component |
+| 17a | `examples/ui.apps/.../form/{componentname}/_cq_template.xml` | Default title for the example proxy |
 | 18 | `examples/ui.content/.../adaptive-form/{componentname}/.content.xml` | Example content page |
 
 ### Integration Tests
@@ -49,7 +54,7 @@ To create a new component `{componentname}` at version v1, the following files a
 | 19 | `it/content/.../content/dam/formsanddocuments/core-components-it/samples/{componentname}/{variant}/.content.xml` | IT test content (for example `textinput/basic`) |
 | 20 | `{componentname}/v1/{componentname}/README.md` | Component documentation |
 | 21 | `ui.tests/test-module/specs/{componentname}/{componentname}.runtime.cy.js` | Cypress runtime spec |
-| 22 | `ui.af.apps/pom.xml` and `core-forms-components-runtime-all/.content.xml` (edit) | See `wiring-checklist.md` |
+| 22 | `ui.af.apps/pom.xml`, `core-forms-components-runtime-all/.content.xml`, `ui.tests/.../libs/commons/formsConstants.js`, examples library index `adaptive-form/.content.xml` (edit) | See `wiring-checklist.md` |
 
 ---
 
@@ -66,6 +71,30 @@ Given `ImageChoice`:
 | `data-cmp-is` | `adaptiveFormImageChoice` |
 | Resource type | `core/fd/components/form/imagechoice/v1/imagechoice` |
 | Clientlib category | `core.forms.components.imagechoice.v1.runtime` (check the sibling: `datePicker` is camelCase) |
+
+### Optional structure
+
+Some siblings also carry group-level `{componentname}/.content.xml` and `{componentname}/v1/.content.xml` (a folder node and `fieldType`), and `_cq_design_dialog/` (a policy dialog). Add `_cq_design_dialog` only if the component has policy-level options; group files are optional. The validator reports these as INFO, never as a failure.
+
+---
+
+## Naming conventions
+
+Taken from every existing sibling (`numberinput`, `textinput`, `datepicker`, `emailinput`, `telephoneinput`). Follow them exactly; the validator enforces the first two.
+
+| Thing | Convention | Example |
+|-------|------------|---------|
+| Editor clientlib script | Always `editDialog.js`, listed in `editor/js.txt` | `numberinput/.../clientlibs/editor/js/editDialog.js` |
+| View script / style | `{componentname}view.js`, `{componentname}view.css` or `{componentname}.less` | `numberinputview.js` |
+| Optional widget script | `{componentname}widget.js` | `numberinputwidget.js` |
+| BEM block and elements | `cmp-adaptiveform-{componentname}`, `__widget`, `__label`, `__errormessage` | `cmp-adaptiveform-numberinput__widget` |
+| Dialog classes used by `editDialog.js` | `cmp-adaptiveform-{componentname}__editdialog`, `__{field}` via `granite:class` | `cmp-adaptiveform-numberinput__minimum` |
+| Dialog constraint messages | `./{constraint}Message` next to `./{constraint}` | `./minimum`, `./minimumMessage` |
+| Dialog `trackingFeature` | `core-components:adaptiveform-{componentname}:v1` | |
+| Exporter fixtures | `exporter-{componentname}.json`, `-customized`, `-disabled`, `-without-fieldtype` | |
+| Clientlib categories | `core.forms.components.{componentname}.v1.runtime` and `.v1.editor` (check the sibling for case) | |
+
+Before inventing a name, search a sibling for the same kind of file and reuse its name.
 
 ---
 

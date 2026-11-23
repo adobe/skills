@@ -1,6 +1,6 @@
 # Wiring Checklist (outside the component folder)
 
-A component that has all its own files still fails in a released build if these are missing. Each item was checked against `adobe/aem-core-forms-components`; `validate-component.mjs` section 13 checks them.
+A component that has all its own files still fails in a released build if these are missing. Each item was checked against `adobe/aem-core-forms-components`; `validate-component.mjs` checks them, and `find-sibling.mjs <name>` lists every registry the closest sibling appears in.
 
 ## 1. Component browser group: `ui.af.apps/pom.xml`
 
@@ -20,6 +20,28 @@ Add the site clientlib category (`core.forms.components.<name>.v1.runtime`) to t
 The comment at the top of that file also holds the replace-or-add rule for version bumps: replace the old category only if the new clientlib is fully self-contained, otherwise keep both.
 
 The `it/apps/.../custom-forms-components-runtime-all` embed is not per component: do not add to it.
+
+## 2a. Test-module constants: `ui.tests/test-module/libs/commons/formsConstants.js`
+
+Add the component's example resource type next to its siblings, same shape:
+
+```js
+"form<name>": "/apps/forms-components-examples/components/form/<name>",
+```
+
+Cypress specs read it. The validator fails when the sibling is listed and the new component is not.
+
+## 2b. Examples library index: `examples/ui.content/.../library/adaptive-form/.content.xml`
+
+Add `<<name>/>` next to the existing component nodes, or the example page is not listed in the library.
+
+## 2c. `_cq_template.xml`
+
+In the component folder and in `examples/ui.apps/.../form/<name>/`: default title and `fieldType` of a dropped component. Copy the sibling's.
+
+## 2d. Shared files take additions only
+
+`FormConstants.java` and `ReservedProperties.java` get new lines and nothing else. Do not run the Maven formatter or an IDE reformat on them; the validator fails on removed or rewrapped lines.
 
 ## 3. Documentation and examples
 
