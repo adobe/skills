@@ -14,6 +14,10 @@ const JAVA = 'bundles/af-core/src/main/java/com/adobe/cq/forms/core/components';
 const UI = `ui.af.apps/src/main/content/jcr_root/apps/core/fd/components/form/${NAME}/v1/${NAME}`;
 const CATEGORY = `core.forms.components.${NAME}.v1.runtime`;
 
+const SIB = 'numberinput';
+const SIB_UI = `ui.af.apps/src/main/content/jcr_root/apps/core/fd/components/form/${SIB}/v1/${SIB}`;
+const FORMS_CONSTANTS = 'ui.tests/test-module/libs/commons/formsConstants.js';
+const EXAMPLES_INDEX = 'examples/ui.content/src/main/content/jcr_root/content/core-components-examples/library/adaptive-form/.content.xml';
 const bem = `cmp-adaptiveform-${NAME}`;
 const files = () => ({
   [`${JAVA}/models/form/${PASCAL}.java`]: '/* Copyright */\n@ConsumerType\npublic interface RangeField extends Field {}\n',
@@ -64,6 +68,18 @@ const files = () => ({
   [`examples/ui.content/src/main/content/jcr_root/content/core-components-examples/library/adaptive-form/${NAME}/.content.xml`]:
     'xmlns:fd="http://x" fd:version="2.1" <guideContainer/>',
   [`ui.tests/test-module/specs/${NAME}/${NAME}.runtime.cy.js`]: 'describe("x", () => {});\n',
+  [`${UI}/_cq_template.xml`]: '<jcr:root jcr:title="Range Field" fieldType="number-input"/>',
+  [`${UI}/clientlibs/editor/js/editDialog.js`]: '(function () {})();\n',
+  [`${UI}/clientlibs/editor/js.txt`]: '#base=js\neditDialog.js\n',
+  [`examples/ui.apps/src/main/content/jcr_root/apps/forms-components-examples/components/form/${NAME}/_cq_template.xml`]: '<jcr:root jcr:title="Range Field"/>',
+  [`${SIB_UI}/.content.xml`]: 'jcr:primaryType="cq:Component"',
+  [`${SIB_UI}/_cq_template.xml`]: '<jcr:root jcr:title="Number Input" fieldType="number-input"/>',
+  [`${SIB_UI}/_cq_dialog/.content.xml`]: '<minimum name="./minimum"/><minimumMessage name="./minimumMessage"/>',
+  [`bundles/af-core/src/main/java/com/adobe/cq/forms/core/components/models/form/NumberInput.java`]: 'public interface NumberInput extends Field {}',
+  [`bundles/af-core/src/test/resources/form/${SIB}/exporter-${SIB}-customized.json`]: '{}',
+  [FORMS_CONSTANTS]: `"form${SIB}": "/apps/forms-components-examples/components/form/${SIB}",\n"form${NAME}": "/apps/forms-components-examples/components/form/${NAME}",\n`,
+  [EXAMPLES_INDEX]: `<${SIB}/>\n<${NAME}/>\n`,
+  [`bundles/af-core/src/test/resources/form/${NAME}/exporter-${NAME}-customized.json`]: '{}',
   'ui.af.apps/pom.xml': `<replace file="target/jcr_root/libs/core/fd/components/form/${NAME}/v1/${NAME}/.content.xml" token=".core-adaptiveform" value="Core Adaptive Form" />`,
   'ui.af.apps/src/main/content/jcr_root/apps/core/fd/af-clientlibs/core-forms-components-runtime-all/.content.xml':
     `embed="[core.forms.components.runtime.base,${CATEGORY}]"`,
@@ -87,6 +103,91 @@ const failures = (overrides) => run(overrides).result.failed.join('\n');
 
 test('a fully wired component passes with no failures', () => {
   assert.deepEqual(run().result.failed, []);
+});
+
+test('a fully wired component with a sibling has no failures and no warnings about structure', () => {
+  const { result } = run();
+  assert.deepEqual(result.failed, []);
+  assert.equal(result.sibling, SIB);
+});
+
+test('missing _cq_template.xml fails and names the sibling file to copy', () => {
+  const out = failures({ [`${UI}/_cq_template.xml`]: null });
+  assert.match(out, /_cq_template\.xml: MISSING in component/);
+  assert.match(out, /Fix: copy numberinput/);
+});
+
+test('missing examples _cq_template.xml fails only when the sibling has one', () => {
+  const ex = `examples/ui.apps/src/main/content/jcr_root/apps/forms-components-examples/components/form/${NAME}/_cq_template.xml`;
+  assert.deepEqual(run({ [ex]: null }).result.failed, []);
+  const sibEx = `examples/ui.apps/src/main/content/jcr_root/apps/forms-components-examples/components/form/${SIB}/_cq_template.xml`;
+  assert.match(failures({ [ex]: null, [sibEx]: '<jcr:root/>' }), /MISSING in examples proxy/);
+});
+
+test('editor JS not named editDialog.js fails with a rename hint', () => {
+  const out = failures({ [`${UI}/clientlibs/editor/js/editDialog.js`]: null, [`${UI}/clientlibs/editor/js/${NAME}edit.js`]: '//' });
+  assert.match(out, /named rangefieldedit\.js; every component names it editDialog\.js/);
+  assert.match(out, /Fix: rename rangefieldedit\.js to editDialog\.js/);
+});
+
+test('missing formsConstants.js entry fails and the hint quotes the sibling line', () => {
+  const { result } = run({ [FORMS_CONSTANTS]: `"form${SIB}": "/apps/x/${SIB}",\n` });
+  assert.match(result.failed.join('\n'), /formsConstants\.js has no entry for 'rangefield'/);
+  const fix = result.fixes.find((f) => /formsConstants/.test(f.message));
+  assert.equal(fix.sibling_line, `"form${SIB}": "/apps/x/${SIB}",`);
+});
+
+test('missing examples library index entry fails', () => {
+  assert.match(failures({ [EXAMPLES_INDEX]: `<${SIB}/>\n` }), /examples library index has no entry/);
+});
+
+test('a registry that does not list the sibling is never demanded', () => {
+  assert.deepEqual(run({ [FORMS_CONSTANTS]: '// empty\n', [EXAMPLES_INDEX]: '<x/>\n' }).result.failed, []);
+});
+
+test('missing group files and _cq_design_dialog do not fail or warn, they are info', () => {
+  const sibDesign = `${SIB_UI}/_cq_design_dialog/.content.xml`;
+  const { result } = run({ [sibDesign]: '<x/>', [`ui.af.apps/src/main/content/jcr_root/apps/core/fd/components/form/${SIB}/.content.xml`]: '<x/>' });
+  assert.deepEqual(result.failed, []);
+  assert.ok(result.info.some((i) => /_cq_design_dialog/.test(i)));
+  assert.ok(!result.warnings.some((w) => /design_dialog|group/.test(w)));
+});
+
+test('a missing IT runtime-all embed is not checked', () => {
+  const it = 'it/apps/src/main/content/jcr_root/apps/custom-forms-components-runtime-all/.content.xml';
+  assert.deepEqual(run({ [it]: 'embed="[]"' }).result.failed, []);
+});
+
+test('dialog constraint without its Message field warns', () => {
+  const dialog = 'sling:resourceType="cq/gui/components/authoring/dialog" trackingFeature="x" extraClientlibs="[a]" core/fd/components/form/base/v1/base <minimum name="./minimum"/>';
+  const { result } = run({ [`${UI}/_cq_dialog/.content.xml`]: dialog });
+  assert.ok(result.warnings.some((w) => /\.\/minimum has no \.\/minimumMessage/.test(w)));
+  assert.deepEqual(result.failed, []);
+});
+
+test('sibling exporter variants missing for the new component warn, present ones pass', () => {
+  const missing = run({ [`bundles/af-core/src/test/resources/form/${NAME}/exporter-${NAME}-customized.json`]: null }).result;
+  assert.ok(missing.warnings.some((w) => /exporter-rangefield-customized\.json missing/.test(w)));
+  assert.ok(!run().result.warnings.some((w) => /Exporter fixture/.test(w)));
+});
+
+test('--sibling overrides the pick and an unknown sibling skips sibling checks with a warning', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ccc-'));
+  try {
+    Object.entries(files()).forEach(([path, content]) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), content); });
+    assert.equal(validateComponent(NAME, dir, { sibling: SIB }).sibling, SIB);
+    const none = validateComponent(NAME, dir, { sibling: 'nope' });
+    assert.equal(none.sibling, null);
+    assert.ok(none.warnings.some((w) => /Sibling 'nope' not found/.test(w)));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('throw in @PostConstruct model and throw new Error in view JS warn', () => {
+  const impl = files()[`${JAVA}/internal/models/v1/form/${PASCAL}Impl.java`].replace('public class', '@PostConstruct void init() { throw new IllegalArgumentException(); }\npublic class');
+  const view = files()[`${UI}/clientlibs/site/js/${NAME}view.js`] + "\nthrow new Error('x');";
+  const { result } = run({ [`${JAVA}/internal/models/v1/form/${PASCAL}Impl.java`]: impl, [`${UI}/clientlibs/site/js/${NAME}view.js`]: view });
+  assert.ok(result.warnings.some((w) => /throw new. in a model with @PostConstruct/.test(w)));
+  assert.ok(result.warnings.some((w) => /throw new Error. in view code/.test(w)));
 });
 
 test('missing pom.xml replace line fails', () => {

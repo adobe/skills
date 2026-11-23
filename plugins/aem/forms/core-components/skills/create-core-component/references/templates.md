@@ -16,6 +16,21 @@ This file contains copy-paste-ready templates for every file in a new component.
 - `{FIELD_TYPE_ENUM}` — FieldType enum constant in SCREAMING_SNAKE_CASE (e.g., `CHECKBOX_GROUP`, `TEXT_INPUT`, `RADIO_GROUP`, `DROP_DOWN`, `NUMBER_INPUT`, `DATE_INPUT`, `FILE_INPUT`, `PLAIN_TEXT`, `IMAGE`, `PANEL`, `BUTTON`, `CHECKBOX`, `FORM`)
 - `{currentYear}` — the current calendar year for copyright headers
 
+## Section index (read only what you need)
+
+| # | Section | Files | When |
+|---|---------|-------|------|
+| 1-3 | Interface, Sling Model, FormConstants | `models/form/*.java`, `*Impl.java`, `FormConstants.java` | always |
+| 4-5 | Unit test, test content | `*ImplTest.java`, `test-content.json` (plus exporter fixtures) | always |
+| 6, 16 | Component definition, `_cq_template.xml` | `.content.xml`, `_cq_template.xml` | always |
+| 7-8 | HTL, renderer JS | `{name}.html`, `{name}.js` | always |
+| 9, 17 | Author dialog, constraint + message fields | `_cq_dialog/.content.xml` | always; 17 only for constraints |
+| 10-12 | Site clientlib, view class, LESS | `clientlibs/site/**` | always |
+| 13, 18 | Editor clientlib, `editDialog.js` | `clientlibs/editor/**` | always; 18 only if the dialog needs behaviour |
+| 14-15 | Example proxy, example page | `examples/**` | always |
+
+Take the closest sibling's real file first; use the template only for the parts the sibling does not cover.
+
 ---
 
 ## 1. Public Interface
@@ -702,3 +717,67 @@ use(function () {
     </jcr:content>
 </jcr:root>
 ```
+
+---
+
+## 16. `_cq_template.xml` (component and examples proxy)
+
+**Paths:** `ui.af.apps/.../form/{componentname}/v1/{componentname}/_cq_template.xml` and `examples/ui.apps/.../form/{componentname}/_cq_template.xml`
+
+The default properties a newly dropped component gets. Without it the author sees no default title and the field type is unset.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<jcr:root xmlns:jcr="http://www.jcp.org/jcr/1.0" xmlns:nt="http://www.jcp.org/jcr/nt/1.0" xmlns:cq="http://www.day.com/jcr/cq/1.0"
+          jcr:primaryType="nt:unstructured"
+          jcr:title="{componentTitle}"
+          fieldType="{fieldType}"/>
+```
+
+`{fieldType}` is the value the sibling uses (kebab-case, for example `number-input`).
+
+---
+
+## 17. Constraint and message dialog fields
+
+**Path:** `_cq_dialog/.content.xml`, inside the `column/items` node, directly after the constraint field.
+
+Every constraint property gets its own message field, named `./<constraint>Message`. Copy the pair the sibling has (`./minimum` + `./minimumMessage`, `./maximum` + `./maximumMessage`, and for a new constraint such as `step`: `./step` + `./stepMessage`). Add `PN_<CONSTRAINT>` and `PN_<CONSTRAINT>_MESSAGE` to `ReservedProperties.java` (additions only) and read them with `@ValueMapValue(name = ReservedProperties.PN_<CONSTRAINT>_MESSAGE, injectionStrategy = InjectionStrategy.OPTIONAL)`.
+
+```xml
+<{constraint}Message
+        jcr:primaryType="nt:unstructured"
+        sling:resourceType="granite/ui/components/coral/foundation/form/textarea"
+        fieldDescription="Error message shown when the value violates {constraint}."
+        fieldLabel="{Constraint} error message"
+        name="./{constraint}Message"/>
+```
+
+The validator warns when a `./<x>` field has no `./<x>Message` while the sibling pairs them.
+
+---
+
+## 18. `editDialog.js` (editor clientlib script)
+
+**Path:** `clientlibs/editor/js/editDialog.js`, listed in `clientlibs/editor/js.txt` under `#base=js`.
+
+The file is always named `editDialog.js`, never `{componentname}edit.js`. The dialog's `extraClientlibs` points at `core.forms.components.{componentname}.v1.editor`. Dialog fields that the script touches carry a `granite:class` such as `cmp-adaptiveform-{componentname}__minimum`; the script selects on those classes.
+
+```js
+(function($) {
+    "use strict";
+
+    var EDIT_DIALOG = ".cmp-adaptiveform-{componentname}__editdialog",
+        MINIMUM = EDIT_DIALOG + " .cmp-adaptiveform-{componentname}__minimum",
+        Utils = window.CQ.FormsCoreComponents.Utils.v1;
+
+    function handleMinimum(dialog) {
+        // each handler receives the dialog; wire dependent fields here,
+        // e.g. dialog.find(MINIMUM)[0].addEventListener("change", ...)
+    }
+
+    Utils.initializeEditDialog(EDIT_DIALOG)(handleMinimum);
+})(jQuery);
+```
+
+`initializeEditDialog(selector)` takes the handler functions as arguments (the sibling passes four). Check the sibling's `editDialog.js` before relying on this skeleton. If the dialog needs no script, omit the file and the `extraClientlibs` entry, and expect the validator to say so.
