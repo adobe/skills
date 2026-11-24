@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { base } from './repo-paths.mjs';
+import { base } from './repo-helpers.mjs';
 
 export function createReport() {
   const passed = [];

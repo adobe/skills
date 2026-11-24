@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { text } from '../lib/repo-paths.mjs';
+import { text } from '../lib/repo-helpers.mjs';
 
 export function checkMarkup({ p, r, t }) {
   r.exists(p.componentXml, 'Component definition (.content.xml)');

@@ -13,12 +13,12 @@
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { paths, text, pascalName } from './lib/repo-paths.mjs';
+import { paths, text, pascalName } from './lib/repo-helpers.mjs';
 import { createReport } from './lib/validation-report.mjs';
 import { checkJava, checkTestFiles } from './checks/java-checks.mjs';
 import { checkMarkup, checkClientlibs } from './checks/ui-checks.mjs';
 import { checkExamples, checkTests, checkWiring } from './checks/wiring-checks.mjs';
-import { checkStructure, checkChurn } from './checks/structure-checks.mjs';
+import { checkStructure, checkChurn } from './checks/sibling-parity-checks.mjs';
 
 export { pascalName };
 
