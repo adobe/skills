@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import {
   COMPONENTS, JAVA, RUNTIME_ALL, RUNTIME_ALL_XFA, EXAMPLE_COMPONENTS, EXAMPLE_LIBRARY,
   FORMS_CONSTANTS_JS, TEST_RESOURCES, TEST_JAVA, escapeRe, text, pascalName,
-} from './repo-paths.mjs';
+} from './repo-helpers.mjs';
 
 export const SIBLING_PREFERENCE = ['numberinput', 'textinput', 'datepicker', 'emailinput', 'telephoneinput', 'dropdown', 'checkboxgroup', 'panelcontainer', 'text'];
 

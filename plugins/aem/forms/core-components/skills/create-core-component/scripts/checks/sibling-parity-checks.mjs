@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { destructiveChanges } from '../lib/git-churn.mjs';
-import { text, base, JAVA } from '../lib/repo-paths.mjs';
+import { text, base, JAVA } from '../lib/repo-helpers.mjs';
 import { pickSibling, siblingFacts } from '../lib/sibling-lookup.mjs';
 
 const CHURN_FILES = [

@@ -1,6 +1,6 @@
 import { readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { escapeRe, text, RUNTIME_ALL } from '../lib/repo-paths.mjs';
+import { escapeRe, text, RUNTIME_ALL } from '../lib/repo-helpers.mjs';
 
 export function checkExamples({ p, r, name }) {
   r.exists(p.exampleProxy, 'Example proxy component');

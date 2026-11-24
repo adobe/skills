@@ -12,7 +12,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { pascalName } from './lib/repo-paths.mjs';
+import { pascalName } from './lib/repo-helpers.mjs';
 
 const USAGE = 'Usage: node run-tests.mjs <component-name> [--root <checkout>] [--skip-java] [--skip-jest]';
 const MVN_FLAGS = ['-o', '-q', 'test', '-pl', 'bundles/af-core', '-Dformatter.skip=true', '-Dimpsort.skip=true', '-Dspotbugs.skip=true', '-Djacoco.skip=true', '-Dsurefire.failIfNoSpecifiedTests=false', '-DfailIfNoTests=false'];

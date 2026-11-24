@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { escapeRe, text } from '../lib/repo-paths.mjs';
+import { escapeRe, text } from '../lib/repo-helpers.mjs';
 
 export function checkJava({ p, r, name }) {
   r.exists(p.iface, 'Java interface');
