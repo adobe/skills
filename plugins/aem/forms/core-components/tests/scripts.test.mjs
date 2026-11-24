@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -54,6 +54,31 @@ test('churn: a rewrapped or reformatted line is churn', () => {
     assert.equal(destructiveChanges(root).get('a.java'), 1);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('scaffold: dry run writes nothing, --write adds boilerplate and one registry line each, twice is a no-op', () => {
+  const { root, git } = repo();
+  try {
+    const dry = cli('scaffold-component.mjs', 'rating', '--root', root, '--sibling', SIB, '--title', 'Rating');
+    assert.equal(dry.status, 0, dry.stderr);
+    assert.match(dry.stdout, /DRY RUN/);
+    assert.equal(git('status', '--porcelain').stdout, '');
+
+    assert.equal(cli('scaffold-component.mjs', 'rating', '--root', root, '--sibling', SIB, '--title', 'Rating', '--write').status, 0);
+    const tpl = readFileSync(join(root, UI.replaceAll(SIB, 'rating'), '_cq_template.xml'), 'utf8');
+    assert.match(tpl, /jcr:title="Rating"/);
+    assert.match(tpl, /fieldType="TODO-set-field-type"/);
+    assert.match(readFileSync(join(root, UI.replaceAll(SIB, 'rating'), 'clientlibs/editor/.content.xml'), 'utf8'), /core\.forms\.components\.rating\.v1\.editor/);
+    assert.match(readFileSync(join(root, FC), 'utf8'), /"formrating": "\/apps\/forms-components-examples\/components\/form\/rating"/);
+    assert.match(readFileSync(join(root, INDEX), 'utf8'), /<rating\/>/);
+    assert.match(readFileSync(join(root, RUNTIME), 'utf8'), /numberinput\.v1\.runtime,core\.forms\.components\.rating\.v1\.runtime/);
+
+    const before = git('diff').stdout;
+    cli('scaffold-component.mjs', 'rating', '--root', root, '--sibling', SIB, '--write');
+    assert.equal(git('diff').stdout, before);
+    assert.ok(!existsSync(join(root, UI.replaceAll(SIB, 'rating'), 'rating.html')));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 
 test('find-sibling prints the tree and the registries; exits 2 without a name or sibling', () => {
   const { root } = repo();
