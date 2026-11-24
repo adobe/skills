@@ -28,12 +28,14 @@ Scripts below are relative to this skill's directory; resolve to absolute paths 
 | Script | Step | Use |
 |--------|------|-----|
 | `scripts/find-sibling.mjs <name>` | 2 | Picks the closest sibling, prints its file tree and every file outside its folder that lists it (the registries to add to) |
+| `scripts/scaffold-component.mjs <name> [--write]` | 2 | Optional. Creates the content-free boilerplate (clientlib definitions, `_cq_template.xml`) and adds the registry lines. Dry run unless `--write` |
 | `scripts/validate-component.mjs <name>` | 4 | Static check against the checklist and the sibling. Prints a fix for every gap |
 | `scripts/run-tests.mjs <name>` | 4 | Runs only tests that need no AEM: `<Pascal>ImplTest` (offline Maven) and Jest |
 
 1. Run `node scripts/find-sibling.mjs <name>`. Open that sibling's `README.md`, its Java model, dialog and view class. Pass `--sibling <other>` if the kind is different (container: `panelcontainer`; options: `checkboxgroup`/`dropdown`; display-only: `text`).
-2. Write the real files from the sibling following `references/templates.md` (read only the sections you need: the index at its top lists them) and the file list in `references/component-anatomy.md`. Order: `FormConstants` entry, interface, Sling Model impl, `ui.af.apps` files, tests, example proxy and page.
-3. Copy the sibling's conventions, not just its files: folder layout, file names (`references/component-anatomy.md`, Naming conventions), dialog fields, test cases. Anything the sibling has that you leave out should be a decision, not an accident.
+2. Optionally run `node scripts/scaffold-component.mjs <name>` (dry run), then `--write`. Then set `fieldType` in both `_cq_template.xml` files.
+3. Write the real files from the sibling following `references/templates.md` (read only the sections you need: the index at its top lists them) and the file list in `references/component-anatomy.md`. Order: `FormConstants` entry, interface, Sling Model impl, `ui.af.apps` files, tests, example proxy and page.
+4. Copy the sibling's conventions, not just its files: folder layout, file names (`references/component-anatomy.md`, Naming conventions), dialog fields, test cases. Anything the sibling has that you leave out should be a decision, not an accident.
 
 ## 3. What a model gets wrong without this skill
 
@@ -51,7 +53,7 @@ Scripts below are relative to this skill's directory; resolve to absolute paths 
 
 ## 4. Validate (do not report done before this)
 
-Run the validator as soon as the first files exist, then after each batch of changes. Treat every `Fix:` line as an instruction; WARN lines are decisions to take or justify in the report.
+Run the validator as soon as the scaffold exists, then after each batch of changes. Treat every `Fix:` line as an instruction; WARN lines are decisions to take or justify in the report.
 
 A. Static check. Exit 1 means fix and re-run:
 

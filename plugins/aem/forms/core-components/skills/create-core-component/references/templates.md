@@ -734,7 +734,7 @@ The default properties a newly dropped component gets. Without it the author see
           fieldType="{fieldType}"/>
 ```
 
-`{fieldType}` is the value the sibling uses (kebab-case, for example `number-input`).
+`{fieldType}` is the value the sibling uses (kebab-case, for example `number-input`). `scripts/scaffold-component.mjs` writes both files with `fieldType="TODO-set-field-type"`.
 
 ---
 
