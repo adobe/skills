@@ -2,6 +2,8 @@
 name: app-builder-troubleshoot
 description: Use when an Adobe App Builder app or action isn't working — phrases like "my action is failing", "why did my App Builder app fail", "my extension shows an error", "show me the errors from the last hour", "App Builder logs", "activation failed", "my action times out", "500 from my action", "401 calling my action", "debug my App Builder app". Finds recent action runs by action, time window and outcome, shows them in one redacted table with repeated errors grouped, suggests the likely cause with evidence (checking the Adobe side through the connector where useful), and explains activations, logs, timeouts and platform errors.
 license: Apache-2.0
+metadata:
+  version: "1.0.0"
 ---
 
 **Mandatory prerequisite:** Before starting this skill, read and apply [Common Skill Rules](references/common-rules.md).
