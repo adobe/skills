@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.7](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.6...plugin/aem-edge-delivery-services/v1.3.7) (2026-11-29)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.23.0 ([#842](https://github.com/adobe/skills/issues/842)) ([cf92a10](https://github.com/adobe/skills/commit/cf92a1090a515f0085abbf8e27e6026b140836f9))
+
 ## [1.3.6](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.5...plugin/aem-edge-delivery-services/v1.3.6) (2026-11-25)
 
 
