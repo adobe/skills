@@ -151,8 +151,9 @@ sibling tier.
 
 The archetype gate proves the prototype; migrate re-renders siblings from the
 canon, so each migrated page is gated again on migrate's output — the same
-three gates against the source URL, reports in
-`stardust/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe}.md`
+gates against the source URL (page-sanity included; a Figma donor adds
+`figma-gate.mjs page`, `reference/templates.md`), reports in
+`stardust/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe,page-sanity}.md`
 — and recorded with `reskin-ledger.mjs record <slug> --stage migrated`
 (`pages[slug].migratedStatus`, `handoff.<type>.siblings`). Preflight warns
 (`sibling-gates`) on migrated pages without a passing one; rollout does not
@@ -183,6 +184,11 @@ node stardust/scripts/reskin/donor-probe.mjs \
   --rendered stardust/migrated/<outputPath> \
   --model stardust/reskin/content-model/<slug>/content-model.json \
   --report stardust/reskin/gates/<slug>/migrated/donor-probe.md
+node stardust/scripts/reskin/page-sanity.mjs \
+  --source <page-url> --source-scope '<declared scope>' \
+  --normalize stardust/reskin/normalize/<slug>.mjs \
+  --rendered stardust/migrated/<outputPath> \
+  --report stardust/reskin/gates/<slug>/migrated/page-sanity.md
 node stardust/scripts/reskin/reskin-ledger.mjs record <slug> --stage migrated
 ```
 

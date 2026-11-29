@@ -407,7 +407,7 @@ const chromeM = { sections: [{ slot: 'h1', ordered: [] }, { slot: 'f1', ordered:
 const goodMapping = {
   $schema: 'stardust:reskin-mapping', _note: 'annotations are allowed',
   chrome: { model: 'stardust/reskin/content-model/_chrome', header: ['h1'], footer: ['f1'], footerTone: 'dark', navAlign: 'center' },
-  pages: { login: { template: 'login', slots: { s01: { module: 'M2', layout: 'split cards', width: 'wide', tone: 'accent', columns: 3, heading: 'h3', inset: '80px', split: '531px 1fr' } } } },
+  pages: { login: { template: 'login', slots: { s01: { module: 'M2', layout: 'split cards', width: 'wide', tone: 'accent', columns: 3, heading: 'h3', inset: '80px', split: '531px 1fr', templateSection: '1:5' } } } },
 };
 check('checkMapping: a valid mapping (every key, annotations) has no problems', () => {
   assert.deepEqual(checkMapping(goodMapping, { models: { login: model }, chromeModel: chromeM, slugs: ['login'] }), []);
@@ -441,6 +441,22 @@ check('checkMapping: bad enums and malformed values, one problem each', () => {
   const p = checkMapping(m, { models: { login: model }, chromeModel: chromeM });
   for (const k of ['chrome.footerTone', 'chrome.navAlign', '.layout', '.width', '.tone', '.heading', '.columns', '.inset', '.split', '.module']) assert.ok(p.some((x) => x.includes(`${k}:`)), `${k} reported\n${p.join('\n')}`);
   assert.equal(p.length, 10);
+});
+check('checkMapping: templateSection is a Figma node id; render marks the section with it', () => {
+  for (const ok of ['12:34', 'I12:34;56:78', 'I1:2;3:4;5:6']) {
+    const m = structuredClone(goodMapping); m.pages.login.slots.s01.templateSection = ok;
+    assert.deepEqual(checkMapping(m, { models: { login: model }, chromeModel: chromeM }), [], ok);
+  }
+  for (const bad of ['12-34', 'I12:34', 'hero', 1234]) {
+    const m = structuredClone(goodMapping); m.pages.login.slots.s01.templateSection = bad;
+    const p = checkMapping(m, { models: { login: model }, chromeModel: chromeM });
+    assert.deepEqual(p, [`pages.login.slots.s01.templateSection: ${JSON.stringify(bad)} is not a Figma node id ("12:34" or "I12:34;56:78")`]);
+  }
+  const pinned = { pages: { login: { template: 'login', slots: { s01: { ...mapping.pages.login.slots.s01, templateSection: 'I1:2;3:4' } } } } };
+  assert.match(render({ ...base, mapping: pinned }).html, /<section [^>]*data-slot="s01" data-module="M2" data-template-section="I1:2;3:4"/);
+  const odd = { pages: { login: { template: 'login', slots: { s01: { ...mapping.pages.login.slots.s01, templateSection: '"><x' } } } } };
+  assert.doesNotMatch(render({ ...base, mapping: odd }).html, /data-template-section/);
+  assert.doesNotMatch(render(base).html, /data-template-section/);
 });
 check('checkMapping: slots the content model lacks, chrome slots the chrome model lacks, chrome without a model, requested pages missing', () => {
   const m = structuredClone(goodMapping); m.pages.login.slots.s09 = { module: 'M1' }; m.chrome.header = ['h1', 'h7'];

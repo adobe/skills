@@ -7,6 +7,7 @@ What a reskin run writes, by path.
 | `stardust/canon-source/` | Donor capture + descriptive DESIGN.md/json (extract `--design-source`, unchanged; or `figma-donor.mjs` for Figma) |
 | `stardust/canon-source/foundation/`, `{role,module}-candidates.json`, `spec-tables.json` | Figma donor only: normalized Figma values with node ids, and the candidates the agent curates from |
 | `stardust/reskin/curation-rules.json` | Figma donor only: the authored rules, the one non-mechanical `curate` input |
+| `stardust/canon-source/templates.json`, `stardust/reskin/template-binding.json` | Figma donor only: the file's page templates, and the template each page type binds to (or `null`) |
 | `stardust/reskin/donor-tokens.json` | Curated probe-able token sheet, pinned to one reference page |
 | `stardust/reskin/donor-modules.md` | Enumerated donor module vocabulary (M1..Mn) with screenshot evidence |
 | `stardust/reskin/content-model/<slug>/content-model.json` | Byte-oriented per-page content model (+ source screenshot) |

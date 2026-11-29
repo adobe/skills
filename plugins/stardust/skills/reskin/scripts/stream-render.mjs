@@ -603,7 +603,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       ...(tray ? ['tray'] : []), ...(keep.has('scroll') ? ['scroll'] : [])].join(' ');
     const toggle = tray ? `<button type="button" class="tray-toggle" aria-expanded="false" aria-controls="${sid}-body"${inner.includes(`id="${sid}-title"`) ? ` aria-labelledby="${sid}-title"` : ''}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>` : '';
     const media = ctx.bandImage ? `<img class="${ctx.split ? 'split-img' : 'band-img'}" ${img(ctx.bandImage.currentSrc || ctx.bandImage.src)} alt="${esc(ctx.bandImage.alt)}">` : '';
-    return `${tray ? '<div class="tray-sentinel" aria-hidden="true"></div>\n  ' : ''}<section class="${cls}"${vars.length ? ` style="${vars.join('; ')}"` : ''} data-slot="${esc(sid)}"${m.module ? ` data-module="${esc(m.module)}"` : ''}${keep.size ? ` data-behaviour="${[...keep].join(' ')}"` : ''}>
+    return `${tray ? '<div class="tray-sentinel" aria-hidden="true"></div>\n  ' : ''}<section class="${cls}"${vars.length ? ` style="${vars.join('; ')}"` : ''} data-slot="${esc(sid)}"${m.module ? ` data-module="${esc(m.module)}"` : ''}${typeof m.templateSection === 'string' && NODE_ID.test(m.templateSection) ? ` data-template-section="${m.templateSection}"` : ''}${keep.size ? ` data-behaviour="${[...keep].join(' ')}"` : ''}>
       ${ctx.split ? '' : media}${toggle}
       <div class="container"><div class="panel"><div class="flow" data-slot-body${tray ? ` id="${sid}-body"` : ''}>
           ${inner}
@@ -847,7 +847,7 @@ export const MAPPING_SCHEMA = {
   top: ['chrome', 'pages', 'blocks'],
   chrome: ['model', 'header', 'footer', 'footerTone', 'navAlign'],
   page: ['template', 'slots'],
-  slot: ['module', 'layout', 'width', 'tone', 'columns', 'heading', 'inset', 'split', 'behaviour', 'dropped'],
+  slot: ['module', 'layout', 'width', 'tone', 'columns', 'heading', 'inset', 'split', 'behaviour', 'dropped', 'templateSection'],
   behaviour: ['tray', 'tabs', 'scroll'],
   layout: ['stack', 'grid-2', 'media-band', 'split', 'cards'],
   width: ['narrow', 'wide'],
@@ -855,6 +855,9 @@ export const MAPPING_SCHEMA = {
   heading: ['display', 'h2', 'h3', 'h4'],
   navAlign: ['start', 'center', 'end'],
 };
+// A Figma node id, "12:34" or an instance path "I12:34;56:78": a slot's templateSection, the section of its page's
+// Figma template it renders (template-binding.json; figma-gate.mjs page pairs them).
+export const NODE_ID = /^(\d+:\d+|I\d+:\d+(;\d+:\d+)+)$/;
 const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const annotation = (k) => k.startsWith('_') || k.startsWith('$');
 
@@ -925,6 +928,7 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       for (const k of ['width', 'tone', 'heading']) if (m[k] !== undefined && !one(m[k], S[k])) out.push(`${sat}.${k}: "${m[k]}" is not ${S[k].join(' | ')}`);
       if (m.columns !== undefined && !(Number.isInteger(m.columns) && m.columns > 0)) out.push(`${sat}.columns: ${JSON.stringify(m.columns)} is not a positive integer`);
       if (m.inset !== undefined && !(typeof m.inset === 'string' && /^\d+(\.\d+)?(px|rem|%)$/.test(m.inset))) out.push(`${sat}.inset: ${JSON.stringify(m.inset)} is not a length (px | rem | %)`);
+      if (m.templateSection !== undefined && !(typeof m.templateSection === 'string' && NODE_ID.test(m.templateSection))) out.push(`${sat}.templateSection: ${JSON.stringify(m.templateSection)} is not a Figma node id ("12:34" or "I12:34;56:78")`);
       if (m.split !== undefined && !(typeof m.split === 'string' && /^(\d+(\.\d+)?(px|fr|%) ?){2}$/.test(m.split.trim()))) out.push(`${sat}.split: ${JSON.stringify(m.split)} is not two column tracks (px | fr | %)`);
       if (m.behaviour !== undefined) {
         const parts = typeof m.behaviour === 'string' ? m.behaviour.trim().split(/\s+/).filter(Boolean) : [];

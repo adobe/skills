@@ -152,6 +152,15 @@ check('owner-only gates: an accepted residual covers figma/exact/step10/chrome o
   assert.equal(gatesOk({ exact: { verdict: 'FAIL' } }, fb('exact')), true);
   assert.equal(gatesOk(gates, fb('figma.geometry')), true, 'a fitting module keeps its geometry miss as a fallback');
   assert.equal(gatesOk({ figma: { join: 'FAIL 1/3', geometry: 'PASS', ramp: 'PASS' } }, fb('figma.join')), false, 'a join failure is remapped, never a fallback');
+  const paged = (page) => ({ figma: { join: 'PASS', page, geometry: 'PASS', ramp: 'PASS' } });
+  assert.equal(gatesOk(paged('FAIL 71% vs Product'), []), false, 'a page-match failure blocks');
+  assert.equal(gatesOk(paged('FAIL 71% vs Product'), fb('figma.page')), true, 'a fallback covers figma.page');
+  assert.equal(gatesOk(paged('FAIL 71% vs Product'), [{ gate: 'figma.page', verdict: 'accepted', by: 'hands-off' }]), false, 'an agent never accepts figma.page');
+  assert.equal(gatesOk(paged('n/a: Article has no bound template (section approach)'), []), true, 'an unbound type passes');
+  assert.ok(ownerOnly('figma.page'));
+  assert.ok(gateVerdicts(paged('PASS 86% vs Product')).some((v) => v.gate === 'figma.page' && v.verdict === 'PASS'));
+  assert.ok(!gateVerdicts({ figma: { join: 'PASS', geometry: 'PASS', ramp: 'PASS' } }).some((v) => v.gate === 'figma.page'), 'a fragment without page has no figma.page row');
+  assert.ok(gateVerdicts({ deployed: { content: 'PASS', figma: { join: 'PASS', page: 'FAIL 60% vs Product' } } }).some((v) => v.gate === 'deployed.figma.page' && v.verdict === 'FAIL'));
   assert.equal(gatesOk({ deployed: { content: 'PASS', tokens: 'PASS', parity: 'PASS', sanity: 'FAIL 1/4', inherited: 'PASS' } }, fb('deployed.sanity')), false);
 });
 check('chromeVerdict: no fragment / parity header crop n/a is NOT-RUN, FAIL is FAIL, explicit chrome keys win over parity', () => {
@@ -208,6 +217,8 @@ check('CLI: owner-only residuals, step10 header refusal for an agent, flag, deli
   assert.deepEqual(read().pages.login.residuals.filter((r) => r.gate === 'step10').map((r) => r.verdict), ['fallback'], 'replaces the needs-owner one');
   assert.equal(fbk('figma.ramp', '--note', 'source value for --heading-color').status, 0);
   assert.equal(fbk('exact', '--note', 'source text kept').status, 0);
+  assert.equal(fbk('figma.page', '--note', 'section approach: the page keeps its own sections').status, 0);
+  assert.equal(res('figma.page', '--by', 'hands-off').status, 1, 'an agent never accepts figma.page');
   w('stardust/state.json', JSON.stringify(state));
   assert.match(fbk('figma.ramp', '--note', 'x').stderr, /hands-off run/, 'not outside hands-off');
   w('stardust/state.json', JSON.stringify({ ...state, handsOff: true }));

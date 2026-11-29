@@ -73,6 +73,7 @@ read by the renderer.
 | `split` | string | two tracks, each `<n>px` \| `fr` \| `%` (`531px 1fr`); default `1fr 1fr` | the `split` layout's columns |
 | `behaviour` | string | space-separated `tray` \| `tabs` \| `scroll`, each one the slot's `behaviour` in the content model records | keeps it (`render.md` § Behaviour); one the model lacks is warned and ignored |
 | `dropped` | object | `{ "<behaviour>": "<why>" }` | a source behaviour not kept, with a non-empty why (`"scroll": "the module shows the full text"`); `tabs` only with `layout: "cards"` |
+| `templateSection` | string | a Figma node id (`12:34`, `I12:34;56:78`) from `template-binding.json` | the template section this slot fills: `section[data-template-section]`, paired first by the page gate (`templates.md`); `--check` rejects a malformed id |
 
 The renderer warns and ignores a bad `tone`, `heading`, `inset` or `split`, falls back for `columns`, and
 emits an unknown `layout` word as a class with no style; `--check` reports all of them.

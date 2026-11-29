@@ -23,8 +23,8 @@ The two halves have different contracts:
   and full metadata carry-over. Not "close" — equal, after an
   explicitly declared, executable normalization ledger.
 - **Design is flexible.** Content is re-laid-out onto donor modules (a
-  carousel may become a card grid); structure is informational, never
-  gating.
+  carousel may become a card grid). Structure gates only where a Figma
+  page template fits the type (`reference/templates.md`).
 
 The decisive rule: **the page is generated programmatically from the
 captured content model — content strings are never retyped.** Byte
@@ -109,9 +109,8 @@ content site, always `--all` and never `--prep`
   `node stardust/scripts/reskin/figma-donor.mjs capture <figma-url>`
   (the whole file), author `stardust/reskin/curation-rules.json`,
   then `curate` and `stamp`. Judge the result against the frame
-  screenshots; fix it in the rules. Run this ingest in one subagent
-  that returns only the artifacts and frame list. Recipe and scope:
-  `reference/donor-sources.md` § Figma.
+  screenshots; fix it in the rules. Recipe, scope and the one-subagent
+  ingest: `reference/donor-sources.md` § Figma.
 
 **Type every inventory page** before Phase 2 and print the count per
 type with its archetype (`reference/full-site.md` § Page typing).
@@ -205,6 +204,9 @@ Gates before any rendering:
 Composite source sections (one wrapper div holding two logical
 regions) are split into atomic slots in the brief — section ≠ slot.
 
+**Figma donor:** run `figma-donor.mjs templates` first; a type bound
+to a page template maps onto it (`reference/templates.md`).
+
 Then write `stardust/reskin/mapping.json`, the same decisions in the
 shape the renderer reads (`reference/mapping-json.md`);
 `stream-render.mjs --check <slug…>` must exit 0. Every later
@@ -249,11 +251,12 @@ a deployed page. Commands, pass bars, tolerances and failure modes:
   judgment** against the donor screenshots; record the verdict.
   Paths in `donor-tokens.json` `coverage.absent` are SKIPs in the
   probe, so copy each into every page's `flags[]` in `ledger.json`.
-- **(c) Sanity** — no horizontal overflow at 1440 and 360.
+- **(c) Sanity** — no horizontal overflow at 1440 and 360;
+  `page-sanity.mjs` (nothing added, page language, layout).
 - **(d) Figma fidelity** (Figma donor) — offline: author
   `stardust/reskin/figma-checks/<slug>.json` from `figma-gate.mjs boxes
   --module Mn`, run `figma-gate.mjs all` under `run-bg`. B0 join, B1
-  geometry and B3 tokens block; B2 pixels advisory. Exit 124 is no
+  geometry, B3 tokens and the template page match block; B2 pixels advisory. Exit 124 is no
   verdict, re-run once.
 - **(e) Deployed acceptance** (aem-boilerplate project only) — after
   the local gates, `deployed-gate.mjs` on the page's aem.page preview,

@@ -351,6 +351,17 @@ classic first-pass failure and it is usually chrome (the experiment's
 was a fixed nav CTA), so the fix iteration typically touches
 responsive chrome, not content or tokens.
 
+**Page sanity** — then, per page, `page-sanity.mjs --source <url>
+--rendered <page> --normalize <ledger>` (flags: `--help`); pass is
+exit 0. It reads the whole page, header and footer included: no text,
+link or image the source doesn't have; the page's language is the
+source's; tables stay tables; footnote markers stay inline; headings
+are not hyphenated or broken; no empty grid cells; no clipped or broken
+media. `text over image` lines are advisory: confirm the image holds no
+baked-in text. A failure left after the fix iterations is a residual,
+`--gate sanity.page`. Exit 3 (bot challenge) and 124 (timeout) are no
+verdict, never a pass.
+
 ## (d) Figma fidelity (Figma donor)
 
 `figma-gate.mjs` checks the rendered page against the capture
@@ -368,6 +379,16 @@ node stardust/scripts/replica/run-bg.mjs wait figma-<slug> --dir stardust/.work/
 ```
 
 B4, the divergence register (`.work/reskin/gates/<slug>/figma/register.md`), is informational.
+
+**Page match** (`figma-gate.mjs page`, class `figma.page`; `all` runs it
+after join). When `reskin/template-binding.json` binds the page's type to
+a template, the page must match it at ≥ 80%: 0.6 structure (template
+sections present and in order; a slot pairs by `templateSection`, then
+module, then kind) + 0.4 visual (each paired section against its crop of
+the template at desktop and mobile; none without a template image).
+Unpaired slots are extras, unscored, under their own B0–B3. An unbound
+type is `SKIP`. Output: `.work/reskin/gates/<slug>/figma/page.json`.
+Rules: `reference/templates.md`.
 
 **Module type comes from Figma, never from tag tokens.** Once the checks
 file is written, and after every change to it, run
@@ -575,7 +596,7 @@ node stardust/scripts/reskin/reskin-ledger.mjs delivery --scope full-site|archet
 ```
 
 **An agent never accepts its own blocking failure.** A residual on a
-(d) `figma.join`, `figma.geometry` or `figma.ramp` class, an `exact`
+(d) `figma.join`, `figma.geometry`, `figma.ramp` or `figma.page` class, an `exact`
 check, `step10`, or the header or footer (chrome) is accepted only
 `--by user`; any other `--by`, or none in a hands-off run, exits 1:
 record it `--verdict needs-owner`. The
@@ -635,6 +656,9 @@ What no section remap fixes takes a recorded fallback,
   slot and the entries that still miss after two fix iterations.
 - **`figma.ramp`** on a `:root` token or a font: that one token takes
   the source page's computed value; the note names the token and both values.
+- **`figma.page`**: sections that cannot follow the template keep the
+  section approach; the note names the missing and out-of-order
+  template sections.
 - **`exact`**: the section carries the source's text verbatim, never
   donor or filler copy.
 - **`step10`**: re-run `step10` once after a fix; if it still fails or
@@ -672,7 +696,7 @@ The resulting `stardust/reskin/ledger.json`, per page:
 ```
 
 A Figma residual also carries `class` (`figma.join` | `figma.geometry` |
-`figma.ramp` | `font.unserved`, an UNSERVED ramp result or tokens line); a deployed one's classes are in `deployed-leg.md` § The ledger. Residuals are never silently absorbed:
+`figma.ramp` | `figma.page` | `font.unserved`, an UNSERVED ramp result or tokens line); a deployed one's classes are in `deployed-leg.md` § The ledger. A page-sanity failure is `--gate sanity.page`. Residuals are never silently absorbed:
 each names the gate, the check, and a human-readable verdict (`accepted` | `needs-owner` |
 `blocked` | `fallback`). The Phase 6 handoff report lists every residual and flag.
 

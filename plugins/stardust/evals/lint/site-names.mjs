@@ -37,6 +37,8 @@ const ALLOW = [
   'opencollective.com', 'claude.com', 'anthropic.com', 'coolors.co', 'refero.design',
   // the plugin's own schema $id namespace, and a state.json field path (`site.da.org`) that reads like a host
   'stardust.dev', 'da.org',
+  // reskin-ledger gate classes that read like hosts (`.page` is a TLD)
+  'figma.page', 'sanity.page',
   // crawler user-agent patterns the AI-readability gate replays
   'openai.com', 'perplexity.ai',
   // platforms and embeds named as DETECTION PATTERNS (dynamics / schema docs), not as sites

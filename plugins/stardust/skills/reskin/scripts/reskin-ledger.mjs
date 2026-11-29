@@ -35,7 +35,7 @@
  *       refused unless the page's gates.deployed shows the chrome PASS.
  *   residual <slug> --gate <g> --cause <c> --verdict accepted|needs-owner|blocked|fallback [--note "…"] [--by <who>]
  *       accepted on an owner-only gate (AGENT_NEVER_ACCEPTS, or chrome/header/footer) needs --by user.
- *       fallback: a hands-off run's figma.geometry, figma.ramp, exact or step10 (after step10 ran twice), --note required.
+ *       fallback: a hands-off run's figma.geometry, figma.ramp, figma.page, exact or step10 (after step10 ran twice), --note required.
  *   flag <slug> --note "<text>"                          appends to pages[slug].flags (deduped)
  *   delivery --scope full-site|archetypes-only|subset [--pages a,b] --requested-by user|runner --reason "<why>"
  *       → ledger.delivery { scope, pages?, requestedBy, reason, at } (default scope full-site; pages for subset
@@ -64,9 +64,9 @@ human judgments. reskin-preflight and migrate read it.
       An agent passing the header (pass or n/a) needs gates.deployed to show the chrome PASS; a header
       other than pass adds a needs-owner residual on step10.
   residual <slug> --gate <g> --cause <c> --verdict accepted|needs-owner|blocked|fallback [--note "…"] [--by <who>]
-      figma.join|geometry|ramp, exact, step10 and chrome/header/footer gates are the owner's: an agent
+      figma.join|geometry|ramp|page, exact, step10 and chrome/header/footer gates are the owner's: an agent
       records --verdict needs-owner; only --by user accepts. deployed.sanity is never accepted.
-      fallback (hands-off runs only; figma.geometry, figma.ramp, exact or step10; --note says what was used; step10 after a
+      fallback (hands-off runs only; figma.geometry, figma.ramp, figma.page, exact or step10; --note says what was used; step10 after a
       second step10 run) covers the gate and is listed in the handoff.
   flag <slug> --note "<text>"                  appends to pages[slug].flags (identical text once)
   delivery --scope full-site|archetypes-only|subset [--pages a,b] --requested-by user|runner --reason "<why>"
@@ -92,10 +92,14 @@ const VERDICTS = ['accepted', 'needs-owner', 'blocked', 'fallback'];
 // 'n/a: …' | 'not run: …' | 'CRASH: …'. Blocking families: figma B0 join, B1 geometry, B3 ramp (B2 pixel
 // is advisory, B4 register informational); deployed A1 content … A5 inherited, plus its figma re-run.
 export const M2_FAMILIES = { figma: ['join', 'geometry', 'ramp'], deployed: ['content', 'tokens', 'parity', 'sanity', 'inherited'] };
+// Blocking families a fragment carries only when they ran: figma's page match, present when the project binds page
+// types to Figma templates (reskin/template-binding.json). An older fragment without the key is not NOT-RUN.
+export const M2_OPTIONAL = { figma: ['page'] };
+const familiesOf = (g, v) => [...M2_FAMILIES[g], ...(M2_OPTIONAL[g] || []).filter((f) => v && typeof v === 'object' && f in v)];
 // A residual that may never be accepted (M2a D7: a deployed hard-sanity failure is fixed, not waived).
 export const NEVER_ACCEPTED = ['deployed.sanity'];
 // Blocking failures only the owner accepts (residual --by user): never the agent that produced them.
-export const AGENT_NEVER_ACCEPTS = ['figma.join', 'figma.geometry', 'figma.ramp', 'exact', 'step10'];
+export const AGENT_NEVER_ACCEPTS = ['figma.join', 'figma.geometry', 'figma.ramp', 'figma.page', 'exact', 'step10'];
 export const CHROME_GATE = /chrome|header|footer/i;
 export const ownerOnly = (gate) => {
   const g = String(gate || ''); const base = g.replace(/^deployed\./, '');
@@ -105,9 +109,10 @@ export const ownerOnly = (gate) => {
 export const agentBy = (by, state) => (by ? String(by).toLowerCase() !== 'user' : state?.handsOff === true);
 // What a hands-off run uses when an owner-only failure is not one section's to remap (gates.md § Fallback ladder):
 // the kit module kept where its geometry still misses (figma.geometry), the source's value for a figma.ramp token,
-// the source's text for an exact check, a finish after a second step10.
+// the section approach where the page cannot match its Figma template (figma.page), the source's text for an exact
+// check, a finish after a second step10.
 // residual --verdict fallback, hands-off only, --note naming what was used; it covers its gate and the handoff lists it.
-export const fallbackGate = (gate) => { const g = String(gate || '').replace(/^deployed\./, ''); return ['figma.geometry', 'figma.ramp', 'step10'].includes(g) || /(^|\.)exact(\.|$)/.test(g); };
+export const fallbackGate = (gate) => { const g = String(gate || '').replace(/^deployed\./, ''); return ['figma.geometry', 'figma.ramp', 'figma.page', 'step10'].includes(g) || /(^|\.)exact(\.|$)/.test(g); };
 export function fragmentVerdict(v) {
   const s = typeof v === 'string' ? v : v?.verdict;
   if (s == null) return 'NOT-RUN';
@@ -164,15 +169,15 @@ export function gateVerdicts(gates = {}) {
   const out = [];
   for (const [g, v] of Object.entries(gates || {})) {
     if (M2_FAMILIES[g]) {
-      for (const f of M2_FAMILIES[g]) out.push({ gate: `${g}.${f}`, verdict: fragmentVerdict(v?.[f]), detail: v?.missing || (typeof v?.[f] === 'string' ? v[f] : undefined) });
-      if (g === 'deployed' && v?.figma) for (const f of M2_FAMILIES.figma) out.push({ gate: `deployed.figma.${f}`, verdict: fragmentVerdict(v.figma[f]), detail: typeof v.figma[f] === 'string' ? v.figma[f] : undefined });
+      for (const f of familiesOf(g, v)) out.push({ gate: `${g}.${f}`, verdict: fragmentVerdict(v?.[f]), detail: v?.missing || (typeof v?.[f] === 'string' ? v[f] : undefined) });
+      if (g === 'deployed' && v?.figma) for (const f of familiesOf('figma', v.figma)) out.push({ gate: `deployed.figma.${f}`, verdict: fragmentVerdict(v.figma[f]), detail: typeof v.figma[f] === 'string' ? v.figma[f] : undefined });
     } else if (g === 'step10' && v && typeof v === 'object') out.push({ gate: g, verdict: v.verdict ?? step10Verdict(v), detail: step10Detail(v) });
     else if (typeof v === 'string') out.push({ gate: g, verdict: fragmentVerdict(v), detail: v });
     else out.push({ gate: g, verdict: v?.verdict ?? 'UNKNOWN', detail: v?.detail });
   }
   return out;
 }
-// A residual names its family by gate or, as M2b's SKILL writes them, by class (figma.join|geometry|ramp,
+// A residual names its family by gate or, as M2b's SKILL writes them, by class (figma.join|geometry|ramp|page,
 // M2a's deployed.*); one on a figma family also covers the same family in the deployed re-run.
 export const residualCovers = (r, gate) => {
   const keys = [r.gate, r.class].filter(Boolean);
@@ -370,7 +375,7 @@ export function main(argv) {
     }
     if (o.verdict === 'fallback') {
       const why = !state.handsOff ? 'a fallback is for a hands-off run (state.json handsOff: true); record --verdict needs-owner'
-        : !fallbackGate(o.gate) ? `${o.gate} takes no fallback (figma.geometry, figma.ramp, exact or step10 only; a section's figma.join or chrome failure is remapped, gates.md § Fallback ladder)`
+        : !fallbackGate(o.gate) ? `${o.gate} takes no fallback (figma.geometry, figma.ramp, figma.page, exact or step10 only; a section's figma.join or chrome failure is remapped, gates.md § Fallback ladder)`
           : !o.note?.trim() ? 'a fallback needs --note "<what was used instead>"'
             : o.gate.replace(/^deployed\./, '') === 'step10' && !(Number(ledger.pages[slug]?.gates?.step10?.attempts) >= 2) ? 'a step10 fallback needs step10 run twice (re-run it once first)'
               : null;
