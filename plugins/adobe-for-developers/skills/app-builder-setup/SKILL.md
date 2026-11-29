@@ -2,6 +2,8 @@
 name: app-builder-setup
 description: Use when a developer wants to get ready for Adobe App Builder development or fix their App Builder tooling — phrases like "set up my machine for App Builder", "help me get started with App Builder", "get ready for App Builder development", "install the aio CLI", "update aio", "aio login", "aio isn't working", "sign in the Adobe CLI", "which org is my CLI using", "accept the developer terms for App Builder". Checks Node.js, the Adobe I/O CLI and its sign-in without changing anything, fixes what it can with consent, selects the same org as the connector, and gets the Adobe Developer Terms accepted with the developer's explicit agreement. Other App Builder skills hand off here when the machine isn't ready.
 license: Apache-2.0
+metadata:
+  version: "1.0.0"
 ---
 
 **Mandatory prerequisite:** Before starting this skill, read and apply [Common Skill Rules](references/common-rules.md).
