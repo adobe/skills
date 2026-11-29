@@ -2,6 +2,8 @@
 name: app-builder-create-app
 description: Use when a developer wants to create a new Adobe App Builder app or UI extension — phrases like "create an App Builder app", "build an app that shows … inside Experience Cloud", "new App Builder project", "scaffold an App Builder app", "create an AEM extension", "add a button to the Content Fragment console", "Assets View panel/extension", "Universal Editor extension", "Experience Hub widget", "Workfront extension". Picks the right template for where the app should appear, creates the App Builder project (Stage and Production workspaces) after confirmation, builds the requested UI and actions, and runs it locally with a link to try it in the target product. Owns App Builder project creation; never uses the connector's create_project for App Builder.
 license: Apache-2.0
+metadata:
+  version: "1.0.0"
 ---
 
 **Mandatory prerequisite:** Before starting this skill, read and apply [Common Skill Rules](references/common-rules.md).
