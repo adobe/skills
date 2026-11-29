@@ -2,6 +2,8 @@
 name: dev-console-create-project
 description: Use when the user wants to create a new Adobe Developer Console project — phrases like "create a project", "new project", "set up a project", "create an App Builder project", or "start a new API project". Automatically resolves the name, including duplicates, without ever asking for naming input or confirmation. Creates an App Builder project only when the user explicitly requests "App Builder" or a "template" project; otherwise creates a default project without asking. Creates and initializes the project and reports the actual name and created type; for API subscription afterward, continue with dev-console-subscribe-api.
 license: Apache-2.0
+metadata:
+  version: "1.1.0"
 ---
 
 **Mandatory prerequisite:** Before starting this skill, read and apply [Common Skill Rules](references/common-rules.md).
