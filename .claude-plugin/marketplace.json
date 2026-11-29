@@ -256,7 +256,7 @@
       "displayName": "Adobe for Developers",
       "source": "./plugins/adobe-for-developers",
       "description": "Search the developer.adobe.com docs. Manage Adobe Developer Console projects, workspaces, APIs, and credentials. Create and test I/O Events registrations and subscriber defined filters. Set up, create, deploy, and troubleshoot App Builder apps.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "development",
       "keywords": [
         "adobe",
