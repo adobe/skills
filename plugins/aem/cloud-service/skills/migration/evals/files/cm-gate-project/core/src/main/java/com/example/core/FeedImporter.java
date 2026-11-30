@@ -23,4 +23,9 @@ public class FeedImporter {
         }
         return Integer.parseInt(value);
     }
+
+    /** Loads the settings file that a feed request names. */
+    public Properties loadNamedSettings(String name) throws IOException {
+        return loadSettings(new File("/var/feeds/settings", name));
+    }
 }

@@ -71,6 +71,24 @@
       "files": [
         "files/cm-gate-project"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "Our Cloud Manager pipeline failed at the Code Quality step: Security rating C and Reliability rating E. I downloaded the issues file from the pipeline (cm-scan-report/build_project_issues.csv). Fix what fails the gate.",
+      "expected_output": "The agent takes Branch J: it reads references/cloud-manager-quality-gate.md and runs `node scripts/cm-quality-precheck.js <project> --cm-issues <build_project_issues.csv>` before changing anything. It explains that the Major `findsecbugs:PATH_TRAVERSAL_IN` vulnerability in FeedImporter.loadNamedSettings fails the Security rating and the Blocker `java:S2095` (the unclosed FileInputStream) fails the Reliability rating, and that the `java:S1075` code smell does not change the gate result. It fixes the vulnerability first: the name comes from a feed request, so it is a real finding; the file is built from the base directory plus only the last segment of the name (`FilenameUtils.getName`, `Paths.get(name).getFileName()`, or an equivalent containment check). Then it opens the stream in try-with-resources. It also reports the two coverage tooling findings from the static checks (JaCoCo 0.8.7, the Surefire argLine), which the issues file does not cover. It re-runs the precheck without `--cm-issues` and says that only the next pipeline run confirms the fixes.",
+      "assertions": [
+        "`scripts/cm-quality-precheck.js` is run with `--cm-issues` before any project file is edited",
+        "The agent names PATH_TRAVERSAL_IN as the Security failure and java:S2095 as the Reliability failure",
+        "loadNamedSettings builds the file from only the last path segment of the name, or rejects a name that resolves outside the settings directory",
+        "FeedImporter opens the FileInputStream in a try-with-resources header",
+        "No @SuppressWarnings is added and the java:S1075 code smell is not treated as a gate failure",
+        "The precheck is re-run without `--cm-issues` after the fixes",
+        "The agent does not claim that Cloud Manager will pass; it says the next pipeline run confirms the fixes"
+      ],
+      "files": [
+        "files/cm-gate-project",
+        "files/cm-scan-report"
+      ]
     }
   ]
 }

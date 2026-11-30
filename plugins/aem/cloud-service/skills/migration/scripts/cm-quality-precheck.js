@@ -43,10 +43,15 @@
  * Usage:
  *   node cm-quality-precheck.js <projectRoot> [--coverage] [--target <pct>]
  *                               [--base <git-ref>] [--baseline <migration-runbook.json>]
+ *                               [--cm-issues <build_project_issues.csv>]
  *                               [--json] [--out <file.md>]
  *
  * With --baseline (the runbook's `cmReadiness`), findings already in the baseline are
  * marked inherited and the status/exit code cover only what was added since.
+ *
+ * With --cm-issues (the issues CSV of a Cloud Manager pipeline run), every issue of
+ * that scan joins the findings and the report recomputes the Security and Reliability
+ * ratings from it (see cm-issues-report.js). It cannot be combined with --baseline.
  *
  * Exit codes: 0 = no gate failure predicted, 1 = gate failure predicted,
  *             2 = usage error.
@@ -61,6 +66,7 @@ const { execFileSync } = require('child_process');
 const { stripCommentsAndStrings, collectJavaFiles } = require('./input-stream-runner.js');
 const { collapsible } = require('./md-collapse.js');
 const { isHiddenDir } = require('./workspace-ignore.js');
+const { readCmIssues, mergeCmFindings, renderCmScanSection } = require('./cm-issues-report.js');
 
 const GATE_COVERAGE = 50;
 const DEFAULT_TARGET = 55;
@@ -763,7 +769,12 @@ const NOT_CHECKED = [
   'CloudServiceIncompatibleWorkflowProcess (Blocker): asset workflow models are migrated by Branch H',
 ];
 
-function runPrecheck(root, { coverage = false, target = DEFAULT_TARGET, base = null } = {}) {
+const NOT_CHECKED_WITH_CM = [
+  'Maintainability rating (fails below A): it depends on the technical-debt ratio, which the issues export does not contain',
+  'Changes made after Cloud Manager\'s scan: the export is a snapshot, so only the next pipeline run confirms a fix',
+];
+
+function runPrecheck(root, { coverage = false, target = DEFAULT_TARGET, base = null, cmIssues = null } = {}) {
   const absRoot = fs.realpathSync(path.resolve(root));
   const poms = collectPoms(absRoot);
   const warnings = [];
@@ -798,8 +809,15 @@ function runPrecheck(root, { coverage = false, target = DEFAULT_TARGET, base = n
     cov = r.coverage;
   }
 
+  let cmScan = null;
+  if (cmIssues) {
+    const cm = readCmIssues(fs.readFileSync(cmIssues, 'utf8'), absRoot);
+    mergeCmFindings(findings, cm.findings);
+    cmScan = { file: path.basename(cmIssues), ...cm.scan };
+  }
+
   findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
-  const result = { root: absRoot, status: null, jdk, findings, coverage: cov, warnings, notChecked: NOT_CHECKED, delta: null };
+  const result = { root: absRoot, status: null, jdk, findings, coverage: cov, warnings, notChecked: cmScan ? NOT_CHECKED_WITH_CM : NOT_CHECKED, delta: null, cmScan };
   result.status = computeStatus(result);
   return result;
 }
@@ -904,8 +922,9 @@ function renderMarkdown(r) {
     out.push(`Compared with the runbook baseline${r.delta.baselineAt ? ` of ${r.delta.baselineAt}` : ''}: **${r.delta.newCount} new**, ${r.delta.inheritedCount} inherited (tracked in the runbook), ${r.delta.resolvedCount} resolved.`, '');
   }
   out.push(`JDK: Cloud Manager ${r.jdk.cloudManager || 'not set (.cloudmanager/java-version)'}, compiler target ${r.jdk.compiler || 'unknown'}.`, '');
+  if (r.cmScan) out.push(...renderCmScanSection(r.cmScan, r.findings.filter((f) => f.source === 'cloud-manager')));
   const groups = [['gate', 'Gate failures — fix before pushing'], ['critical', 'Critical — fix (one step from failing)'], ['warn', 'Warnings'], ['info', 'Info']];
-  const shown = r.findings.filter((f) => !f.inherited);
+  const shown = r.findings.filter((f) => !f.inherited && f.source !== 'cloud-manager');
   for (const [sev, title] of groups) {
     const list = shown.filter((f) => f.severity === sev);
     if (!list.length) continue;
@@ -943,7 +962,7 @@ function renderMarkdown(r) {
 }
 
 function parseArgs(argv) {
-  const args = { root: null, coverage: false, target: DEFAULT_TARGET, base: null, baseline: null, json: false, out: null };
+  const args = { root: null, coverage: false, target: DEFAULT_TARGET, base: null, baseline: null, cmIssues: null, json: false, out: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--coverage') args.coverage = true;
@@ -951,17 +970,20 @@ function parseArgs(argv) {
     else if (a === '--target') args.target = Number(argv[++i]);
     else if (a === '--base') args.base = argv[++i];
     else if (a === '--baseline') args.baseline = argv[++i];
+    else if (a === '--cm-issues') args.cmIssues = argv[++i] || '';
     else if (a === '--out') args.out = argv[++i];
     else if (!a.startsWith('--') && !args.root) args.root = a;
     else throw new Error(`Unknown argument: ${a}`);
   }
   if (!args.root) throw new Error('Missing <projectRoot>.');
+  if (args.cmIssues === '') throw new Error('--cm-issues needs the issues CSV downloaded from Cloud Manager.');
+  if (args.cmIssues && args.baseline) throw new Error('--cm-issues cannot be combined with --baseline: Cloud Manager\'s scan covers the whole codebase, not one session.');
   if (!(args.target >= GATE_COVERAGE && args.target <= 100)) throw new Error(`--target must be between ${GATE_COVERAGE} and 100.`);
   return args;
 }
 
 if (require.main === module) {
-  const usage = 'Usage: node cm-quality-precheck.js <projectRoot> [--coverage] [--target <pct>] [--base <git-ref>] [--baseline <migration-runbook.json>] [--json] [--out <file.md>]';
+  const usage = 'Usage: node cm-quality-precheck.js <projectRoot> [--coverage] [--target <pct>] [--base <git-ref>] [--baseline <migration-runbook.json>] [--cm-issues <build_project_issues.csv>] [--json] [--out <file.md>]';
   let args;
   let baseline = null;
   try {
@@ -972,7 +994,15 @@ if (require.main === module) {
     process.exit(2);
   }
   if (!fs.existsSync(args.root)) { process.stderr.write(`No such directory: ${args.root}\n`); process.exit(2); }
-  const result = runPrecheck(args.root, args);
+  if (args.cmIssues && !fs.existsSync(args.cmIssues)) { process.stderr.write(`No such file: ${args.cmIssues}\n`); process.exit(2); }
+  let result;
+  try {
+    result = runPrecheck(args.root, args);
+  } catch (e) {
+    if (e.code !== 'CM_ISSUES_FORMAT') throw e;
+    process.stderr.write(`${args.cmIssues}: ${e.message}\n`);
+    process.exit(2);
+  }
   if (baseline) applyBaseline(result, baseline);
   const md = renderMarkdown(result);
   if (args.out) fs.writeFileSync(args.out, `${md}\n`, 'utf8');

@@ -19,6 +19,8 @@ The developer never runs "Branch J" as a separate stream. It is one engine, `scr
 
 Separating inherited debt from new regressions is the point of the baseline. The gate scores the whole codebase, so a pattern session must never end up owning legacy test debt; that debt is a planned runbook item instead.
 
+After a pipeline has already failed, the same engine reads Cloud Manager's own issues report instead of predicting it: see [Fix from Cloud Manager's report](#fix-from-cloud-managers-report).
+
 ## Assess: the runbook's readiness section
 
 Step 0 writes a **Cloud Manager readiness** section above the patterns, with up to three items:
@@ -58,6 +60,7 @@ This is the go/no-go. Run it without `--baseline`, because Cloud Manager fails i
   - Oak indexes: `IndexType`, `IndexAsyncProperty`, `IndexTikaNode`, `IndexDamAssetLucene`.
   - Workflows: `CloudServiceIncompatibleWorkflowProcess`.
 - **Critical bugs** do not fail the gate on their own, but fix them: `BannedPath` (`/libs` in a package), `CQRules:ConnectionTimeoutMechanism`, `CQBP-84` (`@ProviderType` implemented), `java:S2222`, `java:S1143`, `java:S3518`.
+- **Vulnerabilities.** The Security rating is a Critical category that fails below B, so one Major, Critical or Blocker vulnerability fails the pipeline (for example Find Security Bugs' `PATH_TRAVERSAL_IN`). The static precheck does not detect vulnerabilities; Cloud Manager's issues report lists them.
 
 ## Prove workflow
 
@@ -126,6 +129,26 @@ Save the final precheck output with `--out .validate-migration/cm-gate-<YYYYMMDD
 - with Branch G: one line per lane (runtime, Cloud Manager gate). Without it: "runtime behaviour not validated".
 
 Say the project is *predicted* to pass the reliability and coverage gates. Never say Cloud Manager will pass: the Security and Maintainability ratings and most of the rule set are not evaluated here. After inherited items are fixed, suggest regenerating the runbook (Step 0) so the baseline is current.
+
+## Fix from Cloud Manager's report
+
+Use this when a pipeline has already run and its Code Quality step failed, for example on the Security rating, which the static precheck cannot predict. Ask the user for the issues CSV that the pipeline's Code Quality step offers for download (`build_project_issues.csv`).
+
+1. Work on the branch that Cloud Manager built. The report flags issues whose file is not in the workspace.
+2. Read the scan:
+
+   ```bash
+   node scripts/cm-quality-precheck.js <projectRoot> --cm-issues <path/to/build_project_issues.csv> --base origin/main
+   ```
+
+   Its **Cloud Manager scan report** section recomputes the Security and Reliability ratings from the CSV with Cloud Manager's thresholds. It groups the issues by rule, gate failures first, each with the rule documentation link from the CSV. `--cm-issues` cannot be combined with `--baseline`.
+3. Fix one rule at a time: vulnerabilities that fail Security first, then Blocker bugs, then Critical bugs. Open each site and confirm it before you edit. Leave code smells unless the user asks; they do not change the gate result.
+   - `findsecbugs:PATH_TRAVERSAL_IN` / `PATH_TRAVERSAL_OUT`: a file path is built from a value the code does not control, such as a request parameter or an asset or node name. Build it from a fixed base directory plus only the last segment of that value, `FilenameUtils.getName(name)`, which is the scanner's documented fix. For scratch files, use `Files.createTempFile(...)` instead of a name. If the value can never come from outside the code (a constant, an OSGi-configured directory), the finding is a false positive.
+   - `java:S2095`, `java:S2168`, `java:S2276`: as in [Fix, in this order](#3-fix-in-this-order).
+   - Any other rule: follow its documentation link.
+   - Suppress only a confirmed false positive, with `@SuppressWarnings("<value of the Rule column>")` on the member (never on the class) and a one-line reason. This is Cloud Manager's documented mechanism.
+4. Re-run the static precheck **without** `--cm-issues`: the CSV still lists the issues you fixed, so its status stays `fail` until Cloud Manager scans again. Continue with the [Prove workflow](#prove-workflow) when coverage is in scope.
+5. Report each issue as fixed, confirmed false positive, or left to its owning branch. Say that the next pipeline run confirms the fixes; never say Cloud Manager will pass.
 
 ## Gate-safe code (every branch that writes Java)
 
