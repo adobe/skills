@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bindTemplates, buildBinding, findTemplates, kindOf, lcsRatio, moduleIndex, nameScore, nameStem, resolveModule, slotKind, THRESHOLD, WEIGHTS } from '../figma/templates.mjs';
+import { baseModule, bindTemplates, buildBinding, findTemplates, kindOf, lcsRatio, MODULE_WEIGHTS, moduleIndex, nameScore, nameStem, resolveModule, slotKind, sourceModules, templateModules, THRESHOLD, WEIGHTS } from '../figma/templates.mjs';
 import { pageScore, sectionRect } from '../figma-gate/page-match.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -247,6 +247,75 @@ check('capture → binding → page gate: a bound section keeps its slice of the
   assert.deepEqual(sectionRect(t.desktop, t.sections[0], png), { x: 200, y: 380, w: 1440, h: 600 });
   assert.ok(t.mobileSections.every((s) => sectionRect(t.mobile, s, png)), JSON.stringify(t.mobileSections));
   assert.equal(pageScore({ structure: 1, visual: 0.4 }).pass, false);
+});
+
+// ---- binding by modules ------------------------------------------------------------------------------
+// A made-up kit: a template named for another page, whose wrappers hold the real instances.
+const KIT_RULES = { modules: [
+  { id: 'M1', name: 'Hero', frame: 'K:hero', status: 'include' },
+  { id: 'M2', name: 'Text', frame: 'K:text', status: 'include' },
+  { id: 'M4', name: 'Cards', frame: 'K:cards', status: 'include' },
+  { id: 'M4b', variantOf: 'M4', name: 'Cards wide', frame: 'K:cardsw', status: 'include' },
+  { id: 'M7', name: 'Tabs', frame: 'K:tabs', status: 'include' },
+] };
+const kitPage = node('51:0', 'Page: Login', 'FRAME', [0, 0, 1440, 3000], [
+  node('51:1', 'Header', 'FRAME', [0, 0, 1440, 80]),
+  inst('51:2', 'Hero', 'K:hero', [0, 80, 1440, 600]),
+  node('51:3', 'Frame 2', 'FRAME', [0, 680, 1440, 600], [inst('51:31', 'Social', 'K:social', [0, 680, 1440, 80]), inst('51:32', 'Tabs', 'K:tabs', [0, 760, 1440, 520])]),
+  node('51:4', 'Frame 1', 'FRAME', [0, 1280, 1440, 800], [inst('51:41', 'Cards', 'K:cards', [0, 1280, 1440, 800])]),
+  inst('51:5', 'Text', 'K:text', [0, 2080, 1440, 600]),
+  node('51:6', 'Footer', 'FRAME', [0, 2680, 1440, 320]),
+]);
+const KIT = findTemplates({ file: { document: { children: [{ id: '0:5', name: 'Kit', type: 'CANVAS', children: [kitPage] }] } } });
+const PRODUCT_MODEL = { sections: [
+  { slot: 's1', ordered: [h('h1'), p, img] },
+  { slot: 's2', ordered: [h('h2'), p], behaviour: { tabs: true } },
+  { slot: 's3', ordered: [h('h2'), h('h3'), img, h('h3'), img, h('h3'), img] },
+  { slot: 's4', ordered: [h('h2'), p] },
+  { slot: 's5', ordered: [] },
+] };
+const productMapping = (slots) => ({ pages: { 'prod-1': { slots } } });
+const PRODUCT_MAPPING = productMapping({ s1: { module: 'M1' }, s2: { module: 'M7' }, s3: { module: 'M4b' }, s4: { module: 'M2' }, s5: { module: 'M2' } });
+const kitBinding = (mapping, extra = {}) => buildBinding({ templates: KIT, pages: [{ slug: 'prod-1', url: 'https://example.com/products', type: 'products' }], models: { 'prod-1': PRODUCT_MODEL }, rules: KIT_RULES, mapping, ...extra });
+check('a misnamed template binds by its modules; a wrapper yields its instances\' modules and drops one with none', () => {
+  assert.deepEqual(MODULE_WEIGHTS, { name: 0.2, modules: 0.4, order: 0.4 });
+  assert.deepEqual(templateModules(KIT[0], moduleIndex(KIT_RULES, null), KIT_RULES), ['M1', 'M7', 'M4', 'M2']);
+  assert.deepEqual(sourceModules(PRODUCT_MODEL, PRODUCT_MAPPING.pages['prod-1'], KIT_RULES), ['M1', 'M7', 'M4', 'M2']);
+  const b = kitBinding(PRODUCT_MAPPING);
+  const t = b.types.products;
+  assert.deepEqual([t.template, t.basis, t.parts], ['51:0', 'name+modules+order', { name: 0, modules: 1, order: 1 }]);
+  assert.equal(t.score, 0.8);
+  assert.deepEqual(b.weights, { modules: MODULE_WEIGHTS, kinds: WEIGHTS });
+});
+check('M4b matches M4: a variantOf row, else a trailing letter after the number', () => {
+  assert.equal(baseModule('M4b', KIT_RULES), 'M4');
+  assert.equal(baseModule('M9c', { modules: [] }), 'M9');
+  assert.equal(baseModule('M10', KIT_RULES), 'M10');
+  assert.equal(baseModule(null, KIT_RULES), null);
+});
+check('no mapping keeps the kinds basis: the same types as before', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(BINDING.types)), { home: { template: '12:0', label: 'Landing', score: 1, parts: { name: 1, kinds: 1, order: 1 }, archetype: 'index', basis: 'name+kinds+order', candidates: [{ template: '12:0', label: 'Landing', score: 1 }, { template: '15:0', label: 'Error 1440', score: 0 }] }, error: { template: '15:0', label: 'Error 1440', score: 1, parts: { name: 1, kinds: 1, order: 1 }, archetype: 'not-found', basis: 'name+kinds+order', candidates: [{ template: '15:0', label: 'Error 1440', score: 1 }, { template: '12:0', label: 'Landing', score: 0 }] }, article: { template: null, label: null, score: 0.25, parts: { name: 0, kinds: 0.5, order: 0.33 }, archetype: 'news-1', basis: 'name+kinds+order', candidates: [{ template: '15:0', label: 'Error 1440', score: 0.25 }, { template: '12:0', label: 'Landing', score: 0 }] }, contact: { template: null, label: null, score: 0, parts: { name: 0, kinds: 0, order: 0 }, archetype: null, basis: 'name-only', candidates: [{ template: '12:0', label: 'Landing', score: 0 }, { template: '15:0', label: 'Error 1440', score: 0 }] } });
+  assert.equal(kitBinding(PRODUCT_MAPPING, { rules: null }).types.products.basis, 'name+kinds+order', 'no curation rules: no modules to compare');
+});
+check('a type with no mapping.json entry keeps the kinds basis beside one that has it', () => {
+  const b = buildBinding({ templates: TEMPLATES, pages: PAGES, models: MODELS, rules: RULES, mapping: { pages: { index: { slots: { s1: { module: 'M1' }, s2: { module: 'M2' } } } } } });
+  assert.deepEqual([b.types.home.basis, b.types.home.template], ['name+modules+order', '12:0']);
+  assert.deepEqual([b.types.error.basis, b.types.article.basis], ['name+kinds+order', 'name+kinds+order']);
+});
+check('a slot with no module uses its kind; no mapping page gives no modules', () => {
+  const model = { sections: [{ slot: 's1', ordered: [h('h2'), p] }] };
+  assert.deepEqual(sourceModules(model, { slots: { s1: { layout: 'stack' } } }, KIT_RULES), ['kind:text']);
+  assert.deepEqual(sourceModules(model, undefined, KIT_RULES), []);
+});
+check('an old templates.json without inner: a wrapper gives its kind and does not throw', () => {
+  const old = { sections: [{ node: '1:1', name: 'Tab area', kind: 'tabs' }, { node: '1:2', name: 'Frame 3', kind: 'other' }, { node: '1:3', name: 'Hero', componentId: 'K:hero', kind: 'hero' }] };
+  assert.deepEqual(templateModules(old, moduleIndex(KIT_RULES, null), KIT_RULES), ['kind:tabs', 'M1']);
+});
+check('a poor fit binds null and still shows its best candidate', () => {
+  const t = kitBinding(productMapping({ s1: { module: 'M9' }, s2: { module: 'M10' }, s3: { module: 'M9' }, s4: { module: 'M10' } })).types.products;
+  assert.equal(t.template, null);
+  assert.equal(t.basis, 'name+modules+order');
+  assert.equal(t.candidates[0].template, '51:0');
 });
 
 // ---- the CLI ------------------------------------------------------------------------------------------

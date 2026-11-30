@@ -17,6 +17,7 @@
 import { edsEquivalent } from './eds-map.mjs';
 
 export const WEIGHTS = { name: 0.4, kinds: 0.3, order: 0.3 };
+export const MODULE_WEIGHTS = { name: 0.2, modules: 0.4, order: 0.4 };
 export const THRESHOLD = 0.5;
 export const KINDS = ['hero', 'cards', 'tabs', 'accordion', 'carousel', 'form', 'media', 'quote', 'table', 'columns', 'text', 'other'];
 
@@ -296,33 +297,37 @@ export function lcsRatio(a, b) {
 
 /**
  * bindTemplates({ templates, types, threshold }) → { <type>: { template, label, score, parts, archetype,
- * basis, candidates } }. types: [{ type, archetype, slugs, sections: [kind…], path? }] — archetype the slug
- * whose content model gave sections. score = WEIGHTS · { name, kinds, order }; a type with no sections
- * (no content model) is scored on the name alone (basis "name-only"). Below threshold → template null.
- * Ties: the higher score, then document order. Several types may share a template.
+ * basis, candidates } }. types: [{ type, archetype, slugs, sections: [kind…], modules?: [module…], path? }]
+ * — archetype the slug whose content model gave sections. A type with modules (its archetype's
+ * mapping.json modules) is scored MODULE_WEIGHTS · { name, modules, order } against each template's
+ * modules (basis "name+modules+order"); else WEIGHTS · { name, kinds, order } (basis "name+kinds+order");
+ * a type with neither (no content model) on the name alone (basis "name-only"). Below threshold →
+ * template null. Ties: the higher score, then document order. Several types may share a template.
  */
 export function bindTemplates({ templates = [], types = [], threshold = THRESHOLD } = {}) {
   const out = {};
   for (const t of types) {
     const kinds = t.sections || [];
-    const nameOnly = !kinds.length;
+    const byModules = Boolean(t.modules?.length);
+    const [key, w, seq] = byModules ? ['modules', MODULE_WEIGHTS, t.modules] : ['kinds', WEIGHTS, kinds];
+    const nameOnly = !seq.length;
     const words = [t.archetype ?? t.slugs?.[0], t.path].filter(Boolean);
     const scored = templates.map((tpl, i) => {
-      const tk = (tpl.sections || []).map((s) => s.kind);
-      const parts = { name: nameScore({ type: t.type, words }, tpl), kinds: nameOnly ? 0 : jaccard(kinds, tk), order: nameOnly ? 0 : lcsRatio(kinds, tk) };
-      const score = nameOnly ? parts.name : WEIGHTS.name * parts.name + WEIGHTS.kinds * parts.kinds + WEIGHTS.order * parts.order;
+      const tk = byModules ? tpl.modules || [] : (tpl.sections || []).map((s) => s.kind);
+      const parts = { name: nameScore({ type: t.type, words }, tpl), [key]: nameOnly ? 0 : jaccard(seq, tk), order: nameOnly ? 0 : lcsRatio(seq, tk) };
+      const score = nameOnly ? parts.name : w.name * parts.name + w[key] * parts[key] + w.order * parts.order;
       return { tpl, i, parts, score };
     }).sort((a, b) => b.score - a.score || a.i - b.i);
     const best = scored[0];
     const bound = best && best.score >= threshold ? best : null;
-    const parts = best ? { name: r2(best.parts.name), kinds: r2(best.parts.kinds), order: r2(best.parts.order) } : { name: 0, kinds: 0, order: 0 };
+    const parts = best ? { name: r2(best.parts.name), [key]: r2(best.parts[key]), order: r2(best.parts.order) } : { name: 0, [key]: 0, order: 0 };
     out[t.type] = {
       template: bound ? bound.tpl.id : null,
       label: bound ? bound.tpl.label : null,
       score: best ? r2(best.score) : 0,
       parts,
       archetype: t.archetype ?? null,
-      basis: nameOnly ? 'name-only' : 'name+kinds+order',
+      basis: nameOnly ? 'name-only' : `name+${key}+order`,
       candidates: scored.slice(0, 3).map((s) => ({ template: s.tpl.id, label: s.tpl.label, score: r2(s.score) })),
     };
   }
@@ -358,12 +363,48 @@ export function resolveModule(section, index) {
 
 const pathOf = (p) => { if (p.path) return p.path; try { return new URL(p.url).pathname; } catch { return null; } };
 
+// A variant matches its base: follow variantOf in the rules, then drop a letter after the number (M4b → M4).
+export function baseModule(id, rules) {
+  if (id == null) return null;
+  const byId = new Map((Array.isArray(rules?.modules) ? rules.modules : []).map((m) => [m?.id, m]));
+  let cur = String(id);
+  const seen = new Set();
+  while (byId.get(cur)?.variantOf && !seen.has(cur)) { seen.add(cur); cur = String(byId.get(cur).variantOf); }
+  return cur.replace(/^(.*\d)[a-z]+$/, '$1');
+}
+
+// The modules a page maps to, top to bottom: its mapping.json slot module, else kind:<kind>; empty slots skipped.
+export function sourceModules(model, mappingPage, rules) {
+  if (!mappingPage) return [];
+  const slots = mappingPage.slots || {};
+  return (model?.sections || []).flatMap((s, index) => {
+    const kind = slotKind(s, { index });
+    if (kind === 'other') return [];
+    const mod = baseModule(slots[s.slot]?.module ?? null, rules);
+    return [mod ?? `kind:${kind}`];
+  });
+}
+
+// The modules a template holds, top to bottom: a section's own module, else those of the instances its
+// wrapper holds, else kind:<kind> (none for kind other).
+export function templateModules(tpl, index, rules) {
+  return (tpl?.sections || []).flatMap((s) => {
+    const own = resolveModule(s, index);
+    if (own) return [baseModule(own, rules)];
+    const inner = (s.inner || []).map((x) => resolveModule(x, index)).filter(Boolean).map((m) => baseModule(m, rules));
+    if (inner.length) return inner;
+    return s.kind && s.kind !== 'other' ? [`kind:${s.kind}`] : [];
+  });
+}
+
 /**
- * buildBinding({ templates, pages, models, rules, moduleCandidates, threshold }) → the body of
+ * buildBinding({ templates, pages, models, rules, moduleCandidates, mapping, threshold }) → the body of
  * reskin/template-binding.json (no _provenance) plus notes. pages: state.json pages[]; models: { <slug>:
- * content-model.json } for the slugs that have one. A type's archetype is its first page with a model.
+ * content-model.json } for the slugs that have one; mapping: reskin/mapping.json. A type's archetype is its
+ * first page with a model. With curation rules and a mapping.json entry for the archetype, the type binds
+ * by modules; otherwise by kinds.
  */
-export function buildBinding({ templates = [], pages = [], models = {}, rules = null, moduleCandidates = null, threshold = THRESHOLD } = {}) {
+export function buildBinding({ templates = [], pages = [], models = {}, rules = null, moduleCandidates = null, mapping = null, threshold = THRESHOLD } = {}) {
   const byType = new Map();
   let untyped = 0;
   for (const p of pages) {
@@ -371,6 +412,9 @@ export function buildBinding({ templates = [], pages = [], models = {}, rules = 
     if (!byType.has(p.type)) byType.set(p.type, []);
     byType.get(p.type).push(p);
   }
+  const index = moduleIndex(rules, moduleCandidates);
+  // Without curation rules no template section has a module, so mapping ids would never match.
+  const byModules = index.length > 0;
   const types = [...byType].map(([type, list]) => {
     const arch = list.find((p) => models[p.slug]);
     const model = arch ? models[arch.slug] : null;
@@ -379,14 +423,15 @@ export function buildBinding({ templates = [], pages = [], models = {}, rules = 
       archetype: arch?.slug ?? null,
       slugs: list.map((p) => p.slug),
       path: pathOf(arch || list[0]),
-      sections: (model?.sections || []).map((s, index) => slotKind(s, { index })),
+      sections: (model?.sections || []).map((s, i) => slotKind(s, { index: i })),
+      modules: byModules && arch ? sourceModules(model, mapping?.pages?.[arch.slug], rules) : [],
     };
   });
-  const bound = bindTemplates({ templates, types, threshold });
-  const index = moduleIndex(rules, moduleCandidates);
+  const scored = byModules ? templates.map((t) => ({ ...t, modules: templateModules(t, index, rules) })) : templates;
+  const bound = bindTemplates({ templates: scored, types, threshold });
   // y and height place each section in its frame's screenshot (figma-gate page: sectionRect).
   const withModules = (list) => list && list.map((s) => ({ node: s.node, name: s.name, kind: s.kind, module: resolveModule(s, index), y: s.y, height: s.height }));
   const out = {};
   for (const t of templates) out[t.id] = { label: t.label, desktop: t.desktop, mobile: t.mobile, sections: withModules(t.sections), mobileSections: withModules(t.mobileSections) };
-  return { threshold, weights: WEIGHTS, types: bound, templates: out, untyped };
+  return { threshold, weights: { modules: MODULE_WEIGHTS, kinds: WEIGHTS }, types: bound, templates: out, untyped };
 }
