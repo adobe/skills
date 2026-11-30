@@ -59,7 +59,8 @@ It complements — does not replace — extract's design-oriented capture
         { "kind": "listItem", "text": "SUPERCOMPUTING", "display": "inline", "sep": " " },
         { "kind": "listItem", "text": "ARTIFICIAL INTELLIGENCE", "display": "inline", "sep": "" }
       ],
-      "orderedVerified": true
+      "orderedVerified": true,
+      "behaviour": { "tray": { "position": "fixed", "height": 160, "toggle": true } }
     }
   ]
 }
@@ -144,7 +145,15 @@ Node shape:
   formControl | text`.
   `text` nodes are the stream's leftovers — bare text runs
   (eyebrows, dates, photo credits) with `parentTag`/`parentClass`
-  for context.
+  for context, and `inButton: true` when the run sits inside a
+  `<button>` below its direct parent (an icon button's sr-only label).
+  A `cta` carries `buttonLike: true` when it is styled as a button
+  whatever its class names: a painted background or visible border plus
+  button-sized padding (≥8px sides, ≥4px top). The renderer gives it the
+  donor `.btn`.
+  A `listItem` in a `ul`/`ol` carries `list` (the list's id in the
+  capture) and `listTop` / `listBottom` (the list's page box), so the
+  renderer can tell header tiers apart (`render.md` § Header tiers).
 - `text` — normalized **rendered-case** innerText. Stream `text`
   nodes are built on an **innerText-consistent basis**: a text node
   enters the stream only if its text occurs in its parent's rendered
@@ -165,6 +174,17 @@ Node shape:
   tokens, never flattened to plain text and never dropped.
 - `display` — the computed display value, so the renderer knows an
   inline `li` run from a block list without guessing.
+- `lineClamp` / `clampGroup` — present when the source clamps the
+  node's text: its element (or the transparent wrapper it sits in) has
+  a computed `-webkit-line-clamp` on a vertical `-webkit-box` (Chrome
+  computes that display as `flow-root` / `inline-block`) or a standard
+  `line-clamp`. `lineClamp` is the line count; `clampGroup` numbers
+  the clamped element within the slot, so a post body's text run and
+  the raw URL link inside it share one group. `stream-render` puts the
+  top-level nodes of one group in a single
+  `<div class="clamp" style="-webkit-line-clamp: N">`: the text stays
+  whole in the DOM (and in `innerText`, so the byte gate is unchanged),
+  only its painting is clamped, as in the source.
 - `children` — present when the node contains structure of its own:
   a hero `<a>` wrapping its `<h2>` is a `cta` node with a `heading`
   child; a news `<h3>` wrapping its link is the reverse. Pure-text
@@ -238,6 +258,35 @@ A renderer may still parse a single node's text apart (a composite
 rule applies to that parse. Reordering or re-joining across nodes is
 never the renderer's job anymore.
 
+## Behaviour
+
+`behaviour` (per slot, omitted when empty) records what the source does
+with the slot's content beyond showing it, so the mapping can keep it
+(`mapping-json.md` `behaviour`) or drop it with a why:
+
+- `tray` — the slot or an ancestor is `position: fixed` or `sticky`
+  with its centre in the viewport's lower half (an ISI tray):
+  `{ position, height, toggle }`; `toggle` is whether it holds a
+  button or an `[aria-expanded]` control.
+- `tabs` — a `[role=tablist]` with more than one `[role=tab]`, each tab
+  matched to its panel by `aria-controls` / `href`, else the
+  `[role=tabpanel]` elements in order: `{ labels, visible, list,
+  panels, columns }`. `labels` are the tab texts; `visible` whether
+  the tablist shows at the capture width; `list` and each of `panels`
+  a `[start, end)` range of `ordered` indexes (`list` null when the
+  tablist adds no stream node); `columns` the panel count when the
+  panels sit side by side, else 1.
+- `accordion` — two or more items that open and close: `<details>`
+  with a `<summary>`, or an `[aria-controls]` control (not a tab, a
+  popup or a nav control) whose panel is in the slot. Closed panels are
+  opened for the capture and closed again after, so their text is in
+  `ordered` while the screenshot and `visibleTextNormalized` keep the
+  source's state: `{ items: [{ head, panel }] }`, each a `[start, end)`
+  range of `ordered` indexes, the header's before its panel's.
+- `scroll` — the first element (not the tray itself) that scrolls its
+  text (`overflow-y: auto | scroll`, content taller than the box):
+  `{ maxHeight }` in px.
+
 ## Rendered-case text (the casing subtlety)
 
 All text is captured via `innerText`, which reflects
@@ -290,6 +339,15 @@ Procedure, per page:
    outside-the-wrapper units as extra `!` scopes). The field run
    needed three scope iterations to get from 2 slots to 11 real
    ones.
+   The capturer downgrades two known false positives to `note:`
+   lines. (a) **All-whole scopes** (every part ends in `!`, e.g. a
+   chrome capture or a single-form page) are one slot per element
+   by design, so it skips the granularity check and treats an h1
+   outside the scope as expected. (b) A **mega-slot that is a
+   repeating run** (`findRepeat` covers ≥60% of its stream) is a
+   card grid, not a wrapper: a listing page whose grid carries most
+   of the text is correctly scoped. A `WARNING:` means neither
+   exception applies.
 4. **Widen with multi-scope selectors**, comma-separated, captured
    in order: `'.stage.section!,.banner-slider.section!,#content'`.
    The `!` suffix keeps a scope **whole** as one slot (use it for

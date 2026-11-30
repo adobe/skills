@@ -650,7 +650,7 @@ await check('all: content, tokens, parity, sanity, inherited, then figma-gate as
   assert.deepEqual(Object.values(s.steps).map((x) => [x.verdict, x.exit]), STEPS.map(() => ['PASS', 0]));
   assert.equal(s.invocation, `deployed-gate.mjs all --page home --dir ${dirOf(root)}`);
   assert.deepEqual(s.ledgerFragment, {
-    regime: 'preview', url: ALL_URL, content: 'PASS', tokens: 'PASS', parity: 'PASS', sanity: { verdict: 'PASS', hard: true }, inherited: 'PASS', figma: FRAGMENT, codeStamp: codeStamp(root), invocation: s.invocation,
+    regime: 'preview', url: ALL_URL, content: 'PASS', tokens: 'PASS', parity: 'PASS', chrome: { navDepth: 'n/a: no content model _provenance.url: the source page is unknown' }, sanity: { verdict: 'PASS', hard: true }, inherited: 'PASS', figma: FRAGMENT, codeStamp: codeStamp(root), invocation: s.invocation,
   });
   assert.equal(s.codeStamp, codeStamp(root));
   assert.match(s.codeStamp, /^[0-9a-f]{16}$/);
@@ -692,6 +692,36 @@ await check('stamp: "current" (exit 0) while the code of the project root is wha
   assert.equal((await stamp()).status, 0, 'the same code is the same stamp');
   write('scripts/scripts.js', '// new\n');
   assert.equal((await stamp()).status, 1, 'a new script file is a change');
+});
+
+await check('all: under a frozen foundation a tokens FAIL and a header crop FAIL become foundation request lines, once; without the freeze file nothing is queued', async () => {
+  const over = {
+    tokens: () => ({ verdict: 'FAIL', exit: 1, total: 12, failures: ['main h1 color: expected rgb(0, 47, 108), got rgb(255, 255, 255)'], skipped: [] }),
+    parity: () => ({ verdict: 'FAIL', exit: 1, rows: [rowOf('pixel', 1440, 'PASS'), rowOf('header crop', 1440, 'FAIL', '7.10%', '≤ 2%'), rowOf('pixel', 360, 'FAIL', '12%', '≤ 10%')] }),
+  };
+  const loose = allRoot('requests-loose');
+  const r0 = await runAll(loose, { over });
+  assert.equal(r0.code, 1, r0.lines.join('\n'));
+  assert.equal(existsSync(join(loose, 'stardust', 'rollout', 'foundation-requests.md')), false);
+  assert.equal(r0.lines.some((l) => l.startsWith('foundation requests:')), false);
+
+  const root = allRoot('requests-frozen');
+  mkdirSync(join(root, 'stardust', 'rollout'), { recursive: true });
+  writeFileSync(join(root, 'stardust', 'rollout', 'foundation-freeze.json'), '{}\n');
+  const extra = ['--unit', 'cluster-a', '--templates', 'article'];
+  const r1 = await runAll(root, { over, extra });
+  assert.equal(r1.code, 1, r1.lines.join('\n'));
+  const queue = join(root, 'stardust', 'rollout', 'foundation-requests.md');
+  const lines = readFileSync(queue, 'utf8').trim().split('\n');
+  assert.equal(lines.length, 2, lines.join('\n'));
+  assert.match(lines[0], /^- cluster-a \| :root \/ base tokens .* \| deployed-gate tokens 1\/12: main h1 color: expected rgb\(0, 47, 108\), got rgb\(255, 255, 255\) \| article$/);
+  assert.match(lines[1], /^- cluster-a \| header crop off the reskin \(blocks\/header\/\) \| deployed-gate parity header crop @1440: 7\.10% \(bar ≤ 2%\) \| article$/);
+  assert.ok(r1.lines.includes(`foundation requests: 2 queued, 0 already queued in ${queue} (applied at C-final)`), r1.lines.join('\n'));
+  assert.match(r1.lines.at(-1), /^summary written: /);
+
+  const r2 = await runAll(root, { over, extra });
+  assert.equal(readFileSync(queue, 'utf8').trim().split('\n').length, 2, 'a line already queued is not repeated');
+  assert.ok(r2.lines.includes(`foundation requests: 0 queued, 2 already queued in ${queue} (applied at C-final)`), r2.lines.join('\n'));
 });
 
 await check('all: an origin override in preview.json is carried into summary.json and the ledger fragment, and left out of both otherwise', async () => {
@@ -876,7 +906,7 @@ await check('all: a step whose gate stalls on the decoration is that step\'s FAI
   const s = summaryAt(root);
   assert.deepEqual(Object.values(s.steps).map((x) => [x.verdict, x.exit]), [['FAIL', 1], ['FAIL', 1], ['PASS', 0], ['FAIL', 1], ['PASS', 0], ['FAIL', 1]]);
   assert.deepEqual(s.ledgerFragment, {
-    regime: 'preview', url: ALL_URL, content: 'FAIL stalled decoration: block cards', tokens: 'FAIL stalled decoration: block cards', parity: 'PASS', sanity: { verdict: 'FAIL 1/2', hard: true },
+    regime: 'preview', url: ALL_URL, content: 'FAIL stalled decoration: block cards', tokens: 'FAIL stalled decoration: block cards', parity: 'PASS', chrome: { navDepth: 'n/a: no content model _provenance.url: the source page is unknown' }, sanity: { verdict: 'FAIL 1/2', hard: true },
     inherited: 'PASS', figma: 'FAIL stalled decoration: block cards, block hero', codeStamp: codeStamp(root), invocation: s.invocation,
   });
 
@@ -949,7 +979,7 @@ await check('all: a skipped preview is every step "not run: skipped", figma incl
   assert.ok(r.lines.some((l) => /not an aem-boilerplate project/.test(l)), 'the reason is shown');
   const s = summaryAt(root);
   assert.deepEqual(s.ledgerFragment, {
-    regime: 'preview', url: null, content: 'not run: skipped', tokens: 'not run: skipped', parity: 'not run: skipped', sanity: { verdict: 'not run: skipped', hard: true }, inherited: 'not run: skipped', figma: 'not run: skipped', codeStamp: codeStamp(root), invocation: s.invocation,
+    regime: 'preview', url: null, content: 'not run: skipped', tokens: 'not run: skipped', parity: 'not run: skipped', chrome: { navDepth: 'not run: skipped' }, sanity: { verdict: 'not run: skipped', hard: true }, inherited: 'not run: skipped', figma: 'not run: skipped', codeStamp: codeStamp(root), invocation: s.invocation,
   });
   assert.deepEqual(Object.values(s.steps).map((x) => [x.verdict, x.exit]), STEPS.map(() => ['not run: skipped', null]));
 });
@@ -1119,12 +1149,12 @@ if (playwrightOk) {
       assert.equal(qa?.status, 'PASS', JSON.stringify(qa));
       assert.match(readFileSync(join(out, 'inherited', 'qa-gate.txt'), 'utf8'), /^QA GATE: PASS — /m, 'qa-gate\'s measurement receipt is kept');
       assert.deepEqual(s.ledgerFragment, {
-        regime: 'preview', url: `${server.origin}/ns/home`, originOverride: { env: 'DEPLOY_VERIFY_ORIGIN', origin: server.origin }, content: 'PASS', tokens: 'PASS', parity: passWith('parity.json'), sanity: { verdict: passWith('sanity.json'), hard: true }, inherited: passWith('inherited.json'), figma: 'not run: no figma checks', codeStamp: codeStamp(root), invocation: s.invocation,
+        regime: 'preview', url: `${server.origin}/ns/home`, originOverride: { env: 'DEPLOY_VERIFY_ORIGIN', origin: server.origin }, content: 'PASS', tokens: 'PASS', parity: passWith('parity.json'), chrome: { navDepth: 'n/a: the source header has no nav groups' }, sanity: { verdict: passWith('sanity.json'), hard: true }, inherited: passWith('inherited.json'), figma: 'not run: no figma checks', codeStamp: codeStamp(root), invocation: s.invocation,
       });
       assert.equal(s.invocation, `deployed-gate.mjs all --page home --reskin ${reskin}`);
       for (const f of ['content.json', 'tokens.json', 'parity.json', 'sanity.json', 'inherited.json', 'summary.json']) assert.ok(existsSync(join(out, f)), f);
       assert.equal(read(out, 'sanity.json').hard, true);
-      assert.deepEqual(s._provenance.readArtifacts, ['preview.json', 'content.json', 'tokens.json', 'parity.json', 'sanity.json', 'inherited.json']);
+      assert.deepEqual(s._provenance.readArtifacts, ['preview.json', 'content.json', 'tokens.json', 'parity.json', 'nav-depth.json', 'sanity.json', 'inherited.json']);
     } finally { await server.close(); await source.close(); }
   });
 

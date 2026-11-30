@@ -12,6 +12,7 @@ import { FigmaError, UsageError } from './errors.mjs';
 import { buildFoundation, FOUNDATION_FILES } from './foundation.mjs';
 import { assertIgnored } from './guard.mjs';
 import { readJsonIf, provenance, writeFileAtomic, writeJson } from './io.mjs';
+import { findTemplates } from './templates.mjs';
 import { parseFigmaUrl } from './url.mjs';
 
 const FRAME_TYPES = new Set(['FRAME', 'SECTION', 'INSTANCE', 'COMPONENT', 'COMPONENT_SET']);
@@ -227,6 +228,8 @@ function writeOutputs({ dir, manifest, v, confidential = false, guard = () => {}
   out('role-candidates.json', { _provenance: prov(['nodes.json'], 'candidates only: the agent authors reskin/curation-rules.json roles from these'), ...roleCandidates });
   out('module-candidates.json', { _provenance: prov(['file.json', 'nodes.json']), ...moduleCandidates });
   out('spec-tables.json', { _provenance: prov(['nodes.json'], 'TEXT nodes whose characters parse as a JSON object'), tables: specTables });
+  const rootShots = Object.fromEntries(moduleCandidates.frames.filter((f) => imageMap[f.node]).map((f) => [f.node, f.slug]));
+  out('templates.json', { _provenance: prov(['file.json', 'nodes.json'], 'full-page frames (header first, footer last) found anywhere in the file; offset is the frame within its root screenshot'), templates: findTemplates({ file, nodes, shots: rootShots }) });
 
   const shots = join(cs, 'assets', 'screenshots');
   const previous = readJsonIf(join(shots, 'index.json')) || {};

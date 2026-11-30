@@ -2,7 +2,7 @@
 // skills/reskin/scripts/test/figma-gate-checks.test.mjs — figma-gate/checks.mjs over the synthetic kit
 // (fixtures/figma-kit/nodes.json, fixtures/figma-gate/checks.json): defaults, every problem of an invalid
 // checks file collected at once, token sources, per-width roots, skip, pixel modes and rootsNamed, and the
-// coverage floor (text styles, mobile variants, waivers) over a small module built in this file.
+// coverage floor (text styles, image sizes, mobile variants, waivers) over small modules built in this file.
 // Pure, no network. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -297,6 +297,27 @@ check('coverage floor: a TEXT-node waiver and a container waiver each clear thei
   assert.deepEqual(floorProblems(s03({ type: withoutType('t3', 't2'), waive: [{ node: 'F:15', why: 'legal' }] })), ['s03 @1440: text style 16/400/24 #333333 ("Body copy", node F:13) has no type entry or waiver'], 'a waiver clears what it names');
 });
 
+check('coverage floor: an absent part leaves the floor without spending the waiver budget; a style it shares stays', () => {
+  const r = floor(s03({ type: withoutType('t3'), absent: [{ node: 'F:14', why: 'the source has no notes' }] }));
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.coverage.s03, { styles: { covered: 4, total: 4 }, widths: [382, 1440], waived: 0, absent: 1 });
+  assert.equal(r.budget.excused, 0);
+  assert.deepEqual(r.sections.s03.absent, [{ node: 'F:14', why: 'the source has no notes' }]);
+  const shared = floor(s03({ geometry: [{ id: 'g1', selector: '.card', node: 'F:12', measure: 'width' }], type: [...withoutType('t1'), { id: 't1', selector: 'h3', node: 'F:12' }], absent: [{ node: 'F:11', why: 'one title only' }] }));
+  assert.deepEqual(shared.problems, [], 'F:12 still carries the title style');
+  assert.equal(shared.coverage.s03.styles.total, 5);
+});
+
+check('coverage floor: no entry measures an absent part; a root with every text part absent does not fit; absent needs a why inside the roots', () => {
+  assert.deepEqual(floorProblems(s03({ absent: [{ node: 'F:14', why: 'no notes' }] })), ['t3: F:15 is in absent part F:14: drop the entry or the absent part']);
+  const all = floorProblems(s03({ geometry: [{ id: 'g1', selector: '.card', node: 'F:10', measure: 'width' }], type: at382, absent: ['F:11', 'F:12', 'F:13', 'F:14', 'F:19'].map((node) => ({ node, why: 'empty' })) }));
+  assert.ok(all.some((p) => /^s03 @1440: every text part of root F:10 .* is absent: the module does not fit/.test(p)), all.join('\n'));
+  const bad = floorProblems(s03({ absent: [{ node: 'F:14' }, { node: 'G:2', why: 'x' }, 'F:15'] }));
+  assert.ok(bad.includes('s03: absent[0] needs why (the part of the source the module part would hold, and that it has none)'));
+  assert.ok(bad.includes('s03: absent[1]: G:2 is not inside any of the section\'s roots'));
+  assert.ok(bad.includes('s03: absent[2] must be { node, why }'));
+});
+
 check('coverage floor: a waiver names a node inside one of the section\'s roots, one of node or width "mobile" | "desktop", and a why', () => {
   const w = (waive) => floorProblems(s03({ waive }));
   assert.deepEqual(w([{ node: 'F:15', why: '' }]), ['s03: waive[0] needs why']);
@@ -527,6 +548,54 @@ check('waiver budget: waiverBudget 50 (--waiver-budget 50) allows 28.6% and is r
 
 const S = 'main section[data-slot="s02"]';
 const P = 'main > div:nth-child(3)';
+
+// The image floor, over a teaser built here: a 1440×400 picture, two 384×200 tiles and a 24px icon.
+const pic = (id, name, w, h) => ({ ...shape(id, name, 'FRAME', w, h), fills: [{ type: 'IMAGE', scaleMode: 'FILL', imageRef: 'ref' }] });
+const imageNodes = { nodes: { 'P:0': { document: shape('P:0', 'Page', 'FRAME', 1440, 1200, [
+  shape('P:1', 'Teaser module', 'FRAME', 1440, 900, [
+    shape('P:2', 'Teaser', 'INSTANCE', 1440, 700, [
+      pic('P:3', 'Hero picture', 1440, 400),
+      words('P:4', 'Teaser title', 'Inter Display', 24, 700, 28.8, WHITE),
+      shape('P:5', 'Tiles', 'FRAME', 1200, 200, [pic('P:6', 'Tile', 384, 200), pic('P:7', 'Tile', 384, 200), pic('P:8', 'Icon', 24, 24)]),
+    ]),
+  ]),
+]) } } };
+const imageCtx = { join: { sections: [{ slot: 's05', module: 'M5', node: 'P:1' }] }, boxes: buildBoxes({ nodes: imageNodes, roots: ['P:1', 'P:2'] }), tokens: {} };
+const heroWidth = { id: 'g1', selector: '.hero img', node: 'P:3', measure: 'width' };
+const teaser = (over = {}) => ({ node: 'P:2', geometry: [heroWidth, { id: 'g2', selector: '.tile img', node: 'P:7', measure: 'width' }], type: [{ id: 't1', selector: 'h2', node: 'P:4' }], ...over });
+const images = (section, waiverBudget = 100) => validateChecks({ version: 1, page: 'home', sections: { s05: section } }, { ...imageCtx, waiverBudget });
+const HERO_LINE = 's05 @1440: image 1440×400 ("Hero picture", node P:3) has no width entry on an image node of its size or waiver';
+const TILE_LINE = 's05 @1440: image 384×200 ("Tile", node P:6) has no width entry on an image node of its size or waiver';
+
+check('image floor: each image size of the base root needs a width entry on an image node of that size; one entry covers a twin; an icon under 32px is none', () => {
+  const ok = images(teaser());
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.coverage.s05, { styles: { covered: 1, total: 1 }, images: { covered: 2, total: 2 }, widths: [1440], waived: 0 });
+  assert.deepEqual(ok.budget, { limitPct: 100, required: 3, excused: 0, mobileRequired: 0, mobileExcused: 0 });
+  assert.deepEqual(images(teaser({ geometry: [heroWidth] })).problems, [TILE_LINE]);
+  assert.deepEqual(images(teaser({ geometry: [] })).problems, ['s05 has no geometry checks: add one or "skip": "<why>"', HERO_LINE, TILE_LINE]);
+  assert.deepEqual(images(teaser({ geometry: [{ ...heroWidth, measure: 'height', tolerancePx: 2, why: 'crop' }, teaser().geometry[1]] })).problems, [HERO_LINE], 'a height entry is not a width entry');
+});
+
+check('image floor: a waiver on an image node waives its size, a container waiver its subtree, both spend the budget; an absent part leaves the floor', () => {
+  for (const waive of [[{ node: 'P:6', why: 'decorative' }], [{ node: 'P:5', why: 'decorative' }]]) {
+    const r = images(teaser({ geometry: [heroWidth], waive }));
+    assert.deepEqual(r.problems, [], waive[0].node);
+    assert.deepEqual(r.coverage.s05.images, { covered: 1, total: 2 });
+    assert.deepEqual([r.budget.required, r.budget.excused], [3, 1]);
+    assert.match(images(teaser({ geometry: [heroWidth], waive }), 25).problems.join('\n'), /^waiver budget: waivers and skips excuse 1 of 3 floor items \(33\.3%\)/);
+  }
+  const absent = images(teaser({ geometry: [heroWidth], absent: [{ node: 'P:5', why: 'no tiles in the source' }] }));
+  assert.deepEqual(absent.problems, []);
+  assert.deepEqual([absent.coverage.s05.images, absent.budget.excused], [{ covered: 1, total: 1 }, 0]);
+});
+
+check('image floor: a skipped section counts its image sizes as excused', () => {
+  const r = images({ node: 'P:2', skip: 'not under test', geometry: [], type: [] });
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.coverage.s05, { styles: { covered: 0, total: 1 }, images: { covered: 0, total: 2 }, widths: [1440], waived: 1 });
+  assert.deepEqual([r.budget.required, r.budget.excused], [3, 3]);
+});
 
 check('scopeSelector: a plain selector is a descendant of the section, :scope is the section, and a :scope branch keeps its combinator', () => {
   assert.equal(scopeSelector(S, '.card'), `${S} .card`);

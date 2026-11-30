@@ -2,7 +2,7 @@
 // about a page, in six classes. mandated (a joined module section whose geometry and type entries all
 // pass, with a result for every entry of the checks file as it stands, whose coverage floor is complete and that has no
 // waiver: the page follows Figma there; none after a join drift), waived (each waiver of a section: its node's name and
-// id or its width, its why, and the text styles and nodes it drops at which width; that section is not mandated),
+// id or its width, its why, and the text styles and nodes it drops at which width and the image sizes at the base width; that section is not mandated),
 // unmandated (each failing entry, and a "stale" row for a section whose results are not of this checks file), out-of-kit
 // (each new-module mapping row: nothing in Figma to follow), conflict (a Figma text color, its alpha composited over its
 // ground, that misses WCAG contrast in a root the section checks, so following Figma would ship an unreadable page) and pre-existing (each
@@ -135,7 +135,7 @@ function staleWhy(slot, section, geometry, ramp) {
 }
 
 // checks is the validated checks (prepare's checks: each section's root, roots, entries, waive and skip) and coverage its
-// per-slot coverage floor ({ styles: { covered, total }, widths, waived }); boxes must hold the roots the checks name.
+// per-slot coverage floor ({ styles: { covered, total }, images?: { covered, total }, widths, waived, absent }); a section's absent parts are named in its row; boxes must hold the roots the checks name.
 // Without coverage or checks nothing is mandated: it is not run. A section is also not mandated when its results are not of this
 // checks file (staleWhy): an unmandated "stale" row says why. A waived row names its node or width, quotes the why and
 // says what it drops.
@@ -152,7 +152,7 @@ export function buildRegister({ join, geometry, ramp, pixel, mapping, boxes, fla
 
   // A row points at the checks root its results were measured against. Results that carry none (step files written
   // before roots were recorded) fall back to the join's module frame for a mandated row, to the entry's own node for a failing one.
-  // A section is mandated only when it passes on results of this checks file, its text styles are all covered and
+  // A section is mandated only when it passes on results of this checks file, its text styles and image sizes are all covered and
   // nothing in it was waived; its waivers are rows of their own, whatever its results.
   for (const s of drifted ? [] : sections.filter((x) => x.module)) {
     const g = geo.filter((r) => r.slot === s.slot && asserted(r));
@@ -160,11 +160,14 @@ export function buildRegister({ join, geometry, ramp, pixel, mapping, boxes, fla
     const cov = coverage?.[s.slot];
     const stale = geometry && ramp && checks ? staleWhy(s.slot, checks[s.slot], geometry, ramp) : null;
     const passes = Boolean(geometry && ramp && checks) && !stale && g.length + t.length > 0 && ![...g, ...t].some(failing);
-    const tally = `${g.length} geometry and ${t.length} type entries pass`;
+    const absent = (checks?.[s.slot]?.absent ?? []).map((x) => `${x.node} (${x.why})`);
+    const tally = `${g.length} geometry and ${t.length} type entries pass${absent.length ? `; absent, not rendered: ${absent.join('; ')}` : ''}`;
     if (stale) row('unmandated', s.slot, s.module, s.node, 'stale', `${stale}: re-run figma-gate all`);
     if (passes && cov?.waived === 0) {
-      if (cov.styles.covered === cov.styles.total) row('mandated', s.slot, s.module, [...g, ...t].find((r) => r.root)?.root ?? s.node, 'geometry and type', tally);
-      else row('unmandated', s.slot, s.module, s.node, 'coverage', `text styles ${cov.styles.covered}/${cov.styles.total} have a type entry`);
+      const images = cov.images ?? { covered: 0, total: 0 };
+      if (cov.styles.covered !== cov.styles.total) row('unmandated', s.slot, s.module, s.node, 'coverage', `text styles ${cov.styles.covered}/${cov.styles.total} have a type entry`);
+      else if (images.covered !== images.total) row('unmandated', s.slot, s.module, s.node, 'coverage', `image sizes ${images.covered}/${images.total} have a width entry`);
+      else row('mandated', s.slot, s.module, [...g, ...t].find((r) => r.root)?.root ?? s.node, 'geometry and type', tally);
     }
     for (const w of waiverImpacts(checks?.[s.slot], s, boxes)) row('waived', s.slot, s.module, w.node ?? s.node, w.check, passes ? `${w.detail} · ${tally}` : w.detail);
   }
@@ -203,13 +206,14 @@ export function buildRegister({ join, geometry, ramp, pixel, mapping, boxes, fla
 
 export const countsLine = (counts) => CLASSES.map((c) => `${c} ${counts[c]}`).join(' · ');
 
-// The coverage of all the module sections as the ledger records it: text styles with a type entry over all of them, the
-// widths checked, the waivers (a section skip counts as one).
+// The coverage of all the module sections as the ledger records it: text styles with a type entry over all of them, image
+// sizes with a width entry (when a section has any), the widths checked, the waivers (a section skip counts as one).
 export function coverageLine(coverage) {
   const all = Object.values(coverage ?? {});
   const sum = (f) => all.reduce((n, c) => n + f(c), 0);
   const widths = [...new Set(all.flatMap((c) => c.widths))].sort((a, b) => a - b);
-  return `text styles ${sum((c) => c.styles.covered)}/${sum((c) => c.styles.total)} · widths ${widths.join(',') || 'none'} · waived ${sum((c) => c.waived)}`;
+  const images = sum((c) => c.images?.total ?? 0) ? ` · image sizes ${sum((c) => c.images?.covered ?? 0)}/${sum((c) => c.images?.total ?? 0)}` : '';
+  return `text styles ${sum((c) => c.styles.covered)}/${sum((c) => c.styles.total)}${images} · widths ${widths.join(',') || 'none'} · waived ${sum((c) => c.waived)}`;
 }
 
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ');
