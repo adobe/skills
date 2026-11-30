@@ -52,7 +52,8 @@ The stardust `replica` skill is invoked. It:
    is recorded); unresolved deltas land in the residual log, not in silence. After the 1440 pass the
    **content-cap row** runs once per archetype: replica's `cap-probe.mjs`
    live `--against` the served prototype at the derived `probeWidth` that
-   extract wrote to DESIGN.json (never a pinned width), PASS required.
+   extract wrote to `stardust/replica/sizing.json` (never a pinned width; no
+   model there is an error, not a default), PASS required.
 6. Hands off through the standard pipeline: archetypes at
    `stardust/prototypes/<slug>-proposed.html` so the stardust `migrate` skill Path A /
    sibling tier consume them unchanged; core `state.json` lifecycle is used,

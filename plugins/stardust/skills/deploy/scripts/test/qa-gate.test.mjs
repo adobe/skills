@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // skills/deploy/scripts/test/qa-gate.test.mjs — the pure part of qa-gate.mjs (checkUnits: each schema repeat
 // group held to its own block instance, found by ORDER among the non-chrome sections, never by section name)
-// and --help. No browser, no network: the rendered block measurements are plain objects.
+// --help, and the sizing model's setup errors (lib/sizing.mjs). No browser, no network: the rendered block measurements are plain objects.
 // Run: node --test <this file>   (or node <this file>).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -89,4 +91,19 @@ test('--help: exit 0 and the usage header, before any browser or file work', () 
   assert.match(r.stdout, /^skills\/deploy\/scripts\/qa-gate\.mjs — the stock Local-QA assertion gate/);
   assert.match(r.stdout, /matched by ORDER among\s+the non-chrome/);
   assert.equal(r.stderr, '');
+});
+
+test('no sizing model is exit 2 naming the capture (never a 2560 / 1340 default); the old --design names its replacement', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'qa-gate-'));
+  try {
+    const r = spawnSync(process.execPath, [SCRIPT, 'http://localhost:1/page.html'], { encoding: 'utf8', cwd });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /no sizing model at stardust\/replica\/sizing\.json — run cap-probe\.mjs <archetype-url>… --write-sizing first .*; or pass --no-cap/);
+    mkdirSync(join(cwd, 'stardust/replica'), { recursive: true });
+    writeFileSync(join(cwd, 'stardust/replica/sizing.json'), JSON.stringify({ probeWidth: 2560 }));
+    const noCmw = spawnSync(process.execPath, [SCRIPT, 'http://localhost:1/page.html'], { encoding: 'utf8', cwd });
+    assert.equal(noCmw.status, 2); assert.match(noCmw.stderr, /has no containerMaxWidth/);
+    const old = spawnSync(process.execPath, [SCRIPT, 'http://localhost:1/page.html', '--design', 'DESIGN.json'], { encoding: 'utf8', cwd });
+    assert.equal(old.status, 2); assert.match(old.stderr, /--design is gone: .* use --sizing <file> \(or --no-cap/);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
 });

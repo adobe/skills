@@ -11,7 +11,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read before `--help`; ask it o
 - `deploy/ew-editability-probe.mjs` — editability gate — `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative — `--source-host <h> [--content content --check]`
 - `deploy/martech-scaffold.mjs` — contract → martech.js + hooks — `[--contract <json> --dry-run --force]`; exit 1 = invalid/conflict/no hook
-- `deploy/qa-gate.mjs` — decoration asserts + width cap — `<harnessURL> --schema eds-schema/<p>.json [--design DESIGN.json]`
+- `deploy/qa-gate.mjs` — decoration asserts + width cap — `<harnessURL> --schema eds-schema/<p>.json [--sizing <f>|--no-cap]`
 - `deploy/render-harness.mjs` — screenshot decoration — `content/<p>.html <out.png> [<block>… --ew]`
 - `deploy/sanitise.js` — non-ASCII → entities, in place — `content/<p>.html`
 - `deploy/section-schema.mjs` — section role inventory — `<protoURL> [--out <f> --profile eds|generic]`
@@ -37,7 +37,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read before `--help`; ask it o
 - `qa/qa.mjs` — read-only live sweep → report.json — `--base <live-url>`
 - `qa/report-html.mjs` — report.json → report.html — `[--report stardust/qa/report.json]`
 - `replica/breakpoint-lint.mjs` — mobile-first `@media` (`#162`) — `[--target 600,900 --root . --dirs …]` | `--inventory <path…>`; exit 1 = a finding
-- `replica/cap-probe.mjs` — content caps — `<url…> [--write-design <f>]` | `<live> --against <build> [--design <f> --slug <s>]`; exit 2 = FAIL
+- `replica/cap-probe.mjs` — content caps — `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; `[--sizing <f>]`; exit 2 = FAIL
 - `replica/anchor.mjs` — section anchors — `<url> [--width 1440 --main <sel> --cache <json>]`
 - `replica/chrome-parity.mjs` — header/footer style parity — `<liveURL> <buildURL> [--width --live-cache <json>]`
 - `replica/crop-compare.mjs` — pixel diff, one band — `<a.png> <b.png> --height <px> [--y --y-b --threshold 2 --strip <out.png> [--c <c.png>]]`

@@ -3,8 +3,8 @@
  * skills/replica/scripts/cap-probe.mjs — the content-cap probe (#124): the page's container
  * sizing MODEL — which boxes stop growing, at what width, at which tier — measured on a page
  * (capture) or compared live vs build (compare). Shared by extract (records the model into
- * DESIGN.json), replica (the mandatory wide row of the pass bar) and deploy (qa-gate.mjs imports
- * probePage for its wide pass).
+ * stardust/replica/sizing.json), replica (the mandatory wide row of the pass bar) and deploy
+ * (qa-gate.mjs imports probePage for its wide pass).
  *
  * Why: both pixel gates run NARROWER than most caps — at 1440 a 1600 px article and a 1920 px
  * shell are both wider than the viewport, so a build that renders edge to edge at every width
@@ -29,8 +29,8 @@
  * by section order (never by DOM depth — EDS wrappers are full width by design).
  *
  * Usage:
- *   capture  node cap-probe.mjs <url> [<url>…] [--main <sel>] [--write-design <DESIGN.json>]
- *   compare  node cap-probe.mjs <live-url> --against <build-url> [--design <DESIGN.json>]
+ *   capture  node cap-probe.mjs <url> [<url>…] [--main <sel>] [--write-sizing] [--sizing <file>]
+ *   compare  node cap-probe.mjs <live-url> --against <build-url> [--sizing <file>]
  *                               [--slug <s> [--label <l>]] [--main <sel>] [--build-main <sel>]
  *     --width <px>           base width (default 1440)
  *     --probe-width <px>     PIN the probe width and skip derivation — evidence runs only (a probe
@@ -38,10 +38,12 @@
  *     --tolerance <px>       cap match tolerance in compare (default 20)
  *     --main <sel>           content root on the live side (default: main, else body)
  *     --build-main <sel>     content root on the build side (default: main)
- *     --design <file>        compare: read extensions.breakpoints.probeWidth (and containerMaxWidth)
- *                            so every skill probes at the width extract derived
- *     --write-design <file>  capture: merge the model into <file> extensions.breakpoints —
- *                            containerMaxWidth ("1600px" | null), probeWidth, caps[], modules[]
+ *     --sizing <file>        the sizing model (default stardust/replica/sizing.json). compare reads its
+ *                            probeWidth (and containerMaxWidth) so every skill probes at the width
+ *                            extract derived; no model there is an error (exit 1) unless --probe-width
+ *     --write-sizing         capture: write the model to --sizing — containerMaxWidth ("1600px" |
+ *                            null), probeWidth, shellMaxWidth, caps[], modules[], capRegister,
+ *                            capProvenance; other keys in the file (target) are kept
  *     --slug <s>             compare: evidence to stardust/replica/gates/<slug>-<probeWidth>/
  *                            cap-<label>.json (+ .txt), like the pixel rounds (--label default iter)
  *     --json / --out <file>  the JSON on stdout / written to <file>
@@ -59,7 +61,8 @@
  * `cap-probe: PASS|FAIL at <probeWidth> — <n> of <m> rows…`. A ✗ names the sizing rule to fix
  * (deploy Step 3 scaffold); never iterate pixels on it.
  *
- * Exit codes: 0 pass / measured, 2 compare FAIL, 1 a page failed to load or playwright missing,
+ * Exit codes: 0 pass / measured, 2 compare FAIL, 1 a page failed to load, playwright missing or no
+ * sizing model,
  * 3 bot challenge on the live side (escalate --headed), 125 usage. probePage and the pure
  * functions (classifyCaps, deriveProbeWidth, aggregateCaps, compareCaps, formatCapture,
  * formatCompare, parseArgs) are exported — the contract test runs them without a browser.
@@ -88,6 +91,11 @@ const EDGE = 8; // px: a box this close to the viewport is full width
 
 export class UsageError extends Error { constructor(msg) { super(msg); this.code = 125; } }
 
+const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!CONTRACTS) { console.error('cap-probe: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(125); }
+const { SIZING_FILE, SizingError, mergeSizing, readSizing } = await import(CONTRACTS.href);
+
 const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 async function loadLiveSession() {
@@ -98,7 +106,7 @@ async function loadLiveSession() {
 const splitList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
 
 export function parseArgs(argv) {
-  const o = { urls: [], against: null, width: BASE_WIDTH, probeWidth: null, tolerance: CAP_TOLERANCE, main: null, buildMain: 'main', design: null, writeDesign: null, slug: null, label: 'iter', json: false, out: null, timeoutMs: 30000, ua: null, consent: null, dismiss: [], headed: false, locale: null };
+  const o = { urls: [], against: null, width: BASE_WIDTH, probeWidth: null, tolerance: CAP_TOLERANCE, main: null, buildMain: 'main', sizing: SIZING_FILE, writeSizing: false, slug: null, label: 'iter', json: false, out: null, timeoutMs: 30000, ua: null, consent: null, dismiss: [], headed: false, locale: null };
   const need = (i, flag) => { if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new UsageError(`${flag} needs a value`); return argv[i + 1]; };
   const int = (v, flag) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw new UsageError(`${flag} must be a positive integer, got ${v}`); return n; };
   for (let i = 0; i < argv.length; i += 1) {
@@ -109,8 +117,9 @@ export function parseArgs(argv) {
     else if (a === '--tolerance') { o.tolerance = int(need(i, a), a); i += 1; }
     else if (a === '--main') { o.main = need(i, a); i += 1; }
     else if (a === '--build-main') { o.buildMain = need(i, a); i += 1; }
-    else if (a === '--design') { o.design = need(i, a); i += 1; }
-    else if (a === '--write-design') { o.writeDesign = need(i, a); i += 1; }
+    else if (a === '--sizing') { o.sizing = need(i, a); i += 1; }
+    else if (a === '--write-sizing') { o.writeSizing = true; }
+    else if (a === '--design' || a === '--write-design') { throw new UsageError(`${a} is gone: the sizing model moved out of DESIGN.json to ${SIZING_FILE} — use ${a === '--design' ? '--sizing <file>' : '--write-sizing [--sizing <file>]'}`); }
     else if (a === '--slug') { o.slug = need(i, a); i += 1; }
     else if (a === '--label') { o.label = need(i, a); i += 1; }
     else if (a === '--json') { o.json = true; }
@@ -126,7 +135,7 @@ export function parseArgs(argv) {
   }
   if (!o.urls.length) throw new UsageError('need <url> (see --help)');
   if (o.against && o.urls.length > 1) throw new UsageError('compare takes ONE live url and --against <build-url>');
-  if (o.against && o.writeDesign) throw new UsageError('--write-design is a capture flag; compare reads --design');
+  if (o.against && o.writeSizing) throw new UsageError('--write-sizing is a capture flag; compare reads --sizing');
   if (o.slug && !o.against) throw new UsageError('--slug records compare evidence; it needs --against');
   if (o.probeWidth && o.probeWidth <= o.width) throw new UsageError(`--probe-width must exceed the base width ${o.width}`);
   return o;
@@ -461,30 +470,14 @@ async function openAndProbe(browser, url, o, session, { rootSel, probeWidth }) {
   }
 }
 
-// DESIGN.json: read the persisted sizing model / merge the measured one into extensions.breakpoints.
-export function readDesignSizing(file) {
-  if (!file || !existsSync(file)) return null;
-  const bp = ((JSON.parse(readFileSync(file, 'utf8')) || {}).extensions || {}).breakpoints || {};
-  const cmw = parseFloat(bp.containerMaxWidth);
-  return { probeWidth: Number.isInteger(bp.probeWidth) ? bp.probeWidth : null, containerMaxWidth: Number.isFinite(cmw) ? cmw : null };
-}
-export function mergeDesign(text, aggregate, provenance) {
-  const data = JSON.parse(text);
-  data.extensions = data.extensions || {};
-  const bp = (data.extensions.breakpoints = data.extensions.breakpoints || {});
-  bp.containerMaxWidth = aggregate.containerMaxWidth;
-  bp.probeWidth = aggregate.probeWidth;
-  bp.shellMaxWidth = aggregate.shellMaxWidth === null ? null : `${aggregate.shellMaxWidth}px`;
-  bp.caps = aggregate.caps.map(({ kind, px, via, selector, pages }) => ({ kind, px, via, selector, pages }));
-  bp.modules = aggregate.modules;
-  bp.capRegister = aggregate.register;
-  bp.capProvenance = provenance;
-  const m = text.match(/^[{[]\r?\n([ \t]+)/);
-  return `${JSON.stringify(data, null, m ? m[1] : 2)}${text.endsWith('\n') ? '\n' : ''}`;
-}
-
+// The persisted model is read and written through the shared library (lib/sizing.mjs).
 async function main(argv) {
   const o = parseArgs(argv);
+  // compare: a pinned --probe-width needs no model; otherwise a missing model is an error, never a live-side guess.
+  let design = null;
+  if (o.against && !o.probeWidth) {
+    try { design = readSizing(o.sizing); } catch (e) { if (e instanceof SizingError) throw Object.assign(new Error(e.message), { code: 1 }); throw e; }
+  }
   const session = await loadLiveSession();
   const { loadPlaywright, openBrowser } = session;
   try { await loadPlaywright(); } catch (e) { throw Object.assign(new Error(e.message), { code: 1 }); }
@@ -493,15 +486,13 @@ async function main(argv) {
   let result; let code = 0;
   try {
     if (o.against) {
-      const design = readDesignSizing(o.design);
-      if (o.design && !design) console.error(`cap-probe: --design ${o.design} not found — deriving the probe width from the live side`);
-      const pinned = o.probeWidth || (design && design.probeWidth) || null;
+      const pinned = o.probeWidth || design.probeWidth;
       const live = await openAndProbe(browser, o.urls[0], o, session, { rootSel: o.main, probeWidth: pinned });
       const build = await openAndProbe(browser, o.against, o, session, { rootSel: o.buildMain, probeWidth: live.probeWidth });
       const compare = compareCaps(live, build, o.tolerance);
-      const probeNote = o.probeWidth ? 'pinned by --probe-width' : (design && design.probeWidth ? `from ${o.design}` : live.probeNote);
+      const probeNote = o.probeWidth ? 'pinned by --probe-width' : `from ${o.sizing}`;
       result = { _provenance: { ...provenance, urls: [o.urls[0], o.against], probeWidth: live.probeWidth, probeNote, tolerance: o.tolerance }, urls: [o.urls[0], o.against], probeNote, live, build, compare };
-      if (design && design.containerMaxWidth !== null && live.contentMaxWidth !== null && Math.abs(design.containerMaxWidth - live.contentMaxWidth) > o.tolerance) console.error(`cap-probe: DESIGN.json containerMaxWidth ${design.containerMaxWidth}px differs from the live content cap ${live.contentMaxWidth}px — re-run capture with --write-design`);
+      if (design && design.containerMaxWidth !== null && live.contentMaxWidth !== null && Math.abs(design.containerMaxWidth - live.contentMaxWidth) > o.tolerance) console.error(`cap-probe: ${o.sizing} containerMaxWidth ${design.containerMaxWidth}px differs from the live content cap ${live.contentMaxWidth}px — re-run capture with --write-sizing`);
       if (o.slug) {
         const dir = `stardust/replica/gates/${o.slug}-${live.probeWidth}`;
         mkdirSync(dir, { recursive: true });
@@ -520,11 +511,11 @@ async function main(argv) {
       }
       const aggregate = Object.keys(pages).length ? aggregateCaps(pages, o.tolerance) : null;
       result = { _provenance: { ...provenance, urls: o.urls, failed, pinned: o.probeWidth }, pages, aggregate };
-      if (o.writeDesign && aggregate) {
-        const text = existsSync(o.writeDesign) ? readFileSync(o.writeDesign, 'utf8') : '{}\n';
-        mkdirSync(dirname(resolvePath(o.writeDesign)), { recursive: true });
-        writeFileSync(o.writeDesign, mergeDesign(text, aggregate, { ...provenance, urls: Object.keys(pages) }));
-        console.error(`cap-probe: ${o.writeDesign} extensions.breakpoints ← containerMaxWidth ${aggregate.containerMaxWidth}, probeWidth ${aggregate.probeWidth}, ${aggregate.caps.length} caps, ${aggregate.modules.length} modules`);
+      if (o.writeSizing && aggregate) {
+        const text = existsSync(o.sizing) ? readFileSync(o.sizing, 'utf8') : null;
+        mkdirSync(dirname(resolvePath(o.sizing)), { recursive: true });
+        writeFileSync(o.sizing, mergeSizing(text, aggregate, { ...provenance, urls: Object.keys(pages) }));
+        console.error(`cap-probe: ${o.sizing} ← containerMaxWidth ${aggregate.containerMaxWidth}, probeWidth ${aggregate.probeWidth}, ${aggregate.caps.length} caps, ${aggregate.modules.length} modules`);
       }
       code = failed.length ? 1 : 0;
     }

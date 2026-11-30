@@ -7,7 +7,7 @@
 //   ai-readability      deploy's ai-readability.mjs on the preview's origin and path, --min 98: the page's code score, read
 //                       from the --json report
 //   qa-gate             deploy's qa-gate.mjs on the preview with the page's section schema (<dir>/eds-schema/<slug>.json,
-//                       deploy Step 2b) and the sizing model parity's cap-probe captured (<deployed>/design.json); run on
+//                       deploy Step 2b) and the sizing model parity's cap-probe captured (<deployed>/sizing.json); run on
 //                       the inputs there are, and a missing one makes the row a FAIL ("incomplete: ..."), never a pass
 //   by deploy           localize-links --check, davids-model-lint and block-roundtrip --ew run in deploy's own loop before the
 //                       push; recorded, never PASS or FAIL, never part of the verdict
@@ -188,11 +188,11 @@ async function readabilityRow({ preview, out, tools, env }) {
 
 // qa-gate runs on whatever inputs there are (its schema-free checks need neither). An input it is meant to read that is missing
 // makes the row a FAIL naming the step that writes it: the preview is not accepted on a partial run, and the fix is a step to run.
-async function qaRow({ preview, schema, design, out, tools, env }) {
+async function qaRow({ preview, schema, sizing, out, tools, env }) {
   const missing = [];
   const flags = [];
   if (existsSync(schema)) flags.push('--schema', schema); else missing.push(`no eds-schema/${basename(schema)} (run deploy Step 2b)`);
-  if (existsSync(design)) flags.push('--design', design); else missing.push('no design.json (run deployed-gate parity first)');
+  if (existsSync(sizing)) flags.push('--sizing', sizing); else { flags.push('--no-cap'); missing.push('no sizing.json (run deployed-gate parity first)'); }
   const incomplete = missing.length ? `incomplete: ${missing.join('; ')}` : null;
   const r = await callTool('qa-gate', tools.qa, [preview.url, ...flags], env);
   writeFileSync(join(out, 'qa-gate.txt'), r.stdout);
@@ -226,7 +226,7 @@ export async function runInherited({ dir, slug, preview, tools = null, env = pro
     tools: instruments,
     env: childEnv(env),
     schema: join(dir, 'eds-schema', `${slug}.json`),
-    design: join(deployed, 'design.json'),
+    sizing: join(deployed, 'sizing.json'),
   };
   const rows = [await plainRow(run), await readabilityRow(run), await qaRow(run), ...BY_DEPLOY.map((check) => row(check, 'by deploy', 'by deploy'))];
   const verdict = verdictOf(rows);

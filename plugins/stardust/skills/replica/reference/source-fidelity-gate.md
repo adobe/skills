@@ -216,8 +216,8 @@ line for any ad-hoc read.
    a build that renders edge to edge (recorded: live 1920 px shell + 1600 px
    article, build token declared and never applied) or a frozen fluid value
    passes them by construction. `node stardust/scripts/replica/cap-probe.mjs
-   "$LIVE" --against "$PROTO" --design DESIGN.json --slug <slug> --main
-   "<content-root>"` — one live navigation at DESIGN.json's `probeWidth`
+   "$LIVE" --against "$PROTO" --slug <slug> --main "<content-root>"` — one
+   live navigation at `stardust/replica/sizing.json`'s `probeWidth`
    (max(2560, largest cap × 1.25); a probe AT a cap's width cannot see it —
    never pin 1920). Pass = every live cap held within ±20 px at the same
    KIND (wrapper, then one module per top-level section — never by DOM depth,
@@ -249,7 +249,7 @@ ledger, and judge each against its own regime's precedent.
 
 ## Target breakpoints — shifted bands (#131)
 
-Only when `DESIGN.json` `extensions.breakpoints.target` is set (replica
+Only when `stardust/replica/sizing.json` `target` is set (replica
 `--target-breakpoints`); otherwise nothing here applies.
 
 - **Widths:** `--breakpoints` plus every target step, each a full pass

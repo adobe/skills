@@ -31,7 +31,7 @@ source-fidelity gate** against the live site before anything ships.
 - `--target-breakpoints <list>` — optional. Mobile-first `min-width` steps
   (e.g. `600,900,1200`) the delivered site switches layout at instead of the
   source's. Absent = source breakpoints kept, every target step below
-  skipped. Persisted in `DESIGN.json` `extensions.breakpoints.target`.
+  skipped. Persisted as `target` in `stardust/replica/sizing.json`.
 - `--register <file>` — optional. Inconsistency items to seed the register
   (Phase 2). Without it and without an audit the register is empty.
 - `--first-page <url|home>` — optional; hands-off `home`. The page a
@@ -141,9 +141,8 @@ CSS):
    (`../migrate/reference/content-preservation.md`): no rewording.
 3. **The source's CSS for what the spec cannot name** (states, media-query
    structure, tokens), read through `css-rules.mjs`. The container model is
-   measured (DESIGN.json `extensions.breakpoints`; a bounded entry runs
-   `cap-probe.mjs <live-url> --write-design stardust/current/DESIGN.json`
-   first). Any other live-vs-prototype box check goes through
+   measured (`stardust/replica/sizing.json`; a bounded entry runs
+   `cap-probe.mjs <live-url> --write-sizing` first). Any other live-vs-prototype box check goes through
    `measure.mjs --against`, never an authored probe.
 4. **`source-spec.mjs compare <spec> <prototype-url>` exits 0 at every
    width BEFORE the first gate round.**
@@ -185,8 +184,8 @@ node stardust/scripts/replica/run-bg.mjs start --name <slug>-360-iter1 -- \
 node stardust/scripts/replica/run-bg.mjs wait   # verdict lines; exit 75 = still going → wait again as the NEXT step
 # header and footer: style parity BEFORE any pixel round on them (exit 0 = quiet)
 node stardust/scripts/replica/chrome-parity.mjs "$LIVE" "$PROTO" --width 1440 --live-cache $G/chrome-live.json
-# content-cap row: once per archetype after the 1440 pass, at DESIGN.json's derived probeWidth
-node stardust/scripts/replica/cap-probe.mjs "$LIVE" --against "$PROTO" --design DESIGN.json --slug <slug> --main "<content-root>"
+# content-cap row: once per archetype after the 1440 pass, at the sizing model's derived probeWidth
+node stardust/scripts/replica/cap-probe.mjs "$LIVE" --against "$PROTO" --slug <slug> --main "<content-root>"
 # when the archetypes pass: the prototype table, one run per width — a prototype without a row is ungated
 node stardust/scripts/replica/gate-all.mjs --stage prototype --proto-base "$PROTO_BASE" --width 1440
 ```

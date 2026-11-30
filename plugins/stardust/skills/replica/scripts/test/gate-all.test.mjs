@@ -35,7 +35,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HINT, deadlineHint, PASS_FORMAT, localInputs, passKey, recordedPass, repeatGroups, unitsNote, unitsState, rosterOffsets, ROSTER_OFFSETS, BROWSER_BYTES, DISK_RESERVE, PAGE_BYTES_DEFAULT, budgetPeak, captureBytes, pickSample, preflight, prunedMeasurement, sampleSignals } from '../gate-all.mjs';
-import { BATCH, CHILD_FLAGS, DELIVERED, HOLD_DEFAULT, HOLD_DEFAULT_WHY, refHold, UNSTABLE, WIDE_DEFAULT, referenceOf, wideFlagged, wideLine, wideWidth, captureRecordOf, clipArgs, contentArgs, limiter, browserBudget, maxBrowsersOf, budgetLine, dropPassedCaptures, droppedPass, fontChecksSkipped, fontFails, fontsNotLoaded, unselected, referenceIgnoreNote, REFERENCE_IGNORES, givenFlags, inheritedOpts, formatSummary, isErrorRow, LEGACY_WAIVES, overrideScope, parseArgs, passThrough, hostOrigin, migratedPathOf, recordedProbes, recordRounds, selectPages, shotFonts, staleCapture, staleReason, holdMismatch, envHold, hintOf, stitchArgs, unitArgs, verdict } from '../gate-all.mjs';
+import { BATCH, CHILD_FLAGS, DELIVERED, HOLD_DEFAULT, HOLD_DEFAULT_WHY, refHold, UNSTABLE, referenceOf, wideFlagged, wideLine, wideWidth, captureRecordOf, clipArgs, contentArgs, limiter, browserBudget, maxBrowsersOf, budgetLine, dropPassedCaptures, droppedPass, fontChecksSkipped, fontFails, fontsNotLoaded, unselected, referenceIgnoreNote, REFERENCE_IGNORES, givenFlags, inheritedOpts, formatSummary, isErrorRow, LEGACY_WAIVES, overrideScope, parseArgs, passThrough, hostOrigin, migratedPathOf, recordedProbes, recordRounds, selectPages, shotFonts, staleCapture, staleReason, holdMismatch, envHold, hintOf, stitchArgs, unitArgs, verdict } from '../gate-all.mjs';
 
 // pixel-compare imports pngjs at module level (a project devDependency, absent in the plugin checkout):
 // import it lazily and skip its one check where it does not resolve, like the other browser/dep-bound tests.
@@ -1394,22 +1394,27 @@ check('formatSummary: the pixel cell is aligned % (unaligned %), an offsets colu
   const wide = formatSummary({ _provenance: { writtenAt: 'now', breakpoint: 2560, verdict: 'V', wide: true }, totals: { ...totals, overThreshold: 1 }, rows });
   assert.match(wide, /^# Wide report — all deployed pages \(a report, not a delivery criterion\), 2560px/); assert.match(wide, /over the threshold at this width: \*\*1 of 4\*\*/);
 });
-check('parseArgs: --offset-max, --live-origin (and GATE_REFERENCE=live), --wide → gates/wide-<w> at DESIGN.json\'s probeWidth else 2560, no content probe; an explicit --width wins', () => {
+check('parseArgs: --offset-max, --live-origin (and GATE_REFERENCE=live), --wide → gates/wide-<w> at the sizing model\'s probeWidth, no content probe; an explicit --width wins; no model is exit 1, never 2560', () => {
   const d = parseArgs(['node', 'x']);
-  assert.deepEqual([d.offsetMax, d.liveOrigin, d.wide], [null, process.env.GATE_REFERENCE === 'live', false]);
+  assert.deepEqual([d.offsetMax, d.liveOrigin, d.wide, d.sizing], [null, process.env.GATE_REFERENCE === 'live', false, 'stardust/replica/sizing.json']);
   const o = parseArgs(['node', 'x', '--offset-max', '20', '--live-origin']);
   assert.deepEqual([o.offsetMax, o.liveOrigin], [20, true]);
-  const tmp = mkdtempSync(join(tmpdir(), 'gate-all-design-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'gate-all-sizing-'));
   try {
-    assert.equal(wideWidth(join(tmp, 'DESIGN.json')), WIDE_DEFAULT); assert.equal(WIDE_DEFAULT, 2560);
-    writeFileSync(join(tmp, 'DESIGN.json'), JSON.stringify({ extensions: { breakpoints: { probeWidth: 1920 } } }));
-    assert.equal(wideWidth(join(tmp, 'DESIGN.json')), 1920);
-    const w = parseArgs(['node', 'x', '--wide', '--design', join(tmp, 'DESIGN.json')]);
+    const f = join(tmp, 'sizing.json');
+    assert.throws(() => wideWidth(f), /no sizing model at .* --write-sizing/);
+    writeFileSync(f, JSON.stringify({ probeWidth: 1920 }));
+    assert.equal(wideWidth(f), 1920);
+    const w = parseArgs(['node', 'x', '--wide', '--sizing', f]);
     assert.deepEqual([w.wide, w.width, w.out, w.content, w.clip, w.stage], [true, 1920, 'stardust/replica/gates/wide-1920', false, true, 'published']);
-    writeFileSync(join(tmp, 'DESIGN.json'), JSON.stringify({ extensions: { breakpoints: { probeWidth: null } } }));
-    assert.equal(parseArgs(['node', 'x', '--wide', '--design', join(tmp, 'DESIGN.json')]).out, 'stardust/replica/gates/wide-2560');
-    assert.equal(parseArgs(['node', 'x', '--wide', '--width', '3000', '--design', join(tmp, 'DESIGN.json')]).out, 'stardust/replica/gates/wide-3000');
-    assert.equal(parseArgs(['node', 'x', '--wide', '--stage', 'prototype', '--design', join(tmp, 'nope.json')]).out, 'stardust/replica/gates/wide-2560');
+    assert.equal(parseArgs(['node', 'x', '--wide', '--width', '3000', '--sizing', join(tmp, 'nope.json')]).out, 'stardust/replica/gates/wide-3000');
+    writeFileSync(f, JSON.stringify({ probeWidth: null }));
+    assert.throws(() => wideWidth(f), /has no probeWidth/);
+    const r = spawnSync(process.execPath, [SCRIPT, '--wide'], { cwd: tmp, encoding: 'utf8', timeout: 30000 });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /gate-all: --wide: no sizing model at stardust\/replica\/sizing\.json — run cap-probe\.mjs <archetype-url>… --write-sizing first/);
+    const old = spawnSync(process.execPath, [SCRIPT, '--wide', '--design', 'DESIGN.json'], { cwd: tmp, encoding: 'utf8', timeout: 30000 });
+    assert.equal(old.status, 1); assert.match(old.stderr, /--design is gone/);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });
 check('referenceOf: what the origin meta keeps of a frozen reference — noise floor, self-varying rows, mask; a baseline frozen by stitch-shot has no measured floor', () => {
@@ -1557,7 +1562,9 @@ check('reference: --recapture-origin re-freezes where the reference lives (the a
 });
 check('--wide: a report table at the wide width — gates/wide-<w>/summary.{json,md}, the same rows, exit 0 whatever they say, the pages over the threshold counted, no round recorded, the delivery table untouched', () => {
   const { root, gateAll, shots, tableOf, compares, done } = sandbox(['good', 'bad']);
+  const sizing = (w) => { mkdirSync(join(root, 'stardust/replica'), { recursive: true }); writeFileSync(join(root, 'stardust/replica/sizing.json'), JSON.stringify({ probeWidth: w })); };
   try {
+    sizing(2560);
     let r = gateAll(['--wide'], { ...REF });
     assert.equal(r.status, 0, r.stderr);
     const t = tableOf('wide-2560');
@@ -1571,9 +1578,9 @@ check('--wide: a report table at the wide width — gates/wide-<w>/summary.{json
     assert.equal(tableOf('all-1440'), null, 'the delivery table is not written'); assert.equal(tableOf('all-2560'), null);
     assert.equal(existsSync(join(root, 'stardust/replica/gates/bad-2560/rounds.json')), false, 'a report records no round');
     assert.ok(compares().bad.includes('--offset-max'));
-    writeFileSync(join(root, 'DESIGN.json'), JSON.stringify({ extensions: { breakpoints: { probeWidth: 1920 } } }));
+    sizing(1920);
     r = gateAll(['--wide'], { ...REF });
-    assert.equal(r.status, 0, r.stderr); assert.equal(tableOf('wide-1920').totals.overThreshold, 1, 'DESIGN.json\'s probeWidth is the wide width');
+    assert.equal(r.status, 0, r.stderr); assert.equal(tableOf('wide-1920').totals.overThreshold, 1, 'the sizing model\'s probeWidth is the wide width');
   } finally { done(); }
 });
 check('wideFlagged / wideLine: the pages over the threshold (aligned %) or off in height, worst height first; no flagged page → no line; a long list is cut', () => {
@@ -1589,6 +1596,7 @@ check('--wide composes with --skip-existing, --only, --eds-host and the overlay 
   const { root, gateAll, shots, spawned, tableOf, files, done } = sandbox(['good', 'bad', 'tall']);
   try {
     copyFileSync(join(HERE, '..', 'rounds.mjs'), join(root, 'stardust/scripts/replica/rounds.mjs')); // the real ledger: "no round" is measured
+    mkdirSync(join(root, 'stardust/replica'), { recursive: true }); writeFileSync(join(root, 'stardust/replica/sizing.json'), JSON.stringify({ probeWidth: 2560 }));
     const FLAGS = ['--wide', '--skip-existing', '--eds-host', 'preview.example', '--consent', '#ok', '--dismiss', '.promo-close', '--locale', 'en-GB'];
     const env = { ...REF, STUB_PX: JSON.stringify({ tall: { pct: 2, heightDelta: -765 } }) };
     const LINE = 'wide 2560px: 2 page(s) over 10% or off in height — tall 2% Δh -765px, bad 30% Δh 0px';

@@ -396,15 +396,15 @@ cite each from its `sources[]` (`url`, `selector`, `prop`); the
 per-page detail sits under `pages[url][width]`.
 
 **Content-cap model — run the shipped probe; author no lift (#124).**
-`node stardust/scripts/replica/cap-probe.mjs <archetype-url>… --write-design
-stardust/current/DESIGN.json` (replica's script; it needs the master skill's scripts copied too)
+`node stardust/scripts/replica/cap-probe.mjs <archetype-url>… --write-sizing`
+(replica's script; it needs the master skill's scripts copied too)
 renders each archetype at 1440 and at a DERIVED wide width —
 max(2560, largest cap × 1.25); a probe AT a cap's width cannot see it — and
 records every box that stops growing (kind `shell` / `content` / `module`,
-px, authored via, tier) into `extensions.breakpoints`: `containerMaxWidth`
+px, authored via, tier) into `stardust/replica/sizing.json`: `containerMaxWidth`
 (the `--max-width` source; null when fluid), `probeWidth`, `caps[]`,
 `modules[]`. One navigation per archetype after the census (never beside
-it), once DESIGN.json is authored (it merges). A cap on the shell or
+it). A cap on the shell or
 on every archetype is design intent whatever its value; `capRegister` lists
 single-module or archetype-divergent caps for the inconsistency register.
 The cap model never records layout breakpoints: a redesign target keeps its own two;

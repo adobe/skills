@@ -188,7 +188,7 @@ same trap applies to DOM: a 1440 layout OUTCOME (a button row wrapped 3+1)
 captured instead of the layout MODEL (one wrapping flex row).
 
 - **Read the measured cap model first (#124), then lift widths AND heights
-  at two widths.** DESIGN.json `extensions.breakpoints` (extract's
+  at two widths.** `stardust/replica/sizing.json` (extract's
   `cap-probe.mjs` run) lists every cap origin: `caps[]` by kind (`shell` /
   `content` / `module`, px, authored via), `modules[]` (capped or full-bleed
   per section), `containerMaxWidth`, the derived `probeWidth`. Encode a
