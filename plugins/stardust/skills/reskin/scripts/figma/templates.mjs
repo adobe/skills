@@ -118,14 +118,16 @@ export function findTemplates({ file, nodes, shots = {} } = {}) {
       const root = nodes?.nodes?.[shallow.id]?.document || shallow;
       const rb = box(root);
       if (!rb) continue;
-      const visit = (n, container, depth) => {
+      // ancestor: the nearest enclosing node whose name has words (not "Frame 17"), name evidence for a misnamed frame.
+      const visit = (n, container, ancestor, depth) => {
         if (!visible(n) || !box(n) || depth > MAX_DEPTH) return;
         const a = anatomy(n, maps);
-        if (a) { found.push({ n, a, container, page: pageRef, root, rb }); return; }
+        if (a) { found.push({ n, a, container, ancestor, page: pageRef, root, rb }); return; }
         if (!CONTAINERS.has(n.type)) return;
-        for (const c of n.children || []) visit(c, { node: n.id, name: n.name }, depth + 1);
+        const here = { node: n.id, name: n.name };
+        for (const c of n.children || []) visit(c, here, nameTokens(n.name).length ? here : ancestor, depth + 1);
       };
-      visit(root, null, 0);
+      visit(root, null, null, 0);
     }
   }
 
@@ -157,6 +159,7 @@ export function findTemplates({ file, nodes, shots = {} } = {}) {
       label: generic && d.container ? d.container.name : d.n.name,
       page: d.page,
       container: d.container,
+      ancestor: d.ancestor,
       desktop: view(d),
       mobile: m ? view(m) : null,
       header: d.a.header,
@@ -252,13 +255,13 @@ const wordMatch = (a, b) => a === b || groupsOf(a).some((g) => groupsOf(b).inclu
 const matched = (from, to) => (from.length ? from.filter((w) => to.some((x) => wordMatch(w, x))).length / from.length : 0);
 
 // name: how much of the type word is in the template's names, averaged with how much of the template's
-// names the type and its archetype's slug and path support.
+// names the type and its archetype's slug and path support. Its named ancestor only ever raises it.
 export function nameScore({ type, words = [] }, template) {
   const t = nameTokens(type);
   const p = nameTokens(type, words);
-  const l = nameTokens(template.label, template.name, template.container?.name);
-  if (!t.length || !l.length) return 0;
-  return (matched(t, l) + matched(l, p)) / 2;
+  const score = (l) => (t.length && l.length ? (matched(t, l) + matched(l, p)) / 2 : 0);
+  const own = nameTokens(template.label, template.name, template.container?.name);
+  return Math.max(score(own), score(nameTokens(own, template.ancestor?.name)));
 }
 export function jaccard(a, b) {
   const A = new Set(a); const B = new Set(b);

@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bindTemplates, buildBinding, findTemplates, kindOf, lcsRatio, moduleIndex, nameStem, resolveModule, slotKind, THRESHOLD, WEIGHTS } from '../figma/templates.mjs';
+import { bindTemplates, buildBinding, findTemplates, kindOf, lcsRatio, moduleIndex, nameScore, nameStem, resolveModule, slotKind, THRESHOLD, WEIGHTS } from '../figma/templates.mjs';
 import { pageScore, sectionRect } from '../figma-gate/page-match.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -109,6 +109,21 @@ check('header and footer by shape: a top band with a logo, a full-width band end
 });
 check('a frame without a header and a footer, and a lone mobile frame, are not templates; document order', () => {
   assert.deepEqual(TEMPLATES.map((t) => t.id), ['12:0', '15:0']);
+});
+check('a template\'s named ancestor lends it its name', () => {
+  const page = node('31:0', 'Page: Login', 'FRAME', [0, 0, 1440, 2000], [
+    node('31:1', 'Header', 'FRAME', [0, 0, 1440, 80]),
+    node('31:2', 'Body copy', 'FRAME', [0, 80, 1440, 1600]),
+    node('31:3', 'Footer', 'FRAME', [0, 1680, 1440, 320]),
+  ]);
+  const wrapper = node('30:1', 'Frame 17', 'FRAME', [0, 0, 2000, 2200], [page, node('30:2', 'Sticky', 'FRAME', [1500, 0, 300, 300])]);
+  const root = node('30:0', 'Product Overview', 'SECTION', [0, 0, 2400, 2400], [wrapper]);
+  const [tpl] = findTemplates({ file: { document: { children: [{ id: '0:2', name: 'P', type: 'CANVAS', children: [root] }] } } });
+  assert.equal(tpl.id, '31:0');
+  assert.equal(tpl.ancestor.name, 'Product Overview');
+  const bare = { ...tpl };
+  delete bare.ancestor;
+  assert.ok(nameScore({ type: 'product' }, tpl) > nameScore({ type: 'product' }, bare), `${nameScore({ type: 'product' }, tpl)}`);
 });
 check('nameStem drops viewport words', () => {
   assert.equal(nameStem('Product – Desktop 1440'), 'product');
