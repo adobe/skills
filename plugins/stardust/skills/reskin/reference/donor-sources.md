@@ -204,10 +204,11 @@ API: no browser, no crawl, no MCP server. The token is `FIGMA_TOKEN`
    `donor-modules.md`, `canon-source/DESIGN.{md,json}` and
    `_brand-extraction.json`. Re-run after any rules change.
 5. `figma-donor.mjs stamp` — `state.json.designSource`, nothing else.
-6. After Phase 2, `figma-donor.mjs templates` — offline: binds each page
-   type to the page template it fits (`canon-source/templates.json`,
-   detected from the whole file) → `reskin/template-binding.json`.
-   Rules: `reference/templates.md`.
+6. After Phase 3's first mapping pass, `figma-donor.mjs templates` —
+   offline: binds each page type to the page template it fits
+   (`canon-source/templates.json`, detected from the whole file, scored
+   on the modules `reskin/mapping.json` maps it to) →
+   `reskin/template-binding.json`. Rules: `reference/templates.md`.
 7. After Phase 4, `figma-gate.mjs` checks the page against this capture
    (`reference/gates.md` § (d)); it reads `.work/reskin/figma/`, so
    keep it, and the rules' `weightMap` and `familyEquivalence` apply to

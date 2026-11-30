@@ -9,19 +9,24 @@ section approach (each source section onto its closest module).
 
 `figma-donor.mjs capture` writes `canon-source/templates.json`: every
 full-page frame in the file, wherever it is nested, with its paired
-mobile frame and its sections in order. After Phase 2 (the content
-models exist), run:
+mobile frame and its sections in order. After the first mapping pass
+(each archetype has its `reskin/mapping.json` entry), run:
 
 ```bash
 node stardust/scripts/reskin/figma-donor.mjs templates
 ```
 
 It binds each page type in `state.json` to the template it fits best and
-writes `reskin/template-binding.json`: score = 0.4 name + 0.3 section
-kinds + 0.3 section order, against the type's archetype content model. A
-type below 0.5 binds `null` and keeps the section approach; so does
-every type when the file has no templates. No user input: never ask
-which template a type uses. Several types may share a template.
+writes `reskin/template-binding.json`. With `curation-rules.json` and the
+archetype's mapping entry, score = 0.2 name + 0.4 modules (the kit
+modules the archetype maps to against those the template holds, a
+variant counted as its base) + 0.4 order; otherwise score = 0.4 name +
+0.3 section kinds + 0.3 order, against the archetype's content model. A
+type below 0.5 binds `null` and keeps the section approach; when the file
+has templates, its page gate is `needs-review`. With no templates every
+type keeps the section approach. No user input: never ask which template
+a type uses. Several types may share a template. Then fit each bound
+type's mapping to its template (below).
 
 ## Map a templated page
 
@@ -51,7 +56,8 @@ which template a type uses. Several types may share a template.
 page against the bound template: 0.6 structure (template sections
 present, in order) + 0.4 visual (each matched section against the
 template's at desktop and mobile). **Pass is 0.80.** A type with no
-template is `SKIP`. Below 0.80, fix the mapping it names (`missing:`,
+template is `SKIP`, or `needs-review` (a FAIL) when the file has templates
+and none fit it. Below 0.80, fix the mapping it names (`missing:`,
 `order:`) within the two fix iterations; then it is a `figma.page`
 residual like any (d) failure (`reference/gates.md` § Fallback ladder).
 Every page is gated, siblings included (`reference/handoff.md` §

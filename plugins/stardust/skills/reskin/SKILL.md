@@ -204,8 +204,8 @@ Gates before any rendering:
 Composite source sections (one wrapper div holding two logical
 regions) are split into atomic slots in the brief — section ≠ slot.
 
-**Figma donor:** run `figma-donor.mjs templates` first; a type bound
-to a page template maps onto it (`reference/templates.md`).
+**Figma donor:** map first, then run `figma-donor.mjs templates`; a
+bound type fits its template (`reference/templates.md`).
 
 Then write `stardust/reskin/mapping.json`, the same decisions in the
 shape the renderer reads (`reference/mapping-json.md`);

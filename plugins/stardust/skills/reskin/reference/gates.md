@@ -631,10 +631,13 @@ each step renders the new mapping and re-runs every gate. A step is not a
 fix iteration.
 
 - A section whose module fits its content (`mapping-brief.md` § Content
-  fit) but still fails (d) `figma.geometry` or `figma.ramp` after its two
-  fix iterations **keeps its module**: record a fallback residual (below)
-  naming each slot and what still misses. Its layout may differ from the
-  source's to fit the content.
+  fit) but still fails (d) `figma.ramp` after its two fix iterations
+  **keeps its module**: record a fallback residual (below) naming each
+  slot and what still misses.
+- A fitting module that still fails (d) `figma.geometry` after its two
+  fix iterations takes no fallback: record a `needs-owner` residual. The
+  page is held for its owner; a shape the kit cannot reach is not shipped
+  as passing.
 - A section failing `figma.join`, or whose content fits no part of its
   module (every text part `absent`), is remapped:
 
@@ -667,13 +670,12 @@ What no section remap fixes takes a recorded fallback,
 `reskin-ledger.mjs residual <slug> --gate <g> --cause "…" --verdict fallback --note "<what was used>"`
 (hands-off only; the script refuses any other gate):
 
-- **`figma.geometry`**: the fitting module is kept; the note names each
-  slot and the entries that still miss after two fix iterations.
 - **`figma.ramp`** on a `:root` token or a font: that one token takes
   the source page's computed value; the note names the token and both values.
-- **`figma.page`**: sections that cannot follow the template keep the
-  section approach; the note names the missing and out-of-order
-  template sections.
+- **`figma.page`**: sections that cannot follow the template, or a page
+  whose type no template fits (`needs-review`), keep the section
+  approach; the note names the missing and out-of-order template
+  sections, or the best candidate and its score.
 - **`exact`**: the section carries the source's text verbatim, never
   donor or filler copy.
 - **`step10`**: re-run `step10` once after a fix; if it still fails or
