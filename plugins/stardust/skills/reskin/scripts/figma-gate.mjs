@@ -169,7 +169,9 @@ page     The page-match gate, blocking: when the page's type is bound to a Figma
          match it at 80% or more. The type is --type, else <dir>/state.json pages[] entry for the slug (type); the
          binding is <dir>/reskin/template-binding.json types.<type>.template. No binding file, no type, or a type
          bound to null prints "page SKIP: <type> has no bound template (section approach)", writes page.json
-         { page, type, skipped: true, reason } and exits 0. Opens the page at the template's desktop frame width
+         { page, type, skipped: true, reason } and exits 0. A type the binding lists but binds to null while the
+         file has templates prints "page REVIEW: no template fit <type> (best <label> <score>)" (types.<type>
+         .candidates[0]), adds review to page.json and exits 1. Opens the page at the template's desktop frame width
          (1440 by default) and reads its top-level main section[data-slot] in order (data-module,
          data-template-section); on --target preview the join's sections (drift: exit 1). A page section pairs with a
          template section (templates.<id>.sections, header and footer excluded) by mapping.json
@@ -195,7 +197,8 @@ page     The page-match gate, blocking: when the page's type is bound to a Figma
 all      The whole run: join, page, geometry, ramp, pixel, register. The page is joined and the checks file
          validated once, and every step works from that result. The page step runs only when
          <dir>/reskin/template-binding.json exists (with none it prints its SKIP line and stays out of the summary
-         and the fragment); a type it leaves unbound is "n/a: <reason>". First it deletes the previous page.json, geometry.json,
+         and the fragment); a type it leaves unbound is "n/a: <reason>", or "needs-review: <why>" when the file has
+         templates and none fit the type. First it deletes the previous page.json, geometry.json,
          ramp.json, pixel.json, register.json, register.md, summary.json, floor-problems.txt and the per-width
          ramp files (ramp-spec.<w>.json, ramp.<w>.md, ramp.<w>.json) of its own regime's directory, so a drifted
          or crashed run never feeds stale files to the register or the summary. A join drift ends in exit 1 with geometry, ramp
@@ -216,7 +219,7 @@ all      The whole run: join, page, geometry, ramp, pixel, register. The page is
          --target preview its regime is "preview" and it goes to pages.<slug>.gates.deployed.figma, and the recorded
          invocation names --target preview and --reskin:
            { regime, figmaVersion, join: PASS | FAIL, page?: "PASS 86% vs <label>" | "FAIL 71% vs <label>" | "n/a: <why>"
-             (only with a binding file), geometry: "PASS n/n" | "FAIL k/n", ramp (the same over
+             | "needs-review: <why>" (only with a binding file), geometry: "PASS n/n" | "FAIL k/n", ramp (the same over
              asserted results, " (k unasserted)" / " (j unserved)" appended), pixel: "<slot> <pct>%, <slot> n/a: <why>, ...",
              register: the counts line, coverage: "text styles <covered>/<total> · widths <w1>,<w2> · waived <n>"
              (over every module section; a section skip counts as a waiver), literals: <token literals outside :root>,
@@ -531,7 +534,8 @@ async function pixelStep({ dir, opts, log, UsageError, ready: given }) {
 }
 
 // The page-match gate (figma-gate/page-match.mjs). A skip (no binding file, an unbound type) writes page.json
-// { skipped: true, reason } and exits 0. On --target preview the page sections are the join's (`all` hands it over as ready).
+// { skipped: true, reason } and exits 0; a type the binding lists but no template of the file fits adds review and
+// exits 1. On --target preview the page sections are the join's (`all` hands it over as ready).
 async function pageStep({ dir, opts, log, UsageError, ready: given }) {
   if (!opts.page) throw new UsageError('page needs --page <slug>');
   if (!opts.url) throw new UsageError('page needs --url <url|file>: the page to match');
@@ -549,10 +553,10 @@ async function pageStep({ dir, opts, log, UsageError, ready: given }) {
   const type = opts.type ?? entry?.type ?? null;
   const bound = binding ? pm.resolveBinding(binding, type, opts.page) : { skip: `${type ?? opts.page} has no bound template (section approach)` };
   if (bound.skip) {
-    const result = { page: opts.page, type, skipped: true, reason: bound.skip };
+    const result = { page: opts.page, type, skipped: true, reason: bound.skip, ...(bound.review ? { review: bound.review } : {}) };
     writeJson(join(out, 'page.json'), result);
     for (const l of pm.pageLines(result)) log(l);
-    return 0;
+    return bound.review ? 1 : 0;
   }
   let joined = null;
   let target = given?.target;
@@ -732,8 +736,9 @@ async function allStep({ dir, opts, env, log, warn, UsageError, steps }) {
   const joinStoppedPrefix = `ERROR (exit ${recorded.join.exit})`;
   const runnable = ready && !ready.drift;
   // The page-match gate, when the project binds page types to Figma templates (template-binding.json): a page whose
-  // type is unbound records n/a. With no binding file it still writes page.json (skipped) but stays out of the
-  // summary and the fragment. A preview measures the joined sections, so drift stops it there.
+  // type is unbound records n/a, or needs-review when the file has templates and none fit. With no binding file it
+  // still writes page.json (skipped) but stays out of the summary and the fragment. A preview measures the joined
+  // sections, so drift stops it there.
   const bindingFile = existsSync(join(dir, 'reskin', 'template-binding.json'));
   if (!bindingFile) await steps.page({ dir, opts, env, log, warn, UsageError, ready });
   else if (ready && (runnable || regime !== 'preview')) {

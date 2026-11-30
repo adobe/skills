@@ -393,7 +393,8 @@ sections present and in order; a slot pairs by `templateSection`, then
 module, then kind) + 0.4 visual (each paired section against its crop of
 the template at desktop and mobile; none without a template image).
 Unpaired slots are extras, unscored, under their own B0–B3. An unbound
-type is `SKIP`. Output: `.work/reskin/gates/<slug>/figma/page.json`.
+type is `SKIP`; when the file has templates and none fit the type, it is
+`needs-review` (a FAIL). Output: `.work/reskin/gates/<slug>/figma/page.json`.
 Rules: `reference/templates.md`.
 
 **Module type comes from Figma, never from tag tokens.** Once the checks

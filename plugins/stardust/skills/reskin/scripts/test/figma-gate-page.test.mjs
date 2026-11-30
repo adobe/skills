@@ -114,7 +114,12 @@ check('resolveBinding, templateSectionsOf, moduleKinds', () => {
   const binding = { types: { product: { template: '1:2' }, article: { template: null } }, templates: { '1:2': { label: 'Product', desktop: { width: 1440 }, sections: T } } };
   assert.equal(resolveBinding(binding, 'product', 'p').id, '1:2');
   assert.match(resolveBinding(binding, 'article', 'p').skip, /^article has no bound template \(section approach\)$/);
+  assert.equal(resolveBinding(binding, 'article', 'p').review, 'no template fit article');
+  const fit = { ...binding, types: { products: { template: null, candidates: [{ template: '1:2', label: 'Product', score: 0.43 }] } } };
+  assert.equal(resolveBinding(fit, 'products', 'p').review, 'no template fit products (best Product 0.43)');
+  assert.equal(resolveBinding({ ...fit, templates: {} }, 'products', 'p').review, undefined, 'no templates in the file: nothing to review');
   assert.match(resolveBinding(binding, 'news', 'p').skip, /^news has no bound template/);
+  assert.equal(resolveBinding(binding, 'news', 'p').review, undefined, 'a type the binding does not list');
   assert.match(resolveBinding(binding, null, 'p').skip, /^p has no page type/);
   assert.throws(() => resolveBinding({ types: { x: { template: '9:9' } }, templates: {} }, 'x', 'p'), /binds x to 9:9/);
   const pins = templateSectionsOf({ pages: { p: { slots: { s01: { templateSection: '1:6' }, s02: { module: 'M1' } } } } }, 'p');
@@ -142,6 +147,9 @@ check('pageLines and pageFragment: the verdict line, missing, extra and order li
   assert.equal(pageLines({ ...r, pass: true, score: 0.86, visual: { score: 0.8 }, missing: [], extras: [], structure: { ...r.structure, order: 1, structure: 0.9 } })[0], 'page PASS 86% vs Product (structure 90%, visual 80%)');
   assert.deepEqual(pageLines({ skipped: true, reason: 'article has no bound template (section approach)' }), ['page SKIP: article has no bound template (section approach)']);
   assert.equal(pageFragment({ skipped: true, reason: 'why' }), 'n/a: why');
+  const review = { skipped: true, reason: 'products has no bound template (section approach)', review: 'no template fit products (best Product 0.43)' };
+  assert.deepEqual(pageLines(review), ['page REVIEW: no template fit products (best Product 0.43)']);
+  assert.equal(pageFragment(review), 'needs-review: no template fit products (best Product 0.43)');
 });
 
 // ---- the CLI ----
@@ -193,13 +201,25 @@ check('page SKIP: no binding file, an unbound type (state.json), a type the bind
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), 'page SKIP: product has no bound template (section approach)');
   assert.deepEqual(pageJson(none), { page: 'home', type: 'product', skipped: true, reason: 'product has no bound template (section approach)' });
-  const unbound = project({ binding: binding(), state: { pages: [{ slug: 'home', type: 'article' }] } });
+  const unbound = project({ binding: { ...binding(), templates: {} }, state: { pages: [{ slug: 'home', type: 'article' }] } });
   const u = run(['page', '--page', 'home', '--url', 'x.html', '--dir', unbound.dir], unbound.root);
   assert.equal(u.status, 0, u.stderr);
   assert.equal(u.stdout.trim(), 'page SKIP: article has no bound template (section approach)');
   assert.equal(pageJson(unbound).skipped, true);
+  assert.match(pageFragment(pageJson(unbound)), /^n\/a: /, 'an unbound type with no templates in the file stays n/a');
   const typed = run(['page', '--page', 'home', '--url', 'x.html', '--type', 'news', '--dir', unbound.dir], unbound.root);
   assert.match(typed.stdout, /^page SKIP: news has no bound template/);
+});
+
+check('page: an unbound type in a file with templates needs review; exit 1, page.json keeps the review', () => {
+  const b = binding();
+  b.types.products = { template: null, candidates: [{ template: '1:2', label: 'Product', score: 0.43 }] };
+  const p = project({ binding: b, state: { pages: [{ slug: 'home', type: 'products' }] } });
+  const r = run(['page', '--page', 'home', '--url', 'x.html', '--dir', p.dir], p.root);
+  assert.equal(r.status, 1, r.stderr);
+  assert.equal(r.stdout.trim(), 'page REVIEW: no template fit products (best Product 0.43)');
+  assert.equal(pageJson(p).review, 'no template fit products (best Product 0.43)');
+  assert.equal(pageFragment(pageJson(p)), 'needs-review: no template fit products (best Product 0.43)');
 });
 
 let playwrightOk = false;
@@ -237,7 +257,7 @@ if (playwrightOk) {
     assert.match(lines.at(-1), /^ {2}order: 1\/2 matched sections in template order \(page: s01→Features, s02→Hero\)$/);
   });
 
-  await acheck('all: page after join; with no binding file it stays out of steps and the fragment; bound, it gates; unbound, n/a', async () => {
+  await acheck('all: page after join; with no binding file it stays out of steps and the fragment; bound, it gates; unbound, needs-review or n/a', async () => {
     const { main } = await import('../figma-gate.mjs');
     const { makeProject } = await import('./fixtures/figma-gate/setup.mjs');
     const stub = { geometry: async () => 0, ramp: async () => 0, pixel: async () => 0, register: async () => 0 };
@@ -271,8 +291,13 @@ if (playwrightOk) {
     assert.ok(failing.out.some((l) => l === '  missing: Contact (form)'));
 
     const unbound = await allOf(p, ['--type', 'article']);
-    assert.equal(unbound.code, 0);
-    assert.equal(unbound.s.ledgerFragment.page, 'n/a: article has no bound template (section approach)');
+    assert.equal(unbound.code, 1, unbound.out.join('\n'));
+    assert.equal(unbound.s.ledgerFragment.page, 'needs-review: no template fit article');
+
+    writeFileSync(join(p.dir, 'reskin', 'template-binding.json'), JSON.stringify({ ...binding(sections), templates: {} }));
+    const none = await allOf(p, ['--type', 'article']);
+    assert.equal(none.code, 0, none.out.join('\n'));
+    assert.equal(none.s.ledgerFragment.page, 'n/a: article has no bound template (section approach)');
   });
 
   if (pngOk) {

@@ -118,7 +118,7 @@ export function fragmentVerdict(v) {
   if (s == null) return 'NOT-RUN';
   if (/^(PASS|ADVISORY|n\/a)/i.test(s)) return 'PASS';
   if (/^NOT CHECKED/i.test(s)) return 'NOT-CHECKED';
-  if (/^FAIL/i.test(s)) return 'FAIL';
+  if (/^(FAIL|needs-review)/i.test(s)) return 'FAIL';
   if (/^(not run|CRASH|ERROR|CHALLENGE)/i.test(s)) return 'NOT-RUN';
   return 'UNKNOWN';
 }

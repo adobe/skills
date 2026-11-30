@@ -157,6 +157,10 @@ check('owner-only gates: an accepted residual covers figma/exact/step10/chrome o
   assert.equal(gatesOk(paged('FAIL 71% vs Product'), fb('figma.page')), true, 'a fallback covers figma.page');
   assert.equal(gatesOk(paged('FAIL 71% vs Product'), [{ gate: 'figma.page', verdict: 'accepted', by: 'hands-off' }]), false, 'an agent never accepts figma.page');
   assert.equal(gatesOk(paged('n/a: Article has no bound template (section approach)'), []), true, 'an unbound type passes');
+  const review = 'needs-review: no template fit products (best Product 0.43)';
+  assert.equal(fragmentVerdict(review), 'FAIL');
+  assert.equal(gatesOk(paged(review), []), false, 'a type no template fits is reviewed, not passed');
+  assert.equal(gatesOk(paged(review), fb('figma.page')), true, 'a hands-off fallback keeps the section approach');
   assert.ok(ownerOnly('figma.page'));
   assert.ok(gateVerdicts(paged('PASS 86% vs Product')).some((v) => v.gate === 'figma.page' && v.verdict === 'PASS'));
   assert.ok(!gateVerdicts({ figma: { join: 'PASS', geometry: 'PASS', ramp: 'PASS' } }).some((v) => v.gate === 'figma.page'), 'a fragment without page has no figma.page row');

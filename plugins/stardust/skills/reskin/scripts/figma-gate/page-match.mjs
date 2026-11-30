@@ -121,12 +121,19 @@ export function sectionRect(frame, section, png) {
   return x >= 0 && y >= 0 && w > 0 && h > 0 ? { x, y, w, h } : null;
 }
 
-// The template a page type is bound to. binding: template-binding.json or null. → { skip: reason } or { id, template }.
-// A type bound to a template id the file does not describe is a usage error.
+// The template a page type is bound to. binding: template-binding.json or null. → { skip: reason[, review] } or
+// { id, template }. review: the binding lists the type, binds it to nothing, and the file has templates, so no
+// template fit it. A type bound to a template id the file does not describe is a usage error.
 export function resolveBinding(binding, type, slug) {
   if (!type) return { skip: `${slug} has no page type (state.json pages[].type or --type): no bound template (section approach)` };
-  const bound = binding?.types?.[type]?.template;
-  if (!bound) return { skip: `${type} has no bound template (section approach)` };
+  const entry = binding?.types?.[type];
+  const bound = entry?.template;
+  if (!bound) {
+    const skip = `${type} has no bound template (section approach)`;
+    if (!entry || !Object.keys(binding.templates || {}).length) return { skip };
+    const c = entry.candidates?.[0];
+    return { skip, review: c ? `no template fit ${type} (best ${c.label} ${c.score.toFixed(2)})` : `no template fit ${type}` };
+  }
   const template = binding.templates?.[bound];
   if (!template?.desktop || !Array.isArray(template.sections)) throw new UsageError(`reskin/template-binding.json binds ${type} to ${bound}, which its templates do not describe (desktop and sections)`);
   return { id: bound, template };
@@ -159,7 +166,7 @@ const pct = (v) => `${Math.round(v * 100)}%`;
 
 // The verdict line and its indented detail lines.
 export function pageLines(r) {
-  if (r.skipped) return [`page SKIP: ${r.reason}`];
+  if (r.skipped) return [r.review ? `page REVIEW: ${r.review}` : `page SKIP: ${r.reason}`];
   const visual = r.visual.score === null ? `visual: null (${r.visual.reason})` : `visual ${pct(r.visual.score)}`;
   const lines = [`page ${r.pass ? 'PASS' : 'FAIL'} ${pct(r.score)} vs ${r.label} (structure ${pct(r.structure.structure)}, ${visual})`];
   for (const m of r.missing) lines.push(`  missing: ${m.name} (${m.kind})`);
@@ -170,8 +177,12 @@ export function pageLines(r) {
   return lines;
 }
 
-// The ledger fragment value: "PASS 86% vs <label>", "FAIL 71% vs <label>", or "n/a: <why>" for a skip.
-export const pageFragment = (r) => (r.skipped ? `n/a: ${r.reason}` : `${r.pass ? 'PASS' : 'FAIL'} ${pct(r.score)} vs ${r.label}`);
+// The ledger fragment value: "PASS 86% vs <label>", "FAIL 71% vs <label>", "needs-review: <why>" for a type no
+// template fits, or "n/a: <why>" for a skip.
+export function pageFragment(r) {
+  if (r.skipped) return r.review ? `needs-review: ${r.review}` : `n/a: ${r.reason}`;
+  return `${r.pass ? 'PASS' : 'FAIL'} ${pct(r.score)} vs ${r.label}`;
+}
 
 async function loadPng() {
   try { return (await import('pngjs')).PNG; } catch {
