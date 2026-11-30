@@ -789,6 +789,20 @@ check('render: a kept accordion puts each header run in a <summary> and runs its
   assert.ok(!flat.html.includes('<details'));
 });
 
+check('render: tabs keep their panels and each panel\'s repeat renders as cards', () => {
+  const card = (k) => [{ kind: 'heading', level: 'h3', text: `Card ${k}` }, { kind: 'image', src: `https://example.com/${k}.png`, alt: '' }];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Products' }, ...[1, 2, 3, 4, 5, 6].flatMap(card)];
+  const model = { metadata: { title: 'Products', lang: 'en' }, sections: [{ slot: 's01', ordered, behaviour: { tabs: { labels: ['One', 'Two'], visible: true, list: null, panels: [[1, 7], [7, 13]] } } }] };
+  const { html, warnings } = render({ slug: 'prod', model, tokens, mapping: { pages: { prod: { slots: { s01: { module: 'M7', layout: 'cards', behaviour: 'tabs' } } } } }, now: 'x' });
+  assert.deepEqual(warnings, []);
+  const panels = html.split('role="tabpanel"').slice(1);
+  assert.equal(panels.length, 2);
+  for (const panel of panels) {
+    assert.match(panel, /^[^>]*>\s*<div class="cards" style="--cards-columns: 3">/);
+    assert.equal(panel.split('<div class="card">').length - 1, 3, panel);
+  }
+});
+
 // In a browser: the tray pins to the bottom edge at load, docks in-flow at the end, and under the measure attribute it
 // is in-flow and expanded; tabs show side by side at desktop width and switch at 390px.
 await (async () => {

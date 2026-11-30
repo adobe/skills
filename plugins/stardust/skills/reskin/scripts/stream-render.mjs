@@ -552,18 +552,31 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       streamHtml(s.ordered.slice(end), ctx),
     ].filter(Boolean).join('\n        ');
   }
-  function tabsHtml(s, tabs, ctx, sid) {
+  function tabsHtml(s, tabs, ctx, sid, cards = null) {
     const at = tabs.panels.map((r) => r[0]);
     const end = tabs.panels.at(-1)[1];
     const skip = (a, b) => s.ordered.slice(a, b).filter((_, k) => !(tabs.list && a + k >= tabs.list[0] && a + k < tabs.list[1]));
     const desk = !tabs.visible; // the source hid its tabs at the capture (desktop) width: so does the target
-    const panels = at.map((a, k) => `<div class="tab-panel" role="tabpanel" id="${sid}-panel-${k + 1}" aria-labelledby="${sid}-tab-${k + 1}"${k ? ' hidden' : ''}>${streamHtml(skip(a, at[k + 1] ?? end), ctx)}</div>`);
+    // A cards layout puts each panel's repeat in its own grid.
+    const body = (slice) => { const rep = cards ? findRepeat(slice) : null; return rep ? cardsHtml(slice, rep, cards, ctx) : streamHtml(slice, ctx); };
+    const panels = at.map((a, k) => `<div class="tab-panel" role="tabpanel" id="${sid}-panel-${k + 1}" aria-labelledby="${sid}-tab-${k + 1}"${k ? ' hidden' : ''}>${body(skip(a, at[k + 1] ?? end))}</div>`);
     return [
       streamHtml(skip(0, at[0]), ctx),
       `<div class="tabs${desk ? ' tabs-desktop-open' : ''}" style="--tab-columns: ${desk ? Math.max(1, tabs.columns || 1) : 1}"><div class="tab-list" role="tablist">${tabs.labels.map((l, k) => `<button type="button" role="tab" id="${sid}-tab-${k + 1}" aria-controls="${sid}-panel-${k + 1}" aria-selected="${!k}"${k ? ' tabindex="-1"' : ''}>${esc(l)}</button>`).join('')}</div><div class="tab-panels">${panels.join('')}</div></div>`,
       streamHtml(skip(end, s.ordered.length), ctx),
     ].filter(Boolean).join('\n        ');
   }
+  function cardsHtml(ordered, rep, m, ctx) {
+    const end = rep.bounds[rep.count];
+    const items = Array.from({ length: rep.count }, (_, k) => ordered.slice(rep.bounds[k], rep.bounds[k + 1]));
+    const cols = Number.isInteger(m.columns) && m.columns > 0 ? m.columns : (rep.count % 3 === 0 ? 3 : 2);
+    return [
+      streamHtml(ordered.slice(0, rep.start), ctx),
+      `<div class="cards" style="--cards-columns: ${cols}">${items.map((it) => `<div class="card">${streamHtml(it, { ...ctx, band: false, split: false })}</div>`).join('')}</div>`,
+      streamHtml(ordered.slice(end), ctx),
+    ].filter(Boolean).join('\n        ');
+  }
+  const tabsOk = (tabs) => tabs?.panels?.length === tabs?.labels?.length && tabs.panels.every(Array.isArray);
   const sections = model.sections.map((s, i) => {
     const m = pageMap.slots?.[s.slot] || {};
     const sid = s.slot || `s${String(i + 1).padStart(2, '0')}`;
@@ -575,20 +588,15 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     const layout = (m.layout || 'stack').split(/\s+/);
     const ctx = { band: layout.includes('media-band'), split: layout.includes('split'), bandImage: null, buttons: 0 };
     let inner;
-    const rep = layout.includes('cards') ? findRepeat(s.ordered) : null;
+    // Kept tabs with a cards layout stay tabs; each panel's repeat becomes its grid (tabsHtml).
+    const cardTabs = layout.includes('cards') && keep.has('tabs') && tabsOk(s.behaviour.tabs);
+    const rep = layout.includes('cards') && !cardTabs ? findRepeat(s.ordered) : null;
     if (rep) {
-      const end = rep.bounds[rep.count];
-      const items = Array.from({ length: rep.count }, (_, k) => s.ordered.slice(rep.bounds[k], rep.bounds[k + 1]));
-      const cols = Number.isInteger(m.columns) && m.columns > 0 ? m.columns : (rep.count % 3 === 0 ? 3 : 2);
-      inner = [
-        streamHtml(s.ordered.slice(0, rep.start), ctx),
-        `<div class="cards" style="--cards-columns: ${cols}">${items.map((it) => `<div class="card">${streamHtml(it, { ...ctx, band: false, split: false })}</div>`).join('')}</div>`,
-        streamHtml(s.ordered.slice(end), ctx),
-      ].filter(Boolean).join('\n        ');
+      inner = cardsHtml(s.ordered, rep, m, ctx);
     } else {
-      if (layout.includes('cards')) warnings.push(`${s.slot}: layout "cards" but no repeating run in the stream — rendered as a stack`);
+      if (layout.includes('cards') && !cardTabs) warnings.push(`${s.slot}: layout "cards" but no repeating run in the stream — rendered as a stack`);
       const tabs = keep.has('tabs') ? s.behaviour.tabs : null;
-      if (tabs && !(tabs.panels?.length === tabs.labels?.length && tabs.panels.every(Array.isArray))) {
+      if (tabs && !tabsOk(tabs)) {
         warnings.push(`${sid}: tabs kept but the capture has no stream range for every panel — rendered as a stack`);
         keep.delete('tabs');
       }
@@ -598,7 +606,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
         warnings.push(`${sid}: accordion kept but the capture has no header and panel range for every item — rendered as a stack`);
         keep.delete('accordion');
       }
-      if (keep.has('tabs')) inner = tabsHtml(s, tabs, ctx, sid);
+      if (keep.has('tabs')) inner = tabsHtml(s, tabs, ctx, sid, cardTabs ? m : null);
       else inner = keep.has('accordion') ? accordionHtml(s, acc, ctx) : streamHtml(s.ordered, ctx);
     }
     if (rep && keep.delete('tabs')) warnings.push(`${sid}: tabs kept but the layout is cards — rendered as cards`);

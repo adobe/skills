@@ -133,8 +133,9 @@ The section gets `data-behaviour` and, per behaviour:
   captured labels and one `tabpanel` per range, then the rest; the
   source's tablist nodes are not repeated. When the source hid its
   tablist at the capture width, the tablist is hidden at ≥900px and the
-  panels sit in `columns` side by side, as in the source. Ignored with
-  a warning when a panel range is missing or the layout is `cards`.
+  panels sit in `columns` side by side, as in the source. With layout
+  `cards`, each panel's repeating run is its own card grid. Ignored with
+  a warning when a panel range is missing.
 - `accordion` — the stream before the first header, then one
   `<details class="accordion-item">` per item: the header run in its
   `<summary>`, the stream up to the next header in its panel, so no
