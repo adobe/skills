@@ -75,8 +75,8 @@ its copy steps and those of `handoff-contract.md` § 4, plus `../../extract/scri
 from the installed plugin (the project's copies can predate this pass's flags). Leave each skill's `test/` directory
 out of the copy. With `--extend`, the named roster of § 2 is then checked once, `--out
 stardust/.work/extend-preflight.txt`, before the opening: its exit 2 — a named page that is no http(s) URL, has a
-query string, or whose destination is delivered or an existing content document — refuses the pass with that
-message. Nothing is opened, and no pass directory is written.
+query string, or whose destination is delivered, an existing content document, or captured by an earlier run —
+refuses the pass with that message. Nothing is opened, and no pass directory is written.
 
 Every ledger line of the pass — replica, extract, migrate, rollout — carries `--track x<N>`, so its pairs never
 close or reopen another pass's.
@@ -84,7 +84,12 @@ close or reopen another pass's.
 ## Opening — idempotent on the open track
 
 `git status --porcelain -- content/` must be empty (else stop: an uncommitted content edit is the owner's to
-settle). The opening snapshot comes first, before `extend start`: `opening.paths` and `content-freeze.json` say
+settle). `foundation-freeze.mjs check` must exit 0 (else stop, and name its lines: a foundation file changed since
+delivery, committed or not, and the pass's checkpoints would push it). The owner reverts that file, or records the
+change as delivered with `foundation-freeze.mjs freeze --from stardust/rollout/foundation-freeze.json` (a plain
+`freeze` takes the script's default paths, not the project's); the pass never does. Both stops write nothing. The
+delivered manifest, `stardust/rollout/foundation-freeze.json`, stays the baseline of every unit check of the pass.
+The opening snapshot comes first, before `extend start`: `opening.paths` and `content-freeze.json` say
 which documents exist, with their bytes, when the pass opens. The `extend start` line then carries the request and
 the opening commit. Everything the pass keeps under `$X` is committed with the checkpoints. A clone of the last
 checkpoint resumes it.
@@ -99,8 +104,6 @@ $L replica extend start --track x1 --detail "extend-next 300 @ $(cat $X/base.txt
 SPEC="PRODUCT.md DESIGN.md DESIGN.json stardust/current/PRODUCT.md stardust/current/DESIGN.md stardust/current/DESIGN.json"
 for f in $SPEC; do [ -f "$f" ] && mkdir -p "$X/spec/$(dirname "$f")" && cp -p "$f" "$X/spec/$f"; done   # the opening bytes
 $F freeze --paths-if-present "$(echo $SPEC | tr ' ' ,)" --out $X/spec-freeze.json   # a missing one is recorded absent
-$F freeze --from stardust/rollout/foundation-freeze.json --out $X/foundation-freeze.json   # the pass's own, as delivered
-cp $X/foundation-freeze.json stardust/rollout/.ff.tmp && mv stardust/rollout/.ff.tmp stardust/rollout/foundation-freeze.json
 ```
 
 A session that ends before `extend start` opened nothing: the next one starts the opening again, and writes the
@@ -109,10 +112,8 @@ again: the content tree can have changed since. If one is missing then, write a 
 
 Resuming an open pass whose track has no `extract start` yet: re-make each other missing piece — `request.txt`
 and `base.txt` from the `extend start` detail, the spec copy, `spec-freeze.json` — and never replace one that
-exists. `$X/foundation-freeze.json` is the evidence the foundation
-was re-frozen for this pass: missing, both foundation lines run again (the rollout manifest is replaced only after
-it exists); present, only the copy runs again. Once `extract start` is written, all of them exist; one missing is a
-`blocked` line, not a re-made baseline.
+exists. Once `extract start` is written, all of them exist; one missing is a `blocked` line, not a re-made
+baseline.
 
 ## 1. The spec is frozen
 
@@ -192,19 +193,22 @@ file enforces the rule, so no caller has to remember a flag:
 
 - **The guard.** `$R publish --pass $X` writes `content/.deploy-allow`, the DA paths of the pass's own documents.
   Run it at `handoff start`, where it writes an empty guard. While the guard exists, `deploy-batch.mjs` sends only
-  the documents it lists, with or without `--force`. `localize-links.mjs` rewrites only those. A `--paths` entry
-  the guard does not list exits 2 with nothing sent.
+  the documents it lists, with or without `--force`. `localize-links.mjs` rewrites only those, and points a link
+  only at a document the guard lists or one of `$X/opening.paths`: a link to a new document that is held stays
+  absolute, since that document is not sent. A `--paths` entry the guard does not list exits 2 with nothing sent.
 - **One writer.** Every page or fragment of the pass is sent by `deploy-batch.mjs`, a single document too
   (`--paths`). The hand-written PUT, preview and publish requests that `handoff-contract.md` § 2 permits are never
   used for a document during a pass: they do not read the guard. An older document that needs a repair (nav,
   footer, an earlier page) is a `blocked` line for the owner, never sent.
-- **Fail closed.** Both scripts read the run ledger beside `content/`. While it shows an extend pass open (an
-  `extend start` without its `extend end`) and the guard is missing, they send and write nothing, and name the
-  `publish` command that puts it back. The guard names its pass: one that names another pass, or none, is refused
-  too, and only the open pass may run `publish`. A ledger that shows two passes open at once is refused by all three
-  scripts: write the earlier pass's `extend end` line first. So is an `extend start` line without a track, which
-  `ledger.mjs` writes when `--track` is missing: close it with `replica extend end`, then open the pass with its
-  track. The guard is committed with the checkpoints.
+- **Fail closed.** Both scripts find the project from `--content`: the nearest directory, at or above it, that holds
+  `stardust/status.jsonl`. While that ledger shows an extend pass open (an `extend start` without its `extend end`)
+  and the guard is missing, they send and write nothing, and name the `publish` command that puts it back. A
+  `--content` that is not the project's content directory, such as `content/en`, is refused too: run the script on the
+  content directory. The guard names its pass: one that names another pass, or none, is refused too, and only the open
+  pass may run `publish`. A ledger that shows two passes open at once is refused by all three scripts: write the
+  earlier pass's `extend end` line first. So is an `extend start` line without a track, which `ledger.mjs` writes when
+  `--track` is missing: close it with `replica extend end`, then open the pass with its track. The guard is committed
+  with the checkpoints.
 - **The pass's documents.** `migrate.mjs render` writes `stardust/migrated/`, never `content/`: the guard stays
   empty during migrate. The conversion of `handoff-contract.md` § 2 writes each `content/<page>.html`. Right after
   it, before the localizer and the PUT, the unit runs `$R output --pass $X --unit <unit> --files <them>`, then
@@ -239,7 +243,9 @@ The units:
   with `gate-all.mjs --only <their slugs>`. That gate reads rows with status `deployed`: after the PUT and before
   the gate, `update-coverage.mjs <slug> --status deployed --url <the page>` for each page of the unit. Then
   C-final: the pass's queued foundation requests applied once and the published gate re-run on every affected
-  archetype, any pass's. Then `deploy-batch.mjs --force --ledger
+  archetype, any pass's. If a request was applied, `$F freeze --from stardust/rollout/foundation-freeze.json` then
+  records the foundation as delivered, with the project's own paths: the next opening checks against it. Then
+  `deploy-batch.mjs --force --ledger
   stardust/deploy/ledger-x<N>-final.json`, once: it sends every document of the guard again. A later cluster's
   localizer can change a pass page after its PUT, and a plain re-run skips a page its ledger reads live. Then the
   final units exactly as `handoff-contract.md` § 3, row C (C-final), names them, each name suffixed:

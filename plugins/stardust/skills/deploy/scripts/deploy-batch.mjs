@@ -67,8 +67,9 @@
  * extend pass writes it, `extend-roster.mjs publish`), only the documents it lists (web
  * paths, one per line) are sent, with or without --force. A --paths entry it does not
  * list exits 2 before any request, its file on disk or not. So does a missing guard
- * while the ledger beside --content shows an open extend pass. No guard file and no
- * open pass: nothing changes.
+ * while the project's ledger shows an open extend pass, and a --content that is not
+ * a directory directly under the project then. No guard file and no open pass:
+ * nothing changes.
  * --concurrency  parallel pages in flight (default 4; DA admin tolerates ~4-6).
  * --retries   attempts after the first for 000/408/429/5xx and 401 (default 4).
  * --backoff-ms  base delay of the capped exponential backoff (default 500).

@@ -64,7 +64,7 @@ await check('select: a query url alone for its destination is kept as the crawle
   assert.deepEqual(r.urls, ['https://ex.test/q?id=42']);
 });
 
-await check('select --named: a query url, a delivered or document destination exits 2 and writes nothing; a captured one is dropped and named', () => {
+await check('select --named: a query url, a delivered, document or captured destination exits 2 and writes nothing — a named page is never dropped into a shorter roster', () => {
   for (const [url, why] of [['https://ex.test/visit/?x=1', /has a query string/], ['https://ex.test/Search-Results', /delivered at \/search-results/], ['https://ex.test/nav', /existing content document holds \/nav/]]) {
     write('named.txt', `https://ex.test/about\n${url}\n`);
     const r = run('select', '--named', '--candidates', 'named.txt', '--out', 'named-roster.txt');
@@ -78,9 +78,12 @@ await check('select --named: a query url, a delivered or document destination ex
   const ok = run('select', '--named', '--candidates', 'named.txt', '--out', 'deep/new/named-roster.txt');
   assert.equal(ok.code, 2, 'a query url is refused first');
   write('named.txt', 'https://ex.test/p\nhttps://ex.test/about\n');
+  const cap = run('select', '--named', '--candidates', 'named.txt', '--out', 'deep/new/named-roster.txt');
+  assert.equal(cap.code, 2, cap.err); assert.match(cap.err, /refused https:\/\/ex\.test\/p — captured by an earlier run \(\/p\) and not delivered/, 'captured, not delivered: refused with its reason');
+  assert.equal(existsSync(join(root, 'deep/new/named-roster.txt')), false);
+  write('named.txt', 'https://ex.test/about\n');
   const ok2 = run('select', '--named', '--candidates', 'named.txt', '--out', 'deep/new/named-roster.txt');
   assert.equal(ok2.code, 0, ok2.err); assert.equal(read('deep/new/named-roster.txt'), 'https://ex.test/about\n', 'the output\'s folder is created');
-  assert.match(ok2.err, /dropped https:\/\/ex\.test\/p — already captured \(\/p\)/, 'captured, not delivered (an interrupted capture): dropped');
 });
 
 await check('select --named: a url that is no http(s) url — a relative path, another scheme — is refused (exit 2, nothing written), never dropped into an empty roster', () => {
@@ -370,6 +373,24 @@ await check('composition: a held draft never takes the URL of a pass page — a 
   assert.equal(r.status, 0, r.stderr);
   assert.equal(pr('content/team.html'), '<main>Team <a href="/visit/">Visit</a></main>\n', 'content/visit.html (held) and content/visit/index.html (listed) share one lookup key');
   rmSync(join(proj, 'content', 'visit.html'));
+});
+
+await check('composition: a new document the guard holds is no link target — a pass page keeps its absolute link to an owner\'s draft made during the pass, and still links to an older document locally', () => {
+  const TEAM = pr('content/team.html');
+  pw('content/team.html', '<main><a href="https://src.test/new-offer.html">offer</a> <a href="https://src.test/about">about</a></main>\n');
+  pw('content/new-offer.html', '<main>an owner draft, made during the pass: never sent</main>\n');
+  try {
+    const r = spawnSync(process.execPath, [join(DEPLOY, 'localize-links.mjs'), '--source-host', 'src.test', '--content', 'content'], { cwd: proj, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(pr('content/team.html'), '<main><a href="https://src.test/new-offer.html">offer</a> <a href="/about">about</a></main>\n');
+    // without the opening snapshot the localizer cannot tell an older document from a new one: it writes nothing
+    const OPENING = pr(`${X}/opening.paths`); const before = pr('content/team.html');
+    rmSync(join(proj, X, 'opening.paths'));
+    const m = spawnSync(process.execPath, [join(DEPLOY, 'localize-links.mjs'), '--source-host', 'src.test', '--content', 'content'], { cwd: proj, encoding: 'utf8' });
+    pw(`${X}/opening.paths`, OPENING);
+    assert.equal(m.status, 1, m.stderr); assert.match(m.stderr, /opening\.paths is missing — nothing was sent or written/);
+    assert.equal(pr('content/team.html'), before);
+  } finally { rmSync(join(proj, 'content', 'new-offer.html')); pw('content/team.html', TEAM); }
 });
 
 await check('composition: the real deployer sends the guard\'s documents only, with --force and without --paths; naming an older page in --paths exits 2 with no request', async () => {

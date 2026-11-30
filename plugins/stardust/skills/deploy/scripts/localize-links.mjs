@@ -45,11 +45,13 @@
  *   --json         machine-readable summary
  *
  * Publish guard (publish-guard.mjs): while <content>/.deploy-allow exists (replica's extend
- * pass writes it), only the documents it lists are rewritten, counted and checked. Every
- * document is still a link target; where a listed document and another one claim the same
- * URL, the listed one is the target. --json names the documents left alone in `held`. A
- * missing guard while the ledger beside --content shows an open extend pass exits 1 with
- * nothing written. No guard file and no open pass: nothing changes.
+ * pass writes it), only the documents it lists are rewritten, counted and checked. A link
+ * target is a document it lists, or one that existed when the pass opened (the pass's
+ * opening.paths): a new document it does not list is never sent, so a link to it stays
+ * absolute. --json names the documents left alone in `held`. While the project's ledger
+ * shows an open extend pass, a missing guard, a missing opening.paths, or a --content that
+ * is not a directory directly under the project exits 1 with nothing written. No guard
+ * file and no open pass: nothing changes.
  *
  * Writes: the rewritten *.html files IN PLACE under --content (nothing with
  * --dry-run or --check; the summary is stdout).
@@ -61,7 +63,7 @@
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from 'fs';
 import path from 'path';
 import { deliveredUrl, pathKey as canonicalPath } from './eds-path.mjs';
-import { publishGuard } from './publish-guard.mjs';
+import { openingDocuments, publishGuard } from './publish-guard.mjs';
 
 function parseArgs(argv) {
   const rest = argv.slice(2);
@@ -203,13 +205,17 @@ function main() {
   const hosts = opts.hosts.map(bareHost);
   const files = collectHtml(opts.content);
   // The publish guard (deploy-batch.mjs reads the same file): a document it does not list is left as it is.
-  let guard;
-  try { guard = publishGuard(opts.content); } catch (e) { console.error(`localize-links: ${e.message}`); process.exit(1); }
+  let guard; let opening;
+  try { guard = publishGuard(opts.content); opening = openingDocuments(guard); } catch (e) { console.error(`localize-links: ${e.message}`); process.exit(1); }
   const allow = guard && guard.allow;
-  const guarded = (f) => allow && !allow.has(`/${path.relative(opts.content, f).split(path.sep).join('/').replace(/\.html$/, '')}`);
+  const relOf = (f) => `/${path.relative(opts.content, f).split(path.sep).join('/')}`;
+  const guarded = (f) => allow && !allow.has(relOf(f).replace(/\.html$/, ''));
   const held = [];
-  // buildMap keeps the last file of a URL: the listed documents go last, so a held draft never takes a pass page's URL
-  const { map, redirects, pending } = buildMap([...files.filter(guarded), ...files.filter((f) => !guarded(f))], opts.content, opts.redirects);
+  // A link target is a document that is live or about to be sent: one the guard lists, or one that existed when the
+  // pass opened. A new document the guard holds (an owner's draft) is never sent, so a link to it stays absolute.
+  const targets = files.filter((f) => !guarded(f) || !opening || opening.has(relOf(f)));
+  // buildMap keeps the last file of a URL: the listed documents go last, so an older one never takes a pass page's URL
+  const { map, redirects, pending } = buildMap([...targets.filter(guarded), ...targets.filter((f) => !guarded(f))], opts.content, opts.redirects);
   const ctx = { map, hosts };
 
   const perFile = {};

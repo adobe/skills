@@ -74,5 +74,15 @@ check("the publish guard fails closed: an open extend pass in the ledger beside 
   assert.equal(run().status, 0); assert.equal(readFileSync(join(c, "index.html"), "utf8"), '<a href="/">home</a>');
   rmSync(root, { recursive: true });
 });
+check("the publish guard is found from the project: with a pass open, --content naming a sub-directory of content/ exits 1 with no byte changed", () => {
+  const root = mkdtempSync(join(tmpdir(), "localize-s-")); const en = join(root, "content", "en"); mkdirSync(en, { recursive: true }); mkdirSync(join(root, "stardust"));
+  const OLD = '<a href="https://example.com/en/index.html">home</a>';
+  writeFileSync(join(en, "index.html"), OLD); writeFileSync(join(root, "content", ".deploy-allow"), "# pass x1\n");
+  writeFileSync(join(root, "stardust", "status.jsonl"), JSON.stringify({ skill: "stardust:replica", phase: "extend", event: "start", track: "x1" }) + "\n");
+  const r = spawnSync(process.execPath, [join(HERE, "..", "localize-links.mjs"), "--source-host", "example.com", "--content", en], { encoding: "utf8" });
+  assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stderr, /extend pass x1 is open .* is not a directory directly under that project/);
+  assert.equal(readFileSync(join(en, "index.html"), "utf8"), OLD);
+  rmSync(root, { recursive: true });
+});
 check("--help prints usage", () => { const r = spawnSync(process.execPath, [join(HERE, "..", "localize-links.mjs"), "--help"], { encoding: "utf8" }); assert.equal(r.status, 0); assert.match(r.stdout + r.stderr, /localize-links/); });
 process.exit(failed ? 1 : 0);

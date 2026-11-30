@@ -33,9 +33,9 @@
  *             --reserved-out are written BEFORE the roster, each through a temp
  *             file + rename: a roster on disk means the selection completed. Hand the roster to capture as a file
  *             (`crawl.mjs --pages-file`): a url may hold a comma. --named (urls the owner named): a url with a query
- *             string, one that is no http(s) url, or one whose destination is delivered, an existing document or
- *             the library — captured or not — exits 2 and writes nothing; one captured but not delivered (an
- *             interrupted capture) is dropped.
+ *             string, one that is no http(s) url, or one whose destination is delivered, an existing document,
+ *             the library, or captured by an earlier run exits 2 and writes nothing. A named url is dropped only
+ *             as the second url of one destination.
  *   output    a unit that succeeded records the exact files it wrote for its roster pages in its own
  *             <pass>/outputs/<unit>.paths (one writer per file: concurrent units never share a record); a record only
  *             grows — a resumed unit reporting a subset keeps the rest. Refused (exit 2, nothing written): a file
@@ -99,7 +99,7 @@ const isLibraryPath = (key) => key === '/library' || key.startsWith('/library/')
 
 /**
  * The roster: `candidates` filtered against `captured`, `delivered` and `docs` (destination key sets), one slot per
- * destination, a query-less url preferred, capped at `max`. `named` refuses query urls and taken destinations.
+ * destination, a query-less url preferred, capped at `max`. `named` refuses what it would otherwise drop.
  * Returns { urls, dropped: [{ url, why }], refused: [{ url, why }] }. Pure.
  */
 export function selectRoster({ candidates, captured, delivered, documents: docs, max = Infinity, named = false }) {
@@ -116,6 +116,8 @@ export function selectRoster({ candidates, captured, delivered, documents: docs,
     // a named url is refused on a delivered or document destination even when it is captured too (checked first)
     if (named && delivered.has(dest)) { refused.push({ url, why: `delivered at ${dest} (coverage)` }); continue; }
     if (named && docs.has(dest)) { refused.push({ url, why: `an existing content document holds ${dest}` }); continue; }
+    // the owner named it: dropping it would close the pass on "0 new pages", which is not what happened
+    if (named && captured.has(dest)) { refused.push({ url, why: `captured by an earlier run (${dest}) and not delivered — a pass adds pages no run captured` }); continue; }
     if (captured.has(dest)) { dropped.push({ url, why: `already captured (${dest})` }); continue; }
     if (delivered.has(dest)) { dropped.push({ url, why: `delivered at ${dest} (coverage)` }); continue; }
     if (docs.has(dest)) { dropped.push({ url, why: `an existing content document holds ${dest}` }); continue; }
