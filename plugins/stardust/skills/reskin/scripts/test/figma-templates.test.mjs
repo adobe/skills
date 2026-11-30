@@ -356,6 +356,22 @@ check('templates: writes reskin/template-binding.json and prints one line per ty
   assert.equal(cli(d).code, 0);
   assert.equal(readFileSync(join(d, 'reskin', 'template-binding.json'), 'utf8'), before, 'a re-run changed the bytes');
 });
+check('templates reads mapping.json: a mapped type binds by modules, the rest say why they use kinds', () => {
+  const d = seeded();
+  put(d, 'reskin/mapping.json', { pages: { index: { slots: { s1: { module: 'M1' }, s2: { module: 'M2' } } } } });
+  const r = cli(d);
+  assert.equal(r.code, 0, r.stderr);
+  const lines = r.stdout.trim().split('\n');
+  assert.ok(lines.includes('home: Landing (12:0) 1.00'), r.stdout);
+  assert.ok(lines.includes('error: Error 1440 (15:0) 1.00 (kinds: no mapping.json entry for not-found)'), r.stdout);
+  const b = JSON.parse(readFileSync(join(d, 'reskin', 'template-binding.json'), 'utf8'));
+  assert.equal(b.types.home.basis, 'name+modules+order');
+  assert.equal(b.types.error.basis, 'name+kinds+order');
+  assert.ok(b._provenance.readArtifacts.includes('stardust/reskin/mapping.json'), JSON.stringify(b._provenance));
+  assert.match(b._provenance.note, /\{ name, modules, order \} from mapping\.json, else \{ name, kinds, order \}/);
+  put(d, 'reskin/curation-rules.json', { modules: [] });
+  assert.ok(cli(d).stdout.split('\n').includes('home: Landing (12:0) 1.00 (kinds: no included module in curation-rules.json)'));
+});
 check('templates --threshold: a lower threshold binds more; a bad value is exit 2', () => {
   const d = seeded();
   assert.match(cli(d, '--threshold', '0.2').stdout, /^article: Error 1440 \(15:0\)/m);

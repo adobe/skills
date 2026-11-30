@@ -80,11 +80,15 @@ templates offline and deterministic: binds each source page type to the Figma pa
          file, nested sections included — header first, footer last, ≥ 3 bands — with its paired mobile
          frame, its sections and their kinds, and where it sits in its root screenshot) + <dir>/state.json
          pages[].type + each type's archetype <dir>/reskin/content-model/<slug>/content-model.json (its
-         first page with one) → <dir>/reskin/template-binding.json. score = 0.4 name + 0.3 kinds
-         (Jaccard) + 0.3 order (LCS); a type without a content model is scored on the name alone.
-         Below --threshold (default 0.5) a type has no template and uses the section approach. With
-         <dir>/reskin/curation-rules.json, each template section names its included module (Mn) or
-         null. Prints one line per type. Exit 2 when templates.json or state.json is missing.
+         first page with one) → <dir>/reskin/template-binding.json. Run it after Phase 3's first
+         mapping pass: with <dir>/reskin/curation-rules.json and a <dir>/reskin/mapping.json entry for
+         the archetype, score = 0.2 name + 0.4 modules (Jaccard of the kit modules the archetype maps
+         to and those the template holds, a variant counted as its base) + 0.4 order (LCS); otherwise
+         score = 0.4 name + 0.3 kinds (Jaccard) + 0.3 order (LCS); a type without a content model is
+         scored on the name alone. Below --threshold (default 0.5) a type has no template and uses the
+         section approach. With curation-rules.json, each template section names its included module
+         (Mn) or null. Prints one line per type, saying why a type uses kinds when mapping.json exists.
+         Exit 2 when templates.json or state.json is missing.
 stamp    sets <dir>/state.json designSource = { url, capturedAt, path: "<dir>/canon-source/" } and
          nothing else, through the master skill's state.mjs (beside the scripts: the plugin tree, or
          stardust/scripts/stardust/state.mjs in a project copy). Needs state.json (from
@@ -294,17 +298,24 @@ export async function main(argv, { env = process.env, log = console.log, warn = 
     }
     const rules = readJsonIf(join(dir, 'reskin', 'curation-rules.json'));
     const moduleCandidates = rules ? readJsonIf(join(dir, 'canon-source', 'module-candidates.json')) : null;
-    const { untyped, ...body } = buildBinding({ templates: doc.templates || [], pages, models, rules, moduleCandidates, threshold: threshold ?? THRESHOLD });
+    const mapping = readJsonIf(join(dir, 'reskin', 'mapping.json'));
+    const { untyped, ...body } = buildBinding({ templates: doc.templates || [], pages, models, rules, moduleCandidates, mapping, threshold: threshold ?? THRESHOLD });
     for (const t of Object.values(body.types)) if (t.archetype) read.push(rel('reskin', 'content-model', t.archetype, 'content-model.json'));
     if (rules) read.push(rel('reskin', 'curation-rules.json'));
     if (moduleCandidates) read.push(rel('canon-source', 'module-candidates.json'));
-    const note = 'each source page type → the Figma page template it fits (score = weights · { name, kinds, order }), or null: the section approach';
+    if (mapping) read.push(rel('reskin', 'mapping.json'));
+    const note = 'each source page type → the Figma page template it fits (score = weights · { name, modules, order } from mapping.json, else { name, kinds, order }), or null: the section approach';
     writeJson(join(dir, 'reskin', 'template-binding.json'), { _provenance: provenance({ at: doc._provenance?.writtenAt ?? null, readArtifacts: read, note }), ...body });
     const count = Object.keys(body.templates).length;
+    const why = (b) => {
+      if (b.basis === 'name-only') return ' (name only: no content model for this type)';
+      if (!mapping || b.basis !== 'name+kinds+order' || !b.archetype) return '';
+      return mapping.pages?.[b.archetype] ? ' (kinds: no included module in curation-rules.json)' : ` (kinds: no mapping.json entry for ${b.archetype})`;
+    };
     if (!count) log('no page templates in the file: every type uses the section approach');
     else {
       for (const [type, b] of Object.entries(body.types)) {
-        const basis = b.basis === 'name-only' ? ' (name only: no content model for this type)' : '';
+        const basis = why(b);
         if (b.template) log(`${type}: ${b.label} (${b.template}) ${b.score.toFixed(2)}${basis}`);
         else log(`${type}: none${b.candidates.length ? ` (best ${b.candidates[0].label} ${b.candidates[0].score.toFixed(2)})` : ''}${basis}`);
       }
