@@ -112,7 +112,7 @@ Capture brand-level metadata defaults in
   `og:site_name`)
 - `defaultOgImage` — default OG image when a page doesn't have
   its own
-- `themeColor` — typically already in DESIGN.md
+- `themeColor` — typically already a colour token of the target `design/`
 - `organization` — `Organization` JSON-LD entry (name, url,
   logo, sameAs)
 - `locale` — default locale

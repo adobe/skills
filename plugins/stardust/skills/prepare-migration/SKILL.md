@@ -66,8 +66,9 @@ this site" a conscious gesture and keeps idempotency obvious.
    does not apply — say so and hand to `replica`.
 2. Verify `stardust/state.json` exists with at least one extracted
    page. If not, recommend `$stardust extract <url>` and stop.
-3. Verify `stardust/direction.md` exists with an active direction.
-   If not, recommend `$stardust direct` and stop.
+3. Verify `stardust/direction.md` exists with an active direction
+   and the target `design/` exists. If not, recommend
+   `$stardust direct` and stop.
 4. Determine which phases are already complete by inspecting
    project state:
    - **extract**: every page has a non-null `type` in `state.json`
@@ -296,7 +297,7 @@ After the cascade runs, the project state has:
 
 - **No state.json or no extracted pages.** Recommend
   `$stardust extract <url>` and stop.
-- **No active direction.** Recommend `$stardust direct` and stop.
+- **No active direction or no `design/`.** Recommend `$stardust direct` and stop.
 - **User refuses a phase.** Stop the cascade cleanly. State is
   left in a consistent intermediate (the underlying skill's writes
   have landed); the user can resume with

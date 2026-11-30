@@ -4,11 +4,9 @@ Consumed by SKILL.md § Outputs: every path this skill writes.
 
 | Path                                        | Purpose                                             |
 |---------------------------------------------|-----------------------------------------------------|
-| `stardust/current/PRODUCT.md`               | Descriptive strategy of the existing site (impeccable format) |
-| `stardust/current/DESIGN.md`                | Descriptive visual system (Stitch format)           |
-| `stardust/current/DESIGN.json`              | Sidecar with extensions for motifs, voice, components |
+| `stardust/current/design/`                  | Current-state design context, validated (Phase 4): `tokens/tokens.json` and `context.json` (seeded), `components/<id>.json` (seeded from `--prep` modules), `DESIGN.md` (generated front matter + prose, Stitch format), `PRODUCT.md` (impeccable format) |
 | `stardust/replica/sizing.json`              | Measured content-cap model (`cap-probe.mjs --write-sizing`) |
-| `stardust/migration.json`                   | `modules[]` candidates (only with `--prep`)         |
+| `stardust/migration.json`                   | `modules[]` candidates — the catalog (only with `--prep`) |
 | `stardust/current/brand-review.html`        | Self-contained visual review of the extraction (first eyeball-able artifact) |
 | `stardust/current/pages/<slug>.json`        | Per-page parsed structure + content                 |
 | `stardust/current/pages/<slug>.html`        | Settled rendered DOM (crawler sidecar; parse offline, never re-scrape) |
@@ -19,5 +17,5 @@ Consumed by SKILL.md § Outputs: every path this skill writes.
 | `stardust/current/_brand-extraction.json`   | Consolidated brand surface (palette, type, motifs, voice, system components) |
 | `stardust/current/_crawl-log.json`          | Discovery + crawl audit trail (incl. `visionCheck[]`, `siblingCandidates[]`; `dynamicSurface` reach roll-up only with `--dynamics`) |
 | `stardust/current/brand-sources/<host>/`    | Shallow same-brand captures (only with `--brand-source`) |
-| `stardust/canon-source/`                    | Design-donor capture + descriptive DESIGN.md/json (only with `--design-source`) |
+| `stardust/canon-source/`                    | Design-donor capture + its `design/` context (only with `--design-source`) |
 | `stardust/state.json`                       | Updated with site + per-page status (+ `designSource` stamp) |

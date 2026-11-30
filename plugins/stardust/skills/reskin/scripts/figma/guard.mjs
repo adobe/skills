@@ -33,8 +33,9 @@ export const CURATE_OUTPUTS = [
   ['reskin/curation-rules.json', 'reskin/curation-rules.json'],
   ['reskin/donor-tokens.json', 'reskin/donor-tokens.json'],
   ['reskin/donor-modules.md', 'reskin/donor-modules.md'],
-  ['canon-source/DESIGN.md', 'canon-source/DESIGN.md'],
-  ['canon-source/DESIGN.json', 'canon-source/DESIGN.json'],
+  ['canon-source/design/DESIGN.md', 'canon-source/design/DESIGN.md'],
+  ['canon-source/design/tokens/tokens.json', 'canon-source/design/tokens/tokens.json'],
+  ['canon-source/design/context.json', 'canon-source/design/context.json'],
   ['canon-source/_brand-extraction.json', 'canon-source/_brand-extraction.json'],
 ];
 

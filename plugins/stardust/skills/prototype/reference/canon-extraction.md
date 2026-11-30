@@ -312,6 +312,6 @@ auditable.
 - `skills/stardust/reference/data-attributes.md` — `data-canon`
   and `data-deviation` markers.
 - `skills/stardust/reference/artifact-map.md` — file structure
-  and DESIGN.json shape.
+  and the `design/` folder.
 - `skills/migrate/reference/template-and-module-rendering.md` —
   how migrate consumes canon at render time (Path A′).

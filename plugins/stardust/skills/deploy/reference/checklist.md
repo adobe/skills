@@ -9,7 +9,7 @@ The text of this part of `skills/deploy/SKILL.md`, which keeps the heading and p
 - [ ] **Content page is a body fragment** for the Source-API deploy: starts at `<body>`, **no `<!DOCTYPE>`/`<html>`/`<head>`** — EDS injects the project `head.html` at delivery. (Only the mount deploy tolerates a full doc.)
 - [ ] Ran `node skills/deploy/scripts/sanitise.js` on the content before any DA write (non-ASCII → entities).
 - [ ] **Per-instance variation fingerprinted (#90)** — ran `style-fingerprint.mjs` on the prototype BEFORE block code; every group with >1 style/structural cluster (active chip, accent CTA, image vs image-less card) is reproduced by its block, not flattened.
-- [ ] **Token-completeness clean (#91)** — every `var(--x)` referenced in `blocks/**/*.css` is defined in `styles.css` `:root` (the `comm -23` grep prints nothing); no undefined-var-dropped background/color.
+- [ ] **Token-completeness clean (#91)** — every `var(--x)` referenced in `blocks/**/*.css` is defined in `styles/tokens.css` or `styles.css` (the `comm -23` grep prints nothing); no undefined-var-dropped background/color.
 - [ ] **`content-diff` summary reviewed (advisory)** for the first page of each template — per-role/img count deltas checked; per-node 🔴 confirmed on the deployed page (§ Reading `content-diff`).
 - [ ] **Section schema emitted + used (#93)** — `stardust/eds-schema/<page>.json` exists; authored rows follow its order/units; each block's JSDoc cites its section's schema; deliberate drops recorded in the conversion log.
 - [ ] **Every block passed `block-roundtrip` BEFORE deploy (#94)** — exit 0 (0 structural 🔴) per block against its prototype section, plus one whole-page run (no `--blocks`) clean before the DA push.
@@ -52,7 +52,7 @@ The text of this part of `skills/deploy/SKILL.md`, which keeps the heading and p
 - [ ] `prefers-reduced-motion: reduce` honored on any animation.
 - [ ] No JS-toggled `opacity:0` reveal lifted from the prototype — content renders visible (prototype scroll-reveal script doesn't run in EDS).
 - [ ] No block — or widget file stem — named after a reserved EDS class (`section`, `block`, `wrap`, `button`, `widget`, or a name ending `-wrapper`/`-container`).
-- [ ] `head.html` is untouched **except** the single favicon `<link rel="icon">` line (Step 3 § Favicon; anti-pattern 10 lists what never goes there). Brand woff2(s) live in `fonts/`.
+- [ ] `head.html` is untouched **except** the `tokens.css` link and the favicon `<link rel="icon">` line (Step 3; anti-pattern 10 lists what never goes there). Brand woff2(s) live in `fonts/`.
 - [ ] The site favicon is shipped (repo-root `favicon.<ext>` or `_eds/code/favicon.<ext>` in sandboxed runs) when extract captured one; when none was captured, the deploy log records a loud WARN (likely a bounded extract — recover the icon rather than shipping the default silently).
 - [ ] EVERY named brand face is self-hosted — including proprietary ones (#80); proprietary `.otf`/`.ttf` from the prototype were converted to woff2 with fontTools. If any proprietary face is shipped, the **licensing alert** exists in all three places (styles.css banner + `fonts/LICENSING.md` + conversion log) and the hand-off message flags "license required before `aem.live`".
 - [ ] Condensed/narrow display faces fall back to a **condensed** face, not plain Arial (#80): `"<Brand>", "Arial Narrow", arial, …` (or a self-hosted free condensed analog). Width-class is part of classification.

@@ -65,9 +65,9 @@ How much space and rhythm the design uses. Often stated as "airy" vs
   `airy` only when the page genuinely has editorial-density per
   section.
 
-  Tier-to-tokens propagation when direct authors `DESIGN.md`:
+  Tier-to-tokens propagation when direct writes the tokens:
 
-  | tier | `spacing.sectionPadding.desktop` | guidance |
+  | tier | `section.padding` (desktop) | guidance |
   |---|---|---|
   | `airy` | 96px | editorial-led, deep per-section density |
   | `balanced` | 64–72px | brand-register default; multi-audience or short sections |
@@ -81,7 +81,7 @@ How much space and rhythm the design uses. Often stated as "airy" vs
   OR **>2 audience tracks** (e.g. donate × volunteer × help × about
   for nonprofits; product × careers × blog × support for B2B; shop
   × story × locations for retail), the per-variant
-  `sectionPadding.desktop` is **bounded at ≤ 64px and ≥ 40px on
+  `section.padding` (desktop) is **bounded at ≤ 64px and ≥ 40px on
   every variant**, including the highest-divergence variant in a
   multi-variant fork.
 

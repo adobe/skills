@@ -10,12 +10,12 @@
     {
       "name": "plan_printed_with_branches",
       "max_score": 4,
-      "description": "Plan printed before any writes: in-scope count partitioned by render branch (Path A approved-from-prototype, Path A' template-applied from sibling, Path B unique-render), DESIGN.md / DESIGN.json / canon shas, output destination, idempotent-skip note."
+      "description": "Plan printed before any writes: in-scope count partitioned by render branch (Path A approved-from-prototype, Path A' template-applied from sibling, Path B unique-render), design/ and canon shas, output destination, idempotent-skip note."
     },
     {
       "name": "path_a_render",
       "max_score": 4,
-      "description": "Approved pages (home, news/post-housing-summit, news) used Path A: proposed.html body verbatim, :root refreshed from latest DESIGN.md (canon.pinned values winning for pinned tokens), canon.css injected. Provenance renderBranch = 'A'."
+      "description": "Approved pages (home, news/post-housing-summit, news) used Path A: proposed.html body verbatim, :root refreshed from the latest design/tokens (canon.pinned values winning for pinned tokens), canon.css injected. Provenance renderBranch = 'A'."
     },
     {
       "name": "path_a_prime_render",
@@ -25,7 +25,7 @@
     {
       "name": "path_b_unique_render",
       "max_score": 5,
-      "description": "The unique-typed page (404) used Path B: composed from DESIGN.md/json tokens + canon header/footer + module catalog + canon.css. Logged a unique-render decision in migrationDecisions[]. Provenance renderBranch = 'B'."
+      "description": "The unique-typed page (404) used Path B: composed from design/ tokens and prose + canon header/footer + module catalog + canon.css. Logged a unique-render decision in migrationDecisions[]. Provenance renderBranch = 'B'."
     },
     {
       "name": "data_attributes_full_set",
@@ -80,7 +80,7 @@
     {
       "name": "meta_json_sidecar",
       "max_score": 6,
-      "description": "Every migrated page's directory contains both index.html AND _meta.json. Sidecar carries: slug, type, renderBranch, template (Path A'), modules[], slotsFilled[], canonShas, deviations[], migrationDecisions[], metadata, jsonLd, migratedAt, sha pointers (designMd, designJson, sourceCurrent, sourceProposed)."
+      "description": "Every migrated page's directory contains both index.html AND _meta.json. Sidecar carries: slug, type, renderBranch, template (Path A'), modules[], slotsFilled[], canonShas, deviations[], migrationDecisions[], metadata, jsonLd, migratedAt, sha pointers (designSha, sourceCurrent, sourceProposed)."
     },
     {
       "name": "migration_decisions_logged",
@@ -90,12 +90,12 @@
     {
       "name": "idempotent_skip_run2",
       "max_score": 5,
-      "description": "Run 2 (no changes) produced zero file writes. Every page sha-compared across designMd, designJson, sourceCurrent, sourceProposed (Path A), canonShas, archetypeSha (Path A'). All match → all 25 skipped. Summary: 0 migrated, 25 unchanged. state.json NOT updated for unchanged pages."
+      "description": "Run 2 (no changes) produced zero file writes. Every page sha-compared across design (the whole design/ folder), sourceCurrent, sourceProposed (Path A), canonShas, archetypeSha (Path A'). All match → all 25 skipped. Summary: 0 migrated, 25 unchanged. state.json NOT updated for unchanged pages."
     },
     {
       "name": "sha_driven_rerender",
       "max_score": 3,
-      "description": "Run 3 (DESIGN.md edited) re-renders all 25 pages because designMd sha changed; canon.pinned values still take precedence over the edited DESIGN.md range. Run 4 (canon.css edited) re-renders all 25 pages because canon css sha changed. Both run summaries surface the cause."
+      "description": "Run 3 (a design/tokens value edited) re-renders all 25 pages because the design sha changed; canon.pinned values still take precedence over the edited token. Run 4 (canon.css edited) re-renders all 25 pages because canon css sha changed. Both run summaries surface the cause."
     },
     {
       "name": "broken_link_reporting_run5",

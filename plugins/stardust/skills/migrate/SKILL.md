@@ -18,8 +18,8 @@ under `stardust/migrated/`. Per-page, incremental, idempotent.
 `migrate` is the final stardust phase. Output is platform-
 agnostic HTML — downstream conversion (AEM EDS, a CMS, a
 framework) is the job of a separate plugin that consumes
-`migrated/` plus `DESIGN.json` plus the per-page `_meta.json`
-sidecars.
+`migrated/` plus the target `design/` plus the per-page
+`_meta.json` sidecars.
 
 **The procedure below is an outline.** The text of each phase is in `skills/migrate/reference/`, in the file the phase names. Read that file in full when you reach the phase; never work from a heading alone.
 
@@ -83,8 +83,8 @@ inline, or run an impeccable command) and re-invoke migrate.
    replica gate.)
 2. Verify `stardust/state.json` exists with at least one
    `directed` page.
-3. Verify project-root `DESIGN.md` and `DESIGN.json` exist and
-   `stardust/migration.json#canon` is populated.
+3. Verify `design/` exists, `node stardust/scripts/stardust/design-validate.mjs
+   design` exits 0, and `stardust/migration.json#canon` is populated.
 4. Verify `stardust/canon/` exists with at least
    `header.html`, `footer.html`, `canon.css`.
 
@@ -189,17 +189,17 @@ The whole pipeline is built around two properties:
 
 - **Idempotent.** Re-running `$stardust migrate` with no
   changes produces zero file writes. Every page is sha-compared
-  across designMd, designJson, sourceCurrent, sourceProposed
+  across design (the whole `design/` folder), sourceCurrent, sourceProposed
   (Path A), canonShas, archetypeSource (Path A′) — and skipped
   if all match.
 - **Incremental.** Migrate 5 pages today, 20 pages tomorrow,
   fix one page's content next week — the migrated tree is
   always the union of every successful migration to date.
 
-These properties hold even when DESIGN.md, canon, or modules are
+These properties hold even when `design/`, canon, or modules are
 edited mid-run: the edit changes the relevant sha, so the next
-migrate run re-renders every affected page (canon and DESIGN.md
-edits typically affect every page).
+migrate run re-renders every affected page (a change anywhere in
+`design/`, or to canon, re-renders every page).
 
 ## Stale handling
 
@@ -224,7 +224,7 @@ work, they just mark it as out-of-step.
 
 - **No directed pages.** Recommend `$stardust direct` (or
   `$stardust extract` if no extracted state).
-- **No DESIGN.md or DESIGN.json.** Recommend `$stardust direct`.
+- **No `design/`, or it fails the validator.** Recommend `$stardust direct`.
 - **No canon, but an approved prototype exists.** Do NOT stop —
   auto-bootstrap canon from the canon-author inline (Setup step 4).
 - **No canon and no approved prototype.** Recommend
@@ -287,7 +287,7 @@ work, they just mark it as out-of-step.
   on (asset reference shape, directory layout,
   `state.json.migrate` block).
 - `skills/stardust/reference/token-contract.md` — `:root` block
-  refreshed from DESIGN.md on every render.
+  (canon's, whose values are the `design/tokens` CSS) on every render.
 - `skills/stardust/reference/data-attributes.md` — structural
   attributes including `data-template`, `data-module`,
   `data-slot`, `data-canon`, `data-deviation`, `data-bespoke`,

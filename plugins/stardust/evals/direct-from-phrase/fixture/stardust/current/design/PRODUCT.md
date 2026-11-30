@@ -9,7 +9,7 @@
   stardustVersion: 0.10.0
   note: DESCRIPTIVE snapshot of the existing site. This is what the site IS,
         not what it should become. The target PRODUCT.md is written by
-        $stardust direct at the project root.
+        $stardust direct into the target design/ folder.
 -->
 
 # Product

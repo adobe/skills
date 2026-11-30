@@ -1,6 +1,6 @@
-# direct Phase 3 — author target PRODUCT.md
+# direct Phase 3 — resolve target PRODUCT.md
 
-Consumed by the stardust `direct` skill `SKILL.md` § Phase 3: file order and the sections to populate.
+Consumed by the stardust `direct` skill `SKILL.md` § Phase 3: file order and the sections to populate. The file is written as `<design>/PRODUCT.md` in Phase 4 step 3.
 
 Direct authoring is intentional: by the time `direct`
 runs, every answer impeccable's interview would surface has already

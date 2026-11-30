@@ -10,7 +10,7 @@ direction resolved
 
 Phrase:    "make it more expressive for a young audience"
 Audience:  Gen Z college / first-job (resolved via Q1)
-Register:  brand (inherited from current/PRODUCT.md)
+Register:  brand (inherited from current/design/PRODUCT.md)
 
 Movements:
   expressive axis    restrained -> committed
@@ -25,7 +25,8 @@ Divergence:
   palette      "Brutalist Dawn" (picked from library)
 
 Wrote:
-  PRODUCT.md, DESIGN.md, DESIGN.json
+  design/ (tokens, DESIGN.md, PRODUCT.md, context.json; validator 0 errors)
+  .hlxignore (design/), .impeccable/design.json
   stardust/direction.md
 
 State:

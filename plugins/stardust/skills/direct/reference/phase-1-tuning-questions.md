@@ -29,7 +29,7 @@ Skip this question entirely when:
   reasoning is the higher-value question — defer density to the
   next turn rather than burning a question slot.
 
-Phase 4 reads the stamped tier to set `spacing.sectionPadding`;
+Phase 4 reads the stamped tier to set the `section.padding` tokens;
 it never re-asks.
 
 ## IA-fidelity tuning (one-shot, only when unmoved)

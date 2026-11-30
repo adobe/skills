@@ -17,17 +17,18 @@ Render **A first, then B and C**:
    in-place parallel rendering is unsafe. **Parallel is permitted
    only via isolated workspace copies**: each subagent gets a copy
    of the project (git worktree or directory copy) containing only
-   its own `DESIGN-<id>.json` at the root (siblings stashed), so
-   prototype's file-presence detection renders exactly that
-   variant. The subagent returns its `<slug>-<id>-shape.md`,
+   its own `stardust/candidates/<id>/` (sibling candidate folders
+   removed), so prototype's folder-presence detection renders
+   exactly that variant. The subagent returns its `<slug>-<id>-shape.md`,
    `<slug>-<id>-proposed.html` (and C's `-cinematic.html`) plus
    provenance; the parent copies the artifacts back and performs
    the **single** `state.json` update for both variants.
 3. **Open each prototype as it completes** (via the `open`
    mechanics in Phase 6 step 1) rather than waiting for all three.
 
-Prototype detects the variant set from the per-variant `DESIGN-A`,
-`DESIGN-B`, `DESIGN-C` files that `direct` wrote in Phase 4 —
+Prototype detects the variant set from the
+`stardust/candidates/A|B|C/design/` folders that `direct` wrote in
+Phase 4 (no root `design/` is needed) —
 authoring `<slug>-A-shape.md` / `-B-shape.md` / `-C-shape.md` and
 emitting `<slug>-A-proposed.html` / `<slug>-B-proposed.html` /
 `<slug>-C-proposed.html` per the variant-convergence detector
@@ -56,10 +57,7 @@ Prototype owns:
 - Variant-convergence detector (≥ 2 structural changes per pair)
   per Discipline 10.
 
-Multi-variant rendering is driven by the presence of multiple
-`DESIGN-<id>.json` files at the project root, not by a CLI selector
-— prototype has no `--variant <id>` input. That is exactly why the
-parallel path in step 2 requires isolated workspace copies with a
-single pinned `DESIGN-<id>.json` each: file presence is the only
-variant selector prototype has. The A-first ordering above is what
+Prototype has no `--variant <id>` input: folder presence is the
+only variant selector, which is why the parallel path in step 2
+needs one candidate folder per copy. The A-first ordering above is what
 keeps canon consistent across the B and C runs in either path.

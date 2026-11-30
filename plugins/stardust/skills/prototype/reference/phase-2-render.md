@@ -8,8 +8,12 @@ Render `stardust/prototypes/<slug>-proposed.html` per
 `reference/proposed-file-shell.md` § Required structure. Hard
 requirements there:
 
-- `:root` token block as the first content of the first `<style>`
-  (per `skills/stardust/reference/token-contract.md`).
+- `:root` token block as the first content of the first `<style>`:
+  the output of `node stardust/scripts/stardust/design-tokens.mjs css
+  --tokens <design>/tokens --out -`, inlined verbatim — never
+  hand-written values (fixed names:
+  `skills/stardust/reference/token-contract.md`). Pass it to craft
+  as given.
 - Structural data attributes on every section (per
   `skills/stardust/reference/data-attributes.md`).
 - Provenance block as the first child of `<head>`.
@@ -32,8 +36,8 @@ Delegate the heavy creative lift to `$impeccable craft`:
 
 - Pass the page content and the resolved direction as the feature
   description.
-- Reference DESIGN.md / DESIGN.json as the design system and
-  `stardust/direction.json` as its decisions.
+- Reference `<design>` as the design system and its direction file
+  as its decisions.
 - Pass `direction.md` § Anti-references and § Divergence inputs as
   hard constraints (so craft does not silently veer off the resolved
   direction).
@@ -52,7 +56,7 @@ absent.
 
 After craft returns, validate the output:
 
-- `:root` block present and complete (token-contract.md).
+- `:root` block equal to the generator's output (regenerate and compare).
 - Data attributes on every section (data-attributes.md).
 - Anti-toolbox audit clean (each hit justified per divergence-toolkit.md
   § 1; record audit results in `stardust/direction.json#divergence.anti_toolbox_hits`

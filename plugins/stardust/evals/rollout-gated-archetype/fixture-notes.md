@@ -21,8 +21,8 @@ reserved name that answers nowhere) are made up for the scenario.
   directory behind these records.
 - `stardust/state.json`, `direction.md`, `dynamic-features.md` (one row,
   decided) and the empty register are hand-written. There is no capture
-  (`stardust/current/`), no prototype, no `PRODUCT.md`, `DESIGN.md` or
-  `DESIGN.json`, no ledger and no journal.
+  (`stardust/current/`), no prototype, no `design/` folder, no ledger and
+  no journal.
 
 Checked on the fixture, with the plugin scripts copied to
 `stardust/scripts/<skill>/` as `setup.sh` does:

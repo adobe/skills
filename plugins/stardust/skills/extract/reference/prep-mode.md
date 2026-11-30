@@ -132,7 +132,10 @@ created when absent):
 
 The `status: "candidate"` flag distinguishes draft entries from
 confirmed modules. `direct --prep` is where the user names them
-and promotes (or prunes).
+and promotes (or prunes). The catalog stays here; Phase 4's
+`design-seed.mjs current` turns each module into its contract
+`stardust/current/design/components/<id>.json` (slots as author
+fields), so detect candidates before Phase 4.
 
 ## 4. Typed content slots
 

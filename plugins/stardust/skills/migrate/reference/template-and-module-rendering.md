@@ -6,7 +6,7 @@ matches no template and must be rendered as a one-off (Path B —
 `unique` rendering).
 
 Path A (page is itself `approved`) uses the proposed.html verbatim,
-with `:root` refreshed from latest DESIGN.md.
+with `:root` refreshed from the latest tokens (`design/tokens`).
 
 ## Render path selection
 
@@ -119,7 +119,7 @@ archetype, render as a one-off:
 The page's primary guidance is the visual canon. Available
 inputs:
 
-- DESIGN.md tokens (colors, type, spacing, radii)
+- `design/` — tokens (colors, type, spacing, radii) and `DESIGN.md` prose
 - `stardust/migration.json#canon.pinned` — concrete chosen values
 - `stardust/migration.json#canon.compositionalMoves` — guidance text
 - `stardust/migration.json#modules[]` — module catalog
@@ -140,7 +140,7 @@ The LLM composes the page by:
      instance).
    - Compose other sections from primitives — `<section>` with
      `data-section`, `data-purpose`, `data-layout` attributes;
-     visual styling derived from DESIGN.md tokens and canon
+     visual styling derived from `design/` tokens and canon
      CSS classes.
    - Honor compositional moves as **soft guidance**, not strict
      rules.

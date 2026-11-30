@@ -94,7 +94,7 @@ Procedure:
    brand's captured palette includes them. Before surfacing
    findings to the user, diff each finding against
    `stardust/direction.json#divergence.brand_faithful_inversions[]`
-   and `DESIGN.md#narrative.rules` (e.g. permitted uppercase
+   and `<design>/DESIGN.md` § Do's and Don'ts (e.g. permitted uppercase
    contexts). Drop findings whose category and target match an
    approved inversion; keep the original list in
    `_provenance.<critique|audit>[]` with a
@@ -264,8 +264,8 @@ Skill {
 }
 ```
 
-Pass the captured viewport breakpoints from
-`DESIGN.json#extensions.breakpoints` if present; otherwise adapt
+Pass the design's breakpoints (the `breakpoint.*` tokens in
+`<design>/tokens`) if present; otherwise adapt
 picks defaults (640 / 768 / 1024 / 1280 are the stardust spec
 defaults), written mobile-first per § Mobile-adapt audit below. The full target list is
 **1920 / 1440 / 1280 / 800 / 414 / 375** — adapt validates each

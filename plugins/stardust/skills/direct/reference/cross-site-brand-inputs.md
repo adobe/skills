@@ -8,7 +8,7 @@ primary origin:
 
 - `state.json.designSource` — design-donor mode (extract ran with
   `--design-source <url>`). The donor's derived system at
-  `stardust/canon-source/DESIGN.{md,json}` becomes the **target**
+  `stardust/canon-source/design/` becomes the **target**
   the Mode A pins bind to: palette and type pin to the *donor*
   surface while content, IA priorities, and per-page evidence stay
   with the primary origin. Surface in the plan: *"Design-donor

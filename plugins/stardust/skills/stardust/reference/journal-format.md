@@ -13,8 +13,8 @@ State.json records *what is*, provenance records *why an artifact says what
 it says*, but neither captures the narrative arc of *how the project got
 here*. The journal does.
 
-The journal is project-scoped and human-facing — it lives at the same
-level as the impeccable PRODUCT.md, not under `stardust/current/` or
+The journal is project-scoped and human-facing — it lives at
+`stardust/journal.md`, not under `stardust/current/` or
 `stardust/canon/`. Treat it as the shared narrative layer over stardust's
 state machine.
 
@@ -106,8 +106,8 @@ shape — this one or replica's `## <Phase name> — <what happened> (<date>)`
 
 Append a journal entry when the turn:
 
-- Wrote or modified an artifact under `stardust/`, `PRODUCT.md`,
-  `DESIGN*.md`, `DESIGN*.json`, `samples/`, or any user-visible HTML.
+- Wrote or modified an artifact under `stardust/`, `design/`,
+  `samples/`, or any user-visible HTML.
 - Resolved a direction question or picked between alternatives.
 - Surfaced a bug, captured a finding, or made a reusable observation.
 - Touched the state machine (page lifecycle transitions).
@@ -131,7 +131,7 @@ Example correction entry:
 
 **Decisions:**
 - The 2026-05-22T17:00 entry recorded "B3 has 5 motion choreographies."
-  Re-counting against DESIGN-B3.json: 4 (hero scroll-grow, news scrub,
+  Re-counting against `stardust/candidates/B3/`: 4 (hero scroll-grow, news scrub,
   featured parallax, footer wordmark). The fifth I had counted was the
   studio-banner garage-door, but that's a CSS-only choreography
   inherited from B unchanged, not a B3 addition. Cap override remains

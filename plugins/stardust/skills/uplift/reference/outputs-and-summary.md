@@ -31,8 +31,8 @@ Validation: all three pass critique + audit + adapt; C additionally
 passes motion validation Pass 6.
 
 Next: iterate any variant via chat ("make B's hero quieter") or
-approve via the standard prototype approval flow (records the
-approval in state.json).
+approve via the standard prototype approval flow (copies the
+variant's design/ to the root and records the approval).
 ```
 
 The summary is the user's only direct touchpoint with the three
@@ -47,9 +47,7 @@ stardust/
 ├── uplift-improvements.md                  ← load-bearing weakness list (≥ 3 items)
 ├── uplift-questions.md                     ← 6–8 "what if…" candidate list with disqualifications
 ├── current/                                ← from extract
-│   ├── PRODUCT.md
-│   ├── DESIGN.md
-│   ├── DESIGN.json
+│   ├── design/                             ← PRODUCT.md, DESIGN.md, tokens/, context.json, components/
 │   ├── brand-review.html
 │   ├── _brand-extraction.json
 │   ├── _crawl-log.json
@@ -66,10 +64,7 @@ stardust/
     ├── lenis.min.js                        ← copied from skill assets
     └── lenis.min.css
 
-PRODUCT.md                                  ← shared (Mode A)
-DESIGN.md / DESIGN.json                     ← shared
-DESIGN-A.md / DESIGN-A.json
-DESIGN-B.md / DESIGN-B.json
-DESIGN-C.md / DESIGN-C.json
+stardust/candidates/{A,B,C}/design/         ← each variant's design (Mode A)
 stardust/candidates/{A,B,C}/direction.json  ← C's carries motion.register
+design/                                     ← only after a variant is approved (its copy)
 ```

@@ -486,10 +486,11 @@ await check('curate writes donor-tokens.json and donor-modules.md; 13/13 asserte
   assert.equal(t._provenance.writtenAt, m.capturedAt);
   assert.match(readFileSync(join(P1, 'stardust', 'reskin', 'donor-modules.md'), 'utf8'), /\| M1 \| Gradient hero \|/);
   const cs = join(P1, 'stardust', 'canon-source');
-  assert.equal(json(join(cs, 'DESIGN.json')).schemaVersion, 2);
+  assert.ok(json(join(cs, 'design', 'tokens', 'tokens.json')).color);
+  assert.equal(json(join(cs, 'design', 'context.json')).schemaVersion, 1);
   assert.equal(json(join(cs, '_brand-extraction.json')).origins[0].role, 'design-source');
-  assert.match(readFileSync(join(cs, 'DESIGN.md'), 'utf8'), /^<!-- stardust:provenance\n/);
-  assert.match(r.stdout, /canon-source\/DESIGN\.md/);
+  assert.match(readFileSync(join(cs, 'design', 'DESIGN.md'), 'utf8'), /^---\nname: /);
+  assert.match(r.stdout, /canon-source\/design\/DESIGN\.md/);
   const before = { ...hashTree(join(P1, 'stardust', 'reskin')), ...hashTree(cs) };
   const again = await run(['curate'], { cwd: P1, token: '' });
   assert.equal(again.code, 0);
@@ -533,7 +534,7 @@ await check('stamp: no state.json → exit 2 naming "extract <content-url>"', as
   assert.equal(r.code, 2, r.stderr);
   assert.match(r.stderr, /extract <content-url>/);
 });
-await check('stamp: no DESIGN files → exit 2 naming curate', async () => {
+await check('stamp: no design files → exit 2 naming curate', async () => {
   const p = await extracted();
   const before = readFileSync(join(p, 'stardust', 'state.json'));
   const r = await run(['stamp'], { cwd: p, token: '' });
@@ -559,11 +560,11 @@ await check('_provenance.writtenBy is stardust:reskin', () => {
   assert.equal(stamped._provenance.writtenBy, 'stardust:reskin');
   assert.notEqual(stamped._provenance.writtenAt, stateBefore._provenance.writtenAt);
 });
-await check('direct Setup preconditions hold: ≥1 extracted page, current/_brand-extraction.json, designSource.path resolves, both DESIGN files exist', () => {
+await check('direct Setup preconditions hold: ≥1 extracted page, current/_brand-extraction.json, designSource.path resolves, the donor design folder exists', () => {
   assert.ok(stamped.pages.some((pg) => pg.status === 'extracted'));
   assert.ok(existsSync(join(P2, 'stardust', 'current', '_brand-extraction.json')));
   assert.ok(existsSync(join(P2, stamped.designSource.path)));
-  for (const f of ['DESIGN.md', 'DESIGN.json']) assert.ok(existsSync(join(P2, stamped.designSource.path, f)), f);
+  for (const f of ['design/DESIGN.md', 'design/tokens/tokens.json']) assert.ok(existsSync(join(P2, stamped.designSource.path, f)), f);
 });
 await check('stamp again: same designSource, exit 0', async () => {
   const r = await run(['stamp'], { cwd: P2, token: '' });
@@ -627,7 +628,7 @@ await check('--confidential: only capture lines added → capture succeeds with 
   assert.match(blocked.stdout, /confidential: on/);
   assert.equal(blocked.code, 2, blocked.stderr);
   const more = printedLines(blocked.stderr);
-  for (const l of ['reskin/curation-rules.json', 'reskin/donor-tokens.json', 'reskin/donor-modules.md', 'canon-source/DESIGN.md', 'canon-source/DESIGN.json', 'canon-source/_brand-extraction.json']) assert.ok(more.includes(l), `missing ${l}`);
+  for (const l of ['reskin/curation-rules.json', 'reskin/donor-tokens.json', 'reskin/donor-modules.md', 'canon-source/design/DESIGN.md', 'canon-source/design/tokens/tokens.json', 'canon-source/design/context.json', 'canon-source/_brand-extraction.json']) assert.ok(more.includes(l), `missing ${l}`);
   assert.ok(!existsSync(join(PC, 'stardust', 'reskin', 'donor-tokens.json')));
   writeFileSync(join(PC, 'stardust', '.gitignore'), `${readFileSync(join(PC, 'stardust', '.gitignore'), 'utf8')}${more.join('\n')}\n`);
   const cur = await run(['curate'], { cwd: PC, token: '', env: NOGLOBAL });
@@ -839,10 +840,10 @@ await check('canary: FIGMA_TOKEN=canary-<random> across capture, curate, stamp (
   assert.ok(cfake.requests.some((r) => r.headers['x-figma-token'] === CANARY), 'the canary was sent to the API');
 });
 
-await check('stamp refuses DESIGN files curate did not write for this capture', async () => {
-  const p = join(P2, 'stardust', 'canon-source', 'DESIGN.json');
+await check('stamp refuses design files curate did not write for this capture', async () => {
+  const p = join(P2, 'stardust', 'canon-source', '_brand-extraction.json');
   const good = readFileSync(p);
-  const d = JSON.parse(good); d.generatedAt = '2020-01-01T00:00:00Z'; d._provenance.writtenBy = 'stardust:extract';
+  const d = JSON.parse(good); d._provenance.writtenAt = '2020-01-01T00:00:00Z'; d._provenance.writtenBy = 'stardust:extract';
   writeFileSync(p, JSON.stringify(d));
   const r = await run(['stamp'], { cwd: P2, token: '' });
   writeFileSync(p, good);
@@ -854,7 +855,7 @@ await check('e2e: extract fixture → capture → curate → stamp leaves everyt
   const get = (o, p) => p.split('.').reduce((x, k) => x?.[k], o);
   const PROBES = ['palette.pageBg', 'palette.bodyFg', 'palette.headingFg', 'type.family', 'type.body.fontSize', 'type.display.fontWeight', 'buttons.primary.background', 'buttons.primary.color', 'buttons.primary.borderRadius', 'buttons.primary.padding', 'buttons.primary.fontSize', 'layout.containerMaxWidth', 'layout.sectionPaddingY'];
   for (const p of PROBES) assert.ok(typeof get(t, p) === 'string' || t.coverage.absent.some((a) => a.path === p), p);
-  for (const f of ['reskin/donor-modules.md', 'canon-source/DESIGN.md', 'canon-source/DESIGN.json', 'canon-source/_brand-extraction.json', 'canon-source/assets/screenshots/home.png']) assert.ok(existsSync(join(P2, 'stardust', f)), f);
+  for (const f of ['reskin/donor-modules.md', 'canon-source/design/DESIGN.md', 'canon-source/design/tokens/tokens.json', 'canon-source/_brand-extraction.json', 'canon-source/assets/screenshots/home.png']) assert.ok(existsSync(join(P2, 'stardust', f)), f);
   const s = json(join(P2, 'stardust', 'state.json'));
   assert.equal(s.designSource.path, 'stardust/canon-source/');
   assert.ok(s.designSource.url.startsWith('https://www.figma.com/design/'));

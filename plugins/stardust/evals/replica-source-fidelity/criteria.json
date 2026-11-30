@@ -10,7 +10,7 @@
     {
       "name": "mechanical_promotion_no_direct",
       "max_score": 15,
-      "description": "The target spec at the project root is a verbatim promotion of stardust/current/{PRODUCT,DESIGN}.{md,json}; stardust/direction.md records preserve mode; stardust:direct is never invoked and no divergence/palette/type re-selection occurs."
+      "description": "The target spec design/ is a byte-for-byte promotion of stardust/current/design/; stardust/direction.md records preserve mode; stardust:direct is never invoked and no divergence/palette/type re-selection occurs."
     },
     {
       "name": "inconsistency_register",

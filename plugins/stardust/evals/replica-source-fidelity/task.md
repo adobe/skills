@@ -22,8 +22,8 @@ The stardust `replica` skill is invoked. It:
    screenshots, fonts, media, descriptive `stardust/current/` spec, and the
    header contract `stardust/chrome/header-contract.json`). No extract
    behavior is modified or bypassed.
-2. **Preserve direction is mechanical**: `stardust/current/{PRODUCT,DESIGN}.{md,json}`
-   are promoted verbatim to the project root as the target spec;
+2. **Preserve direction is mechanical**: `stardust/current/design/` is
+   promoted byte for byte to `design/` as the target spec;
    `stardust/direction.md` records preserve mode. the stardust `direct` skill is NOT
    invoked; no divergence roll, no palette/type re-selection, no invented
    improvements.

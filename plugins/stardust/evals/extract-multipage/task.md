@@ -37,13 +37,20 @@ The stardust `extract` skill is invoked. It:
    logo-ish identifier → `apple-touch-icon` → `og:image` → favicon →
    synthesized placeholder) and saves it under
    `stardust/current/assets/logo.<ext>` (not `icons/`).
-8. **Authors `stardust/current/PRODUCT.md` directly** using
-   impeccable's `init.md` (product-schema 1) as the format spec — does NOT
-   invoke `$impeccable init` (the current-state file is descriptive, no
-   interview).
-9. **Authors `stardust/current/DESIGN.md` and `DESIGN.json`
-   directly** using impeccable's `document.md` as the format spec —
-   does NOT invoke `$impeccable document`.
+8. **Seeds `stardust/current/design/` with the scripts**: runs
+   `design-seed.mjs current` (writes `tokens/tokens.json` and
+   `context.json`), then `design-tokens.mjs front-matter --tokens
+   stardust/current/design/tokens --design
+   stardust/current/design/DESIGN.md --name "<site>"` — the DESIGN.md
+   front matter is generated from the tokens, not hand-written.
+9. **Writes the prose directly** — `stardust/current/design/DESIGN.md`
+   body per impeccable's `document.md` and
+   `stardust/current/design/PRODUCT.md` per `init.md` (product-schema
+   1) — without invoking `$impeccable init` or `$impeccable document`
+   (the current-state files are descriptive, no interview). Then runs
+   `design-validate.mjs stardust/current/design` and does not finish
+   until it exits 0 (exit 2 → installs `@google/design.md@0.4.0`
+   pinned and reruns). No `DESIGN.json` is written anywhere.
 10. Updates `stardust/state.json` with `site.originUrl`,
     `site.pageCap`, `site.crawled`, and one `pages[]` entry per
     crawled page with `status: "extracted"`.

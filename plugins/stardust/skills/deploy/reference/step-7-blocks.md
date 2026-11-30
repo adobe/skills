@@ -16,7 +16,7 @@ The brief template:
 >
 > **Existing blocks — REUSE, do not recreate**: [list with one-line authoring shape per block].
 >
-> **Brand tokens** are global in `styles/styles.css`; do not redefine.
+> **Brand tokens** are global in `styles/tokens.css` (generated from `design/tokens`); do not redefine.
 >
 > **Round-trip contract (#93/#94)**: the page's authored rows AND your block's decode are both written from `stardust/eds-schema/<page>.json` (roles + repeat units — Step 2b); cite the schema path in the block JSDoc. After writing each block, run `node skills/deploy/scripts/block-roundtrip.mjs "<protoURL>" content/<page>.html --blocks <name>` — the block is NOT done until it exits 0 (0 structural 🔴).
 >
@@ -47,3 +47,5 @@ The brief template:
 > **Done criteria**: [list of paths]. Return a list of new blocks + one-line summary per page.
 
 Agents do not need to coordinate on shared blocks — the brief tells them which existing blocks to reuse.
+
+**A block created here gets its contract in this step.** When the agents return, run `node stardust/scripts/stardust/design-seed.mjs blocks` (drafts `design/components/<block>.json` + `.md` for each block without one; never touches an existing contract), fill each new contract's `anatomy` and `properties` from the block's authoring rows, then `node stardust/scripts/stardust/design-validate.mjs design --new-blocks <name,…>` must exit 0 (exit 2 is setup — fix it, never skip).

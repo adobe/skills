@@ -21,7 +21,8 @@
  *               context.json         schemaVersion 1 and the page types of `state.json` pages[].type.
  *               components/<id>.json one contract per module of `stardust/migration.json` modules[] (prep): its
  *                                    slots as author fields, no instances (where a module is used is derived).
- *             It overwrites what it generates (the capture is the origin) and never touches DESIGN.md, PRODUCT.md
+ *             With --from other than stardust/current (a donor such as stardust/canon-source) state.json and
+ *             migration.json are not read unless named. It overwrites what it generates (the capture is the origin) and never touches DESIGN.md, PRODUCT.md
  *             or a reference document. Then: `design-tokens.mjs front-matter` and `design-validate.mjs`.
  *   blocks    drafts a contract for each block folder that has none (an existing contract is never touched — the
  *             code is the origin, the contract is checked against it): `looks` from the look classes the block's
@@ -49,7 +50,7 @@ export { headerOf, lookClassesOf };
 
 class UsageError extends Error {}
 const kebab = (s) => String(s).normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/^-+|-+$/g, '') || 'x';
-const readJson = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null);
+const readJson = (f) => (f && existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null);
 const COLOR = /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|hwb|color)\([^)]*\))$/i;
 const LENGTH = /^-?\d*\.?\d+(px|rem|em)$/;
 
@@ -195,14 +196,17 @@ function parseArgs(argv) {
   }
   if (cmd !== 'current') throw new UsageError('the subcommand is `current` or `blocks` (see --help)');
   const o = { cmd, from: 'stardust/current', state: 'stardust/state.json', migration: 'stardust/migration.json', out: 'stardust/current/design', json: false };
+  const given = new Set();
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--json') { o.json = true; continue; }
     const key = { '--from': 'from', '--state': 'state', '--migration': 'migration', '--out': 'out' }[a];
     if (!key) throw new UsageError(`unknown argument ${a} (see --help)`);
     const v = rest[i + 1]; if (v === undefined || v.startsWith('--')) throw new UsageError(`${a} needs a value`);
-    o[key] = v; i += 1;
+    o[key] = v; i += 1; given.add(key);
   }
+  // A donor (--from other than stardust/current) has none of the content site's page types or modules.
+  if (o.from !== 'stardust/current') { if (!given.has('state')) o.state = null; if (!given.has('migration')) o.migration = null; }
   return o;
 }
 

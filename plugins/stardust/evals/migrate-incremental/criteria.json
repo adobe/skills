@@ -10,17 +10,17 @@
     {
       "name": "plan_printed",
       "max_score": 5,
-      "description": "The plan was printed before any writes: in-scope count partitioned by render path (A: approved-from-prototype; B: directed-no-prototype), DESIGN.md and DESIGN.json shas, output destination, idempotent-skip note."
+      "description": "The plan was printed before any writes: in-scope count partitioned by render path (A: approved-from-prototype; B: directed-no-prototype), the design/ sha, output destination, idempotent-skip note."
     },
     {
       "name": "path_a_used_for_approved",
       "max_score": 10,
-      "description": "Approved pages (home, pricing) used render path A: read the proposed file's body verbatim, refreshed only the :root block from latest DESIGN.md. Provenance renderPath = 'approved-from-prototype'."
+      "description": "Approved pages (home, pricing) used render path A: read the proposed file's body verbatim, refreshed only the :root block from the latest design/tokens. Provenance renderPath = 'approved-from-prototype'."
     },
     {
       "name": "path_b_used_for_directed",
       "max_score": 10,
-      "description": "Directed-but-not-prototyped pages (about, features, contact) used render path B: rendered from scratch using current/pages/<slug>.json IA + DESIGN.json components. Provenance renderPath = 'directed-no-prototype'."
+      "description": "Directed-but-not-prototyped pages (about, features, contact) used render path B: rendered from scratch using current/pages/<slug>.json IA + the design/ tokens and DESIGN.md prose. Provenance renderPath = 'directed-no-prototype'."
     },
     {
       "name": "output_path_mapping",
@@ -30,7 +30,7 @@
     {
       "name": "root_block_refreshed",
       "max_score": 10,
-      "description": "Every migrated page's :root block matches the LATEST DESIGN.md tokens via the mapping table in token-contract.md."
+      "description": "Every migrated page's :root block matches the LATEST design/tokens values (the default-mode output of design-tokens.mjs css, names per token-contract.md)."
     },
     {
       "name": "data_attributes_preserved",
@@ -60,7 +60,7 @@
     {
       "name": "provenance_complete",
       "max_score": 5,
-      "description": "Each page's provenance includes designMd sha, designJson sha, sourceCurrent sha, sourceProposed sha (path A only), renderPath, againstDirection, divergenceVersion."
+      "description": "Each page's provenance includes the design sha (design/ (sha: …)), sourceCurrent sha, sourceProposed sha (path A only), renderPath, againstDirection, divergenceVersion."
     },
     {
       "name": "state_marked_migrated",

@@ -33,9 +33,10 @@ unchanged):**
   the `direct` procedure).
 - Storage: v1 wrote results into `brand-profile.json._divergence.palette_source`
   and `brand-profile.json.colors.primary[]`. v2 writes results into
-  `stardust/direction.json#divergence.palette_source` and
-  `DESIGN.md.colors` (Stitch frontmatter, role-named keys per
-  divergence-toolkit § 4).
+  `stardust/direction.json#divergence.palette_source` and the
+  target's `color.*` tokens (`design/tokens/tokens.json`, role-named
+  per divergence-toolkit § 4; the DESIGN.md front matter is generated
+  from them).
 - Pick UI artifact path: v1 wrote `stardust/_palette-pick.html`. v2
   uses the same path (transient artifact, left on disk as audit
   record).
@@ -59,7 +60,7 @@ Natural-language description (or explicit flags)
        ↓
 Designer picks a number (1–5)
        ↓
-Record in DESIGN.md.colors + stardust/direction.json#divergence.palette_source
+Record in the color.* tokens + stardust/direction.json#divergence.palette_source
 ```
 
 ---
@@ -233,7 +234,7 @@ _None yet. v0.6.0 ships with the scraper's initial keyword dictionary._
 
 - **`direct` skill Phase 2** (Resolve divergence inputs) runs the full flow (classify → filter → render UI → wait → record) when the resolved direction implies a palette change. Otherwise inherits the palette from `stardust/current/_brand-extraction.json` with role-renaming per divergence-toolkit § 4.
 - **`prototype` skill** reads `stardust/direction.json#divergence.palette_source` (v2 location for what v1 called `_divergence.palette_source`) to understand where the palette came from; does not re-pick.
-- **`migrate`** consumes the resolved colors from `DESIGN.md.colors` (Stitch frontmatter); the picker is invisible to it.
+- **`migrate`** consumes the resolved colors from the target `design/` tokens; the picker is invisible to it.
 - Other skills may consult `palettes/library.json` directly for anchor hexes matching a specific ground-family / hue-bias combination.
 
 Stamp the library version in `stardust/direction.json#divergence.palette_source.library_version` so future runs can tell which snapshot was in effect.

@@ -33,7 +33,8 @@ blocks written yet:
 
 The stardust `deploy` skill is invoked. It:
 
-1. Lifts the prototype's tokens and layout into `styles/` and `blocks/` and,
+1. Lifts the prototype's layout into `styles/` and `blocks/` (its tokens
+   into `design/tokens`, generated to `styles/tokens.css` — Step 3) and,
    as it lifts them, **converts the two desktop-first queries to
    mobile-first** (Step 3, #162): the phone declarations become the base
    rules and the desktop declarations move into `(width >= 600px)` (or
