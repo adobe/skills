@@ -80,7 +80,7 @@ consumes the full migration inventory: `stardust/current/pages/<slug>.json`
 (the verbatim source of every string), the per-page screenshots, the
 captured fonts and media, the descriptive `PRODUCT.md` / `DESIGN.md` /
 `DESIGN.json`, `state.json.pages[].type` (each type becomes one archetype)
-and `DESIGN.json.extensions.modules[]` (block candidates).
+and `stardust/migration.json#modules[]` (block candidates).
 
 Surface extract's summary with the flow line first — "Flow: replica — the
 design is kept. Say `switch to redesign` now if it is to change."

@@ -17,7 +17,7 @@ HTML:
   drive transforms
 - IntersectionObserver-driven entry triggers (anim-enter pattern)
 - Lenis / Locomotive / GSAP ScrollTrigger choreographies declared
-  in DESIGN.json's `extensions.motion`
+  in DESIGN.json's `extensions.motion` tokens
 - A `[data-anim]`, `[data-tile-anim]`, `[data-countup]`,
   `[data-flip]`, `[data-fill]`, or `[data-split]` attribute
   anywhere in the document (the cinematic vocabulary —
@@ -37,7 +37,7 @@ discipline runs in **cinematic mode** — every static-prototype gate
 still applies, plus the cinematic-specific gates in § Pass 6 below.
 
 The active register is read from
-`DESIGN.json.extensions.motion.register` (written by `direct`) or
+`stardust/direction.json#motion.register` (written by `direct`) or
 from the `--cinematic=<register>` CLI override recorded in
 `_provenance.motion.registerSource`. The register name selects the
 expected motion vocabulary against which Pass 6 audits.

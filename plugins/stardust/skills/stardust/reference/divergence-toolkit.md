@@ -14,7 +14,7 @@ across successive test runs. It is deliberately imperfect.
 Designers should add corrections in §6 over time; that section is
 authoritative when it conflicts with §1.
 
-Storage location: `DESIGN.json.extensions.divergence` (impeccable's
+Storage location: `stardust/direction.json#divergence` (impeccable's
 sidecar reserves the `extensions` block for tool-specific data).
 §7 Optional House Standards land in `DESIGN.json.narrative.rules[]`
 (impeccable's canonical voice-rules slot).
@@ -107,7 +107,7 @@ section rather than scanning the prototype HTML.
 - **Variant homogeneity** — two variants in the same fork that
   differ by fewer than 2 substantive changes (section sequence,
   section presence, layout strategy of a major section, IA priority).
-  Per `direct/SKILL.md` § Variant differentiation contract,
+  Per `direct/reference/multi-variant.md` § Variant differentiation contract,
   variants that differ by < 2 changes are the same variant under
   different chrome. Refuse render and either collapse the redundant
   pair into one variant or redefine one of them against a different
@@ -616,13 +616,13 @@ does NOT contribute to `_divergence.anti_toolbox_count`.
   frontmatter, §5 to handle listicle references the user supplied —
   extended by `reference-research.md` § 2 step 4 to researched
   references. It writes the choices into
-  `DESIGN.json.extensions.divergence` (the v2 home for what v1 called
+  `stardust/direction.json#divergence` (the v2 home for what v1 called
   `_divergence`).
 - **`prototype`** reads the toolkit at the start of its render pass. It
   uses §1 to count anti-toolbox moves in the candidate prototype and §4
   to validate palette role names used in the `:root` token block. It
   refuses to emit without a populated
-  `DESIGN.json.extensions.divergence.font_deck`.
+  `stardust/direction.json#divergence.font_deck`.
 - **`migrate`** does not consult the toolkit directly — it consumes the
   approved DESIGN.md tokens, which already reflect the divergence choices
   baked in by `direct`.
@@ -630,10 +630,10 @@ does NOT contribute to `_divergence.anti_toolbox_count`.
   to enforce it.
 
 Always stamp the toolkit version in
-`DESIGN.json.extensions.divergence.toolkit_version` so future runs can tell
+`stardust/direction.json#divergence.toolkit_version` so future runs can tell
 which version of §1 was in effect.
 
-### v2 storage shape (`DESIGN.json.extensions.divergence`)
+### v2 storage shape (`stardust/direction.json#divergence`)
 
 ```json
 {
@@ -671,4 +671,4 @@ which version of §1 was in effect.
 
 The shape mirrors v1's `_divergence` block one-to-one. Only the parent
 key path changed (`brand-profile.json._divergence` →
-`DESIGN.json.extensions.divergence`).
+`stardust/direction.json#divergence`).

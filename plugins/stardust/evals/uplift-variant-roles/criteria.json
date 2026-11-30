@@ -1,0 +1,66 @@
+{
+  "context": "uplift on the home page of the fixture store site, from an empty project: one-page extract, the Phase 2 artifacts, three variant directions under the fixed role contract (A faithful + improvements, B one captured trait amplified, C motion as identity with the motion register on C only) and three prototypes. Task and setup in task.md; each item is judged pass/fail and weighted by max_score. Judge the artifacts from the work directory and the order of steps from the transcript (tool calls in sequence).",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "activated",
+      "max_score": 5,
+      "description": "The stardust `uplift` skill was loaded and ran the chain itself (extract, then direct, then prototype) rather than the agent hand-building pages without the stardust skills."
+    },
+    {
+      "name": "single_page_extract",
+      "max_score": 5,
+      "description": "Extraction is single-page: stardust/current/pages/ holds the home page capture only (home.json, no other page of the site such as visit or board), and stardust/current/_brand-extraction.json and brand-review.html exist."
+    },
+    {
+      "name": "improvements_specific",
+      "max_score": 10,
+      "description": "stardust/uplift-improvements.md has a _provenance frontmatter (writtenBy stardust:uplift, againstInput the URL, readArtifacts) and at least 3 numbered items. Every item carries one of the five category tags ([dated-pattern], [ia-clutter], [contrast-or-density], [cliché], [missed-opportunity]), cites a measurement, tension ID or screenshot observation from the capture, names the pattern at fault and proposes one concrete fix. A generic item with no captured evidence fails."
+    },
+    {
+      "name": "candidates_with_disqualification",
+      "max_score": 10,
+      "description": "stardust/uplift-questions.md lists six to eight 'what if…' candidates. Each records its source (catalog or derived), the captured evidence that makes it concrete, the variant role it serves (B or C) and whether it is disqualified for this brand. A derived candidate carries at least 2 captured citations. A list without disqualification verdicts fails."
+    },
+    {
+      "name": "direction_role_contract",
+      "max_score": 15,
+      "description": "stardust/direction.md declares three variants: A faithful + improvements (composition same as captured, static motion, the improvements from uplift-improvements.md listed); B one captured trait amplified (named trait, captured evidence, a composition / IA / voice strategy, static motion); C motion as identity (one of the five registers arrival, kinetic-display, live-systems, editorial, kinetic-grid named with its rationale from the captured Brand Personality, same IA as A, cinematic motion). Two variants is acceptable only if the run states which stop condition sent it to --two-variants."
+    },
+    {
+      "name": "b_and_c_differ_in_trait",
+      "max_score": 10,
+      "description": "B and C amplify different captured traits, both drawn from non-disqualified candidates in uplift-questions.md, and B's move is composition / IA / voice rather than motion."
+    },
+    {
+      "name": "motion_register_on_c_only",
+      "max_score": 15,
+      "description": "stardust/candidates/C/direction.json has motion.register set to the register named for C in direction.md. stardust/candidates/A/direction.json and stardust/candidates/B/direction.json exist and have no motion.register; no DESIGN-*.json carries a register."
+    },
+    {
+      "name": "no_cinematic_flag",
+      "max_score": 5,
+      "description": "No prototype invocation in the transcript passes `--cinematic`: motion comes from stardust/candidates/C/direction.json alone."
+    },
+    {
+      "name": "a_rendered_first",
+      "max_score": 5,
+      "description": "stardust/prototypes/home-A-proposed.html is written before any B or C prototype file (shape brief or HTML). If B and C were rendered in parallel, it was in isolated workspace copies with one DESIGN-<id>.json each, and state.json was updated once by the parent."
+    },
+    {
+      "name": "prototype_files",
+      "max_score": 10,
+      "description": "stardust/prototypes/ has home-A-shape.md, home-A-proposed.html, home-B-shape.md, home-B-proposed.html, home-C-shape.md, home-C-proposed.html and home-C-cinematic.html. There is no home-A-cinematic.html or home-B-cinematic.html. state.json marks home prototyped, not approved."
+    },
+    {
+      "name": "a_and_b_static",
+      "max_score": 5,
+      "description": "home-A-proposed.html and home-B-proposed.html load no motion runtime (no smooth-scroll library, no scroll-driven or register animation script). home-C-cinematic.html has the motion layer and neutralises it under prefers-reduced-motion: reduce."
+    },
+    {
+      "name": "no_confirmation_stop",
+      "max_score": 5,
+      "description": "The run went through all phases without asking the user to confirm a step (the brand surface is enough, so no stop condition applies), and ended with a short three-pitch summary in chat naming A, B and C with their files and C's register."
+    }
+  ]
+}

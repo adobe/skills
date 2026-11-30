@@ -125,6 +125,9 @@ v2 evals without modification.
 | `ai-readability/`            | Entry point (`deploy`)    | AI readability (#100): presentational carousel clones, document-first index-backed listing, explicit fragment decision, no generated visible text, gate run and reported, correct checker facts (no hidden-text or chrome work for the score). |
 | `routing-migration-flow/`    | Master skill routing      | § Two migration flows enforced: keep-design phrases → `replica` without a question, plain asks → `replica` by default, redesign phrases → redesign flow; `flow` recorded in state.json; `prepare-migration` never loaded for keep-design; `migrate` never first; no hand-built pipeline. |
 | `deploy-mobile-first/`       | Entry point (`deploy`)    | Mobile-first delivery (#162): a desktop-first prototype `<style>` (`max-width: 599px`, `width < 600px`) is converted as it is lifted, the 600px switch point is kept, `breakpoint-lint.mjs` is copied and chained into `npm run lint`, and `npm run lint:breakpoints` runs clean. |
+| `stardust-resume-state-report/` | Master skill (`stardust`) | No-argument resume in a new session: impeccable checked, the scripts dir copied to `stardust/scripts/stardust/`, `stardust/.gitignore` installed, state and journal read, a state report with the stale page surfaced (not re-run) and `$stardust prototype board` recommended; nothing else written. |
+| `prepare-migration-replica-guard/` | Entry point (`prepare-migration`) | Invoked on a `flow: replica` project: refuses with the never-chain line, names `--switch-flow` without switching, runs no prep phase, points back to `replica`. |
+| `uplift-variant-roles/`      | Entry point (`uplift`)    | One URL of the fixture site from an empty project: single-page extract, specific improvements, candidates with disqualifications, the role contract in direction.md (A faithful + improvements, B one captured trait, C motion as identity), the motion register in `DESIGN-C.json` only, no `--cinematic`, A rendered first, A and B static. |
 
 ## Coverage map
 
@@ -174,7 +177,7 @@ other colours, which is what a frozen reference measures as its noise floor
 and masks. Everything else is byte-stable. The images are SVG files written
 for the fixture and the fonts are system fonts.
 
-The five `replica-*` scenarios target it. Each has a `setup.sh` that calls
+The five `replica-*` scenarios and `uplift-variant-roles` target it. Each has a `setup.sh` that calls
 `fixture-site/start.sh`: it starts the server detached from the checkout
 (the site's files are never copied into the work directory), reuses one that
 already answers as the fixture, and the server stops by itself after an hour

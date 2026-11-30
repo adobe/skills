@@ -90,7 +90,7 @@ export const RENDERABLE = new Set(['approved', 'migrated', 'directed']);
 // asset-bundling.md § Prefix resolution — the default set, longest first.
 export const ASSET_PREFIXES = ['../current/assets/', '../../../assets/', '../../assets/', '../assets/', './assets/', '/assets/', 'assets/'];
 const SKIP_SCHEMES = /^(#|mailto:|tel:|javascript:|data:)/i;
-const SIDECAR_KEYS = ['slug', 'type', 'renderBranch', 'template', 'modules', 'widgets', 'slotsFilled', 'canonShas', 'deviations', 'migrationDecisions', 'metadata', 'jsonLd', 'migratedAt', 'designMdSha', 'designJsonSha', 'sourceCurrentSha', 'sourceProposedSha',
+const SIDECAR_KEYS = ['slug', 'type', 'renderBranch', 'template', 'modules', 'widgets', 'slotsFilled', 'canonShas', 'deviations', 'migrationDecisions', 'metadata', 'jsonLd', 'migratedAt', 'designMdSha', 'designJsonSha', 'migrationJsonSha', 'directionJsonSha', 'sourceCurrentSha', 'sourceProposedSha',
   'fidelityTier', 'archetypeSource', 'archetypeSha', 'variants', 'gatesPassed', 'gateEvidence', 'contentDeviations', 'assetsBundled', 'missingAssets', 'brokenInternalLinks', 'outputPath', 'outputPathDefault', 'sidecar', 'driverVersion'];
 const CARRIED = ['gatesPassed', 'gateEvidence', 'variants', 'contentDeviations', 'deviations'];
 const SELF = fileURLToPath(import.meta.url);
@@ -103,6 +103,10 @@ export class RunRefusal extends Error {}
 
 // ---- io helpers ---------------------------------------------------------------------------------
 export const sha = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
+// The migration settings (canon, modules, widgets, colorReservations, metadata) and the direction decisions (divergence
+// inversions) a render reads: a change to either re-renders, like a change to DESIGN.md / DESIGN.json.
+export const MIGRATION_JSON = 'stardust/migration.json';
+export const DIRECTION_JSON = 'stardust/direction.json';
 export const fsha = (file) => (file && existsSync(file) && statSync(file).isFile() ? sha(readFileSync(file)) : null);
 export const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 const isFile = (p) => { try { return statSync(p).isFile(); } catch { return false; } };
@@ -343,6 +347,7 @@ export function provenanceComment(f) {
   if (f.branch === "A'") rows.push(line('template', f.template), line('archetypePath', f.archetypePath), line('archetypeSha', f.archetypeSha));
   if (f.branch === 'A') rows.push(line('sourceProposed', f.sourceProposed));
   rows.push(line('sourceCurrent', f.sourceCurrent), line('againstDirection', f.direction), line('designMd', `DESIGN.md (sha: ${f.designMdSha})`), line('designJson', `DESIGN.json (sha: ${f.designJsonSha})`),
+    line('migrationJson', `${MIGRATION_JSON} (sha: ${f.migrationJsonSha})`), line('directionJson', `${DIRECTION_JSON} (sha: ${f.directionJsonSha})`),
     line('canonShas', `header:${f.canonShas.header} footer:${f.canonShas.footer} css:${f.canonShas.css}`), line('decisionTrace', f.decisionTrace), line('brokenInternalLinks', String(f.broken)), line('stardustVersion', f.stardustVersion));
   return `<!-- stardust:migrate\n${rows.join('\n')}\n-->`;
 }
@@ -441,7 +446,7 @@ export function renderPage(run, page, entry) {
   const ownSlice = (tag) => { const m = sourceHtml.match(new RegExp(`<${tag}\\b[\\s\\S]*?<\\/${tag}>`, 'i')); return m ? sha(m[0]) : null; };
   const canonShas = { header: fsha(join(canonDir, 'header.html')) ?? ownSlice('header'), footer: fsha(join(canonDir, 'footer.html')) ?? ownSlice('footer'), css: run.canon.sha };
   const archetypeSource = archetype ? sourceFor(run, archetype) : null;
-  const keys = { designMdSha: run.designMdSha, designJsonSha: run.designJsonSha, sourceCurrentSha: fsha(capturePath), sourceProposedSha: sha(sourceHtml), canonShas, archetypeSha: archetype ? fsha(archetypeSource) : null, driverVersion: DRIVER_VERSION };
+  const keys = { designMdSha: run.designMdSha, designJsonSha: run.designJsonSha, migrationJsonSha: run.migrationJsonSha, directionJsonSha: run.directionJsonSha, sourceCurrentSha: fsha(capturePath), sourceProposedSha: sha(sourceHtml), canonShas, archetypeSha: archetype ? fsha(archetypeSource) : null, driverVersion: DRIVER_VERSION };
   const old = readJson(sideFile);
   if (old === null && isFile(sideFile)) throw new Refusal(slug, 'sidecar', `${toPosix(sideFile)} exists but is not valid JSON`, 'fix or delete the sidecar (its recorded judgments would be lost by overwriting), then re-run');
   // idempotent skip (migration-procedure.md § Idempotent skip) — the recorded input shas equal the current set
@@ -470,7 +475,7 @@ export function renderPage(run, page, entry) {
   if (!run.inlineCanon && !report.refs.has(run.canon.subpath)) { run.bundler.ensure(run.canon.subpath, [run.canon.file]); report.refs.add(run.canon.subpath); canonLink = `${prefix}assets/${run.canon.subpath}`; }
   // <head>
   const at = nowIso();
-  const prov = provenanceComment({ at, title: String(page.title || slug).replace(/\s+/g, ' ').replace(/--/g, '-'), slug, pagePath: posix.join(basename(run.outDir), outputPath), branch, template: archetype?.slug, archetypePath: archetypeSource && toPosix(archetypeSource), archetypeSha: keys.archetypeSha, sourceProposed: toPosix(source), sourceCurrent: toPosix(capturePath), direction: run.direction, designMdSha: run.designMdSha, designJsonSha: run.designJsonSha, canonShas, decisionTrace: posix.basename(sideRel), broken: linked.broken.length, stardustVersion: run.stardustVersion });
+  const prov = provenanceComment({ at, title: String(page.title || slug).replace(/\s+/g, ' ').replace(/--/g, '-'), slug, pagePath: posix.join(basename(run.outDir), outputPath), branch, template: archetype?.slug, archetypePath: archetypeSource && toPosix(archetypeSource), archetypeSha: keys.archetypeSha, sourceProposed: toPosix(source), sourceCurrent: toPosix(capturePath), direction: run.direction, designMdSha: run.designMdSha, designJsonSha: run.designJsonSha, migrationJsonSha: run.migrationJsonSha, directionJsonSha: run.directionJsonSha, canonShas, decisionTrace: posix.basename(sideRel), broken: linked.broken.length, stardustVersion: run.stardustVersion });
   const head = composeHead(html, { prov, rootBlock: run.canon.rootBlock, inlineCss: run.inlineCanon ? run.canon.css : null, canonLink, capture, deployHost: run.deployHost, outputPath, pageUrl, type: page.type, reskin: run.reskin });
   if (!head) throw new Refusal(slug, 3, 'no <head> element', 'add <head> to the source');
   html = head.html;
@@ -549,7 +554,7 @@ export function renderRun(o) {
   const bundler = new Bundler({ protoDir: o.protoDir, currentDir: o.current, outDir: o.out, seed: state.migrate?.bundledAssets || [] });
   const run = { stateFile: o.state, pages, bySlug, pageMap, bundler, canon, inlineCanon: o.inlineCanon, force: o.force, sources: new Map(Object.entries(o.sources || {})), archetypes: new Map(Object.entries(o.archetypes || {})), branchB: o.branchB instanceof Set ? o.branchB : new Set(o.branchB || []), protoDir: o.protoDir, currentDir: o.current, outDir: o.out, originUrl, origin, originHosts, deployHost,
     reskin: state.flow === 'reskin', reskinGates: state.flow === 'reskin' ? reskinHandoffGates(o.state) : null,
-    designMdSha: fsha('DESIGN.md'), designJsonSha: fsha('DESIGN.json'), direction: directionLine(o.state), stardustVersion: o.stardustVersion || process.env.STARDUST_VERSION || 'local',
+    designMdSha: fsha('DESIGN.md'), designJsonSha: fsha('DESIGN.json'), migrationJsonSha: fsha(MIGRATION_JSON), directionJsonSha: fsha(DIRECTION_JSON), direction: directionLine(o.state), stardustVersion: o.stardustVersion || process.env.STARDUST_VERSION || 'local',
     available: (e) => isFile(join(o.out, e.outputPath)) || (renderSet.has(e.slug) && !e.passthrough) };
   const missing = []; const modulesEmpty = []; const rendered = new Map();
   for (const slug of set) {

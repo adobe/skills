@@ -44,7 +44,7 @@ this site" a conscious gesture and keeps idempotency obvious.
   module-catalog step for one module — the target of `migrate`'s
   "bespoke slot crossing promotion threshold" hint. Promotes the
   recurring bespoke slot into that module's slot schema
-  (`DESIGN.json.extensions.modules[]`), surfaces the change for
+  (`stardust/migration.json#modules[]`), surfaces the change for
   confirmation, then stops; it does not re-run the full cascade.
   Affected pages are stale-flagged content-aware per
   `skills/stardust/reference/state-machine.md`.
@@ -72,12 +72,12 @@ this site" a conscious gesture and keeps idempotency obvious.
    project state:
    - **extract**: every page has a non-null `type` in `state.json`
      and `current/pages/<slug>.json` carries a `slots` block.
-   - **direct**: `DESIGN.json.extensions.modules[]` entries all
+   - **direct**: `stardust/migration.json#modules[]` entries all
      have `status: confirmed`; `colorReservations` and `metadata`
      blocks present.
    - **prototype**: every page-type has at least one approved
      archetype; `stardust/canon/` populated;
-     `DESIGN.json.extensions.canon` populated.
+     `stardust/migration.json#canon` populated.
    - **assets**: favicon variants in
      `stardust/migrated/assets/`; fonts downloaded.
    - **dynamics**: `stardust/dynamic-features.md` present with every
@@ -281,11 +281,11 @@ After the cascade runs, the project state has:
 |---------------------------------------------------------|---------------------------------|
 | `state.json.pages[].type`                               | extract --prep                  |
 | `current/pages/<slug>.json` § slots                     | extract --prep                  |
-| `DESIGN.json.extensions.modules[]` (`status: confirmed`)| extract --prep + direct --prep  |
-| `DESIGN.json.extensions.colorReservations[]`            | direct --prep                   |
-| `DESIGN.json.extensions.metadata`                       | direct --prep                   |
+| `stardust/migration.json#modules[]` (`status: confirmed`)| extract --prep + direct --prep  |
+| `stardust/migration.json#colorReservations[]`            | direct --prep                   |
+| `stardust/migration.json#metadata`                       | direct --prep                   |
 | `stardust/canon/` (header, footer, css, modules/)       | prototype --prep                |
-| `DESIGN.json.extensions.canon`                          | prototype --prep                |
+| `stardust/migration.json#canon`                          | prototype --prep                |
 | `stardust/migrated/assets/favicon-*`                    | assets prep                     |
 | `stardust/migrated/assets/fonts/`                       | assets prep                     |
 | `stardust/dynamic-features.md` + `-plan.md` (inventory, four axes, decision batch) | dynamics gate (Phase 4.5) |
@@ -353,4 +353,4 @@ canon-author prototype was re-iterated, etc.).
 - `skills/stardust/reference/state-machine.md` — page typing,
   stale-flagging cascade
 - `skills/stardust/reference/artifact-map.md` — file structure,
-  DESIGN.json.extensions shape
+  `stardust/migration.json` shape

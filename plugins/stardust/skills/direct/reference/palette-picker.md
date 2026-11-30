@@ -13,7 +13,7 @@ chosen anchor — or from a researched reference per
 every text-on-ground pair for WCAG AA before it lands in tokens. The
 determinism lives in the validation math, not in restricting the
 palette to the 5 scraped hexes. Record the derivation basis in
-`DESIGN.json.extensions.divergence.palette_source`.
+`stardust/direction.json#divergence.palette_source`.
 
 Version: **v0.7.0 · 127 palettes · scraped 2026-04-24** (carried from
 stardust v1 unchanged).
@@ -33,7 +33,7 @@ unchanged):**
   the `direct` procedure).
 - Storage: v1 wrote results into `brand-profile.json._divergence.palette_source`
   and `brand-profile.json.colors.primary[]`. v2 writes results into
-  `DESIGN.json.extensions.divergence.palette_source` and
+  `stardust/direction.json#divergence.palette_source` and
   `DESIGN.md.colors` (Stitch frontmatter, role-named keys per
   divergence-toolkit § 4).
 - Pick UI artifact path: v1 wrote `stardust/_palette-pick.html`. v2
@@ -59,7 +59,7 @@ Natural-language description (or explicit flags)
        ↓
 Designer picks a number (1–5)
        ↓
-Record in DESIGN.md.colors + DESIGN.json.extensions.divergence.palette_source
+Record in DESIGN.md.colors + stardust/direction.json#divergence.palette_source
 ```
 
 ---
@@ -232,8 +232,8 @@ _None yet. v0.6.0 ships with the scraper's initial keyword dictionary._
 ## How skills consume the picker (stardust v2)
 
 - **`direct` skill Phase 2** (Resolve divergence inputs) runs the full flow (classify → filter → render UI → wait → record) when the resolved direction implies a palette change. Otherwise inherits the palette from `stardust/current/_brand-extraction.json` with role-renaming per divergence-toolkit § 4.
-- **`prototype` skill** reads `DESIGN.json.extensions.divergence.palette_source` (v2 location for what v1 called `_divergence.palette_source`) to understand where the palette came from; does not re-pick.
+- **`prototype` skill** reads `stardust/direction.json#divergence.palette_source` (v2 location for what v1 called `_divergence.palette_source`) to understand where the palette came from; does not re-pick.
 - **`migrate`** consumes the resolved colors from `DESIGN.md.colors` (Stitch frontmatter); the picker is invisible to it.
 - Other skills may consult `palettes/library.json` directly for anchor hexes matching a specific ground-family / hue-bias combination.
 
-Stamp the library version in `DESIGN.json.extensions.divergence.palette_source.library_version` so future runs can tell which snapshot was in effect.
+Stamp the library version in `stardust/direction.json#divergence.palette_source.library_version` so future runs can tell which snapshot was in effect.

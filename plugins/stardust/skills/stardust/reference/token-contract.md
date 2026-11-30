@@ -77,7 +77,7 @@ These motion tokens follow the same contract: written by the
 renderer, sourced from `DESIGN.json.extensions.motion`, exposed at
 `:root` so any CSS rule or downstream consumer can read them.
 
-When `DESIGN.json.extensions.motion.register` is absent (static
+When `stardust/direction.json#motion.register` is absent (static
 prototype), the motion tokens are omitted from `:root`. A future
 consumer that needs to detect "is this a cinematic file" can probe
 for `--ease-out-cubic` on `:root`.
@@ -121,7 +121,7 @@ it — `cap-probe.mjs --write-sizing` (#124) writes `containerMaxWidth` (null
 when fluid) and `probeWidth` to `stardust/replica/sizing.json`; inherit both
 as-is. Redesign derives it:
 
-1. **Captured surface first** (Mode A, per `direct/SKILL.md`).
+1. **Captured surface first** (Mode A, per `direct/reference/phase-2-divergence-inputs.md`).
    Inherit the captured container when it holds up. When it reads
    dated at modern viewports (≤1024px is the usual smell), widen
    **one step within the site's own framework vocabulary** —

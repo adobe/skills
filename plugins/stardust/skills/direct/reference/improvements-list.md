@@ -1,11 +1,21 @@
-# Improvements list — worked examples
+# Improvements list — contract and worked examples
 
-Consumed by the stardust `direct` skill Phase 2.5 (Mode A only). The contract,
-specificity bar, and stopping condition live in `SKILL.md` § Phase
-2.5; this file carries the worked examples that calibrate item
-specificity.
+Consumed by the stardust `direct` skill `SKILL.md` § Phase 2.5 (Mode A only):
+audit reuse, the categories with worked examples, the specificity bar,
+the format, and the stopping-condition calibration.
+
+## Audit reuse
+
+When `stardust/audit/<domain-slug>/audit.json`
+exists for this origin (written by the stardust `audit` skill), consume its
+design findings as candidate improvements instead of re-deriving from
+scratch — carry the finding IDs into each item's evidence citation.
+The specificity bar below still applies to every carried item.
 
 ## The five categories, with examples
+
+The list draws from five categories. Items should be specific enough
+that a downstream `prototype` shape brief can cite them by number.
 
 1. **Dated patterns the design world has moved past.** Specific:
    *"centered hero with stock photo + double CTA in primary blue
@@ -29,6 +39,21 @@ specificity.
    thumbnails in a slick-slider; the photographs support full-bleed
    editorial treatment that would carry the trust signal far more
    effectively."*
+
+## Specificity bar
+
+A weakness is specific enough when it cites:
+- a measurable observation (size, ratio, contrast value, count, or
+  named tension ID) drawn from the per-page JSON, the brand-review,
+  or the brand-extraction;
+- the design pattern at fault (named, e.g. "centered hero + dual CTA");
+- one concrete fix the variant A brief will apply.
+
+*"The hero needs work"* fails all three. *"Hero photo is cropped to
+280×180 in a 1440-wide viewport when the captured source supports
+16:9 full-bleed at 1440×810; variant A fix: render at full-bleed and
+move the headline to a left-anchored two-column overlay"* passes all
+three.
 
 ## Format example
 
@@ -79,3 +104,18 @@ _provenance:
    *Fix:* Replace carousel with a 3-column grid; portraits at 4:5
    aspect, 1:1 minimum 480px wide.
 ```
+
+## Stopping condition
+
+If after reading the brand-review, the per-page JSON, and the
+brand-extraction the agent **cannot name 3 specific weaknesses**
+that meet the specificity bar, stop. Variant A has no brief; the
+"better" claim fails. See `SKILL.md` § Failure modes (d).
+
+The agent should not rationalise — *"the hero is dated"* is not an
+item, *"the typography could be more modern"* is not an item.
+Genuine empty-list cases occur when the captured site is already at
+a high execution level on observable dimensions. In that case the
+honest answer is to surface the empty list and propose reduced
+scope (density-and-contrast adjustments only, or pivot to a single
+exploratory variant rather than three).

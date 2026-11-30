@@ -29,26 +29,35 @@ time; stardust does not own those commands and will not interfere.
 The same direct-authoring pattern is used for the descriptive files
 under `stardust/current/` written by `$stardust extract`.
 
-### `DESIGN.json.extensions`
+### Beside the design files: measurements, direction decisions, migration settings
 
-The `extensions` object:
+`DESIGN.json` holds design only. Three files hold what it used to carry, with the same key names and shapes; a skill
+that needs one and finds none stops and names the step that writes it (the sizing scripts exit non-zero).
 
-- **`extensions.canon`** — pinned token values, compositional moves
+| File | Holds | Written by | Read by |
+|---|---|---|---|
+| `stardust/replica/sizing.json` | the measured cap model (`containerMaxWidth`, `probeWidth`, `shellMaxWidth`, `caps[]`, `modules[]`, `capRegister`, `capProvenance`) and replica's `target` breakpoints | `cap-probe.mjs --write-sizing` (extract, replica); replica (`target`) | `cap-probe` compare, `gate-all --wide`, `qa-gate`, `breakpoint-lint`, deploy Step 3 |
+| `stardust/direction.json` (per variant `stardust/candidates/<id>/direction.json`) | `divergence`, `iaPriorities[]`, `motion.register` + `motion.registerRationale`, `capOverrides[]` | `direct`; `prototype` adds `divergence.anti_toolbox_hits` and folds back `iaPriorities[]` | `prototype`, `uplift`, `migrate` (inversions) |
+| `stardust/migration.json` | `canon`, `modules[]`, `widgets[]`, `colorReservations[]`, `metadata` (incl. `keyFacts[]`) | `extract --prep` (module candidates), `direct --prep`, `prototype --prep` (`canon`) | `migrate`, `prepare-migration`, deploy (`keyFacts`) |
+
+In `stardust/migration.json`:
+
+- **`canon`** — pinned token values, compositional moves
   (free-text), and references to `stardust/canon/*` chrome and CSS
   files (`{ path, sha }` per file). Written by `$stardust prototype
   --prep` on first approval; extended on subsequent approvals.
-- **`extensions.modules[]`** — brand module catalog: `id`, `slots`
+- **`modules[]`** — brand module catalog: `id`, `slots`
   (with `name`, `type`, `required`, optional `default`),
   `canonicalRendering` reference. Auto-detected during `$stardust
   extract --prep`; promoted/refined during `$stardust direct
   --prep`.
-- **`extensions.widgets[]`** — EDS widgets (`{ id, path, params }`):
+- **`widgets[]`** — EDS widgets (`{ id, path, params }`):
   candidates marked as widgets in `direct --prep`. Per page, the
   rendered references live in `_meta.json.widgets[]`.
-- **`extensions.colorReservations[]`** — colors reserved to specific
+- **`colorReservations[]`** — colors reserved to specific
   modules or contexts. Validated at migrate time; violation
   refuses the page.
-- **`extensions.metadata`** — site-level metadata defaults: site
+- **`metadata`** — site-level metadata defaults: site
   name, default OG image, theme color, organization JSON-LD,
   default locale. Composed with per-page metadata at migrate time.
 
@@ -61,6 +70,9 @@ stardust/
 ├── state.json                        # state machine (state-machine.md)
 ├── status.jsonl                      # append-only phase-transition log — every skill appends start/end/blocked lines (run-status.md)
 ├── direction.md                      # resolved intent + reasoning trace
+├── direction.json                    # direction decisions: divergence, iaPriorities, motion.register, capOverrides (direct; § Beside the design files)
+├── candidates/<id>/direction.json    # the same, per variant when direct writes N > 1
+├── migration.json                    # migration settings: canon, modules, widgets, colorReservations, metadata (prep cascade)
 ├── learnings.md                      # per-run learnings ledger — rollout writes, maintainers harvest (learnings.md)
 ├── dynamic-features.md               # the dynamic-surface inventory: listings contract + one row per feature with class · disposition · reproducibility · status (dynamics Phase 3; prepare-migration 4.5 / replica Phase 2 / rollout B2)
 ├── dynamic-features-plan.md          # phases with deliverables, authoring contract, verification, owner decision (dynamics Phase 3)
@@ -334,10 +346,10 @@ that govern every other template's rendering.
   page's `<style>` block alongside `:root`.
 - **`modules/<module-id>.html`** — canonical rendering per brand
   module. Each file's path + sha is referenced by
-  `DESIGN.json.extensions.modules[].canonicalRendering`.
+  `stardust/migration.json#modules[].canonicalRendering`.
 
 Pinned token values, compositional moves, and conflict-resolution
-metadata live inside `DESIGN.json.extensions.canon` rather than as
+metadata live inside `stardust/migration.json#canon` rather than as
 standalone files. Canon-extraction procedure:
 `skills/prototype/reference/canon-extraction.md`.
 
@@ -375,7 +387,7 @@ excluded folders tracked deletes that line or adds a negation below it.
 
 | Path | Tracked | Owner | Notes |
 |---|---|---|---|
-| `state.json`, `status.jsonl`, `journal.md`, `learnings.md`, `direction.md` | yes | master / all | delivery state and decisions; a clone is dead without `state.json` |
+| `state.json`, `status.jsonl`, `journal.md`, `learnings.md`, `direction.md`, `direction.json`, `candidates/**`, `migration.json` | yes | master / all | delivery state and decisions; a clone is dead without `state.json` |
 | `dynamic-features.md`, `dynamic-features-plan.md`, `dynamics/parity.json`, `trees.json` | yes | dynamics | dispositions and parity checks |
 | `dynamics/` other (`*.generated-plan.*`, `sheets/_sync.json`) | yes | dynamics | small text; drafts superseded by the curated file |
 | `redirects.tsv`, `runtime-contract.json`, `eds-conversion-log.md`, `ai-readability-allowlist.json` | yes | rollout / deploy | |
@@ -388,7 +400,7 @@ excluded folders tracked deletes that line or adds a negation below it.
 | `current/brand-sources/*/assets/screenshots/` | **no** | extract | screenshots |
 | `prototypes/**` incl. `assets/` | yes | prototype / replica | approved design; `assets/` is source media, not screenshots |
 | `validation/**` | **no** | master / prototype | clean-pass screenshots |
-| `replica/inconsistency-register.md`, `progress.json`, `motion/`, `capture/` | yes | replica | register, ledger, runtime CSS/DOM captures (2 MB) |
+| `replica/inconsistency-register.md`, `progress.json`, `sizing.json`, `motion/`, `capture/` | yes | replica | register, ledger, runtime CSS/DOM captures (2 MB) |
 | `replica/gates/**` except `*.png` | yes | replica | tables, verdicts, capture records: a resumed run reads them (#156) |
 | `**/gates/**/*.png` except `baseline.png` | **no** | replica | captures and diffs, re-taken when needed (`gate-all.mjs --help`) |
 | `reskin/**` except `content-model/**/*.png`, `reports/*.png` | yes | reskin | tokens, model, renderers, pages, ledger; `curation-rules.json` is the authored Figma rules, the only non-mechanical `curate` input; `figma-checks/<slug>.json` the authored Figma checks (`figma-checks/` is ignored under `--confidential`); `deltas/<slug>.json` the page's declared source → preview differences, input of the deployed leg |
@@ -503,7 +515,7 @@ outputs, not within either:
 |---|---|---|
 | Token vocabulary (colors, typography, spacing, radii) | `DESIGN.md` frontmatter | — |
 | Voice rules, hard rules, anti-references, tone exemplars | `DESIGN.md` § 6 + `DESIGN.json` `narrative.rules/dos/donts` | — |
-| Anti-toolbox audit, divergence trace | `DESIGN.json` `extensions.divergence` | — |
+| Anti-toolbox audit, divergence trace | `stardust/direction.json` `divergence` | — |
 | Abstract component vocabulary (button-primary, card, input — default treatment, no per-page values) | `DESIGN.json` `extensions.componentStyle` + top-level `components[]` | — |
 | Named system-component **roles** (header / footer / cta-band / etc. — purpose + position class) | `DESIGN.json` `extensions.systemComponentRoles` | — |
 | Per-page section list and order | — | `<slug>-shape.md` § Sections |

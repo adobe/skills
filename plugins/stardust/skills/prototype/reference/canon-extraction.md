@@ -88,7 +88,7 @@ and is unlikely to recur (e.g., `.home-hero-asymmetric-grid`)
 stays in the prototype's inline styles. A class that's clearly
 the site's button language is lifted.
 
-### 3. Pinned tokens — JSON in DESIGN.json
+### 3. Pinned tokens — JSON in `stardust/migration.json`
 
 DESIGN.md tokens may be ranges or have a default-with-corridor
 (e.g., `sectionPadding.desktop: "48–64px"`). Canon **pins** them
@@ -131,7 +131,7 @@ for visual-only elements, container structure. Migrate forks this
 file when rendering a module instance and injects the page's slot
 values into the placeholders.
 
-`DESIGN.json.extensions.modules[].canonicalRendering` becomes a
+`stardust/migration.json#modules[].canonicalRendering` becomes a
 `{ path, sha }` reference:
 
 ```json
@@ -192,7 +192,7 @@ stardust/canon/
     └── <module-id>.html      # canonical rendering per brand module
 ```
 
-`DESIGN.json.extensions.canon` shape:
+`stardust/migration.json#canon` shape:
 
 ```json
 {
@@ -216,7 +216,7 @@ stardust/canon/
 ```
 
 Per-module entries reference their canonical rendering separately
-under `DESIGN.json.extensions.modules[i].canonicalRendering`.
+under `stardust/migration.json#modules[i].canonicalRendering`.
 
 ## Conflict resolution on subsequent approvals
 
@@ -288,7 +288,7 @@ its first content:
 -->
 ```
 
-DESIGN.json's `extensions.canon` carries the consolidated record
+`stardust/migration.json#canon` carries the consolidated record
 (sourceSlug, approvedAt, file references with paths + shas, pinned
 tokens, compositional moves, history). The history array gains an
 entry on every canon write or extension so the lineage stays

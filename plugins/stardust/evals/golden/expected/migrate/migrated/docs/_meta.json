@@ -38,6 +38,8 @@
   "migratedAt": "2026-01-01T00:00:00Z",
   "designMdSha": "17d4361babe8",
   "designJsonSha": "237588f19883",
+  "migrationJsonSha": null,
+  "directionJsonSha": null,
   "sourceCurrentSha": "56d48c3f4643",
   "sourceProposedSha": "f5205330bfa4",
   "fidelityTier": "archetype",

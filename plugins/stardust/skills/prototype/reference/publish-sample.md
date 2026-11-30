@@ -140,7 +140,7 @@ combine into a single "not eligible" message.
      "critique not run on N variant(s); audit not run on M
      variant(s); reviewer will see this in the PR."
 6. **Anti-toolbox audit clean.** Read
-   `DESIGN.json#extensions.divergence.anti_toolbox_hits[]`. Every
+   `stardust/direction.json#divergence.anti_toolbox_hits[]`. Every
    hit must have a brand-specific justification (per
    `divergence-toolkit.md` § 1). If any is unjustified or empty,
    refuse.
@@ -257,14 +257,14 @@ Author `meta.json` from the user's project state, following
 - `direction.phrase` verbatim from `direction.md` § Phrase.
 - `direction.movements[]` from `direction.md` § Movements (each
   rendered as `axis: from → to`).
-- `direction.seed` mirroring `DESIGN.json.extensions.divergence.seed`.
+- `direction.seed` mirroring `stardust/direction.json#divergence.seed`.
 - `direction.fontDeck` mirroring
-  `DESIGN.json.extensions.divergence.font_deck`.
+  `stardust/direction.json#divergence.font_deck`.
 - `direction.palette` mirroring
-  `DESIGN.json.extensions.divergence.palette_source.picked_palette`,
+  `stardust/direction.json#divergence.palette_source.picked_palette`,
   with `pickedBy` reflecting `picked_by` and the
   `brandFaithfulInversions[]` list from
-  `DESIGN.json.extensions.divergence.brand_faithful_inversions[].rule`.
+  `stardust/direction.json#divergence.brand_faithful_inversions[].rule`.
 - `direction.antiToolbox` from the `anti_toolbox_count` plus the
   count of justified hits.
 - `variants[]` — one entry per included variant. The single-

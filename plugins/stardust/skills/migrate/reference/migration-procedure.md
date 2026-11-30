@@ -22,9 +22,9 @@ preserving by default.
   § Preserve verbatim).
 - `stardust/current/assets/` — extracted media and logo.
 - `DESIGN.md` (project root) — target visual system.
-- `DESIGN.json` (project root) — sidecar with `extensions.canon`,
-  `extensions.modules[]`, `extensions.colorReservations[]`,
-  `extensions.metadata`.
+- `stardust/migration.json` — `canon`, `modules[]`,
+  `colorReservations[]`, `metadata` (written by `direct --prep` and
+  `prototype --prep`).
 - `stardust/canon/header.html`, `footer.html`, `canon.css`,
   `modules/<id>.html` — canon files written by
   `prototype --prep`.
@@ -229,6 +229,8 @@ Schema:
   "migratedAt":       "<ISO timestamp>",
   "designMdSha":      "<sha>",
   "designJsonSha":    "<sha>",
+  "migrationJsonSha": "<sha or null>",
+  "directionJsonSha": "<sha or null>",
   "sourceCurrentSha": "<sha>",
   "sourceProposedSha": "<sha or null>"
 }
@@ -244,7 +246,7 @@ Every migrated page exposes:
 
 1. The full `:root` block defined in
    `skills/stardust/reference/token-contract.md`, with values
-   from `DESIGN.json.extensions.canon.pinned` first (overriding
+   from `stardust/migration.json#canon.pinned` first (overriding
    DESIGN.md ranges where pinned), falling back to DESIGN.md
    frontmatter for tokens not pinned.
 2. The contents of `stardust/canon/canon.css` injected as the
@@ -298,10 +300,10 @@ contracts.
 3. Provenance block present as first child of `<head>`.
 4. Required template/module slots filled.
 5. Color reservations not violated
-   (`DESIGN.json.extensions.colorReservations[]`).
+   (`stardust/migration.json#colorReservations[]`).
 6. Impeccable hard rules respected, **with brand-faithful
    inversions lifted** per
-   `DESIGN.json.extensions.divergence.brand_faithful_inversions[]`.
+   `stardust/direction.json#divergence.brand_faithful_inversions[]`.
 7. `_meta.json` sidecar written and well-formed.
 8. Output path collisions refused (two slugs → same path).
 
@@ -335,6 +337,8 @@ the failure with the specific rule violated and a suggested fix.
   againstDirection: stardust/direction.md (Active 2026-04-25T15:42:00Z)
   designMd:         DESIGN.md (sha: <short hash>)
   designJson:       DESIGN.json (sha: <short hash>)
+  migrationJson:    stardust/migration.json (sha: <short hash>)
+  directionJson:    stardust/direction.json (sha: <short hash>)
   canonShas:        header:<short> footer:<short> css:<short>
   decisionTrace:    _meta.json
   brokenInternalLinks: 0
@@ -353,6 +357,7 @@ checked:
 
 - If the migrated `index.html` exists AND its provenance shas
   match the current values for `designMd`, `designJson`,
+  `migrationJson`, `directionJson`,
   `sourceCurrent`, `sourceProposed` (Path A), `canonShas`, and
   `archetypeSha` (Path A′) → **skip the page** and report
   `unchanged`. The archetype is recorded as both `archetypePath`
@@ -360,7 +365,7 @@ checked:
 - Otherwise re-render.
 
 This makes mass re-runs cheap. Common cases that trigger
-re-render: DESIGN.md edited; current page re-extracted; proposed
+re-render: DESIGN.md or `stardust/migration.json` edited; current page re-extracted; proposed
 file re-iterated; canon updated by `prototype --prep`; archetype
 sibling re-approved.
 

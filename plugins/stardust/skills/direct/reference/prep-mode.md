@@ -43,7 +43,7 @@ type into finer-grained ones (e.g., `article-feature` vs.
 ### 2. Module catalog finalization
 
 Surface the module candidates proposed by `extract --prep`
-(`DESIGN.json.extensions.modules[]` with `status: candidate`).
+(`stardust/migration.json#modules[]` with `status: candidate`).
 For each candidate:
 
 ```
@@ -65,7 +65,7 @@ User actions per candidate:
   remove slots, adjust types.
 - **Mark as widget.** Code-driven with no slots, or every slot is
   configuration (no authored content → widget; authors fill rows →
-  block). Move to `DESIGN.json.extensions.widgets[]` as
+  block). Move to `stardust/migration.json#widgets[]` as
   `{ id, path, params }`; instances render as the mount link
   (`../../stardust/reference/data-attributes.md`).
 
@@ -74,7 +74,7 @@ Confirmed modules and widgets become the catalog migrate consumes.
 ### 3. Color reservations
 
 If the resolved direction reserves any color to a specific
-module/lockup, capture in `DESIGN.json.extensions.colorReservations[]`:
+module/lockup, capture in `stardust/migration.json#colorReservations[]`:
 
 ```json
 [
@@ -106,7 +106,7 @@ the prep run itself is non-destructive.
 ### 5. Site-level metadata defaults
 
 Capture brand-level metadata defaults in
-`DESIGN.json.extensions.metadata`:
+`stardust/migration.json#metadata`:
 
 - `siteName` — brand name (typically from `<title>` patterns or
   `og:site_name`)
