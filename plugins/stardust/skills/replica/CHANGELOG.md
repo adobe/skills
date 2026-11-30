@@ -1,3 +1,10 @@
+# [1.10.0](https://github.com/adobe/skills/compare/replica-v1.9.0...replica-v1.10.0) (2026-11-30)
+
+
+### Features
+
+* **stardust:** reskin checks a page against its Figma donor and on its aem.page preview (M2) ([#464](https://github.com/adobe/skills/issues/464)) ([58f5bc7](https://github.com/adobe/skills/commit/58f5bc781c7c89de56623932b05a77d858caa431)), closes [#744](https://github.com/adobe/skills/issues/744)
+
 # [1.9.0](https://github.com/adobe/skills/compare/replica-v1.8.6...replica-v1.9.0) (2026-11-27)
 
 
