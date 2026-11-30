@@ -17,7 +17,7 @@
       "source": {
         "migratedHtml": "stardust/migrated/docs/index.html",
         "metaJson": "stardust/migrated/docs/_meta.json",
-        "sourceHash": "sha256:b9658a11322358800067c9b71d8668474e2e675f87655a727817e7d11e9adf40",
+        "sourceHash": "sha256:af419e5595228cfba0be4b8b6b0a13b5fc4ae2a4406cfcabd83473117383f0e2",
         "sourceUrl": "/docs/"
       },
       "blocks": [
@@ -45,7 +45,7 @@
       "source": {
         "migratedHtml": "stardust/migrated/docs/getting-started.html",
         "metaJson": "stardust/migrated/docs/getting-started._meta.json",
-        "sourceHash": "sha256:2fe4ba5ed4e80bff70b4959a1edf7ad57ab03e0073a6cfc6de9ae581db78e02f",
+        "sourceHash": "sha256:7b60f1553efb9770c20c65f90f1cf402eadeaf718be601c6944563ca1249997f",
         "sourceUrl": "/docs/getting-started.html"
       },
       "blocks": [
@@ -68,7 +68,7 @@
       "source": {
         "migratedHtml": "stardust/migrated/index.html",
         "metaJson": "stardust/migrated/_meta.json",
-        "sourceHash": "sha256:6bb6054af2c17dd0c520a81b094be5a1a97455320e98f32c7b960537c4c5b0e2",
+        "sourceHash": "sha256:2b85a0bb4fcd46e8c49836faac62c6c63f3967f09e7c32879bc40bfec5bc5043",
         "sourceUrl": "/"
       },
       "blocks": [

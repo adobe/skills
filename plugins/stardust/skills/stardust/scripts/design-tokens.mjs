@@ -21,7 +21,7 @@
  *                 numbers, cubic-bezier() and `var(--x)` are typed; anything else is kept verbatim with
  *                 `$extensions["com.stardust"].raw: true`, so CSS → tokens → CSS is lossless. Refuses to overwrite
  *                 an existing tokens.json without --force. Prints the selectors it skipped (not tokens).
- *   css           writes the generated stylesheet: the default mode on :root, every other mode re-declared under its
+ *   css           writes the generated stylesheet (`--out -` prints it, to inline as a prototype's :root): the default mode on :root, every other mode re-declared under its
  *                 condition (`modifiers.<m>.$extensions["com.stardust"].conditions`), aliases as var(--x).
  *   front-matter  rewrites the token keys of the DESIGN.md front matter (colors, typography, rounded, spacing, and
  *                 components when the tokens have a `components` group) from the tokens; name, description, version
@@ -82,6 +82,7 @@ const firstDiff = (a, b) => {
 
 /** Write `text` to `file`, or with check compare it. Returns null (written / same) or a mismatch message. */
 function emit(file, text, check) {
+  if (file === '-' && !check) { process.stdout.write(text); return null; }
   if (!check) { mkdirSync(dirname(resolve(file)), { recursive: true }); writeFileSync(file, text); return null; }
   if (!existsSync(file)) return `${file} does not exist`;
   const d = firstDiff(readFileSync(file, 'utf8'), text);
@@ -148,7 +149,7 @@ async function main(argv) {
     if (p) problems.push(p);
   }
   for (const p of problems) console.error(`design-tokens: ${p}`);
-  if (!problems.length) console.log(`design-tokens: ${o.cmd} ${o.check || o.cmd === 'check' ? 'in step' : 'written'}`);
+  if (!problems.length && o.out !== '-') console.log(`design-tokens: ${o.cmd} ${o.check || o.cmd === 'check' ? 'in step' : 'written'}`);
   return problems.length ? 1 : 0;
 }
 
