@@ -1,5 +1,12 @@
 # Changelog
 
+# [0.49.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.48.0...plugin/stardust/v0.49.0) (2026-11-30)
+
+
+### Features
+
+* **stardust:** reskin checks a page against its Figma donor and on its aem.page preview (M2) ([#464](https://github.com/adobe/skills/issues/464)) ([58f5bc7](https://github.com/adobe/skills/commit/58f5bc781c7c89de56623932b05a77d858caa431)), closes [#744](https://github.com/adobe/skills/issues/744)
+
 # [0.48.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.47.0...plugin/stardust/v0.48.0) (2026-11-27)
 
 
