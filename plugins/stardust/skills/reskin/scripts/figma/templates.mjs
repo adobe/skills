@@ -363,7 +363,8 @@ export function buildBinding({ templates = [], pages = [], models = {}, rules = 
   });
   const bound = bindTemplates({ templates, types, threshold });
   const index = moduleIndex(rules, moduleCandidates);
-  const withModules = (list) => list && list.map((s) => ({ node: s.node, name: s.name, kind: s.kind, module: resolveModule(s, index) }));
+  // y and height place each section in its frame's screenshot (figma-gate page: sectionRect).
+  const withModules = (list) => list && list.map((s) => ({ node: s.node, name: s.name, kind: s.kind, module: resolveModule(s, index), y: s.y, height: s.height }));
   const out = {};
   for (const t of templates) out[t.id] = { label: t.label, desktop: t.desktop, mobile: t.mobile, sections: withModules(t.sections), mobileSections: withModules(t.mobileSections) };
   return { threshold, weights: WEIGHTS, types: bound, templates: out, untyped };

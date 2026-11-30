@@ -219,6 +219,8 @@ check('CLI: owner-only residuals, step10 header refusal for an agent, flag, deli
   assert.equal(fbk('exact', '--note', 'source text kept').status, 0);
   assert.equal(fbk('figma.page', '--note', 'section approach: the page keeps its own sections').status, 0);
   assert.equal(res('figma.page', '--by', 'hands-off').status, 1, 'an agent never accepts figma.page');
+  assert.equal(res('sanity.page', '--by', 'hands-off').status, 1, 'an agent never accepts its own page-sanity failure');
+  assert.match(fbk('sanity.page', '--note', 'x').stderr, /takes no fallback/);
   w('stardust/state.json', JSON.stringify(state));
   assert.match(fbk('figma.ramp', '--note', 'x').stderr, /hands-off run/, 'not outside hands-off');
   w('stardust/state.json', JSON.stringify({ ...state, handsOff: true }));

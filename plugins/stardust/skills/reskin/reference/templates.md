@@ -41,11 +41,9 @@ which template a type uses. Several types may share a template.
   own (d) checks.
 - **A template section with no source content is left out**, never
   filled. It counts against the page score.
-- **Content only from the source.** Every text, link and image comes
-  from the source page; Figma gives layout and style. Never render a
-  Figma sample text, image or link — not in the body, header, footer or
-  an empty slot. The header and footer take the Figma design and the
-  source's own links and labels.
+- **Content only from the source.** `page-sanity.mjs`'s `added` check
+  fails any text, link or image the source doesn't have, header and
+  footer included (`gates.md` § (c) Sanity).
 
 ## Page gate
 

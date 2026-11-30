@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bindTemplates, buildBinding, findTemplates, kindOf, lcsRatio, moduleIndex, nameStem, resolveModule, slotKind, THRESHOLD, WEIGHTS } from '../figma/templates.mjs';
+import { pageScore, sectionRect } from '../figma-gate/page-match.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'figma-donor.mjs');
@@ -202,8 +203,15 @@ check('a template section resolves to the included module it is: by component se
   assert.deepEqual(t.sections.map((s) => resolveModule(s, index)), ['M1', 'M2']);
   assert.equal(resolveModule(TEMPLATES.find((x) => x.id === '15:0').sections[0], index), null);
   const withRules = buildBinding({ templates: TEMPLATES, pages: PAGES, models: MODELS, rules: RULES });
-  assert.deepEqual(withRules.templates['12:0'].sections, [{ node: '12:2', name: 'Instance', kind: 'hero', module: 'M1' }, { node: '12:3', name: 'Row', kind: 'cards', module: 'M2' }]);
+  assert.deepEqual(withRules.templates['12:0'].sections, [{ node: '12:2', name: 'Instance', kind: 'hero', module: 'M1', y: 80, height: 600 }, { node: '12:3', name: 'Row', kind: 'cards', module: 'M2', y: 680, height: 1600 }]);
   assert.deepEqual(withRules.templates['12:0'].mobileSections.map((s) => s.module), ['M1', 'M2']);
+});
+check('capture → binding → page gate: a bound section keeps its slice of the template image, so the visual part is scored', () => {
+  const t = BINDING.templates['12:0'];
+  const png = { width: 4000, height: 6000 };
+  assert.deepEqual(sectionRect(t.desktop, t.sections[0], png), { x: 200, y: 380, w: 1440, h: 600 });
+  assert.ok(t.mobileSections.every((s) => sectionRect(t.mobile, s, png)), JSON.stringify(t.mobileSections));
+  assert.equal(pageScore({ structure: 1, visual: 0.4 }).pass, false);
 });
 
 // ---- the CLI ------------------------------------------------------------------------------------------

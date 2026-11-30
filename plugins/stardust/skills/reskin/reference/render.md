@@ -80,12 +80,10 @@ where `stream-render` falls short. Either way the renderer:
   asserts against: content in `<main>`, `.container` for the measure,
   `.btn` for the donor primary button (`gates.md` § Rendered-page
   conventions);
-- with a Figma kit, builds each mapped slot as its module's component:
-  the parts, nesting and order of `figma-gate.mjs boxes --module <Mn>`,
-  filled with the slot's stream. A source list stays a list, a table a
-  table, a breadcrumb a row of links, an FAQ an accordion. Where
-  `stream-render` cannot build that shape, write the archetype renderer;
-  never flatten the component to text;
+- with a Figma kit, builds each mapped slot to the parts, nesting and
+  order that `figma-gate.mjs boxes --module <Mn>` prints, filled with the
+  slot's stream; where `stream-render` cannot build that shape, writes
+  the archetype renderer;
 - renders every `mapped` or `new-module` slot as one top-level
   `<section data-slot="<slot id>" data-module="<Mn>">` (`new-module`:
   no `data-module`), in `mapping.md` order — the Figma join reads them

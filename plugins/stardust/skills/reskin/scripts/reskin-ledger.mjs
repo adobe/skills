@@ -99,7 +99,7 @@ const familiesOf = (g, v) => [...M2_FAMILIES[g], ...(M2_OPTIONAL[g] || []).filte
 // A residual that may never be accepted (M2a D7: a deployed hard-sanity failure is fixed, not waived).
 export const NEVER_ACCEPTED = ['deployed.sanity'];
 // Blocking failures only the owner accepts (residual --by user): never the agent that produced them.
-export const AGENT_NEVER_ACCEPTS = ['figma.join', 'figma.geometry', 'figma.ramp', 'figma.page', 'exact', 'step10'];
+export const AGENT_NEVER_ACCEPTS = ['figma.join', 'figma.geometry', 'figma.ramp', 'figma.page', 'sanity.page', 'exact', 'step10'];
 export const CHROME_GATE = /chrome|header|footer/i;
 export const ownerOnly = (gate) => {
   const g = String(gate || ''); const base = g.replace(/^deployed\./, '');

@@ -365,8 +365,8 @@ so; headings
 are not hyphenated or broken; no empty grid cells; no clipped or broken
 media. `text over image` lines are advisory: confirm the image holds no
 baked-in text. A failure left after the fix iterations is a residual,
-`--gate sanity.page`. Exit 3 (bot challenge) and 124 (timeout) are no
-verdict, never a pass.
+`--gate sanity.page`, which only the owner accepts. Exit 3 (bot
+challenge) and 124 (timeout) are no verdict, never a pass.
 
 ## (d) Figma fidelity (Figma donor)
 
@@ -470,10 +470,7 @@ of the floor's items (each root's text styles and the base root's image
 sizes, plus a waived mobile or
 desktop root's and a skipped section's), and never every mobile root the
 floor requires. Over it is a floor problem (exit 2). `--waiver-budget <pct>`
-raises the share; `summary.json` and the fragment record it. A waiver
-or `skip` excuses a frame part that cannot be measured, never a part the
-render dropped: when the source fills a module part the page lacks (list
-items, table rows, accordion items), fix the render.
+raises the share; `summary.json` and the fragment record it.
 
 | Step | Class | Asserts | Tolerance |
 |---|---|---|---|
@@ -613,9 +610,9 @@ node stardust/scripts/reskin/reskin-ledger.mjs delivery --scope full-site|archet
 ```
 
 **An agent never accepts its own blocking failure.** A residual on a
-(d) `figma.join`, `figma.geometry`, `figma.ramp` or `figma.page` class, an `exact`
-check, `step10`, or the header or footer (chrome) is accepted only
-`--by user`; any other `--by`, or none in a hands-off run, exits 1:
+(d) `figma.join`, `figma.geometry`, `figma.ramp` or `figma.page` class,
+`sanity.page`, an `exact` check, `step10`, or the header or footer
+(chrome) is accepted only `--by user`; any other `--by`, or none in a hands-off run, exits 1:
 record it `--verdict needs-owner`. The
 predicate (`gatesOk`) counts such a residual as covering its gate only
 when it carries `by: "user"`, so an older ledger with no `by` fails
