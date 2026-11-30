@@ -34,7 +34,7 @@ type's mapping to its template (below).
   section onto the template section it fills, and write that section's
   node in the slot's `templateSection` (`reference/mapping-json.md`).
   The module is the one the template section uses (`module` in the
-  binding) unless the content cannot fit it or a kit component is made
+  binding, or one of `modules` for a wrapper) unless the content cannot fit it or a kit component is made
   for its shape (`mapping-brief.md` § Content fit): the template places
   the section, the component builds it.
 - **Source order wins.** Never reorder source content to follow the

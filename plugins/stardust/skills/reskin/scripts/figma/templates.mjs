@@ -401,8 +401,8 @@ export function templateModules(tpl, index, rules) {
  * buildBinding({ templates, pages, models, rules, moduleCandidates, mapping, threshold }) → the body of
  * reskin/template-binding.json (no _provenance) plus notes. pages: state.json pages[]; models: { <slug>:
  * content-model.json } for the slugs that have one; mapping: reskin/mapping.json. A type's archetype is its
- * first page with a model. With curation rules and a mapping.json entry for the archetype, the type binds
- * by modules; otherwise by kinds.
+ * first page with a model. With curation rules and a mapping.json entry for the archetype that names a
+ * module, the type binds by modules; otherwise by kinds.
  */
 export function buildBinding({ templates = [], pages = [], models = {}, rules = null, moduleCandidates = null, mapping = null, threshold = THRESHOLD } = {}) {
   const byType = new Map();
@@ -418,19 +418,28 @@ export function buildBinding({ templates = [], pages = [], models = {}, rules = 
   const types = [...byType].map(([type, list]) => {
     const arch = list.find((p) => models[p.slug]);
     const model = arch ? models[arch.slug] : null;
+    const mods = byModules && arch ? sourceModules(model, mapping?.pages?.[arch.slug], rules) : [];
     return {
       type,
       archetype: arch?.slug ?? null,
       slugs: list.map((p) => p.slug),
       path: pathOf(arch || list[0]),
       sections: (model?.sections || []).map((s, i) => slotKind(s, { index: i })),
-      modules: byModules && arch ? sourceModules(model, mapping?.pages?.[arch.slug], rules) : [],
+      // kind:* tokens alone would match only module-less template sections: no module named, kinds decide.
+      modules: mods.some((m) => !m.startsWith('kind:')) ? mods : [],
     };
   });
   const scored = byModules ? templates.map((t) => ({ ...t, modules: templateModules(t, index, rules) })) : templates;
   const bound = bindTemplates({ templates: scored, types, threshold });
+  // A wrapper with no module of its own takes those of the instances it holds: one as module, several as modules.
+  const modulesOf = (s) => {
+    const own = resolveModule(s, index);
+    if (own) return { module: own };
+    const inner = [...new Set((s.inner || []).map((x) => resolveModule(x, index)).filter(Boolean))];
+    return inner.length > 1 ? { module: null, modules: inner } : { module: inner[0] ?? null };
+  };
   // y and height place each section in its frame's screenshot (figma-gate page: sectionRect).
-  const withModules = (list) => list && list.map((s) => ({ node: s.node, name: s.name, kind: s.kind, module: resolveModule(s, index), y: s.y, height: s.height }));
+  const withModules = (list) => list && list.map((s) => ({ node: s.node, name: s.name, kind: s.kind, ...modulesOf(s), y: s.y, height: s.height }));
   const out = {};
   for (const t of templates) out[t.id] = { label: t.label, desktop: t.desktop, mobile: t.mobile, sections: withModules(t.sections), mobileSections: withModules(t.mobileSections) };
   return { threshold, weights: { modules: MODULE_WEIGHTS, kinds: WEIGHTS }, types: bound, templates: out, untyped };

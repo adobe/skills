@@ -737,7 +737,7 @@ const behRender = (s03) => render({ slug: 'isi', model: behModel, tokens, mappin
 check('checkMapping: a source behaviour is kept or dropped with a why, never silently; kept behaviour must exist in the model', () => {
   const at = (s03, s02) => checkMapping(behMapping(s03, s02), { models: { isi: behModel } });
   assert.deepEqual(at({ module: 'M19', behaviour: 'tray tabs' }), []);
-  assert.deepEqual(at({ module: 'M19', behaviour: 'tray', dropped: { tabs: 'M19 stacks the panels' } }), ['pages.isi.slots.s03.dropped.tabs: tabs render over any module but cards — keep them (behaviour: "tabs")']);
+  assert.deepEqual(at({ module: 'M19', behaviour: 'tray', dropped: { tabs: 'M19 stacks the panels' } }), ['pages.isi.slots.s03.dropped.tabs: tabs render over any module — keep them (behaviour: "tabs")']);
   assert.deepEqual(at({ module: 'M4', layout: 'cards', behaviour: 'tray', dropped: { tabs: 'the panels are cards' } }), []);
   assert.deepEqual(at({ module: 'M19', behaviour: 'tray' }), ['pages.isi.slots.s03: the source\'s tabs behaviour is neither kept (behaviour: "tabs") nor dropped with a why (dropped.tabs)']);
   assert.deepEqual(at({ behaviour: 'tray tabs' }, {}), ['pages.isi.slots.s02: the source\'s scroll behaviour is neither kept (behaviour: "scroll") nor dropped with a why (dropped.scroll)']);
@@ -801,6 +801,10 @@ check('render: tabs keep their panels and each panel\'s repeat renders as cards'
     assert.match(panel, /^[^>]*>\s*<div class="cards" style="--cards-columns: 3">/);
     assert.equal(panel.split('<div class="card">').length - 1, 3, panel);
   }
+  const plain = [{ kind: 'heading', level: 'h2', text: 'Products' }, { kind: 'heading', level: 'h3', text: 'A' }, { kind: 'paragraph', text: 'a' }, { kind: 'heading', level: 'h3', text: 'B' }, { kind: 'paragraph', text: 'b' }];
+  const flat = render({ slug: 'prod', model: { ...model, sections: [{ slot: 's01', ordered: plain, behaviour: { tabs: { labels: ['A', 'B'], visible: true, list: null, panels: [[1, 3], [3, 5]] } } }] }, tokens, mapping: { pages: { prod: { slots: { s01: { module: 'M7', layout: 'cards', behaviour: 'tabs' } } } } }, now: 'x' });
+  assert.deepEqual(flat.warnings, ['s01: layout "cards" but no tab panel holds a repeating run — panels rendered as a stack']);
+  assert.ok(flat.html.includes('role="tabpanel"') && !flat.html.includes('<div class="cards"'));
 });
 
 // In a browser: the tray pins to the bottom edge at load, docks in-flow at the end, and under the measure attribute it

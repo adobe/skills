@@ -558,8 +558,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     const skip = (a, b) => s.ordered.slice(a, b).filter((_, k) => !(tabs.list && a + k >= tabs.list[0] && a + k < tabs.list[1]));
     const desk = !tabs.visible; // the source hid its tabs at the capture (desktop) width: so does the target
     // A cards layout puts each panel's repeat in its own grid.
-    const body = (slice) => { const rep = cards ? findRepeat(slice) : null; return rep ? cardsHtml(slice, rep, cards, ctx) : streamHtml(slice, ctx); };
+    let grids = 0;
+    const body = (slice) => { const rep = cards ? findRepeat(slice) : null; if (rep) grids += 1; return rep ? cardsHtml(slice, rep, cards, ctx) : streamHtml(slice, ctx); };
     const panels = at.map((a, k) => `<div class="tab-panel" role="tabpanel" id="${sid}-panel-${k + 1}" aria-labelledby="${sid}-tab-${k + 1}"${k ? ' hidden' : ''}>${body(skip(a, at[k + 1] ?? end))}</div>`);
+    if (cards && !grids) warnings.push(`${sid}: layout "cards" but no tab panel holds a repeating run — panels rendered as a stack`);
     return [
       streamHtml(skip(0, at[0]), ctx),
       `<div class="tabs${desk ? ' tabs-desktop-open' : ''}" style="--tab-columns: ${desk ? Math.max(1, tabs.columns || 1) : 1}"><div class="tab-list" role="tablist">${tabs.labels.map((l, k) => `<button type="button" role="tab" id="${sid}-tab-${k + 1}" aria-controls="${sid}-panel-${k + 1}" aria-selected="${!k}"${k ? ' tabindex="-1"' : ''}>${esc(l)}</button>`).join('')}</div><div class="tab-panels">${panels.join('')}</div></div>`,
@@ -975,8 +977,9 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
           if (annotation(b)) continue;
           if (!S.behaviour.includes(b)) out.push(`${sat}.dropped.${b}: not a behaviour (${S.behaviour.join(' | ')})`);
           else if (typeof why !== 'string' || !why.trim()) out.push(`${sat}.dropped.${b}: needs the why, a non-empty string`);
-          // Tabs and an accordion lay over any module's stream (render.md § Behaviour); only a cards layout can't hold them.
-          else if (['tabs', 'accordion'].includes(b) && !(typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) out.push(`${sat}.dropped.${b}: ${b === 'tabs' ? 'tabs render' : 'an accordion renders'} over any module but cards — keep ${b === 'tabs' ? 'them' : 'it'} (behaviour: "${b}")`);
+          // Tabs lay over any module's stream, a cards layout's grids included; an accordion over any but cards
+          // (render.md § Behaviour). A cards layout may still drop either: its items are the cards.
+          else if (['tabs', 'accordion'].includes(b) && !(typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) out.push(`${sat}.dropped.${b}: ${b === 'tabs' ? 'tabs render over any module — keep them' : 'an accordion renders over any module but cards — keep it'} (behaviour: "${b}")`);
         }
       }
     }

@@ -20,7 +20,8 @@ export const NODE_ID = /^(\d+:\d+|I\d+:\d+(;\d+:\d+)+)$/;
 const kindOk = (k) => typeof k === 'string' && k !== 'other' && KINDS.includes(k);
 
 // Pairs page sections ([{ slot, module, templateSection?, kind? }], DOM order) with template sections
-// ([{ node, name, kind, module }]): an explicit templateSection first, then an equal module, then an equal kind (not
+// ([{ node, name, kind, module, modules? }]): an explicit templateSection first, then an equal module (or one of a
+// wrapper's modules), then an equal kind (not
 // 'other'); greedy in page order, each template section used once, the first unused in template order.
 // → { matched: [{ slot, module, node, name, kind, index, by }] in page order, missing: [template sections], extras: [page sections] }
 export function matchSections(templateSections = [], pageSections = []) {
@@ -28,7 +29,7 @@ export function matchSections(templateSections = [], pageSections = []) {
   const pair = new Map();
   const rules = [
     ['templateSection', (p, t) => p.templateSection && p.templateSection === t.node],
-    ['module', (p, t) => p.module && t.module && p.module === t.module],
+    ['module', (p, t) => p.module && (p.module === t.module || (t.modules || []).includes(p.module))],
     ['kind', (p, t) => kindOk(p.kind) && p.kind === t.kind],
   ];
   for (const [by, fits] of rules) {
@@ -132,7 +133,7 @@ export function resolveBinding(binding, type, slug) {
     const skip = `${type} has no bound template (section approach)`;
     if (!entry || !Object.keys(binding.templates || {}).length) return { skip };
     const c = entry.candidates?.[0];
-    return { skip, review: c ? `no template fit ${type} (best ${c.label} ${c.score.toFixed(2)})` : `no template fit ${type}` };
+    return { skip, review: c ? `no template fit ${type} (best ${c.label} ${Number(c.score ?? 0).toFixed(2)})` : `no template fit ${type}` };
   }
   const template = binding.templates?.[bound];
   if (!template?.desktop || !Array.isArray(template.sections)) throw new UsageError(`reskin/template-binding.json binds ${type} to ${bound}, which its templates do not describe (desktop and sections)`);

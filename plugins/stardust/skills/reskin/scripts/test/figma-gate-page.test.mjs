@@ -52,6 +52,13 @@ check('matchSections: an explicit pin wins over an earlier module match; null mo
   assert.deepEqual(missing.map((t) => t.node), ['1:6', '1:7']);
 });
 
+check('matchSections: a wrapper template section pairs by any of its modules', () => {
+  const wrap = [{ node: '1:8', name: 'Frame 9', kind: 'other', module: null, modules: ['M7', 'M4'] }];
+  const { matched, extras } = matchSections(wrap, [{ slot: 's01', module: 'M4' }, { slot: 's02', module: 'M7' }]);
+  assert.deepEqual(matched.map((m) => [m.slot, m.node, m.by]), [['s01', '1:8', 'module']]);
+  assert.deepEqual(extras.map((e) => e.slot), ['s02'], 'each template section once');
+});
+
 check('structureScore: presence, order (longest run in template order), structure; missing and extras', () => {
   const all = structureScore(T, [{ slot: 'a', module: 'M1' }, { slot: 'b', module: 'M2' }, { slot: 'c', kind: 'accordion' }]);
   assert.deepEqual([all.presence, all.order, all.structure], [1, 1, 1]);
@@ -122,6 +129,7 @@ check('resolveBinding, templateSectionsOf, moduleKinds', () => {
   assert.equal(resolveBinding(binding, 'news', 'p').review, undefined, 'a type the binding does not list');
   assert.match(resolveBinding(binding, null, 'p').skip, /^p has no page type/);
   assert.throws(() => resolveBinding({ types: { x: { template: '9:9' } }, templates: {} }, 'x', 'p'), /binds x to 9:9/);
+  assert.equal(resolveBinding({ types: { y: { template: null, candidates: [{ label: 'Hand edited' }] } }, templates: { '1:2': {} } }, 'y', 'p').review, 'no template fit y (best Hand edited 0.00)');
   const pins = templateSectionsOf({ pages: { p: { slots: { s01: { templateSection: '1:6' }, s02: { module: 'M1' } } } } }, 'p');
   assert.deepEqual([...pins], [['s01', '1:6']]);
   assert.deepEqual([...templateSectionsOf(null, 'p')], []);

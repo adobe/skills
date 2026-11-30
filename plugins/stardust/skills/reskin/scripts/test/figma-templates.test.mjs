@@ -307,6 +307,25 @@ check('a slot with no module uses its kind; no mapping page gives no modules', (
   assert.deepEqual(sourceModules(model, { slots: { s1: { layout: 'stack' } } }, KIT_RULES), ['kind:text']);
   assert.deepEqual(sourceModules(model, undefined, KIT_RULES), []);
 });
+check('the binding writes a wrapper section\'s modules: one as module, several as modules', () => {
+  const by = Object.fromEntries(kitBinding(PRODUCT_MAPPING).templates['51:0'].sections.map((s) => [s.name, s]));
+  assert.deepEqual([by['Frame 2'].module, by['Frame 1'].module, by.Hero.module], ['M7', 'M4', 'M1']);
+  assert.equal('modules' in by['Frame 2'], false);
+  const shop = node('61:0', 'Page: Shop', 'FRAME', [0, 0, 1440, 2000], [
+    node('61:1', 'Header', 'FRAME', [0, 0, 1440, 80]),
+    node('61:2', 'Frame 9', 'FRAME', [0, 80, 1440, 1200], [inst('61:21', 'Tabs', 'K:tabs', [0, 80, 1440, 600]), inst('61:22', 'Cards', 'K:cards', [0, 680, 1440, 600])]),
+    inst('61:3', 'Text', 'K:text', [0, 1280, 1440, 400]),
+    node('61:4', 'Footer', 'FRAME', [0, 1680, 1440, 320]),
+  ]);
+  const two = findTemplates({ file: { document: { children: [{ id: '0:6', name: 'Kit', type: 'CANVAS', children: [shop] }] } } });
+  const w = buildBinding({ templates: two, rules: KIT_RULES }).templates['61:0'].sections.find((s) => s.name === 'Frame 9');
+  assert.equal(w.module, null);
+  assert.deepEqual(w.modules, ['M7', 'M4']);
+});
+check('a mapping with no slot module keeps the kinds basis', () => {
+  const t = kitBinding(productMapping({ s1: { layout: 'stack' }, s2: { layout: 'stack' } })).types.products;
+  assert.equal(t.basis, 'name+kinds+order');
+});
 check('an old templates.json without inner: a wrapper gives its kind and does not throw', () => {
   const old = { sections: [{ node: '1:1', name: 'Tab area', kind: 'tabs' }, { node: '1:2', name: 'Frame 3', kind: 'other' }, { node: '1:3', name: 'Hero', componentId: 'K:hero', kind: 'hero' }] };
   assert.deepEqual(templateModules(old, moduleIndex(KIT_RULES, null), KIT_RULES), ['kind:tabs', 'M1']);
@@ -371,6 +390,13 @@ check('templates reads mapping.json: a mapped type binds by modules, the rest sa
   assert.match(b._provenance.note, /\{ name, modules, order \} from mapping\.json, else \{ name, kinds, order \}/);
   put(d, 'reskin/curation-rules.json', { modules: [] });
   assert.ok(cli(d).stdout.split('\n').includes('home: Landing (12:0) 1.00 (kinds: no included module in curation-rules.json)'));
+  put(d, 'reskin/curation-rules.json', RULES);
+  put(d, 'reskin/mapping.json', { pages: { index: { slots: { s1: { layout: 'stack' } } } } });
+  const unnamed = cli(d).stdout;
+  assert.ok(unnamed.split('\n').includes('home: Landing (12:0) 1.00 (kinds: no mapped section names a module)'), unnamed);
+  rmSync(join(d, 'reskin', 'curation-rules.json'));
+  const norules = cli(d).stdout;
+  assert.ok(norules.split('\n').includes('home: Landing (12:0) 1.00 (kinds: no curation-rules.json)'), norules);
 });
 check('templates --threshold: a lower threshold binds more; a bad value is exit 2', () => {
   const d = seeded();

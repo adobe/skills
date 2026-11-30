@@ -6,9 +6,9 @@
 //   curate   offline: foundation + reskin/curation-rules.json → reskin/donor-tokens.json,
 //            reskin/donor-modules.md and canon-source/DESIGN.{md,json} + _brand-extraction.json
 //            (figma/rules.mjs documents the rules, figma/curate.mjs and figma/design.mjs the outputs).
-//   templates offline: canon-source/templates.json (capture's page templates) + state.json page types and
-//            their content models → reskin/template-binding.json, each type's best template or none
-//            (figma/templates.mjs).
+//   templates offline: canon-source/templates.json (capture's page templates) + state.json page types, their
+//            content models and, with reskin/curation-rules.json, reskin/mapping.json's modules →
+//            reskin/template-binding.json, each type's best template or none (figma/templates.mjs).
 //   stamp    state.json designSource only, through the master skill's state.mjs (figma/stamp.mjs).
 // The token comes from FIGMA_TOKEN only (never a flag, never logged), sent as X-Figma-Token to the
 // Figma API base (FIGMA_API_BASE overrides it for tests); image bytes come from signed storage URLs
@@ -281,7 +281,7 @@ export async function main(argv, { env = process.env, log = console.log, warn = 
       threshold = Number(opts.threshold);
       if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new UsageError(`--threshold must be a number from 0 to 1, got "${opts.threshold}"`);
     }
-    const [{ buildBinding, THRESHOLD }, { readJsonIf, provenance, writeJson }] = await Promise.all([helper('templates'), helper('io')]);
+    const [{ buildBinding, moduleIndex, THRESHOLD }, { readJsonIf, provenance, writeJson }] = await Promise.all([helper('templates'), helper('io')]);
     const rel = (...p) => `${dir}/${p.join('/')}`;
     const doc = readJsonIf(join(dir, 'canon-source', 'templates.json'));
     if (!doc) throw new UsageError(`no ${rel('canon-source', 'templates.json')}: run capture <figma-url> first (it writes the file's page templates)`);
@@ -307,10 +307,13 @@ export async function main(argv, { env = process.env, log = console.log, warn = 
     const note = 'each source page type → the Figma page template it fits (score = weights · { name, modules, order } from mapping.json, else { name, kinds, order }), or null: the section approach';
     writeJson(join(dir, 'reskin', 'template-binding.json'), { _provenance: provenance({ at: doc._provenance?.writtenAt ?? null, readArtifacts: read, note }), ...body });
     const count = Object.keys(body.templates).length;
+    const indexed = moduleIndex(rules, moduleCandidates).length > 0;
     const why = (b) => {
       if (b.basis === 'name-only') return ' (name only: no content model for this type)';
       if (!mapping || b.basis !== 'name+kinds+order' || !b.archetype) return '';
-      return mapping.pages?.[b.archetype] ? ' (kinds: no included module in curation-rules.json)' : ` (kinds: no mapping.json entry for ${b.archetype})`;
+      if (!mapping.pages?.[b.archetype]) return ` (kinds: no mapping.json entry for ${b.archetype})`;
+      if (!rules) return ' (kinds: no curation-rules.json)';
+      return indexed ? ' (kinds: no mapped section names a module)' : ' (kinds: no included module in curation-rules.json)';
     };
     if (!count) log('no page templates in the file: every type uses the section approach');
     else {
