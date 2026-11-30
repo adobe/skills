@@ -30,7 +30,7 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 
 check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs and design-files.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['da-token.mjs', 'design-files.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
+  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);

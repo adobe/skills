@@ -4,6 +4,7 @@
  *
  * Usage:
  *   node design-validate.mjs [<dir>] [--json] [--blocks <dir>] [--new-blocks a,b]
+ *                            [--drift [--debt <file>] [--content <dir>]]
  *   node design-validate.mjs --legacy [<dir>] [--json]
  *
  * <dir> defaults to ./design. It checks the design context's five layers:
@@ -29,6 +30,13 @@
  * under the project's blocks/ (default: the folder beside <dir>, or --blocks) that has no contract — a warning,
  * an error for a block named in --new-blocks (a block created after the switch must have one).
  *
+ * --drift (advisory: warnings, never a failure) compares each contract with its block's code: a look class the CSS
+ * styles (`.<block>.<class>`) that is neither declared in `looks` nor registered as migration debt; a declared look
+ * class that neither the CSS nor the JS uses. The debt register (--debt, default stardust/replica/design-debt.json beside
+ * the project: `{ "looks": [{ "block", "class", "pages": [paths], "reason" }] }`) lists one-off looks a replica
+ * reproduced from the source; with --content <dir> a debt class used on a page the register does not list is reported
+ * (new content may not use debt classes).
+ *
  * --legacy validates an old root or stardust/current/ pair as layer 1: <dir> (default .) holds DESIGN.md and
  * DESIGN.json; DESIGN.md gets the DESIGN.md checks above, the unknown-file rule is skipped, and the shape of
  * DESIGN.json (top-level and extensions keys) is printed.
@@ -48,6 +56,7 @@ import { fileURLToPath } from 'node:url';
 import {
   INSTALL_LINE, LINTER_PACKAGE, LINTER_VERSION, STITCH_KEYS, SetupError, findPackage, loadLinter, loadYaml, parseYamlSubset, splitFrontMatter,
 } from './lib/design-files.mjs';
+import { headerOf, lookClassesOf } from './lib/blocks.mjs';
 import { GENERATED_FRONT_MATTER_KEYS, TokenError, frontMatterTokens, readTokens, tokensCss, typeOf as typeOfToken } from './lib/tokens.mjs';
 
 export { INSTALL_LINE, LINTER_PACKAGE, LINTER_VERSION, STITCH_KEYS, findPackage, loadLinter, loadYaml, parseYamlSubset, splitFrontMatter };
@@ -361,7 +370,7 @@ function checkTokens(report, root, { parseYaml }) {
 }
 
 /** Validate a design/ folder. `deps` = { lint, parseYaml }. */
-export function validateDesignDir(root, deps, { blocksDir, newBlocks = [] } = {}) {
+export function validateDesignDir(root, deps, { blocksDir, newBlocks = [], drift = false, debtFile = null, contentDir = null } = {}) {
   const report = new Report(root);
   const known = new Set(['DESIGN.md', 'PRODUCT.md', 'context.json', 'tokens', 'components', 'checks']);
   for (const f of listFiles(root)) if (!known.has(f)) report.error(f, 'unknown-file', 'not part of the design context (DESIGN.md, PRODUCT.md, context.json, tokens/, components/, checks/)');
@@ -423,7 +432,56 @@ export function validateDesignDir(root, deps, { blocksDir, newBlocks = [] } = {}
   for (const b of fresh) {
     if (!contracts.has(b) && !(blocks && isDir(join(blocks, b)))) report.error(`components/${b}.json`, 'block-without-contract', `block "${b}" was created after the switch and has no contract`);
   }
+  if (drift) checkDrift(report, root, contracts, { blocks, debtFile, contentDir });
   return report;
+}
+
+const DEBT_FILE = 'stardust/replica/design-debt.json';
+
+/** --drift: contracts vs block code, and debt classes in content. Warnings only. */
+function checkDrift(report, root, contracts, { blocks, debtFile, contentDir }) {
+  const project = basename(root) === 'design' ? dirname(root) : process.cwd();
+  const file = debtFile ?? join(project, DEBT_FILE);
+  let debt = [];
+  if (existsSync(file)) {
+    try { debt = JSON.parse(readFileSync(file, 'utf8')).looks ?? []; } catch (e) { report.error(relative(root, file), 'debt', `not valid JSON: ${e.message.split('\n')[0]}`); return; }
+    if (!Array.isArray(debt) || debt.some((d) => !d || typeof d.block !== 'string' || typeof d.class !== 'string' || !Array.isArray(d.pages ?? []))) { report.error(relative(root, file), 'debt', 'looks must be [{ block, class, pages[], reason }]'); return; }
+  }
+  const isDebt = (b, c) => debt.some((d) => d.block === b && d.class === c);
+  if (!blocks || !isDir(blocks)) { report.warn('components/', 'drift', 'no blocks/ folder to compare the contracts with (pass --blocks)'); return; }
+  for (const [name, c] of contracts) {
+    if (!c) continue;
+    const dir = join(blocks, name);
+    const css = c.files?.css ? join(project, c.files.css) : join(dir, `${name}.css`);
+    const js = c.files?.js ? join(project, c.files.js) : join(dir, `${name}.js`);
+    if (!existsSync(css) && !existsSync(js)) continue;
+    const cssText = existsSync(css) ? readFileSync(css, 'utf8') : '';
+    const jsText = existsSync(js) ? readFileSync(js, 'utf8') : '';
+    const styled = lookClassesOf(cssText, name);
+    const declared = new Set((c.looks ?? []).map((l) => l.class).filter(Boolean));
+    for (const cls of [...styled].sort()) {
+      if (!declared.has(cls) && !isDebt(name, cls)) report.warn(`components/${name}.json`, 'drift-undeclared-look', `the CSS styles .${name}.${cls}, which is neither a declared look nor registered debt`);
+    }
+    const header = headerOf(jsText);
+    const jsBody = header ? jsText.replace(/^\s*\/\*\*?[\s\S]*?\*\//, '') : jsText;
+    for (const cls of [...declared].sort()) {
+      if (!styled.has(cls) && !new RegExp(`['"\`.\\s]${cls.replace(/-/g, '\\-')}['"\`\\s)]`).test(jsBody)) report.warn(`components/${name}.json`, 'drift-unimplemented-look', `look "${cls}" is declared, but neither ${name}.css nor ${name}.js uses the class`);
+    }
+  }
+  if (contentDir && debt.length && isDir(contentDir)) {
+    const walk = (d) => readdirSync(d).flatMap((f) => (isDir(join(d, f)) ? walk(join(d, f)) : f.endsWith('.html') ? [join(d, f)] : []));
+    for (const f of walk(contentDir)) {
+      const page = `/${relative(contentDir, f).split(sep).join('/').replace(/(^|\/)index\.html$/, '$1').replace(/\.html$/, '')}`;
+      const html = readFileSync(f, 'utf8');
+      for (const m of html.matchAll(/class="([^"]+)"/g)) {
+        const [b, ...cls] = m[1].trim().split(/\s+/);
+        for (const cl of cls) {
+          const d = debt.find((x) => x.block === b && x.class === cl);
+          if (d && !(d.pages ?? []).some((p) => p.replace(/\/$/, '') === page.replace(/\/$/, ''))) report.warn(relative(root, f), 'debt-class-reused', `${b}.${cl} is migration debt registered for ${(d.pages ?? []).join(', ') || 'no page'}; new content may not use it`);
+        }
+      }
+    }
+  }
 }
 
 /** The shape of an old DESIGN.json, for --legacy. */
@@ -453,12 +511,17 @@ export function validateLegacy(root, deps) {
 
 // ---- CLI ----------------------------------------------------------------------------------------------------
 function parseArgs(argv) {
-  const opts = { legacy: false, json: false, dir: null, blocksDir: null, newBlocks: [] };
+  const opts = { legacy: false, json: false, dir: null, blocksDir: null, newBlocks: [], drift: false, debtFile: null, contentDir: null };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--legacy') opts.legacy = true;
     else if (a === '--json') opts.json = true;
-    else if (a === '--blocks' || a === '--new-blocks') {
+    else if (a === '--drift') opts.drift = true;
+    else if (a === '--debt' || a === '--content') {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith('--')) throw new SetupError(`${a} needs a value`);
+      i += 1; opts[a === '--debt' ? 'debtFile' : 'contentDir'] = resolve(v);
+    } else if (a === '--blocks' || a === '--new-blocks') {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) throw new SetupError(`${a} needs a value`);
       i += 1;
@@ -468,7 +531,8 @@ function parseArgs(argv) {
     else if (opts.dir) throw new SetupError(`one folder only (got ${opts.dir} and ${a})`);
     else opts.dir = a;
   }
-  if (opts.legacy && (opts.blocksDir || opts.newBlocks.length)) throw new SetupError('--blocks and --new-blocks do not apply to --legacy');
+  if (opts.legacy && (opts.blocksDir || opts.newBlocks.length || opts.drift)) throw new SetupError('--blocks, --new-blocks and --drift do not apply to --legacy');
+  if (!opts.drift && (opts.debtFile || opts.contentDir)) throw new SetupError('--debt and --content belong to --drift');
   return opts;
 }
 

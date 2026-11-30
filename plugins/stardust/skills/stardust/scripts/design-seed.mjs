@@ -6,6 +6,7 @@
  * Usage:
  *   node design-seed.mjs current [--from stardust/current] [--state stardust/state.json]
  *                                [--migration stardust/migration.json] [--out stardust/current/design] [--json]
+ *   node design-seed.mjs blocks [--blocks blocks] [--out design/components] [--json]
  *
  *   current   writes, from the extraction:
  *               tokens/tokens.json   colours from `_brand-extraction.json` palette (`color.<role>`, role kept in
@@ -22,6 +23,14 @@
  *                                    slots as author fields, no instances (where a module is used is derived).
  *             It overwrites what it generates (the capture is the origin) and never touches DESIGN.md, PRODUCT.md
  *             or a reference document. Then: `design-tokens.mjs front-matter` and `design-validate.mjs`.
+ *   blocks    drafts a contract for each block folder that has none (an existing contract is never touched — the
+ *             code is the origin, the contract is checked against it): `looks` from the look classes the block's
+ *             CSS styles (`.<block>.<class>`) and from a `@variants` list in its JS header comment, each with the
+ *             comment's `` `<class>`: … `` line as description; `title` from the comment's first line. Beside it a
+ *             reference document (`lifecycle: interim`) whose § 2 Rules and reasons carries the rest of the header
+ *             comment (authoring rows, decode notes) verbatim, so the comment can shrink to its first line. Anatomy
+ *             and author fields are the agent's to add (it knows the block); `design-validate.mjs --drift` then
+ *             compares looks and CSS.
  * Exit: 0 written, 1 nothing to seed from (no _brand-extraction.json), 2 usage.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,6 +44,8 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
 }
 
 const { EXT, tokenOf } = await import('./lib/tokens.mjs');
+const { headerOf, lookClassesOf } = await import('./lib/blocks.mjs');
+export { headerOf, lookClassesOf };
 
 class UsageError extends Error {}
 const kebab = (s) => String(s).normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/^-+|-+$/g, '') || 'x';
@@ -138,10 +149,52 @@ export function contextFromState(state) {
   return { $schema: 'https://stardust/schema/context/1', schemaVersion: 1, pageTypes: types.map((name) => ({ name })) };
 }
 
+/** A drafted contract (+ reference document text) for a block folder. */
+export function contractFromBlock(name, { css = '', js = '' } = {}) {
+  const h = headerOf(js);
+  const classes = new Set([...lookClassesOf(css, name), ...(h ? h.variants.keys() : [])]);
+  const looks = [{ name: 'default' }, ...[...classes].sort().map((c) => ({ name: c, class: c, ...(h?.variants.get(c) ? { description: h.variants.get(c) } : {}) }))];
+  const title = h?.title && h.title !== name ? h.title : name.replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  const contract = { $schema: 'https://stardust/schema/component/1', name, title, looks };
+  const md = `---\nid: ${name}\nversion: 0.1.0\nlifecycle: interim\n---\n\n# ${title}\n\n## 1. Requirements\n\n## 2. Rules and reasons\n${h?.rest ? `\n${h.rest}\n` : ''}`;
+  return { contract, md };
+}
+
+function seedBlocks(o) {
+  if (!existsSync(o.blocks)) throw new UsageError(`${o.blocks} does not exist`);
+  mkdirSync(o.out, { recursive: true });
+  const drafted = []; const kept = [];
+  for (const name of readdirSync(o.blocks).sort()) {
+    const dir = join(o.blocks, name);
+    if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(name) || !existsSync(join(dir, `${name}.js`)) && !existsSync(join(dir, `${name}.css`))) continue;
+    if (existsSync(join(o.out, `${name}.json`))) { kept.push(name); continue; }
+    const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : '');
+    const { contract, md } = contractFromBlock(name, { css: read(`${name}.css`), js: read(`${name}.js`) });
+    writeFileSync(join(o.out, `${name}.json`), `${JSON.stringify(contract, null, 2)}\n`);
+    if (!existsSync(join(o.out, `${name}.md`))) writeFileSync(join(o.out, `${name}.md`), md);
+    drafted.push({ name, looks: contract.looks.length - 1 });
+  }
+  if (o.json) console.log(JSON.stringify({ out: o.out, drafted, kept }, null, 2));
+  else console.log(`design-seed: ${o.out} — ${drafted.length} contract(s) drafted (${drafted.reduce((n, d) => n + d.looks, 0)} looks), ${kept.length} kept as they are`);
+  return 0;
+}
+
 function parseArgs(argv) {
   const [cmd, ...rest] = argv;
-  if (cmd !== 'current') throw new UsageError('the subcommand is `current` (see --help)');
-  const o = { from: 'stardust/current', state: 'stardust/state.json', migration: 'stardust/migration.json', out: 'stardust/current/design', json: false };
+  if (cmd === 'blocks') {
+    const o = { cmd, blocks: 'blocks', out: 'design/components', json: false };
+    for (let i = 0; i < rest.length; i += 1) {
+      const a = rest[i];
+      if (a === '--json') { o.json = true; continue; }
+      const key = { '--blocks': 'blocks', '--out': 'out' }[a];
+      if (!key) throw new UsageError(`unknown argument ${a} (see --help)`);
+      const v = rest[i + 1]; if (v === undefined || v.startsWith('--')) throw new UsageError(`${a} needs a value`);
+      o[key] = v; i += 1;
+    }
+    return o;
+  }
+  if (cmd !== 'current') throw new UsageError('the subcommand is `current` or `blocks` (see --help)');
+  const o = { cmd, from: 'stardust/current', state: 'stardust/state.json', migration: 'stardust/migration.json', out: 'stardust/current/design', json: false };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--json') { o.json = true; continue; }
@@ -155,6 +208,7 @@ function parseArgs(argv) {
 
 function main(argv) {
   const o = parseArgs(argv);
+  if (o.cmd === 'blocks') return seedBlocks(o);
   const brand = readJson(join(o.from, '_brand-extraction.json'));
   if (!brand) { console.error(`design-seed: no ${join(o.from, '_brand-extraction.json')} — run extract Phase 3 first`); return 1; }
   const { tree, skipped } = tokensFromBrand(brand);
