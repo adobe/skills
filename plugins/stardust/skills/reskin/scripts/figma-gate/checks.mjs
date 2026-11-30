@@ -2,11 +2,12 @@
 // pairs page selectors with Figma nodes, this module validates the pairing against the join, the box trees
 // and donor-tokens.json and applies the defaults. Every problem is collected, never the first only. An entry may
 // carry previewSelector, the selector of the deployed DOM (selectorFor picks it on a preview). The coverage floor
-// is computed from Figma, not from the file: every text style of a root needs a type entry at that width, a module
+// is computed from Figma, not from the file: every text style of a root needs a type entry at that width, every image
+// size of the base root (an IMAGE-filled box at least 32px a side) a width entry on an image node of that size, a module
 // that documents a mobile variant needs a mobile root, and only a waiver (node or width "mobile", with a why)
 // or a skip lowers it; validateChecks returns the per-section coverage that floor left. The waiver budget holds per
-// file: waivers and skips excuse at most WAIVER_BUDGET_PCT% of the floor's items (text styles per root, those of a
-// waived mobile or desktop root and of a skipped section included; waiverBudget raises it), and never every
+// file: waivers and skips excuse at most WAIVER_BUDGET_PCT% of the floor's items (text styles per root and image sizes,
+// those of a waived mobile or desktop root and of a skipped section included; waiverBudget raises it), and never every
 // mobile root the floor requires.
 // Pure: boxes come from loadBoxes/buildBoxes (rootsNamed lists the roots to load), no I/O here.
 import { findBox, hexOf, round1 } from './boxes.mjs';
@@ -163,6 +164,34 @@ export function textStyles(rootBox, waived = [], absent = []) {
   return out;
 }
 
+// An image node: an IMAGE-filled box at least 32px on each side (a smaller one is an icon).
+export const isImageBox = (b) => b.fillKind === 'IMAGE' && b.w >= 32 && b.h >= 32;
+const sizeOf = (b) => `${Math.round(b.w)}×${Math.round(b.h)}`;
+
+// The image sizes a root asks for → Map<"w×h", { nodes: ids in tree order, name }>, waived and absent as textStyles
+// takes them: a waiver on a container drops its subtree, one on an image node waives its size.
+export function imageSizes(rootBox, waived = [], absent = []) {
+  const ids = new Set(waived);
+  const gone = new Set(absent);
+  const live = [];
+  const walk = (b) => {
+    if (gone.has(b.id)) return;
+    if (ids.has(b.id) && !isImageBox(b)) return;
+    if (isImageBox(b)) live.push(b);
+    b.children.forEach(walk);
+  };
+  walk(rootBox);
+  const waivedSizes = new Set(live.filter((b) => ids.has(b.id)).map(sizeOf));
+  const out = new Map();
+  for (const b of live) {
+    const key = sizeOf(b);
+    if (waivedSizes.has(key)) continue;
+    if (!out.has(key)) out.set(key, { nodes: [], name: b.name });
+    out.get(key).nodes.push(b.id);
+  }
+  return out;
+}
+
 // The mobile variants a joined module frame documents: a COMPONENT or INSTANCE named for mobile, 320 to 480 wide
 // (narrower is an icon or a swatch, not a page), each with the parent it sits in (its component set or group).
 export function mobileVariants(moduleBox) {
@@ -265,6 +294,29 @@ function floorOf({ slot, roots, rootBox, type, waivedIds, absentIds = [], enforc
     }
   }
   return { covered, total, excused };
+}
+
+// The image floor of one section, at its base width: each image size of the root (less the waived) needs a width
+// entry at that width on an image node of that size, so a page that renders the image smaller fails geometry.
+// → { covered, total, excused } over sizes, as floorOf counts styles.
+function imageFloorOf({ slot, root, width, geometry, waivedIds, absentIds, enforce, problems }) {
+  const have = new Set();
+  for (const e of geometry.filter((g) => g.measure === 'width' && String(g.width) === width && text(g.node))) {
+    const box = findBox(root, e.node);
+    if (box && isImageBox(box)) have.add(sizeOf(box));
+  }
+  const every = imageSizes(root, [], absentIds);
+  const kept = imageSizes(root, waivedIds, absentIds);
+  if (enforce) {
+    for (const [key, s] of kept) {
+      if (!have.has(key)) problems.push(`${slot} @${width}: image ${key} ("${s.name}", node ${s.nodes[0]}) has no width entry on an image node of its size or waiver`);
+    }
+  }
+  return {
+    covered: [...every.keys()].filter((k) => have.has(k)).length,
+    total: every.size,
+    excused: [...every.keys()].filter((k) => !kept.has(k) && !have.has(k)).length,
+  };
 }
 
 // Why a root is not the joined module frame or an outermost COMPONENT/INSTANCE inside it, or null. A root that is
@@ -429,6 +481,9 @@ export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAI
     const { excused, ...styles } = floorOf({ slot, roots, rootBox, type, waivedIds, absentIds, enforce: !skipped, problems, baseWidth: String(width), hint });
     budget.required += styles.total;
     budget.excused += skipped ? styles.total : excused;
+    const { excused: imagesExcused, ...images } = imageFloorOf({ slot, root: rootBox(roots[width]), width: String(width), geometry, waivedIds, absentIds, enforce: !skipped, problems });
+    budget.required += images.total;
+    budget.excused += skipped ? images.total : imagesExcused;
     if (j.node && !frame && !skipped) problems.push(`${slot}: module frame ${j.node} is not in the loaded boxes`);
     // The base node is checked too when roots[<its width>] replaces it: it must not hide behind the replacement.
     const checked = Object.entries(roots);
@@ -482,7 +537,7 @@ export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAI
         }
       }
     }
-    coverage[slot] = { styles, widths: Object.keys(roots).map(Number).filter(Number.isFinite).sort((a, b) => a - b), waived: waive.length + (skipped ? 1 : 0), ...(absent.length ? { absent: absent.length } : {}) };
+    coverage[slot] = { styles, ...(images.total ? { images } : {}), widths: Object.keys(roots).map(Number).filter(Number.isFinite).sort((a, b) => a - b), waived: waive.length + (skipped ? 1 : 0), ...(absent.length ? { absent: absent.length } : {}) };
     sections[slot] = { root: roots[width], width, roots, geometry, type, waive, absent, pixel: validatePixel(slot, section.pixel, problems), ...(skipped ? { skip: section.skip } : {}) };
   }
   if (budget.required && budget.excused * 100 > budget.limitPct * budget.required) {

@@ -117,7 +117,11 @@ part: list each empty part in the checks file's `absent` with why (the
 source has no subhead); it is not rendered (`gates.md`, Coverage
 floor). The layout may differ from the source's to fit the module.
 A slot takes `new-module` (the source's own block in donor tokens)
-only when no module holds its content.
+only when no module holds its content. A kit component made for the
+slot's shape wins: a question-and-answer list maps to the kit's
+accordion, a data grid to its table, even when no archetype uses that
+module (`canon-from-reskin.mjs` renders its skeleton from this page,
+`handoff.md` step 3). Never remap a slot to clear a missing skeleton.
 
 A slot's `behaviour` in the content model (a pinned tray, tabs, a
 scroll box) is kept in `mapping.json` (`behaviour`) or dropped with a

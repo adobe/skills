@@ -2,7 +2,7 @@
 // skills/reskin/scripts/test/figma-gate-checks.test.mjs — figma-gate/checks.mjs over the synthetic kit
 // (fixtures/figma-kit/nodes.json, fixtures/figma-gate/checks.json): defaults, every problem of an invalid
 // checks file collected at once, token sources, per-width roots, skip, pixel modes and rootsNamed, and the
-// coverage floor (text styles, mobile variants, waivers) over a small module built in this file.
+// coverage floor (text styles, image sizes, mobile variants, waivers) over small modules built in this file.
 // Pure, no network. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -548,6 +548,54 @@ check('waiver budget: waiverBudget 50 (--waiver-budget 50) allows 28.6% and is r
 
 const S = 'main section[data-slot="s02"]';
 const P = 'main > div:nth-child(3)';
+
+// The image floor, over a teaser built here: a 1440×400 picture, two 384×200 tiles and a 24px icon.
+const pic = (id, name, w, h) => ({ ...shape(id, name, 'FRAME', w, h), fills: [{ type: 'IMAGE', scaleMode: 'FILL', imageRef: 'ref' }] });
+const imageNodes = { nodes: { 'P:0': { document: shape('P:0', 'Page', 'FRAME', 1440, 1200, [
+  shape('P:1', 'Teaser module', 'FRAME', 1440, 900, [
+    shape('P:2', 'Teaser', 'INSTANCE', 1440, 700, [
+      pic('P:3', 'Hero picture', 1440, 400),
+      words('P:4', 'Teaser title', 'Inter Display', 24, 700, 28.8, WHITE),
+      shape('P:5', 'Tiles', 'FRAME', 1200, 200, [pic('P:6', 'Tile', 384, 200), pic('P:7', 'Tile', 384, 200), pic('P:8', 'Icon', 24, 24)]),
+    ]),
+  ]),
+]) } } };
+const imageCtx = { join: { sections: [{ slot: 's05', module: 'M5', node: 'P:1' }] }, boxes: buildBoxes({ nodes: imageNodes, roots: ['P:1', 'P:2'] }), tokens: {} };
+const heroWidth = { id: 'g1', selector: '.hero img', node: 'P:3', measure: 'width' };
+const teaser = (over = {}) => ({ node: 'P:2', geometry: [heroWidth, { id: 'g2', selector: '.tile img', node: 'P:7', measure: 'width' }], type: [{ id: 't1', selector: 'h2', node: 'P:4' }], ...over });
+const images = (section, waiverBudget = 100) => validateChecks({ version: 1, page: 'home', sections: { s05: section } }, { ...imageCtx, waiverBudget });
+const HERO_LINE = 's05 @1440: image 1440×400 ("Hero picture", node P:3) has no width entry on an image node of its size or waiver';
+const TILE_LINE = 's05 @1440: image 384×200 ("Tile", node P:6) has no width entry on an image node of its size or waiver';
+
+check('image floor: each image size of the base root needs a width entry on an image node of that size; one entry covers a twin; an icon under 32px is none', () => {
+  const ok = images(teaser());
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.coverage.s05, { styles: { covered: 1, total: 1 }, images: { covered: 2, total: 2 }, widths: [1440], waived: 0 });
+  assert.deepEqual(ok.budget, { limitPct: 100, required: 3, excused: 0, mobileRequired: 0, mobileExcused: 0 });
+  assert.deepEqual(images(teaser({ geometry: [heroWidth] })).problems, [TILE_LINE]);
+  assert.deepEqual(images(teaser({ geometry: [] })).problems, ['s05 has no geometry checks: add one or "skip": "<why>"', HERO_LINE, TILE_LINE]);
+  assert.deepEqual(images(teaser({ geometry: [{ ...heroWidth, measure: 'height', tolerancePx: 2, why: 'crop' }, teaser().geometry[1]] })).problems, [HERO_LINE], 'a height entry is not a width entry');
+});
+
+check('image floor: a waiver on an image node waives its size, a container waiver its subtree, both spend the budget; an absent part leaves the floor', () => {
+  for (const waive of [[{ node: 'P:6', why: 'decorative' }], [{ node: 'P:5', why: 'decorative' }]]) {
+    const r = images(teaser({ geometry: [heroWidth], waive }));
+    assert.deepEqual(r.problems, [], waive[0].node);
+    assert.deepEqual(r.coverage.s05.images, { covered: 1, total: 2 });
+    assert.deepEqual([r.budget.required, r.budget.excused], [3, 1]);
+    assert.match(images(teaser({ geometry: [heroWidth], waive }), 25).problems.join('\n'), /^waiver budget: waivers and skips excuse 1 of 3 floor items \(33\.3%\)/);
+  }
+  const absent = images(teaser({ geometry: [heroWidth], absent: [{ node: 'P:5', why: 'no tiles in the source' }] }));
+  assert.deepEqual(absent.problems, []);
+  assert.deepEqual([absent.coverage.s05.images, absent.budget.excused], [{ covered: 1, total: 1 }, 0]);
+});
+
+check('image floor: a skipped section counts its image sizes as excused', () => {
+  const r = images({ node: 'P:2', skip: 'not under test', geometry: [], type: [] });
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.coverage.s05, { styles: { covered: 0, total: 1 }, images: { covered: 0, total: 2 }, widths: [1440], waived: 1 });
+  assert.deepEqual([r.budget.required, r.budget.excused], [3, 3]);
+});
 
 check('scopeSelector: a plain selector is a descendant of the section, :scope is the section, and a :scope branch keeps its combinator', () => {
   assert.equal(scopeSelector(S, '.card'), `${S} .card`);

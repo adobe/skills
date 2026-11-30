@@ -29,7 +29,9 @@ which template a type uses. Several types may share a template.
   section onto the template section it fills, and write that section's
   node in the slot's `templateSection` (`reference/mapping-json.md`).
   The module is the one the template section uses (`module` in the
-  binding) unless the content cannot fit it.
+  binding) unless the content cannot fit it or a kit component is made
+  for its shape (`mapping-brief.md` § Content fit): the template places
+  the section, the component builds it.
 - **Source order wins.** Never reorder source content to follow the
   template; the content gate checks order, the page gate scores it.
 - **Nesting and repetition are fine.** Cards inside tabs, a list as a

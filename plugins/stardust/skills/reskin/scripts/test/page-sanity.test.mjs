@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 // skills/reskin/scripts/test/page-sanity.test.mjs — the page sanity gate's pure checks over hand-made snapshots
-// (language detector, added text / links / images, tables, footnotes, hyphens, empty cells, clipped media, the
-// advisory, the verdict line) and --help without a browser. No browser needed. Run: node <this file>.
+// (language detector, added text / links / images, tables, footnotes, split lines, accordions, hyphens, empty cells,
+// clipped media, the advisory, the verdict line, --checks) and --help without a browser; then the in-page snapshot's
+// block scope, raised-marker context and accordion count against a page (skipped without playwright).
+// Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  chunks, detectLang, iconLigature, checkAdded, checkLang, checkTables, checkFootnotes, checkHyphens,
-  checkEmptyCells, checkClippedMedia, textOverImage, runChecks, verdictLines, reportMd, parseArgs,
+  chunks, detectLang, iconLigature, checkAdded, checkLang, checkTables, checkFootnotes, checkSplit, checkAccordion,
+  checkHyphens, checkEmptyCells, checkClippedMedia, textOverImage, runChecks, verdictLines, reportMd, parseArgs,
+  extractSnapshot, MARKER,
 } from '../page-sanity.mjs';
 
 let failed = 0;
@@ -124,6 +127,36 @@ await check('footnotes: a marker inline on the source split into its own block f
   assert.deepEqual(checkFootnotes(src({ blocks: [{ text: 'Preis ab 20 Euro¹', landmark: 'main' }] }), rnd({ blocks: [{ text: '¹', landmark: 'main' }] })).findings, ['footnote split: "¹" in main']);
 });
 
+await check('footnotes: a marker the source raises after a run of text, rendered after it but not raised, is flattened', () => {
+  const s = src({ blocks: [{ text: 'Weltweit sind mehr als 64 Millionen Menschen betroffen2.', landmark: 'main', marks: [{ m: '2', before: 'Millionen Menschen betroffen' }] }] });
+  const flat = { text: 'Weltweit sind mehr als 64 Millionen Menschen betroffen2.', landmark: 'section[data-slot="s02"]', markers: [] };
+  assert.deepEqual(checkFootnotes(s, rnd({ blocks: [flat] })).findings, ['footnote flattened: "…Millionen Menschen betroffen2" in section[data-slot="s02"]']);
+  assert.deepEqual(checkFootnotes(s, rnd({ blocks: [{ ...flat, markers: ['2'] }] })).findings, [], 'still raised');
+  assert.deepEqual(checkFootnotes(s, rnd({ blocks: [{ ...flat, inScope: false }] })).findings, [], 'out of the rendered scope');
+  const short = src({ blocks: [{ text: 'Kosten2', landmark: 'main', marks: [{ m: '2', before: 'Kosten' }] }] });
+  assert.deepEqual(checkFootnotes(short, rnd({ blocks: [{ text: 'Kosten2', landmark: 'main', markers: [] }] })).findings, [], 'too little context to tell');
+});
+
+await check('split: a source line rebuilt from blocks on separate lines fails; one block, one line or a short line passes', () => {
+  const line = 'Herzinsuffizienz ist eine chronische und fortschreitende Erkrankung, die auf eine Störung zurückgeht.';
+  const s = src({ blocks: [{ text: line, landmark: 'main' }] });
+  const parts = [
+    { text: 'Herzinsuffizienz ist eine chronische und fortschreitende Erkrankung,', landmark: 'main', sameLine: false },
+    { text: 'die auf eine Störung zurückgeht.', landmark: 'main', sameLine: false },
+  ];
+  assert.deepEqual(checkSplit(s, rnd({ blocks: parts })).findings, [`split: "${line.slice(0, 69)}…" over 2 blocks in main`]);
+  assert.deepEqual(checkSplit(s, rnd({ blocks: [{ text: line.replace('und ', 'und\u00ad '), landmark: 'main' }] })).findings, [], 'one block');
+  assert.deepEqual(checkSplit(s, rnd({ blocks: [parts[0], { ...parts[1], sameLine: true }] })).findings, [], 'inline-block on one line');
+  assert.deepEqual(checkSplit(src({ blocks: [{ text: 'Mehr erfahren über uns', landmark: 'main' }] }), rnd({ blocks: [{ text: 'Mehr erfahren', landmark: 'main' }, { text: 'über uns', landmark: 'main' }] })).findings, [], 'under 5 words');
+  assert.deepEqual(checkSplit(src({ blocks: [{ text: line, landmark: 'footer', inScope: false }] }), rnd({ blocks: parts })).findings, [], 'source block out of scope');
+});
+
+await check('accordion: fewer rendered items that open and close than the source\'s (2 or more) fails', () => {
+  assert.deepEqual(checkAccordion(src({ accordions: 5 }), rnd({ accordions: 0 })).findings, ['accordion: source 5 items open and close, rendered 0']);
+  assert.deepEqual(checkAccordion(src({ accordions: 5 }), rnd({ accordions: 5 })).findings, []);
+  assert.deepEqual(checkAccordion(src({ accordions: 1 }), rnd({ accordions: 0 })).findings, [], 'a lone toggle is not an accordion');
+});
+
 await check('hyphens: hyphens:auto, break-all, overflow-wrap:anywhere and a broken word fail, merged across widths', () => {
   const h = (over) => ({ text: 'Produktübersicht', tag: 'h1', landmark: 'main', hyphens: 'manual', wordBreak: 'normal', overflowWrap: 'normal', brokenWords: [], ...over });
   const w1440 = rnd({ width: 1440, headings: [h({ hyphens: 'auto' })] });
@@ -200,11 +233,21 @@ await check('parseArgs: defaults, --widths validated, unknown flag and missing v
   }
 });
 
+await check('--checks runs only the named checks; an unknown name is a usage error', () => {
+  assert.deepEqual(parseArgs(['--source', 'a', '--rendered', 'b', '--checks', 'tables, split']).checkList, ['tables', 'split']);
+  assert.throws(() => parseArgs(['--source', 'a', '--rendered', 'b', '--checks', 'tables,tabels']), (e) => e.code === 2 && /tabels/.test(e.message));
+  const many = Array.from({ length: 3 }, (_, i) => ({ text: `Platzhalter Nummer ${i} von vielen`, landmark: 'footer' }));
+  const result = runChecks(src({ tables: 1, accordions: 3 }), [rnd({ blocks: many, tables: 0 })], { only: ['tables', 'accordion'] });
+  assert.deepEqual(Object.keys(result.checks), ['tables', 'accordion']);
+  assert.equal(verdictLines(result)[0], 'page-sanity FAIL 2 checks: tables 1, accordion 1');
+  assert.doesNotMatch(reportMd(result), /\| added \|/);
+});
+
 await check('--help exits 0 with the usage, no browser', () => {
   const r = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' });
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^usage: node page-sanity\.mjs/);
-  for (const c of ['added', 'lang', 'tables', 'footnotes', 'hyphens', 'empty-cells', 'clipped-media', '124']) assert.ok(r.stdout.includes(c), `usage names ${c}`);
+  for (const c of ['added', 'lang', 'tables', 'footnotes', 'split', 'accordion', 'hyphens', 'empty-cells', 'clipped-media', '--checks', '124']) assert.ok(r.stdout.includes(c), `usage names ${c}`);
 });
 
 await check('an unknown flag exits 2 before any browser work', () => {
@@ -212,6 +255,35 @@ await check('an unknown flag exits 2 before any browser work', () => {
   assert.equal(r.status, 2);
   assert.match(r.stderr, /unknown arg: --sauce/);
 });
+
+let playwrightOk = false;
+try { await import('playwright'); playwrightOk = true; } catch { console.log('skip  snapshot against a page (playwright not importable here)'); }
+if (playwrightOk) {
+  await check('snapshot: blocks carry scope and raised-marker context; accordion items counted once, nav toggles and tabs not', async () => {
+    const { IMG_VISIBLE } = await import('../source-normalize.mjs');
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`<html lang="de"><body>
+        <nav><button aria-expanded="false" aria-controls="m1">Menü</button><ul id="m1" hidden><li>A</li></ul></nav>
+        <main>
+          <p>Weltweit sind mehr als 64 Millionen Menschen betroffen<sup>2</sup>.</p>
+          <details><summary>Frage 1</summary><p>Antwort 1</p></details>
+          <details><summary>Frage 2</summary><p>Antwort 2</p></details>
+          <h3><button aria-expanded="false" aria-controls="p3">Frage 3</button></h3><div id="p3" hidden>Antwort 3</div>
+          <button aria-expanded="true" aria-controls="p3">Alle öffnen</button>
+          <div role="tablist"><button role="tab" aria-expanded="true" aria-controls="t1">Tab</button></div><div id="t1">Tab-Inhalt</div>
+        </main>
+        <footer><p>Impressum und Datenschutz für alle Seiten dieser Website</p></footer></body></html>`);
+      const snap = await page.evaluate(extractSnapshot, { scope: 'main', source: false, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
+      assert.equal(snap.accordions, 3);
+      const p = snap.blocks.find((b) => b.text.startsWith('Weltweit'));
+      assert.deepEqual([p.inScope, p.markers, p.marks], [true, ['2'], [{ m: '2', before: 'ionen Menschen betroffen' }]]);
+      assert.equal(snap.blocks.find((b) => b.text.startsWith('Impressum')).inScope, false);
+    } finally { await browser.close(); }
+  });
+}
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');

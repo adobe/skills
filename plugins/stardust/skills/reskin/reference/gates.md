@@ -341,7 +341,11 @@ donor. Open the rendered page (or the `--shot` capture) next to the
 donor reference-page screenshots
 (`stardust/canon-source/assets/screenshots/`) and judge: hero
 treatment, band rhythm, module shapes, link/CTA idiom. Record the
-verdict and its weakest point in `ledger.json`.
+verdict and its weakest point in `ledger.json`. With a Figma kit, also
+judge each section against its module frame (B2's crops). A section
+built in another shape than its module (a list as a row, a bulleted
+breadcrumb, a table as columns, an accordion as plain text) is a
+`fail`, never only its weakest point.
 
 ## (c) Sanity
 
@@ -355,7 +359,9 @@ responsive chrome, not content or tokens.
 --rendered <page> --normalize <ledger>` (flags: `--help`); pass is
 exit 0. It reads the whole page, header and footer included: no text,
 link or image the source doesn't have; the page's language is the
-source's; tables stay tables; footnote markers stay inline; headings
+source's; tables stay tables; footnote markers stay inline and raised;
+a source sentence stays in one block; items that open and close stay
+so; headings
 are not hyphenated or broken; no empty grid cells; no clipped or broken
 media. `text over image` lines are advisory: confirm the image holds no
 baked-in text. A failure left after the fix iterations is a residual,
@@ -422,14 +428,19 @@ least half as wide as the width it is checked at, and holds a text
 style unless the module has none. At every width a section is checked
 at, every text style of that width's root (family, size, weight, line
 height and letter spacing to 0.1px, colour) needs a `type` entry whose
-node has it; a module frame holding a mobile variant (a component or
+node has it; at the base width, every image size of the root (an
+IMAGE-filled node at least 32px a side, keyed by its rounded width × height;
+a smaller one is an icon) needs a `width` entry on an image node of that
+size, so an image rendered smaller fails B1, not only the box around it (one
+entry covers its same-size twins); a module frame holding a mobile variant (a component or
 instance named mobile, 320 to 480 wide) needs a `roots` entry up to 480
 wide that is one of them (the desktop root's own set when the frame holds
 several), keyed at the variant's own width (its `w` in `boxes`: 414, not a
 phone width such as 360), and some root is checked wider than 480. Only
 `waive: [{ node | "width": "mobile" | "desktop", why }]` (or a section `skip`)
 lowers it: `node` on a frame drops that subtree (a documentation panel), on a
-TEXT node waives its style; the widths waive the mobile or the desktop root.
+TEXT node waives its style, on an image node its size; the widths waive the
+mobile or the desktop root.
 `absent: [{ node, why }]` names a module part the slot's content does not
 fill (a subhead the source lacks): it is not rendered, no content is written
 for it, and its subtree leaves the floor without spending the waiver budget.
@@ -455,23 +466,29 @@ module that is not included or two rows mapping one part are section drift.
 A chrome row naming no module (`—`) needs nothing, as before.
 
 **Waiver budget.** Per checks file, waivers and skips may excuse at most 25%
-of the floor's items (each root's text styles, plus a waived mobile or
+of the floor's items (each root's text styles and the base root's image
+sizes, plus a waived mobile or
 desktop root's and a skipped section's), and never every mobile root the
 floor requires. Over it is a floor problem (exit 2). `--waiver-budget <pct>`
-raises the share; `summary.json` and the fragment record it.
+raises the share; `summary.json` and the fragment record it. A waiver
+or `skip` excuses a frame part that cannot be measured, never a part the
+render dropped: when the source fills a module part the page lacks (list
+items, table rows, accordion items), fix the render.
 
 | Step | Class | Asserts | Tolerance |
 |---|---|---|---|
 | B0 join | blocks | `mapping.md`'s rendered rows are exactly the page's top-level `section[data-slot]`s, in order, with the mapped `data-module` and the slot's first heading; a `chrome` row whose Donor module is an included module joins the page's header or footer as section `header` / `footer` | exact; drift names the slot |
-| B1 geometry | blocks | width, height, left, right, top, gaps, paddings of page boxes against Figma nodes (relative to the module root) or a token | ±1px (Figma has half pixels, `measure-live` rounds) unless an entry says why |
+| B1 geometry | blocks | width, height, left, right, top, gaps, paddings of page boxes against Figma nodes (relative to the module root) or a token; an entry on an image node measures the `img`, `picture`, `video`, `svg` or `canvas`, or the element painting its own `background-image`: a wrapper is unmeasurable | ±1px (Figma has half pixels, `measure-live` rounds) unless an entry says why |
 | B3 ramp | blocks | the `:root` block `donor-tokens.json` yields, and per type entry fontSize, fontWeight, lineHeight, letterSpacing, first fontFamily, color against the Figma text node | exact; lineHeight and letterSpacing ±0.1px |
 | B2 pixel | advisory | the section's slice of the frame image against the section's screenshot | none: orientation only; reference classes (light text 3%, inverted 3.5%, raster ground 4%) are uncalibrated |
-| B4 register | informational | `mandated` (passes on results of this checks file, every text style covered, no waiver; results of an older file give a `stale` row: re-run `all`), `waived` (one row per waiver), `unmandated`, `out-of-kit`, `conflict` and `pre-existing`, with Figma node links | none |
+| B4 register | informational | `mandated` (passes on results of this checks file, every text style and image size covered, no waiver; results of an older file give a `stale` row: re-run `all`), `waived` (one row per waiver), `unmandated`, `out-of-kit`, `conflict` and `pre-existing`, with Figma node links | none |
 
 - **Waivers show.** A `waived` row names the node (or `mobile`/`desktop`),
-  quotes its `why` and counts the text styles and nodes it drops per width, so
-  a container waiver cannot hide a page area; the fragment's `coverage` keeps
-  the totals (`text styles 8/8 · widths 1440 · waived 1`).
+  quotes its `why` and counts the text styles and nodes it drops per width
+  and the image sizes it drops at the base width, so a container waiver
+  cannot hide a page area; the fragment's `coverage` keeps the totals
+  (`text styles 8/8 · image sizes 3/3 · widths 1440 · waived 1`; no image
+  sizes part when no section has one).
 - **`n/a: frame content differs`.** B2 compares pixels only where the
   frame's copy is the section's copy (visible text, whitespace and
   case ignored). Reskin keeps the *source's* bytes, so a section
@@ -530,7 +547,7 @@ fetches `.plain.html` without a browser.
 
 | Step | Class | Asserts | Bar |
 |---|---|---|---|
-| `content` A1 | blocks; advisory while the delta file says `"blocking": false` | `dom-equality` and `slot-coverage` on the preview, through `--deltas` | both exit 0; unused deltas warn |
+| `content` A1 | blocks; advisory while the delta file says `"blocking": false` (dom-equality and slot-coverage only) | `dom-equality` and `slot-coverage` on the preview, through `--deltas`; `page-sanity --checks tables,footnotes,split,accordion` at 1440 | all three exit 0; unused deltas warn |
 | `tokens` A2 | blocks | `donor-probe`: palette and type on `body`, `main h1`, `main h2`, the primary button on `main a.button.primary`, `layout.sectionPaddingY` on every non-empty `main > .section` (top and bottom; with the page's Figma checks file a kit pads per module, so those rows are a SKIP and the `figma` step's geometry holds each section to its module), every `:root` token verbatim, with the optional `--card-bg`, `--card-radius`, `--card-padding`, `--card-title-color`, `--button-height`, `--section-padding-mobile`, `--gutter-mobile` when the sheet carries `cards.primary.*`, `buttons.primary.height`, `layout.mobile.*` (the probe runs at 1440 only: the mobile ones are asserted as `:root` values) | exact, first font family only (a font declared but not served is an `ADVISORY tokens font.unserved` line, left out of n, never a FAIL); sections ±16px; container width is `parity`'s cap row |
 | `parity` A3 | blocks | at 1440 and 360 the preview against the reskin page (replica's instruments); at 1440 also `chrome-parity` and `cap-probe` | pixels ≤ 10% and Δh ≤ 5% of the reskin page's height; per section (`section[data-slot]` paired in order with non-empty `main > .section`) the worst Δh ≤ 10% of its height, n/a when the counts differ; a header or footer the reskin page lacks left out of the preview's capture; on a `--sandbox` preview a header or footer `mapping.md` maps no chrome row to is the boilerplate's own: hidden on both sides, its crop n/a and recorded (`parity.json` `ignored`); header and footer crops ≤ 2%; caps ±20px, a missing cap fails; `chrome-parity` advisory |
 | `sanity` A4 | **hard**: no delta file or residual waives it | at 1440 and 360 overflow, decoration, images, page errors; at 1440 `clip-probe` and `content-presence` | overflow ≤ 4px; every `data-section-status` and `data-block-status` `loaded`; broken images 0; page errors 0; `clip-probe` 0; HIDDEN + MISSING 0; a page answering HTTP 400 or more is no verdict (exit 124), never a pass |
@@ -570,7 +587,7 @@ fetches `.plain.html` without a browser.
 ## Two fix iterations per gate family, then residuals
 
 The budget is **two fix iterations per gate family**: two for the
-content gate (dom-equality + slot-coverage), two for
+content gate (dom-equality + slot-coverage, and page-sanity on a preview), two for
 design-adoption/sanity (donor-probe + overflow), and for a Figma donor
 two for (d) (B0, B1, B3 failures). On a failure: diagnose, fix, and
 **re-run every gate family** after each fix (a fix for one gate can break another).

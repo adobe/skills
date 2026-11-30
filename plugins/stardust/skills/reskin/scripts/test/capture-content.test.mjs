@@ -133,6 +133,24 @@ if (playwrightOk) {
     assert.deepEqual(tabs.panels.map(([a, b]) => isi.ordered.slice(a, b).map((n) => n.text)), [['Alpha safety', 'Alpha text'], ['Beta safety', 'Beta text']]);
   });
 
+  await check('behaviour: an accordion\'s closed panels are captured as content, each item a header run then a panel run; a nav disclosure is not one', () => {
+    const item = (n, hidden) => `<div class="item"><h3><button aria-controls="pa${n}">Question ${n}</button></h3>`
+      + `<div id="pa${n}" class="${hidden ? 'shut' : ''}"><p>Answer ${n}</p></div></div>`;
+    const r = capture('accordion', page('<style>.shut{display:none}</style><main>'
+      + `<section><h2>FAQ</h2>${item(1, true)}${item(2, true)}</section>`
+      + '<section><h2>More</h2><details><summary>Why</summary><p>Because</p></details><details open><summary>How</summary><p>Thus</p></details></section>'
+      + '<section><h2>Menu</h2><nav><button aria-controls="m1">One</button><ul id="m1" hidden><li>a</li></ul><button aria-controls="m2">Two</button><ul id="m2" hidden><li>b</li></ul></nav></section>'
+      + '</main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [faq, more, menu] = r.model.sections;
+    const runs = (s) => s.behaviour.accordion.items.map(({ head, panel }) => [s.ordered.slice(...head).map((n) => n.text).join('|'), s.ordered.slice(...panel).map((n) => n.text).join('|')]);
+    assert.deepEqual(runs(faq), [['Question 1', 'Answer 1'], ['Question 2', 'Answer 2']]);
+    assert.match(faq.visibleText, /Answer 2/);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Answer 1/, 'the panels close again after the capture');
+    assert.deepEqual(runs(more), [['Why', 'Because'], ['How', 'Thus']]);
+    assert.equal(menu.behaviour, undefined);
+  });
+
   await check('header tiers: each list item names its list and the list\'s page box', () => {
     const r = capture('tiers', page('<header style="margin:0"><ul style="margin:0;height:30px"><li><a href="/p">Patients</a></li><li><a href="/h">HCPs</a></li></ul>'
       + '<div style="display:flex"><a href="/"><img alt="Logo" width="80" height="40" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'8\' height=\'4\'/%3E"></a>'

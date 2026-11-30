@@ -341,7 +341,42 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       .forEach((el) => sectionEls.push(el));
   });
 
+  // An accordion in a slot (content-model.md § Behaviour): two or more disclosure items —
+  // <details>/<summary>, or a control naming its panel with aria-controls (not a tab, a popup, or
+  // navigation). Its closed panels are page content: open for the slot's capture, restored after.
+  const accordionOf = (sec) => {
+    const inside = (el, sel) => { const n = el.closest(sel); return n && sec.contains(n); };
+    const items = [];
+    for (const d of sec.querySelectorAll('details')) {
+      const head = d.querySelector(':scope > summary');
+      if (head) items.push({ head, panel: d, details: d });
+    }
+    for (const c of sec.querySelectorAll('[aria-controls]')) {
+      if (c.matches('[role="tab"], [aria-haspopup]:not([aria-haspopup="false"])')) continue;
+      if (inside(c, 'nav, header, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"]')) continue;
+      const panel = document.getElementById(c.getAttribute('aria-controls'));
+      if (!panel || !sec.contains(panel) || panel.contains(c)) continue;
+      items.push({ head: c.closest('h1,h2,h3,h4,h5,h6') || c, panel });
+    }
+    return items.length > 1 ? items : null;
+  };
+  const openAccordion = (items) => {
+    const undo = [];
+    for (const { panel, details } of items) {
+      if (details) { if (!details.open) { details.open = true; undo.push(() => { details.open = false; }); } continue; }
+      const was = { hidden: panel.hidden, style: panel.getAttribute('style') };
+      panel.hidden = false;
+      const st = getComputedStyle(panel);
+      if (st.display === 'none') panel.style.setProperty('display', 'block', 'important');
+      if (st.visibility === 'hidden') panel.style.setProperty('visibility', 'visible', 'important');
+      undo.push(() => { panel.hidden = was.hidden; if (was.style === null) panel.removeAttribute('style'); else panel.setAttribute('style', was.style); });
+    }
+    return () => undo.reverse().forEach((f) => f());
+  };
+
   const sections = sectionEls.map((sec, i) => {
+    const accordion = accordionOf(sec);
+    const closeAccordion = accordion ? openAccordion(accordion) : () => {};
     // querySelectorAll never matches the root element itself — a slot root
     // that IS an h1..h6/p/li/a (an sr-only h2 scoped with "!") must be
     // classified as that kind, not fall through to leftovers.
@@ -534,9 +569,14 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     const ordered = kindOf(sec) ? [nodeFor(sec)].filter(Boolean) : streamOf(sec, clampOf(sec));
     const orderedVerified = assignSeps(visibleText, ordered);
     // Behaviour the source gives this slot (content-model.md § Behaviour): a tray pinned to the
-    // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), a
-    // scroll box. The mapping keeps or drops each one with a why (mapping-json.md `behaviour`).
+    // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), an
+    // accordion (each item's header and panel runs), a scroll box. The mapping keeps or drops each one
+    // with a why (mapping-json.md `behaviour`).
     const behaviour = {};
+    const range = (box, not = null) => {
+      const at = ordered.map((n, k) => { const el = nodeEl.get(n) || null; return box.contains(el) && !(not && not.contains(el)) ? k : -1; }).filter((k) => k >= 0);
+      return at.length ? [at[0], at[at.length - 1] + 1] : null;
+    };
     let pinned = null;
     for (let e = sec; e && e !== document.body; e = e.parentElement) {
       const pos = getComputedStyle(e).position;
@@ -552,10 +592,6 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     if (tabEls.length > 1) {
       const byRef = tabEls.map((t) => document.getElementById(t.getAttribute('aria-controls') || (t.getAttribute('href') || '').replace(/^#/, '')));
       const panels = byRef.every(Boolean) ? byRef : [...sec.querySelectorAll('[role="tabpanel"]')];
-      const range = (box) => {
-        const at = ordered.map((n, k) => (box.contains(nodeEl.get(n) || null) ? k : -1)).filter((k) => k >= 0);
-        return at.length ? [at[0], at[at.length - 1] + 1] : null;
-      };
       if (panels.length === tabEls.length) {
         const rects = panels.map((p) => p.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
         const list = sec.querySelector('[role="tablist"]');
@@ -563,16 +599,24 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
           labels: tabEls.map((t) => norm(t.textContent)),
           visible: isVisible(list),
           list: range(list),
-          panels: panels.map(range),
+          panels: panels.map((p) => range(p)),
           columns: rects.length > 1 && rects.every((r) => Math.abs(r.top - rects[0].top) < 4) ? rects.length : 1,
         };
       }
+    }
+    if (accordion) {
+      // Item order is document order; each header run sits before its panel run, none overlapping.
+      const items = accordion.map(({ head, panel }) => ({ head: range(head), panel: range(panel, head) }))
+        .filter((it) => it.head && it.panel).sort((a, b) => a.head[0] - b.head[0]);
+      const apart = items.every((it, k) => it.head[1] <= it.panel[0] && (k === 0 || items[k - 1].panel[1] <= it.head[0]));
+      if (items.length > 1 && apart) behaviour.accordion = { items };
     }
     const box = [sec, ...sec.querySelectorAll('*')].find((e) => {
       const st = getComputedStyle(e);
       return e !== pinned && /^(auto|scroll)$/.test(st.overflowY) && e.clientHeight > 0 && e.scrollHeight > e.clientHeight + 1 && norm(e.innerText).length > 0;
     });
     if (box) behaviour.scroll = { maxHeight: box.clientHeight };
+    closeAccordion();
     return {
       slot: `s${String(i + 1).padStart(2, '0')}`,
       rootTag: sec.tagName.toLowerCase(),

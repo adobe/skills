@@ -23,7 +23,13 @@
  *                 stop words say another language (detectLang) and whose text is not on the source
  *   tables        tables of 2 rows or more in the rendered scope: no fewer than in the source scope
  *   footnotes     a block-level element whose whole text is a footnote marker (MARKER), not on the line of the block
- *                 before it, where the source has that marker inline (sup, a #-link, raised, or glued to a word)
+ *                 before it, where the source has that marker inline (sup, a #-link, raised, or glued to a word); a
+ *                 marker the source raises after a run of text, in the rendered scope after that text but not raised
+ *   split         a line of 5 words or more of one source block in scope, rebuilt only from consecutive rendered
+ *                 blocks in scope that are not all on one line (a sentence broken into paragraphs at a bold run)
+ *   accordion     fewer items that open and close in the rendered scope than in the source scope (2 or more): a
+ *                 <details> with a <summary>, or an [aria-expanded][aria-controls] control (not a tab or popup, not in
+ *                 a nav or header) whose panel is in scope, counted once per panel
  *   hyphens       h1–h6 / [role=heading] with hyphens: auto, word-break: break-all or overflow-wrap: anywhere, or a
  *                 word (between spaces, hyphens and slashes) drawn on more than one line
  *   empty-cells   a grid / flex child in the rendered scope, 40×40 px or more, with no text, no media or form control
@@ -46,13 +52,15 @@ const SELF = fileURLToPath(import.meta.url);
 export const HELP = `usage: node page-sanity.mjs --source <url|file> --rendered <url|file>
          [--source-scope 'selA,selB'] [--rendered-scope main] [--normalize <ledger.mjs>] [--widths 1440,360]
          [--report <md>] [--json <file>] [--ua <string>] [--wait-until domcontentloaded] [--headed] [--locale <tag>]
-         [--wait-eds] [--eds-timeout <ms>] [--timeout <ms>]
+         [--wait-eds] [--eds-timeout <ms>] [--timeout <ms>] [--checks tables,footnotes,...]
 Page sanity gate: the rendered page (at each --widths width; the source once at 1440, --normalize applied) holds
-nothing the source page does not. FAIL checks:
+nothing the source page does not. FAIL checks (--checks runs only those named):
   added          rendered text of the whole page (header and footer too), link hrefs and image srcs not on the source
   lang           <html lang> differs from the source's; a block of 8+ words in another language and not on the source
   tables         fewer tables of 2+ rows in --rendered-scope than in --source-scope
-  footnotes      a marker inline on the source rendered as a block of its own
+  footnotes      a marker inline on the source rendered as a block of its own, or no longer raised
+  split          a source line of 5+ words rebuilt only from several rendered blocks on separate lines
+  accordion      fewer items that open and close in --rendered-scope than in --source-scope
   hyphens        h1-h6 with hyphens:auto, word-break:break-all or overflow-wrap:anywhere, or a word broken across lines
   empty-cells    a 40x40+ grid/flex child in --rendered-scope with no text, media or background image
   clipped-media  under 60% of a media box visible inside its clipping ancestors; a broken image
@@ -63,7 +71,7 @@ stdout: "page-sanity PASS" or "page-sanity FAIL <k> checks: added 3, lang 1, ...
 --timeout bounds each page load (default 60000 ms).
 Exit: 0 pass, 1 fail, 2 usage/setup error, 3 bot challenge on a live page (never measured), 124 a page load timed out.`;
 
-export const CHECKS = ['added', 'lang', 'tables', 'footnotes', 'hyphens', 'empty-cells', 'clipped-media'];
+export const CHECKS = ['added', 'lang', 'tables', 'footnotes', 'split', 'accordion', 'hyphens', 'empty-cells', 'clipped-media'];
 export const CAP = 20;
 export const MARKER = /^[*†‡§¶#]+$|^[¹²³⁴⁵⁶⁷⁸⁹⁰]+$|^\(?\d{1,2}\)?$/;
 const MEDIA_BUS = /^media_[0-9a-f]{8,}\./i;
@@ -135,9 +143,9 @@ export function imageKey(src, base) {
 }
 
 // ---- checks over snapshots ----------------------------------------------------------------------------------------
-// A snapshot (extractSnapshot) is { url, width, lang, text, blocks: [{ text, landmark, tag, sameLine, markers }],
-// links: [{ href, landmark }], images: [{ src, sourceSrc, landmark }] (the source: every image URL it names),
-// tables, headings, cells, media, overlaps, inlineMarkers }.
+// A snapshot (extractSnapshot) is { url, width, lang, text, blocks: [{ text, landmark, tag, sameLine, inScope, markers,
+// marks: [{ m, before }] }], links: [{ href, landmark }], images: [{ src, sourceSrc, landmark }] (the source: every image
+// URL it names), tables, accordions, headings, cells, media, overlaps, inlineMarkers }.
 
 /** Rendered text chunks, link hrefs and image srcs that are not on the source page. */
 export function checkAdded(src, rnd) {
@@ -200,6 +208,8 @@ export function checkTables(src, rnd) {
 }
 
 const bareMarker = (m) => norm(m).replace(/^\((.*)\)$/, '$1');
+const squash = (s) => norm(s).replace(/\s+/g, '');
+const scoped = (b) => b.inScope !== false;
 /** The markers the source has inline: inside a sup / #-link / raised element of a longer block, or glued to a word. */
 export function inlineMarkers(src) {
   const set = new Set((src.inlineMarkers ?? []).map(bareMarker));
@@ -217,7 +227,45 @@ export function checkFootnotes(src, rnd) {
     if (!MARKER.test(t) || b.sameLine || !inline.has(bareMarker(t))) continue;
     findings.push(`footnote split: "${t}" in ${b.landmark}`);
   }
+  // a marker the source raises after a run of text, rendered after that text as plain text
+  const seen = new Set();
+  for (const sb of (src.blocks ?? []).filter(scoped)) {
+    for (const { m, before } of sb.marks ?? []) {
+      const at = squash(`${before}${m}`);
+      if (squash(before).length < 8 || seen.has(at)) continue;
+      const flat = (rnd.blocks ?? []).find((b) => scoped(b) && squash(b.text).includes(at) && !(b.markers ?? []).includes(m));
+      if (!flat) continue;
+      seen.add(at); findings.push(`footnote flattened: "…${clip(before, 30)}${m}" in ${flat.landmark}`);
+    }
+  }
   return { findings };
+}
+
+/** A source line of 5+ words that no rendered block holds, rebuilt from consecutive rendered blocks on separate lines. */
+export function checkSplit(src, rnd) {
+  const blocks = rnd.blocks ?? [];
+  const lines = blocks.flatMap((b, i) => (scoped(b) ? String(b.text ?? '').split('\n').map((t) => ({ k: squash(t), i })).filter((l) => l.k) : []));
+  const findings = []; const seen = new Set();
+  for (const sb of (src.blocks ?? []).filter(scoped)) {
+    for (const line of String(sb.text ?? '').split('\n')) {
+      const t = norm(line); const key = squash(t);
+      if (t.split(' ').length < 5 || seen.has(key) || lines.some((l) => l.k.includes(key))) continue;
+      for (let s = 0; s < lines.length; s += 1) {
+        let acc = ''; let e = s;
+        while (e < lines.length && acc !== key && key.startsWith(acc + lines[e].k)) { acc += lines[e].k; e += 1; }
+        const run = lines.slice(s, e);
+        if (acc !== key || run.every((l, k) => !k || l.i === run[k - 1].i || blocks[l.i].sameLine)) continue;
+        seen.add(key); findings.push(`split: "${clip(t, 70)}" over ${new Set(run.map((l) => l.i)).size} blocks in ${blocks[run[0].i].landmark}`);
+        break;
+      }
+    }
+  }
+  return { findings };
+}
+
+export function checkAccordion(src, rnd) {
+  const s = src.accordions ?? 0; const r = rnd.accordions ?? 0;
+  return { findings: s >= 2 && r < s ? [`accordion: source ${s} items open and close, rendered ${r}`] : [] };
 }
 
 const perWidth = (rnds, fn) => {
@@ -266,28 +314,30 @@ export function textOverImage(src, rnds) {
     .map((o) => `text over image: check the image holds no baked-in text — ${o.landmark}: "${clip(o.text, 60)}" over ${o.src}`));
 }
 
-/** Every check over the source snapshot and the rendered snapshots (widest first). */
-export function runChecks(src, rnds) {
+/** Every check (or those `only` names) over the source snapshot and the rendered snapshots (widest first). */
+export function runChecks(src, rnds, { only = CHECKS } = {}) {
   const first = rnds[0];
-  const added = checkAdded(src, first);
-  const checks = {
-    added: added.findings,
-    lang: checkLang(src, first).findings,
-    tables: checkTables(src, first).findings,
-    footnotes: checkFootnotes(src, first).findings,
-    hyphens: checkHyphens(rnds).findings,
-    'empty-cells': checkEmptyCells(rnds).findings,
-    'clipped-media': checkClippedMedia(rnds).findings,
+  const added = only.includes('added') ? checkAdded(src, first) : { findings: [], notes: [] };
+  const run = {
+    added: () => added.findings,
+    lang: () => checkLang(src, first).findings,
+    tables: () => checkTables(src, first).findings,
+    footnotes: () => checkFootnotes(src, first).findings,
+    split: () => checkSplit(src, first).findings,
+    accordion: () => checkAccordion(src, first).findings,
+    hyphens: () => checkHyphens(rnds).findings,
+    'empty-cells': () => checkEmptyCells(rnds).findings,
+    'clipped-media': () => checkClippedMedia(rnds).findings,
   };
-  const out = Object.fromEntries(CHECKS.map((c) => [c, { pass: checks[c].length === 0, findings: checks[c] }]));
-  return { pass: CHECKS.every((c) => out[c].pass), checks: out, advisories: textOverImage(src, rnds), notes: added.notes };
+  const out = Object.fromEntries(CHECKS.filter((c) => only.includes(c)).map((c) => { const f = run[c](); return [c, { pass: f.length === 0, findings: f }]; }));
+  return { pass: Object.values(out).every((c) => c.pass), checks: out, advisories: textOverImage(src, rnds), notes: added.notes };
 }
 
 const capped = (list, cap, indent) => [...list.slice(0, cap).map((f) => `${indent}${f}`), ...(list.length > cap ? [`${indent}+${list.length - cap} more`] : [])];
 
 /** stdout: the verdict line, then each failed check's findings and the advisories, capped at `cap` per list. */
 export function verdictLines(result, cap = CAP) {
-  const failed = CHECKS.filter((c) => !result.checks[c].pass);
+  const failed = Object.keys(result.checks).filter((c) => !result.checks[c].pass);
   const head = failed.length
     ? `page-sanity FAIL ${failed.length} check${failed.length === 1 ? '' : 's'}: ${failed.map((c) => `${c} ${result.checks[c].findings.length}`).join(', ')}`
     : 'page-sanity PASS';
@@ -302,10 +352,10 @@ export function reportMd(result, meta = {}) {
   if (meta.generated) md += `- Generated: ${meta.generated}\n`;
   for (const n of result.notes ?? []) md += `- ${n}\n`;
   md += '\n| Check | Status | Findings |\n|---|---|---|\n';
-  for (const c of CHECKS) md += `| ${c} | ${result.checks[c].pass ? 'PASS' : 'FAIL'} | ${result.checks[c].findings.length} |\n`;
+  for (const c of Object.keys(result.checks)) md += `| ${c} | ${result.checks[c].pass ? 'PASS' : 'FAIL'} | ${result.checks[c].findings.length} |\n`;
   md += `| text over image (advisory) | ${result.advisories?.length ? 'CHECK' : 'PASS'} | ${result.advisories?.length ?? 0} |\n`;
   md += `\n**Overall: ${result.pass ? 'PASS' : 'FAIL'}**\n`;
-  for (const c of CHECKS.filter((k) => !result.checks[k].pass)) md += `\n## ${c} — FAIL\n\n${capped(result.checks[c].findings, 200, '- ').join('\n')}\n`;
+  for (const c of Object.keys(result.checks).filter((k) => !result.checks[k].pass)) md += `\n## ${c} — FAIL\n\n${capped(result.checks[c].findings, 200, '- ').join('\n')}\n`;
   if (result.advisories?.length) md += `\n## Advisories (never fail)\n\n${capped(result.advisories, 200, '- ').join('\n')}\n`;
   return md;
 }
@@ -361,7 +411,7 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
   const blockOf = (el) => { let b = el; while (b && b !== document.body && ['inline', 'contents'].includes(style(b).display)) b = b.parentElement; return b || document.body; };
 
   // Text blocks: text nodes grouped by their nearest non-inline ancestor, in document order.
-  const recs = new Map(); const rec = (b) => { if (!recs.has(b)) recs.set(b, { parts: [], nodes: [], markers: [], markAt: [] }); return recs.get(b); };
+  const recs = new Map(); const rec = (b) => { if (!recs.has(b)) recs.set(b, { parts: [], nodes: [], markers: [], markAt: [], marks: [] }); return recs.get(b); };
   const pool = [];
   let last = null;
   const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
@@ -382,7 +432,10 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
     if (isIcon({ text: t, fontFamily: cs.fontFamily, className: String(p.getAttribute('class') ?? ''), fontSize: parseFloat(cs.fontSize), ariaHidden: !!p.closest('[aria-hidden="true"]') })) { r.parts.push(' '); continue; }
     r.parts.push(v); r.nodes.push(n);
     const raised = p.closest('sup') || /^(super|top|text-top)$/.test(cs.verticalAlign) || (p.closest('a[href*="#"]') && b.contains(p.closest('a[href*="#"]')) && p.closest('a[href*="#"]') !== b);
-    if (p !== b && MARK.test(t) && raised) { r.markers.push(t); r.markAt.push(r.parts.length - 1); }
+    if (p !== b && MARK.test(t) && raised) {
+      r.markers.push(t); r.markAt.push(r.parts.length - 1);
+      r.marks.push({ m: t, before: norm(r.parts.slice(0, -1).join('').split('\n').pop()).slice(-24) });
+    }
   }
   const blocks = [];
   for (const [el, r] of recs) {
@@ -398,7 +451,7 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
     // the text with its raised footnote markers left out: a rendering that drops or moves a marker is reported by
     // the footnotes check, not again as added text
     const bare = r.markAt.length ? r.parts.map((x, i) => (r.markAt.includes(i) ? '' : x)).join('').split('\n').map(norm).filter(Boolean).join('\n') : null;
-    blocks.push({ el, text, bare, landmark: landmark(el), tag: el.tagName.toLowerCase(), rect, markers: r.markers });
+    blocks.push({ el, text, bare, landmark: landmark(el), tag: el.tagName.toLowerCase(), rect, markers: r.markers, marks: r.marks, inScope: inScope(el) });
   }
   blocks.forEach((b, i) => {
     const prev = blocks[i - 1];
@@ -407,6 +460,18 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
   const inlineMarkers = blocks.flatMap((b) => b.markers.filter((m) => norm(b.text).length > m.length));
 
   const tables = new Set(scopes.flatMap((s) => [...s.querySelectorAll('table')]).filter((t) => t.rows.length >= 2)).size;
+
+  // items that open and close: a <details> with a <summary>, or a disclosure control's panel (not a tab, popup or menu)
+  const chrome = (el) => !!el.closest('nav,[role="navigation"],[role="menu"],[role="menubar"],[role="tablist"]') || landmark(el) === 'header';
+  const panels = new Set();
+  for (const d of document.querySelectorAll('details')) if (d.querySelector(':scope > summary') && inScope(d) && !chrome(d)) panels.add(d);
+  for (const c of document.querySelectorAll('[aria-expanded][aria-controls]')) {
+    const pop = c.getAttribute('aria-haspopup');
+    if (c.getAttribute('role') === 'tab' || (pop && pop !== 'false') || chrome(c)) continue;
+    const panel = document.getElementById(c.getAttribute('aria-controls').trim().split(/\s+/)[0]);
+    if (panel && inScope(panel) && !panel.contains(c)) panels.add(panel);
+  }
+  const accordions = panels.size;
 
   const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')].filter(shown).map((h) => {
     const cs = style(h); const broken = [];
@@ -508,8 +573,8 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
   }
   return {
     url: location.href, lang: document.documentElement.getAttribute('lang') || '', text,
-    blocks: blocks.map(({ text: t, landmark: l, tag, sameLine }) => ({ text: t, landmark: l, tag, sameLine })),
-    inlineMarkers, links, images, tables, headings, cells, media, overlaps,
+    blocks: blocks.map(({ text: t, landmark: l, tag, sameLine, inScope: s, markers, marks }) => ({ text: t, landmark: l, tag, sameLine, inScope: s, markers, marks })),
+    inlineMarkers, links, images, tables, accordions, headings, cells, media, overlaps,
   };
 }
 
@@ -517,7 +582,7 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
 
 class Halt extends Error { constructor(message, code) { super(message); this.code = code; } }
 
-const VALUE_FLAGS = new Set(['source', 'rendered', 'source-scope', 'rendered-scope', 'normalize', 'widths', 'report', 'json', 'ua', 'wait-until', 'locale', 'eds-timeout', 'timeout']);
+const VALUE_FLAGS = new Set(['source', 'rendered', 'source-scope', 'rendered-scope', 'normalize', 'widths', 'report', 'json', 'ua', 'wait-until', 'locale', 'eds-timeout', 'timeout', 'checks']);
 /** argv → options; a usage error throws Halt(…, 2). */
 export function parseArgs(argv) {
   const opts = { 'source-scope': 'main', 'rendered-scope': 'main', widths: '1440,360', 'wait-until': 'domcontentloaded' };
@@ -535,6 +600,9 @@ export function parseArgs(argv) {
   const ws = opts.widths.split(',').map((w) => w.trim());
   if (!ws.every((w) => /^[1-9]\d*$/.test(w))) throw new Halt(`--widths needs comma-separated positive integers, got "${opts.widths}"`, 2);
   opts.widthList = ws.map(Number);
+  opts.checkList = opts.checks ? opts.checks.split(',').map((c) => c.trim()).filter(Boolean) : CHECKS;
+  const unknown = opts.checkList.filter((c) => !CHECKS.includes(c));
+  if (unknown.length || !opts.checkList.length) throw new Halt(`--checks takes names among ${CHECKS.join(',')}, got "${opts.checks}"`, 2);
   for (const k of ['eds-timeout', 'timeout']) if (Object.hasOwn(opts, k) && !/^[1-9]\d*$/.test(opts[k])) throw new Halt(`--${k} needs a positive integer (milliseconds), got "${opts[k]}"`, 2);
   return opts;
 }
@@ -620,7 +688,7 @@ export async function main(argv, { log = console.log, err = (m) => console.error
     await browser.close().catch(() => {});
   }
 
-  const result = runChecks(src, rnds);
+  const result = runChecks(src, rnds, { only: opts.checkList });
   if (opts.report) {
     mkdirSync(dirname(resolve(opts.report)), { recursive: true });
     writeFileSync(opts.report, reportMd(result, {

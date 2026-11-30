@@ -743,9 +743,9 @@ check('checkMapping: a source behaviour is kept or dropped with a why, never sil
   assert.deepEqual(at({ behaviour: 'tray tabs' }, {}), ['pages.isi.slots.s02: the source\'s scroll behaviour is neither kept (behaviour: "scroll") nor dropped with a why (dropped.scroll)']);
   assert.deepEqual(at({ behaviour: 'tray tabs scroll' }), ['pages.isi.slots.s03.behaviour: "scroll" — the content model records no scroll for this slot']);
   assert.deepEqual(at({ layout: 'cards', behaviour: 'tray sticky', dropped: { tabs: ' ', modal: 'x' } }), [
-    'pages.isi.slots.s03.behaviour: "tray sticky" is not space-separated tray | tabs | scroll',
+    'pages.isi.slots.s03.behaviour: "tray sticky" is not space-separated tray | tabs | accordion | scroll',
     'pages.isi.slots.s03.dropped.tabs: needs the why, a non-empty string',
-    'pages.isi.slots.s03.dropped.modal: not a behaviour (tray | tabs | scroll)',
+    'pages.isi.slots.s03.dropped.modal: not a behaviour (tray | tabs | accordion | scroll)',
   ]);
 });
 
@@ -765,6 +765,28 @@ check('render: a kept tray gets a sentinel, an icon toggle named by its heading,
   assert.ok(!/tray|tab-list|--scroll-max/.test(none), 'nothing kept: no behaviour markup, CSS or script');
   assert.deepEqual(render({ slug: 'isi', model: { ...behModel, sections: [{ slot: 's01', ordered: isiOrdered }] }, tokens, mapping: { pages: { isi: { slots: { s01: { behaviour: 'tray' } } } } }, now: 'x' }).warnings,
     ['s01: behaviour "tray" but the content model records none — ignored']);
+});
+
+check('render: a kept accordion puts each header run in a <summary> and runs its panel to the next header; it is dropped only for cards', () => {
+  const faq = { slot: 's01', ordered: [
+    { kind: 'heading', level: 'h2', text: 'FAQ' },
+    { kind: 'heading', level: 'h3', text: 'Q one' }, { kind: 'paragraph', text: 'A one' }, { kind: 'paragraph', text: 'Between' },
+    { kind: 'heading', level: 'h3', text: 'Q two' }, { kind: 'paragraph', text: 'A two' }, { kind: 'paragraph', text: 'After' },
+  ], behaviour: { accordion: { items: [{ head: [1, 2], panel: [2, 3] }, { head: [4, 5], panel: [5, 6] }] } } };
+  const model = { metadata: { title: 'FAQ', lang: 'en' }, sections: [faq] };
+  const map = (s01) => ({ pages: { faq: { slots: { s01 } } } });
+  const { html, warnings } = render({ slug: 'faq', model, tokens, mapping: map({ module: 'M6', behaviour: 'accordion' }), now: 'x' });
+  assert.deepEqual(warnings, []);
+  assert.match(html, /FAQ<\/h2>\s*<div class="accordion"><details class="accordion-item"><summary>\s*<h3 class="heading">Q one<\/h3>\s*<\/summary><div class="accordion-panel">\s*<p[^>]*>A one<\/p>\s*<p[^>]*>Between<\/p>\s*<\/div><\/details><details class="accordion-item"><summary>\s*<h3 class="heading">Q two/);
+  assert.match(html, /<\/details><\/div>\s*<p[^>]*>After<\/p>/);
+  assert.ok(html.includes('data-behaviour="accordion"') && html.includes('.accordion-item > summary {'));
+  const at = (s01) => checkMapping(map(s01), { models: { faq: model } });
+  assert.deepEqual(at({ module: 'M2', dropped: { accordion: 'M2 is text' } }), ['pages.faq.slots.s01.dropped.accordion: an accordion renders over any module but cards — keep it (behaviour: "accordion")']);
+  assert.deepEqual(at({ module: 'M4', layout: 'cards', dropped: { accordion: 'the items are cards' } }), []);
+  const one = { ...faq, behaviour: { accordion: { items: [{ head: [1, 2], panel: [2, 3] }] } } };
+  const flat = render({ slug: 'faq', model: { ...model, sections: [one] }, tokens, mapping: map({ behaviour: 'accordion' }), now: 'x' });
+  assert.deepEqual(flat.warnings, ['s01: accordion kept but the capture has no header and panel range for every item — rendered as a stack']);
+  assert.ok(!flat.html.includes('<details'));
 });
 
 // In a browser: the tray pins to the bottom edge at load, docks in-flow at the end, and under the measure attribute it

@@ -195,7 +195,7 @@ const NON_TEXT = new Set(['text', 'other']);
 
 /**
  * slotKind(slot, { index }) → kind of one content-model section (reference/content-model.md): a form
- * control → form; a tabs behaviour → tabs; a rootClass that names a structural kind → that kind; the
+ * control → form; a tabs or accordion behaviour → that kind; a rootClass that names a structural kind → that kind; the
  * first slot with an h1 and an image → hero; ≥ 3 repeated same-level headings each with an image or a
  * link → cards; images only → media; any other content → text; nothing → other.
  */
@@ -203,6 +203,7 @@ export function slotKind(slot, { index } = {}) {
   const all = flatten(slot?.ordered || slot?.stream);
   if (all.some((n) => n.kind === 'formControl')) return 'form';
   if (slot?.behaviour?.tabs) return 'tabs';
+  if (slot?.behaviour?.accordion) return 'accordion';
   const hint = kindOf(slot?.rootClass || '');
   if (!NON_TEXT.has(hint)) return hint;
   const first = index === 0 || (index === undefined && /^s0*1$/.test(slot?.slot || ''));

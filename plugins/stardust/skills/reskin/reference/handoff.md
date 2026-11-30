@@ -19,9 +19,13 @@ page type, a donor-sourced canon, and a ledger; `migrate`, `deploy` and
    archetype, its `extracted` pages advanced to `directed` (the status `migrate`
    renders at the sibling tier; `direct` refuses under reskin). It names the
    siblings it left: stale ones, and `prototyped` ones (`migrate render --all`
-   skips them). Re-run it after approving another type's archetype. With
+   skips them). Re-run it after approving another type's archetype, and with
+   `--force` after mapping more pages: a mapped module no archetype renders
+   gets its skeleton from the first page that maps it, rendered from its
+   content model. A missing skeleton is never a reason to remap a slot to
+   another module. With
    `--force` it flags approved/migrated pages stale where the canon change
-   reaches them; a changed canon is captured to `stardust/reskin/approvals/`
+   reaches them (a module it only gains flags no approved page); a changed canon is captured to `stardust/reskin/approvals/`
    and pixel-compared with the previous approval (warn above
    `--visual-threshold`, default 10 %, recorded in the canon history). Never
    run `prepare-migration` or `direct` under `flow: reskin`: they rewrite the

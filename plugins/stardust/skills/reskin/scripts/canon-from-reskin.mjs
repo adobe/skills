@@ -15,7 +15,8 @@
  *                                            the named archetype's modules first, then modules only
  *                                            the other page types' archetypes render (the ledger's
  *                                            handoff.<type>.archetype, else the type's first approved
- *                                            page with a prototype)
+ *                                            page with a prototype), then modules only the mapping
+ *                                            uses, rendered from the first page that maps them
  *                                            (findings: mapped modules with no skeleton, modules the
  *                                            mapping composes more than one way)
  *   <root>/DESIGN.md, DESIGN.json            fresh from donor-tokens.json; extensions.canon / modules
@@ -66,6 +67,7 @@ import { dirname, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { donorModulesEds } from './figma/eds-map.mjs';
 import { loadMeasureLive, openPlain } from './figma-gate/target.mjs';
+import { render } from './stream-render.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HELP = `usage: node canon-from-reskin.mjs <archetype-slug> [--dir stardust] [--root .] [--tokens <file>]
@@ -161,6 +163,29 @@ export function moduleSkeletons(html) {
   return { modules: out, findings };
 }
 
+// ---- pure: modules only the mapping uses ----------------------------------------------------------
+// A mapped module that no approved archetype renders (a sibling maps a kit component the archetypes
+// never use) is rendered from the first page that maps it: stream-render's render() over that page's
+// content model, its section lifted like an archetype's. modelOf(slug) → the content model, or null.
+// Returns { modules: Map(id → { skel, from }), findings }.
+export function mappedSkeletons(ids, { mapping, tokens, modelOf }) {
+  const modules = new Map(); const findings = [];
+  for (const id of ids) {
+    const slugs = Object.entries(mapping?.pages || {}).filter(([, pm]) => Object.values(pm?.slots || {}).some((s) => s?.module === id)).map(([ps]) => ps);
+    for (const ps of slugs) {
+      const model = modelOf(ps); if (!model) continue;
+      let html;
+      try { ({ html } = render({ slug: ps, model, tokens, mapping })); } catch (e) { findings.push(`module ${id}: ${ps} did not render (${String(e.message).split('\n')[0]})`); continue; }
+      const sk = moduleSkeletons(html);
+      if (!sk.modules.has(id)) continue;
+      modules.set(id, { skel: sk.modules.get(id), from: ps });
+      findings.push(...sk.findings.filter((f) => f.startsWith(`module ${id}:`)).map((f) => `${ps}: ${f}`));
+      break;
+    }
+  }
+  return { modules, findings };
+}
+
 // ---- pure: multi-archetype modules ----------------------------------------------------------------
 // The other page types' archetypes that can contribute modules the named archetype does not render.
 // The ledger's handoff.<type>.archetype wins (the page the reskin predicate registered); otherwise the
@@ -213,9 +238,11 @@ export function canonDelta(prev, next) {
 }
 
 // pages: state.pages. sidecars: slug → migrate _meta.json (or null). next: as canonDelta, plus
-// archetypeSha (fsha of the archetype prototype). Returns [{ slug, affected[] }].
-export function staleFlags({ pages, archetype, changed, sidecars = {}, next }) {
+// archetypeSha (fsha of the archetype prototype); prev: as canonDelta. A module the canon only gains
+// changes no approved page (none was rendered from it). Returns [{ slug, affected[] }].
+export function staleFlags({ pages, archetype, changed, sidecars = {}, next, prev = null }) {
   if (!changed) return [];
+  const gained = (c) => c.startsWith('module:') && prev && !prev.modules?.[c.slice(7)];
   const out = [];
   for (const p of pages) {
     if (p.status !== 'approved' && p.status !== 'migrated') continue;
@@ -226,7 +253,10 @@ export function staleFlags({ pages, archetype, changed, sidecars = {}, next }) {
       if (meta.archetypeSha && next.archetypeSha && meta.archetypeSha !== next.archetypeSha) affected.push('archetype');
       for (const id of meta.modules || []) if (changed.includes(`module:${id}`)) affected.push(`module:${id}`);
       if (affected.length) out.push({ slug: p.slug, affected });
-    } else if (p.slug !== archetype && changed.length) out.push({ slug: p.slug, affected: [...changed] });
+    } else if (p.slug !== archetype) {
+      const affected = changed.filter((c) => !gained(c));
+      if (affected.length) out.push({ slug: p.slug, affected });
+    }
   }
   return out;
 }
@@ -399,13 +429,19 @@ async function main(argv) {
     findings.push(...osk.findings.map((f) => `${o.slug}: ${f}`));
     for (const [id, skel] of osk.modules) if (!skeletons.has(id)) skeletons.set(id, { skel, from: o.slug });
   }
+  const unrendered = mappingModuleIssues(mapping, [...skeletons.keys()]).missing;
+  if (unrendered.length) {
+    const modelOf = (ps) => { const f = join(opt.models, ps, 'content-model.json'); try { return existsSync(f) ? readJson(f) : null; } catch { return null; } };
+    const ms = mappedSkeletons(unrendered, { mapping, tokens, modelOf }); findings.push(...ms.findings);
+    for (const [id, v] of ms.modules) skeletons.set(id, v);
+  }
   const moduleRefs = {};
   for (const [id, { skel, from }] of skeletons) {
     const p = join(canonDir, 'modules', `${id}.html`); const body = `${prov(`module:${id}`)}${skel}\n`;
     moduleRefs[id] = { path: rel(p), sha: sha(writeStable(p, body)), from };
   }
   const issues = mappingModuleIssues(mapping, Object.keys(moduleRefs));
-  if (issues.missing.length) findings.push(`mapping module(s) with no canon skeleton: ${issues.missing.join(', ')} — no approved archetype renders them; approve a page that does, or remap`);
+  if (issues.missing.length) findings.push(`mapping module(s) with no canon skeleton: ${issues.missing.join(', ')} — no archetype renders them and no page that maps them renders from its content model; capture one, then re-run with --force. Never remap the slots to another module to clear this`);
   for (const m of issues.mixed) findings.push(`module ${m.id} is composed ${m.compositions.length} ways (${m.compositions.map((c) => `${c.composition} @ ${c.at.join(',')}`).join(' · ')}) — canon keeps ${moduleRefs[m.id]?.from || 'one'}'s; give the others their own module id (curation-rules.json modules[] with variantOf, reference/mapping-brief.md § Composition variants)`);
 
   // 4. pinned tokens (measured)
@@ -489,7 +525,7 @@ async function main(argv) {
     const side = posix.join(d, b === 'index.html' ? '_meta.json' : `${b.replace(/\.html?$/i, '')}._meta.json`);
     for (const f of [resolve(root, side), resolve(opt.dir, '..', side)]) if (existsSync(f)) { try { sidecars[rec.slug] = readJson(f); } catch { /* unreadable sidecar: blanket rule */ } break; }
   }
-  const flags = staleFlags({ pages: state.pages, archetype: slug, changed, sidecars, next });
+  const flags = staleFlags({ pages: state.pages, archetype: slug, changed, sidecars, next, prev: prevCanon });
   for (const { slug: s, affected } of flags) {
     const p = state.pages.find((x) => x.slug === s);
     p.stale = true; p.staleReason = `canon changed at ${at}; affected: ${affected.join(', ')}`;

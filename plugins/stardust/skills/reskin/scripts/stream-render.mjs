@@ -539,7 +539,19 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     .filter((e) => /disposition:\s*embed/i.test(e.why || '') && /embed/i.test(e.what || ''))
     .map((e) => (e.what.match(/under\s+["“]([^"”]+)["”]/) || [])[1]?.trim().toLowerCase()).filter(Boolean));
   // Source behaviour the mapping keeps (mapping-json.md `behaviour`, render.md § Behaviour).
-  const used = { tray: false, tabs: false, scroll: false };
+  const used = { tray: false, tabs: false, accordion: false, scroll: false };
+  // Each item's header run goes in a <summary>; its panel runs to the next header, so no node between items is lost.
+  const accordionOk = (acc, n) => acc?.items?.length >= 2 && acc.items.every((it, k) => [it.head, it.panel].every((r) => Array.isArray(r) && r[0] < r[1])
+    && it.head[1] <= it.panel[0] && (k ? acc.items[k - 1].panel[1] <= it.head[0] : true)) && acc.items.at(-1).panel[1] <= n;
+  function accordionHtml(s, acc, ctx) {
+    const end = acc.items.at(-1).panel[1];
+    const items = acc.items.map(({ head }, k) => `<details class="accordion-item"><summary>${streamHtml(s.ordered.slice(...head), ctx)}</summary><div class="accordion-panel">${streamHtml(s.ordered.slice(head[1], acc.items[k + 1]?.head[0] ?? end), ctx)}</div></details>`);
+    return [
+      streamHtml(s.ordered.slice(0, acc.items[0].head[0]), ctx),
+      `<div class="accordion">${items.join('')}</div>`,
+      streamHtml(s.ordered.slice(end), ctx),
+    ].filter(Boolean).join('\n        ');
+  }
   function tabsHtml(s, tabs, ctx, sid) {
     const at = tabs.panels.map((r) => r[0]);
     const end = tabs.panels.at(-1)[1];
@@ -580,9 +592,17 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
         warnings.push(`${sid}: tabs kept but the capture has no stream range for every panel — rendered as a stack`);
         keep.delete('tabs');
       }
-      inner = keep.has('tabs') ? tabsHtml(s, tabs, ctx, sid) : streamHtml(s.ordered, ctx);
+      if (keep.has('tabs') && keep.delete('accordion')) warnings.push(`${sid}: tabs and accordion both kept — rendered as tabs`);
+      const acc = keep.has('accordion') ? s.behaviour.accordion : null;
+      if (acc && !accordionOk(acc, s.ordered.length)) {
+        warnings.push(`${sid}: accordion kept but the capture has no header and panel range for every item — rendered as a stack`);
+        keep.delete('accordion');
+      }
+      if (keep.has('tabs')) inner = tabsHtml(s, tabs, ctx, sid);
+      else inner = keep.has('accordion') ? accordionHtml(s, acc, ctx) : streamHtml(s.ordered, ctx);
     }
     if (rep && keep.delete('tabs')) warnings.push(`${sid}: tabs kept but the layout is cards — rendered as cards`);
+    if (rep && keep.delete('accordion')) warnings.push(`${sid}: accordion kept but the layout is cards — rendered as cards`);
     for (const b of keep) used[b] = true;
     const tray = keep.has('tray');
     if (tray) inner = inner.replace(/<(h[1-6]) class="heading">/, `<$1 class="heading" id="${sid}-title">`);
@@ -642,7 +662,14 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     .site-main .tabs-desktop-open .tab-panels { display: grid; grid-template-columns: repeat(var(--tab-columns), minmax(0, 1fr)); gap: ${v('--layout-column-gap', '40px')}; }
     .site-main .tabs-desktop-open .tab-panel[hidden] { display: block; }
   }
-  html[data-stardust-measure] .site-main .tab-panel[hidden] { display: block; }` : ''}${used.scroll ? `
+  html[data-stardust-measure] .site-main .tab-panel[hidden] { display: block; }` : ''}${used.accordion ? `
+  .site-main .accordion-item { border-bottom: 1px solid ${v('--palette-light-band-bg', '#eee')}; }
+  .site-main .accordion-item > summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; list-style: none; cursor: pointer; }
+  .site-main .accordion-item > summary::-webkit-details-marker { display: none; }
+  .site-main .accordion-item > summary > * { margin: 0; }
+  .site-main .accordion-item > summary::after { content: ""; flex: none; width: 8px; height: 8px; border: solid currentcolor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+  .site-main .accordion-item[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+  .site-main .accordion-panel { padding-bottom: 16px; }` : ''}${used.scroll ? `
   .site-main .scroll .flow { max-height: var(--scroll-max); overflow-y: auto; }
   html[data-stardust-measure] .site-main .scroll .flow { max-height: none; overflow: visible; }` : ''}
   .container { box-sizing: content-box; max-width: ${v('--layout-container-max-width', '1200px')}; margin: 0 auto; padding: ${v('--layout-container-padding', '0 24px')}; }
@@ -848,7 +875,7 @@ export const MAPPING_SCHEMA = {
   chrome: ['model', 'header', 'footer', 'footerTone', 'navAlign'],
   page: ['template', 'slots'],
   slot: ['module', 'layout', 'width', 'tone', 'columns', 'heading', 'inset', 'split', 'behaviour', 'dropped', 'templateSection'],
-  behaviour: ['tray', 'tabs', 'scroll'],
+  behaviour: ['tray', 'tabs', 'accordion', 'scroll'],
   layout: ['stack', 'grid-2', 'media-band', 'split', 'cards'],
   width: ['narrow', 'wide'],
   tone: ['dark', 'light', 'accent'],
@@ -940,8 +967,8 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
           if (annotation(b)) continue;
           if (!S.behaviour.includes(b)) out.push(`${sat}.dropped.${b}: not a behaviour (${S.behaviour.join(' | ')})`);
           else if (typeof why !== 'string' || !why.trim()) out.push(`${sat}.dropped.${b}: needs the why, a non-empty string`);
-          // Tabs lay over any module's stream (render.md § Behaviour); only a cards layout can't hold them.
-          else if (b === 'tabs' && !(typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) out.push(`${sat}.dropped.tabs: tabs render over any module but cards — keep them (behaviour: "tabs")`);
+          // Tabs and an accordion lay over any module's stream (render.md § Behaviour); only a cards layout can't hold them.
+          else if (['tabs', 'accordion'].includes(b) && !(typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) out.push(`${sat}.dropped.${b}: ${b === 'tabs' ? 'tabs render' : 'an accordion renders'} over any module but cards — keep ${b === 'tabs' ? 'them' : 'it'} (behaviour: "${b}")`);
         }
       }
     }

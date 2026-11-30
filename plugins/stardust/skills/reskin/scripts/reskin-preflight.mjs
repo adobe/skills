@@ -215,7 +215,7 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
       for (const m of Object.values(pm?.slots || {})) if (m?.module) { if (!used.has(m.module)) used.set(m.module, new Set()); used.get(m.module).add(ps); }
     }
     const gaps = [...used].filter(([id]) => !canonMods.has(id));
-    if (gaps.length) fail('canon-modules', `mapped module(s) with no canon skeleton: ${gaps.map(([id, ps]) => `${id} (${[...ps].join(', ')})`).join('; ')} — approve an archetype that renders them, then re-run canon-from-reskin.mjs --force`);
+    if (gaps.length) fail('canon-modules', `mapped module(s) with no canon skeleton: ${gaps.map(([id, ps]) => `${id} (${[...ps].join(', ')})`).join('; ')} — re-run canon-from-reskin.mjs --force, which renders each from a page that maps it; never remap the slots to another module to pass`);
     else if (used.size) ok('canon-modules', `${used.size} mapped module(s) have canon skeletons`);
   }
   return out;

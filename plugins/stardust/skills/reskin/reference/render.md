@@ -80,6 +80,12 @@ where `stream-render` falls short. Either way the renderer:
   asserts against: content in `<main>`, `.container` for the measure,
   `.btn` for the donor primary button (`gates.md` § Rendered-page
   conventions);
+- with a Figma kit, builds each mapped slot as its module's component:
+  the parts, nesting and order of `figma-gate.mjs boxes --module <Mn>`,
+  filled with the slot's stream. A source list stays a list, a table a
+  table, a breadcrumb a row of links, an FAQ an accordion. Where
+  `stream-render` cannot build that shape, write the archetype renderer;
+  never flatten the component to text;
 - renders every `mapped` or `new-module` slot as one top-level
   `<section data-slot="<slot id>" data-module="<Mn>">` (`new-module`:
   no `data-module`), in `mapping.md` order — the Figma join reads them
@@ -131,6 +137,12 @@ The section gets `data-behaviour` and, per behaviour:
   tablist at the capture width, the tablist is hidden at ≥900px and the
   panels sit in `columns` side by side, as in the source. Ignored with
   a warning when a panel range is missing or the layout is `cards`.
+- `accordion` — the stream before the first header, then one
+  `<details class="accordion-item">` per item: the header run in its
+  `<summary>`, the stream up to the next header in its panel, so no
+  node between items is lost; then the rest. Closed at load, as in the
+  source. Ignored with a warning when an item's range is missing or the
+  layout is `cards`; with tabs, tabs win.
 - `scroll` — class `scroll`; the flow scrolls past `--scroll-max`.
 
 Under `html[data-stardust-measure]` (set by `measurePrep`) the tray is

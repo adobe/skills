@@ -276,6 +276,13 @@ with the slot's content beyond showing it, so the mapping can keep it
   a `[start, end)` range of `ordered` indexes (`list` null when the
   tablist adds no stream node); `columns` the panel count when the
   panels sit side by side, else 1.
+- `accordion` — two or more items that open and close: `<details>`
+  with a `<summary>`, or an `[aria-controls]` control (not a tab, a
+  popup or a nav control) whose panel is in the slot. Closed panels are
+  opened for the capture and closed again after, so their text is in
+  `ordered` while the screenshot and `visibleTextNormalized` keep the
+  source's state: `{ items: [{ head, panel }] }`, each a `[start, end)`
+  range of `ordered` indexes, the header's before its panel's.
 - `scroll` — the first element (not the tray itself) that scrolls its
   text (`overflow-y: auto | scroll`, content taller than the box):
   `{ maxHeight }` in px.

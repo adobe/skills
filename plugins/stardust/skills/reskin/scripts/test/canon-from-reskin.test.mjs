@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonDelta, compositionalMoves, liftCss, mappingModuleIssues, moduleSkeletons, otherArchetypes, previousShot, siblingsToDirect, staleFlags, withoutStamp } from '../canon-from-reskin.mjs';
+import { canonDelta, compositionalMoves, liftCss, mappedSkeletons, mappingModuleIssues, moduleSkeletons, otherArchetypes, previousShot, siblingsToDirect, staleFlags, withoutStamp } from '../canon-from-reskin.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'canon-from-reskin.mjs');
 let failed = 0;
@@ -155,6 +155,25 @@ check('staleFlags: approved non-archetype pages on any change; migrated pages on
   assert.deepEqual(staleFlags({ pages, archetype: 'arch', changed: null, sidecars, next }), []);
   assert.deepEqual(staleFlags({ pages, archetype: 'arch', changed: [], sidecars, next }).map((f) => f.slug), ['m-old']);
 });
+check('staleFlags: a module the canon only gains flags no approved page; a changed one still does', () => {
+  const pages = [{ slug: 'arch', status: 'approved' }, { slug: 'sib', status: 'approved' }];
+  const prev = { files: {}, modules: { M2: 'x' } };
+  assert.deepEqual(staleFlags({ pages, archetype: 'arch', changed: ['module:M6'], next: { files: {} }, prev }), []);
+  assert.deepEqual(staleFlags({ pages, archetype: 'arch', changed: ['module:M2', 'module:M6'], next: { files: {} }, prev }), [{ slug: 'sib', affected: ['module:M2'] }]);
+});
+check('mappedSkeletons: a module no archetype renders comes from the first page that maps it with a content model; none → not returned', () => {
+  const mapping = { pages: {
+    a: { template: 'x', slots: { s01: { module: 'M2', layout: 'stack', width: 'narrow' } } },
+    b: { template: 'x', slots: { s01: { module: 'M6', layout: 'stack', width: 'narrow' } } },
+    c: { template: 'x', slots: { s01: { module: 'M6', layout: 'stack', width: 'narrow' } } },
+  } };
+  const model = { metadata: {}, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Questions' }] }] };
+  const { modules } = mappedSkeletons(['M6', 'M9'], { mapping, tokens: {}, modelOf: (s) => (s === 'c' ? model : null) });
+  assert.deepEqual([...modules.keys()], ['M6']);
+  assert.equal(modules.get('M6').from, 'c');
+  assert.match(modules.get('M6').skel, /^<section\b[^>]*data-module="M6"/);
+  assert.doesNotMatch(modules.get('M6').skel, /Questions/, 'per-page content emptied');
+});
 
 // ---- CLI ----------------------------------------------------------------------------------------
 const tmp = mkdtempSync(join(tmpdir(), 'cfr-'));
@@ -209,6 +228,18 @@ check('--force after the archetype changed: delta named, approved sibling flagge
   assert.equal(s.pages[1].stale, true); assert.match(s.pages[1].staleReason, /^canon changed at .*; affected: css$/);
   assert.equal(s.pages[0].stale, undefined); assert.equal(s.pages[1].status, 'approved');
   assert.equal(JSON.parse(read('DESIGN.json')).extensions.canon.history.at(-1).kind, 're-approval');
+});
+check('--force after a sibling maps a module no archetype renders: skeleton rendered from that page\'s content model, nothing newly stale', () => {
+  const m = JSON.parse(read('stardust/reskin/mapping.json'));
+  m.pages.reg = { template: 'login', slots: { s01: { module: 'M6', layout: 'stack', width: 'narrow' } } };
+  write('stardust/reskin/mapping.json', JSON.stringify(m));
+  write('stardust/reskin/content-model/reg/content-model.json', JSON.stringify({ metadata: {}, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'FAQ' }] }] }));
+  const s = JSON.parse(read('stardust/state.json')); delete s.pages[1].stale; delete s.pages[1].staleReason; write('stardust/state.json', JSON.stringify(s));
+  const r = run(['login', '--force']); assert.equal(r.status, 0, r.err);
+  assert.match(r.out, /canon delta: module:M6; stale flagged: none/);
+  assert.doesNotMatch(r.out, /no canon skeleton/);
+  assert.match(read('stardust/canon/modules/M6.html'), /<section\b[^>]*data-module="M6"/);
+  assert.equal(JSON.parse(read('DESIGN.json')).extensions.modules.find((x) => x.id === 'M6').canonicalRendering.from, 'reg');
 });
 
 

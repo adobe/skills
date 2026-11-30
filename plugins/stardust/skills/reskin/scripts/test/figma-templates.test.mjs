@@ -126,6 +126,7 @@ const cta = { kind: 'cta', text: 'x' };
 check('slotKind: form, tabs, hero, cards, media, text, other', () => {
   assert.equal(slotKind({ slot: 's3', ordered: [h('h2'), { kind: 'formControl' }] }), 'form');
   assert.equal(slotKind({ slot: 's2', ordered: [h('h2'), p], behaviour: { tabs: true } }), 'tabs');
+  assert.equal(slotKind({ slot: 's2', ordered: [h('h2'), p], behaviour: { accordion: { items: [] } } }), 'accordion');
   assert.equal(slotKind({ slot: 's1', ordered: [h('h1'), p, img] }, { index: 0 }), 'hero');
   assert.equal(slotKind({ slot: 's2', ordered: [h('h1'), p, img] }, { index: 1 }), 'text');
   assert.equal(slotKind({ slot: 's2', ordered: [h('h2'), h('h3'), img, h('h3'), cta, h('h3'), img] }), 'cards');

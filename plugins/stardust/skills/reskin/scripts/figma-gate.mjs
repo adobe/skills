@@ -279,7 +279,10 @@ Checks file <dir>/reskin/figma-checks/<slug>.json (written by the agent from the
   per line, to floor-problems.txt beside the step files; the error ends with its path (run-bg wait shows the last lines).
   Coverage floor, computed from Figma (not from this file): at every width a section is checked at (its root and each
   roots entry), every text style of that root (first font family, size, weight, line height and letter spacing to
-  0.1px, colour) needs a type entry at that width whose node has the style. Every root (node, each roots entry) is the
+  0.1px, colour) needs a type entry at that width whose node has the style; at the base width every image size of the
+  root (an IMAGE-filled node at least 32px a side, by rounded width × height; smaller is an icon) needs a width entry
+  on an image node of that size, whose selector picks the img, picture, video, svg or canvas, or the element painting
+  its own background-image (a wrapper is unmeasurable). Every root (node, each roots entry) is the
   module frame itself or an outermost component or instance inside it (no instance between it and the frame; never a
   TEXT node, a plain frame or a node of another module), at least half as wide as the width it is checked at, and holds
   a text style unless the module frame has none. A module frame that holds a mobile variant (a component or instance
@@ -287,12 +290,12 @@ Checks file <dir>/reskin/figma-checks/<slug>.json (written by the agent from the
   root's own set, when the frame holds several), keyed at the variant's own width (its box's w: "414", not a phone
   width such as 360: geometry and type would be held to a width the variant was not drawn at), and some root is
   checked wider than 480. waive is the only way below the floor, and needs a why: { node } on a frame drops that subtree
-  (a documentation panel, notation text), on a TEXT node waives that style; { width: "mobile" } waives the mobile root,
+  (a documentation panel, notation text), on a TEXT node waives that style, on an image node its size; { width: "mobile" } waives the mobile root,
   { width: "desktop" } the root above 480. absent names a module part (a frame or TEXT node) the slot's content does
   not fill: it is not rendered, no content is written for it, and its subtree leaves the floor without spending the
   waiver budget (a style it shares with a filled part stays). No entry may measure a node in it, and a root whose every
   text part is absent is a problem: the module does not fit the content. Waiver budget, per checks file: waivers and skips excuse at most 25% of the
-  floor's items (each root's text styles, plus those of a waived mobile or desktop root and of a skipped section;
+  floor's items (each root's text styles and the base root's image sizes, plus those of a waived mobile or desktop root and of a skipped section;
   --waiver-budget raises it), and never every mobile root the floor requires: over it is a problem (exit 2).
   A module frame that is itself the root holds its documentation frames and every variant: name the desktop instance
   in "node".
