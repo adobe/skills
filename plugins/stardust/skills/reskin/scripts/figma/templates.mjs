@@ -73,6 +73,23 @@ function footerLike(n, fb, maps) {
   return b.width >= 0.95 * fb.width && Math.abs(b.y + b.height - (fb.y + fb.height)) <= Math.max(8, fb.height * 0.02);
 }
 
+// The visible instances a band that is not itself an instance holds, top to bottom then document order:
+// descend through other nodes (as deep as hasLayer) and stop at each instance.
+function innerInstances(n, maps) {
+  const found = [];
+  const walk = (x, depth) => {
+    if (depth > 4) return;
+    for (const c of x.children || []) {
+      if (!visible(c)) continue;
+      if (c.type === 'INSTANCE') found.push(c);
+      else walk(c, depth + 1);
+    }
+  };
+  walk(n, 0);
+  return found.map((c, i) => ({ c, i, y: box(c)?.y ?? 0 })).sort((a, b) => a.y - b.y || a.i - b.i)
+    .map(({ c }) => ({ node: c.id, name: c.name, ...componentOf(c, maps) }));
+}
+
 // The frame's page anatomy, or null when it is not a full page.
 function anatomy(frame, maps) {
   const fb = box(frame);
@@ -95,7 +112,8 @@ function anatomy(frame, maps) {
   const sections = middle.map((n) => {
     const c = componentOf(n, maps);
     const k = c.component ? kindOf(c.component) : 'other';
-    return { node: n.id, name: n.name, component: c.component, componentId: c.componentId, componentSetId: c.componentSetId, kind: k === 'other' ? kindOf(n.name) : k, y: round(box(n).y - fb.y), height: round(box(n).height) };
+    const inner = n.type === 'INSTANCE' ? [] : innerInstances(n, maps);
+    return { node: n.id, name: n.name, component: c.component, componentId: c.componentId, componentSetId: c.componentSetId, kind: k === 'other' ? kindOf(n.name) : k, y: round(box(n).y - fb.y), height: round(box(n).height), ...(inner.length ? { inner } : {}) };
   });
   return { header: { node: header.n.id, name: header.n.name }, footer: { node: footer.n.id, name: footer.n.name }, sections };
 }

@@ -125,6 +125,26 @@ check('a template\'s named ancestor lends it its name', () => {
   delete bare.ancestor;
   assert.ok(nameScore({ type: 'product' }, tpl) > nameScore({ type: 'product' }, bare), `${nameScore({ type: 'product' }, tpl)}`);
 });
+check('a wrapper frame lists its instances top to bottom', () => {
+  const page = node('41:0', 'Product', 'FRAME', [0, 0, 1440, 2000], [
+    node('41:1', 'Header', 'FRAME', [0, 0, 1440, 80]),
+    node('41:2', 'Frame 2', 'FRAME', [0, 80, 1440, 600], [
+      node('41:20', 'Frame 9', 'FRAME', [0, 80, 1440, 600], [
+        inst('41:21', 'Social', 'C:social', [0, 90, 1440, 100]),
+        inst('41:22', 'Tabs', 'C:tabs', [0, 80, 1440, 500], [inst('41:23', 'Tab', 'C:tab', [0, 80, 200, 40])]),
+        node('41:24', 'Hidden', 'INSTANCE', [0, 70, 1440, 10], [], { componentId: 'C:x', visible: false }),
+      ]),
+    ]),
+    inst('41:3', 'Text', 'C:text', [0, 680, 1440, 1000]),
+    node('41:4', 'Footer', 'FRAME', [0, 1680, 1440, 320]),
+  ]);
+  const file = { document: { children: [{ id: '0:3', name: 'P', type: 'CANVAS', children: [page] }] }, components: { 'C:tabs': { name: 'Tabs' } } };
+  const [tpl] = findTemplates({ file });
+  const [wrap, text] = tpl.sections;
+  assert.deepEqual(wrap.inner.map((i) => i.name), ['Tabs', 'Social']);
+  assert.deepEqual(wrap.inner[0], { node: '41:22', name: 'Tabs', component: 'Tabs', componentId: 'C:tabs', componentSetId: null });
+  assert.equal('inner' in text, false);
+});
 check('nameStem drops viewport words', () => {
   assert.equal(nameStem('Product – Desktop 1440'), 'product');
   assert.equal(nameStem('product/mobile-390'), 'product');
