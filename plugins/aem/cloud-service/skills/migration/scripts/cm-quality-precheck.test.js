@@ -129,6 +129,38 @@ test('S2095 flags unclosed resources and leaves owned/closed ones alone', () => 
   assert.deepStrictEqual(javaRules('void m() throws IOException { PrintWriter w = new PrintWriter("out.txt"); w.println(); }'), ['java:S2095']);
 });
 
+test('S2095 flags a local executor that is never closed once the build JDK (19+) makes ExecutorService AutoCloseable', () => {
+  const exec = (body, jdk = 21) => scanJavaBlockers(`package a;\nimport java.util.concurrent.*;\npublic class T {\n${body}\n}`, { jdk });
+  const rulesOf = (body, jdk) => exec(body, jdk).map((f) => f.rule);
+  const local = 'void a(Runnable r) { ScheduledExecutorService s = Executors.newSingleThreadScheduledExecutor(); s.schedule(r, 1, TimeUnit.SECONDS); }';
+  const [found, ...rest] = exec(local);
+  assert.deepStrictEqual([found.rule, found.resourceType, found.line, rest.length], ['java:S2095', 'ScheduledExecutorService', 4, 0]);
+  assert.match(found.fix, /@Deactivate/);
+  assert.deepStrictEqual(rulesOf(local, 17), []);
+  assert.deepStrictEqual(rulesOf(local, null), []);
+
+  // shutdown() does not satisfy the rule; close() and try-with-resources do.
+  assert.deepStrictEqual(rulesOf('void b(Runnable r) { ExecutorService e = Executors.newFixedThreadPool(2); e.submit(r); e.shutdown(); }'), ['java:S2095']);
+  assert.deepStrictEqual(rulesOf('void c(Runnable r) { ExecutorService e = Executors.newFixedThreadPool(2); try { e.submit(r); } finally { e.close(); } }'), []);
+  assert.deepStrictEqual(rulesOf('void d(Runnable r) { try (ExecutorService e = Executors.newVirtualThreadPerTaskExecutor()) { e.submit(r); } }'), []);
+  assert.deepStrictEqual(exec('void e(Runnable r) { Executors.newCachedThreadPool().submit(r); }').map((f) => [f.rule, f.resourceType]), [['java:S2095', 'ExecutorService']]);
+
+  // Owned by the component lifecycle, returned, or handed to the caller of another API.
+  assert.deepStrictEqual(rulesOf('private ScheduledExecutorService pool; void f() { pool = Executors.newScheduledThreadPool(1); }'), []);
+  assert.deepStrictEqual(rulesOf('private final ExecutorService pool = Executors.newFixedThreadPool(2);'), []);
+  assert.deepStrictEqual(rulesOf('ExecutorService g() { return Executors.newFixedThreadPool(2); }'), []);
+  assert.deepStrictEqual(rulesOf('void h(Runnable r) { CompletableFuture.runAsync(r, Executors.newCachedThreadPool()); }'), []);
+});
+
+test('runPrecheck checks executors with the JDK from .cloudmanager/java-version', () => {
+  const root = mkworkspace();
+  write(root, 'pom.xml', pom());
+  write(root, 'src/main/java/a/Sync.java', 'package a;\nimport java.util.concurrent.*;\nclass Sync { void run(Runnable r) { ExecutorService e = Executors.newFixedThreadPool(2); e.submit(r); } }');
+  assert.deepStrictEqual(rules(runPrecheck(root), 'gate'), []);
+  write(root, '.cloudmanager/java-version', '21\n');
+  assert.deepStrictEqual(rules(runPrecheck(root), 'gate'), ['java:S2095']);
+});
+
 test('S2276 flags Thread.sleep only inside synchronized code', () => {
   assert.deepStrictEqual(javaRules('synchronized void a() throws Exception { Thread.sleep(10); }'), ['java:S2276']);
   assert.deepStrictEqual(javaRules('void b(Object lock) throws Exception { synchronized (lock) { Thread.sleep(10); } }'), ['java:S2276']);
@@ -143,6 +175,26 @@ test('S2168 flags double-checked locking unless the field is volatile', () => {
 
 test('comments and strings never produce Java findings', () => {
   assert.deepStrictEqual(javaRules('// new FileInputStream(f)\nString s = "Thread.sleep(1) new FileInputStream(x)";'), []);
+});
+
+test('AEM-3 flags thread-unsafe fields of OSGi components, servlets, filters and event handlers (Critical)', () => {
+  const aem3 = (src) => scanJavaBlockers(src).filter((f) => f.rule === 'AEM Rules:AEM-3').map((f) => [f.severity, f.line, f.message]);
+  const RR = 'org.apache.sling.api.resource.ResourceResolver';
+  const unsafe = (fqn) => `Usage of ${fqn} as a field is not thread safe.`;
+  const component = (annotation, body) => `package a;\nimport ${RR};\nimport ${annotation};\n@Component(service = Runnable.class, property = { "a=b" })\npublic class C implements Runnable {\n${body}\n  public void run() {}\n}`;
+
+  assert.deepStrictEqual(aem3(component('org.osgi.service.component.annotations.Component', '  private ResourceResolver resolver;')), [['critical', 6, unsafe(RR)]]);
+  assert.deepStrictEqual(aem3(component('org.apache.felix.scr.annotations.Component', '  @SuppressWarnings({ "x" })\n  private static ResourceResolver resolver = null;')), [['critical', 6, unsafe(RR)]]);
+  assert.deepStrictEqual(aem3(`package a;\nimport javax.servlet.*;\nimport javax.jcr.Session;\npublic class F implements Filter {\n  private Session session;\n  public void destroy() {}\n}`), [['critical', 5, unsafe('javax.jcr.Session')]]);
+  assert.deepStrictEqual(aem3(`package a;\nimport org.osgi.service.component.annotations.*;\n@Component\nclass G {\n  private ${RR} resolver;\n}`), [['critical', 5, unsafe(RR)]]);
+
+  // Not a component, a foreign @Component, a generic or array type, a local variable, a nested plain class, a method.
+  assert.deepStrictEqual(aem3(`package a;\nimport ${RR};\npublic class Plain {\n  private ResourceResolver resolver;\n}`), []);
+  assert.deepStrictEqual(aem3(component('org.springframework.stereotype.Component', '  private ResourceResolver resolver;')), []);
+  assert.deepStrictEqual(aem3(component('org.osgi.service.component.annotations.Component', '  private java.util.Map<String, ResourceResolver> byUser;\n  private ResourceResolver[] pool;')), []);
+  assert.deepStrictEqual(aem3(component('org.osgi.service.component.annotations.Component', '  void a(org.apache.sling.api.resource.ResourceResolverFactory f) throws Exception { ResourceResolver r = f.getServiceResourceResolver(null); r.close(); }')), []);
+  assert.deepStrictEqual(aem3(component('org.osgi.service.component.annotations.Component', '  static class Holder { ResourceResolver resolver; }')), []);
+  assert.deepStrictEqual(aem3(component('org.osgi.service.component.annotations.Component', '  @Deprecated(since = "1") ResourceResolver resolver() { return null; }')), []);
 });
 
 // ── Content packages ─────────────────────────────────────────────────────────

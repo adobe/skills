@@ -22,11 +22,14 @@
  *       without `@{argLine}`, a JaCoCo version older than the build JDK
  *       supports, `skipTests` / `maven.test.skip` / `jacoco.skip`.
  *     - Blocker bugs of the Cloud Manager rule set that migrations introduce:
- *       java:S2095 (resource not closed), java:S2276 (`Thread.sleep` while
+ *       java:S2095 (resource not closed; on JDK 19+ also an `Executors.newX`
+ *       pool that is never closed), java:S2276 (`Thread.sleep` while
  *       holding a lock), java:S2168 (double-checked locking on a non-volatile
  *       field), and the OakPAL index rules IndexType, IndexAsyncProperty,
  *       IndexTikaNode and IndexDamAssetLucene.
- *     - Critical (not gate-failing) bug BannedPath: content under `/libs`.
+ *     - Critical (not gate-failing) bugs: AEM Rules:AEM-3 (a ResourceResolver,
+ *       Session or manager field in an OSGi component, servlet or filter) and
+ *       BannedPath (content under `/libs`).
  *     - Modules with main Java code but no tests (coverage drag).
  *
  *   --coverage (after `mvn ... prepare-agent package ... report`)
@@ -43,7 +46,7 @@
  * Usage:
  *   node cm-quality-precheck.js <projectRoot> [--coverage] [--target <pct>]
  *                               [--base <git-ref>] [--baseline <migration-runbook.json>]
- *                               [--cm-issues <build_project_issues.csv>]
+ *                               [--cm-issues <build_project_issues.csv>] [--csv <file.csv>]
  *                               [--json] [--out <file.md>]
  *
  * With --baseline (the runbook's `cmReadiness`), findings already in the baseline are
@@ -52,6 +55,11 @@
  * With --cm-issues (the issues CSV of a Cloud Manager pipeline run), every issue of
  * that scan joins the findings and the report recomputes the Security and Reliability
  * ratings from it (see cm-issues-report.js). It cannot be combined with --baseline.
+ *
+ * With --csv, the findings of the rules Cloud Manager reports are also written in the
+ * format of its issues export (`build_project_issues.csv`). It lists only what this
+ * precheck checks, so it never stands in for the real export, and cannot be combined
+ * with --cm-issues.
  *
  * Exit codes: 0 = no gate failure predicted, 1 = gate failure predicted,
  *             2 = usage error.
@@ -66,7 +74,7 @@ const { execFileSync } = require('child_process');
 const { stripCommentsAndStrings, collectJavaFiles } = require('./input-stream-runner.js');
 const { collapsible } = require('./md-collapse.js');
 const { isHiddenDir } = require('./workspace-ignore.js');
-const { readCmIssues, mergeCmFindings, renderCmScanSection } = require('./cm-issues-report.js');
+const { readCmIssues, mergeCmFindings, renderCmScanSection, toCmCsv, EXECUTOR_FIX } = require('./cm-issues-report.js');
 
 const GATE_COVERAGE = 50;
 const DEFAULT_TARGET = 55;
@@ -90,6 +98,32 @@ const CLOSEABLE_FACTORIES = [
   'Files.newInputStream', 'Files.newOutputStream', 'Files.newBufferedReader', 'Files.newBufferedWriter',
   'Files.lines', 'Files.list', 'Files.walk', 'Files.find', 'Files.newDirectoryStream',
 ];
+// The type SonarQube names in its S2095 message ("close this \"Stream\"").
+const FACTORY_RESOURCE_TYPES = {
+  'Files.newInputStream': 'InputStream', 'Files.newOutputStream': 'OutputStream',
+  'Files.newBufferedReader': 'BufferedReader', 'Files.newBufferedWriter': 'BufferedWriter',
+  'Files.lines': 'Stream', 'Files.list': 'Stream', 'Files.walk': 'Stream', 'Files.find': 'Stream',
+  'Files.newDirectoryStream': 'DirectoryStream',
+};
+// ExecutorService extends AutoCloseable from JDK 19, so S2095 then tracks pools created by Executors.
+const AUTOCLOSEABLE_EXECUTOR_JDK = 19;
+const EXECUTOR_FACTORIES = [
+  'newSingleThreadScheduledExecutor', 'newScheduledThreadPool', 'newFixedThreadPool', 'newCachedThreadPool',
+  'newSingleThreadExecutor', 'newWorkStealingPool', 'newVirtualThreadPerTaskExecutor', 'newThreadPerTaskExecutor',
+];
+// AEM Rules:AEM-3 (ThreadSafeFieldCheck): which classes are shared singletons, and which field types are unsafe in them.
+const AEM3_ANNOTATIONS = new Set([
+  'org.apache.felix.scr.annotations.Component', 'org.osgi.service.component.annotations.Component',
+  'org.apache.felix.scr.annotations.sling.SlingServlet', 'org.apache.felix.scr.annotations.sling.SlingFilter',
+]);
+const AEM3_INTERFACES = new Set(['javax.servlet.Servlet', 'javax.servlet.Filter', 'org.osgi.service.event.EventHandler']);
+const AEM3_UNSAFE_TYPES = new Set([
+  'org.apache.sling.api.resource.ResourceResolver', 'javax.jcr.Session', 'com.day.cq.wcm.api.PageManager',
+  'com.day.cq.wcm.api.components.ComponentManager', 'com.day.cq.wcm.api.designer.Designer', 'com.day.cq.dam.api.AssetManager',
+  'com.day.cq.tagging.TagManager', 'com.day.cq.security.UserManager', 'org.apache.jackrabbit.api.security.user.Authorizable',
+  'org.apache.jackrabbit.api.security.user.User', 'org.apache.jackrabbit.api.security.user.UserManager',
+]);
+const AEM3_FIX = 'Do not keep it in a field of a shared component, servlet or filter. Get the resolver per request (request.getResourceResolver()) or per operation (resolverFactory.getServiceResourceResolver(...) in try-with-resources), and adapt sessions and managers from that local resolver.';
 
 const SEVERITY_ORDER = { gate: 0, critical: 1, warn: 2, info: 3 };
 
@@ -226,6 +260,22 @@ function resolve(value, props, depth = 0) {
   if (value == null || depth > 5) return value;
   const out = String(value).replace(/\$\{([\w.-]+)\}/g, (m, k) => (k in props ? props[k] : m));
   return out === value ? out : resolve(out, props, depth + 1);
+}
+
+/** Maps a project-relative file to `groupId:artifactId:version` of its nearest Maven module, as Cloud Manager names content packages. */
+function packageCoordinates(root, poms) {
+  return (file) => {
+    const dir = path.dirname(path.join(root, ...file.split('/')));
+    const pom = poms.filter((p) => dir === p.dir || dir.startsWith(p.dir + path.sep)).sort((a, b) => b.dir.length - a.dir.length)[0];
+    if (!pom) return null;
+    const parent = blocksOf(pom.xml, 'parent')[0];
+    const own = pom.xml.replace(/<(parent|dependencies|dependencyManagement|build|profiles|reporting|repositories|pluginRepositories|distributionManagement|modules|properties)\b[\s\S]*?<\/\1>/g, '');
+    const pick = (tag) => tagValue(own, tag) || (parent ? tagValue(parent.text, tag) : null);
+    const coords = [pick('groupId'), tagValue(own, 'artifactId'), pick('version')];
+    if (coords.some((c) => !c)) return null;
+    const props = { ...propsFor(pom, poms), 'project.groupId': coords[0], 'project.artifactId': coords[1], 'project.version': coords[2] };
+    return coords.map((c) => resolve(c, props)).join(':');
+  };
 }
 
 // ── Static checks: build tooling ─────────────────────────────────────────────
@@ -393,6 +443,7 @@ function twrHeaders(code) {
 
 const NEW_CLOSEABLE_RE = new RegExp(`\\bnew\\s+(?:java\\.[\\w.]+\\.)?(${CLOSEABLE_TYPES.join('|')})\\s*\\(`, 'g');
 const FACTORY_RE = new RegExp(`\\b(${CLOSEABLE_FACTORIES.map(escapeRe).join('|')})\\s*\\(`, 'g');
+const EXECUTOR_RE = new RegExp(`\\bExecutors\\s*\\.\\s*(${EXECUTOR_FACTORIES.join('|')})\\s*\\(`, 'g');
 const OWNER_WRAPPER_RE = new RegExp(`\\bnew\\s+(?:java\\.[\\w.]+\\.)?(?:${CLOSEABLE_TYPES.join('|')})\\s*$`);
 // A wrapper argument that opens something locally: an opener, a Files factory, or a File/Path.
 const LOCAL_OPEN_RE = new RegExp(`\\bnew\\s+(?:java\\.[\\w.]+\\.)?(?:${OPENER_TYPES.join('|')}|File)\\s*\\(|\\bFiles\\s*\\.\\s*\\w+\\s*\\(|\\bPaths\\s*\\.\\s*get\\s*\\(|\\bPath\\s*\\.\\s*of\\s*\\(`);
@@ -403,20 +454,40 @@ function opensLocally(args) {
   return LOCAL_OPEN_RE.test(args) || args.trim().startsWith('"');
 }
 
-/** java:S2095 candidates: closeable resources created with `new`/a Files factory and never closed. */
-function findUnclosedResources(code) {
+/** Whether `idx` sits directly in a type body (a field initializer), not in a method, lambda or initializer block. */
+function inTypeBody(code, blocks, idx) {
+  const inner = blocks.filter((b) => b.open < idx && idx < b.close).sort((a, b) => b.open - a.open)[0];
+  if (!inner) return true;
+  const header = code.slice(Math.max(code.lastIndexOf(';', inner.open - 1), code.lastIndexOf('{', inner.open - 1), code.lastIndexOf('}', inner.open - 1)) + 1, inner.open);
+  return /\b(?:class|interface|enum|record)\b/.test(header)
+    || (/\bnew\s+[\w.$]+\s*(?:<[^{}]*>)?\s*\([^{}]*\)\s*$/.test(header) && !/\b(?:if|while|for|switch|synchronized|catch)\s*\(/.test(header));
+}
+
+/**
+ * java:S2095 candidates: closeable resources created with `new`/a Files factory and never closed.
+ * With `executors` (build JDK 19+), also thread pools created by `Executors` and never closed.
+ */
+function findUnclosedResources(code, { executors = false } = {}) {
   const sites = [];
   const blocks = braceBlocks(code);
   const twr = twrHeaders(code);
   const candidates = [];
   let m;
   NEW_CLOSEABLE_RE.lastIndex = 0;
-  while ((m = NEW_CLOSEABLE_RE.exec(code))) candidates.push({ idx: m.index, type: m[1], paren: m.index + m[0].length - 1 });
+  while ((m = NEW_CLOSEABLE_RE.exec(code))) candidates.push({ idx: m.index, type: m[1], resourceType: m[1], paren: m.index + m[0].length - 1 });
   FACTORY_RE.lastIndex = 0;
-  while ((m = FACTORY_RE.exec(code))) candidates.push({ idx: m.index, type: m[1], paren: m.index + m[0].length - 1 });
+  while ((m = FACTORY_RE.exec(code))) candidates.push({ idx: m.index, type: m[1], resourceType: FACTORY_RESOURCE_TYPES[m[1]], paren: m.index + m[0].length - 1 });
+  if (executors) {
+    EXECUTOR_RE.lastIndex = 0;
+    while ((m = EXECUTOR_RE.exec(code))) {
+      const type = m[1].includes('Scheduled') ? 'ScheduledExecutorService' : 'ExecutorService';
+      candidates.push({ idx: m.index, type, resourceType: type, paren: m.index + m[0].length - 1, executor: true });
+    }
+  }
 
   for (const c of candidates) {
     if (inRegion(twr, c.idx)) continue;
+    if (inTypeBody(code, blocks, c.idx)) continue; // field initializer: closed by its owner's lifecycle
     // A wrapper around a caller-owned stream does not own it; closing it would close the caller's stream.
     if (WRAPPER_SET.has(c.type) && !opensLocally(code.slice(c.paren + 1, matchingParen(code, c.paren)))) continue;
     // Wrapped by another closeable constructor: the wrapper owns (and closes) it.
@@ -428,6 +499,8 @@ function findUnclosedResources(code) {
       else if (ch === '(') { if (depth === 0) { parenOpen = i; break; } depth--; } else if ((ch === ';' || ch === '{' || ch === '}') && depth === 0) break;
     }
     if (parenOpen > 0 && OWNER_WRAPPER_RE.test(code.slice(Math.max(0, parenOpen - 120), parenOpen))) continue;
+    // A pool handed straight to another API (CompletableFuture.runAsync(task, pool)) is that API's to manage.
+    if (c.executor && parenOpen > 0) continue;
 
     const stmtStart = Math.max(code.lastIndexOf(';', c.idx), code.lastIndexOf('{', c.idx), code.lastIndexOf('}', c.idx)) + 1;
     const before = code.slice(stmtStart, c.idx);
@@ -445,9 +518,9 @@ function findUnclosedResources(code) {
         `\\b${vr}\\s*\\.\\s*close\\s*\\(|closeQuietly\\s*\\(\\s*${vr}\\b|\\breturn\\s+${vr}\\b|\\btry\\s*\\([^)]*\\b${vr}\\b|=\\s*${vr}\\s*;|\\bnew\\s+\\w+\\s*\\([^;]*\\b${vr}\\b`,
       ).test(body);
       if (handled) continue;
-      sites.push({ idx: c.idx, type: c.type, variable: v });
+      sites.push({ idx: c.idx, type: c.type, resourceType: c.resourceType, executor: Boolean(c.executor), variable: v });
     } else {
-      sites.push({ idx: c.idx, type: c.type, variable: null });
+      sites.push({ idx: c.idx, type: c.type, resourceType: c.resourceType, executor: Boolean(c.executor), variable: null });
     }
   }
   return sites;
@@ -480,15 +553,136 @@ function synchronizedRegions(code) {
   return regions;
 }
 
-function scanJavaBlockers(src) {
+/** Explicit (simple name → FQN) and wildcard (`pkg.*`) non-static imports of one source. */
+function javaImports(code) {
+  const explicit = new Map();
+  const wildcards = [];
+  const re = /\bimport\s+(static\s+)?([\w$.]+?)(\.\*)?\s*;/g;
+  let m;
+  while ((m = re.exec(code))) {
+    if (m[1]) continue;
+    if (m[3]) wildcards.push(m[2]);
+    else explicit.set(m[2].slice(m[2].lastIndexOf('.') + 1), m[2]);
+  }
+  return { explicit, wildcards };
+}
+
+/** FQN of `name` when it is written qualified, imported, or reachable through a wildcard import as one of `known`. */
+function resolveJavaType(name, imports, known) {
+  if (name.includes('.')) return name;
+  if (imports.explicit.has(name)) return imports.explicit.get(name);
+  return imports.wildcards.map((p) => `${p}.${name}`).find((f) => known.has(f)) || null;
+}
+
+const CLASS_MODIFIERS = new Set(['public', 'protected', 'private', 'abstract', 'static', 'final', 'strictfp', 'sealed']);
+
+/** Annotation names written before the declaration keyword at `idx`, skipping modifiers and annotation arguments. */
+function annotationsBefore(code, idx) {
+  const names = [];
+  let i = idx - 1;
+  const skipWs = () => { while (i >= 0 && /\s/.test(code[i])) i--; };
+  const readName = () => { const end = i + 1; while (i >= 0 && /[\w$.]/.test(code[i])) i--; return code.slice(i + 1, end); };
+  for (;;) {
+    skipWs();
+    let annotated = false;
+    if (code[i] === ')') {
+      for (let depth = 0; i >= 0; i--) {
+        if (code[i] === ')') depth++;
+        else if (code[i] === '(' && --depth === 0) break;
+      }
+      i--;
+      skipWs();
+      annotated = true;
+    }
+    if (i < 0 || !/[\w$]/.test(code[i])) break;
+    const word = readName();
+    skipWs();
+    if (code[i] === '@') { names.push(word); i--; continue; }
+    if (annotated || !CLASS_MODIFIERS.has(word)) break;
+  }
+  return names;
+}
+
+/** Fully qualified field type of one class-body member declaration, or null for methods, generics and arrays. */
+function fieldType(code, from, to, imports) {
+  let i = from;
+  const skipWs = () => { while (i < to && /\s/.test(code[i])) i++; };
+  skipWs();
+  const start = i;
+  for (;;) {
+    skipWs();
+    if (code[i] === '@') {
+      i++;
+      while (i < to && /[\w$.]/.test(code[i])) i++;
+      skipWs();
+      if (code[i] === '(') i = matchingParen(code, i) + 1;
+      continue;
+    }
+    const mod = /^(?:private|protected|public|static|final|transient|volatile)\b/.exec(code.slice(i, to));
+    if (!mod) break;
+    i += mod[0].length;
+  }
+  const decl = /^([A-Za-z_$][\w$.]*)\s*([^=]*)/.exec(code.slice(i, to));
+  if (!decl || /[([<]/.test(decl[2]) || !/^[A-Za-z_$]/.test(decl[2])) return null;
+  const fqn = resolveJavaType(decl[1], imports, AEM3_UNSAFE_TYPES);
+  return fqn ? { fqn, start } : null;
+}
+
+/** AEM-3 candidates: direct fields of OSGi components, Sling servlets/filters, servlets, filters and event handlers whose type is not thread safe. */
+function findThreadUnsafeFields(code) {
+  const imports = javaImports(code);
+  const closeOf = new Map(braceBlocks(code).map((b) => [b.open, b.close]));
+  const out = [];
+  const classRe = /(^|[^.\w$])class\s+[A-Za-z_$][\w$]*/g;
+  let m;
+  while ((m = classRe.exec(code))) {
+    const keyword = m.index + m[1].length;
+    let open = m.index + m[0].length;
+    for (let depth = 0; open < code.length && !(code[open] === '{' && depth === 0); open++) {
+      if (code[open] === '(') depth++;
+      else if (code[open] === ')') depth--;
+    }
+    const close = closeOf.get(open);
+    if (close === undefined) continue;
+    const header = code.slice(m.index + m[0].length, open);
+    const impl = /\bimplements\b([\s\S]*?)(?:\bpermits\b|$)/.exec(header);
+    const interfaces = impl ? impl[1].replace(/<[^<>]*>/g, '').split(',').map((s) => s.trim()).filter(Boolean) : [];
+    const shared = annotationsBefore(code, keyword).some((a) => AEM3_ANNOTATIONS.has(resolveJavaType(a, imports, AEM3_ANNOTATIONS)))
+      || interfaces.some((t) => AEM3_INTERFACES.has(resolveJavaType(t, imports, AEM3_INTERFACES)));
+    if (!shared) continue;
+    let segStart = open + 1;
+    let assigned = false;
+    for (let i = open + 1, paren = 0; i < close; i++) {
+      const c = code[i];
+      if (c === '(') paren++;
+      else if (c === ')') paren--;
+      if (paren > 0 || c === ')') continue;
+      if (c === '=') assigned = true;
+      else if (c === '{') {
+        i = closeOf.get(i) ?? close;
+        if (!assigned) { segStart = i + 1; }
+      } else if (c === ';') {
+        const f = fieldType(code, segStart, i, imports);
+        if (f && AEM3_UNSAFE_TYPES.has(f.fqn)) out.push({ idx: f.start, fqn: f.fqn });
+        segStart = i + 1;
+        assigned = false;
+      }
+    }
+  }
+  return out;
+}
+
+/** Blocker (and Critical) bug candidates in one Java source; `jdk` is the build JDK, which decides whether executors are AutoCloseable. */
+function scanJavaBlockers(src, { jdk = null } = {}) {
   const code = stripCommentsAndStrings(src);
   const out = [];
-  for (const s of findUnclosedResources(code)) {
-    out.push({ rule: 'java:S2095', line: lineAt(code, s.idx),
-      message: s.variable
-        ? `${s.type} '${s.variable}' is never closed on this path (Blocker: "Resources should be closed").`
-        : `${s.type} is created inline and never closed (Blocker: "Resources should be closed").`,
-      fix: 'Open it in a try-with-resources header.' });
+  for (const s of findUnclosedResources(code, { executors: jdk >= AUTOCLOSEABLE_EXECUTOR_JDK })) {
+    const what = s.variable ? `${s.type} '${s.variable}' is never closed on this path` : `${s.type} is created inline and never closed`;
+    out.push({ rule: 'java:S2095', line: lineAt(code, s.idx), resourceType: s.resourceType,
+      message: s.executor
+        ? `${what} (Blocker: "Resources should be closed"; ExecutorService is AutoCloseable on JDK ${AUTOCLOSEABLE_EXECUTOR_JDK}+).`
+        : `${what} (Blocker: "Resources should be closed").`,
+      fix: s.executor ? EXECUTOR_FIX : 'Open it in a try-with-resources header.' });
   }
   const sync = synchronizedRegions(code);
   const sleepRe = /\bThread\s*\.\s*sleep\s*\(/g;
@@ -507,6 +701,10 @@ function scanJavaBlockers(src) {
     out.push({ rule: 'java:S2168', line: lineAt(code, m.index),
       message: `Double-checked locking on non-volatile field '${m[1]}' (Blocker).`,
       fix: 'Declare the field volatile, or use a holder class / eager initialization.' });
+  }
+  for (const f of findThreadUnsafeFields(code)) {
+    out.push({ rule: 'AEM Rules:AEM-3', severity: 'critical', line: lineAt(code, f.idx), fieldType: f.fqn,
+      message: `Usage of ${f.fqn} as a field is not thread safe.`, fix: AEM3_FIX });
   }
   return out;
 }
@@ -764,7 +962,7 @@ function measureCoverage(root, modules, target, changed) {
 
 const NOT_CHECKED = [
   'Security rating (fails below B) and Maintainability rating (fails below A)',
-  'SonarQube rules other than S2095, S2168 and S2276; the Java checks here are source heuristics',
+  'SonarQube and AEM rules other than S2095, S2168, S2276 and AEM-3; the Java checks here are source heuristics',
   'OakPAL rules other than the four index Blocker rules and BannedPath',
   'CloudServiceIncompatibleWorkflowProcess (Blocker): asset workflow models are migrated by Branch H',
 ];
@@ -791,8 +989,8 @@ function runPrecheck(root, { coverage = false, target = DEFAULT_TARGET, base = n
   const modules = javaModules(absRoot, poms);
   for (const mod of modules) {
     for (const f of mod.mainFiles) {
-      for (const b of scanJavaBlockers(fs.readFileSync(f, 'utf8'))) {
-        findings.push({ ...b, severity: 'gate', file: rel(absRoot, f), changed: Boolean(changed && changed.has(f)) });
+      for (const b of scanJavaBlockers(fs.readFileSync(f, 'utf8'), { jdk: jdk.effective })) {
+        findings.push({ ...b, severity: b.severity || 'gate', file: rel(absRoot, f), changed: Boolean(changed && changed.has(f)) });
       }
     }
     if (!mod.testFileCount) {
@@ -922,6 +1120,9 @@ function renderMarkdown(r) {
     out.push(`Compared with the runbook baseline${r.delta.baselineAt ? ` of ${r.delta.baselineAt}` : ''}: **${r.delta.newCount} new**, ${r.delta.inheritedCount} inherited (tracked in the runbook), ${r.delta.resolvedCount} resolved.`, '');
   }
   out.push(`JDK: Cloud Manager ${r.jdk.cloudManager || 'not set (.cloudmanager/java-version)'}, compiler target ${r.jdk.compiler || 'unknown'}.`, '');
+  if (r.csv) {
+    out.push(`Cloud Manager issues-export CSV: \`${r.csv.file}\` (${r.csv.count} ${r.csv.count === 1 ? 'issue' : 'issues'}). It lists only the rules this precheck checks, so an empty file does not mean Cloud Manager passes.`, '');
+  }
   if (r.cmScan) out.push(...renderCmScanSection(r.cmScan, r.findings.filter((f) => f.source === 'cloud-manager')));
   const groups = [['gate', 'Gate failures — fix before pushing'], ['critical', 'Critical — fix (one step from failing)'], ['warn', 'Warnings'], ['info', 'Info']];
   const shown = r.findings.filter((f) => !f.inherited && f.source !== 'cloud-manager');
@@ -962,7 +1163,7 @@ function renderMarkdown(r) {
 }
 
 function parseArgs(argv) {
-  const args = { root: null, coverage: false, target: DEFAULT_TARGET, base: null, baseline: null, cmIssues: null, json: false, out: null };
+  const args = { root: null, coverage: false, target: DEFAULT_TARGET, base: null, baseline: null, cmIssues: null, csv: null, json: false, out: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--coverage') args.coverage = true;
@@ -971,19 +1172,22 @@ function parseArgs(argv) {
     else if (a === '--base') args.base = argv[++i];
     else if (a === '--baseline') args.baseline = argv[++i];
     else if (a === '--cm-issues') args.cmIssues = argv[++i] || '';
+    else if (a === '--csv') args.csv = argv[++i] || '';
     else if (a === '--out') args.out = argv[++i];
     else if (!a.startsWith('--') && !args.root) args.root = a;
     else throw new Error(`Unknown argument: ${a}`);
   }
   if (!args.root) throw new Error('Missing <projectRoot>.');
   if (args.cmIssues === '') throw new Error('--cm-issues needs the issues CSV downloaded from Cloud Manager.');
+  if (args.csv === '') throw new Error('--csv needs the file to write.');
   if (args.cmIssues && args.baseline) throw new Error('--cm-issues cannot be combined with --baseline: Cloud Manager\'s scan covers the whole codebase, not one session.');
+  if (args.csv && args.cmIssues) throw new Error('--csv cannot be combined with --cm-issues: that file already is Cloud Manager\'s own export.');
   if (!(args.target >= GATE_COVERAGE && args.target <= 100)) throw new Error(`--target must be between ${GATE_COVERAGE} and 100.`);
   return args;
 }
 
 if (require.main === module) {
-  const usage = 'Usage: node cm-quality-precheck.js <projectRoot> [--coverage] [--target <pct>] [--base <git-ref>] [--baseline <migration-runbook.json>] [--cm-issues <build_project_issues.csv>] [--json] [--out <file.md>]';
+  const usage = 'Usage: node cm-quality-precheck.js <projectRoot> [--coverage] [--target <pct>] [--base <git-ref>] [--baseline <migration-runbook.json>] [--cm-issues <build_project_issues.csv>] [--csv <file.csv>] [--json] [--out <file.md>]';
   let args;
   let baseline = null;
   try {
@@ -1004,6 +1208,11 @@ if (require.main === module) {
     process.exit(2);
   }
   if (baseline) applyBaseline(result, baseline);
+  if (args.csv) {
+    const { text, count } = toCmCsv(result.findings, { packageOf: packageCoordinates(result.root, collectPoms(result.root)) });
+    fs.writeFileSync(args.csv, text, 'utf8');
+    result.csv = { file: path.basename(args.csv), count };
+  }
   const md = renderMarkdown(result);
   if (args.out) fs.writeFileSync(args.out, `${md}\n`, 'utf8');
   process.stdout.write(args.json ? `${JSON.stringify(result, null, 2)}\n` : `${md}\n`);

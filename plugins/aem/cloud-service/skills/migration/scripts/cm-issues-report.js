@@ -19,6 +19,10 @@
  *
  * The export is a snapshot of one pipeline run: a fix is confirmed only by the
  * next run. `cm-quality-precheck.js --cm-issues <csv>` uses this module.
+ *
+ * `toCmCsv` goes the other way for `cm-quality-precheck.js --csv <file>`: it
+ * writes the local findings in the same columns, quoting and CRLF rows, limited
+ * to the rules Cloud Manager reports.
  */
 
 'use strict';
@@ -43,10 +47,32 @@ const FIXES = {
   S2276: 'Sleep outside the synchronized region, or use lock.wait(timeout).',
 };
 const GENERIC_FIX = 'Fix each site as the rule documentation describes.';
+const EXECUTOR_FIX = 'In an OSGi component, keep the pool in a field: create it in @Activate and shut it down in @Deactivate, or use the Sling Scheduler or Sling Jobs instead of a private pool. For a pool used only inside this method, open it in a try-with-resources header. Calling shutdown() alone does not satisfy the rule.';
 
 const ruleId = (rule) => String(rule).split(':').pop();
+const fixFor = (rule, message) => (ruleId(rule) === 'S2095' && /Executor/.test(message) ? EXECUTOR_FIX : FIXES[ruleId(rule)] || GENERIC_FIX);
 const sentence = (s) => (/[.!?]$/.test(s) ? s : `${s}.`);
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+const CSV_HEADER = ['Creation Date', 'File Location', 'Line Number', 'Issue', 'Type', 'Severity', 'Effort', 'Rule', 'Tags', 'Documentation', 'Project File Location'];
+const CM_SEVERITIES = ['Blocker', 'Critical', 'Major', 'Minor', 'Info'];
+const oakpal = (severity) => ({ type: 'Bug', severity, effort: '', tags: '', inPackage: true });
+// Rules this precheck checks locally, as Cloud Manager reports them. Effort, Tags and the Issue text are
+// Cloud Manager's own only where an export showed them; the OakPAL rows keep the precheck's description.
+const CM_RULES = {
+  'java:S2095': { type: 'Bug', severity: 'Blocker', effort: '5min', tags: 'cert,cwe,denial-of-service,leak', issue: (f) => `Use try-with-resources or close this "${f.resourceType}" in a "finally" clause.` },
+  'java:S2168': { type: 'Bug', severity: 'Blocker', effort: '20min', tags: 'cert,cwe,design,multi-threading,singleton', issue: () => 'Remove this dangerous instance of double-checked locking.' },
+  'java:S2276': { type: 'Bug', severity: 'Blocker', effort: '5min', tags: 'multi-threading,performance,cert', issue: () => 'Replace the call to "Thread.sleep(...)" with a call to "wait(...)".' },
+  'AEM Rules:AEM-3': { type: 'Bug', severity: 'Critical', effort: '1h', tags: 'aem', issue: (f) => `Usage of ${f.fieldType} as a field is not thread safe.` },
+  IndexType: oakpal('Blocker'),
+  IndexAsyncProperty: oakpal('Blocker'),
+  IndexTikaNode: oakpal('Blocker'),
+  IndexDamAssetLucene: oakpal('Blocker'),
+  BannedPath: oakpal('Critical'),
+};
+const csvField = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+const docLink = (rule) => `https://www.adobe.com/go/aem_cmcq_${ruleId(rule).toLowerCase().slice(0, 20)}_en`;
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** RFC 4180 CSV: quoted fields, doubled quotes, embedded line breaks, CRLF or LF, optional BOM. */
 function parseCsv(text) {
@@ -95,6 +121,14 @@ function issuePath(projectFile, location) {
   return p.replace(/\\/g, '/').replace(/^\.?\/+/, '');
 }
 
+/** Content-package and dependency rows name Maven coordinates (`group:artifact:version`) instead of a file. */
+const COORDINATES = /^[^:\s]+:[^:/\s]+:[^:/\s]+$/;
+function issueTarget(projectFile, location) {
+  const component = [projectFile, location].find((v) => COORDINATES.test(v));
+  if (component) return { file: null, component };
+  return { file: issuePath(projectFile, location) || null, component: null };
+}
+
 const titleCase = (s) => (s ? s[0].toUpperCase() + s.slice(1).toLowerCase() : s);
 
 function severityFor(type, cmSeverity) {
@@ -126,16 +160,18 @@ function readCmIssues(text, root) {
     const type = TYPES[rawType] || titleCase(col(row, 'Type'));
     const cmSeverity = titleCase(col(row, 'Severity'));
     const rule = col(row, 'Rule');
-    const file = issuePath(col(row, 'Project File Location'), col(row, 'File Location')) || null;
+    const { file, component } = issueTarget(col(row, 'Project File Location'), col(row, 'File Location'));
     const line = Number.parseInt(col(row, 'Line Number'), 10);
     const docs = col(row, 'Documentation');
+    const message = col(row, 'Issue').replace(/\s+/g, ' ');
     findings.push({
       rule,
       severity: severityFor(type, cmSeverity),
       file,
+      ...(component ? { component } : {}),
       line: Number.isFinite(line) ? line : null,
-      message: col(row, 'Issue').replace(/\s+/g, ' '),
-      fix: FIXES[ruleId(rule)] || GENERIC_FIX,
+      message,
+      fix: fixFor(rule, message),
       source: 'cloud-manager',
       type,
       cmSeverity,
@@ -196,7 +232,10 @@ function renderCmScanSection(scan, findings) {
   if (scan.missingFiles) {
     out.push(`> ⚠️ ${count(scan.missingFiles, 'issue')} point${scan.missingFiles === 1 ? 's' : ''} to files that are not in this workspace: the scan is from another commit or branch, or the paths differ. Check out the scanned commit before you fix those.`, '');
   }
-  const loc = (f) => (f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\`` : 'project level');
+  const loc = (f) => {
+    if (f.file) return `\`${f.file}${f.line ? `:${f.line}` : ''}\``;
+    return f.component ? `package \`${f.component}\`` : 'project level';
+  };
   for (const [sev, title] of SECTIONS) {
     const groups = groupByRule(findings.filter((f) => f.severity === sev));
     if (!groups.length) continue;
@@ -219,4 +258,26 @@ function renderCmScanSection(scan, findings) {
   return out;
 }
 
-module.exports = { parseCsv, readCmIssues, mergeCmFindings, renderCmScanSection };
+/**
+ * Findings of the local precheck as a Cloud Manager issues export (`build_project_issues.csv`): same
+ * columns, quoting and CRLF rows, so it can be read, filtered and diffed like the real one. Only rules
+ * Cloud Manager reports are written; Java rows carry `CM-Sonar-Build:<path>`, content-package rows the
+ * package's `groupId:artifactId:version` (from `packageOf(file)`) and line 0.
+ */
+function toCmCsv(findings, { createdAt = new Date().toISOString(), packageOf = () => null } = {}) {
+  const date = createdAt.replace(/(\.\d+)?Z$/, (m, frac) => `${(frac || '.').padEnd(10, '0')}Z`);
+  const rows = findings
+    .filter((f) => CM_RULES[f.rule] && f.source !== 'cloud-manager')
+    .map((f) => ({ f, cm: CM_RULES[f.rule] }))
+    .sort((a, b) => CM_SEVERITIES.indexOf(a.cm.severity) - CM_SEVERITIES.indexOf(b.cm.severity) || byText(a.f.file, b.f.file) || a.f.line - b.f.line)
+    .map(({ f, cm }) => {
+      const issue = cm.issue ? cm.issue(f) : f.message.replace(/\s*\((?:Blocker|Critical)\)(?=\.?$)/, '');
+      const pkg = cm.inPackage ? packageOf(f.file) : null;
+      const where = cm.inPackage ? [pkg || '', '0', pkg ? '' : f.file] : [`CM-Sonar-Build:${f.file}`, String(f.line), f.file];
+      return [date, where[0], where[1], issue, cm.type, cm.severity, cm.effort, f.rule, cm.tags, docLink(f.rule), where[2]];
+    });
+  const text = `${[CSV_HEADER, ...rows].map((r) => r.map(csvField).join(',')).join('\r\n')}\r\n`;
+  return { text, count: rows.length };
+}
+
+module.exports = { parseCsv, readCmIssues, mergeCmFindings, renderCmScanSection, toCmCsv, EXECUTOR_FIX };
