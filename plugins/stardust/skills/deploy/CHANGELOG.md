@@ -1,3 +1,24 @@
+# [1.5.0](https://github.com/adobe/skills/compare/deploy-v1.4.0...deploy-v1.5.0) (2026-11-30)
+
+
+### Features
+
+* **stardust:** reskin hands off to migrate — renderer, canon bridge, chrome hardening (M3) ([#531](https://github.com/adobe/skills/issues/531)) ([80f3eb8](https://github.com/adobe/skills/commit/80f3eb8c09d4c99d7b0d47cd72f45f8a2c013563)), closes [#744](https://github.com/adobe/skills/issues/744) [#464](https://github.com/adobe/skills/issues/464)
+
+# [1.4.0](https://github.com/adobe/skills/compare/deploy-v1.3.2...deploy-v1.4.0) (2026-11-30)
+
+
+### Features
+
+* **stardust:** reskin checks a page against its Figma donor and on its aem.page preview (M2) ([#464](https://github.com/adobe/skills/issues/464)) ([58f5bc7](https://github.com/adobe/skills/commit/58f5bc781c7c89de56623932b05a77d858caa431)), closes [#744](https://github.com/adobe/skills/issues/744)
+
+## [1.3.2](https://github.com/adobe/skills/compare/deploy-v1.3.1...deploy-v1.3.2) (2026-11-26)
+
+
+### Bug Fixes
+
+* **stardust:** deploy-batch fails a page when a request gets no answer ([#831](https://github.com/adobe/skills/issues/831)) ([d84e94b](https://github.com/adobe/skills/commit/d84e94bf52481de228191728be93867cd218cf9a))
+
 ## [1.3.1](https://github.com/adobe/skills/compare/deploy-v1.3.0...deploy-v1.3.1) (2026-11-20)
 
 
