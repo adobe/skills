@@ -1,7 +1,5 @@
 # Dispatcher Technical Advisory (AMS)
 
-Use for conceptual Dispatcher questions about rewrite behavior and security headers; cite official docs.
-
 Provide deterministic guidance for AEM 6.5/AMS use cases involving the Adobe Dispatcher Apache HTTP Server module and related HTTPD configuration.
 
 ## Variant Scope

@@ -1,7 +1,5 @@
 # Dispatcher Config Authoring (AMS)
 
-Use this guide for `.any`, vhost, rewrite, cache, and filter changes.
-
 Design minimal, deterministic changes for the Adobe Dispatcher Apache HTTP Server module and related HTTPD configuration in AEM 6.5/AMS, then verify with MCP evidence.
 
 ## Variant Scope

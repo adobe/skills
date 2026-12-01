@@ -41,4 +41,4 @@ Before runtime-specific edits, confirm project evidence identifies AEM 6.5 LTS o
 
 ## MCP Tool Contract
 
-This plugin does not provide an AMS Dispatcher MCP. For 6.5 LTS/AMS, limit work to explanation and static review unless an approved tool is explicitly configured; report each unavailable tool-dependent check as NOT VERIFIED and never fabricate tool output. This entrypoint's runtime and MCP gates govern every linked specialist; do not follow a specialist guide to invoke an unavailable tool or claim runtime verification.
+This plugin does not provide an AMS Dispatcher MCP. Dispatcher tool checks cover the publish layer only; do not use them as Author-tier operations. For 6.5 LTS/AMS, limit work to explanation and static review unless an approved tool is explicitly configured; report each unavailable tool-dependent check as NOT VERIFIED and never fabricate tool output. This entrypoint's runtime and MCP gates govern every linked specialist; do not follow a specialist guide to invoke an unavailable tool or claim runtime verification.
