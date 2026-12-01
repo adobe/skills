@@ -43,10 +43,8 @@ Quick reference for AEM 6.5 LTS Replication API methods and interfaces.
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `isActivated()` | boolean | True if the last publish action was ACTIVATE; does not prove delivery |
-| `isDeactivated()` | boolean | True if the last publish action was DEACTIVATE |
 | `getLastPublished()` | Calendar | Time of the last publish action, or null |
 | `getLastPublishedBy()` | String | User who issued the last publish action, or null |
-| `getLastReplicationAction()` | ReplicationActionType | Last action (ACTIVATE, DEACTIVATE, etc.) |
 
 ### AgentManager
 
@@ -70,7 +68,6 @@ Look up one agent with `agentManager.getAgents().get(agentId)`; filter the retur
 |--------|---------|-------------|
 | `entries()` | List<ReplicationQueue.Entry> | Unmodifiable queued-entry snapshot; `.size()` gives depth |
 | `getStatus()` | ReplicationQueue.Status | Queue status and timing snapshot |
-| `isPaused()` | boolean | Whether queue processing is paused |
 
 ### ReplicationListener
 

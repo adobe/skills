@@ -9,7 +9,6 @@ Reference guide for AEM 6.5 LTS replication agent types and their purposes.
 **Key Characteristics:**
 - Transport Type: HTTP/HTTPS
 - Default URI Pattern: `http://publish-host:4503/bin/receive?sling:authRequestLogin=1`
-- Serialization Type: Default
 - Direction: Author → Publish
 
 **When to Use:**

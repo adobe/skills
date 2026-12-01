@@ -462,9 +462,6 @@ Calendar getLastPublished();
 
 // Get user who last published
 String getLastPublishedBy();
-
-// Get last replication action
-ReplicationActionType getLastReplicationAction();
 ```
 
 **Example:**

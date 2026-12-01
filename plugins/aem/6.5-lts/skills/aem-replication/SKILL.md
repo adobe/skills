@@ -26,7 +26,6 @@ Use this top-level skill to route AEM 6.5 LTS/AMS requests to the bundled refere
 ## Guardrails
 
 - Use explicit trusted publish-source addresses for Dispatcher Flush access; never recommend a wildcard client allow.
-- Verify API claims against the 6.5 LTS Javadocs; do not imply a live queue or runtime check without obtaining it.
 
 ## Foundation references
 
