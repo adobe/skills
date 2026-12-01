@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { donorModulesEds } from '../figma/eds-map.mjs';
-import { blockName, captureSmells, checkMapping, chromeTextMissing, contrast, deployMap, findRepeat, localSubpath, MAPPING_SCHEMA, modelHasButton, registerRendered, render, rendersButton, tokenVars } from '../stream-render.mjs';
+import { blockName, captureSmells, checkMapping, chromeTextMissing, contrast, deployMap, findRepeat, localSubpath, MAPPING_SCHEMA, mappingWarnings, modelHasButton, registerRendered, render, rendersButton, tokenVars } from '../stream-render.mjs';
 import { advance } from '../../../stardust/scripts/state.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'stream-render.mjs');
@@ -361,6 +361,19 @@ check('split: the image takes the side the source gives it; checkMapping refuses
   const errs = checkMapping({ pages: { t: { slots: { s01: { layout: 'split' }, s02: { layout: 'split' }, s03: { layout: 'split' } } } } }, { models });
   assert.deepEqual(errs.filter((e) => /beside/.test(e)), ['pages.t.slots.s01: layout split, but the source\'s image is not beside its text (capture side) — keep its place: stack, or cards for a card']);
 });
+check('mappingWarnings: a card (last image above a sub-heading and its text, under the section heading) outside cards warns; advisory only', () => {
+  const img = (side) => ({ kind: 'image', currentSrc: 'https://cdn.example.test/c.png', alt: 'C', ...(side !== undefined ? { side } : {}) });
+  const card = (side, sub = 'h4') => [{ kind: 'heading', level: 'h3', text: 'Follow-up' }, { kind: 'paragraph', text: 'Reassess.' }, img(side), { kind: 'heading', level: sub, text: 'Sheet' }, { kind: 'paragraph', text: 'Two pages.' }];
+  const models = { t: { sections: [
+    { slot: 's01', ordered: card(null) }, { slot: 's02', ordered: card(null) }, { slot: 's03', ordered: card('right') }, { slot: 's04', ordered: card() },
+    { slot: 's05', ordered: card(null, 'h3') }, { slot: 's06', ordered: [img(null), { kind: 'heading', level: 'h2', text: 'Hero' }, { kind: 'paragraph', text: 'P' }] }, { slot: 's07', ordered: card(null) },
+  ] } };
+  const m = { pages: { t: { slots: { s01: { module: 'M8', layout: 'stack' }, s02: { module: 'M9', layout: 'cards' }, s03: { layout: 'split' }, s04: { layout: 'stack' }, s05: { layout: 'stack' }, s06: { layout: 'stack' }, s07: { module: 'M8' } } } } };
+  const w = mappingWarnings(m, { models });
+  assert.deepEqual(w.map((x) => x.split(':')[0]), ['pages.t.slots.s01', 'pages.t.slots.s07']);
+  assert.match(w[0], /a card\? the source sets its last image above/); assert.match(w[0], /layout cards/);
+  assert.equal(checkMapping(m, { models }).some((p) => /a card\?/.test(p)), false, 'a warning, never a --check problem');
+});
 check('split: the text starts level with the image, a closing button sits level with its bottom, the image goes first on mobile', () => {
   const { html } = one([{ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'right' }, { kind: 'paragraph', text: 'Copy' }], { layout: 'split' });
   assert.match(html, /\.layout-split \.panel \{ display: grid; grid-template-columns: var\(--split-columns, 1fr 1fr\); gap: [^;]+; align-items: start; \}/);
@@ -702,6 +715,26 @@ check('--check CLI: valid exit 0 and writes nothing; problems exit 1 one per lin
   assert.equal(none.status, 2); assert.match(none.stderr, /missing mapping\.json: nope\.json/);
   const unk = spawnSync(process.execPath, [SCRIPT, 'login', '--bogus'], { cwd: root, encoding: 'utf8' });
   assert.equal(unk.status, 2); assert.match(unk.stderr, /unknown option --bogus/);
+});
+check('render and --deploy-map refuse a page --check fails (exit 1, nothing written); another page\'s problem does not block; a card below the copy warns on stderr', () => {
+  const root = project({ map: { pages: { login: { slots: { s01: { module: 'M2', tone: 'neon' } } }, about: { slots: { s01: {} } } } } });
+  const r = spawnSync(process.execPath, [SCRIPT, 'login'], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /pages\.login\.slots\.s01\.tone: "neon" is not/);
+  assert.equal(existsSync(join(root, 'stardust', 'reskin', 'pages')), false, 'nothing rendered');
+  const d = spawnSync(process.execPath, [SCRIPT, 'login', '--deploy-map'], { cwd: root, encoding: 'utf8' });
+  assert.equal(d.status, 1); assert.equal(d.stdout, ''); assert.match(d.stderr, /tone: "neon"/);
+  const other = project({ map: { pages: { login: { slots: { s01: { module: 'M2' } } }, about: { slots: { s01: { tone: 'neon' } } } } } });
+  assert.equal(spawnSync(process.execPath, [SCRIPT, 'login'], { cwd: other, encoding: 'utf8' }).status, 0);
+  const lone = project({ map: { pages: { login: { slots: { s01: { module: 'M8', layout: 'stack' } } } } } });
+  const card = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h3', text: 'F' }, { kind: 'paragraph', text: 'R' }, { kind: 'image', currentSrc: 'https://cdn.example.test/c.png', alt: '', side: null }, { kind: 'heading', level: 'h4', text: 'S' }, { kind: 'paragraph', text: 'T' }] }] };
+  writeFileSync(join(lone, 'stardust', 'reskin', 'content-model', 'login', 'content-model.json'), JSON.stringify(card));
+  for (const args of [['--check', 'login'], ['login'], ['login', '--deploy-map']]) {
+    const x = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: lone, encoding: 'utf8' });
+    assert.equal(x.status, 0, `${args.join(' ')}: ${x.stderr}`);
+    assert.match(x.stderr, /warning: pages\.login\.slots\.s01: a card\?/, args.join(' '));
+    assert.doesNotMatch(x.stdout, /a card\?/, args.join(' '));
+  }
 });
 check('CLI render is unchanged: the default out, the same bytes as render() bar the timestamp', () => {
   const root = project();

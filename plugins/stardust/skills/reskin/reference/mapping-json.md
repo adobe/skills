@@ -93,4 +93,5 @@ Reports, one per line on stdout: unknown keys, values outside the enums, malform
 a note on stderr), a behaviour in the model that the slot neither keeps nor drops with a why, a kept
 behaviour the model lacks, chrome slot ids absent from the chrome model, `header` / `footer` without `model`, and
 each requested `<slug>` with no `pages` entry. Nothing is rendered or written. Exit 0 valid, 1 problems,
-2 the file is missing.
+2 the file is missing. A render or `--deploy-map` of a page with a problem is refused (exit 1). A card in a
+slot not laid out `cards` is a warning on stderr, never a failure.

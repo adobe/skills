@@ -4,7 +4,7 @@ The page is **generated** from `content-model.json`, never retyped by
 hand. The generic renderer covers any donor and site:
 
 ```bash
-node stardust/scripts/reskin/stream-render.mjs --check <slug…>        # mapping.json valid; exit 0 before rendering
+node stardust/scripts/reskin/stream-render.mjs --check <slug…>        # mapping.json valid (a render refuses otherwise)
 node stardust/scripts/reskin/stream-render.mjs <slug> --register --type <page type> [--localize-images]
 ```
 
