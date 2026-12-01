@@ -39,7 +39,7 @@
  *   image and the text on it in palette.darkBandFg, no panel box; split: the first image beside the text, top-aligned, a closing
  *   button level with the image bottom, the image first on mobile; cards: the stream's repeating
  *   run (findRepeat — same node-kind sequence back to back, e.g. image+h3+p per team member) as a grid of
- *   cards, `columns` wide (default 3 when the count divides by 3, else 2), intro above and tail below.
+ *   cards, `columns` wide (default 3 for one card or a count that divides by 3, else 2), intro above and tail below.
  *   tone paints the panel from palette.darkBandBg/Fg, lightBandBg or accent. Content-driven, never per
  *   site: 3+ consecutive images render as one logo row; h2–h4 take type.h2–h4 sizes when the donor has
  *   them; a slot's leading heading in the h2 role (an h2 with no heading option, or heading: h2) sits on an
@@ -267,8 +267,19 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   const v = (name, fallback) => (has(name) ? `var(${name})` : fallback);
   // The optional contract tokens (render/root-tokens: --card-*, --button-height, --section-padding-mobile, --gutter-mobile)
   // sit in the first :root block, the one canon keeps; absent, the literal fallback renders as before.
-  const rootNames = new Set(rootTokens(tokens).entries.map((e) => e.name));
+  const rootEntries = rootTokens(tokens).entries;
+  const rootNames = new Set(rootEntries.map((e) => e.name));
   const r = (name, fallback) => (rootNames.has(name) ? `var(${name})` : fallback);
+  // A card's leading image bleeds to the card edges: the card padding negated per side; none when the padding can't be split.
+  const cardBleed = (() => {
+    const pad = rootEntries.find((e) => e.name === '--card-padding')?.value;
+    if (!pad) return '-40px -40px 24px';
+    const p = pad.split(/\s+/);
+    if (p.length === 1) return 'calc(-1 * var(--card-padding)) calc(-1 * var(--card-padding)) 24px';
+    if (p.length > 4 || !p.every((x) => /^\d*\.?\d+(px|r?em)?$/.test(x))) return null;
+    const [t, rt = t, , l = rt] = p;
+    return `-${t} -${rt} 24px -${l}`;
+  })();
   const val = (name) => vars.find(([n]) => n === name)?.[1];
   // An accent that fails 4.5:1 on the light grounds it sits on stays a decoration, never the text colour.
   const accentRatios = ['--palette-page-bg', '--palette-light-band-bg'].map((g) => contrast(val('--palette-accent'), val(g) ?? (g === '--palette-page-bg' ? '#fff' : null))).filter((r) => r != null);
@@ -607,7 +618,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   function cardsHtml(ordered, rep, m, ctx) {
     const end = rep.bounds[rep.count];
     const items = Array.from({ length: rep.count }, (_, k) => ordered.slice(rep.bounds[k], rep.bounds[k + 1]));
-    const cols = Number.isInteger(m.columns) && m.columns > 0 ? m.columns : (rep.count % 3 === 0 ? 3 : 2);
+    const cols = Number.isInteger(m.columns) && m.columns > 0 ? m.columns : (rep.count === 1 || rep.count % 3 === 0 ? 3 : 2);
     return [
       streamHtml(ordered.slice(0, rep.start), ctx),
       `<div class="cards" style="--cards-columns: ${cols}">${items.map((it) => `<div class="card">${streamHtml(it, { ...ctx, band: false, split: false })}</div>`).join('')}</div>`,
@@ -830,6 +841,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .cards { display: grid; grid-template-columns: repeat(var(--cards-columns, 3), minmax(0, 1fr)); gap: ${v('--layout-column-gap', '40px')}; margin: 16px 0; }
   .site-main .card { background: ${r('--card-bg', v('--palette-light-band-bg', 'transparent'))}; border-radius: ${r('--card-radius', v('--radii-card', '0'))}; box-shadow: ${v('--shadows-card', 'none')}; padding: ${r('--card-padding', '40px')}; }${rootNames.has('--card-title-color') ? '\n  .site-main .card :is(h2, h3, h4, .heading) { color: var(--card-title-color); }' : ''}
   .site-main .card > :last-child { margin-bottom: 0; }
+  .site-main .card .media { margin: 0 0 16px; }
+  .site-main .card .media img { display: block; width: 100%; max-height: none; }
+  .site-main .card:has(> .media:first-child) { overflow: hidden; }${cardBleed ? `
+  .site-main .card > .media:first-child { margin: ${cardBleed}; }` : ''}
   .site-main .card > p.aux:first-child:has(> .link:only-child) .link { font-family: ${v('--type-heading-family', 'inherit')}; font-size: ${v('--type-h4-font-size', '1.5em')}; line-height: 1.25; color: ${v('--palette-accent', 'inherit')}; text-decoration: none; }
   .site-main .card > .glyph:last-child { display: flex; width: 28px; height: 28px; margin-top: 12px; color: ${v('--palette-accent', 'currentColor')}; position: relative; }
   .site-main .card > .glyph-right:last-child::before { position: absolute; right: 6px; width: 9px; height: 9px; transform: rotate(-45deg); }
@@ -899,7 +914,9 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     .site-main section { padding-top: ${r('--section-padding-mobile', '24px')}; padding-bottom: ${r('--section-padding-mobile', '24px')}; }
     .site-main .layout-media-band .panel { padding: 24px; }
     .site-main .inset > .container { padding: 0 ${r('--gutter-mobile', '20px')}; }${rootNames.has('--gutter-mobile') ? '\n    .container { padding-left: var(--gutter-mobile); padding-right: var(--gutter-mobile); }' : ''}
-    .site-main .tone-dark .panel, .site-main .tone-light .panel, .site-main .tone-accent .panel { padding: 32px ${r('--gutter-mobile', '20px')}; }
+    .site-main .tone-dark .panel, .site-main .tone-light .panel, .site-main .tone-accent .panel { padding: 32px ${r('--gutter-mobile', '20px')}; }${rootNames.has('--card-padding') ? '' : `
+    .site-main .card { padding: 24px; }
+    .site-main .card > .media:first-child { margin: -24px -24px 24px; }`}
     .site-footer ul { columns: 1; }${mobileHeadings}
   }`;
 

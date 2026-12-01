@@ -358,8 +358,22 @@ check('cards with no repeating run: the last image above its text and what follo
     { kind: 'heading', level: 'h3', text: 'Follow-up' }, { kind: 'paragraph', text: 'Reassess.' },
     { kind: 'image', currentSrc: 'https://cdn.example.test/c.png', alt: 'Sheet' }, { kind: 'heading', level: 'h4', text: 'Sheet' }, { kind: 'cta', text: 'DE', absHref: 'https://example.test/de' },
   ], { layout: 'cards' });
-  assert.match(html, /<h3 class="heading">Follow-up<\/h3>\s*<p class="lead">Reassess\.<\/p>\s*<div class="cards" style="--cards-columns: \d+"><div class="card"><figure class="media"><img[^>]*><\/figure>/);
+  assert.match(html, /<h3 class="heading">Follow-up<\/h3>\s*<p class="lead">Reassess\.<\/p>\s*<div class="cards" style="--cards-columns: 3"><div class="card"><figure class="media"><img[^>]*><\/figure>/);
   assert.ok(!warnings.some((w) => /no repeating run/.test(w)), warnings.join('\n'));
+});
+check('cards: a leading card image fills the card width and bleeds to its edges, by the card padding per side', () => {
+  const plain = render(base).html;
+  assert.match(plain, /\.site-main \.card \.media \{ margin: 0 0 16px; \}/);
+  assert.match(plain, /\.site-main \.card \.media img \{ display: block; width: 100%; max-height: none; \}/);
+  assert.match(plain, /\.site-main \.card:has\(> \.media:first-child\) \{ overflow: hidden; \}/);
+  assert.match(plain, /\.site-main \.card > \.media:first-child \{ margin: -40px -40px 24px; \}/);
+  assert.match(plain, /@media \(max-width: 640px\) \{[^@]*\.site-main \.card \{ padding: 24px; \}\s*\.site-main \.card > \.media:first-child \{ margin: -24px -24px 24px; \}/);
+  const pad = (padding) => render({ ...base, tokens: { ...tokens, cards: { primary: { padding } } } }).html;
+  const one = pad('32px');
+  assert.match(one, /\.site-main \.card > \.media:first-child \{ margin: calc\(-1 \* var\(--card-padding\)\) calc\(-1 \* var\(--card-padding\)\) 24px; \}/);
+  assert.doesNotMatch(one, /\.site-main \.card \{ padding: 24px; \}/);
+  assert.match(pad('16px 24px'), /\.site-main \.card > \.media:first-child \{ margin: -16px -24px 24px -24px; \}/);
+  assert.doesNotMatch(pad('calc(1rem + 4px)'), /\.card > \.media:first-child \{ margin/);
 });
 check('cards: a list before the card stays one list, not card items', () => {
   const li = (text) => ({ kind: 'listItem', text });

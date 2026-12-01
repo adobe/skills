@@ -67,7 +67,7 @@ read by the renderer.
 | `layout` | string | space-separated `stack` \| `grid-2` \| `media-band` \| `split` \| `cards` \| `overlay`; default `stack` | stream order; form fields two-up; first image as a cover behind a panel; first image beside the text, on its captured `side`, text top-aligned and a closing button level with the image bottom, image first on mobile, a data table and all after it full width below; the repeating run (never bare list items) as a card grid; with `media-band`, no panel box: the text sits on the image under a `palette.overlay` scrim |
 | `width` | string | `narrow` (panel max 550px) \| `wide`; default `narrow` | the panel measure |
 | `tone` | string | `dark` \| `light` \| `accent`; default none | panel colours from `palette.darkBand*` / `lightBandBg` / `accent` |
-| `columns` | integer > 0 | default 3 when the card count divides by 3, else 2 | `cards` grid width |
+| `columns` | integer > 0 | default 3 for one card or a card count that divides by 3, else 2 | `cards` grid width |
 | `heading` | string | `display` \| `h2` \| `h3` \| `h4`; default `display` | the type role of the slot's `.heading` (`display` when the donor lacks `type.<role>`) |
 | `inset` | string | a length `<n>px` \| `rem` \| `%` | full-width container with that side gutter |
 | `split` | string | two tracks, each `<n>px` \| `fr` \| `%` (`531px 1fr`); default `1fr 1fr` | the `split` layout's columns |
