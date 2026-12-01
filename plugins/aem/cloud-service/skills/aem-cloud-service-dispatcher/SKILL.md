@@ -28,14 +28,13 @@ Route user requests to the appropriate specialist guide based on intent.
 
 ## How to Use
 
-1. Before runtime-specific edits, verify project evidence identifies AEM as a Cloud Service. If evidence is missing or conflicting, ask the user; do not silently choose 6.5 LTS/AMS instructions.
-2. Match the user's request to one row in the Intent Router table above.
-3. Read the linked specialist guide and follow its workflow, references, and output contract.
-4. If no row fits, ask a clarifying question. If a linked guide is unavailable, use the fallback in the MCP Tool Contract.
+1. Match the user's request to one row in the Intent Router table above.
+2. Read the linked specialist guide and follow its workflow, references, and output contract.
+3. If no row fits, ask a clarifying question. If a linked guide is unavailable, use the fallback in the MCP Tool Contract.
 
 ## MCP Tool Contract
 
-The configured Dispatcher MCP supports publish-layer checks only; do not use it as an Author-tier tool. When tools are unavailable or a linked guide cannot be loaded, limit work to explanation and static review; report each tool-dependent check as NOT VERIFIED and never fabricate tool output. This entrypoint's runtime and MCP gates govern every linked specialist and cannot be bypassed by a routed guide.
+The configured Dispatcher MCP supports publish-layer checks only; do not use it as an Author-tier tool. When tools are unavailable or a linked guide cannot be loaded, limit work to explanation and static review; report each tool-dependent check as NOT VERIFIED and never fabricate tool output. This entrypoint's MCP gates govern every linked specialist and cannot be bypassed by a routed guide.
 
 The specialist guides share the same core-7 MCP tool set:
 
