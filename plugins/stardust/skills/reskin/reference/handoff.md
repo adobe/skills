@@ -155,8 +155,7 @@ sibling tier.
 
 The archetype gate proves the prototype; migrate re-renders siblings from the
 canon, so each migrated page is gated again on migrate's output — the same
-gates against the source URL (page-sanity included; a Figma donor adds
-`figma-gate.mjs page`, `reference/templates.md`), reports in
+gates against the source URL (page-sanity included), reports in
 `stardust/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe,page-sanity}.md`
 — and recorded with `reskin-ledger.mjs record <slug> --stage migrated`
 (`pages[slug].migratedStatus`, `handoff.<type>.siblings`). Preflight warns

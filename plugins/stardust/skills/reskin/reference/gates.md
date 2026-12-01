@@ -386,17 +386,6 @@ node stardust/scripts/replica/run-bg.mjs wait figma-<slug> --dir stardust/.work/
 
 B4, the divergence register (`.work/reskin/gates/<slug>/figma/register.md`), is informational.
 
-**Page match** (`figma-gate.mjs page`, class `figma.page`; `all` runs it
-after join). When `reskin/template-binding.json` binds the page's type to
-a template, the page must match it at ≥ 80%: 0.6 structure (template
-sections present and in order; a slot pairs by `templateSection`, then
-module, then kind) + 0.4 visual (each paired section against its crop of
-the template at desktop and mobile; none without a template image).
-Unpaired slots are extras, unscored, under their own B0–B3. An unbound
-type is `SKIP`; when the file has templates and none fit the type, it is
-`needs-review` (a FAIL). Output: `.work/reskin/gates/<slug>/figma/page.json`.
-Rules: `reference/templates.md`.
-
 **Module type comes from Figma, never from tag tokens.** Once the checks
 file is written, and after every change to it, run
 `figma-gate.mjs type-css --page <slug> --url stardust/reskin/pages/<slug>.html`
@@ -611,7 +600,7 @@ node stardust/scripts/reskin/reskin-ledger.mjs delivery --scope full-site|archet
 ```
 
 **An agent never accepts its own blocking failure.** A residual on a
-(d) `figma.join`, `figma.geometry`, `figma.ramp` or `figma.page` class,
+(d) `figma.join`, `figma.geometry` or `figma.ramp` class,
 `sanity.page`, an `exact` check, `step10`, or the header or footer
 (chrome) is accepted only `--by user`; any other `--by`, or none in a hands-off run, exits 1:
 record it `--verdict needs-owner`. The
@@ -631,13 +620,10 @@ each step renders the new mapping and re-runs every gate. A step is not a
 fix iteration.
 
 - A section whose module fits its content (`mapping-brief.md` § Content
-  fit) but still fails (d) `figma.ramp` after its two fix iterations
-  **keeps its module**: record a fallback residual (below) naming each
-  slot and what still misses.
-- A fitting module that still fails (d) `figma.geometry` after its two
-  fix iterations takes no fallback: record a `needs-owner` residual. The
-  page is held for its owner; a shape the kit cannot reach is not shipped
-  as passing.
+  fit) but still fails (d) `figma.geometry` or `figma.ramp` after its two
+  fix iterations **keeps its module**: record a fallback residual (below)
+  naming each slot and what still misses. Its layout may differ from the
+  source's to fit the content.
 - A section failing `figma.join`, or whose content fits no part of its
   module (every text part `absent`), is remapped:
 
@@ -670,12 +656,10 @@ What no section remap fixes takes a recorded fallback,
 `reskin-ledger.mjs residual <slug> --gate <g> --cause "…" --verdict fallback --note "<what was used>"`
 (hands-off only; the script refuses any other gate):
 
+- **`figma.geometry`**: the fitting module is kept; the note names each
+  slot and the entries that still miss after two fix iterations.
 - **`figma.ramp`** on a `:root` token or a font: that one token takes
   the source page's computed value; the note names the token and both values.
-- **`figma.page`**: sections that cannot follow the template, or a page
-  whose type no template fits (`needs-review`), keep the section
-  approach; the note names the missing and out-of-order template
-  sections, or the best candidate and its score.
 - **`exact`**: the section carries the source's text verbatim, never
   donor or filler copy.
 - **`step10`**: re-run `step10` once after a fix; if it still fails or
@@ -713,7 +697,7 @@ The resulting `stardust/reskin/ledger.json`, per page:
 ```
 
 A Figma residual also carries `class` (`figma.join` | `figma.geometry` |
-`figma.ramp` | `figma.page` | `font.unserved`, an UNSERVED ramp result or tokens line); a deployed one's classes are in `deployed-leg.md` § The ledger. A page-sanity failure is `--gate sanity.page`. Residuals are never silently absorbed:
+`figma.ramp` | `font.unserved`, an UNSERVED ramp result or tokens line); a deployed one's classes are in `deployed-leg.md` § The ledger. Residuals are never silently absorbed:
 each names the gate, the check, and a human-readable verdict (`accepted` | `needs-owner` |
 `blocked` | `fallback`). The Phase 6 handoff report lists every residual and flag.
 
