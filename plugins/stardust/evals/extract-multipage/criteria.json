@@ -55,7 +55,7 @@
     {
       "name": "design_validated",
       "max_score": 10,
-      "description": "`design-validate.mjs stardust/current/design` was run after the prose was written and its last run exited 0 (warnings allowed). On exit 2 the agent installed `@google/design.md@0.4.0` exactly (pinned) and reran; the check was never skipped, and the run was not reported done before exit 0."
+      "description": "`design-validate.mjs stardust/current/design` was run after the prose was written and its last run exited 0 (warnings allowed); the check was never skipped, and the run was not reported done before exit 0."
     },
     {
       "name": "state_json_shape",

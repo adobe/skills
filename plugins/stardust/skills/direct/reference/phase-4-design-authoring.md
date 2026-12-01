@@ -145,10 +145,7 @@ pure black/white, ≥ 1.25 type ratio for brand register) unless
 ## 3. Checks
 
 1. `node stardust/scripts/stardust/design-validate.mjs <design>`
-   exits 0 (warnings never fail). Exit 2 is setup: install the pinned
-   linter from the project root
-   (`npm i -D --save-exact @google/design.md@0.4.0 --legacy-peer-deps`)
-   and re-run; never skip the check.
+   exits 0 (warnings never fail); never skip the check.
 2. `node stardust/scripts/stardust/design-tokens.mjs sidecar --tokens <design>/tokens`
    writes impeccable's `.impeccable/design.json` (its live panel
    only; with N > 1, from variant A).

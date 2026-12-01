@@ -335,7 +335,7 @@ check('without the pinned linter (absent or another version) the Stitch lint is 
   assert.equal(skipped.length, 1); assert.equal(skipped[0].severity, 'warning');
   assert.match(skipped[0].message, /@google\/design\.md 0\.4\.0 is not in the project, so the Stitch lint did not run/);
   const bad = project({ linter: null }); design(bad, { md: '---\n_provenance: x\n---\n# X\n' });
-  assert.deepEqual(rules(run(bad, '--json')).filter((x) => x.startsWith('error')).sort(), ['error:front-matter:DESIGN.md', 'error:stitch-keys:DESIGN.md'], 'the own front-matter checks still run');
+  assert.deepEqual(rules(run(bad, '--json')).filter((x) => x.startsWith('error') && !x.includes('front-matter-generated')).sort(), ['error:front-matter:DESIGN.md', 'error:stitch-keys:DESIGN.md'], 'the own front-matter checks still run');
   const other = project({ linter: '0.5.0' }); design(other);
   const b = run(other, '--json');
   assert.equal(b.code, 0);

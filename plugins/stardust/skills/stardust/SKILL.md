@@ -46,9 +46,7 @@ sub-commands that delegate the actual design work to **impeccable**.
    a filesystem search.
 2. **Check the target state.** `design/` at the project root is the
    *target* design context; check whether it exists (a directory listing
-   is enough). Before a command that writes or checks a design folder,
-   install the validator's pinned linter beside playwright unless
-   present: `npm i -D --save-exact @google/design.md@0.4.0 --legacy-peer-deps`.
+   is enough).
    Do not run impeccable's context loader (`scripts/impeccable context`)
    here: it emits directives for impeccable's own flow (init, new-work,
    detector, update checks) that do not apply to stardust's setup, and

@@ -102,7 +102,7 @@ acknowledgement.
    `design/` with `stardust/direction.json`. Refuse — recommend
    `$stardust direct` — when the direction file is missing or
    `node stardust/scripts/stardust/design-validate.mjs <design>`
-   fails (exit 2 is a setup problem: fix it, never skip the check).
+   fails (never skip the check).
 4. Verify `stardust/direction.md` has an active (not pending)
    direction. Pending directions block prototype.
 5. **Validate provenance on every page in scope.** Call

@@ -48,4 +48,4 @@ The brief template:
 
 Agents do not need to coordinate on shared blocks — the brief tells them which existing blocks to reuse.
 
-**A block created here gets its contract in this step.** When the agents return, run `node stardust/scripts/stardust/design-seed.mjs blocks` (drafts `design/components/<block>.json` + `.md` for each block without one; never touches an existing contract), fill each new contract's `anatomy` and `properties` from the block's authoring rows, then `node stardust/scripts/stardust/design-validate.mjs design --new-blocks <name,…>` must exit 0 (exit 2 is setup — fix it, never skip).
+**A block created here gets its contract in this step.** When the agents return, run `node stardust/scripts/stardust/design-seed.mjs blocks` (drafts `design/components/<block>.json` + `.md` for each block without one; never touches an existing contract), fill each new contract's `anatomy` and `properties` from the block's authoring rows, then `node stardust/scripts/stardust/design-validate.mjs design --new-blocks <name,…>` must exit 0 (never skip).

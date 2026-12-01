@@ -49,8 +49,7 @@ The stardust `extract` skill is invoked. It:
    1) — without invoking `$impeccable init` or `$impeccable document`
    (the current-state files are descriptive, no interview). Then runs
    `design-validate.mjs stardust/current/design` and does not finish
-   until it exits 0 (exit 2 → installs `@google/design.md@0.4.0`
-   pinned and reruns). No `DESIGN.json` is written anywhere.
+   until it exits 0. No `DESIGN.json` is written anywhere.
 10. Updates `stardust/state.json` with `site.originUrl`,
     `site.pageCap`, `site.crawled`, and one `pages[]` entry per
     crawled page with `status: "extracted"`.

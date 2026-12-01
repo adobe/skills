@@ -264,7 +264,7 @@ node $D/design-tokens.mjs from-css styles/styles.css --out design/tokens --force
 node $D/design-tokens.mjs css          # design/tokens → styles/tokens.css, loaded before styles.css (deploy Step 3)
 # delete the :root custom-property blocks (their @media re-declarations too) from styles/styles.css
 node $D/design-tokens.mjs front-matter # design/DESIGN.md's token keys, from the tokens; the prose is untouched
-node $D/design-validate.mjs design     # exit 0; exit 2 is setup (the pinned linter): fix it, never skip
+node $D/design-validate.mjs design     # exit 0; never skip
 ```
 
 From here a value changes in `design/tokens/` and `styles/tokens.css` is

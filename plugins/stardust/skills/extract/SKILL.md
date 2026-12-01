@@ -212,7 +212,6 @@ the prose format specs). From the project root, in order:
    front matter) and `stardust/current/design/PRODUCT.md`.
 4. **Exit check:** `node stardust/scripts/stardust/design-validate.mjs stardust/current/design`
    must exit 0 (warnings pass). Exit 1: fix what the findings name,
-   rerun. Exit 2 = setup: `npm i -D --save-exact @google/design.md@0.4.0 --legacy-peer-deps`,
    rerun. Never skip it; extract is not done until it exits 0.
 
 Stardust does **not** invoke `$impeccable init` (formerly `teach`) or
