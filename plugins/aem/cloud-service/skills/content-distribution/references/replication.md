@@ -314,13 +314,9 @@ public void replicateWithoutVersioning(Session session, String path)
 ```java
 import com.day.cq.replication.ReplicationStatus;
 import org.apache.sling.api.resource.Resource;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 public class StatusChecker {
-
-    private static final Logger LOG = LoggerFactory.getLogger(StatusChecker.class);
-
+    
     @Reference
     private Replicator replicator;
     
@@ -337,24 +333,6 @@ public class StatusChecker {
         }
         
         return status.isActivated();  // Aggregate/default-publish status; use getStatusForAgent("preview") for Preview.
-    }
-    
-    /**
-     * Get detailed replication information
-     */
-    public void printReplicationInfo(Session session, String path) 
-            throws ReplicationException {
-        
-        ReplicationStatus status = replicator.getReplicationStatus(session, path);
-        
-        if (status != null) {
-            LOG.info("Activated: {}", status.isActivated());
-            LOG.info("Deactivated: {}", status.isDeactivated());
-            LOG.info("Last Published: {}", status.getLastPublished());
-            LOG.info("Published By: {}", status.getLastPublishedBy());
-            LOG.info("Last Action: {}", status.getLastReplicationAction());
-            LOG.info("Pending: {}", status.isPending());
-        }
     }
     
     /**
@@ -581,7 +559,7 @@ See [replication/patterns.md](replication/patterns.md) for complete implementati
 
 ### Issue: Replication Fails Silently
 
-**Check**: In **Tools > Deployment > Distribution**, open the `publish` or `preview` agent. Review its **persisted** and **fully published** queues and the **Logs** tab. Clearing `persisted` means content is durable on Publish; clearing `fully published` means it is live across Publish pods and Dispatcher invalidation is complete. A queued or accepted request alone does not prove delivery.
+**Check**: In **Tools > Deployment > Distribution**, open the `publish` or `preview` agent. Review its **persisted** and **fully published** queues and the **Logs** tab. Clearing `persisted` means content is durable on Publish; clearing `fully published` means it is live across Publish pods and Dispatcher invalidation is complete. A queued or accepted request alone does not prove delivery. Source: [Replication Queues](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/operations/replication#replication-queues).
 
 ### Issue: Permission Errors
 
