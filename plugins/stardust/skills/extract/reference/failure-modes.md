@@ -38,12 +38,11 @@ Consumed by SKILL.md § Failure modes, whenever a page or the crawl fails.
   challenged (Cloudflare challenge, field-confirmed). Probe one
   asset with curl BEFORE reaching for in-page-fetch machinery; the
   in-page harvest is the fallback, not the default.
-- **JavaScript-only content.** Playwright already handles this. If
-  the configured wait condition never fires within the mode's hard
-  cap (`playwright-recipe.md` § Wait modes), fall back to
-  `domcontentloaded` and capture what is rendered. Record the
-  fallback in the per-page `_provenance.waitMode` and surface in the
-  wait-summary line of the final report.
+- **JavaScript-only content.** When the wait condition never fires
+  within the mode's hard cap (`playwright-recipe.md` § Wait modes),
+  the `domcontentloaded` fallback is recorded in the per-page
+  `_provenance.waitMode` and in the wait-summary line of the final
+  report.
 - **Synthesis attempt (forbidden).** When the agent (or a delegated
   sub-agent) cannot run a real Playwright render for a page —
   whether due to time pressure, token budget, or a tool/network

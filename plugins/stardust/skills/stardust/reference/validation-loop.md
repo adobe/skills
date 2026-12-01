@@ -10,18 +10,9 @@ HTML):
 
 1. Render in Playwright (file:// for static, or local dev server), through
    `browser.mjs` (`skills/stardust/SKILL.md` § Setup, step 7).
-2. Capture at three viewports — desktop **1440×900**, tablet **768×1024**,
-   mobile **390×844**:
-   - Full-page screenshot.
-   - Browser console messages (errors + warnings).
-   - Network failures (4xx / 5xx / aborted requests, missing assets).
-   - Uncaught JS exceptions + unhandled promise rejections.
-   - Layout sanity: no horizontal overflow; key landmarks present and
-     non-empty.
-   - a11y quick-pass: alt text, input labels, heading order, contrast on
-     text-over-image.
-   - Interaction smoke: hover an interactive card, scroll-trigger fires,
-     nav opens/closes, primary CTA reachable by keyboard.
+2. Capture at desktop **1440×900**, tablet **768×1024** and mobile
+   **390×844** the usual rendered-page checks (screenshot, console,
+   network, exceptions, overflow, a11y quick-pass, interaction smoke).
 3. **If any issue is found, fix it and re-run the loop.** Iterate
    recursively until either (a) no issues remain or (b) the fix needs user
    input — in which case surface the question and stop. Do not report a

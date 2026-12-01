@@ -11,11 +11,7 @@ whether the seed needs rolling at all.
 
 The default mode for `direct` is determined by whether an extracted
 brand surface exists with usable signal — **not** by the user's
-freeform phrase alone. Ambiguous refresh phrases ("make it modern",
-"stunning new version", "design fatigue cure") are migration-shaped
-asks, not rebrand triggers. The precedence is asymmetric on purpose:
-the safer mode (Mode A — brand-faithful) catches ambiguous phrases;
-the riskier rebrand mode requires the user to name it.
+freeform phrase alone.
 
 1. **Site migration / refresh — DEFAULT.** When the captured brand
    signal stamped in `SKILL.md` § Setup step 6 is `signal-strong`, Mode A is

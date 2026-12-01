@@ -32,4 +32,4 @@ prints; read each spec by section, not whole):
   (`colors`, `typography`, `rounded`, `spacing`, `components`) from
   the captured tokens. The `extensions` block of DESIGN.json carries
   v1's `componentStyle`, `motifs`, and `voice` arrays so nothing is
-  lost, and `breakpoints` — the cap-probe sizing model — verbatim.
+  lost; the cap-probe sizing model stays in `stardust/replica/sizing.json`.
