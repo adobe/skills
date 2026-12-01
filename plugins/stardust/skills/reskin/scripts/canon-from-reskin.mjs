@@ -20,8 +20,9 @@
  *                                            (findings: mapped modules with no skeleton, modules the
  *                                            mapping composes more than one way)
  *   <root>/design/                           the donor's design context, copied from <dir>/canon-source/design/
- *                                            (the donor is the design authority), with the root DESIGN.md /
- *                                            PRODUCT.md links and the .hlxignore lines
+ *                                            (the donor is the design authority) — except design/components/ and
+ *                                            checks/, the project's block contracts, which are kept — with the root
+ *                                            DESIGN.md / PRODUCT.md links and the .hlxignore lines
  *   <dir>/migration.json                     canon (files, pinned, moves, history) and modules (each module's
  *                                            eds: the EDS block it becomes, deploy Step 2 — mapping.json
  *                                            blocks, else donor-modules.md's EDS block column); other keys kept
@@ -65,7 +66,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { donorModulesEds } from './figma/eds-map.mjs';
@@ -500,9 +501,20 @@ async function main(argv) {
   writeFileSync(migrationFile, `${JSON.stringify(migration, null, 2)}\n`);
   // The target design context is the donor's: design/ is a byte copy of canon-source/design/, with the root links
   // impeccable's context loader needs and the .hlxignore lines (artifact-map.md § Project root).
+  // The donor owns the brand and tokens; the project's block contracts (design/components/, checks/, written by deploy
+  // as blocks are built) are the project's and survive every bridge run — a donor contract only fills a gap.
   const designDir = join(root, 'design');
-  rmSync(designDir, { recursive: true, force: true });
-  cpSync(donorDesign, designDir, { recursive: true });
+  mkdirSync(designDir, { recursive: true });
+  for (const entry of readdirSync(donorDesign)) {
+    if (entry === 'components' || entry === 'checks') {
+      for (const f of readdirSync(join(donorDesign, entry))) {
+        if (!existsSync(join(designDir, entry, f))) cpSync(join(donorDesign, entry, f), join(designDir, entry, f), { recursive: true });
+      }
+      continue;
+    }
+    rmSync(join(designDir, entry), { recursive: true, force: true });
+    cpSync(join(donorDesign, entry), join(designDir, entry), { recursive: true });
+  }
   for (const f of ['DESIGN.md', 'PRODUCT.md']) {
     const link = join(root, f);
     if (!existsSync(join(designDir, f))) continue;

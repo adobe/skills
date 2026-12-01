@@ -105,6 +105,26 @@ await check('generated stylesheet: default mode on :root, each mode under its co
   assert.deepEqual(again.tree, tree);
   assert.equal(tokensCss(flatten(again.tree), again.resolver), css);
 });
+await check('reverse reader: a statement at-rule before :root, repeated media conditions keep the source order, a late :root override is named', () => {
+  const css = `@import url("fonts.css"); @charset "utf-8"; :root { --space-md: 8px; }
+@media (min-width: 600px) { :root { --space-md: 16px; } }
+@media (min-width: 900px) { :root { --space-md: 24px; } }
+@media (min-width: 600px) { :root { --space-md: 32px; } }
+:root { --space-md: 4px; }`;
+  const r = tokensFromCss([css]);
+  assert.deepEqual(Object.keys(r.resolver.modifiers.media.contexts), ['base', 'min-width-600px', 'min-width-900px', 'min-width-600px-2']);
+  const out = tokensCss(flatten(r.tree), r.resolver);
+  assert.ok(out.indexOf('24px') < out.indexOf('32px'), 'the second 600px block stays after the 900px one');
+  assert.deepEqual(r.skipped, ['order: --space-md is set on :root after a mode block that set it; the generated CSS lets the mode win']);
+});
+await check('colour spaces: oklch / oklab / lab / lch and hsl / hwb as their CSS functions, others through color()', () => {
+  const ref = () => '';
+  assert.equal(cssValue({ colorSpace: 'oklch', components: [0.6, 0.1, 250] }, 'color', ref), 'oklch(0.6 0.1 250)');
+  assert.equal(cssValue({ colorSpace: 'lab', components: [50, 20, -10], alpha: 0.5 }, 'color', ref), 'lab(50 20 -10 / 0.5)');
+  assert.equal(cssValue({ colorSpace: 'hsl', components: [210, 50, 40] }, 'color', ref), 'hsl(210 50% 40%)');
+  assert.equal(cssValue({ colorSpace: 'display-p3', components: [1, 0, 0] }, 'color', ref), 'color(display-p3 1 0 0)');
+  assert.equal(cssValue({ colorSpace: 'oklch', components: [0.6, 0.1, 250], hex: '#5a7bb0' }, 'color', ref), '#5a7bb0', 'hex wins when present');
+});
 await check('front matter: colours resolved, % radius left out and listed, typography composite, components refs; name and prose kept', () => {
   const tree = {
     color: { $type: 'color', primary: { $value: { colorSpace: 'srgb', components: [0, 0, 0], hex: '#000000' } }, link: { $value: '{color.primary}' } },

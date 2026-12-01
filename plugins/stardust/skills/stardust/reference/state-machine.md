@@ -191,8 +191,7 @@ pages whose composition was unchanged by the direction edit.
 
 The rule:
 
-1. Compute the **delta** between the prior and the new version
-   (git history holds the prior one):
+1. Compute the **delta** between the prior and the new version:
    - **Token paths** in `design/tokens/` whose value changed, or
      that were added or removed (the `components.*` style group
      included) — affects every page that consumes them (by CSS

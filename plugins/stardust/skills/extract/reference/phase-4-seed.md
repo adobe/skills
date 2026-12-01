@@ -39,7 +39,7 @@ prints; read each spec by section, not whole.
   (Overview, Colors, Typography, Layout, Elevation & Depth, Shapes,
   Components, Do's and Don'ts). The captured motifs and voice go in
   § Overview and § Do's and Don'ts; the system-component roles in
-  § Components. Do not restate token values the front matter holds.
+  § Components.
 - **PRODUCT.md** — follow impeccable's `init.md` § Write PRODUCT.md.
   File order: the provenance block first, then `# Product`, then the
   `<!-- impeccable:product-schema 1 -->` comment verbatim, then

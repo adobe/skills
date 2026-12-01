@@ -44,9 +44,8 @@ tokens.
 the path, or the `$extensions["com.stardust"].cssName` where the name
 cannot derive), aliasing the brand-native token where one exists.
 
-A token is `{ "$type", "$value" }` or an alias `{ "$value": "{color.ink}" }`;
-groups may set `$type` for their children; `$description` and
-`$extensions["com.stardust"]` (`role`, `cssName`, `raw`) are optional:
+Stardust's own token fields sit in `$extensions["com.stardust"]`: `role`,
+`cssName`, `raw`:
 
 ```json
 {
@@ -105,11 +104,9 @@ Token sources:
   the user does not respond.
 - **Container** — `max.width` per `token-contract.md` § Sizing
   `--max-width`.
-- **Shadows, breakpoints** — `shadow.<name>` (`shadow`),
-  `breakpoint.<name>` (`dimension`).
+- **Shadows, breakpoints** — `shadow.<name>`, `breakpoint.<name>`.
 - **Motion** — when a register is selected (§ 4), its token defaults
-  as `motion.*` tokens (`cubicBezier`, `duration`, `number`), each
-  with `cssName` set to its fixed motion name (`--ease-out-cubic`,
+  as `motion.*` tokens, each with `cssName` set to its fixed motion name (`--ease-out-cubic`,
   `--enter-duration`, `--parallax-translate` …).
 - **Components** — 4–6 canonical style entries
   (`components.button-primary`, `button-secondary`, `card`, `input`,

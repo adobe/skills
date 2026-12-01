@@ -249,6 +249,15 @@ check('--force after a sibling maps a module no archetype renders: skeleton rend
 });
 
 
+check('a re-run keeps the block contracts deploy wrote in design/components/; the donor-owned files are replaced', () => {
+  write('design/components/teaser.json', '{"name":"teaser","title":"Teaser"}');
+  write('design/tokens/stale.json', '{}');
+  write('stardust/canon-source/design/tokens/tokens.json', '{}');
+  assert.equal(run(['login', '--force']).status, 0);
+  assert.equal(read('design/components/teaser.json'), '{"name":"teaser","title":"Teaser"}');
+  assert.ok(!existsSync(join(tmp, 'design/tokens/stale.json')), 'the donor-owned tokens/ is replaced');
+});
+
 // ---- siblings → directed (flow reskin) -----------------------------------------------------------
 const P = (slug, type, status, extra = {}) => ({ slug, type, status, history: [{ status, at: 'T0' }], ...extra });
 check('siblingsToDirect: extracted pages of an approved type advance; other types, stale, prototyped and later are not', () => {

@@ -78,7 +78,12 @@ export function cssValue(value, type, ref) {
         const [r, g, b] = value.components;
         return `#${hex2(r)}${hex2(g)}${hex2(b)}${value.alpha !== undefined && value.alpha !== 1 ? hex2(value.alpha) : ''}`;
       }
-      return `color(${value.colorSpace} ${value.components.map(num).join(' ')}${value.alpha !== undefined ? ` / ${num(value.alpha)}` : ''})`;
+      // CSS has functional forms for these spaces (color() accepts only the rgb-family and xyz spaces).
+      const a = value.alpha !== undefined && value.alpha !== 1 ? ` / ${num(value.alpha)}` : '';
+      const c = value.components;
+      if (['oklch', 'oklab', 'lab', 'lch'].includes(value.colorSpace)) return `${value.colorSpace}(${c.map(num).join(' ')}${a})`;
+      if (value.colorSpace === 'hsl' || value.colorSpace === 'hwb') return `${value.colorSpace}(${num(c[0])} ${num(c[1])}% ${num(c[2])}%${a})`;
+      return `color(${value.colorSpace} ${c.map(num).join(' ')}${a})`;
     }
     case 'dimension': case 'duration':
       if (isObj(value)) return `${num(value.value)}${value.unit}`;
@@ -280,6 +285,21 @@ export function impeccableSidecar(tokens, resolver, { title = 'Design System', g
 // ---- the reverse reader: CSS custom properties → tokens ---------------------------------------------------------
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
 
+// The selector or at-rule prelude before a `{`: whatever follows the last top-level `;` (a statement at-rule such as
+// `@import url("a;b.css");` ends there), quotes and parentheses respected.
+function lastStatement(prefix) {
+  let start = 0; let depth = 0; let quote = null;
+  for (let k = 0; k < prefix.length; k += 1) {
+    const ch = prefix[k];
+    if (quote) { if (ch === '\\') k += 1; else if (ch === quote) quote = null; continue; }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ';' && depth === 0) start = k + 1;
+  }
+  return prefix.slice(start);
+}
+
 /** Custom-property blocks of a stylesheet: [{ condition, selector, decls: [[name, value]] }]. :root and class rules. */
 export function customPropertyBlocks(css) {
   const src = stripComments(css);
@@ -289,7 +309,7 @@ export function customPropertyBlocks(css) {
     while (i < text.length) {
       const open = text.indexOf('{', i);
       if (open < 0) break;
-      const head = text.slice(i, open).trim();
+      const head = lastStatement(text.slice(i, open)).trim();
       let depth = 1; let j = open + 1;
       while (j < text.length && depth) { if (text[j] === '{') depth += 1; else if (text[j] === '}') depth -= 1; j += 1; }
       const body = text.slice(open + 1, j - 1);
@@ -374,15 +394,30 @@ export function tokensFromCss(cssTexts) {
   const contexts = { theme: {}, media: {}, scope: {} };
   const conditions = { theme: {}, media: {}, scope: {} };
   const slug = (c) => c.replace(/^@media\s*/, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+  let lastMedia = null; const inMode = new Set();
   for (const b of blocks) {
     const isRoot = /^(:root|html)$/.test(b.selector);
     let target = null;
     if (isRoot && !b.condition) target = tree;
     else if (isRoot && /prefers-color-scheme\s*:\s*dark/.test(b.condition ?? '')) { target = contexts.theme.dark ??= {}; conditions.theme.dark = b.condition; }
-    else if (isRoot && b.condition) { const key = slug(b.condition); target = contexts.media[key] ??= {}; conditions.media[key] = b.condition; }
+    else if (isRoot && b.condition) {
+      // A condition met again later is a new context, so the generated cascade keeps the source order.
+      const last = lastMedia;
+      let key = slug(b.condition);
+      if (last?.condition !== b.condition) { let k = 2; const base = key; while (contexts.media[key]) key = `${base}-${k++}`; }
+      else key = last.key;
+      target = contexts.media[key] ??= {}; conditions.media[key] = b.condition; lastMedia = { condition: b.condition, key };
+    }
     else if (!b.condition && /^(\.[A-Za-z0-9_-]+)+$/.test(b.selector)) { const key = b.selector.replace(/^\./, '').replace(/\./g, '-'); target = contexts.scope[key] ??= {}; conditions.scope[key] = b.selector; }
     if (!target) { skipped.push(`${b.condition ? `${b.condition} ` : ''}${b.selector} (${b.decls.length} custom properties)`); continue; }
-    for (const [n, v] of b.decls) setPath(target, pathOf(n), mk(n, v));
+    if (target !== tree) lastMedia = target === contexts.media[lastMedia?.key] ? lastMedia : null;
+    for (const [n, v] of b.decls) {
+      // A base declaration after a mode block that set the same name wins in the source but not in the generated
+      // cascade (modes follow the base): name it rather than change the result silently.
+      if (target === tree && inMode.has(n)) skipped.push(`order: ${n} is set on :root after a mode block that set it; the generated CSS lets the mode win`);
+      if (target !== tree) inMode.add(n);
+      setPath(target, pathOf(n), mk(n, v));
+    }
   }
   const modifiers = {};
   if (Object.keys(contexts.theme).length) modifiers.theme = { contexts: { light: [], ...Object.fromEntries(Object.entries(contexts.theme).map(([k, v]) => [k, [v]])) }, default: 'light', $extensions: { [EXT]: { conditions: conditions.theme } } };
