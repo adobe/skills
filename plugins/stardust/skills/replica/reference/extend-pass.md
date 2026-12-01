@@ -102,9 +102,9 @@ Exit 1 is a stop, and nothing is written. Report its message and end the session
   not count.
 - **A foundation file changed since the site was delivered,** committed or not: the pass's checkpoints would push
   it. The message names each file. The owner reverts it, or records it as delivered with
-  `$F freeze --from stardust/rollout/foundation-freeze.json`; the pass never does. A manifest that is only older than
-  (a first run applied a foundation request and did not freeze again) is no stop: `open` reads what was delivered
-  from the commit of the closing ledger line, and freezes the manifest again.
+  `$F freeze --from stardust/rollout/foundation-freeze.json`; the pass never does. A manifest that is only older
+  than the delivery (a first run applied a foundation request and did not freeze again) is no stop: `open` reads
+  what was delivered from the commit of the closing ledger line, and freezes the manifest again.
 
 On an open pass, `open` makes a missing piece again only before the pass's `extract start`, and never the opening
 snapshot: the content tree can have changed since. A missing snapshot is a `blocked` line and exit 1.

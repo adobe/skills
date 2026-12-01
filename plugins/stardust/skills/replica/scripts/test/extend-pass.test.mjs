@@ -269,13 +269,14 @@ await check('a project with none of the six spec files is no delivered replica r
 
 await check('a content tree that cannot be read whole — no content/ at all, or a dangling link in it — stops the opening with nothing written: no pass directory, no `extend start`', () => {
   for (const kind of ['absent', 'dangling']) {
-    const p = delivered(`content-${kind}`, { refreeze: true });
+    const p = delivered(`content-${kind}`);   // its manifest is older than the delivery: an opening freezes it again
     if (kind === 'absent') rmSync(join(p, 'content'), { recursive: true }); else symlinkSync('nowhere.html', join(p, 'content', 'broken.html'));
     commit(p, `content ${kind}`);
-    const n = ledger(p).length;
+    const n = ledger(p).length; const manifest = rd(p, MANIFEST);
     const r = pass(p, 'open', '--extend-next', '1');
     assert.equal(r.code, 1, `${kind}: ${r.out}${r.err}`); assert.match(r.err, /^extend-pass: /, kind);
     assert.equal(has(p, 'stardust/replica'), false, kind); assert.equal(ledger(p).length, n, kind);
+    assert.equal(rd(p, MANIFEST), manifest, `${kind}: the delivered manifest is as it was`); assert.equal(status(p), '', kind);
   }
 });
 

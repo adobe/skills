@@ -147,12 +147,13 @@ async function open(o, { ledger, freezer, roster }) {
   const dirty = gitOk('status', '--porcelain', '--', 'content/').split('\n').filter((l) => l.trim() && !/^content\/\.deploy-[^/]*\/?$/.test(l.slice(3)));
   if (dirty.length) stop(`uncommitted changes under content/ — the owner settles them first; nothing was written\n${dirty.map((l) => `  ${l}`).join('\n')}`);
   if (!SPEC.some((f) => existsSync(f))) stop(`none of the six spec files exists (${SPEC[0]} … ${SPEC.at(-1)}): not a delivered replica run — nothing was written`);
-  const note = await foundationAsDelivered(lines, state.last, freezer);
-  const track = state.last.phase === 'extend' ? `x${Number(state.track.slice(1)) + 1}` : 'x1';
-  const X = passDir(track); const head = gitOk('rev-parse', 'HEAD').trim();
-  // the snapshot is read whole before the first write: a content tree that cannot be read leaves no half-made pass
+  // the snapshot is read whole before the first write, the manifest's included: a content tree that cannot be read
+  // leaves no half-made pass
   if (!existsSync('content')) stop('content/ not found: not a delivered replica run — nothing was written');
   const documents = roster.documents('content'); const bytes = freezer.snapshot('.', ['content']);
+  const track = state.last.phase === 'extend' ? `x${Number(state.track.slice(1)) + 1}` : 'x1';
+  const X = passDir(track); const head = gitOk('rev-parse', 'HEAD').trim();
+  const note = await foundationAsDelivered(lines, state.last, freezer);   // the last stop, and the first write
   write(join(X, 'request.txt'), `--${o.request}\n`); write(join(X, 'base.txt'), `${head}\n`);
   write(join(X, 'opening.paths'), documents.map((f) => `/${f}\n`).join(''));
   write(join(X, 'content-freeze.json'), `${JSON.stringify({ frozenAt: new Date().toISOString(), root: '.', paths: ['content'], files: bytes }, null, 2)}\n`);
