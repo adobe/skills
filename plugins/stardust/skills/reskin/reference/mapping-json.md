@@ -64,7 +64,7 @@ read by the renderer.
 | key | type | values / default | effect |
 |---|---|---|---|
 | `module` | string | a `donor-modules.md` id (`M4`); omit for `new-module` / `carried-invisible` | `section[data-module]`; the canon bridge lifts one skeleton per module, preflight requires one per mapped module |
-| `layout` | string | space-separated `stack` \| `grid-2` \| `media-band` \| `split` \| `cards` \| `overlay`; default `stack` | stream order; form fields two-up; first image as a cover behind a panel; first image beside the text, on its captured `side`; the repeating run as a card grid; with `media-band`, no panel box: the text sits on the image under a `palette.overlay` scrim |
+| `layout` | string | space-separated `stack` \| `grid-2` \| `media-band` \| `split` \| `cards` \| `overlay`; default `stack` | stream order; form fields two-up; first image as a cover behind a panel; first image beside the text, on its captured `side`, text top-aligned and a closing button level with the image bottom, image first on mobile; the repeating run as a card grid; with `media-band`, no panel box: the text sits on the image under a `palette.overlay` scrim |
 | `width` | string | `narrow` (panel max 550px) \| `wide`; default `narrow` | the panel measure |
 | `tone` | string | `dark` \| `light` \| `accent`; default none | panel colours from `palette.darkBand*` / `lightBandBg` / `accent` |
 | `columns` | integer > 0 | default 3 when the card count divides by 3, else 2 | `cards` grid width |

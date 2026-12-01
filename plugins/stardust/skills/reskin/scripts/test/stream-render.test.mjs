@@ -314,6 +314,13 @@ check('split: the image takes the side the source gives it; checkMapping refuses
   const errs = checkMapping({ pages: { t: { slots: { s01: { layout: 'split' }, s02: { layout: 'split' }, s03: { layout: 'split' } } } } }, { models });
   assert.deepEqual(errs.filter((e) => /beside/.test(e)), ['pages.t.slots.s01: layout split, but the source\'s image is not beside its text (capture side) — keep its place: stack, or cards for a card']);
 });
+check('split: the text starts level with the image, a closing button sits level with its bottom, the image goes first on mobile', () => {
+  const { html } = one([{ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'right' }, { kind: 'paragraph', text: 'Copy' }], { layout: 'split' });
+  assert.match(html, /\.layout-split \.panel \{ display: grid; grid-template-columns: var\(--split-columns, 1fr 1fr\); gap: [^;]+; align-items: start; \}/);
+  assert.match(html, /\.layout-split \.flow:has\(> \.actions:last-child\) \{ align-self: stretch; display: flex; flex-direction: column; \}/);
+  assert.match(html, /\.layout-split \.flow > \.actions:last-child \{ margin-top: auto; padding-top: 24px; \}/);
+  assert.match(html, /@media \(max-width: 900px\) \{[^@]*\.site-main \.split-img \{ justify-self: stretch; width: 100%; order: -1; \}/);
+});
 check('cards with no repeating run: the last image above its text and what follows it is one card, the text before it stays the intro', () => {
   const { html, warnings } = one([
     { kind: 'heading', level: 'h3', text: 'Follow-up' }, { kind: 'paragraph', text: 'Reassess.' },
