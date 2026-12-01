@@ -41,22 +41,27 @@ not every country's.
 
 ```bash
 E=personalization-detect/evidence/home; mkdir -p "$E"
-fetch() { # fetch <visitor> <url> [curl options…]
-  local v=$1 u=$2; shift 2
-  curl -sS -L --compressed --max-time 30 -A "$UA" -H 'Accept-Language: en-US,en;q=0.9' \
-    -D "$E/$v.headers" -o "$E/$v.html" "$@" "$u"
+fetch() { # fetch <visitor> <url> [curl options…]; fails on a refusal, so the && chain stops
+  local v=$1 u=$2 code rc; shift 2
+  code=$(curl -sS -L --compressed --max-time 30 -A "$UA" -H 'Accept-Language: en-US,en;q=0.9' \
+    -D "$E/$v.headers" -o "$E/$v.html" -w '%{http_code}' "$@" "$u") \
+    || { rc=$?; echo "REFUSED $v: curl error $rc. Stop the probe: no other client or user agent" >&2; return 1; }
   perl -pi -e 's/^(set-cookie:\s*[^=]+)=.*/$1=…/i' "$E/$v.headers"   # keep cookie names, never values
+  case $code in 403|429|503) echo "REFUSED $v: HTTP $code. Stop the probe: no other client or user agent" >&2; return 1 ;; esac
   sleep 1
 }
-fetch base "$URL" -c "$E/jar.txt"          # keeps the cookies the first response set
-fetch base-2 "$URL"
-fetch returning "$URL" -b "$E/jar.txt"     # second visit: replays those cookies
-fetch mobile "$URL" -A "$UA_MOBILE"
-fetch campaign "$URL?utm_source=newsletter&utm_medium=email&utm_campaign=spring-sale"
-fetch search-referrer "$URL" -e https://www.google.com/
+fetch base "$URL" -c "$E/jar.txt" &&        # keeps the cookies the first response set
+fetch base-2 "$URL" &&
+fetch returning "$URL" -b "$E/jar.txt" &&   # second visit: replays those cookies
+fetch mobile "$URL" -A "$UA_MOBILE" &&
+fetch campaign "$URL?utm_source=newsletter&utm_medium=email&utm_campaign=spring-sale" &&
+fetch search-referrer "$URL" -e https://www.google.com/ &&
 fetch language "$URL" -H 'Accept-Language: de-DE,de;q=0.9'
 # per country, only with the user's proxy:  fetch geo-IN "$URL" -x "$PROXY_IN"
 ```
+
+A `REFUSED` line ends the probe of the whole site: record the page in `source.blocked` (SKILL.md
+Critical Rules).
 
 Grep the raw HTML of `base` before you normalize it. It holds the markers that comments and
 scripts carry (`reference/vendors.md` § Server and edge markers), and data-layer keys such as

@@ -14,7 +14,8 @@ reading the decision is what ties a slot to a vendor and an activity.
 
 ## Reading decisions
 
-Save the decision responses (`reference/probing.md` § Client-side, step 2), and read only the
+`scripts/probe.mjs` saves the decision responses as `<visitor>-decision-<n>.json`
+(`reference/probing.md` § Client-side). Read only the
 fields below with `jq`:
 
 | Vendor | Request | Where the decision is | Slot | Activity / experience |

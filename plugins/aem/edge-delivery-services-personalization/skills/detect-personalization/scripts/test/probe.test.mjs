@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  parseArgs, probe, stripIdentity, visitorSpec,
+  parseArgs, probe, refused, stripIdentity, visitorSpec,
 } from '../probe.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -43,6 +43,33 @@ describe('probe.mjs', () => {
       tntId: 'abc',
     });
     assert.deepEqual(out, { handle: [{ type: 'personalization:decisions', payload: [{ scope: '__view__' }] }] });
+  });
+
+  it('treats errors and 403/429/503 as refusals', () => {
+    assert.equal(refused({ status: 200 }), false);
+    assert.equal(refused({ status: 404 }), false);
+    [403, 429, 503].forEach((status) => assert.equal(refused({ status }), true));
+    assert.equal(refused({ status: null, error: 'net::ERR_HTTP2_PROTOCOL_ERROR' }), true);
+  });
+
+  it('stops every visitor when a reload is refused', { skip: !playwright && 'Playwright not installed', timeout: 120000 }, async () => {
+    // The first page request passes; consent's reload gets 429.
+    const server = spawn(process.execPath, [SERVE, '--port', '0', '--ttl', '110', '--refuse-after', '1']);
+    const origin = await new Promise((res) => { server.stdout.on('data', (d) => res(String(d).trim())); });
+    const out = mkdtempSync(join(tmpdir(), 'pznd-refuse-'));
+    try {
+      const r = await probe({
+        url: origin, out, delay: 600, wait: 2000, visitors: 'consent,base', log: () => {},
+      });
+      assert.deepEqual([r.blocked, r.visitors], [true, []]);
+      const meta = JSON.parse(readFileSync(join(r.dir, 'consent-meta.json'), 'utf8'));
+      assert.deepEqual([meta.blocked, meta.refusedAt, meta.status], [true, 'reload', 429]);
+      assert.equal(existsSync(join(r.dir, 'consent.json')), false, 'no evidence from a refused load');
+      assert.equal(existsSync(join(r.dir, 'base-meta.json')), false, 'no visitor after a refusal');
+    } finally {
+      server.kill();
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 
   it('captures the fixture site per visitor', { skip: !playwright && 'Playwright not installed', timeout: 180000 }, async () => {

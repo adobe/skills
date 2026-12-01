@@ -14,7 +14,8 @@ visitor attribute caused it, and **where** it was decided:
 - **server or edge**: the difference is already in the raw HTML `curl` receives;
 - **client**: the raw HTML is the same, and the rendered DOM differs.
 
-You drive the whole workflow; there is no detection script. `reference/probing.md` has the
+You drive the whole workflow. `scripts/probe.mjs` only collects the browser captures; no
+script compares or explains the differences: you do. `reference/probing.md` has the
 visitor matrix and the commands, `reference/vendors.md` the vendor fingerprints and how to read
 their decisions, `reference/inventory-contract.md` the output.
 
@@ -57,9 +58,10 @@ a page-level test), auditing analytics tags, or scraping content.
   What you cannot observe from here becomes an `openQuestions` entry, not a guess.
 - **Record cookie names, never their values.** No values, tokens or personal data in any output.
   Delete the curl cookie jars and Playwright storage-state files when the pass is done.
-- Playwright is never installed into the site's repository. Install the pinned
-  `playwright@1.65.0` with `npm i --prefix ~/.cache/aem-eds-personalization/playwright` (a version
-  already there is fine); any other script you write goes in `personalization-detect/tmp/`.
+- Playwright is never installed into the site's repository. When `scripts/probe.mjs` reports it
+  missing, run the install command it prints. That command installs the plugin's pinned version
+  into `~/.cache/aem-eds-personalization/playwright`, which the personalize skill shares. Any
+  other script you write goes in `personalization-detect/tmp/`.
 
 ## Step 1: Scope
 

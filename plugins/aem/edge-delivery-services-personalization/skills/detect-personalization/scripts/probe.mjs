@@ -16,12 +16,12 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+// One Playwright pin and one shared cache for the whole plugin (Renovate keeps it current there).
+import { PLAYWRIGHT_CACHE as CACHE, PLAYWRIGHT_INSTALL } from '../../personalize/scripts/lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const CACHE = process.env.PZN_PLAYWRIGHT_DIR || join(homedir(), '.cache', 'aem-eds-personalization', 'playwright');
 
 export const USAGE = `Usage: node probe.mjs --url <page url> [--out personalization-detect] [--page <slug>]
          [--visitors base,base-2,mobile,consent,returning,campaign,search-referrer,language,vendor-off]
@@ -139,6 +139,21 @@ function signatures() {
 
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
+/** True when a navigation was refused: an error (reset, HTTP/2, timeout) or 403, 429, 503. */
+export function refused({ status, error }) {
+  return !!error || [403, 429, 503].includes(status);
+}
+
+/** Runs one navigation (goto or reload) and returns its status or its error, never throws. */
+async function navigate(run) {
+  try {
+    const response = await run();
+    return { status: response?.status() ?? null };
+  } catch (e) {
+    return { status: null, error: e.message.split('\n')[0] };
+  }
+}
+
 async function settle(page, wait) {
   await page.waitForLoadState('networkidle', { timeout: wait }).catch(() => {});
   await sleep(1500);
@@ -169,7 +184,7 @@ async function acceptConsent(page) {
  */
 export async function probe(options) {
   const pw = await loadPlaywright();
-  if (!pw) throw Object.assign(new Error(`Playwright not found; install it outside the site: npm i --prefix ${CACHE} playwright@1.65.0 && npx --prefix ${CACHE} playwright install chromium`), { code: 4 });
+  if (!pw) throw Object.assign(new Error(`Playwright not found; install it outside the site: ${PLAYWRIGHT_INSTALL}`), { code: 4 });
   const url = new URL(options.url);
   const pageSlug = options.page || (url.pathname === '/' ? 'home' : url.pathname.replace(/^\/|\.html$|\/$/g, '').replace(/[^a-z0-9]+/gi, '-').toLowerCase());
   const dir = join(resolve(options.out || 'personalization-detect'), 'evidence', pageSlug);
@@ -212,28 +227,22 @@ export async function probe(options) {
       });
       const target = spec.query ? `${url.href}${url.search ? '&' : '?'}${spec.query}` : url.href;
       const meta = { visitor: name, url: target, at: new Date().toISOString() };
-      let response;
-      try {
-        response = await page.goto(target, { referer: spec.referer, waitUntil: 'domcontentloaded', timeout: 45000 });
-      } catch (e) {
-        meta.error = e.message.split('\n')[0];
-      }
-      const status = response?.status() ?? null;
-      meta.status = status;
-      if (meta.error || [403, 429, 503].includes(status)) {
-        meta.blocked = true;
+      // Every navigation, the reloads included, stops the whole run when it is refused.
+      const stop = async (nav, step) => {
+        Object.assign(meta, { status: nav.status, error: nav.error, blocked: true, refusedAt: step });
         writeFileSync(join(dir, `${name}-meta.json`), `${JSON.stringify(meta, null, 2)}\n`);
         await context.close();
-        log(`${name}: refused (${meta.error || `HTTP ${status}`}); stopping: never retry with another client or user agent`);
+        log(`${name}: ${step} refused (${nav.error || `HTTP ${nav.status}`}); stopping: never retry with another client or user agent`);
         return { blocked: true, visitors: done, dir };
-      }
+      };
+      const first = await navigate(() => page.goto(target, { referer: spec.referer, waitUntil: 'domcontentloaded', timeout: 45000 }));
+      meta.status = first.status;
+      if (refused(first)) return await stop(first, 'load'); // await: the finally below closes the browser
       await settle(page, wait);
-      if (spec.consent) {
-        meta.consentClicked = await acceptConsent(page);
-        await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
-        await settle(page, wait);
-      } else if (spec.off && options.secondView) {
-        await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
+      if (spec.consent || (spec.off && options.secondView)) {
+        if (spec.consent) meta.consentClicked = await acceptConsent(page);
+        const again = await navigate(() => page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }));
+        if (refused(again)) return await stop(again, 'reload');
         await settle(page, wait);
       }
       const regions = await page.evaluate(EXTRACT).catch(() => []);

@@ -9,7 +9,9 @@
  *   /about            nothing personalized
  *   /ee/v1/interact   the Edge Network decision mock
  *   /robots.txt, /sitemap.xml
- * Usage: node serve.mjs [--port 0] [--ttl <seconds>]   (--ttl: stop after that long)
+ * Usage: node serve.mjs [--port 0] [--ttl <seconds>] [--refuse-after <n>]
+ *   --ttl: stop after that long; --refuse-after: answer 429 to page requests after the first n
+ *   (a bot wall, for the probe's refusal tests)
  */
 
 import { readFileSync } from 'node:fs';
@@ -20,6 +22,9 @@ import { fileURLToPath } from 'node:url';
 const SITE = join(dirname(fileURLToPath(import.meta.url)), 'site');
 const portArg = process.argv.indexOf('--port');
 const port = portArg > 0 ? Number(process.argv[portArg + 1]) : 0;
+const refuseArg = process.argv.indexOf('--refuse-after');
+const refuseAfter = refuseArg > 0 ? Number(process.argv[refuseArg + 1]) : Infinity;
+let pages = 0;
 
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://x');
@@ -33,6 +38,7 @@ const server = createServer((req, res) => {
     const origin = `http://${req.headers.host}`;
     return send(200, 'application/xml', `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/about</loc></url><url><loc>${origin}/private/x</loc></url></urlset>`);
   }
+  if ((pathname === '/' || pathname === '/about') && ++pages > refuseAfter) return send(429, 'text/plain', 'Too Many Requests');
   if (pathname === '/') {
     const member = /(?:^|;\s*)fx-member=1/.test(req.headers.cookie || '');
     const html = readFileSync(join(SITE, 'index.html'), 'utf8').replace(
