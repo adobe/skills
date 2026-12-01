@@ -39,16 +39,22 @@ check('values: colours (hex typed, functional raw), lengths (px/rem typed, em ra
   assert.equal(colorToken('see notes'), null);
   assert.deepEqual(lengthToken('1.5rem').$value, { value: 1.5, unit: 'rem' });
   assert.equal(lengthToken('2em').$extensions['com.stardust'].raw, true);
-  assert.equal(lengthToken('40px 0'), null); assert.equal(lengthToken(null), null);
+  assert.equal(lengthToken('40px 0'), null); assert.equal(lengthToken('12px 24px'), null); assert.equal(lengthToken(null), null);
+  assert.deepEqual(lengthToken('1600px / 100rem (a token)').$value, { value: 1600, unit: 'px' }); assert.deepEqual(lengthToken(25).$value, { value: 25, unit: 'px' });
+  // field captures spell palette entries and type differently: { hex, roles[] }, families[], levels
+  const alt = tokensFromBrand({ palette: [{ hex: '#27463a', roles: ['background'] }], type: { families: [{ family: 'Sofia', role: 'heading+body' }], levels: { h1: { size: '56px', weight: '700' } } }, motifs: { radius: { mode: '4px' } } }).tree;
+  assert.equal(alt.color.background.$value.hex, '#27463a'); assert.equal(alt.font.heading.$value, 'Sofia');
+  assert.deepEqual(alt.typography.h1.$value, { fontFamily: '{font.heading}', fontSize: { value: 56, unit: 'px' }, fontWeight: 700 }); assert.equal(alt.radius.primary.$value.value, 4);
 });
 check('tokens from the brand surface: roles kept, duplicates numbered, left-out values listed, generator and front matter accept them', () => {
   const { tree, skipped } = tokensFromBrand(BRAND);
   assert.deepEqual(Object.keys(tree.color), ['background', 'text-primary', 'primary', 'accent', 'accent-2']);
   assert.equal(tree.color.primary.$extensions['com.stardust'].role, 'primary');
-  assert.deepEqual(skipped, ['color.weird: "see notes" is not a colour', 'spacing.gap: "30px gutters (a framework)" is not one length']);
+  assert.deepEqual(skipped, ['color.weird: "see notes" is not a colour']);
+  assert.deepEqual(tree.spacing.gap.$value, { value: 30, unit: 'px' }, 'a note after the first length is dropped');
   assert.deepEqual(tree.typography.h1.$value, { fontFamily: '{font.heading}', fontSize: { value: 62, unit: 'px' }, fontWeight: 700, lineHeight: { value: 68.2, unit: 'px' } });
   assert.equal(tree.typography.h2.$value.fontSize, undefined, 'clamp() is not a Stitch size');
-  assert.deepEqual(Object.keys(tree.spacing), ['4', '8', '16', 'section']);
+  assert.deepEqual(Object.keys(tree.spacing), ['4', '8', '16', 'section', 'gap']);
   assert.equal(tree.radius.pill.$extensions['com.stardust'].raw, true);
   assert.deepEqual(tree.components['button-primary'], { backgroundColor: { $value: '{color.primary}' }, textColor: { $value: '{color.background}' }, rounded: { $value: '{radius.primary}' }, padding: { $type: 'dimension', $value: '12px 24px', $extensions: { 'com.stardust': { raw: true } } } });
   assert.equal(tree.components.card.backgroundColor.$type, 'color', 'a colour not in the palette stays a value');
@@ -76,7 +82,7 @@ check('CLI: writes tokens, context and contracts; keeps DESIGN.md; replaces only
   writeFileSync(join(p, 'stardust/current/design/components/stale.md'), '---\nid: stale\n---\n');
   const r = spawnSync(process.execPath, [SCRIPT, 'current'], { cwd: p, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /tokens color 5, font 2, typography 3, spacing 4, radius 2, shadow 1, components 2; 1 page type\(s\); 1 contract\(s\)/);
+  assert.match(r.stdout, /tokens color 5, font 2, typography 3, spacing 5, radius 2, shadow 1, components 2; 1 page type\(s\); 1 contract\(s\)/);
   assert.equal(readFileSync(join(p, 'stardust/current/design/DESIGN.md'), 'utf8'), '---\nname: X\n---\nProse.\n');
   assert.ok(existsSync(join(p, 'stardust/current/design/components/cta-band.json')));
   assert.ok(!existsSync(join(p, 'stardust/current/design/components/stale.json')));

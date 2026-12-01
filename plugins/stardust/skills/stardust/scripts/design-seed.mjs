@@ -64,7 +64,8 @@ export function colorToken(value, extra = {}) {
 }
 /** A length token: px/rem typed, em raw; null otherwise. */
 export function lengthToken(value) {
-  const v = String(value ?? '').trim();
+  // A number is px; a string may carry a note after its first length ("1600px / 100rem (from …)").
+  const v = typeof value === 'number' ? `${value}px` : (/^\s*(-?\d*\.?\d+(?:px|rem|em))(?=\s*$|\s*[/(,]|\s+[^\d\s.-])/.exec(String(value ?? '')) ?? [null, String(value ?? '').trim()])[1];
   if (v === '0') return { $type: 'dimension', $value: { value: 0, unit: 'px' } };
   if (!LENGTH.test(v)) return null;
   const t = tokenOf(v, () => null);
@@ -77,7 +78,9 @@ export function tokensFromBrand(brand) {
   const put = (group, name, token, why) => { if (token) (tree[group] ??= {})[name] = token; else if (why) skipped.push(why); };
   const colorByValue = new Map();
   const seen = new Map();
-  for (const p of Array.isArray(brand.palette) ? brand.palette : []) {
+  for (const raw of Array.isArray(brand.palette) ? brand.palette : []) {
+    // Captures in the field spell an entry { value, role } or { hex, roles[] }.
+    const p = { ...raw, value: raw.value ?? raw.hex ?? raw.color, role: raw.role ?? (Array.isArray(raw.roles) ? raw.roles[0] : raw.name) };
     let name = kebab(p.role ?? 'color'); const n = (seen.get(name) ?? 0) + 1; seen.set(name, n); if (n > 1) name = `${name}-${n}`;
     const t = colorToken(p.value, { $extensions: { [EXT]: { role: p.role ?? null } } });
     if (t && t.$extensions?.[EXT]) { if (t.$extensions[EXT].role == null) delete t.$extensions[EXT].role; }
@@ -85,22 +88,25 @@ export function tokensFromBrand(brand) {
     if (t && !colorByValue.has(String(p.value).toLowerCase())) colorByValue.set(String(p.value).toLowerCase(), `color.${name}`);
   }
   const type = brand.type ?? {};
-  for (const [key, fam] of [['heading', type.headingFamily], ['body', type.bodyFamily], ['mono', type.monoFamily]]) {
-    if (fam?.stack) put('font', key, { $type: 'fontFamily', $value: fam.stack, $extensions: { [EXT]: { raw: true } } });
+  // A family is { stack } or a bare name; older captures list `families[]` (role heading/body/text).
+  const families = Array.isArray(type.families) ? type.families.filter((f) => f?.family && f.family !== 'null') : [];
+  const famOf = (fam, role) => (typeof fam === 'string' ? fam : fam?.stack ?? fam?.name ?? families.find((f) => String(f.role ?? '').includes(role))?.family ?? families[0]?.family ?? null);
+  for (const [key, fam] of [['heading', famOf(type.headingFamily, 'heading')], ['body', famOf(type.bodyFamily, 'body')], ['mono', typeof type.monoFamily === 'string' ? type.monoFamily : type.monoFamily?.stack]]) {
+    if (fam) put('font', key, { $type: 'fontFamily', $value: fam, $extensions: { [EXT]: { raw: true } } });
   }
   const typo = (fam, level) => {
     const v = { fontFamily: fam === 'body' ? '{font.body}' : '{font.heading}' };
-    const size = lengthToken(level.fontSize); if (size) v.fontSize = size.$value;
-    if (Number.isFinite(Number(level.fontWeight))) v.fontWeight = Number(level.fontWeight);
+    const size = lengthToken(level.fontSize ?? level.size); if (size) v.fontSize = size.$value;
+    const weight = Number(level.fontWeight ?? level.weight); if (Number.isFinite(weight) && weight > 0) v.fontWeight = weight;
     const lh = Number(level.lineHeight); const lhLen = lengthToken(level.lineHeight);
     if (Number.isFinite(lh)) v.lineHeight = lh; else if (lhLen) v.lineHeight = lhLen.$value;
     const ls = lengthToken(level.letterSpacing); if (ls) v.letterSpacing = ls.$value;
     return v;
   };
-  if (tree.font?.heading) for (const [lvl, level] of Object.entries(type.headingFamily?.sizesByLevel ?? {})) {
+  if (tree.font?.heading) for (const [lvl, level] of Object.entries(type.headingFamily?.sizesByLevel ?? type.levels ?? {})) {
     if (/^h[1-6]$/.test(lvl) && level) put('typography', lvl, { $type: 'typography', $value: typo('heading', level) });
   }
-  if (tree.font?.body && type.bodyFamily) {
+  if (tree.font?.body && type.bodyFamily && typeof type.bodyFamily === 'object') {
     const b = type.bodyFamily;
     put('typography', 'body', { $type: 'typography', $value: typo('body', { fontSize: b.sizes?.[0], fontWeight: b.weights?.[0], lineHeight: b.lineHeights?.[0], letterSpacing: b.letterSpacing?.[0] }) });
   }
@@ -108,11 +114,14 @@ export function tokensFromBrand(brand) {
   for (const px of Array.isArray(sp.scale) ? sp.scale : []) put('spacing', String(px), lengthToken(`${px}px`));
   put('spacing', 'section', lengthToken(sp.sectionPadding), sp.sectionPadding != null ? `spacing.section: ${JSON.stringify(sp.sectionPadding)} is not one length` : null);
   put('spacing', 'gap', lengthToken(sp.gridGap), sp.gridGap != null ? `spacing.gap: ${JSON.stringify(sp.gridGap)} is not one length` : null);
-  const br = brand.motifs?.borderRadius ?? {};
+  const rad = brand.motifs?.borderRadius ?? brand.motifs?.radius ?? {};
+  const br = rad.primary === undefined && rad.mode !== undefined ? { primary: rad.mode } : rad;
   for (const k of ['primary', 'secondary', 'pill']) {
     if (br[k] == null) continue;
     const t = lengthToken(br[k]);
-    put('radius', k, t ?? { $type: 'dimension', $value: String(br[k]), $extensions: { [EXT]: { raw: true } } });
+    if (t) put('radius', k, t);
+    else if (/^\s*-?\d*\.?\d+%\s*$/.test(String(br[k]))) put('radius', k, { $type: 'dimension', $value: String(br[k]).trim(), $extensions: { [EXT]: { raw: true } } });
+    else skipped.push(`radius.${k}: ${JSON.stringify(br[k])} is not one length`);
   }
   (brand.motifs?.shadows ?? []).forEach((s, i) => { if (s?.value) put('shadow', kebab(s.uses ?? `s${i + 1}`), { $type: 'shadow', $value: s.value, $extensions: { [EXT]: { raw: true } } }); });
   const cs = brand.componentStyle ?? {};
