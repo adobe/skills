@@ -35,10 +35,6 @@ Route user requests to the appropriate specialist skill based on intent.
 4. For broad or ambiguous requests that span multiple concerns, use the **Workflow Orchestrator** which coordinates across all specialist skills.
 5. If no row fits, ask a clarifying question. If a linked guide is unavailable, provide only bounded explanation/static review and mark tool-dependent checks `NOT VERIFIED`.
 
-## Runtime Selection
-
-Before runtime-specific edits, confirm project evidence identifies AEM 6.5 LTS or AMS. If the runtime evidence is missing or conflicting, ask the user; do not silently use Cloud Service instructions.
-
 ## MCP Tool Contract
 
-This plugin does not provide an AMS Dispatcher MCP. Dispatcher tool checks cover the publish layer only; do not use them as Author-tier operations. For 6.5 LTS/AMS, limit work to explanation and static review unless an approved tool is explicitly configured; report each unavailable tool-dependent check as NOT VERIFIED and never fabricate tool output. This entrypoint's runtime and MCP gates govern every linked specialist; do not follow a specialist guide to invoke an unavailable tool or claim runtime verification.
+This plugin does not provide an AMS Dispatcher MCP. Dispatcher tool checks cover the publish layer only; do not use them as Author-tier operations. For 6.5 LTS/AMS, limit work to explanation and static review unless an approved tool is explicitly configured; report each unavailable tool-dependent check as NOT VERIFIED and never fabricate tool output. This entrypoint's MCP gates govern every linked specialist; do not follow a specialist guide to invoke an unavailable tool or claim runtime verification.
