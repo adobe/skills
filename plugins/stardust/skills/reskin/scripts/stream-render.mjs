@@ -73,13 +73,16 @@
  *   node stream-render.mjs --check [<slug>…] [--dir stardust] [--mapping <f>] [--model-dir <d>]
  *     validates mapping.json (reference/mapping-json.md): unknown keys, values outside the enums above,
  *     slot ids the page's content model lacks, requested slugs without a pages entry — one problem per
- *     line on stdout, nothing rendered or written; exit 0 valid, 1 problems, 2 setup error.
+ *     line on stdout, nothing rendered or written; exit 0 valid, 1 problems, 2 setup error. Warnings
+ *     (mappingWarnings: a card the slot does not lay out as cards) go to stderr and never fail it.
  *   node stream-render.mjs <slug> --deploy-map [--dir stardust] [--mapping <f>] [--model-dir <d>]
  *     prints deploy's block-roundtrip arguments for the page (the deployed leg, reference/deployed-leg.md):
  *     `--map '<block>=section[data-slot="sNN"],…'`, one per block, instances in page order. The block is
  *     mapping.json blocks.<module id> when set, else the module's EDS block in donor-modules.md (deploy
  *     Step 2, figma/eds-map.mjs), else the module id lower-cased; slots with no module, and slots whose
  *     module is default content, are listed on stderr. Nothing rendered or written.
+ *   A render or --deploy-map whose page --check fails is refused: its problems on stderr, exit 1, nothing
+ *   printed or written; other pages' problems do not block it.
  *
  * Reads:  <dir>/reskin/content-model/<slug>/content-model.json, <dir>/reskin/donor-tokens.json,
  *         the mapping, the chrome model when mapped.
@@ -88,7 +91,8 @@
  * Writes: --out (parent dirs created); with --localize-images also <dir>/prototypes/assets/img/** and
  *         <out dir>/assets/img/**;
  *         with --register <dir>/state.json.
- * Exit:   0 rendered, 1 render error (unknown node kind, label round-trip), 2 setup error.
+ * Exit:   0 rendered, 1 render error (unknown node kind, label round-trip) or a --check problem for the
+ *         page, 2 setup error.
  */
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -123,11 +127,13 @@ Render one page from <dir>/reskin/content-model/<slug>/content-model.json with t
                        mapped modules (mapping.json blocks.<module>, else the module's EDS block in
                        <dir>/reskin/donor-modules.md — deploy Step 2 — else the module id lower-cased), its
                        section[data-slot] instances in page order; a module that is default content gets no
-                       block (listed on stderr); nothing rendered or written
+                       block (listed on stderr); nothing rendered or written; refused (exit 1) when --check
+                       fails for <slug>
   --check              validate mapping.json only (unknown keys, bad values, slots missing from the
                        content model, requested <slug>s without a page entry): one problem per line on
-                       stdout; renders and writes nothing. Exit 0 valid, 1 problems, 2 setup error.
-Exit 0 rendered, 1 render error, 2 setup error.`;
+                       stdout; warnings (a card not laid out as cards) on stderr, never failing; renders
+                       and writes nothing. Exit 0 valid, 1 problems, 2 setup error.
+Exit 0 rendered, 1 render error or a --check problem for <slug> (on stderr; nothing written), 2 setup error.`;
 
 class SetupError extends Error {}
 
@@ -1130,6 +1136,33 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
   return out;
 }
 
+// A card: the source sets the slot's last image above its text (capture side null, not beside it), then a
+// heading below the section's own and copy — a teaser after the section copy, alone or the last of a set.
+// Captures without side are not judged.
+const headingLevel = (n) => (n.kind === 'heading' ? Number(String(n.level).replace(/\D/g, '')) || 0 : 0);
+function cardBelowCopy(ordered = []) {
+  const k = ordered.findLastIndex((n) => n.kind === 'image');
+  if (k < 0 || !('side' in ordered[k]) || ordered[k].side) return false;
+  const lead = ordered.slice(0, k).map(headingLevel).find(Boolean);
+  const subs = ordered.slice(k + 1).map(headingLevel).filter(Boolean);
+  return Boolean(lead && subs.length && subs.every((l) => l > lead) && ordered.slice(k + 1).some((n) => ['paragraph', 'text'].includes(n.kind)));
+}
+// Advisory, never a --check problem (a sub-section can look the same): printed on stderr by --check,
+// render and --deploy-map, which exit as they would without it.
+export function mappingWarnings(mapping, { models = {} } = {}) {
+  const out = [];
+  if (!isObj(mapping?.pages)) return out;
+  for (const [slug, pm] of Object.entries(mapping.pages)) {
+    if (annotation(slug) || !isObj(pm?.slots)) continue;
+    for (const sec of models[slug]?.sections || []) {
+      const m = pm.slots[sec.slot];
+      if (!isObj(m) || (typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) continue;
+      if (cardBelowCopy(sec.ordered)) out.push(`pages.${slug}.slots.${sec.slot}: a card? the source sets its last image above, not beside, a sub-heading and its text — a card, alone or in a set, is layout cards with the card set's module (the deployed block follows the module, not the layout)`);
+    }
+  }
+  return out;
+}
+
 // ---- --deploy-map: block-roundtrip's --map arguments (reference/deployed-leg.md § Recipe) ----------------
 const BLOCK_NAME = /^[a-z][a-z0-9-]*$/;
 // The EDS block a module becomes: mapping.json blocks.<module id>, else the module's EDS block in
@@ -1288,6 +1321,7 @@ function checkCli(o, mappingFile, modelDir) {
   if (chromeDir && !chromeModel) problems.push(`chrome.model: no content-model.json under ${chromeDir}`);
   if (unmodelled.length) console.error(`note: no content model under ${modelDir} for ${unmodelled.join(', ')} — their slot ids are not checked`);
   for (const p of problems) console.log(p);
+  for (const w of mappingWarnings(mapping, { models })) console.error(`warning: ${w}`);
   const slots = pageSlugs.reduce((n, s) => n + (isObj(mapping.pages[s]?.slots) ? Object.keys(mapping.pages[s].slots).length : 0), 0);
   console.error(problems.length ? `${mappingFile}: ${problems.length} problem(s)` : `${mappingFile}: ok — ${pageSlugs.length} page(s), ${slots} slot(s)`);
   return problems.length ? 1 : 0;
@@ -1351,6 +1385,18 @@ function registerCli({ lib, state, file, type }, slug, out, dir) {
   if (['approved', 'migrated'].includes(r.from)) console.log(`note: ${slug} is ${r.from}; re-run its gates and reskin-ledger.mjs record ${slug} (preflight fails a prototype changed since it was recorded)`);
 }
 
+// Render and --deploy-map refuse what --check refuses for <slug> (Phase 3: --check exits 0 first), so a
+// later mapping edit — a gate fix — cannot skip it. Other pages' problems do not block this one.
+function refusePage(mapping, slug, model, chromeModel, what) {
+  const models = model ? { [slug]: model } : {};
+  const mine = (p) => !p.startsWith('pages.') || p.startsWith(`pages.${slug}.`) || p.startsWith(`pages.${slug}:`);
+  const problems = checkMapping(mapping, { models, chromeModel }).filter(mine);
+  for (const w of mappingWarnings(mapping, { models })) console.error(`warning: ${w}`);
+  for (const p of problems) console.error(p);
+  if (problems.length) console.error(`stream-render: ${problems.length} mapping.json problem(s) for ${slug} (as --check) — nothing ${what}`);
+  return problems.length > 0;
+}
+
 async function main(argv) {
   const o = parseArgs(argv);
   if (o.help || o.h) { console.log(HELP); return 0; }
@@ -1366,7 +1412,10 @@ async function main(argv) {
   if (o['deploy-map']) {
     const modulesMd = join(dir, 'reskin', 'donor-modules.md');
     const eds = existsSync(modulesMd) ? donorModulesEds(readFileSync(modulesMd, 'utf8')) : null;
-    const dm = deployMap(readJsonFile(mappingFile, 'mapping.json'), slug, optionalJson(join(modelDir, slug, 'content-model.json')), eds);
+    const mapping = readJsonFile(mappingFile, 'mapping.json');
+    const model = optionalJson(join(modelDir, slug, 'content-model.json'));
+    if (refusePage(mapping, slug, model, null, 'printed')) return 1;
+    const dm = deployMap(mapping, slug, model, eds);
     console.log(dm.args);
     for (const b of dm.blocks) console.error(`${b.block} (${b.modules.map((m) => (b.variants[m] ? `${m}: ${b.variants[m]}` : m)).join(', ')}): ${b.slots.join(', ')}`);
     if (dm.defaultContent.length) console.error(`default content (deploy Step 2 D1), no block: ${dm.defaultContent.join(', ')}`);
@@ -1381,6 +1430,7 @@ async function main(argv) {
   const chromeModel = mapping.chrome?.model ? readJson(join(mapping.chrome.model, 'content-model.json'), 'chrome content model') : null;
   const out = resolve(o.out || join(dir, 'reskin', 'pages', `${slug}.html`));
   const input = { slug, model, tokens, mapping, chromeModel };
+  if (mapping?.pages?.[slug] && refusePage(mapping, slug, model, chromeModel, 'rendered or written')) return 1;
 
   let result = render(input);
   if (o['localize-images']) {
