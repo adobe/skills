@@ -7,7 +7,7 @@
 // Run: node plugins/stardust/skills/replica/scripts/test/extend-pass.test.mjs   (about 10 s)
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -256,6 +256,27 @@ await check('no pass opens on a run that is not delivered, on a ledger with no c
   const none = join(root, 'no-project'); mkdirSync(none);
   assert.equal(pass(none, 'open', '--extend-next', '1').code, 1);
   assert.equal(pass(delivered('no-flags', { refreeze: true }), 'open').code, 2, 'nothing to resume and no request');
+});
+
+await check('a project with none of the six spec files is no delivered replica run: the opening stops before it writes anything — no pass directory, no `extend start`', () => {
+  const p = delivered('no-spec', { refreeze: true });
+  rmSync(join(p, 'PRODUCT.md')); rmSync(join(p, 'stardust', 'current'), { recursive: true }); commit(p, 'the spec is gone');
+  const n = ledger(p).length;
+  const r = pass(p, 'open', '--extend-next', '1');
+  assert.equal(r.code, 1, r.out + r.err); assert.match(r.err, /none of the six spec files exists .*nothing was written/);
+  assert.equal(has(p, 'stardust/replica'), false); assert.equal(ledger(p).length, n);
+});
+
+await check('a content tree that cannot be read whole — no content/ at all, or a dangling link in it — stops the opening with nothing written: no pass directory, no `extend start`', () => {
+  for (const kind of ['absent', 'dangling']) {
+    const p = delivered(`content-${kind}`, { refreeze: true });
+    if (kind === 'absent') rmSync(join(p, 'content'), { recursive: true }); else symlinkSync('nowhere.html', join(p, 'content', 'broken.html'));
+    commit(p, `content ${kind}`);
+    const n = ledger(p).length;
+    const r = pass(p, 'open', '--extend-next', '1');
+    assert.equal(r.code, 1, `${kind}: ${r.out}${r.err}`); assert.match(r.err, /^extend-pass: /, kind);
+    assert.equal(has(p, 'stardust/replica'), false, kind); assert.equal(ledger(p).length, n, kind);
+  }
 });
 
 await check('git cannot say what was delivered — a shallow checkout, or a closing line that is not committed — and the manifest differs: the opening stops and says why', () => {

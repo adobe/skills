@@ -17,7 +17,7 @@
  *           The run is delivered (`handoff end` with no track, or `extend end`): it opens pass x1, or x<N+1>.
  *           It stops, exit 1 with nothing written, when
  *             - `git status --porcelain -- content/` lists anything but the deploy scripts' own files
- *               (content/.deploy-allow, .deploy-ledger.json, .deploy-log.jsonl), or
+ *               (content/.deploy-allow, .deploy-ledger.json, .deploy-log.jsonl).
  *             - a foundation file changed since the site was delivered. The delivered manifest
  *               (stardust/rollout/foundation-freeze.json) is compared with the tree. Where they differ, the commit
  *               that holds the closing ledger line says what was delivered: when every differing file is the same
@@ -25,9 +25,11 @@
  *               foundation request and did not freeze again). It is then frozen again from its own paths, and
  *               the pass opens. Any other difference is named, one path per line. So is a checkout where git
  *               cannot say what was delivered (shallow, or the closing line not committed).
+ *             - none of the six spec files exists.
  *           Then it writes four files in <pass dir>: request.txt, base.txt (HEAD), content-freeze.json, and
- *           opening.paths (every `.html` under content/, ignored ones too). It appends `extend start --track x<N>`, copies the six spec
- *           files to <pass dir>/spec/ and writes spec-freeze.json. Prints `opened x<N>: <pass dir>`.
+ *           opening.paths (every `.html` under content/, ignored ones too). It appends `extend start --track
+ *           x<N>`, copies the six spec files to <pass dir>/spec/ and writes spec-freeze.json. Prints `opened
+ *           x<N>: <pass dir>`.
  *   close   ends the open pass. Exit 1, the pass left open, when a replica phase of its track is still open or the
  *           spec changed (the lines of the spec check are printed: restore the spec, then close again). Else it
  *           prints the content report (`changed` / `missing`: opening documents the owner edited, to name in the
@@ -144,12 +146,16 @@ async function open(o, { ledger, freezer, roster }) {
   // the deploy scripts keep their own state under content/ (.deploy-allow, .deploy-ledger.json, .deploy-log.jsonl): not an owner's edit
   const dirty = gitOk('status', '--porcelain', '--', 'content/').split('\n').filter((l) => l.trim() && !/^content\/\.deploy-[^/]*\/?$/.test(l.slice(3)));
   if (dirty.length) stop(`uncommitted changes under content/ — the owner settles them first; nothing was written\n${dirty.map((l) => `  ${l}`).join('\n')}`);
+  if (!SPEC.some((f) => existsSync(f))) stop(`none of the six spec files exists (${SPEC[0]} … ${SPEC.at(-1)}): not a delivered replica run — nothing was written`);
   const note = await foundationAsDelivered(lines, state.last, freezer);
   const track = state.last.phase === 'extend' ? `x${Number(state.track.slice(1)) + 1}` : 'x1';
   const X = passDir(track); const head = gitOk('rev-parse', 'HEAD').trim();
+  // the snapshot is read whole before the first write: a content tree that cannot be read leaves no half-made pass
+  if (!existsSync('content')) stop('content/ not found: not a delivered replica run — nothing was written');
+  const documents = roster.documents('content'); const bytes = freezer.snapshot('.', ['content']);
   write(join(X, 'request.txt'), `--${o.request}\n`); write(join(X, 'base.txt'), `${head}\n`);
-  write(join(X, 'opening.paths'), roster.documents('content').map((f) => `/${f}\n`).join(''));
-  quietly(() => freezer.freeze({ root: '.', out: join(X, 'content-freeze.json'), paths: 'content' }));
+  write(join(X, 'opening.paths'), documents.map((f) => `/${f}\n`).join(''));
+  write(join(X, 'content-freeze.json'), `${JSON.stringify({ frozenAt: new Date().toISOString(), root: '.', paths: ['content'], files: bytes }, null, 2)}\n`);
   append({ event: 'start', track, detail: `${o.request} @ ${head}` });
   specCopy(X, freezer);
   if (note) console.log(note);
