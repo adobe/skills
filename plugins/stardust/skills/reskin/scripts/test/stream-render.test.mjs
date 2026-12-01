@@ -253,6 +253,75 @@ check('content-driven: 3+ consecutive images are one logo row; split puts the fi
   const split = render({ ...base, mapping: { pages: { login: { slots: { s01: { layout: 'split' } } } } } }).html;
   assert.match(split, /<\/div><img class="split-img" src="https:\/\/cdn\.example\.test\/a\/b\.png\?v=1" alt="A"><\/div><\/div>/);
 });
+check('mobile heading sizes (type.mobile.*) apply at the mobile breakpoint', () => {
+  const t2 = { ...tokens, type: { ...tokens.type, h2: { fontSize: '48px' }, mobile: { h2: { fontSize: '36px', lineHeight: '43px' } } } };
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Hi' }] }] }, tokens: t2, mapping: { pages: { t: { slots: {} } } }, now: 'x' });
+  const mobile = html.slice(html.indexOf('@media (max-width: 640px)'));
+  assert.match(mobile, /\.site-main h2\.heading[^{]*\{ font-size: var\(--type-mobile-h2-font-size\); line-height: var\(--type-mobile-h2-line-height\); \}/);
+  assert.doesNotMatch(mobile, /--type-mobile-h3/);
+});
+const one = (ordered, slot = {}) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { t: { slots: { s01: slot } } } }, now: 'x' });
+check('inline marks, line breaks and nested lists render as the source has them', () => {
+  const { html } = one([
+    { kind: 'paragraph', text: 'Fig. 2.10 6 and bold', children: [{ kind: 'text', text: 'Fig. 2.10', sep: '' }, { kind: 'text', text: '6', marks: ['sup'], sep: '' }, { kind: 'text', text: 'and', sep: ' ' }, { kind: 'text', text: 'bold', marks: ['strong', 'em'], sep: ' ' }] },
+    { kind: 'paragraph', text: 'History', children: [{ kind: 'text', text: 'History', marks: ['strong'], sep: '' }] },
+    { kind: 'paragraph', text: 'One Two', children: [{ kind: 'text', text: 'One', sep: '' }, { kind: 'text', text: 'Two', br: true, sep: ' ' }] },
+    { kind: 'listItem', text: 'Burden: CAT mMRC', children: [{ kind: 'text', text: 'Burden:', marks: ['strong'], sep: '' }, { kind: 'listItem', text: 'CAT', sep: ' ', br: true }, { kind: 'listItem', text: 'mMRC', sep: ' ' }] },
+  ]);
+  assert.match(html, /Fig\. 2\.10<sup>6<\/sup> and <strong><em>bold<\/em><\/strong>/);
+  assert.match(html, /<p class="lead"><strong>History<\/strong><\/p>/);
+  assert.match(html, /One<br>Two/);
+  assert.match(html, /<li><strong>Burden:<\/strong> <ul class="list"><li>CAT<\/li><li>mMRC<\/li><\/ul><\/li>/);
+});
+check('a data table: nodes that name one table render as its rows and cells, header cells as <th>', () => {
+  const cell = (row, col, header) => ({ table: 0, row, col, ...(header ? { header } : {}) });
+  const { html } = one([
+    { kind: 'heading', level: 'h3', text: 'Grades' },
+    { kind: 'text', text: 'Grade', cell: cell(0, 0, true) }, { kind: 'paragraph', text: 'FEV1', cell: cell(0, 1, true) },
+    { kind: 'paragraph', text: '1', cell: cell(1, 0) }, { kind: 'paragraph', text: 'Mild', cell: cell(1, 1) }, { kind: 'paragraph', text: 'note', cell: cell(1, 1) },
+    { kind: 'paragraph', text: 'After' },
+  ]);
+  assert.match(html, /<table class="table"><tr><th><p class="text">Grade<\/p><\/th><th><p class="lead">FEV1<\/p><\/th><\/tr><tr><td><p class="lead">1<\/p><\/td><td><p class="lead">Mild<\/p>\s*<p class="lead">note<\/p><\/td><\/tr><\/table>\s*<p class="lead">After<\/p>/);
+});
+check('table shading: palette.tableHeaderBg fills header cells, palette.tableStripeBg every second body row', () => {
+  const cell = (row, col, header) => ({ table: 0, row, col, ...(header ? { header: true } : {}) });
+  const ordered = [{ kind: 'text', text: 'Grade', cell: cell(0, 0, true) }, { kind: 'paragraph', text: '1', cell: cell(1, 0) }];
+  const shaded = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens: { ...tokens, palette: { ...tokens.palette, tableHeaderBg: '#ebefee', tableStripeBg: '#f9fbfa' } }, mapping: { pages: { t: { slots: {} } } }, now: 'x' }).html;
+  assert.match(shaded, /\.site-main \.table th \{ background: var\(--palette-table-header-bg\); \}/);
+  assert.match(shaded, /\.site-main \.table tr:nth-child\(even of :has\(> td\)\) td \{ background: var\(--palette-table-stripe-bg\); \}/);
+  assert.doesNotMatch(one(ordered).html, /nth-child\(even of/);
+});
+check('media-band overlay: a scrim over the whole image, the text on it with no panel box', () => {
+  const t2 = { ...tokens, palette: { ...tokens.palette, overlay: 'rgb(63 68 68 / 75%)', darkBandFg: 'rgb(255, 255, 255)' } };
+  const ordered = [{ kind: 'image', src: 'https://x.test/h.jpg', alt: 'H' }, { kind: 'heading', level: 'h1', text: 'COPD' }];
+  const r = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens: t2, mapping: { pages: { t: { slots: { s01: { layout: 'media-band overlay', tone: 'dark' } } } } }, now: 'x' });
+  assert.match(r.html, /<section class="band layout-media-band layout-overlay /);
+  assert.match(r.html, /\.site-main \.layout-overlay::after \{ content: ''; position: absolute; inset: 0; background: var\(--palette-overlay\); \}/);
+  assert.match(r.html, /\.site-main section\.layout-overlay \.panel \{ background: transparent; border-radius: 0; padding: 0; color: var\(--palette-dark-band-fg\); \}/);
+  assert.match(r.html, /\.site-main \.layout-overlay > \.container \{ position: relative; z-index: 1; \}/);
+  const bare = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { t: { slots: { s01: { layout: 'media-band overlay' } } } } }, now: 'x' });
+  assert.ok(bare.warnings.some((w) => /overlay but the donor has no palette\.overlay/.test(w)), bare.warnings.join('; '));
+  assert.deepEqual(checkMapping({ pages: { t: { slots: { s01: { layout: 'media-band overlay' } } } } }), []);
+  assert.match(checkMapping({ pages: { t: { slots: { s01: { layout: 'stack overlay' } } } } }).join('; '), /overlay needs media-band/);
+});
+check('split: the image takes the side the source gives it; checkMapping refuses split when the source image is not beside its text', () => {
+  const img = (side) => ({ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', ...(side !== undefined ? { side } : {}) });
+  const left = one([img('left'), { kind: 'paragraph', text: 'Copy' }], { layout: 'split' }).html;
+  assert.match(left, /<div class="panel media-left"><img class="split-img"[^>]*><div class="flow"/);
+  const right = one([img('right'), { kind: 'paragraph', text: 'Copy' }], { layout: 'split' }).html;
+  assert.match(right, /<div class="panel"><div class="flow"[\s\S]*<\/div><img class="split-img"/);
+  const models = { t: { sections: [{ slot: 's01', ordered: [{ kind: 'paragraph', text: 'Copy' }, img(null)] }, { slot: 's02', ordered: [img('left'), { kind: 'paragraph', text: 'B' }] }, { slot: 's03', ordered: [img(), { kind: 'paragraph', text: 'C' }] }] } };
+  const errs = checkMapping({ pages: { t: { slots: { s01: { layout: 'split' }, s02: { layout: 'split' }, s03: { layout: 'split' } } } } }, { models });
+  assert.deepEqual(errs.filter((e) => /beside/.test(e)), ['pages.t.slots.s01: layout split, but the source\'s image is not beside its text (capture side) — keep its place: stack, or cards for a card']);
+});
+check('cards with no repeating run: the last image above its text and what follows it is one card, the text before it stays the intro', () => {
+  const { html, warnings } = one([
+    { kind: 'heading', level: 'h3', text: 'Follow-up' }, { kind: 'paragraph', text: 'Reassess.' },
+    { kind: 'image', currentSrc: 'https://cdn.example.test/c.png', alt: 'Sheet' }, { kind: 'heading', level: 'h4', text: 'Sheet' }, { kind: 'cta', text: 'DE', absHref: 'https://example.test/de' },
+  ], { layout: 'cards' });
+  assert.match(html, /<h3 class="heading">Follow-up<\/h3>\s*<p class="lead">Reassess\.<\/p>\s*<div class="cards" style="--cards-columns: \d+"><div class="card"><figure class="media"><img[^>]*><\/figure>/);
+  assert.ok(!warnings.some((w) => /no repeating run/.test(w)), warnings.join('\n'));
+});
 check('donor-conditional CSS: h2-h4 sizes and the label pill only when the tokens carry them; footerTone', () => {
   assert.doesNotMatch(render(base).html, /h3\.heading|var\(--radii-label\)/);
   const t2 = structuredClone(tokens); t2.type.h3 = { fontSize: '30px' }; t2.radii = { label: '7px' };
@@ -407,7 +476,7 @@ const chromeM = { sections: [{ slot: 'h1', ordered: [] }, { slot: 'f1', ordered:
 const goodMapping = {
   $schema: 'stardust:reskin-mapping', _note: 'annotations are allowed',
   chrome: { model: 'stardust/reskin/content-model/_chrome', header: ['h1'], footer: ['f1'], footerTone: 'dark', navAlign: 'center' },
-  pages: { login: { template: 'login', slots: { s01: { module: 'M2', layout: 'split cards', width: 'wide', tone: 'accent', columns: 3, heading: 'h3', inset: '80px', split: '531px 1fr', templateSection: '1:5' } } } },
+  pages: { login: { template: 'login', slots: { s01: { module: 'M2', layout: 'split cards', width: 'wide', tone: 'accent', columns: 3, heading: 'h3', inset: '80px', split: '531px 1fr' } } } },
 };
 check('checkMapping: a valid mapping (every key, annotations) has no problems', () => {
   assert.deepEqual(checkMapping(goodMapping, { models: { login: model }, chromeModel: chromeM, slugs: ['login'] }), []);
@@ -441,22 +510,6 @@ check('checkMapping: bad enums and malformed values, one problem each', () => {
   const p = checkMapping(m, { models: { login: model }, chromeModel: chromeM });
   for (const k of ['chrome.footerTone', 'chrome.navAlign', '.layout', '.width', '.tone', '.heading', '.columns', '.inset', '.split', '.module']) assert.ok(p.some((x) => x.includes(`${k}:`)), `${k} reported\n${p.join('\n')}`);
   assert.equal(p.length, 10);
-});
-check('checkMapping: templateSection is a Figma node id; render marks the section with it', () => {
-  for (const ok of ['12:34', 'I12:34;56:78', 'I1:2;3:4;5:6']) {
-    const m = structuredClone(goodMapping); m.pages.login.slots.s01.templateSection = ok;
-    assert.deepEqual(checkMapping(m, { models: { login: model }, chromeModel: chromeM }), [], ok);
-  }
-  for (const bad of ['12-34', 'I12:34', 'hero', 1234]) {
-    const m = structuredClone(goodMapping); m.pages.login.slots.s01.templateSection = bad;
-    const p = checkMapping(m, { models: { login: model }, chromeModel: chromeM });
-    assert.deepEqual(p, [`pages.login.slots.s01.templateSection: ${JSON.stringify(bad)} is not a Figma node id ("12:34" or "I12:34;56:78")`]);
-  }
-  const pinned = { pages: { login: { template: 'login', slots: { s01: { ...mapping.pages.login.slots.s01, templateSection: 'I1:2;3:4' } } } } };
-  assert.match(render({ ...base, mapping: pinned }).html, /<section [^>]*data-slot="s01" data-module="M2" data-template-section="I1:2;3:4"/);
-  const odd = { pages: { login: { template: 'login', slots: { s01: { ...mapping.pages.login.slots.s01, templateSection: '"><x' } } } } };
-  assert.doesNotMatch(render({ ...base, mapping: odd }).html, /data-template-section/);
-  assert.doesNotMatch(render(base).html, /data-template-section/);
 });
 check('checkMapping: slots the content model lacks, chrome slots the chrome model lacks, chrome without a model, requested pages missing', () => {
   const m = structuredClone(goodMapping); m.pages.login.slots.s09 = { module: 'M1' }; m.chrome.header = ['h1', 'h7'];

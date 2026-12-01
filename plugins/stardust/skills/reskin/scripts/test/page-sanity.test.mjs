@@ -196,6 +196,18 @@ await check('clipped-media: under 60% visible fails; cover in its own frame, hid
   assert.deepEqual(checkClippedMedia([rnd({ width: 360, media })]).findings, ['clipped: p1 42% visible @360', 'clipped: p3 42% visible @360', 'broken image: p8 logo.svg @360']);
 });
 
+await check('clipped-media: an image drawn with object-fit fill at another shape than its own fails; cover, a kept shape and out-of-scope pass', () => {
+  const m = (over) => ({ path: 'main > img', tag: 'img', src: 'card.jpg', inScope: true, visible: 1, objectFit: 'fill', clipOwn: false, carousel: false, broken: false, width: 255, height: 103, natural: [1200, 800], ...over });
+  const media = [
+    m({ path: 's1' }),
+    m({ path: 's2', objectFit: 'cover' }),
+    m({ path: 's3', width: 255, height: 170 }),
+    m({ path: 's4', inScope: false }),
+    m({ path: 's5', natural: null }),
+  ];
+  assert.deepEqual(checkClippedMedia([rnd({ width: 1440, media })]).findings, ['stretched: s1 255×103 drawn from 1200×800 (object-fit: fill) @1440']);
+});
+
 await check('text over image is advisory: listed, never fails the run; text the source also laid over an image is not listed', () => {
   const r = rnd({ overlaps: [{ text: 'Neu im Sortiment', landmark: 'section[data-slot="s01"]', src: 'promo.jpg' }, { text: 'Produkte', landmark: 'main', src: 'hero.jpg' }] });
   const s = src({ overlaps: [{ text: 'Produkte' }], text: `${src().text}\nNeu im Sortiment` });

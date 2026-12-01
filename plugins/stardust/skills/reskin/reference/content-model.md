@@ -188,7 +188,14 @@ Node shape:
 - `children` — present when the node contains structure of its own:
   a hero `<a>` wrapping its `<h2>` is a `cta` node with a `heading`
   child; a news `<h3>` wrapping its link is the reverse. Pure-text
-  leaves have no `children`.
+  leaves have no `children`, unless their one run carries `marks`.
+- `marks` (a text run inside `b`/`strong`, `i`/`em`, `sup`, `sub`:
+  any of `strong em sup sub`), `br` (the node follows a `<br>`),
+  `cell` (`{table, row, col, header?}` in a data table's `td`/`th`)
+  and `side` (an image's place beside the text level with it: `left`,
+  `right`, or `null` when text sits over, under or nowhere level).
+  The renderer rebuilds the emphasis, line breaks and table from them,
+  and `split` puts the image on its `side`.
 - `sep` — the separator between this node's text and the previous
   text in the same parent, after whitespace normalization: `' '`
   (separated) or `''` (**tight join** — the source renders them
