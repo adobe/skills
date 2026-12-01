@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jcr:root xmlns:sling="http://sling.apache.org/jcr/sling/1.0" xmlns:cq="http://www.day.com/jcr/cq/1.0" xmlns:jcr="http://www.jcp.org/jcr/1.0" xmlns:nt="http://www.jcp.org/jcr/nt/1.0"
+    jcr:primaryType="cq:Page">
+    <jcr:content
+        cq:template="/libs/cq/workflow/templates/model"
+        jcr:primaryType="cq:PageContent"
+        jcr:title="DAM Update Asset"
+        sling:resourceType="cq/workflow/components/pages/model">
+        <flow
+            jcr:primaryType="nt:unstructured"
+            sling:resourceType="foundation/components/parsys">
+            <gatekeeper
+                jcr:primaryType="nt:unstructured"
+                jcr:title="Asset Offloading GateKeeper"
+                sling:resourceType="dam/components/workflow/gatekeeperprocess">
+                <metaData jcr:primaryType="nt:unstructured" PROCESS="com.day.cq.dam.core.process.GateKeeperProcess" PROCESS_AUTO_ADVANCE="true"/>
+            </gatekeeper>
+            <metadataprocessor
+                jcr:primaryType="nt:unstructured"
+                jcr:title="Metadata Processor"
+                sling:resourceType="dam/components/workflow/metadataprocessorprocess">
+                <metaData jcr:primaryType="nt:unstructured" PROCESS="com.day.cq.dam.core.process.MetadataProcessorProcess" PROCESS_AUTO_ADVANCE="true"/>
+            </metadataprocessor>
+            <commandlineprocess
+                jcr:primaryType="nt:unstructured"
+                jcr:title="EPS thumbnails (powered by ImageMagick)"
+                sling:resourceType="dam/components/workflow/commandlineprocess">
+                <metaData jcr:primaryType="nt:unstructured" COMMANDS="convert -define jpeg:size=319x319 ${filename} -thumbnail 319x319 cq5dam.thumbnail.319.319.png" MIME_TYPES="[image/eps,image/x-eps,application/postscript]" PROCESS="com.day.cq.dam.core.process.CommandLineProcess" PROCESS_AUTO_ADVANCE="true"/>
+            </commandlineprocess>
+            <xmpwriteback
+                jcr:primaryType="nt:unstructured"
+                jcr:title="XMP Writeback"
+                sling:resourceType="dam/components/workflow/xmpwritebackprocess">
+                <metaData jcr:primaryType="nt:unstructured" PROCESS="com.day.cq.dam.core.process.XMPWritebackProcess" PROCESS_AUTO_ADVANCE="true"/>
+            </xmpwriteback>
+            <damupdateassetworkflowcompletedprocess
+                jcr:primaryType="nt:unstructured"
+                jcr:title="DAM Update Asset Workflow Completed"
+                sling:resourceType="dam/components/workflow/damupdateassetworkflowcompletedprocess">
+                <metaData jcr:primaryType="nt:unstructured" PROCESS="com.day.cq.dam.core.impl.process.DamUpdateAssetWorkflowCompletedProcess" PROCESS_AUTO_ADVANCE="true"/>
+            </damupdateassetworkflowcompletedprocess>
+        </flow>
+    </jcr:content>
+</jcr:root>

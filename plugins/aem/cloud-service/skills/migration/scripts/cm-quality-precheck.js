@@ -74,7 +74,11 @@ const { execFileSync } = require('child_process');
 const { stripCommentsAndStrings, collectJavaFiles } = require('./input-stream-runner.js');
 const { collapsible } = require('./md-collapse.js');
 const { isHiddenDir } = require('./workspace-ignore.js');
-const { readCmIssues, mergeCmFindings, renderCmScanSection, toCmCsv, EXECUTOR_FIX } = require('./cm-issues-report.js');
+const {
+  readCmIssues, mergeCmFindings, renderCmScanSection, toCmCsv, EXECUTOR_FIX, AEM3_FIX, TIMEOUT_FIX, SAFE_PATH,
+  CM_RULES, cmMeta, ratingsOf, markThirdParty, compareWithCm, renderComparisonSection, fixFor,
+} = require('./cm-issues-report.js');
+const { checkContentRules, parseVaultXml, vaultValue, lineAt, rel } = require('./cm-content-rules.js');
 
 const GATE_COVERAGE = 50;
 const DEFAULT_TARGET = 55;
@@ -123,21 +127,10 @@ const AEM3_UNSAFE_TYPES = new Set([
   'com.day.cq.tagging.TagManager', 'com.day.cq.security.UserManager', 'org.apache.jackrabbit.api.security.user.Authorizable',
   'org.apache.jackrabbit.api.security.user.User', 'org.apache.jackrabbit.api.security.user.UserManager',
 ]);
-const AEM3_FIX = 'Do not keep it in a field of a shared component, servlet or filter. Get the resolver per request (request.getResourceResolver()) or per operation (resolverFactory.getServiceResourceResolver(...) in try-with-resources), and adapt sessions and managers from that local resolver.';
 
 const SEVERITY_ORDER = { gate: 0, critical: 1, warn: 2, info: 3 };
 
 // ── Small helpers ────────────────────────────────────────────────────────────
-
-function lineAt(text, index) {
-  let line = 1;
-  for (let i = 0; i < index && i < text.length; i++) if (text[i] === '\n') line++;
-  return line;
-}
-
-function rel(root, file) {
-  return path.relative(root, file).split(path.sep).join('/');
-}
 
 function compareVersions(a, b) {
   const pa = String(a).split(/[.-]/).map((x) => parseInt(x, 10)).filter((n) => !Number.isNaN(n));
@@ -262,6 +255,9 @@ function resolve(value, props, depth = 0) {
   return out === value ? out : resolve(out, props, depth + 1);
 }
 
+// POM sections whose <artifactId>, <groupId> and <version> are not the module's own.
+const OWN_SECTIONS = /<(parent|dependencies|dependencyManagement|build|profiles|reporting|repositories|pluginRepositories|distributionManagement|modules|properties)\b[\s\S]*?<\/\1>/g;
+
 /** Maps a project-relative file to `groupId:artifactId:version` of its nearest Maven module, as Cloud Manager names content packages. */
 function packageCoordinates(root, poms) {
   return (file) => {
@@ -269,7 +265,7 @@ function packageCoordinates(root, poms) {
     const pom = poms.filter((p) => dir === p.dir || dir.startsWith(p.dir + path.sep)).sort((a, b) => b.dir.length - a.dir.length)[0];
     if (!pom) return null;
     const parent = blocksOf(pom.xml, 'parent')[0];
-    const own = pom.xml.replace(/<(parent|dependencies|dependencyManagement|build|profiles|reporting|repositories|pluginRepositories|distributionManagement|modules|properties)\b[\s\S]*?<\/\1>/g, '');
+    const own = pom.xml.replace(OWN_SECTIONS, '');
     const pick = (tag) => tagValue(own, tag) || (parent ? tagValue(parent.text, tag) : null);
     const coords = [pick('groupId'), tagValue(own, 'artifactId'), pick('version')];
     if (coords.some((c) => !c)) return null;
@@ -709,28 +705,154 @@ function scanJavaBlockers(src, { jdk = null } = {}) {
   return out;
 }
 
-// ── Static checks: content packages ──────────────────────────────────────────
+// ── Static checks: Java vulnerabilities and AEM rules ────────────────────────
 
-/** Minimal FileVault XML tree: `{ name, attrs, children, index }`. */
-function parseVaultXml(xml) {
-  const root = { name: '#doc', attrs: {}, children: [], index: 0 };
-  const stack = [root];
-  const re = /<(\/?)([A-Za-z_][\w:.\-]*)((?:\s+[\w:.\-]+\s*=\s*"[^"]*")*)\s*(\/?)>/g;
-  let m;
-  while ((m = re.exec(xml))) {
-    if (m[1]) { if (stack.length > 1) stack.pop(); continue; }
-    const attrs = {};
-    m[3].replace(/([\w:.\-]+)\s*=\s*"([^"]*)"/g, (_, k, v) => { attrs[k] = v; return ''; });
-    const node = { name: m[2], attrs, children: [], index: m.index };
-    stack[stack.length - 1].children.push(node);
-    if (!m[4]) stack.push(node);
+// Find Security Bugs path-traversal sinks: constructor or method, the JVM signature Cloud Manager prints, and which
+// arguments are file names. `first` marks a sink whose first argument may also be a File (only the name is checked then).
+const FS = 'Ljava/lang/String;';
+const PATH_SINKS = {
+  File: { kind: 'IN', sig: (n, firstIsFile) => `java/io/File.<init>(${n === 1 ? FS : `${firstIsFile ? 'Ljava/io/File;' : FS}${FS}`})V`, first: true },
+  FileInputStream: { kind: 'IN', stringOnly: true, sig: () => `java/io/FileInputStream.<init>(${FS})V` },
+  FileReader: { kind: 'IN', stringOnly: true, sig: () => `java/io/FileReader.<init>(${FS})V` },
+  RandomAccessFile: { kind: 'IN', stringOnly: true, args: 1, sig: () => `java/io/RandomAccessFile.<init>(${FS}${FS})V` },
+  FileOutputStream: { kind: 'OUT', stringOnly: true, args: 1, sig: (n) => `java/io/FileOutputStream.<init>(${FS}${n > 1 ? 'Z' : ''})V` },
+  FileWriter: { kind: 'OUT', stringOnly: true, args: 1, sig: (n) => `java/io/FileWriter.<init>(${FS}${n > 1 ? 'Z' : ''})V` },
+  'Paths.get': { kind: 'IN', sig: () => `java/nio/file/Paths.get(${FS}[${FS})Ljava/nio/file/Path;` },
+  'Path.of': { kind: 'IN', sig: () => `java/nio/file/Path.of(${FS}[${FS})Ljava/nio/file/Path;` },
+  'File.createTempFile': { kind: 'IN', args: 2, sig: (n) => `java/io/File.createTempFile(${FS}${FS}${n > 2 ? 'Ljava/io/File;' : ''})Ljava/io/File;` },
+};
+const PATH_SINK_RE = /\bnew\s+(?:java\.io\.)?(File|FileInputStream|FileReader|RandomAccessFile|FileOutputStream|FileWriter)\s*\(|\b(?:java\.nio\.file\.)?(Paths\s*\.\s*get|Path\s*\.\s*of)\s*\(|\b(?:java\.io\.)?(File\s*\.\s*createTempFile)\s*\(/g;
+const URI_ARG = /\bURI\b|\.toURI\s*\(|\buri\b/;
+const STRING_RESULT = /\.(?:getPath|getAbsolutePath|getCanonicalPath|toString|getParameter|getProperty|getString|getName)\s*\([^()]*\)\s*$/;
+
+function splitArgs(code, open) {
+  const close = matchingParen(code, open);
+  if (close < 0) return [];
+  const args = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let i = open + 1; i < close; i++) {
+    const c = code[i];
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) depth--;
+    else if (c === ',' && depth === 0) { args.push({ from: start, to: i }); start = i + 1; }
   }
-  return root;
+  if (code.slice(start, close).trim()) args.push({ from: start, to: close });
+  return args;
 }
 
-function vaultValue(v) {
-  return v == null ? null : String(v).replace(/^\{[A-Za-z]+\}/, '');
+/** Declared type of each simple name (`File f`, `String name`), and names bound to compile-time constant strings. */
+function javaDeclarations(code) {
+  const types = new Map();
+  const re = /\b(File|String|URI|Path|URL)\s+([A-Za-z_$][\w$]*)\s*[=;,)]/g;
+  let m;
+  while ((m = re.exec(code))) types.set(m[2], m[1]);
+  const constants = new Set();
+  const cre = /\bfinal\s+(?:static\s+)?String\s+([A-Za-z_$][\w$]*)\s*=\s*([^;]*);/g;
+  while ((m = cre.exec(code))) if (/^\s*"[^"]*"(?:\s*\+\s*"[^"]*")*\s*$/.test(m[2])) constants.add(m[1]);
+  return { types, constants };
 }
+
+/** Whether an argument (comments and string contents blanked) is a compile-time constant: literals, constants and `+` only. */
+function isConstantArg(text, constants) {
+  const rest = text.replace(/"[^"\n]*"/g, ' ').replace(/'[^'\n]*'/g, ' ');
+  const tokens = rest.split(/[\s+()]+/).filter(Boolean);
+  return tokens.every((t) => constants.has(t) || /^(?:[\w$]+\.)*[A-Z][A-Z0-9_]*$/.test(t));
+}
+
+function argType(text, decls) {
+  const t = text.trim();
+  if (/^new\s+(?:java\.io\.)?File\s*\(/.test(t) || /\.(?:getParentFile|getAbsoluteFile|getCanonicalFile|toFile)\s*\(\s*\)$/.test(t)) return 'File';
+  if (t.includes('"') || t.includes('+') || STRING_RESULT.test(t)) return 'String';
+  if (/^[A-Za-z_$][\w$]*$/.test(t)) return decls.types.get(t) || null;
+  return null;
+}
+
+/** findsecbugs:PATH_TRAVERSAL_IN/_OUT candidates: a file-system API given a name that is not a compile-time constant. */
+function findPathTraversal(code) {
+  const decls = javaDeclarations(code);
+  const out = [];
+  let m;
+  PATH_SINK_RE.lastIndex = 0;
+  while ((m = PATH_SINK_RE.exec(code))) {
+    const name = (m[1] || m[2] || m[3]).replace(/\s+/g, '');
+    const sink = PATH_SINKS[name];
+    const args = splitArgs(code, m.index + m[0].length - 1).map((a) => code.slice(a.from, a.to));
+    if (!args.length) continue;
+    const types = args.map((a) => argType(a, decls));
+    if (args.length === 1 && (URI_ARG.test(args[0]) || ['URI', 'URL', 'Path'].includes(types[0]))) continue;
+    if (sink.stringOnly && types[0] !== 'String') continue;
+    const firstIsFile = sink.first && args.length === 2 && types[0] !== 'String';
+    let checked = args.slice(0, sink.args || args.length);
+    if (firstIsFile) checked = args.slice(1);
+    if (checked.every((a) => isConstantArg(a, decls.constants))) continue;
+    out.push({ idx: m.index, kind: sink.kind, sig: sink.sig(args.length, firstIsFile) });
+  }
+  return out;
+}
+
+const HTTP_FACTORY_RE = /\bHttpClients\s*\.\s*(?:createDefault|createSystem|createMinimal)\s*\(|\bnew\s+(?:[\w.]+\.)?(?:DefaultHttpClient|SystemDefaultHttpClient)\s*\(/g;
+const HTTP_BUILDER_RE = /\b(?:HttpClientBuilder\s*\.\s*create|HttpClients\s*\.\s*custom)\s*\(/g;
+const OPEN_CONNECTION_RE = /\.\s*openConnection\s*\(/g;
+
+/** CQRules:ConnectionTimeoutMechanism candidates: HTTP clients and URL connections without connect and socket timeouts in the file. */
+function findMissingTimeouts(code) {
+  const out = [];
+  const has = (re) => re.test(code);
+  const apacheTimeouts = has(/\bsetDefaultRequestConfig\s*\(/) || (has(/\bsetConnectTimeout\s*\(/) && has(/\bset(?:Socket|Response)Timeout\s*\(|\bsetSoTimeout\s*\(/));
+  const legacyParams = has(/\bsetConnectionTimeout\s*\(/) && has(/\bsetSoTimeout\s*\(/);
+  const push = (re, ok, kind) => {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(code))) if (!ok(m[0])) out.push({ idx: m.index, kind });
+  };
+  push(HTTP_FACTORY_RE, (s) => /DefaultHttpClient/.test(s) && legacyParams, 'client');
+  push(HTTP_BUILDER_RE, () => apacheTimeouts, 'client');
+  if (/\bHttpClientBuilderFactory\b/.test(code)) push(/\b[A-Za-z_$][\w$]*\s*\.\s*newBuilder\s*\(\s*\)/g, () => apacheTimeouts, 'client');
+  if (/\bimport\s+org\.apache\.commons\.httpclient\.HttpClient\s*;/.test(code)) push(/\bnew\s+HttpClient\s*\(/g, () => legacyParams, 'client');
+  push(OPEN_CONNECTION_RE, () => has(/\bsetConnectTimeout\s*\(/) && has(/\bsetReadTimeout\s*\(/), 'connection');
+  return out;
+}
+
+const WEAK_HASH_RE = /\bMessageDigest\s*\.\s*getInstance\s*\(\s*"(?:MD2|MD4|MD5|SHA|SHA-?1)"|\bDigestUtils\s*\.\s*(?:md2|md5|sha|sha1)(?:Hex)?\s*\(|\bDigestUtils\s*\.\s*get(?:Md2|Md5|Sha|Sha1)Digest\s*\(|\bHashing\s*\.\s*(?:md5|sha1)\s*\(/gi;
+const SERVLET_PATHS_RE = /"\s*sling\.servlet\.paths\s*[="]|\bSLING_SERVLET_PATHS\b|@SlingServletPaths\b|@SlingServlet\s*\([^)]*\bpaths\s*=/g;
+const HARDCODED_PATH_RE = /"\/(?:apps|libs)(?:\/[^"\n]*)?"/g;
+
+/**
+ * Java findings beyond the Blocker bugs: Find Security Bugs path traversal (main and test code; Cloud Manager
+ * scans both), and, in main code only, HTTP timeouts, weak hashes, servlet paths and hardcoded /apps or /libs paths.
+ */
+function scanJavaRules(src, { test = false } = {}) {
+  const code = stripCommentsAndStrings(src);
+  const withStrings = stripCommentsAndStrings(src, { keepStrings: true });
+  const out = [];
+  for (const s of findPathTraversal(code)) {
+    out.push({ rule: `findsecbugs:PATH_TRAVERSAL_${s.kind}`, line: lineAt(code, s.idx),
+      message: `This API (${s.sig}) ${s.kind === 'IN' ? 'reads a file' : 'writes to a file'} whose location might be specified by user input`, fix: SAFE_PATH });
+  }
+  if (test) return out;
+  for (const t of findMissingTimeouts(code)) {
+    out.push({ rule: 'CQRules:ConnectionTimeoutMechanism', line: lineAt(code, t.idx),
+      message: t.kind === 'client' ? 'HttpClient instances should always have socket and connect timeouts' : 'URLConnection is opened without both a connect and a read timeout',
+      fix: TIMEOUT_FIX });
+  }
+  const each = (re, text, fn) => {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(text))) fn(m);
+  };
+  each(WEAK_HASH_RE, withStrings, (m) => out.push({ rule: 'java:S4790', line: lineAt(code, m.index),
+    message: 'Make sure this weak hash algorithm is not used in a sensitive context here.', fix: fixFor('java:S4790') }));
+  const servletPath = (() => { SERVLET_PATHS_RE.lastIndex = 0; return SERVLET_PATHS_RE.exec(withStrings); })();
+  if (servletPath) {
+    out.push({ rule: 'CQRules:CQBP-75', line: lineAt(code, servletPath.index), message: 'Do not use Sling servlet paths to register servlet', fix: fixFor('CQRules:CQBP-75') });
+  }
+  each(HARDCODED_PATH_RE, withStrings, (m) => out.push({ rule: 'CQRules:CQBP-71', line: lineAt(code, m.index),
+    message: 'Do not hardcode paths using String literals', fix: fixFor('CQRules:CQBP-71') }));
+  return out;
+}
+
+// ── Static checks: content packages ──────────────────────────────────────────
 
 function checkOakIndexes(root) {
   const findings = [];
@@ -754,11 +876,15 @@ function checkOakIndexes(root) {
 }
 
 function checkIndex(node, name, file, xml, findings, root) {
-  const at = { file: rel(root, file), line: lineAt(xml, node.index) };
+  const at = { file: rel(root, file), line: lineAt(xml, node.index), jcrPath: `/oak:index/${name}` };
   const type = vaultValue(node.attrs.type);
   const asyncV = vaultValue(node.attrs.async);
   const base = name.split('-')[0];
   const add = (rule, message, fix) => findings.push({ rule, severity: 'gate', ...at, message: `${name}: ${message}`, fix });
+  if (node.attrs.reindex != null) {
+    findings.push({ rule: 'IndexReindexProperty', severity: 'info', ...at, message: `Index definition detected at /oak:index/${name}. 'reindex' property is not allowed`,
+      fix: 'Remove `reindex` from the definition; Branch F (oakIndex) rewrites it as a new `-custom-N` version.' });
+  }
   if (type !== 'lucene') {
     add('IndexType', `index type is '${type || '(missing)'}'; custom index definitions must be type lucene (Blocker).`,
       'Convert the definition with Branch F (oakIndex) to a Lucene index.');
@@ -814,7 +940,7 @@ function javaModules(root, poms) {
     const testDir = path.join(pom.dir, 'src', 'test', 'java');
     const testFiles = fs.existsSync(testDir) ? walkFiles(testDir, (f) => f.endsWith('.java')) : [];
     const estimatedLines = mainFiles.reduce((n, f) => n + estimateExecutableLines(fs.readFileSync(f, 'utf8')), 0);
-    modules.push({ dir: pom.dir, name: rel(root, pom.dir) || '.', mainFiles, testFileCount: testFiles.length, estimatedLines });
+    modules.push({ dir: pom.dir, name: rel(root, pom.dir) || '.', mainFiles, testFiles, testFileCount: testFiles.length, estimatedLines });
   }
   return modules;
 }
@@ -961,16 +1087,44 @@ function measureCoverage(root, modules, target, changed) {
 // ── Orchestration ────────────────────────────────────────────────────────────
 
 const NOT_CHECKED = [
-  'Security rating (fails below B) and Maintainability rating (fails below A)',
-  'SonarQube and AEM rules other than S2095, S2168, S2276 and AEM-3; the Java checks here are source heuristics',
-  'OakPAL rules other than the four index Blocker rules and BannedPath',
-  'CloudServiceIncompatibleWorkflowProcess (Blocker): asset workflow models are migrated by Branch H',
+  'Maintainability rating (fails below A): it depends on the technical-debt ratio',
+  'Security rating beyond path traversal: Cloud Manager runs every Find Security Bugs and SonarQube vulnerability rule',
+  'Data-flow bug rules (for example java:S2259 null dereference, java:S3655, findbugs:IS2_INCONSISTENT_SYNC) and every other SonarQube, AEM and OakPAL rule not in the list below',
+  'Packages and libraries the build embeds from third parties (Cloud Manager scans them too)',
 ];
 
 const NOT_CHECKED_WITH_CM = [
   'Maintainability rating (fails below A): it depends on the technical-debt ratio, which the issues export does not contain',
   'Changes made after Cloud Manager\'s scan: the export is a snapshot, so only the next pipeline run confirms a fix',
 ];
+
+const RULES_CHECKED_LOCALLY = Object.keys(CM_RULES);
+
+/** Groups, artifactIds and content-package names of the project's own modules, to tell third-party package issues apart. */
+function ownArtifacts(poms) {
+  const artifacts = new Set();
+  const groups = new Set();
+  for (const pom of poms) {
+    const props = propsFor(pom, poms);
+    const own = pom.xml.replace(OWN_SECTIONS, '');
+    const parent = blocksOf(pom.xml, 'parent')[0];
+    const id = tagValue(own, 'artifactId');
+    const group = tagValue(own, 'groupId') || (parent ? tagValue(parent.text, 'groupId') : null);
+    if (id) artifacts.add(resolve(id, props));
+    if (group) groups.add(resolve(group, props));
+    for (const p of pom.plugins.filter((x) => /^(filevault-package|content-package)-maven-plugin$/.test(x.artifactId || ''))) {
+      const name = tagValue(p.text, 'name');
+      const pkgGroup = tagValue(p.text, 'group');
+      if (name) artifacts.add(resolve(name, props));
+      if (pkgGroup) groups.add(resolve(pkgGroup, props));
+    }
+  }
+  return { artifacts, groups };
+}
+
+function jcrRootFiles(root) {
+  return walkFiles(root, (f) => f.includes(`${path.sep}jcr_root${path.sep}`));
+}
 
 function runPrecheck(root, { coverage = false, target = DEFAULT_TARGET, base = null, cmIssues = null } = {}) {
   const absRoot = fs.realpathSync(path.resolve(root));
@@ -979,7 +1133,7 @@ function runPrecheck(root, { coverage = false, target = DEFAULT_TARGET, base = n
   if (!poms.length) warnings.push('No pom.xml found under the project root: tooling and coverage checks were skipped.');
 
   const jdk = detectJdk(absRoot, poms);
-  const findings = [...checkTooling(absRoot, poms, jdk), ...checkOakIndexes(absRoot), ...checkBannedPaths(absRoot)];
+  const findings = [...checkTooling(absRoot, poms, jdk), ...checkOakIndexes(absRoot), ...checkBannedPaths(absRoot), ...checkContentRules(absRoot, jcrRootFiles(absRoot))];
 
   let changed = null;
   if (base) {
@@ -988,10 +1142,14 @@ function runPrecheck(root, { coverage = false, target = DEFAULT_TARGET, base = n
 
   const modules = javaModules(absRoot, poms);
   for (const mod of modules) {
+    const at = (f) => ({ file: rel(absRoot, f), changed: Boolean(changed && changed.has(f)) });
     for (const f of mod.mainFiles) {
-      for (const b of scanJavaBlockers(fs.readFileSync(f, 'utf8'), { jdk: jdk.effective })) {
-        findings.push({ ...b, severity: b.severity || 'gate', file: rel(absRoot, f), changed: Boolean(changed && changed.has(f)) });
-      }
+      const src = fs.readFileSync(f, 'utf8');
+      for (const b of scanJavaBlockers(src, { jdk: jdk.effective })) findings.push({ ...b, severity: b.severity || 'gate', ...at(f) });
+      for (const b of scanJavaRules(src)) findings.push({ ...b, ...at(f) });
+    }
+    for (const f of mod.testFiles) {
+      for (const b of scanJavaRules(fs.readFileSync(f, 'utf8'), { test: true })) findings.push({ ...b, ...at(f), test: true });
     }
     if (!mod.testFileCount) {
       findings.push({ rule: 'module-without-tests', severity: 'info', file: mod.name, line: null,
@@ -999,6 +1157,12 @@ function runPrecheck(root, { coverage = false, target = DEFAULT_TARGET, base = n
         fix: 'Covered by the coverage step when the overall figure is short.' });
     }
   }
+  // Cloud Manager's type and severity, and the precheck severity they imply, for every locally checked rule.
+  for (const f of findings) {
+    const meta = cmMeta(f.rule);
+    if (meta) Object.assign(f, { type: meta.type, cmSeverity: meta.cmSeverity, severity: meta.severity });
+  }
+  const predicted = { ...ratingsOf(findings), basis: 'local' };
 
   let cov = null;
   if (coverage) {
@@ -1008,14 +1172,18 @@ function runPrecheck(root, { coverage = false, target = DEFAULT_TARGET, base = n
   }
 
   let cmScan = null;
+  let comparison = null;
   if (cmIssues) {
     const cm = readCmIssues(fs.readFileSync(cmIssues, 'utf8'), absRoot);
-    mergeCmFindings(findings, cm.findings);
-    cmScan = { file: path.basename(cmIssues), ...cm.scan };
+    markThirdParty(cm.findings, ownArtifacts(poms));
+    comparison = compareWithCm(findings, cm.findings);
+    mergeCmFindings(findings, cm.findings, comparison);
+    cmScan = { file: path.basename(cmIssues), ...cm.scan, thirdParty: cm.findings.filter((f) => f.thirdParty).length };
   }
 
   findings.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
-  const result = { root: absRoot, status: null, jdk, findings, coverage: cov, warnings, notChecked: cmScan ? NOT_CHECKED_WITH_CM : NOT_CHECKED, delta: null, cmScan };
+  const result = { root: absRoot, status: null, jdk, findings, coverage: cov, warnings, notChecked: cmScan ? NOT_CHECKED_WITH_CM : NOT_CHECKED, delta: null, cmScan, predicted,
+    comparison: comparison && { summary: comparison.summary, byRule: comparison.byRule, gaps: comparison.gaps, localOnly: comparison.localOnly } };
   result.status = computeStatus(result);
   return result;
 }
@@ -1033,12 +1201,15 @@ function computeStatus(result) {
 const TOOLING_RULES = new Set(['argline-drops-jacoco-agent', 'argline-early-evaluation', 'jacoco-too-old', 'jacoco-skipped', 'tests-skipped', 'test-failures-ignored', 'cm-java-version-missing']);
 
 const baselineKey = (f) => `${f.rule}|${f.file || ''}`;
+// The Cloud Manager rules a baseline without a `rules` list (written before the list was stored) checked.
+const LEGACY_BASELINE_RULES = ['java:S2095', 'java:S2168', 'java:S2276', 'AEM Rules:AEM-3', 'IndexType', 'IndexAsyncProperty', 'IndexTikaNode', 'IndexDamAssetLucene', 'BannedPath'];
 
 /** Compact snapshot stored by the runbook as `cmReadiness` (paths are project-relative). */
 function readinessBaseline(result, generatedAt = new Date().toISOString()) {
   return {
     generatedAt,
     status: result.status,
+    rules: RULES_CHECKED_LOCALLY,
     jdk: result.jdk,
     findings: result.findings.map(({ rule, severity, file, line, message }) => ({ rule, severity, file, line, message })),
     warnings: result.warnings,
@@ -1052,10 +1223,17 @@ function readinessBaseline(result, generatedAt = new Date().toISOString()) {
 function applyBaseline(result, baseline) {
   const remaining = new Map();
   for (const f of (baseline && baseline.findings) || []) remaining.set(baselineKey(f), (remaining.get(baselineKey(f)) || 0) + 1);
+  // A baseline written before a rule was checked cannot tell old findings of that rule from new ones: count them as inherited.
+  const checked = new Set((baseline && baseline.rules) || LEGACY_BASELINE_RULES);
+  let unbaselined = 0;
   for (const f of result.findings) {
     const n = remaining.get(baselineKey(f)) || 0;
     f.inherited = n > 0;
     if (n > 0) remaining.set(baselineKey(f), n - 1);
+    else if (CM_RULES[f.rule] && !checked.has(f.rule)) { f.inherited = true; unbaselined += 1; }
+  }
+  if (unbaselined) {
+    result.warnings.push(`${unbaselined} finding(s) come from rules the runbook baseline did not check yet; they are listed as inherited. Regenerate the runbook (Step 0) to baseline them.`);
   }
   const resolved = [...remaining.values()].reduce((a, b) => a + b, 0);
   result.delta = {
@@ -1097,7 +1275,7 @@ function renderReadinessSection(cm) {
     out.push(...table(tooling), '```', 'Fix the Cloud Manager pre-flight items from the migration runbook.', '```', '');
   }
   if (blockers.length) {
-    out.push('### Reliability Blockers already in the code', '', 'One Blocker bug fails the pipeline and cannot be overridden. These are source heuristics: each is confirmed before it is edited.', '');
+    out.push('### Reliability Blockers and Security vulnerabilities already in the code', '', 'One Blocker bug, or one Major vulnerability, fails the pipeline and cannot be overridden. These are local predictions: each is confirmed before it is edited.', '');
     out.push(...table(blockers), '```', 'Fix the reliability Blockers listed in the migration runbook.', '```', '');
   }
   if (critical.length) out.push('### Critical (fix; one step from failing)', '', ...table(critical));
@@ -1120,20 +1298,32 @@ function renderMarkdown(r) {
     out.push(`Compared with the runbook baseline${r.delta.baselineAt ? ` of ${r.delta.baselineAt}` : ''}: **${r.delta.newCount} new**, ${r.delta.inheritedCount} inherited (tracked in the runbook), ${r.delta.resolvedCount} resolved.`, '');
   }
   out.push(`JDK: Cloud Manager ${r.jdk.cloudManager || 'not set (.cloudmanager/java-version)'}, compiler target ${r.jdk.compiler || 'unknown'}.`, '');
+  if (r.predicted) {
+    const p = r.predicted;
+    const verdict = (x) => (x.fails ? '**predicted fail**' : 'no failure predicted');
+    out.push('## Local prediction', '',
+      'Predicted from the rules this precheck checks locally (listed at the end), not from Cloud Manager. Cloud Manager checks more rules, so its ratings can be worse; a local heuristic can also flag a site Cloud Manager does not.', '',
+      '| Metric | Predicted rating | Fails | Prediction |', '|---|---|---|---|',
+      `| Security | ${p.security.rating} | below B | ${verdict(p.security)} |`,
+      `| Reliability | ${p.reliability.rating} | below D | ${verdict(p.reliability)} |`,
+      '| Maintainability | — | below A | not predicted |', '');
+  }
   if (r.csv) {
     out.push(`Cloud Manager issues-export CSV: \`${r.csv.file}\` (${r.csv.count} ${r.csv.count === 1 ? 'issue' : 'issues'}). It lists only the rules this precheck checks, so an empty file does not mean Cloud Manager passes.`, '');
   }
   if (r.cmScan) out.push(...renderCmScanSection(r.cmScan, r.findings.filter((f) => f.source === 'cloud-manager')));
+  if (r.comparison) out.push(...renderComparisonSection(r.comparison));
   const groups = [['gate', 'Gate failures — fix before pushing'], ['critical', 'Critical — fix (one step from failing)'], ['warn', 'Warnings'], ['info', 'Info']];
   const shown = r.findings.filter((f) => !f.inherited && f.source !== 'cloud-manager');
   for (const [sev, title] of groups) {
     const list = shown.filter((f) => f.severity === sev);
     if (!list.length) continue;
-    out.push(`## ${r.delta ? `New: ${title}` : title}`, '');
-    for (const f of list) {
+    out.push(`## ${r.delta ? `New: ${title}` : title}${r.cmScan ? ' (local prediction)' : ''}`, '');
+    const item = (f) => {
       const loc = f.file ? `\`${f.file}${f.line ? `:${f.line}` : ''}\`` : '';
-      out.push(`- **${f.rule}** ${loc}${f.changed ? ' *(changed)*' : ''} — ${f.message} Fix: ${f.fix}`);
-    }
+      return `- **${f.rule}** ${loc}${f.changed ? ' *(changed)*' : ''}${f.test ? ' *(test code)*' : ''} — ${/[.!?]$/.test(f.message) ? f.message : `${f.message}.`} Fix: ${f.fix}`;
+    };
+    out.push(...collapsible([], list.map(item), { noun: 'more findings', limit: sev === 'info' ? 10 : 50 }));
     out.push('');
   }
   const inherited = r.findings.filter((f) => f.inherited);
@@ -1158,7 +1348,9 @@ function renderMarkdown(r) {
   }
   for (const w of r.warnings) out.push(`> ⚠️ ${w}`);
   if (r.warnings.length) out.push('');
-  out.push('## Not evaluated locally', '', ...r.notChecked.map((n) => `- ${n}`), '', 'Cloud Manager\'s own scan is authoritative; this is a prediction.');
+  out.push('## Not evaluated locally', '', ...r.notChecked.map((n) => `- ${n}`), '');
+  out.push(`Rules checked locally: ${RULES_CHECKED_LOCALLY.map((x) => `\`${x}\``).join(', ')}.`, '');
+  out.push('Cloud Manager\'s own scan is authoritative; this is a prediction, and passing it does not guarantee that the pipeline passes.');
   return out.join('\n');
 }
 
@@ -1220,7 +1412,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  runPrecheck, renderMarkdown, scanJavaBlockers, estimateExecutableLines, parseJacocoXml, checkTooling,
+  runPrecheck, renderMarkdown, scanJavaBlockers, scanJavaRules, estimateExecutableLines, parseJacocoXml, checkTooling,
   readinessBaseline, applyBaseline, renderReadinessSection, TOOLING_RULES,
   detectJdk, collectPoms, GATE_COVERAGE, DEFAULT_TARGET, JACOCO_MIN_FOR_JDK,
 };

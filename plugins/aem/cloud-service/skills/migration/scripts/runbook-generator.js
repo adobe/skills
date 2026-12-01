@@ -1211,7 +1211,7 @@ async function main() {
       console.log(`Cloud Manager readiness: did not run (${cm.error})`);
     } else {
       const count = (pred) => cm.findings.filter(pred).length;
-      console.log(`Cloud Manager readiness: ${count((f) => TOOLING_RULES.has(f.rule) && f.severity !== 'info')} pre-flight item(s), ${count((f) => f.severity === 'gate' && !TOOLING_RULES.has(f.rule))} reliability Blocker(s), ${count((f) => f.severity === 'critical')} critical, ${count((f) => f.rule === 'module-without-tests')} module(s) without tests — coverage is measured before push`);
+      console.log(`Cloud Manager readiness: ${count((f) => TOOLING_RULES.has(f.rule) && f.severity !== 'info')} pre-flight item(s), ${count((f) => f.severity === 'gate' && !TOOLING_RULES.has(f.rule))} gate finding(s) (reliability Blockers, security vulnerabilities), ${count((f) => f.severity === 'critical')} critical, ${count((f) => f.rule === 'module-without-tests')} module(s) without tests — coverage is measured before push`);
     }
   }
   if (integ) {

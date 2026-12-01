@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { parseCsv, readCmIssues, renderCmScanSection, toCmCsv } = require('./cm-issues-report.js');
+const { parseCsv, readCmIssues, renderCmScanSection, toCmCsv, compareWithCm, markThirdParty, repositoryPathIn } = require('./cm-issues-report.js');
 const { runPrecheck, renderMarkdown } = require('./cm-quality-precheck.js');
 
 const HEADER = 'Creation Date,File Location,Line Number,Issue,Type,Severity,Effort,Rule,Tags,Documentation,Project File Location';
@@ -203,4 +203,84 @@ test('the CLI writes --csv from a project scan, with content-package coordinates
   const both = spawnSync(process.execPath, [cli, root, '--csv', out, '--cm-issues', 'x.csv'], { encoding: 'utf8' });
   assert.strictEqual(both.status, 2);
   assert.match(both.stderr, /--csv cannot be combined with --cm-issues/);
+});
+
+// ── Anonymized fixtures shared with evals 7–9 ────────────────────────────────
+
+const EVAL_FILES = path.join(__dirname, '..', 'evals', 'files');
+const AEM_PROJECT = path.join(EVAL_FILES, 'cm-aem-project');
+const AEM_REPORT = path.join(EVAL_FILES, 'cm-aem-report', 'build_project_issues.csv');
+
+test('the anonymized export has Cloud Manager\'s exact 11 columns, CRLF rows and real rule keys', () => {
+  const text = fs.readFileSync(AEM_REPORT, 'utf8');
+  assert.ok(!/toryburch|epam/i.test(text));
+  assert.ok(text.endsWith('\r\n') && !/[^\r]\n/.test(text));
+  const rows = parseCsv(text);
+  assert.deepStrictEqual(rows[0], HEADER.split(','));
+  assert.ok(rows.every((r) => r.length === 11));
+});
+
+test('a real-format export is compared with the local scan: matches, detection gaps, Cloud Manager-only rules, third-party and missing files', () => {
+  const r = runPrecheck(AEM_PROJECT, { cmIssues: AEM_REPORT });
+  assert.deepStrictEqual(r.comparison.summary, { cm: 26, local: 20, matched: 19, missed: 1, notCheckedLocally: 2, thirdParty: 3, notInWorkspace: 1, localOnly: 1 });
+  assert.deepStrictEqual(r.comparison.gaps.map((f) => [f.rule, f.file, f.line]),
+    [['CQRules:ConnectionTimeoutMechanism', 'core/src/main/java/com/acme/site/core/integrations/LegacyFeedClient.java', 13]]);
+  assert.deepStrictEqual(r.comparison.localOnly.map((f) => [f.rule, f.file]),
+    [['findsecbugs:PATH_TRAVERSAL_OUT', 'core/src/main/java/com/acme/site/core/reports/ReportWriter.java']]);
+  const cm = r.findings.filter((f) => f.source === 'cloud-manager');
+  assert.deepStrictEqual(cm.filter((f) => f.thirdParty).map((f) => f.rule).sort(), ['LegacyFoundationComponentUsage', 'PackageOverlaps', 'StaticTemplateUsage']);
+  // The project's own bundle, named by coordinates in a deprecated-API row, is not third-party.
+  assert.ok(!cm.find((f) => f.rule === 'java:S1874').thirdParty);
+  // Matched local findings are replaced by Cloud Manager's, so nothing is listed twice.
+  assert.strictEqual(r.findings.filter((f) => f.rule === 'CloudServiceIncompatibleWorkflowProcess').length, 3);
+  assert.deepStrictEqual(r.cmScan.ratings, { security: { rating: 'C', fails: true }, reliability: { rating: 'E', fails: true } });
+
+  const byRule = Object.fromEntries(r.comparison.byRule.map((x) => [x.rule, x]));
+  assert.deepStrictEqual(byRule['CloudServiceIncompatibleWorkflowProcess'].remediation, { route: 'branch', branch: 'H', ref: 'references/asset-workflow/flow.md' });
+  assert.strictEqual(byRule['IndexReindexProperty'].remediation.branch, 'F');
+  assert.strictEqual(byRule['java:S2259'].checkedLocally, false);
+
+  const md = renderMarkdown(r);
+  assert.match(md, /## Local prediction\n/);
+  assert.match(md, /## Cloud Manager scan report — actual results of one pipeline run/);
+  assert.match(md, /## Local prediction vs Cloud Manager[\s\S]*predicted \*\*19 of 26\*\*/);
+  assert.match(md, /### Detection gaps\n[\s\S]*LegacyFeedClient\.java:13/);
+  assert.match(md, /3 issues are in packages or libraries the project embeds but does not build \(third-party\)/);
+  assert.match(md, /\| `StaticTemplateUsage` \| Code Smell \| Minor \| 1 \| third-party dependency, manual \|/);
+  assert.match(md, /\| `StaticTemplateUsage` \| Code Smell \| Minor \| 1 \| Branch C /);
+});
+
+test('the --csv export of the anonymized project uses the canonical format and pairs one-to-one with its own findings', () => {
+  const cli = path.join(__dirname, 'cm-quality-precheck.js');
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cm-csv-')), 'local.csv');
+  const run = spawnSync(process.execPath, [cli, AEM_PROJECT, '--csv', out], { encoding: 'utf8' });
+  assert.strictEqual(run.status, 1);
+  const text = fs.readFileSync(out, 'utf8');
+  const rows = parseCsv(text);
+  assert.deepStrictEqual(rows[0], HEADER.split(','));
+  assert.ok(rows.every((c) => c.length === 11));
+  const pick = (rule) => rows.slice(1).filter((c) => c[7] === rule).map((c) => [c[1], c[2], c[4], c[5], c[10]]);
+  assert.deepStrictEqual(pick('findsecbugs:PATH_TRAVERSAL_IN'), [
+    ['CM-Sonar-Build:core/src/main/java/com/acme/site/core/assets/RenditionExtractor.java', '12', 'Vulnerability', 'Major', 'core/src/main/java/com/acme/site/core/assets/RenditionExtractor.java'],
+    ['CM-Sonar-Build:core/src/main/java/com/acme/site/core/assets/RenditionExtractor.java', '16', 'Vulnerability', 'Major', 'core/src/main/java/com/acme/site/core/assets/RenditionExtractor.java'],
+    ['CM-Sonar-Build:core/src/test/java/com/acme/site/core/assets/RenditionExtractorTest.java', '17', 'Vulnerability', 'Major', 'core/src/test/java/com/acme/site/core/assets/RenditionExtractorTest.java'],
+  ]);
+  assert.deepStrictEqual(pick('SupportedRunmode').map((c) => c.slice(0, 4)), [
+    ['com.acme.site:acme-site.ui.config:1.0.0-SNAPSHOT', '0', 'Code Smell', 'Minor'],
+    ['com.acme.site:acme-site.ui.config:1.0.0-SNAPSHOT', '0', 'Code Smell', 'Minor'],
+  ]);
+  // Read back as if it were an export: every row pairs with the local finding it came from.
+  const root = fs.realpathSync(AEM_PROJECT);
+  const local = runPrecheck(root).findings;
+  const { summary } = compareWithCm(local, readCmIssues(text, root).findings);
+  assert.deepStrictEqual([summary.cm, summary.matched, summary.missed, summary.localOnly], [rows.length - 1, rows.length - 1, 0, 0]);
+});
+
+test('third-party marking needs both the group and the artifact to be foreign; repository paths come from the message', () => {
+  const findings = [{ component: 'adobe/consulting:acs-aem-commons-ui.apps:6.17.6' }, { component: 'com.acme:com.acme.services:1.0' }, { component: 'com.acme:site.ui.apps:1.0' }];
+  markThirdParty(findings, { artifacts: new Set(['site.ui.apps']), groups: new Set(['com.acme']) });
+  assert.deepStrictEqual(findings.map((f) => Boolean(f.thirdParty)), [true, false, false]);
+  assert.strictEqual(repositoryPathIn("Index definition detected at /oak:index/acme.x-custom-1. 'reindex' property is not allowed"), '/oak:index/acme.x-custom-1');
+  assert.strictEqual(repositoryPathIn("Filter root '/etc/acs-commons/redirect-maps/default' uses 'replace' mode under /etc, which should be avoided."), '/etc/acs-commons/redirect-maps/default');
+  assert.strictEqual(repositoryPathIn('The OSGi installer path /apps/acme/osgiconfig/config.author.sdk uses a runmode sdk'), '/apps/acme/osgiconfig/config.author.sdk');
 });

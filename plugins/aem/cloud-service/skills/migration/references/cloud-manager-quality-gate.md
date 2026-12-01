@@ -1,8 +1,9 @@
 # Branch J — Cloud Manager code-quality readiness
 
-Check and fix a migrated project **before** it reaches a Cloud Manager pipeline, so the Code Quality step does not fail. A green local build with passing unit tests proves neither of the two results that most often fail migrated projects:
+Check and fix a migrated project **before** it reaches a Cloud Manager pipeline, so the Code Quality step does not fail. No Cloud Manager report is needed: the precheck predicts the results from the sources. A green local build with passing unit tests proves none of the results that most often fail migrated projects:
 
 - **Reliability rating.** This is a Critical category: the pipeline fails when the rating is below D, and the failure **cannot be overridden**. A single **Blocker** bug is enough.
+- **Security rating.** Also Critical: it fails below B, so a single **Major** vulnerability is enough, for example a path-traversal finding in test code.
 - **Coverage.** This is an Important category: the pipeline pauses below **50%**. Only a full-stack pipeline lets a manager override the pause; a code-quality-only pipeline cannot.
 
 Paths that start with `scripts/` are relative to the migration skill directory, the folder of `SKILL.md`. This branch never pushes, never runs a Cloud Manager pipeline, and never changes Cloud Manager settings.
@@ -19,14 +20,14 @@ The developer never runs "Branch J" as a separate stream. It is one engine, `scr
 
 Separating inherited debt from new regressions is the point of the baseline. The gate scores the whole codebase, so a pattern session must never end up owning legacy test debt; that debt is a planned runbook item instead.
 
-After a pipeline has already failed, the same engine reads Cloud Manager's own issues report instead of predicting it: see [Fix from Cloud Manager's report](#fix-from-cloud-managers-report).
+After a pipeline has already run, the same engine also reads Cloud Manager's own issues report, compares it with its prediction and names the detection gaps: see [Fix from Cloud Manager's report](#fix-from-cloud-managers-report). The report is optional; never ask for one before the first push.
 
 ## Assess: the runbook's readiness section
 
 Step 0 writes a **Cloud Manager readiness** section above the patterns, with up to three items:
 
 - **Pre-flight.** Tooling that zeroes coverage (`argLine`, JaCoCo version, test skips).
-- **Reliability Blockers already in the code.**
+- **Reliability Blockers and Security vulnerabilities already in the code** (its prompt still says "reliability Blockers").
 - **Coverage debt.** Modules with main code and no tests.
 
 The runbook's prompts for the first two (*"Fix the Cloud Manager pre-flight items from the migration runbook"*, *"Fix the reliability Blockers listed in the migration runbook"*) come here: run the static precheck again (the baseline may be stale), then apply layers 1 and 2 of [Fix, in this order](#3-fix-in-this-order). Fix pre-flight items **before** the first pattern: until they are fixed, no coverage figure means anything.
@@ -44,6 +45,7 @@ Without a runbook cache, use `--base origin/main` instead; it marks changed file
 - **New gate finding** (status `fail`, exit `1`): this session introduced it, almost always while rewriting the pattern's code. Fix it before closing the session, and re-run the command.
 - **Inherited findings**: name the count in one line and point to the runbook. Do not fix them in a pattern session (one pattern per session).
 - **New production classes without a test**: list them as coverage candidates for the Prove step.
+- **A warning that the baseline did not check some rules yet** (a runbook written before those checks): their findings count as inherited. Suggest regenerating the runbook (Step 0); do not fix them in the session.
 
 Do not run the Maven build here.
 
@@ -58,9 +60,25 @@ This is the go/no-go. Run it without `--baseline`, because Cloud Manager fails i
 - **Blocker bugs** in the Cloud Manager rule set (2024.12):
   - Java: `java:S2095` (resources should be closed; on JDK 19+ this includes an `ExecutorService` from `Executors`), `java:S2168` (double-checked locking), `java:S2276` (`Thread.sleep` while holding a lock).
   - Oak indexes: `IndexType`, `IndexAsyncProperty`, `IndexTikaNode`, `IndexDamAssetLucene`.
-  - Workflows: `CloudServiceIncompatibleWorkflowProcess`.
+  - Workflows: `CloudServiceIncompatibleWorkflowProcess`, one per step of a `/conf`, `/etc` or `/var` workflow model whose process Adobe's wf-migrator removes (`GateKeeperProcess`, `CommandLineProcess`, `MetadataProcessorProcess`, the Dynamic Media and FFmpeg steps, …). A migrated `DAM Update Asset` model often carries dozens.
 - **Critical bugs** do not fail the gate on their own, but fix them: `AEM Rules:AEM-3` (a `ResourceResolver`, `Session` or manager held in a field of an OSGi component, servlet or filter), `BannedPath` (`/libs` in a package), `CQRules:ConnectionTimeoutMechanism`, `CQBP-84` (`@ProviderType` implemented), `java:S2222`, `java:S1143`, `java:S3518`.
-- **Vulnerabilities.** The Security rating is a Critical category that fails below B, so one Major, Critical or Blocker vulnerability fails the pipeline (for example Find Security Bugs' `PATH_TRAVERSAL_IN`). The static precheck does not detect vulnerabilities; Cloud Manager's issues report lists them.
+- **Vulnerabilities.** The Security rating is a Critical category that fails below B, so one Major, Critical or Blocker vulnerability fails the pipeline. Find Security Bugs runs on **test code too**: `Paths.get(resource.getPath())` in a unit test is a Major `PATH_TRAVERSAL_IN`. Security hotspots (`java:S4790`) do not change the rating.
+
+### Rules the precheck checks locally
+
+These are heuristics over sources, each paired with Cloud Manager's rule key, type and severity, so `--csv` and the comparison with a real report use the same keys. Everything else is Cloud Manager-only: the report ends with a "Not evaluated locally" list.
+
+| Rule | Cloud Manager type, severity | Gate effect | Remediation |
+|---|---|---|---|
+| `findsecbugs:PATH_TRAVERSAL_IN`, `_OUT` (main and test code) | Vulnerability, Major | Fails Security | [Fix recipe](#fix-from-cloud-managers-report) |
+| `java:S2095`, `java:S2168`, `java:S2276` | Bug, Blocker | Fails Reliability | [Layer 2](#3-fix-in-this-order) |
+| `CloudServiceIncompatibleWorkflowProcess` | Bug, Blocker | Fails Reliability | Branch H |
+| `IndexType`, `IndexAsyncProperty`, `IndexTikaNode`, `IndexDamAssetLucene` | Bug, Blocker | Fails Reliability | Branch F |
+| `AEM Rules:AEM-3`, `CQRules:ConnectionTimeoutMechanism`, `BannedPath` | Bug, Critical | One step from failing | Layer 2; timeouts: [`{code-assessment}/outbound-call-timeouts`](../../code-assessment/outbound-call-timeouts/guide.md); `BannedPath`: user decision |
+| `ConfigAndInstallShouldOnlyContainOsgiNodes` | Bug, Major | Lowers Reliability | Manual: rename the node |
+| `java:S4790` | Security Hotspot, Critical | None | Manual review |
+| `StaticTemplateUsage`, `ComponentWithOnlyClassicUIDialog`, `IndexReindexProperty` | Code Smell, Minor | None | Branch C, D (`lui`), F |
+| `SupportedRunmode`, `LegacyFoundationComponentUsage`, `CQRules:CQBP-75`, `CQRules:CQBP-71` | Code Smell | None | Manual (`SupportedRunmode`: ask which run mode) |
 
 ## Prove workflow
 
@@ -77,7 +95,7 @@ node scripts/cm-quality-precheck.js <projectRoot> --base origin/main
 - `at-risk` — coverage is under the safety target, or a Critical finding remains.
 - `ready` — nothing found.
 
-Read the whole report: it ends with what it does **not** evaluate.
+Read the whole report. Its **Local prediction** table gives the Security and Reliability ratings the locally checked rules predict; it ends with what it does **not** evaluate and the list of rules it checks.
 
 ### 2. Build like Cloud Manager, then measure coverage
 
@@ -100,7 +118,9 @@ Each layer can change the result of the next, so do not reorder them.
    - Use `@{argLine}`, never `${argLine}`, and keep an empty `<argLine></argLine>` property.
    - Changing `.cloudmanager/java-version` changes the build and runtime JDK: ask first.
    - After tooling fixes, **re-run step 2**. The earlier coverage number is invalid.
-2. **Blocker bugs.** The Java findings are source heuristics: open each site and confirm it before editing.
+2. **Gate failures from code and content.** These are local predictions: open each site and confirm it before editing.
+   - `findsecbugs:PATH_TRAVERSAL_IN` / `_OUT`: as in [Fix from Cloud Manager's report](#fix-from-cloud-managers-report). The same rule applies to test code.
+   - `CloudServiceIncompatibleWorkflowProcess`: hand the model to **Branch H**. Never delete workflow steps by hand.
    - `java:S2095`: open the resource in a try-with-resources header.
      - Never close a stream the method did not open; that closes the caller's stream.
      - A resource that must outlive the method (returned, or stored in a field) is a false positive. Leave it and say so.
@@ -108,6 +128,7 @@ Each layer can change the result of the next, so do not reorder them.
    - `java:S2276`: sleep outside the lock, or `lock.wait(timeout)`. In a migrated job, use a Sling Job retry instead of sleeping.
    - `java:S2168`: make the field `volatile`, or use a holder class.
    - Critical `AEM Rules:AEM-3`: get the resolver per request (`request.getResourceResolver()`) or per operation (a service resolver in try-with-resources), and adapt sessions and managers from it instead of keeping them in a field.
+   - Critical `CQRules:ConnectionTimeoutMechanism`: connect and socket timeouts of 60 seconds or less on every client, as [`{code-assessment}/outbound-call-timeouts`](../../code-assessment/outbound-call-timeouts/guide.md) describes. A pool timeout alone (`setConnectionRequestTimeout`) does not count.
    - Oak index findings belong to **Branch F** ([oak-index.md](oak-index.md)). `CloudServiceIncompatibleWorkflowProcess` belongs to **Branch H**. `BannedPath` needs the user's decision on where the `/apps` overlay goes.
    - Suppress a finding only when it is a confirmed false positive, with `@SuppressWarnings("java:S2095")` on the member (never on the class) and a one-line reason.
 3. **Coverage gap.** Only after layers 1 and 2, and a fresh measurement.
@@ -130,13 +151,13 @@ Save the final precheck output with `--out .validate-migration/cm-gate-<YYYYMMDD
 - the report's "Not evaluated locally" list;
 - with Branch G: one line per lane (runtime, Cloud Manager gate). Without it: "runtime behaviour not validated".
 
-Say the project is *predicted* to pass the reliability and coverage gates. Never say Cloud Manager will pass: the Security and Maintainability ratings and most of the rule set are not evaluated here. After inherited items are fixed, suggest regenerating the runbook (Step 0) so the baseline is current.
+Say the project is *predicted* to pass the Security and Reliability ratings **for the locally checked rules** and the coverage gate. Never say Cloud Manager will pass, and never claim parity with its scanner: the Maintainability rating and most of the rule set are not evaluated here. After inherited items are fixed, suggest regenerating the runbook (Step 0) so the baseline is current.
 
-When the user wants the findings as a CSV, or in Cloud Manager's format, add `--csv <file.csv>` to the precheck command. It writes Cloud Manager's issues-export columns (`build_project_issues.csv`) for the rules checked here. **Never write such a file yourself or in another layout.** It is not Cloud Manager's export: it lists only the locally checked rules, so an empty file does not mean the pipeline passes. Only a pipeline run produces the real one.
+When the user wants the findings as a CSV, or in Cloud Manager's format, add `--csv <file.csv>` to the precheck command. It is the one exporter: Cloud Manager's 11 issues-export columns (`build_project_issues.csv`), rule keys, types, severities and one row per file-level finding (content-package rows carry the package coordinates and line 0, as Cloud Manager writes them). **Never write such a file yourself or in another layout**, and never convert the Markdown or JSON report into one. It is not Cloud Manager's export: it lists only the locally checked rules, so an empty file does not mean the pipeline passes. Only a pipeline run produces the real one.
 
 ## Fix from Cloud Manager's report
 
-Use this when a pipeline has already run and its Code Quality step failed, for example on the Security rating, which the static precheck cannot predict. Ask the user for the issues CSV that the pipeline's Code Quality step offers for download (`build_project_issues.csv`).
+Use this when the user provides the issues CSV that a pipeline's Code Quality step offers for download (`build_project_issues.csv`), usually after a failure. It is optional: without it, use the [Prove workflow](#prove-workflow). The CSV holds **actual** results of one pipeline run; everything else in the report is a **local prediction**. Keep the two apart in every message to the user.
 
 1. Work on the branch that Cloud Manager built. The report flags issues whose file is not in the workspace.
 2. Read the scan:
@@ -145,14 +166,19 @@ Use this when a pipeline has already run and its Code Quality step failed, for e
    node scripts/cm-quality-precheck.js <projectRoot> --cm-issues <path/to/build_project_issues.csv> --base origin/main
    ```
 
-   Its **Cloud Manager scan report** section recomputes the Security and Reliability ratings from the CSV with Cloud Manager's thresholds. It groups the issues by rule, gate failures first, each with the rule documentation link from the CSV. `--cm-issues` cannot be combined with `--baseline`.
-3. Fix one rule at a time: vulnerabilities that fail Security first, then Blocker bugs, then Critical bugs. Open each site and confirm it before you edit. Leave code smells unless the user asks; they do not change the gate result.
-   - `findsecbugs:PATH_TRAVERSAL_IN` / `PATH_TRAVERSAL_OUT`: a file path is built from a value the code does not control, such as a request parameter or an asset or node name. Build it from a fixed base directory plus only the last segment of that value, `FilenameUtils.getName(name)`, which is the scanner's documented fix. For scratch files, use `Files.createTempFile(...)` instead of a name. If the value can never come from outside the code (a constant, an OSGi-configured directory), the finding is a false positive.
-   - `java:S2095`, `java:S2168`, `java:S2276`, `AEM Rules:AEM-3`: as in [Fix, in this order](#3-fix-in-this-order).
-   - Any other rule: follow its documentation link.
+   - **Cloud Manager scan report — actual results**: the Security and Reliability ratings recomputed from the CSV with Cloud Manager's thresholds, and the issues grouped by rule, gate failures first, each with its fix, its remediation route and the rule documentation link from the CSV.
+   - **Local prediction vs Cloud Manager**: how many issues the local checks predicted, and per rule: **detection gaps** (a locally checked rule that missed a site), rules only Cloud Manager checks, third-party issues, files not in the workspace, and findings only the local scan flags.
+   - `--cm-issues` cannot be combined with `--baseline` or `--csv`.
+3. Fix one rule at a time: vulnerabilities that fail Security first, then Blocker bugs, then Critical bugs. Open each site and confirm it before you edit. Leave code smells unless the user asks; they do not change the gate result. Follow each group's **Remediation** route:
+   - **fix recipe**: apply it here.
+     - `findsecbugs:PATH_TRAVERSAL_IN` / `PATH_TRAVERSAL_OUT`: a file path is built from a value the code does not control, such as a request parameter or an asset or node name. Build it from a fixed base directory plus only the last segment of that value, `FilenameUtils.getName(name)`, which is the scanner's documented fix. Give temporary files a constant prefix and suffix. In test code, read fixtures with `getClass().getResourceAsStream(...)` or a JUnit `@TempDir` instead of a file path. If the value can never come from outside the code (a constant, an OSGi-configured directory), the finding is a false positive.
+     - `java:S2095`, `java:S2168`, `java:S2276`, `AEM Rules:AEM-3`, `CQRules:ConnectionTimeoutMechanism`: as in [Fix, in this order](#3-fix-in-this-order).
+   - **Branch C, D, F or H**: hand the finding to that branch (template, dialog, Oak index, workflow model) in its own session; do not edit those files here.
+   - **manual**: the rule needs the user's decision (`SupportedRunmode`, `CQRules:CQBP-75`, `BannedPath`, `ConfigAndInstallShouldOnlyContainOsgiNodes`), or it is not checked locally (data-flow rules such as `java:S2259`). Follow the rule documentation link; for a run mode, ask which Cloud run mode it maps to.
+   - **third-party dependency**: the issue is in a package or library the build embeds (for example ACS AEM Commons). Never edit or overlay the vendor content. Tell the user which dependency it is, and that the fix is an upgrade, a replacement or removing it from the embed. Cloud Manager still counts it.
    - Suppress only a confirmed false positive, with `@SuppressWarnings("<value of the Rule column>")` on the member (never on the class) and a one-line reason. This is Cloud Manager's documented mechanism.
 4. Re-run the static precheck **without** `--cm-issues`: the CSV still lists the issues you fixed, so its status stays `fail` until Cloud Manager scans again. Continue with the [Prove workflow](#prove-workflow) when coverage is in scope.
-5. Report each issue as fixed, confirmed false positive, or left to its owning branch. Say that the next pipeline run confirms the fixes; never say Cloud Manager will pass.
+5. Report each issue as fixed, confirmed false positive, left to its owning branch, or left to a dependency upgrade. Name the detection gaps: those patterns need a review by hand before the next push, because the precheck will not catch them. Say that the next pipeline run confirms the fixes; never say Cloud Manager will pass.
 
 ## Gate-safe code (every branch that writes Java)
 

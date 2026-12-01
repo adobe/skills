@@ -1,0 +1,2 @@
+# Cloud Manager exports use CRLF rows; keep this fixture byte-exact.
+*.csv -text

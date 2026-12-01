@@ -7,7 +7,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { runPrecheck, scanJavaBlockers, parseJacocoXml } = require('./cm-quality-precheck.js');
+const { runPrecheck, scanJavaBlockers, scanJavaRules, parseJacocoXml, renderMarkdown } = require('./cm-quality-precheck.js');
 
 function mkworkspace() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'cm-precheck-test-'));
@@ -333,4 +333,165 @@ test('CLI exits 1 on a predicted gate failure, 0 otherwise, 2 on usage errors', 
   write(ok, 'pom.xml', pom());
   assert.strictEqual(spawnSync(process.execPath, [script, ok], { encoding: 'utf8' }).status, 0);
   assert.strictEqual(spawnSync(process.execPath, [script], { encoding: 'utf8' }).status, 2);
+});
+
+// ── Security, reliability and AEM rules beyond the Blockers ──────────────────
+
+const ruleLines = (body, opts) => scanJavaRules(`package a;\nimport java.io.*;\nimport java.nio.file.*;\npublic class T {\n${body}\n}`, opts)
+  .map((f) => `${f.rule}@${f.line}`);
+
+test('PATH_TRAVERSAL_IN flags file APIs given a non-constant name, with the signature Cloud Manager prints', () => {
+  const findings = scanJavaRules([
+    'class T {',
+    '  static final String BASE = "/var/acme";',
+    '  File a(File dir, String name) { return new File(dir, name); }',
+    '  File b(String name) { return new File("/var/feeds", name); }',
+    '  Path c(String p) { return Paths.get(p); }',
+    '  File d(String prefix) throws IOException { return File.createTempFile(prefix, ".tmp"); }',
+    '  InputStream e(String path) throws IOException { return new FileInputStream(path); }',
+    '}',
+  ].join('\n'));
+  assert.deepStrictEqual(findings.map((f) => [f.rule, f.line, f.message.match(/\((\S+)\)/)[1]]), [
+    ['findsecbugs:PATH_TRAVERSAL_IN', 3, 'java/io/File.<init>(Ljava/io/File;Ljava/lang/String;)V'],
+    ['findsecbugs:PATH_TRAVERSAL_IN', 4, 'java/io/File.<init>(Ljava/lang/String;Ljava/lang/String;)V'],
+    ['findsecbugs:PATH_TRAVERSAL_IN', 5, 'java/nio/file/Paths.get(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;'],
+    ['findsecbugs:PATH_TRAVERSAL_IN', 6, 'java/io/File.createTempFile(Ljava/lang/String;Ljava/lang/String;)Ljava/io/File;'],
+    ['findsecbugs:PATH_TRAVERSAL_IN', 7, 'java/io/FileInputStream.<init>(Ljava/lang/String;)V'],
+  ]);
+  assert.match(findings[0].message, /reads a file whose location might be specified by user input$/);
+});
+
+test('PATH_TRAVERSAL_IN ignores constant names, URIs and File arguments', () => {
+  assert.deepStrictEqual(ruleLines([
+    '  static final String BASE = "/var/acme";',
+    '  File a(File dir) { return new File(dir, "marker"); }',
+    '  File b() { return new File(BASE + "/x", "y.txt"); }',
+    '  File c() throws IOException { return File.createTempFile("acme", ".tmp"); }',
+    '  Path d(java.net.URL u) throws Exception { return Paths.get(u.toURI()); }',
+    '  InputStream e(File f) throws IOException { try (InputStream in = new FileInputStream(f)) { return null; } }',
+    '  File f(java.net.URI uri) { return new File(uri); }',
+  ].join('\n')), []);
+});
+
+test('PATH_TRAVERSAL_OUT flags writers opened on a non-constant path name, and test code is scanned only for path traversal', () => {
+  const body = [
+    '  void w(String dir) throws IOException { try (Writer out = new FileWriter(dir + "/r.csv")) { out.write(1); } }',
+    '  Object h() { return org.apache.http.impl.client.HttpClients.createDefault(); }',
+  ].join('\n');
+  assert.deepStrictEqual(ruleLines(body), ['findsecbugs:PATH_TRAVERSAL_OUT@5', 'CQRules:ConnectionTimeoutMechanism@6']);
+  assert.deepStrictEqual(ruleLines(body, { test: true }), ['findsecbugs:PATH_TRAVERSAL_OUT@5']);
+});
+
+test('ConnectionTimeoutMechanism flags clients and connections without connect and socket timeouts in the file', () => {
+  assert.deepStrictEqual(ruleLines([
+    '  Object a() { return HttpClientBuilder.create().build(); }',
+    '  Object b(java.net.URL u) throws IOException { return u.openConnection(); }',
+  ].join('\n')), ['CQRules:ConnectionTimeoutMechanism@5', 'CQRules:ConnectionTimeoutMechanism@6']);
+  assert.deepStrictEqual(ruleLines([
+    '  Object a() { RequestConfig c = RequestConfig.custom().setConnectTimeout(5000).setSocketTimeout(5000).build();',
+    '    return HttpClientBuilder.create().setDefaultRequestConfig(c).build(); }',
+    '  Object b(java.net.URL u) throws IOException { java.net.URLConnection c = u.openConnection(); c.setConnectTimeout(1); c.setReadTimeout(1); return c; }',
+  ].join('\n')), []);
+});
+
+test('weak hashes, servlet paths and hardcoded /apps paths are reported with Cloud Manager\'s rule keys', () => {
+  assert.deepStrictEqual(ruleLines([
+    '  @org.osgi.service.component.annotations.Component(property = {"sling.servlet.paths=/bin/acme"})',
+    '  static class S {}',
+    '  static final String TYPE = "/apps/acme/components/page";',
+    '  byte[] h(byte[] v) throws Exception { return java.security.MessageDigest.getInstance("MD5").digest(v); }',
+    '  byte[] ok(byte[] v) throws Exception { return java.security.MessageDigest.getInstance("SHA-256").digest(v); }',
+    '  String rt = "acme/components/page";',
+  ].join('\n')), ['java:S4790@8', 'CQRules:CQBP-75@5', 'CQRules:CQBP-71@7']);
+  assert.deepStrictEqual(ruleLines('  String[] p = { ServletResolverConstants.SLING_SERVLET_PATHS + "=/bin/x" };'), ['CQRules:CQBP-75@5']);
+});
+
+function contentProject() {
+  const root = mkworkspace();
+  write(root, 'pom.xml', '<project><groupId>com.acme</groupId><artifactId>site</artifactId><version>1</version></project>');
+  write(root, 'ui.apps/pom.xml', '<project><parent><groupId>com.acme</groupId><artifactId>site</artifactId><version>1</version></parent><artifactId>site.ui.apps</artifactId></project>');
+  const apps = 'ui.apps/src/main/content/jcr_root';
+  const ns = 'xmlns:jcr="j" xmlns:cq="c" xmlns:sling="s"';
+  write(root, `${apps}/conf/global/settings/workflow/models/dam/update_asset/.content.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Page"><jcr:content jcr:primaryType="cq:PageContent"><flow jcr:primaryType="nt:unstructured">
+<thumbs jcr:primaryType="nt:unstructured" jcr:title="Thumbnails"><metaData jcr:primaryType="nt:unstructured" PROCESS="com.day.cq.dam.core.process.ThumbnailProcess"/></thumbs>
+<xmp jcr:primaryType="nt:unstructured" jcr:title="XMP"><metaData jcr:primaryType="nt:unstructured" PROCESS="com.day.cq.dam.core.process.XMPWritebackProcess"/></xmp>
+</flow></jcr:content></jcr:root>`);
+  write(root, `${apps}/apps/acme/components/text/_cq_editConfig.xml`, `<jcr:root ${ns} jcr:primaryType="cq:EditConfig"><cq:inplaceEditing jcr:primaryType="cq:InplaceEditingConfig"><config jcr:primaryType="nt:unstructured"><rtePlugins jcr:primaryType="nt:unstructured"/></config></cq:inplaceEditing></jcr:root>`);
+  write(root, `${apps}/apps/acme/config/.content.xml`, `<jcr:root ${ns} jcr:primaryType="sling:Folder"><com.acme.Foo/></jcr:root>`);
+  write(root, `${apps}/apps/acme/config/com.acme.Foo.cfg.json`, '{}');
+  write(root, `${apps}/apps/acme/config.author.dev/com.acme.Foo.cfg.json`, '{}');
+  write(root, `${apps}/apps/acme/config.qa/com.acme.Foo.cfg.json`, '{}');
+  write(root, `${apps}/apps/acme/config.dev.author/com.acme.Foo.cfg.json`, '{}');
+  write(root, `${apps}/apps/acme/install.dev/bundle.jar`, '');
+  write(root, `${apps}/apps/acme/templates/home/.content.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Template" jcr:title="Home"/>`);
+  write(root, `${apps}/apps/acme/components/list/.content.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Component" sling:resourceSuperType="foundation/components/parbase"/>`);
+  write(root, `${apps}/apps/acme/components/list/dialog.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Dialog"/>`);
+  write(root, `${apps}/apps/acme/components/teaser/.content.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Component" sling:resourceSuperType="core/wcm/components/teaser/v2/teaser"/>`);
+  write(root, `${apps}/apps/acme/components/teaser/dialog.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Dialog"/>`);
+  write(root, `${apps}/apps/acme/components/teaser/_cq_dialog/.content.xml`, `<jcr:root ${ns} jcr:primaryType="nt:unstructured"/>`);
+  write(root, `${apps}/_oak_index/acme.suggest-custom-1/.content.xml`, `<jcr:root ${ns} jcr:primaryType="oak:QueryIndexDefinition" type="lucene" async="[async]" reindex="{Boolean}false"/>`);
+  return root;
+}
+
+test('content packages: incompatible workflow steps, config/install nodes, run modes, templates, foundation components and Classic UI dialogs', () => {
+  const r = runPrecheck(contentProject());
+  const got = r.findings.filter((f) => f.jcrPath).map((f) => [f.rule, f.severity, f.jcrPath]);
+  assert.deepStrictEqual(got.sort(), [
+    ['CloudServiceIncompatibleWorkflowProcess', 'gate', '/conf/global/settings/workflow/models/dam/update_asset/jcr:content/flow/thumbs'],
+    ['ComponentWithOnlyClassicUIDialog', 'info', '/apps/acme/components/list'],
+    ['ConfigAndInstallShouldOnlyContainOsgiNodes', 'warn', '/apps/acme/components/text/cq:editConfig/cq:inplaceEditing/config'],
+    ['IndexReindexProperty', 'info', '/oak:index/acme.suggest-custom-1'],
+    ['LegacyFoundationComponentUsage', 'info', '/apps/acme/components/list'],
+    ['StaticTemplateUsage', 'info', '/apps/acme/templates/home'],
+    ['SupportedRunmode', 'info', '/apps/acme/config.dev.author'],
+    ['SupportedRunmode', 'info', '/apps/acme/config.qa'],
+    ['SupportedRunmode', 'info', '/apps/acme/install.dev'],
+  ]);
+  const wf = r.findings.find((f) => f.rule === 'CloudServiceIncompatibleWorkflowProcess');
+  assert.strictEqual(wf.message, 'The workflow process definition at /conf/global/settings/workflow/models/dam/update_asset/jcr:content/flow/thumbs [Thumbnails] uses a workflow process com.day.cq.dam.core.process.ThumbnailProcess which is not supported on AEM as a Cloud Service.');
+  assert.match(wf.fix, /Branch H[\s\S]*processing profile/);
+  assert.deepStrictEqual([wf.type, wf.cmSeverity], ['Bug', 'Blocker']);
+  assert.strictEqual(r.status, 'fail');
+});
+
+test('a predicted vulnerability alone fails the status, and the report labels the ratings as a local prediction', () => {
+  const root = mkworkspace();
+  write(root, 'pom.xml', pom());
+  write(root, 'src/main/java/a/Files.java', 'package a;\nimport java.io.File;\npublic class Files {\n  File f(String n) { return new File(n); }\n}\n');
+  write(root, 'src/test/java/a/FilesTest.java', 'package a;\nclass FilesTest {}\n');
+  const r = runPrecheck(root);
+  assert.strictEqual(r.status, 'fail');
+  assert.deepStrictEqual(r.predicted, { security: { rating: 'C', fails: true }, reliability: { rating: 'A', fails: false }, basis: 'local' });
+  const md = renderMarkdown(r);
+  assert.match(md, /## Local prediction\n[\s\S]*\| Security \| C \| below B \| \*\*predicted fail\*\* \|/);
+  assert.match(md, /Rules checked locally: [^\n]*`findsecbugs:PATH_TRAVERSAL_IN`/);
+  assert.match(md, /does not guarantee that the pipeline passes/);
+});
+
+test('build-excluded dot-files in an OSGi config folder are not non-OSGi children', () => {
+  const root = mkworkspace();
+  write(root, 'pom.xml', pom());
+  const dir = 'ui.config/src/main/content/jcr_root/apps/acme/osgiconfig/config';
+  write(root, `${dir}/com.acme.Foo.cfg.json`, '{}');
+  write(root, `${dir}/.DS_Store`, '');
+  write(root, `${dir}/.svn/entries`, '');
+  assert.deepStrictEqual(rules(runPrecheck(root)).filter((r) => r === 'ConfigAndInstallShouldOnlyContainOsgiNodes'), []);
+  write(root, `${dir}/notes.txt`, 'x');
+  assert.deepStrictEqual(rules(runPrecheck(root)).filter((r) => r === 'ConfigAndInstallShouldOnlyContainOsgiNodes'), ['ConfigAndInstallShouldOnlyContainOsgiNodes']);
+});
+
+test('a baseline written before a rule was checked lists that rule\'s findings as inherited, not new', () => {
+  const { readinessBaseline, applyBaseline } = require('./cm-quality-precheck.js');
+  const root = mkworkspace();
+  write(root, 'pom.xml', pom());
+  write(root, 'src/test/java/a/T.java', 'package a;\nclass T {}\n');
+  write(root, 'src/main/java/a/F.java', 'package a;\nimport java.io.File;\npublic class F {\n  File f(String n) { return new File(n); }\n}\n');
+  const legacy = { generatedAt: 'then', status: 'unverified', findings: [] };
+  const old = applyBaseline(runPrecheck(root), legacy);
+  assert.notStrictEqual(old.status, 'fail');
+  assert.match(old.warnings.join('\n'), /Regenerate the runbook/);
+
+  const current = readinessBaseline(runPrecheck(mkworkspace()));
+  assert.ok(current.rules.includes('findsecbugs:PATH_TRAVERSAL_IN'));
+  assert.strictEqual(applyBaseline(runPrecheck(root), current).status, 'fail');
 });
