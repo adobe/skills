@@ -38,7 +38,7 @@ that needs one and finds none stops and names the step that writes it (the sizin
 |---|---|---|---|
 | `stardust/replica/sizing.json` | the measured cap model (`containerMaxWidth`, `probeWidth`, `shellMaxWidth`, `caps[]`, `modules[]`, `capRegister`, `capProvenance`) and replica's `target` breakpoints | `cap-probe.mjs --write-sizing` (extract, replica); replica (`target`) | `cap-probe` compare, `gate-all --wide`, `qa-gate`, `breakpoint-lint`, deploy Step 3 |
 | `stardust/direction.json` (per variant `stardust/candidates/<id>/direction.json`) | `divergence`, `iaPriorities[]`, `motion.register` + `motion.registerRationale`, `capOverrides[]` | `direct`; `prototype` adds `divergence.anti_toolbox_hits` and folds back `iaPriorities[]` | `prototype`, `uplift`, `migrate` (inversions) |
-| `stardust/migration.json` | `canon`, `modules[]`, `widgets[]`, `colorReservations[]`, `metadata` (incl. `keyFacts[]`) | `extract --prep` (module candidates), `direct --prep`, `prototype --prep` (`canon`) | `migrate`, `prepare-migration`, deploy (`keyFacts`) |
+| `stardust/migration.json` | `canon`, `modules[]`, `widgets[]`, `colorReservations[]`, `metadata` (incl. `keyFacts[]`) | `extract --prep` (module candidates), `direct --prep`, `prototype --prep` (`canon`), reskin's `canon-from-reskin.mjs` (`canon`, `modules`) | `migrate`, `prepare-migration`, deploy (`keyFacts`) |
 
 In `stardust/migration.json`:
 

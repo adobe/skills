@@ -14,10 +14,10 @@
  *         (its merged :root or any rule), in a style attribute of the canon markup, or one of
  *         stream-render's MARKUP_VARS; WARN for undefined ones read only with a fallback
  *   FAIL  DESIGN.json source.kind is "donor" (written by the bridge, not by direct)
- *   FAIL  DESIGN.json extensions.canon.files match the canon files on disk (no hand edit, no overwrite)
+ *   FAIL  stardust/migration.json canon.files match the canon files on disk (no hand edit, no overwrite)
  *   FAIL  direction.md carries an "## Active" direction
  *   FAIL  dynamic-features.md exists and every feature row has a disposition
- *   FAIL  every module a typed page's mapping uses has a canon skeleton (DESIGN.json extensions.modules)
+ *   FAIL  every module a typed page's mapping uses has a canon skeleton (stardust/migration.json modules)
  *   FAIL  no agent approval outside hands-off (approvedBy hands-off/autopilot/agent needs state.handsOff and "hands-off")
  *   FAIL  the reskin predicate: each type's archetype is gated in reskin/ledger.json (reskin-ledger.mjs) —
  *         its deployed evidence's codeStamp still the project's code (deployed-gate stamp) —
@@ -156,15 +156,18 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
   else ok('canon', `${dir}/canon/canon.css opens with :root`);
 
   const design = json('DESIGN.json');
+  const migration = json(`${dir}/migration.json`);
   if (!design) fail('design', `DESIGN.json ${design === undefined ? 'is missing' : 'is not valid JSON'} — run canon-from-reskin.mjs`);
   else {
     if (design.source?.kind === 'donor') ok('design', 'DESIGN.json is donor-sourced');
     else fail('design', `DESIGN.json source.kind is ${design.source?.kind ? `"${design.source.kind}"` : 'unset'} — something other than the bridge wrote it (direct / extract --prep?); re-run canon-from-reskin.mjs --force`);
-    const files = design.extensions?.canon?.files;
-    if (!files) fail('canon-record', 'DESIGN.json has no extensions.canon.files');
+  }
+  {
+    const files = migration?.canon?.files;
+    if (!files) fail('canon-record', `${dir}/migration.json has no canon.files — run canon-from-reskin.mjs`);
     else {
       const drift = Object.entries(files).filter(([, f]) => { const s = read(f.path); return s == null || sha(s) !== f.sha; }).map(([k]) => k);
-      if (drift.length) fail('canon-record', `canon file(s) differ from DESIGN.json: ${drift.join(', ')} — re-run canon-from-reskin.mjs --force`);
+      if (drift.length) fail('canon-record', `canon file(s) differ from migration.json: ${drift.join(', ')} — re-run canon-from-reskin.mjs --force`);
       else ok('canon-record', `${Object.keys(files).length} canon file(s) match`);
     }
   }
@@ -174,8 +177,8 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
   // siblings without it; with a fallback it is a WARN (the sibling takes the literal, not the donor value).
   if (css != null && /^\s*:root\s*\{/.test(css.replace(/\/\*[\s\S]*?\*\//g, ''))) {
     const markup = [
-      ...Object.entries(design?.extensions?.canon?.files || {}).filter(([k]) => k !== 'css').map(([, f]) => f?.path),
-      ...(design?.extensions?.modules || []).map((m) => m.canonicalRendering?.path),
+      ...Object.entries(migration?.canon?.files || {}).filter(([k]) => k !== 'css').map(([, f]) => f?.path),
+      ...(migration?.modules || []).map((m) => m.canonicalRendering?.path),
     ].filter(Boolean).map((p) => read(p)).filter((s) => s != null);
     const { missing: undef, soft } = canonTokenGaps(css, markup);
     if (undef.length) fail('canon-tokens', `${dir}/canon/canon.css reads ${undef.length} custom propert${undef.length === 1 ? 'y' : 'ies'} defined nowhere, without a fallback: ${undef.join(', ')} — re-run canon-from-reskin.mjs --force (it merges every :root block of the archetype into canon.css's :root)`);
@@ -206,8 +209,8 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
 
   // Every module a typed page's mapping uses needs a canon skeleton, or migrate has nothing to render it with.
   const mapping = json(`${dir}/reskin/mapping.json`);
-  if (mapping && design) {
-    const canonMods = new Set((design.extensions?.modules || []).filter((m) => m.canonicalRendering?.path && read(m.canonicalRendering.path) != null).map((m) => m.id));
+  if (mapping && migration) {
+    const canonMods = new Set((migration.modules || []).filter((m) => m.canonicalRendering?.path && read(m.canonicalRendering.path) != null).map((m) => m.id));
     const typed = new Set(state.pages.filter((p) => p.type).map((p) => p.slug));
     const used = new Map();
     for (const [ps, pm] of Object.entries(mapping.pages || {})) {
