@@ -324,6 +324,33 @@ check('media-band overlay: a scrim over the whole image, the text on it with no 
   assert.deepEqual(checkMapping({ pages: { t: { slots: { s01: { layout: 'media-band overlay' } } } } }), []);
   assert.match(checkMapping({ pages: { t: { slots: { s01: { layout: 'stack overlay' } } } } }).join('; '), /overlay needs media-band/);
 });
+check('a slot the source centers (capture align center) centers its text and its narrow panel; a slot without align keeps the type token', () => {
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Centered' }, { kind: 'paragraph', text: 'Copy' }];
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered, align: 'center' }, { slot: 's02', ordered }] }, tokens, mapping: { pages: { t: { slots: {} } } }, now: 'x' });
+  assert.match(html, /<section class="band layout-stack width-narrow align-center" data-slot="s01">/);
+  assert.match(html, /<section class="band layout-stack width-narrow" data-slot="s02">/);
+  assert.match(html, /\.site-main \.align-center :is\(\.flow, \.heading\) \{ text-align: center; \}/);
+  assert.match(html, /\.site-main \.align-center\.width-narrow \.panel \{ margin-inline: auto; \}/);
+});
+check('checkMapping refuses media-band without overlay when the source text sits bare on the image (capture backdrop)', () => {
+  const h = { kind: 'heading', level: 'h2', text: 'H' };
+  const im = (backdrop) => ({ kind: 'image', currentSrc: 'https://x.test/b.jpg', alt: '', ...(backdrop ? { backdrop } : {}) });
+  const models = { t: { sections: [{ slot: 's01', ordered: [im('bare'), h] }, { slot: 's02', ordered: [im('panel'), h] }, { slot: 's03', ordered: [im('bare'), h] }, { slot: 's04', ordered: [im(), h] }] } };
+  const errs = checkMapping({ pages: { t: { slots: { s01: { layout: 'media-band', tone: 'light' }, s02: { layout: 'media-band' }, s03: { layout: 'media-band overlay' }, s04: { layout: 'media-band' } } } } }, { models });
+  assert.deepEqual(errs, ['pages.t.slots.s01: layout media-band, but the source\'s text sits bare on its image (capture backdrop) — add overlay: media-band overlay']);
+});
+check('media-band whose source image does not bleed (capture bleed false): the image sits in the panel at its source height, the band around it', () => {
+  const ordered = (bleed) => [{ kind: 'image', currentSrc: 'https://x.test/b.jpg', alt: 'B', backdrop: 'bare', bleed, height: 389 }, { kind: 'paragraph', text: 'Want more?' }];
+  const { html } = one(ordered(false), { layout: 'media-band overlay', width: 'wide' });
+  assert.match(html, /<section class="band layout-media-band layout-overlay width-wide" style="--media-height: 389px" data-slot="s01">\s*<div class="container"><div class="panel media-contained"><img class="band-img"[^>]*><div class="flow"/);
+  assert.match(html, /\.site-main section\.layout-media-band \.panel\.media-contained \{ max-width: none; overflow: hidden; border-radius: [^;]+; background: transparent; padding: 40px; display: flex; flex-direction: column; justify-content: center; \}/);
+  assert.match(html, /@media \(min-width: 900px\) \{ \.site-main section\.layout-media-band \.panel\.media-contained \{ min-height: var\(--media-height\); \} \}/);
+  assert.match(html, /\.site-main \.media-contained > \.flow \{ position: relative; z-index: 1; \}/);
+  assert.match(html, /\.site-main \.layout-overlay:has\(\.media-contained\)::after \{ content: none; \}/);
+  assert.match(html, /\.site-main \.layout-overlay \.media-contained::after \{ content: ''; position: absolute; inset: 0; background: [^;]+; \}/);
+  assert.match(html, /\.site-main section\.layout-media-band:not\(\.layout-overlay\) \.media-contained > \.flow \{ background: [^;]+; border-radius: [^;]+; padding: 40px; \}/);
+  assert.match(one(ordered(true), { layout: 'media-band overlay', width: 'wide' }).html, /<section class="band layout-media-band layout-overlay width-wide" data-slot="s01">\s*<img class="band-img"/);
+});
 check('split: the image takes the side the source gives it; checkMapping refuses split when the source image is not beside its text', () => {
   const img = (side) => ({ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', ...(side !== undefined ? { side } : {}) });
   const left = one([img('left'), { kind: 'paragraph', text: 'Copy' }], { layout: 'split' }).html;
