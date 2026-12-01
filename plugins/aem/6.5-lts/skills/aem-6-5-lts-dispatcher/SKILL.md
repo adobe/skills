@@ -37,4 +37,4 @@ Route user requests to the appropriate specialist skill based on intent.
 
 ## MCP Tool Contract
 
-This plugin does not provide an AMS Dispatcher MCP. Dispatcher tool checks cover the publish layer only; do not use them as Author-tier operations. For 6.5 LTS/AMS, limit work to explanation and static review unless an approved tool is explicitly configured; report each unavailable tool-dependent check as NOT VERIFIED and never fabricate tool output. This entrypoint's MCP gates govern every linked specialist; do not follow a specialist guide to invoke an unavailable tool or claim runtime verification.
+This plugin does not provide an AMS Dispatcher MCP. Dispatcher MCP checks report publish-layer evidence only; do not present them as Author-tier verification. For 6.5 LTS/AMS, limit work to explanation and static review unless an approved tool is explicitly configured; report each unavailable tool-dependent check as NOT VERIFIED and never fabricate tool output. This entrypoint's MCP gates govern every linked specialist; do not follow a specialist guide to invoke an unavailable tool or claim runtime verification.
