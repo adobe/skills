@@ -9,8 +9,14 @@ const { spawnSync } = require('child_process');
 
 const { runPrecheck, scanJavaBlockers, scanJavaRules, parseJacocoXml, renderMarkdown } = require('./cm-quality-precheck.js');
 
-function mkworkspace() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'cm-precheck-test-'));
+// A valid .cloudmanager/java-version, so each test sees only the findings it is about.
+function mkworkspace({ javaVersion = '21' } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-precheck-test-'));
+  if (javaVersion != null) {
+    fs.mkdirSync(path.join(root, '.cloudmanager'));
+    fs.writeFileSync(path.join(root, '.cloudmanager', 'java-version'), `${javaVersion}\n`);
+  }
+  return root;
 }
 function write(root, rel, content) {
   const full = path.join(root, rel);
@@ -153,10 +159,10 @@ test('S2095 flags a local executor that is never closed once the build JDK (19+)
 });
 
 test('runPrecheck checks executors with the JDK from .cloudmanager/java-version', () => {
-  const root = mkworkspace();
+  const root = mkworkspace({ javaVersion: null });
   write(root, 'pom.xml', pom());
   write(root, 'src/main/java/a/Sync.java', 'package a;\nimport java.util.concurrent.*;\nclass Sync { void run(Runnable r) { ExecutorService e = Executors.newFixedThreadPool(2); e.submit(r); } }');
-  assert.deepStrictEqual(rules(runPrecheck(root), 'gate'), []);
+  assert.deepStrictEqual(rules(runPrecheck(root), 'gate'), ['cm-java-version-missing']);
   write(root, '.cloudmanager/java-version', '21\n');
   assert.deepStrictEqual(rules(runPrecheck(root), 'gate'), ['java:S2095']);
 });
@@ -394,18 +400,6 @@ test('ConnectionTimeoutMechanism flags clients and connections without connect a
   ].join('\n')), []);
 });
 
-test('weak hashes, servlet paths and hardcoded /apps paths are reported with Cloud Manager\'s rule keys', () => {
-  assert.deepStrictEqual(ruleLines([
-    '  @org.osgi.service.component.annotations.Component(property = {"sling.servlet.paths=/bin/acme"})',
-    '  static class S {}',
-    '  static final String TYPE = "/apps/acme/components/page";',
-    '  byte[] h(byte[] v) throws Exception { return java.security.MessageDigest.getInstance("MD5").digest(v); }',
-    '  byte[] ok(byte[] v) throws Exception { return java.security.MessageDigest.getInstance("SHA-256").digest(v); }',
-    '  String rt = "acme/components/page";',
-  ].join('\n')), ['java:S4790@8', 'CQRules:CQBP-75@5', 'CQRules:CQBP-71@7']);
-  assert.deepStrictEqual(ruleLines('  String[] p = { ServletResolverConstants.SLING_SERVLET_PATHS + "=/bin/x" };'), ['CQRules:CQBP-75@5']);
-});
-
 function contentProject() {
   const root = mkworkspace();
   write(root, 'pom.xml', '<project><groupId>com.acme</groupId><artifactId>site</artifactId><version>1</version></project>');
@@ -419,33 +413,15 @@ function contentProject() {
   write(root, `${apps}/apps/acme/components/text/_cq_editConfig.xml`, `<jcr:root ${ns} jcr:primaryType="cq:EditConfig"><cq:inplaceEditing jcr:primaryType="cq:InplaceEditingConfig"><config jcr:primaryType="nt:unstructured"><rtePlugins jcr:primaryType="nt:unstructured"/></config></cq:inplaceEditing></jcr:root>`);
   write(root, `${apps}/apps/acme/config/.content.xml`, `<jcr:root ${ns} jcr:primaryType="sling:Folder"><com.acme.Foo/></jcr:root>`);
   write(root, `${apps}/apps/acme/config/com.acme.Foo.cfg.json`, '{}');
-  write(root, `${apps}/apps/acme/config.author.dev/com.acme.Foo.cfg.json`, '{}');
-  write(root, `${apps}/apps/acme/config.qa/com.acme.Foo.cfg.json`, '{}');
-  write(root, `${apps}/apps/acme/config.dev.author/com.acme.Foo.cfg.json`, '{}');
-  write(root, `${apps}/apps/acme/install.dev/bundle.jar`, '');
-  write(root, `${apps}/apps/acme/templates/home/.content.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Template" jcr:title="Home"/>`);
-  write(root, `${apps}/apps/acme/components/list/.content.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Component" sling:resourceSuperType="foundation/components/parbase"/>`);
-  write(root, `${apps}/apps/acme/components/list/dialog.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Dialog"/>`);
-  write(root, `${apps}/apps/acme/components/teaser/.content.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Component" sling:resourceSuperType="core/wcm/components/teaser/v2/teaser"/>`);
-  write(root, `${apps}/apps/acme/components/teaser/dialog.xml`, `<jcr:root ${ns} jcr:primaryType="cq:Dialog"/>`);
-  write(root, `${apps}/apps/acme/components/teaser/_cq_dialog/.content.xml`, `<jcr:root ${ns} jcr:primaryType="nt:unstructured"/>`);
-  write(root, `${apps}/_oak_index/acme.suggest-custom-1/.content.xml`, `<jcr:root ${ns} jcr:primaryType="oak:QueryIndexDefinition" type="lucene" async="[async]" reindex="{Boolean}false"/>`);
   return root;
 }
 
-test('content packages: incompatible workflow steps, config/install nodes, run modes, templates, foundation components and Classic UI dialogs', () => {
+test('content packages: incompatible workflow steps and non-OSGi config/install nodes', () => {
   const r = runPrecheck(contentProject());
   const got = r.findings.filter((f) => f.jcrPath).map((f) => [f.rule, f.severity, f.jcrPath]);
   assert.deepStrictEqual(got.sort(), [
     ['CloudServiceIncompatibleWorkflowProcess', 'gate', '/conf/global/settings/workflow/models/dam/update_asset/jcr:content/flow/thumbs'],
-    ['ComponentWithOnlyClassicUIDialog', 'info', '/apps/acme/components/list'],
     ['ConfigAndInstallShouldOnlyContainOsgiNodes', 'warn', '/apps/acme/components/text/cq:editConfig/cq:inplaceEditing/config'],
-    ['IndexReindexProperty', 'info', '/oak:index/acme.suggest-custom-1'],
-    ['LegacyFoundationComponentUsage', 'info', '/apps/acme/components/list'],
-    ['StaticTemplateUsage', 'info', '/apps/acme/templates/home'],
-    ['SupportedRunmode', 'info', '/apps/acme/config.dev.author'],
-    ['SupportedRunmode', 'info', '/apps/acme/config.qa'],
-    ['SupportedRunmode', 'info', '/apps/acme/install.dev'],
   ]);
   const wf = r.findings.find((f) => f.rule === 'CloudServiceIncompatibleWorkflowProcess');
   assert.strictEqual(wf.message, 'The workflow process definition at /conf/global/settings/workflow/models/dam/update_asset/jcr:content/flow/thumbs [Thumbnails] uses a workflow process com.day.cq.dam.core.process.ThumbnailProcess which is not supported on AEM as a Cloud Service.');
@@ -494,4 +470,35 @@ test('a baseline written before a rule was checked lists that rule\'s findings a
   const current = readinessBaseline(runPrecheck(mkworkspace()));
   assert.ok(current.rules.includes('findsecbugs:PATH_TRAVERSAL_IN'));
   assert.strictEqual(applyBaseline(runPrecheck(root), current).status, 'fail');
+});
+
+test('.cloudmanager/java-version: missing, ignored, JDK 8 or older than the compiler target are pre-flight gate failures', () => {
+  const javaFindings = (javaVersion, release) => {
+    const root = mkworkspace({ javaVersion });
+    write(root, 'pom.xml', pom({ properties: release ? `<maven.compiler.release>${release}</maven.compiler.release>` : '' }));
+    return runPrecheck(root).findings.filter((f) => f.rule.startsWith('cm-java-version')).map((f) => [f.rule, f.severity]);
+  };
+  assert.deepStrictEqual(javaFindings(null, 21), [['cm-java-version-missing', 'gate']]);
+  assert.deepStrictEqual(javaFindings('1.8', 11), [['cm-java-version-invalid', 'gate']]);
+  assert.deepStrictEqual(javaFindings('8', null), [['cm-java-version-invalid', 'gate']]);
+  assert.deepStrictEqual(javaFindings('17', 21), [['cm-java-version-invalid', 'gate']]);
+  assert.deepStrictEqual(javaFindings('21', 17), []);
+  assert.deepStrictEqual(javaFindings('25', 21), []);
+  const { TOOLING_RULES } = require('./cm-quality-precheck.js');
+  assert.ok(TOOLING_RULES.has('cm-java-version-missing') && TOOLING_RULES.has('cm-java-version-invalid'));
+});
+
+test('private or plain-HTTP Maven repositories need a Cloud Manager server entry with a secret, not a committed password', () => {
+  const repo = (id, url) => `<repository><id>${id}</id><url>${url}</url></repository>`;
+  const root = mkworkspace();
+  write(root, 'pom.xml', `<project><artifactId>core</artifactId><repositories>${repo('adobe-public', 'https://repo.adobe.com/nexus/content/groups/public/')}${repo('acme-nexus', 'https://nexus.acme.example/repository/maven-releases/')}${repo('legacy', 'http://maven.acme.example/repo')}</repositories></project>`);
+  const repoFindings = () => runPrecheck(root).findings.filter((f) => f.rule === 'cm-maven-repository').map((f) => f.message.match(/`([^`]+)`/)[1]);
+  assert.deepStrictEqual(repoFindings(), ['acme-nexus', 'legacy']);
+
+  write(root, '.cloudmanager/maven/settings.xml', '<settings><servers><server><id>acme-nexus</id><username>cm</username><password>${env.CUSTOM_ACME_NEXUS_PASSWORD}</password></server></servers></settings>');
+  assert.deepStrictEqual(repoFindings(), ['legacy']);
+
+  write(root, '.cloudmanager/maven/settings.xml', '<settings><servers><server><id>acme-nexus</id><password>s3cret</password></server></servers></settings>');
+  assert.deepStrictEqual(repoFindings(), ['legacy', 'acme-nexus']);
+  assert.match(runPrecheck(root).findings.find((f) => /literal password/.test(f.message)).fix, /rotate/);
 });

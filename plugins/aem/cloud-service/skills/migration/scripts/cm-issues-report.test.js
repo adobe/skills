@@ -27,6 +27,7 @@ function mkproject() {
     fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     fs.writeFileSync(path.join(root, rel), content, 'utf8');
   };
+  write('.cloudmanager/java-version', '21\n');
   write('pom.xml', '<project><modelVersion>4.0.0</modelVersion><artifactId>site</artifactId></project>');
   write('core/pom.xml', '<project><modelVersion>4.0.0</modelVersion><artifactId>core</artifactId></project>');
   write(SERVICE, 'package com.example.core;\npublic class ExportService {}\n');
@@ -222,7 +223,7 @@ test('the anonymized export has Cloud Manager\'s exact 11 columns, CRLF rows and
 
 test('a real-format export is compared with the local scan: matches, detection gaps, Cloud Manager-only rules, third-party and missing files', () => {
   const r = runPrecheck(AEM_PROJECT, { cmIssues: AEM_REPORT });
-  assert.deepStrictEqual(r.comparison.summary, { cm: 26, local: 20, matched: 19, missed: 1, notCheckedLocally: 2, thirdParty: 3, notInWorkspace: 1, localOnly: 1 });
+  assert.deepStrictEqual(r.comparison.summary, { cm: 26, local: 11, matched: 10, missed: 1, notCheckedLocally: 11, thirdParty: 3, notInWorkspace: 1, localOnly: 1 });
   assert.deepStrictEqual(r.comparison.gaps.map((f) => [f.rule, f.file, f.line]),
     [['CQRules:ConnectionTimeoutMechanism', 'core/src/main/java/com/acme/site/core/integrations/LegacyFeedClient.java', 13]]);
   assert.deepStrictEqual(r.comparison.localOnly.map((f) => [f.rule, f.file]),
@@ -239,11 +240,14 @@ test('a real-format export is compared with the local scan: matches, detection g
   assert.deepStrictEqual(byRule['CloudServiceIncompatibleWorkflowProcess'].remediation, { route: 'branch', branch: 'H', ref: 'references/asset-workflow/flow.md' });
   assert.strictEqual(byRule['IndexReindexProperty'].remediation.branch, 'F');
   assert.strictEqual(byRule['java:S2259'].checkedLocally, false);
+  assert.deepStrictEqual(byRule['java:S2259'].remediation.route, 'fix');
 
   const md = renderMarkdown(r);
   assert.match(md, /## Local prediction\n/);
   assert.match(md, /## Cloud Manager scan report — actual results of one pipeline run/);
-  assert.match(md, /## Local prediction vs Cloud Manager[\s\S]*predicted \*\*19 of 26\*\*/);
+  assert.match(md, /## Local prediction vs Cloud Manager[\s\S]*predicted \*\*10 of 26\*\*/);
+  assert.match(md, /Rules only Cloud Manager checks: `java:S2259` × 1, `LegacyFoundationComponentUsage` × 1, /);
+  assert.match(md, /### Critical and Major code smells — Maintainability[^\n]*\n\n- \*\*CQRules:CQBP-75\*\*/);
   assert.match(md, /### Detection gaps\n[\s\S]*LegacyFeedClient\.java:13/);
   assert.match(md, /3 issues are in packages or libraries the project embeds but does not build \(third-party\)/);
   assert.match(md, /\| `StaticTemplateUsage` \| Code Smell \| Minor \| 1 \| third-party dependency, manual \|/);
@@ -265,10 +269,8 @@ test('the --csv export of the anonymized project uses the canonical format and p
     ['CM-Sonar-Build:core/src/main/java/com/acme/site/core/assets/RenditionExtractor.java', '16', 'Vulnerability', 'Major', 'core/src/main/java/com/acme/site/core/assets/RenditionExtractor.java'],
     ['CM-Sonar-Build:core/src/test/java/com/acme/site/core/assets/RenditionExtractorTest.java', '17', 'Vulnerability', 'Major', 'core/src/test/java/com/acme/site/core/assets/RenditionExtractorTest.java'],
   ]);
-  assert.deepStrictEqual(pick('SupportedRunmode').map((c) => c.slice(0, 4)), [
-    ['com.acme.site:acme-site.ui.config:1.0.0-SNAPSHOT', '0', 'Code Smell', 'Minor'],
-    ['com.acme.site:acme-site.ui.config:1.0.0-SNAPSHOT', '0', 'Code Smell', 'Minor'],
-  ]);
+  assert.deepStrictEqual(pick('CloudServiceIncompatibleWorkflowProcess').map((c) => c.slice(0, 4)),
+    Array(3).fill(['com.acme.site:acme-site.ui.content:1.0.0-SNAPSHOT', '0', 'Bug', 'Blocker']));
   // Read back as if it were an export: every row pairs with the local finding it came from.
   const root = fs.realpathSync(AEM_PROJECT);
   const local = runPrecheck(root).findings;
@@ -283,4 +285,20 @@ test('third-party marking needs both the group and the artifact to be foreign; r
   assert.strictEqual(repositoryPathIn("Index definition detected at /oak:index/acme.x-custom-1. 'reindex' property is not allowed"), '/oak:index/acme.x-custom-1');
   assert.strictEqual(repositoryPathIn("Filter root '/etc/acs-commons/redirect-maps/default' uses 'replace' mode under /etc, which should be avoided."), '/etc/acs-commons/redirect-maps/default');
   assert.strictEqual(repositoryPathIn('The OSGi installer path /apps/acme/osgiconfig/config.author.sdk uses a runmode sdk'), '/apps/acme/osgiconfig/config.author.sdk');
+});
+
+test('Critical and Major issues only Cloud Manager reports get a fix recipe, and weighty code smells are listed with it', () => {
+  const { findings } = readCmIssues(csv(
+    row({ type: 'Code Smell', severity: 'Critical', rule: 'java:S1948', issue: 'Make "resolverFactory" transient or serializable.' }),
+    row({ type: 'Code Smell', severity: 'Critical', rule: 'AEM Rules:AEM-7', issue: 'Session should be logged out in finally block.' }),
+    row({ type: 'Bug', severity: 'Major', rule: 'java:S2259', issue: 'A "NullPointerException" could be thrown; "page" is nullable here.' }),
+    row({ type: 'Bug', severity: 'Major', rule: 'findbugs:IS2_INCONSISTENT_SYNC', issue: 'Inconsistent synchronization of a.B.config.' }),
+  ), mkproject());
+  assert.match(findings[0].fix, /transient/);
+  assert.match(findings[1].fix, /try-with-resources/);
+  assert.match(findings[2].fix, /null check/);
+  assert.match(findings[3].fix, /synchronized on the same lock/);
+  const md = renderCmScanSection({ ...readCmIssues(csv(row()), mkproject()).scan, file: 'x.csv' }, findings).join('\n');
+  assert.match(md, /### Critical and Major code smells — Maintainability[\s\S]*\*\*java:S1948\*\*[\s\S]*Remediation: fix recipe/);
+  assert.match(md, /### Lowers a rating without failing it\n\n[\s\S]*\*\*java:S2259\*\*/);
 });

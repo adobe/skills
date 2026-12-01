@@ -8,8 +8,6 @@
  *     a workflow model step whose PROCESS Adobe's wf-migrator removes.
  *   - ConfigAndInstallShouldOnlyContainOsgiNodes (Bug, Major): a `config` or
  *     `install` node under /apps with other children than OSGi configurations.
- *   - SupportedRunmode, StaticTemplateUsage, LegacyFoundationComponentUsage,
- *     ComponentWithOnlyClassicUIDialog (Code Smell, Minor).
  *
  * Each finding carries the repository path (`jcrPath`) Cloud Manager names in
  * its message, so a local run can be paired with a real export.
@@ -54,8 +52,6 @@ const WF_CATEGORIES = {
 };
 const INCOMPATIBLE_PROCESS = new Map(Object.values(WF_CATEGORIES).flatMap(([why, classes]) => classes.map((c) => [c, why])));
 
-const RUNMODE_SERVICES = new Set(['author', 'publish']);
-const RUNMODE_ENVIRONMENTS = new Set(['dev', 'stage', 'prod', 'rde']);
 const OSGI_DIR = /^(config|install)(?:\.(.+))?$/;
 const OSGI_FILE = /\.(?:config|cfg|cfg\.json|json|jar|xml)$/;
 // Only these trees hold code and configuration that the checks below apply to; /content is skipped for speed.
@@ -184,61 +180,6 @@ function checkConfigAndInstall(root, nodes, dirs, at) {
   return findings;
 }
 
-const RUNMODE_FIX = fixFor('SupportedRunmode');
-
-function checkRunmodes(root, dirs) {
-  const findings = [];
-  for (const dir of dirs) {
-    const p = repositoryPath(dir);
-    const m = OSGI_DIR.exec(path.basename(dir));
-    if (!p || !p.startsWith('/apps/') || !m || !m[2]) continue;
-    const tokens = m[2].split('.');
-    const install = m[1] === 'install';
-    const known = (t) => RUNMODE_SERVICES.has(t) || (!install && RUNMODE_ENVIRONMENTS.has(t));
-    const base = { rule: 'SupportedRunmode', file: rel(root, dir), line: null, jcrPath: p, fix: RUNMODE_FIX };
-    const unknown = tokens.filter((t) => !known(t));
-    for (const t of unknown) findings.push({ ...base, message: `The OSGi installer path ${p} uses a runmode ${t} that is not supported on AEM as a Cloud Service.` });
-    if (unknown.length) continue;
-    const valid = install
-      ? tokens.length === 1
-      : tokens.length === 1 || (tokens.length === 2 && RUNMODE_SERVICES.has(tokens[0]) && RUNMODE_ENVIRONMENTS.has(tokens[1]));
-    if (!valid) findings.push({ ...base, message: `The OSGi installer path ${p} combines the run modes ${tokens.join('.')} in a way AEM as a Cloud Service does not support: use <service>.<environment>.` });
-  }
-  return findings;
-}
-
-function checkComponentsAndTemplates(nodes, at) {
-  const findings = [];
-  for (const n of nodes) {
-    if (!n.path.startsWith('/apps/')) continue;
-    const type = typeOf(n);
-    if (type === 'cq:Template') {
-      findings.push({ rule: 'StaticTemplateUsage', ...at(n), jcrPath: n.path,
-        message: `${n.path} is a Static Template under /apps. The use of Editable Templates is recommended.`,
-        fix: fixFor('StaticTemplateUsage') });
-    }
-    if (type !== 'cq:Component') continue;
-    const superType = vaultValue(n.attrs['sling:resourceSuperType']);
-    if (superType && /^(?:\/libs\/)?foundation\/components\//.test(superType)) {
-      const legacy = superType.replace(/^\/libs\//, '');
-      findings.push({ rule: 'LegacyFoundationComponentUsage', ...at(n), jcrPath: n.path,
-        message: `The component ${n.path} extends the legacy foundation component ${legacy}.`,
-        fix: fixFor('LegacyFoundationComponentUsage') });
-    }
-    const dir = path.basename(n.file) === '.content.xml' && n.path === repositoryPath(n.file) ? path.dirname(n.file) : null;
-    const has = (name, encoded) => n.children.some((c) => c.name === name)
-      || Boolean(dir && [encoded, `${encoded}.xml`].some((e) => fs.existsSync(path.join(dir, e))));
-    for (const [classic, touch, what] of [['dialog', 'cq:dialog', 'dialog'], ['design_dialog', 'cq:design_dialog', 'design dialog']]) {
-      if (has(classic, classic) && !has(touch, `_${touch.replace(':', '_')}`)) {
-        findings.push({ rule: 'ComponentWithOnlyClassicUIDialog', ...at(n), jcrPath: n.path,
-          message: `Component ${n.path} has a Classic UI ${what}, but no corresponding Touch UI ${what}.`,
-          fix: fixFor('ComponentWithOnlyClassicUIDialog') });
-      }
-    }
-  }
-  return findings;
-}
-
 /**
  * Package-level checks over `files` (every file under a `jcr_root` of the project). Severity, type and
  * Cloud Manager severity are added by the caller from `CM_RULES`.
@@ -253,8 +194,6 @@ function checkContentRules(root, files) {
   return [
     ...checkWorkflowProcesses(nodes, at),
     ...checkConfigAndInstall(root, nodes, dirs, at),
-    ...checkRunmodes(root, dirs),
-    ...checkComponentsAndTemplates(nodes, at),
   ];
 }
 

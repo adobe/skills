@@ -1737,6 +1737,7 @@ test('inputStream: rendered runbook + cache stay workspace-relative and carry si
 
 test('the runbook carries a Cloud Manager readiness baseline: pre-flight before patterns, cached for Step 6', async () => {
   const root = mkworkspace();
+  write(root, '.cloudmanager/java-version', '21\n');
   write(root, 'pom.xml', '<project><artifactId>x</artifactId><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration><argLine>-Xmx1g</argLine></configuration></plugin></plugins></build></project>');
   const gathered = await gatherFindings({
     workspaceRoot: root,

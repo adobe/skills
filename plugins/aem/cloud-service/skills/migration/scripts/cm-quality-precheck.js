@@ -76,7 +76,7 @@ const { collapsible } = require('./md-collapse.js');
 const { isHiddenDir } = require('./workspace-ignore.js');
 const {
   readCmIssues, mergeCmFindings, renderCmScanSection, toCmCsv, EXECUTOR_FIX, AEM3_FIX, TIMEOUT_FIX, SAFE_PATH,
-  CM_RULES, cmMeta, ratingsOf, markThirdParty, compareWithCm, renderComparisonSection, fixFor,
+  CM_RULES, cmMeta, ratingsOf, markThirdParty, compareWithCm, renderComparisonSection,
 } = require('./cm-issues-report.js');
 const { checkContentRules, parseVaultXml, vaultValue, lineAt, rel } = require('./cm-content-rules.js');
 
@@ -85,7 +85,9 @@ const DEFAULT_TARGET = 55;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', 'out', '.idea', '.vscode']);
 
 // Lowest JaCoCo release with official support for each build JDK (JaCoCo change history).
-const JACOCO_MIN_FOR_JDK = [[21, '0.8.11'], [17, '0.8.8'], [11, '0.8.3']];
+// JDKs Cloud Manager runs Maven on via .cloudmanager/java-version; 8 is accepted but unsupported for AEM as a Cloud Service.
+const CM_BUILD_JDKS = [8, 11, 17, 21, 25];
+const JACOCO_MIN_FOR_JDK = [[25, '0.8.14'], [21, '0.8.11'], [17, '0.8.8'], [11, '0.8.3']];
 
 // AutoCloseable types java:S2095 tracks when created with `new` and never closed.
 // Openers acquire an OS resource themselves; wrappers only own one when they wrap a local opener.
@@ -278,7 +280,9 @@ function packageCoordinates(root, poms) {
 
 function detectJdk(root, poms) {
   const javaVersionFile = path.join(root, '.cloudmanager', 'java-version');
-  const cloudManager = fs.existsSync(javaVersionFile) ? jdkNumber(fs.readFileSync(javaVersionFile, 'utf8')) : null;
+  const raw = fs.existsSync(javaVersionFile) ? fs.readFileSync(javaVersionFile, 'utf8').trim() : null;
+  // Cloud Manager reads only a bare major version it ships a JDK for; anything else leaves Maven on JDK 8.
+  const cloudManager = raw != null && CM_BUILD_JDKS.includes(Number(raw)) ? Number(raw) : null;
   let compiler = null;
   for (const pom of poms) {
     const props = propsFor(pom, poms);
@@ -292,7 +296,72 @@ function detectJdk(root, poms) {
       if (n && (!compiler || n > compiler)) compiler = n;
     }
   }
-  return { cloudManager, compiler, effective: cloudManager || compiler };
+  return { cloudManager, cloudManagerFile: raw, compiler, effective: cloudManager || compiler };
+}
+
+const suggestedJdk = (compiler) => [21, 25].find((v) => !compiler || v >= compiler) || 21;
+
+/** `.cloudmanager/java-version`: without a supported value Cloud Manager builds on JDK 8 and the build fails before code scanning. */
+function checkJavaVersion(jdk) {
+  const at = { file: '.cloudmanager/java-version', line: null };
+  const value = suggestedJdk(jdk.compiler);
+  const fix = `Set .cloudmanager/java-version to the bare major version \`${value}\` (21 is the default AEM runtime; 11, 17 and 25 are also accepted, and 25 opts the environment into the Java 25 runtime). Confirm the version with the user: it is the build JDK.`;
+  if (jdk.cloudManagerFile == null) {
+    return [{ rule: 'cm-java-version-missing', severity: 'gate', ...at,
+      message: `There is no .cloudmanager/java-version, so Cloud Manager runs Maven on JDK 8, which AEM as a Cloud Service no longer supports${jdk.compiler > 8 ? `, and which cannot compile this project's Java ${jdk.compiler} target: the build fails before code scanning` : ''}.`, fix }];
+  }
+  if (!jdk.cloudManager || jdk.cloudManager === 8) {
+    return [{ rule: 'cm-java-version-invalid', severity: 'gate', ...at,
+      message: `.cloudmanager/java-version contains \`${jdk.cloudManagerFile}\`; ${jdk.cloudManager === 8 ? 'JDK 8 is no longer supported for AEM as a Cloud Service' : 'Cloud Manager ignores anything but 11, 17, 21 or 25 and builds on JDK 8'}.`, fix }];
+  }
+  if (jdk.compiler && jdk.compiler > jdk.cloudManager) {
+    return [{ rule: 'cm-java-version-invalid', severity: 'gate', ...at,
+      message: `The project compiles for Java ${jdk.compiler}, but .cloudmanager/java-version makes Cloud Manager build on JDK ${jdk.cloudManager}, which cannot compile it.`, fix }];
+  }
+  return [];
+}
+
+const PUBLIC_REPOSITORY = /^https:\/\/(?:repo1?\.maven\.org|repo\.maven\.apache\.org|repo\.adobe\.com|downloads\.experiencecloud\.adobe\.com)\//;
+const INTERNAL_HOST = /nexus|artifactory|jfrog|\.(?:local|internal|corp|lan)(?::|\/|$)|^https?:\/\/(?:\d+\.){3}\d+|^https?:\/\/[^./:]+(?::|\/|$)/i;
+
+/**
+ * Repositories declared in the poms that Cloud Manager cannot use as declared: plain HTTP (Maven blocks it), and
+ * private repositories (Nexus, Artifactory, internal hosts) without a matching server in .cloudmanager/maven/settings.xml.
+ */
+function checkMavenRepositories(root, poms) {
+  const settingsFile = path.join(root, '.cloudmanager', 'maven', 'settings.xml');
+  const settings = fs.existsSync(settingsFile) ? stripXmlComments(fs.readFileSync(settingsFile, 'utf8')) : '';
+  const servers = new Set(blocksOf(settings, 'server').map((b) => tagValue(b.text, 'id')).filter(Boolean));
+  const findings = [];
+  for (const pom of poms) {
+    const props = propsFor(pom, poms);
+    for (const tag of ['repository', 'pluginRepository']) {
+      for (const b of blocksOf(pom.xml, tag)) {
+        const id = tagValue(b.text, 'id');
+        const url = resolve(tagValue(b.text, 'url'), props);
+        if (!url || PUBLIC_REPOSITORY.test(url)) continue;
+        const at = { file: rel(root, pom.file), line: lineAt(pom.xml, b.start) };
+        if (/^http:\/\//i.test(url)) {
+          findings.push({ rule: 'cm-maven-repository', severity: 'gate', ...at,
+            message: `Repository \`${id || url}\` uses plain HTTP (${url}); Maven blocks external HTTP repositories, so Cloud Manager cannot download from it.`,
+            fix: 'Switch the repository URL to its HTTPS endpoint.' });
+        } else if (INTERNAL_HOST.test(url) && !(id && servers.has(id))) {
+          findings.push({ rule: 'cm-maven-repository', severity: 'gate', ...at,
+            message: `Repository \`${id || url}\` (${url}) looks private, and .cloudmanager/maven/settings.xml has no \`<server>\` with id \`${id || '?'}\`: a local build that uses your own ~/.m2/settings.xml passes, but Cloud Manager's build cannot authenticate.`,
+            fix: `Add .cloudmanager/maven/settings.xml with \`<servers><server><id>${id || '<repository id>'}</id><username>…</username><password>\${env.CUSTOM_…_PASSWORD}</password></server></servers>\`, and ask the user to set the password as a secret pipeline variable (\`aio cloudmanager:set-pipeline-variables <pipelineId> --secret CUSTOM_…_PASSWORD …\`). Never write the password into the repository. Server ids starting with \`adobe\` or \`cloud-manager\` are reserved. Cloud Manager cannot reach a repository that is only reachable on the customer's network.` });
+        }
+      }
+    }
+  }
+  for (const b of blocksOf(settings, 'server')) {
+    const password = tagValue(b.text, 'password');
+    if (password && !/^\$\{env\.[\w.]+\}$/.test(password.trim())) {
+      findings.push({ rule: 'cm-maven-repository', severity: 'gate', file: '.cloudmanager/maven/settings.xml', line: lineAt(settings, b.start),
+        message: `Server \`${tagValue(b.text, 'id')}\` in .cloudmanager/maven/settings.xml has a literal password committed to Git.`,
+        fix: 'Replace it with `${env.CUSTOM_…_PASSWORD}`, set that secret pipeline variable, and rotate the exposed password.' });
+    }
+  }
+  return findings;
 }
 
 function checkTooling(root, poms, jdk) {
@@ -323,11 +392,8 @@ function checkTooling(root, poms, jdk) {
         fix: `Set the jacoco-maven-plugin version to ${min} or later (the latest release is preferred).` });
     }
   }
-  if (jdk.compiler && jdk.compiler > 8 && !jdk.cloudManager) {
-    add({ rule: 'cm-java-version-missing', severity: 'info', file: '.cloudmanager/java-version', line: null,
-      message: `The project compiles for Java ${jdk.compiler} but has no .cloudmanager/java-version; Cloud Manager then runs Maven on JDK 8.`,
-      fix: 'Add .cloudmanager/java-version with 21 (preferred), 17 or 11, matching the local build JDK.' });
-  }
+  if (poms.length) findings.push(...checkJavaVersion(jdk));
+  findings.push(...checkMavenRepositories(root, poms));
 
   // argLine: a literal <argLine> replaces the JaCoCo agent argument unless it carries @{argLine}.
   for (const pom of poms) {
@@ -814,17 +880,12 @@ function findMissingTimeouts(code) {
   return out;
 }
 
-const WEAK_HASH_RE = /\bMessageDigest\s*\.\s*getInstance\s*\(\s*"(?:MD2|MD4|MD5|SHA|SHA-?1)"|\bDigestUtils\s*\.\s*(?:md2|md5|sha|sha1)(?:Hex)?\s*\(|\bDigestUtils\s*\.\s*get(?:Md2|Md5|Sha|Sha1)Digest\s*\(|\bHashing\s*\.\s*(?:md5|sha1)\s*\(/gi;
-const SERVLET_PATHS_RE = /"\s*sling\.servlet\.paths\s*[="]|\bSLING_SERVLET_PATHS\b|@SlingServletPaths\b|@SlingServlet\s*\([^)]*\bpaths\s*=/g;
-const HARDCODED_PATH_RE = /"\/(?:apps|libs)(?:\/[^"\n]*)?"/g;
-
 /**
  * Java findings beyond the Blocker bugs: Find Security Bugs path traversal (main and test code; Cloud Manager
- * scans both), and, in main code only, HTTP timeouts, weak hashes, servlet paths and hardcoded /apps or /libs paths.
+ * scans both) and, in main code only, HTTP clients without timeouts.
  */
 function scanJavaRules(src, { test = false } = {}) {
   const code = stripCommentsAndStrings(src);
-  const withStrings = stripCommentsAndStrings(src, { keepStrings: true });
   const out = [];
   for (const s of findPathTraversal(code)) {
     out.push({ rule: `findsecbugs:PATH_TRAVERSAL_${s.kind}`, line: lineAt(code, s.idx),
@@ -836,19 +897,6 @@ function scanJavaRules(src, { test = false } = {}) {
       message: t.kind === 'client' ? 'HttpClient instances should always have socket and connect timeouts' : 'URLConnection is opened without both a connect and a read timeout',
       fix: TIMEOUT_FIX });
   }
-  const each = (re, text, fn) => {
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(text))) fn(m);
-  };
-  each(WEAK_HASH_RE, withStrings, (m) => out.push({ rule: 'java:S4790', line: lineAt(code, m.index),
-    message: 'Make sure this weak hash algorithm is not used in a sensitive context here.', fix: fixFor('java:S4790') }));
-  const servletPath = (() => { SERVLET_PATHS_RE.lastIndex = 0; return SERVLET_PATHS_RE.exec(withStrings); })();
-  if (servletPath) {
-    out.push({ rule: 'CQRules:CQBP-75', line: lineAt(code, servletPath.index), message: 'Do not use Sling servlet paths to register servlet', fix: fixFor('CQRules:CQBP-75') });
-  }
-  each(HARDCODED_PATH_RE, withStrings, (m) => out.push({ rule: 'CQRules:CQBP-71', line: lineAt(code, m.index),
-    message: 'Do not hardcode paths using String literals', fix: fixFor('CQRules:CQBP-71') }));
   return out;
 }
 
@@ -881,10 +929,6 @@ function checkIndex(node, name, file, xml, findings, root) {
   const asyncV = vaultValue(node.attrs.async);
   const base = name.split('-')[0];
   const add = (rule, message, fix) => findings.push({ rule, severity: 'gate', ...at, message: `${name}: ${message}`, fix });
-  if (node.attrs.reindex != null) {
-    findings.push({ rule: 'IndexReindexProperty', severity: 'info', ...at, message: `Index definition detected at /oak:index/${name}. 'reindex' property is not allowed`,
-      fix: 'Remove `reindex` from the definition; Branch F (oakIndex) rewrites it as a new `-custom-N` version.' });
-  }
   if (type !== 'lucene') {
     add('IndexType', `index type is '${type || '(missing)'}'; custom index definitions must be type lucene (Blocker).`,
       'Convert the definition with Branch F (oakIndex) to a Lucene index.');
@@ -1198,7 +1242,7 @@ function computeStatus(result) {
 
 // ── Baseline (runbook) and delta (pattern sessions) ──────────────────────────
 
-const TOOLING_RULES = new Set(['argline-drops-jacoco-agent', 'argline-early-evaluation', 'jacoco-too-old', 'jacoco-skipped', 'tests-skipped', 'test-failures-ignored', 'cm-java-version-missing']);
+const TOOLING_RULES = new Set(['argline-drops-jacoco-agent', 'argline-early-evaluation', 'jacoco-too-old', 'jacoco-skipped', 'tests-skipped', 'test-failures-ignored', 'cm-java-version-missing', 'cm-java-version-invalid', 'cm-maven-repository']);
 
 const baselineKey = (f) => `${f.rule}|${f.file || ''}`;
 // The Cloud Manager rules a baseline without a `rules` list (written before the list was stored) checked.

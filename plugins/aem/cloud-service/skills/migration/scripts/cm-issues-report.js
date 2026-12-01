@@ -64,6 +64,13 @@ const FIXES = {
   ComponentWithOnlyClassicUIDialog: 'Convert the Classic UI dialog to a Coral 3 `cq:dialog` with Branch D (`lui`).',
   'CQBP-75': 'Register the servlet by resource type (`sling.servlet.resourceTypes` with selectors and extensions) instead of `sling.servlet.paths`. The URL changes: agree it with the user, and update the Dispatcher filters and callers.',
   'CQBP-71': 'Use the resource type relative to the search path (`myapp/components/text`) instead of an absolute `/apps/...` or `/libs/...` path.',
+  // Rules only Cloud Manager's report names (data flow, serialization); the agent fixes them at the reported line.
+  S2259: 'Guard the value the message names before it is dereferenced: an early return or a null check where it can be null (`adaptTo`, `getResource`, `getChild`, `getValueMap().get` and similar return null). Do not wrap the line in a catch of NullPointerException.',
+  S3655: 'Use `orElse`, `orElseThrow`, `ifPresent` or `map` instead of `get()` on an Optional that may be empty.',
+  S2583: 'The condition is always true or always false at that point: remove the dead branch, or fix the logic that makes it constant. Check what the author meant before deleting code.',
+  IS2_INCONSISTENT_SYNC: 'The field is read or written both inside and outside a lock. Make every access synchronized on the same lock, or make the field `volatile`/an atomic type when it is set once (for example in @Activate/@Modified).',
+  S1948: 'The class is Serializable (a servlet), so each field must be serializable or `transient`. Mark @Reference service fields and other non-serializable fields `transient`.',
+  'AEM-7': 'Close what the method opened in a finally block, or better in try-with-resources: `try (ResourceResolver resolver = resolverFactory.getServiceResourceResolver(...))`, and adapt the Session from that resolver. Never log out a Session the method did not open.',
 };
 const GENERIC_FIX = 'Fix each site as the rule documentation describes.';
 const EXECUTOR_FIX = 'In an OSGi component, keep the pool in a field: create it in @Activate and shut it down in @Deactivate, or use the Sling Scheduler or Sling Jobs instead of a private pool. For a pool used only inside this method, open it in a try-with-resources header. Calling shutdown() alone does not satisfy the rule.';
@@ -81,7 +88,6 @@ const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const CSV_HEADER = ['Creation Date', 'File Location', 'Line Number', 'Issue', 'Type', 'Severity', 'Effort', 'Rule', 'Tags', 'Documentation', 'Project File Location'];
 const CM_SEVERITIES = ['Blocker', 'Critical', 'Major', 'Minor', 'Info'];
 const oakpal = (severity) => ({ type: 'Bug', severity, effort: '', tags: '', inPackage: true });
-const csCompat = (type, severity) => ({ type, severity, effort: '', tags: 'aem,cloud-service-compatibility', inPackage: true });
 const pathTraversal = { type: 'Vulnerability', severity: 'Major', effort: '', tags: 'cwe,owasp-a4,wasc' };
 // Rules this precheck checks locally, as Cloud Manager reports them. Type, Severity, Effort, Tags and the Issue
 // text are Cloud Manager's own where an export showed them; the other rows keep the precheck's description.
@@ -94,21 +100,13 @@ const CM_RULES = {
   'CQRules:ConnectionTimeoutMechanism': { type: 'Bug', severity: 'Critical', effort: '15min', tags: '' },
   'findsecbugs:PATH_TRAVERSAL_IN': pathTraversal,
   'findsecbugs:PATH_TRAVERSAL_OUT': pathTraversal,
-  'java:S4790': { type: 'Security Hotspot', severity: 'Critical', effort: '', tags: '' },
-  'CQRules:CQBP-75': { type: 'Code Smell', severity: 'Major', effort: '30min', tags: 'cqsecurity' },
-  'CQRules:CQBP-71': { type: 'Code Smell', severity: 'Minor', effort: '10min', tags: 'cqsoftwarequality' },
   IndexType: oakpal('Blocker'),
   IndexAsyncProperty: oakpal('Blocker'),
   IndexTikaNode: oakpal('Blocker'),
   IndexDamAssetLucene: oakpal('Blocker'),
   BannedPath: oakpal('Critical'),
-  CloudServiceIncompatibleWorkflowProcess: csCompat('Bug', 'Blocker'),
+  CloudServiceIncompatibleWorkflowProcess: { type: 'Bug', severity: 'Blocker', effort: '', tags: 'aem,cloud-service-compatibility', inPackage: true },
   ConfigAndInstallShouldOnlyContainOsgiNodes: { type: 'Bug', severity: 'Major', effort: '', tags: 'aem', inPackage: true },
-  IndexReindexProperty: csCompat('Code Smell', 'Minor'),
-  SupportedRunmode: csCompat('Code Smell', 'Minor'),
-  StaticTemplateUsage: csCompat('Code Smell', 'Minor'),
-  LegacyFoundationComponentUsage: csCompat('Code Smell', 'Minor'),
-  ComponentWithOnlyClassicUIDialog: csCompat('Code Smell', 'Minor'),
 };
 const LOCAL_RULE_IDS = new Set(Object.keys(CM_RULES).map(ruleId));
 
@@ -124,6 +122,7 @@ const ROUTES = {
   PATH_TRAVERSAL_OUT: { route: 'fix', ref: `${GATE_GUIDE}#fix-from-cloud-managers-report` },
   ConnectionTimeoutMechanism: { route: 'fix', ref: '{code-assessment}/outbound-call-timeouts/guide.md' },
   'CQBP-71': { route: 'fix', ref: `${GATE_GUIDE}#fix-from-cloud-managers-report` },
+  ...Object.fromEntries(['S2259', 'S3655', 'S2583', 'IS2_INCONSISTENT_SYNC', 'S1948', 'AEM-7'].map((id) => [id, { route: 'fix', ref: `${GATE_GUIDE}#fix-from-cloud-managers-report` }])),
   CloudServiceIncompatibleWorkflowProcess: { route: 'branch', branch: 'H', ref: 'references/asset-workflow/flow.md' },
   StaticTemplateUsage: { route: 'branch', branch: 'C', ref: 'references/template-modernization/template-modernization-context.md' },
   ComponentWithOnlyClassicUIDialog: { route: 'branch', branch: 'D', ref: 'references/legacy-ui/dialog/context.md' },
@@ -415,8 +414,14 @@ function renderCmScanSection(scan, findings) {
     if (f.file) return `\`${f.file}${f.line ? `:${f.line}` : ''}\``;
     return f.component ? `package \`${f.component}\`` : 'project level';
   };
-  for (const [sev, title] of SECTIONS) {
-    const groups = groupByRule(findings.filter((f) => f.severity === sev));
+  // Critical and Major code smells weigh most in the technical debt behind the Maintainability rating.
+  const weightySmell = (f) => f.severity === 'info' && f.type === 'Code Smell' && ['Blocker', 'Critical', 'Major'].includes(f.cmSeverity);
+  const sections = [
+    ...SECTIONS.map(([sev, title]) => [title, findings.filter((f) => f.severity === sev)]),
+    ['Critical and Major code smells — Maintainability (pauses the pipeline below A)', findings.filter(weightySmell)],
+  ];
+  for (const [title, list] of sections) {
+    const groups = groupByRule(list);
     if (!groups.length) continue;
     out.push(`### ${title}`, '');
     for (const g of groups) {
@@ -428,9 +433,9 @@ function renderCmScanSection(scan, findings) {
     }
     out.push('');
   }
-  const other = groupByRule(findings.filter((f) => f.severity === 'info'));
+  const other = groupByRule(findings.filter((f) => f.severity === 'info' && !weightySmell(f)));
   if (other.length) {
-    out.push('### Other issues (do not change the gate result)', '');
+    out.push('### Other issues (do not change the Security or Reliability rating)', '');
     out.push(...collapsible(['| Rule | Type | Severity | Issues | Remediation |', '|---|---|---|---|---|'],
       other.map((g) => `| \`${g.rule}\` | ${g.type} | ${g.cmSeverity} | ${g.items.length} | ${routeLabel(g.remediation)} |`), { noun: 'more rules' }), '');
   }
@@ -439,8 +444,8 @@ function renderCmScanSection(scan, findings) {
 
 /**
  * The "Local prediction vs Cloud Manager" section, from `compareWithCm` (`summary`, `byRule`, `gaps`, `localOnly`):
- * how many of the export's issues the local checks predicted,
- * which ones they missed (detection gaps), which rules only Cloud Manager checks, and what only the local scan flags.
+ * how many of the export's issues the local checks predicted, which ones they missed (detection gaps), which
+ * rules only Cloud Manager checks, and what only the local scan flags. Fixes are in the scan report section.
  */
 function renderComparisonSection(comparison) {
   const s = comparison.summary;
@@ -453,8 +458,9 @@ function renderComparisonSection(comparison) {
     `- In third-party packages or libraries: ${s.thirdParty}`,
     `- In files that are not in this workspace: ${s.notInWorkspace}`,
     `- Flagged locally only (fixed or added since the scan, or a false positive of the heuristic; confirm each): ${s.localOnly}`, '');
-  const rows = comparison.byRule.map((r) => `| \`${r.rule}\` | ${r.type || '—'}, ${r.cmSeverity || '—'} | ${r.checkedLocally ? 'yes' : 'no'} | ${r.cm} | ${r.local} | ${r.matched} | ${r.missed} | ${routeLabel(r.remediation)} |`);
-  out.push(...collapsible(['| Rule | Type, severity | Checked locally | Cloud Manager | Local | Matched | Gaps | Remediation |', '|---|---|---|---|---|---|---|---|'], rows, { noun: 'more rules' }), '');
+  const own = (r) => r.cm - r.thirdParty - r.notInWorkspace;
+  const cmOnly = comparison.byRule.filter((r) => !r.checkedLocally && own(r) > 0);
+  if (cmOnly.length) out.push(`Rules only Cloud Manager checks: ${cmOnly.map((r) => `\`${r.rule}\` × ${own(r)}`).join(', ')}.`, '');
   const { gaps } = comparison;
   if (gaps.length) {
     out.push('### Detection gaps', '', 'Cloud Manager reported these for a rule the precheck checks, and the local scan did not flag the site. Fix them from the export, and treat the local heuristic as incomplete for that pattern.', '');
@@ -468,6 +474,7 @@ function renderComparisonSection(comparison) {
 }
 
 /**
+ * Findings of the local precheck as a Cloud Manager issues export (`build_project_issues.csv`): same
  * columns, quoting and CRLF rows, so it can be read, filtered and diffed like the real one. Only rules
  * Cloud Manager reports are written; Java rows carry `CM-Sonar-Build:<path>`, content-package rows the
  * package's `groupId:artifactId:version` (from `packageOf(file)`) and line 0.

@@ -26,7 +26,7 @@ After a pipeline has already run, the same engine also reads Cloud Manager's own
 
 Step 0 writes a **Cloud Manager readiness** section above the patterns, with up to three items:
 
-- **Pre-flight.** Tooling that zeroes coverage (`argLine`, JaCoCo version, test skips).
+- **Pre-flight.** What breaks the Cloud Manager build although the local one passes: a missing, ignored or too old `.cloudmanager/java-version` (Maven then runs on JDK 8), private (Nexus, Artifactory) or plain-HTTP Maven repositories without a Cloud Manager server entry, and tooling that zeroes coverage (`argLine`, JaCoCo version, test skips).
 - **Reliability Blockers and Security vulnerabilities already in the code** (its prompt still says "reliability Blockers").
 - **Coverage debt.** Modules with main code and no tests.
 
@@ -76,9 +76,6 @@ These are heuristics over sources, each paired with Cloud Manager's rule key, ty
 | `IndexType`, `IndexAsyncProperty`, `IndexTikaNode`, `IndexDamAssetLucene` | Bug, Blocker | Fails Reliability | Branch F |
 | `AEM Rules:AEM-3`, `CQRules:ConnectionTimeoutMechanism`, `BannedPath` | Bug, Critical | One step from failing | Layer 2; timeouts: [`{code-assessment}/outbound-call-timeouts`](../../code-assessment/outbound-call-timeouts/guide.md); `BannedPath`: user decision |
 | `ConfigAndInstallShouldOnlyContainOsgiNodes` | Bug, Major | Lowers Reliability | Manual: rename the node |
-| `java:S4790` | Security Hotspot, Critical | None | Manual review |
-| `StaticTemplateUsage`, `ComponentWithOnlyClassicUIDialog`, `IndexReindexProperty` | Code Smell, Minor | None | Branch C, D (`lui`), F |
-| `SupportedRunmode`, `LegacyFoundationComponentUsage`, `CQRules:CQBP-75`, `CQRules:CQBP-71` | Code Smell | None | Manual (`SupportedRunmode`: ask which run mode) |
 
 ## Prove workflow
 
@@ -114,9 +111,10 @@ node scripts/cm-quality-precheck.js <projectRoot> --coverage --base origin/main
 
 Each layer can change the result of the next, so do not reorder them.
 
-1. **Tooling that zeroes coverage** (`argline-drops-jacoco-agent`, `jacoco-too-old`, `tests-skipped`, `jacoco-skipped`, `jacoco-agent-not-attached`). These are mechanical POM edits; apply the `Fix:` the report gives and show the diff.
+1. **Pre-flight: the build and the tooling that zeroes coverage** (`cm-java-version-missing`, `cm-java-version-invalid`, `cm-maven-repository`, `argline-drops-jacoco-agent`, `jacoco-too-old`, `tests-skipped`, `jacoco-skipped`, `jacoco-agent-not-attached`). These are mechanical edits; apply the `Fix:` the report gives and show the diff.
+   - `.cloudmanager/java-version` holds only the major version (`21`, the default AEM runtime; `11`, `17` or `25`). Propose the value the report suggests and confirm it with the user: it selects the build JDK, and `25` also opts the environment into the Java 25 runtime.
+   - A private repository needs `.cloudmanager/maven/settings.xml` with a `<server>` whose id matches the pom's repository and whose password is `${env.CUSTOM_…}`. The user sets that secret pipeline variable; never write a password into the repository, and never set pipeline variables yourself.
    - Use `@{argLine}`, never `${argLine}`, and keep an empty `<argLine></argLine>` property.
-   - Changing `.cloudmanager/java-version` changes the build and runtime JDK: ask first.
    - After tooling fixes, **re-run step 2**. The earlier coverage number is invalid.
 2. **Gate failures from code and content.** These are local predictions: open each site and confirm it before editing.
    - `findsecbugs:PATH_TRAVERSAL_IN` / `_OUT`: as in [Fix from Cloud Manager's report](#fix-from-cloud-managers-report). The same rule applies to test code.
@@ -169,12 +167,13 @@ Use this when the user provides the issues CSV that a pipeline's Code Quality st
    - **Cloud Manager scan report — actual results**: the Security and Reliability ratings recomputed from the CSV with Cloud Manager's thresholds, and the issues grouped by rule, gate failures first, each with its fix, its remediation route and the rule documentation link from the CSV.
    - **Local prediction vs Cloud Manager**: how many issues the local checks predicted, and per rule: **detection gaps** (a locally checked rule that missed a site), rules only Cloud Manager checks, third-party issues, files not in the workspace, and findings only the local scan flags.
    - `--cm-issues` cannot be combined with `--baseline` or `--csv`.
-3. Fix one rule at a time: vulnerabilities that fail Security first, then Blocker bugs, then Critical bugs. Open each site and confirm it before you edit. Leave code smells unless the user asks; they do not change the gate result. Follow each group's **Remediation** route:
+3. Fix one rule at a time, in this order: vulnerabilities that fail Security, Blocker bugs, Critical bugs, Major bugs, then Critical and Major code smells. Code smells do not change the Security or Reliability rating, but they make up the technical debt behind the Maintainability rating, an Important metric that pauses the pipeline below A. Leave Minor and Info issues unless the user asks. Open each site and confirm it before you edit. Follow each group's **Remediation** route:
    - **fix recipe**: apply it here.
      - `findsecbugs:PATH_TRAVERSAL_IN` / `PATH_TRAVERSAL_OUT`: a file path is built from a value the code does not control, such as a request parameter or an asset or node name. Build it from a fixed base directory plus only the last segment of that value, `FilenameUtils.getName(name)`, which is the scanner's documented fix. Give temporary files a constant prefix and suffix. In test code, read fixtures with `getClass().getResourceAsStream(...)` or a JUnit `@TempDir` instead of a file path. If the value can never come from outside the code (a constant, an OSGi-configured directory), the finding is a false positive.
      - `java:S2095`, `java:S2168`, `java:S2276`, `AEM Rules:AEM-3`, `CQRules:ConnectionTimeoutMechanism`: as in [Fix, in this order](#3-fix-in-this-order).
+     - Rules only the report names (`java:S2259`, `java:S3655`, `java:S2583`, `findbugs:IS2_INCONSISTENT_SYNC`, `java:S1948`, `AEM Rules:AEM-7`): the group's `Fix:` gives the recipe; apply it at the reported line. These need the report: the precheck cannot find them.
    - **Branch C, D, F or H**: hand the finding to that branch (template, dialog, Oak index, workflow model) in its own session; do not edit those files here.
-   - **manual**: the rule needs the user's decision (`SupportedRunmode`, `CQRules:CQBP-75`, `BannedPath`, `ConfigAndInstallShouldOnlyContainOsgiNodes`), or it is not checked locally (data-flow rules such as `java:S2259`). Follow the rule documentation link; for a run mode, ask which Cloud run mode it maps to.
+   - **manual**: the rule needs the user's decision (`SupportedRunmode`, `CQRules:CQBP-75`, `BannedPath`, `ConfigAndInstallShouldOnlyContainOsgiNodes`), or has no recipe yet. Follow the rule documentation link; for a run mode, ask which Cloud run mode it maps to.
    - **third-party dependency**: the issue is in a package or library the build embeds (for example ACS AEM Commons). Never edit or overlay the vendor content. Tell the user which dependency it is, and that the fix is an upgrade, a replacement or removing it from the embed. Cloud Manager still counts it.
    - Suppress only a confirmed false positive, with `@SuppressWarnings("<value of the Rule column>")` on the member (never on the class) and a one-line reason. This is Cloud Manager's documented mechanism.
 4. Re-run the static precheck **without** `--cm-issues`: the CSV still lists the issues you fixed, so its status stays `fail` until Cloud Manager scans again. Continue with the [Prove workflow](#prove-workflow) when coverage is in scope.
