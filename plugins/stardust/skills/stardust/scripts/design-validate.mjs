@@ -8,9 +8,10 @@
  *
  * <dir> defaults to ./design. It checks the design context's five layers:
  *   DESIGN.md                 required; YAML front matter required, `name` required, only the Stitch 0.4.0 keys
- *                             (version name description omitted colors typography rounded spacing components); then
- *                             the Stitch linter `@google/design.md` at exactly 0.4.0 (its errors are errors, its
- *                             warnings are warnings).
+ *                             (version name description omitted colors typography rounded spacing components); then,
+ *                             when the project has it, the Stitch linter `@google/design.md` at exactly 0.4.0 (its
+ *                             errors are errors, its warnings are warnings; absent or another version: one warning,
+ *                             `stitch-lint-skipped`, and every other check still runs).
  *   PRODUCT.md                expected (warning when absent).
  *   context.json              required; schemas/context.schema.json; page types unique, their components resolve.
  *   tokens/tokens.json        required, JSON; tokens/resolver.json optional, JSON. No `_provenance` anywhere.
@@ -32,14 +33,13 @@
  * DESIGN.json; DESIGN.md gets the DESIGN.md checks above, the unknown-file rule is skipped, and the shape of
  * DESIGN.json (top-level and extensions keys) is printed.
  *
- * Needs, from the project's node_modules (installed like playwright, from the project root):
- *   npm i -D --save-exact @google/design.md@0.4.0 --legacy-peer-deps
- * YAML comes from `yaml` (the linter's own dependency), else `js-yaml`. Missing, or another linter version, is
- * exit 2 — never a silent skip.
+ * Optional, from the project's node_modules: `@google/design.md` 0.4.0 (devDependency) for the Stitch lint. YAML
+ * comes from `yaml` (the linter's own dependency), else `js-yaml`, else a built-in reader for the front-matter subset
+ * (block mappings, `- ` lists of scalars, flow `[…]`/`{…}`, quoted and plain scalars).
  *
  * --json prints { dir, mode, ok, errors, warnings, findings[{severity, file, path, rule, message}],
  *                 components{<block>: {requirements, open, review}}, legacyShape? }.
- * Exit: 0 no errors (warnings allowed), 1 errors, 2 usage or setup.
+ * Exit: 0 no errors (warnings allowed), 1 errors, 2 usage.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -145,22 +145,22 @@ export function findPackage(pkg, from) {
   }
 }
 
-/** The pinned linter's `lint(text)`, from the project (cwd) or the script's own location. Throws SetupError. */
+/**
+ * The pinned linter, from the project (cwd) or the script's own location: { lint, note }. `lint` is null when the
+ * package is absent, another version or unusable; `note` then says why (reported as one warning, never a stop).
+ */
 export async function loadLinter(from = [process.cwd(), HERE]) {
   const found = from.map((d) => findPackage(LINTER_PACKAGE, d)).find(Boolean);
-  if (!found) throw new SetupError(`${LINTER_PACKAGE} is not installed (looked from ${from.join(' and ')}). From the project root run: ${INSTALL_LINE}`);
-  if (found.manifest.version !== LINTER_VERSION) {
-    throw new SetupError(`${LINTER_PACKAGE} ${found.manifest.version} found at ${found.dir}; this validator is pinned to ${LINTER_VERSION}. Run: ${INSTALL_LINE}`);
-  }
+  if (!found) return { lint: null, note: `${LINTER_PACKAGE} ${LINTER_VERSION} is not in the project, so the Stitch lint did not run (add it as a devDependency to run it: ${INSTALL_LINE})` };
+  if (found.manifest.version !== LINTER_VERSION) return { lint: null, note: `${LINTER_PACKAGE} ${found.manifest.version} found at ${found.dir}; the Stitch lint runs only on the pinned ${LINTER_VERSION}, so it did not run` };
   const entry = found.manifest.exports?.['./linter'];
   const file = typeof entry === 'string' ? entry : entry?.import ?? entry?.default;
-  if (!file) throw new SetupError(`${LINTER_PACKAGE} at ${found.dir} has no ./linter export`);
-  const mod = await import(pathToFileURL(join(found.dir, file)).href);
-  if (typeof mod.lint !== 'function') throw new SetupError(`${LINTER_PACKAGE} at ${found.dir} exports no lint()`);
-  return mod.lint;
+  const mod = file ? await import(pathToFileURL(join(found.dir, file)).href).catch(() => null) : null;
+  if (typeof mod?.lint !== 'function') return { lint: null, note: `${LINTER_PACKAGE} at ${found.dir} has no usable ./linter export, so the Stitch lint did not run` };
+  return { lint: mod.lint, note: null };
 }
 
-/** A YAML `parse(text)` that keeps dates as strings: `yaml` (core schema), else `js-yaml` (CORE_SCHEMA). */
+/** A YAML `parse(text)` that keeps dates as strings: `yaml` (core schema), else `js-yaml` (CORE_SCHEMA), else the built-in subset. */
 export async function loadYaml(from = [process.cwd(), HERE]) {
   for (const dir of from) {
     const req = createRequire(join(dir, 'package.json'));
@@ -174,8 +174,95 @@ export async function loadYaml(from = [process.cwd(), HERE]) {
       return wrap(mod.parse || mod.load ? mod : mod.default);
     }
   }
-  throw new SetupError(`no YAML parser: neither yaml nor js-yaml resolves from ${from.join(' or ')}. From the project root run: ${INSTALL_LINE}`);
+  return parseYamlSubset;
 }
+
+/**
+ * The YAML front matter of design files, read without a YAML package (the last fallback after `yaml` and `js-yaml`):
+ * block mappings by indentation, `- ` lists of scalars, flow `[…]` / `{…}`, quoted and plain scalars (numbers,
+ * true/false, null; dates stay strings), `#` comments. Anything else (block scalars, anchors, `- key: v` items) throws.
+ */
+export function parseYamlSubset(text) {
+  const lines = String(text).split(/\r?\n/).map((raw, n) => ({ n: n + 1, indent: raw.match(/^ */)[0].length, body: stripComment(raw).trimEnd() }))
+    .filter((l) => l.body.trim() !== '' && l.body.trim() !== '---');
+  let i = 0;
+  const fail = (l, why) => { throw new Error(`YAML line ${l.n}: ${why} (the built-in reader handles the front-matter subset; install yaml for the rest)`); };
+  function block(indent) {
+    const first = lines[i];
+    if (first.body.trim().startsWith('- ')) {
+      const out = [];
+      while (i < lines.length && lines[i].indent === indent && lines[i].body.trim().startsWith('- ')) {
+        const item = lines[i].body.trim().slice(2).trim();
+        if (/^[^"'[{][^:]*:\s/.test(item) || /^[^"'[{][^:]*:$/.test(item)) fail(lines[i], 'a mapping inside a list item');
+        out.push(scalarOrFlow(item, lines[i])); i += 1;
+      }
+      return out;
+    }
+    const out = {};
+    while (i < lines.length && lines[i].indent === indent) {
+      const l = lines[i];
+      const m = /^([^:#][^:]*?)\s*:(?:\s+(.*))?$/.exec(l.body.trim());
+      if (!m) fail(l, 'expected "key: value"');
+      const key = unquote(m[1].trim()); i += 1;
+      const rest = (m[2] ?? '').trim();
+      if (rest === '') out[key] = i < lines.length && lines[i].indent > indent ? block(lines[i].indent) : null;
+      else if (/^[|>]/.test(rest) || /^[&*!]/.test(rest)) fail(l, 'block scalars, anchors and tags are not supported');
+      else out[key] = scalarOrFlow(rest, l);
+    }
+    if (i < lines.length && lines[i].indent > indent) fail(lines[i], 'unexpected indentation');
+    return out;
+  }
+  if (!lines.length) return null;
+  const doc = block(lines[0].indent);
+  if (i < lines.length) fail(lines[i], 'unexpected indentation');
+  return doc;
+}
+
+function stripComment(raw) {
+  let quote = null;
+  for (let k = 0; k < raw.length; k += 1) {
+    const ch = raw[k];
+    if (quote) { if (ch === '\\' && quote === '"') k += 1; else if (ch === quote) quote = null; continue; }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '#' && (k === 0 || /\s/.test(raw[k - 1]))) return raw.slice(0, k);
+  }
+  return raw;
+}
+
+function unquote(s) {
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) return JSON.parse(s);
+  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) return s.slice(1, -1).replace(/''/g, "'");
+  return s;
+}
+
+function plain(s) {
+  if (s === '' || s === '~' || s === 'null') return null;
+  if (s === 'true') return true;
+  if (s === 'false') return false;
+  if (/^-?(0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)?$/.test(s)) return Number(s);
+  return s;
+}
+
+function scalarOrFlow(s, l) {
+  if (s.startsWith('[') || s.startsWith('{')) {
+    let k = 0;
+    const ws = () => { while (k < s.length && /\s/.test(s[k])) k += 1; };
+    const item = (stop) => {
+      ws();
+      if (s[k] === '[') { k += 1; const out = []; ws(); if (s[k] === ']') { k += 1; return out; } for (;;) { out.push(item(',]')); ws(); if (s[k] === ',') { k += 1; continue; } if (s[k] === ']') { k += 1; return out; } throw new Error(`YAML line ${l.n}: bad flow list`); } }
+      if (s[k] === '{') { k += 1; const out = {}; ws(); if (s[k] === '}') { k += 1; return out; } for (;;) { const key = String(item(':')); ws(); if (s[k] !== ':') throw new Error(`YAML line ${l.n}: bad flow mapping`); k += 1; out[key] = item(',}'); ws(); if (s[k] === ',') { k += 1; continue; } if (s[k] === '}') { k += 1; return out; } throw new Error(`YAML line ${l.n}: bad flow mapping`); } }
+      if (s[k] === '"' || s[k] === "'") { const q = s[k]; let j = k + 1; while (j < s.length && s[j] !== q) { if (s[j] === '\\' && q === '"') j += 1; j += 1; } const tok = s.slice(k, j + 1); k = j + 1; return unquote(tok); }
+      let j = k; while (j < s.length && !stop.includes(s[j])) j += 1;
+      const tok = s.slice(k, j).trim(); k = j; return plain(tok);
+    };
+    const v = item(''); ws();
+    if (k !== s.length) throw new Error(`YAML line ${l.n}: text after a flow value`);
+    return v;
+  }
+  if (s.startsWith('"') || s.startsWith("'")) return unquote(s);
+  return plain(s);
+}
+
 
 // ---- helpers ------------------------------------------------------------------------------------------------
 /** Split `---` front matter from a markdown text. Returns { yaml, body } or null when there is none. */
@@ -253,7 +340,7 @@ function schemaFindings(report, file, value, schema) {
 }
 
 /** DESIGN.md: front matter, `name`, the Stitch keys only, then the pinned linter. */
-export function checkDesignMd(report, abs, file, { lint, parseYaml }) {
+export function checkDesignMd(report, abs, file, { lint, lintNote, parseYaml }) {
   const text = readFileSync(abs, 'utf8');
   const fm = splitFrontMatter(text);
   if (!fm) report.error(file, 'front-matter', 'no YAML front matter (the token values for the default mode belong there)');
@@ -270,6 +357,7 @@ export function checkDesignMd(report, abs, file, { lint, parseYaml }) {
       }
     }
   }
+  if (!lint) { report.warn(file, 'stitch-lint-skipped', lintNote ?? 'the Stitch lint did not run'); return; }
   const result = lint(text);
   for (const f of result.findings ?? []) {
     if (f.severity === 'error' || f.severity === 'warning') report.add(f.severity, file, `stitch:${f.rule ?? 'schema'}`, f.message, f.path ? `/${String(f.path).replace(/\./g, '/')}` : '');
@@ -522,7 +610,8 @@ async function main() {
     if (opts.legacy && !existsSync(join(dir, 'DESIGN.md')) && !existsSync(join(dir, 'DESIGN.json'))) {
       throw new SetupError(`${dir} holds neither DESIGN.md nor DESIGN.json`);
     }
-    const deps = { lint: await loadLinter(), parseYaml: await loadYaml() };
+    const linter = await loadLinter();
+    const deps = { lint: linter.lint, lintNote: linter.note, parseYaml: await loadYaml() };
     const report = opts.legacy ? validateLegacy(dir, deps) : validateDesignDir(dir, deps, opts);
     print(report, opts.legacy ? 'legacy' : 'design', opts.json);
     process.exit(report.errors ? 1 : 0);

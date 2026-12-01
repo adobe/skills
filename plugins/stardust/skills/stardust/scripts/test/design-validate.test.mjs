@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // skills/stardust/scripts/test/design-validate.test.mjs — the design/ validator: the built-in schema checker covers
 // every keyword the shipped schemas use (and fails on any other), each schema's rules, requirement-line parsing,
-// every cross-file check, the D5 block-without-contract warning vs --new-blocks error, --legacy, and the setup
-// exits (linter missing or another version = exit 2, never a skip). The Stitch linter is a stub module written
+// every cross-file check, the D5 block-without-contract warning vs --new-blocks error, --legacy, the Stitch lint
+// skipped with one warning when the pinned linter is absent, and the built-in YAML reader. The Stitch linter is a stub module written
 // into a temp project's node_modules; YAML comes from the repo root's js-yaml. No browser. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ANNOTATION_KEYWORDS, ASSERTION_KEYWORDS, REQUIREMENT_LINE, SCHEMA_DIR, checkSchema, loadSchema, parseRequirements,
+  ANNOTATION_KEYWORDS, ASSERTION_KEYWORDS, REQUIREMENT_LINE, SCHEMA_DIR, checkSchema, loadSchema, parseRequirements, parseYamlSubset,
   schemaKeywords, splitFrontMatter,
 } from '../design-validate.mjs';
 
@@ -312,21 +312,41 @@ check('--legacy: a root pair is layer 1, unknown files ignored, the DESIGN.json 
   assert.deepEqual(rules(c), ['error:front-matter:DESIGN.md', 'warning:stitch:missing-primary:DESIGN.md']);
   assert.equal(c.json().legacyShape, undefined);
 });
-check('setup: no linter, another linter version, a bad flag, a missing folder, no legacy pair → exit 2', () => {
+check('without the pinned linter (absent or another version) the Stitch lint is skipped with one warning and every other check runs', () => {
   const none = project({ linter: null }); design(none);
-  const a = run(none);
-  assert.equal(a.code, 2); assert.match(a.err, /@google\/design\.md is not installed.*npm i -D --save-exact @google\/design\.md@0\.4\.0 --legacy-peer-deps/);
+  const a = run(none, '--json');
+  assert.equal(a.code, 0, a.err);
+  const skipped = a.json().findings.filter((f) => f.rule === 'stitch-lint-skipped');
+  assert.equal(skipped.length, 1); assert.equal(skipped[0].severity, 'warning');
+  assert.match(skipped[0].message, /@google\/design\.md 0\.4\.0 is not in the project, so the Stitch lint did not run/);
+  const bad = project({ linter: null }); design(bad, { md: '---\n_provenance: x\n---\n# X\n' });
+  assert.deepEqual(rules(run(bad, '--json')).filter((x) => x.startsWith('error')).sort(), ['error:front-matter:DESIGN.md', 'error:stitch-keys:DESIGN.md'], 'the own front-matter checks still run');
   const other = project({ linter: '0.5.0' }); design(other);
-  const b = run(other);
-  assert.equal(b.code, 2); assert.match(b.err, /0\.5\.0 found .* pinned to 0\.4\.0/);
+  const b = run(other, '--json');
+  assert.equal(b.code, 0);
+  assert.match(b.json().findings.find((f) => f.rule === 'stitch-lint-skipped').message, /0\.5\.0 found .* runs only on the pinned 0\.4\.0/);
+});
+check('usage errors, a missing folder and no legacy pair → exit 2', () => {
+  const other = project();
   assert.equal(run(other, '--nope').code, 2);
   assert.equal(run(other, '--new-blocks').code, 2);
   assert.equal(run(other, '--legacy', '--new-blocks', 'a').code, 2);
   assert.equal(run(other, 'missing-dir').code, 2);
-  const ok = project();
-  assert.match(run(ok, 'design').err, /is not a folder/);
-  const r = run(ok, '--legacy');
+  assert.match(run(other, 'design').err, /is not a folder/);
+  const r = run(other, '--legacy');
   assert.equal(r.code, 2); assert.match(r.err, /neither DESIGN\.md nor DESIGN\.json/);
+});
+check('built-in YAML reader: the front-matter subset parses like YAML (dates stay strings); block scalars and list mappings throw', () => {
+  const y = 'id: divider\nname: "Divider #1"\nversion: 0.4.0\nformat: 2\nlifecycle: active   # note\nstatus:\n  requirements: complete\nfigma:\nrelated_crds:\n  dependency: [teaser, "a b"]\n  precedent: []\nlast_updated: 2026-09-22\nrelated: { dependency: [cards], precedent: [] }\nlist:\n  - one\n  - 2\ntypography:\n  h1:\n    fontSize: "56px"\n    fontWeight: 700\n    lineHeight: 1.1\nflag: true\nnone: ~';
+  assert.deepEqual(parseYamlSubset(y), {
+    id: 'divider', name: 'Divider #1', version: '0.4.0', format: 2, lifecycle: 'active', status: { requirements: 'complete' }, figma: null,
+    related_crds: { dependency: ['teaser', 'a b'], precedent: [] }, last_updated: '2026-09-22', related: { dependency: ['cards'], precedent: [] },
+    list: ['one', 2], typography: { h1: { fontSize: '56px', fontWeight: 700, lineHeight: 1.1 } }, flag: true, none: null,
+  });
+  assert.throws(() => parseYamlSubset('a: |\n  x'), /block scalars/);
+  assert.throws(() => parseYamlSubset('a:\n  - b: 1'), /a mapping inside a list item/);
+  assert.throws(() => parseYamlSubset('a: 1\n    b: 2'), /unexpected indentation/);
+  assert.equal(parseYamlSubset(''), null);
 });
 
 rmSync(tmp, { recursive: true, force: true });
