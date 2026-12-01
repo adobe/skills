@@ -1,3 +1,10 @@
+# [1.3.0](https://github.com/adobe/skills/compare/migrate-v1.2.0...migrate-v1.3.0) (2026-11-30)
+
+
+### Features
+
+* **stardust:** reskin hands off to migrate — renderer, canon bridge, chrome hardening (M3) ([#531](https://github.com/adobe/skills/issues/531)) ([80f3eb8](https://github.com/adobe/skills/commit/80f3eb8c09d4c99d7b0d47cd72f45f8a2c013563)), closes [#744](https://github.com/adobe/skills/issues/744) [#464](https://github.com/adobe/skills/issues/464)
+
 # [1.2.0](https://github.com/adobe/skills/compare/migrate-v1.1.0...migrate-v1.2.0) (2026-11-15)
 
 
