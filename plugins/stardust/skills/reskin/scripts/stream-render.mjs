@@ -29,13 +29,14 @@
  *     "blocks": { "M2": "<eds block name>" },   (optional; read by --deploy-map only, default the module's
  *                                                donor-modules.md EDS block (deploy Step 2), else the id lower-cased)
  *     "pages": { "<slug>": { "template": "<archetype slug>",
- *       "slots": { "s01": { "module": "M2", "layout": "stack|grid-2|media-band|split|cards (space-separated)",
+ *       "slots": { "s01": { "module": "M2", "layout": "stack|grid-2|media-band|overlay|split|cards (space-separated)",
  *         "width": "narrow|wide", "tone": "dark|light|accent", "columns": 3,
  *         "heading": "display|h2|h3|h4", "inset": "80px", "split": "531px 1fr" } } } } }
  *   chrome.navAlign: where a branded header row (logo + menu list) puts its menu between the logo and the
  *   actions; an override of the donor's layout.navAlign (a Figma donor's curate measures it), default end.
  *   layout stack: the stream in order; grid-2: form fields two-up; media-band: the slot's first image as a
- *   cover backdrop behind a panel; split: the first image beside the text; cards: the stream's repeating
+ *   cover backdrop behind a panel; overlay (with media-band): palette.overlay as a scrim over the whole
+ *   image and the text on it in palette.darkBandFg, no panel box; split: the first image beside the text; cards: the stream's repeating
  *   run (findRepeat — same node-kind sequence back to back, e.g. image+h3+p per team member) as a grid of
  *   cards, `columns` wide (default 3 when the count divides by 3, else 2), intro above and tail below.
  *   tone paints the panel from palette.darkBandBg/Fg, lightBandBg or accent. Content-driven, never per
@@ -302,15 +303,38 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   const glyphHtml = (t) => `<span class="glyph glyph-${GLYPHS.find(([re]) => re.test(t))[1]}" aria-hidden="true">${esc(t)}</span>`;
   const isGlyphLeaf = (n) => n.glyph || (n.kind === 'text' && /material-(icons|symbols)|\bicons?\b/i.test(n.parentClass || '') && /^[a-z_]+$/.test((n.text || '').trim()));
   const isSrOnlyLeaf = (n) => n.srOnly || (n.kind === 'text' && /\b(sr-only|visually-hidden|screen-reader-text)\b/.test(n.parentClass || ''));
+  // A text run keeps the source's inline marks (capture's marks: strong, em, sup, sub).
+  const marked = (n, h) => (n.marks || []).filter((m) => ['strong', 'em', 'sup', 'sub'].includes(m)).reduceRight((a, m) => `<${m}>${a}</${m}>`, h);
+  const liHtml = (items) => `<ul class="list">${items.map((li) => `<li>${li.children ? inlineHtml(li.children) : marked(li, esc(li.text))}</li>`).join('')}</ul>`;
   function inlineHtml(nodes) {
-    return nodes.map((n) => {
-      const sep = n.sep ?? '';
-      if (n.kind === 'cta') return `${sep}<a class="link" href="${url(n)}">${n.children ? inlineHtml(n.children) : esc(n.text)}</a>`;
+    const out = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      const sep = n.br ? '<br>' : n.sep ?? '';
+      if (n.kind === 'cta') out.push(`${sep}<a class="link" href="${url(n)}">${n.children ? inlineHtml(n.children) : esc(n.text)}</a>`);
       // An image inside a link or paragraph (arrow, social badge) is content: it stays, inline.
-      if (n.kind === 'image') return `${sep}<img class="icon" ${img(n.currentSrc || n.src)} alt="${esc(n.alt)}">`;
-      if (n.children) return `${sep}${inlineHtml(n.children)}`;
-      return `${sep}${isGlyphLeaf(n) ? glyphHtml(n.text) : esc(n.text)}`;
-    }).join('');
+      else if (n.kind === 'image') out.push(`${sep}<img class="icon" ${img(n.currentSrc || n.src)} alt="${esc(n.alt)}">`);
+      // A nested list stays a list inside its item.
+      else if (n.kind === 'listItem') {
+        const items = [n]; while (nodes[i + 1]?.kind === 'listItem') items.push(nodes[++i]);
+        out.push(`${n.sep ?? ''}${liHtml(items)}`);
+      } else if (n.children) out.push(`${sep}${inlineHtml(n.children)}`);
+      else out.push(`${sep}${isGlyphLeaf(n) ? glyphHtml(n.text) : marked(n, esc(n.text))}`);
+    }
+    return out.join('');
+  }
+  // Consecutive top-level nodes in one source table (capture's cell) render as that table's rows and cells.
+  let tabled = false;
+  function tableHtml(nodes, ctx) {
+    tabled = true;
+    const rows = new Map();
+    for (const { cell, ...n } of nodes) {
+      if (!rows.has(cell.row)) rows.set(cell.row, new Map());
+      const cols = rows.get(cell.row);
+      if (!cols.has(cell.col)) cols.set(cell.col, { th: false, nodes: [] });
+      const c = cols.get(cell.col); c.th ||= !!cell.header; c.nodes.push(n);
+    }
+    return `<table class="table">${[...rows.values()].map((cols) => `<tr>${[...cols.values()].map((c) => `<${c.th ? 'th' : 'td'}>${streamHtml(c.nodes, ctx)}</${c.th ? 'th' : 'td'}>`).join('')}</tr>`).join('')}</table>`;
   }
   // The first button of a slot is primary; later ones take the donor's secondary spec (when it exists).
   const btnClass = (ctx) => (ctx.buttons++ === 0 ? 'btn' : 'btn btn-secondary');
@@ -335,13 +359,17 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     for (let i = 0; i < ordered.length; i++) {
       tag();
       const n = ordered[i]; const next = ordered[i + 1];
+      if (n.cell && Number.isInteger(n.cell.table)) {
+        const run = [n]; while (ordered[i + 1]?.cell?.table === n.cell.table) run.push(ordered[++i]);
+        cur = null; out.push(tableHtml(run, ctx)); continue;
+      }
       cur = Number.isInteger(n.lineClamp) && n.lineClamp > 0 ? { lines: n.lineClamp, group: n.clampGroup ?? `n${i}` } : null;
       switch (n.kind) {
         case 'heading': out.push(`<${n.level || 'h2'} class="heading">${esc(n.text)}</${n.level || 'h2'}>`); break;
         case 'paragraph': out.push(`<p class="${n.children?.some((c) => c.kind === 'cta') ? 'aux' : 'lead'}">${n.children ? inlineHtml(n.children) : esc(n.text)}</p>`); break;
         case 'listItem': {
           const items = [n]; while (ordered[i + 1]?.kind === 'listItem') items.push(ordered[++i]);
-          out.push(`<ul class="list">${items.map((li) => `<li>${li.children ? inlineHtml(li.children) : esc(li.text)}</li>`).join('')}</ul>`); break;
+          out.push(liHtml(items)); break;
         }
         case 'cta':
           out.push(isButtonish(n) ? `<div class="actions"><a class="${btnClass(ctx)}" href="${url(n)}">${n.children?.some((c) => c.kind === 'image') ? inlineHtml(n.children) : esc(n.text)}</a></div>`
@@ -370,7 +398,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
             const id = `f${++uid}`; out.push(`<div class="field"><label for="${id}">${labelHtml(n.text)}</label>${controlHtml(next, id)}</div>`); i++;
           } else if (n.parentTag === 'button' || n.inButton) out.push(`<div class="actions"><button class="${btnClass(ctx)}" type="submit">${esc(n.text)}</button></div>`);
           else if (isGlyphLeaf(n)) out.push(glyphHtml(n.text));
-          else out.push(`<p class="text">${esc(n.text)}</p>`);
+          else out.push(`<p class="text">${marked(n, esc(n.text))}</p>`);
           break;
         default: throw new Error(`unhandled stream node kind "${n.kind}" in ${slug} — extend stream-render, never drop content`);
       }
@@ -579,6 +607,13 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     ].filter(Boolean).join('\n        ');
   }
   const tabsOk = (tabs) => tabs?.panels?.length === tabs?.labels?.length && tabs.panels.every(Array.isArray);
+  // A cards layout with no repeating run: the last image with text after it is one card (it and what follows);
+  // the nodes before it stay the slot's intro — a section's copy, then its one teaser card.
+  const lastCard = (ordered) => {
+    const k = ordered.findLastIndex((n) => n.kind === 'image');
+    if (k < 0 || !ordered.slice(k + 1).some((n) => ['heading', 'paragraph', 'text'].includes(n.kind))) return null;
+    return { start: k, period: ordered.length - k, count: 1, bounds: [k, ordered.length] };
+  };
   const sections = model.sections.map((s, i) => {
     const m = pageMap.slots?.[s.slot] || {};
     const sid = s.slot || `s${String(i + 1).padStart(2, '0')}`;
@@ -592,7 +627,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     let inner;
     // Kept tabs with a cards layout stay tabs; each panel's repeat becomes its grid (tabsHtml).
     const cardTabs = layout.includes('cards') && keep.has('tabs') && tabsOk(s.behaviour.tabs);
-    const rep = layout.includes('cards') && !cardTabs ? findRepeat(s.ordered) : null;
+    const rep = layout.includes('cards') && !cardTabs ? findRepeat(s.ordered) ?? lastCard(s.ordered) : null;
     if (rep) {
       inner = cardsHtml(s.ordered, rep, m, ctx);
     } else {
@@ -618,6 +653,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     if (tray) inner = inner.replace(/<(h[1-6]) class="heading">/, `<$1 class="heading" id="${sid}-title">`);
     const head = s.ordered.find((n) => n.kind === 'heading');
     if (head && embedAfter.has(String(head.text || '').trim().toLowerCase())) inner += '\n        <div class="embed-placeholder" aria-hidden="true"></div>';
+    if (layout.includes('overlay') && !has('--palette-overlay')) warnings.push(`${s.slot}: overlay but the donor has no palette.overlay — the scrim takes palette.darkBandBg`);
     const tone = ['dark', 'light', 'accent'].includes(m.tone) ? m.tone : null;
     if (m.tone && !tone) warnings.push(`${s.slot}: unknown tone "${m.tone}" (dark | light | accent) — ignored`);
     const role = ['display', 'h2', 'h3', 'h4'].includes(m.heading) ? m.heading : null;
@@ -633,11 +669,13 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       ...(tray ? ['tray'] : []), ...(keep.has('scroll') ? ['scroll'] : [])].join(' ');
     const toggle = tray ? `<button type="button" class="tray-toggle" aria-expanded="false" aria-controls="${sid}-body"${inner.includes(`id="${sid}-title"`) ? ` aria-labelledby="${sid}-title"` : ''}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>` : '';
     const media = ctx.bandImage ? `<img class="${ctx.split ? 'split-img' : 'band-img'}" ${img(ctx.bandImage.currentSrc || ctx.bandImage.src)} alt="${esc(ctx.bandImage.alt)}">` : '';
-    return `${tray ? '<div class="tray-sentinel" aria-hidden="true"></div>\n  ' : ''}<section class="${cls}"${vars.length ? ` style="${vars.join('; ')}"` : ''} data-slot="${esc(sid)}"${m.module ? ` data-module="${esc(m.module)}"` : ''}${typeof m.templateSection === 'string' && NODE_ID.test(m.templateSection) ? ` data-template-section="${m.templateSection}"` : ''}${keep.size ? ` data-behaviour="${[...keep].join(' ')}"` : ''}>
+    // A split keeps the side the source gives its image (capture's side).
+    const left = ctx.split && ctx.bandImage?.side === 'left';
+    return `${tray ? '<div class="tray-sentinel" aria-hidden="true"></div>\n  ' : ''}<section class="${cls}"${vars.length ? ` style="${vars.join('; ')}"` : ''} data-slot="${esc(sid)}"${m.module ? ` data-module="${esc(m.module)}"` : ''}${keep.size ? ` data-behaviour="${[...keep].join(' ')}"` : ''}>
       ${ctx.split ? '' : media}${toggle}
-      <div class="container"><div class="panel"><div class="flow" data-slot-body${tray ? ` id="${sid}-body"` : ''}>
+      <div class="container"><div class="panel${left ? ' media-left' : ''}">${left ? media : ''}<div class="flow" data-slot-body${tray ? ` id="${sid}-body"` : ''}>
           ${inner}
-      </div>${ctx.split ? media : ''}</div></div>
+      </div>${ctx.split && !left ? media : ''}</div></div>
     </section>`;
   });
   const md = model.metadata || {};
@@ -650,6 +688,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     md.favicon ? `<link rel="icon" href="${esc(md.favicon)}">` : '',
   ].filter(Boolean).join('\n');
 
+  // The kit's mobile heading sizes (type.mobile.*), on the selectors that set the desktop ones.
+  const MOBILE_HEADS = { display: '.site-main .heading, .site-main .heading-display .heading', h2: '.site-main .heading-h2 .heading, .site-main h2.heading', h3: '.site-main .heading-h3 .heading, .site-main h3.heading, .site-main .card .heading', h4: '.site-main .heading-h4 .heading, .site-main h4.heading' };
+  const mobileHeadings = Object.entries(MOBILE_HEADS).filter(([h]) => has(`--type-mobile-${h}-font-size`))
+    .map(([h, sel]) => `\n    ${sel} { font-size: var(--type-mobile-${h}-font-size);${has(`--type-mobile-${h}-line-height`) ? ` line-height: var(--type-mobile-${h}-line-height);` : ''} }`).join('');
   const css = `${rootTokens(tokens).css.trimEnd()}
   :root {
   ${vars.map(([n, val]) => `  ${n}: ${val};`).join('\n')}
@@ -744,7 +786,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   ${['h2', 'h3', 'h4'].filter((h) => has(`--type-${h}-font-size`)).map((h) => `.site-main ${h}.heading { font-size: var(--type-${h}-font-size); line-height: ${v(`--type-${h}-line-height`, '1.2')}; font-weight: ${v(`--type-${h}-font-weight`, 'inherit')}; }`).join('\n  ')}
   ${has('--type-h3-font-size') ? `.site-main .card .heading { font-size: var(--type-h3-font-size); line-height: ${v('--type-h3-line-height', '1.2')}; font-weight: ${v('--type-h3-font-weight', 'inherit')}; }` : ''}
   ${has('--radii-label') ? `.site-main .band:not([class*="heading-"]) .flow > h2.heading:first-child, .site-main .heading-h2 .flow > .heading:first-child { display: inline-block; justify-self: start; background: ${v('--palette-accent', 'transparent')}; border-radius: var(--radii-label); padding: 0 7px; }` : ''}
-  .site-main p { margin: 0 0 16px; }
+  .site-main p { margin: 0 0 16px; }${tabled ? `
+  .site-main .table { width: 100%; border-collapse: collapse; margin: 0 0 16px; }
+  .site-main .table :is(th, td) { border: 1px solid ${v('--palette-border', '#ccc')}; padding: 8px 12px; text-align: left; vertical-align: top; }
+  .site-main .table th { background: ${v('--palette-table-header-bg', v('--palette-light-band-bg', '#f3f3f3'))}; }${has('--palette-table-stripe-bg') ? `
+  .site-main .table tr:nth-child(even of :has(> td)) td { background: var(--palette-table-stripe-bg); }` : ''}
+  .site-main .table :is(th, td) > :last-child { margin-bottom: 0; }` : ''}
   .site-main .field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
   .site-main .field label { font-weight: ${v('--type-label-font-weight', '600')}; }
   .site-main .req { color: ${accentText ? v('--palette-accent', 'inherit') : 'inherit'}; font-weight: ${v('--type-required-font-weight', 'inherit')}; }
@@ -763,6 +810,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .logos img { height: 48px; width: auto; }
   .site-main .layout-split .panel { display: grid; grid-template-columns: var(--split-columns, 1fr 1fr); gap: ${v('--layout-column-gap', '40px')}; align-items: center; }
   .site-main .split-img { max-width: 100%; max-height: 520px; justify-self: end; }
+  .site-main .media-left .split-img { justify-self: start; }
   .site-main .cards { display: grid; grid-template-columns: repeat(var(--cards-columns, 3), minmax(0, 1fr)); gap: ${v('--layout-column-gap', '40px')}; margin: 16px 0; }
   .site-main .card { background: ${r('--card-bg', v('--palette-light-band-bg', 'transparent'))}; border-radius: ${r('--card-radius', v('--radii-card', '0'))}; box-shadow: ${v('--shadows-card', 'none')}; padding: ${r('--card-padding', '40px')}; }${rootNames.has('--card-title-color') ? '\n  .site-main .card :is(h2, h3, h4, .heading) { color: var(--card-title-color); }' : ''}
   .site-main .card > :last-child { margin-bottom: 0; }
@@ -781,6 +829,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .tone-light .card { background: ${v('--palette-page-bg', '#fff')}; }
   .site-main .tone-accent .panel { background: ${v('--palette-accent', 'transparent')}; }
   .site-main .tone-accent .link { color: inherit; }
+  .site-main .layout-overlay::after { content: ''; position: absolute; inset: 0; background: ${v('--palette-overlay', v('--palette-dark-band-bg', 'rgb(0 0 0 / 50%)'))}; }
+  .site-main .layout-overlay > .container { position: relative; z-index: 1; }
+  .site-main section.layout-overlay .panel { background: transparent; border-radius: 0; padding: 0; color: ${v('--palette-dark-band-fg', '#fff')}; }
+  .site-main .layout-overlay :is(h1, h2, h3, h4) { color: inherit; }
   .site-footer { padding: 48px 0; }
   .site-footer .chrome-footer { display: grid; grid-template-columns: 1fr 2fr; gap: 40px; }
   .site-footer ul { list-style: none; margin: 0; padding: 0; columns: 2; }
@@ -831,7 +883,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     .site-main .layout-media-band .panel { padding: 24px; }
     .site-main .inset > .container { padding: 0 ${r('--gutter-mobile', '20px')}; }${rootNames.has('--gutter-mobile') ? '\n    .container { padding-left: var(--gutter-mobile); padding-right: var(--gutter-mobile); }' : ''}
     .site-main .tone-dark .panel, .site-main .tone-light .panel, .site-main .tone-accent .panel { padding: 32px ${r('--gutter-mobile', '20px')}; }
-    .site-footer ul { columns: 1; }
+    .site-footer ul { columns: 1; }${mobileHeadings}
   }`;
 
   const headerHtml = chromeHtml(mapping.chrome?.header || [], 'header');
@@ -884,17 +936,14 @@ export const MAPPING_SCHEMA = {
   top: ['chrome', 'pages', 'blocks'],
   chrome: ['model', 'header', 'footer', 'footerTone', 'navAlign'],
   page: ['template', 'slots'],
-  slot: ['module', 'layout', 'width', 'tone', 'columns', 'heading', 'inset', 'split', 'behaviour', 'dropped', 'templateSection'],
+  slot: ['module', 'layout', 'width', 'tone', 'columns', 'heading', 'inset', 'split', 'behaviour', 'dropped'],
   behaviour: ['tray', 'tabs', 'accordion', 'scroll'],
-  layout: ['stack', 'grid-2', 'media-band', 'split', 'cards'],
+  layout: ['stack', 'grid-2', 'media-band', 'overlay', 'split', 'cards'],
   width: ['narrow', 'wide'],
   tone: ['dark', 'light', 'accent'],
   heading: ['display', 'h2', 'h3', 'h4'],
   navAlign: ['start', 'center', 'end'],
 };
-// A Figma node id, "12:34" or an instance path "I12:34;56:78": a slot's templateSection, the section of its page's
-// Figma template it renders (template-binding.json; figma-gate.mjs page pairs them).
-export const NODE_ID = /^(\d+:\d+|I\d+:\d+(;\d+:\d+)+)$/;
 const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const annotation = (k) => k.startsWith('_') || k.startsWith('$');
 
@@ -961,11 +1010,16 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
         const parts = typeof m.layout === 'string' ? m.layout.trim().split(/\s+/) : [];
         const bad = parts.filter((l) => !S.layout.includes(l));
         if (!parts.length || parts[0] === '' || bad.length) out.push(`${sat}.layout: "${m.layout}" is not space-separated ${S.layout.join(' | ')}`);
+        if (parts.includes('overlay') && !parts.includes('media-band')) out.push(`${sat}.layout: overlay needs media-band (the image it darkens)`);
       }
       for (const k of ['width', 'tone', 'heading']) if (m[k] !== undefined && !one(m[k], S[k])) out.push(`${sat}.${k}: "${m[k]}" is not ${S[k].join(' | ')}`);
+      // A split puts its image beside the text: only where the source does (capture's side; an older capture has none).
+      if (typeof m.layout === 'string' && m.layout.split(/\s+/).includes('split')) {
+        const im = model?.sections?.find((sec) => sec.slot === id)?.ordered?.find((n) => n.kind === 'image');
+        if (im && 'side' in im && !im.side) out.push(`${sat}: layout split, but the source's image is not beside its text (capture side) — keep its place: stack, or cards for a card`);
+      }
       if (m.columns !== undefined && !(Number.isInteger(m.columns) && m.columns > 0)) out.push(`${sat}.columns: ${JSON.stringify(m.columns)} is not a positive integer`);
       if (m.inset !== undefined && !(typeof m.inset === 'string' && /^\d+(\.\d+)?(px|rem|%)$/.test(m.inset))) out.push(`${sat}.inset: ${JSON.stringify(m.inset)} is not a length (px | rem | %)`);
-      if (m.templateSection !== undefined && !(typeof m.templateSection === 'string' && NODE_ID.test(m.templateSection))) out.push(`${sat}.templateSection: ${JSON.stringify(m.templateSection)} is not a Figma node id ("12:34" or "I12:34;56:78")`);
       if (m.split !== undefined && !(typeof m.split === 'string' && /^(\d+(\.\d+)?(px|fr|%) ?){2}$/.test(m.split.trim()))) out.push(`${sat}.split: ${JSON.stringify(m.split)} is not two column tracks (px | fr | %)`);
       if (m.behaviour !== undefined) {
         const parts = typeof m.behaviour === 'string' ? m.behaviour.trim().split(/\s+/).filter(Boolean) : [];

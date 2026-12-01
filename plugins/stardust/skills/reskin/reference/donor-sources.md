@@ -220,6 +220,14 @@ frame, or a curation with its proving rule. `curate` prints a `note:`
 for each one neither mapped nor marked absent and lists them in
 `coverage.recommended`; the exit code is unchanged.
 
+Optional palette and type roles: `palette.overlay` (an image scrim,
+for `layout: overlay`), `palette.tableHeaderBg|tableStripeBg` (data
+table header and even-row fills) and `type.mobile.display|h2|h3|h4`
+(heading sizes under 640px). When the kit names a heading text style
+(`H2`, `Heading 3`, `Mobile/H2`), `curate` fails unless
+`type.h2`–`h4` and `type.mobile.h2`–`h4` map that style's record, are
+curated, or are marked absent with a why.
+
 | Figma source | Maps to | Canon-source artifact |
 |---|---|---|
 | Fills and strokes (keyed by style name, else by value; `variables/local` is cached when the plan allows but not used yet) | palette roles | `foundation/colors.json` → `_brand-extraction.json#palette`, `design/tokens` colours |

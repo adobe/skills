@@ -80,6 +80,17 @@ check('absent with a why: listed in coverage, not asserted; absent without a why
   assert.equal(get(t2, 'layout.sectionPaddingY'), undefined);
   rulesError(() => curate(inputs(rules((r) => { r.roles['layout.sectionPaddingY'] = { absent: '' }; return r; }))), /layout\.sectionPaddingY/);
 });
+check('kit heading styles: type.h2–h4 map the desktop style, type.mobile.h2–h4 the mobile one', () => {
+  const f = structuredClone(foundation);
+  f.typography['inter-display-40-700'].styles = ['Desktop/H2'];
+  f.typography['inter-16-600'].styles = ['Mobile/H2'];
+  const valid = (patch) => () => validateRules(rules(patch), { foundation: f, moduleCandidates, screenshotIndex });
+  const mobile = (r) => { r.roles['type.mobile.h2'] = { from: 'typography/inter-16-600' }; return r; };
+  rulesError(valid((r) => r), /roles\["type\.mobile\.h2"\]: the kit names text style "Mobile\/H2" \(typography\/inter-16-600\); map it/);
+  rulesError(valid((r) => { mobile(r); r.roles['type.h2'] = { from: 'typography/inter-14-600' }; return r; }), /roles\["type\.h2"\]: the kit names text style "Desktop\/H2" \(typography\/inter-display-40-700\), not typography\/inter-14-600/);
+  valid((r) => { r.roles['type.mobile.h2'] = { absent: 'mobile keeps the desktop sizes' }; return r; })();
+  assert.equal(curate({ ...inputs(rules(mobile)), foundation: f }).donorTokens.type.mobile.h2.fontSize, '16px');
+});
 check('explicit absent wins over an ancestor object', () => {
   const t2 = curate(inputs(rules((r) => { r.roles['buttons.primary.padding'] = { absent: 'padding differs per breakpoint' }; return r; }))).donorTokens;
   assert.equal(t2.buttons.primary.padding, undefined);

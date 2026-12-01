@@ -171,6 +171,32 @@ if (playwrightOk) {
     assert.deepEqual(r.model.altFlags.map((f) => `${f.slot} ${f.alt} ${f.reason}`), ['s02 icon generic', 's02 IMG_1234.jpg file-name']);
     assert.match(r.stdout, /alt flag \(generic\): s02 "icon"/);
   });
+
+  await check('inline marks and line breaks: a text run inside <b>, <sup> or <em> names its marks, a run after a <br> carries br, and a paragraph that is all bold keeps its marked child', () => {
+    const r = capture('marks', page('<main><section><h2>Marks</h2><p>Fig. 2.10<sup>6</sup> and <b><span>bold</span></b> and <em>it</em></p><p><b>History</b></p><p>Line one<br>Line two</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [p1, p2, p3] = r.model.sections.flatMap((s) => s.ordered).filter((n) => n.kind === 'paragraph');
+    assert.deepEqual(p1.children.map((c) => [c.text, c.marks || []]), [['Fig. 2.10', []], ['6', ['sup']], ['and', []], ['bold', ['strong']], ['and', []], ['it', ['em']]]);
+    assert.deepEqual(p2.children.map((c) => [c.text, c.marks]), [['History', ['strong']]]);
+    assert.deepEqual(p3.children.map((c) => [c.text, !!c.br]), [['Line one', false], ['Line two', true]]);
+  });
+
+  await check('a data table: each node in a cell names its table, row, column and whether the cell is a header', () => {
+    const r = capture('table', page('<main><section><h2>Grades</h2><table border="1"><tr><th>Grade</th><td><p>FEV1</p></td></tr><tr><td><p>1</p></td><td>&ge; 80%</td></tr></table><p>After</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered);
+    const cells = nodes.filter((n) => n.cell).map((n) => [n.text, n.cell.table, n.cell.row, n.cell.col, !!n.cell.header]);
+    assert.deepEqual(cells, [['Grade', 0, 0, 0, true], ['FEV1', 0, 0, 1, false], ['1', 0, 1, 0, false], ['≥ 80%', 0, 1, 1, false]]);
+    assert.ok(!nodes.find((n) => n.text === 'After').cell, 'text after the table is not a cell');
+  });
+
+  await check('an image beside its text names the side it sits on; an image above its text names none', () => {
+    const pic = '<img width="400" height="300" alt="Lungs" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E">';
+    const row = (dir) => `<section><h2>Teaser</h2><div style="display:flex;flex-direction:${dir};gap:40px;width:1000px">${pic}<div><p>Text beside the image</p></div></div></section>`;
+    const r = capture('side', page(`<main>${row('row')}${row('row-reverse')}<section><h2>Card</h2><div style="width:400px">${pic}<p>Text below the image</p></div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image').side), ['left', 'right', null]);
+  });
 }
 
 rmSync(scratch, { recursive: true, force: true });

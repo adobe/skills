@@ -454,7 +454,16 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     const withClamp = (n, c) => (c ? Object.assign(n, { lineClamp: c.lines, clampGroup: c.group }) : n);
     const nodeEl = new WeakMap(); // stream node → its element (a text node → its parent), for behaviourOf
     const listIds = new Map();
-    function nodeFor(el, inherited = null) {
+    const tableIds = new Map();
+    const MARKS = { B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', SUP: 'sup', SUB: 'sub' };
+    const cellOf = (el) => {
+      if (el.tagName !== 'TD' && el.tagName !== 'TH') return null;
+      const table = el.closest('table');
+      if (!table || /^(presentation|none)$/.test(table.getAttribute('role') || '')) return null;
+      if (!tableIds.has(table)) tableIds.set(table, tableIds.size);
+      return { table: tableIds.get(table), row: el.parentElement.rowIndex, col: el.cellIndex, ...(el.tagName === 'TH' || el.closest('thead') ? { header: true } : {}) };
+    };
+    function nodeFor(el, inherited = null, marks = []) {
       const kind = kindOf(el);
       if (kind === 'image') {
         if (!imgVisible(el)) return null;
@@ -491,17 +500,26 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
           || (cs.borderStyle !== 'none' && px(cs.borderTopWidth) > 0 && px(cs.borderLeftWidth) > 0);
         if (painted && px(cs.paddingLeft) >= 8 && px(cs.paddingRight) >= 8 && px(cs.paddingTop) >= 4) n.buttonLike = true;
       }
-      const children = streamOf(el);
+      const children = streamOf(el, null, marks);
       // Pure-text leaves need no children; keep them only when they add
-      // structure (nested cta/heading/image, interleaved text runs).
-      if (!(children.length === 1 && children[0].kind === 'text' && children[0].text === n.text)
-          && children.length) n.children = children;
+      // structure (nested cta/heading/image, interleaved text runs) or a
+      // paragraph's or list item's marks (a paragraph that is all bold).
+      const lone = children.length === 1 && children[0].kind === 'text' && children[0].text === n.text
+        && !(children[0].marks && (kind === 'paragraph' || kind === 'listItem'));
+      if (!lone && children.length) n.children = children;
       if (!n.text && !(n.children && n.children.length)) return null;
       return n;
     }
-    function streamOf(rootEl, rootClamp = null) {
-      const out = [];
-      (function walk(el, clamp) {
+    // A node after a <br> carries br; a text run inside <b>/<strong>, <i>/<em>, <sup> or <sub> names its
+    // marks; a node in a <td>/<th> names its cell (content-model.md § The ordered stream).
+    function streamOf(rootEl, rootClamp = null, rootMarks = []) {
+      const out = []; let br = false;
+      const push = (n, el, cell) => {
+        if (br) { n.br = true; br = false; }
+        if (cell) n.cell = cell;
+        out.push(n); nodeEl.set(n, el);
+      };
+      (function walk(el, clamp, marks, cell) {
         for (const node of el.childNodes) {
           if (node.nodeType === Node.TEXT_NODE) {
             let t = norm(node.textContent);
@@ -529,22 +547,50 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
                 parentClass: (typeof el.className === 'string' ? el.className : '').slice(0, 60),
                 // An icon button's label sits in a nested span (often sr-only): the node is still the button.
                 ...(el.tagName !== 'BUTTON' && el.closest('button') ? { inButton: true } : {}),
+                ...(marks.length ? { marks } : {}),
               }, clamp);
-              out.push(tn); nodeEl.set(tn, el);
+              push(tn, el, cell);
             }
             continue;
           }
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
           if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(node.tagName)) continue;
+          if (node.tagName === 'BR') { if (out.length) br = true; continue; }
           if (kindOf(node)) {
-            const n = nodeFor(node, clamp);
-            if (n) { out.push(n); nodeEl.set(n, node); }
+            const n = nodeFor(node, clamp, marks);
+            if (n) push(n, node, cell);
             continue;
           }
-          walk(node, clampOf(node) || clamp); // transparent wrapper — descend
+          const mark = MARKS[node.tagName];
+          // transparent wrapper — descend
+          walk(node, clampOf(node) || clamp, mark && !marks.includes(mark) ? [...marks, mark] : marks, cellOf(node) || cell);
         }
-      })(rootEl, rootClamp);
+      })(rootEl, rootClamp, rootMarks, null);
       return out;
+    }
+    // The side an image sits on beside its text: the text runs level with it (their boxes overlap it by
+    // half their height) all lie on one side. Text over or under the image, or none level with it: null.
+    function sideOf(imgEl, texts) {
+      const R = imgEl.getBoundingClientRect();
+      if (R.width < 2 || R.height < 2) return null;
+      let left = 0; let right = 0;
+      for (const el of texts) {
+        if (el.contains(imgEl)) continue;
+        const rg = document.createRange(); rg.selectNodeContents(el);
+        const T = rg.getBoundingClientRect();
+        if (T.width < 1 || T.height < 1) continue;
+        if (Math.min(T.bottom, R.bottom) - Math.max(T.top, R.top) <= Math.min(T.height, R.height) / 2) continue;
+        if (T.left >= R.right - 1) right += 1; else if (T.right <= R.left + 1) left += 1; else return null;
+      }
+      return right && !left ? 'left' : left && !right ? 'right' : null;
+    }
+    function assignSides(ordered) {
+      const all = []; (function flat(ns) { for (const n of ns) { all.push(n); if (n.children) flat(n.children); } })(ordered);
+      const texts = all.filter((n) => n.kind !== 'image' && n.text && nodeEl.get(n)).map((n) => nodeEl.get(n));
+      for (const n of all) {
+        if (n.kind !== 'image' || !nodeEl.get(n)) continue;
+        n.side = sideOf(nodeEl.get(n), texts);
+      }
     }
     // Assign `sep` flags by tiling each parent's normalized text with its
     // children's texts, left to right in document order — deterministic
@@ -568,6 +614,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     const visibleText = norm(sec.innerText);
     const ordered = kindOf(sec) ? [nodeFor(sec)].filter(Boolean) : streamOf(sec, clampOf(sec));
     const orderedVerified = assignSeps(visibleText, ordered);
+    assignSides(ordered);
     // Behaviour the source gives this slot (content-model.md § Behaviour): a tray pinned to the
     // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), an
     // accordion (each item's header and panel runs), a scroll box. The mapping keeps or drops each one
