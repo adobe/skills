@@ -190,6 +190,13 @@ if (playwrightOk) {
     assert.ok(!nodes.find((n) => n.text === 'After').cell, 'text after the table is not a cell');
   });
 
+  await check('a table cell names its share of the table width, in percent', () => {
+    const r = capture('table-w', page('<main><section><h2>Grades</h2><table border="1" width="100%"><tr><td width="25%"><p>Grade</p></td><td width="75%"><p>FEV1 of the predicted value</p></td></tr><tr><td><p>1</p></td><td><p>Mild</p></td></tr></table></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const w = r.model.sections.flatMap((s) => s.ordered).filter((n) => n.cell).map((n) => n.cell.w);
+    assert.deepEqual(w, [25, 75, 25, 75]);
+  });
+
   await check('an image beside its text names the side it sits on; an image above its text names none', () => {
     const pic = '<img width="400" height="300" alt="Lungs" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E">';
     const row = (dir) => `<section><h2>Teaser</h2><div style="display:flex;flex-direction:${dir};gap:40px;width:1000px">${pic}<div><p>Text beside the image</p></div></div></section>`;

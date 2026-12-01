@@ -461,7 +461,9 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       const table = el.closest('table');
       if (!table || /^(presentation|none)$/.test(table.getAttribute('role') || '')) return null;
       if (!tableIds.has(table)) tableIds.set(table, tableIds.size);
-      return { table: tableIds.get(table), row: el.parentElement.rowIndex, col: el.cellIndex, ...(el.tagName === 'TH' || el.closest('thead') ? { header: true } : {}) };
+      const tw = table.getBoundingClientRect().width;
+      const w = tw ? Math.round((el.getBoundingClientRect().width / tw) * 100) : 0;
+      return { table: tableIds.get(table), row: el.parentElement.rowIndex, col: el.cellIndex, ...(el.tagName === 'TH' || el.closest('thead') ? { header: true } : {}), ...(w ? { w } : {}) };
     };
     function nodeFor(el, inherited = null, marks = []) {
       const kind = kindOf(el);
