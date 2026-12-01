@@ -25,7 +25,7 @@ Skills for developing and operating AEM 6.5 LTS and Adobe Managed Services (AMS)
 
 ### Dispatcher
 
-Config authoring, advisory, performance, security, and incident response. Requires [Dispatcher MCP](https://github.com/AdobeDocs/aem-dispatcher-mcp) (`AEM_DEPLOYMENT_MODE=ams`).
+Config authoring, advisory, performance, security, and incident response. No AMS Dispatcher MCP is available; tool-dependent checks are reported as `NOT VERIFIED`.
 
 Use the [aem-6-5-lts-dispatcher entrypoint](skills/aem-6-5-lts-dispatcher/SKILL.md) to route requests to the specialist guides below.
 
