@@ -93,7 +93,9 @@ test('--help: exit 0 and the usage header, before any browser or file work', () 
   assert.equal(r.stderr, '');
 });
 
-test('no sizing model is exit 2 naming the capture (never a 2560 / 1340 default); the old --design names its replacement', () => {
+// qa-gate names a missing playwright first; the sizing checks run where playwright resolves (a project copy).
+const PW = spawnSync(process.execPath, ['--input-type=module', '-e', "import('playwright').then(() => process.exit(0), () => process.exit(1))"], { cwd: dirname(SCRIPT) }).status === 0;
+test('no sizing model is exit 2 naming the capture (never a 2560 / 1340 default); the old --design names its replacement', { skip: !PW && 'playwright not importable here' }, () => {
   const cwd = mkdtempSync(join(tmpdir(), 'qa-gate-'));
   try {
     const r = spawnSync(process.execPath, [SCRIPT, 'http://localhost:1/page.html'], { encoding: 'utf8', cwd });

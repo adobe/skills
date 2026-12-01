@@ -108,7 +108,9 @@ async function main() {
     console.error('qa-gate: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
     process.exit(2);
   }
-  const { openBrowser, newPage, goto } = await import(BROWSER.href);
+  const { openBrowser, newPage, goto, loadPlaywright } = await import(BROWSER.href);
+  // playwright first: a missing browser is the first setup error to name (then the sizing model).
+  if (!process.argv.slice(2).includes('--help')) await loadPlaywright().catch((e) => { console.error(`qa-gate: ${e.message}`); process.exit(2); });
 
   const args = process.argv.slice(2);
   const url = args.find((a) => !a.startsWith('--'));
