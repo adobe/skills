@@ -174,6 +174,28 @@ export function tokensCss(tokens, resolver) {
   return `${blocks.join('\n\n')}\n`;
 }
 
+/**
+ * Copies of the token values in a page: the first top-level `:root { … }` block of `text` gets, for each declaration
+ * whose name is a token's CSS name, the value the tokens generate (default mode). Returns { text, changed: [names] }.
+ */
+export function syncRoot(text, tokens, resolver) {
+  const generated = new Map();
+  for (const m of customPropertyBlocks(tokensCss(tokens, resolver))) if (m.selector === ':root' && !m.condition) for (const [n, v] of m.decls) generated.set(n, v);
+  const open = /(^|[^\w-])(:root)\s*\{/m.exec(text);
+  if (!open) return { text, changed: [] };
+  const start = open.index + open[0].length;
+  let depth = 1; let i = start;
+  while (i < text.length && depth) { if (text[i] === '{') depth += 1; else if (text[i] === '}') depth -= 1; i += 1; }
+  const body = text.slice(start, i - 1);
+  const changed = [];
+  const next = body.replace(/(--[A-Za-z0-9_-]+)(\s*:\s*)([^;}]*?)(\s*)(;|(?=\s*$))/g, (all, name, sep, value, ws, end) => {
+    if (!generated.has(name) || generated.get(name) === value.replace(/\s+/g, ' ').trim()) return all;
+    changed.push(name);
+    return `${name}${sep}${generated.get(name)}${ws}${end}`;
+  });
+  return { text: `${text.slice(0, start)}${next}${text.slice(i - 1)}`, changed };
+}
+
 // ---- Stitch front matter (default mode) ------------------------------------------------------------------------
 const STITCH_GROUPS = { rounded: ['rounded', 'radius'], spacing: ['spacing', 'space'] };
 const stitchKey = (path, drop) => { const parts = path.split('.'); return (drop.includes(parts[0]) && parts.length > 1 ? parts.slice(1) : parts).join('-'); };

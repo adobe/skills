@@ -109,7 +109,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read before `--help`; ask it o
 - `spec/spec-variants.mjs` — S8 variants: `[--cut 0.5]`
 - `stardust/design-validate.mjs` — `design/` check — `[<dir>] [--new-blocks a,b --drift] [--legacy]`
 - `stardust/design-seed.mjs` — seed `design/` — `current` | `blocks` (code)
-- `stardust/design-tokens.mjs` — tokens → CSS, front matter — `css|front-matter|sidecar|check`; `from-css <css…>`
+- `stardust/design-tokens.mjs` — tokens → CSS, copies — `css|front-matter|sidecar|check`; `sync-root <f…>`; `from-css <css…>`
 - `stardust/impeccable-version-check.mjs` — newer?: `[--offline --json]`; `--where`
 - `stardust/ledger.mjs` — status.jsonl writer: `<skill> <phase> start|end|blocked [--detail --track --strict]`; `tail|last`
 - `stardust/state.mjs` — page status writer: `advance <slug…> --to <status> [--by]`; `summary [--slugs]`

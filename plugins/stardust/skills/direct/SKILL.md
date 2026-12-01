@@ -201,8 +201,10 @@ Phase 3; Phase 4 step 3 writes the file. Never invent strategy.
 
 Read `reference/phase-4-design-authoring.md` before Phase 4: the
 system-vs-page boundary, token sources and CSS names (density hard
-floor included), the prose, direction-file fields (motion register),
-the IA-priority audit (Mode A), and variant folders.
+floor included), the prose, direction-file fields, the IA-priority
+audit (Mode A), and variant folders. Every variant's `motion` records
+a decision: `register` (one of the five) or `null`, always with
+`registerRationale` — never an empty object.
 
 ### Phase 5 — Write direction.md and update state
 

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  EXT, cssNameOf, cssValue, flatten, frontMatterTokens, impeccableSidecar, modesOf, pathOfName, resolveAlias, tokenOf, tokensCss, tokensFromCss,
+  EXT, cssNameOf, cssValue, flatten, frontMatterTokens, impeccableSidecar, modesOf, pathOfName, resolveAlias, syncRoot, tokenOf, tokensCss, tokensFromCss,
 } from '../lib/tokens.mjs';
 import { regenerateFrontMatter } from '../design-tokens.mjs';
 
@@ -155,6 +155,25 @@ await check('CLI: from-css refuses to overwrite, css --check catches a hand edit
   assert.equal(c.code, 1); assert.match(c.err, /styles\/tokens\.css is not what the tokens generate \(line \d+: expected "  --color-bg: #ffffff;", found "  --color-bg: #fefefe;"\)/);
   assert.equal(run(p, 'front-matter').code, 2, 'no DESIGN.md and no --name');
   assert.equal(existsSync(join(p, 'design/DESIGN.md')), false);
+});
+
+await check('sync-root: token values copied into a page are set from the tokens; other custom properties and rules untouched; CLI --check lists stale copies', () => {
+  const { tree, resolver } = tokensFromCss([FIXTURE_CSS]);
+  const t = flatten(tree);
+  const page = '<html><head><style>\n:root {\n  --color-bg: #fefefe;\n  --spacing-l: 32px;\n  --page-only: 3px;\n}\n.x { --color-bg: red; }\n</style></head></html>';
+  const r = syncRoot(page, t, resolver);
+  assert.deepEqual(r.changed, ['--color-bg']);
+  assert.match(r.text, /:root \{\n {2}--color-bg: #ffffff;\n {2}--spacing-l: 32px;\n {2}--page-only: 3px;\n\}\n\.x \{ --color-bg: red; \}/);
+  assert.deepEqual(syncRoot('<p>no root</p>', t, resolver).changed, []);
+  const p = join(tmp, 'sync'); mkdirSync(join(p, 'design'), { recursive: true });
+  writeFileSync(join(p, 'site.css'), FIXTURE_CSS);
+  assert.equal(run(p, 'from-css', 'site.css').code, 0);
+  writeFileSync(join(p, 'proto.html'), page);
+  const c = run(p, 'sync-root', 'proto.html', '--check');
+  assert.equal(c.code, 1); assert.match(c.err, /proto\.html: 1 :root value\(s\) differ from the tokens \(--color-bg\)/);
+  assert.equal(run(p, 'sync-root', 'proto.html').code, 0);
+  assert.equal(run(p, 'sync-root', 'proto.html', '--check').code, 0);
+  assert.equal(run(p, 'sync-root').code, 2);
 });
 
 // ---- browser: computed values match after the round trip ------------------------------------------------------

@@ -197,7 +197,15 @@ HTML file. When the user gives feedback during iteration:
 - **`prototype`** writes the generated `:root` block as the first child
   of the proposed page's `<style>`. Refuses without it.
 - **`migrate`** writes the same block on every migrated page, from
-  canon, whose values are the latest tokens', so token edits propagate.
+  canon, so token edits propagate.
+
+**Changing a token** happens in one place: edit `design/tokens/tokens.json`,
+then regenerate every copy — `design-tokens.mjs front-matter`, `css`
+(where `styles/tokens.css` exists), and
+`design-tokens.mjs sync-root stardust/prototypes/*.html stardust/canon/canon.css`
+— then `design-validate.mjs design` and `migrate` (the changed `design/`
+hash re-renders the pages). Never hand-edit a value in a copy;
+`sync-root --check` lists stale ones.
 - **`deploy`** / **`replica`** write `styles/tokens.css` with
   `design-tokens.mjs css`; `design-tokens.mjs check` fails when it is
   out of step with the tokens.

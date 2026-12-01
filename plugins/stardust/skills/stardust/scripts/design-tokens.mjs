@@ -8,6 +8,7 @@
  *   node design-tokens.mjs css [--tokens <dir>] [--out <file>] [--check]
  *   node design-tokens.mjs front-matter [--tokens <dir>] [--design <file>] [--name <n>] [--check]
  *   node design-tokens.mjs sidecar [--tokens <dir>] [--out <file>] [--title <t>] [--check]
+ *   node design-tokens.mjs sync-root <file.html|file.css…> [--tokens <dir>] [--check]
  *   node design-tokens.mjs check [--tokens <dir>] [--css <file>] [--design <file>]
  *
  * --tokens defaults to design/tokens; --out of css to styles/tokens.css; --design to design/DESIGN.md (the default mode's
@@ -29,6 +30,10 @@
  *                 px/rem/em are left out and listed (Stitch 0.4.0 rejects them). --name creates a missing file.
  *   sidecar       writes impeccable's `.impeccable/design.json` (schemaVersion 2: colorMeta, typographyMeta, shadows,
  *                 motion, breakpoints) from the tokens — impeccable's working file for its live panel.
+ *   sync-root     a token's value copied into a page — the first top-level `:root` block of a prototype, canon.css
+ *                 or a migrated page — is set to what the tokens generate (default mode), declaration by declaration;
+ *                 other custom properties in the block are left alone. --check lists the stale ones (exit 1). Run it
+ *                 on the prototypes and canon.css after a token changes, before migrate.
  *   check         css + front-matter --check together (each file only when it exists).
  * --check compares instead of writing: exit 1 and the first differing line when the file is not what the tokens
  * generate (a hand edit, or tokens changed without regenerating).
@@ -46,11 +51,11 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
   process.exit(0);
 }
 
-const { RESOLVER_FILE, TOKENS_FILE, TokenError, flatten, frontMatterTokens, impeccableSidecar, readTokens, tokensCss, tokensFromCss } = await import('./lib/tokens.mjs');
+const { RESOLVER_FILE, TOKENS_FILE, TokenError, flatten, frontMatterTokens, impeccableSidecar, readTokens, syncRoot, tokensCss, tokensFromCss } = await import('./lib/tokens.mjs');
 const { SetupError, loadYaml, splitFrontMatter, toYaml, STITCH_KEYS } = await import('./lib/design-files.mjs');
 
 class UsageError extends Error {}
-const COMMANDS = ['from-css', 'css', 'front-matter', 'sidecar', 'check'];
+const COMMANDS = ['from-css', 'css', 'front-matter', 'sidecar', 'sync-root', 'check'];
 const VALUE_FLAGS = ['--tokens', '--out', '--design', '--css', '--name', '--title'];
 
 export function parseArgs(argv) {
@@ -66,11 +71,12 @@ export function parseArgs(argv) {
     } else if (a === '--check') o.check = true;
     else if (a === '--force') o.force = true;
     else if (a.startsWith('-')) throw new UsageError(`unknown flag ${a} (see --help)`);
-    else if (cmd === 'from-css') o.files.push(a);
+    else if (cmd === 'from-css' || cmd === 'sync-root') o.files.push(a);
     else throw new UsageError(`${cmd} takes no positional argument (got ${a})`);
   }
   if (cmd === 'from-css' && !o.files.length) throw new UsageError('from-css needs at least one stylesheet');
   if (cmd === 'from-css' && o.check) throw new UsageError('from-css has no --check');
+  if (cmd === 'sync-root' && !o.files.length) throw new UsageError('sync-root needs at least one file');
   return o;
 }
 
@@ -141,6 +147,15 @@ async function main(argv) {
   if (o.cmd === 'front-matter' || (o.cmd === 'check' && existsSync(o.design ?? 'design/DESIGN.md'))) {
     const p = await frontMatter({ ...o, check: o.check || o.cmd === 'check' }, set);
     if (p) problems.push(p);
+  }
+  if (o.cmd === 'sync-root') {
+    for (const f of o.files) {
+      if (!existsSync(f)) { problems.push(`${f} does not exist`); continue; }
+      const { text, changed } = syncRoot(readFileSync(f, 'utf8'), set.tokens, set.resolver);
+      if (!changed.length) continue;
+      if (o.check) problems.push(`${f}: ${changed.length} :root value(s) differ from the tokens (${changed.slice(0, 4).join(', ')}${changed.length > 4 ? ', …' : ''})`);
+      else { writeFileSync(f, text); console.log(`design-tokens: ${f} — ${changed.length} :root value(s) updated (${changed.slice(0, 4).join(', ')}${changed.length > 4 ? ', …' : ''})`); }
+    }
   }
   if (o.cmd === 'sidecar') {
     const file = o.out ?? '.impeccable/design.json';

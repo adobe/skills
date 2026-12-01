@@ -44,6 +44,25 @@ tokens.
 the path, or the `$extensions["com.stardust"].cssName` where the name
 cannot derive), aliasing the brand-native token where one exists.
 
+A token is `{ "$type", "$value" }` or an alias `{ "$value": "{color.ink}" }`;
+groups may set `$type` for their children; `$description` and
+`$extensions["com.stardust"]` (`role`, `cssName`, `raw`) are optional:
+
+```json
+{
+  "color": { "$type": "color",
+    "ink": { "$value": { "colorSpace": "srgb", "components": [0.1, 0.1, 0.12], "hex": "#1a1a1f" }, "$extensions": { "com.stardust": { "role": "text-primary" } } },
+    "fg": { "$value": "{color.ink}" } },
+  "heading": { "xl": { "$type": "dimension", "$value": { "value": 48, "unit": "px" } },
+    "font-family": { "$type": "fontFamily", "$value": "Georgia, serif", "$extensions": { "com.stardust": { "raw": true } } } },
+  "radius": { "primary": { "$type": "dimension", "$value": { "value": 4, "unit": "px" }, "$extensions": { "com.stardust": { "cssName": "--radius" } } } },
+  "components": { "button-primary": { "backgroundColor": { "$value": "{color.fg}" } } }
+}
+```
+
+A value DTCG cannot type (`clamp()`, `%`, a font stack, `oklch()`) is a
+string with `"raw": true`. Author the file directly; no generator.
+
 Token sources:
 
 - **Colours** — `color.<role-name>` from the picked palette
