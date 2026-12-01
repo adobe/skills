@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fixture home</title>
+  <style id="alloy-prehiding">#promo { opacity: 0 }</style>
+  <script>window.alloy = function alloy() { return Promise.resolve({}); };</script>
+</head>
+<body>
+  <header class="header"><nav class="nav"><a href="/">Home</a> <a href="/about">About</a></nav></header>
+  <main>
+    <div class="section"><div class="hero" id="hero"><h1>Discover the default collection</h1><p>Shop the new arrivals today.</p></div></div>
+    <div class="section"><div class="welcome" id="welcome"></div></div>
+    <div class="section"><div class="promo" id="promo"><p>Default promo copy</p></div></div>
+    <div class="section"><div class="rotator" id="rotator"><p>Tip of the moment</p></div></div>
+    <div class="section"><div class="campaign" id="campaign"><p>Regular offers for everyone</p></div></div>
+    <div class="section"><div class="greeting" id="greeting"><p>Hello and welcome</p></div></div>
+    <div class="section"><div class="members" id="members"><!--MEMBERS--></div></div>
+    <div class="section"><div class="story"><h2>Our story</h2><p>Static content that never changes.</p></div></div>
+  </main>
+  <footer class="footer"><p>Fixture footer</p></footer>
+  <script>
+    // Site-owned personalization: device, returning visitor, campaign and locale.
+    (function personalize() {
+      var hero = document.querySelector('#hero h1');
+      if (window.matchMedia('(max-width: 600px)').matches) hero.textContent = 'Get the app for exclusive mobile deals';
+      var welcome = document.getElementById('welcome');
+      if (document.cookie.indexOf('fx-visited=1') !== -1) welcome.innerHTML = '<p>Welcome back! Pick up where you left off.</p>';
+      document.cookie = 'fx-visited=1; max-age=86400; path=/';
+      var params = new URLSearchParams(window.location.search);
+      if (params.get('utm_campaign') === 'spring-sale') document.querySelector('#campaign p').textContent = 'Spring sale: 20% off everything this week';
+      if ((navigator.language || '').toLowerCase().indexOf('de') === 0) document.querySelector('#greeting p').textContent = 'Hallo und willkommen';
+      document.querySelector('#rotator p').textContent = 'Tip #' + Math.floor(Math.random() * 1e9);
+    }());
+    // A Web SDK style decision call that targets #promo.
+    fetch('/ee/v1/interact', { method: 'POST', body: '{}' }).then(function (r) { return r.json(); }).then(function (json) {
+      json.handle.forEach(function (h) {
+        if (h.type !== 'personalization:decisions') return;
+        h.payload.forEach(function (p) {
+          p.items.forEach(function (it) {
+            var el = document.querySelector(it.data.selector);
+            if (el) el.innerHTML = it.data.content;
+          });
+        });
+      });
+      var hide = document.getElementById('alloy-prehiding');
+      if (hide) hide.remove();
+    });
+  </script>
+</body>
+</html>

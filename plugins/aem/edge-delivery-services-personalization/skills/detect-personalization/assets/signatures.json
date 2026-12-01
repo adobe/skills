@@ -1,0 +1,473 @@
+{
+  "_comment": "Vendor fingerprints for detect-personalization: data the agent matches against (reference/vendors.md). Product names only, never a customer's own hosts, account ids or activity names. Regexes are case-insensitive. scripts: <script src>; hosts: request URL host + path; inline: inline <script> text; dom: CSS selectors in the DOM; cookies: cookie names; globals: window paths; decision: request URLs whose JSON response carries the decision (reference/vendors.md says how to read each); state: read-only expressions to evaluate in the page. kind: personalization | experimentation | recommendation | flags | abm | cdp.",
+  "version": 1,
+  "vendors": [
+    {
+      "id": "adobe-target",
+      "name": "Adobe Target (at.js)",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["(^|/)at(\\.min)?\\.js", "(^|/)mbox(\\.min)?\\.js", "tt\\.omtrdc\\.net"],
+      "hosts": ["\\.tt\\.omtrdc\\.net"],
+      "inline": ["targetGlobalSettings", "adobe\\.target\\.(getOffer|applyOffer|triggerView)", "mboxCreate\\(", "at-body-style"],
+      "dom": [".mboxDefault", "[data-mbox]", ".at-element-marker", "#at-body-style"],
+      "cookies": ["^mbox$", "^at_check$", "^mboxEdgeCluster$"],
+      "globals": ["adobe.target"],
+      "decision": [
+        { "url": "/rest/v1/delivery", "parser": "target-delivery" }
+      ]
+    },
+    {
+      "id": "adobe-web-sdk",
+      "name": "Adobe Experience Platform Web SDK (Target / AJO via Edge Network)",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["alloy(\\.min)?\\.js"],
+      "hosts": ["edge\\.adobedc\\.net", "/ee/([a-z0-9-]+/)?v1/(interact|collect)", "/experienceedge/([a-z0-9-]+/)?v1/(interact|collect)"],
+      "inline": ["__alloyNS", "alloy\\(\\s*['\"]sendEvent", "decisionScopes", "renderDecisions", "alloy-prehiding"],
+      "dom": ["#alloy-prehiding"],
+      "cookies": ["^kndctr_", "^AMCV_"],
+      "globals": ["alloy", "__alloyNS"],
+      "decision": [
+        { "url": "/v1/interact(\\?|$)", "parser": "edge-interact" }
+      ]
+    },
+    {
+      "id": "aem-contexthub",
+      "name": "AEM ContextHub / AEM targeting",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["contexthub", "/libs/cq/personalization/", "/etc/cloudsettings/.*contexthub"],
+      "hosts": ["contexthub", "/libs/cq/personalization/"],
+      "inline": ["ContextHub\\.", "CQ_Analytics\\.", "CQ_Analytics\\.TargetedContentManager", "cq-targeting"],
+      "dom": ["[data-cq-targeting]", ".campaign[data-cq-targeting]", "#contexthub", "[data-contexthub]"],
+      "cookies": ["^cq-authoring-mode$", "^ContextHubPersistence$"],
+      "globals": ["ContextHub", "CQ_Analytics"]
+    },
+    {
+      "id": "optimizely-web",
+      "name": "Optimizely Web Experimentation / Personalization",
+      "kind": "experimentation",
+      "mechanism": "client-vendor",
+      "scripts": ["cdn\\.optimizely\\.com/(js|public)/", "cdn-pci\\.optimizely\\.com"],
+      "hosts": ["logx\\.optimizely\\.com", "cdn\\.optimizely\\.com"],
+      "inline": ["window\\[['\"]optimizely['\"]\\]", "optimizely\\.push\\("],
+      "dom": [],
+      "cookies": ["^optimizelyEndUserId$", "^optimizelySegments$"],
+      "globals": ["optimizely"],
+      "state": [
+        { "name": "experiments", "expr": "(() => { const s = window.optimizely.get('state'); const d = window.optimizely.get('data'); const active = s.getActiveExperimentIds(); const map = s.getVariationMap(); return active.map((id) => ({ id, name: d.experiments[id] && d.experiments[id].name, campaignPolicy: (Object.values(d.campaigns || {}).find((c) => (c.experiments || []).some((e) => e.id === id)) || {}).policy, audienceIds: d.experiments[id] && d.experiments[id].audienceIds, variation: map[id] && map[id].name })); })()" }
+      ]
+    },
+    {
+      "id": "optimizely-fx",
+      "name": "Optimizely Feature Experimentation",
+      "kind": "flags",
+      "mechanism": "client-vendor",
+      "scripts": ["unpkg\\.com/@optimizely/optimizely-sdk", "@optimizely/optimizely-sdk"],
+      "hosts": ["cdn\\.optimizely\\.com/datafiles/", "logx\\.optimizely\\.com/v1/events"],
+      "inline": ["createInstance\\(\\s*\\{\\s*sdkKey"],
+      "dom": [],
+      "cookies": [],
+      "globals": []
+    },
+    {
+      "id": "dynamic-yield",
+      "name": "Dynamic Yield",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["cdn(-eu)?\\.dynamicyield\\.com", "st(-eu)?\\.dynamicyield\\.com"],
+      "hosts": ["dynamicyield\\.com", "dy-api\\.(com|eu)", "/v2/serve/user/choose"],
+      "inline": ["DY\\.recommendationContext", "DYO\\."],
+      "dom": ["[data-dy-]", ".dy-recommendations", "[id^='dy-']"],
+      "cookies": ["^_dyid$", "^_dyjsession$", "^_dy_"],
+      "globals": ["DY", "DYO"],
+      "decision": [
+        { "url": "/v2/serve/user/choose", "parser": "dy-choose" }
+      ]
+    },
+    {
+      "id": "monetate",
+      "name": "Monetate",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["monetate\\.net"],
+      "hosts": ["monetate\\.net"],
+      "inline": ["monetateQ", "monetateT"],
+      "dom": [],
+      "cookies": ["^mt\\.v$", "^mt\\.sc$"],
+      "globals": ["monetateQ", "monetate"]
+    },
+    {
+      "id": "salesforce-personalization",
+      "name": "Salesforce Personalization (Evergage / Interaction Studio / MCP)",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["cdn\\.evgnet\\.com", "evergage\\.com", "c360a\\.salesforce\\.com"],
+      "hosts": ["evergage\\.com", "evgnet\\.com", "/api2/event/"],
+      "inline": ["SalesforceInteractions\\.", "Evergage\\."],
+      "dom": ["[data-evg-campaign-id]", "[data-evg-experience-id]"],
+      "cookies": ["^_evga_", "^_sfid_"],
+      "globals": ["SalesforceInteractions", "Evergage"]
+    },
+    {
+      "id": "sitecore-personalize",
+      "name": "Sitecore Personalize (Boxever) / Sitecore CDP",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["boxever\\.com", "sitecorecloud\\.io"],
+      "hosts": ["boxever\\.com", "sitecorecloud\\.io"],
+      "inline": ["_boxeverq", "Boxever\\.", "\\bEngage\\.init\\("],
+      "dom": [],
+      "cookies": ["^bid_", "^BX[A-Z]"],
+      "globals": ["Boxever", "_boxeverq"]
+    },
+    {
+      "id": "sitecore-xp",
+      "name": "Sitecore XP rule-based personalization (server-side)",
+      "kind": "personalization",
+      "mechanism": "server",
+      "scripts": [],
+      "hosts": ["/sitecore/api/", "/-/media/"],
+      "inline": ["SC_ANALYTICS_GLOBAL_COOKIE"],
+      "dom": ["[data-sc-page-name]"],
+      "cookies": ["^SC_ANALYTICS_GLOBAL_COOKIE$", "^ASP\\.NET_SessionId$"],
+      "globals": []
+    },
+    {
+      "id": "bloomreach-engagement",
+      "name": "Bloomreach Engagement (Exponea)",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["exponea\\.com", "api\\.exponea\\.com", "bloomreach"],
+      "hosts": ["exponea\\.com", "bloomreach\\.(co|com)"],
+      "inline": ["exponea\\.(start|track|getHtml)", "\\bexponea\\b"],
+      "dom": [],
+      "cookies": ["^__exponea_"],
+      "globals": ["exponea"]
+    },
+    {
+      "id": "insider",
+      "name": "Insider",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["useinsider\\.com", "api\\.useinsider\\.com"],
+      "hosts": ["useinsider\\.com"],
+      "inline": ["Insider\\.(eventManager|campaign)"],
+      "dom": ["[class*='ins-preview-wrapper']", "[id^='ins-']"],
+      "cookies": ["^spUID$", "^ins-"],
+      "globals": ["Insider"]
+    },
+    {
+      "id": "kameleoon",
+      "name": "Kameleoon",
+      "kind": "experimentation",
+      "mechanism": "client-vendor",
+      "scripts": ["kameleoon\\.(eu|io|com)"],
+      "hosts": ["kameleoon\\.(eu|io|com)"],
+      "inline": ["Kameleoon\\.API", "kameleoonQueue"],
+      "dom": [],
+      "cookies": ["^kameleoonVisitorCode$"],
+      "globals": ["Kameleoon"],
+      "state": [
+        { "name": "active", "expr": "(() => { const api = window.Kameleoon.API; const ex = (api.Experiments.getActive && api.Experiments.getActive()) || []; const pe = (api.Personalizations && api.Personalizations.getActive && api.Personalizations.getActive()) || []; return { experiments: ex.map((e) => ({ id: e.id, name: e.name, variation: e.associatedVariation && e.associatedVariation.name })), personalizations: pe.map((p) => ({ id: p.id, name: p.name })) }; })()" }
+      ]
+    },
+    {
+      "id": "ab-tasty",
+      "name": "AB Tasty",
+      "kind": "experimentation",
+      "mechanism": "client-vendor",
+      "scripts": ["try\\.abtasty\\.com", "abtasty\\.com"],
+      "hosts": ["abtasty\\.com"],
+      "inline": ["ABTasty\\."],
+      "dom": [],
+      "cookies": ["^ABTasty$", "^ABTastySession$"],
+      "globals": ["ABTasty"],
+      "state": [
+        { "name": "tests", "expr": "(() => { const t = window.ABTasty.getTestsOnPage ? window.ABTasty.getTestsOnPage() : {}; return Object.entries(t).map(([id, v]) => ({ id, name: v.name, type: v.type, variation: v.variationName || v.variationID })); })()" }
+      ]
+    },
+    {
+      "id": "vwo",
+      "name": "VWO",
+      "kind": "experimentation",
+      "mechanism": "client-vendor",
+      "scripts": ["dev\\.visualwebsiteoptimizer\\.com", "visualwebsiteoptimizer\\.com"],
+      "hosts": ["visualwebsiteoptimizer\\.com", "vwo\\.com"],
+      "inline": ["_vwo_code", "_vis_opt_"],
+      "dom": ["#_vis_opt_path_hides"],
+      "cookies": ["^_vwo_uuid", "^_vis_opt_", "^_vwo_"],
+      "globals": ["_vwo_code", "_vwo_exp"],
+      "state": [
+        { "name": "experiments", "expr": "(() => Object.entries(window._vwo_exp || {}).filter(([, e]) => e && e.ready).map(([id, e]) => ({ id, name: e.name, type: e.type, variation: e.combination_chosen })))()" }
+      ]
+    },
+    {
+      "id": "google-optimize",
+      "name": "Google Optimize (sunset; leftover snippet)",
+      "kind": "experimentation",
+      "mechanism": "client-vendor",
+      "scripts": ["googleoptimize\\.com", "optimize\\.google\\.com"],
+      "hosts": ["googleoptimize\\.com"],
+      "inline": ["optimize_id", "async-hide"],
+      "dom": [],
+      "cookies": ["^_gaexp$"],
+      "globals": ["google_optimize"]
+    },
+    {
+      "id": "ninetailed",
+      "name": "Ninetailed (Contentful Personalization)",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["ninetailed"],
+      "hosts": ["experience\\.ninetailed\\.co", "ninetailed\\.(co|io)"],
+      "inline": ["ninetailed", "NinetailedProvider"],
+      "dom": ["[data-ninetailed]"],
+      "cookies": ["^__nt_anonymous_id$", "^ntaid$"],
+      "globals": ["ninetailed"]
+    },
+    {
+      "id": "uniform",
+      "name": "Uniform (edge / composable personalization)",
+      "kind": "personalization",
+      "mechanism": "edge",
+      "scripts": ["uniform\\.(app|dev)", "@uniformdev"],
+      "hosts": ["uniform\\.(app|global)"],
+      "inline": ["@uniformdev", "UniformContext", "ufvd"],
+      "dom": ["[data-uniform]"],
+      "cookies": ["^ufvd$", "^ufvdqk$"],
+      "globals": ["__UNIFORM_CONTEXT__"]
+    },
+    {
+      "id": "mutiny",
+      "name": "Mutiny",
+      "kind": "abm",
+      "mechanism": "client-vendor",
+      "scripts": ["mutinycdn\\.com", "client-registry\\.mutinycdn\\.com"],
+      "hosts": ["mutinyhq\\.(com|io)", "mutinycdn\\.com"],
+      "inline": ["window\\.mutiny"],
+      "dom": ["[data-mutiny]"],
+      "cookies": ["^_mutiny_"],
+      "globals": ["mutiny"]
+    },
+    {
+      "id": "intellimize",
+      "name": "Intellimize (Webflow Optimize)",
+      "kind": "personalization",
+      "mechanism": "client-vendor",
+      "scripts": ["intellimize\\.co", "cdn\\.intellimize\\.co"],
+      "hosts": ["intellimize\\.co"],
+      "inline": ["intellimize"],
+      "dom": [],
+      "cookies": ["^intellimize_"],
+      "globals": ["intellimize"]
+    },
+    {
+      "id": "hubspot-smart-content",
+      "name": "HubSpot smart content (server-side)",
+      "kind": "personalization",
+      "mechanism": "server",
+      "scripts": ["js\\.hs-scripts\\.com", "js\\.hsforms\\.net"],
+      "hosts": ["hubspot\\.com"],
+      "inline": ["hs_smart_content", "smart_content"],
+      "dom": ["[data-hs-smart-content]", ".hs_cos_wrapper_type_smart"],
+      "cookies": ["^hubspotutk$", "^__hstc$"],
+      "globals": ["_hsq"]
+    },
+    {
+      "id": "marketo-rtp",
+      "name": "Marketo Web Personalization (RTP)",
+      "kind": "abm",
+      "mechanism": "client-vendor",
+      "scripts": ["marketo\\.net/rtp", "/rtp-api/", "rtp-static\\.marketo\\.com"],
+      "hosts": ["marketo\\.net", "/rtp-api/"],
+      "inline": ["rtp\\(\\s*['\"](send|get)", "rtpConfig"],
+      "dom": ["[class^='rtp-']", ".rtp-campaign"],
+      "cookies": ["^_mkto_trk$", "^rtp_"],
+      "globals": ["rtp"]
+    },
+    {
+      "id": "demandbase",
+      "name": "Demandbase (account-based personalization)",
+      "kind": "abm",
+      "mechanism": "client-vendor",
+      "scripts": ["tag\\.demandbase\\.com", "scripts\\.demandbase\\.com"],
+      "hosts": ["demandbase\\.com", "company-target\\.com"],
+      "inline": ["Demandbase\\."],
+      "dom": [],
+      "cookies": ["^_dmb"],
+      "globals": ["Demandbase"]
+    },
+    {
+      "id": "6sense",
+      "name": "6sense (account-based personalization)",
+      "kind": "abm",
+      "mechanism": "client-vendor",
+      "scripts": ["j\\.6sc\\.co"],
+      "hosts": ["6sc\\.co", "6sense\\.com"],
+      "inline": ["_6si"],
+      "dom": [],
+      "cookies": ["^_gd_visitor$", "^_6si"],
+      "globals": ["_6si"]
+    },
+    {
+      "id": "clearbit",
+      "name": "Clearbit / HubSpot Breeze Intelligence reveal",
+      "kind": "abm",
+      "mechanism": "client-vendor",
+      "scripts": ["tag\\.clearbitscripts\\.com", "reveal\\.clearbit\\.com"],
+      "hosts": ["clearbit\\.com"],
+      "inline": ["clearbit"],
+      "dom": [],
+      "cookies": [],
+      "globals": ["reveal"]
+    },
+    {
+      "id": "launchdarkly",
+      "name": "LaunchDarkly (feature flags)",
+      "kind": "flags",
+      "mechanism": "client-vendor",
+      "scripts": ["launchdarkly"],
+      "hosts": ["launchdarkly\\.com"],
+      "inline": ["LDClient", "launchdarkly"],
+      "dom": [],
+      "cookies": ["^ld:"],
+      "globals": ["LDClient"]
+    },
+    {
+      "id": "statsig",
+      "name": "Statsig",
+      "kind": "flags",
+      "mechanism": "client-vendor",
+      "scripts": ["statsig", "featuregates\\.org"],
+      "hosts": ["api\\.statsig\\.com", "featuregates\\.org", "statsigapi\\.net"],
+      "inline": ["statsig"],
+      "dom": [],
+      "cookies": [],
+      "globals": ["statsig", "__STATSIG__"]
+    },
+    {
+      "id": "growthbook",
+      "name": "GrowthBook",
+      "kind": "flags",
+      "mechanism": "client-vendor",
+      "scripts": ["growthbook"],
+      "hosts": ["cdn\\.growthbook\\.io"],
+      "inline": ["GrowthBook\\("],
+      "dom": [],
+      "cookies": ["^gbuuid$"],
+      "globals": ["_growthbook"]
+    },
+    {
+      "id": "split",
+      "name": "Split / Harness FME",
+      "kind": "flags",
+      "mechanism": "client-vendor",
+      "scripts": ["split\\.io", "splitio"],
+      "hosts": ["sdk\\.split\\.io", "events\\.split\\.io"],
+      "inline": ["SplitFactory"],
+      "dom": [],
+      "cookies": [],
+      "globals": ["splitio"]
+    },
+    {
+      "id": "amplitude-experiment",
+      "name": "Amplitude Experiment",
+      "kind": "flags",
+      "mechanism": "client-vendor",
+      "scripts": ["amplitude.*experiment"],
+      "hosts": ["api\\.lab\\.(eu\\.)?amplitude\\.com", "flag\\.lab\\.(eu\\.)?amplitude\\.com"],
+      "inline": ["Experiment\\.initialize"],
+      "dom": [],
+      "cookies": [],
+      "globals": []
+    },
+    {
+      "id": "nosto",
+      "name": "Nosto (recommendations / personalization)",
+      "kind": "recommendation",
+      "mechanism": "client-vendor",
+      "scripts": ["connect\\.nosto\\.com"],
+      "hosts": ["nosto\\.com"],
+      "inline": ["nostojs"],
+      "dom": [".nosto_element", "[class*='nosto_']"],
+      "cookies": ["^2c\\.cId$"],
+      "globals": ["nostojs"]
+    },
+    {
+      "id": "constructor",
+      "name": "Constructor (search / recommendations)",
+      "kind": "recommendation",
+      "mechanism": "client-vendor",
+      "scripts": ["cnstrc\\.com"],
+      "hosts": ["cnstrc\\.com"],
+      "inline": ["ConstructorioClient"],
+      "dom": ["[data-cnstrc-recommendations]"],
+      "cookies": ["^ConstructorioID_"],
+      "globals": ["ConstructorioClient"]
+    },
+    {
+      "id": "algolia-recommend",
+      "name": "Algolia Recommend",
+      "kind": "recommendation",
+      "mechanism": "client-vendor",
+      "scripts": ["@algolia/recommend", "recommend-js"],
+      "hosts": ["algolia\\.net/1/indexes/\\*/recommendations"],
+      "inline": ["algoliarecommend\\(", "frequentlyBoughtTogether\\("],
+      "dom": [],
+      "cookies": [],
+      "globals": []
+    },
+    {
+      "id": "kibo-certona",
+      "name": "Kibo / Certona recommendations",
+      "kind": "recommendation",
+      "mechanism": "client-vendor",
+      "scripts": ["certona", "kibocommerce", "res-x\\.com"],
+      "hosts": ["certona\\.net", "res-x\\.com"],
+      "inline": ["certona"],
+      "dom": [],
+      "cookies": ["^RES_TRACKINGID$"],
+      "globals": ["certona"]
+    },
+    {
+      "id": "segment",
+      "name": "Segment (CDP; audiences can drive personalization)",
+      "kind": "cdp",
+      "mechanism": "client-vendor",
+      "scripts": ["cdn\\.segment\\.com/analytics\\.js"],
+      "hosts": ["api\\.segment\\.io", "cdn\\.segment\\.com"],
+      "inline": ["analytics\\.load\\("],
+      "dom": [],
+      "cookies": ["^ajs_anonymous_id$"],
+      "globals": []
+    }
+  ],
+  "prehiding": [
+    { "id": "at-body-style", "vendor": "adobe-target", "pattern": "at-body-style" },
+    { "id": "alloy-prehiding", "vendor": "adobe-web-sdk", "pattern": "alloy-prehiding" },
+    { "id": "async-hide", "vendor": "google-optimize", "pattern": "async-hide" },
+    { "id": "optimizely-hide", "vendor": "optimizely-web", "pattern": "optly-hide|optimizely-?anti-?flicker" },
+    { "id": "vwo-hide", "vendor": "vwo", "pattern": "_vis_opt_path_hides" },
+    { "id": "abtasty-hide", "vendor": "ab-tasty", "pattern": "abtasty-?anti-?flicker|ab-tasty-hide" },
+    { "id": "kameleoon-hide", "vendor": "kameleoon", "pattern": "kameleoonLoadingStyleSheet|kameleoon-?anti-?flicker" },
+    { "id": "dy-hide", "vendor": "dynamic-yield", "pattern": "dy-?anti-?flicker" },
+    { "id": "generic-body-hide", "vendor": null, "pattern": "body\\s*\\{[^}]*opacity\\s*:\\s*0\\s*!important" }
+  ],
+  "headers": [
+    { "header": "vary", "pattern": "cookie", "signal": "server-varies-on-cookie", "hint": "visitor / segment decided at the origin or CDN" },
+    { "header": "vary", "pattern": "user-agent", "signal": "server-varies-on-ua", "hint": "device decided at the origin or CDN" },
+    { "header": "vary", "pattern": "accept-language", "signal": "server-varies-on-language", "hint": "locale negotiation (i18n, usually not personalization)" },
+    { "header": "vary", "pattern": "x-geo|x-country|cf-ipcountry|cloudfront-viewer-country|x-akamai-edgescape|fastly-geo", "signal": "server-varies-on-geo", "hint": "geo decided at the CDN" },
+    { "header": "cache-control", "pattern": "private|no-store", "signal": "per-visitor-html", "hint": "HTML is per visitor (personalization or session state)" },
+    { "header": "set-cookie", "pattern": "(segment|audience|persona|cohort|variant|experience|bucket)=", "signal": "segment-cookie", "hint": "a segment cookie set by the origin" }
+  ],
+  "dataLayerKeys": "segment|segments|audience|audiences|persona|cohort|personali[sz]ation|experience(Id|Name)?|activity(Id|Name)?|abtest|variant|test_?group|mbox",
+  "customJs": {
+    "reads": "document\\.cookie|localStorage|sessionStorage|navigator\\.(language|languages|userAgent|geolocation)|Intl\\.DateTimeFormat\\(\\)\\.resolvedOptions|location\\.(search|hash)|URLSearchParams|document\\.referrer|matchMedia\\(|new Date\\(\\)\\.getHours|getHours\\(\\)",
+    "writes": "\\.innerHTML\\s*=|\\.outerHTML\\s*=|insertAdjacentHTML|\\.textContent\\s*=|\\.innerText\\s*=|\\.replaceWith\\(|\\.replaceChildren\\(|\\.classList\\.(add|remove|toggle)|\\.style\\.display\\s*=|\\.hidden\\s*=|\\.setAttribute\\(\\s*['\"](src|href)",
+    "vendorBundle": "webpackChunk|__webpack_require__|\\bjQuery\\b.*\\bfn\\.jquery\\b|React\\.createElement|@license|Copyright \\(c\\)"
+  },
+  "utilityHosts": "fonts\\.(googleapis|gstatic)\\.com|use\\.typekit\\.net|p\\.typekit\\.net|cdnjs\\.cloudflare\\.com|cdn\\.jsdelivr\\.net|unpkg\\.com|code\\.jquery\\.com|ajax\\.googleapis\\.com|google-analytics\\.com|googletagmanager\\.com|doubleclick\\.net|facebook\\.(com|net)|connect\\.facebook\\.net|bat\\.bing\\.com|linkedin\\.com|licdn\\.com|hotjar\\.com|clarity\\.ms|youtube\\.com|ytimg\\.com|vimeo\\.com|vimeocdn\\.com|gstatic\\.com|recaptcha\\.net|cookielaw\\.org|onetrust\\.com|cookiebot\\.com|consentmanager\\.net|didomi\\.io|trustarc\\.com|usercentrics\\.eu|omtrdc\\.net/b/ss|2o7\\.net|demdex\\.net|adobedtm\\.com|assets\\.adobedtm\\.com|rum\\.hlx\\.page|sentry\\.io|newrelic\\.com|nr-data\\.net|datadoghq\\.com|cloudflareinsights\\.com"
+}
