@@ -34,7 +34,9 @@
  *                 or a migrated page — is set to what the tokens generate (default mode), declaration by declaration;
  *                 other custom properties in the block are left alone. --check lists the stale ones (exit 1). Run it
  *                 on the prototypes and canon.css after a token changes, before migrate.
- *   check         css + front-matter --check together (each file only when it exists).
+ *   check         css + front-matter --check together (each file only when it exists). In an EDS project (a
+ *                 head.html beside design/) styles/tokens.css must exist, and a top-level `:root` of
+ *                 styles/styles.css must not redeclare a token's name: the values live in design/tokens.
  * --check compares instead of writing: exit 1 and the first differing line when the file is not what the tokens
  * generate (a hand edit, or tokens changed without regenerating).
  *
@@ -51,7 +53,7 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
   process.exit(0);
 }
 
-const { RESOLVER_FILE, TOKENS_FILE, TokenError, flatten, frontMatterTokens, impeccableSidecar, readTokens, syncRoot, tokensCss, tokensFromCss } = await import('./lib/tokens.mjs');
+const { RESOLVER_FILE, TOKENS_FILE, TokenError, cssNameOf, customPropertyBlocks, flatten, frontMatterTokens, impeccableSidecar, readTokens, syncRoot, tokensCss, tokensFromCss } = await import('./lib/tokens.mjs');
 const { SetupError, loadYaml, splitFrontMatter, toYaml, STITCH_KEYS } = await import('./lib/design-files.mjs');
 
 class UsageError extends Error {}
@@ -85,6 +87,23 @@ const firstDiff = (a, b) => {
   for (let i = 0; i < Math.max(x.length, y.length); i += 1) if (x[i] !== y[i]) return `line ${i + 1}: expected ${JSON.stringify(y[i] ?? '(end)')}, found ${JSON.stringify(x[i] ?? '(end)')}`;
   return null;
 };
+
+/**
+ * An EDS project loads the generated tokens.css (deploy Step 3; replica's lift step): a missing file, or a
+ * token name redeclared on styles.css's top-level :root, means the tokens are not the origin of the values.
+ */
+function edsProblems(css, tokens) {
+  const problems = [];
+  if (!existsSync(css)) problems.push(`${css} is missing — run \`design-tokens.mjs css\` and load it from head.html (with replica, first move the lifted :root into the tokens: from-css styles/styles.css --force)`);
+  if (existsSync('styles/styles.css')) {
+    const names = new Set([...tokens.values()].map(cssNameOf));
+    const again = customPropertyBlocks(readFileSync('styles/styles.css', 'utf8'))
+      .filter((b) => b.selector === ':root' && !b.condition)
+      .flatMap((b) => b.decls.map(([n]) => n)).filter((n) => names.has(n));
+    if (again.length) problems.push(`styles/styles.css redeclares ${again.length} token name(s) on :root (${again.slice(0, 4).join(', ')}${again.length > 4 ? ', …' : ''}) — delete them; tokens.css carries the values`);
+  }
+  return problems;
+}
 
 /** Write `text` to `file`, or with check compare it. Returns null (written / same) or a mismatch message. */
 function emit(file, text, check) {
@@ -144,6 +163,7 @@ async function main(argv) {
     const p = emit(o.cmd === 'css' ? o.out ?? 'styles/tokens.css' : o.css ?? 'styles/tokens.css', tokensCss(set.tokens, set.resolver), o.check || o.cmd === 'check');
     if (p) problems.push(p);
   }
+  if (o.cmd === 'check' && existsSync('head.html')) problems.push(...edsProblems(o.css ?? 'styles/tokens.css', set.tokens));
   if (o.cmd === 'front-matter' || (o.cmd === 'check' && existsSync(o.design ?? 'design/DESIGN.md'))) {
     const p = await frontMatter({ ...o, check: o.check || o.cmd === 'check' }, set);
     if (p) problems.push(p);

@@ -196,6 +196,21 @@ await check('sync-root: token values copied into a page are set from the tokens;
   assert.equal(run(p, 'sync-root').code, 2);
 });
 
+await check('CLI check in an EDS project: styles/tokens.css required, a token name redeclared on styles.css :root fails', () => {
+  const p = join(tmp, 'eds'); mkdirSync(join(p, 'styles'), { recursive: true });
+  writeFileSync(join(p, 'head.html'), '<link rel="stylesheet" href="/styles/styles.css"/>\n');
+  writeFileSync(join(p, 'styles/styles.css'), FIXTURE_CSS);
+  assert.equal(run(p, 'from-css', 'styles/styles.css').code, 0);
+  const c = run(p, 'check');
+  assert.equal(c.code, 1);
+  assert.match(c.err, /styles\/tokens\.css is missing/);
+  assert.match(c.err, /styles\/styles\.css redeclares \d+ token name\(s\) on :root \(--color-bg/);
+  assert.equal(run(p, 'css').code, 0);
+  writeFileSync(join(p, 'styles/styles.css'), 'main { color: var(--color-fg); }\n:root { --page-only: 1px; }\n');
+  const ok = run(p, 'check');
+  assert.equal(ok.code, 0, ok.err);
+});
+
 // ---- browser: computed values match after the round trip ------------------------------------------------------
 const pw = spawnSync(process.execPath, ['--input-type=module', '-e', "import('playwright').then(() => process.exit(0), () => process.exit(1))"], { cwd: dirname(SCRIPT) });
 if (pw.status !== 0) console.log('- browser round trip: playwright not importable from the scripts dir — skipped (run the copy inside a project with playwright installed)');
