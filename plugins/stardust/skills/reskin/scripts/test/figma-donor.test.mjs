@@ -607,7 +607,7 @@ await check('--confidential in a repo that ignores nothing → exit 2, lists fou
   const lines = printedLines(r.stderr);
   for (const l of ['canon-source/foundation/', 'canon-source/role-candidates.json', 'canon-source/module-candidates.json', 'canon-source/spec-tables.json', 'canon-source/templates.json', 'canon-source/assets/screenshots/', 'canon-source/_crawl-log.json', '.work/']) assert.ok(lines.includes(l), `missing ${l}`);
   // curate's outputs are listed up front, so one .gitignore edit covers the pipeline
-  for (const l of ['reskin/curation-rules.json', 'reskin/donor-tokens.json', 'reskin/donor-modules.md', 'canon-source/DESIGN.md', 'canon-source/DESIGN.json', 'canon-source/_brand-extraction.json']) assert.ok(lines.includes(l), `missing ${l}`);
+  for (const l of ['reskin/curation-rules.json', 'reskin/donor-tokens.json', 'reskin/donor-modules.md', 'canon-source/design/DESIGN.md', 'canon-source/design/tokens/tokens.json', 'canon-source/design/context.json', 'canon-source/_brand-extraction.json']) assert.ok(lines.includes(l), `missing ${l}`);
   assert.match(r.stderr, /stardust\/\.gitignore/);
   assert.deepEqual(walk(PC).filter((f) => !f.includes('/.git/')), []);
   assert.equal(fake.requests.length, 0);
@@ -616,7 +616,7 @@ await check('--confidential: only capture lines added → capture succeeds with 
   reset();
   const first = await run(['capture', URL_PAGE, '--confidential'], { cwd: PC, env: NOGLOBAL });
   mkdirSync(join(PC, 'stardust'), { recursive: true });
-  const captureOnly = printedLines(first.stderr).filter((l) => !l.startsWith('reskin/') && !/DESIGN\.|_brand-extraction/.test(l));
+  const captureOnly = printedLines(first.stderr).filter((l) => !l.startsWith('reskin/') && !/canon-source\/design\/|_brand-extraction/.test(l));
   writeFileSync(join(PC, 'stardust', '.gitignore'), `${captureOnly.join('\n')}\n`);
   const cap = await run(['capture', URL_PAGE, '--confidential'], { cwd: PC, env: NOGLOBAL });
   assert.equal(cap.code, 0, cap.stderr);
