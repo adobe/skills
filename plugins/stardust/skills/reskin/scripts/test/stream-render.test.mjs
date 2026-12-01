@@ -283,6 +283,26 @@ check('a data table: nodes that name one table render as its rows and cells, hea
   ]);
   assert.match(html, /<table class="table"><tr><th><p class="text">Grade<\/p><\/th><th><p class="lead">FEV1<\/p><\/th><\/tr><tr><td><p class="lead">1<\/p><\/td><td><p class="lead">Mild<\/p>\s*<p class="lead">note<\/p><\/td><\/tr><\/table>\s*<p class="lead">After<\/p>/);
 });
+check('a data table with no header cells takes its first row as the header; a one-row table stays plain', () => {
+  const cell = (row, col) => ({ table: 0, row, col });
+  const { html } = one([
+    { kind: 'paragraph', text: 'GOLD stage', cell: cell(0, 0) }, { kind: 'paragraph', text: 'FEV1', cell: cell(0, 1) },
+    { kind: 'paragraph', text: 'GOLD 1', cell: cell(1, 0) }, { kind: 'paragraph', text: '≥ 80 %', cell: cell(1, 1) },
+  ]);
+  assert.match(html, /<table class="table"><tr><th><p class="lead">GOLD stage<\/p><\/th><th><p class="lead">FEV1<\/p><\/th><\/tr><tr><td><p class="lead">GOLD 1<\/p><\/td><td>/);
+  assert.match(one([{ kind: 'paragraph', text: 'Only', cell: cell(0, 0) }]).html, /<table class="table"><tr><td><p class="lead">Only<\/p><\/td><\/tr><\/table>/);
+});
+check('a data table keeps the source column widths (cell.w) on its first row', () => {
+  const cell = (row, col, w) => ({ table: 0, row, col, w });
+  const { html } = one([
+    { kind: 'paragraph', text: 'GOLD stage', cell: cell(0, 0, 50) }, { kind: 'paragraph', text: 'FEV1', cell: cell(0, 1, 50) },
+    { kind: 'paragraph', text: 'GOLD 1', cell: cell(1, 0, 50) }, { kind: 'paragraph', text: '≥ 80 %', cell: cell(1, 1, 50) },
+  ]);
+  assert.match(html, /<table class="table"><tr><th style="width: 50%"><p class="lead">GOLD stage<\/p><\/th><th style="width: 50%">/);
+  assert.match(html, /<tr><td><p class="lead">GOLD 1<\/p><\/td><td>/);
+  assert.match(html, /\.site-main \.table \{[^}]*table-layout: fixed;/, 'columns keep their widths, not their content length');
+  assert.match(html, /\.site-main \.table :is\(th, td\) \{[^}]*overflow-wrap: anywhere;/, 'a long word wraps inside its column');
+});
 check('table shading: palette.tableHeaderBg fills header cells, palette.tableStripeBg every second body row', () => {
   const cell = (row, col, header) => ({ table: 0, row, col, ...(header ? { header: true } : {}) });
   const ordered = [{ kind: 'text', text: 'Grade', cell: cell(0, 0, true) }, { kind: 'paragraph', text: '1', cell: cell(1, 0) }];
@@ -321,6 +341,18 @@ check('split: the text starts level with the image, a closing button sits level 
   assert.match(html, /\.layout-split \.flow > \.actions:last-child \{ margin-top: auto; padding-top: 24px; \}/);
   assert.match(html, /@media \(max-width: 900px\) \{[^@]*\.site-main \.split-img \{ justify-self: stretch; width: 100%; order: -1; \}/);
 });
+check('split: a data table and what follows it go full width below the image and its text', () => {
+  const cell = (row, col) => ({ table: 0, row, col });
+  const img = { kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'left' };
+  const rest = [{ kind: 'heading', level: 'h3', text: 'AECOPD' }, { kind: 'paragraph', text: 'Copy' },
+    { kind: 'paragraph', text: 'Initial', cell: cell(0, 0) }, { kind: 'paragraph', text: 'Mild', cell: cell(1, 0) }, { kind: 'paragraph', text: 'Source: GOLD' }];
+  const left = one([img, ...rest], { layout: 'split' }).html;
+  assert.match(left, /<div class="panel media-left"><img class="split-img"[^>]*><div class="flow" data-slot-body>\s*<h3 class="heading">AECOPD<\/h3>\s*<p class="lead">Copy<\/p>\s*<\/div><div class="split-below">\s*<table class="table">[\s\S]*<\/table>\s*<p class="lead">Source: GOLD<\/p>\s*<\/div><\/div><\/div>/);
+  const right = one([{ ...img, side: 'right' }, ...rest], { layout: 'split' }).html;
+  assert.match(right, /<p class="lead">Copy<\/p>\s*<\/div><div class="split-below">[\s\S]*<\/table>[\s\S]*<\/div><img class="split-img"[^>]*><\/div><\/div>/);
+  assert.match(left, /\.layout-split \.split-below \{ grid-column: 1 \/ -1; grid-row: 2; \}/);
+  assert.match(left, /@media \(max-width: 900px\) \{[^@]*\.site-main \.layout-split \.split-below \{ grid-row: auto; order: 1; \}/);
+});
 check('cards with no repeating run: the last image above its text and what follows it is one card, the text before it stays the intro', () => {
   const { html, warnings } = one([
     { kind: 'heading', level: 'h3', text: 'Follow-up' }, { kind: 'paragraph', text: 'Reassess.' },
@@ -328,6 +360,16 @@ check('cards with no repeating run: the last image above its text and what follo
   ], { layout: 'cards' });
   assert.match(html, /<h3 class="heading">Follow-up<\/h3>\s*<p class="lead">Reassess\.<\/p>\s*<div class="cards" style="--cards-columns: \d+"><div class="card"><figure class="media"><img[^>]*><\/figure>/);
   assert.ok(!warnings.some((w) => /no repeating run/.test(w)), warnings.join('\n'));
+});
+check('cards: a list before the card stays one list, not card items', () => {
+  const li = (text) => ({ kind: 'listItem', text });
+  const { html } = one([
+    { kind: 'heading', level: 'h3', text: 'Follow-up' }, { kind: 'paragraph', text: 'Reassess.' }, { kind: 'paragraph', text: 'This includes:' },
+    li('a'), li('b'), li('c'), li('d'), { kind: 'paragraph', text: 'Link to the sheet' },
+    { kind: 'image', currentSrc: 'https://cdn.example.test/c.png', alt: 'Sheet' }, { kind: 'heading', level: 'h4', text: 'Sheet' }, { kind: 'paragraph', text: 'Two pages.' },
+  ], { layout: 'cards' });
+  assert.match(html, /<ul class="list"><li>a<\/li><li>b<\/li><li>c<\/li><li>d<\/li><\/ul>/);
+  assert.match(html, /<div class="cards" style="--cards-columns: \d+"><div class="card"><figure class="media"><img[^>]*><\/figure>\s*<h4 class="heading">Sheet<\/h4>/);
 });
 check('donor-conditional CSS: h2-h4 sizes and the label pill only when the tokens carry them; footerTone', () => {
   assert.doesNotMatch(render(base).html, /h3\.heading|var\(--radii-label\)/);

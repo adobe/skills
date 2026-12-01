@@ -191,7 +191,8 @@ Node shape:
   leaves have no `children`, unless their one run carries `marks`.
 - `marks` (a text run inside `b`/`strong`, `i`/`em`, `sup`, `sub`:
   any of `strong em sup sub`), `br` (the node follows a `<br>`),
-  `cell` (`{table, row, col, header?}` in a data table's `td`/`th`)
+  `cell` (`{table, row, col, header?, w?}` in a data table's `td`/`th`,
+  `w` its width in % of the table)
   and `side` (an image's place beside the text level with it: `left`,
   `right`, or `null` when text sits over, under or nowhere level).
   The renderer rebuilds the emphasis, line breaks and table from them,
