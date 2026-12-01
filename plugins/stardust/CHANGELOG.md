@@ -1,5 +1,7 @@
 # Changelog
 
+## [0.50.1](https://github.com/adobe/skills/compare/plugin/stardust/v0.50.0...plugin/stardust/v0.50.1) (2026-12-01)
+
 # [0.50.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.49.0...plugin/stardust/v0.50.0) (2026-12-01)
 
 
