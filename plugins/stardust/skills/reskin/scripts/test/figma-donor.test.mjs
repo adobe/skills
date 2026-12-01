@@ -108,11 +108,9 @@ await check('capture writes foundation, candidates, spec tables, screenshots, in
     assert.equal(Object.keys(j)[0], '_provenance');
     assert.equal(j._provenance.writtenBy, 'stardust:reskin/figma-donor.mjs');
   }
-  for (const f of ['role-candidates.json', 'module-candidates.json', 'spec-tables.json', 'templates.json', '_crawl-log.json', 'assets/screenshots/index.json']) assert.ok(existsSync(join(cs, f)), f);
+  for (const f of ['role-candidates.json', 'module-candidates.json', 'spec-tables.json', '_crawl-log.json', 'assets/screenshots/index.json']) assert.ok(existsSync(join(cs, f)), f);
   assert.equal(Object.keys(json(join(cs, 'role-candidates.json'))).length, 21);
   assert.deepEqual(json(join(cs, 'spec-tables.json')).tables.map((t) => t.node), ['2:6']);
-  const tpl = json(join(cs, 'templates.json'));
-  assert.ok(tpl._provenance); assert.deepEqual(tpl.templates, []);
   const index = json(join(cs, 'assets', 'screenshots', 'index.json'));
   assert.deepEqual(index.home, { node: '1:2', width: 1440, height: 1840, version: 'v1', renderable: true });
   assert.equal(index.article.node, '1:9');
@@ -605,7 +603,7 @@ await check('--confidential in a repo that ignores nothing → exit 2, lists fou
   const r = await run(['capture', URL_PAGE, '--confidential'], { cwd: PC, env: NOGLOBAL });
   assert.equal(r.code, 2, r.stderr);
   const lines = printedLines(r.stderr);
-  for (const l of ['canon-source/foundation/', 'canon-source/role-candidates.json', 'canon-source/module-candidates.json', 'canon-source/spec-tables.json', 'canon-source/templates.json', 'canon-source/assets/screenshots/', 'canon-source/_crawl-log.json', '.work/']) assert.ok(lines.includes(l), `missing ${l}`);
+  for (const l of ['canon-source/foundation/', 'canon-source/role-candidates.json', 'canon-source/module-candidates.json', 'canon-source/spec-tables.json', 'canon-source/assets/screenshots/', 'canon-source/_crawl-log.json', '.work/']) assert.ok(lines.includes(l), `missing ${l}`);
   // curate's outputs are listed up front, so one .gitignore edit covers the pipeline
   for (const l of ['reskin/curation-rules.json', 'reskin/donor-tokens.json', 'reskin/donor-modules.md', 'canon-source/design/DESIGN.md', 'canon-source/design/tokens/tokens.json', 'canon-source/design/context.json', 'canon-source/_brand-extraction.json']) assert.ok(lines.includes(l), `missing ${l}`);
   assert.match(r.stderr, /stardust\/\.gitignore/);
@@ -620,7 +618,7 @@ await check('--confidential: only capture lines added → capture succeeds with 
   writeFileSync(join(PC, 'stardust', '.gitignore'), `${captureOnly.join('\n')}\n`);
   const cap = await run(['capture', URL_PAGE, '--confidential'], { cwd: PC, env: NOGLOBAL });
   assert.equal(cap.code, 0, cap.stderr);
-  assert.match(cap.stderr, /curate and templates will refuse until stardust\/\.gitignore also has: .*reskin\/donor-tokens\.json.*reskin\/template-binding\.json/);
+  assert.match(cap.stderr, /curate will refuse until stardust\/\.gitignore also has: .*reskin\/donor-tokens\.json/);
   mkdirSync(join(PC, 'stardust', 'reskin'), { recursive: true });
   cpSync(join(KIT, 'curation-rules.json'), join(PC, 'stardust', 'reskin', 'curation-rules.json'));
   assert.equal(json(join(PC, 'stardust', '.work', 'reskin', 'figma', 'current.json')).confidential, true);
@@ -643,7 +641,7 @@ await check('--confidential: the capture refusal\'s lines alone are enough for c
   mkdirSync(join(P1, 'stardust', 'reskin'), { recursive: true });
   writeFileSync(join(P1, 'stardust', '.gitignore'), `${printedLines(first.stderr).join('\n')}\n`);
   const cap = await run(['capture', URL_PAGE, '--confidential'], { cwd: P1, env: NOGLOBAL });
-  assert.equal(cap.code, 0, cap.stderr); assert.doesNotMatch(cap.stderr, /will refuse/);
+  assert.equal(cap.code, 0, cap.stderr); assert.doesNotMatch(cap.stderr, /curate will refuse/);
   cpSync(join(KIT, 'curation-rules.json'), join(P1, 'stardust', 'reskin', 'curation-rules.json'));
   const cur = await run(['curate'], { cwd: P1, token: '', env: NOGLOBAL });
   assert.equal(cur.code, 0, cur.stderr);
@@ -666,13 +664,13 @@ await check('--confidential with an output already tracked → exit 2 naming git
   writeFileSync(join(p, 'stardust', 'canon-source', '_crawl-log.json'), '{}\n');
   assert.equal(g('add', '-A').status, 0);
   assert.equal(g('commit', '-q', '-m', 'x').status, 0);
-  writeFileSync(join(p, 'stardust', '.gitignore'), ['canon-source/foundation/', 'canon-source/role-candidates.json', 'canon-source/module-candidates.json', 'canon-source/spec-tables.json', 'canon-source/templates.json', 'canon-source/assets/screenshots/', 'canon-source/_crawl-log.json', '.work/', ''].join('\n'));
+  writeFileSync(join(p, 'stardust', '.gitignore'), ['canon-source/foundation/', 'canon-source/role-candidates.json', 'canon-source/module-candidates.json', 'canon-source/spec-tables.json', 'canon-source/assets/screenshots/', 'canon-source/_crawl-log.json', '.work/', ''].join('\n'));
   const r = await run(['capture', URL_PAGE, '--confidential'], { cwd: p, env: NOGLOBAL });
   assert.equal(r.code, 2, r.stderr);
   assert.match(r.stderr, /git rm --cached -- stardust\/canon-source\/_crawl-log\.json/);
   assert.equal(fake.requests.length, 0);
 });
-const IGNORE_ALL = ['canon-source/foundation/', 'canon-source/role-candidates.json', 'canon-source/module-candidates.json', 'canon-source/spec-tables.json', 'canon-source/templates.json', 'canon-source/assets/screenshots/', 'canon-source/_crawl-log.json', '.work/'];
+const IGNORE_ALL = ['canon-source/foundation/', 'canon-source/role-candidates.json', 'canon-source/module-candidates.json', 'canon-source/spec-tables.json', 'canon-source/assets/screenshots/', 'canon-source/_crawl-log.json', '.work/'];
 const withIgnore = (p, lines) => { mkdirSync(join(p, 'stardust'), { recursive: true }); writeFileSync(join(p, 'stardust', '.gitignore'), `${lines.join('\n')}\n`); return p; };
 const untouched = (p) => walk(p).filter((f) => !f.includes('/.git/')).map((f) => relative(p, f));
 await check('--confidential refuses an ignore negation of a non-representative output: exit 2 naming it, no request, nothing written', async () => {

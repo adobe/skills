@@ -71,8 +71,8 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `reskin/dom-equality.mjs` — content gate — `--source --rendered --report`
 - `reskin/donor-probe.mjs` — adoption gate — `--tokens <f> --rendered <u|f>`
 - `reskin/foundation-css.mjs` — base CSS — `[--check]`
-- `reskin/figma-donor.mjs` — Figma donor — `capture <u> | curate | templates | stamp`; 3 = blocked
-- `reskin/figma-gate.mjs` — Figma gate — `boxes | all | page | type-css --page <s>`; 124 = none
+- `reskin/figma-donor.mjs` — Figma donor — `capture <u> | curate | stamp`; 3 = blocked
+- `reskin/figma-gate.mjs` — Figma gate — `boxes | all | type-css --page <s>`; 124 = none
 - `reskin/page-sanity.mjs` — sanity gate — `--source --rendered`
 - `reskin/reskin-ledger.mjs` — gate ledger — `record <s> | eyeball | residual | show`
 - `reskin/reskin-preflight.mjs` — ready? 0 = yes — `[--json]`
