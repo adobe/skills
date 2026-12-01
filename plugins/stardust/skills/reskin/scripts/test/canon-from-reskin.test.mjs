@@ -3,12 +3,12 @@
 // (every :root block merged into one, kept separately; class-based rules and @media lifted, element rules left), module skeletons
 // (slot body emptied, band image blanked), compositional moves, canon delta and content-aware stale
 // flags. CLI part (temp dir; pins are skipped when playwright is absent): --help before any I/O,
-// refusals, a full run writes canon/ + DESIGN.* with :root first and a first-approval history entry
+// refusals, a full run writes canon/ + design/ (the donor's) + migration.json with :root first and a first-approval history entry
 // (capture or a skip finding), an unchanged --force re-run keeps
 // every file and flags nothing, a changed archetype flags the approved sibling. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -191,6 +191,8 @@ check('--help in an empty cwd: exit 0, nothing written; no slug: exit 2', () => 
   assert.equal(run(['login', '--visual-threshold', 'x']).status, 2); assert.equal(run(['login', '--visual-threshold']).status, 2);
 });
 write('stardust/state.json', JSON.stringify(state('directed')));
+write('stardust/canon-source/design/DESIGN.md', '---\nname: "Donor"\n---\n\n# Donor\n');
+write('stardust/canon-source/design/PRODUCT.md', '# Product\n');
 write('stardust/reskin/donor-tokens.json', JSON.stringify({ palette: { accent: 'red' }, layout: { sectionPaddingY: '64px' } }));
 write('stardust/reskin/mapping.json', JSON.stringify({ chrome: { header: ['s01'] }, pages: { login: { template: 'login', slots: { s01: { module: 'M2', layout: 'media-band', width: 'narrow' } } } } }));
 write('stardust/reskin/donor-modules.md', '| # | Module | EDS block | Where seen | Description |\n|---|---|---|---|---|\n| M2 | Login | form (login) | a | d |\n');
@@ -203,7 +205,10 @@ check('full run: canon files, :root first in canon.css, migration.json canon + m
   const r = run(['login']); assert.equal(r.status, 0, r.err);
   assert.match(read('stardust/canon/canon.css'), /^:root \{ --a: red; \}/);
   assert.match(read('stardust/canon/header.html'), /<header class="site-header" data-canon="header">/);
-  assert.equal(JSON.parse(read('DESIGN.json')).source.kind, 'donor');
+  assert.equal(read('design/DESIGN.md'), read('stardust/canon-source/design/DESIGN.md'), 'design/ is the donor context, byte for byte');
+  assert.equal(readlinkSync(join(tmp, 'DESIGN.md')), 'design/DESIGN.md');
+  assert.match(read('.hlxignore'), /^design\/\nDESIGN\.md\nPRODUCT\.md\n$/);
+  assert.ok(!existsSync(join(tmp, 'DESIGN.json')));
   const d = JSON.parse(read('stardust/migration.json'));
   assert.equal(d.canon.sourceSlug, 'login');
   assert.deepEqual(Object.keys(d.canon.files), ['header', 'footer', 'css']);
@@ -263,6 +268,7 @@ const sibProject = (dir, flow) => {
   w('stardust/state.json', JSON.stringify({ _provenance: { writtenBy: 'stardust:extract' }, flow, pages: [
     P('login', 'form', 'approved', { prototypePath: 'stardust/reskin/pages/login.html' }), P('contact', 'form', 'extracted'), P('apply', 'form', 'extracted', { source: 'figma' }),
     P('news', 'article', 'extracted'), P('old', 'form', 'extracted', { stale: true, staleReason: 'flow-switch' })] }, null, 2));
+  w('stardust/canon-source/design/DESIGN.md', '---\nname: "Donor"\n---\n');
   w('stardust/reskin/donor-tokens.json', JSON.stringify({ palette: { accent: 'red' }, layout: { sectionPaddingY: '64px' } }));
   w('stardust/reskin/mapping.json', JSON.stringify({ pages: { login: { template: 'login', slots: { s01: { module: 'M2', layout: 'media-band' } } } } }));
   w('stardust/reskin/pages/login.html', page());

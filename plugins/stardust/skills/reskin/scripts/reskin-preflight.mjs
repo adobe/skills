@@ -4,7 +4,7 @@
  *
  * Reskin hands off to migrate through canon-from-reskin.mjs, not through prepare-migration: under
  * flow "reskin" the redesign cascade would resume at extract --prep / direct --prep and overwrite the
- * donor-sourced DESIGN.md/.json with a direction the donor never had. This check is the reskin
+ * donor design context with a direction the donor never had. This check is the reskin
  * equivalent of prepare-migration's phase-complete test.
  *
  *   FAIL  state.json flow is "reskin"
@@ -13,7 +13,7 @@
  *   FAIL  canon-tokens: every custom property canon.css reads without a fallback is defined — in canon.css
  *         (its merged :root or any rule), in a style attribute of the canon markup, or one of
  *         stream-render's MARKUP_VARS; WARN for undefined ones read only with a fallback
- *   FAIL  DESIGN.json source.kind is "donor" (written by the bridge, not by direct)
+ *   FAIL  design/DESIGN.md exists and stardust/migration.json canon was written by the bridge (not by direct)
  *   FAIL  stardust/migration.json canon.files match the canon files on disk (no hand edit, no overwrite)
  *   FAIL  direction.md carries an "## Active" direction
  *   FAIL  dynamic-features.md exists and every feature row has a disposition
@@ -44,7 +44,7 @@ import { MARKUP_VARS } from './stream-render.mjs';
 const HELP = `usage: node reskin-preflight.mjs [--dir stardust] [--root .] [--json]
 
 Read-only readiness check for migrating a reskin project: flow, approved archetypes per type, canon,
-donor DESIGN.*, direction, dynamic features, stale pages. Under flow "reskin" never run
+donor design/, direction, dynamic features, stale pages. Under flow "reskin" never run
 prepare-migration or direct — run canon-from-reskin.mjs, then this, then migrate.
 Exit 0 ready (warnings allowed), 1 not ready, 2 usage.`;
 
@@ -155,13 +155,11 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
   else if (!/^\s*:root\s*\{/.test(css.replace(/\/\*[\s\S]*?\*\//g, ''))) fail('canon', `${dir}/canon/canon.css does not open with :root (migrate strict 1)`);
   else ok('canon', `${dir}/canon/canon.css opens with :root`);
 
-  const design = json('DESIGN.json');
   const migration = json(`${dir}/migration.json`);
-  if (!design) fail('design', `DESIGN.json ${design === undefined ? 'is missing' : 'is not valid JSON'} — run canon-from-reskin.mjs`);
-  else {
-    if (design.source?.kind === 'donor') ok('design', 'DESIGN.json is donor-sourced');
-    else fail('design', `DESIGN.json source.kind is ${design.source?.kind ? `"${design.source.kind}"` : 'unset'} — something other than the bridge wrote it (direct / extract --prep?); re-run canon-from-reskin.mjs --force`);
-  }
+  // The target design context is the donor's, copied by the bridge; the canon record names its writer.
+  if (read('design/DESIGN.md') == null) fail('design', 'design/DESIGN.md is missing — run canon-from-reskin.mjs (it copies the donor design context)');
+  else if (migration?.canon?.generatedBy === 'stardust:reskin/canon-from-reskin') ok('design', 'design/ is the donor\'s, written by the bridge');
+  else fail('design', `${dir}/migration.json canon was ${migration?.canon?.generatedBy ? `written by ${migration.canon.generatedBy}` : 'not written by the bridge'} (direct / prototype --prep?); re-run canon-from-reskin.mjs`);
   {
     const files = migration?.canon?.files;
     if (!files) fail('canon-record', `${dir}/migration.json has no canon.files — run canon-from-reskin.mjs`);
