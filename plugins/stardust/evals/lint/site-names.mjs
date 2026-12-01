@@ -37,6 +37,8 @@ const ALLOW = [
   'opencollective.com', 'claude.com', 'anthropic.com', 'coolors.co', 'refero.design',
   // the plugin's own schema $id namespace, and a state.json field path (`site.da.org`) that reads like a host
   'stardust.dev', 'da.org',
+  // reskin-ledger gate classes that read like hosts (`.page` is a TLD)
+  'figma.page', 'sanity.page',
   // crawler user-agent patterns the AI-readability gate replays
   'openai.com', 'perplexity.ai',
   // platforms and embeds named as DETECTION PATTERNS (dynamics / schema docs), not as sites
@@ -44,12 +46,15 @@ const ALLOW = [
   'google.com', 'shopify.com', 'linear.app', 'datawrapper.de', 'cloudflarestream.com', 'edgesuite.net',
   'akamaized.net', 'cloudfront.net', 'wp.com', 'hubspot.com', 'typeform.com', 'calendly.com',
   'jwplayer.com', 'wistia.com', // player hosts qa's player-before-paint detects (posters live there too)
+  'wistia.net', 'brightcove.net', // embed-player hosts reskin's embed identity (source-normalize) keys provider:id on
   // tag-manager and consent vendor hosts spec-martech reads public configuration from
   'adobedtm.com', 'cookielaw.org', 'cookiebot.com', 'googletagmanager.com', 'tiqcdn.com', 'ensighten.com',
   // Adobe Web SDK hosts: the vendors.json loader pattern and the aem-martech plugin's default edge
   'adoberesources.net', 'adobedc.net',
   // the Internet Archive API spec-inventory and spec-fetch read captures from (--archive)
   'archive.org',
+  // the Figma REST API the reskin Figma donor reads (api.figma.com) and design links
+  'figma.com',
 ];
 // Synthetic or runner-pinned eval sites — allowed under evals/ only.
 const EVAL_ALLOW = ['ledgerline.com', 'stripe.com'];

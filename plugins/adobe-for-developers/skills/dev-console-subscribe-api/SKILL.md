@@ -2,6 +2,8 @@
 name: dev-console-subscribe-api
 description: Use when the user wants to add, subscribe, enable, or integrate an Adobe API in an existing project — phrases like "add Analytics", "subscribe Firefly", "enable API", "add API to project", "create credential", "set up OAuth S2S", "subscribe to service", "add service", "connect API", "integrate Adobe API", "I need access to", "set up credentials for", "provision API", "provision access", "get API access", "generate credentials", "new credential", "create OAuth", "create S2S". Handles finding the API, picking a credential type, selecting product profiles, creating a credential if needed, and subscribing to the API. For a new project, use dev-console-create-project first.
 license: Apache-2.0
+metadata:
+  version: "1.1.0"
 ---
 
 **Mandatory prerequisite:** Before starting this skill, read and apply [Common Skill Rules](references/common-rules.md).
@@ -36,14 +38,14 @@ Guide the user through subscribing an Adobe API to a credential in an existing p
 4. **Subscribe** — Use a credential of the selected type from the chosen workspace. If several matching credentials exist, ask the user to choose by credential name. If none exists, create one using **Credential creation inputs** below. For a newly created project, use the selected workspace ID from the creation/context flow for every credential creation and subscription call. For an App Builder project, preserve the user's Production or Stage selection; never replace a selected Stage workspace with Production. Automatically use Production only for a default project with a single workspace. If no workspace has been selected, use the returned workspace details or call `list_workspaces` to resolve the selection before proceeding. If the selected type is User Auth (AdobeId), call `list_workspaces` to confirm the selected workspace before creating that credential; this confirmation must not change the user's selection.
 
    **Admin Enterprise credential** (`admin_entp`):
-   - For a new credential, call `create_admin_enterprise_credential` with `orgId`, `projectId`, `workspaceId`, the creation inputs below, and `services` including any product profiles selected in step 3. This creates the credential and subscribes the API in one call.
-   - For an existing credential, call `subscribe_admin_enterprise_credential_to_services` with `orgId`, `credentialId`, and `services` including any product profiles selected in step 3. No project or workspace ID is required by this tool; choose only a credential from the selected workspace.
+   - For a new credential, call `create_admin_enterprise_credential` with `consumerOrgId`, `projectId`, `workspaceId`, the creation inputs below, and `services` including any product profiles selected in step 3. This creates the credential and subscribes the API in one call.
+   - For an existing credential, call `subscribe_admin_enterprise_credential_to_services` with `consumerOrgId`, `credentialId`, and `services` including any product profiles selected in step 3. No project or workspace ID is required by this tool; choose only a credential from the selected workspace.
    - Pass only the services to add or change. The connector fetches existing subscriptions and merges them before calling the replacement PUT endpoint, preserving other APIs. For an already-subscribed SDK code, include all intended license configs and roles (existing plus new), because that service's settings are replaced.
    - `update_admin_enterprise_credential` changes only the credential's name, description, and redirect settings; it does not add, replace, or remove API subscriptions. Never call it to subscribe an API or report a subscription success based on its response.
    - Do **not** pass `admin_entp` to `subscribe_credential_to_services`; that tool does not support it.
 
    **OAuth Server-to-Server credential** (`oauth_server_to_server`) → call `subscribe_credential_to_services`:
-   - Pass `orgId`, `projectId`, `workspaceId`, `credentialType: "oauth_server_to_server"`, `credentialId`, and `services`.
+   - Pass `consumerOrgId`, `projectId`, `workspaceId`, `credentialType: "oauth_server_to_server"`, `credentialId`, and `services`.
    - Each service entry must include `licenseConfigs` if the user selected product profiles in step 3. An empty `licenseConfigs: []` is NOT the same as omitting it — pass the user's selections.
    - The `credentialType` must always match the **credential's** actual type (`oauth_server_to_server`), never the API's type (`entp`).
 

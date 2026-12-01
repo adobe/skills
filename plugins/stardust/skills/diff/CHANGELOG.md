@@ -1,3 +1,17 @@
+# [1.4.0](https://github.com/adobe/skills/compare/diff-v1.3.1...diff-v1.4.0) (2026-11-30)
+
+
+### Features
+
+* **stardust:** reskin hands off to migrate — renderer, canon bridge, chrome hardening (M3) ([#531](https://github.com/adobe/skills/issues/531)) ([80f3eb8](https://github.com/adobe/skills/commit/80f3eb8c09d4c99d7b0d47cd72f45f8a2c013563)), closes [#744](https://github.com/adobe/skills/issues/744) [#464](https://github.com/adobe/skills/issues/464)
+
+## [1.3.1](https://github.com/adobe/skills/compare/diff-v1.3.0...diff-v1.3.1) (2026-11-23)
+
+
+### Bug Fixes
+
+* **stardust:** the all-pages gate runs a page's probes beside its captures, inside one browser budget per job ([#792](https://github.com/adobe/skills/issues/792)) ([fede929](https://github.com/adobe/skills/commit/fede92993e633b33b86213f767385274b4d4ef6f))
+
 # [1.3.0](https://github.com/adobe/skills/compare/diff-v1.2.1...diff-v1.3.0) (2026-11-21)
 
 

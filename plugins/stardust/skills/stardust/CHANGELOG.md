@@ -1,3 +1,31 @@
+# [1.9.0](https://github.com/adobe/skills/compare/stardust-v1.8.0...stardust-v1.9.0) (2026-11-30)
+
+
+### Features
+
+* **stardust:** reskin checks a page against its Figma donor and on its aem.page preview (M2) ([#464](https://github.com/adobe/skills/issues/464)) ([58f5bc7](https://github.com/adobe/skills/commit/58f5bc781c7c89de56623932b05a77d858caa431)), closes [#744](https://github.com/adobe/skills/issues/744)
+
+# [1.8.0](https://github.com/adobe/skills/compare/stardust-v1.7.0...stardust-v1.8.0) (2026-11-27)
+
+
+### Features
+
+* **stardust:** reskin takes a Figma donor — headless capture, deterministic curation ([#439](https://github.com/adobe/skills/issues/439)) ([81d94fa](https://github.com/adobe/skills/commit/81d94fa41404a328134c570c7e398ecf459405bb)), closes [#744](https://github.com/adobe/skills/issues/744)
+
+# [1.7.0](https://github.com/adobe/skills/compare/stardust-v1.6.2...stardust-v1.7.0) (2026-11-27)
+
+
+### Features
+
+* **stardust:** a delivery unit closes only when every page it shipped has a gate row ([#788](https://github.com/adobe/skills/issues/788)) ([d53aadc](https://github.com/adobe/skills/commit/d53aadc8ffe463a642d8312320b6693a16604f6c)), closes [#792](https://github.com/adobe/skills/issues/792) [#793](https://github.com/adobe/skills/issues/793) [#790](https://github.com/adobe/skills/issues/790) [#792](https://github.com/adobe/skills/issues/792) [#793](https://github.com/adobe/skills/issues/793) [#793](https://github.com/adobe/skills/issues/793) [#793](https://github.com/adobe/skills/issues/793)
+
+## [1.6.2](https://github.com/adobe/skills/compare/stardust-v1.6.1...stardust-v1.6.2) (2026-11-27)
+
+
+### Bug Fixes
+
+* **stardust:** replica refuses an alternate rendering as the gate reference unless it is recorded ([#820](https://github.com/adobe/skills/issues/820)) ([7bd746c](https://github.com/adobe/skills/commit/7bd746cd2ddf59a6213c3ad81a5e497f968a00b4)), closes [#408](https://github.com/adobe/skills/issues/408)
+
 ## [1.6.1](https://github.com/adobe/skills/compare/stardust-v1.6.0...stardust-v1.6.1) (2026-11-22)
 
 
