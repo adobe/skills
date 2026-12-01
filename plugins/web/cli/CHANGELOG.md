@@ -1,3 +1,10 @@
+# [3.1.0](https://github.com/adobe/skills/compare/web-cli-v3.0.0...web-cli-v3.1.0) (2026-11-30)
+
+
+### Features
+
+* **web:** mark path-only site scan language tags ([#832](https://github.com/adobe/skills/issues/832)) ([309709f](https://github.com/adobe/skills/commit/309709f6ae75ab861c83ab491e82b2d953aa5a5c))
+
 # [3.0.0](https://github.com/adobe/skills/compare/web-cli-v2.5.0...web-cli-v3.0.0) (2026-11-24)
 
 

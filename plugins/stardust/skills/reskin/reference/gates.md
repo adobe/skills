@@ -9,7 +9,7 @@ a file path (auto-converted to `file://`).
 
 Run order: content gate first (a design-adopted page with dropped
 content is worthless), then design adoption, then sanity, then (d),
-then (e) once the page is deployed. One fix iteration per gate family
+then (e) once the page is deployed. Two fix iterations per gate family
 (§ below); (e) has its own budget (`deployed-leg.md` § The fix budget).
 
 ## Install
@@ -40,14 +40,17 @@ siblings of `../reskin/`.
 
 - `skills/reskin/scripts/` → `reskin/`, recursively except `test/` (`deployed/`, `figma/`, `figma-gate/` and `render/`
   travel with it).
-- `skills/stardust/scripts/` → `stardust/` (`browser.mjs`, `live-session.mjs`; `figma-donor.mjs stamp` writes through
-  `state.mjs`).
+- `skills/stardust/scripts/` → `stardust/` (`browser.mjs`, `live-session.mjs`; `figma-donor.mjs stamp`,
+  `stream-render --register` and the canon bridge write through `state.mjs`).
 - `skills/diff/scripts/` → `diff/`, all of it (`figma-gate` and `deployed-gate` measure through `measure-live.mjs`).
 - `skills/replica/scripts/` → `replica/`: `pixel-compare.mjs`, `run-capped.mjs`, `run-bg.mjs`, `stitch-shot.mjs`,
   `crop-compare.mjs`, `chrome-parity.mjs`, `cap-probe.mjs` (`pixel-compare` and `run-bg` import `run-capped`;
   `stitch-shot`, `chrome-parity` and `cap-probe` need `stardust/browser.mjs`).
 - `skills/deploy/scripts/` → `deploy/`: `eds-path.mjs`, `qa-gate.mjs` (finds `replica/cap-probe.mjs`),
   `ai-readability.mjs`: what `deployed-gate.mjs` resolves.
+- `skills/prototype/fixtures/mobile-nav-audit.mjs` → `prototype/`: `reskin-ledger.mjs record` runs it as the runtime
+  mobile-adapt check; without it that check is `NOT-RUN`, which blocks the archetype until a residual is accepted.
+  (`canon-from-reskin.mjs`'s visual record uses `replica/stitch-shot.mjs` and `pixel-compare.mjs`, listed above.)
 
 Every gate script (`capture-content`, `dom-equality`, `donor-probe`, `slot-coverage`) needs `stardust/browser.mjs`
 and exits 2 without it, even for a local file; only `capture-content` also fails `--help`.
@@ -86,6 +89,18 @@ two callers — capture and gate cannot drift on image counts.
 the area of it the source shows: at most `--crop-tolerance` (default
 10%) of what it shows lies outside the source's region, and an
 off-centre anchor the source sets is kept.
+**Measured with behaviour kept** (`measurePrep` in
+`source-normalize.mjs`, both gates, page restored after): closed
+`<details>`, closed dialogs and `aria-controls` panels are opened on
+both sides; on the rendered side a `/fragments/` or `/modals/` link is
+resolved as EDS `fragment.js` does, and EDS sections outside `main`
+(a sticky tray) join the scope. Revealed content is optional: it
+counts only where the other side has the same words or images there,
+so content visible at load can never be skipped. The report names what
+was normalised (one line). An accordion hidden only by `display:none`
+is not opened. `measurePrep` also sets `data-stardust-measure` on
+`<html>`, which docks a kept tray, shows every tab panel and unclamps a
+scroll box (`render.md` § Behaviour); `figma-gate` sets it too.
 **Informational only:** element count and tag+class
 sequence — a reskin re-structures markup by design; a tag-sequence
 divergence at position 0 is expected and healthy.
@@ -204,6 +219,12 @@ localizes any failure to a named slot. It asserts, from the model:
 - every CTA present as a (text, **absolute** href) pair;
 - every image present (host+path normalized);
 - every present image **painted** (§ Image paint below);
+- every embed in `content-model.json#embeds` (iframe, `<video>`,
+  YouTube, Vimeo, Wistia, Brightcove) has a counterpart, matched by
+  provider and video id, else host and path: a missing one is a FAIL
+  (a video re-hosted on purpose is a residual);
+- `altFlags` (generic, file-name or repeated alt text) listed as
+  advisory, never a FAIL;
 - metadata carried **verbatim**: title, description, canonical, each
   OG tag, each Twitter tag; JSON-LD block count. Verbatim includes
   source garbage — fidelity over repair; flag, don't fix
@@ -279,20 +300,30 @@ trimmed padding overrides and would fail the button spec spuriously).
 A renderer that breaks a convention fails the probe with
 `selector matched nothing` — a missing selector is a **FAIL, not a
 skip**, because silent skips fake passes. A token path absent from
-`donor-tokens.json` is a reported SKIP.
+`donor-tokens.json` is a reported SKIP. The one content-aware
+exception: with `--model <content-model.json>`, spec entries marked
+`"needs": "button"` (the default `main .btn` entries) are a reported
+SKIP when the page's content has nothing the renderer turns into a
+button (`stream-render.mjs` `rendersButton`: a cta with a button class
+or captured `buttonLike`,
+a submit/button control, text inside a `<button>`). The decision reads
+the source content, not the rendered page, so a renderer that drops a
+real button still fails.
 
-One default-spec blind spot: when the source's only h1 is visually
-hidden (an sr-only landmark), the `main h1` display-weight assertion
-holds a token on an **invisible** element and says nothing about the
-page's display face. Add a `--spec` entry asserting the display tokens
-on the element that renders as the display headline (the hero h2,
-typically).
+One default-spec blind spot: when the source's only heading is visually
+hidden (an sr-only landmark), the display-weight assertion (the first
+`h1`–`h3` in `main`; the heading colour takes the first heading of any
+level, since form pages often carry no h1/h2) holds a token on an
+**invisible** element and says nothing about the page's display face.
+Add a `--spec` entry asserting the display tokens on the element that
+renders as the display headline (the hero h2, typically).
 
 #### Tolerances
 
 | Assertion class | Tolerance | Why |
 |---|---|---|
 | Colors (bg, fg, accent, bands) | exact string | computed rgb() is deterministic |
+| `:root` custom properties | whitespace-collapsed, each colour in one notation; a `family` token on its first family | read as declared, not computed: `#fff` and `rgb(255 255 255)` are one value |
 | Radii | exact string | ditto |
 | Font-family token string | exact after quote-strip + case-fold | licensed donor fonts are adopted as the *token string* with local fallback (§ Failure modes) — the string is the contract |
 | Font sizes / weights | exact string | |
@@ -310,7 +341,11 @@ donor. Open the rendered page (or the `--shot` capture) next to the
 donor reference-page screenshots
 (`stardust/canon-source/assets/screenshots/`) and judge: hero
 treatment, band rhythm, module shapes, link/CTA idiom. Record the
-verdict and its weakest point in `ledger.json`.
+verdict and its weakest point in `ledger.json`. With a Figma kit, also
+judge each section against its module frame (B2's crops). A section
+built in another shape than its module (a list as a row, a bulleted
+breadcrumb, a table as columns, an accordion as plain text) is a
+`fail`, never only its weakest point.
 
 ## (c) Sanity
 
@@ -319,6 +354,19 @@ verdict and its weakest point in `ledger.json`.
 classic first-pass failure and it is usually chrome (the experiment's
 was a fixed nav CTA), so the fix iteration typically touches
 responsive chrome, not content or tokens.
+
+**Page sanity** — then, per page, `page-sanity.mjs --source <url>
+--rendered <page> --normalize <ledger>` (flags: `--help`); pass is
+exit 0. It reads the whole page, header and footer included: no text,
+link or image the source doesn't have; the page's language is the
+source's; tables stay tables; footnote markers stay inline and raised;
+a source sentence stays in one block; items that open and close stay
+so; headings
+are not hyphenated or broken; no empty grid cells; no clipped or broken
+media. `text over image` lines are advisory: confirm the image holds no
+baked-in text. A failure left after the fix iterations is a residual,
+`--gate sanity.page`, which only the owner accepts. Exit 3 (bot
+challenge) and 124 (timeout) are no verdict, never a pass.
 
 ## (d) Figma fidelity (Figma donor)
 
@@ -337,6 +385,28 @@ node stardust/scripts/replica/run-bg.mjs wait figma-<slug> --dir stardust/.work/
 ```
 
 B4, the divergence register (`.work/reskin/gates/<slug>/figma/register.md`), is informational.
+
+**Page match** (`figma-gate.mjs page`, class `figma.page`; `all` runs it
+after join). When `reskin/template-binding.json` binds the page's type to
+a template, the page must match it at ≥ 80%: 0.6 structure (template
+sections present and in order; a slot pairs by `templateSection`, then
+module, then kind) + 0.4 visual (each paired section against its crop of
+the template at desktop and mobile; none without a template image).
+Unpaired slots are extras, unscored, under their own B0–B3. An unbound
+type is `SKIP`; when the file has templates and none fit the type, it is
+`needs-review` (a FAIL). Output: `.work/reskin/gates/<slug>/figma/page.json`.
+Rules: `reference/templates.md`.
+
+**Module type comes from Figma, never from tag tokens.** Once the checks
+file is written, and after every change to it, run
+`figma-gate.mjs type-css --page <slug> --url stardust/reskin/pages/<slug>.html`
+before `all`. It writes each Type entry's style from its Figma text node to
+`reskin/figma-type/<slug>.css` and into the page as its last
+`<style data-figma-type>`; `stream-render.mjs` re-applies it on every
+render, and deploy lifts each section's rules into that block's CSS. Never
+hand-tune a Figma type value in page CSS. A B3 type FAIL after `type-css` is
+an inline or `!important` rule outranking it, or an entry whose selector
+misses the element: fix that, then re-run `type-css`.
 
 **The checks file.** `stardust/reskin/figma-checks/<slug>.json` is the
 agent's reading of the frames, taken from `figma-gate.mjs boxes
@@ -359,14 +429,25 @@ least half as wide as the width it is checked at, and holds a text
 style unless the module has none. At every width a section is checked
 at, every text style of that width's root (family, size, weight, line
 height and letter spacing to 0.1px, colour) needs a `type` entry whose
-node has it; a module frame holding a mobile variant (a component or
+node has it; at the base width, every image size of the root (an
+IMAGE-filled node at least 32px a side, keyed by its rounded width × height;
+a smaller one is an icon) needs a `width` entry on an image node of that
+size, so an image rendered smaller fails B1, not only the box around it (one
+entry covers its same-size twins); a module frame holding a mobile variant (a component or
 instance named mobile, 320 to 480 wide) needs a `roots` entry up to 480
 wide that is one of them (the desktop root's own set when the frame holds
 several), keyed at the variant's own width (its `w` in `boxes`: 414, not a
 phone width such as 360), and some root is checked wider than 480. Only
 `waive: [{ node | "width": "mobile" | "desktop", why }]` (or a section `skip`)
 lowers it: `node` on a frame drops that subtree (a documentation panel), on a
-TEXT node waives its style; the widths waive the mobile or the desktop root.
+TEXT node waives its style, on an image node its size; the widths waive the
+mobile or the desktop root.
+`absent: [{ node, why }]` names a module part the slot's content does not
+fill (a subhead the source lacks): it is not rendered, no content is written
+for it, and its subtree leaves the floor without spending the waiver budget.
+No entry may measure a node in it; a root whose every text part is absent is
+a floor problem (the module does not fit: `mapping-brief.md` § Content fit).
+The register names each absent part in its section's row.
 A miss is exit 2, every one listed, in `floor-problems.txt` too (the error's
 last line, for `run-bg wait`). A `boxes` TEXT line prints the colour and
 letter spacing a style is keyed by.
@@ -386,7 +467,8 @@ module that is not included or two rows mapping one part are section drift.
 A chrome row naming no module (`—`) needs nothing, as before.
 
 **Waiver budget.** Per checks file, waivers and skips may excuse at most 25%
-of the floor's items (each root's text styles, plus a waived mobile or
+of the floor's items (each root's text styles and the base root's image
+sizes, plus a waived mobile or
 desktop root's and a skipped section's), and never every mobile root the
 floor requires. Over it is a floor problem (exit 2). `--waiver-budget <pct>`
 raises the share; `summary.json` and the fragment record it.
@@ -394,15 +476,17 @@ raises the share; `summary.json` and the fragment record it.
 | Step | Class | Asserts | Tolerance |
 |---|---|---|---|
 | B0 join | blocks | `mapping.md`'s rendered rows are exactly the page's top-level `section[data-slot]`s, in order, with the mapped `data-module` and the slot's first heading; a `chrome` row whose Donor module is an included module joins the page's header or footer as section `header` / `footer` | exact; drift names the slot |
-| B1 geometry | blocks | width, height, left, right, top, gaps, paddings of page boxes against Figma nodes (relative to the module root) or a token | ±1px (Figma has half pixels, `measure-live` rounds) unless an entry says why |
+| B1 geometry | blocks | width, height, left, right, top, gaps, paddings of page boxes against Figma nodes (relative to the module root) or a token; an entry on an image node measures the `img`, `picture`, `video`, `svg` or `canvas`, or the element painting its own `background-image`: a wrapper is unmeasurable | ±1px (Figma has half pixels, `measure-live` rounds) unless an entry says why |
 | B3 ramp | blocks | the `:root` block `donor-tokens.json` yields, and per type entry fontSize, fontWeight, lineHeight, letterSpacing, first fontFamily, color against the Figma text node | exact; lineHeight and letterSpacing ±0.1px |
 | B2 pixel | advisory | the section's slice of the frame image against the section's screenshot | none: orientation only; reference classes (light text 3%, inverted 3.5%, raster ground 4%) are uncalibrated |
-| B4 register | informational | `mandated` (passes on results of this checks file, every text style covered, no waiver; results of an older file give a `stale` row: re-run `all`), `waived` (one row per waiver), `unmandated`, `out-of-kit`, `conflict` and `pre-existing`, with Figma node links | none |
+| B4 register | informational | `mandated` (passes on results of this checks file, every text style and image size covered, no waiver; results of an older file give a `stale` row: re-run `all`), `waived` (one row per waiver), `unmandated`, `out-of-kit`, `conflict` and `pre-existing`, with Figma node links | none |
 
 - **Waivers show.** A `waived` row names the node (or `mobile`/`desktop`),
-  quotes its `why` and counts the text styles and nodes it drops per width, so
-  a container waiver cannot hide a page area; the fragment's `coverage` keeps
-  the totals (`text styles 8/8 · widths 1440 · waived 1`).
+  quotes its `why` and counts the text styles and nodes it drops per width
+  and the image sizes it drops at the base width, so a container waiver
+  cannot hide a page area; the fragment's `coverage` keeps the totals
+  (`text styles 8/8 · image sizes 3/3 · widths 1440 · waived 1`; no image
+  sizes part when no section has one).
 - **`n/a: frame content differs`.** B2 compares pixels only where the
   frame's copy is the section's copy (visible text, whitespace and
   case ignored). Reskin keeps the *source's* bytes, so a section
@@ -415,9 +499,13 @@ raises the share; `summary.json` and the fragment record it.
   that family covering the element's weight and style, an installed
   family, or a generic one). A declared family rendered from a fallback is
   `UNSERVED` (`declared Inter, served fallback`): no PASS, no FAIL, left
-  out of `ramp PASS n/n` and counted as `(j unserved)`; log each as a
-  `font.unserved` residual (`accepted` when the donor supplies no font
-  files, `needs-owner` when the licensed font is meant to be served).
+  out of `ramp PASS n/n` and counted as `(j unserved)`. First serve
+  it: when the family's licence is open (OFL or Apache, from the
+  Google Fonts metadata or the donor's licence file), self-host it and
+  re-run the gate. Otherwise log a `font.unserved` residual
+  (`accepted` when a licensed face's files aren't supplied,
+  `needs-owner` when it is meant to be served or the licence is
+  unknown).
 - **Conflicts.** `conflict` is a Figma text colour below WCAG contrast (4.5, 3
   for large text) in a root the section's checks name, its alpha composited over
   the solid ground behind it; gradient and image grounds are skipped. A
@@ -457,7 +545,7 @@ fetches `.plain.html` without a browser.
 
 | Step | Class | Asserts | Bar |
 |---|---|---|---|
-| `content` A1 | blocks; advisory while the delta file says `"blocking": false` | `dom-equality` and `slot-coverage` on the preview, through `--deltas` | both exit 0; unused deltas warn |
+| `content` A1 | blocks; advisory while the delta file says `"blocking": false` (dom-equality and slot-coverage only) | `dom-equality` and `slot-coverage` on the preview, through `--deltas`; `page-sanity --checks tables,footnotes,split,accordion` at 1440 | all three exit 0; unused deltas warn |
 | `tokens` A2 | blocks | `donor-probe`: palette and type on `body`, `main h1`, `main h2`, the primary button on `main a.button.primary`, `layout.sectionPaddingY` on every non-empty `main > .section` (top and bottom; with the page's Figma checks file a kit pads per module, so those rows are a SKIP and the `figma` step's geometry holds each section to its module), every `:root` token verbatim, with the optional `--card-bg`, `--card-radius`, `--card-padding`, `--card-title-color`, `--button-height`, `--section-padding-mobile`, `--gutter-mobile` when the sheet carries `cards.primary.*`, `buttons.primary.height`, `layout.mobile.*` (the probe runs at 1440 only: the mobile ones are asserted as `:root` values) | exact, first font family only (a font declared but not served is an `ADVISORY tokens font.unserved` line, left out of n, never a FAIL); sections ±16px; container width is `parity`'s cap row |
 | `parity` A3 | blocks | at 1440 and 360 the preview against the reskin page (replica's instruments); at 1440 also `chrome-parity` and `cap-probe` | pixels ≤ 10% and Δh ≤ 5% of the reskin page's height; per section (`section[data-slot]` paired in order with non-empty `main > .section`) the worst Δh ≤ 10% of its height, n/a when the counts differ; a header or footer the reskin page lacks left out of the preview's capture; on a `--sandbox` preview a header or footer `mapping.md` maps no chrome row to is the boilerplate's own: hidden on both sides, its crop n/a and recorded (`parity.json` `ignored`); header and footer crops ≤ 2%; caps ±20px, a missing cap fails; `chrome-parity` advisory |
 | `sanity` A4 | **hard**: no delta file or residual waives it | at 1440 and 360 overflow, decoration, images, page errors; at 1440 `clip-probe` and `content-presence` | overflow ≤ 4px; every `data-section-status` and `data-block-status` `loaded`; broken images 0; page errors 0; `clip-probe` 0; HIDDEN + MISSING 0; a page answering HTTP 400 or more is no verdict (exit 124), never a pass |
@@ -466,6 +554,14 @@ fetches `.plain.html` without a browser.
 
 - **Protected preview.** Out of scope: the preview must be reachable without
   auth. A 401 or 403 stops `preview` with exit 2 (`deployed-leg.md`).
+- **Nav depth.** `parity` also counts the source header's nav groups
+  (a list item holding a nested list, or a labelled toggle with 2+
+  links) against the preview's `.nav-sections` items holding a list,
+  at 1440 (`nav-depth.json`, `chrome.navDepth`), and the header's
+  link rows (overlapping link lists and runs are one row). Fewer groups,
+  a flat list of the group links, fewer rows (a utility bar merged into
+  the menu) or a dropdown open at load is a parity FAIL; a source with
+  no groups and one row is n/a.
 - **Step 10 stays.** The verdict replaces only `deploy` Step 10's automated
   reconcile; its eyeball, CLS and header-behavior checks stay mandatory before
   handoff (`deployed-leg.md` § Recipe, step 7).
@@ -480,19 +576,20 @@ fetches `.plain.html` without a browser.
   [`../../deploy/SKILL.md` § 2](../../deploy/SKILL.md#2-decide-names--reuse--lock-before-writing-any-code),
   applied by `scripts/figma/eds-map.mjs`; a default-content module holds
   none) gets an advisory `naming` line, never a FAIL. An entry is measured by its
-  `previewSelector`, else its `selector`; no match is "unmeasurable", a
-  FAIL. Evidence goes to `gates/<slug>/figma-preview/`, so a local run's
+  `previewSelector`, else one derived from its text on the reskin page
+  (`preview-selectors.json`, a `warn:` line per miss), else its
+  `selector`; no match is "unmeasurable", a FAIL. Evidence goes to `gates/<slug>/figma-preview/`, so a local run's
   `figma/` survives it.
 - **No verdict, exit 3.** As (d); the budget is in `deployed-leg.md`.
 
-## One fix iteration per gate family, then residuals
+## Two fix iterations per gate family, then residuals
 
-The budget is **one fix iteration per gate family**: one for the
-content gate (dom-equality + slot-coverage), one for
+The budget is **two fix iterations per gate family**: two for the
+content gate (dom-equality + slot-coverage, and page-sanity on a preview), two for
 design-adoption/sanity (donor-probe + overflow), and for a Figma donor
-one for (d) (B0, B1, B3 failures). On a failure: diagnose, fix once,
-**re-run every gate family** (a fix for one gate can break another).
-When a family's iteration is spent and it still fails, stop iterating
+two for (d) (B0, B1, B3 failures). On a failure: diagnose, fix, and
+**re-run every gate family** after each fix (a fix for one gate can break another).
+When a family's two iterations are spent and it still fails, stop iterating
 that family and log. On the preview each round costs a push and a Code
 Sync, so (e) re-runs a matrix instead (`deployed-leg.md`).
 
@@ -502,7 +599,101 @@ budget would push independent cheap fixes into residuals.
 
 ### Residual logging
 
-`stardust/reskin/ledger.json`, per page:
+The ledger is written by script, never by hand:
+
+```bash
+node stardust/scripts/reskin/reskin-ledger.mjs record <slug> [--stage migrated]
+node stardust/scripts/reskin/reskin-ledger.mjs eyeball <slug> --verdict pass --note "…"
+node stardust/scripts/reskin/reskin-ledger.mjs residual <slug> --gate <g> --cause "…" --verdict accepted|needs-owner|blocked|fallback [--note "…"] [--by <who>]
+node stardust/scripts/reskin/reskin-ledger.mjs step10 <slug> --eyeball pass --cls 0.04 --header "n/a: <why>" --by user   # (e) only
+node stardust/scripts/reskin/reskin-ledger.mjs flag <slug> --note "…"
+node stardust/scripts/reskin/reskin-ledger.mjs delivery --scope full-site|archetypes-only|subset [--pages a,b] --requested-by user|runner --reason "…"
+```
+
+**An agent never accepts its own blocking failure.** A residual on a
+(d) `figma.join`, `figma.geometry`, `figma.ramp` or `figma.page` class,
+`sanity.page`, an `exact` check, `step10`, or the header or footer
+(chrome) is accepted only `--by user`; any other `--by`, or none in a hands-off run, exits 1:
+record it `--verdict needs-owner`. The
+predicate (`gatesOk`) counts such a residual as covering its gate only
+when it carries `by: "user"`, so an older ledger with no `by` fails
+closed, and `state.mjs --to approved --by hands-off` refuses while
+`gatesOk` is false. `delivery`'s `runner` is a scope the hosting runner
+imposed (a page cap), named in the handoff like a user's opt-out.
+
+### Fallback ladder (hands-off)
+
+In a hands-off run (`state.json` `handsOff: true`) nobody can accept an
+owner-only residual. The page is the kit's modules filled with the
+source's content; the source's own block is the last resort, for content
+no module fits, never for a check that still misses. No gate is lowered:
+each step renders the new mapping and re-runs every gate. A step is not a
+fix iteration.
+
+- A section whose module fits its content (`mapping-brief.md` § Content
+  fit) but still fails (d) `figma.ramp` after its two fix iterations
+  **keeps its module**: record a fallback residual (below) naming each
+  slot and what still misses.
+- A fitting module that still fails (d) `figma.geometry` after its two
+  fix iterations takes no fallback: record a `needs-owner` residual. The
+  page is held for its owner; a shape the kit cannot reach is not shipped
+  as passing.
+- A section failing `figma.join`, or whose content fits no part of its
+  module (every text part `absent`), is remapped:
+
+1. **Closest kit module.** Remap the slot in `mapping.md` to the included
+   module, other than the failing one and its `variantOf` rows, that the
+   slot's content fits best (`mapping-brief.md` § Content fit). Rewrite
+   its checks-file entries from `figma-gate.mjs boxes --module <new>`.
+   One remap per slot.
+2. **The source's own block.** Only if no module fits the content, the
+   row becomes `new-module`: the source section's own layout,
+   composed from donor tokens (name them, as for any new-module row), its
+   checks-file entries removed. (d) joins it as `out-of-kit` (B4), B3's
+   `:root` block still holds, and (a) to (c) hold as for any section.
+   Geometry and ramp name the share, `PASS 12/12 (3 of 8 sections out-of-kit)`;
+   with no checks left they read `NOT CHECKED 0/0 (…)`, never `PASS`. The
+   ledger shows `NOT-CHECKED` and does not block on it: nothing failed.
+3. **Record each step** before re-rendering:
+   `reskin-ledger.mjs flag <slug> --note "fallback <slot>: <from> → <to> (<gate>: <cause>)"`.
+   The handoff lists every fallback and the share of content slots that
+   left the kit.
+
+A header or footer failing (d) takes the kit's other Header / Footer
+module if there is one, then a `chrome` row naming no module (`—`): the
+source's own header or footer, restyled with donor tokens.
+
+A section failing (a) after its two fix iterations takes step 2 directly:
+the source's block, its text carried verbatim.
+
+What no section remap fixes takes a recorded fallback,
+`reskin-ledger.mjs residual <slug> --gate <g> --cause "…" --verdict fallback --note "<what was used>"`
+(hands-off only; the script refuses any other gate):
+
+- **`figma.ramp`** on a `:root` token or a font: that one token takes
+  the source page's computed value; the note names the token and both values.
+- **`figma.page`**: sections that cannot follow the template, or a page
+  whose type no template fits (`needs-review`), keep the section
+  approach; the note names the missing and out-of-order template
+  sections, or the best candidate and its score.
+- **`exact`**: the section carries the source's text verbatim, never
+  donor or filler copy.
+- **`step10`**: re-run `step10` once after a fix; if it still fails or
+  stays unresolved, the run finishes on it (the script needs two runs).
+
+A fallback covers its gate; the handoff lists each one under "Fallbacks"
+with its note, so the owner sees every check the run finished past.
+
+`record` reads the three gate reports (`reports/<slug>-{content-gate,slot-coverage,donor-probe}.md` or
+`gates/<slug>/{dom-equality,slot-coverage,donor-probe}.md`, `**Overall: PASS|FAIL**`), runs the prototype's
+mobile-adapt audit (static rules + `mobile-nav-audit.mjs`), reads (d)'s `.work/reskin/gates/<slug>/figma/summary.json`
+into `gates.figma` and (e)'s `…/deployed/summary.json` into `gates.deployed`, and sets the page `gated` or `failing`.
+A Figma donor with no figma fragment records `figma.*` NOT-RUN. A Figma residual's `--gate` is its class
+(`figma.geometry`, …). On an approved page `record` fills `handoff.<type>` (the archetype, its prototype sha and the
+tier record), which `reskin-preflight` and `migrate` read (`handoff.md`). Re-run `record` after the approval and after
+every fix; it keeps the `gates.step10` receipts `step10` wrote.
+
+The resulting `stardust/reskin/ledger.json`, per page:
 
 ```json
 {
@@ -522,9 +713,9 @@ budget would push independent cheap fixes into residuals.
 ```
 
 A Figma residual also carries `class` (`figma.join` | `figma.geometry` |
-`figma.ramp` | `font.unserved`, an UNSERVED ramp result or tokens line); a deployed one's classes are in `deployed-leg.md` § The ledger. Residuals are never silently absorbed:
+`figma.ramp` | `figma.page` | `font.unserved`, an UNSERVED ramp result or tokens line); a deployed one's classes are in `deployed-leg.md` § The ledger. A page-sanity failure is `--gate sanity.page`. Residuals are never silently absorbed:
 each names the gate, the check, and a human-readable verdict (`accepted` | `needs-owner` |
-`blocked`). The Phase 6 handoff report lists every residual and flag.
+`blocked` | `fallback`). The Phase 6 handoff report lists every residual and flag.
 
 ## Failure modes
 

@@ -172,6 +172,15 @@ API: no browser, no crawl, no MCP server. The token is `FIGMA_TOKEN`
    never stop; a frame Figma cannot render is recorded as not
    renderable. `--list` prints every page's top-level nodes;
    `--frames <id,…>` narrows; `--max-frames <n>` caps and lists the cut.
+   **Scope a large file before capturing it.** When `--list` shows
+   many pages, pass `--frames` with the frames that carry the design
+   system or a page design (variables, text and colour styles,
+   component sets, full-width page frames), judged by content, not page
+   name. When the file holds several brands or font families, keep the
+   one the page designs use. Record the cut in the handoff. Run the
+   whole ingest (`capture`, rules, `curate`, `stamp`) in one subagent
+   that returns only the artifact paths, the frame list and warnings;
+   the main context never reads the raw capture.
    Changing the selection of an existing capture needs `--refresh`, a
    second full nodes fetch. Read the source page's module markers
    (`data-component` names) when mapping its sections onto the captured
@@ -195,7 +204,12 @@ API: no browser, no crawl, no MCP server. The token is `FIGMA_TOKEN`
    `donor-modules.md`, `canon-source/DESIGN.{md,json}` and
    `_brand-extraction.json`. Re-run after any rules change.
 5. `figma-donor.mjs stamp` — `state.json.designSource`, nothing else.
-6. After Phase 4, `figma-gate.mjs` checks the page against this capture
+6. After Phase 3's first mapping pass, `figma-donor.mjs templates` —
+   offline: binds each page type to the page template it fits
+   (`canon-source/templates.json`, detected from the whole file, scored
+   on the modules `reskin/mapping.json` maps it to) →
+   `reskin/template-binding.json`. Rules: `reference/templates.md`.
+7. After Phase 4, `figma-gate.mjs` checks the page against this capture
    (`reference/gates.md` § (d)); it reads `.work/reskin/figma/`, so
    keep it, and the rules' `weightMap` and `familyEquivalence` apply to
    the Figma side of its type ramp.
@@ -231,7 +245,7 @@ strings. Flags, schemas and exit codes: `figma-donor.mjs --help`.
 `type.family` is the bare Figma family name; map it with a
 `familyEquivalence` normalization to the exact stack the renderer will
 emit (the probe compares the whole string). A design that must not reach
-git: pass `--confidential` to `capture` (sticky: `curate` and `stamp`
+git: pass `--confidential` to `capture` (sticky: `curate`, `templates` and `stamp`
 inherit it; every output and cache path must be git-ignored and
 untracked, else nothing is written; the stamp redacts the URL). Color
 names come from styles or `design.colorNames` in the

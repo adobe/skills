@@ -1,5 +1,5 @@
 // skills/reskin/scripts/deployed/child.mjs — what the deployed steps that run another script as a child process share
-// (`tokens` runs donor-probe, `content` runs dom-equality and slot-coverage, `parity` and `sanity` run the instruments
+// (`tokens` runs donor-probe, `content` runs dom-equality, slot-coverage and page-sanity, `parity` and `sanity` run the instruments
 // of replica and diff). A library, no CLI.
 //   childEnv(env)                 the child's environment: this process's, with `env` over it
 //   runChild(command, args, { env })   the child collected, as spawnSync's result ({ status, signal, stdout, stderr });

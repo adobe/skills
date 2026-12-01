@@ -7,7 +7,8 @@ means, not the delivery.
 
 Run it on resume, and again after Phase 1's crawl, before Phase 2.
 
-The content crawl is always `--all`, the full junk-filtered inventory.
+The content crawl is always `--all`, the full junk-filtered inventory,
+with `crawl.mjs --consent-overlays` when a cookie panel survives capture.
 Extract's discovery cap (5; `crawl.mjs --max` 25) never applies to the
 content site. Not `--prep`: that is `prepare-migration`'s cascade, and
 reskin never runs `direct --prep` or `prepare-migration`. `--all`
@@ -45,5 +46,8 @@ migrated tree.
 Archetypes-only delivery (`rollout` archetypes-only mode, the rest
 `content-pending`) is an opt-out the user asks for in words. Record it
 as `ledger.json#delivery = { scope: "archetypes-only", requestedBy:
-"user", reason, at }` (default `scope: "full-site"`) and name it in the
-handoff report.
+"user", reason, at }` (default `scope: "full-site"`) with
+`reskin-ledger.mjs delivery --scope archetypes-only --requested-by user
+--reason "<the user's words>"`, never by hand, and name it in the
+handoff report. A cap the hosting runner imposes is the same record
+with `--requested-by runner` and `--scope subset --pages …`.

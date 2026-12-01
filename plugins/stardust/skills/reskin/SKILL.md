@@ -4,7 +4,7 @@ description: Rebuild an existing site's pages with byte-faithful content on a se
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project's stardust/ scripts, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # stardust:reskin — same content, donor design
@@ -22,17 +22,13 @@ The two halves have different contracts:
   whitespace-normalized visible text, the ordered visible-image set,
   and full metadata carry-over. Not "close" — equal, after an
   explicitly declared, executable normalization ledger.
-- **Design is flexible.** Content is re-laid-out onto donor modules; a
-  carousel may become a static card grid, a sidebar may become a band.
-  Structure (element counts, tag sequences) is informational, never
-  gating — a reskin re-structures markup by design.
+- **Design is flexible.** Content is re-laid-out onto donor modules (a
+  carousel may become a card grid). Structure gates only where a Figma
+  page template fits the type (`reference/templates.md`).
 
-The decisive rule, validated in the UC2-E1 experiment (a healthcare site ×
-a fintech donor: 2281/2281 text bytes, 7/7 images, 47/47 slots, 13/13 metadata,
-17/17 donor-token probe): **the page is generated programmatically from
-the captured content model — content strings are never retyped.** Byte
-fidelity then holds by construction and the content gate becomes a
-regression check instead of a debugging tool.
+The decisive rule: **the page is generated programmatically from the
+captured content model — content strings are never retyped.** Byte
+fidelity then holds by construction.
 
 ## Inputs
 
@@ -77,9 +73,12 @@ regression check instead of a debugging tool.
    probe at the start of every phase that renders.
 3. **Copy the scripts into the project and run the copies**,
    byte-identical, into sibling dirs under
-   `stardust/scripts/{reskin,stardust,diff,replica,deploy}/`: every
+   `stardust/scripts/{reskin,stardust,diff,replica,deploy,prototype}/`: every
    reskin gate script resolves the master skill's `browser.mjs` there
    and exits 2 without it. List: `reference/gates.md` § Project copies.
+   Never edit a copied script (or `stardust/rollout/encoder/`): a
+   script that can't handle the page is a residual. Read image sizes
+   with node (`pngjs`, Playwright); python PIL is not assumed.
 4. **Origin collision** — if `stardust/state.json` records a different
    `site.originUrl`, stop and ask before mixing sites, per
    `../extract/SKILL.md` § Setup.
@@ -97,27 +96,21 @@ content site, always `--all` and never `--prep`
 (`reference/full-site.md`). Recipes per donor type in
 `reference/donor-sources.md`; summary:
 
-- **Live URL** (`--donor <url>`): invoke
-  `$stardust extract <content-url> --all --design-source <donor-url>`
-  — the existing skill, unchanged. It lands in `stardust/canon-source/`
-  (the donor's `pages/`, `assets/`, `_brand-extraction.json`,
-  `_crawl-log.json`, a descriptive `DESIGN.md` + `DESIGN.json`) and stamps
-  `state.json.designSource = { url, capturedAt, path }` — see
-  `../extract/SKILL.md` § Cross-site brand sources.
-- **Local prototype dir** (`--donor-dir <path>`): serve the directory
-  on localhost (`python3 -m http.server <port> --directory <path>`)
-  and run the **same** `--design-source` capture path against the
-  localhost origin. Record the real provenance (localhost serve of
-  `<path>`) in `canon-source/_crawl-log.json`. Recipe details —
-  page listing, index-less directories, port hygiene — in
-  `reference/donor-sources.md` § Local prototypes.
+- **Live URL** (`--donor <url>`):
+  `$stardust extract <content-url> --all --design-source <donor-url>`,
+  unchanged; it stamps `state.json.designSource`
+  (`../extract/SKILL.md` § Cross-site brand sources).
+- **Local prototype dir** (`--donor-dir <path>`): serve it on
+  localhost and run the same `--design-source` capture against that
+  origin, recording the real provenance in
+  `canon-source/_crawl-log.json`.
 - **Figma** (`--donor-figma <url>`): no browser, no donor crawl.
   `$stardust extract <content-url> --all`, then
   `node stardust/scripts/reskin/figma-donor.mjs capture <figma-url>`
   (the whole file), author `stardust/reskin/curation-rules.json`,
   then `curate` and `stamp`. Judge the result against the frame
-  screenshots; fix it in the rules. Recipe:
-  `reference/donor-sources.md` § Figma.
+  screenshots; fix it in the rules. Recipe, scope and the one-subagent
+  ingest: `reference/donor-sources.md` § Figma.
 
 **Type every inventory page** before Phase 2 and print the count per
 type with its archetype (`reference/full-site.md` § Page typing).
@@ -126,14 +119,8 @@ Then author two reskin-owned donor artifacts (contracts in
 `reference/donor-sources.md`; for a Figma donor `curate` writes both):
 
 - `stardust/reskin/donor-tokens.json` — the **curated, probe-able
-  token sheet**: palette roles, type ramp, layout metrics, button
-  specs, radii, shadows, motifs — every value a computed-style string
-  the Phase 5 probe can assert verbatim. Curated from
-  `canon-source/DESIGN.json` + `_brand-extraction.json` + the raw
-  computed styles; cites the donor page each value came from. A
-  **bounded donor capture** (one donor page) samples computed styles
-  instead (`reference/donor-sources.md` § Two first-class
-  token-sourcing paths).
+  token sheet**: every value a computed-style string the Phase 5 probe
+  can assert verbatim, citing the donor page it came from.
 - `stardust/reskin/donor-modules.md` — the **enumerated module
   vocabulary** (M1..Mn): one row per donor module with where-seen
   screenshot evidence and an anatomy description. This is the closed
@@ -161,12 +148,10 @@ node stardust/scripts/reskin/capture-content.mjs \
 ```
 
 It writes `stardust/reskin/content-model/<slug>/content-model.json`
-(full contract in `reference/content-model.md`): per section-slot, the
-headings, leftovers, body paragraphs, list items, CTAs with **absolute**
-hrefs, ordered **visible** images and the **ordered stream** (the
-render surface Phase 4 consumes); page-level, full SEO metadata, the
-scope's normalized visible text (the content-gate reference) and a
-full-page screenshot.
+(contract: `reference/content-model.md`): per slot, the content and
+the **ordered stream** Phase 4 renders; per page, full SEO metadata,
+the normalized visible text (the content-gate reference) and a
+screenshot.
 
 Two declarations are mandatory per page, because they are the
 experiment's top two failure modes:
@@ -219,11 +204,21 @@ Gates before any rendering:
 Composite source sections (one wrapper div holding two logical
 regions) are split into atomic slots in the brief — section ≠ slot.
 
+**Figma donor:** map first, then run `figma-donor.mjs templates`; a
+bound type fits its template (`reference/templates.md`).
+
+Then write `stardust/reskin/mapping.json`, the same decisions in the
+shape the renderer reads (`reference/mapping-json.md`);
+`stream-render.mjs --check <slug…>` must exit 0. Every later
+per-section decision is made there and re-rendered, never in the page
+or the EDS blocks alone.
+
 ### Phase 4 — PROGRAMMATIC RENDER
 
 **The page is generated from `content-model.json`, never retyped by hand.**
-A renderer per archetype (`stardust/reskin/renderers/<archetype>.mjs`)
-interpolates every visible string, href and image URL from the model
+`stream-render.mjs <slug> --register --type <page type>` renders any
+donor and site (flags: `reference/render.md`); write a per-archetype
+renderer only where it falls short. The renderer interpolates every visible string, href and image URL from the model
 (HTML-escaped), emits the ordered stream in order and never rebuilds
 order or separators from `visibleText`, renders form controls as
 controls, carries the metadata block verbatim, crops images to the area the
@@ -232,6 +227,14 @@ source shows, takes its surface only from `donor-tokens.json`
 slot in `<section data-slot data-module>`, and writes
 `stardust/reskin/pages/<slug>.html`. A text parse that does not
 reproduce its node throws. Rules: `reference/render.md`.
+
+**Keep behaviour.** A source pattern keeps its behaviour: sticky or
+fixed trays (an ISI), modals, collapsed
+accordions, fragment-loaded content. The content gate measures them
+expanded and resolved, so never inline, open or un-stick one to pass
+a gate; if a gate still can't read it, log a `gate.limitation`
+residual. Content the source keeps on screen stays on screen. Each
+captured `behaviour` is kept or `dropped` with a why in `mapping.json`.
 
 ### Phase 5 — GATES
 
@@ -248,13 +251,13 @@ a deployed page. Commands, pass bars, tolerances and failure modes:
   judgment** against the donor screenshots; record the verdict.
   Paths in `donor-tokens.json` `coverage.absent` are SKIPs in the
   probe, so copy each into every page's `flags[]` in `ledger.json`.
-- **(c) Sanity** — no horizontal overflow at 1440 and 360.
+- **(c) Sanity** — no horizontal overflow at 1440 and 360;
+  `page-sanity.mjs` (nothing added, page language, layout).
 - **(d) Figma fidelity** (Figma donor) — offline: author
   `stardust/reskin/figma-checks/<slug>.json` from `figma-gate.mjs boxes
   --module Mn`, run `figma-gate.mjs all` under `run-bg`. B0 join, B1
-  geometry and B3 tokens block; B2 pixels advisory. Exit 124 is no
-  verdict, re-run once. Copy `summary.json`'s `ledgerFragment` to
-  `ledger.json` `pages.<slug>.gates.figma`.
+  geometry, B3 tokens and the template page match block; B2 pixels advisory. Exit 124 is no
+  verdict, re-run once.
 - **(e) Deployed acceptance** (aem-boilerplate project only) — after
   the local gates, `deployed-gate.mjs` on the page's aem.page preview,
   never published; an auth-protected preview stops with exit 2. It
@@ -262,11 +265,17 @@ a deployed page. Commands, pass bars, tolerances and failure modes:
   CLS and header checks stay mandatory. Recipe, delta file and budget:
   `reference/deployed-leg.md`.
 
-**One fix iteration per gate family** ((e) has its own budget), then
-re-run all gates.
-Failures left after it are logged in `stardust/reskin/ledger.json`
-under the page's `residuals[]` — never silently absorbed, never
-looped on.
+**Two fix iterations per gate family** ((e) has its own budget), then
+re-run all gates. Failures left are `residuals[]`, never absorbed or
+looped on. **The ledger is written by script, never by hand:**
+`reskin-ledger.mjs record|eyeball|residual|step10|flag|delivery`
+(`reference/gates.md` § Residual logging). **An agent never accepts
+its own blocking failure**: a (d) `figma.*`, `exact`, `step10` or
+header/footer residual is `--verdict needs-owner`; only `--by user`
+accepts one. A hands-off run keeps a module that fits the content
+(recorded fallback); a join failure or a module that fits nothing is
+remapped to the closest other kit module, and only then the source's
+own block (`reference/gates.md` § Fallback ladder).
 
 ### Phase 6 — HANDOFF
 
@@ -275,11 +284,22 @@ pipeline, unchanged. **The default is the whole site**; archetypes-only
 delivery is an opt-out the user asks for in words, recorded in
 `ledger.json#delivery` (`reference/full-site.md` § Delivery scope).
 
+- **Approve, bridge, check** (`reference/handoff.md`). The user
+  approves the archetype (`state.mjs advance <slug> --to approved
+  --by user`); an agent may only in a hands-off run (`handsOff: true`,
+  `--by hands-off`), once every gate is PASS or covered by a residual
+  the script lets it accept, and the eyeball recorded; `state.mjs`
+  refuses otherwise. A `needs-owner` residual stops the run at
+  handoff with the report. Then `reskin-ledger.mjs record <archetype>`,
+  `canon-from-reskin.mjs <archetype>`, render the siblings, and
+  `reskin-preflight.mjs` must exit 0. Never run `prepare-migration` or
+  `direct` under `flow: reskin`.
 - **Scale via the stardust `migrate` skill** with the donor-pinned
   target (`direct` reads Phase 1's `designSource` stamp; a bounded
   capture records the donor origin in the handoff instead). Every
   non-archetype page renders at the sibling tier; a type without an
-  archetype gets one, never a skip. Content rules:
+  archetype gets one, never a skip. Gate each migrated page
+  (`reference/handoff.md` § Sibling gate). Content rules:
   `../migrate/reference/content-preservation.md`, inherited wholesale.
 - **Ship via the stardust `deploy` and `rollout` skills** — `rollout`
   over the full migrated tree. An archetype's first deploy is (e),
@@ -289,9 +309,10 @@ delivery is an opt-out the user asks for in words, recorded in
   row gets built (`reference/vocabulary.md`);
   `vocabulary-check.mjs --library <dir>` exits 0 before handoff.
 
-Reskin's state is `stardust/reskin/ledger.json` (per-page status
-`captured → mapped → rendered → gated`, gate results, residuals). Its
-only `state.json` writes are `flow`, `designSource` and `pages[].type`.
+Reskin's state is `stardust/reskin/ledger.json` (`gated | failing`,
+gates, eyeball, residuals, `handoff`). In `state.json` it stamps `flow`,
+`designSource` and `pages[].type`, registers rendered pages, approves
+the archetype and, through the bridge, moves siblings to `directed`.
 
 ## What reskin never does
 
@@ -302,11 +323,14 @@ only `state.json` writes are `flow`, `designSource` and `pages[].type`.
   content-model slot; every module traces to `donor-modules.md` or an
   explicit new-module entry in `mapping.md`.
 - **No donor-token drift.** No colors, fonts, radii, or spacing
-  outside `donor-tokens.json`. Licensed donor fonts are adopted as the
-  family *token string* with local fallback, never rebundled.
+  outside `donor-tokens.json`. A licensed donor font is adopted as the
+  family *token string* with local fallback, never rebundled
+  (`reference/gates.md` § (d)).
 - **No silent slot drops.** Anything excluded from the gate scope is a
   declared chrome delta or a ledger normalization — declared in
   `mapping.md`, executable in the normalize module.
+- **No hand-written ledger or state.** `flags`, `delivery`, residuals
+  and approvals go through `reskin-ledger.mjs` and `state.mjs` only.
 - **No partial site.** No capped content crawl, and no page of the
   inventory left unmigrated unless the user opted out (Phase 6).
 
@@ -316,7 +340,8 @@ only `state.json` writes are `flow`, `designSource` and `pages[].type`.
   prototypes dir unservable) — surface extract's error verbatim.
 - **Mapping ratio < 80%** — the donor vocabulary can't carry this
   content. Ask: widen the donor capture (more donor pages → more
-  modules) or accept a larger explicit new-module list.
+  modules) or accept a larger explicit new-module list. Hands-off
+  takes the list and flags the ratio.
 - **Scope undecidable** — the content page's visible content cannot be
   covered by any selector set (heavy shadow-DOM, iframe-embedded
   content). Surface with the screenshot evidence.
@@ -325,23 +350,7 @@ only `state.json` writes are `flow`, `designSource` and `pages[].type`.
 
 ## Outputs
 
-| Path | Purpose |
-|---|---|
-| `stardust/canon-source/` | Donor capture + descriptive DESIGN.md/json (extract `--design-source`, unchanged; or `figma-donor.mjs` for Figma) |
-| `stardust/canon-source/foundation/`, `{role,module}-candidates.json`, `spec-tables.json` | Figma donor only: normalized Figma values with node ids, and the candidates the agent curates from |
-| `stardust/reskin/curation-rules.json` | Figma donor only: the authored rules, the one non-mechanical `curate` input |
-| `stardust/reskin/donor-tokens.json` | Curated probe-able token sheet, pinned to one reference page |
-| `stardust/reskin/donor-modules.md` | Enumerated donor module vocabulary (M1..Mn) with screenshot evidence |
-| `stardust/reskin/content-model/<slug>/content-model.json` | Byte-oriented per-page content model (+ source screenshot) |
-| `stardust/reskin/normalize/<slug>.mjs` | Per-page executable normalization ledger (shared capture ↔ gates) |
-| `stardust/reskin/mapping.md` | The mapping brief: every slot → donor module, status, rationale |
-| `stardust/reskin/renderers/<archetype>.mjs` | Programmatic renderers (model in, HTML out) |
-| `stardust/reskin/pages/<slug>.html` | Rendered reskin pages |
-| `stardust/reskin/reports/` | Per-page gate reports + screenshots |
-| `stardust/reskin/figma-checks/<slug>.json`, `deltas/<slug>.json` | Figma checks (d); declared preview differences (e) |
-| `stardust/reskin/ledger.json` | Per-page status, gate results, residuals |
-| `stardust/scripts/reskin/` | Project-local copies of the skill scripts |
-| `stardust/.work/reskin/` | Git-ignored: Figma REST cache, frame PNGs, per-leg gate evidence |
+Every path a run writes: `reference/outputs.md`.
 
 ## References
 
@@ -351,7 +360,9 @@ only `state.json` writes are `flow`, `designSource` and `pages[].type`.
   scope discovery, normalization ledger.
 - `reference/full-site.md` — inventory, page typing, delivery scope.
 - `reference/mapping-brief.md` — entry schema, the ≥80% gate, casing.
-- `reference/render.md` — renderer rules.
+- `reference/mapping-json.md` — `mapping.json` keys and `--check`.
+- `reference/render.md` — `stream-render` and renderer rules.
+- `reference/handoff.md` — approval, bridge, preflight, sibling gate.
 - `reference/gates.md` — gate commands, pass bars, residuals; (d), (e).
 - `reference/deployed-leg.md` — the deployed leg.
 - `reference/vocabulary.md` — building the whole donor vocabulary.

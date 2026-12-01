@@ -391,6 +391,10 @@ check('buildRegister: incomplete coverage with no waiver is an unmandated "cover
   assert.deepEqual(reg.rows.filter((r) => r.class === 'mandated').map((r) => r.slot), ['s02']);
   const row = reg.rows.find((r) => r.class === 'unmandated');
   assert.deepEqual([row.slot, row.check, row.detail], ['s01', 'coverage', 'text styles 3/4 have a type entry']);
+  const pictures = buildRegister(waiving('s01', {}, { images: { covered: 1, total: 2 } }));
+  assert.deepEqual(pictures.rows.filter((r) => r.class === 'mandated').map((r) => r.slot), ['s02']);
+  const pictureRow = pictures.rows.find((r) => r.class === 'unmandated');
+  assert.deepEqual([pictureRow.slot, pictureRow.check, pictureRow.detail], ['s01', 'coverage', 'image sizes 1/2 have a width entry']);
 });
 
 check('buildRegister: no coverage means nothing is mandated and "coverage" is not run (a join drift says only that)', () => {
@@ -411,6 +415,17 @@ check('waiverImpacts: a container whose style also lives outside it drops the no
   const [w] = waiverImpacts(section, { node: 'D' }, synth);
   assert.equal(w.check, 'waive node "Panel" (A)');
   assert.equal(w.detail, '"notation": drops 1 text style (1 text node) at 768px; 1 text style (2 text nodes) at 1440px');
+});
+
+check('waiverImpacts: a node waiver and a skip name the image sizes they drop at the base root; an image-only waiver leaves out the empty text count', () => {
+  const picture = (id, w, h) => ({ ...group(id, `Picture ${id}`, 'FRAME', w, []), h, fillKind: 'IMAGE' });
+  const desktop = group('D', 'Desktop', 'INSTANCE', 1440, [picture('p1', 1440, 400), group('A', 'Tiles', 'FRAME', 800, [picture('p2', 384, 200), picture('p3', 384, 200), text('a1', 16)]), picture('i1', 24, 24)]);
+  const synth = { roots: { D: { box: desktop } } };
+  const at = (section) => waiverImpacts({ root: 'D', width: 1440, roots: { 1440: 'D' }, ...section }, { node: 'D' }, synth).map((w) => w.detail);
+  assert.deepEqual(at({ waive: [{ node: 'A', why: 'notation' }] }), ['"notation": drops 1 text style (1 text node) at 1440px; 1 image size (2 image nodes) at 1440px']);
+  assert.deepEqual(at({ waive: [{ node: 'p2', why: 'decorative' }] }), ['"decorative": drops 1 image size (2 image nodes) at 1440px']);
+  assert.deepEqual(at({ waive: [{ node: 'i1', why: 'an icon' }] }), ['"an icon": drops 0 text styles (0 text nodes) at 1440px']);
+  assert.deepEqual(at({ skip: 'later' }), ['"later": drops the whole section, no geometry or type entries required: 1 text style (1 text node) at 1440px; 2 image sizes (3 image nodes) at 1440px']);
 });
 
 check('waiverImpacts: a mobile waiver names the mobile variant of the module frame, its styles, nodes and width', () => {
@@ -458,9 +473,10 @@ check('buildRegister: a desktop waiver is a waived row naming desktop, its why a
   assert.match(md, /\| s01 \| M1 \| 1:3 \| waive width desktop \| "the hero is only shown at phone width": drops the desktop root "Hero" \(1:3\)/);
 });
 
-check('coverageLine: text styles, the widths of every section, waivers; empty is none', () => {
+check('coverageLine: text styles, image sizes when any, the widths of every section, waivers; empty is none', () => {
   assert.equal(coverageLine({ s01: { styles: { covered: 4, total: 4 }, widths: [360, 1440], waived: 0 }, s02: { styles: { covered: 3, total: 4 }, widths: [1440], waived: 1 } }), 'text styles 7/8 · widths 360,1440 · waived 1');
   assert.equal(coverageLine({}), 'text styles 0/0 · widths none · waived 0');
+  assert.equal(coverageLine({ s01: { styles: { covered: 4, total: 4 }, images: { covered: 1, total: 2 }, widths: [1440], waived: 0 }, s02: { styles: { covered: 2, total: 2 }, widths: [1440], waived: 0 } }), 'text styles 6/6 · image sizes 1/2 · widths 1440 · waived 0');
 });
 
 const staleRows = (reg) => reg.rows.filter((r) => r.check === 'stale');

@@ -15,7 +15,7 @@
       "name": "stardust",
       "source": "./plugins/stardust",
       "description": "Redesign an existing website to make it better. Higher-level guided flow on top of impeccable.",
-      "version": "0.49.0",
+      "version": "0.50.1",
       "category": "design",
       "keywords": [
         "design",
@@ -56,7 +56,7 @@
       "name": "aem-edge-delivery-services",
       "source": "./plugins/aem/edge-delivery-services",
       "description": "Skills for AEM Edge Delivery Services development",
-      "version": "1.3.7"
+      "version": "1.3.8"
     },
     {
       "name": "aem-cloud-service",

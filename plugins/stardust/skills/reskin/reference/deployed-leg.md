@@ -24,15 +24,24 @@ site's own repo on its existing chrome (`nav`/`footer` left at `/nav`, `/footer`
 
 ## Recipe
 
-1. **Deploy, preview-only.** `deploy` Steps 1–9 with `stardust/reskin/pages/<slug>.html` as the prototype: the content
-   page `content/<ns>/<slug>.html`, in a shared repo both chrome documents, and `eds-schema/<slug>.json` (Step 2b,
-   `qa-gate`'s input). `deploy` authors the content page (Step 9); generating it from the model is not built, so
-   its differences are declared in the delta file. This leg replaces only Step 10's automated reconciliation, the
-   reskin page its reference (step 7 keeps the rest).
-   `block-roundtrip`'s default `--map` (`section.<name>`, `[data-section]`, `.<name>`) cannot pair a reskin page:
-   `.cards` matches the inner grids, `.tabs` the tab row. Give one `--map <block>=section[data-slot=sNN][,section[data-slot=sMM]…]`
-   per block (Phase 4's `data-slot`, a class is not general), the instances in page order. It compares CTA text by
+1. **Deploy, preview-only.** `deploy` Steps 1–9 with `stardust/reskin/pages/<slug>.html` (the page Phase 5 gated) as
+   the prototype: the content page `content/<ns>/<slug>.html`, in a shared repo both chrome documents, and
+   `eds-schema/<slug>.json` (Step 2b, `qa-gate`'s input). The content page is `deploy`'s own conversion of that page's
+   `<main>`, no custom converter: one block per `section[data-slot]` in page order, named for its `mapping.json`
+   module — `blocks.<module id>`, else the module's EDS block in `donor-modules.md` (`deploy` Step 2,
+   [`../../deploy/SKILL.md` § 2](../../deploy/SKILL.md#2-decide-names--reuse--lock-before-writing-any-code)), else the id lower-cased (`mapping-json.md` § `blocks`); a slot with no
+   module, or whose module Step 2 makes default content, is default content. What still differs from the source is declared in the delta file. This leg replaces only
+   Step 10's automated reconciliation, the reskin page its reference (step 7 keeps the rest).
+   `block-roundtrip`'s default `--map` (`section.<name>`, `[data-section]`, `.<name>`) cannot pair a reskin page
+   (`.cards` matches the inner grids, `.tabs` the tab row); pass the arguments
+   `node stardust/scripts/reskin/stream-render.mjs <slug> --deploy-map` prints — one
+   `--map '<block>=section[data-slot="sNN"],…'` per block, its instances in page order. It compares CTA text by
    `textContent`: a block that moves children into wrappers keeps a whitespace text node between them.
+   **A design change found in review** (the eyeball, a gate, the preview) is made in `mapping.json` or
+   `donor-tokens.json`, then the page re-rendered (`stream-render --register`), re-gated (Phase 5, `reskin-ledger
+   record`) and re-deployed — never in the EDS blocks or CSS alone: the reskin page is the reference every sibling
+   renders from, and `reskin-preflight` fails deployed evidence whose `codeStamp` no longer matches the code. A
+   block or CSS fix that makes EDS match the unchanged reskin page is a fix round (§ The fix budget).
 2. **Push the branch, force Code Sync** and poll until an edited block file is served
    (`../../deploy/da-deploy-protocol.md` § Deploy, step 0). The push and step 3's DA write are externally visible:
    confirm each with the user first, naming the repo, the branch and the paths.
@@ -50,7 +59,7 @@ site's own repo on its existing chrome (`nav`/`footer` left at `/nav`, `/footer`
 7. **Step 10's deployed checks stay mandatory before handoff**, run as `deploy` specifies, not re-built here: the
    desktop and mobile eyeball, the delayed-font/nav CLS probe (CLS < 0.1; `deployed-gate` and `qa-gate` measure settled
    pages) and the applicable header-behavior checks. Record each result, or `unresolved: <why>`, under `gates.step10`
-   (§ The ledger).
+   with `reskin-ledger.mjs step10` (§ The ledger).
 
 The preview must be reachable without auth: a protected preview is out of scope. `preview` stops with exit 2 on a
 401 or 403 rather than poll, and the gates send no Authorization header. A sandbox repo's preview is public by
@@ -100,19 +109,33 @@ Applied entries are reported (a "Declared deltas" section, a `deltas applied:` l
 ```json
 { "regime": "preview", "url": "<preview url>", "content": "PASS", "tokens": "PASS", "parity": "FAIL 1/8",
   "sanity": { "verdict": "PASS", "hard": true }, "inherited": "PASS", "figma": { "regime": "preview" },
-  "codeStamp": "<16 hex>", "invocation": "deployed-gate.mjs all --page <slug> …" }
+  "chrome": { "navDepth": "PASS" }, "codeStamp": "<16 hex>", "invocation": "deployed-gate.mjs all --page <slug> …" }
 ```
+
+`chrome.navDepth` is `PASS`, `FAIL source N nav groups, delivered M[, K open at load]` (also counted in `parity`),
+`n/a: <why>` (no source nav groups, header or content model), `ERROR (exit 124): …` or `not run: …`.
 
 `codeStamp` hashes the project's `blocks/`, `styles/`, `scripts/` and `head.html` as the run starts. Before handoff,
 `deployed-gate stamp --page <slug>` prints `current`, or `stale: summary <a>, now <b>` (exit 1): a block or CSS change
-after review invalidates the evidence, so re-run the leg (step 6).
+after review invalidates the evidence, so re-run the leg (step 6). In a rollout, C-final's applied foundation queue
+stales every archetype: re-run `all` on each before `gate-all`. Under the freeze, `all` queues a tokens or header /
+footer / nav-depth FAIL in `foundation-requests.md` itself: never a residual the agent accepts.
 
 The test hook `DEPLOY_VERIFY_ORIGIN` is recorded as `originOverride: { env, origin }` in `preview.json`, `summary.json` and
 the fragment.
 
-Step 7's results go beside the fragment, in `pages.<slug>.gates.step10`, e.g.
-`{ "eyeball": "adopted", "cls": "0.04", "header": "n/a: no header contract" }`; a check not run is
-`unresolved: <why>` and a `residuals[]` entry (`needs-owner`).
+Step 7's results go beside the fragment, in `pages.<slug>.gates.step10`, written by
+`node stardust/scripts/reskin/reskin-ledger.mjs step10 <slug> --eyeball pass|fail --cls <n> --header pass|fail|"n/a: <why>" [--note "…"] [--by <who>]`
+(`--header-toggle` is an alias of `--header`), e.g.
+`{ "eyeball": "pass", "cls": "0.04", "header": "n/a: no header contract", "verdict": "PASS", "note": null, "by": "user", "at": "…" }`.
+A check not run is `unresolved: <why>` (any of the three): the verdict is NOT-RUN and the command adds a
+`residuals[]` entry on `step10` (`needs-owner`, `source: "step10"`), which a later `step10` with nothing unresolved
+removes. `verdict` is FAIL on an eyeball `fail`, a CLS ≥ 0.1 or a header `fail`, else NOT-RUN on an unresolved check,
+else PASS; like any gate it blocks the predicate unless PASS or covered by a residual accepted `--by user`. An agent
+(any `--by` but `user`, or none in a hands-off run) cannot pass `--header` (`pass` or `n/a`) unless `gates.deployed`
+shows the chrome measured and PASS; a header it could not check is `unresolved: <why>`, left for the user. Each call counts `attempts`; a hands-off
+run that still fails after the second may record a `step10` residual `--verdict fallback` (gates.md § Fallback ladder). `record` keeps an
+existing `gates.step10` (it is entered, never read from a report).
 
 A value is `PASS`, `PASS (n/a: <checks>)` (passed, those checks not measured; the reasons are in `summary.json`'s
 `steps.<step>.detail`), `FAIL k/n`, `FAIL stalled decoration: <what>` (a gate stalled on the preview's decoration and
@@ -126,7 +149,7 @@ residual is never `accepted`.
 
 ## The fix budget
 
-One reconcile round per family on the preview: content (`content`, `inherited`), design (`tokens`, `parity`,
+Two reconcile rounds per family on the preview: content (`content`, `inherited`), design (`tokens`, `parity`,
 `sanity`), Figma fidelity. A round costs a push, a Code Sync, a re-preview and a propagation poll, so a fix re-runs
 only what it can move; what still fails afterwards is logged as a residual.
 
@@ -147,10 +170,12 @@ verdict (exit 124, or an instrument that did not run) does not count: re-run onc
 
 ## Defaults
 
+- **Base CSS.** `node stardust/scripts/reskin/foundation-css.mjs` writes the rules `tokens` asserts from the sheet into
+  `styles/styles.css` (one marked block, last); fix the sheet and re-run it, never the rules by hand.
 - **Fonts.** A Figma donor supplies no font files, so nothing is metric-matched: `<brand>-fallback` is the token's
-  second family at `size-adjust: 100%`, unless the user supplies files (`deploy`'s own rule). `tokens` asserts every
-  `:root` token verbatim, so `--body-font-family` / `--heading-font-family` stay the token string and the rendered stack
-  (`"<Brand>", "<brand>-fallback", <generic>`) goes in its own property, e.g. `--font-stack`. "Font not served" is a
+  second family at `size-adjust: 100%`, unless the user supplies files (`deploy`'s own rule). `tokens` compares a
+  `--*family*` token on its first family, so `--body-font-family` may carry the rendered stack
+  (`"<Brand>", "<brand>-fallback", <generic>`). "Font not served" is a
   declared difference, never a failure, and never a silent pass: `tokens` compares the first family and prints an
   `ADVISORY tokens font.unserved` line when the preview renders it from a fallback, the Figma ramp makes it `UNSERVED`
   and the pixel check records `served: false`; each is a `font.unserved` residual.

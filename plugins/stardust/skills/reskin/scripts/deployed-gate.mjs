@@ -4,11 +4,13 @@
 //   preview  A0: the branch preview of the page: the project can have one, its authored form (.plain.html) and
 //            delivered page answer 200, and the page keeps to its namespace in a shared repo (its path, and the
 //            nav and footer metas of its head). Writes preview.json.
-//   content  A1: the preview's text and images against the live source (dom-equality) and the content model slot by
-//            slot (slot-coverage), with the page's declared deltas. Blocking unless the delta file says otherwise.
+//   content  A1: the preview's text and images against the live source (dom-equality), the content model slot by
+//            slot (slot-coverage), with the page's declared deltas, and its structure (page-sanity: tables, footnotes,
+//            split sentences, accordions). Blocking unless the delta file says otherwise; page-sanity always blocks.
 //   tokens   A2: the donor tokens asserted on the EDS DOM of the preview, through donor-probe.mjs. Blocking.
 //   parity   A3: the preview held to the local reskin page with replica's instruments (stitch-shot, pixel-compare,
-//            crop-compare, chrome-parity, cap-probe) at 1440 and 360. Blocking.
+//            crop-compare, chrome-parity, cap-probe) at 1440 and 360, and the source header's nav groups held to the
+//            preview's dropdowns (nav-depth). Blocking.
 //   sanity   A4: the hard asserts on the preview at 1440 and 360 (overflow, decoration, broken images, page errors,
 //            clip-probe, content-presence). Blocking and never waivable.
 //   inherited  A5: deploy's delivered-page gates on the preview: the .plain.html asserts, ai-readability, qa-gate; the
@@ -21,7 +23,7 @@
 // --help answers before any helper import, so it works even from a partial copy of the scripts.
 // Exit codes: 0 pass, advisory or skipped · 1 a blocking check failed · 2 usage or setup · 3 bot challenge
 // · 124 no verdict (re-run once, never a fix iteration). `all` reports the first present of 2, 3, 124, 1, 0.
-import { existsSync, realpathSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -64,25 +66,30 @@ preview  A0. Finds the preview and refuses a page that touches shared documents.
          Prints "PASS preview <url>" (with DEPLOY_VERIFY_ORIGIN set, "… (origin override: DEPLOY_VERIFY_ORIGIN, not the
          branch preview)"). Writes <dir>/.work/reskin/gates/<slug>/deployed/preview.json:
            { skipped?, reason?, url, origin, path, plain, namespace, sandbox, originOverride?, checkedAt, problems? }
-content  A1. Checks the preview's content against the live source, through two gates run one after the other, each with the
+content  A1. Checks the preview's content against the live source, through three gates run one after the other, each with the
          decoration settled first (--wait-eds): dom-equality (the text and images of the preview's main against the
          source page, <_provenance.url> and <_provenance.scope> of the content model, normalized by
-         <dir>/reskin/normalize/<slug>.mjs when that file exists) and slot-coverage (the content model slot by slot,
-         with the metadata). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
+         <dir>/reskin/normalize/<slug>.mjs when that file exists), slot-coverage (the content model slot by slot,
+         with the metadata) and page-sanity at 1440 (--checks tables,footnotes,split,accordion: no fewer tables or
+         accordion items than the source, footnote markers kept raised and inline, no source sentence split into
+         blocks). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
          "not run: skipped", exit 0), <dir>/reskin/content-model/<slug>/content-model.json (missing is exit 2) and,
-         when it exists, the page's declared differences <dir>/reskin/deltas/<slug>.json, handed to both gates as
-         --deltas. Without that file nothing is allowed for and a failed check blocks; with it, "blocking": false
-         makes a failed check advisory and the key left out means true. Prints "PASS content", "ADVISORY content:
+         when it exists, the page's declared differences <dir>/reskin/deltas/<slug>.json, handed to dom-equality and
+         slot-coverage as --deltas. Without that file nothing is allowed for and a failed check blocks; with it,
+         "blocking": false makes a failed check of those two advisory and the key left out means true; a page-sanity
+         failure always blocks. Prints "PASS content", "ADVISORY content:
          <gate> …" (exit 0: a check failed, deltas.blocking is false) or "FAIL content: <gate> …" (exit 1) for each
          gate that failed, with the report and its findings, then one "WARNING unused delta <id>" per declared
-         entry that matched nothing in either gate. Writes content-dom-equality.md, content-slot-coverage.md and
-         content.json ({ verdict, domEquality: { exit, report }, slotCoverage: { exit, report }, unusedDeltas })
+         entry that matched nothing in either gate. Writes content-dom-equality.md, content-slot-coverage.md,
+         content-page-sanity.md and content.json ({ verdict, domEquality: { exit, report }, slotCoverage: { exit,
+         report }, pageSanity: { exit, report }, unusedDeltas })
          beside preview.json. A gate that cannot run is exit 2 (a stalled decoration, an unreachable or protected
          page, an invalid delta file), 3 (a bot challenge) or 124 (no verdict).
 tokens   A2. Asserts the donor tokens on the EDS DOM of the preview, through donor-probe.mjs (the decoration
          settled first, no overflow sanity): palette and type on body, main h1 and main h2, the primary button
          on main a.button.primary (the runtime contract's buttonClasses must name .button.primary), then each
-         :root token of the block the reskin renders from the sheet, verbatim (the optional --card-*,
+         :root token of the block the reskin renders from the sheet, colours in one notation and *family* tokens on their
+         first family (the optional --card-*,
          --button-height, --section-padding-mobile and --gutter-mobile too, when the sheet carries them; the probe
          runs at 1440 only, so the mobile ones are asserted as :root values). Reads preview.json (no record, or
          one with problems, is exit 2; a skipped leg prints "not run: skipped", exit 0), the donor token sheet
@@ -127,13 +134,23 @@ parity   A3. Holds the preview to the local reskin page with replica's instrumen
            chrome-parity  computed-style parity of the regions the reskin page has: ADVISORY, never a FAIL
            cap-probe      the reskin page's content caps, captured to design.json, against the preview's: a
                           cap outside ±20px, or missing, is a FAIL
+           nav-depth      the live source's header (<_provenance.url> of the content model, after networkidle) against
+                          the preview's (decoration settled). A source nav group is a top-level header item that owns a
+                          submenu: a <li> holding a nested list of links (or a panel of 3+ links), or a shown, labeled
+                          disclosure (aria-controls / aria-haspopup / <details>) whose panel holds 2+ links; the same
+                          label counts once. The preview's groups are its .nav-sections li holding a list (nav-drop).
+                          Fewer delivered groups than the source's is a FAIL, "source N nav groups, delivered M": a
+                          flat list of the group links does not satisfy it. A dropdown open at load (aria-expanded
+                          "true" or its submenu shown) is a FAIL. "n/a: the source header has no nav groups" (or no
+                          content model) is printed but not a row. Blocking. Writes nav-depth.json beside preview.json
+                          ({ row, sourceUrl, previewUrl, source, delivered }: each side's { count, labels, groups })
          A preview that answers HTTP 401 or 403 to this step's browser is exit 2 (a protected preview is out of
          scope), never rows. The step prints "PASS parity", or "FAIL parity" and one indented line per
          failing row (a finding of the instrument below it), then an "ADVISORY …" line per advisory row and one
          "n/a: <reason> (<rows>)" line per reason; "ERROR (exit 124) parity: <n> checks gave no verdict" and a line
          per row in error when an instrument gave no verdict (exit 124, 1 or another: re-run once). Writes
-         parity.json ({ verdict, rows: [{ check, width, value, bar, status, artifact, detail }], ignored? }), the captures and
-         diffs under parity/ and design.json beside preview.json. Exit 1 on a FAIL row, 3 on a bot challenge, 124
+         parity.json ({ verdict, rows: [{ check, width, value, bar, status, artifact, detail }], ignored? }; without the
+         nav-depth row, which is in nav-depth.json), the captures and diffs under parity/ and design.json beside preview.json. Exit 1 on a FAIL row, 3 on a bot challenge, 124
          on a row in error (the rows measured stay in parity.json).
 sanity   A4. The hard asserts on the preview, at 1440 and 360. Never waivable: no delta file, no residual
          accepts a failure here. Reads preview.json (no record, or one with problems, is exit 2; a skipped
@@ -192,7 +209,7 @@ all      The whole leg: content, tokens, parity, sanity and inherited in turn, e
          <dir>/reskin/figma-checks/<slug>.json exists, else "ADVISORY figma not run: no figma checks". Reads
          preview.json once: no record, or one with problems, is exit 2, before any step starts; a skipped leg is one "ADVISORY <step> not
          run: skipped" line per step (figma included) and exit 0. First it deletes the previous content.json,
-         tokens.json, parity.json, sanity.json, inherited.json and summary.json, so a stale file never feeds the
+         tokens.json, parity.json, nav-depth.json, sanity.json, inherited.json and summary.json, so a stale file never feeds the
          ledger fragment. A setup error in a step (its own exit 2) stops the run with exit 2 and no summary.json,
          except a stalled decoration, "stalled decoration: <what>": the gate measured nothing because blocks of the
          preview never decorated, and that is the step's FAIL, "FAIL <step>: stalled decoration: <what>", with the
@@ -214,8 +231,10 @@ all      The whole leg: content, tokens, parity, sanity and inherited in turn, e
            { _provenance, page, url, regime: "preview", originOverride?, steps: { <step>: { verdict, exit, detail } },
              codeStamp, ledgerFragment, invocation }
          ledgerFragment is what the agent copies to ledger.json pages.<slug>.gates.deployed:
-           { regime: "preview", url, originOverride?, content, tokens, parity, sanity: { verdict, hard: true },
-             inherited, figma, codeStamp, invocation }
+           { regime: "preview", url, originOverride?, content, tokens, parity, chrome: { navDepth }, sanity: { verdict,
+             hard: true }, inherited, figma, codeStamp, invocation }
+         chrome.navDepth is parity's nav-depth row: "PASS", "FAIL source N nav groups, delivered M[, k open at load]",
+         "n/a: <why>", "ERROR (exit 124): <why>" or "not run: <why>"; a FAIL there is also a FAIL row of parity.
          codeStamp is sha256 (hex, first 16 characters) over the sorted relative paths and contents of the project
          root's blocks/, styles/, scripts/ (node_modules and .DS_Store ignored) and head.html, taken as the run starts.
          originOverride is preview.json's, { env: "DEPLOY_VERIFY_ORIGIN", origin }, and only when the measured origin
@@ -226,6 +245,10 @@ all      The whole leg: content, tokens, parity, sanity and inherited in turn, e
          (deltas.blocking false)", "not run: <why>" or "ERROR (exit N): <why>"; figma is figma-gate's own
          ledgerFragment (its regime is "preview"), or one of those strings. sanity is never waivable: no delta file
          and no residual accepts its failure. invocation is the exact argument list, so the line can be run again.
+         Under a frozen foundation (stardust/rollout/foundation-freeze.json at the project root), a tokens FAIL and
+         each FAIL row of header crop, footer crop or nav-depth is appended to stardust/rollout/foundation-requests.md
+         as "- <unit> | <what> | <evidence> | <templates>" (a line already there is not repeated), then "foundation
+         requests: n queued, k already queued in <path>"; the agent never accepts such a FAIL as its own.
          Run it under run-bg when it may exceed a shell's limit (parity, sanity and the figma-gate child each drive
          a browser):
            node stardust/scripts/replica/run-bg.mjs start --name deployed-<slug> --dir stardust/.work/reskin/bg -- node stardust/scripts/reskin/deployed-gate.mjs all --page <slug>
@@ -238,14 +261,16 @@ stamp    Recomputes the code stamp of the project root (the parent of --dir) and
                all's figma-gate child measures against (default <dir>/reskin/pages/<slug>.html).
 --waiver-budget <pct>  all only: passed to the figma-gate child, so the preview run allows the waiver budget the
                local figma-gate run used (figma-gate validates it).
+--unit <name>  all only: the C-deliver unit a foundation request names (default the slug).
+--templates <t>  all only: the templates a foundation request names (default the slug).
 --dir <d>      the stardust directory (default stardust).
 DEPLOY_VERIFY_ORIGIN (environment) replaces the preview origin: a test hook, never a real preview. It is recorded:
                preview.json's originOverride, the "(origin override: …)" ending of the PASS preview line, and summary.json
                and the ledger fragment of all.
 
 Evidence, all under <dir>/.work/reskin/gates/<slug>/deployed/: preview.json (preview); content.json,
-content-dom-equality.md, content-slot-coverage.md; tokens.json, tokens-spec.json, tokens-probe.md,
-tokens-probe.json; parity.json, parity/, design.json; sanity.json, sanity/; inherited.json, inherited/;
+content-dom-equality.md, content-slot-coverage.md, content-page-sanity.md; tokens.json, tokens-spec.json, tokens-probe.md,
+tokens-probe.json; parity.json, parity/, design.json, nav-depth.json; sanity.json, sanity/; inherited.json, inherited/;
 summary.json (all). The figma-gate child writes its own files under <dir>/.work/reskin/gates/<slug>/figma-preview/.
 The tracked input is <dir>/reskin/deltas/<slug>.json.
 
@@ -285,7 +310,7 @@ const SPEC = {
     positional: [],
   },
   all: {
-    values: ['--page', '--reskin', '--dir', '--waiver-budget'],
+    values: ['--page', '--reskin', '--dir', '--waiver-budget', '--unit', '--templates'],
     bools: [],
     positional: [],
   },
@@ -425,9 +450,12 @@ async function parityStep(ctx) {
   const { dir, opts, env, log } = ctx;
   const preview = await pageRecord('parity', ctx);
   if (!preview) return 0;
-  const { runParity, parityLines } = await helper('parity');
-  const result = await runParity({ dir, slug: opts.page, preview, reskinPage: opts.reskin, env });
+  const [{ runParity, parityLines }, rows] = await Promise.all([helper('parity'), helper('rows')]);
+  const parity = await runParity({ dir, slug: opts.page, preview, reskinPage: opts.reskin, env });
+  const nav = await (ctx.runners?.navDepth ?? runNavDepth)({ dir, slug: opts.page, preview, env });
+  const result = withNavDepth(parity, nav, rows);
   for (const line of parityLines(result)) log(line);
+  if (nav.status === 'n/a') (ctx.warn ?? log)(`${nav.value} (nav-depth @${nav.width})`);
   return result.exit;
 }
 
@@ -451,11 +479,238 @@ async function inheritedStep(ctx) {
   return result.exit;
 }
 
+// ---- nav-depth: the source header's dropdown groups held to the delivered header's ---------------------------------------
+
+const NAV_WIDTH = 1440;
+const NAV_BAR = 'delivered groups and header rows ≥ source, closed at load';
+const NAV_TIMEOUT_MS = 60000;
+// A disclosure that opens the whole menu, a search, a language or account panel: never a nav group of its own.
+const NOT_A_GROUP = /\b(menu|navigation|nav|search|languages?|locale|country|region|account|log ?in|sign ?in|cart|basket)\b/i;
+
+// In the page, self-contained: the outermost <header> (else [role=banner], else the first <nav>) as a tree of
+// { t, cls, role, label, shown, expanded, links, trig, kids }; trig is a disclosure's panel (aria-controls,
+// aria-haspopup's next sibling, or a <details>): { links, nested, shown }.
+export const navTree = () => {
+  const root = [...document.querySelectorAll('header')].find((h) => !h.parentElement?.closest('header')) || document.querySelector('[role=banner]') || document.querySelector('nav');
+  if (!root) return null;
+  const LISTS = 'ul, ol, [role=menu], [role=menubar]';
+  const SKIP = new Set(['svg', 'script', 'style', 'template', 'noscript']);
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const shown = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && Number(s.opacity) > 0;
+  };
+  const nested = (el) => [...el.querySelectorAll('li')].some((li) => [...li.querySelectorAll(LISTS)].some((l) => l.querySelector('a[href]')));
+  const labelOf = (el) => {
+    const own = [...el.querySelectorAll('a, button, summary, [role=button]')].find((x) => x.parentElement.closest(LISTS) === el.closest(LISTS));
+    if (own) return clean(own.getAttribute('aria-label') || own.textContent);
+    const c = el.cloneNode(true);
+    c.querySelectorAll(LISTS).forEach((x) => x.remove());
+    return clean(el.getAttribute('aria-label') || c.textContent);
+  };
+  const panelOf = (el) => {
+    if (el.tagName === 'DETAILS') return { el, open: el.open };
+    const popup = el.getAttribute('aria-haspopup');
+    const controls = el.getAttribute('aria-controls');
+    if (popup === 'dialog' || popup === 'false') return null;
+    const p = controls && (el.hasAttribute('aria-expanded') || popup) ? document.getElementById(controls.split(/\s+/)[0]) : popup ? el.nextElementSibling : null;
+    return p && p !== el ? { el: p, open: shown(p) } : null;
+  };
+  let budget = 4000;
+  const walk = (el) => {
+    budget -= 1;
+    const t = el.tagName.toLowerCase();
+    const panel = panelOf(el);
+    return {
+      t,
+      cls: typeof el.className === 'string' ? el.className : '',
+      role: el.getAttribute('role'),
+      label: t === 'li' ? labelOf(el) : panel ? clean(el.getAttribute('aria-label') || el.textContent) : null,
+      shown: shown(el),
+      expanded: el.getAttribute('aria-expanded'),
+      links: el.querySelectorAll('a[href]').length,
+      trig: panel ? { links: panel.el.querySelectorAll('a[href]').length, nested: nested(panel.el), shown: panel.open } : null,
+      kids: [...el.children].filter((k) => !SKIP.has(k.tagName.toLowerCase()) && budget > 0).map(walk),
+    };
+  };
+  // Header tiers: the vertical bands of links (the outermost link lists, the runs of sibling links, the other links);
+  // boxes that overlap are one band (a wrapped menu is one list box). A logo link (no text) spanning two rows joins none.
+  const tiers = () => {
+    const outer = (l) => { const p = l.parentElement?.closest(LISTS); return !p || !root.contains(p); };
+    const lists = [...root.querySelectorAll(LISTS)].filter((l) => outer(l) && shown(l) && [...l.querySelectorAll('a[href]')].some(shown));
+    const inList = (el) => lists.some((l) => l.contains(el));
+    const runs = [...root.querySelectorAll('*')].filter((el) => !inList(el) && [...el.children].filter((k) => k.matches('a[href]') && shown(k)).length >= 2);
+    const inRun = (el) => runs.some((r) => r.contains(el));
+    const loose = [...root.querySelectorAll('a[href]')].filter((el) => !inList(el) && !inRun(el) && shown(el) && clean(el.textContent));
+    const boxes = [...lists, ...runs, ...loose].map((el) => el.getBoundingClientRect()).map((r) => [r.top, r.bottom]).sort((x, y) => x[0] - y[0]);
+    let n = 0;
+    let end = -Infinity;
+    for (const [top, bottom] of boxes) {
+      if (top >= end - 1) n += 1;
+      end = Math.max(end, bottom);
+    }
+    return n;
+  };
+  return { ...walk(root), tiers: tiers() };
+};
+
+const isList = (n) => ['ul', 'ol'].includes(n.t) || ['menu', 'menubar'].includes(n.role);
+const anyBelow = (n, f) => n.kids.some((k) => f(k) || anyBelow(k, f));
+const subList = (n) => isList(n) && n.links > 0;
+// A list item that owns a submenu: a nested list of links, or a panel of three links or more without one.
+const groupItem = (n) => n.t === 'li' && (anyBelow(n, subList) || n.links >= 3);
+
+// The top-level nav groups of a navTree (null for none): { count, labels, groups: [{ label, open }] }. A list item that
+// owns a submenu is a group, the items nested in it are not; an unlabeled item that only wraps groups is looked into.
+// A rendered, labeled disclosure whose panel holds two links or more and no groups is one too. Groups with the same
+// label count once (a desktop and a mobile copy of the nav). eds scopes to the boilerplate's .nav-sections when present.
+// open: shown and aria-expanded="true", or its submenu shown.
+export function navGroups(tree, { eds = false } = {}) {
+  if (!tree) return null;
+  const find = (n) => ((n.cls ?? '').split(/\s+/).includes('nav-sections') ? n : n.kids.map(find).find(Boolean));
+  const found = [];
+  const walk = (n) => {
+    if (groupItem(n)) {
+      if (!n.label && anyBelow(n, groupItem)) n.kids.forEach(walk);
+      else found.push({ label: n.label ?? '', open: n.shown && (n.expanded === 'true' || anyBelow(n, (k) => subList(k) && k.shown)) });
+      return;
+    }
+    if (n.trig && n.label && n.shown && n.trig.links >= 2 && !n.trig.nested && !NOT_A_GROUP.test(n.label)) {
+      found.push({ label: n.label, open: n.expanded === 'true' || n.trig.shown });
+      return;
+    }
+    n.kids.forEach(walk);
+  };
+  walk((eds && find(tree)) || tree);
+  const byLabel = new Map();
+  found.forEach((g, i) => {
+    const key = g.label.toLowerCase() || `#${i}`;
+    const prior = byLabel.get(key);
+    byLabel.set(key, prior ? { ...prior, open: prior.open || g.open } : g);
+  });
+  const groups = [...byLabel.values()];
+  return { count: groups.length, labels: groups.map((g) => g.label || '(unlabeled)'), groups };
+}
+
+// The nav-depth row of parity from both headers' navTree (null: no header), or the error that kept them unread.
+export function navDepthRow({ source = null, delivered = null, error = null } = {}) {
+  const row = (status, value, detail = null) => ({ check: 'nav-depth', width: NAV_WIDTH, value, bar: NAV_BAR, status, artifact: null, detail });
+  if (error) return row('ERROR', 'ERROR (exit 124)', error);
+  const src = navGroups(source);
+  // Header tiers (reskin render.md § Header tiers): a utility bar above the logo row stays its own row.
+  const srcTiers = Number.isFinite(source?.tiers) ? source.tiers : 0;
+  const delTiers = Number.isFinite(delivered?.tiers) ? delivered.tiers : 0;
+  const lostTier = srcTiers > 1 && delTiers < srcTiers;
+  if (!src?.count && !lostTier) return row('n/a', `n/a: the source ${src ? 'header has no nav groups' : 'page has no header'}`);
+  const del = navGroups(delivered, { eds: true }) ?? { count: 0, labels: [], groups: [] };
+  const open = del.groups.filter((g) => g.open);
+  const problems = [];
+  if (lostTier) problems.push(`the source header has ${srcTiers} rows, the delivered header ${delTiers}: each source row (a utility bar above the logo row) stays its own row, never merged into the nav list`);
+  if (src && del.count < src.count) {
+    problems.push(`the source header has ${src.count} nav groups (${src.labels.join(', ')}), the delivered header ${delivered ? del.count : 'none (no <header>)'}${del.count ? ` (${del.labels.join(', ')})` : ''}: a flat list of the group links does not satisfy it, each group needs its own dropdown (.nav-sections li > ul)`);
+  }
+  if (open.length) problems.push(`${open.length} dropdown(s) open at load @${NAV_WIDTH} (${open.map((g) => g.label || '(unlabeled)').join(', ')}): a dropdown is closed by default (aria-expanded="false", its submenu hidden)`);
+  const value = `source ${src?.count ?? 0} nav groups, delivered ${del.count}${srcTiers ? `; rows ${srcTiers} → ${delTiers}` : ''}${open.length ? `, ${open.length} open at load` : ''}`;
+  return problems.length ? row('FAIL', value, problems.join('\n')) : row('PASS', value);
+}
+
+// The row's value in the ledger fragment, chrome.navDepth.
+export function navDepthLedger(r) {
+  if (r.status === 'PASS') return 'PASS';
+  if (r.status === 'FAIL') return `FAIL ${r.value}`;
+  if (r.status === 'ERROR') return `ERROR (exit 124): ${r.detail}`;
+  return r.value;
+}
+
+// parity's result with the nav-depth row among its rows (an n/a row stays out: it is recorded in chrome.navDepth).
+export function withNavDepth(result, navRow, { verdictOf, EXIT }) {
+  if (navRow.status === 'n/a') return result;
+  const rows = [...result.rows, navRow];
+  const verdict = verdictOf(rows);
+  return { ...result, rows, verdict, exit: EXIT[verdict] };
+}
+
+// Both headers at 1440: the live source (the content model's _provenance.url) after networkidle, the preview once its
+// decoration settled.
+async function measureNav({ sourceUrl, previewUrl }) {
+  const { edsSettle, loadLiveSession } = await helper('eds');
+  const { goto, gotoLive, newLiveContext, openBrowser } = await loadLiveSession();
+  const browser = await openBrowser({ mode: 'plain' });
+  const read = async (url, eds) => {
+    const ctx = await newLiveContext(browser, { viewport: { width: NAV_WIDTH, height: 900 }, ...(eds ? {} : { stateUrl: url }) });
+    try {
+      const page = await ctx.newPage();
+      if (eds) {
+        const response = await goto(page, url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT_MS });
+        if (response && response.status() >= 400) throw new Error(`HTTP ${response.status()} at ${url}`);
+        await edsSettle(page, { timeoutMs: 20000 });
+      } else await gotoLive(page, url, { waitUntil: 'networkidle', timeoutMs: NAV_TIMEOUT_MS, settleMs: 0 });
+      return await page.evaluate(navTree);
+    } finally { await ctx.close(); }
+  };
+  try { return { source: await read(sourceUrl, false), delivered: await read(previewUrl, true) }; } finally { await browser.close(); }
+}
+
+// The nav-depth row of a page, written to <deployed>/nav-depth.json with the groups each side counts. A bot challenge on
+// the source throws code 3; any other failure to read a page is the row's ERROR.
+export async function runNavDepth({ dir, slug, preview, measure = measureNav }) {
+  const [{ deployedDir }, { readJsonIf, writeJson }, { coded }] = await Promise.all([helper('io'), helper('io', 'figma'), helper('child')]);
+  const file = join(deployedDir(dir, slug), 'nav-depth.json');
+  rmSync(file, { force: true });
+  let model = null;
+  try { model = readJsonIf(join(dir, 'reskin', 'content-model', slug, 'content-model.json')); } catch { /* unreadable: no source, below */ }
+  const sourceUrl = model?._provenance?.url;
+  if (typeof sourceUrl !== 'string' || !sourceUrl.trim()) return { ...navDepthRow({}), value: 'n/a: no content model _provenance.url: the source page is unknown' };
+  let trees;
+  try { trees = await measure({ sourceUrl, previewUrl: preview.url }); } catch (e) {
+    if (e?.name === 'BotChallengeError' || e?.code === 3) throw coded(3, `nav-depth: ${e.message}`);
+    trees = { error: String(e?.message ?? e).split('\n')[0] || 'the pages could not be read' };
+  }
+  const r = { ...navDepthRow(trees), artifact: file };
+  writeJson(file, { row: r, sourceUrl, previewUrl: preview.url, source: navGroups(trees.source ?? null), delivered: navGroups(trees.delivered ?? null, { eds: true }) });
+  return r;
+}
+
 // ---- all: the whole leg in one run ---------------------------------------------------------------------------------------
 
 const ALL_STEPS = ['content', 'tokens', 'parity', 'sanity', 'inherited', 'figma'];
+// Parity rows a frozen foundation owns (styles/, blocks/header/, blocks/footer/): their FAIL is a request, not a fix.
+const FOUNDATION_ROWS = new Set(['header crop', 'footer crop', 'nav-depth']);
+const FREEZE_FILE = join('stardust', 'rollout', 'foundation-freeze.json');
+const REQUESTS_FILE = join('stardust', 'rollout', 'foundation-requests.md');
+const MAX_EVIDENCE = 6;
+
+// The foundation findings of one run as request lines, in handoff-contract's format: `- <unit> | <what> | <evidence> |
+// <templates>`. tokens is one line (its failures as evidence); each failing foundation parity row is one line.
+function foundationRequests({ unit, templates, tokens, parityRows }) {
+  const clip = (xs) => (xs.length > MAX_EVIDENCE ? [...xs.slice(0, MAX_EVIDENCE), `+${xs.length - MAX_EVIDENCE} more`] : xs);
+  const flat = (x) => String(x).replace(/[|\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const lines = [];
+  if (tokens?.verdict === 'FAIL' && tokens.failures.length) {
+    lines.push(`- ${unit} | :root / base tokens off the donor sheet (styles/styles.css) | deployed-gate tokens ${tokens.failures.length}/${tokens.total}: ${clip(tokens.failures.map(flat)).join('; ')} | ${templates}`);
+  }
+  for (const r of parityRows ?? []) {
+    if (r.status !== 'FAIL' || !FOUNDATION_ROWS.has(r.check)) continue;
+    const owner = r.check === 'footer crop' ? 'blocks/footer/' : 'blocks/header/';
+    lines.push(`- ${unit} | ${r.check} off the reskin (${owner}) | deployed-gate parity ${r.check} @${r.width}: ${flat(r.value)} (bar ${flat(r.bar)})${r.detail ? `, ${flat(r.detail)}` : ''} | ${templates}`);
+  }
+  return lines;
+}
+
+// Appends the lines not already in the queue. Only under a frozen foundation (C-deliver after C0): elsewhere there is
+// no queue and the finding is fixed in place.
+function queueRequests(root, lines, log) {
+  if (!lines.length || !existsSync(join(root, FREEZE_FILE))) return;
+  const path = join(root, REQUESTS_FILE);
+  const have = new Set(existsSync(path) ? readFileSync(path, 'utf8').split('\n').map((l) => l.trim()) : []);
+  const fresh = lines.filter((l) => !have.has(l));
+  if (fresh.length) appendFileSync(path, `${fresh.join('\n')}\n`);
+  log(`foundation requests: ${fresh.length} queued, ${lines.length - fresh.length} already queued in ${path} (applied at C-final)`);
+}
 // What a previous run left: the step records and the summary built from them (each step deletes its own evidence).
-const STALE_RECORDS = ['content.json', 'tokens.json', 'parity.json', 'sanity.json', 'inherited.json', 'summary.json'];
+const STALE_RECORDS = ['content.json', 'tokens.json', 'parity.json', 'nav-depth.json', 'sanity.json', 'inherited.json', 'summary.json'];
 const HEADLINE = /^(PASS|FAIL|ERROR \(exit \d+\)) /;
 const ERROR_LINE = /^ERROR \(exit \d+\) /;
 const MAX_WHY = 300;
@@ -587,16 +842,28 @@ async function allStep(ctx) {
   const stamp = codeStamp(dirname(resolve(dir)));
 
   let run = {};
+  let navDepth = null;
+  let tokensResult = null;
+  let parityRows = null;
   if (!preview.skipped) {
-    const [{ runContent }, { runTokens }, { runParity, parityLines }, { runSanity, sanityLines }, { runInherited, inheritedLines }] = await Promise.all([
-      helper('content'), helper('eds-spec'), helper('parity'), helper('sanity'), helper('inherited'),
+    const [{ runContent }, { runTokens }, { runParity, parityLines }, { runSanity, sanityLines }, { runInherited, inheritedLines }, rowsLib] = await Promise.all([
+      helper('content'), helper('eds-spec'), helper('parity'), helper('sanity'), helper('inherited'), helper('rows'),
     ]);
     const base = { dir, slug, preview, env };
     const withPage = { ...base, reskinPage: opts.reskin };
     run = {
       content: async () => contentOutcome(await (runners.content ?? runContent)(base)),
-      tokens: async () => tokensOutcome(await (runners.tokens ?? runTokens)(base)),
-      parity: async () => { const r = await (runners.parity ?? runParity)(withPage); return rowsOutcome('parity', r, parityLines(r)); },
+      tokens: async () => { tokensResult = await (runners.tokens ?? runTokens)(base); return tokensOutcome(tokensResult); },
+      parity: async () => {
+        const r = await (runners.parity ?? runParity)(withPage);
+        const nav = await (runners.navDepth ?? runNavDepth)(base);
+        navDepth = navDepthLedger(nav);
+        const merged = withNavDepth(r, nav, rowsLib);
+        parityRows = merged.rows;
+        const outcome = rowsOutcome('parity', merged, parityLines(merged));
+        if (nav.status === 'n/a') outcome.detail.push(`  ${nav.value} (nav-depth @${nav.width})`);
+        return outcome;
+      },
       sanity: async () => { const r = await (runners.sanity ?? runSanity)(withPage); return rowsOutcome('sanity', r, sanityLines(r), 'sanity (hard)'); },
       inherited: async () => { const r = await (runners.inherited ?? runInherited)(base); return rowsOutcome('inherited', r, inheritedLines(r)); },
       figma: () => figmaOutcome({ ...base, reskin, figmaGate, UsageError, waiverBudget: opts['waiver-budget'] }),
@@ -634,13 +901,16 @@ async function allStep(ctx) {
   const invocation = invocationOf(argv);
   const url = preview.url ?? null;
   const override = preview.originOverride ? { originOverride: preview.originOverride } : {};
-  const ledgerFragment = { regime: 'preview', url, ...override, content: ledger.content, tokens: ledger.tokens, parity: ledger.parity, sanity: { verdict: ledger.sanity, hard: true }, inherited: ledger.inherited, figma: ledger.figma, codeStamp: stamp, invocation };
-  const readArtifacts = ['preview.json', 'content.json', 'tokens.json', 'parity.json', 'sanity.json', 'inherited.json'].filter((f) => existsSync(join(deployed, f)));
+  // parity's nav-depth row, or why it was not measured (the parity step did not run, or ended before it).
+  const chrome = { navDepth: navDepth ?? (/^not run/.test(ledger.parity) ? ledger.parity : `not run: parity ${ledger.parity}`) };
+  const ledgerFragment = { regime: 'preview', url, ...override, content: ledger.content, tokens: ledger.tokens, parity: ledger.parity, chrome, sanity: { verdict: ledger.sanity, hard: true }, inherited: ledger.inherited, figma: ledger.figma, codeStamp: stamp, invocation };
+  const readArtifacts = ['preview.json', 'content.json', 'tokens.json', 'parity.json', 'nav-depth.json', 'sanity.json', 'inherited.json'].filter((f) => existsSync(join(deployed, f)));
   const summary = {
     _provenance: provenance({ at: new Date().toISOString(), readArtifacts, note: 'deployed-gate.mjs all', writtenBy: 'stardust:reskin/deployed-gate.mjs' }),
     page: slug, url, regime: 'preview', ...override, steps: recorded, codeStamp: stamp, ledgerFragment, invocation,
   };
   writeJson(join(deployed, 'summary.json'), summary);
+  queueRequests(dirname(resolve(dir)), foundationRequests({ unit: opts.unit ?? slug, templates: opts.templates ?? slug, tokens: tokensResult, parityRows }), log);
   log(`summary written: ${join(deployed, 'summary.json')} (its ledgerFragment is pages.${slug}.gates.deployed in ledger.json)`);
   // A setup error (exit 2) stopped the run above; of the rest the first present wins.
   return [3, 124, 1].find((c) => exits.includes(c)) ?? 0;
