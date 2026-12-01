@@ -374,6 +374,21 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     return () => undo.reverse().forEach((f) => f());
   };
 
+  // The body copy size: the font size that sets the most visible paragraph text in the scopes.
+  let bodySize;
+  const bodyPx = () => {
+    if (bodySize !== undefined) return bodySize;
+    const weight = new Map();
+    for (const root of scopes) {
+      for (const p of root.querySelectorAll('p')) {
+        const len = isVisible(p) ? norm(p.innerText).length : 0;
+        if (len) { const px = parseFloat(getComputedStyle(p).fontSize); weight.set(px, (weight.get(px) || 0) + len); }
+      }
+    }
+    bodySize = [...weight].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
+    return bodySize;
+  };
+
   const sections = sectionEls.map((sec, i) => {
     const accordion = accordionOf(sec);
     const closeAccordion = accordion ? openAccordion(accordion) : () => {};
@@ -483,6 +498,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       const n = { kind, text: norm(el.innerText), display: getComputedStyle(el).display };
       withClamp(n, clampOf(el) || inherited);
       if (kind === 'heading') n.level = el.tagName.toLowerCase();
+      // Small print (references, abbreviations, footnotes): a paragraph or list item set clearly below the body copy.
+      if ((kind === 'paragraph' || kind === 'listItem') && bodyPx() && parseFloat(getComputedStyle(el).fontSize) < bodyPx() * 0.9) n.small = true;
       // A list item names its list and that list's vertical box: a header with a utility list above the logo
       // row keeps it as its own tier (render.md § Header tiers).
       if (kind === 'listItem' && el.parentElement && /^(UL|OL)$/.test(el.parentElement.tagName)) {

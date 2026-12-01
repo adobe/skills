@@ -465,6 +465,65 @@ check('contrast: WCAG ratio; a low-contrast accent stays an underline, never lin
   assert.match(mk('#b9ff66'), /\.req \{ color: inherit; font-weight: inherit; \}/);
   assert.match(mk('#1a4d8f'), /\.link \{ color: var\(--palette-accent\)/);
 });
+const withTokens = (extra, ordered, slot = {}) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens: { ...tokens, ...extra(tokens) }, mapping: { pages: { t: { slots: { s01: slot } } } }, now: 'x' });
+check('link tokens: palette.linkFg colours links, linkHoverFg on hover, focusRing a visible focus ring; dark grounds keep their text colour', () => {
+  const { html } = withTokens((t) => ({ palette: { ...t.palette, linkFg: '#4f5555', linkHoverFg: '#d0006f', focusRing: '#830051' } }), [{ kind: 'paragraph', text: 'x' }]);
+  assert.match(html, /\.link \{ color: var\(--palette-link-fg\); text-decoration: underline; \}/);
+  assert.match(html, /\.link:hover \{ color: var\(--palette-link-hover-fg\); \}/);
+  assert.match(html, /\.link:focus-visible \{ outline: 2px solid var\(--palette-focus-ring\); outline-offset: 2px; border-radius: 4px; \}/);
+  assert.match(html, /\.site-main :is\(\.tone-dark, \.layout-overlay\) \.link \{ color: inherit; \}/);
+  assert.doesNotMatch(one([{ kind: 'paragraph', text: 'x' }]).html, /link-fg|\.link:hover|\.link:focus-visible/, 'no link tokens: the accent rule stands alone');
+});
+check('a run of in-page anchor links (#id) is a page nav: one row of bold links, a column on mobile', () => {
+  const nav = ['Definition', 'Symptoms', 'FAQ'].map((t) => ({ kind: 'listItem', text: t, children: [{ kind: 'cta', text: t, href: `#${t.toLowerCase()}`, absHref: `https://x.test/p#${t.toLowerCase()}` }] }));
+  const { html } = one(nav);
+  assert.match(html, /<ul class="list page-nav"><li><a class="link" href="https:\/\/x\.test\/p#definition">Definition<\/a><\/li><li>/);
+  assert.match(html, /\.site-main \.page-nav \{ display: flex; flex-wrap: wrap; gap: 8px 32px; padding: 0; list-style: none; \}/);
+  assert.match(html, /\.site-main \.page-nav \.link \{ font-weight: 700; \}/);
+  assert.match(html.slice(html.lastIndexOf('@media (max-width: 640px)')), /\.site-main \.page-nav \{ flex-direction: column; \}/);
+  assert.doesNotMatch(one([nav[0], { kind: 'listItem', text: 'Plain' }]).html, /page-nav/, 'a list with a plain item stays a list');
+  assert.doesNotMatch(one([nav[0]]).html, /page-nav/, 'one anchor is a link, not a nav');
+});
+check('a "#top" link is back to top: right-aligned, bold, an up chevron after its text', () => {
+  const top = { kind: 'cta', text: 'Back to top', href: '#top', absHref: 'https://x.test/p#top' };
+  const want = /<p class="back-to-top"><a class="link" href="https:\/\/x\.test\/p#top">Back to top<span class="glyph glyph-up" aria-hidden="true"><\/span><\/a><\/p>/;
+  const { html } = one([{ kind: 'paragraph', text: 'Back to top', children: [top] }]);
+  assert.match(html, want);
+  assert.match(one([top]).html, want, 'a bare #top link too');
+  assert.match(html, /\.site-main \.back-to-top \{ text-align: right; \}/);
+  assert.match(html, /\.site-main \.back-to-top \.link \{ display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var\(--palette-accent\); \}/);
+  assert.doesNotMatch(one([{ kind: 'paragraph', text: 'x', children: [{ kind: 'cta', text: 'x', href: '#faq' }] }]).html, /back-to-top/);
+});
+check('a table row short of cells is filled to the widest row; cell padding and size take the donor tokens', () => {
+  const c = (row, col, text, header) => ({ kind: 'paragraph', text, cell: { table: 0, row, col, ...(header ? { header: true } : {}) } });
+  const ordered = [c(0, 0, 'Group', true), c(0, 1, 'Initial', true), c(1, 0, 'A'), c(1, 1, 'LAMA'), c(1, 2, 'More'), c(2, 0, 'B')];
+  const { html } = withTokens((t) => ({ layout: { tableCellPadding: '16px' }, type: { ...t.type, table: { fontSize: '14px', lineHeight: '21px' } } }), ordered);
+  assert.match(html, /<tr><th><p class="lead">Group<\/p><\/th><th><p class="lead">Initial<\/p><\/th><th><\/th><\/tr>/);
+  assert.match(html, /<tr><td><p class="lead">B<\/p><\/td><td><\/td><td><\/td><\/tr>/);
+  assert.match(html, /\.site-main \.table :is\(th, td\) \{[^}]*padding: var\(--layout-table-cell-padding\);/);
+  assert.match(html, /\.site-main \.table :is\(th, td\) \{ font-size: var\(--type-table-font-size\); line-height: var\(--type-table-line-height\); \}/);
+  assert.match(one(ordered).html, /\.site-main \.table :is\(th, td\) \{[^}]*padding: 8px 12px;/);
+});
+check('split: headings before its image span both columns above the image and its text', () => {
+  const img = { kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'right' };
+  const { html } = one([{ kind: 'heading', level: 'h2', text: 'Exacerbations' }, img, { kind: 'paragraph', text: 'Copy' }], { layout: 'split' });
+  assert.match(html, /<div class="panel"><div class="split-head"><h2 class="heading">Exacerbations<\/h2><\/div><div class="flow" data-slot-body>\s*<p class="lead">Copy<\/p>\s*<\/div><img class="split-img"/);
+  assert.match(html, /\.site-main \.layout-split \.split-head \{ grid-column: 1 \/ -1; \}/);
+  assert.match(html, /\.site-main \.layout-split \.split-head ~ \.split-below \{ grid-row: 3; \}/);
+  assert.match(html, /@media \(max-width: 900px\) \{[^@]*\.site-main \.layout-split \.split-head \{ order: -2; \}/);
+  assert.doesNotMatch(one([{ kind: 'heading', level: 'h2', text: 'T' }, { kind: 'paragraph', text: 'P' }, img], { layout: 'split' }).html, /split-head/, 'copy before the image: no head');
+  assert.doesNotMatch(one([{ kind: 'heading', level: 'h2', text: 'T' }, img], { layout: 'stack' }).html, /split-head/);
+});
+check('small print (capture small): a smaller paragraph, and a list whose items are all small', () => {
+  const ordered = [{ kind: 'paragraph', text: 'References:', small: true }, { kind: 'listItem', text: 'A', small: true }, { kind: 'listItem', text: 'B', small: true }, { kind: 'paragraph', text: 'Body' }];
+  const { html } = withTokens((t) => ({ type: { ...t.type, small: { fontSize: '12px', lineHeight: '20px' } } }), ordered);
+  assert.match(html, /<p class="lead small">References:<\/p>/);
+  assert.match(html, /<ul class="list small"><li>A<\/li><li>B<\/li><\/ul>/);
+  assert.match(html, /<p class="lead">Body<\/p>/);
+  assert.match(html, /\.site-main \.small \{ font-size: var\(--type-small-font-size\); line-height: var\(--type-small-line-height\); \}/);
+  assert.match(one(ordered).html, /\.site-main \.small \{ font-size: 0\.75em; line-height: 1\.5; \}/);
+  assert.doesNotMatch(one([{ kind: 'paragraph', text: 'x' }]).html, /\.small/);
+});
 
 check('0.36.1 chrome: a link with only sr-only text is the utility bar; a footer with headings is laid out in zones', () => {
   const header = { slot: 'h1', images: [{ currentSrc: 'https://example.test/crest.svg', alt: 'Crest' }], ctas: [],

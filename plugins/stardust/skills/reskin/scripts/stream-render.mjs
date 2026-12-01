@@ -319,7 +319,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   const isSrOnlyLeaf = (n) => n.srOnly || (n.kind === 'text' && /\b(sr-only|visually-hidden|screen-reader-text)\b/.test(n.parentClass || ''));
   // A text run keeps the source's inline marks (capture's marks: strong, em, sup, sub).
   const marked = (n, h) => (n.marks || []).filter((m) => ['strong', 'em', 'sup', 'sub'].includes(m)).reduceRight((a, m) => `<${m}>${a}</${m}>`, h);
-  const liHtml = (items) => `<ul class="list">${items.map((li) => `<li>${li.children ? inlineHtml(li.children) : marked(li, esc(li.text))}</li>`).join('')}</ul>`;
+  const liHtml = (items, cls = 'list') => `<ul class="${cls}">${items.map((li) => `<li>${li.children ? inlineHtml(li.children) : marked(li, esc(li.text))}</li>`).join('')}</ul>`;
+  // A run of in-page anchor links (each item only a #id link) is the page's section nav.
+  let pageNav = false; let backTop = false; let smallPrint = false;
+  const anchorOnly = (li) => li.children?.length === 1 && li.children[0].kind === 'cta' && /^#./.test(li.children[0].href || '');
+  // A "#top" link (bare, or the only content of its paragraph) is back to top.
+  const topLink = (n) => (n.kind === 'cta' && n.href === '#top' ? n : n.kind === 'paragraph' && n.children?.length === 1 && n.children[0].kind === 'cta' && n.children[0].href === '#top' ? n.children[0] : null);
   function inlineHtml(nodes) {
     const out = [];
     for (let i = 0; i < nodes.length; i++) {
@@ -352,8 +357,14 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     }
     const list = [...rows.values()];
     if (list.length > 1 && !list.some((cols) => [...cols.values()].some((c) => c.th))) for (const c of list[0].values()) c.th = true;
+    // A row short of cells (an empty source cell holds no node) is filled to the widest row, so every row keeps its borders.
+    const width = Math.max(...list.flatMap((cols) => [...cols.keys()])) + 1;
+    for (const cols of list) {
+      const th = [...cols.values()].every((c) => c.th);
+      for (let k = 0; k < width; k++) if (!cols.has(k)) cols.set(k, { th, nodes: [] });
+    }
     const cellHtml = (c, r) => { const t = c.th ? 'th' : 'td'; return `<${t}${r === 0 && c.w > 0 ? ` style="width: ${c.w}%"` : ''}>${streamHtml(c.nodes, ctx)}</${t}>`; };
-    return `<table class="table">${list.map((cols, r) => `<tr>${[...cols.values()].map((c) => cellHtml(c, r)).join('')}</tr>`).join('')}</table>`;
+    return `<table class="table">${list.map((cols, r) => `<tr>${[...cols.entries()].sort(([a], [b]) => a - b).map(([, c]) => cellHtml(c, r)).join('')}</tr>`).join('')}</table>`;
   }
   // The first button of a slot is primary; later ones take the donor's secondary spec (when it exists).
   const btnClass = (ctx) => (ctx.buttons++ === 0 ? 'btn' : 'btn btn-secondary');
@@ -383,12 +394,21 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
         cur = null; out.push(tableHtml(run, ctx)); continue;
       }
       cur = Number.isInteger(n.lineClamp) && n.lineClamp > 0 ? { lines: n.lineClamp, group: n.clampGroup ?? `n${i}` } : null;
+      const top = topLink(n);
+      if (top) {
+        backTop = true;
+        out.push(`<p class="back-to-top"><a class="link" href="${url(top)}">${top.children ? inlineHtml(top.children) : esc(top.text)}<span class="glyph glyph-up" aria-hidden="true"></span></a></p>`);
+        continue;
+      }
+      if (n.small) smallPrint = true;
       switch (n.kind) {
         case 'heading': out.push(`<${n.level || 'h2'} class="heading">${esc(n.text)}</${n.level || 'h2'}>`); break;
-        case 'paragraph': out.push(`<p class="${n.children?.some((c) => c.kind === 'cta') ? 'aux' : 'lead'}">${n.children ? inlineHtml(n.children) : esc(n.text)}</p>`); break;
+        case 'paragraph': out.push(`<p class="${n.children?.some((c) => c.kind === 'cta') ? 'aux' : 'lead'}${n.small ? ' small' : ''}">${n.children ? inlineHtml(n.children) : esc(n.text)}</p>`); break;
         case 'listItem': {
           const items = [n]; while (ordered[i + 1]?.kind === 'listItem') items.push(ordered[++i]);
-          out.push(liHtml(items)); break;
+          const nav = items.length >= 2 && items.every(anchorOnly);
+          pageNav ||= nav;
+          out.push(liHtml(items, nav ? 'list page-nav' : items.every((li) => li.small) ? 'list small' : 'list')); break;
         }
         case 'cta':
           out.push(isButtonish(n) ? `<div class="actions"><a class="${btnClass(ctx)}" href="${url(n)}">${n.children?.some((c) => c.kind === 'image') ? inlineHtml(n.children) : esc(n.text)}</a></div>`
@@ -587,6 +607,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     .map((e) => (e.what.match(/under\s+["“]([^"”]+)["”]/) || [])[1]?.trim().toLowerCase()).filter(Boolean));
   // Source behaviour the mapping keeps (mapping-json.md `behaviour`, render.md § Behaviour).
   const used = { tray: false, tabs: false, accordion: false, scroll: false };
+  let splitHead = false;
   // Each item's header run goes in a <summary>; its panel runs to the next header, so no node between items is lost.
   const accordionOk = (acc, n) => acc?.items?.length >= 2 && acc.items.every((it, k) => [it.head, it.panel].every((r) => Array.isArray(r) && r[0] < r[1])
     && it.head[1] <= it.panel[0] && (k ? acc.items[k - 1].panel[1] <= it.head[0] : true)) && acc.items.at(-1).panel[1] <= n;
@@ -646,7 +667,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     // A split's data table and what follows it go full width below the image and its text (.split-below).
     const imgAt = s.ordered.findIndex((n) => n.kind === 'image');
     const cut = ctx.split && imgAt >= 0 ? s.ordered.findIndex((n, k) => k > imgAt && Number.isInteger(n.cell?.table)) : -1;
-    let inner; let below = '';
+    let inner; let below = ''; let headHtml = '';
     // Kept tabs with a cards layout stay tabs; each panel's repeat becomes its grid (tabsHtml).
     const cardTabs = layout.includes('cards') && keep.has('tabs') && tabsOk(s.behaviour.tabs);
     const rep = layout.includes('cards') && !cardTabs ? findRepeat(s.ordered) ?? lastCard(s.ordered) : null;
@@ -667,8 +688,13 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       }
       if (keep.has('tabs')) inner = tabsHtml(s, tabs, ctx, sid, cardTabs ? m : null);
       else if (keep.has('accordion')) inner = accordionHtml(s, acc, ctx);
-      else if (cut > 0) { inner = streamHtml(s.ordered.slice(0, cut), ctx); below = streamHtml(s.ordered.slice(cut), ctx); }
-      else inner = streamHtml(s.ordered, ctx);
+      else {
+        // A split whose image follows only headings: the headings head the whole split, above the image and its text.
+        const headN = ctx.split && imgAt > 0 && s.ordered.slice(0, imgAt).every((n) => n.kind === 'heading') ? imgAt : 0;
+        if (headN) { splitHead = true; headHtml = `<div class="split-head">${streamHtml(s.ordered.slice(0, headN), ctx)}</div>`; }
+        if (cut > 0) { inner = streamHtml(s.ordered.slice(headN, cut), ctx); below = streamHtml(s.ordered.slice(cut), ctx); }
+        else inner = streamHtml(s.ordered.slice(headN), ctx);
+      }
     }
     if (rep && keep.delete('tabs')) warnings.push(`${sid}: tabs kept but the layout is cards — rendered as cards`);
     if (rep && keep.delete('accordion')) warnings.push(`${sid}: accordion kept but the layout is cards — rendered as cards`);
@@ -697,7 +723,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     const left = ctx.split && ctx.bandImage?.side === 'left';
     return `${tray ? '<div class="tray-sentinel" aria-hidden="true"></div>\n  ' : ''}<section class="${cls}"${vars.length ? ` style="${vars.join('; ')}"` : ''} data-slot="${esc(sid)}"${m.module ? ` data-module="${esc(m.module)}"` : ''}${keep.size ? ` data-behaviour="${[...keep].join(' ')}"` : ''}>
       ${ctx.split ? '' : media}${toggle}
-      <div class="container"><div class="panel${left ? ' media-left' : ''}">${left ? media : ''}<div class="flow" data-slot-body${tray ? ` id="${sid}-body"` : ''}>
+      <div class="container"><div class="panel${left ? ' media-left' : ''}">${headHtml}${left ? media : ''}<div class="flow" data-slot-body${tray ? ` id="${sid}-body"` : ''}>
           ${inner}
       </div>${below ? `<div class="split-below">\n          ${below}\n      </div>` : ''}${ctx.split && !left ? media : ''}</div></div>
     </section>`;
@@ -750,7 +776,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   html[data-stardust-measure] .site-main .scroll .flow { max-height: none; overflow: visible; }` : ''}
   .container { box-sizing: content-box; max-width: ${v('--layout-container-max-width', '1200px')}; margin: 0 auto; padding: ${v('--layout-container-padding', '0 24px')}; }
   :where(.site-header, .site-main, .site-footer) a { color: inherit; }
-  .link { ${accentText ? `color: ${v('--palette-accent', 'inherit')}; text-decoration: underline;` : `color: inherit; text-decoration: underline; text-decoration-color: var(--palette-accent); text-decoration-thickness: 2px; text-underline-offset: 3px;`} }
+  .link { ${has('--palette-link-fg') ? 'color: var(--palette-link-fg); text-decoration: underline;' : accentText ? `color: ${v('--palette-accent', 'inherit')}; text-decoration: underline;` : `color: inherit; text-decoration: underline; text-decoration-color: var(--palette-accent); text-decoration-thickness: 2px; text-underline-offset: 3px;`} }${has('--palette-link-hover-fg') ? `
+  .link:hover { color: var(--palette-link-hover-fg); }` : ''}${has('--palette-focus-ring') ? `
+  .link:focus-visible { outline: 2px solid var(--palette-focus-ring); outline-offset: 2px; border-radius: 4px; }` : ''}${has('--palette-link-fg') ? `
+  .site-main :is(.tone-dark, .layout-overlay) .link { color: inherit; }` : ''}
   :where(.site-header, .site-main, .site-footer) img { max-width: 100%; height: auto; }
   .site-header .chrome-row { border-bottom: 1px solid ${v('--palette-light-band-bg', '#eee')}; }
   .site-header .chrome-row .container { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 56px; flex-wrap: wrap; }
@@ -812,7 +841,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   ${has('--radii-label') ? `.site-main .band:not([class*="heading-"]) .flow > h2.heading:first-child, .site-main .heading-h2 .flow > .heading:first-child { display: inline-block; justify-self: start; background: ${v('--palette-accent', 'transparent')}; border-radius: var(--radii-label); padding: 0 7px; }` : ''}
   .site-main p { margin: 0 0 16px; }${tabled ? `
   .site-main .table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0 0 16px; }
-  .site-main .table :is(th, td) { border: 1px solid ${v('--palette-border', '#ccc')}; padding: 8px 12px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .site-main .table :is(th, td) { border: 1px solid ${v('--palette-border', '#ccc')}; padding: ${v('--layout-table-cell-padding', '8px 12px')}; text-align: left; vertical-align: top; overflow-wrap: anywhere; }${has('--type-table-font-size') ? `
+  .site-main .table :is(th, td) { font-size: var(--type-table-font-size); line-height: ${v('--type-table-line-height', 'inherit')}; }` : ''}
   .site-main .table th { background: ${v('--palette-table-header-bg', v('--palette-light-band-bg', '#f3f3f3'))}; }${has('--palette-table-stripe-bg') ? `
   .site-main .table tr:nth-child(even of :has(> td)) td { background: var(--palette-table-stripe-bg); }` : ''}
   .site-main .table :is(th, td) > :last-child { margin-bottom: 0; }` : ''}
@@ -827,7 +857,13 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .btn-secondary, .site-header .btn-secondary { background: ${v('--buttons-secondary-background', 'transparent')}; color: ${v('--buttons-secondary-color', 'inherit')}; border: ${v('--buttons-secondary-border', '1px solid currentColor')}; }
   .site-main .width-narrow .btn { width: 100%; }
 
-  .site-main .list { padding-left: 1.2em; }
+  .site-main .list { padding-left: 1.2em; }${pageNav ? `
+  .site-main .page-nav { display: flex; flex-wrap: wrap; gap: 8px 32px; padding: 0; list-style: none; }
+  .site-main .page-nav .link { font-weight: 700; }` : ''}${backTop ? `
+  .site-main .back-to-top { text-align: right; }
+  .site-main .back-to-top .link { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: ${v('--palette-link-hover-fg', accentText ? v('--palette-accent', 'inherit') : 'inherit')}; }
+  .site-main .back-to-top .glyph { width: 20px; height: 20px; }` : ''}${smallPrint ? `
+  .site-main .small { font-size: ${v('--type-small-font-size', '0.75em')}; line-height: ${v('--type-small-line-height', '1.5')}; }` : ''}
   .site-main .media img { max-height: 360px; width: auto; }
   .site-main .icon { display: inline-block; height: 1.6em; width: auto; vertical-align: middle; margin-right: 0.5em; }
   .site-main .logos { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px 40px; margin: 0 0 16px; }
@@ -837,7 +873,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .layout-split .flow > .actions:last-child { margin-top: auto; padding-top: 24px; }
   .site-main .split-img { max-width: 100%; max-height: 520px; justify-self: end; }
   .site-main .media-left .split-img { justify-self: start; }
-  .site-main .layout-split .split-below { grid-column: 1 / -1; grid-row: 2; }
+  .site-main .layout-split .split-below { grid-column: 1 / -1; grid-row: 2; }${splitHead ? `
+  .site-main .layout-split .split-head { grid-column: 1 / -1; }
+  .site-main .layout-split .split-head > :last-child { margin-bottom: 0; }
+  .site-main .layout-split .split-head ~ .split-below { grid-row: 3; }` : ''}
   .site-main .cards { display: grid; grid-template-columns: repeat(var(--cards-columns, 3), minmax(0, 1fr)); gap: ${v('--layout-column-gap', '40px')}; margin: 16px 0; }
   .site-main .card { background: ${r('--card-bg', v('--palette-light-band-bg', 'transparent'))}; border-radius: ${r('--card-radius', v('--radii-card', '0'))}; box-shadow: ${v('--shadows-card', 'none')}; padding: ${r('--card-padding', '40px')}; }${rootNames.has('--card-title-color') ? '\n  .site-main .card :is(h2, h3, h4, .heading) { color: var(--card-title-color); }' : ''}
   .site-main .card > :last-child { margin-bottom: 0; }
@@ -890,7 +929,9 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     .site-main .layout-grid-2 .flow { grid-template-columns: 1fr; }
     .site-main .layout-split .panel { grid-template-columns: 1fr; }
     .site-main .split-img { justify-self: stretch; width: 100%; order: -1; }
-    .site-main .layout-split .split-below { grid-row: auto; order: 1; }
+    .site-main .layout-split .split-below { grid-row: auto; order: 1; }${splitHead ? `
+    .site-main .layout-split .split-head { order: -2; }
+    .site-main .layout-split .split-head ~ .split-below { grid-row: auto; }` : ''}
     .site-main .cards { grid-template-columns: 1fr; }
     .site-footer .chrome-footer { grid-template-columns: 1fr; }
     .site-footer .footer-main { flex-direction: column; gap: 24px; }
@@ -917,7 +958,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     .site-main .tone-dark .panel, .site-main .tone-light .panel, .site-main .tone-accent .panel { padding: 32px ${r('--gutter-mobile', '20px')}; }${rootNames.has('--card-padding') ? '' : `
     .site-main .card { padding: 24px; }
     .site-main .card > .media:first-child { margin: -24px -24px 24px; }`}
-    .site-footer ul { columns: 1; }${mobileHeadings}
+    .site-footer ul { columns: 1; }${pageNav ? `
+    .site-main .page-nav { flex-direction: column; }` : ''}${mobileHeadings}
   }`;
 
   const headerHtml = chromeHtml(mapping.chrome?.header || [], 'header');

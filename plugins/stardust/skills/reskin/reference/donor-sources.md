@@ -222,7 +222,11 @@ for each one neither mapped nor marked absent and lists them in
 
 Optional palette and type roles: `palette.overlay` (an image scrim,
 for `layout: overlay`), `palette.tableHeaderBg|tableStripeBg` (data
-table header and even-row fills) and `type.mobile.display|h2|h3|h4`
+table header and even-row fills), `palette.linkFg|linkHoverFg|focusRing`
+(inline link rest and hover colors, and the keyboard focus ring),
+`type.small` (references and footnotes the capture flags `small`),
+`type.table` (data table cell text), `layout.tableCellPadding` and
+`type.mobile.display|h2|h3|h4`
 (heading sizes under 640px). When the kit names a heading text style
 (`H2`, `Heading 3`, `Mobile/H2`), `curate` fails unless
 `type.h2`–`h4` and `type.mobile.h2`–`h4` map that style's record, are
