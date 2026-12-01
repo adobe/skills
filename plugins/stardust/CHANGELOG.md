@@ -1,5 +1,12 @@
 # Changelog
 
+# [0.50.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.49.0...plugin/stardust/v0.50.0) (2026-12-01)
+
+
+### Features
+
+* **stardust:** reskin hands off to migrate — renderer, canon bridge, chrome hardening (M3) ([#531](https://github.com/adobe/skills/issues/531)) ([80f3eb8](https://github.com/adobe/skills/commit/80f3eb8c09d4c99d7b0d47cd72f45f8a2c013563)), closes [#744](https://github.com/adobe/skills/issues/744) [#464](https://github.com/adobe/skills/issues/464)
+
 # [0.49.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.48.0...plugin/stardust/v0.49.0) (2026-11-30)
 
 
