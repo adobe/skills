@@ -36,7 +36,8 @@
  *   actions; an override of the donor's layout.navAlign (a Figma donor's curate measures it), default end.
  *   layout stack: the stream in order; grid-2: form fields two-up; media-band: the slot's first image as a
  *   cover backdrop behind a panel; overlay (with media-band): palette.overlay as a scrim over the whole
- *   image and the text on it in palette.darkBandFg, no panel box; split: the first image beside the text; cards: the stream's repeating
+ *   image and the text on it in palette.darkBandFg, no panel box; split: the first image beside the text, top-aligned, a closing
+ *   button level with the image bottom, the image first on mobile; cards: the stream's repeating
  *   run (findRepeat — same node-kind sequence back to back, e.g. image+h3+p per team member) as a grid of
  *   cards, `columns` wide (default 3 when the count divides by 3, else 2), intro above and tail below.
  *   tone paints the panel from palette.darkBandBg/Fg, lightBandBg or accent. Content-driven, never per
@@ -808,7 +809,9 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .icon { display: inline-block; height: 1.6em; width: auto; vertical-align: middle; margin-right: 0.5em; }
   .site-main .logos { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px 40px; margin: 0 0 16px; }
   .site-main .logos img { height: 48px; width: auto; }
-  .site-main .layout-split .panel { display: grid; grid-template-columns: var(--split-columns, 1fr 1fr); gap: ${v('--layout-column-gap', '40px')}; align-items: center; }
+  .site-main .layout-split .panel { display: grid; grid-template-columns: var(--split-columns, 1fr 1fr); gap: ${v('--layout-column-gap', '40px')}; align-items: start; }
+  .site-main .layout-split .flow:has(> .actions:last-child) { align-self: stretch; display: flex; flex-direction: column; }
+  .site-main .layout-split .flow > .actions:last-child { margin-top: auto; padding-top: 24px; }
   .site-main .split-img { max-width: 100%; max-height: 520px; justify-self: end; }
   .site-main .media-left .split-img { justify-self: start; }
   .site-main .cards { display: grid; grid-template-columns: repeat(var(--cards-columns, 3), minmax(0, 1fr)); gap: ${v('--layout-column-gap', '40px')}; margin: 16px 0; }
@@ -858,7 +861,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   @media (max-width: 900px) {
     .site-main .layout-grid-2 .flow { grid-template-columns: 1fr; }
     .site-main .layout-split .panel { grid-template-columns: 1fr; }
-    .site-main .split-img { justify-self: stretch; width: 100%; }
+    .site-main .split-img { justify-self: stretch; width: 100%; order: -1; }
     .site-main .cards { grid-template-columns: 1fr; }
     .site-footer .chrome-footer { grid-template-columns: 1fr; }
     .site-footer .footer-main { flex-direction: column; gap: 24px; }
