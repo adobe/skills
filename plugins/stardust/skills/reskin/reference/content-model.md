@@ -174,6 +174,11 @@ Node shape:
   tokens, never flattened to plain text and never dropped.
 - `display` — the computed display value, so the renderer knows an
   inline `li` run from a block list without guessing.
+- `small` — `true` on a paragraph or list item set below 90% of the
+  body copy size (the font size that sets the most visible paragraph
+  text in the scopes): references, abbreviations, footnotes. The
+  renderer adds a `small` class, sized by `type.small` when the donor
+  has it.
 - `lineClamp` / `clampGroup` — present when the source clamps the
   node's text: its element (or the transparent wrapper it sits in) has
   a computed `-webkit-line-clamp` on a vertical `-webkit-box` (Chrome

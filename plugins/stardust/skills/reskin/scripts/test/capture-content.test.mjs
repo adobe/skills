@@ -51,6 +51,17 @@ if (playwrightOk) {
     assert.ok(!r.model.visibleTextNormalized.includes('@context'));
   });
 
+  await check('small print: a paragraph or list item set clearly below the body copy size carries small; body copy does not', () => {
+    const r = capture('small-print', page('<main><section><h2>COPD</h2><p>Body copy that runs long enough to be the page size.</p><p>More body copy.</p></section><section><h2>References</h2><p style="font-size:12px">Abbreviations: x</p><ul><li style="font-size:12px">Ref one</li></ul><p style="font-size:15px">Near body size</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered);
+    const by = (t) => nodes.find((n) => n.text === t);
+    assert.equal(by('Abbreviations: x').small, true);
+    assert.equal(by('Ref one').small, true);
+    assert.equal(by('More body copy.').small, undefined);
+    assert.equal(by('Near body size').small, undefined, 'a size within 10% of the body copy is body copy');
+  });
+
   await check('a script beside a single wrapper does not stop the descent into it: the wrapper\'s sections are the slots', () => {
     const r = capture('ld-beside-wrapper', page(`<main><div class="wrap">${SECTIONS}</div><script type="application/ld+json">${LD_PAGE}</script></main>`));
     assert.equal(r.status, 0, r.stdout + r.stderr);
