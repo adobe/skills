@@ -83,45 +83,39 @@ close or reopen another pass's.
 
 ## Opening — idempotent on the open track
 
-`git status --porcelain -- content/` must be empty (else stop: an uncommitted content edit is the owner's to
-settle). `foundation-freeze.mjs check` must exit 0 (else stop, and name its lines: a foundation file changed since
-delivery, committed or not, and the pass's checkpoints would push it). The owner reverts that file, or records the
-change as delivered with `foundation-freeze.mjs freeze --from stardust/rollout/foundation-freeze.json` (a plain
-`freeze` takes the script's default paths, not the project's); the pass never does. Both stops write nothing. The
-delivered manifest, `stardust/rollout/foundation-freeze.json`, stays the baseline of every unit check of the pass.
-The opening snapshot comes first, before `extend start`: `opening.paths` and `content-freeze.json` say
-which documents exist, with their bytes, when the pass opens. The `extend start` line then carries the request and
-the opening commit. Everything the pass keeps under `$X` is committed with the checkpoints. A clone of the last
-checkpoint resumes it.
+One command opens the pass, and the same command resumes it:
 
 ```bash
-L="node stardust/scripts/stardust/ledger.mjs"; F="node stardust/scripts/replica/foundation-freeze.mjs"
-X=stardust/replica/extend/x1
-mkdir -p $X; echo "--extend-next 300" > $X/request.txt; git rev-parse HEAD > $X/base.txt
-(cd content && find . -name '*.html' | sed 's|^\.||' | sort) > $X/opening.paths   # every document now, ignored ones too
-$F freeze --paths content --out $X/content-freeze.json   # their bytes: the closing report compares against it
-$L replica extend start --track x1 --detail "extend-next 300 @ $(cat $X/base.txt)" --strict   # never a value starting with --
-SPEC="PRODUCT.md DESIGN.md DESIGN.json stardust/current/PRODUCT.md stardust/current/DESIGN.md stardust/current/DESIGN.json"
-for f in $SPEC; do [ -f "$f" ] && mkdir -p "$X/spec/$(dirname "$f")" && cp -p "$f" "$X/spec/$f"; done   # the opening bytes
-$F freeze --paths-if-present "$(echo $SPEC | tr ' ' ,)" --out $X/spec-freeze.json   # a missing one is recorded absent
+P="node stardust/scripts/replica/extend-pass.mjs"; F="node stardust/scripts/replica/foundation-freeze.mjs"
+$P open --extend-next 300      # or: --extend <url,...>; prints `opened x1: stardust/replica/extend/x1`
+X=stardust/replica/extend/x1   # the pass directory it printed
 ```
 
-A session that ends before `extend start` opened nothing: the next one starts the opening again, and writes the
-four files again. Once `extend start` is on the ledger, `opening.paths` and `content-freeze.json` are never made
-again: the content tree can have changed since. If one is missing then, write a `blocked` line and stop.
+It writes the opening snapshot (`$X/opening.paths`, `$X/content-freeze.json`: which documents exist, with their
+bytes), then the `extend start` line with the request and the opening commit, then the spec copy and
+`$X/spec-freeze.json`. Everything under `$X` is committed with the checkpoints: a clone of the last checkpoint
+resumes the pass.
 
-Resuming an open pass whose track has no `extract start` yet: re-make each other missing piece — `request.txt`
-and `base.txt` from the `extend start` detail, the spec copy, `spec-freeze.json` — and never replace one that
-exists. Once `extract start` is written, all of them exist; one missing is a `blocked` line, not a re-made
-baseline.
+Exit 1 is a stop, and nothing is written. Report its message and end the session: the owner settles it.
+
+- **Uncommitted changes under `content/`:** an owner's edit. The deploy scripts' own `content/.deploy-*` files do
+  not count.
+- **A foundation file changed since the site was delivered,** committed or not: the pass's checkpoints would push
+  it. The message names each file. The owner reverts it, or records it as delivered with
+  `$F freeze --from stardust/rollout/foundation-freeze.json`; the pass never does. A manifest that is only older than
+  (a first run applied a foundation request and did not freeze again) is no stop: `open` reads what was delivered
+  from the commit of the closing ledger line, and freezes the manifest again.
+
+On an open pass, `open` makes a missing piece again only before the pass's `extract start`, and never the opening
+snapshot: the content tree can have changed since. A missing snapshot is a `blocked` line and exit 1.
 
 ## 1. The spec is frozen
 
 A pass never writes `stardust/current/PRODUCT.md`, `DESIGN.md`, `DESIGN.json` or the promoted root copies, and
 Phase 2's promotion and `direction.md` do not re-run: extract's synthesis over the new pages alone would replace the
-gated spec. `$F check --manifest $X/spec-freeze.json` runs after the extract and before `extend end`; on exit 1, copy
+gated spec. `$F check --manifest $X/spec-freeze.json` runs after the extract, and `close` runs it again; on exit 1, copy
 each `changed` / `missing` file back from `$X/spec/` and delete each `added` one (a spec file that did not exist —
-its existence picks Phase 2's branch), never `git checkout`, then check again until it exits 0. Only the six `$SPEC`
+its existence picks Phase 2's branch), never `git checkout`, then check again until it exits 0. Only the six spec
 paths are ever restored or deleted: a line naming any other path is a stop, never an action. A change a new page
 needs is one line in `stardust/rollout/foundation-requests.md` (`handoff-contract.md` § 3, Fan-out discipline). The
 register gains entries only for a new page type, appended.
@@ -148,14 +142,14 @@ node $C --url $O --max 0 --first-run-order --skip-failed $S --select-only > $X/c
   && $R select --candidates $X/candidates.txt --max <n> --out $X/urls.txt $T   # --extend-next
 ```
 
-A request a resumed pass can never meet (exit 2 on a named URL) closes the pass: `extract end`, the spec check,
-`extend end --detail "rejected: <the message>; 0 pages delivered"`; the owner's corrected request opens the next
-pass. The crawler's history (`_crawl-log.json` `runs[]`, `../../extract/reference/ia-extraction.md` § `_crawl-log.json`
-shape) gives the order and the failures: `--first-run-order` takes the first run's order (link-first only on a
-recorded user-named cap), `--skip-failed` leaves out every page a run failed on (a page the owner names is tried);
-`--max 0` lists every candidate, so delivered destinations never take one of the `n` slots. An
-empty `urls.txt` ends the pass: `extract end`, the spec check, `extend end --detail "0 new pages found by
-discovery"` — the report says discovery (sitemap, links) found nothing new, never that the site is complete.
+A request a resumed pass can never meet (exit 2 on a named URL) closes the pass: `extract end`, then `$P close
+--detail "rejected: <the message>; 0 pages delivered"`; the owner's corrected request opens the next pass. The
+crawler's history (`_crawl-log.json` `runs[]`, `../../extract/reference/ia-extraction.md` § `_crawl-log.json` shape)
+gives the order and the failures: `--first-run-order` takes the first run's order (link-first only on a recorded
+user-named cap), `--skip-failed` leaves out every page a run failed on (a page the owner names is tried); `--max 0`
+lists every candidate, so delivered destinations never take one of the `n` slots. An empty `urls.txt` ends the pass:
+`extract end`, then `$P close --detail "0 new pages found by discovery"` — the report says discovery (sitemap, links)
+found nothing new, never that the site is complete.
 
 Then `$stardust extract <O> --prep --dynamics` over the roster, its crawl run with `--pages-file $X/urls.txt $S
 --reserve-slugs $X/reserved-slugs.txt` — the file, never a comma list (a URL may hold a comma), and no new page
@@ -208,7 +202,7 @@ file enforces the rule, so no caller has to remember a flag:
   pass may run `publish`. A ledger that shows two passes open at once is refused by all three scripts: write the
   earlier pass's `extend end` line first. So is an `extend start` line without a track, which `ledger.mjs` writes when
   `--track` is missing: close it with `replica extend end`, then open the pass with its track. The guard is committed
-  with the checkpoints.
+  with the checkpoints, and `close` commits its removal.
 - **The pass's documents.** `migrate.mjs render` writes `stardust/migrated/`, never `content/`: the guard stays
   empty during migrate. The conversion of `handoff-contract.md` § 2 writes each `content/<page>.html`. Right after
   it, before the localizer and the PUT, the unit runs `$R output --pass $X --unit <unit> --files <them>`, then
@@ -274,8 +268,8 @@ The units:
   `opening.paths`, so the pass never sends it, but an edit to it is not in this report. The guard sent no opening
   document. Name each `changed` or `missing` one in the report and leave it as it is. The
   owner settles that edit, and the pass never restores it. Exit 1 is expected here: it never stops the pass. Then
-  `done-check.mjs --track x<N>` exit 0 — the pass's own `I-dashboard end`, never an earlier pass's — `replica
-  handoff end --track x<N>`, `$F check` on the spec manifest, `replica extend end --track x<N> --detail
-  "<n> pages delivered (x<N>), <total> live[; <n> older documents not relinked (relink-pending.txt)]"`. Only
-  then `rm content/.deploy-allow`, the last step of the pass. A pass that ends before Phase 5 (rejected, or 0 new
-  pages) never wrote a guard.
+  `done-check.mjs --track x<N>` exit 0 — the pass's own `I-dashboard end`, never an earlier pass's — and `replica
+  handoff end --track x<N>`. Then `$P close --detail "<n> pages delivered (x<N>), <total> live[; <n> older documents
+  not relinked (relink-pending.txt)]"`, the last step of the pass. It checks the spec, prints the content report
+  again, writes `extend end`, removes the guard, and commits the ledger and that removal: the next opening and a
+  clone start clean. It does not push. On exit 1 the pass stays open: settle what it names, then close again.

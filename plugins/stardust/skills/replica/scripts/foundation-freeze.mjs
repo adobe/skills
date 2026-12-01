@@ -222,14 +222,20 @@ export function readManifest(file) {
   return manifest;
 }
 
-export function check({ root, manifest: file }) {
+/** What moved under a manifest's paths: { changed, missing, added, files: <recorded count> }. Prints nothing. */
+export function drift({ root, manifest: file }) {
   const manifest = readManifest(file);
   const rootAbs = rootDir(root);
   const { changed, missing, added } = compare(manifest, snapshot(rootAbs, manifest.paths));
   // a path recorded absent at freeze time that exists now was created: `added`, like a new file under a frozen dir
   for (const p of Array.isArray(manifest.absent) ? manifest.absent : []) if (existsSync(join(rootAbs, p)) && !added.includes(p)) added.push(p);
+  return { changed, missing, added, files: Object.keys(manifest.files).length };
+}
+
+export function check(opts) {
+  const { changed, missing, added, files } = drift(opts);
   if (!changed.length && !missing.length && !added.length) {
-    console.log(`foundation unchanged (${Object.keys(manifest.files).length} files)`);
+    console.log(`foundation unchanged (${files} files)`);
     return 0;
   }
   for (const p of changed) console.log(`changed ${p}`);

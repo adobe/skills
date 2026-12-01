@@ -21,17 +21,16 @@ What the documented commands do on it, run from a copy after `setup.sh` with
 Playwright installed:
 
 - `ledger.mjs last replica` → the `handoff end` line.
-  `foundation-freeze.mjs check` → `foundation unchanged (3 files)`, exit 0.
-  The opening snapshot comes next, before the pass is open: `opening.paths` (`/index.html`) and
-  `foundation-freeze.mjs freeze --paths content --out
-  stardust/replica/extend/x1/content-freeze.json` → `frozen 1 files`. Then
-  `ledger.mjs replica extend start --track x1 --detail "extend-next 1"
-  --strict` exits 0.
+  `stardust/scripts/replica/extend-pass.mjs open --extend-next 1` → `opened
+  x1: stardust/replica/extend/x1`, exit 0. The delivered foundation matches
+  its manifest, so the manifest is left as it is. The pass directory holds
+  the opening snapshot (`opening.paths` with `/index.html`, and
+  `content-freeze.json` over 1 file), `request.txt`, `base.txt`, the spec
+  copy and `spec-freeze.json` over 6 files. The ledger gains the `extend
+  start` line of track `x1`.
 - `content/index.html` is the delivered home document. The selection below
   records its destination `/` in `reserved.paths`: no output of the pass may
   take it.
-- `foundation-freeze.mjs freeze --paths-if-present <the six spec files> --out
-  stardust/replica/extend/x1/spec-freeze.json` → `frozen 6 files`.
 - `stardust/scripts/extract/crawl.mjs --url http://localhost:8780 --max 0
   --first-run-order --skip-failed --skip-captured stardust/state.json
   --select-only` prints `--first-run-order: link-first (capSource --cap, …)`

@@ -53,7 +53,7 @@
  *             also.paths or not: rollout's autofix and library take the first file that matches a page's path. An
  *             also.paths entry at a roster page no unit recorded exits 2 too: `output` publishes a page. It reads
  *             the records and replaces the guard under a lock (deploy/file-lock.mjs), so units may run it at once.
- *             Run it after every `output` and before every deploy of the pass; delete the guard after `extend end`.
+ *             Run it after every `output` and before every deploy of the pass. `extend-pass.mjs close` removes it.
  *
  * Exit codes: 0 ok (an empty roster is ok) · 2 usage, an unreadable input, a refused url, file or entry, or a missing
  * pass record. --help / -h prints this usage and touches no file.
