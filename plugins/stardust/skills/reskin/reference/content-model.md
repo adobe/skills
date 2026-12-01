@@ -202,6 +202,16 @@ Node shape:
   `right`, or `null` when text sits over, under or nowhere level).
   The renderer rebuilds the emphasis, line breaks and table from them,
   and `split` puts the image on its `side`.
+- `backdrop`, `bleed`, `height` — on an image with text over it:
+  `backdrop` is `bare` when the text sits straight on the image, or
+  `panel` when a box between them paints a background; `bleed` is
+  whether the image spans the viewport; `height` is its rendered px.
+  `checkMapping` refuses `media-band` without `overlay` over a bare
+  backdrop, and a band image with `bleed: false` renders inside the
+  panel at `height` (min-width 900px), not full-bleed.
+- Section `align: "center"` — every heading, paragraph and list item
+  of the slot is centred in the source; the renderer adds
+  `align-center` (centred text, a narrow panel centred).
 - `sep` — the separator between this node's text and the previous
   text in the same parent, after whitespace normalization: `' '`
   (separated) or `''` (**tight join** — the source renders them

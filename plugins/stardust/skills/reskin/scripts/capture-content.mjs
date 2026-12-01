@@ -603,13 +603,53 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       }
       return right && !left ? 'left' : left && !right ? 'right' : null;
     }
+    const painted = (e) => {
+      const st = getComputedStyle(e);
+      const a = st.backgroundColor.match(/rgba?\(([^)]*)\)/);
+      const alpha = a ? a[1].split(/[\s,/]+/).filter(Boolean)[3] : undefined;
+      return (a && (alpha === undefined || parseFloat(alpha) > 0)) || st.backgroundImage !== 'none';
+    };
+    // Text over an image: runs that the image covers by half their own area. backdrop is panel when a
+    // box between such a run and the image paints a background (a cta's own fill is its button, not a
+    // backdrop), else bare; bleed is whether the image spans the viewport; height is its rendered height.
+    function overOf(n, imgEl, texts) {
+      const R = imgEl.getBoundingClientRect();
+      if (R.width < 2 || R.height < 2) return;
+      let found = false; let panel = false;
+      for (const [t, el] of texts) {
+        if (el.contains(imgEl)) continue;
+        const rg = document.createRange(); rg.selectNodeContents(el);
+        const T = rg.getBoundingClientRect();
+        if (T.width < 1 || T.height < 1) continue;
+        const ix = Math.min(T.right, R.right) - Math.max(T.left, R.left);
+        const iy = Math.min(T.bottom, R.bottom) - Math.max(T.top, R.top);
+        if (ix <= 0 || iy <= 0 || ix * iy < (T.width * T.height) / 2) continue;
+        found = true;
+        for (let a = t.kind === 'cta' ? el.parentElement : el; a && !a.contains(imgEl); a = a.parentElement) {
+          if (painted(a)) { panel = true; break; }
+        }
+      }
+      if (!found) return;
+      n.backdrop = panel ? 'panel' : 'bare';
+      n.bleed = R.width >= document.documentElement.clientWidth * 0.98;
+      n.height = Math.round(R.height);
+    }
     function assignSides(ordered) {
       const all = []; (function flat(ns) { for (const n of ns) { all.push(n); if (n.children) flat(n.children); } })(ordered);
-      const texts = all.filter((n) => n.kind !== 'image' && n.text && nodeEl.get(n)).map((n) => nodeEl.get(n));
+      const textNodes = all.filter((n) => n.kind !== 'image' && n.text && nodeEl.get(n));
+      const texts = textNodes.map((n) => nodeEl.get(n));
       for (const n of all) {
         if (n.kind !== 'image' || !nodeEl.get(n)) continue;
         n.side = sideOf(nodeEl.get(n), texts);
+        overOf(n, nodeEl.get(n), textNodes.map((t) => [t, nodeEl.get(t)]));
       }
+    }
+    // The slot's text alignment: center when it has heading or paragraph text and every such run computes
+    // text-align center. Anything else: none (the renderer keeps the type token's alignment).
+    function alignOf(ordered) {
+      const all = []; (function flat(ns) { for (const n of ns) { all.push(n); if (n.children) flat(n.children); } })(ordered);
+      const els = all.filter((n) => /^(heading|paragraph|listItem)$/.test(n.kind) && n.text && nodeEl.get(n)).map((n) => nodeEl.get(n));
+      return els.length && els.every((el) => /center/.test(getComputedStyle(el).textAlign)) ? 'center' : null;
     }
     // Assign `sep` flags by tiling each parent's normalized text with its
     // children's texts, left to right in document order — deterministic
@@ -683,6 +723,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     });
     if (box) behaviour.scroll = { maxHeight: box.clientHeight };
     closeAccordion();
+    const align = alignOf(ordered);
     return {
       slot: `s${String(i + 1).padStart(2, '0')}`,
       rootTag: sec.tagName.toLowerCase(),
@@ -690,6 +731,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       visibleText,
       headings, paragraphs, listItems, ctas, images, formControls, leftovers,
       ordered, orderedVerified,
+      ...(align ? { align } : {}),
       ...(Object.keys(behaviour).length ? { behaviour } : {}),
     };
   });

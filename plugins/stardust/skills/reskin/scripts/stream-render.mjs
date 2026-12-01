@@ -36,7 +36,8 @@
  *   actions; an override of the donor's layout.navAlign (a Figma donor's curate measures it), default end.
  *   layout stack: the stream in order; grid-2: form fields two-up; media-band: the slot's first image as a
  *   cover backdrop behind a panel; overlay (with media-band): palette.overlay as a scrim over the whole
- *   image and the text on it in palette.darkBandFg, no panel box; split: the first image beside the text, top-aligned, a closing
+ *   image and the text on it in palette.darkBandFg, no panel box (required when the capture's image backdrop is bare); a band
+ *   image the capture marks bleed false sits inside the panel at its captured height; split: the first image beside the text, top-aligned, a closing
  *   button level with the image bottom, the image first on mobile; cards: the stream's repeating
  *   run (findRepeat — same node-kind sequence back to back, e.g. image+h3+p per team member) as a grid of
  *   cards, `columns` wide (default 3 for one card or a count that divides by 3, else 2), intro above and tail below.
@@ -713,17 +714,20 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     if (m.inset && !inset) warnings.push(`${s.slot}: inset "${m.inset}" is not a length (px | rem | %) — ignored`);
     const split = typeof m.split === 'string' && /^(\d+(\.\d+)?(px|fr|%) ?){2}$/.test(m.split.trim()) ? m.split.trim() : null;
     if (m.split && !split) warnings.push(`${s.slot}: split "${m.split}" is not two column tracks (px | fr | %) — ignored`);
+    const contained = ctx.band && ctx.bandImage?.bleed === false;
     const vars = [...(inset ? [`--band-inset: ${inset}`] : []), ...(split ? [`--split-columns: ${split}`] : []),
-      ...(tray ? [`--tray-height: ${s.behaviour.tray.height}px`] : []), ...(keep.has('scroll') ? [`--scroll-max: ${s.behaviour.scroll.maxHeight}px`] : [])];
+      ...(tray ? [`--tray-height: ${s.behaviour.tray.height}px`] : []), ...(keep.has('scroll') ? [`--scroll-max: ${s.behaviour.scroll.maxHeight}px`] : []),
+      ...(contained && ctx.bandImage.height ? [`--media-height: ${ctx.bandImage.height}px`] : [])];
     const cls = ['band', ...layout.map((l) => `layout-${l}`), `width-${m.width || 'narrow'}`, ...(tone ? [`tone-${tone}`] : []), ...(role ? [`heading-${role}`] : []), ...(inset ? ['inset'] : []),
-      ...(tray ? ['tray'] : []), ...(keep.has('scroll') ? ['scroll'] : [])].join(' ');
+      ...(tray ? ['tray'] : []), ...(keep.has('scroll') ? ['scroll'] : []), ...(s.align === 'center' ? ['align-center'] : [])].join(' ');
     const toggle = tray ? `<button type="button" class="tray-toggle" aria-expanded="false" aria-controls="${sid}-body"${inner.includes(`id="${sid}-title"`) ? ` aria-labelledby="${sid}-title"` : ''}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>` : '';
     const media = ctx.bandImage ? `<img class="${ctx.split ? 'split-img' : 'band-img'}" ${img(ctx.bandImage.currentSrc || ctx.bandImage.src)} alt="${esc(ctx.bandImage.alt)}">` : '';
-    // A split keeps the side the source gives its image (capture's side).
+    // A split keeps the side the source gives its image (capture's side); a contained band image (capture
+    // bleed false) sits in the panel, the band around it.
     const left = ctx.split && ctx.bandImage?.side === 'left';
     return `${tray ? '<div class="tray-sentinel" aria-hidden="true"></div>\n  ' : ''}<section class="${cls}"${vars.length ? ` style="${vars.join('; ')}"` : ''} data-slot="${esc(sid)}"${m.module ? ` data-module="${esc(m.module)}"` : ''}${keep.size ? ` data-behaviour="${[...keep].join(' ')}"` : ''}>
-      ${ctx.split ? '' : media}${toggle}
-      <div class="container"><div class="panel${left ? ' media-left' : ''}">${headHtml}${left ? media : ''}<div class="flow" data-slot-body${tray ? ` id="${sid}-body"` : ''}>
+      ${ctx.split || contained ? '' : media}${toggle}
+      <div class="container"><div class="panel${left ? ' media-left' : ''}${contained ? ' media-contained' : ''}">${headHtml}${left || contained ? media : ''}<div class="flow" data-slot-body${tray ? ` id="${sid}-body"` : ''}>
           ${inner}
       </div>${below ? `<div class="split-below">\n          ${below}\n      </div>` : ''}${ctx.split && !left ? media : ''}</div></div>
     </section>`;
@@ -829,6 +833,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .panel { position: relative; }
   .site-main .layout-media-band .panel { background: ${v('--palette-page-bg', '#fff')}; border-radius: ${v('--radii-card', '0')}; padding: 40px; }
   .site-main .width-narrow .panel { max-width: 550px; }
+  .site-main .align-center :is(.flow, .heading) { text-align: center; }
+  .site-main .align-center.width-narrow .panel { margin-inline: auto; }
+  .site-main section.layout-media-band .panel.media-contained { max-width: none; overflow: hidden; border-radius: ${v('--radii-card', '0')}; background: transparent; padding: 40px; display: flex; flex-direction: column; justify-content: center; }
+  @media (min-width: 900px) { .site-main section.layout-media-band .panel.media-contained { min-height: var(--media-height); } }
+  .site-main .media-contained > .flow { position: relative; z-index: 1; }
+  .site-main section.layout-media-band:not(.layout-overlay) .media-contained > .flow { background: ${v('--palette-page-bg', '#fff')}; border-radius: ${v('--radii-card', '0')}; padding: 40px; }
   .site-main .layout-grid-2 .flow { display: grid; grid-template-columns: 1fr 1fr; column-gap: ${v('--layout-column-gap', '40px')}; }
   .site-main .layout-grid-2 .flow > :not(.field) { grid-column: 1 / -1; }
   .site-main h1, .site-main h2, .site-main h3, .site-main h4 { font-family: ${v('--type-display-font-family', 'inherit')}; font-weight: ${v('--type-display-font-weight', '700')}; color: ${v('--palette-heading-fg', 'inherit')}; margin: 0 0 24px; }
@@ -903,6 +913,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .layout-overlay > .container { position: relative; z-index: 1; }
   .site-main section.layout-overlay .panel { background: transparent; border-radius: 0; padding: 0; color: ${v('--palette-dark-band-fg', '#fff')}; }
   .site-main .layout-overlay :is(h1, h2, h3, h4) { color: inherit; }
+  .site-main .layout-overlay:has(.media-contained)::after { content: none; }
+  .site-main .layout-overlay .media-contained::after { content: ''; position: absolute; inset: 0; background: ${v('--palette-overlay', v('--palette-dark-band-bg', 'rgb(0 0 0 / 50%)'))}; }
   .site-footer { padding: 48px 0; }
   .site-footer .chrome-footer { display: grid; grid-template-columns: 1fr 2fr; gap: 40px; }
   .site-footer ul { list-style: none; margin: 0; padding: 0; columns: 2; }
@@ -1090,10 +1102,11 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       }
       for (const k of ['width', 'tone', 'heading']) if (m[k] !== undefined && !one(m[k], S[k])) out.push(`${sat}.${k}: "${m[k]}" is not ${S[k].join(' | ')}`);
       // A split puts its image beside the text: only where the source does (capture's side; an older capture has none).
-      if (typeof m.layout === 'string' && m.layout.split(/\s+/).includes('split')) {
-        const im = model?.sections?.find((sec) => sec.slot === id)?.ordered?.find((n) => n.kind === 'image');
-        if (im && 'side' in im && !im.side) out.push(`${sat}: layout split, but the source's image is not beside its text (capture side) — keep its place: stack, or cards for a card`);
-      }
+      const parts = typeof m.layout === 'string' ? m.layout.split(/\s+/) : [];
+      const im = model?.sections?.find((sec) => sec.slot === id)?.ordered?.find((n) => n.kind === 'image');
+      if (parts.includes('split') && im && 'side' in im && !im.side) out.push(`${sat}: layout split, but the source's image is not beside its text (capture side) — keep its place: stack, or cards for a card`);
+      // Text the source sets straight on its image (capture backdrop bare) keeps no panel box: overlay.
+      if (parts.includes('media-band') && !parts.includes('overlay') && im?.backdrop === 'bare') out.push(`${sat}: layout media-band, but the source's text sits bare on its image (capture backdrop) — add overlay: media-band overlay`);
       if (m.columns !== undefined && !(Number.isInteger(m.columns) && m.columns > 0)) out.push(`${sat}.columns: ${JSON.stringify(m.columns)} is not a positive integer`);
       if (m.inset !== undefined && !(typeof m.inset === 'string' && /^\d+(\.\d+)?(px|rem|%)$/.test(m.inset))) out.push(`${sat}.inset: ${JSON.stringify(m.inset)} is not a length (px | rem | %)`);
       if (m.split !== undefined && !(typeof m.split === 'string' && /^(\d+(\.\d+)?(px|fr|%) ?){2}$/.test(m.split.trim()))) out.push(`${sat}.split: ${JSON.stringify(m.split)} is not two column tracks (px | fr | %)`);

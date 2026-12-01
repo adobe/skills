@@ -153,7 +153,7 @@ option in `mapping.json`. Never edit the renderer for one site:
 | `inset: "<n>px\|rem\|%"` | the frame is padded from the viewport edge, not centred |
 | `split: "<track> <track>"` | a split's text column is not half the row (`531px 1fr`) |
 | `columns: <n>` | the card count per row differs from the default |
-| `layout: "media-band overlay"` | the frame sets the text straight on the image under a scrim, with no panel box |
+| `layout: "media-band overlay"` | the frame sets the text straight on the image under a scrim, with no panel box; required when the capture's image `backdrop` is `bare` |
 
 Card titles always take the h3 role, whatever their tag.
 

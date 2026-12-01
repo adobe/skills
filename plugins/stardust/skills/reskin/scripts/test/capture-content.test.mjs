@@ -215,6 +215,21 @@ if (playwrightOk) {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image').side), ['left', 'right', null]);
   });
+
+  await check('a slot whose every heading and paragraph is centered names align center; one left-aligned paragraph names none', () => {
+    const r = capture('align', page('<main><section style="text-align:center"><h2>Centered</h2><p>Copy</p><a href="#a">Go</a></section><section><h2 style="text-align:center">Mixed</h2><p>Left copy</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.align ?? null), ['center', null]);
+  });
+
+  await check('text over an image names its backdrop (bare, or panel when a box between them paints), whether the image bleeds, and its height; text below names none', () => {
+    const src = 'data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E';
+    const over = (w, h, inner) => `<section><div style="position:relative;width:${w};height:${h}px"><img alt="Band" src="${src}" style="display:block;width:100%;height:${h}px"><div style="position:absolute;inset:0;padding:40px">${inner}</div></div></section>`;
+    const r = capture('over', page(`<style>body{margin:0}</style><main>${over('600px', 300, '<h2>Bare</h2><a href="#c" style="background:#d0006f;padding:10px 20px;border-radius:4px">Contact</a>')}${over('600px', 300, '<div style="background:#fff;padding:20px"><h2>Panel</h2></div>')}${over('100%', 200, '<h2>Wide</h2>')}<section><h2>Card</h2><div style="width:400px"><img alt="Card" width="400" height="300" src="${src}"><p>Text below the image</p></div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const facts = r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image')).map((n) => [n.backdrop ?? null, n.bleed ?? null, n.height ?? null]);
+    assert.deepEqual(facts, [['bare', false, 300], ['panel', false, 300], ['bare', true, 200], [null, null, null]]);
+  });
 }
 
 rmSync(scratch, { recursive: true, force: true });
