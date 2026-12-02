@@ -14,7 +14,7 @@ styles/styles.css under the project root, the parent of --dir), replacing the bl
   :root            every token render/root-tokens.mjs derives (the :root rows deployed-gate tokens asserts)
   body             background-color palette.pageBg, color palette.bodyFg, font-family type.family,
                    font-size type.body.fontSize, line-height type.body.lineHeight
-  main headings    donor type ramp and heading color, including explicit ARIA headings
+  main headings    donor type ramp (h1–h4) and heading color, by tag or explicit ARIA heading level
   main > .section > div   layout.containerMaxWidth
   main a.button.primary  background-color, color, border-radius, padding, font-size of buttons.primary.*
   main .table      alternate body rows use palette.tableStripeBg
@@ -32,6 +32,8 @@ const RULES = [
   ['body', [['background-color', 'palette.pageBg'], ['color', 'palette.bodyFg'], ['font-family', 'type.family'], ['font-size', 'type.body.fontSize'], ['line-height', 'type.body.lineHeight']]],
   ['main :is(h1, :where([role="heading"][aria-level="1"]))', typeRamp('display')],
   ['main :is(h2, :where([role="heading"][aria-level="2"]))', [['color', 'palette.headingFg'], ...typeRamp('h2')]],
+  ['main :is(h3, :where([role="heading"][aria-level="3"]))', typeRamp('h3')],
+  ['main :is(h4, :where([role="heading"][aria-level="4"]))', typeRamp('h4')],
   ['main > .section > div', [['max-width', 'layout.containerMaxWidth']]],
   ['main a.button.primary', [['background-color', 'buttons.primary.background'], ['color', 'buttons.primary.color'], ['border-radius', 'buttons.primary.borderRadius'], ['padding', 'buttons.primary.padding'], ['font-size', 'buttons.primary.fontSize']]],
   ['main .table table > tbody > tr:nth-child(even)', [['background-color', 'palette.tableStripeBg']]],

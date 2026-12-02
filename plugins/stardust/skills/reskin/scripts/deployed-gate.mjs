@@ -100,7 +100,9 @@ tokens   A2. Asserts the donor tokens on the EDS DOM of the preview, through don
          (<dir>/reskin/figma-checks/<slug>.json): a Figma kit pads per module, so the section rows are left to the
          figma step's geometry and a SKIP line says how many sections its checks hold to their module's padding.
          layout.containerMaxWidth (measured by parity's
-         cap-probe) is not asserted: it prints a SKIP line. The font family is compared on its first family and must
+         cap-probe) is not asserted: it prints a SKIP line. With the page's content model
+         (<dir>/reskin/content-model/<slug>/content-model.json), the main h2 row is a SKIP line when the model has no
+         h2 heading; without a model, or with one, a page lacking it fails. The font family is compared on its first family and must
          be served: one the preview declares but renders from a fallback (no loaded @font-face of it for the body's
          weight and style, not installed) prints "ADVISORY tokens font.unserved: font-family token string: declared
          X, served fallback" for a site donor. For a Figma checks file it fails and is counted in n.

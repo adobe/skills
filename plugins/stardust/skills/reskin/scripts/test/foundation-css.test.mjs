@@ -70,7 +70,7 @@ await check('delivery uses the donor cap, heading ramp and table stripe; copy an
   const root = project('delivery', {
     ...TOKENS,
     layout: { containerMaxWidth: '1180px' },
-    type: { ...TOKENS.type, h2: { fontSize: '40px', lineHeight: '48px', fontWeight: '600' } },
+    type: { ...TOKENS.type, h2: { fontSize: '40px', lineHeight: '48px', fontWeight: '600' }, h3: { fontSize: '28px', lineHeight: '34px', fontWeight: '600' }, h4: { fontSize: '22px' } },
     palette: { ...TOKENS.palette, tableStripeBg: '#f4f4f4' },
   });
   assert.equal(run(root).status, 0);
@@ -78,6 +78,8 @@ await check('delivery uses the donor cap, heading ramp and table stripe; copy an
   assert.match(css, /main > \.section > div \{[^}]*max-width: 1180px;/);
   const heading = css.split('main :is(h2, :where([role="heading"][aria-level="2"])) {\n')[1]?.split('\n}')[0];
   assert.match(heading ?? '', /font-size: 40px;[^}]*line-height: 48px;[^}]*font-weight: 600;/);
+  assert.match(css, /main :is\(h3, :where\(\[role="heading"\]\[aria-level="3"\]\)\) \{\n {2}font-size: 28px;\n {2}line-height: 34px;\n {2}font-weight: 600;\n\}/, 'h3 by tag or by role');
+  assert.match(css, /main :is\(h4, :where\(\[role="heading"\]\[aria-level="4"\]\)\) \{\n {2}font-size: 22px;\n\}/, 'h4 carries only what the sheet has');
   assert.match(css, /main \.table table > tbody > tr:nth-child\(even\) \{[^}]*background-color: #f4f4f4;/);
   assert.match(css, /main :is\(p, li, a, button, td, th\) \{[^}]*overflow-wrap: anywhere;/);
   assert.match(css, /main :is\(a\.button, button\) \{[^}]*white-space: normal;/);

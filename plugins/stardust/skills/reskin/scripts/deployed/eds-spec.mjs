@@ -54,7 +54,7 @@ const ROWS = [
   { label: 'font-family token string', selector: 'body', property: 'fontFamily', token: 'type.family', compare: 'firstFamily', served: true },
   { label: 'body font size', selector: 'body', property: 'fontSize', token: 'type.body.fontSize' },
   { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', token: 'type.display.fontWeight' },
-  { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', token: 'palette.headingFg' },
+  { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', token: 'palette.headingFg', level: 'h2' },
   { label: 'primary button bg', selector: BUTTON, property: 'backgroundColor', token: 'buttons.primary.background' },
   { label: 'primary button fg', selector: BUTTON, property: 'color', token: 'buttons.primary.color' },
   { label: 'primary button radius', selector: BUTTON, property: 'borderRadius', token: 'buttons.primary.borderRadius' },
@@ -76,11 +76,24 @@ export function figmaPaddingSkip(figmaChecks) {
   return `layout.sectionPaddingY: a Figma donor pads per module; figma checks hold the padding of ${padded} of ${sections.length} section(s) to their module (deployed-gate figma)`;
 }
 
-export function edsSpec({ tokens, runtimeContract, figmaChecks = null }) {
+// The heading levels the page's content model carries (sections[].headings[].level), or null without a model.
+export function modelHeadingLevels(model) {
+  if (!isObject(model) || !Array.isArray(model.sections)) return null;
+  return new Set(model.sections.flatMap((s) => (Array.isArray(s?.headings) ? s.headings : [])).map((h) => String(h?.level ?? '').toLowerCase()));
+}
+
+// The rows a page without that heading level leaves out: a missing h2 is a FAIL only when the source had one.
+export function headingSkips(tokens, headingLevels) {
+  if (!headingLevels) return [];
+  return ROWS.filter((r) => r.level && !headingLevels.has(r.level) && present(lookup(tokens, r.token))).map((r) => `${r.label}: the content model has no ${r.level}`);
+}
+
+export function edsSpec({ tokens, runtimeContract, figmaChecks = null, headingLevels = null }) {
   const rows = [];
-  for (const { token, ...row } of ROWS) {
+  for (const { token, level, ...row } of ROWS) {
     const value = lookup(tokens, token);
     if (!present(value)) continue;
+    if (level && headingLevels && !headingLevels.has(level)) continue;
     if (typeof value !== 'string') throw new UsageError(`donor-tokens.json: ${token} must be a string, got ${typeof value}`);
     rows.push({ label: row.label, selector: row.selector, property: row.property, value, ...(row.tolerancePx ? { tolerancePx: row.tolerancePx } : {}), ...(row.compare ? { compare: row.compare } : {}), ...(row.served ? { served: true } : {}) });
   }
@@ -119,7 +132,12 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
     try { figmaChecks = readJson(checksPath); } catch (e) { throw new UsageError(`${checksPath} is not valid JSON: ${e.message}`); }
   }
   const paddingSkip = present(lookup(tokens, 'layout.sectionPaddingY')) ? figmaPaddingSkip(figmaChecks) : null;
-  const spec = edsSpec({ tokens, runtimeContract, figmaChecks });
+  const modelPath = join(dir, 'reskin', 'content-model', slug, 'content-model.json');
+  let headingLevels = null;
+  if (existsSync(modelPath)) {
+    try { headingLevels = modelHeadingLevels(readJson(modelPath)); } catch (e) { throw new UsageError(`${modelPath} is not valid JSON: ${e.message}`); }
+  }
+  const spec = edsSpec({ tokens, runtimeContract, figmaChecks, headingLevels });
   if (!spec.length) throw new UsageError(`${sheetPath} holds no token to assert: nothing to assert is no pass`);
   const want = new Map(spec.map((e) => [e.label, e.value]));
   writeJson(files.spec, spec);
@@ -144,7 +162,7 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
   const unserved = probe.results.filter((x) => x.status === 'UNSERVED').map((x) => `${x.label ?? x.check}: ${x.detail}`);
   const fontFailures = figmaChecks ? unserved.map((u) => `font.unserved: ${u}`) : [];
   failures.push(...fontFailures);
-  const result = { verdict: failures.length ? 'FAIL' : 'PASS', exit: failures.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : [])], ...(unserved.length ? { unserved } : {}) };
+  const result = { verdict: failures.length ? 'FAIL' : 'PASS', exit: failures.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : []), ...headingSkips(tokens, headingLevels)], ...(unserved.length ? { unserved } : {}) };
   writeJson(files.record, result);
   return { ...result, total: scored.length + fontFailures.length, failures, unserved: figmaChecks ? [] : unserved };
 }

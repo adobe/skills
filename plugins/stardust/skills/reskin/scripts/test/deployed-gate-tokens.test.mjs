@@ -168,6 +168,15 @@ await check('edsSpec: a layout.sectionPaddingY that is not a px length cannot be
   assert.throws(() => edsSpec({ tokens: t, runtimeContract: contract() }), /must be a px length such as "64px".*got "4rem"/);
 });
 
+await check('edsSpec with headingLevels leaves out the heading row of a level the content model lacks; without them every row stays', () => {
+  const labels = (levels) => edsSpec({ tokens: sheet(), runtimeContract: contract(), ...(levels ? { headingLevels: new Set(levels) } : {}) }).map((e) => e.label);
+  assert.ok(labels().includes('heading color') && labels().includes('display weight'));
+  assert.ok(!labels(['h1', 'h3']).includes('heading color'), 'no h2 in the model: no h2 row');
+  assert.ok(labels(['h1', 'h3']).includes('display weight'));
+  assert.ok(labels(['h2']).includes('heading color'));
+  assert.ok(labels(['h2']).includes('display weight'), 'h1 stays: .plain.html holds every page to one');
+});
+
 await check('edsSpec omits what the sheet does not carry, and an empty sheet gives no entries', () => {
   const t = sheet();
   delete t.palette.headingFg;
@@ -484,7 +493,7 @@ if (playwrightOk) {
     } finally { await server.close(); }
   });
 
-  await check('heading probes find an explicitly levelled heading; a missing heading remains a failure', async () => {
+  await check('heading probes find an explicitly levelled heading; a missing heading remains a failure unless the content model has no heading of that level', async () => {
     const aria = variant('page-heading-role', ['.cards h2 {', '.cards [role="heading"] {'],
       ['<h2 id="everything-in-one-place">Everything in one place</h2>', '<div role="heading" aria-level="2">Everything in one place</div>']);
     const missing = variant('page-heading-missing', ['<h2 id="everything-in-one-place">Everything in one place</h2>', '<div>Everything in one place</div>']);
@@ -498,6 +507,12 @@ if (playwrightOk) {
       const fail = await tokens(root);
       assert.equal(fail.status, 1, fail.all);
       assert.match(fail.stdout, /heading color: selector .* matched nothing/);
+      const model = join(root, 'stardust', 'reskin', 'content-model', 'home');
+      mkdirSync(model, { recursive: true });
+      writeFileSync(join(model, 'content-model.json'), JSON.stringify({ sections: [{ headings: [{ level: 'h1', text: 'Home' }, { level: 'h3', text: 'Everything in one place' }] }] }));
+      const skipped = await tokens(root);
+      assert.equal(skipped.status, 0, skipped.all);
+      assert.ok(recordOf(root).skipped.some((x) => /^heading color: the content model has no h2/.test(x)), JSON.stringify(recordOf(root).skipped));
     } finally { await server.close(); }
   });
 
