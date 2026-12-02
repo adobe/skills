@@ -165,6 +165,9 @@ any of its siblings is rendered or converted — the recorded unit `C-archetype`
 three counted rounds per page, width and stage; `gate.sh` exits 6 past them until `rounds.mjs decide` records a
 decision, and a `gate-all.mjs` round is decided with `--stage all-pages`.
 
+**Pages to re-gate after a block edit:** `gate-all.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block> --slugs)"`
+(read from the delivered `content/`; coverage's `blocks` is the template's plan).
+
 **Execution model: waves** (`reference/delivery-gates.md` § Batched delivery
 at scale; replica's fan-out and its discipline:
 `skills/replica/reference/handoff-contract.md` § 3). Parallel **author-only**
@@ -323,6 +326,9 @@ pixel-table line comes from the two `summary.json` totals (`pass`,
 `pixelOnlyPass`, `pages`); a deployed page missing from
 `all-1440/summary.json` is ungated and belongs in that list (#125). Include
 the dynamic parity table (`stardust/qa/dynamics-report.md`).
+
+**Then refresh the site index and guide:** `node skills/rollout/scripts/site-index.mjs` (what it writes:
+its `--help`). It quotes the Owner actions above, so keep them as `## Owner actions` bullets in `report.md`.
 
 **Also write/refresh `stardust/learnings.md`** per
 `skills/stardust/reference/learnings.md`: one entry per failure class this
