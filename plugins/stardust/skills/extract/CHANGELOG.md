@@ -1,3 +1,10 @@
+# [1.4.0](https://github.com/adobe/skills/compare/extract-v1.3.0...extract-v1.4.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** replica --extend / --extend-next adds pages to a delivered site ([#823](https://github.com/adobe/skills/issues/823)) ([34ec88f](https://github.com/adobe/skills/commit/34ec88f9d22a36e8c844027ff93211980eb8957c)), closes [#793](https://github.com/adobe/skills/issues/793) [#813](https://github.com/adobe/skills/issues/813) [#847](https://github.com/adobe/skills/issues/847) [#849](https://github.com/adobe/skills/issues/849) [#856](https://github.com/adobe/skills/issues/856)
+
 # [1.3.0](https://github.com/adobe/skills/compare/extract-v1.2.0...extract-v1.3.0) (2026-12-02)
 
 
