@@ -1,5 +1,12 @@
 # Changelog
 
+# [0.51.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.50.1...plugin/stardust/v0.51.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** schemas and a validator for the design/ folder ([#847](https://github.com/adobe/skills/issues/847)) ([2f8941f](https://github.com/adobe/skills/commit/2f8941f3d2f07cfc9c20303ed39942fd16d94b41))
+
 ## [0.50.1](https://github.com/adobe/skills/compare/plugin/stardust/v0.50.0...plugin/stardust/v0.50.1) (2026-12-01)
 
 # [0.50.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.49.0...plugin/stardust/v0.50.0) (2026-12-01)
