@@ -4,6 +4,8 @@ This is **phase 5 (JUDGMENT + CROSS-BOUNDARY)** of the flow in [context.md](cont
 
 ## Router
 
+Before running any check below, load the [`aem-cloud-service-dispatcher` skill](../../../aem-cloud-service-dispatcher/SKILL.md) and apply its MCP contract to every delegated check: Dispatcher MCP results are publish-layer evidence only, and a check that needs an unavailable MCP is reported as `NOT VERIFIED`.
+
 | Concern | Owner | Where |
 |---|---|---|
 | Cloud Manager variables | migration **Branch A** | run `scripts/dispatcher-crossboundary.js`; hand the `cmVars` artifact to Branch A ([../../SKILL.md](../../SKILL.md) → Branch A / [osgi-cfg-json-cloud-manager.md](../osgi-cfg-json-cloud-manager.md)); `secretLike` entries get Branch A's secret handling |
