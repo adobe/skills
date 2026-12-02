@@ -186,7 +186,7 @@ public class PreviewPublisher {
 
 ### Checking Preview Status
 
-After a preview-only activation, the per-agent status can be active even though aggregate `isActivated()` remains false:
+After a preview-only activation, the Preview agent's status can report Activate as its last action even though aggregate `isActivated()` remains false. `isActivated()` means only that the last action was Activate; it can still be pending (`isPending()`), so verify on the target tier when the current revision must be visible:
 
 ```java
 import com.day.cq.replication.ReplicationStatus;
@@ -194,7 +194,7 @@ import com.day.cq.replication.ReplicationStatus;
 ReplicationStatus aggregate = replicator.getReplicationStatus(session, pagePath);
 ReplicationStatus preview = aggregate == null ? null : aggregate.getStatusForAgent("preview");
 boolean previewIsActivated = preview != null && preview.isActivated();
-// A preview-only activation can make previewIsActivated true while aggregate.isActivated() is false.
+// previewIsActivated: the Preview agent's last action was Activate (possibly still queued), not proof the revision is visible.
 ```
 
 **Note**: Preview is not enabled by default; verify that the Preview agent is available in the target environment before using it.
@@ -309,7 +309,7 @@ public void replicateWithoutVersioning(Session session, String path)
 
 ## Checking Replication Status
 
-### Example: Check if Page is Published
+### Example: Check the Last Replication Action
 
 ```java
 import com.day.cq.replication.ReplicationStatus;
@@ -321,9 +321,10 @@ public class StatusChecker {
     private Replicator replicator;
     
     /**
-     * Check if content is currently published
+     * Check whether the last replication action was Activate.
+     * The action can still be pending; this does not prove the current revision is visible.
      */
-    public boolean isPublished(Session session, String path) 
+    public boolean isLastActionActivate(Session session, String path) 
             throws ReplicationException {
         
         ReplicationStatus status = replicator.getReplicationStatus(session, path);
@@ -332,13 +333,13 @@ public class StatusChecker {
             return false;  // No replication metadata
         }
         
-        return status.isActivated();  // Aggregate/default-publish status; use getStatusForAgent("preview") for Preview.
+        return status.isActivated();  // Aggregate last action; use getStatusForAgent("preview"|"publish") per agent.
     }
     
     /**
      * Alternative: Adapt resource to ReplicationStatus
      */
-    public boolean isPublished(Resource resource) {
+    public boolean isLastActionActivate(Resource resource) {
         ReplicationStatus status = resource.adaptTo(ReplicationStatus.class);
         return status != null && status.isActivated();
     }
@@ -370,7 +371,7 @@ public class BatchStatusChecker {
      * Uses ReplicationStatusProvider.getBatchReplicationStatus(Resource...)
      * which is more efficient than per-path Replicator.getReplicationStatus() calls.
      */
-    public Map<String, Boolean> checkPublishedState(ResourceResolver resolver, String[] paths) {
+    public Map<String, Boolean> checkLastActionActivate(ResourceResolver resolver, String[] paths) {
         // Resolve all paths to Resource objects
         Resource[] resources = Arrays.stream(paths)
             .map(resolver::getResource)
@@ -384,7 +385,7 @@ public class BatchStatusChecker {
         Map<String, Boolean> result = new LinkedHashMap<>();
         for (String path : paths) {
             ReplicationStatus status = statusMap.get(path);
-            result.put(path, status != null && status.isActivated());
+            result.put(path, status != null && status.isActivated());  // Last action was Activate; not proof of visibility
         }
         return result;
     }
@@ -559,7 +560,7 @@ See [replication/patterns.md](replication/patterns.md) for complete implementati
 
 ### Issue: Replication Fails Silently
 
-**Check**: In **Tools > Deployment > Distribution**, open the `publish` or `preview` agent. Review its **persisted** and **fully published** queues and the **Logs** tab. Clearing `persisted` means content is durable on Publish; clearing `fully published` means it is live across Publish pods and Dispatcher invalidation is complete. A queued or accepted request alone does not prove delivery. Source: [Replication Queues](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/operations/replication#replication-queues).
+**Check**: In **Tools > Deployment > Distribution**, open the `publish` or `preview` agent. Review its **persisted** and **fully published** queues and the **Logs** tab. For the selected agent, an item successfully processed through `persisted` is durable on the Publish tier; one successfully processed through `fully published` is live on all Publish pods with the Dispatcher cache cleared for its paths. Manually clearing a failed item removes it without delivering it, and a queued or accepted request alone does not prove delivery. Confirm the outcome in the agent's **Logs** tab. Source: [Replication Queues](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/operations/replication#replication-queues).
 
 ### Issue: Permission Errors
 
