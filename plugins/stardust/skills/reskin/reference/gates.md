@@ -579,7 +579,10 @@ fetches `.plain.html` without a browser.
   hold the EDS block its module maps to (deploy Step 2,
   [`../../deploy/SKILL.md` § 2](../../deploy/SKILL.md#2-decide-names--reuse--lock-before-writing-any-code),
   applied by `scripts/figma/eds-map.mjs`; a default-content module holds
-  none) gets an advisory `naming` line, never a FAIL. An entry is measured by its
+  none; a `hero` module may be the first section's default content with a
+  picture, which the stock `buildHeroBlock` turns into the hero) is a FAIL,
+  a `block naming:` problem: fix the authored block, or name the right one
+  in `curation-rules.json` `modules[].eds`. An entry is measured by its
   `previewSelector`, else one derived from its text on the reskin page
   (`preview-selectors.json`, a `warn:` line per miss), else its
   `selector`; no match is "unmeasurable", a FAIL. Evidence goes to `gates/<slug>/figma-preview/`, so a local run's
