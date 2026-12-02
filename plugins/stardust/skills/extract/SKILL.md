@@ -4,7 +4,7 @@ description: Crawl an existing website (capped, multi-page) and seed stardust/cu
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # stardust:extract
