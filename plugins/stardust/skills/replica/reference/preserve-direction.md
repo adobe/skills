@@ -44,9 +44,8 @@ Rules:
 - **Refresh rule.** If extract re-runs (e.g. `--refresh <slug>` after a
   source-site change), re-promote. The promoted spec must never be older
   than `stardust/current/`.
-- **One permitted addition:** `extensions.breakpoints.target` (§ 4), written
-  into the root `DESIGN.json` after promotion and re-written after every
-  re-promotion. Nothing else in the promoted files changes.
+- **Nothing in the promoted files changes**; the target breakpoints (§ 4)
+  live in `stardust/replica/sizing.json`, outside them.
 
 ### 1a. Bounded promotion branch (`--single` / `--pages` entry)
 
@@ -212,9 +211,9 @@ changed more than registered; fix the leak, not the register.
 Absent flag → skipped; source breakpoints kept. Present → done here,
 before Phase 3 and C0 author any CSS, so `deploy` only converts target steps:
 
-1. **Persist** the list as `extensions.breakpoints.target` (px integers,
-   ascending) in the root `DESIGN.json`. The content cap
-   (`containerMaxWidth`, `caps[]`) is a separate concern and never changes.
+1. **Persist** the list as `target` (px integers, ascending) in
+   `stardust/replica/sizing.json`. The content cap (`containerMaxWidth`,
+   `caps[]`) beside it is a separate concern and never changes.
 2. **Inventory** the source's switch points: fetch the live stylesheets now
    (Phase 3 lifts from the same files), then
    `node stardust/scripts/replica/breakpoint-lint.mjs --inventory <css dir>`

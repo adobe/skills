@@ -63,7 +63,8 @@ Stardust's job inside Phase 2 is therefore:
 
 - Compose the inputs craft needs (page content from
   `current/pages/<slug>.json`, target spec from `DESIGN.md` /
-  `DESIGN.json`, hard constraints from `direction.md`, content
+  `DESIGN.json`, direction decisions from `stardust/direction.json`,
+  hard constraints from `direction.md`, content
   sourcing rules from `reference/proposed-file-shell.md` § Content
   sourcing hierarchy).
 - Invoke craft through the skill-invocation tool.

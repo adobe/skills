@@ -42,7 +42,7 @@ The stardust `prototype` skill is invoked. It:
    - Preserves content from `pages/home.json` (headlines, body copy,
      CTA labels, nav labels, link destinations).
    - Passes the divergence audit (every anti-toolbox hit recorded
-     in `DESIGN.json.extensions.divergence.anti_toolbox_hits` with a
+     in `stardust/direction.json#divergence.anti_toolbox_hits` with a
      brand-specific justification).
 5. **Opens `stardust/prototypes/home-proposed.html`** in the
    default browser (`open` macOS, `xdg-open` Linux, `start ""`

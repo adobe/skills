@@ -93,7 +93,7 @@ Procedure:
    "all-caps body," pure white / pure black flagged when the
    brand's captured palette includes them. Before surfacing
    findings to the user, diff each finding against
-   `DESIGN.json#extensions.divergence.brand_faithful_inversions[]`
+   `stardust/direction.json#divergence.brand_faithful_inversions[]`
    and `DESIGN.md#narrative.rules` (e.g. permitted uppercase
    contexts). Drop findings whose category and target match an
    approved inversion; keep the original list in

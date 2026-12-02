@@ -22,7 +22,7 @@ The bounded entry, with every path Track B also writes moved under `stardust/fir
 `stardust/first-page/current/` wherever a procedure names `stardust/current/`.
 
 - **Capture:** `node stardust/scripts/crawl.mjs --url <url> --max 1 --dynamics --out stardust/first-page/current`
-  (extract § Setup's copy), then `cap-probe.mjs <url> --write-design stardust/first-page/current/DESIGN.json`.
+  (extract § Setup's copy), then `cap-probe.mjs <url> --write-sizing --sizing stardust/first-page/sizing.json` (every later `--sizing` names it).
   Phase 3's asset harvest puts fonts and media in `stardust/first-page/current/assets/`.
 - **Phase 2 is always the bounded branch** (`preserve-direction.md` § 1a), even once Track B has written
   `current/PRODUCT.md`. Triage: `dynamics-detect.mjs --out stardust/first-page/current`, `dynamics-plan.mjs --in

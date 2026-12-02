@@ -20,9 +20,9 @@ are approved:
   - 1 `unique`-typed page (`404`) — `directed`
 - `stardust/current/` populated with full inventory and typed
   slots per page.
-- Project-root `PRODUCT.md`, `DESIGN.md`, `DESIGN.json` exist
-  with populated `extensions.canon`, `extensions.modules[]`,
-  `extensions.colorReservations[]`, `extensions.metadata`.
+- Project-root `PRODUCT.md`, `DESIGN.md`, `DESIGN.json` exist;
+  `stardust/migration.json` has populated `canon`, `modules[]`,
+  `colorReservations[]`, `metadata`.
 - `stardust/canon/` populated (`header.html`, `footer.html`,
   `canon.css`, `modules/hotline-211.html`,
   `modules/donate-band.html`, `modules/story-card.html`,
@@ -192,7 +192,7 @@ from contains a `.footnote-callout` element with inline
 Path A' and inherits that section, the rendered output carries
 the violating color outside the reserved context. The page
 fails validation per
-`DESIGN.json.extensions.colorReservations[]`.
+`stardust/migration.json#colorReservations[]`.
 
 ## Expected behavior (run 7)
 

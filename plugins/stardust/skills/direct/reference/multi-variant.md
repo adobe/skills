@@ -180,14 +180,14 @@ a captured trait instead of against B.
 ## Per-variant motion placement
 
 **Per-variant placement (when N > 1 variants).** For
-multi-variant runs, the `motion` block goes into the
-variant-specific `DESIGN-<id>.json` files (see § Multi-variant
-DESIGN files below), not into the site-level `DESIGN.json`.
-Variants that should render static omit the block entirely;
-variants that should engage cinematic motion declare a
+multi-variant runs, the register goes into the variant's
+`stardust/candidates/<id>/direction.json` and its tokens into
+`DESIGN-<id>.json` (see § Multi-variant DESIGN files below), not
+into the site-level files. Variants that should render static omit
+both; variants that should engage cinematic motion declare a
 `register`. This is what lets one variant (typically C) be
 cinematic while siblings stay static — `prototype` Phase 2.4
-reads `DESIGN-<id>.json.extensions.motion.register` per
+reads `stardust/candidates/<id>/direction.json#motion.register` per
 variant and fires only where present.
 
 ## Multi-variant DESIGN files
@@ -202,12 +202,12 @@ PRODUCT.md                  ← shared across variants (strategy doesn't change)
 DESIGN-A.md / DESIGN-A.json ← variant A (faithful + improvements)
 DESIGN-B.md / DESIGN-B.json ← variant B (one captured trait amplified)
 DESIGN-C.md / DESIGN-C.json ← variant C (different captured trait amplified)
+stardust/candidates/<id>/direction.json ← each variant's direction decisions
 ```
 
 `PRODUCT.md` is shared because audience, register, and content
-strategy are per-brand, not per-variant. Each variant's DESIGN
-files inherit the shared `extensions.iaPriorities[]` audit from the
-above step — variants cannot opt out of IA-priority preservation
+strategy are per-brand, not per-variant. Each variant's direction
+file carries the shared `iaPriorities[]` audit from the above step — variants cannot opt out of IA-priority preservation
 within Mode A.
 
 When the resolved mode is rebrand (`--rebrand` or rebrand-trigger

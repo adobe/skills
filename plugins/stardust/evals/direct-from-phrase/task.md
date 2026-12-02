@@ -46,9 +46,9 @@ The stardust `direct` skill is invoked. It:
    invoke `$impeccable init`.
 8. **Authors `DESIGN.md` and `DESIGN.json` directly** at the project
    root using impeccable's `document.md` as the format spec — does
-   NOT invoke `$impeccable document`. The DESIGN.json includes
-   `extensions.divergence` with the seed, font deck, palette source,
-   and anti-toolbox audit.
+   NOT invoke `$impeccable document`. `stardust/direction.json` holds
+   `divergence` with the seed, font deck, palette source, and
+   anti-toolbox audit.
 9. Writes `stardust/direction.md` per
    `skills/direct/reference/direction-format.md`: provenance,
    YAML frontmatter, `# Active direction` section with phrase,

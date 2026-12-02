@@ -77,7 +77,7 @@ These motion tokens follow the same contract: written by the
 renderer, sourced from `DESIGN.json.extensions.motion`, exposed at
 `:root` so any CSS rule or downstream consumer can read them.
 
-When `DESIGN.json.extensions.motion.register` is absent (static
+When `stardust/direction.json#motion.register` is absent (static
 prototype), the motion tokens are omitted from `:root`. A future
 consumer that needs to detect "is this a cinematic file" can probe
 for `--ease-out-cubic` on `:root`.
@@ -105,7 +105,7 @@ applying the mapping below.
 | `--color-accent`           | `colors.<primary-role-name>`                          |
 | `--spacing-xs`...`--spacing-2xl` | `spacing.xs`...`spacing.2xl` (Stitch keys)      |
 | `--section-padding`        | `spacing.section` (or `spacing.2xl` if absent)        |
-| `--max-width`              | DESIGN.json `extensions.breakpoints.containerMaxWidth` |
+| `--max-width`              | replica: `stardust/replica/sizing.json` `containerMaxWidth` (measured); redesign: DESIGN.json `extensions.breakpoints.containerMaxWidth` (step 3 below) |
 | `--radius`                 | `rounded.primary` (Stitch key)                        |
 
 Color role names are **brand-native** per the divergence-toolkit § 4
@@ -117,10 +117,11 @@ a comment showing the role name above the token.
 
 The `1200px` in the example block is illustrative, not normative —
 stardust ships **no default container width**. The replica flow MEASURES
-it — `cap-probe.mjs --write-design` (#124) writes `containerMaxWidth` (null
-when fluid) and `probeWidth`; inherit both as-is. Redesign derives it:
+it — `cap-probe.mjs --write-sizing` (#124) writes `containerMaxWidth` (null
+when fluid) and `probeWidth` to `stardust/replica/sizing.json`; inherit both
+as-is. Redesign derives it:
 
-1. **Captured surface first** (Mode A, per `direct/SKILL.md`).
+1. **Captured surface first** (Mode A, per `direct/reference/phase-2-divergence-inputs.md`).
    Inherit the captured container when it holds up. When it reads
    dated at modern viewports (≤1024px is the usual smell), widen
    **one step within the site's own framework vocabulary** —

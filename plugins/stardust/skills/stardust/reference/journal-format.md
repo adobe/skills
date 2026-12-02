@@ -4,6 +4,29 @@ The chronological prompt journal. Located at `stardust/journal.md`.
 Append-only. Read at session start to recover "where did we leave off"
 context that state.json doesn't carry.
 
+## Why a journal
+
+A multi-session stardust project benefits from a **chronological journal**
+that records the prompt history, decisions, and open questions across
+turns — separate from the state machine and from per-artifact provenance.
+State.json records *what is*, provenance records *why an artifact says what
+it says*, but neither captures the narrative arc of *how the project got
+here*. The journal does.
+
+The journal is project-scoped and human-facing — it lives at the same
+level as the impeccable PRODUCT.md, not under `stardust/current/` or
+`stardust/canon/`. Treat it as the shared narrative layer over stardust's
+state machine.
+
+## Named deviations
+
+A named deviation (master skill § Journal rule) records in
+`stardust/direction.md` what it replaces, why
+the shipped instrument did not serve, where the replacement lives. Evidence:
+three recorded migrations rebuilt the import pipeline by
+hand (one a 60 KB importer) beside skills that shipped it, and their
+fidelity numbers were never comparable to the gate's.
+
 ## File header
 
 ```markdown

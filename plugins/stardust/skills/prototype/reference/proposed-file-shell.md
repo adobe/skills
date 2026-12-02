@@ -70,7 +70,7 @@ The proposed file must satisfy:
 4. **Provenance comment** as the first child of `<head>`.
 5. **Divergence audit clean.** Every anti-toolbox hit (per
    `skills/stardust/reference/divergence-toolkit.md` § 1) appears in
-   `DESIGN.json.extensions.divergence.anti_toolbox_hits` with a
+   `stardust/direction.json#divergence.anti_toolbox_hits` with a
    brand-specific justification.
 6. **Impeccable hard rules respected, with format and brand-faithful
    reconciliation.** OKLCH colors, no glassmorphism reflex, no
@@ -101,7 +101,7 @@ The proposed file must satisfy:
      brand — pure white / pure black are **allowed** and the rule
      is inverted: the redesign target preserves them as a brand
      decision, not an agent reflex. Document the inversion in
-     `DESIGN.json.extensions.divergence.notes` so downstream
+     `stardust/direction.json#divergence.notes` so downstream
      consumers know the pure-color was chosen, not defaulted into.
 7. **Content preserved from the current page.** Hero copy, CTAs,
    navigation labels, body copy come from `current/pages/<slug>.json`.

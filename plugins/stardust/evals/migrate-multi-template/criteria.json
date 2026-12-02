@@ -50,7 +50,7 @@
     {
       "name": "metadata_composition",
       "max_score": 5,
-      "description": "Head metadata composed per metadata-and-jsonld.md five categories. System-fixed (charset, viewport) on every page. Brand-level (theme-color, og:site_name, Organization JSON-LD) from DESIGN.json.extensions.metadata. Page-specific preserved (title, description, og, twitter) from current/pages/<slug>.json. Stripped: GTM/pixels/chat/consent SDKs all removed."
+      "description": "Head metadata composed per metadata-and-jsonld.md five categories. System-fixed (charset, viewport) on every page. Brand-level (theme-color, og:site_name, Organization JSON-LD) from stardust/migration.json#metadata. Page-specific preserved (title, description, og, twitter) from current/pages/<slug>.json. Stripped: GTM/pixels/chat/consent SDKs all removed."
     },
     {
       "name": "jsonld_per_page_type",
@@ -70,7 +70,7 @@
     {
       "name": "brand_faithful_inversions_lifted",
       "max_score": 4,
-      "description": "Validation reads DESIGN.json.extensions.divergence.brand_faithful_inversions[] and lifts the corresponding impeccable hard rules. Positive case (Run 1): inversions in effect → migration succeeds with #FFFFFF/#000000/hex/0px corners/ALL CAPS retained. Negative case (Run 11): inversion removed from direction.md → validation refuses every page still using the now-restored hard rule."
+      "description": "Validation reads stardust/direction.json#divergence.brand_faithful_inversions[] and lifts the corresponding impeccable hard rules. Positive case (Run 1): inversions in effect → migration succeeds with #FFFFFF/#000000/hex/0px corners/ALL CAPS retained. Negative case (Run 11): inversion removed from direction.md → validation refuses every page still using the now-restored hard rule."
     },
     {
       "name": "content_preserved",

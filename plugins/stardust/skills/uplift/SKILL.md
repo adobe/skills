@@ -106,21 +106,9 @@ Read `stardust/current/brand-review.html` § Tensions surfaced and
 At least **3** specific weaknesses observed in the captured site —
 as many as the evidence supports, no fixed count. Same load-bearing
 contract as the existing presales workflow: without specifics,
-"make it better" has no claim. Category tags (MAY repeat across
-items when the evidence supports it):
-
-- `[dated-pattern]` — patterns the design world has moved past (be
-  specific: "centered hero with stock photo + double CTA in primary
-  blue reads as the SaaS template circa 2019")
-- `[ia-clutter]` — cluttered IA / unclear hierarchy / weak CTAs /
-  redundant sections
-- `[contrast-or-density]` — contrast failures, accessibility gaps,
-  density issues
-- `[cliché]` — conventions the brand could move past while staying
-  recognisably itself
-- `[missed-opportunity]` — the captured surface doesn't capitalise
-  on its own strengths ("captured photography is excellent but the
-  layout crops it to thumbnail-size")
+"make it better" has no claim. Tag each item with one of the five
+categories (tags MAY repeat) and write the file in the format of
+`reference/phase-2-artifacts.md` — read it before Phase 2a.
 
 **Specificity bar — every item.** Each item cites a measurement,
 tension ID, or screenshot observation from the capture, names the
@@ -136,48 +124,13 @@ evidence and add the audit file to `readArtifacts`.
 Refuse to proceed if fewer than 3 specific weaknesses can be named
 (see § Stop conditions).
 
-Format (mirrors the provenance shape used by the rest of stardust):
-
-```markdown
----
-_provenance:
-  writtenBy: stardust:uplift
-  writtenAt: <ISO-8601>
-  againstInput: <URL>
-  readArtifacts:
-    - stardust/current/_brand-extraction.json
-    - stardust/current/pages/<slug>.json
-    - stardust/current/brand-review.html
----
-
-# Improvements — <URL>
-
-1. **[<category-tag>]** <one-line headline> — <measurement /
-   tension ID / screenshot observation> · <pattern at fault> ·
-   fix: <one concrete fix>.
-2. **[<category-tag>]** … (≥ 3 items; tags may repeat)
-```
-
-The bracketed tag preceding each weakness is a category from the
-list above. The headline is the one-sentence summary the agent will
-restate when variant A's shape brief applies the fix.
-
 #### 2b — `stardust/uplift-questions.md`
 
 Six to eight "what if we leaned into…" candidates derived from the
 captured brand surface. Each candidate cites the captured evidence
 that makes it concrete. Candidates are drawn from the catalog in
 `reference/what-if-candidates.md` — eight worked examples that are
-the **floor, not a ceiling**:
-
-1. Display-typography amplification
-2. Photography re-foregrounding
-3. Live-data promotion
-4. Signature-gesture extension
-5. Voice-register pivot
-6. Color-ladder re-weighting
-7. Audience-routing reframe
-8. Motif vocabulary swap
+the **floor, not a ceiling**.
 
 An out-of-catalog **derived** candidate is admissible when it
 carries the same evidence shape as the catalog entries: ≥ 2
@@ -186,15 +139,11 @@ variant role it serves (per `reference/what-if-candidates.md`
 § Extension rule). Record each candidate's source —
 `catalog | derived` — in the candidate list.
 
-For each candidate the agent generates: a one-line "what if…"
-phrasing, the captured evidence that makes the candidate concrete,
-the variant role it best serves (B's composition bet vs C's
-cinematic bet), and whether the candidate is **disqualified** for
-this brand (e.g. "Photography re-foregrounding disqualified — the
-captured photography is generic stock; amplifying it would expose
-the weakness").
-
-The disqualification step is what keeps the agent from reflexively
+For each candidate record its "what if…" phrasing, captured
+evidence, the variant role it serves (B or C) and whether it is
+**disqualified** for this brand — fields in
+`reference/phase-2-artifacts.md` § Candidate fields. The
+disqualification step is what keeps the agent from reflexively
 picking the same candidate for every brand.
 
 ### Phase 2.5 — Reference grounding (owned by `uplift`)
@@ -203,24 +152,11 @@ When reference research is available (per
 `skills/stardust/reference/reference-research.md` — when to fire,
 the 3–5 reference budget, the evidence shape, and provenance
 recording are all defined there), ground the Phase 2 claims in
-real-world references before Phase 3 picks directions:
-
-(a) **Ground each `[dated-pattern]` claim** in
-    `uplift-improvements.md` with a named contemporary
-    counter-example — a real site / screen citation showing what
-    the pattern's world moved to.
-(b) **Anchor variant B's composition bet** with a named real-world
-    compositional anchor — a real screen whose composition the bet
-    resembles.
-(c) **Verify C's register pick** against how motion is actually
-    used in the vertical — does the register match observed
-    contemporary practice for this kind of brand?
-
-Record the references per reference-research.md's provenance
-contract (`_provenance.referencesUsed[]` on the artifact each
-grounding serves). When reference research is unavailable, skip
-with a one-line note in that provenance and proceed — the phase
-degrades gracefully.
+real-world references before Phase 3 picks directions. Read
+`reference/phase-2-artifacts.md` § Phase 2.5 groundings before
+Phase 2.5: the three groundings and how to record them. When
+reference research is unavailable, skip with a one-line note in the
+artifact's provenance and proceed — the phase degrades gracefully.
 
 This phase never replaces captured-evidence discipline:
 **references justify the MOVE, captured evidence justifies the
@@ -233,9 +169,7 @@ Default: three variants (A + B + C). When `--two-variants` is
 active, skip § 3c (B's candidate selection) and the direction.md
 authored in § 3d declares only A + C. Phase 4 then writes only
 `DESIGN-A` and `DESIGN-C` files at the project root, and Phase 5
-renders accordingly. All downstream contracts (variant
-differentiation, motion validation on C, summary in Phase 6)
-operate over the reduced variant set without modification.
+renders accordingly.
 
 #### 3a — Pick the cinematic register for variant C
 
@@ -275,54 +209,20 @@ Pick from the remaining (non-disqualified, non-C) candidates in
 
 #### 3d — Author `stardust/direction.md`
 
-Write the resolved direction with three variant declarations:
-
-```markdown
-## Variant A — Faithful + improvements
-
-Role: risk-averse green-light. "Yes, that's us, with the obvious
-fixes."
-Composition: same as captured.
-Motion: static (no cinematic layer).
-Improvements applied: <list from uplift-improvements.md>.
-
-## Variant B — What if we amplified <captured trait>?
-
-Role: design-team motivator. The brand's underused capability
-foregrounded.
-What if: "<one-line "what if…" framing>"
-Captured trait amplified: <trait from uplift-questions.md>
-Evidence: <captured citation>
-Composition: <specific layout strategy that amplifies the trait>
-Motion: static (no cinematic layer).
-
-## Variant C — What if motion was part of the identity?
-
-Role: visionary pitch. The brand's third dimension — kinetic.
-What if: "<one-line "what if…" framing tied to the register>"
-Cinematic register: <register> (auto-picked from PRODUCT.md
-Brand Personality)
-Captured trait amplified: <trait — the one register naturally
-amplifies>
-Evidence: <captured citation>
-Composition: identical IA to A; the bet is motion, not layout.
-Motion: cinematic, register <register>.
-```
+Write the resolved direction with three variant declarations
+(A faithful + improvements, static; B one captured trait amplified,
+static; C cinematic with the picked register, same IA as A), in the
+template of `reference/variant-declarations.md` — read it before
+Phase 3d.
 
 ### Phase 4 — Direct (delegate to the stardust `direct` skill)
 
 Invoke the stardust `direct` skill with the resolved direction. Pass the
 three-variant declaration as the input phrase ("uplift presales
-redesign — three variants per stardust/direction.md"). Direct owns:
-
-- Mode A authoring of PRODUCT.md, DESIGN.md, DESIGN.json (root).
-- Per-variant DESIGN-A / DESIGN-B / DESIGN-C files.
-- The motion register block in DESIGN-C.json (read from the
-  direction.md declaration).
-- IA-priority preservation audit.
-- Density floor enforcement.
-- Anti-toolbox audit.
-- Variant differentiation contract.
+redesign — three variants per stardust/direction.md"). Direct owns
+the Mode A spec, the DESIGN-A / -B / -C files, the motion register
+block in DESIGN-C.json (only) and the validators listed in
+`reference/hard-constraints.md` § What direct owns.
 
 `uplift` does not duplicate any of those checks; it relies on
 direct's existing validators to refuse if the variants violate
@@ -330,67 +230,22 @@ the brand-faithful contract.
 
 ### Phase 5 — Prototype × 3 (delegate to the stardust `prototype` skill)
 
-Render **A first, then B and C**:
+Read `reference/phase-5-prototype.md` before Phase 5. In short:
 
-1. **Render A** — invoke `$stardust prototype <slug>` scoped to
-   variant A. A establishes and **freezes the canon** (tokens,
-   chrome, module renderings) that B and C inherit; rendering it
-   first removes the ordering race.
-2. **Render B, then C** (default: sequential; parallel only where the
-   harness offers a subagent primitive, such as Claude Code's Agent
-   tool or Copilot CLI's `task` tool). B and C prototype
-   the *same slug*, and same-slug concurrent runs are last-write-
-   wins on `state.json` per
-   `../stardust/reference/state-machine.md` § Concurrency — so
-   in-place parallel rendering is unsafe. **Parallel is permitted
-   only via isolated workspace copies**: each subagent gets a copy
-   of the project (git worktree or directory copy) containing only
-   its own `DESIGN-<id>.json` at the root (siblings stashed), so
-   prototype's file-presence detection renders exactly that
-   variant. The subagent returns its `<slug>-<id>-shape.md`,
-   `<slug>-<id>-proposed.html` (and C's `-cinematic.html`) plus
-   provenance; the parent copies the artifacts back and performs
-   the **single** `state.json` update for both variants.
-3. **Open each prototype as it completes** (via the `open`
-   mechanics in Phase 6 step 1) rather than waiting for all three.
+1. **Render A first** — `$stardust prototype <slug>` scoped to
+   variant A. A establishes and **freezes the canon** that B and C
+   inherit.
+2. **Render B, then C** — sequential by default. **Parallel is
+   permitted only via isolated workspace copies**, one
+   `DESIGN-<id>.json` each; the parent performs the **single**
+   `state.json` update.
+3. **Open each prototype as it completes** (Phase 6 step 1).
 
-Prototype detects the variant set from the per-variant `DESIGN-A`,
-`DESIGN-B`, `DESIGN-C` files that `direct` wrote in Phase 4 —
-authoring `<slug>-A-shape.md` / `-B-shape.md` / `-C-shape.md` and
-emitting `<slug>-A-proposed.html` / `<slug>-B-proposed.html` /
-`<slug>-C-proposed.html` per the variant-convergence detector
-contract (`../prototype/SKILL.md` § Phase 2.5 / Discipline 10).
-
-**Cinematic motion fires per-variant from the per-variant DESIGN
-file**, not from a CLI flag. **Never pass `--cinematic` to
-prototype from uplift.** Because Phase 4 wrote
-`extensions.motion.register` into `DESIGN-C.json` only (A and B
-omit it), prototype's Phase 2.4 (motion application) fires only
-for variant C. Variant C emits both `<slug>-C-proposed.html`
-(the static reference) and `<slug>-C-cinematic.html` (the
-register-applied surface). Variants A and B render static, never
-acquiring the motion runtime.
-
-Prototype owns:
-
-- Page-shape brief authoring per Phase 1 of prototype.
-- Render via `$impeccable craft` delegation, per variant.
-- Phase 2.4 motion application for variants whose `DESIGN-<id>.json`
-  declares an `extensions.motion.register`.
-- Phases 2.5–2.8 quality gates (critique, audit, adapt, motion)
-  per variant.
-- Variant C's cinematic-mode gates (Pass 6) per
-  `../prototype/reference/motion-validation.md`.
-- Variant-convergence detector (≥ 2 structural changes per pair)
-  per Discipline 10.
-
-Multi-variant rendering is driven by the presence of multiple
-`DESIGN-<id>.json` files at the project root, not by a CLI selector
-— prototype has no `--variant <id>` input. That is exactly why the
-parallel path in step 2 requires isolated workspace copies with a
-single pinned `DESIGN-<id>.json` each: file presence is the only
-variant selector prototype has. The A-first ordering above is what
-keeps canon consistent across the B and C runs in either path.
+**Never pass `--cinematic` to prototype from uplift.** Motion fires
+from `motion.register`, which Phase 4 wrote into
+`stardust/candidates/C/direction.json` only: C emits `<slug>-C-proposed.html` and
+`<slug>-C-cinematic.html`; A and B render static, never acquiring
+the motion runtime.
 
 ### Phase 6 — Open and summarize (owned by `uplift`)
 
@@ -408,41 +263,9 @@ After all three prototypes mark `prototyped` in `state.json`:
    `playwright-cli open` bypasses the preview service worker and produces
    a FILE NOT FOUND error for VFS paths. Always use `open <vfs-path>` for
    local prototype files.
-2. **Print the three-pitch summary** in the chat:
-
-   ```
-   uplift complete — three variants for <URL>
-
-   A · Tomorrow's version of the site you have today.
-      Improvements applied: <count>.
-      File: stardust/prototypes/<slug>-A-proposed.html
-      Pitch: "yes, that's us, fixed."
-
-   B · What if we amplified <captured trait>?
-      Trait: <name>.
-      Composition bet: <one-line summary>.
-      File: stardust/prototypes/<slug>-B-proposed.html
-      Pitch: "the brand's underused capability, foregrounded."
-
-   C · What if motion was part of the identity?
-      Cinematic register: <register>.
-      Motion bet: <one-line summary>.
-      File: stardust/prototypes/<slug>-C-cinematic.html
-      Pitch: "the brand's third dimension."
-
-   Differentiation: A vs B ≥ 2 changes (✓), A vs C ≥ 2 changes (✓),
-   B vs C ≥ 2 changes (✓).
-
-   Validation: all three pass critique + audit + adapt; C additionally
-   passes motion validation Pass 6.
-
-   Next: iterate any variant via chat ("make B's hero quieter") or
-   approve via the standard prototype approval flow (records the
-   approval in state.json).
-   ```
-
-The summary is the user's only direct touchpoint with the three
-variants. Keep it short — the work is on disk and openable.
+2. **Print the three-pitch summary** in the chat, in the template
+   of `reference/outputs-and-summary.md`. Keep it short — the work
+   is on disk and openable.
 
 ## The three-variant role contract (hard)
 
@@ -469,35 +292,26 @@ Inherited from the underlying skills — `uplift` does not re-state
 them but relies on them being enforced:
 
 - **Mode A pinning** — palette + typography from captured brand
-  surface. Enforced by `direct/SKILL.md` § Mode A.
+  surface.
 - **IA priority preservation** — configurator stays above the
-  fold, crisis affordances stay first-viewport, etc. Enforced
-  by `direct/SKILL.md` § IA-priority preservation audit.
+  fold, crisis affordances stay first-viewport, etc.
 - **Density floor** — brand-register pages with > 5 sections cap
-  `sectionPadding.desktop` at ≤ 64px. Enforced by
-  `direct/SKILL.md` § Hard floor enforcement.
+  `sectionPadding.desktop` at ≤ 64px.
 - **Variant differentiation** — each variant differs from the
-  others by ≥ 2 changes. Enforced by `direct/SKILL.md` § Variant
-  differentiation contract.
+  others by ≥ 2 changes.
 - **Captured images reused in semantic positions** — hero stays
-  hero, story image stays story image. Enforced by
-  `prototype/reference/proposed-file-shell.md` § Content sourcing
-  hierarchy.
+  hero, story image stays story image.
 - **No fabricated content** — stats, addresses, quotes, named
-  persons rendered as `[data-placeholder]` not invented. Enforced
-  by `prototype/SKILL.md` Phase 2 § Content sourcing scan.
+  persons rendered as `[data-placeholder]` not invented.
 - **Site favicon in every variant's head** — when
-  `stardust/current/assets/favicon.<ext>` exists, each variant page
-  inlines it as a data: URI `<link rel="icon">`. Enforced by
-  `prototype/reference/proposed-file-shell.md` § Hard
-  requirements #8.
+  `stardust/current/assets/favicon.<ext>` exists, as a data: URI
+  `<link rel="icon">`.
 - **C-cliff refusal for variant C** — variant C bets on motion,
-  not on "everything from B but more." Enforced by
-  `prototype/reference/motion-validation.md` § Pass 6f motion
-  C-cliff detector.
+  not on "everything from B but more."
 - **Reduced-motion fallback for variant C** — every motion
   element is neutralized under `prefers-reduced-motion: reduce`.
-  Enforced by `prototype/reference/motion-validation.md` § Pass 6b.
+
+Which skill enforces each: `reference/hard-constraints.md`.
 
 When any of these gates refuses, `uplift` surfaces the refusal
 verbatim from the underlying skill — the user sees the specific
@@ -532,40 +346,13 @@ The skill **does not** stop for confirmation in normal flow. The
 "PROCEED. Run all phases without stopping" property of the
 original presales prompt is preserved.
 
-## Outputs
-
-```
-stardust/
-├── state.json                              ← extracted + 3× prototyped
-├── direction.md                            ← resolved direction + 3 variant declarations
-├── uplift-improvements.md                  ← load-bearing weakness list (≥ 3 items)
-├── uplift-questions.md                     ← 6–8 "what if…" candidate list with disqualifications
-├── current/                                ← from extract
-│   ├── PRODUCT.md
-│   ├── DESIGN.md
-│   ├── DESIGN.json
-│   ├── brand-review.html
-│   ├── _brand-extraction.json
-│   ├── _crawl-log.json
-│   ├── pages/<slug>.json
-│   └── assets/
-└── prototypes/
-    ├── <slug>-A-shape.md
-    ├── <slug>-A-proposed.html              ← faithful + improvements
-    ├── <slug>-B-shape.md
-    ├── <slug>-B-proposed.html              ← "what if amplifying <trait>"
-    ├── <slug>-C-shape.md
-    ├── <slug>-C-proposed.html              ← static fallback for C
-    ├── <slug>-C-cinematic.html             ← cinematic variant C
-    ├── lenis.min.js                        ← copied from skill assets
-    └── lenis.min.css
-
-PRODUCT.md                                  ← shared (Mode A)
-DESIGN.md / DESIGN.json                     ← shared
-DESIGN-A.md / DESIGN-A.json
-DESIGN-B.md / DESIGN-B.json
-DESIGN-C.md / DESIGN-C.json                 ← carries motion.register
-```
+Under `stardust/`: `state.json`, `direction.md`,
+`uplift-improvements.md`, `uplift-questions.md`, `current/` (from
+extract) and `prototypes/<slug>-{A,B,C}-shape.md` +
+`-proposed.html`, plus `<slug>-C-cinematic.html`. At the project
+root: `PRODUCT.md`, `DESIGN.md/.json` and `DESIGN-{A,B,C}.md/.json`
+(`stardust/candidates/C/direction.json` carries `motion.register`). Full tree:
+`reference/outputs-and-summary.md` § Outputs.
 
 ## Scope
 
@@ -581,6 +368,11 @@ DESIGN-C.md / DESIGN-C.json                 ← carries motion.register
 - `reference/what-if-candidates.md` — the eight worked
   captured-trait amplification candidates that B and C pick from,
   plus the § Extension rule for evidence-shaped derived candidates.
+- `reference/phase-2-artifacts.md` (Phase 2),
+  `reference/variant-declarations.md` (Phase 3d),
+  `reference/phase-5-prototype.md` (Phase 5),
+  `reference/outputs-and-summary.md` (Phase 6, Outputs),
+  `reference/hard-constraints.md` (Phases 4–5 refusals).
 - `skills/stardust/reference/reference-research.md` — procedure for
   sourcing real-world design references (Phase 2.5): when to fire,
   the 3–5 reference budget, the evidence shape, provenance

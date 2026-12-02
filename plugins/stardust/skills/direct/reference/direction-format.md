@@ -122,7 +122,7 @@ specific.`)
   value was a deliberate choice, not a defaulted reflex).
 
   When direct enters Mode A (brand-faithful) per
-  `direct/SKILL.md` § Phase 2 — Mode A, scan the captured brand
+  `phase-2-divergence-inputs.md` § Mode A, scan the captured brand
   surface for each `applies-when` and emit the matching inversion
   lines automatically. Brand-specific specialization (the actual
   brand name in the sample line) is the only authored component;
@@ -191,7 +191,7 @@ Stamped values:
 | `verbatim` | A1 / A2 / A3 (surface forks of A) | capped at `low` site-wide | no-op (no structural moves to fold) |
 | `reimagined` | A + B + C (role-differentiated) | low / medium / high per page | active (proposes site-wide / page-local / don't-fold) |
 
-The field propagates to `DESIGN.json.extensions.iaPriorities[].mutability`:
+The field propagates to `stardust/direction.json#iaPriorities[].mutability`:
 `locked` under `verbatim`, `movable` under `reimagined`.
 
 Optional (omit cleanly when not applicable):
@@ -238,5 +238,5 @@ the direction. Markdown with light structure beats JSON for this. The
 fields downstream tools need (movements, divergence inputs, command
 sequence) are surfaced via consistent headings rather than parsed
 strictly; tools that need machine-readable state read
-`stardust/state.json` and `DESIGN.json.extensions.divergence`
+`stardust/state.json` and `stardust/direction.json#divergence`
 instead.

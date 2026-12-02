@@ -288,7 +288,7 @@ Single-variant runs (`N = 1`) skip rule #6.
 1. Read `current/pages/<slug>.json` for the captured page.
 2. Read `_brand-extraction.json` for system components and
    cross-promo data.
-3. Read `DESIGN.md` and `DESIGN.json` for the site system.
+3. Read `DESIGN.md`, `DESIGN.json` and `stardust/direction.json` for the site system.
 4. Read `direction.md` for the resolved direction.
 5. Author `<slug>-shape.md` directly — the agent composes the
    brief from these inputs following the format above. No

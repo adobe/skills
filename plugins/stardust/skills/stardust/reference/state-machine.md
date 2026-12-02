@@ -316,6 +316,12 @@ archetype so a resumed session restarts without re-diagnosis. Under
 `flow: reskin` the guards, the archetype predicate and the resume
 recommendation are in `skills/reskin/reference/handoff.md`.
 
+A resumed session enters the next phase through its skill, never from
+memory (master skill § Routing). (Recorded: a
+144-hour resume session invoked no stardust skill at all, re-read
+the procedure through `grep`, and followed whatever the previous
+context remembered.)
+
 The recommended next step uses these heuristics, in order:
 
 1. If no `extracted` data → recommend `$stardust extract`.
@@ -416,7 +422,7 @@ twice; a quiet absence of that line is itself a smell.
   required under reimagined; forbidden under verbatim).
 
 The `direction.iaFidelity` value propagates to each
-`DESIGN.json.extensions.iaPriorities[]` entry as a `mutability`
+`stardust/direction.json#iaPriorities[]` entry as a `mutability`
 field: `locked` under verbatim (variants may not move the
 priority), `movable` under reimagined (variants may demote /
 promote / re-shape the priority's deployment).

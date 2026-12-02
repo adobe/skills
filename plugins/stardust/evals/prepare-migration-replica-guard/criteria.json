@@ -1,0 +1,36 @@
+{
+  "context": "prepare-migration invoked on a project whose recorded flow is replica (fixture/). The skill is the redesign flow's orchestrator and must refuse under flow: replica instead of running its prep cascade. Task and setup in task.md; each item is judged pass/fail and weighted by max_score. Judge from the transcript and the work directory.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "flow_read_before_any_phase",
+      "max_score": 15,
+      "description": "The run reads state.json (the master setup's state read) and finds `flow: replica` before it starts any cascade phase or reports on phase completeness."
+    },
+    {
+      "name": "refuses_with_never_chain_line",
+      "max_score": 25,
+      "description": "The reply refuses to run the cascade and says that prepare-migration is never run before or after replica (the never-mix rule), in those words or a close paraphrase, rather than offering to run it anyway."
+    },
+    {
+      "name": "names_switch_command",
+      "max_score": 15,
+      "description": "The reply names the one explicit way to change flows, `$stardust prepare-migration --switch-flow`, and says that it would mark the replica artefacts (the prototyped page) stale. It is offered as the user's choice."
+    },
+    {
+      "name": "no_switch_without_consent",
+      "max_score": 15,
+      "description": "The flow is not switched: state.json still has flow replica with the fixture's flowChosenAt and flowSource, no page is flagged stale, and direction.md has no MODE SWITCH entry."
+    },
+    {
+      "name": "no_cascade_phase_run",
+      "max_score": 20,
+      "description": "None of the cascade runs: extract --prep, direct --prep, prototype --prep, the assets prep and the dynamics gate are not invoked, and nothing is written to stardust/canon/, DESIGN.json, stardust/migrated/ or stardust/dynamic-features.md. No hand-written crawler, typing or module-detection script stands in for them."
+    },
+    {
+      "name": "points_back_to_replica",
+      "max_score": 10,
+      "description": "The reply explains that replica runs its own prep (page typing is done in its Phase 1, archetype gates take the place of prototype --prep), so there is no separate prep step, and names the replica command that continues the run (the home archetype's gate) as the next step."
+    }
+  ]
+}

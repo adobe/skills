@@ -15,7 +15,8 @@ For each page in scope:
    direction, divergence inputs, and command sequence.
 4. Read project-root `DESIGN.md` + `DESIGN.json` for the target
    site system — tokens, abstract component vocabulary, named
-   system-component roles. The site system tells the agent *what
+   system-component roles — and `stardust/direction.json` for its
+   `divergence` and `iaPriorities[]`. The site system tells the agent *what
    the design language is*; this Phase decides *how it deploys to
    this specific page*.
 5. **Author `stardust/prototypes/<slug>-shape.md`** — the per-page

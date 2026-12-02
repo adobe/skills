@@ -32,7 +32,8 @@ Delegate the heavy creative lift to `$impeccable craft`:
 
 - Pass the page content and the resolved direction as the feature
   description.
-- Reference DESIGN.md / DESIGN.json as the design system.
+- Reference DESIGN.md / DESIGN.json as the design system and
+  `stardust/direction.json` as its decisions.
 - Pass `direction.md` § Anti-references and § Divergence inputs as
   hard constraints (so craft does not silently veer off the resolved
   direction).
@@ -54,7 +55,7 @@ After craft returns, validate the output:
 - `:root` block present and complete (token-contract.md).
 - Data attributes on every section (data-attributes.md).
 - Anti-toolbox audit clean (each hit justified per divergence-toolkit.md
-  § 1; record audit results in `DESIGN.json.extensions.divergence.anti_toolbox_hits`
+  § 1; record audit results in `stardust/direction.json#divergence.anti_toolbox_hits`
   with the audit's amendments noted).
 - Impeccable hard rules respected (OKLCH, type ratio ≥ 1.25, no
   reflex slop).
@@ -87,7 +88,7 @@ substitute table.
 The check fires only on rendered files whose `font-family`
 declarations the agent had freedom to pick. **Mode A renders with
 captured display + body families pinned (per
-`direct/SKILL.md` § Mode A — Brand-faithful mode) bypass the
+`direct/reference/phase-2-divergence-inputs.md` § Mode A — Brand-faithful mode) bypass the
 check** — the inherited families are not a reflex choice. Record
 the bypass reason in `_provenance.reflexRejectAudit.bypassed` with
 the captured families named.
@@ -121,7 +122,7 @@ ship a variable axis:
    `wght` and `ital` on a workhorse like Public Sans or Hanken
    Grotesk).
 3. **Document** the family's static-only status in
-   `DESIGN.json.extensions.divergence.font_deck.notes` so downstream
+   `stardust/direction.json#divergence.font_deck.notes` so downstream
    pages don't re-run the check.
 
 A pre-flight that blindly grep'd for `font-variation-settings`

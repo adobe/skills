@@ -34,7 +34,7 @@ is delegated to `$impeccable craft` and the iteration commands
 - `--prep` — optional. Run in **migrate-prep mode**: fill page-type
   gaps (prototype one representative archetype per type) and, on
   approval, write canon back to `stardust/canon/` and
-  `DESIGN.json.extensions.canon`. See § Prep mode below and
+  `stardust/migration.json#canon`. See § Prep mode below and
   `reference/canon-extraction.md`. Typically invoked via the
   `prepare-migration` orchestrator.
 - `--canon-from <slug>` — optional. Override the default canon-
@@ -54,7 +54,7 @@ is delegated to `$impeccable craft` and the iteration commands
   The showcase publishes via GitHub Pages on merge.
 - `--cinematic` — optional. Layer a cinematic motion register
   on top of the static prototype. The register is read from
-  `DESIGN.json.extensions.motion.register` (written by `direct`);
+  `stardust/direction.json#motion.register` (written by `direct`);
   if absent, the prototype phase picks one using the same
   heuristic per `reference/motion-registers.md` § Selection
   heuristic. Output filename is `<slug>-cinematic.html`
@@ -93,8 +93,10 @@ acknowledgement.
    (`skills/stardust/SKILL.md` § Setup).
 2. Verify `stardust/state.json` exists and contains at least one
    `directed` page. If not, recommend `$stardust direct` and stop.
-3. Verify the project-root `DESIGN.md` and `DESIGN.json` exist. If
-   not, the direction was not fully authored — recommend
+3. Verify the project-root `DESIGN.md` and `DESIGN.json` and
+   `stardust/direction.json` (per variant
+   `stardust/candidates/<id>/direction.json`) exist. If not, the
+   direction was not fully authored — recommend
    `$stardust direct` and stop.
 4. Verify `stardust/direction.md` has an active (not pending)
    direction. Pending directions block prototype.
@@ -195,7 +197,7 @@ flag and update `againstDirection` to the new active direction.
 | `stardust/prototypes/<slug>-shape.md`         | Per-page compositional brief (Phase 1 output, craft input). |
 | `stardust/prototypes/<slug>-proposed.html`    | Proposed redesign (chat-driven iteration target, migration source, user-facing review surface). |
 | `stardust/state.json`                         | Updated with page status and approval history. |
-| `DESIGN.json`                                 | Updated with `extensions.divergence.anti_toolbox_hits` and any audit amendments from this prototype's render. |
+| `stardust/direction.json`                     | Updated with `divergence.anti_toolbox_hits` and any audit amendments from this prototype's render (`stardust/candidates/<id>/direction.json` for variant `<id>`). |
 
 ## Failure modes
 

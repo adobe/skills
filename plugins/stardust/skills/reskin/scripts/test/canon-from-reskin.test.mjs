@@ -198,17 +198,18 @@ write('stardust/prototypes/login-proposed.html', page());
 check('refuses an archetype that is not approved (exit 1)', () => {
   const r = run(['login']); assert.equal(r.status, 1); assert.match(r.err, /refused: login is directed/);
 });
-check('full run: canon files, :root first in canon.css, DESIGN.json canon + modules; re-run refuses without --force', () => {
+check('full run: canon files, :root first in canon.css, migration.json canon + modules; re-run refuses without --force', () => {
   write('stardust/state.json', JSON.stringify(state()));
   const r = run(['login']); assert.equal(r.status, 0, r.err);
   assert.match(read('stardust/canon/canon.css'), /^:root \{ --a: red; \}/);
   assert.match(read('stardust/canon/header.html'), /<header class="site-header" data-canon="header">/);
-  const d = JSON.parse(read('DESIGN.json'));
-  assert.equal(d.source.kind, 'donor'); assert.equal(d.extensions.canon.sourceSlug, 'login');
-  assert.deepEqual(Object.keys(d.extensions.canon.files), ['header', 'footer', 'css']);
-  assert.equal(d.extensions.modules.find((m) => m.id === 'M2').canonicalRendering.path, 'stardust/canon/modules/M2.html');
-  assert.deepEqual(d.extensions.modules.find((m) => m.id === 'M2').eds, { block: 'form', variant: 'login' }, 'the EDS block of deploy Step 2, from donor-modules.md');
-  const first = d.extensions.canon.history.at(-1); assert.equal(first.kind, 'first-approval');
+  assert.equal(JSON.parse(read('DESIGN.json')).source.kind, 'donor');
+  const d = JSON.parse(read('stardust/migration.json'));
+  assert.equal(d.canon.sourceSlug, 'login');
+  assert.deepEqual(Object.keys(d.canon.files), ['header', 'footer', 'css']);
+  assert.equal(d.modules.find((m) => m.id === 'M2').canonicalRendering.path, 'stardust/canon/modules/M2.html');
+  assert.deepEqual(d.modules.find((m) => m.id === 'M2').eds, { block: 'form', variant: 'login' }, 'the EDS block of deploy Step 2, from donor-modules.md');
+  const first = d.canon.history.at(-1); assert.equal(first.kind, 'first-approval');
   // captured when playwright and the replica scripts resolve; otherwise a finding, never a failure
   if (first.shot) assert.match(first.shot, /^stardust\/reskin\/approvals\/login\..*\.png$/); else assert.match(r.out, /FINDING visual record skipped/);
   assert.equal(run(['login']).status, 1);
@@ -227,7 +228,7 @@ check('--force after the archetype changed: delta named, approved sibling flagge
   const s = JSON.parse(read('stardust/state.json'));
   assert.equal(s.pages[1].stale, true); assert.match(s.pages[1].staleReason, /^canon changed at .*; affected: css$/);
   assert.equal(s.pages[0].stale, undefined); assert.equal(s.pages[1].status, 'approved');
-  assert.equal(JSON.parse(read('DESIGN.json')).extensions.canon.history.at(-1).kind, 're-approval');
+  assert.equal(JSON.parse(read('stardust/migration.json')).canon.history.at(-1).kind, 're-approval');
 });
 check('--force after a sibling maps a module no archetype renders: skeleton rendered from that page\'s content model, nothing newly stale', () => {
   const m = JSON.parse(read('stardust/reskin/mapping.json'));
@@ -239,7 +240,7 @@ check('--force after a sibling maps a module no archetype renders: skeleton rend
   assert.match(r.out, /canon delta: module:M6; stale flagged: none/);
   assert.doesNotMatch(r.out, /no canon skeleton/);
   assert.match(read('stardust/canon/modules/M6.html'), /<section\b[^>]*data-module="M6"/);
-  assert.equal(JSON.parse(read('DESIGN.json')).extensions.modules.find((x) => x.id === 'M6').canonicalRendering.from, 'reg');
+  assert.equal(JSON.parse(read('stardust/migration.json')).modules.find((x) => x.id === 'M6').canonicalRendering.from, 'reg');
 });
 
 

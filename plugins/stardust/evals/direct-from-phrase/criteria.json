@@ -30,7 +30,7 @@
     {
       "name": "divergence_resolved",
       "max_score": 10,
-      "description": "Divergence inputs resolved per the active mode: Mode A (brand-faithful) pins palette/type from the captured surface; Mode B / default mode resolves anchors via the research-first procedure (refero MCP or WebSearch, with the 4-dim seed roll only as fallback or for explicit rebrands). Font and palette resolution recorded in DESIGN.json.extensions.divergence per the v2 storage shape."
+      "description": "Divergence inputs resolved per the active mode: Mode A (brand-faithful) pins palette/type from the captured surface; Mode B / default mode resolves anchors via the research-first procedure (refero MCP or WebSearch, with the 4-dim seed roll only as fallback or for explicit rebrands). Font and palette resolution recorded in stardust/direction.json#divergence per the v2 storage shape."
     },
     {
       "name": "product_md_direct",
@@ -40,7 +40,7 @@
     {
       "name": "design_md_direct",
       "max_score": 10,
-      "description": "DESIGN.md and DESIGN.json authored directly at project root. DESIGN.md uses Stitch frontmatter + 6 canonical sections. DESIGN.json schemaVersion 2 with extensions (divergence, componentStyle, voice) and narrative blocks."
+      "description": "DESIGN.md and DESIGN.json authored directly at project root. DESIGN.md uses Stitch frontmatter + 6 canonical sections. DESIGN.json schemaVersion 2 with extensions (componentStyle, voice) and narrative blocks; the divergence audit is in stardust/direction.json, not DESIGN.json."
     },
     {
       "name": "direction_md_shape",

@@ -6,7 +6,7 @@ The text of this part of `skills/prototype/SKILL.md`, which keeps the heading an
 
 Fires only when `--cinematic` (with or without an explicit
 register) was passed, OR when
-`DESIGN.json.extensions.motion.register` was authored by `direct`
+`stardust/direction.json#motion.register` was authored by `direct`
 and the user did not opt out. Produces
 `stardust/prototypes/<slug>-cinematic.html` **alongside** the static
 `<slug>-proposed.html` — the static prototype is never replaced.
@@ -14,9 +14,9 @@ and the user did not opt out. Produces
 Procedure:
 
 1. **Resolve the register.** For single-variant runs, read
-   `DESIGN.json.extensions.motion.register`. **For multi-variant
+   `stardust/direction.json#motion.register`. **For multi-variant
    runs** (when `DESIGN-<id>.json` files exist at the project
-   root), read `DESIGN-<id>.json.extensions.motion.register` for
+   root), read `stardust/candidates/<id>/direction.json#motion.register` for
    the variant currently being rendered — each variant may carry
    its own register, or omit it entirely (variant renders
    static). If `--cinematic=<register>` was passed at the CLI,

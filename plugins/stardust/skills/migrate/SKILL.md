@@ -83,8 +83,8 @@ inline, or run an impeccable command) and re-invoke migrate.
    replica gate.)
 2. Verify `stardust/state.json` exists with at least one
    `directed` page.
-3. Verify project-root `DESIGN.md` and `DESIGN.json` exist with
-   `DESIGN.json.extensions.canon` populated.
+3. Verify project-root `DESIGN.md` and `DESIGN.json` exist and
+   `stardust/migration.json#canon` is populated.
 4. Verify `stardust/canon/` exists with at least
    `header.html`, `footer.html`, `canon.css`.
 
@@ -99,7 +99,7 @@ inline, or run an impeccable command) and re-invoke migrate.
    `../prototype/reference/canon-extraction.md` § Five-step
    procedure — extract `header.html` / `footer.html` / `canon.css`
    to `stardust/canon/`, pin tokens + compositional moves to
-   `DESIGN.json.extensions.canon`, and record
+   `stardust/migration.json#canon`, and record
    `canon.source: "auto-bootstrap: <slug>"`. This is exactly what
    `prototype --prep` does on first approval; migrate performs it
    on demand so the core pipeline never dead-ends. Only stop and
@@ -248,8 +248,8 @@ work, they just mark it as out-of-step.
 - **Color reservation violated.** Refuse the page; surface to
   user with the offending color and the reserved-for context.
 - **Brand-faithful inversion conflict.** A hard rule declared
-  inverted in
-  `extensions.divergence.brand_faithful_inversions[]` is lifted
+  inverted in `stardust/direction.json`
+  `divergence.brand_faithful_inversions[]` is lifted
   from validation per T&M § Brand-faithful inversion handling.
   Emit a one-line note in the run summary acknowledging the
   lift.

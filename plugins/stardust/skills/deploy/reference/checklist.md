@@ -27,7 +27,7 @@ The text of this part of `skills/deploy/SKILL.md`, which keeps the heading and p
 - [ ] **Section heads are DEFAULT CONTENT, not block rows (D1)** — the eyebrow/heading/lede above a repeating block is authored as section default content; styled in place via `.<name>-container .default-content-wrapper`, or (only when it must live inside the block's layout) reabsorbed via `block.parentElement.previousElementSibling` matching `.default-content-wrapper` — decorated DOM byte-identical when reabsorbing (verify: 0 wrappers left, decorated outerHTML unchanged).
 - [ ] **Same-pattern sections share ONE block + variant classes** (`cards`/`text`/…); only genuinely-unique sections are bespoke (see "The one rule").
 - [ ] Heading outline has no level jumps (`h2 → h3`, never `h2 → h4`).
-- [ ] Each block reproduces the prototype's max-width container — **including plain-background sections** (#37) — and the **content-cap row passed (#124)**: `cap-probe.mjs <live> --against <deployed> --design DESIGN.json` prints PASS.
+- [ ] Each block reproduces the prototype's max-width container — **including plain-background sections** (#37) — and the **content-cap row passed (#124)**: `cap-probe.mjs <live> --against <deployed>` prints PASS.
 - [ ] **Chrome crop gate passed (#115)** — header and footer bands each ≤2% diff (`crop-compare.mjs`) against live on the deployed URL, at least once per template.
 - [ ] Global `img` reset is `display: block; max-width: 100%; height: auto;` (#36) — EDS adds width/height attrs; without `height: auto` images stretch vertically.
 - [ ] **`npm run lint` runs `lint:breakpoints` and passes (#162)** — no desktop-first `@media` in `styles/` or `blocks/`.

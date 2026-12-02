@@ -114,9 +114,9 @@ categories:
 | inherit-as-is | inherit-then-extend | variant-local |
 |---|---|---|
 | `colors` (palette) — Mode A pin | `componentStyle` — base treatment from A; variant adds variant-local component overrides keyed by `data-variant="<name>"` | `narrative.northStar` — per-variant thesis |
-| `typography` family / scale — Mode A pin | `extensions.divergence.brand_faithful_inversions[]` — A's list is the floor; variant may add inversions that follow from its amplified trait | `narrative.overview`, `narrative.keyCharacteristics` — written against the variant's role |
-| `rounded`, `spacing` — site-wide tokens | `extensions.iaPriorities[]` — same audit as A; cannot opt out under Mode A | `voice.examples.do/dont` — variant may amplify a captured voice register A didn't lean on |
-| `extensions.colorMeta`, `typographyMeta`, `breakpoints` | `narrative.rules[]` — A's house standards inherit; variant adds its own | `extensions.divergence.seed.anchors[]` — variant may add a captured trait as the anchor for its amplified-trait role |
+| `typography` family / scale — Mode A pin | `direction.json#divergence.brand_faithful_inversions[]` — A's list is the floor; variant may add inversions that follow from its amplified trait | `narrative.overview`, `narrative.keyCharacteristics` — written against the variant's role |
+| `rounded`, `spacing` — site-wide tokens | `direction.json#iaPriorities[]` — same audit as A; cannot opt out under Mode A | `voice.examples.do/dont` — variant may amplify a captured voice register A didn't lean on |
+| `extensions.colorMeta`, `typographyMeta`, `breakpoints` | `narrative.rules[]` — A's house standards inherit; variant adds its own | `direction.json#divergence.seed.anchors[]` — variant may add a captured trait as the anchor for its amplified-trait role |
 | `extensions.systemComponentRoles` (abstract roles) | | The variant-id stamp in `_provenance` |
 
 Variants **cannot**:
@@ -142,7 +142,7 @@ variant like B → B3):**
   density").
 - The parent's caps (motion-energy ≤ N, color-temperature within
   range, etc.) inherit. Cap overrides are permitted but must be
-  declared in the surface fork's DESIGN.json `extensions.capOverrides[]`
+  declared in the surface fork's `stardust/candidates/<id>/direction.json#capOverrides[]`
   with a one-sentence rationale citing a captured-source basis.
 - Structural fields (IA priority order, section sequence, layout
   strategy of major sections) inherit verbatim from the parent —
