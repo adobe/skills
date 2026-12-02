@@ -10,7 +10,7 @@
 // Run: node plugins/stardust/skills/replica/scripts/test/extend-roster.test.mjs
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -226,7 +226,7 @@ await check('a document that is another file under a second name — a symbolic 
     const p = prun('publish', '--pass', X);
     assert.equal(p.code, 2, f); assert.match(p.err, /another file under a second name/);
   }
-  rmSync(join(proj, X, 'also.paths')); rmSync(join(proj, 'content', 'linked.html')); rmSync(join(proj, 'content', 'hard.html')); rmSync(join(proj, 'content', 'dir')); rmSync(join(proj, 'real-dir'), { recursive: true });
+  rmSync(join(proj, X, 'also.paths')); rmSync(join(proj, 'content', 'linked.html')); rmSync(join(proj, 'content', 'hard.html')); unlinkSync(join(proj, 'content', 'dir')); rmSync(join(proj, 'real-dir'), { recursive: true });   // unlink: rmSync refuses a link to a folder on Node 25
   pw(`${X}/urls.txt`, roster);
 });
 
