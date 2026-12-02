@@ -8,7 +8,8 @@
 // any page or step halts the batch with exit 3 — nothing new starts, pages in flight finish, the ledger
 // is written, the halted page keeps its status and is never put-fail, one stderr HALT line with the
 // exact re-run command — and the same command with a fresh token resumes); a 5xx that persists is a
-// per-page FAIL with exit 1, not a halt, and so is a request that never gets an HTTP answer; usage errors exit 2; --help; and that the token value never
+// per-page FAIL with exit 1, not a halt, and so is a request that never gets an HTTP answer; usage errors exit 2; --help; the
+// reskin publish rule (a refused page is previewed, never published, HELD, exit 1; unreadable inputs exit 2 before any request); and that the token value never
 // reaches stdout, stderr, a ledger or a log.
 // Run: node <this file>.
 import assert from 'node:assert/strict';
@@ -135,7 +136,8 @@ const logOf = (dir) => readFileSync(join(proj, dir, '.deploy-log.jsonl'), 'utf8'
 const since = (from) => requests.slice(from);
 const touching = (reqs, p) => reqs.filter((q) => q.url.includes(p));
 const haltLines = (err) => err.split('\n').filter((l) => /^HALT /.test(l));
-const rerunRe = (tokenEnv, tail) => new RegExp(`${tokenEnv}=<fresh token> node .*deploy-batch\\.mjs --org ${ORG} --repo ${REPO} --branch ${BRANCH} --backoff-ms 1 ${tail}$`, 'm');
+const scriptArg = `(?:'[^']+deploy-batch\\.mjs'|\\S+deploy-batch\\.mjs)`;
+const rerunRe = (tokenEnv, tail) => new RegExp(`${tokenEnv}=<fresh token> node ${scriptArg} --org ${ORG} --repo ${REPO} --branch ${BRANCH} --backoff-ms 1 ${tail}$`, 'm');
 
 // ---- (a) happy path ------------------------------------------------------------------------------------
 await check('happy path: PUT (multipart `data`, text/html, Authorization) → preview → live → .plain.html verify, ledger `live`, log appended, exit 0', async () => {
@@ -194,6 +196,35 @@ await check('--no-publish: PUT → preview → verify only, ledger `previewed`, 
   assert.match(r.err, /^\[1\/1\] OK {3}\/np1 \(previewed\)$/m);
   assert.deepEqual(since(from).map((q) => `${q.method} ${q.url}`), [`PUT ${SRC}/np1.html`, `POST ${PREVIEW}/np1`, 'GET /np1.plain.html']);
   assert.equal(ledgerOf('site-np')['/np1'].status, 'previewed'); assert.equal(ledgerOf('site-np')['/np1'].live, undefined);
+});
+await check('reskin publish rule: a page the rule refuses is previewed, never published (HELD line, ledger `previewed` + held, exit 1); others and non-state pages go live', async () => {
+  site('site-r', ['r1', 'r2', 'nav']);
+  const sd = join(proj, 'sd-r'); mkdirSync(join(sd, 'reskin'), { recursive: true }); mkdirSync(join(sd, 'rollout', 'coverage'), { recursive: true });
+  writeFileSync(join(sd, 'state.json'), JSON.stringify({ flow: 'reskin', pages: [{ slug: 'r1', type: 't', status: 'migrated' }, { slug: 'r2', type: 't', status: 'migrated' }] }));
+  writeFileSync(join(sd, 'reskin', 'ledger.json'), JSON.stringify({ pages: { r1: { status: 'gated', migratedStatus: 'gated' }, r2: { migratedStatus: 'failing' } }, handoff: { t: { archetype: 'r1' } } }));
+  writeFileSync(join(sd, 'rollout', 'coverage', 'pages.json'), JSON.stringify({ pages: [{ slug: 'r1', path: '/r1' }, { slug: 'r2', path: '/r2/' }] }));
+  const from = requests.length;
+  const r = await run(['--content', 'site-r', '--stardust', 'sd-r']);
+  assert.equal(r.code, 1, r.out + r.err);
+  const reqs = since(from).map((q) => `${q.method} ${q.url}`);
+  assert.ok(reqs.includes(`POST ${LIVE}/r1`) && reqs.includes(`POST ${LIVE}/nav`), 'publishable and non-state pages go live');
+  assert.ok(reqs.includes(`POST ${PREVIEW}/r2`), 'the held page is previewed');
+  assert.ok(!reqs.includes(`POST ${LIVE}/r2`), 'the held page is never published');
+  assert.match(r.err, /^HELD \/r2 — r2: sibling gate failing/m);
+  const l = ledgerOf('site-r'); assert.equal(l['/r2'].status, 'previewed'); assert.match(l['/r2'].held, /sibling gate failing/); assert.equal(l['/r1'].status, 'live');
+  const np = await run(['--content', 'site-r', '--stardust', 'sd-r', '--no-publish', '--force']); assert.equal(np.code, 0, '--no-publish holds nothing');
+});
+await check('reskin publish rule fails closed: an unreadable state.json, or a reskin run without coverage/pages.json, exits 2 before any request (live only)', async () => {
+  site('site-rc', ['x1']);
+  const sd = join(proj, 'sd-rc'); mkdirSync(sd, { recursive: true });
+  writeFileSync(join(sd, 'state.json'), '{nope');
+  let from = requests.length;
+  let r = await run(['--content', 'site-rc', '--stardust', 'sd-rc']);
+  assert.equal(r.code, 2, r.err); assert.match(r.err, /state\.json/); assert.deepEqual(since(from), []);
+  writeFileSync(join(sd, 'state.json'), JSON.stringify({ flow: 'reskin', pages: [{ slug: 'x1', status: 'migrated' }] }));
+  from = requests.length;
+  r = await run(['--content', 'site-rc', '--stardust', 'sd-rc']);
+  assert.equal(r.code, 2, r.err); assert.match(r.err, /coverage\/pages\.json/); assert.deepEqual(since(from), []);
 });
 
 // ---- (b) a 401 burst on a valid token ------------------------------------------------------------------
@@ -390,7 +421,7 @@ await check('--token-file <path> reads the token from the file once at start (tr
   assert.match(h.err, /^\[1\/1\] HALT \/g-dead \(put 401 after 2 attempts — status kept pending, not failed\)$/m);
   const halts = haltLines(h.err);
   assert.equal(halts.length, 1, `one HALT line: ${h.err}`);
-  assert.match(halts[0], new RegExp(`^HALT /g-dead 401 after 2 attempts — write a fresh token to ${esc(tokenFile)} and re-run: node \\S+deploy-batch\\.mjs --org ${ORG} --repo ${REPO} --branch ${BRANCH} --backoff-ms 1 --content site-f2 --retries 1 --token-file ${esc(tokenFile)}   \\(after writing the fresh token to ${esc(tokenFile)}\\)$`));
+  assert.match(halts[0], new RegExp(`^HALT /g-dead 401 after 2 attempts — write a fresh token to ${esc(tokenFile)} and re-run: node ${scriptArg} --org ${ORG} --repo ${REPO} --branch ${BRANCH} --backoff-ms 1 --content site-f2 --retries 1 --token-file ${esc(tokenFile)}   \\(after writing the fresh token to ${esc(tokenFile)}\\)$`));
   assert.doesNotMatch(h.err, /<fresh token>|DA_TOKEN/);
   assert.equal(ledgerOf('site-f2')['/g-dead'].status, 'pending', 'never put-fail because of a 401');
   // an expired JWT in the file: exit 3 before any request, the line names the file
@@ -399,7 +430,7 @@ await check('--token-file <path> reads the token from the file once at start (tr
   const x = await run(['--content', 'site-f2', '--token-file', tokenFile], { token: null });
   assert.equal(x.code, 3, x.out + x.err);
   assert.equal(x.err.trim().split('\n').length, 1, x.err);
-  assert.match(x.err, new RegExp(`^\\[deploy-batch\\] the token in ${esc(tokenFile)} is expired — its exp claim is ${new Date(EXPIRED_EXP * 1000).toISOString().replace(/[.]/g, '\\.')} \\(\\d+ min ago\\); nothing was sent\\. Refresh it and re-run: node \\S+deploy-batch\\.mjs .* --content site-f2 --token-file ${esc(tokenFile)}   \\(after writing the fresh token to ${esc(tokenFile)}\\)$`, 'm'));
+  assert.match(x.err, new RegExp(`^\\[deploy-batch\\] the token in ${esc(tokenFile)} is expired — its exp claim is ${new Date(EXPIRED_EXP * 1000).toISOString().replace(/[.]/g, '\\.')} \\(\\d+ min ago\\); nothing was sent\\. Refresh it and re-run: node ${scriptArg} .* --content site-f2 --token-file ${esc(tokenFile)}   \\(after writing the fresh token to ${esc(tokenFile)}\\)$`, 'm'));
   assert.doesNotMatch(x.err, /<fresh token>|DA_TOKEN/);
   assert.equal(requests.length, from2, 'no request left the process');
   // the same command resumes once the file holds a fresh token

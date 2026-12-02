@@ -1,7 +1,7 @@
 # Shared script library
 
 One copy of every rule more than one stardust skill's scripts apply: EDS paths, names and the widget contract, kinds,
-the dynamics taxonomy, the DA token source, and the resolver that finds a sibling skill's script in either layout. Pure ESM, no I/O at import.
+the dynamics taxonomy, the DA token source, the reskin publish rule, and the resolver that finds a sibling skill's script in either layout. Pure ESM, no I/O at import.
 Consumers import it through `../contracts.mjs`, which re-exports every file here.
 Each file's header says what it owns and which consumers it replaced; the characterization test
 (`../test/contracts-characterize.test.mjs`) pins every variant's output and the golden chain (`evals/golden/`) pins the
@@ -15,6 +15,7 @@ pipeline's bytes, so a change here is visible before it ships.
 | `taxonomy.mjs` | dynamics `TAXONOMY` and the single `CLASS_NAMES` |
 | `resolve.mjs` | `layout`, `siblingCandidates`, `sibling`/`siblingPath`/`loadSibling` |
 | `da-token.mjs` | where a DA/admin script finds its IMS token (`daTokenSource` — the order is stated in its header), `readDaToken`, `jwtExpiry`; used by deploy's `da-media-upload`/`deploy-batch`, rollout's `da-library`, dynamics' `sync-sheets` |
+| `publish.mjs` | `reskinPublishable(ledger, state, slug)`: under `flow: reskin` a page publishes only when its own sibling gate (`migratedStatus`) and its type's archetype (`status`) are `gated`; used by reskin's `reskin-preflight --publish`, rollout's `update-coverage`/`done-check`, deploy's `deploy-batch` (live) |
 
 Centralise first, converge later: a variant keeps its consumer's current output until a deliberate commit removes its
 `KNOWN_DIVERGENCE` rows from the characterization test and says why.

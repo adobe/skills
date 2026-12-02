@@ -7,7 +7,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read before `--help`; ask it o
 - `deploy/build-harness.mjs` — structural harness — `content/<p>.html <out.html> [--root <dir>]`
 - `deploy/da-media-upload.mjs` — rehost images/mp4 — `--org --repo --scope <under media/> --dir|--manifest [--token-env|--token-file --dry-run]`; exit 3 = token halt
 - `deploy/davids-model-lint.mjs` — content-model lint — `content/ | <page>.html [--json]`
-- `deploy/deploy-batch.mjs` — resumable PUT→preview→live — `--org --repo --branch --content content [--no-publish --token-env|--token-file]`; exit 1 = failures, 3 = token halt
+- `deploy/deploy-batch.mjs` — PUT→preview→live; HELD stays on preview — `--org --repo --branch [--content --stardust --no-publish --token-env|--token-file]`
 - `deploy/ew-editability-probe.mjs` — editability gate — `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative — `--source-host <h> [--content content --check]`
 - `deploy/martech-scaffold.mjs` — contract → martech.js + hooks — `[--contract <json> --dry-run --force]`; exit 1 = invalid/conflict/no hook
@@ -73,7 +73,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read before `--help`; ask it o
 - `reskin/figma-gate.mjs` — Figma gate — `boxes | all | type-css --page <s>`; 124 = none
 - `reskin/page-sanity.mjs` — sanity gate — `--source --rendered`
 - `reskin/reskin-ledger.mjs` — gate ledger — `record <s> | eyeball | residual | show`
-- `reskin/reskin-preflight.mjs` — ready? 0 = yes — `[--json]`
+- `reskin/reskin-preflight.mjs` — readiness — `[--json --publish]`
 - `reskin/slot-coverage.mjs` — slot gate — `--model <f> --rendered <u|f>`
 - `reskin/source-normalize.mjs` — normalize — no flags
 - `reskin/stream-render.mjs` — renderer — `<s> | --check | --deploy-map`

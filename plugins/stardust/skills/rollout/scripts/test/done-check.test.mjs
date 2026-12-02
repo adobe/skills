@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { doneGaps, deliveredPaths, headerGap, openP1, probeLive, probeSourceForms, readGateTables, readWideTables, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
+import { doneGaps, deliveredPaths, headerGap, siblingGateGap, openP1, probeLive, probeSourceForms, readGateTables, readWideTables, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
 import { SOURCE_PARITY_PREFIX, libraryGap, publicUrl } from '../lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -111,10 +111,21 @@ check('libraryGap: a page re-delivered after the library ran is stale even thoug
   assert.equal(libraryGap({ pages: ['/'] }, { delivered: [at('/', '2026-05-01T11:00:00.000Z')] }), null, 'a marker without `at` cannot be dated');
 });
 
+check('siblingGateGap: reskin only; every migrated state page the publish rule refuses, held included, with its reason', () => {
+  const state = { flow: 'reskin', pages: [{ slug: 'a', type: 't', status: 'migrated' }, { slug: 'b', type: 't', status: 'migrated' }, { slug: 'c', type: 't', status: 'migrated' }, { slug: 'd', type: 't', status: 'directed' }] };
+  const ledger = { pages: { a: { status: 'gated', migratedStatus: 'gated' }, b: { migratedStatus: 'failing' }, c: { migratedStatus: 'held', migratedHeld: { reason: '5 fix rounds' } } }, handoff: { t: { archetype: 'a' } } };
+  assert.equal(siblingGateGap(state, ledger), 'sibling_gates_failing:2: b (sibling gate failing), c (held: 5 fix rounds)');
+  assert.equal(siblingGateGap({ ...state, flow: 'replica' }, ledger), null);
+  assert.equal(siblingGateGap(null, ledger), null);
+  assert.match(siblingGateGap(state, null), /^sibling_gates_failing:3: a \(no reskin ledger/);
+  ledger.pages.b.migratedStatus = 'gated'; ledger.pages.c = { migratedStatus: 'gated' };
+  assert.equal(siblingGateGap(state, ledger), null);
+});
+
 check('gaps come in a fixed order and long path lists are capped', () => {
   const many = Array.from({ length: 25 }, (_, i) => row(`f${i}`, `/f${i}`, 'failed'));
-  const v = doneGaps({ pages: [row('u', '/u', 'pending'), row('d', '/d', 'deployed'), ...many], findings: [finding('P1', 'open')], ledgerLines: [], notLive: ['/x'], library: 'library_missing' });
-  assert.deepEqual(v.gaps.map((g) => g.split(':')[0]), ['pages_unfinished', 'pages_failed', 'pages_not_live', 'open_p1', 'library_missing', 'rollout_incomplete']);
+  const v = doneGaps({ pages: [row('u', '/u', 'pending'), row('d', '/d', 'deployed'), ...many], findings: [finding('P1', 'open')], ledgerLines: [], notLive: ['/x'], library: 'library_missing', siblingGates: 'sibling_gates_failing:1: b (sibling gate failing)' });
+  assert.deepEqual(v.gaps.map((g) => g.split(':')[0]), ['pages_unfinished', 'pages_failed', 'sibling_gates_failing', 'pages_not_live', 'open_p1', 'library_missing', 'rollout_incomplete']);
   assert.match(v.gaps[1], /, … \(\+5\)$/);
 });
 
@@ -230,6 +241,17 @@ check('CLI: a page re-delivered (coverage deployedAt) after the library ran is a
   const r = run(proj, ['--offline']);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /^library_missing:stale: 1 page\(s\) re-delivered after it ran: \/a — re-run da-library\.mjs$/m);
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('CLI: under reskin a migrated page the publish rule refuses is a sibling_gates_failing gap', () => {
+  const proj = project();
+  writeFileSync(join(proj, 'stardust', 'state.json'), JSON.stringify({ flow: 'reskin', pages: [{ slug: 'home', type: 't', status: 'migrated' }, { slug: 'about', type: 't', status: 'migrated' }] }));
+  mkdirSync(join(proj, 'stardust', 'reskin'), { recursive: true });
+  writeFileSync(join(proj, 'stardust', 'reskin', 'ledger.json'), JSON.stringify({ pages: { home: { status: 'gated', migratedStatus: 'gated' }, about: { migratedStatus: 'failing' } }, handoff: { t: { archetype: 'home' } } }));
+  const r = run(proj, ['--offline']);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^sibling_gates_failing:1: about \(sibling gate failing\)$/m);
   rmSync(proj, { recursive: true, force: true });
 });
 
