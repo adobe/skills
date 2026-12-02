@@ -14,7 +14,8 @@
 // - The branch has moved on: a newer push has its own run of this workflow, which builds
 //   every plugin. This run sets the output `behind` to true and ends well, with a warning.
 //   The workflow then releases nothing, because semantic-release does not release from a
-//   branch that is behind its remote.
+//   branch that is behind its remote. The run for the newer push releases what this one
+//   would have, if it has a release tag (changed.mjs --unreleased).
 // - The branch has not moved: the token may not push to it, for example because of a
 //   ruleset or a branch protection. The script fails and says so. Nothing can be released
 //   then either: a release pushes its commit to the same branch.
@@ -72,7 +73,7 @@ function main() {
     error(`${branch} did not take the push of the rebuilt plugin manifests, and it has not moved. The token of this workflow may not push to ${branch}: a ruleset or a branch protection has to let GitHub Actions bypass it. Nothing was released or published. Git said: ${refusal}`);
     process.exit(1);
   }
-  warning(`${branch} moved on from ${start.slice(0, 8)} to ${tip.slice(0, 8)} while this run was building. The run for that push rebuilds the plugin manifests. This run releases nothing; a skill or plugin that only this push changed is released with its next change.`);
+  warning(`${branch} moved on from ${start.slice(0, 8)} to ${tip.slice(0, 8)} while this run was building. The run for that push rebuilds the plugin manifests. This run releases nothing. The run for that push releases what this one would have, if it was released before; a skill or plugin without a release yet is released with its next change.`);
   summary(['## Plugin manifests', '', `Not rebuilt: \`${branch}\` moved on to \`${tip.slice(0, 8)}\` while this run was building. The run for that push rebuilds them, and this run releases nothing.`]);
   setOutput('behind', true);
 }
