@@ -10,6 +10,7 @@ compatibility: AEM 6.5 LTS/AMS Dispatcher configuration; this plugin does not pr
 allowed-tools: validate lint sdk trace_request inspect_cache monitor_metrics tail_logs
 metadata:
   mcp-tool-contract: core-7-tools
+  version: "1.0.0"
 ---
 
 # AEM 6.5 LTS Dispatcher
