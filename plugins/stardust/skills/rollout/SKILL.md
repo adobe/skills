@@ -165,8 +165,8 @@ any of its siblings is rendered or converted — the recorded unit `C-archetype`
 three counted rounds per page, width and stage; `gate.sh` exits 6 past them until `rounds.mjs decide` records a
 decision, and a `gate-all.mjs` round is decided with `--stage all-pages`.
 
-**A block edit after its pages were delivered** re-gates every delivered page that uses the block:
-`gate-all.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block> --slugs)"`.
+**Pages to re-gate after a block edit:** `gate-all.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block> --slugs)"`
+(read from the delivered `content/`; coverage's `blocks` is the template's plan).
 
 **Execution model: waves** (`reference/delivery-gates.md` § Batched delivery
 at scale; replica's fan-out and its discipline:
