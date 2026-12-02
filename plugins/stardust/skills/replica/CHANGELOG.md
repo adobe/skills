@@ -1,3 +1,11 @@
+# [1.11.0](https://github.com/adobe/skills/compare/replica-v1.10.0...replica-v1.11.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** reskin hands off to migrate — renderer, canon bridge, chrome hardening (M3) ([#531](https://github.com/adobe/skills/issues/531)) ([80f3eb8](https://github.com/adobe/skills/commit/80f3eb8c09d4c99d7b0d47cd72f45f8a2c013563)), closes [#744](https://github.com/adobe/skills/issues/744) [#464](https://github.com/adobe/skills/issues/464)
+* **stardust:** sizing, direction decisions and migration settings move out of DESIGN.json ([#849](https://github.com/adobe/skills/issues/849)) ([f566b6b](https://github.com/adobe/skills/commit/f566b6be1410fb755f625edd9bbbdc3f4de86a3c))
+
 # [1.10.0](https://github.com/adobe/skills/compare/replica-v1.9.0...replica-v1.10.0) (2026-11-30)
 
 
