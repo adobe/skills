@@ -21,7 +21,7 @@ description: |
 ## Replication guardrails
 
 - An unfiltered Replicator call uses the enabled-by-default **publish** agent only. Preview requires an explicit `AgentFilter`.
-- Use `getStatusForAgent("preview"|"publish")`; aggregate `isActivated()` can be false after a preview-only activation. `isActivated()` only means the agent's last action was Activate (maybe still pending); verify on the target tier that the revision is visible.
+- A preview-only activation can leave aggregate `ReplicationStatus.isActivated()` false; `getStatusForAgent("preview"|"publish").isActivated()` is per-agent last-action metadata, not live status.
 - Prefer fewer than 100 paths per custom call and use Tree Activation for large hierarchies; do not promise automatic splitting.
 - In **Tools > Deployment > Distribution**, distinguish the `persisted` queue from `fully published`; a queued or accepted request does not prove content is live. The latter indicates publication across Publish pods and Dispatcher invalidation ([Replication Queues](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/operations/replication#replication-queues)).
 - After a custom call, check the target with `getStatusForAgent(agentId)`. On `ReplicationException`, inspect the agent's queue and logs in the Distribution UI before deciding whether to retry; do not infer delivery from an accepted or queued request.

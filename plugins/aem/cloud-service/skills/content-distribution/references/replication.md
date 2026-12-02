@@ -186,7 +186,7 @@ public class PreviewPublisher {
 
 ### Checking Preview Status
 
-After a preview-only activation, the Preview agent's status can report Activate as its last action even though aggregate `isActivated()` remains false. `isActivated()` means only that the last action was Activate; it can still be pending (`isPending()`), so verify on the target tier when the current revision must be visible:
+After a preview-only activation, the Preview agent's status can report Activate as its last action even though aggregate `isActivated()` remains false:
 
 ```java
 import com.day.cq.replication.ReplicationStatus;
@@ -560,7 +560,7 @@ See [replication/patterns.md](replication/patterns.md) for complete implementati
 
 ### Issue: Replication Fails Silently
 
-**Check**: In **Tools > Deployment > Distribution**, open the `publish` or `preview` agent. Review its **persisted** and **fully published** queues and the **Logs** tab. For the selected agent, an item successfully processed through `persisted` is durable on the Publish tier; one successfully processed through `fully published` is live on all Publish pods with the Dispatcher cache cleared for its paths. Manually clearing a failed item removes it without delivering it, and a queued or accepted request alone does not prove delivery. Confirm the outcome in the agent's **Logs** tab. Source: [Replication Queues](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/operations/replication#replication-queues).
+**Check**: In **Tools > Deployment > Distribution**, open the `publish` or `preview` agent. Review its **persisted** and **fully published** queues and the **Logs** tab. For the selected agent, an item successfully processed through `persisted` is durable on the Publish tier; one successfully processed through `fully published` is live on all Publish pods with the Dispatcher cache cleared for its paths. A queued or accepted request alone does not prove delivery. Confirm the outcome in the agent's **Logs** tab. Source: [Replication Queues](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/operations/replication#replication-queues).
 
 ### Issue: Permission Errors
 
