@@ -1,3 +1,10 @@
+# [1.6.0](https://github.com/adobe/skills/compare/rollout-v1.5.0...rollout-v1.6.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** site index and site guide for migrated sites ([#863](https://github.com/adobe/skills/issues/863)) ([f09790a](https://github.com/adobe/skills/commit/f09790a6e7aa89d0ca400fe25cb4f1545f8d319e))
+
 # [1.5.0](https://github.com/adobe/skills/compare/rollout-v1.4.1...rollout-v1.5.0) (2026-12-02)
 
 
