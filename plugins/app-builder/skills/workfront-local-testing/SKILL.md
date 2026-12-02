@@ -67,7 +67,7 @@ If you haven't already, open `https://localhost:<port>` directly → *Advanced �
 
 ## 3. Chrome 142+ Local Network Access
 
-Chrome 142+ blocks a public origin from reaching localhost and will **silently** break the override. Disable the check:
+Chrome 142+ blocks a public origin from reaching localhost and will **silently** break the override. The fix turns off a Chrome protection for every site, so the user changes it, not you, and sets it back to **Default** when done testing:
 `chrome://flags/#local-network-access-check` → **Disabled** → Relaunch.
 
 ## 4. Make the app visible
@@ -85,7 +85,7 @@ Concrete click path for Main Menu placement (Workfront web UI):
 
 ### Do this yourself via Playwright/browser MCP — don't ask the human to click through it
 
-Everything above (Extension Manager registration, the Enabled toggle, the entire Layout Template → Set Main Menu flow) is ordinary UI navigation once a session is authenticated — an agent with browser automation (Playwright MCP) should drive it directly instead of asking the user to do the clicking. The only steps that genuinely require the human are the ones no tool can do on someone's behalf: completing Adobe SSO/MFA (entering a password or approving an MFA prompt), and giving informed consent to a legal agreement (e.g. accepting Developer Terms of Use — read the actual terms before clicking "Accept" on someone's behalf, or better, have the human click it after you've navigated them to the exact screen). A fresh Playwright browser session starts **logged out** — get the human to sign in once in that session, then keep driving every subsequent screen (Extension Manager, Setup, Layout Templates, dialogs, toggles) yourself. Don't default to "please open X and click Y" for steps that are just navigation; that's the point of having browser automation available.
+Everything above (Extension Manager registration, the Enabled toggle, the entire Layout Template → Set Main Menu flow) is ordinary UI navigation once a session is authenticated — an agent with browser automation (Playwright MCP) should drive it directly instead of asking the user to do the clicking. The only steps that genuinely require the human are the ones no tool can do on someone's behalf: completing Adobe SSO/MFA (entering a password or approving an MFA prompt), and giving informed consent to a legal agreement (e.g. accepting Developer Terms of Use — navigate to the exact screen and have the human click "Accept"; never click it for them). Saving a layout template and toggling an extension on change what other users see: ask before each one. A fresh Playwright browser session starts **logged out** — get the human to sign in once in that session, then keep driving every subsequent screen (Extension Manager, Setup, Layout Templates, dialogs, toggles) yourself. Don't default to "please open X and click Y" for steps that are just navigation; that's the point of having browser automation available.
 
 ## Not showing up? Checklist
 
