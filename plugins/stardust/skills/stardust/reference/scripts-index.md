@@ -2,40 +2,40 @@
 
 Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Full deploy/rollout/migrate calls: `../../replica/reference/handoff-contract.md` § 4.
 
-- `deploy/ai-readability.mjs` — AI-readability — `--origin <o> [--paths <f> --min 98]`
-- `deploy/block-roundtrip.mjs` — round-trip + editability — `<protoURL> content/<p>.html [--blocks a,b] --ew`
-- `deploy/build-harness.mjs` — structural harness — `content/<p>.html <out.html> [--root <dir>]`
-- `deploy/da-media-upload.mjs` — rehost images/mp4 — `--org --repo --scope <under media/> --dir|--manifest [--dry-run]`; exit 3 = token halt
-- `deploy/davids-model-lint.mjs` — content-model lint — `content/ | <page>.html [--json]`
-- `deploy/deploy-batch.mjs` — resumable PUT→preview→live — `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; exit 3 = token halt
-- `deploy/ew-editability-probe.mjs` — editability gate — `--content <p>.html | <url…> [--simulate-editor]`
-- `deploy/localize-links.mjs` — source hrefs → root-relative — `--source-host <h> [--content <d> --check]`
-- `deploy/martech-scaffold.mjs` — contract → martech.js + hooks — `[--contract <json> --dry-run --force]`; exit 1 = invalid/conflict/no hook
-- `deploy/qa-gate.mjs` — decoration asserts + width cap — `<harnessURL> --schema eds-schema/<p>.json [--sizing <f>|--no-cap]`
-- `deploy/render-harness.mjs` — screenshot decoration — `content/<p>.html <out.png> [<block>… --ew]`
-- `deploy/sanitise.js` — non-ASCII → entities, in place — `content/<p>.html`
-- `deploy/section-schema.mjs` — section role inventory — `<protoURL> [--out <f> --profile eds|generic]`
-- `deploy/style-fingerprint.mjs` — variation groups — `file:///abs/<proto>.html`
-- `diff/chrome-compare.mjs` — header parity vs contract — `<contract> <build> [--profile replica|functional --json f]`; exit 2 errors, 6 capped
-- `diff/chrome-explore.mjs` — header states, motion, scroll — `<url> <out.json> [--width 1440,390 --max-requests 600]`
-- `diff/clip-probe.mjs` — clipped text/controls — `<url> [--width 1440 --json [f] --advisory]`; exit 2 = clipped > 0
-- `diff/content-diff.mjs` — structure + attribute/icon diff — `<protoURL> <edsURL> [--main <sel[,sel]> --no-chrome --profile generic --json]`
-- `diff/content-presence.mjs` — content per band + controls — `<originURL> <servedURL> [--variable <selO=selE,…>]`; exit 2 = MISSING/HIDDEN
-- `diff/unit-geometry.mjs` — repeated-unit Δ — `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`; exit 2 = unit off
-- `diff/visual-diff.mjs` — screenshot diff + flags — `<protoURL> <edsURL> [--out <dir> --width <px> --main <sel>]`
-- `dynamics/dynamics-check.mjs` — replay parity (query count, titles) — `--origin <h> [--parity <json> --out stardust/qa]`
-- `dynamics/dynamics-detect.mjs` — detect dynamic features — `--urls a,b [--from-state stardust/state.json]`
-- `dynamics/dynamics-plan.mjs` — triage draft — `[--in <json> --out <dir> --target-origin <h> --martech [dir] --knowledge]`
-- `dynamics/snapshot-api.mjs` — record same-origin API calls — `--origin <h> --calls calls.json [--out <dir>]`
-- `dynamics/snapshot-forms.mjs` — record live forms — `--urls a,b [--out data/forms]`
-- `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview — `--source <o> --org --repo --paths a.json,b.json`
-- `extract/crawl.mjs` — pages, shots, capture gaps — `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics --page-timeout 60]`
-- `extract/style-census.mjs` — computed-style census (one live pass) — `[--pages <dir>|--urls a,b --width <px> --headed]`
-- `extract/thumb.mjs` — thumbnails — `<png|dir…> [--width 480 --max-height <px> --max-bytes 150000 --min-share 60 --offset <px>]`
-- `migrate/migrate.mjs` — per-page render driver + sidecar — `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
-- `qa/from-knowledge.mjs` — knowledge → template map + 404 allowlist — `[--dry-run]`
-- `qa/qa.mjs` — read-only live sweep → report.json — `--base <live-url>`
-- `qa/report-html.mjs` — report.json → report.html — `[--report stardust/qa/report.json]`
+- `deploy/ai-readability.mjs` — AI-readability: `--origin <o> [--paths <f> --min 98]`
+- `deploy/block-roundtrip.mjs` — round-trip + editability: `<protoURL> content/<p>.html [--blocks a,b] --ew`
+- `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`
+- `deploy/da-media-upload.mjs` — rehost images/mp4: `--org --repo --scope <under media/> --dir|--manifest [--dry-run]`; exit 3 = token halt
+- `deploy/davids-model-lint.mjs` — content-model lint: `content/ | <page>.html [--json]`
+- `deploy/deploy-batch.mjs` — resumable PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; exit 3 = token halt
+- `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
+- `deploy/localize-links.mjs` — source hrefs → root-relative: `--source-host <h> [--content <d> --check]`
+- `deploy/martech-scaffold.mjs` — contract → martech.js + hooks: `[--contract <json> --dry-run --force]`; exit 1 = invalid/conflict/no hook
+- `deploy/qa-gate.mjs` — decoration asserts + width cap: `<harnessURL> --schema eds-schema/<p>.json [--sizing <f>|--no-cap]`
+- `deploy/render-harness.mjs` — screenshot decoration: `content/<p>.html <out.png> [<block>… --ew]`
+- `deploy/sanitise.js` — non-ASCII → entities, in place: `content/<p>.html`
+- `deploy/section-schema.mjs` — section role inventory: `<protoURL> [--out <f> --profile eds|generic]`
+- `deploy/style-fingerprint.mjs` — variation groups: `file:///abs/<proto>.html`
+- `diff/chrome-compare.mjs` — header parity vs contract: `<contract> <build> [--profile replica|functional --json f]`; exit 2 errors, 6 capped
+- `diff/chrome-explore.mjs` — header states, motion, scroll: `<url> <out.json> [--width 1440,390 --max-requests 600]`
+- `diff/clip-probe.mjs` — clipped text/controls: `<url> [--width 1440 --json [f] --advisory]`; exit 2 = clipped > 0
+- `diff/content-diff.mjs` — structure + attribute/icon diff: `<protoURL> <edsURL> [--main <sel[,sel]> --no-chrome --profile generic --json]`
+- `diff/content-presence.mjs` — content per band + controls: `<originURL> <servedURL> [--variable <selO=selE,…>]`; exit 2 = MISSING/HIDDEN
+- `diff/unit-geometry.mjs` — repeated-unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`; exit 2 = unit off
+- `diff/visual-diff.mjs` — screenshot diff + flags: `<protoURL> <edsURL> [--out <dir> --width <px> --main <sel>]`
+- `dynamics/dynamics-check.mjs` — replay parity (query count, titles): `--origin <h> [--parity <json> --out stardust/qa]`
+- `dynamics/dynamics-detect.mjs` — detect dynamic features: `--urls a,b [--from-state stardust/state.json]`
+- `dynamics/dynamics-plan.mjs` — triage draft: `[--in <json> --out <dir> --target-origin <h> --martech [dir] --knowledge]`
+- `dynamics/snapshot-api.mjs` — record same-origin API calls: `--origin <h> --calls calls.json [--out <dir>]`
+- `dynamics/snapshot-forms.mjs` — record live forms: `--urls a,b [--out data/forms]`
+- `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview: `--source <o> --org --repo --paths a.json,b.json`
+- `extract/crawl.mjs` — pages, shots, capture gaps: `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics --page-timeout 60]`
+- `extract/style-census.mjs` — computed-style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`
+- `extract/thumb.mjs` — thumbnails: `<png|dir…> [--width 480 --max-height <px> --max-bytes 150000 --min-share 60 --offset <px>]`
+- `migrate/migrate.mjs` — per-page render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
+- `qa/from-knowledge.mjs` — knowledge → template map + 404 allowlist: `[--dry-run]`
+- `qa/qa.mjs` — read-only live sweep → report.json: `--base <live-url>`
+- `qa/report-html.mjs` — report.json → report.html: `[--report stardust/qa/report.json]`
 - `replica/breakpoint-lint.mjs` — mobile-first `@media` — `[--target 600,900 --root . --dirs …]` | `--inventory <path…>`; exit 1 = a finding
 - `replica/cap-probe.mjs` — content caps — `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; `[--sizing <f>]`; exit 2 = FAIL
 - `replica/anchor.mjs` — section anchors — `<url> [--width 1440 --main <sel> --cache <json>]`
@@ -43,6 +43,8 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/crop-compare.mjs` — pixel diff, one band — `<a.png> <b.png> --height <px> [--y --y-b --threshold 2 --strip <out.png> [--c <c.png>]]`
 - `replica/css-rules.mjs` — rule blocks by selector regex — `<f.css> "<re>" [--media <re>|--no-media --decl <re>]`
 - `replica/diff-report.mjs` — diff % per block, HTML — `<gateDir> <buildURL> [--blocks <css> --top 4]`
+- `replica/extend-pass.mjs` — extend pass, opening + end: `open|close`
+- `replica/extend-roster.mjs` — extend pass: `select|output|publish`
 - `replica/foundation-freeze.mjs` — frozen foundation, sha256 manifest — `freeze [--paths a,b]`; `check`
 - `replica/gate-all.mjs` — pixel tables (`--stage prototype --proto-base <u>`) — `[--only <slug,…> --sample <n> --prune-captures --skip-existing --eds-host <h> --wide]`; exit 2 = FAIL, 4 = no disk
 - `replica/gate-evidence.mjs` — sidecar gates — `[--slug <s>]… [--check --dry-run]`; `--unit <slug,…|@file>` = unit close; exit 2 = no or stale gate row
@@ -78,23 +80,23 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `reskin/source-normalize.mjs` — normalize — no flags
 - `reskin/stream-render.mjs` — renderer — `<s> | --check | --deploy-map`
 - `reskin/vocabulary-check.mjs` — vocabulary — `[--modules <f> --json]`
-- `rollout/assemble.mjs` — sitemap, robots, manifest; served-sitemap check — `[--canon <dir> --verify-origin <origin>]`
-- `rollout/autofix-aem.mjs` — fix findings in the project — `--project <root> [--dry-run]`
-- `rollout/blocks.mjs` — block dedup ledger — `[--out <dir>]`
-- `rollout/da-library.mjs` — DA library — `[--dry-run]`
-- `rollout/dashboard.mjs` — progress dashboard — `[--out <dir>]`
-- `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2 — `--file <html> [--path </da/path> --content <dir> --json]`
-- `rollout/done-check.mjs` — run complete? exit 0 = yes — `[--live-host <h>|--offline --json]`
-- `rollout/findings.mjs` — record/resolve findings — `record --source --layer --check --severity`; `resolve <id> --status`
-- `rollout/inventory.mjs` — coverage from migrated tree; keeps `--new` rows — `[--migrated <dir> --site-url <u> --state <f>]`
-- `rollout/media-reconcile.mjs` — per-image decision — `--file <html> --deploy-host <h> [--media-ledger <file> --apply]`
-- `rollout/optimize.mjs` — quality findings + gate — `[--base <u>|--root <dir> --all --current <dir>]`
-- `rollout/plan.mjs` — conversion plan — `[--out <dir> --pending-only]`
-- `rollout/section-fidelity.mjs` — authored vs source outline — `--file <html> --source <u>|--source-file <p>`
-- `rollout/seed-redirects.mjs` — knowledge → redirects.tsv — `[--dry-run]`
-- `rollout/site-index.mjs` — page blocks — `[--pages-using <b> --slugs]`
-- `rollout/update-coverage.mjs` — status writer — `<slug> --status <s> [--url]`; `--block <id> --status <s>`; `--gate <table> [--pin]`
-- `rollout/verify.mjs` — full-site verify — `[--base <u>|--root <dir> --all]`
+- `rollout/assemble.mjs` — sitemap, robots, manifest; served-sitemap check: `[--canon <dir> --verify-origin <origin>]`
+- `rollout/autofix-aem.mjs` — fix findings in the project: `--project <root> [--dry-run]`
+- `rollout/blocks.mjs` — block dedup ledger: `[--out <dir>]`
+- `rollout/da-library.mjs` — DA library: `[--dry-run]`
+- `rollout/dashboard.mjs` — progress dashboard: `[--out <dir>]`
+- `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `--file <html> [--path </da/path> --content <dir> --json]`
+- `rollout/done-check.mjs` — run complete? exit 0 = yes: `[--live-host <h>|--offline --json]`
+- `rollout/findings.mjs` — record/resolve findings: `record --source --layer --check --severity`; `resolve <id> --status`
+- `rollout/inventory.mjs` — coverage from migrated tree; keeps `--new` rows: `[--migrated <dir> --site-url <u> --state <f>]`
+- `rollout/media-reconcile.mjs` — per-image decision: `--file <html> --deploy-host <h> [--media-ledger <file> --apply]`
+- `rollout/optimize.mjs` — quality findings + gate: `[--base <u>|--root <dir> --all --current <dir>]`
+- `rollout/plan.mjs` — conversion plan: `[--out <dir> --pending-only]`
+- `rollout/section-fidelity.mjs` — authored vs source outline: `--file <html> --source <u>|--source-file <p>`
+- `rollout/seed-redirects.mjs` — knowledge → redirects.tsv: `[--dry-run]`
+- `rollout/site-index.mjs` — page blocks: `[--pages-using <b> --slugs]`
+- `rollout/update-coverage.mjs` — status writer: `<slug> --status <s> [--url]`; `--block <id> --status <s>`; `--gate <table> [--pin]`
+- `rollout/verify.mjs` — full-site verify: `[--base <u>|--root <dir> --all]`
 - `spec/spec-capture.mjs` — S6/S8 page + block crops — `[--urls <f> --from-cache]`
 - `spec/spec-fetch.mjs` — S2 resumable fetch — `[--urls <f> --headed|--archive <date>]`; exit 3 = blocked
 - `spec/spec-inventory.mjs` — S1 robots + sitemaps, else crawl — `[--max <n> --headed|--archive <date>]`; exit 3 = blocked
