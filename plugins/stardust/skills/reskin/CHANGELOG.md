@@ -1,3 +1,10 @@
+# [1.5.0](https://github.com/adobe/skills/compare/reskin-v1.4.0...reskin-v1.5.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** the skills write and read a design/ folder instead of DESIGN.json ([#856](https://github.com/adobe/skills/issues/856)) ([3c3abe8](https://github.com/adobe/skills/commit/3c3abe807421234fd5b6d61ae7cdb7be01e0807b))
+
 # [1.4.0](https://github.com/adobe/skills/compare/reskin-v1.3.0...reskin-v1.4.0) (2026-12-02)
 
 
