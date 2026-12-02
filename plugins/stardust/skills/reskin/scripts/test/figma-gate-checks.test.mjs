@@ -739,5 +739,25 @@ check('row floor: a HORIZONTAL auto-layout row of 2+ items that hold text needs 
   assert.deepEqual(run({ node: 'R:2', skip: 'not on this page', geometry: [], type: [] }).problems, []);
 });
 
+check('capacity: a slot with more same-level headings than a one-title Figma root holds is a problem, even skipped; one heading, a section heading over it, a root with several titles or no model entry pass', () => {
+  const teaser = (extra = []) => ({ nodes: { 'T:0': { document: shape('T:0', 'Page', 'FRAME', 1440, 800, [
+    shape('T:1', 'Teaser module', 'FRAME', 1440, 500, [
+      shape('T:2', 'Teaser', 'INSTANCE', 1440, 400, [shape('T:3', 'Image', 'FRAME', 600, 400), words('T:4', 'Teaser title', 'Inter', 24, 700, 32, INK), words('T:5', 'Teaser text', 'Inter', 16, 400, 24, INK), ...extra]),
+    ]),
+  ]) } } });
+  const heads = (...hs) => ({ sections: [{ slot: 's08', headings: hs.map(([level, text]) => ({ level, text })) }] });
+  const four = heads(['h3', 'Risk factors'], ['h3', 'Genetic component'], ['h3', 'Symptoms'], ['h3', 'Early detection']);
+  const section = { node: 'T:2', geometry: [{ id: 'g1', selector: 'h3', node: 'T:4', measure: 'width' }], type: [{ id: 't1', selector: 'h3', node: 'T:4' }, { id: 't2', selector: 'p', node: 'T:5' }] };
+  const run = (model, sec = section, extra = []) => validateChecks({ version: 1, page: 'home', sections: { s08: sec } }, { join: { sections: [{ slot: 's08', module: 'M5', node: 'T:1' }] }, boxes: buildBoxes({ nodes: teaser(extra), roots: ['T:1', 'T:2'] }), tokens: {}, waiverBudget: 100, model }).problems;
+  const LINE = 's08: holds 4 h3 headings ("Risk factors", "Genetic component", "Symptoms", "Early detection") but its Figma root T:2 (Teaser) has one title: split the slot into atomic slots, one module each (mapping-brief.md § Slot splitting), or map it to a module that repeats';
+  assert.deepEqual(run(four), [LINE]);
+  assert.deepEqual(run(four, { node: 'T:2', skip: 'not measured', geometry: [], type: [] }), [LINE], 'a skip measures nothing but the slot still over-fills the module');
+  assert.deepEqual(run(heads(['h3', 'Symptoms'])), []);
+  assert.deepEqual(run(heads(['h2', 'Overview'], ['h3', 'Symptoms'])), [], 'a section heading over the one title');
+  assert.deepEqual(run({ sections: [] }), [], 'a split sub-slot has no model entry');
+  assert.deepEqual(run(undefined), []);
+  assert.deepEqual(run(four, { ...section, type: [...section.type, { id: 't3', selector: 'h3', node: 'T:6' }] }, [words('T:6', 'Second title', 'Inter', 24, 700, 32, INK)]), [], 'a root with two titles repeats: no capacity check');
+});
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

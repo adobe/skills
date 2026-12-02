@@ -163,6 +163,8 @@ sanity   A4. The hard asserts on the preview, at 1440 and 360. Never waivable: n
            broken images  no <img> that is complete with no natural width, counted after one scroll pass
                           (lazy images load), among those with a box or in the viewport; none at all
            page errors    no uncaught error (pageerror) from the navigation until after the settle
+           table stripes  at 1440, when donor-tokens.json has palette.tableStripeBg: in every main table,
+                          body rows 2, 4, … have that background and the others do not; "N rows off"
          then, once, at 1440, as shipped (bundled Chromium):
            clip-probe         text or a control cut or hidden by an overflow ancestor of the preview: count 0
            content-presence   the reskin page (--reskin, default <dir>/reskin/pages/<slug>.html, served by a

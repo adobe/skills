@@ -508,7 +508,7 @@ async function registerStep({ dir, opts, log, UsageError, ready: given }) {
     const hint = existsSync(join(workDir(dir, opts.page, other), 'join.json')) ? ` (there is a join.json for --target ${other})` : '';
     throw new UsageError(`no ${join(out, 'join.json')}: run the join first (node figma-gate.mjs all --page ${opts.page} --url <url|file>${regime === 'preview' ? ' --target preview --reskin <file>' : ''}, or join)${hint}`);
   }
-  const inputs = readInputs(dir, opts.page, ['mapping', 'ledger', 'checks', 'donorTokens']);
+  const inputs = readInputs(dir, opts.page, ['mapping', 'contentModel', 'ledger', 'checks', 'donorTokens']);
   // The waivers and coverage of the checks file as it stands; a drifted join has no sections to check.
   const prepared = joinResult.pass === false ? null : given && !given.drift ? given : checksFor({ dir, slug: opts.page, inputs, join: joinResult, out, waiverBudget: opts.waiverBudget });
   const current = readCurrent(dir);

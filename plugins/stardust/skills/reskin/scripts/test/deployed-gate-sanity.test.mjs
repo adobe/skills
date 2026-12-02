@@ -208,10 +208,14 @@ try { await import('playwright'); playwrightOk = true; } catch { console.log('sk
 // One runSanity against a fake preview serving `previewPage` (token: it demands one, a protected preview; record:
 // preview.json's extra fields); the browser rows are measured for real, with a short EDS bound.
 // → { result | error, stub, root, previewUrl, requests }: no throw.
-const scenario = async (name, cfg = {}, { reskin = smallPage(), previewPage = HOME, widths = [1440], serverOptions = {}, token = null, record = {}, env = process.env } = {}) => {
+const scenario = async (name, cfg = {}, { reskin = smallPage(), previewPage = HOME, widths = [1440], serverOptions = {}, token = null, record = {}, env = process.env, donorTokens = null } = {}) => {
   const server = await startPreviewServer({ pages: { '/ns/home': previewPage }, token, ...serverOptions });
   try {
     const root = project(name, { origin: server.origin, record });
+    if (donorTokens) {
+      mkdirSync(join(root, 'stardust', 'reskin'), { recursive: true });
+      writeFileSync(join(root, 'stardust', 'reskin', 'donor-tokens.json'), JSON.stringify(donorTokens));
+    }
     const stub = stubTools(name, cfg);
     const got = await attempt(() => runSanity({ dir: join(root, 'stardust'), slug: 'home', preview: previewOf(root), reskinPage: reskin, widths, tools: stub.tools, env, edsTimeoutMs: 1500 }));
     return { result: got.value, error: got.error, stub, root, previewUrl: `${server.origin}/ns/home`, requests: server.requests };
@@ -305,6 +309,28 @@ if (playwrightOk) {
     assert.ifError(never.error);
     assert.deepEqual(fails(never.result), ['decoration@1440']);
     assert.match(pick(never.result.rows, 'decoration', 1440).value, /^body\.appear, section 0, section 1, section 2, block header, block cards, block footer$/);
+  });
+
+  await check('table stripes: with palette.tableStripeBg, every second body row of each main table has it and the others do not, at 1440 only; block CSS that repaints the cells fails naming the rows; no token is no row', async () => {
+    const STRIPE = { palette: { tableStripeBg: '#f4f4f4' } };
+    const table = (css) => variant(`table-${css.length}`, ['</main>', `<style>main .table table > tbody > tr:nth-child(even) { background-color: #f4f4f4; }${css}</style>
+<div class="table"><table><thead><tr><th>Name</th></tr></thead><tbody><tr><td>One</td></tr><tr><td>Two</td></tr><tr><td>Three</td></tr><tr><td>Four</td></tr></tbody></table></div></main>`]);
+    const good = await scenario('stripes', {}, { previewPage: table(''), widths: [1440, 360], donorTokens: STRIPE });
+    assert.ifError(good.error);
+    assert.equal(good.result.verdict, 'PASS');
+    assert.deepEqual(brief(good.result.rows).filter((r) => r.check === 'table stripes'), [{ check: 'table stripes', width: 1440, value: '0 rows off', bar: '0 rows off', status: 'PASS' }]);
+
+    const bad = await scenario('stripes-repainted', {}, { previewPage: table(' main .table td { background-color: rgb(255, 255, 255); }'), donorTokens: STRIPE });
+    assert.deepEqual(fails(bad.result), ['table stripes@1440']);
+    const found = pick(bad.result.rows, 'table stripes', 1440);
+    assert.equal(found.value, '2 rows off');
+    assert.deepEqual(found.detail.split('\n'), ['table 1 row 2: rgb(255, 255, 255), wants the stripe rgb(244, 244, 244)', 'table 1 row 4: rgb(255, 255, 255), wants the stripe rgb(244, 244, 244)']);
+    assert.deepEqual(sanityLines(bad.result).slice(0, 2), ['FAIL sanity (hard)', '  table stripes: 2 rows off @1440']);
+
+    const none = await scenario('stripes-none', {}, { donorTokens: STRIPE });
+    assert.equal(pick(none.result.rows, 'table stripes', 1440).value, 'no tables');
+    const untokened = await scenario('stripes-untokened', {}, { previewPage: table(' main .table td { background-color: rgb(255, 255, 255); }') });
+    assert.equal(untokened.result.rows.some((r) => r.check === 'table stripes'), false);
   });
 
   await check('broken images: an <img> that is complete with no natural width counts once the page has been scrolled through (a lazy one far down too); a hidden one, and one that loads, do not', async () => {

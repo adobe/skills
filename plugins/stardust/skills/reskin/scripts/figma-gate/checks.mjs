@@ -314,6 +314,22 @@ export function rowsOf(rootBox, skip = []) {
   return rows;
 }
 
+// Capacity: a root with exactly one title (a TEXT node bolder than 500 or larger than the root's smallest text) holds one
+// item; a slot whose largest group of same-level headings has 2+ over-fills it → { level, headings } or null. A root with
+// 2+ titles repeats (rows, a grid) and is not judged; a split sub-slot has no model entry and is not judged either.
+export function capacityOf(headings, root, skip = []) {
+  if (!Array.isArray(headings) || !root) return null;
+  const texts = [];
+  const walk = (b) => { if (skip.includes(b.id)) return; if (b.text) texts.push(b.text); b.children.forEach(walk); };
+  walk(root);
+  const smallest = Math.min(...texts.map((t) => t.fontSize ?? Infinity));
+  if (texts.filter((t) => (t.fontWeight ?? 400) >= 600 || (t.fontSize ?? 0) > smallest).length !== 1) return null;
+  const byLevel = new Map();
+  for (const h of headings) if (h?.level) byLevel.set(h.level, [...(byLevel.get(h.level) ?? []), h.text]);
+  const [level, list] = [...byLevel].sort((a, b) => b[1].length - a[1].length)[0] ?? [];
+  return list?.length > 1 ? { level, headings: list } : null;
+}
+
 // The image floor of one section, at its base width: each image size of the root (less the waived) needs a width
 // entry at that width on an image node of that size, so a page that renders the image smaller fails geometry.
 // → { covered, total, excused } over sizes, as floorOf counts styles.
@@ -367,7 +383,8 @@ function validatePixel(slot, pixel, problems) {
 
 // waiverBudget: the share of the floor (percent, 0–100) waivers may excuse, WAIVER_BUDGET_PCT unless raised. → also budget:
 // { limitPct, required, excused, mobileRequired, mobileExcused }.
-export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAIVER_BUDGET_PCT }) {
+// model (content-model.json, optional) adds the capacity check: a slot's headings against its root's titles.
+export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAIVER_BUDGET_PCT, model = null }) {
   const problems = [];
   const sections = {};
   const coverage = {};
@@ -520,6 +537,8 @@ export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAI
         }
       }
     }
+    const over = capacityOf(model?.sections?.find((m) => m.slot === slot)?.headings, rootBox(roots[width]), [...waivedIds, ...absentIds]);
+    if (over) problems.push(`${slot}: holds ${over.headings.length} ${over.level} headings (${over.headings.map((h) => `"${h}"`).join(', ')}) but its Figma root ${roots[width]} (${rootBox(roots[width]).name}) has one title: split the slot into atomic slots, one module each (mapping-brief.md § Slot splitting), or map it to a module that repeats`);
     const { excused, ...styles } = floorOf({ slot, roots, rootBox, type, waivedIds, absentIds, enforce: !skipped, problems, baseWidth: String(width), hint });
     budget.required += styles.total;
     budget.excused += skipped ? styles.total : excused;

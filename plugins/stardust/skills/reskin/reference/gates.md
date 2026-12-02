@@ -452,6 +452,14 @@ A miss is exit 2, every one listed, in `floor-problems.txt` too (the error's
 last line, for `run-bg wait`). A `boxes` TEXT line prints the colour and
 letter spacing a style is keyed by.
 
+**Capacity.** A root with exactly one title (a text of weight 600 or more,
+or larger than the root's smallest text) holds one module instance. A slot
+whose content model has two or more headings at one level, mapped to such a
+root, is a floor problem: split it into atomic slots
+(`mapping-brief.md` § Slot splitting) or map it to a module that repeats.
+Absent and waived texts are not counted; a split sub-slot with no model
+entry passes.
+
 **Chrome.** A `chrome` row of `mapping.md` that names an included module
 (the page's header or footer drawn from the kit's Header / Footer component)
 is joined like a section: its part comes from the slot id, then the module
@@ -544,7 +552,7 @@ fetches `.plain.html` without a browser.
 | `content` A1 | blocks; advisory while the delta file says `"blocking": false` (dom-equality and slot-coverage only) | `dom-equality` and `slot-coverage` on the preview, through `--deltas`; `page-sanity --checks tables,footnotes,split,accordion,tabs` at 1440 | all three exit 0; unused deltas warn |
 | `tokens` A2 | blocks | `donor-probe`: body, heading and button tokens, section padding (Figma measures it per module instead), and every `:root` token | exact; unserved first font family fails on Figma pages; sections ±16px; container width is `parity`'s cap row |
 | `parity` A3 | blocks | at 1440 and 360 the preview against the reskin page (replica's instruments); at 1440 also `chrome-parity` and `cap-probe` | pixels ≤ 10% and Δh ≤ 5% of the reskin page's height; per section (`section[data-slot]` paired in order with non-empty `main > .section`) the worst Δh ≤ 10% of its height, n/a when the counts differ; a header or footer the reskin page lacks left out of the preview's capture; on a `--sandbox` preview a header or footer `mapping.md` maps no chrome row to is the boilerplate's own: hidden on both sides, its crop n/a and recorded (`parity.json` `ignored`); header and footer crops ≤ 2%; caps ±20px, a missing cap fails; `chrome-parity` advisory |
-| `sanity` A4 | **hard**: no delta file or residual waives it | at 1440 and 360 overflow, decoration, images, page errors; at 1440 `clip-probe` and `content-presence` | overflow ≤ 4px; every `data-section-status` and `data-block-status` `loaded`; broken images 0; page errors 0; `clip-probe` 0; HIDDEN + MISSING 0; a page answering HTTP 400 or more is no verdict (exit 124), never a pass |
+| `sanity` A4 | **hard**: no delta file or residual waives it | at 1440 and 360 overflow, decoration, images, page errors; at 1440 `clip-probe`, `content-presence` and, with `palette.tableStripeBg`, table stripes | overflow ≤ 4px; every `data-section-status` and `data-block-status` `loaded`; broken images 0; page errors 0; `clip-probe` 0; HIDDEN + MISSING 0; table stripes 0 rows off (even body rows have the stripe, odd rows not); a page answering HTTP 400 or more is no verdict (exit 124), never a pass |
 | `inherited` A5 | blocks | `.plain.html`, `ai-readability`, `qa-gate` (with `eds-schema/<slug>.json` and `design.json`) | `.plain.html` 200, one `<h1>`, no `about:error`, no `/img/` src, a top-level `<div>`; `ai-readability` ≥ 98; `qa-gate` exit 0 on the inputs there are, a missing one (`eds-schema/<slug>.json`, `design.json`) being a FAIL row `incomplete: no …`, never `n/a`; `block css` (reskin's own `deployed/block-css.mjs` over the project's `blocks/`, header and footer left out): 0 problems — no literal `font-weight` (a `var(--type-<role>-font-weight)` token passes) and every selector inside its block (`.<name>`, `.<name>-wrapper` or `.<name>-container`), each problem named `blocks/<n>/<n>.css:<line>`. `localize-links --check`, `davids-model-lint` and `block-roundtrip --ew` ran in `deploy`'s loop: "by deploy", not in the verdict |
 | figma B | as (d) | `figma-gate all --target preview`, when `figma-checks/<slug>.json` exists | as (d) |
 
