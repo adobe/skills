@@ -24,7 +24,11 @@
  *            an explicit --paths entry (root-relative, comma-separated) must exist — and write
  *            the manifest, sorted by path:
  *            { "frozenAt": <ISO>, "root": <--root>, "paths": [...], "files": { <path>: <sha256> } }
- *            Prints `frozen N files → <out>`. --paths-if-present keeps the listed entries that
+ *            Prints `frozen N files → <out>`. Refuses (exit 1, nothing written) when the project has
+ *            design/tokens/tokens.json but no styles/tokens.css: the lifted :root has not become the tokens
+ *            yet (replica preserve-direction § Tokens from the lifted CSS; `design-tokens.mjs check` exit 0
+ *            first).
+ *            --paths-if-present keeps the listed entries that
  *            exist (one `skipped missing <path>` line each on stderr; none existing is a usage
  *            error) — a set that differs by project, such as a design spec — and records the
  *            others as `absent[]`: one that exists at `check` time reads `added <path>`. --from re-hashes the
@@ -47,7 +51,7 @@
  * file + rename, so a crash mid-write leaves the previous manifest intact.
  * A manifest read by --from or `check` must name only root-relative paths (paths[], absent[] and the files keys:
  * no absolute path, no `..` segment); anything else is a usage error before the filesystem is touched.
- * Exit codes: 0 ok · 1 check found a change · 2 usage OR a filesystem error while hashing
+ * Exit codes: 0 ok · 1 check found a change, or freeze refused · 2 usage OR a filesystem error while hashing
  * (EACCES, ENOENT on a path that vanished mid-walk, ELOOP …; one line on stderr naming the path)
  * — exit 1 always means "changed", never a crash. --help / -h prints this usage and touches no file.
  */
@@ -180,6 +184,10 @@ const rootDir = (root) => {
 
 export function freeze({ root, out, paths, pathsIfPresent, from }) {
   const rootAbs = rootDir(root);
+  if (existsSync(join(rootAbs, 'design/tokens/tokens.json')) && !existsSync(join(rootAbs, 'styles/tokens.css'))) {
+    console.error('foundation-freeze: not frozen — design/tokens exists but styles/tokens.css does not. Move the lifted :root into the tokens first (design-tokens.mjs from-css styles/styles.css --out design/tokens --force, then css; delete the :root blocks from styles.css; design-tokens.mjs check exit 0)');
+    return 1;
+  }
   let list; let absent = [];
   if (paths) list = frozenEntries(rootAbs, paths);
   else if (pathsIfPresent) list = frozenEntries(rootAbs, pathsIfPresent, { ifPresent: true, flag: '--paths-if-present', absent });

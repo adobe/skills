@@ -1,3 +1,18 @@
+# [1.6.0](https://github.com/adobe/skills/compare/rollout-v1.5.0...rollout-v1.6.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** site index and site guide for migrated sites ([#863](https://github.com/adobe/skills/issues/863)) ([f09790a](https://github.com/adobe/skills/commit/f09790a6e7aa89d0ca400fe25cb4f1545f8d319e))
+
+# [1.5.0](https://github.com/adobe/skills/compare/rollout-v1.4.1...rollout-v1.5.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** reskin hands off to migrate — renderer, canon bridge, chrome hardening (M3) ([#531](https://github.com/adobe/skills/issues/531)) ([80f3eb8](https://github.com/adobe/skills/commit/80f3eb8c09d4c99d7b0d47cd72f45f8a2c013563)), closes [#744](https://github.com/adobe/skills/issues/744) [#464](https://github.com/adobe/skills/issues/464)
+* **stardust:** the skills write and read a design/ folder instead of DESIGN.json ([#856](https://github.com/adobe/skills/issues/856)) ([3c3abe8](https://github.com/adobe/skills/commit/3c3abe807421234fd5b6d61ae7cdb7be01e0807b))
+
 ## [1.4.1](https://github.com/adobe/skills/compare/rollout-v1.4.0...rollout-v1.4.1) (2026-11-21)
 
 

@@ -93,7 +93,7 @@ The brand font must NOT render at first paint — and under vanilla EDS it can't
 body { font-family: var(--body-font-family); }
 ```
 
-Every font stack that names the brand face MUST name its `-fallback` face second — the fallback does nothing from `:root` alone; it works per-stack.
+Every font stack that names the brand face MUST name its `-fallback` face second (in the font token's value, so the generated `tokens.css` carries it) — the fallback does nothing from `:root` alone; it works per-stack.
 
 **Keep the `body { display: none }` / `body.appear` gate — it belongs to the runtime, not the foundation (#40).** `loadEager()` adds `appear` right after `decorateMain()`, so on any real page (and any harness that loads the real `scripts/scripts.js`) the gate is satisfied before first paint. A blank OFF-pipeline render means the runtime never booted — the harness didn't load `scripts.js`, or it threw — fix the harness, never remove the gate. (The `qa-gate` runtime-booted check + the deployed computed-style guard are the backstops for a blank render.)
 

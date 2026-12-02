@@ -108,8 +108,8 @@
  * TIMER HOLD: on by default at 2000 ms (--help § Timer hold; gate.sh's rule) — a reference frozen without it is frozen
  * again once, under the settings it recorded plus the hold. One
  * frozen without recorded flags is reused: `reference: reused — settings not recorded`. No round is recorded for a freeze.
- * WIDE (--wide): the same rows at a wide width — DESIGN.json's extensions.breakpoints.probeWidth (--design, default
- * DESIGN.json), else 2560 — written to `gates/wide-<w>/summary.{json,md}`: a REPORT, exit 0 whatever the rows say,
+ * WIDE (--wide): the same rows at a wide width — the sizing model's probeWidth (--sizing, default
+ * stardust/replica/sizing.json; none there is an error, exit 1, unless --width names the width) — written to `gates/wide-<w>/summary.{json,md}`: a REPORT, exit 0 whatever the rows say,
  * its calibration line counting the pages over the threshold; no round is recorded, no content probe runs, and no
  * reader takes it for a delivery table. It composes with --skip-existing, --only, --eds-host and the overlay flags
  * (its own page dirs and references, at the wide width). When a page is over the threshold (aligned %) or off in
@@ -181,7 +181,7 @@ import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInven
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const { siblingPath } = await import(CONTRACTS.href);
+const { SIZING_FILE, SizingError, readSizing, siblingPath } = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
 export const BATCH = 25;
@@ -262,14 +262,14 @@ Usage: node gate-all.mjs [options]   (from the project root)
   --content-dir <dir>       content — the delivered content tree (a page's file there is part of its reuse key)
   --out <dir>               stardust/replica/gates/all-<width>
   --width <px>              1440
-  --wide                    REPORT at a wide width (DESIGN.json's extensions.breakpoints.probeWidth, else 2560; an
+  --wide                    REPORT at a wide width (the sizing model's probeWidth; no model is an error, exit 1; an
                             explicit --width wins) → gates/wide-<w>/summary.{json,md}: same rows, exit 0 whatever
                             they say, the pages over the threshold counted; no content probe, no round recorded —
                             a report, not a delivery criterion. Composes with --skip-existing, --only, --eds-host and
                             the overlay flags. Pages over the threshold or off in height (--height-tol) are named on
                             one line after the table — "wide <w>px: N page(s) over <t>% or off in height — <slug>
                             <pct>% Δh <px>px, …" — and in summary.json (totals.overThreshold, totals.heightOff, wide)
-  --design <file>           DESIGN.json (--wide reads its probeWidth)
+  --sizing <file>           stardust/replica/sizing.json (--wide reads its probeWidth; cap-probe --write-sizing writes it)
   --only <slug,…>           subset → runs/<ts>-<slug>.json (summary.* untouched)
   --skip-existing           reuse captures in the page dir (a stitch with no fixedLayers in its capture record —
                             taken before fixed layers were captured once — is retaken, as is such a cached live.png),
@@ -413,7 +413,7 @@ export const refHold = (b) => Number(b && b.flags && b.flags.holdTimers) || Numb
 export function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
-  const o = { stage: 'published', protoBase: null, state: 'stardust/state.json', out: null, width: 1440, only: null, skip: false, recaptureEds: false, recaptureOrigin: false, edsHost: null, blocked: null, tryBlocked: false, crawlShots: 'stardust/current/assets/screenshots', oc: 2, ec: 4, pc: 2, maxBrowsers: null, maxBrowsersFrom: 'default', threshold: 10, heightTol: 0.05, clipMax: 0, unitTol: 4, clip: true, content: true, units: null, compareOnly: false, warmup: null, vh: null, coverage: 'stardust/rollout/coverage/pages.json', contentDir: 'content', consent: null, dismiss: null, noDismiss: false, locale: 'en-US', offsetMax: null, liveOrigin: process.env.GATE_REFERENCE === 'live', holdTimers: HOLD_DEFAULT, holdGiven: false, wide: false, design: 'DESIGN.json', sample: null, prune: false, preflight: true };
+  const o = { stage: 'published', protoBase: null, state: 'stardust/state.json', out: null, width: 1440, only: null, skip: false, recaptureEds: false, recaptureOrigin: false, edsHost: null, blocked: null, tryBlocked: false, crawlShots: 'stardust/current/assets/screenshots', oc: 2, ec: 4, pc: 2, maxBrowsers: null, maxBrowsersFrom: 'default', threshold: 10, heightTol: 0.05, clipMax: 0, unitTol: 4, clip: true, content: true, units: null, compareOnly: false, warmup: null, vh: null, coverage: 'stardust/rollout/coverage/pages.json', contentDir: 'content', consent: null, dismiss: null, noDismiss: false, locale: 'en-US', offsetMax: null, liveOrigin: process.env.GATE_REFERENCE === 'live', holdTimers: HOLD_DEFAULT, holdGiven: false, wide: false, sizing: SIZING_FILE, sample: null, prune: false, preflight: true };
   // the timer hold: the default, then GATE_HOLD_TIMERS, then the flags (holdGiven: the variable or a flag named it)
   const env = envHold(process.env.GATE_HOLD_TIMERS); if (env !== undefined) { o.holdTimers = env; o.holdGiven = true; }
   let holdOn = false; let holdOff = false; let holdMin = null;
@@ -435,7 +435,8 @@ export function parseArgs(argv) {
     else if (a === '--max-browsers') maxFlag = need(a, v());
     else if (a === '--offset-max') { o.offsetMax = Number(need(a, v())); if (!(Number.isFinite(o.offsetMax) && o.offsetMax >= 0)) { console.error(`--offset-max needs a number of px\n\n${HELP}`); process.exit(1); } }
     else if (a === '--deadline-hint') o.deadlineHint = true;
-    else if (a === '--live-origin') o.liveOrigin = true; else if (a === '--wide') o.wide = true; else if (a === '--design') o.design = need(a, v());
+    else if (a === '--live-origin') o.liveOrigin = true; else if (a === '--wide') o.wide = true; else if (a === '--sizing') o.sizing = need(a, v());
+    else if (a === '--design') { console.error(`gate-all: --design is gone: the sizing model moved out of DESIGN.json to ${SIZING_FILE} — use --sizing <file>`); process.exit(1); }
     else if (a === '--sample') { o.sample = Number(need(a, v())); if (!(Number.isInteger(o.sample) && o.sample >= 1)) { console.error(`--sample needs a whole number of pages, at least 1\n\n${HELP}`); process.exit(1); } }
     else if (a === '--prune-captures') o.prune = true; else if (a === '--no-preflight') o.preflight = false;
     else if (a === '--hold-timers') holdOn = true; else if (a === '--no-hold-timers') holdOff = true; else if (a === '--hold-min') holdMin = Number(need(a, v()));
@@ -452,15 +453,15 @@ export function parseArgs(argv) {
   if (o.sample && (o.stage === 'prototype' || o.wide || o.compareOnly || !o.only)) { console.error('gate-all: --sample picks, among a delivery unit\'s pages (--only <its slugs>), the ones it gates now — the published stage, capturing (not without --only, nor with --stage prototype, --wide or --compare-only)'); process.exit(1); }
   if (o.stage === 'prototype' && o.content) o.content = false; // content-diff already reconciles the prototype's text
   // --wide: a report table at the derived probe width — its own dir, no content probe (the base width measured it).
-  if (o.wide) { if (!widthGiven) o.width = wideWidth(o.design); o.content = false; }
+  if (o.wide) {
+    if (!widthGiven) { try { o.width = wideWidth(o.sizing); } catch (e) { if (!(e instanceof SizingError)) throw e; console.error(`gate-all: --wide: ${e.message}`); process.exit(1); } }
+    o.content = false;
+  }
   if (!o.out) o.out = `stardust/replica/gates/${o.wide ? 'wide' : o.stage === 'prototype' ? 'prototypes' : 'all'}-${o.width}`;
   return o;
 }
-/** The wide report's width: DESIGN.json's extensions.breakpoints.probeWidth (cap-probe's derived width), else 2560. */
-export const WIDE_DEFAULT = 2560;
-export function wideWidth(designFile = 'DESIGN.json') {
-  try { const w = JSON.parse(readFileSync(designFile, 'utf8')).extensions.breakpoints.probeWidth; return Number.isInteger(w) && w > 0 ? w : WIDE_DEFAULT; } catch { return WIDE_DEFAULT; }
-}
+/** The wide report's width: the sizing model's probeWidth (cap-probe's derived width). No model → SizingError. */
+export const wideWidth = (file = SIZING_FILE) => readSizing(file).probeWidth;
 /**
  * The wide report's flagged rows: over the threshold (aligned %, the report's own count) or off in height (measured,
  * |Δh| over the height tolerance) → [{ slug, pct, heightDelta, overThreshold, heightOff }], worst first.

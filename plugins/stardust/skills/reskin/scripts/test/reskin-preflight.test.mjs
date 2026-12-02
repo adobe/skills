@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // skills/reskin/scripts/test/reskin-preflight.test.mjs — reskin → migrate readiness. Pure part: a ready
-// project passes, each FAIL check trips on its own (flow, archetype per type, canon :root, canon tokens, donor DESIGN,
+// project passes, each FAIL check trips on its own (flow, archetype per type, canon :root, canon tokens, donor design/,
 // canon record drift, direction, dispositions), stale / untyped / awaiting rows only warn. CLI part:
 // --help before any I/O, exit 2 on usage errors, exit 0 / 1 on a temp project. Run: node <this file>.
 import assert from 'node:assert/strict';
@@ -28,7 +28,8 @@ function project(over = {}) {
     'stardust/state.json': JSON.stringify({ flow: 'reskin', pages: [{ slug: 'login', type: 'form', status: 'approved' }, { slug: 'registration', type: 'form', status: 'extracted' }] }),
     'stardust/canon/canon.css': CSS,
     'stardust/canon/header.html': HEADER,
-    'DESIGN.json': JSON.stringify({ source: { kind: 'donor' }, extensions: { canon: { files: { css: { path: 'stardust/canon/canon.css', sha: sha(CSS) }, header: { path: 'stardust/canon/header.html', sha: sha(HEADER) } } } } }),
+    'design/DESIGN.md': '---\nname: Donor\n---\n',
+    'stardust/migration.json': JSON.stringify({ canon: { generatedBy: 'stardust:reskin/canon-from-reskin', files: { css: { path: 'stardust/canon/canon.css', sha: sha(CSS) }, header: { path: 'stardust/canon/header.html', sha: sha(HEADER) } } } }),
     'stardust/direction.md': '# Direction\n\n## Active\n\nDonor reskin.\n',
     'stardust/dynamic-features.md': DYN,
     'stardust/reskin/ledger.json': LEDGER,
@@ -67,9 +68,9 @@ check('canon-tokens: a var read without a fallback and defined nowhere fails and
 .site-main .inset > .container { padding: 0 var(--band-inset); }
 .site-main .hero { margin: var(--hero-m); }`;
   const mod = '<section class="hero" style="color: red; --hero-m: 2px" data-module="M1"></section>';
-  const d = JSON.parse(project()('DESIGN.json'));
-  d.extensions.modules = [{ id: 'M1', canonicalRendering: { path: 'stardust/canon/modules/M1.html', sha: 'x' } }];
-  const res = preflight(project({ 'stardust/canon/canon.css': css, 'DESIGN.json': JSON.stringify(d), 'stardust/canon/modules/M1.html': mod }));
+  const d = JSON.parse(project()('stardust/migration.json'));
+  d.modules = [{ id: 'M1', canonicalRendering: { path: 'stardust/canon/modules/M1.html', sha: 'x' } }];
+  const res = preflight(project({ 'stardust/canon/canon.css': css, 'stardust/migration.json': JSON.stringify(d), 'stardust/canon/modules/M1.html': mod }));
   assert.deepEqual(levels(res, 'canon-tokens'), ['fail', 'warn']);
   const [f, w] = res.filter((r) => r.check === 'canon-tokens');
   assert.match(f.detail, /2 custom properties defined nowhere, without a fallback: --palette-accent, --type-body-font-size/);
@@ -80,9 +81,10 @@ check('canon-tokens: a canon.css from two merged :root blocks (stream-render sha
   const css = ':root {\n  --max-width: 1140px;\n  --palette-accent: #c00;\n}\n.container { max-width: var(--max-width); }\n.link { color: var(--palette-accent); }\n';
   assert.deepEqual(levels(preflight(project({ 'stardust/canon/canon.css': css })), 'canon-tokens'), ['ok']);
 });
-check('DESIGN.json not donor-sourced fails', () => {
-  const d = JSON.parse(project()('DESIGN.json')); d.source.kind = 'direction';
-  assert.ok(fails(preflight(project({ 'DESIGN.json': JSON.stringify(d) }))).includes('design'));
+check('a design/ or canon the bridge did not write fails', () => {
+  const d = JSON.parse(project()('stardust/migration.json')); d.canon.generatedBy = 'stardust:prototype';
+  assert.ok(fails(preflight(project({ 'stardust/migration.json': JSON.stringify(d) }))).includes('design'));
+  assert.ok(fails(preflight(project({ 'design/DESIGN.md': null }))).includes('design'));
 });
 check('a canon file edited after the bridge fails canon-record', () => {
   assert.deepEqual(levels(preflight(project({ 'stardust/canon/header.html': '<header>edited</header>' })), 'canon-record'), ['fail']);
@@ -100,10 +102,10 @@ check('stale and untyped pages warn but do not fail', () => {
   assert.match(res.find((r) => r.check === 'stale').detail, /login: canon changed/);
 });
 check('a mapped module with no canon skeleton fails canon-modules; untyped pages are ignored', () => {
-  const d = JSON.parse(project()('DESIGN.json'));
-  d.extensions.modules = [{ id: 'M1', canonicalRendering: { path: 'stardust/canon/modules/M1.html', sha: 'x' } }, { id: 'M2', canonicalRendering: null }];
+  const d = JSON.parse(project()('stardust/migration.json'));
+  d.modules = [{ id: 'M1', canonicalRendering: { path: 'stardust/canon/modules/M1.html', sha: 'x' } }, { id: 'M2', canonicalRendering: null }];
   const mapping = JSON.stringify({ pages: { login: { slots: { s01: { module: 'M1' }, s02: { module: 'M2' } } }, misc: { slots: { s01: { module: 'M7' } } } } });
-  const base = { 'DESIGN.json': JSON.stringify(d), 'stardust/reskin/mapping.json': mapping, 'stardust/canon/modules/M1.html': '<section data-module="M1"></section>' };
+  const base = { 'stardust/migration.json': JSON.stringify(d), 'stardust/reskin/mapping.json': mapping, 'stardust/canon/modules/M1.html': '<section data-module="M1"></section>' };
   const r = preflight(project(base)).find((x) => x.check === 'canon-modules');
   assert.equal(r.level, 'fail'); assert.match(r.detail, /M2 \(login\)/); assert.doesNotMatch(r.detail, /M1|M7/);
   const okMap = JSON.stringify({ pages: { login: { slots: { s01: { module: 'M1' } } } } });
@@ -196,7 +198,7 @@ check('usage errors exit 2', () => {
 check('CLI exits 0 on a ready project and 1 after breaking it', () => {
   const root = mkdtempSync(join(tmpdir(), 'rp-'));
   const read = project();
-  for (const rel of ['stardust/state.json', 'stardust/canon/canon.css', 'stardust/canon/header.html', 'DESIGN.json', 'stardust/direction.md', 'stardust/dynamic-features.md', 'stardust/reskin/ledger.json']) {
+  for (const rel of ['stardust/state.json', 'stardust/canon/canon.css', 'stardust/canon/header.html', 'design/DESIGN.md', 'stardust/migration.json', 'stardust/direction.md', 'stardust/dynamic-features.md', 'stardust/reskin/ledger.json']) {
     mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), read(rel));
   }
   const ok = run(['--root', root, '--json']);

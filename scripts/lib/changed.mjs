@@ -86,12 +86,13 @@ export function touched(changedFiles, dirs) {
   return found;
 }
 
+// The web CLI has no SKILL.md, but it has a release of its own.
+export const WEB_CLI = 'plugins/web/cli';
+
 // What a push releases: the touched skills, and the web CLI when one of its files changed.
-// The CLI has no SKILL.md, but it has a release of its own.
 export function releaseDirs(changedFiles, dirs) {
   const found = touched(changedFiles, dirs);
-  const cli = 'plugins/web/cli';
-  if (changedFiles.some((file) => file.startsWith(`${cli}/`)) && !found.includes(cli)) found.push(cli);
+  if (changedFiles.some((file) => file.startsWith(`${WEB_CLI}/`)) && !found.includes(WEB_CLI)) found.push(WEB_CLI);
   return found;
 }
 

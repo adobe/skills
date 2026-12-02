@@ -5,7 +5,7 @@
  *
  * Usage: node stardust/scripts/rollout/done-check.mjs [--out stardust/rollout] [--ledger stardust/status.jsonl]
  *          [--live-host <host> | --offline] [--chrome stardust/chrome] [--state stardust/state.json]
- *          [--gates stardust/replica/gates] [--track <name>] [--json]
+ *          [--gates stardust/replica/gates] [--site-index stardust/site-index.json] [--track <name>] [--json]
  *   --out        rollout dir (default stardust/rollout): coverage/pages.json, optimize/findings.json, rollout.json
  *   --ledger     run-status ledger (default stardust/status.jsonl)
  *   --live-host  aem.live host or origin the delivered pages must answer 200 on (default rollout.json site.liveHost)
@@ -39,6 +39,8 @@
  *                                  stopped or failed), was published to another org/site than rollout.json site.da,
  *                                  or is stale — delivered pages it never read, or pages re-delivered (deployedAt)
  *                                  after it ran (lib.mjs libraryGap)
+ *   site_index_missing[:stale]     pages were delivered but site-index.mjs has not indexed them
+ *                                  (stardust/site-index.json), or it ran before the last page was (re-)delivered
  *   rollout_incomplete             the last stardust:rollout I-dashboard ledger line (of --track, when given) is not
  *                                  an `end`
  *
@@ -114,8 +116,21 @@ export function headerGap({ flow = null, contract = null, parity = null, liveHos
 }
 
 /** `library` is the library gap (lib.mjs libraryGap) or null; it counts only once a page is delivered. */
+/**
+ * The site index's gap: null when nothing was delivered or site-index.json was written after the last delivery.
+ * `index` = the parsed stardust/site-index.json (null when absent).
+ */
+export function siteIndexGap(index, pages = []) {
+  const delivered = pages.filter((p) => DELIVERED.has(statusOf(p)));
+  if (!delivered.length) return null;
+  if (!index) return 'site_index_missing';
+  const at = Date.parse(index._provenance && index._provenance.writtenAt);
+  const last = Math.max(...delivered.map((p) => Date.parse((p.delivery && (p.delivery.verifiedAt || p.delivery.deployedAt)) || 0) || 0));
+  return Number.isFinite(at) && at >= last ? null : 'site_index_missing:stale — re-run site-index.mjs';
+}
+
 /** `sourceUrl404` is the list of source URL forms the live host does not answer (probeSourceForms), or null when not probed. */
-export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, header = null, library = null, track = null }) {
+export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, header = null, library = null, siteIndex = null, track = null }) {
   const gaps = [];
   const unfinished = pages.filter((p) => UNFINISHED.has(statusOf(p)));
   if (unfinished.length) gaps.push(`pages_unfinished:${unfinished.length}`);
@@ -127,6 +142,7 @@ export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive 
   if (p1.length) gaps.push(`open_p1:${p1.length}`);
   if (header) gaps.push(header);
   if (library && deliveredPaths(pages).length) gaps.push(library);
+  if (siteIndex) gaps.push(siteIndex);
   if (!rolloutEnded(ledgerLines, track)) gaps.push('rollout_incomplete');
   return { complete: gaps.length === 0, gaps, liveChecked: notLive !== null };
 }
@@ -269,7 +285,8 @@ async function main() {
   // the coverage `path`s da-library recorded (it reads the same rows), not the probed public URLs, with when each was delivered
   const delivered = pages.filter((p) => DELIVERED.has(statusOf(p)) && p.path).map((p) => ({ path: p.path, deployedAt: p.delivery && p.delivery.deployedAt }));
   const library = libraryGap(readJSON(libraryMarkerPath(OUT)), { da: (config.site && config.site.da) || {}, delivered });
-  const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, header, library, track: TRACK });
+  const siteIndex = siteIndexGap(readJSON(arg('site-index', 'stardust/site-index.json')), pages);
+  const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, header, library, siteIndex, track: TRACK });
   const GATES = arg('gates', 'stardust/replica/gates');
   const advisories = [...wideAdvisories(readWideTables(GATES)), ...unitsAdvisories(readGateTables(GATES))];
 

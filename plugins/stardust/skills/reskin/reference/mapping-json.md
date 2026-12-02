@@ -47,7 +47,7 @@ the EDS block `donor-modules.md` records for it — `deploy` Step 2
 ([`../../deploy/SKILL.md` § 2](../../deploy/SKILL.md#2-decide-names--reuse--lock-before-writing-any-code)) applied by `scripts/figma/eds-map.mjs`: Q&A → `accordion`, Teaser →
 `cards` (variant `teaser`), Button → default content (no block), Chips → `chips` — else its id lower-cased
 (`M4` → `m4`). Several modules on one block are its variants; set an entry only to override Step 2's
-choice. `canon-from-reskin` records the result per module in `DESIGN.json` `extensions.modules[].eds`. Not
+choice. `canon-from-reskin` records the result per module in `stardust/migration.json` `modules[].eds`. Not
 read by the renderer.
 
 ## `pages.<slug>`

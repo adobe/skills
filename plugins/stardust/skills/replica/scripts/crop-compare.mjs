@@ -19,7 +19,7 @@
  *                     doc-height delta (default: --y). A ±1px offset delta
  *                     otherwise contaminates a footer crop with a false
  *                     full-band diff — align each side to ITS band first.
- *     --out <path>    diff PNG                               (default crop-diff.png)
+ *     --out <path>    diff PNG              (default stardust/.work/crop-diff.png — never the project root, which is served)
  *     --threshold <pct>  pass bar; exit 2 above it           (default 2)
  *     --pm-threshold <n> pixelmatch per-pixel color threshold (default 0.1)
  *     --json          machine-readable summary on stdout
@@ -45,6 +45,7 @@
  * threshold (gate FAIL).
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { PNG } from 'pngjs';
 import pixelmatch from 'pixelmatch';
 import { readFileSync } from 'node:fs';
@@ -72,7 +73,7 @@ const [fileA, fileB] = positional;
 const y0 = Number(arg('y', 0));
 const h = Number(arg('height', NaN));
 const y1 = Number(arg('y-b', y0));
-const out = arg('out', 'crop-diff.png');
+const out = arg('out', 'stardust/.work/crop-diff.png');
 const bar = Number(arg('threshold', 2));
 const pmThreshold = Number(arg('pm-threshold', 0.1));
 const asJson = process.argv.includes('--json');
@@ -113,6 +114,7 @@ const ca = crop(A, y0);
 const cb = crop(B, y1);
 const diff = new PNG({ width: w, height: h });
 const n = pixelmatch(ca.data, cb.data, diff.data, w, h, { threshold: pmThreshold });
+fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, PNG.sync.write(diff));
 if (strip) {
   const cols = C ? [ca, cb, crop(C, y2)] : [ca, cb];

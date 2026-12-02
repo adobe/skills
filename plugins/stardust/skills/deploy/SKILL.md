@@ -4,7 +4,7 @@ description: Convert per-page styled HTML prototypes (stardust under stardust/pr
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
-  version: "1.5.0"
+  version: "1.8.0"
 ---
 
 # stardust:deploy — prototypes → EDS/AEM
@@ -62,7 +62,7 @@ For a typical 5–10 page site:
 - **One EDS content page per prototype page.** Same number of pages.
 - **Nav + footer documents** at `content/nav.html` and `content/footer.html` — authored content, deployed and published like any page, fetched by the stock `header`/`footer` blocks (D12: chrome is the canonical fragment use case).
 - **Per-site `blocks/header` + `blocks/footer` CSS/JS** reproducing the prototype's chrome (see Step 6).
-- **Updated `styles/styles.css`** with brand tokens lifted from the prototype's `:root`, a reset, the EDS section scaffold, a global button system (see "Lean on EDS button conventions" below), and the styles for the few section-metadata `style` values default-content sections use. Nothing more.
+- **`styles/tokens.css`** generated from `design/tokens`, and an updated **`styles/styles.css`** with a reset, the EDS section scaffold, a global button system (see "Lean on EDS button conventions" below), and the styles for the few section-metadata `style` values default-content sections use. Nothing more.
 - **No shared utility modules.** No wave systems. No motion library. The prototype already encodes these per-section; keep them inside the owning block. Section-metadata `style` values stay a SMALL closed set (`dark`, `tinted`, …) used only by default-content sections — blocks keep painting their own sections.
 
 ## The ENCODE contract — what well-authored content looks like
@@ -129,7 +129,7 @@ Read `skills/deploy/reference/checklist.md` in full before you act on this secti
 
 ## When you finish
 
-First page of a site, or a new block or variant: publish the DA library (`../rollout/SKILL.md` § Phase D, #160). Update `stardust/eds-conversion-log.md` (or create one) with: final block inventory, decisions locked, anti-patterns avoided this run, anything site-specific the next person should know. The log is the running history of "why does this look the way it does."
+Refresh the site index: `node stardust/scripts/rollout/site-index.mjs`. First page of a site, or a new block or variant: publish the DA library (`../rollout/SKILL.md` § Phase D, #160). Update `stardust/eds-conversion-log.md` (or create one) with: final block inventory, decisions locked, anti-patterns avoided this run, anything site-specific the next person should know. The log is the running history of "why does this look the way it does."
 
 ## References
 

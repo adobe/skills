@@ -47,18 +47,19 @@ When `--add-variant <name>` is passed:
 6. **Run Phase 4 against the new variant only.** Derive the
    variant's system-level deviations (font-weight changes,
    surface-color additions, motif amplifications, etc.) and
-   write:
-   - `DESIGN-<name>.md` — Stitch frontmatter + 6 canonical
-     sections, **inheriting** every token that doesn't change
-     for this variant.
-   - `DESIGN-<name>.json` — sidecar with extensions
-     (`divergence`, `componentStyle`, `voice`, `iaPriorities`).
-   When variant A has been written as the unsuffixed
-   `DESIGN.{md,json}` (single-variant flow), upgrade A's files
-   to the suffixed form (`DESIGN-A.{md,json}`) and **leave the
-   unsuffixed files in place as backward-compatible aliases
-   pointing at A** — `migrate` and `prototype` continue to
-   resolve the unsuffixed form to A.
+   write a new candidate folder per `SKILL.md` § Phase 4:
+   - `stardust/candidates/<name>/design/` — tokens first, copied
+     from the parent's folder and **inheriting** every token that
+     doesn't change for this variant; then the generated front
+     matter, the prose, the shared `PRODUCT.md`, `context.json`
+     and the checks.
+   - `stardust/candidates/<name>/direction.json` — `divergence`,
+     `iaPriorities`, `capOverrides`, `motion.register`.
+   When variant A exists only as the root `design/` (single-variant
+   flow), first copy it to `stardust/candidates/A/design/` and
+   `stardust/direction.json` to `stardust/candidates/A/direction.json`,
+   and **leave the root `design/` in place** — it stays the selected
+   target, so `migrate` and `prototype` keep resolving it to A.
 7. **Append a section to `direction.md`** under the existing
    Active section, titled `## Variant <name>`, recording: the
    variant's role (faithful / amplified-trait), the captured
@@ -74,7 +75,7 @@ When `--add-variant <name>` is passed:
    additive, not a re-direction. State.json gains a
    `direction.variants[].<name>` entry (per
    `state-machine.md`'s multi-variant additions) recording the
-   new variant's id and DESIGN files.
+   new variant's id and design folder.
 
 ### Variant parentage and inheritance chain
 
@@ -108,16 +109,16 @@ Record the chain in `direction.md`'s per-variant section as
 
 ### Per-field inheritance rules
 
-When writing `DESIGN-<name>.{md,json}`, fields fall into three
-categories:
+When writing `stardust/candidates/<name>/design/`, fields fall into
+three categories:
 
 | inherit-as-is | inherit-then-extend | variant-local |
 |---|---|---|
-| `colors` (palette) — Mode A pin | `componentStyle` — base treatment from A; variant adds variant-local component overrides keyed by `data-variant="<name>"` | `narrative.northStar` — per-variant thesis |
-| `typography` family / scale — Mode A pin | `extensions.divergence.brand_faithful_inversions[]` — A's list is the floor; variant may add inversions that follow from its amplified trait | `narrative.overview`, `narrative.keyCharacteristics` — written against the variant's role |
-| `rounded`, `spacing` — site-wide tokens | `extensions.iaPriorities[]` — same audit as A; cannot opt out under Mode A | `voice.examples.do/dont` — variant may amplify a captured voice register A didn't lean on |
-| `extensions.colorMeta`, `typographyMeta`, `breakpoints` | `narrative.rules[]` — A's house standards inherit; variant adds its own | `extensions.divergence.seed.anchors[]` — variant may add a captured trait as the anchor for its amplified-trait role |
-| `extensions.systemComponentRoles` (abstract roles) | | The variant-id stamp in `_provenance` |
+| `color.*` tokens (palette) — Mode A pin | `components.*` tokens — A's treatment; the variant overrides only what its role moves | DESIGN.md § Overview creative north star — per-variant thesis |
+| `font.*` / `typography.*` and the fixed type tokens (family / scale) — Mode A pin | `direction.json#divergence.brand_faithful_inversions[]` — A's list is the floor; variant may add inversions that follow from its amplified trait | § Overview prose and key characteristics — written against the variant's role |
+| `radius.*`, `spacing.*`, `section.*`, `max.width` — site-wide tokens | `direction.json#iaPriorities[]` — same audit as A; cannot opt out under Mode A | voice samples in § Do's and Don'ts — variant may amplify a captured voice register A didn't lean on |
+| token `$description`s and roles, `breakpoint.*` | house standards in § Do's and Don'ts — A's inherit; variant adds its own | `direction.json#divergence.seed.anchors[]` — variant may add a captured trait as the anchor for its amplified-trait role |
+| DESIGN.md § Components abstract roles | | The variant id in the DESIGN.md provenance comment |
 
 Variants **cannot**:
 
@@ -142,7 +143,7 @@ variant like B → B3):**
   density").
 - The parent's caps (motion-energy ≤ N, color-temperature within
   range, etc.) inherit. Cap overrides are permitted but must be
-  declared in the surface fork's DESIGN.json `extensions.capOverrides[]`
+  declared in the surface fork's `stardust/candidates/<id>/direction.json#capOverrides[]`
   with a one-sentence rationale citing a captured-source basis.
 - Structural fields (IA priority order, section sequence, layout
   strategy of major sections) inherit verbatim from the parent —
@@ -162,13 +163,13 @@ direct --add-variant B complete
 
 Variant role:         one captured trait amplified — editorial confidence
 Captured trait:       caption-band typography + named-driver portraits
-Inheritance:          palette, typography, rounded, spacing inherited from A
-Variant-local:        narrative.northStar, voice DOs (eyebrow voice expanded),
-                      componentStyle.heroOverlay (variant override)
+Inheritance:          colour, type, radius, spacing tokens inherited from A
+Variant-local:        north star, voice Do's (eyebrow voice expanded),
+                      components.hero-overlay tokens (variant override)
 IA-priority audit:    matches A — commercial-conversion + crisis-affordance preserved
 
 Wrote:
-  DESIGN-B.md, DESIGN-B.json (alongside DESIGN-A.{md,json})
+  stardust/candidates/B/design/, …/direction.json (beside A's)
   stardust/direction.md  (appended ## Variant B section)
 
 State:

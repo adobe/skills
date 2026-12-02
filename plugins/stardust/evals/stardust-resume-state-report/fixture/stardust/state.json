@@ -1,0 +1,74 @@
+{
+  "_provenance": {
+    "writtenBy": "stardust:direct",
+    "writtenAt": "2026-11-24T10:20:00Z",
+    "stardustVersion": "0.48.0"
+  },
+  "site": {
+    "originUrl": "http://localhost:8780",
+    "deployUrl": null,
+    "extractedAt": "2026-11-21T09:10:00Z",
+    "pageCap": 5,
+    "totalDiscovered": 3,
+    "crawled": 3
+  },
+  "direction": {
+    "resolvedAt": "2026-11-24T10:20:00Z",
+    "phrase": "warmer and more editorial, keep the structure",
+    "directionFile": "stardust/direction.md",
+    "iaFidelity": "verbatim"
+  },
+  "pages": [
+    {
+      "slug": "home",
+      "url": "http://localhost:8780/",
+      "title": "Fixture Store",
+      "type": null,
+      "status": "approved",
+      "history": [
+        { "status": "extracted", "at": "2026-11-21T09:10:00Z" },
+        { "status": "directed", "at": "2026-11-21T11:00:00Z" },
+        { "status": "prototyped", "at": "2026-11-22T15:30:00Z" },
+        { "status": "approved", "at": "2026-11-22T16:05:00Z" }
+      ],
+      "stale": false,
+      "staleReason": null,
+      "currentStatePath": "stardust/current/pages/home.json",
+      "prototypePath": "stardust/prototypes/home-proposed.html",
+      "migratedPath": null
+    },
+    {
+      "slug": "visit",
+      "url": "http://localhost:8780/visit/",
+      "title": "Visit the Fixture Store",
+      "type": null,
+      "status": "prototyped",
+      "history": [
+        { "status": "extracted", "at": "2026-11-21T09:10:00Z" },
+        { "status": "directed", "at": "2026-11-21T11:00:00Z" },
+        { "status": "prototyped", "at": "2026-11-23T14:40:00Z" }
+      ],
+      "stale": true,
+      "staleReason": "direction changed at 2026-11-24T10:20:00Z; affected: --color-accent, type.display",
+      "currentStatePath": "stardust/current/pages/visit.json",
+      "prototypePath": "stardust/prototypes/visit-proposed.html",
+      "migratedPath": null
+    },
+    {
+      "slug": "board",
+      "url": "http://localhost:8780/board/",
+      "title": "This week's arrivals",
+      "type": null,
+      "status": "directed",
+      "history": [
+        { "status": "extracted", "at": "2026-11-21T09:10:00Z" },
+        { "status": "directed", "at": "2026-11-21T11:00:00Z" }
+      ],
+      "stale": false,
+      "staleReason": null,
+      "currentStatePath": "stardust/current/pages/board.json",
+      "prototypePath": null,
+      "migratedPath": null
+    }
+  ]
+}
