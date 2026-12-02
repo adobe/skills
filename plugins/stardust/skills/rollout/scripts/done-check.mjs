@@ -55,7 +55,7 @@
 import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap, reskinPublishable } from './lib.mjs';
+import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap, reskinPublishable, reskinCodeStamp } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
 const DELIVERED = new Set(['deployed', 'verified']);
@@ -114,10 +114,10 @@ export function headerGap({ flow = null, contract = null, parity = null, liveHos
  * (contracts.mjs reskinPublishable — its own sibling gate and its type's archetype gated) refuses, a held page
  * included: a held page stays unpublished, so the delivery is not complete until its owner settles it.
  */
-export function siblingGateGap(state, ledger) {
+export function siblingGateGap(state, ledger, { codeStamp } = {}) {
   if (state?.flow !== 'reskin') return null;
   const blocked = (state.pages || []).filter((p) => p && p.status === 'migrated')
-    .map((p) => ({ slug: p.slug, ...reskinPublishable(ledger, state, p.slug) })).filter((r) => !r.ok);
+    .map((p) => ({ slug: p.slug, ...reskinPublishable(ledger, state, p.slug, { codeStamp }) })).filter((r) => !r.ok);
   return blocked.length ? `sibling_gates_failing:${blocked.length}: ${listed(blocked.map((r) => `${r.slug} (${r.reason})`))}` : null;
 }
 
@@ -273,7 +273,12 @@ async function main() {
   // the coverage `path`s da-library recorded (it reads the same rows), not the probed public URLs, with when each was delivered
   const delivered = pages.filter((p) => DELIVERED.has(statusOf(p)) && p.path).map((p) => ({ path: p.path, deployedAt: p.delivery && p.delivery.deployedAt }));
   const library = libraryGap(readJSON(libraryMarkerPath(OUT)), { da: (config.site && config.site.da) || {}, delivered });
-  const siblingGates = siblingGateGap(stateDoc, readJSON(join(dirname(STATE), 'reskin', 'ledger.json')));
+  let codeStamp;
+  try { codeStamp = await reskinCodeStamp(stateDoc, dirname(STATE)); } catch (e) {
+    console.error(`rollout done-check: the EDS code stamp can't be computed (${String(e.message).split('\n')[0]}) — the reskin publish rule can't be checked.`);
+    process.exit(2);
+  }
+  const siblingGates = siblingGateGap(stateDoc, readJSON(join(dirname(STATE), 'reskin', 'ledger.json')), { codeStamp });
   const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, header, library, siblingGates });
   const GATES = arg('gates', 'stardust/replica/gates');
   const advisories = [...wideAdvisories(readWideTables(GATES)), ...unitsAdvisories(readGateTables(GATES))];

@@ -70,9 +70,9 @@ content  A1. Checks the preview's content against the live source, through three
          decoration settled first (--wait-eds): dom-equality (the text and images of the preview's main against the
          source page, <_provenance.url> and <_provenance.scope> of the content model, normalized by
          <dir>/reskin/normalize/<slug>.mjs when that file exists), slot-coverage (the content model slot by slot,
-         with the metadata) and page-sanity at 1440 (--checks tables,footnotes,split,accordion: no fewer tables or
-         accordion items than the source, footnote markers kept raised and inline, no source sentence split into
-         blocks). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
+         with the metadata) and page-sanity at 1440 (--checks tables,footnotes,split,accordion,tabs: no fewer
+         tables or accordion items than the source, each source tab's label clicked shows its panel, footnote markers
+         kept raised and inline, no source sentence split into blocks). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
          "not run: skipped", exit 0), <dir>/reskin/content-model/<slug>/content-model.json (missing is exit 2) and,
          when it exists, the page's declared differences <dir>/reskin/deltas/<slug>.json, handed to dom-equality and
          slot-coverage as --deltas. Without that file nothing is allowed for and a failed check blocks; with it,
@@ -103,7 +103,7 @@ tokens   A2. Asserts the donor tokens on the EDS DOM of the preview, through don
          cap-probe) is not asserted: it prints a SKIP line. The font family is compared on its first family and must
          be served: one the preview declares but renders from a fallback (no loaded @font-face of it for the body's
          weight and style, not installed) prints "ADVISORY tokens font.unserved: font-family token string: declared
-         X, served fallback", is left out of n and never fails (a font.unserved residual).
+         X, served fallback" for a site donor. For a Figma checks file it fails and is counted in n.
          Prints "PASS tokens n/n" or "FAIL tokens k/n" (k of the n assertions failing) plus one
          indented line per failing assertion (exit 1). Writes tokens-spec.json, tokens-probe.md,
          tokens-probe.json and tokens.json ({ verdict, exit, report, json, skipped }) beside preview.json. A probe that
@@ -192,6 +192,10 @@ inherited  A5. Deploy's own delivered-page gates, run on the preview. Reads prev
                            the verdict, its ✗ lines the findings. It runs on the inputs there are; one missing is a FAIL
                            ("incomplete: no eds-schema/<slug>.json (run deploy Step 2b)", "incomplete: no design.json
                            (run deployed-gate parity first)"), never a pass, with what qa-gate measured below it
+           block css       the project's blocks/<name>/<name>.css (header and footer are the foundation's): a literal
+                           font-weight (or a weight in font:) or a selector whose top level names neither .<name> nor
+                           .<name>-wrapper, nor ends on .<name>-container (body:has(main .links) h3), is a FAIL line
+                           "blocks/<name>/<name>.css:<line>: <what>"
            by deploy       localize-links --check, davids-model-lint and block-roundtrip --ew run in deploy's own
                            loop before the push and are not re-run: recorded as "by deploy", never PASS or FAIL,
                            and no part of the verdict
@@ -236,7 +240,7 @@ all      The whole leg: content, tokens, parity, sanity and inherited in turn, e
          chrome.navDepth is parity's nav-depth row: "PASS", "FAIL source N nav groups, delivered M[, k open at load]",
          "n/a: <why>", "ERROR (exit 124): <why>" or "not run: <why>"; a FAIL there is also a FAIL row of parity.
          codeStamp is sha256 (hex, first 16 characters) over the sorted relative paths and contents of the project
-         root's blocks/, styles/, scripts/ (node_modules and .DS_Store ignored) and head.html, taken as the run starts.
+         root's blocks/, styles/, scripts/, fonts/ (node_modules and .DS_Store ignored) and head.html, taken as the run starts.
          originOverride is preview.json's, { env: "DEPLOY_VERIFY_ORIGIN", origin }, and only when the measured origin
          was not the branch preview's.
          Each of content, tokens, parity, inherited and sanity's verdict is "PASS", "PASS (n/a: <checks>)" (it passed, but
@@ -259,8 +263,7 @@ stamp    Recomputes the code stamp of the project root (the parent of --dir) and
 --path         the page's delivered path, without .html (/ns/home)
 --reskin <f>   the local reskin page parity holds the preview to, sanity's content-presence compares it with and
                all's figma-gate child measures against (default <dir>/reskin/pages/<slug>.html).
---waiver-budget <pct>  all only: passed to the figma-gate child, so the preview run allows the waiver budget the
-               local figma-gate run used (figma-gate validates it).
+--waiver-budget 0  all only: no required Figma coverage may be waived (figma-gate validates it).
 --unit <name>  all only: the C-deliver unit a foundation request names (default the slug).
 --templates <t>  all only: the templates a foundation request names (default the slug).
 --dir <d>      the stardust directory (default stardust).

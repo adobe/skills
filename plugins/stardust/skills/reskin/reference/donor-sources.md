@@ -230,7 +230,10 @@ table header and even-row fills), `palette.linkFg|linkHoverFg|focusRing`
 (heading sizes under 640px). When the kit names a heading text style
 (`H2`, `Heading 3`, `Mobile/H2`), `curate` fails unless
 `type.h2`–`h4` and `type.mobile.h2`–`h4` map that style's record, are
-curated, or are marked absent with a why.
+curated, or are marked absent with a why. A kit with a table component
+set or library component fails the same way until
+`palette.tableHeaderBg` and `palette.tableStripeBg` are settled: the
+foundation stripes delivered tables only from that token.
 
 | Figma source | Maps to | Canon-source artifact |
 |---|---|---|

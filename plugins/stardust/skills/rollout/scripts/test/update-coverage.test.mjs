@@ -398,5 +398,24 @@ await check('reskin: --gate --pin never moves an unpublishable page to deployed'
   assert.match(r.out, /page-1: sibling gate failing/);
 });
 
+await check('reskin Figma: deployed needs the page\'s own preview PASS for the current EDS code stamp', async () => {
+  const { codeStamp } = await import('../../../reskin/scripts/deployed/stamp.mjs');
+  const figma = { regime: 'local', figmaVersion: 'v', coverageExcused: 0, join: 'PASS', geometry: 'PASS 1/1', ramp: 'PASS 2/2' };
+  const L = LED();
+  const f = reskinFixture(L, JSON.stringify({ flow: 'reskin', designSource: { url: 'figma:redacted' }, pages: [{ slug: 'page-0', type: 'detail', status: 'migrated' }] }));
+  const stamp = codeStamp(f.proj);
+  L.pages['page-0'].gates = { figma, deployed: { regime: 'preview', codeStamp: stamp, content: 'PASS', tokens: 'PASS', sanity: 'PASS', parity: 'PASS', inherited: 'PASS', figma: { ...figma, regime: 'preview' } } };
+  const write = () => writeFileSync(join(f.proj, 'stardust', 'reskin', 'ledger.json'), JSON.stringify(L));
+  write();
+  let r = await run(['page-0', '--status', 'deployed'], f.proj);
+  assert.equal(r.code, 1, r.out); assert.match(r.err, /no preview evidence of its own/); assert.equal(statusOf(f.out, 'page-0'), 'pending');
+  L.pages['page-0'].migratedPreview = { verdict: 'PASS', codeStamp: 'older' }; write();
+  r = await run(['page-0', '--status', 'deployed'], f.proj);
+  assert.equal(r.code, 1, r.out); assert.match(r.err, /predates the current EDS code/);
+  L.pages['page-0'].migratedPreview.codeStamp = stamp; write();
+  r = await run(['page-0', '--status', 'deployed'], f.proj);
+  assert.equal(r.code, 0, r.err); assert.equal(statusOf(f.out, 'page-0'), 'deployed');
+});
+
 console.log(failed ? `update-coverage: ${failed} check(s) failed` : 'update-coverage: all checks passed');
 process.exit(failed ? 1 : 0);

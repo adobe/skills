@@ -1,13 +1,13 @@
 // skills/reskin/scripts/deployed/stamp.mjs — the code stamp of an EDS project: what makes the evidence of `deployed-gate
 // all` stale once the code changes after review. A library, no CLI.
 //   codeStamp(root)  sha256 (hex, first 16 characters) over the sorted relative paths and contents of the files under
-//                    <root>/blocks, <root>/styles and <root>/scripts, and <root>/head.html; a missing directory or file
+//                    <root>/{blocks,styles,scripts,fonts} and <root>/head.html; a missing directory or file
 //                    is skipped, node_modules and .DS_Store are ignored. root is the project root, the parent of --dir.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const DIRS = ['blocks', 'styles', 'scripts'];
+const DIRS = ['blocks', 'styles', 'scripts', 'fonts'];
 const FILES = ['head.html'];
 const IGNORED = new Set(['node_modules', '.DS_Store']);
 

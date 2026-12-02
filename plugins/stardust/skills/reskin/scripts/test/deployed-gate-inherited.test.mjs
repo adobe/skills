@@ -290,6 +290,7 @@ await check('a clean preview: .plain.html, ai-readability and qa-gate pass, depl
     { check: '.plain.html', value: '200, 1 <h1>', bar: '200, one <h1>, no about:error, no /img/ src', status: 'PASS' },
     { check: 'ai-readability', value: '99', bar: '≥ 98', status: 'PASS' },
     { check: 'qa-gate', value: '12 ok, 1 warn, 0 fail', bar: '0 fail', status: 'PASS' },
+    { check: 'block css', value: '0 problems', bar: 'no literal font-weight, every selector inside its block', status: 'PASS' },
     ...BY_DEPLOY.map((c) => ({ check: c, value: 'by deploy', bar: BY_DEPLOY_BAR, status: 'by deploy' })),
   ]);
   for (const row of result.rows) assert.ok(!('width' in row) && !('artifact' in row), `${row.check}: the record's row shape`);
@@ -312,7 +313,7 @@ await check('ai-readability below 98 is a FAIL naming the score and the blocks t
   assert.ifError(error);
   assert.equal(result.verdict, 'FAIL');
   assert.equal(result.exit, 1);
-  assert.deepEqual(brief(result.rows).filter((r) => r.status !== 'by deploy').map((r) => `${r.check} ${r.value} ${r.status}`), ['.plain.html 200, 1 <h1> PASS', 'ai-readability 97 FAIL', 'qa-gate 12 ok, 1 warn, 0 fail PASS']);
+  assert.deepEqual(brief(result.rows).filter((r) => r.status !== 'by deploy').map((r) => `${r.check} ${r.value} ${r.status}`), ['.plain.html 200, 1 <h1> PASS', 'ai-readability 97 FAIL', 'qa-gate 12 ok, 1 warn, 0 fail PASS', 'block css 0 problems PASS']);
   assert.equal(pick(result.rows, 'ai-readability').detail, 'strict 93%\ncards: 45 of 120 words not in the served HTML\nhero: 15 of 80 words not in the served HTML');
   assert.deepEqual(inheritedLines(result), [
     'FAIL inherited',
@@ -324,6 +325,24 @@ await check('ai-readability below 98 is a FAIL naming the score and the blocks t
   ]);
   const edge = await scenario('readability-98', { cfg: { readability: readability(98) } });
   assert.equal(edge.result.verdict, 'PASS', '98 is the bar');
+});
+
+await check('block css: a block stylesheet with a literal weight or a selector leaving its block is a FAIL naming file and line; header and footer are left out', async () => {
+  const blocks = (root) => {
+    for (const [name, css] of [['links', '.links a { color: red; }\nbody:has(main .links) h3 { font-weight: var(--w); }'], ['header', 'header nav { font-weight: 700; }']]) {
+      mkdirSync(join(root, 'blocks', name), { recursive: true });
+      writeFileSync(join(root, 'blocks', name, `${name}.css`), css);
+    }
+  };
+  const server = await startPreviewServer({});
+  try {
+    const root = project('block-css', { origin: server.origin });
+    writeSchema(root); writeDesign(root); blocks(root);
+    const stub = stubTools('block-css');
+    const result = await runInherited({ dir: join(root, 'stardust'), slug: 'home', preview: previewOf(root), tools: stub.tools });
+    assert.deepEqual([result.verdict, result.exit], ['FAIL', 1]);
+    assert.deepEqual(pick(result.rows, 'block css'), { check: 'block css', value: '1 problem', bar: 'no literal font-weight, every selector inside its block', status: 'FAIL', detail: 'blocks/links/links.css:2: body:has(main .links) h3 reaches outside .links: scope it under .links' });
+  } finally { await server.close(); }
 });
 
 await check('qa-gate with a missing input is a FAIL, never a pass: it still runs on the inputs there are (its schema-free checks need neither), the row names the step that writes the missing one and says what qa-gate measured', async () => {

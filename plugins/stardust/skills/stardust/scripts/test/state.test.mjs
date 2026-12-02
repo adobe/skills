@@ -217,6 +217,9 @@ check('reskin flow: hands-off approval refused on an open figma failure or no le
   const ok = r('advance', 'reg', '--to', 'approved', '--by', 'hands-off'); assert.equal(ok.code, 0, ok.err);
   const user = r('advance', 'login', '--to', 'approved', '--by', 'user'); assert.equal(user.code, 0, user.err);
   writeFileSync(ledgerFile, JSON.stringify(L([{ ...selfAccepted[0], by: 'user' }])));
+  const figmaWaived = r('advance', 'login', '--to', 'approved', '--by', 'hands-off'); assert.equal(figmaWaived.code, 1, 'no residual waives a figma gate'); assert.match(figmaWaived.err, /login: figma\.geometry FAIL/);
+  const chrome = { pages: { login: { gates: { figma: { ...fig, geometry: 'PASS' }, deployed: { content: 'PASS', tokens: 'PASS', parity: 'FAIL 1/4', sanity: 'PASS', inherited: 'PASS' } }, residuals: [{ gate: 'deployed.parity', class: 'chrome', verdict: 'accepted', by: 'user' }] } } };
+  writeFileSync(ledgerFile, JSON.stringify(chrome));
   const accepted = r('advance', 'login', '--to', 'approved', '--by', 'hands-off'); assert.equal(accepted.code, 0, accepted.err);
   assert.deepEqual(reskinApprovalRefusals({ flow: 'replica', pages: [] }, ['x'], { to: 'approved', by: 'hands-off', dir: rdir }), [], 'other flows are not gated here');
   assert.match(reskinApprovalRefusals({ flow: 'reskin', pages: [] }, ['x'], { to: 'approved', by: 'hands-off', dir: rdir, lib: null })[0], /reskin-ledger\.mjs not found/);

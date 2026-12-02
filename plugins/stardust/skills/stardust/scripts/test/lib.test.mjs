@@ -184,6 +184,47 @@ check('publish: under flow reskin a page publishes only when its own sibling gat
   assert.equal(ok(L('failing'), state, 'nav').ok, true, 'not a state page (chrome, a --new row): not this rule');
 });
 
+check('publish: Figma archetypes require matching local and preview evidence with no skipped checks or unserved fonts', () => {
+  const { reskinPublishable: ok } = publish;
+  const state = { flow: 'reskin', designSource: { url: 'figma:redacted' }, pages: [{ slug: 'arch', type: 't' }, { slug: 'sib', type: 't' }] };
+  const figma = { regime: 'local', figmaVersion: 'pinned', coverageExcused: 0, join: 'PASS', geometry: 'PASS 2/2', ramp: 'PASS 12/12' };
+  const deployed = { regime: 'preview', content: 'PASS', tokens: 'PASS', sanity: { verdict: 'PASS' }, parity: 'PASS', inherited: 'PASS (n/a: no contract)', figma: { ...figma, regime: 'preview' } };
+  const l = { pages: { arch: { status: 'gated', gates: { figma, deployed } }, sib: { migratedStatus: 'gated', migratedPreview: { verdict: 'PASS', codeStamp: 'c1' } } }, handoff: { t: { archetype: 'arch' } } };
+  assert.equal(ok(l, state, 'sib').ok, true);
+  for (const [patch, why] of [[{ coverageExcused: 1 }, /coverage excused 1/], [{ coverageExcused: undefined }, /coverage excused unknown/], [{ geometry: 'NOT CHECKED 0/0' }, /geometry NOT CHECKED 0\/0/], [{ ramp: 'PASS 8/8 (4 unserved)' }, /ramp PASS 8\/8 \(4 unserved\)/], [{ join: 'ERROR (exit 3)' }, /join ERROR/], [{ figmaVersion: 'stale' }, /another design version/]]) {
+    l.pages.arch.gates.deployed = { ...deployed, figma: { ...deployed.figma, ...patch } };
+    const r = ok(l, state, 'sib');
+    assert.equal(r.ok, false, JSON.stringify(patch));
+    assert.match(r.reason, why, JSON.stringify(patch));
+  }
+  l.pages.arch.gates.deployed = { ...deployed, parity: 'FAIL 1/3' };
+  assert.match(ok(l, state, 'sib').reason, /\(parity not PASS\)$/);
+  l.pages.arch.gates.deployed = deployed;
+  l.pages.arch.gates.figma = { ...figma, ramp: 'NOT CHECKED 0/0' };
+  assert.match(ok(l, state, 'sib').reason, /local Figma evidence \(ramp NOT CHECKED 0\/0\)$/);
+  l.pages.arch.gates.figma = figma;
+  delete l.pages.arch.gates.deployed;
+  assert.match(ok(l, state, 'sib').reason, /preview evidence .*\(no preview run\)$/);
+});
+
+check('publish: under Figma a page also needs its own preview sanity PASS for the current code; previewPending skips only that', () => {
+  const { reskinPublishable: ok } = publish;
+  const state = { flow: 'reskin', designSource: { url: 'figma:redacted' }, pages: [{ slug: 'arch', type: 't' }, { slug: 'sib', type: 't' }] };
+  const figma = { regime: 'local', figmaVersion: 'pinned', coverageExcused: 0, join: 'PASS', geometry: 'PASS 2/2', ramp: 'PASS 12/12' };
+  const deployed = { regime: 'preview', codeStamp: 'c1', content: 'PASS', tokens: 'PASS', sanity: 'PASS', parity: 'PASS', inherited: 'PASS', figma: { ...figma, regime: 'preview' } };
+  const l = { pages: { arch: { status: 'gated', gates: { figma, deployed } }, sib: { migratedStatus: 'gated' } }, handoff: { t: { archetype: 'arch' } } };
+  assert.match(ok(l, state, 'sib', { codeStamp: 'c1' }).reason, /no preview evidence of its own/);
+  assert.equal(ok(l, state, 'sib', { codeStamp: 'c1', previewPending: true }).ok, true);
+  l.pages.sib.migratedPreview = { verdict: 'FAIL', codeStamp: 'c1' };
+  assert.match(ok(l, state, 'sib', { codeStamp: 'c1' }).reason, /own preview sanity FAIL/);
+  l.pages.sib.migratedPreview = { verdict: 'PASS', codeStamp: 'c0' };
+  assert.match(ok(l, state, 'sib', { codeStamp: 'c1' }).reason, /predates the current EDS code/);
+  l.pages.sib.migratedPreview.codeStamp = 'c1';
+  assert.equal(ok(l, state, 'sib', { codeStamp: 'c1' }).ok, true);
+  l.pages.sib.migratedStatus = 'failing';
+  assert.equal(ok(l, state, 'sib', { codeStamp: 'c1', previewPending: true }).ok, false, 'previewPending never skips the local gate');
+});
+
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {
   const all = [paths, names, kinds, taxonomy, resolve, daToken, publish].flatMap((m) => Object.keys(m));

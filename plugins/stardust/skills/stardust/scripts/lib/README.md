@@ -15,7 +15,7 @@ pipeline's bytes, so a change here is visible before it ships.
 | `taxonomy.mjs` | dynamics `TAXONOMY` and the single `CLASS_NAMES` |
 | `resolve.mjs` | `layout`, `siblingCandidates`, `sibling`/`siblingPath`/`loadSibling` |
 | `da-token.mjs` | where a DA/admin script finds its IMS token (`daTokenSource` — the order is stated in its header), `readDaToken`, `jwtExpiry`; used by deploy's `da-media-upload`/`deploy-batch`, rollout's `da-library`, dynamics' `sync-sheets` |
-| `publish.mjs` | `reskinPublishable(ledger, state, slug)`: under `flow: reskin` a page publishes only when its own sibling gate (`migratedStatus`) and its type's archetype (`status`) are `gated`; used by reskin's `reskin-preflight --publish`, rollout's `update-coverage`/`done-check`, deploy's `deploy-batch` (live) |
+| `publish.mjs` | `reskinPublishable(ledger, state, slug, {codeStamp, previewPending})`: under `flow: reskin` a page publishes only when its own sibling gate (`migratedStatus`) and its type's archetype (`status`) are `gated`; under a Figma donor also its own preview evidence (`migratedPreview` PASS for the current `codeStamp`; `previewPending` defers that to deploy-batch, which measures it on upload); used by reskin's `reskin-preflight --publish`, rollout's `update-coverage`/`done-check`, deploy's `deploy-batch` (live) |
 
 Centralise first, converge later: a variant keeps its consumer's current output until a deliberate commit removes its
 `KNOWN_DIVERGENCE` rows from the characterization test and says why.

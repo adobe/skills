@@ -16,7 +16,7 @@ import { UsageError } from '../figma/errors.mjs';
 import { readJson } from '../figma/io.mjs';
 import { main } from '../deployed-gate.mjs';
 import { deployedDir } from '../deployed/io.mjs';
-import { parityLines, previewExclusion, replicaTools, runParity, sandboxChrome } from '../deployed/parity.mjs';
+import { parityLines, previewExclusion, replicaTools, runParity, sandboxChrome, sectionRow } from '../deployed/parity.mjs';
 import { startPreviewServer } from './fixtures/deployed/servers.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -28,6 +28,15 @@ const scratch = mkdtempSync(join(tmpdir(), 'deployed-gate-parity-'));
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
 const attempt = async (fn) => { try { return { value: await fn() }; } catch (e) { return { error: e }; } };
+
+await check('section-height pairs stable slots, not indexes; a missing or ambiguous required slot fails', () => {
+  const reskin = { sections: [{ slot: 's01', height: 100 }, { slot: 's02', height: 220 }] };
+  const paired = (sections) => sectionRow(1440, { reskin, preview: { sections } }, { requireSlots: true });
+  assert.equal(paired([...reskin.sections].reverse()).status, 'PASS');
+  for (const invalid of [[], [reskin.sections[0]], [reskin.sections[0], reskin.sections[0]], [{ height: 100 }, { height: 220 }]]) {
+    assert.equal(paired(invalid).status, 'FAIL');
+  }
+});
 
 // One gate run: { status, stdout, stderr, all }. The ambient hooks are cleared so a run only sees what it is given.
 const run = (args, { cwd = scratch, env = {}, script = GATE } = {}) => new Promise((resolve) => {
@@ -519,9 +528,9 @@ if (playwrightOk) {
     assert.deepEqual(parityLines(failing.result).slice(0, 3), ['FAIL parity', '  pixel @1440: 11.00% (bar ≤ 10%)', '    preview header/footer excluded: reskin page renders none']);
   });
 
-  await check('section-height pairs main section[data-slot] with the preview\'s non-empty main > .section in order: the worst |Δh| within 10% passes and names its slot; the empty metadata section is no section', async () => {
+  await check('section-height pairs main section[data-slot] with the preview by slot ID and ignores the empty metadata section', async () => {
     const reskin = smallPage({ sections: [['hero', 300], ['cards', 200]] });
-    const previewPage = smallPage({ sections: [['hero', 300], ['cards', 210], [null]] });
+    const previewPage = smallPage({ sections: [['cards', 210], ['hero', 300], [null]] });
     const { result, error } = await scenario('sections-pass', {}, { reskin, previewPage, widths: [1440, 360] });
     assert.ifError(error);
     for (const width of [1440, 360]) {
@@ -542,15 +551,15 @@ if (playwrightOk) {
     assert.deepEqual(parityLines(result), ['FAIL parity', '  section-height @1440: worst cards: Δh +40px (20.0% of 200px) (bar ≤ 10%)']);
   });
 
-  await check('section-height: different section counts are "n/a: section counts differ (reskin N, preview M)", never a pass of the pairs there are', async () => {
+  await check('section-height: an unexpected preview slot is a blocking failure even when known slots match', async () => {
     const reskin = smallPage({ sections: [['hero', 300], ['cards', 200]] });
     const previewPage = smallPage({ sections: [['hero', 300], ['cards', 200], ['extra', 100]] });
-    const { result, error } = await scenario('sections-na', {}, { reskin, previewPage });
+    const { result, error } = await scenario('sections-extra', {}, { reskin, previewPage });
     assert.ifError(error);
     const r = pick(result.rows, 'section-height', 1440);
-    assert.deepEqual({ status: r.status, value: r.value }, { status: 'n/a', value: 'n/a: section counts differ (reskin 2, preview 3)' });
-    assert.equal(result.verdict, 'PASS');
-    assert.deepEqual(parityLines(result), ['PASS parity', 'n/a: section counts differ (reskin 2, preview 3) (section-height @1440)']);
+    assert.deepEqual({ status: r.status, value: r.value }, { status: 'FAIL', value: 'preview slot IDs: unexpected extra' });
+    assert.equal(result.verdict, 'FAIL');
+    assert.deepEqual(parityLines(result), ['FAIL parity', '  section-height @1440: preview slot IDs: unexpected extra (bar ≤ 10%)']);
   });
 
   await check('chrome: a preview that renders no <header> or <footer> where the reskin page does is a FAIL row naming it, and its crop is not run', async () => {

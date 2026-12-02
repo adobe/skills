@@ -121,6 +121,15 @@ if (playwrightOk) {
     '/embed-ok': page('<main><h1>Watch</h1><p><a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ">https://www.youtube.com/watch?v=dQw4w9WgXcQ</a></p><details><summary>Transcript</summary><p>Hello there.</p></details></main>'),
     '/embed-ok.plain.html': '<div><h1>Watch</h1><div class="embed"><div><div><a href="https://youtu.be/dQw4w9WgXcQ">x</a></div></div></div></div>',
     '/embed-missing': page('<main><h1>Watch</h1><details><summary>Transcript</summary><p>Hello there.</p></details></main>'),
+    // tabs: the source's inactive panel hidden by a class (an AEM tabs component), an EDS tabs block hiding its
+    // inactive panel with aria-hidden, a grid showing every product, and a tabs block that lost a product
+    '/tabs-source': page(`<style>.off{display:none}</style><main><h1>Products</h1><ol role="tablist"><li role="tab" aria-selected="true" aria-controls="sp1">Heart</li>
+      <li role="tab" aria-selected="false" aria-controls="sp2">Lungs</li></ol><div id="sp1" role="tabpanel"><h4>Forxiga</h4></div><div id="sp2" role="tabpanel" class="off"><h4>Fasenra</h4></div></main>`),
+    '/tabs-block': page(`<style>[aria-hidden="true"]{display:none}</style><main><h1>Products</h1><div role="tablist"><button role="tab" aria-selected="true" aria-controls="rp1">Heart</button>
+      <button role="tab" aria-selected="false" aria-controls="rp2">Lungs</button></div><div id="rp1" role="tabpanel" aria-hidden="false"><h4>Forxiga</h4></div><div id="rp2" role="tabpanel" aria-hidden="true"><h4>Fasenra</h4></div></main>`),
+    '/tabs-grid': page('<main><h1>Products</h1><ul><li>Heart</li><li>Lungs</li></ul><h4>Forxiga</h4><h4>Fasenra</h4></main>'),
+    '/tabs-lost': page(`<style>[aria-hidden="true"]{display:none}</style><main><h1>Products</h1><div role="tablist"><button role="tab" aria-selected="true" aria-controls="rp1">Heart</button>
+      <button role="tab" aria-selected="false" aria-controls="rp2">Lungs</button></div><div id="rp1" role="tabpanel" aria-hidden="false"><h4>Forxiga</h4></div><div id="rp2" role="tabpanel" aria-hidden="true"></div></main>`),
   };
   const requests = [];
   const server = createServer((req, res) => {
@@ -176,6 +185,20 @@ if (playwrightOk) {
     assert.equal(embedMissing.status, 1, embedMissing.all);
     assert.match(embedMissing.report, /- \[ \] s01 iframe youtube:dQw4w9WgXcQ — no counterpart on the rendered page/);
     assert.match(embedMissing.stdout, /FAIL embeds: s01 iframe youtube:dQw4w9WgXcQ/);
+  });
+
+  const tabsEq = await run('dom-equality.mjs', ['--source', `${origin}/tabs-source`, '--rendered', `${origin}/tabs-grid`, '--report', join(scratch, 'tabs-eq.md')]);
+  await check('dom-equality: a source tab panel hidden by its class is revealed, so a render showing every product → PASS', () => {
+    assert.equal(tabsEq.status, 0, tabsEq.all);
+    assert.match(readFileSync(join(scratch, 'tabs-eq.md'), 'utf8'), /source — 0 details opened, 1 aria-controls panels revealed/);
+  });
+
+  writeFileSync(join(scratch, 'tabs-model.json'), JSON.stringify({ ...model([]), altFlags: [], sections: [{ slot: 's01', visibleText: 'Products Heart Lungs Forxiga Fasenra', ctas: [], images: [] }] }));
+  const tabsCover = (rendered) => run('slot-coverage.mjs', ['--model', join(scratch, 'tabs-model.json'), '--rendered', `${origin}${rendered}`, '--report', join(scratch, `cover${rendered.replace(/\//g, '-')}.md`)]);
+  const [tabsBlock, tabsLost] = await Promise.all([tabsCover('/tabs-block'), tabsCover('/tabs-lost')]);
+  await check('slot-coverage: every tab panel of a tabs block counts though only one shows; a product no panel holds still FAILS', () => {
+    assert.equal(tabsBlock.status, 0, tabsBlock.all);
+    assert.equal(tabsLost.status, 1, tabsLost.all);
   });
   server.close();
 }

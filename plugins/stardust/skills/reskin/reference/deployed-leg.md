@@ -30,7 +30,9 @@ site's own repo on its existing chrome (`nav`/`footer` left at `/nav`, `/footer`
    `<main>`, no custom converter: one block per `section[data-slot]` in page order, named for its `mapping.json`
    module — `blocks.<module id>`, else the module's EDS block in `donor-modules.md` (`deploy` Step 2,
    [`../../deploy/SKILL.md` § 2](../../deploy/SKILL.md#2-decide-names--reuse--lock-before-writing-any-code)), else the id lower-cased (`mapping-json.md` § `blocks`); a slot with no
-   module, or whose module Step 2 makes default content, is default content. What still differs from the source is declared in the delta file. This leg replaces only
+   module, or whose module Step 2 makes default content, is default content. For Figma, add a `slot` row to each authored
+   section's `section-metadata` with its reskin `data-slot` value. The preview exposes `data-slot`; missing, duplicate
+   or extra slot IDs fail section-height parity. What still differs from the source is declared in the delta file. This leg replaces only
    Step 10's automated reconciliation, the reskin page its reference (step 7 keeps the rest).
    `block-roundtrip`'s default `--map` (`section.<name>`, `[data-section]`, `.<name>`) cannot pair a reskin page
    (`.cards` matches the inner grids, `.tabs` the tab row); pass the arguments
@@ -42,6 +44,8 @@ site's own repo on its existing chrome (`nav`/`footer` left at `/nav`, `/footer`
    record`) and re-deployed — never in the EDS blocks or CSS alone: the reskin page is the reference every sibling
    renders from, and `reskin-preflight` fails deployed evidence whose `codeStamp` no longer matches the code. A
    block or CSS fix that makes EDS match the unchanged reskin page is a fix round (§ The fix budget).
+   For a shared fix, pause affected delivery units, have the foundation owner apply it once, refresh the freeze,
+   and re-gate affected archetypes and siblings against the new code before publishing.
 2. **Push the branch, force Code Sync** and poll until an edited block file is served
    (`../../deploy/da-deploy-protocol.md` § Deploy, step 0). The push and step 3's DA write are externally visible:
    confirm each with the user first, naming the repo, the branch and the paths.
@@ -115,7 +119,7 @@ Applied entries are reported (a "Declared deltas" section, a `deltas applied:` l
 `chrome.navDepth` is `PASS`, `FAIL source N nav groups, delivered M[, K open at load]` (also counted in `parity`),
 `n/a: <why>` (no source nav groups, header or content model), `ERROR (exit 124): …` or `not run: …`.
 
-`codeStamp` hashes the project's `blocks/`, `styles/`, `scripts/` and `head.html` as the run starts. Before handoff,
+`codeStamp` hashes the project's `blocks/`, `styles/`, `scripts/`, `fonts/` and `head.html` as the run starts. Before handoff,
 `deployed-gate stamp --page <slug>` prints `current`, or `stale: summary <a>, now <b>` (exit 1): a block or CSS change
 after review invalidates the evidence, so re-run the leg (step 6). In a rollout, C-final's applied foundation queue
 stales every archetype: re-run `all` on each before `gate-all`. Under the freeze, `all` queues a tokens or header /
@@ -149,7 +153,7 @@ residual is never `accepted`.
 
 ## The fix budget
 
-Two reconcile rounds per family on the preview: content (`content`, `inherited`), design (`tokens`, `parity`,
+Five reconcile rounds per family on the preview, ending early when a round leaves the family's failures unchanged: content (`content`, `inherited`), design (`tokens`, `parity`,
 `sanity`), Figma fidelity. A round costs a push, a Code Sync, a re-preview and a propagation poll, so a fix re-runs
 only what it can move; what still fails afterwards is logged as a residual.
 
@@ -172,10 +176,5 @@ verdict (exit 124, or an instrument that did not run) does not count: re-run onc
 
 - **Base CSS.** `node stardust/scripts/reskin/foundation-css.mjs` writes the rules `tokens` asserts from the sheet into
   `styles/styles.css` (one marked block, last); fix the sheet and re-run it, never the rules by hand.
-- **Fonts.** A Figma donor supplies no font files, so nothing is metric-matched: `<brand>-fallback` is the token's
-  second family at `size-adjust: 100%`, unless the user supplies files (`deploy`'s own rule). `tokens` compares a
-  `--*family*` token on its first family, so `--body-font-family` may carry the rendered stack
-  (`"<Brand>", "<brand>-fallback", <generic>`). "Font not served" is a
-  declared difference, never a failure, and never a silent pass: `tokens` compares the first family and prints an
-  `ADVISORY tokens font.unserved` line when the preview renders it from a fallback, the Figma ramp makes it `UNSERVED`
-  and the pixel check records `served: false`; each is a `font.unserved` residual.
+- **Fonts.** `tokens` checks the first family of the rendered stack. An unserved face is advisory for a site
+  donor but blocks Figma; the pixel check records `served: false`. See `gates.md` § (d) for font repair.

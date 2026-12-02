@@ -22,15 +22,18 @@
  *   FAIL  the reskin predicate: each type's archetype is gated in reskin/ledger.json (reskin-ledger.mjs) —
  *         its deployed evidence's codeStamp still the project's code (deployed-gate stamp) —
  *         gates PASS or residual accepted, no open residual, eyeball pass, prototype unchanged, M2 figma/deployed families PASS when recorded
- *   WARN  migrated pages whose migrate output has no passing sibling gate (reskin-ledger.mjs record --stage migrated)
+ *   WARN  migrated pages whose migrate output has no passing sibling gate (reskin-ledger.mjs record --stage migrated);
+ *         with --publish, FAIL for each migrated page the publish rule refuses (contracts.mjs reskinPublishable: its
+ *         own sibling gate gated AND its type's archetype gated), WARN for a held one (it stays unpublished)
  *   WARN  deployed-coverage: a type whose migrated pages with preview-deployed evidence (ledger
- *         pages.<slug>.gates.deployed, regime preview) number fewer than max(2, ceil(10% of them)) — all of
- *         them when the type has fewer than 2 migrated pages; never a FAIL in this release
+ *         pages.<slug>.gates.deployed or migratedGates.deployed, regime preview) number fewer than max(2, ceil(10% of
+ *         them)) — all of them when the type has fewer than 2 migrated pages; FAIL with --publish
  *   WARN  pages without a type (migrate renders them Path A, never from an archetype)
  *   WARN  stale pages (re-approve / re-migrate them, or migrate stale output knowingly)
  *   WARN  feature rows still awaiting an owner decision
  *
- * Usage: node reskin-preflight.mjs [--dir stardust] [--root .] [--json]
+ * Usage: node reskin-preflight.mjs [--dir stardust] [--root .] [--json] [--publish]
+ * --publish: handoff step 8, after the sibling gates and before deploy / rollout publish anything.
  * Writes nothing. Exit: 0 ready (warnings allowed), 1 not ready, 2 usage.
  */
 import { createHash } from 'node:crypto';
@@ -41,11 +44,22 @@ import { codeStamp } from './deployed/stamp.mjs';
 import { fallbackGate, gateVerdicts, passing, residualAccepted } from './reskin-ledger.mjs';
 import { MARKUP_VARS } from './stream-render.mjs';
 
-const HELP = `usage: node reskin-preflight.mjs [--dir stardust] [--root .] [--json]
+// The publish rule is shared with rollout and deploy (contracts.mjs, lib/publish.mjs): the plugin tree or the Setup step 7 copy.
+const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!CONTRACTS) {
+  console.error('reskin-preflight: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  process.exit(1);
+}
+const { reskinPublishable } = await import(CONTRACTS.href);
+
+const HELP = `usage: node reskin-preflight.mjs [--dir stardust] [--root .] [--json] [--publish]
 
 Read-only readiness check for migrating a reskin project: flow, approved archetypes per type, canon,
 donor DESIGN.*, direction, dynamic features, stale pages. Under flow "reskin" never run
 prepare-migration or direct — run canon-from-reskin.mjs, then this, then migrate.
+--publish (before deploy / rollout): every migrated page publishable (own sibling gate and its type's
+archetype gated; a held page warns and stays unpublished) and the deployed leg's coverage met, else FAIL.
 Exit 0 ready (warnings allowed), 1 not ready, 2 usage.`;
 
 const sha = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
@@ -73,7 +87,8 @@ export function canonTokenGaps(css, markup = []) {
 
 // Pure over a file reader: read(rel) → string | null. Returns [{ level: 'ok'|'fail'|'warn', check, detail }].
 // stamp(): the project's current code stamp (deployed/stamp.mjs codeStamp of the parent of dir), or null to skip the check.
-export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
+// publish: the check handoff step 8 runs before deploy/rollout — sibling-gates and deployed-coverage FAIL instead of WARN.
+export function preflight(read, { dir = 'stardust', stamp = null, publish = false } = {}) {
   const out = [];
   const ok = (check, detail = '') => out.push({ level: 'ok', check, detail });
   const fail = (check, detail) => out.push({ level: 'fail', check, detail });
@@ -133,18 +148,31 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
       else ok('archetype-gates', good.join(', '));
     }
   }
-  const ungated = state.pages.filter((p) => p.status === 'migrated' && ledger?.pages?.[p.slug]?.migratedStatus !== 'gated');
-  if (ungated.length) warn('sibling-gates', `migrated page(s) without a passing gate on migrate's output: ${ungated.map((p) => p.slug).join(', ')} — gate them (reskin/gates/<slug>/migrated/) and reskin-ledger.mjs record <slug> --stage migrated`);
+  if (publish) {
+    // The publish rule (lib/publish.mjs): own sibling gate gated AND the type's archetype gated. A held page stays
+    // unpublished and is the owner's (WARN); any other unpublishable migrated page blocks the publish step.
+    const revision = stamp?.();
+    const blocked = state.pages.filter((p) => p.status === 'migrated').map((p) => ({ slug: p.slug, ...reskinPublishable(ledger ?? null, state, p.slug, { codeStamp: revision }) })).filter((r) => !r.ok);
+    const held = blocked.filter((r) => ledger?.pages?.[r.slug]?.migratedStatus === 'held');
+    const open = blocked.filter((r) => !held.includes(r));
+    if (open.length) fail('sibling-gates', `${open.length} migrated page(s) not publishable: ${open.map((r) => `${r.slug}: ${r.reason}`).join('; ')} — fix and re-gate them (reskin/gates/<slug>/migrated/, reskin-ledger.mjs record <slug> --stage migrated) until each is gated or held`);
+    if (held.length) warn('sibling-gates', `${held.length} held page(s) stay unpublished, the owner's: ${held.map((r) => `${r.slug}: ${r.reason}`).join('; ')}`);
+    if (!blocked.length && state.pages.some((p) => p.status === 'migrated')) ok('sibling-gates', 'every migrated page is publishable');
+  } else {
+    const ungated = state.pages.filter((p) => p.status === 'migrated' && ledger?.pages?.[p.slug]?.migratedStatus !== 'gated');
+    if (ungated.length) warn('sibling-gates', `migrated page(s) without a passing gate on migrate's output: ${ungated.map((p) => p.slug).join(', ')} — gate them (reskin/gates/<slug>/migrated/) and reskin-ledger.mjs record <slug> --stage migrated`);
+  }
 
   // Deployed-leg coverage (A2): per type, the migrated pages with preview evidence in the ledger
-  // (pages.<slug>.gates.deployed, regime preview) against max(2, ceil(10%)) of them (all of them below 2). WARN only.
+  // (pages.<slug>.gates.deployed or, a sibling's, migratedGates.deployed, regime preview) against max(2, ceil(10%)) of
+  // them (all of them below 2). WARN; FAIL with publish.
   for (const [t, ps] of types) {
     const migrated = ps.filter((p) => p.status === 'migrated');
     if (!migrated.length) continue;
     const need = Math.min(migrated.length, Math.max(2, Math.ceil(migrated.length * DEPLOYED_SHARE)));
-    const without = migrated.filter((p) => ledger?.pages?.[p.slug]?.gates?.deployed?.regime !== 'preview');
+    const without = migrated.filter((p) => { const e = ledger?.pages?.[p.slug]; return (e?.gates?.deployed ?? e?.migratedGates?.deployed)?.regime !== 'preview'; });
     const have = migrated.length - without.length;
-    if (have < need) warn('deployed-coverage', `${t}: ${have} of ${migrated.length} migrated page(s) have preview-deployed evidence, want ${need} — run the deployed leg (reference/deployed-leg.md: deployed-gate.mjs all --page <slug>, then reskin-ledger.mjs record <slug>) on ${need - have} more, e.g. ${without.slice(0, need - have).map((p) => p.slug).join(', ')}`);
+    if (have < need) (publish ? fail : warn)('deployed-coverage', `${t}: ${have} of ${migrated.length} migrated page(s) have preview-deployed evidence, want ${need} — run the deployed leg (reference/deployed-leg.md: deployed-gate.mjs all --page <slug>, then reskin-ledger.mjs record <slug> [--stage migrated]) on ${need - have} more, e.g. ${without.slice(0, need - have).map((p) => p.slug).join(', ')}`);
   }
 
   const untyped = state.pages.filter((p) => !p.type);
@@ -223,20 +251,22 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
 
 function main(argv) {
   if (argv.includes('--help') || argv.includes('-h')) { console.log(HELP); return 0; }
-  const o = { dir: 'stardust', root: '.', json: false };
+  const o = { dir: 'stardust', root: '.', json: false, publish: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') o.json = true;
+    else if (a === '--publish') o.publish = true;
     else if (a === '--dir' || a === '--root') { const v = argv[++i]; if (!v || v.startsWith('--')) { console.error(`usage error: ${a} needs a value\n\n${HELP}`); return 2; } o[a.slice(2)] = v; } else { console.error(`usage error: unexpected ${a}\n\n${HELP}`); return 2; }
   }
   const root = resolve(o.root);
   const read = (rel) => { const f = join(root, rel); return existsSync(f) ? readFileSync(f, 'utf8') : null; };
-  const res = preflight(read, { dir: o.dir, stamp: () => codeStamp(dirname(resolve(o.dir))) });
+  const res = preflight(read, { dir: o.dir, stamp: () => codeStamp(dirname(resolve(o.dir))), publish: o.publish });
   const fails = res.filter((r) => r.level === 'fail').length;
   if (o.json) console.log(JSON.stringify({ ready: !fails, checks: res }, null, 2));
   else {
     for (const r of res) console.log(`${r.level.toUpperCase().padEnd(4)} ${r.check.padEnd(14)} ${r.detail}`);
-    console.log(fails ? `\nnot ready: ${fails} failing check(s). Do not run prepare-migration or direct under flow "reskin".` : '\nready: run migrate render (warnings above are informational).');
+    if (o.publish) console.log(fails ? `\nnot ready to publish: ${fails} failing check(s). Deploy and rollout publish no page until this exits 0.` : '\nready to publish: deploy / rollout the publishable pages (held pages stay unpublished).');
+    else console.log(fails ? `\nnot ready: ${fails} failing check(s). Do not run prepare-migration or direct under flow "reskin".` : '\nready: run migrate render (warnings above are informational).');
   }
   return fails ? 1 : 0;
 }

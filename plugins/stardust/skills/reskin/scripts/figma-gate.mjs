@@ -114,8 +114,7 @@ ramp     B3. Runs the join first (drift stops here, exit 1), validates the check
          (k unasserted)" with one indented "advisory" line per property. A fontFamily whose declared first family
          matches Figma's but is not the font the page renders (no loaded @font-face of it covering the element's
          weight and style, and not installed; a generic family is served) is UNSERVED, "declared Inter, served
-         fallback": neither a PASS nor a FAIL. The verdict reads "ramp PASS n/n (j unserved)" (n leaves it out) with
-         one indented "font.unserved" line each; the ledger records each as a residual of class font.unserved.
+         fallback": a blocking result. The verdict reads "ramp FAIL j/n (j unserved)" with one "font.unserved" line each.
          Token values written as literals outside :root (a color that equals a :root value) are listed in
          one "advisory" line and never change the exit code. A probe that cannot run is exit 124; one that exits 2 (its own setup error) is exit 2 with its message,
          and a bot challenge is exit 3. Every result carries root (null for a :root entry), the checks root its entry was
@@ -189,7 +188,7 @@ all      The whole run: join, geometry, ramp, pixel, register. The page is joine
              asserted results, " (k unasserted)" / " (j unserved)" appended), pixel: "<slot> <pct>%, <slot> n/a: <why>, ...",
              register: the counts line, coverage: "text styles <covered>/<total> · widths <w1>,<w2> · waived <n>"
              (over every module section; a section skip counts as a waiver), literals: <token literals outside :root>,
-             waiverBudget?: <pct, only when --waiver-budget is given>, invocation }
+             coverageExcused: <number of required items skipped>, invocation }
          A step that did not run carries its verdict instead ("not run: section drift", "CRASH: <message>").
          Run it under run-bg when it may exceed a shell's limit:
            run-bg.mjs start --name figma-<slug> --dir stardust/.work/reskin/bg -- node <scripts>/figma-gate.mjs all --page <slug> --url <url|file>
@@ -207,8 +206,7 @@ type-css Runs the join (drift stops here, exit 1) and validates the checks file 
          "FAIL type-css conflict <width> <selector>: <a> vs <b>" (exit 1): give them distinct selectors. Local only:
          --target preview is exit 2 (deploy lifts the rules into block CSS).
 --dir <d>  the stardust directory (default stardust).
---waiver-budget <pct>  the share of the coverage floor waivers may excuse, 0 to 100 (default 25); recorded in summary.json,
-         the ledger fragment and the invocation.
+--waiver-budget 0  optional; no required Figma coverage may be waived.
 --target local|preview  the regime of --url (default local: the reskin page). preview is a deployed (aem.page) page and takes
          every step with a --url (join, geometry, ramp, pixel, all; register takes it only to say which run to read). A
          preview run keeps its files in <slug>/figma-preview/ beside the local run's <slug>/figma/, so neither
@@ -258,14 +256,9 @@ Checks file <dir>/reskin/figma-checks/<slug>.json (written by the agent from the
   named "mobile", 320 to 480 wide) needs a roots entry up to 480 wide that is one of those variants (the desktop
   root's own set, when the frame holds several), keyed at the variant's own width (its box's w: "414", not a phone
   width such as 360: geometry and type would be held to a width the variant was not drawn at), and some root is
-  checked wider than 480. waive is the only way below the floor, and needs a why: { node } on a frame drops that subtree
-  (a documentation panel, notation text), on a TEXT node waives that style, on an image node its size; { width: "mobile" } waives the mobile root,
-  { width: "desktop" } the root above 480. absent names a module part (a frame or TEXT node) the slot's content does
-  not fill: it is not rendered, no content is written for it, and its subtree leaves the floor without spending the
-  waiver budget (a style it shares with a filled part stays). No entry may measure a node in it, and a root whose every
-  text part is absent is a problem: the module does not fit the content. Waiver budget, per checks file: waivers and skips excuse at most 25% of the
-  floor's items (each root's text styles and the base root's image sizes, plus those of a waived mobile or desktop root and of a skipped section;
-  --waiver-budget raises it), and never every mobile root the floor requires: over it is a problem (exit 2).
+  checked wider than 480. No skip or waiver may reduce the coverage floor. absent names a module part the slot
+  does not fill or render; its subtree leaves the floor, but styles it shares with a filled part stay. A root
+  whose every text part is absent does not fit the content.
   A module frame that is itself the root holds its documentation frames and every variant: name the desktop instance
   in "node".
 Writes go only under <dir>/.work/reskin/gates/. After a capture --confidential, every subcommand first
@@ -430,10 +423,10 @@ async function rampStep({ dir, opts, log, UsageError, ready: given }) {
   const failing = results.filter((r) => r.status === 'FAIL');
   const unasserted = results.filter((r) => r.status === 'UNASSERTED');
   const unserved = results.filter((r) => r.status === 'UNSERVED');
-  const asserted = results.length - unasserted.length - unserved.length;
+  const asserted = results.length - unasserted.length;
   const note = rampNote(unasserted.length, unserved.length);
   const kit = kitNote(ready.join.sections);
-  log(`ramp ${pass ? (asserted ? `PASS ${asserted}` : 'NOT CHECKED 0') : `FAIL ${failing.length}`}/${asserted}${note}${kit}`);
+  log(`ramp ${pass ? (asserted ? `PASS ${asserted}` : 'NOT CHECKED 0') : `FAIL ${failing.length + unserved.length}`}/${asserted}${note}${kit}`);
   for (const r of failing) log(r.slot === null ? `  :root ${r.id}: ${r.detail}` : `  ${r.slot} ${r.id} ${r.property}${r.node ? ` (node ${r.node})` : ''}: ${r.detail}`);
   for (const r of unasserted) log(`  ${r.slot} ${r.id} ${r.property} (node ${r.node}): advisory, ${r.detail}`);
   for (const r of unserved) log(`  ${r.slot} ${r.id} ${r.property} (node ${r.node}): font.unserved, ${r.detail}`);
@@ -563,7 +556,7 @@ function geometryFragment(file, sections) {
   return `${bad ? `FAIL ${bad}` : n ? `PASS ${n}` : 'NOT CHECKED 0'}/${n}${kitNote(sections)}`;
 }
 
-// " (k unasserted)", " (j unserved)" or both in one parenthesis: what a ramp verdict leaves out of its n.
+// Explain unasserted properties and failed font loads.
 function rampNote(unasserted, unserved) {
   const parts = [unasserted ? `${unasserted} unasserted` : null, unserved ? `${unserved} unserved` : null].filter(Boolean);
   return parts.length ? ` (${parts.join(', ')})` : '';
@@ -572,8 +565,8 @@ function rampNote(unasserted, unserved) {
 function rampFragment(file, sections) {
   const unasserted = file.results.filter((r) => r.status === 'UNASSERTED').length;
   const unserved = file.results.filter((r) => r.status === 'UNSERVED').length;
-  const asserted = file.results.length - unasserted - unserved;
-  const bad = file.results.filter((r) => r.status === 'FAIL').length;
+  const asserted = file.results.length - unasserted;
+  const bad = file.results.filter((r) => r.status === 'FAIL').length + unserved;
   return `${bad ? `FAIL ${bad}` : asserted ? `PASS ${asserted}` : 'NOT CHECKED 0'}/${asserted}${rampNote(unasserted, unserved)}${kitNote(sections)}`;
 }
 
@@ -659,8 +652,7 @@ async function allStep({ dir, opts, env, log, warn, UsageError, steps }) {
   const fragmentOf = (name, make) => (/^(CRASH|CHALLENGE)/.test(recorded[name].verdict) || recorded[name].exit === null || !files[name] ? recorded[name].verdict : make(files[name]));
   const current = readCurrent(dir);
   const preview = regime === 'preview' ? ` --target preview --reskin ${opts.reskin}` : '';
-  const raised = opts.waiverBudget === undefined ? '' : ` --waiver-budget ${opts.waiverBudget}`;
-  const invocation = `figma-gate.mjs all --page ${opts.page} --url ${opts.url}${preview}${raised} --dir ${dir}`;
+  const invocation = `figma-gate.mjs all --page ${opts.page} --url ${opts.url}${preview} --dir ${dir}`;
   const ledgerFragment = {
     regime: ready?.join.regime ?? regime,
     figmaVersion: current?.version ?? null,
@@ -670,8 +662,8 @@ async function allStep({ dir, opts, env, log, warn, UsageError, steps }) {
     pixel: fragmentOf('pixel', pixelFragment),
     register: fragmentOf('register', (f) => countsLine(f.counts)),
     coverage: runnable ? coverageLine(ready.coverage) : ready ? NOT_RUN_DRIFT : joinStopped,
+    coverageExcused: runnable ? ready.budget?.excused ?? null : null,
     literals: files.ramp ? files.ramp.literals?.length ?? 0 : null,
-    ...(raised ? { waiverBudget: opts.waiverBudget } : {}),
     invocation,
   };
   writeJson(join(out, 'summary.json'), {
@@ -681,7 +673,7 @@ async function allStep({ dir, opts, env, log, warn, UsageError, steps }) {
     regime: ledgerFragment.regime,
     figma: { version: ledgerFragment.figmaVersion },
     steps: recorded,
-    ...(ready?.budget ? { waiverBudget: { ...ready.budget, raised: Boolean(raised) } } : {}),
+    ...(ready?.budget ? { waiverBudget: { ...ready.budget, raised: false } } : {}),
     ledgerFragment,
     invocation,
   });
@@ -706,11 +698,8 @@ export async function main(argv, { env = process.env, log = console.log, warn = 
   const { cmd, opts } = parseArgs(argv, UsageError);
   const dir = opts.dir || 'stardust';
   checkTarget(opts, UsageError);
-  if (opts['waiver-budget'] !== undefined) {
-    const pct = /^\d+(\.\d+)?$/.test(opts['waiver-budget']) ? Number(opts['waiver-budget']) : NaN;
-    if (!(pct >= 0 && pct <= 100)) throw new UsageError(`--waiver-budget is a percentage from 0 to 100, got "${opts['waiver-budget']}"`);
-    opts.waiverBudget = pct;
-  }
+  if (opts['waiver-budget'] !== undefined && opts['waiver-budget'] !== '0') throw new UsageError('--waiver-budget cannot waive required Figma coverage; supply the missing checks');
+  opts.waiverBudget = 0;
   const table = { boxes: boxesStep, join: joinStep, geometry: geometryStep, ramp: rampStep, pixel: pixelStep, register: registerStep, all: allStep, 'type-css': typeCssStep, ...steps };
   const { confidentialGuard } = await helper('io');
   confidentialGuard(dir);

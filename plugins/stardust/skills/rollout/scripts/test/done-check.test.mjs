@@ -122,6 +122,17 @@ check('siblingGateGap: reskin only; every migrated state page the publish rule r
   assert.equal(siblingGateGap(state, ledger), null);
 });
 
+check('siblingGateGap: under Figma each page needs its own preview PASS for the given code stamp', () => {
+  const state = { flow: 'reskin', designSource: { url: 'figma:redacted' }, pages: [{ slug: 'a', type: 't', status: 'migrated' }, { slug: 'b', type: 't', status: 'migrated' }] };
+  const figma = { regime: 'local', figmaVersion: 'v', coverageExcused: 0, join: 'PASS', geometry: 'PASS 1/1', ramp: 'PASS 1/1' };
+  const deployed = { regime: 'preview', codeStamp: 'c2', content: 'PASS', tokens: 'PASS', sanity: 'PASS', parity: 'PASS', inherited: 'PASS', figma: { ...figma, regime: 'preview' } };
+  const own = (codeStamp) => ({ migratedStatus: 'gated', migratedPreview: { verdict: 'PASS', codeStamp } });
+  const ledger = { pages: { a: { status: 'gated', ...own('c2'), gates: { figma, deployed } }, b: own('c1') }, handoff: { t: { archetype: 'a' } } };
+  assert.match(siblingGateGap(state, ledger, { codeStamp: 'c2' }), /^sibling_gates_failing:1: b \(own preview evidence predates/);
+  ledger.pages.b = own('c2');
+  assert.equal(siblingGateGap(state, ledger, { codeStamp: 'c2' }), null);
+});
+
 check('gaps come in a fixed order and long path lists are capped', () => {
   const many = Array.from({ length: 25 }, (_, i) => row(`f${i}`, `/f${i}`, 'failed'));
   const v = doneGaps({ pages: [row('u', '/u', 'pending'), row('d', '/d', 'deployed'), ...many], findings: [finding('P1', 'open')], ledgerLines: [], notLive: ['/x'], library: 'library_missing', siblingGates: 'sibling_gates_failing:1: b (sibling gate failing)' });

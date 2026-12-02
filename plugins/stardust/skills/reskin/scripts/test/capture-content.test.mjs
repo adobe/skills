@@ -162,6 +162,19 @@ if (playwrightOk) {
     assert.equal(menu.behaviour, undefined);
   });
 
+  await check('behaviour: tabs whose inactive panels are hidden are captured whole, every panel a stream range, and closed again after', () => {
+    const tab = (n, on) => `<li role="tab" aria-selected="${on}" aria-controls="tp${n}">Area ${n}</li>`;
+    const panel = (n, on) => `<div id="tp${n}" role="tabpanel" class="${on ? '' : 'off'}"><h4>Product ${n}</h4><p>Use ${n}</p></div>`;
+    const r = capture('hidden-tabs', page('<style>.off{display:none}</style><main><section><h2>Intro</h2><p>Copy</p></section><section><h2>Products</h2>'
+      + `<ol role="tablist">${tab(1, true)}${tab(2, false)}${tab(3, false)}</ol>${panel(1, true)}${panel(2, false)}${panel(3, false)}</section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[1];
+    assert.match(s.visibleText, /Product 2 Use 2 Product 3 Use 3/);
+    assert.deepEqual(s.behaviour.tabs.panels.map((p) => p && s.ordered.slice(...p).map((n) => n.text)), [['Product 1', 'Use 1'], ['Product 2', 'Use 2'], ['Product 3', 'Use 3']]);
+    assert.equal(s.behaviour.tabs.columns, 1);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Product 2/, 'the panels close again after the capture');
+  });
+
   await check('header tiers: each list item names its list and the list\'s page box', () => {
     const r = capture('tiers', page('<header style="margin:0"><ul style="margin:0;height:30px"><li><a href="/p">Patients</a></li><li><a href="/h">HCPs</a></li></ul>'
       + '<div style="display:flex"><a href="/"><img alt="Logo" width="80" height="40" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'8\' height=\'4\'/%3E"></a>'

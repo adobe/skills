@@ -91,6 +91,19 @@ check('kit heading styles: type.h2–h4 map the desktop style, type.mobile.h2–
   valid((r) => { r.roles['type.mobile.h2'] = { absent: 'mobile keeps the desktop sizes' }; return r; })();
   assert.equal(curate({ ...inputs(rules(mobile)), foundation: f }).donorTokens.type.mobile.h2.fontSize, '16px');
 });
+check('a kit table component: palette.tableHeaderBg and tableStripeBg are mapped or absent with a why', () => {
+  const mc = structuredClone(moduleCandidates);
+  mc.componentSets.push({ node: '9:1', name: 'Data Table', variantOptions: {} });
+  const valid = (patch) => () => validateRules(rules(patch), { foundation, moduleCandidates: mc, screenshotIndex });
+  rulesError(valid((r) => r), /roles\["palette\.tableStripeBg"\]: the kit has a table component "Data Table"/);
+  rulesError(valid((r) => r), /roles\["palette\.tableHeaderBg"\]/);
+  valid((r) => {
+    r.roles['palette.tableHeaderBg'] = { absent: 'the kit table has no header fill' };
+    r.roles['palette.tableStripeBg'] = { from: 'colors/rgb-247-247-245', evidence: '9:1' };
+    return r;
+  })();
+  validateRules(rules(), { foundation, moduleCandidates: { ...mc, componentSets: [{ node: '9:2', name: 'Timetable', variantOptions: {} }] }, screenshotIndex });
+});
 check('explicit absent wins over an ancestor object', () => {
   const t2 = curate(inputs(rules((r) => { r.roles['buttons.primary.padding'] = { absent: 'padding differs per breakpoint' }; return r; }))).donorTokens;
   assert.equal(t2.buttons.primary.padding, undefined);

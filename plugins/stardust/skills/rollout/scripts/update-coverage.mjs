@@ -63,7 +63,7 @@
  */
 import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict, gateFailureIsCaptureErrorOnly, reskinPublishable } from './lib.mjs';
+import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict, gateFailureIsCaptureErrorOnly, reskinPublishable, reskinCodeStamp } from './lib.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -109,14 +109,20 @@ function reRoll() {
 // Reskin publish rule (contracts.mjs reskinPublishable): under the stardust dir's state.json (the parent of --out) flow
 // "reskin", a page is recorded deployed / verified only when its own sibling gate and its type's archetype are gated.
 // Fails closed: an unreadable state.json refuses, and under reskin a missing ledger does. No state.json: not a reskin run.
-const publishBlock = (() => {
+// Under a Figma donor the rule also compares preview evidence with the current EDS code stamp; no stamp refuses.
+const publishBlock = await (async () => {
   const statePath = join(dirname(OUT), 'state.json');
   if (!existsSync(statePath)) return () => null;
   const state = readJSON(statePath);
   if (!state) return () => `${statePath} is unreadable`;
   if (state.flow !== 'reskin') return () => null;
   const ledger = readJSON(join(dirname(OUT), 'reskin', 'ledger.json'));
-  return (slug) => { const r = reskinPublishable(ledger, state, slug); return r.ok ? null : r.reason; };
+  let codeStamp;
+  try { codeStamp = await reskinCodeStamp(state, dirname(OUT)); } catch (e) {
+    const why = `the EDS code stamp can't be computed (${String(e.message).split('\n')[0]})`;
+    return () => why;
+  }
+  return (slug) => { const r = reskinPublishable(ledger, state, slug, { codeStamp }); return r.ok ? null : r.reason; };
 })();
 
 // --- New row (a page built outside the migrated tree) ---------------------------

@@ -262,7 +262,7 @@ export function compareRegions(source, rendered, { tolerance = 0.1 } = {}) {
 /* global document, window, location, getComputedStyle, fetch, DOMParser, AbortController, setTimeout, clearTimeout */
 /**
  * MEASUREMENT NORMALISATION (reference/gates.md § dom-equality): content a page keeps behind a behaviour — a closed
- * <details>, a <dialog> not open, an aria-expanded="false" trigger's hidden aria-controls panel, and on the RENDERED
+ * <details>, a <dialog> not open, an aria-expanded="false" trigger's or a [role=tab]'s hidden panel, and on the RENDERED
  * side an EDS fragment or modal (a same-origin link whose path holds /fragments/ or /modals/, loaded from
  * <path>.plain.html at runtime) or EDS content loaded outside main and the header/footer (a sticky tray) — is
  * revealed for the measurement only, wrapped in MARKS, and counted as OPTIONAL: it counts where the other side has
@@ -312,8 +312,8 @@ export async function measurePrep({ scopes: scopeList, resolve = false, timeoutM
     undo.push(() => dl.removeAttribute('open'));
   }
   const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-  for (const t of all('[aria-expanded="false"][aria-controls]')) {
-    for (const id of t.getAttribute('aria-controls').split(/\s+/).filter(Boolean)) {
+  for (const t of all('[aria-expanded="false"][aria-controls], [role="tab"][aria-controls], [role="tab"][href^="#"]')) {
+    for (const id of (t.getAttribute('aria-controls') || t.getAttribute('href').slice(1)).split(/\s+/).filter(Boolean)) {
       const p = document.getElementById(id);
       if (!p || !inScope(p) || p.hasAttribute('data-stardust-opt') || shown(p)) continue;
       const before = { hidden: p.getAttribute('hidden'), style: p.getAttribute('style') };

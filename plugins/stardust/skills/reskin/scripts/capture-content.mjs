@@ -373,6 +373,11 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     }
     return () => undo.reverse().forEach((f) => f());
   };
+  // Tabs in a slot (content-model.md § Behaviour): every panel is page content. Hidden panels open for the
+  // slot's capture like an accordion's and close again after.
+  const hiddenTabPanels = (sec) => [...(sec.querySelector('[role="tablist"]')?.querySelectorAll('[role="tab"]') || [])]
+    .map((t) => document.getElementById(t.getAttribute('aria-controls') || (t.getAttribute('href') || '').replace(/^#/, '')))
+    .filter((panel) => panel && sec.contains(panel) && !isVisible(panel)).map((panel) => ({ panel }));
 
   // The body copy size: the font size that sets the most visible paragraph text in the scopes.
   let bodySize;
@@ -392,6 +397,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
   const sections = sectionEls.map((sec, i) => {
     const accordion = accordionOf(sec);
     const closeAccordion = accordion ? openAccordion(accordion) : () => {};
+    const closeTabs = openAccordion(hiddenTabPanels(sec));
     // querySelectorAll never matches the root element itself — a slot root
     // that IS an h1..h6/p/li/a (an sr-only h2 scoped with "!") must be
     // classified as that kind, not fall through to leftovers.
@@ -722,6 +728,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       return e !== pinned && /^(auto|scroll)$/.test(st.overflowY) && e.clientHeight > 0 && e.scrollHeight > e.clientHeight + 1 && norm(e.innerText).length > 0;
     });
     if (box) behaviour.scroll = { maxHeight: box.clientHeight };
+    closeTabs();
     closeAccordion();
     const align = alignOf(ordered);
     return {

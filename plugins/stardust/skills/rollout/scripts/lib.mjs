@@ -6,7 +6,7 @@
  * re-exported, so the rollout scripts keep importing them from ./lib.mjs.
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 // The shared rules live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
@@ -16,7 +16,18 @@ const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
 export const { pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey, servedPath, isFolderIndexFile } = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
-export const { reskinPublishable } = C;
+export const { reskinPublishable, isFigmaReskin, loadSibling } = C;
+
+/**
+ * The code stamp the reskin publish rule compares Figma preview evidence against (reskin deployed/stamp.mjs), for the
+ * project whose stardust dir is `stardustDir`; undefined when the run is not a Figma reskin. Throws when the stamp
+ * cannot be computed, so a caller fails closed.
+ */
+export async function reskinCodeStamp(state, stardustDir) {
+  if (!isFigmaReskin(state)) return undefined;
+  const { codeStamp } = await loadSibling('reskin', 'deployed/stamp.mjs');
+  return codeStamp(dirname(resolve(stardustDir)));
+}
 
 /**
  * The block library's proof of publication (#160): da-library.mjs writes it once every DA write of a run succeeded and

@@ -20,7 +20,7 @@
 //        to script paths (default: diffTools()), for tests; edsTimeoutMs bounds the settle (default 20000).
 //   diffTools(from)    the two instruments in either layout of the scripts, or a UsageError naming what is missing
 //   sanityLines(result)  the lines the CLI prints
-// Evidence: <deployed>/sanity/ (clip-probe-1440.json, content-presence-1440.json) and <deployed>/sanity.json.
+// Evidence: <deployed>/sanity/ and <deployed>/sanity.json; publishCheck keeps both under <deployed>/publish/.
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -194,10 +194,11 @@ async function instrumentRows({ dir, reskinPage, preview, out, tools, env }) {
 
 // preview is the record of `deployed-gate preview`; reskinPage the file of the local reskin page (default
 // <dir>/reskin/pages/<slug>.html).
-export async function runSanity({ dir, slug, preview, reskinPage = join(dir, 'reskin', 'pages', `${slug}.html`), widths = [1440, 360], tools = null, env = process.env, edsTimeoutMs = EDS_TIMEOUT_MS }) {
+export async function runSanity({ dir, slug, preview, reskinPage = join(dir, 'reskin', 'pages', `${slug}.html`), widths = [1440, 360], tools = null, env = process.env, edsTimeoutMs = EDS_TIMEOUT_MS, publishCheck = false }) {
   const deployed = deployedDir(dir, slug);
-  const out = join(deployed, 'sanity');
-  const record = join(deployed, 'sanity.json');
+  const evidence = publishCheck ? join(deployed, 'publish') : deployed;
+  const out = join(evidence, 'sanity');
+  const record = join(evidence, 'sanity.json');
   for (const stale of [record, out]) rmSync(stale, { recursive: true, force: true });
   const seal = (rows) => {
     const verdict = verdictOf(rows);

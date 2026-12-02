@@ -26,7 +26,7 @@ import { eligibility, headMetadata, isolation, previewOrigin, runPreview } from 
 import { runSanity } from '../deployed/sanity.mjs';
 import { VERDICT_RE } from '../../../replica/scripts/run-bg.mjs';
 import { fixturePath, loadSourceModel, solidPng, startPreviewServer, startSourceServer } from './fixtures/deployed/servers.mjs';
-import { makeProject } from './fixtures/figma-gate/setup.mjs';
+import { makeProject, withServedFont } from './fixtures/figma-gate/setup.mjs';
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..');
 const GATE = join(SCRIPTS, 'deployed-gate.mjs');
@@ -665,6 +665,7 @@ await check('stamp: "current" (exit 0) while the code of the project root is wha
   write('blocks/cards/cards.js', 'export default function decorate() {}\n');
   write('blocks/cards/cards.css', '.cards { gap: 16px; }\n');
   write('styles/styles.css', ':root { --x: 1px; }\n');
+  write('fonts/display.woff2', 'original face');
   write('head.html', '<script src="/scripts/aem.js" type="module"></script>\n');
   const stamp = (opts = {}) => run(['stamp', '--page', 'home', '--dir', dirOf(root)], { cwd: root, ...opts });
 
@@ -682,6 +683,11 @@ await check('stamp: "current" (exit 0) while the code of the project root is wha
   write('node_modules/x/index.js', 'x\n');
   write('blocks/node_modules/y.js', 'y\n');
   assert.equal((await stamp()).status, 0, 'node_modules is not code of the project');
+
+  write('fonts/display.woff2', 'replacement face');
+  assert.equal((await stamp()).status, 1, 'replacing a self-hosted face invalidates typography evidence');
+  write('fonts/display.woff2', 'original face');
+  assert.equal((await stamp()).status, 0);
 
   write('blocks/cards/cards.css', '.cards { gap: 24px; }\n');
   const stale = await stamp();
@@ -1158,7 +1164,7 @@ if (playwrightOk) {
     } finally { await server.close(); await source.close(); }
   });
 
-  await check('real run on a clean preview without eds-schema/home.json (deploy Step 2b omitted): all exits 1, "FAIL inherited 1/3", qa-gate still ran its own checks, the fragment says FAIL — never "PASS (n/a: qa-gate)"', async () => {
+  await check('real run on a clean preview without eds-schema/home.json (deploy Step 2b omitted): all exits 1, "FAIL inherited 1/4" (block css is the fourth row), qa-gate still ran its own checks, the fragment says FAIL — never "PASS (n/a: qa-gate)"', async () => {
     const source = await startSourceServer();
     const server = await startPreviewServer({ pages: { '/ns/home': HOME } });
     try {
@@ -1168,12 +1174,12 @@ if (playwrightOk) {
       assert.equal(r.status, 1, r.all);
       const verdicts = verdictLines(r.stdout.split('\n'));
       assert.deepEqual(verdicts.slice(0, 5).map((l) => l.split(' ')[0]), ['PASS', 'PASS', 'PASS', 'PASS', 'FAIL'], r.stdout);
-      assert.equal(verdicts[4], 'FAIL inherited 1/3', r.stdout);
+      assert.equal(verdicts[4], 'FAIL inherited 1/4', r.stdout);
       assert.ok(r.stdout.includes('  qa-gate: incomplete: no eds-schema/home.json (run deploy Step 2b)'), r.stdout);
       assert.equal(/PASS \(n\/a: qa-gate\)/.test(r.stdout), false);
       const out = deployedDir(dirOf(root), 'home');
       assert.match(readFileSync(join(out, 'inherited', 'qa-gate.txt'), 'utf8'), /^QA GATE: PASS — /m, 'qa-gate ran without the schema');
-      assert.equal(summaryAt(root).ledgerFragment.inherited, 'FAIL 1/3');
+      assert.equal(summaryAt(root).ledgerFragment.inherited, 'FAIL 1/4');
     } finally { await server.close(); await source.close(); }
   });
 
@@ -1241,7 +1247,7 @@ if (playwrightOk) {
 
   await check('real run with the real figma-gate (parity and sanity stand in as passed): PASS figma, and the figma fragment is the ledger\'s', async () => {
     const source = await startSourceServer();
-    const server = await startPreviewServer({ pages: { '/ns/home': HOME } });
+    const server = await startPreviewServer({ pages: { '/ns/home': HOME }, decorateHtml: withServedFont });
     try {
       const root = realProject('real-figma', source, { figma: true });
       const page = join(root, 'page.html');

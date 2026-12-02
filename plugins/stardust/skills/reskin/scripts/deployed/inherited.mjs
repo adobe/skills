@@ -9,6 +9,8 @@
 //   qa-gate             deploy's qa-gate.mjs on the preview with the page's section schema (<dir>/eds-schema/<slug>.json,
 //                       deploy Step 2b) and the sizing model parity's cap-probe captured (<deployed>/design.json); run on
 //                       the inputs there are, and a missing one makes the row a FAIL ("incomplete: ..."), never a pass
+//   block css           the project's blocks/<name>/<name>.css (header and footer left out) read by block-css.mjs: no
+//                       literal font-weight, no selector that leaves its block; each problem names its file and line
 //   by deploy           localize-links --check, davids-model-lint and block-roundtrip --ew run in deploy's own loop before the
 //                       push; recorded, never PASS or FAIL, never part of the verdict
 // A protected preview (HTTP 401 or 403 on the .plain.html) is a setup error: the leg measures a preview reachable without
@@ -28,6 +30,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 import { writeJson } from '../figma/io.mjs';
+import { blockCssProblems } from './block-css.mjs';
 import { callTool, childEnv, exitOf, firstLine, outputOf, parseJson } from './child.mjs';
 import { fetchOnce } from './fetch.mjs';
 import { deployedDir } from './io.mjs';
@@ -48,6 +51,7 @@ const BAR_OF = {
   '.plain.html': '200, one <h1>, no about:error, no /img/ src',
   'ai-readability': `≥ ${MIN_READABILITY}`,
   'qa-gate': '0 fail',
+  'block css': 'no literal font-weight, every selector inside its block',
   ...Object.fromEntries(BY_DEPLOY.map((check) => [check, 'run by deploy before the DA push'])),
 };
 
@@ -207,6 +211,14 @@ async function qaRow({ preview, schema, design, out, tools, env }) {
   return row('qa-gate', 'FAIL', summary, listed(fails));
 }
 
+// The project's block stylesheets (the project root is the parent of <dir>), read as code: deployed-gate's codeStamp
+// covers the same blocks/.
+function blockCssRow({ root }) {
+  const problems = blockCssProblems(root);
+  if (!problems.length) return row('block css', 'PASS', '0 problems');
+  return row('block css', 'FAIL', `${problems.length} problem${problems.length === 1 ? '' : 's'}`, listed(problems));
+}
+
 // preview is the record of `deployed-gate preview`.
 export async function runInherited({ dir, slug, preview, tools = null, env = process.env }) {
   const deployed = deployedDir(dir, slug);
@@ -227,8 +239,9 @@ export async function runInherited({ dir, slug, preview, tools = null, env = pro
     env: childEnv(env),
     schema: join(dir, 'eds-schema', `${slug}.json`),
     design: join(deployed, 'design.json'),
+    root: dirname(resolve(dir)),
   };
-  const rows = [await plainRow(run), await readabilityRow(run), await qaRow(run), ...BY_DEPLOY.map((check) => row(check, 'by deploy', 'by deploy'))];
+  const rows = [await plainRow(run), await readabilityRow(run), await qaRow(run), blockCssRow(run), ...BY_DEPLOY.map((check) => row(check, 'by deploy', 'by deploy'))];
   const verdict = verdictOf(rows);
   writeJson(record, { verdict, rows });
   return { verdict, exit: EXIT[verdict], rows };

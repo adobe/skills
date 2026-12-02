@@ -10,8 +10,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   chunks, detectLang, iconLigature, checkAdded, checkLang, checkTables, checkFootnotes, checkSplit, checkAccordion,
-  checkHyphens, checkEmptyCells, checkClippedMedia, textOverImage, runChecks, verdictLines, reportMd, parseArgs,
-  extractSnapshot, MARKER,
+  checkHyphens, checkEmptyCells, checkClippedMedia, checkTabs, textOverImage, runChecks, verdictLines, reportMd, parseArgs,
+  extractSnapshot, sourceTabs, probeTabs, MARKER,
 } from '../page-sanity.mjs';
 
 let failed = 0;
@@ -82,6 +82,19 @@ await check('added: links — source host absolute, relative on the rendered hos
     ],
   });
   assert.deepEqual(checkAdded(src(), r).findings, ['added link: header: https://donor.example.org/pricing']);
+});
+
+await check('added: links — a migrated file render\'s relative local link matches the source path below the render root', () => {
+  const s = src({ url: 'https://www.example.com/en/startseite/onkologie/brustkrebs', links: [{ href: '/de/copd.html' }, { href: '/' }] });
+  const r = rnd({
+    url: 'file:///work/stardust/migrated/en/startseite/onkologie/brustkrebs.html',
+    links: [
+      { href: '../../../de/copd.html', landmark: 'header' },
+      { href: '../../../index.html', landmark: 'header' },
+      { href: '../../../de/other.html', landmark: 'footer' },
+    ],
+  });
+  assert.deepEqual(checkAdded(s, r).findings, ['added link: footer: ../../../de/other.html']);
 });
 
 await check('added: images — same host+path, host-rewritten local copy matched by file name, data-source-src, a donor image flagged', () => {
@@ -155,6 +168,18 @@ await check('accordion: fewer rendered items that open and close than the source
   assert.deepEqual(checkAccordion(src({ accordions: 5 }), rnd({ accordions: 0 })).findings, ['accordion: source 5 items open and close, rendered 0']);
   assert.deepEqual(checkAccordion(src({ accordions: 5 }), rnd({ accordions: 5 })).findings, []);
   assert.deepEqual(checkAccordion(src({ accordions: 1 }), rnd({ accordions: 0 })).findings, [], 'a lone toggle is not an accordion');
+});
+
+await check('tabs: a source tab whose panel a click does not show on the rendered page fails; under 2 source tabs or no probe passes', () => {
+  const tabs = [{ set: 0, label: 'Herz', lines: ['Forxiga', 'Xigduo'] }, { set: 0, label: 'Lunge', lines: ['Breztri', 'Fasenra', 'Tezspire'] }, { set: 0, label: 'Onkologie', lines: ['Tagrisso'] }];
+  const probe = [{ label: 'Herz', found: true, seen: 2, of: 2 }, { label: 'Lunge', found: true, seen: 1, of: 3 }, { label: 'Onkologie', found: false, seen: 0, of: 1 }];
+  assert.deepEqual(checkTabs(src({ tabs }), rnd({ tabs: probe })).findings, [
+    'tabs: "Lunge" clicked, 1 of 3 lines of its source panel shown',
+    'tabs: "Onkologie" no control with this label, 0 of 1 lines of its source panel shown',
+  ]);
+  assert.deepEqual(checkTabs(src({ tabs }), rnd({ tabs: probe.map((t) => ({ ...t, seen: Math.ceil(t.of / 2) })) })).findings, [], 'half the lines or more');
+  assert.deepEqual(checkTabs(src({ tabs: tabs.slice(0, 1) }), rnd({ tabs: probe.slice(1) })).findings, [], 'a lone tab');
+  assert.deepEqual(checkTabs(src({ tabs }), rnd()).findings, [], 'not probed');
 });
 
 await check('hyphens: hyphens:auto, break-all, overflow-wrap:anywhere and a broken word fail, merged across widths', () => {
@@ -259,7 +284,7 @@ await check('--help exits 0 with the usage, no browser', () => {
   const r = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' });
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^usage: node page-sanity\.mjs/);
-  for (const c of ['added', 'lang', 'tables', 'footnotes', 'split', 'accordion', 'hyphens', 'empty-cells', 'clipped-media', '--checks', '124']) assert.ok(r.stdout.includes(c), `usage names ${c}`);
+  for (const c of ['added', 'lang', 'tables', 'footnotes', 'split', 'accordion', 'tabs', 'hyphens', 'empty-cells', 'clipped-media', '--checks', '124']) assert.ok(r.stdout.includes(c), `usage names ${c}`);
 });
 
 await check('an unknown flag exits 2 before any browser work', () => {
@@ -293,6 +318,65 @@ if (playwrightOk) {
       const p = snap.blocks.find((b) => b.text.startsWith('Weltweit'));
       assert.deepEqual([p.inScope, p.markers, p.marks], [true, ['2'], [{ m: '2', before: 'ionen Menschen betroffen' }]]);
       assert.equal(snap.blocks.find((b) => b.text.startsWith('Impressum')).inScope, false);
+    } finally { await browser.close(); }
+  });
+
+  const TABS_SRC = `<html><body><main><div class="tabs">
+    <ol role="tablist">
+      <li role="tab" aria-controls="p1" aria-selected="true">Herz &amp; Niere</li>
+      <li role="tab" aria-controls="p2" aria-selected="false">Lunge</li>
+      <li role="tab" aria-controls="p3" aria-selected="false">Onkologie</li>
+    </ol>
+    <div role="tabpanel" id="p1"><h3>Forxiga</h3><p>Chronische Herzinsuffizienz</p><h3>Xigduo</h3><p>Diabetes mellitus Typ 2</p><p>Mehr erfahren</p></div>
+    <div role="tabpanel" id="p2" hidden><h3>Breztri</h3><p>COPD Erhaltungstherapie</p><h3>Fasenra</h3><p>Schweres eosinophiles Asthma</p><p>Mehr erfahren</p></div>
+    <div role="tabpanel" id="p3" hidden><h3>Tagrisso</h3><p>Nicht-kleinzelliges Lungenkarzinom</p><h3>Lunge</h3><p>Mehr erfahren</p></div>
+    <script>for (const t of document.querySelectorAll('[role=tab]')) t.addEventListener('click', () => {
+      for (const u of document.querySelectorAll('[role=tab]')) { u.setAttribute('aria-selected', String(u === t)); document.getElementById(u.getAttribute('aria-controls')).hidden = u !== t; }
+    });</script></div></main></body></html>`;
+  const PANELS = {
+    'Herz & Niere': '<h4>Forxiga</h4><p>Chronische Herzinsuffizienz</p><h4>Xigduo</h4><p>Diabetes mellitus Typ 2</p>',
+    Lunge: '<h4>Breztri</h4><p>COPD Erhaltungstherapie</p><h4>Fasenra</h4><p>Schweres eosinophiles Asthma</p>',
+    Onkologie: '<h4>Tagrisso</h4><p>Nicht-kleinzelliges Lungenkarzinom</p>',
+  };
+  const labels = Object.keys(PANELS);
+  const WORKING = `<html><body><main><div class="tabs block"><div class="tabs-list" style="text-transform:uppercase">
+    ${labels.map((l, i) => `<button class="tabs-tab" data-i="${i}">${l.replace('&', '&amp;')}</button>`).join('')}</div>
+    ${labels.map((l, i) => `<div class="tabs-panel" data-i="${i}" style="display:${i ? 'none' : 'block'}">${PANELS[l]}</div>`).join('')}
+    <script>for (const b of document.querySelectorAll('.tabs-tab')) b.addEventListener('click', () => {
+      for (const p of document.querySelectorAll('.tabs-panel')) p.style.display = p.dataset.i === b.dataset.i ? 'block' : 'none';
+    });</script></div></main></body></html>`;
+  const DEAD = `<html><body><main><div class="cards"><div class="cards-tabs"><ul>
+    <li class="cards-tab-current">Herz &amp; Niere</li><li>Lunge</li><li><a href="https://example.invalid/onkologie">Onkologie</a></li></ul></div>
+    <ul><li>${PANELS['Herz & Niere']}</li></ul></div></main></body></html>`;
+  const STACKED = `<html><body><main>${labels.map((l) => `<h2>${l.replace('&', '&amp;')}</h2>${PANELS[l]}`).join('')}</main></body></html>`;
+
+  await check('tabs snapshot: the source\'s ARIA tabs clicked one by one, each with the lines only its panel holds; the rendered probe clicks each label', async () => {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.setContent(TABS_SRC);
+      const tabs = await page.evaluate(sourceTabs, { scope: 'main', waitMs: 50 });
+      assert.deepEqual(tabs, [
+        { set: 0, label: 'Herz & Niere', lines: ['Forxiga', 'Chronische Herzinsuffizienz', 'Xigduo', 'Diabetes mellitus Typ 2'] },
+        { set: 0, label: 'Lunge', lines: ['Breztri', 'COPD Erhaltungstherapie', 'Fasenra', 'Schweres eosinophiles Asthma'] },
+        { set: 0, label: 'Onkologie', lines: ['Tagrisso', 'Nicht-kleinzelliges Lungenkarzinom'] },
+      ]);
+      const probe = async (html) => { await page.setContent(html); return page.evaluate(probeTabs, { scope: 'main', tabs, waitMs: 50 }); };
+      assert.deepEqual(await probe(WORKING), [
+        { label: 'Herz & Niere', found: true, seen: 4, of: 4 }, { label: 'Lunge', found: true, seen: 4, of: 4 }, { label: 'Onkologie', found: true, seen: 2, of: 2 },
+      ], 'working tabs');
+      assert.deepEqual(await probe(STACKED), [
+        { label: 'Herz & Niere', found: true, seen: 4, of: 4 }, { label: 'Lunge', found: true, seen: 4, of: 4 }, { label: 'Onkologie', found: true, seen: 2, of: 2 },
+      ], 'every panel shown at once');
+      assert.deepEqual(await probe(DEAD), [
+        { label: 'Herz & Niere', found: true, seen: 4, of: 4 }, { label: 'Lunge', found: true, seen: 0, of: 4 }, { label: 'Onkologie', found: true, seen: 0, of: 2 },
+      ], 'dead tabs: every label shows the first panel');
+      assert.equal(page.url(), 'about:blank', 'a link label is clicked without leaving the page');
+      assert.deepEqual(checkTabs({ tabs }, { tabs: await probe(DEAD) }).findings, [
+        'tabs: "Lunge" clicked, 0 of 4 lines of its source panel shown',
+        'tabs: "Onkologie" clicked, 0 of 2 lines of its source panel shown',
+      ]);
     } finally { await browser.close(); }
   });
 }
