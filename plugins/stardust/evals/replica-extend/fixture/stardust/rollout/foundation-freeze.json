@@ -8,7 +8,8 @@
   ],
   "files": {
     "blocks/header/header.css": "336c0bc72ffaa05e40457e1f3d88240604d6aad0c7d9b56285bbb5f72c726da0",
-    "head.html": "38bb79ecc975a7919fd3174f377c518ba12d8705973f3871682efe56b8078991",
-    "styles/styles.css": "ff722f9fbe8775091d6e2e53e926b21fa5ebad19230d03cc703fa5fe0b548d48"
+    "head.html": "c2ec70335d2d60c9346e8c987b076484df69460e0e4767ababfb57d453c69d39",
+    "styles/styles.css": "1a78255b578bdd6fab9e548d124e9e8272daae63b6e8c41a43e4c6b5f76d0737",
+    "styles/tokens.css": "93cf18e1379c519a395e8e35e2cb0de806ceb29cfaa44b8b73ff5cd9a4c47dff"
   }
 }

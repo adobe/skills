@@ -111,14 +111,16 @@ snapshot: the content tree can have changed since. A missing snapshot is a `bloc
 
 ## 1. The spec is frozen
 
-A pass never writes `stardust/current/PRODUCT.md`, `DESIGN.md`, `DESIGN.json` or the promoted root copies, and
-Phase 2's promotion and `direction.md` do not re-run: extract's synthesis over the new pages alone would replace the
-gated spec. `$F check --manifest $X/spec-freeze.json` runs after the extract, and `close` runs it again; on exit 1, copy
-each `changed` / `missing` file back from `$X/spec/` and delete each `added` one (a spec file that did not exist —
-its existence picks Phase 2's branch), never `git checkout`, then check again until it exits 0. Only the six spec
-paths are ever restored or deleted: a line naming any other path is a stop, never an action. A change a new page
-needs is one line in `stardust/rollout/foundation-requests.md` (`handoff-contract.md` § 3, Fan-out discipline). The
-register gains entries only for a new page type, appended.
+A pass never writes the captured spec (`stardust/current/design/`), the module catalog (`stardust/migration.json`)
+or the promoted prose (`design/DESIGN.md`, `design/PRODUCT.md`, `design/context.json`, the root links), and Phase 2's
+promotion and `direction.md` do not re-run: extract's seeding over the new pages alone would replace the gated spec.
+The tokens and block contracts under `design/` still follow the code (`preserve-direction.md` § 5): a new block of
+the pass gets its contract. `$F check --manifest $X/spec-freeze.json` runs after the extract, and `close` runs it
+again; on exit 1, copy each `changed` / `missing` file back from `$X/spec/` and delete each `added` one (a spec file
+that did not exist — its existence picks Phase 2's branch), never `git checkout`, then check again until it exits 0.
+Only paths the manifest names are ever restored or deleted: a line naming any other path is a stop, never an
+action. A change a new page needs is one line in `stardust/rollout/foundation-requests.md` (`handoff-contract.md`
+§ 3, Fan-out discipline). The register gains entries only for a new page type, appended.
 
 ## 2. The roster, then the extract
 
@@ -152,17 +154,17 @@ lists every candidate, so delivered destinations never take one of the `n` slots
 found nothing new, never that the site is complete.
 
 Then `$stardust extract <O> --prep --dynamics` over the roster, its crawl run with `--pages-file $X/urls.txt $S
---reserve-slugs $X/reserved-slugs.txt` — the file, never a comma list (a URL may hold a comma), and no new page
-takes a coverage row's slug: a roster page captured before an interruption is not captured again — a
-record under `stardust/current/pages/` counts even before its `state.json` row, and the crawl names such records:
-add their rows (extract Phase 6) before going on. A new page never takes a slug an earlier pass holds; a
-re-captured delivered page would change its JSON, and `inventory.mjs` would flag it `stale`. The pass runs
-extract's Phases 1, 2, 2.5 and 6 and prep's page typing and typed slots (`../../extract/reference/prep-mode.md`
-§ 2, § 4) — never Phases 3–5. Module detection matches the new pages against the frozen
-`DESIGN.json.extensions.modules[]`; a repeat outside it is a row in the pass's journal section, never a
-`DESIGN.json` edit. Capture gaps settle as in a first pass. `$X/slugs.txt` gets the `state.json` slug of each roster
-row, one per line — every `--only` list of the pass comes from it. A roster page that still fails after one re-run
-is named in the journal and the `extend end` detail (the crawl log keeps it for `--skip-failed`).
+--reserve-slugs $X/reserved-slugs.txt` — the file, never a comma list (a URL may hold a comma), and no new page takes
+a coverage row's slug: a roster page captured before an interruption is not captured again — a record under
+`stardust/current/pages/` counts even before its `state.json` row, and the crawl names such records: add their rows
+(extract Phase 6) before going on. A new page never takes a slug an earlier pass holds; a re-captured delivered page
+would change its JSON, and `inventory.mjs` would flag it `stale`. The pass runs extract's Phases 1, 2, 2.5 and 6 and
+prep's page typing and typed slots (`../../extract/reference/prep-mode.md` § 2, § 4) — never Phases 3–5 (Phase 4 seeds
+`stardust/current/design/` again). Module detection matches the new pages against the frozen
+`stardust/migration.json#modules[]`; a repeat outside it is a row in the pass's journal section, never an edit of that
+file. Capture gaps settle as in a first pass. `$X/slugs.txt` gets the `state.json` slug of each roster row, one per
+line — every `--only` list of the pass comes from it. A roster page that still fails after one re-run is named in the
+journal and the `extend end` detail (the crawl log keeps it for `--skip-failed`).
 
 ## 3. New page types only — Phases 3–4
 
@@ -255,7 +257,8 @@ The units:
   matches a page's path, so run `$R publish --pass $X` before each: its exit 0 says that no second file sits at a
   pass page's path. G: `autofix-aem.mjs --slug <s>` once per line of `$X/slugs.txt` (no site-level fix: the
   foundation is frozen), then `deploy-batch.mjs --force --paths <the pages it changed>`. The library refresh
-  (`done-check.mjs`'s `library_missing` remedy) is `da-library.mjs`, as in a first pass.
+  (`done-check.mjs`'s `library_missing` remedy) is `da-library.mjs`, as in a first pass. H refreshes the site
+  index as in a first pass (`site-index.mjs`, the `site_index_missing` remedy): the pass's pages make it stale.
 - **Header and footer.** A pass sends no nav or footer document, and the foundation is frozen. So
   `done-check.mjs` reads the header parity record of the first run. If the pass applied a foundation request that
   touches `blocks/header/` or `blocks/footer/`, the header is explored and compared again before `done-check.mjs`

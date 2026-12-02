@@ -6,8 +6,12 @@
 `assets/favicon.svg`) come from a run of `crawl.mjs --url
 http://localhost:8780/ --pages / --max 1 --dynamics`; the full-page screenshot
 the record names is not included (180 KB, not read by the scenario). Everything
-else — state, ledger, spec, progress files, the foundation and its manifest —
-is written by hand in the shapes the skills document (the rollout coverage
+else — state, ledger, progress files, the foundation and its manifest —
+is written by hand in the shapes the skills document. The spec is the
+`design/` folder: its tokens come from `design-tokens.mjs from-css` on the
+fixture's stylesheet, its front matter and `styles/tokens.css` from the same
+script, and `design-validate.mjs` exits 0 on `design/` and on
+`stardust/current/design/`, which are byte-identical (the rollout coverage
 `stardust/rollout/coverage/pages.json` holds the home row, verified, with the
 `sourceHash` of its migrated file). `stardust/migrated/index.html` and its
 sidecar `_meta.json` come from `migrate.mjs render index` on the fixture's
@@ -26,7 +30,7 @@ Playwright installed:
   its manifest, so the manifest is left as it is. The pass directory holds
   the opening snapshot (`opening.paths` with `/index.html`, and
   `content-freeze.json` over 1 file), `request.txt`, `base.txt`, the spec
-  copy and `spec-freeze.json` over 6 files. The ledger gains the `extend
+  copy and `spec-freeze.json` over 10 files. The ledger gains the `extend
   start` line of track `x1`.
 - `content/index.html` is the delivered home document. The selection below
   records its destination `/` in `reserved.paths`: no output of the pass may

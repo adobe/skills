@@ -25,11 +25,14 @@
  *               foundation request and did not freeze again). It is then frozen again from its own paths, and
  *               the pass opens. Any other difference is named, one path per line. So is a checkout where git
  *               cannot say what was delivered (shallow, or the closing line not committed).
- *             - none of the six spec files exists.
+ *             - the project holds no design spec.
  *           Then it writes four files in <pass dir>: request.txt, base.txt (HEAD), content-freeze.json, and
  *           opening.paths (every `.html` under content/, ignored ones too). It appends `extend start --track
- *           x<N>`, copies the six spec files to <pass dir>/spec/ and writes spec-freeze.json. Prints `opened
- *           x<N>: <pass dir>`.
+ *           x<N>`, copies the spec to <pass dir>/spec/ and writes spec-freeze.json. Prints `opened x<N>: <pass
+ *           dir>`. The spec is what a pass never changes: stardust/current/design/, stardust/migration.json,
+ *           design/DESIGN.md, design/PRODUCT.md, design/context.json and the root links DESIGN.md and PRODUCT.md
+ *           (in a project made before the design/ folder: its PRODUCT.md, DESIGN.md and DESIGN.json, at the root
+ *           and under stardust/current/). The tokens and block contracts under design/ follow the code.
  *   close   ends the open pass. Exit 1, the pass left open, when a replica phase of its track is still open or the
  *           spec changed (the lines of the spec check are printed: restore the spec, then close again). Else it
  *           prints the content report (`changed` / `missing`: opening documents the owner edited, to name in the
@@ -42,7 +45,7 @@
  * and touches no file.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -59,7 +62,13 @@ const stop = (m) => { throw new Stop(`extend-pass: ${m}`); };
 const MANIFEST = 'stardust/rollout/foundation-freeze.json';
 const LEDGER = 'stardust/status.jsonl';
 const GUARD = 'content/.deploy-allow';
-const SPEC = ['PRODUCT.md', 'DESIGN.md', 'DESIGN.json', 'stardust/current/PRODUCT.md', 'stardust/current/DESIGN.md', 'stardust/current/DESIGN.json'];
+// The spec a pass never changes, as paths that exist or not. With the design/ folder: what extract writes
+// (stardust/current/design, and the module catalog in stardust/migration.json), the promoted prose, and the root
+// links. The tokens and block contracts under design/ follow the code in Phase 5 (preserve-direction.md § 5): not
+// frozen. The last five are the spec files of a project made before the design/ folder.
+const SPEC = ['stardust/current/design', 'stardust/migration.json', 'design/DESIGN.md', 'design/PRODUCT.md', 'design/context.json', 'PRODUCT.md', 'DESIGN.md',
+  'DESIGN.json', 'stardust/current/PRODUCT.md', 'stardust/current/DESIGN.md', 'stardust/current/DESIGN.json'];
+const hasEntry = (f) => Boolean(lstatSync(f, { throwIfNoEntry: false }));   // a link counts, whatever it points at
 const SKILL = 'stardust:replica';
 const passDir = (track) => `stardust/replica/extend/${track}`;
 const isPass = (track) => /^x[1-9]\d*$/.test(track || '');
@@ -101,15 +110,23 @@ async function foundationAsDelivered(lines, last, freezer) {
   if (!at.sha) stop(`the foundation differs from ${MANIFEST} and git cannot say what was delivered (${at.why}) — nothing was written\n${differing.map((p) => `  ${p}`).join('\n')}\n${fix}`);
   const after = differing.filter((p) => git('diff', '--quiet', at.sha, '--', p).code !== 0 || (!d.missing.includes(p) && git('cat-file', '-e', `${at.sha}:${p}`).code !== 0));
   if (after.length) stop(`${after.length} foundation file(s) changed since the site was delivered (commit ${at.sha.slice(0, 8)}, ${named(last)}); the pass's checkpoints would push them — nothing was written\n${after.map((p) => `  ${p}`).join('\n')}\n${fix}`);
-  const quiet = console.log; console.log = () => {};
-  try { freezer.freeze({ root: '.', out: MANIFEST, from: MANIFEST }); } finally { console.log = quiet; }
+  const { log, error } = console; const said = []; console.log = () => {}; console.error = (m) => said.push(String(m));
+  let code;
+  try { code = freezer.freeze({ root: '.', out: MANIFEST, from: MANIFEST }); } finally { console.log = log; console.error = error; }
+  if (code !== 0) stop(`${MANIFEST} is older than the delivery, and the foundation manifest was not frozen again — nothing was written\n${said.join('\n')}`);
   return `${MANIFEST} was older than the delivery (commit ${at.sha.slice(0, 8)}): frozen again as delivered, ${differing.length} file(s)`;
 }
 
 const write = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); };
 function specCopy(X, freezer) {
-  for (const f of SPEC) if (existsSync(f) && !existsSync(join(X, 'spec', f))) { mkdirSync(dirname(join(X, 'spec', f)), { recursive: true }); cpSync(f, join(X, 'spec', f), { preserveTimestamps: true }); }
-  if (!existsSync(join(X, 'spec-freeze.json'))) quietly(() => freezer.freeze({ root: '.', out: join(X, 'spec-freeze.json'), pathsIfPresent: SPEC.join(',') }));
+  for (const f of SPEC) {
+    if (!hasEntry(f) || hasEntry(join(X, 'spec', f))) continue;
+    mkdirSync(dirname(join(X, 'spec', f)), { recursive: true });
+    cpSync(f, join(X, 'spec', f), { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });   // a link stays a link
+  }
+  if (existsSync(join(X, 'spec-freeze.json'))) return;
+  const code = quietly(() => freezer.freeze({ root: '.', out: join(X, 'spec-freeze.json'), pathsIfPresent: SPEC.join(',') }));
+  if (code !== 0) stop(`the spec of the pass was not frozen (${X}/spec-freeze.json, foundation-freeze exit ${code}) — send the same command again once that is settled`);
 }
 function quietly(fn) {
   const { log, error } = console; console.log = () => {}; console.error = () => {};
@@ -146,7 +163,7 @@ async function open(o, { ledger, freezer, roster }) {
   // the deploy scripts keep their own state under content/ (.deploy-allow, .deploy-ledger.json, .deploy-log.jsonl): not an owner's edit
   const dirty = gitOk('status', '--porcelain', '--', 'content/').split('\n').filter((l) => l.trim() && !/^content\/\.deploy-[^/]*\/?$/.test(l.slice(3)));
   if (dirty.length) stop(`uncommitted changes under content/ — the owner settles them first; nothing was written\n${dirty.map((l) => `  ${l}`).join('\n')}`);
-  if (!SPEC.some((f) => existsSync(f))) stop(`none of the six spec files exists (${SPEC[0]} … ${SPEC.at(-1)}): not a delivered replica run — nothing was written`);
+  if (!SPEC.some(hasEntry)) stop(`no design spec found (${SPEC[0]}, design/DESIGN.md, or the spec files of an older project): not a delivered replica run — nothing was written`);
   // the snapshot is read whole before the first write, the manifest's included: a content tree that cannot be read
   // leaves no half-made pass
   if (!existsSync('content')) stop('content/ not found: not a delivered replica run — nothing was written');

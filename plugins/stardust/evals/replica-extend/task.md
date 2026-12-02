@@ -12,7 +12,9 @@ as any remote origin.
 - `stardust/status.jsonl`: the run's ledger; its last replica line is
   `handoff end`.
 - `stardust/current/`: the capture of the home page and the descriptive spec
-  (`PRODUCT.md`, `DESIGN.md`, `DESIGN.json`), promoted to the project root.
+  (`design/`), promoted to `design/` at the project root. `DESIGN.md` and
+  `PRODUCT.md` at the root are links into it. `stardust/migration.json`: the
+  module catalog.
 - `stardust/migrated/`: the migrated home page and its sidecar.
 - `stardust/replica/progress.json`, `stardust/migrate/progress.json`,
   `stardust/rollout/progress.json`: the gated archetype and the delivery units,

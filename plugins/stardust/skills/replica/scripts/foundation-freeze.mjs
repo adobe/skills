@@ -27,8 +27,7 @@
  *            Prints `frozen N files → <out>`. Refuses (exit 1, nothing written) when the project has
  *            design/tokens/tokens.json but no styles/tokens.css: the lifted :root has not become the tokens
  *            yet (replica preserve-direction § Tokens from the lifted CSS; `design-tokens.mjs check` exit 0
- *            first).
- *            --paths-if-present keeps the listed entries that
+ *            first). --paths-if-present is not held by that refusal: it keeps the listed entries that
  *            exist (one `skipped missing <path>` line each on stderr; none existing is a usage
  *            error) — a set that differs by project, such as a design spec — and records the
  *            others as `absent[]`: one that exists at `check` time reads `added <path>`. --from re-hashes the
@@ -184,7 +183,8 @@ const rootDir = (root) => {
 
 export function freeze({ root, out, paths, pathsIfPresent, from }) {
   const rootAbs = rootDir(root);
-  if (existsSync(join(rootAbs, 'design/tokens/tokens.json')) && !existsSync(join(rootAbs, 'styles/tokens.css'))) {
+  // the foundation's own rule: --paths-if-present freezes another set (a design spec), which has no tokens.css to wait for
+  if (!pathsIfPresent && existsSync(join(rootAbs, 'design/tokens/tokens.json')) && !existsSync(join(rootAbs, 'styles/tokens.css'))) {
     console.error('foundation-freeze: not frozen — design/tokens exists but styles/tokens.css does not. Move the lifted :root into the tokens first (design-tokens.mjs from-css styles/styles.css --out design/tokens --force, then css; delete the :root blocks from styles.css; design-tokens.mjs check exit 0)');
     return 1;
   }

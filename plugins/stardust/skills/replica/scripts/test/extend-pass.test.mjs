@@ -7,7 +7,7 @@
 // Run: node plugins/stardust/skills/replica/scripts/test/extend-pass.test.mjs   (about 10 s)
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -213,6 +213,63 @@ await check('an edit to the foundation after the delivery stops the opening, com
   assert.equal(pass(P, 'close', '--detail', 'rejected: a test; 0 pages delivered').code, 0);
 });
 
+// A delivered project as replica writes it since the design/ folder: the capture-side spec in stardust/current/design/,
+// promoted to design/, the root DESIGN.md and PRODUCT.md as links into it, the module catalog in stardust/migration.json,
+// and the tokens generated into styles/tokens.css before the foundation freeze.
+function deliveredDesign(name, { tokensCss = true } = {}) {
+  const p = join(root, name); mkdirSync(p); git(p, 'init', '-q');
+  for (const d of ['stardust/current/design', 'design']) { w(p, `${d}/DESIGN.md`, '# design\n'); w(p, `${d}/PRODUCT.md`, '# product\n'); w(p, `${d}/context.json`, '{"schemaVersion":1}\n'); w(p, `${d}/tokens/tokens.json`, '{}\n'); w(p, `${d}/components/hero.json`, '{}\n'); }
+  symlinkSync('design/DESIGN.md', join(p, 'DESIGN.md')); symlinkSync('design/PRODUCT.md', join(p, 'PRODUCT.md'));
+  w(p, 'stardust/migration.json', '{"modules":[{"id":"hero"}]}\n');
+  w(p, 'styles/styles.css', 'body { color: black }\n'); if (tokensCss) w(p, 'styles/tokens.css', ':root {}\n');
+  w(p, 'head.html', '<meta charset="utf-8">\n'); w(p, 'content/index.html', '<main>home</main>\n');
+  line(p, { phase: 'handoff', event: 'start' });
+  if (tokensCss) assert.equal(node(p, FREEZE, 'freeze', '--paths', 'styles,head.html').code, 0);
+  line(p, { phase: 'handoff', event: 'end', detail: '1 page delivered' });
+  commit(p, 'replica phase 5 handoff: 1 page delivered');
+  return p;
+}
+
+await check('a project with the design/ folder: the spec the pass freezes is the capture-side folder, the promoted prose and the module catalog — an extract over the new pages that re-seeds them keeps the pass open; the tokens and block contracts of design/ follow the code, and do not', () => {
+  const p = deliveredDesign('design-folder');
+  const r = pass(p, 'open', '--extend-next', '1');
+  assert.equal(r.code, 0, r.out + r.err);
+  const X = 'stardust/replica/extend/x1';
+  assert.deepEqual(JSON.parse(rd(p, `${X}/spec-freeze.json`)).paths.sort(), ['DESIGN.md', 'PRODUCT.md', 'design/DESIGN.md', 'design/PRODUCT.md', 'design/context.json', 'stardust/current/design', 'stardust/migration.json']);
+  assert.equal(rd(p, `${X}/spec/stardust/current/design/tokens/tokens.json`), '{}\n', 'the folder is copied whole');
+  assert.equal(rd(p, `${X}/spec/stardust/migration.json`), '{"modules":[{"id":"hero"}]}\n'); assert.equal(rd(p, `${X}/spec/design/DESIGN.md`), '# design\n');
+  assert.equal(readlinkSync(join(p, X, 'spec', 'DESIGN.md')), 'design/DESIGN.md', 'a root link is copied as a link');
+  line(p, { phase: 'extract', event: 'start', track: 'x1' }); line(p, { phase: 'extract', event: 'end', track: 'x1' });
+  // Phase 5 of the pass builds a new block: its tokens and its contract land in design/ (preserve-direction § 5)
+  w(p, 'design/tokens/tokens.json', '{"color":{}}\n'); w(p, 'design/components/teaser.json', '{}\n');
+  for (const [file, text, named] of [['stardust/current/design/tokens/tokens.json', '{"reseeded":true}\n', /changed stardust\/current\/design\/tokens\/tokens\.json/], ['stardust/migration.json', '{"modules":[{"id":"hero"},{"id":"candidate-1"}]}\n', /changed stardust\/migration\.json/], ['design/PRODUCT.md', '# product, re-promoted\n', /changed design\/PRODUCT\.md/]]) {
+    const before = rd(p, file); w(p, file, text);
+    const c = pass(p, 'close', '--detail', '0 new pages found by discovery');
+    assert.equal(c.code, 1, `${file}: ${c.out}${c.err}`); assert.match(c.out, named); assert.match(c.err, /the spec changed during pass x1/);
+    w(p, file, before);
+  }
+  w(p, 'stardust/current/design/components/extra.json', '{}\n');
+  const added = pass(p, 'close', '--detail', '0 new pages found by discovery');
+  assert.equal(added.code, 1); assert.match(added.out, /added stardust\/current\/design\/components\/extra\.json/);
+  rmSync(join(p, 'stardust/current/design/components/extra.json'));
+  const c = pass(p, 'close', '--detail', '0 new pages found by discovery');
+  assert.equal(c.code, 0, c.out + c.err);
+});
+
+await check('a design/ project whose tokens are not generated yet (design/tokens without styles/tokens.css): the spec freeze of the opening still runs, and the foundation freeze of an older manifest stops the opening with nothing written', () => {
+  const p = deliveredDesign('design-no-tokens-css', { tokensCss: false });
+  w(p, 'stardust/rollout/foundation-freeze.json', `${JSON.stringify({ frozenAt: 'x', root: '.', paths: ['styles', 'head.html'], files: {} })}\n`); commit(p, 'a manifest older than the delivery');
+  const manifest = rd(p, MANIFEST); const n = ledger(p).length;
+  const r = pass(p, 'open', '--extend-next', '1');
+  assert.equal(r.code, 1, r.out + r.err); assert.match(r.err, /the foundation manifest was not frozen again/); assert.doesNotMatch(r.out, /opened x1/);
+  assert.equal(rd(p, MANIFEST), manifest); assert.equal(has(p, 'stardust/replica'), false); assert.equal(ledger(p).length, n);
+  // with a manifest that matches, nothing needs the foundation freeze: the pass opens, and its spec is frozen
+  assert.equal(node(p, FREEZE, 'freeze', '--paths-if-present', 'styles,head.html', '--out', MANIFEST).code, 0, 'a freeze of named paths that may be absent is not the foundation freeze');
+  commit(p, 'the manifest as delivered');
+  const ok = pass(p, 'open', '--extend-next', '1');
+  assert.equal(ok.code, 0, ok.out + ok.err); assert.equal(has(p, 'stardust/replica/extend/x1/spec-freeze.json'), true, 'never an opened pass without its spec manifest');
+});
+
 await check('a first run that froze again at C-final (the contract now): the opening leaves the delivered manifest as it is', () => {
   const p = delivered('refrozen', { refreeze: true });
   const manifest = rd(p, MANIFEST);
@@ -258,12 +315,12 @@ await check('no pass opens on a run that is not delivered, on a ledger with no c
   assert.equal(pass(delivered('no-flags', { refreeze: true }), 'open').code, 2, 'nothing to resume and no request');
 });
 
-await check('a project with none of the six spec files is no delivered replica run: the opening stops before it writes anything — no pass directory, no `extend start`', () => {
+await check('a project with no spec at all — neither the design/ folders nor the files of a project made before them — is no delivered replica run: the opening stops before it writes anything', () => {
   const p = delivered('no-spec', { refreeze: true });
   rmSync(join(p, 'PRODUCT.md')); rmSync(join(p, 'stardust', 'current'), { recursive: true }); commit(p, 'the spec is gone');
   const n = ledger(p).length;
   const r = pass(p, 'open', '--extend-next', '1');
-  assert.equal(r.code, 1, r.out + r.err); assert.match(r.err, /none of the six spec files exists .*nothing was written/);
+  assert.equal(r.code, 1, r.out + r.err); assert.match(r.err, /no design spec found .*nothing was written/);
   assert.equal(has(p, 'stardust/replica'), false); assert.equal(ledger(p).length, n);
 });
 

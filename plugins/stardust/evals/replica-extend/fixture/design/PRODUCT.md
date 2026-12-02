@@ -1,4 +1,3 @@
-<!-- stardust:provenance writtenBy=stardust:extract writtenAt=2026-11-21T09:05:00Z -->
 # Product
 
 <!-- impeccable:product-schema 1 -->

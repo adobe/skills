@@ -48,5 +48,40 @@
       "prototypePath": "stardust/prototypes/index-proposed.html",
       "migratedPath": "stardust/migrated/index.html"
     }
-  ]
+  ],
+  "migrate": {
+    "at": "2026-11-21T14:05:00Z",
+    "outputDir": "stardust/migrated/",
+    "selfContained": true,
+    "pageMap": [
+      {
+        "sourceUrl": "/",
+        "outputPath": "index.html",
+        "slug": "index",
+        "outputPathDefault": null
+      }
+    ],
+    "totalAssetsBundled": 1,
+    "bundledAssets": [
+      "canon.css"
+    ],
+    "pages": [
+      {
+        "slug": "index",
+        "file": "stardust/migrated/index.html",
+        "assetsBundled": 1
+      }
+    ],
+    "missingAssets": [],
+    "cleanedAssets": [],
+    "lastRun": {
+      "at": "2026-11-21T14:05:00Z",
+      "rendered": [
+        "index"
+      ],
+      "unchanged": [],
+      "refused": [],
+      "passthrough": []
+    }
+  }
 }
