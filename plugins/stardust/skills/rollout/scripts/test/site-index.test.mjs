@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { blockDoc, blocksIn, bulletsUnder, collect, contentPath, designContext, indexJSON, pagesUsing, registerEntries, renderReadme, tableUnder, upsertBlock } from '../site-index.mjs';
+import { blockDoc, blocksIn, bulletsUnder, collect, contentPath, designContext, indexJSON, pagesUsing, prompts, renderReadmeBlock, registerEntries, renderReadme, tableUnder, upsertBlock } from '../site-index.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'site-index.mjs');
 let failed = 0;
@@ -249,6 +249,50 @@ check('AGENTS.md block names design/ and the debt register only when the project
     spawnSync(process.execPath, [SCRIPT, '--root', bare], { encoding: 'utf8' });
     assert.doesNotMatch(readFileSync(join(bare, 'AGENTS.md'), 'utf8'), /design\//);
   } finally { rmSync(bare, { recursive: true, force: true }); }
+});
+
+check('prompts: only what the project can answer; design prompts only with design/', () => {
+  const root = project(FULL);
+  try {
+    const ask = prompts(collect(root));
+    assert.equal(ask[0], 'What is left before we can go live?');
+    assert.match(ask[1], /`cards` block/); // the most-used block
+    assert.ok(ask.some((q) => /deliberately differ from www\.example\.com/.test(q)));
+    assert.ok(!ask.some((q) => /design\//.test(q)));
+    assert.ok(!ask.some((q) => /</.test(q))); // no raw angle brackets: GitHub would read them as HTML
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  const designed = project(DESIGNED);
+  try { assert.match(prompts(collect(designed))[2], /Build a new `home` page from `design\/`/); } finally { rmSync(designed, { recursive: true, force: true }); }
+  const bare = project({ 'blocks/hero/hero.js': '', 'content/index.html': '<div class="hero"></div>', 'stardust/state.json': {} });
+  try { assert.deepEqual(prompts(collect(bare)), ['Which pages use the `hero` block, and what do I re-check if I change it?']); } finally { rmSync(bare, { recursive: true, force: true }); }
+});
+
+check('root README.md: block at the top with the first three prompts; idempotent; the rest of the file kept; --no-readme skips it', () => {
+  const root = project({ ...FULL, 'README.md': '# Your Project\n\nBoilerplate.\n' });
+  try {
+    const block = renderReadmeBlock(collect(root));
+    assert.match(block, /^> \*\*This site was migrated with stardust\*\* from www\.example\.com \(same design, new platform\)\./);
+    assert.equal((block.match(/^> - "/gm) || []).length, 3);
+    assert.match(block, /\[`stardust\/README\.md`\]\(stardust\/README\.md\)/);
+    spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+    spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+    const readme = readFileSync(join(root, 'README.md'), 'utf8');
+    assert.match(readme, /^<!-- >>> stardust[^\n]*-->\n> \*\*This site was migrated/);
+    assert.match(readme, /<!-- <<< stardust -->\n\n# Your Project\n\nBoilerplate\.\n$/);
+    assert.equal(readme.match(/>>> stardust/g).length, 1);
+    assert.match(readFileSync(join(root, 'stardust', 'README.md'), 'utf8'), /## Ask your agent\n\nOpen this repository with a coding agent/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  const skip = project({ ...FULL, 'README.md': '# Mine\n' });
+  try {
+    spawnSync(process.execPath, [SCRIPT, '--root', skip, '--no-readme'], { encoding: 'utf8' });
+    assert.equal(readFileSync(join(skip, 'README.md'), 'utf8'), '# Mine\n');
+  } finally { rmSync(skip, { recursive: true, force: true }); }
+});
+
+check('upsertBlock top: prepends once, then replaces in place', () => {
+  const once = upsertBlock('# T\n', 'v1', { top: true });
+  assert.match(once, /^<!-- >>> stardust[^\n]*-->\nv1\n<!-- <<< stardust -->\n\n# T\n$/);
+  assert.equal(upsertBlock(once, 'v2', { top: true }), once.replace('v1', 'v2'));
 });
 
 check('upsertBlock: appends once, replaces in place, never touches lines outside the markers', () => {

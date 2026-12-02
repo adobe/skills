@@ -7,11 +7,13 @@
  * a migration nobody watched end to end. Computed from the content tree and the run's records, never typed.
  *
  * Usage: node stardust/scripts/rollout/site-index.mjs [--root .] [--content content] [--dry-run] [--no-agents]
+ *          [--no-readme]
  *        node stardust/scripts/rollout/site-index.mjs --pages-using <block>[,<block>…] [--slugs]
  *   --root         project root (default: the current directory)
  *   --content      delivered content tree, relative to the root (default content)
  *   --dry-run      print the site guide to stdout; write nothing
- *   --no-agents    do not touch the root AGENTS.md
+ *   --no-agents    do not touch the root AGENTS.md (or CLAUDE.md)
+ *   --no-readme    do not touch the root README.md
  *   --pages-using  print the pages whose content uses any of the blocks, one path per line; writes nothing
  *   --slugs        with --pages-using: one comma-separated line of coverage slugs, the form
  *                  `gate-all.mjs --only` takes (pages without a coverage row are skipped and named on stderr)
@@ -22,13 +24,15 @@
  *                             debt[], debtOffRegister[] {class, pages[]}, contract, documented}; repo
  *                             {hlxIgnoresStardust, npmDeps[], workflows[]} — what the repo still needs from
  *                             stardust/. Nothing here is copied from another record.
- *   stardust/README.md        the site guide: what was migrated; open items before go-live; deliberate
+ *   stardust/README.md        the site guide: what was migrated; prompts to ask an agent; open items before go-live; deliberate
  *                             differences from the source; blocks as delivered; how to build something new from
  *                             design/; where each kind of answer lives; the words the records use; what the repo still needs from stardust/. It quotes the
  *                             records it summarises and links to them.
  *   AGENTS.md                 a block between `<!-- >>> stardust` and `<!-- <<< stardust -->` pointing agents at
  *                             stardust/README.md; lines outside the markers are never touched; also CLAUDE.md,
  *                             when it exists and does not already pull AGENTS.md in
+ *   README.md                 the same markers, at the top: for the people who open the repository, that the
+ *                             site was migrated, where the guide is, and three prompts to ask their agent
  *
  * Blocks per page come from the delivered content tree (`<div class="<block> <variant>…">` where blocks/<block>/
  * exists), not from coverage/pages.json, whose `blocks` are the template's plan for conversion. With a design
@@ -49,6 +53,7 @@ const MARK_CLOSE = '<!-- <<< stardust -->';
 const OPEN_STATUSES = new Set(['interim', 'scaffolded-awaiting-owner']);
 const CHROME = /^(?:.*\/)?(?:nav|footer)$/;
 
+const FLOW_SHORT = { replica: 'same design, new platform', redesign: 'redesigned', reskin: 'reskinned' };
 const FLOW = {
   replica: 'a same-design migration: the old site\'s design was kept and only the platform changed',
   redesign: 'a redesign: a new design was applied to the old site\'s content',
@@ -163,13 +168,47 @@ export function registerEntries(md) {
 }
 
 /** Upsert the marked block in a markdown file's text; lines outside the markers are kept byte for byte. */
-export function upsertBlock(text, body) {
+export function upsertBlock(text, body, { top = false } = {}) {
   const block = `${MARK_OPEN}\n${body.trim()}\n${MARK_CLOSE}`;
   if (text == null || !text.trim()) return `${block}\n`;
   const a = text.indexOf(MARK_OPEN.slice(0, 30));
   const b = text.indexOf(MARK_CLOSE);
   if (a !== -1 && b > a) return `${text.slice(0, a)}${block}${text.slice(b + MARK_CLOSE.length)}`;
-  return `${text.replace(/\s*$/, '')}\n\n${block}\n`;
+  return top ? `${block}\n\n${text}` : `${text.replace(/\s*$/, '')}\n\n${block}\n`;
+}
+
+/**
+ * Prompts an owner can give their coding agent, each one only when the project holds what answers it. The first
+ * three go to the root README.md; all of them to the guide.
+ */
+export function prompts(m) {
+  const host = (u) => (u ? u.replace(/^https?:\/\//, '').replace(/\/$/, '') : 'the old site');
+  const used = Object.entries(m.blocks).filter(([, e]) => e.pages.length).sort((x, y) => y[1].pages.length - x[1].pages.length);
+  const open = m.ownerActions.length || m.ownerFeatures.length || m.register.length;
+  const diff = m.register.length || m.accepted.length || m.decidedOut.length || m.decisions.length;
+  const type = m.design.pageTypes[0];
+  return [
+    open && 'What is left before we can go live?',
+    used[0] && `Which pages use the \`${used[0][0]}\` block, and what do I re-check if I change it?`,
+    m.design.present && `Build a new ${type ? `\`${type.name}\` page` : 'page'} from \`design/\`, using only declared looks.`,
+    diff && `Where does this site deliberately differ from ${host(m.origin)}, and why?`,
+    m.ownerFeatures.length && 'Which features ship in an interim form, and what does each one need?',
+    m.design.present && 'Add a block for a customer quote, with its contract in `design/components/`.',
+    m.has['stardust/current/pages'] && m.pages[0] && `What did \`${m.pages.find((p) => p.path !== '/')?.path || m.pages[0].path}\` contain on the old site?`,
+    m.redirectRows && 'Where do the old URLs that changed now go?',
+  ].filter(Boolean);
+}
+
+/** The block at the top of the root README.md: for the people who open the repository. */
+export function renderReadmeBlock(m) {
+  const host = (u) => (u ? u.replace(/^https?:\/\//, '').replace(/\/$/, '') : null);
+  const ask = prompts(m).slice(0, 3);
+  return [
+    `> **This site was migrated with stardust**${m.origin ? ` from ${host(m.origin)}` : ''}${m.flow ? ` (${FLOW_SHORT[m.flow] || m.flow})` : ''}. Open this repository with your coding agent and ask it about the migration${ask.length ? ', for example:' : '.'}`,
+    ...ask.map((q) => `> - "${q}"`),
+    '>',
+    '> The agent starts from [`stardust/README.md`](stardust/README.md), the site guide, which is regenerated with every delivery.',
+  ].join('\n');
 }
 
 /**
@@ -339,6 +378,12 @@ export function renderReadme(m, { generatedAt = new Date().toISOString() } = {})
   L.push(`- **Blocks:** ${Object.keys(m.blocks).length} in \`blocks/\`.${m.redirectRows ? ` **Redirects:** ${plural(m.redirectRows, 'row')} in \`stardust/redirects.tsv\`.` : ''}`, '');
   L.push('These lists hold what the run recorded. They are a starting point, not a full audit: for a go-live or quality question,');
   L.push('check the code and `content/` too (stray files, hard-coded hosts, scripts that call into `stardust/`).', '');
+  const ask = prompts(m);
+  if (ask.length) {
+    L.push('## Ask your agent', '', 'Open this repository with a coding agent; it reads this guide first. For example:', '');
+    for (const q of ask) L.push(`- "${q}"`);
+    L.push('');
+  }
 
   const open = [...m.ownerActions];
   if (m.fontsLicensing && !open.some((a) => /font/i.test(a))) open.push('Confirm the font licences for the new host (`fonts/LICENSING.md`).');
@@ -523,6 +568,10 @@ function main() {
     touched.push('AGENTS.md');
     const claude = readText(join(root, 'CLAUDE.md'));
     if (claude != null && !/AGENTS\.md/.test(claude)) { writeFileSync(join(root, 'CLAUDE.md'), upsertBlock(claude, block)); touched.push('CLAUDE.md'); }
+  }
+  if (!argv.includes('--no-readme')) {
+    writeFileSync(join(root, 'README.md'), upsertBlock(readText(join(root, 'README.md')), renderReadmeBlock(m), { top: true }));
+    touched.push('README.md');
   }
   const undocumented = Object.values(m.blocks).reduce((n, b) => n + b.undocumented.length, 0);
   console.log(`site-index: ${touched.join(', ')} — ${m.pages.length} pages, ${Object.keys(m.blocks).length} blocks (${undocumented} variants used but not ${m.design.present ? 'declared in design/' : 'in a block header'}), ${m.ownerActions.length + m.ownerFeatures.length} open items`);

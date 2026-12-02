@@ -14,6 +14,7 @@ how its provenance block is shaped.
 | `styles/tokens.css` | generated | `design-tokens.mjs css` (deploy Step 3, replica) — never by hand | the EDS pages (`head.html`) |
 | `.impeccable/design.json` | generated | `design-tokens.mjs sidecar` | impeccable's live panel only |
 | `AGENTS.md`      | impeccable   | only the block between `<!-- >>> stardust` markers (`rollout` site-index.mjs) | every sub-command (Design Context)     |
+| `README.md`      | the project  | only the block between `<!-- >>> stardust` markers at its top (`rollout` site-index.mjs) | — |
 
 `design/`, `DESIGN.md` and `PRODUCT.md` are listed in `.hlxignore` (one
 line each) so they are not served. Every design context — `design/`, `stardust/current/design/`,

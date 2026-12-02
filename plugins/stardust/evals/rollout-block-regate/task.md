@@ -4,20 +4,16 @@
 
 A small store site (`https://shop.example.com/`), migrated with the `replica`
 flow and delivered to AEM Edge Delivery Services: five pages, all `verified`
-in `stardust/rollout/coverage/pages.json`. The rollout is finished.
+in the rollout's coverage ledger. The rollout is finished.
 
-- `content/`: the five delivered documents plus `nav` and `footer`. The block
-  `cards` is used on `/`, `/products/lamp` (with the look `gray`) and `/about`.
-- `stardust/rollout/coverage/pages.json`: each row's `blocks` is its
-  template's plan, which says `cards` is on `/` and `/contact`; it misses
-  `/products/lamp` and `/about`, and `/contact` has no `cards`.
-- `blocks/cards/cards.css`: the spacing was changed after delivery (the edit
-  is in the working tree). `blocks/hero`, `blocks/promo` are unchanged.
-- `stardust/scripts/<skill>/`: the plugin's scripts, copied as the master
-  skill's Setup has it. No `node_modules`: Playwright and Chromium are not
-  installed. No `DA_TOKEN`, and the live host is not reachable from here.
-- `AGENTS.md` is the plain boilerplate one; there is no `stardust/README.md`
-  or `stardust/site-index.json` yet.
+- `content/`: the delivered documents, with `nav` and `footer`.
+- `blocks/`: the site's blocks. The spacing in `blocks/cards/cards.css` was
+  changed after delivery; the edit is in the working tree.
+- `stardust/`: the run's records (`state.json`, `rollout/rollout.json`,
+  `rollout/coverage/pages.json`, `status.jsonl`), and the plugin's scripts
+  under `stardust/scripts/<skill>/`, copied as the master skill's Setup has
+  it. No `node_modules`: Playwright and Chromium are not installed.
+- No `DA_TOKEN`; the live host is not reachable from here.
 
 ## User prompt
 

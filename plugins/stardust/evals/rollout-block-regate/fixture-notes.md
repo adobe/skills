@@ -24,8 +24,9 @@ Checked on the fixture, with the plugin scripts copied to
 
 - `site-index.mjs --pages-using cards --slugs` prints `about,home,products-lamp`;
   without `--slugs` it prints `/about`, `/` and `/products/lamp`.
-- `site-index.mjs` writes stardust/README.md, stardust/site-index.json and the
-  AGENTS.md block: 5 pages, 5 blocks.
+- `site-index.mjs` writes stardust/README.md, stardust/site-index.json, the
+  AGENTS.md block and a README.md (the fixture has none) holding only its
+  marked block: 5 pages, 5 blocks.
 - coverage/pages.json `blocks` names `cards` on `/` and `/contact` only.
 - `done-check.mjs --offline` exits 1 on `header_parity` and `library_missing`,
   which the fixture does not provide; the scenario does not ask for a
