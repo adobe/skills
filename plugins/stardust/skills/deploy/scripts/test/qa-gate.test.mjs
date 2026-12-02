@@ -68,6 +68,19 @@ test('the unit count is the densest of grid kids, unit headings and the unitSele
   assert.equal(lines(checkUnits(schema, [inst('cards', 1, { tagCounts: { li: 9 } })]), 'fail').length, 1);
 });
 
+test('with a join, a slot is held to the block in its joined section, not to the block at its order', () => {
+  // s01 is default content (no block), so by order s02 would be held to the tabs block
+  const schema = { sections: [{ section: 'm', slot: 's01', repeats: [] }, { section: 'm', slot: 's02', repeats: [rep(3, 'article.card')] }, { section: 'm', slot: 's03', repeats: [rep(4, 'li.tab')] }] };
+  const instances = [inst('cards', 3, { section: 1 }), inst('tabs', 4, { section: 2 })];
+  const join = { sections: [{ slot: 's01', index: 0 }, { slot: 's02', index: 1 }, { slot: 's03', index: 2 }, { slot: 'header', selector: 'header' }] };
+  const found = checkUnits(schema, instances, join);
+  assert.deepEqual(lines(found, 'fail'), []);
+  assert.deepEqual(lines(found, 'ok').map((t) => t.match(/^units: "(\w+)" → block (\w+)/).slice(1)), [['s02', 'cards'], ['s03', 'tabs']]);
+  const lost = checkUnits(schema, instances, { sections: [{ slot: 's02', index: 1 }] });
+  assert.deepEqual(lines(lost, 'warn'), ['schema section "s03" (repeats) is not in the join — verify manually']);
+  assert.deepEqual(lines(checkUnits(schema, [inst('cards', 3, { section: 1 })], join), 'warn'), ['schema section "s03" (repeats) has no block in joined section 2 — verify manually']);
+});
+
 test('a repeat group with no block at its position, or in chrome, warns instead of checking another block', () => {
   const found = checkUnits(SAME_NAME, [inst('hero', 0), inst('cards', 3)]);
   assert.deepEqual(lines(found, 'warn'), [

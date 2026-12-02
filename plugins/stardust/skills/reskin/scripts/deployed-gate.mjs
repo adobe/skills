@@ -193,7 +193,9 @@ inherited  A5. Deploy's own delivered-page gates, run on the preview. Reads prev
                            Step 2b) and --design <deployed>/design.json (parity's cap-probe capture): its exit is
                            the verdict, its ✗ lines the findings. It runs on the inputs there are; one missing is a FAIL
                            ("incomplete: no eds-schema/<slug>.json (run deploy Step 2b)", "incomplete: no design.json
-                           (run deployed-gate parity first)"), never a pass, with what qa-gate measured below it
+                           (run deployed-gate parity first)"), never a pass, with what qa-gate measured below it.
+                           With figma-preview/join.json there, --join holds each repeat group to the block in
+                           its joined section, not to the block at its order
            block css       the project's blocks/<name>/<name>.css (header and footer are the foundation's): a literal
                            font-weight (or a weight in font:) or a selector whose top level names neither .<name> nor
                            .<name>-wrapper, nor ends on .<name>-container (body:has(main .links) h3), is a FAIL line

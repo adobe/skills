@@ -123,7 +123,7 @@ function mapSections() {
         reported.push(...members);
       }
     }
-    out.push({ idx, section: name, repeats: groups });
+    out.push({ idx, section: name, slot: sec.getAttribute('data-slot'), repeats: groups });
   });
   return out;
 }
@@ -157,6 +157,7 @@ async function main() {
       const editable = await page.evaluate(editableInventory, [`[data-ss-idx="${m.idx}"]`]);
       sections.push({
         section: m.section,
+        ...(m.slot ? { slot: m.slot } : {}),
         items: inv.items.map(({ role, order, text, href }) => (href !== undefined ? { role, order, text, href } : { role, order, text })),
         imgCount: inv.imgCount,
         editableTexts: editable.count,

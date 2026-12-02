@@ -8,7 +8,8 @@
 //                       from the --json report
 //   qa-gate             deploy's qa-gate.mjs on the preview with the page's section schema (<dir>/eds-schema/<slug>.json,
 //                       deploy Step 2b) and the sizing model parity's cap-probe captured (<deployed>/design.json); run on
-//                       the inputs there are, and a missing one makes the row a FAIL ("incomplete: ..."), never a pass
+//                       the inputs there are, and a missing one makes the row a FAIL ("incomplete: ..."), never a pass;
+//                       with the Figma leg's join (figma-preview/join.json) repeat groups are matched to blocks by slot
 //   block css           the project's blocks/<name>/<name>.css (header and footer left out) read by block-css.mjs: no
 //                       literal font-weight, no selector that leaves its block; each problem names its file and line
 //   by deploy           localize-links --check, davids-model-lint and block-roundtrip --ew run in deploy's own loop before the
@@ -30,6 +31,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 import { writeJson } from '../figma/io.mjs';
+import { workDir } from '../figma-gate/io.mjs';
 import { blockCssProblems } from './block-css.mjs';
 import { callTool, childEnv, exitOf, firstLine, outputOf, parseJson } from './child.mjs';
 import { fetchOnce } from './fetch.mjs';
@@ -192,11 +194,12 @@ async function readabilityRow({ preview, out, tools, env }) {
 
 // qa-gate runs on whatever inputs there are (its schema-free checks need neither). An input it is meant to read that is missing
 // makes the row a FAIL naming the step that writes it: the preview is not accepted on a partial run, and the fix is a step to run.
-async function qaRow({ preview, schema, design, out, tools, env }) {
+async function qaRow({ preview, schema, design, join: joined, out, tools, env }) {
   const missing = [];
   const flags = [];
   if (existsSync(schema)) flags.push('--schema', schema); else missing.push(`no eds-schema/${basename(schema)} (run deploy Step 2b)`);
   if (existsSync(design)) flags.push('--design', design); else missing.push('no design.json (run deployed-gate parity first)');
+  if (existsSync(joined)) flags.push('--join', joined);
   const incomplete = missing.length ? `incomplete: ${missing.join('; ')}` : null;
   const r = await callTool('qa-gate', tools.qa, [preview.url, ...flags], env);
   writeFileSync(join(out, 'qa-gate.txt'), r.stdout);
@@ -239,6 +242,7 @@ export async function runInherited({ dir, slug, preview, tools = null, env = pro
     env: childEnv(env),
     schema: join(dir, 'eds-schema', `${slug}.json`),
     design: join(deployed, 'design.json'),
+    join: join(workDir(dir, slug, 'preview'), 'join.json'),
     root: dirname(resolve(dir)),
   };
   const rows = [await plainRow(run), await readabilityRow(run), await qaRow(run), blockCssRow(run), ...BY_DEPLOY.map((check) => row(check, 'by deploy', 'by deploy'))];

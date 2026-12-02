@@ -30,7 +30,10 @@
  *   - schema unit counts: each schema section with repeats count N≥2 renders
  *     ≥N units in its matching page block, matched by ORDER among the non-chrome
  *     sections, never by section name (grid/flex children or unit-level
- *     headings — the 1-of-N / 0-of-N segmentation collapse, #48/#52/#62)
+ *     headings — the 1-of-N / 0-of-N segmentation collapse, #48/#52/#62).
+ *     --join <join.json> (figma-gate's join on the preview: { sections: [{ slot, index }] })
+ *     matches a schema section that carries a slot to the block in its joined
+ *     main > div instead: a section holding no block no longer shifts the rest.
  *   - wide pass at the DERIVED width (#13 → #124): the viewport is DESIGN.json's probeWidth
  *     (max(2560, largest captured cap × 1.25) — never a fixed 1600/1920: a probe at a cap's
  *     own width cannot see the cap; 2560 without a DESIGN.json). It asserts the OUTER cap
@@ -60,22 +63,34 @@ import { fileURLToPath } from 'url';
 const CHROME = ['header', 'footer'];
 
 /**
- * Schema unit counts, pure: each schema section with a repeat group of count ≥2 is held to the
- * block instance at its own position among the non-chrome schema sections (ORDER, never section
- * name — sections that share one name each keep their own instance). `instances` are the page's
- * non-chrome block measurements in DOM order. Returns [{ kind: 'ok'|'warn'|'fail', text }].
+ * Schema unit counts, pure: each schema section with a repeat group of count ≥2 is held to a block
+ * instance. With a join (figma-gate's join.json: { sections: [{ slot, index }] }, index = position in
+ * the decorated main) a schema section carrying a slot is held to the first block in its joined
+ * section; otherwise to the block at its own position among the non-chrome schema sections (ORDER,
+ * never section name — sections that share one name each keep their own instance). `instances` are
+ * the page's non-chrome block measurements in DOM order, each with `section`, its main > div index.
+ * Returns [{ kind: 'ok'|'warn'|'fail', text }].
  */
-export function checkUnits(schema, instances) {
+export function checkUnits(schema, instances, join = null) {
   const out = [];
   if (!schema || !Array.isArray(schema.sections)) return out;
+  const joined = new Map((join?.sections || []).filter((j) => Number.isInteger(j.index)).map((j) => [j.slot, j.index]));
   let pos = -1;
   schema.sections.forEach((s) => {
     const chrome = CHROME.includes(s.section);
     if (!chrome) pos += 1;
     const repeats = s.repeats || [];
     if (!repeats.some((rep) => rep.count >= 2)) return;
-    const inst = chrome ? null : instances[pos];
-    if (!inst) { out.push({ kind: 'warn', text: `schema section "${s.section}" (repeats) has no matching page block by order — verify manually` }); return; }
+    const bySlot = !chrome && join && s.slot;
+    let inst;
+    if (bySlot) {
+      if (!joined.has(s.slot)) { out.push({ kind: 'warn', text: `schema section "${s.slot}" (repeats) is not in the join — verify manually` }); return; }
+      inst = instances.find((i) => i.section === joined.get(s.slot));
+      if (!inst) { out.push({ kind: 'warn', text: `schema section "${s.slot}" (repeats) has no block in joined section ${joined.get(s.slot)} — verify manually` }); return; }
+    } else {
+      inst = chrome ? null : instances[pos];
+      if (!inst) { out.push({ kind: 'warn', text: `schema section "${s.section}" (repeats) has no matching page block by order — verify manually` }); return; }
+    }
     const want = Math.max(...repeats.map((rep) => rep.count));
     // schema-informed proxy: the unitSelector's TAG (proto classes don't survive
     // conversion, the semantic tag usually does), else densest grid / headings
@@ -84,7 +99,7 @@ export function checkUnits(schema, instances) {
     const got = Math.max(inst.unitCount, inst.headingUnits, tagGot);
     out.push({
       kind: got >= want ? 'ok' : 'fail',
-      text: `units: "${s.section}" #${pos + 1} → block ${inst.name} renders ≥${want} — rendered ${got} (grid kids ${inst.unitCount} / unit headings ${inst.headingUnits} / tag ${tagGot})`,
+      text: `units: "${bySlot ? s.slot : s.section}"${bySlot ? '' : ` #${pos + 1}`} → block ${inst.name} renders ≥${want} — rendered ${got} (grid kids ${inst.unitCount} / unit headings ${inst.headingUnits} / tag ${tagGot})`,
     });
   });
   return out;
@@ -121,8 +136,10 @@ async function main() {
   const sizing = capProbe && designPath ? capProbe.readDesignSizing(designPath) : null;
   const maxw = Number(opt('maxw', sizing && sizing.containerMaxWidth ? sizing.containerMaxWidth : 1340));
   const fullBleed = (opt('full-bleed', '') || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (!url) { console.error('usage: qa-gate.mjs <harnessURL> [--schema <eds-schema.json>] [--design DESIGN.json] [--maxw <px>] [--full-bleed hero,band]'); process.exit(2); }
+  if (!url) { console.error('usage: qa-gate.mjs <harnessURL> [--schema <eds-schema.json>] [--join <join.json>] [--design DESIGN.json] [--maxw <px>] [--full-bleed hero,band]'); process.exit(2); }
   const schema = schemaPath ? JSON.parse(fs.readFileSync(schemaPath, 'utf8')) : null;
+  const joinPath = opt('join', null);
+  const join = joinPath ? JSON.parse(fs.readFileSync(joinPath, 'utf8')) : null;
 
   const fails = [];
   const warns = [];
@@ -163,8 +180,11 @@ async function main() {
         details: b.querySelectorAll('details').length, // accordions/FAQ units (was a false-negative "units 0")
       };
       const headingUnits = b.querySelectorAll('h3, h4, h5').length;
+      const main = document.querySelector('main');
+      const top = main ? [...main.children].find((c) => c.contains(b)) : null;
       return {
         name: b.dataset.blockName,
+        section: top ? [...main.children].indexOf(top) : -1,
         status: b.dataset.blockStatus,
         height: Math.round(rect.height || b.scrollHeight),
         kids: b.childElementCount,
@@ -201,9 +221,9 @@ async function main() {
     check(b.height > 5 && b.kids > 0, `block ${b.name} renders non-empty`, `h=${b.height} kids=${b.kids}`);
   }
 
-  // schema unit counts, matched to the page's block instances by ORDER (checkUnits)
+  // schema unit counts, matched to the page's block instances by slot through --join, else by ORDER (checkUnits)
   const bucket = { ok, warn: warns, fail: fails };
-  checkUnits(schema, r.blocks.filter((b) => !CHROME.includes(b.name))).forEach((f) => bucket[f.kind].push(f.text));
+  checkUnits(schema, r.blocks.filter((b) => !CHROME.includes(b.name)), join).forEach((f) => bucket[f.kind].push(f.text));
 
   // full-bleed pass (inverse of #13): the declared full-bleed blocks' section
   // wrappers must span the viewport; a template-level max-width cap out-specifying

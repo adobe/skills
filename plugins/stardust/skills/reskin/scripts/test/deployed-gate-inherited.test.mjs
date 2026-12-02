@@ -126,12 +126,13 @@ const BY_DEPLOY_BAR = 'run by deploy before the DA push';
 
 // One runInherited against a fake preview serving `pages` (token: it demands one, a protected preview; record: preview.json's extra fields, or a
 // function of the origin); → { result | error, stub, root, requests, origin }: no throw.
-const scenario = async (name, { cfg = {}, record = {}, schema = true, design = true, token = null, pages, env = process.env } = {}) => {
+const scenario = async (name, { cfg = {}, record = {}, schema = true, design = true, joined = false, token = null, pages, env = process.env } = {}) => {
   const server = await startPreviewServer({ token, pages });
   try {
     const root = project(name, { origin: server.origin, record: typeof record === 'function' ? record(server.origin) : record });
     if (schema) writeSchema(root);
     if (design) writeDesign(root);
+    if (joined) { mkdirSync(join(root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview'), { recursive: true }); writeFileSync(join(root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview', 'join.json'), '{"sections":[]}\n'); }
     const stub = stubTools(name, cfg);
     const got = await attempt(() => runInherited({ dir: join(root, 'stardust'), slug: 'home', preview: previewOf(root), tools: stub.tools, env }));
     return { result: got.value, error: got.error, stub, root, requests: server.requests, origin: server.origin };
@@ -347,6 +348,9 @@ await check('block css: a block stylesheet with a literal weight or a selector l
 
 await check('qa-gate with a missing input is a FAIL, never a pass: it still runs on the inputs there are (its schema-free checks need neither), the row names the step that writes the missing one and says what qa-gate measured', async () => {
   const URL_AT = (origin) => `${origin}/ns/home`;
+  const withJoin = await scenario('with-join', { joined: true });
+  assert.ifError(withJoin.error);
+  assert.deepEqual(withJoin.stub.calls().find((c) => c.tool === 'qa')?.argv.slice(-2), ['--join', join(withJoin.root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview', 'join.json')], 'the Figma leg\'s join is handed to qa-gate');
   const noSchema = await scenario('no-schema', { schema: false });
   assert.ifError(noSchema.error);
   assert.deepEqual([noSchema.result.verdict, noSchema.result.exit], ['FAIL', 1], 'the preview is not accepted without the schema');
