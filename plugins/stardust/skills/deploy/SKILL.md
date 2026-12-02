@@ -129,7 +129,7 @@ Read `skills/deploy/reference/checklist.md` in full before you act on this secti
 
 ## When you finish
 
-Refresh the site index: `node stardust/scripts/rollout/site-index.mjs` (which blocks and variants each delivered page uses, the site guide `stardust/README.md`; milliseconds, no network). First page of a site, or a new block or variant: publish the DA library (`../rollout/SKILL.md` § Phase D, #160). Update `stardust/eds-conversion-log.md` (or create one) with: final block inventory, decisions locked, anti-patterns avoided this run, anything site-specific the next person should know. The log is the running history of "why does this look the way it does."
+Refresh the site index: `node stardust/scripts/rollout/site-index.mjs`. First page of a site, or a new block or variant: publish the DA library (`../rollout/SKILL.md` § Phase D, #160). Update `stardust/eds-conversion-log.md` (or create one) with: final block inventory, decisions locked, anti-patterns avoided this run, anything site-specific the next person should know. The log is the running history of "why does this look the way it does."
 
 ## References
 

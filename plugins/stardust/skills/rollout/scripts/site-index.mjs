@@ -19,20 +19,24 @@
  * Writes:
  *   stardust/site-index.json  pages[] {path, slug, file, blocks[] {name, variants[]}}; other[] (chrome, drafts,
  *                             fragments: the same plus `kind`); blocks{} {pages[], variants{}, undocumented[],
- *                             documented}; repo {hlxIgnoresStardust, npmDeps[], workflows[]} — what the repo
- *                             still needs from stardust/. Nothing here is copied from another record.
+ *                             debt[], debtOffRegister[] {class, pages[]}, contract, documented}; repo
+ *                             {hlxIgnoresStardust, npmDeps[], workflows[]} — what the repo still needs from
+ *                             stardust/. Nothing here is copied from another record.
  *   stardust/README.md        the site guide: what was migrated; open items before go-live; deliberate
- *                             differences from the source; blocks as delivered; where each kind of answer lives;
- *                             the words the records use; what the repo still needs from stardust/. It quotes the
+ *                             differences from the source; blocks as delivered; how to build something new from
+ *                             design/; where each kind of answer lives; the words the records use; what the repo still needs from stardust/. It quotes the
  *                             records it summarises and links to them.
  *   AGENTS.md                 a block between `<!-- >>> stardust` and `<!-- <<< stardust -->` pointing agents at
  *                             stardust/README.md; lines outside the markers are never touched; also CLAUDE.md,
  *                             when it exists and does not already pull AGENTS.md in
  *
  * Blocks per page come from the delivered content tree (`<div class="<block> <variant>…">` where blocks/<block>/
- * exists), not from coverage/pages.json, whose `blocks` are the template's plan for conversion. A variant is
- * `undocumented` when the block JS header has no `@variants` naming it. Every record is optional: a missing one
- * drops its section of the guide.
+ * exists), not from coverage/pages.json, whose `blocks` are the template's plan for conversion. With a design
+ * context (`design/`), a variant is classed against the block's contract, as `design-validate.mjs --drift` does:
+ * declared (a look class in design/components/<block>.json), `debt` (a one-off look reproduced from the source,
+ * stardust/replica/design-debt.json; `debtOffRegister` = used on a page the register does not list) or
+ * `undocumented` (neither). Without one, `undocumented` = not named by the block JS header's `@variants`. Every
+ * record is optional: a missing one drops its section of the guide.
  *
  * Exit: 0 written (or printed) · 2 usage (no stardust/ under the root; --pages-using names no block in blocks/).
  */
@@ -71,6 +75,9 @@ export const GLOSSARY = [
   ['content-pending', 'code delivered, page content not yet imported'],
   ['EW1–EW10', 'editability rules: block code moves authored elements instead of rebuilding them, so the editor keeps working'],
   ['source parity', 'a quality finding the old site has too; recorded, not fixed by the migration'],
+  ['contract', 'a block\'s entry in `design/components/`: its parts, the fields an author fills, its looks'],
+  ['look', 'a declared visual variant of a block, set by a class on the block in content'],
+  ['migration debt', 'a one-off look reproduced from the old site on listed pages only; new content never uses it'],
 ];
 
 // ---------------------------------------------------------------------------------------------- readers
@@ -165,6 +172,27 @@ export function upsertBlock(text, body) {
   return `${text.replace(/\s*$/, '')}\n\n${block}\n`;
 }
 
+/**
+ * The project's design context, read the way design-validate.mjs reads it: block contracts with their declared look
+ * classes (design/components/<block>.json `looks[].class`), page types (design/context.json) and the migration-debt
+ * register (stardust/replica/design-debt.json `looks[]`). `present` is false when there is no design/ folder.
+ */
+export function designContext(root) {
+  const dir = join(root, 'design');
+  if (!existsSync(dir)) return { present: false, contracts: {}, pageTypes: [], debt: [] };
+  const contracts = {};
+  let names = [];
+  try { names = readdirSync(join(dir, 'components')).filter((n) => n.endsWith('.json')); } catch { /* none yet */ }
+  for (const n of names) {
+    const c = readJSON(join(dir, 'components', n)) || {};
+    contracts[n.slice(0, -5)] = { declared: new Set((c.looks || []).map((l) => l.class).filter(Boolean)) };
+  }
+  const pageTypes = ((readJSON(join(dir, 'context.json')) || {}).pageTypes || [])
+    .map((t) => ({ name: t.name, title: t.title || t.description || '', components: t.components || [] }));
+  const debt = ((readJSON(join(root, 'stardust', 'replica', 'design-debt.json')) || {}).looks || []).filter((d) => d && d.block && d.class);
+  return { present: true, contracts, pageTypes, debt };
+}
+
 // ---------------------------------------------------------------------------------------------- model
 
 /** Gather every fact the index and the guide state. `root` is the project root; nothing here writes. */
@@ -179,6 +207,7 @@ export function collect(root, { content = 'content' } = {}) {
   try { for (const n of readdirSync(join(root, 'blocks'))) if (statSync(join(root, 'blocks', n)).isDirectory()) known.add(n); } catch { /* no blocks/ */ }
 
   const docs = Object.fromEntries([...known].sort().map((b) => [b, blockDoc(readText(join(root, 'blocks', b, `${b}.js`)))]));
+  const design = designContext(root);
   const contentDir = join(root, content);
   const pages = [];
   const other = [];
@@ -198,15 +227,34 @@ export function collect(root, { content = 'content' } = {}) {
   const undelivered = coverage.filter((p) => !delivered.has(p.path.replace(/\/$/, '') || '/')).map((p) => ({ path: p.path, status: (p.delivery && p.delivery.status) || 'pending' }));
 
   const blocks = {};
-  for (const b of Object.keys(docs)) blocks[b] = { summary: docs[b].summary, documented: docs[b].tagged, pages: [], variants: {}, undocumented: [] };
+  for (const b of Object.keys(docs)) {
+    blocks[b] = { summary: docs[b].summary, documented: docs[b].tagged, contract: design.present ? !!design.contracts[b] : null,
+      pages: [], variants: {}, undocumented: [], debt: [], debtOffRegister: [] };
+  }
+  const usedOn = {}; // `${block} ${class}` → pages
   for (const p of [...pages, ...other]) {
     for (const b of p.blocks) {
       const e = blocks[b.name];
       if (!e.pages.includes(p.path)) e.pages.push(p.path);
-      for (const v of b.variants) e.variants[v] = (e.variants[v] || 0) + 1;
+      for (const v of b.variants) {
+        e.variants[v] = (e.variants[v] || 0) + 1;
+        const k = `${b.name} ${v}`;
+        if (!(usedOn[k] ||= []).includes(p.path)) usedOn[k].push(p.path);
+      }
     }
   }
-  for (const [b, e] of Object.entries(blocks)) e.undocumented = Object.keys(e.variants).filter((v) => !docs[b].documented.has(v)).sort();
+  for (const [b, e] of Object.entries(blocks)) {
+    const used = Object.keys(e.variants);
+    if (!design.present) { e.undocumented = used.filter((v) => !docs[b].documented.has(v)).sort(); continue; }
+    const declared = (design.contracts[b] && design.contracts[b].declared) || new Set();
+    const debt = design.debt.filter((d) => d.block === b);
+    e.debt = used.filter((v) => debt.some((d) => d.class === v)).sort();
+    e.undocumented = used.filter((v) => !declared.has(v) && !e.debt.includes(v)).sort();
+    e.debtOffRegister = e.debt.map((v) => {
+      const listed = new Set(debt.filter((d) => d.class === v).flatMap((d) => d.pages || []).map((x) => x.replace(/\/$/, '') || '/'));
+      return { class: v, pages: usedOn[`${b} ${v}`].filter((x) => !listed.has(x.replace(/\/$/, '') || '/')) };
+    }).filter((x) => x.pages.length);
+  }
 
   const features = tableUnder(readText(sd('dynamic-features.md')), 'Features');
   const decisionOf = (r) => r['decision / owner'] || r.decision || r.owner || '';
@@ -245,6 +293,8 @@ export function collect(root, { content = 'content' } = {}) {
     ],
     fontsLicensing: exists('fonts/LICENSING.md'),
     martechHandoff: exists('stardust/martech-handoff.md'),
+    design: { present: design.present, pageTypes: design.pageTypes, tokensCss: existsSync(join(root, 'styles', 'tokens.css')),
+      withoutContract: design.present ? Object.keys(blocks).filter((b) => !design.contracts[b] && !['fragment'].includes(b)) : [] },
     hlxIgnoresStardust: /^stardust\/?$/m.test(readText(join(root, '.hlxignore')) || ''),
     npmDeps, workflows,
     redirectRows: (readText(sd('redirects.tsv')) || '').split('\n').filter((l) => l.includes('\t') && !l.startsWith('#')).length,
@@ -327,19 +377,45 @@ export function renderReadme(m, { generatedAt = new Date().toISOString() } = {})
   const names = Object.keys(m.blocks).filter((b) => m.blocks[b].pages.length);
   if (names.length) {
     L.push('## Blocks as delivered', '');
-    L.push('Counted from the delivered `content/` documents. Each block\'s authoring contract is the header comment of');
-    L.push('`blocks/<name>/<name>.js`; variants marked `*` are used in content but not named there, so their only definition');
-    L.push('is the block CSS. Which page uses what: `stardust/site-index.json`, or');
+    if (m.design.present) {
+      L.push('Counted from the delivered `content/` documents. Each block\'s contract is `design/components/<name>.json`');
+      L.push('(parts, author fields, looks). A variant marked `*` is used in content but not declared there; one marked `†` is');
+      L.push('migration debt: a one-off look reproduced from the old site on the pages `stardust/replica/design-debt.json` lists.');
+      L.push('Which page uses what: `stardust/site-index.json`, or');
+    } else {
+      L.push('Counted from the delivered `content/` documents. Each block\'s authoring contract is the header comment of');
+      L.push('`blocks/<name>/<name>.js`; variants marked `*` are used in content but not named there, so their only definition');
+      L.push('is the block CSS. Which page uses what: `stardust/site-index.json`, or');
+    }
     L.push('`node stardust/scripts/rollout/site-index.mjs --pages-using <block>`.', '');
     L.push('| Block | What it is | Pages | Variants used |', '|---|---|---|---|');
     for (const b of names) {
       const e = m.blocks[b];
-      const vs = Object.entries(e.variants).sort((x, y) => y[1] - x[1]).map(([v]) => (e.undocumented.includes(v) ? `${v}*` : v));
+      const mark = (v) => (e.debt.includes(v) ? `${v}†` : e.undocumented.includes(v) ? `${v}*` : v);
+      const vs = Object.entries(e.variants).sort((x, y) => y[1] - x[1]).map(([v]) => mark(v));
       const shown = vs.length > 16 ? `${vs.slice(0, 16).join(', ')}, … (+${vs.length - 16})` : vs.join(', ');
       L.push(`| ${b} | ${cell(e.summary)} | ${e.pages.length} | ${cell(shown || '—', 400)} |`);
     }
     const unused = Object.keys(m.blocks).filter((b) => !m.blocks[b].pages.length && !['fragment', 'header', 'footer'].includes(b));
     if (unused.length) L.push('', `In \`blocks/\` but used by no content document: ${unused.join(', ')}.`);
+    if (m.design.withoutContract.length) L.push('', `No contract in \`design/components/\`: ${m.design.withoutContract.join(', ')}.`);
+    const off = Object.entries(m.blocks).flatMap(([b, e]) => e.debtOffRegister.map((d) => `\`${b}.${d.class}\` on ${listPaths(d.pages, 6)}`));
+    if (off.length) L.push('', `**Debt looks on pages the register does not list** (new content must not use them): ${off.join('; ')}.`);
+    L.push('');
+  }
+
+  if (m.design.present) {
+    L.push('## Building something new', '');
+    L.push('Build new pages and blocks from the design system in `design/`, not from the old site or another block\'s CSS.', '');
+    L.push('- **Intent and rules:** `design/DESIGN.md` and `design/PRODUCT.md`.');
+    L.push(`- **Values:** the tokens in \`design/tokens/\`${m.design.tokensCss ? ', used through `styles/tokens.css`' : ''}. Never hard-code a value a token holds; after a token change, regenerate with \`node stardust/scripts/stardust/design-tokens.mjs css\`.`);
+    L.push('- **Blocks:** reuse a block and its declared looks before writing a new one; its contract lists the parts and the fields an author fills. Never put a `†` look on a new page.');
+    L.push('- **A new block gets a contract:** `node stardust/scripts/stardust/design-seed.mjs blocks` drafts one for each block folder without it; complete it before the block ships.');
+    L.push('- **Before shipping:** `node stardust/scripts/stardust/design-validate.mjs design --drift --content content` compares each contract with its block\'s CSS and flags debt looks on pages the register does not list; the `*` marks above add what authors put in content.');
+    if (m.design.pageTypes.length) {
+      L.push('', 'Page types (`design/context.json`):', '', '| Page type | What it is | Built from |', '|---|---|---|');
+      for (const t of m.design.pageTypes) L.push(`| ${cell(t.name)} | ${cell(t.title || '—')} | ${cell(t.components.join(', ') || '—')} |`);
+    }
     L.push('');
   }
 
@@ -347,7 +423,8 @@ export function renderReadme(m, { generatedAt = new Date().toISOString() } = {})
     ['What is left to do, and what was verified', ['stardust/rollout/report.md', 'stardust/rollout/dashboard/index.html']],
     ['Why the site is built the way it is', ['stardust/direction.md', 'stardust/eds-conversion-log.md']],
     ['What happened, day by day', ['stardust/journal.md']],
-    ['How a block is authored', ['blocks/<name>/<name>.js header comment']],
+    ['How to build a new page or block', m.design.present ? ['design/', '§ Building something new above'] : []],
+    ['How a block is authored', m.design.present ? ['design/components/<name>.md'] : ['blocks/<name>/<name>.js header comment']],
     ['Which pages use a block, which blocks a page uses', ['stardust/site-index.json', 'content/']],
     ['Forms, search, listings, embeds', ['stardust/dynamic-features.md', 'stardust/qa/dynamics-report.md']],
     ['Analytics, tags and consent', ['stardust/martech-handoff.md']],
@@ -358,7 +435,7 @@ export function renderReadme(m, { generatedAt = new Date().toISOString() } = {})
     ['The pre-migration plan', ['stardust/spec/knowledge']],
   ].map(([q, files]) => [q, files.filter((f) => m.has[f] !== false)]).filter(([, f]) => f.length);
   L.push('## Where to look', '', '| Question | Read |', '|---|---|');
-  for (const [q, f] of where) L.push(`| ${q} | ${f.map((x) => `\`${x}\``).join(', ')} |`);
+  for (const [q, f] of where) L.push(`| ${q} | ${f.map((x) => (x.startsWith('§') ? x : `\`${x}\``)).join(', ')} |`);
   L.push('', 'When a record under `stardust/` and the code or `content/` disagree, the code and `content/` are what was delivered;');
   L.push('the records describe the plan and the checks at the time.', '');
 
@@ -384,6 +461,7 @@ export function renderAgentsBlock(m) {
     '## This site came from an automated migration',
     `- Built by an AI-driven stardust run${m.origin ? ` from ${host(m.origin)}` : ''}${m.flow ? ` (${m.flow})` : ''}. No person knows every detail; the records do.`,
     '- Before answering why something is built a certain way, what is left before go-live, which pages use a block, or how the site differs from the old one: read `stardust/README.md`, then the files it names.',
+    ...(m.design.present ? ['- To create a new page or block, start from `design/` (tokens, block contracts, page types), as `stardust/README.md` § Building something new says. Never reuse a look listed in `stardust/replica/design-debt.json` on a new page.'] : []),
     '- Which pages a block change touches: `node stardust/scripts/rollout/site-index.mjs --pages-using <block>`. `stardust/README.md` and `stardust/site-index.json` are generated: re-run the script without flags after changing blocks or content.',
   ].join('\n');
 }
@@ -391,7 +469,7 @@ export function renderAgentsBlock(m) {
 /** The index file: only what no other record holds — blocks as delivered, and the repo's ties to stardust/. */
 export function indexJSON(m, generatedAt) {
   const strip = ({ path, slug, file, blocks, kind }) => ({ path, slug, file, ...(kind ? { kind } : {}), blocks });
-  const blocks = Object.fromEntries(Object.entries(m.blocks).map(([b, e]) => [b, { pages: e.pages, variants: e.variants, undocumented: e.undocumented, documented: e.documented }]));
+  const blocks = Object.fromEntries(Object.entries(m.blocks).map(([b, e]) => [b, { pages: e.pages, variants: e.variants, undocumented: e.undocumented, debt: e.debt, debtOffRegister: e.debtOffRegister, contract: e.contract, documented: e.documented }]));
   return {
     _provenance: { writtenBy: 'stardust:rollout site-index.mjs', writtenAt: generatedAt },
     pages: m.pages.map(strip), other: m.other.map(strip), blocks,
@@ -447,7 +525,7 @@ function main() {
     if (claude != null && !/AGENTS\.md/.test(claude)) { writeFileSync(join(root, 'CLAUDE.md'), upsertBlock(claude, block)); touched.push('CLAUDE.md'); }
   }
   const undocumented = Object.values(m.blocks).reduce((n, b) => n + b.undocumented.length, 0);
-  console.log(`site-index: ${touched.join(', ')} — ${m.pages.length} pages, ${Object.keys(m.blocks).length} blocks (${undocumented} variants used but not in a block header), ${m.ownerActions.length + m.ownerFeatures.length} open items`);
+  console.log(`site-index: ${touched.join(', ')} — ${m.pages.length} pages, ${Object.keys(m.blocks).length} blocks (${undocumented} variants used but not ${m.design.present ? 'declared in design/' : 'in a block header'}), ${m.ownerActions.length + m.ownerFeatures.length} open items`);
 }
 
 const SELF = fileURLToPath(import.meta.url);

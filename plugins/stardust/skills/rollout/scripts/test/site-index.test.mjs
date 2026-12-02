@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { blockDoc, blocksIn, bulletsUnder, collect, contentPath, indexJSON, pagesUsing, registerEntries, renderReadme, tableUnder, upsertBlock } from '../site-index.mjs';
+import { blockDoc, blocksIn, bulletsUnder, collect, contentPath, designContext, indexJSON, pagesUsing, registerEntries, renderReadme, tableUnder, upsertBlock } from '../site-index.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'site-index.mjs');
 let failed = 0;
@@ -148,7 +148,8 @@ check('indexJSON: only the delivered block index and the repo ties — nothing a
     assert.deepEqual(Object.keys(j), ['_provenance', 'pages', 'other', 'blocks', 'repo']);
     assert.deepEqual(Object.keys(j.pages[0]).sort(), ['blocks', 'file', 'path', 'slug']);
     assert.deepEqual(j.other, [{ path: '/nav', slug: null, file: 'content/nav.html', kind: 'chrome', blocks: [] }]);
-    assert.deepEqual(Object.keys(j.blocks.cards).sort(), ['documented', 'pages', 'undocumented', 'variants']);
+    assert.deepEqual(Object.keys(j.blocks.cards).sort(), ['contract', 'debt', 'debtOffRegister', 'documented', 'pages', 'undocumented', 'variants']);
+    assert.equal(j.blocks.cards.contract, null); // no design/: the header comment decides
     assert.deepEqual(j.blocks.cards.variants, { 'blue-tab': 1, 'sky-tab': 1, gray: 1 });
     assert.deepEqual(j.repo.npmDeps.map((d) => d.script), ['lint:breakpoints']);
     assert.equal(j._provenance.writtenAt, '2026-01-02T00:00:00Z');
@@ -179,6 +180,75 @@ check('CLI --pages-using: paths, or gate-all --only slugs; unknown block exits 2
     assert.equal(existsSync(join(root, 'stardust', 'site-index.json')), false);
     assert.equal(existsSync(join(root, 'AGENTS.md')), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+const DESIGNED = {
+  ...FULL,
+  'design/DESIGN.md': '---\nname: x\n---\n',
+  'design/context.json': { schemaVersion: 1, pageTypes: [{ name: 'home', title: 'Home page', components: ['hero', 'cards'] }] },
+  'design/components/cards.json': { name: 'cards', looks: [{ name: 'default' }, { name: 'gray', class: 'gray' }] },
+  'styles/tokens.css': ':root{}',
+  'stardust/replica/design-debt.json': { looks: [{ block: 'cards', class: 'blue-tab', pages: ['/about'], reason: 'source one-off' }] },
+};
+
+check('designContext: contracts with their declared look classes, page types, the debt register; absent without design/', () => {
+  const root = project(DESIGNED);
+  try {
+    const d = designContext(root);
+    assert.equal(d.present, true);
+    assert.deepEqual([...d.contracts.cards.declared], ['gray']);
+    assert.deepEqual(d.pageTypes, [{ name: 'home', title: 'Home page', components: ['hero', 'cards'] }]);
+    assert.equal(d.debt.length, 1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  const bare = project(FULL);
+  try { assert.equal(designContext(bare).present, false); } finally { rmSync(bare, { recursive: true, force: true }); }
+});
+
+check('collect with design/: declared, debt and undeclared looks; debt on an unlisted page; blocks without a contract', () => {
+  const root = project(DESIGNED);
+  try {
+    const m = collect(root);
+    const c = m.blocks.cards;
+    assert.equal(c.contract, true);
+    assert.equal(m.blocks.hero.contract, false);
+    assert.deepEqual(c.debt, ['blue-tab']);
+    assert.deepEqual(c.undocumented, ['sky-tab']); // gray is declared; blue-tab is debt, not drift
+    assert.deepEqual(c.debtOffRegister, [{ class: 'blue-tab', pages: ['/'] }]); // registered for /about only
+    assert.deepEqual(m.design.withoutContract.sort(), ['header', 'hero']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('renderReadme with design/: contract wording, † and * marks, off-register debt, Building something new, page types', () => {
+  const root = project(DESIGNED);
+  try {
+    const md = renderReadme(collect(root), { generatedAt: '2026-01-02T00:00:00Z' });
+    assert.match(md, /contract is `design\/components\/<name>\.json`/);
+    assert.match(md, /\| cards \| [^|]+ \| 2 \| [^|]*\bblue-tab†[^|]*\bsky-tab\*[^|]* \|/);
+    assert.doesNotMatch(md, /gray[*†]/);
+    assert.match(md, /No contract in `design\/components\/`: header, hero\./);
+    assert.match(md, /\*\*Debt looks on pages the register does not list\*\*[^\n]*`cards\.blue-tab` on \//);
+    assert.match(md, /## Building something new\n/);
+    assert.match(md, /used through `styles\/tokens\.css`/);
+    assert.match(md, /design-validate\.mjs design --drift --content content/);
+    assert.match(md, /\| home \| Home page \| hero, cards \|/);
+    assert.match(md, /\| How to build a new page or block \| `design\/`, § Building something new above \|/);
+    assert.match(md, /\| migration debt \|/);
+    const bare = project(FULL);
+    try { assert.doesNotMatch(renderReadme(collect(bare)), /Building something new/); } finally { rmSync(bare, { recursive: true, force: true }); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('AGENTS.md block names design/ and the debt register only when the project has a design context', () => {
+  const root = project(DESIGNED);
+  try {
+    spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+    assert.match(readFileSync(join(root, 'AGENTS.md'), 'utf8'), /start from `design\/`[^\n]*design-debt\.json/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  const bare = project(FULL);
+  try {
+    spawnSync(process.execPath, [SCRIPT, '--root', bare], { encoding: 'utf8' });
+    assert.doesNotMatch(readFileSync(join(bare, 'AGENTS.md'), 'utf8'), /design\//);
+  } finally { rmSync(bare, { recursive: true, force: true }); }
 });
 
 check('upsertBlock: appends once, replaces in place, never touches lines outside the markers', () => {

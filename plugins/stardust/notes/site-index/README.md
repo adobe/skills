@@ -57,7 +57,8 @@ run recorded.
 
 - **`site-index.json` holds only what no other record holds:**
   - the blocks and variants each delivered page in `content/` really uses, and the reverse per block,
-    with the variants the block's `@variants` header does not name;
+    with each variant classed against the block's contract in `design/components/` (declared, migration
+    debt, or undeclared) and debt looks used on pages the debt register does not list;
   - the repo's ties to `stardust/`: npm scripts, workflows and `.hlxignore`.
 
   An earlier draft copied owner actions, the register and the coverage fields into the JSON. They are
@@ -66,7 +67,10 @@ run recorded.
   touch", in the form `gate-all.mjs --only` takes. Rollout now re-gates exactly those pages after a
   block edit on delivered pages. Coverage's `blocks` stay the template's plan for conversion.
 - **`README.md` is the site guide.** It quotes and links the records an owner needs and explains
-  their vocabulary. A marked block in `AGENTS.md` sends a coding agent to it first.
+  their vocabulary. When the project has a design context, its "Building something new" section
+  sends new pages and blocks to `design/`: tokens through `styles/tokens.css`, declared looks only,
+  never a debt look, a contract for every new block, and the drift check before shipping. A marked
+  block in `AGENTS.md` sends a coding agent to the guide first.
 - **Kept current.** `deploy` refreshes it after every delivery; the run takes milliseconds and no
   network. Rollout Phase H refreshes it too. `done-check` reports `site_index_missing` when a page was
   delivered after the last run.
@@ -74,15 +78,13 @@ run recorded.
   - No RAG, MCP server or hosted docs. The repo is the knowledge base, and the agent the owner
     already uses reads it.
   - Nothing under `stardust/` is pruned. The evidence is what answers "why".
-  - No rewrite of block docs. Declared variants belong to the design-context work (the
-    `design/components` contract and its drift check), which can read `blocks{}.undocumented`.
+  - No second contract. Declared looks live in `design/components/`; the index only reads them, the way
+    `design-validate.mjs --drift` does, and adds the content side the validator does not see.
 
 ## Not done here
 
 - The `blocks` field in `rollout/coverage/pages.json` should be derived from the delivered page,
   or renamed to say it is the plan. `inventory.mjs` owns it.
-- Undocumented variants: the drift check in the design-context work should close them, with the
-  README's `*` marks as interim visibility.
 - `tools/replica/progress.html` in one workspace is served, and comes from the lab runner, not
   this plugin.
 - The site living in the vendor's GitHub org, DA org and Code Sync app is an operational

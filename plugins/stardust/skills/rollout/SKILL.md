@@ -165,10 +165,8 @@ any of its siblings is rendered or converted — the recorded unit `C-archetype`
 three counted rounds per page, width and stage; `gate.sh` exits 6 past them until `rounds.mjs decide` records a
 decision, and a `gate-all.mjs` round is decided with `--stage all-pages`.
 
-**A block edit after its pages were delivered** (C-final's foundation queue, an autofix, a late fix
-found on another page) re-gates every delivered page that uses the block, not only the page that showed
-the problem: `gate-all.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block>[,…] --slugs)"`.
-The list comes from the delivered content, not coverage's `blocks` (the template's plan for conversion).
+**A block edit after its pages were delivered** re-gates every delivered page that uses the block:
+`gate-all.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block> --slugs)"`.
 
 **Execution model: waves** (`reference/delivery-gates.md` § Batched delivery
 at scale; replica's fan-out and its discipline:
@@ -329,16 +327,8 @@ pixel-table line comes from the two `summary.json` totals (`pass`,
 `all-1440/summary.json` is ungated and belongs in that list (#125). Include
 the dynamic parity table (`stardust/qa/dynamics-report.md`).
 
-**Then refresh the site index and guide** — the delivered site indexed by block, and the entry point
-the site owner, or the owner's coding agent, reads first, since nobody watched the whole run:
-
-```bash
-node skills/rollout/scripts/site-index.mjs   # → stardust/site-index.json, stardust/README.md, a marked block in AGENTS.md
-```
-
-Computed from `content/` and the records above, never typed; `deploy` refreshes it after every delivery and
-`done-check` reports `site_index_missing:stale` when a page was delivered after it ran. Keep the Owner actions
-above as `## Owner actions` bullets in `stardust/rollout/report.md` — the guide quotes them verbatim.
+**Then refresh the site index and guide:** `node skills/rollout/scripts/site-index.mjs` (what it writes:
+its `--help`). It quotes the Owner actions above, so keep them as `## Owner actions` bullets in `report.md`.
 
 **Also write/refresh `stardust/learnings.md`** per
 `skills/stardust/reference/learnings.md`: one entry per failure class this

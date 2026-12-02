@@ -165,18 +165,9 @@ skill also appends the activation line, named assumptions, and the
 chosen volume caps here.
 
 ### `stardust/site-index.json` and `stardust/README.md`
-Owner: `rollout/scripts/site-index.mjs`, run by `deploy` after every delivery and by `$stardust rollout`'s
-report phase. `site-index.json` holds only what no other record does: the blocks and variants each
-delivered page in `content/` really uses, the reverse per block (with the variants its `@variants`
-header does not name), and the repo's ties to `stardust/` (npm scripts, workflows, `.hlxignore`).
-`--pages-using <block> --slugs` answers "which delivered pages does a change to this block touch" in the
-form `gate-all.mjs --only` takes; coverage's `blocks` stay the template's plan for conversion.
-`README.md` is the site guide: it quotes and links the records an owner needs (owner actions, the
-register, accepted residuals, dynamic-feature decisions) and explains their vocabulary. Never
-hand-edited; `done-check` reports `site_index_missing` when a page was delivered after it ran. The
-script also upserts a short block between `<!-- >>> stardust` and `<!-- <<< stardust -->` in the
-project's `AGENTS.md` (and `CLAUDE.md` when that does not pull `AGENTS.md` in) so a coding agent opened
-on the repo reads the guide first; lines outside the markers are never touched.
+Owner: `rollout/scripts/site-index.mjs` (run by `deploy` and rollout Phase H; contract in its `--help`).
+The delivered block index and the site guide; generated, never hand-edited. It also owns the block between
+`<!-- >>> stardust` markers in the project's `AGENTS.md`.
 
 ### `stardust/learnings.md`
 Owner: `$stardust rollout` (report phase), plus any skill that hits a
