@@ -53,8 +53,8 @@ const ROWS = [
   { label: 'body fg', selector: 'body', property: 'color', token: 'palette.bodyFg' },
   { label: 'font-family token string', selector: 'body', property: 'fontFamily', token: 'type.family', compare: 'firstFamily', served: true },
   { label: 'body font size', selector: 'body', property: 'fontSize', token: 'type.body.fontSize' },
-  { label: 'display weight', selector: 'main h1', property: 'fontWeight', token: 'type.display.fontWeight' },
-  { label: 'heading color', selector: 'main h2', property: 'color', token: 'palette.headingFg' },
+  { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', token: 'type.display.fontWeight' },
+  { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', token: 'palette.headingFg' },
   { label: 'primary button bg', selector: BUTTON, property: 'backgroundColor', token: 'buttons.primary.background' },
   { label: 'primary button fg', selector: BUTTON, property: 'color', token: 'buttons.primary.color' },
   { label: 'primary button radius', selector: BUTTON, property: 'borderRadius', token: 'buttons.primary.borderRadius' },
@@ -142,7 +142,9 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
     return SELECTOR_NOTHING.test(x.detail) ? `${label}: ${x.detail}` : `${label}: got ${x.detail}, want ${want.get(label)}`;
   });
   const unserved = probe.results.filter((x) => x.status === 'UNSERVED').map((x) => `${x.label ?? x.check}: ${x.detail}`);
-  const result = { verdict: bad.length ? 'FAIL' : 'PASS', exit: bad.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : [])], ...(unserved.length ? { unserved } : {}) };
+  const fontFailures = figmaChecks ? unserved.map((u) => `font.unserved: ${u}`) : [];
+  failures.push(...fontFailures);
+  const result = { verdict: failures.length ? 'FAIL' : 'PASS', exit: failures.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : [])], ...(unserved.length ? { unserved } : {}) };
   writeJson(files.record, result);
-  return { ...result, total: scored.length, failures, unserved };
+  return { ...result, total: scored.length + fontFailures.length, failures, unserved: figmaChecks ? [] : unserved };
 }

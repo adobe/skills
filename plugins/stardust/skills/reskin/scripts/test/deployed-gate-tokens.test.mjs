@@ -91,8 +91,8 @@ await check('edsSpec on the fixture tokens: body, heading and primary-button ent
   assert.deepEqual(by('body fg'), { label: 'body fg', selector: 'body', property: 'color', value: 'rgb(26, 26, 26)' });
   assert.deepEqual(by('font-family token string'), { label: 'font-family token string', selector: 'body', property: 'fontFamily', value: 'Inter', compare: 'firstFamily', served: true });
   assert.deepEqual(by('body font size'), { label: 'body font size', selector: 'body', property: 'fontSize', value: '18px' });
-  assert.deepEqual(by('display weight'), { label: 'display weight', selector: 'main h1', property: 'fontWeight', value: '700' });
-  assert.deepEqual(by('heading color'), { label: 'heading color', selector: 'main h2', property: 'color', value: 'rgb(31, 58, 95)' });
+  assert.deepEqual(by('display weight'), { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', value: '700' });
+  assert.deepEqual(by('heading color'), { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', value: 'rgb(31, 58, 95)' });
   assert.deepEqual(by('primary button bg'), { label: 'primary button bg', selector: 'main a.button.primary', property: 'backgroundColor', value: 'rgb(31, 58, 95)' });
   assert.deepEqual(by('primary button padding (±2px)'), { label: 'primary button padding (±2px)', selector: 'main a.button.primary', property: 'padding', value: '12px 24px', tolerancePx: 2 });
   for (const [label, property, value] of [['primary button fg', 'color', 'rgb(255, 255, 255)'], ['primary button radius', 'borderRadius', '8px'], ['primary button font size', 'fontSize', '16px']]) {
@@ -256,6 +256,14 @@ await check('runTokens with a Figma checks file: no section padding row in the s
   const r = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stub.file });
   assert.ok(!readJson(join(outOf(root), 'tokens-spec.json')).some((e) => e.selector === 'main > .section:not(:empty)'));
   assert.deepEqual(r.skipped, ['layout.containerMaxWidth: measured by parity cap-probe', 'layout.sectionPaddingY: a Figma donor pads per module; figma checks hold the padding of 1 of 1 section(s) to their module (deployed-gate figma)']);
+  const missingFace = stubProbe('probe-figma-missing-face', { exit: 0, json: { ...PASSING, results: [...PASSING.results,
+    { label: 'font-family token string', status: 'UNSERVED', detail: 'declared Fixture, served fallback' },
+  ] } });
+  const blocked = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: missingFace.file });
+  assert.equal(blocked.exit, 1);
+  assert.equal(blocked.total, 2);
+  assert.deepEqual(blocked.failures, ['font.unserved: font-family token string: declared Fixture, served fallback']);
+  assert.equal(recordOf(root).verdict, 'FAIL');
   writeFileSync(join(root, 'stardust', 'reskin', 'figma-checks', 'home.json'), '{ not json');
   await assert.rejects(runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stub.file }), (e) => e instanceof UsageError && /figma-checks/.test(e.message));
 });
@@ -473,6 +481,23 @@ if (playwrightOk) {
       assert.ok(!/^PASS/m.test(r.stdout));
       assert.equal(recordOf(root).verdict, 'FAIL');
       assert.equal(recordOf(root).exit, 1);
+    } finally { await server.close(); }
+  });
+
+  await check('heading probes find an explicitly levelled heading; a missing heading remains a failure', async () => {
+    const aria = variant('page-heading-role', ['.cards h2 {', '.cards [role="heading"] {'],
+      ['<h2 id="everything-in-one-place">Everything in one place</h2>', '<div role="heading" aria-level="2">Everything in one place</div>']);
+    const missing = variant('page-heading-missing', ['<h2 id="everything-in-one-place">Everything in one place</h2>', '<div>Everything in one place</div>']);
+    const server = await startPreviewServer({ pages: { '/ns/home': aria, '/ns/missing': missing } });
+    try {
+      const root = project('cli-heading-role', { origin: server.origin });
+      const pass = await tokens(root);
+      assert.equal(pass.status, 0, pass.all);
+      const record = readJson(join(outOf(root), 'preview.json'));
+      writeFileSync(join(outOf(root), 'preview.json'), JSON.stringify({ ...record, url: `${server.origin}/ns/missing` }));
+      const fail = await tokens(root);
+      assert.equal(fail.status, 1, fail.all);
+      assert.match(fail.stdout, /heading color: selector .* matched nothing/);
     } finally { await server.close(); }
   });
 

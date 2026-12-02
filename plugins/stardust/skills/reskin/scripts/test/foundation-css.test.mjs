@@ -40,7 +40,8 @@ await check('every value the tokens gate asserts gets a rule on its own selector
   for (const row of edsSpec({ tokens: TOKENS, runtimeContract: { buttonClasses: '.button.primary' } })) {
     if (row.selector === ':root') { assert.ok(out.includes(`  ${row.property}: ${row.value};`), row.label); continue; }
     const prop = row.property.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-    assert.match(out, new RegExp(`${row.selector.replace(/[.]/g, '\\.')} \\{[^}]*\\n  ${prop}: ${row.value.replace(/[()]/g, '\\$&')};`), row.label);
+    const rule = out.split(`\n${row.selector} {\n`)[1]?.split('\n}')[0]?.split('\n');
+    assert.ok(rule?.includes(`  ${prop}: ${row.value};`), row.label);
   }
   r = run(root, '--check');
   assert.equal(r.status, 0, r.stdout);
@@ -51,7 +52,7 @@ await check('every value the tokens gate asserts gets a rule on its own selector
   r = run(root);
   const again = readFileSync(css, 'utf8');
   assert.equal(again.split('stardust:foundation-css start').length, 2, 'one block, replaced');
-  assert.match(again, /main h2 \{\n {2}color: #000;\n\}/);
+  assert.match(again, /main :is\(h2, :where\(\[role="heading"\]\[aria-level="2"\]\)\) \{\n {2}color: #000;\n\}/);
   assert.match(run(root).stdout, /^current: .*styles\/styles\.css\n$/);
 });
 
@@ -63,6 +64,25 @@ await check('no sheet or no stylesheet is exit 2; a value with a CSS-breaking ch
   rmSync(join(root, 'styles', 'styles.css'));
   assert.match(run(root).stderr, /missing .*styles\.css/);
   assert.equal(run(scratch, '--dir', 'nope').status, 2);
+});
+
+await check('delivery uses the donor cap, heading ramp and table stripe; copy and CTA labels can wrap without breaking headings', () => {
+  const root = project('delivery', {
+    ...TOKENS,
+    layout: { containerMaxWidth: '1180px' },
+    type: { ...TOKENS.type, h2: { fontSize: '40px', lineHeight: '48px', fontWeight: '600' } },
+    palette: { ...TOKENS.palette, tableStripeBg: '#f4f4f4' },
+  });
+  assert.equal(run(root).status, 0);
+  const css = readFileSync(join(root, 'styles', 'styles.css'), 'utf8');
+  assert.match(css, /main > \.section > div \{[^}]*max-width: 1180px;/);
+  const heading = css.split('main :is(h2, :where([role="heading"][aria-level="2"])) {\n')[1]?.split('\n}')[0];
+  assert.match(heading ?? '', /font-size: 40px;[^}]*line-height: 48px;[^}]*font-weight: 600;/);
+  assert.match(css, /main \.table table > tbody > tr:nth-child\(even\) \{[^}]*background-color: #f4f4f4;/);
+  assert.match(css, /main :is\(p, li, a, button, td, th\) \{[^}]*overflow-wrap: anywhere;/);
+  assert.match(css, /main :is\(a\.button, button\) \{[^}]*white-space: normal;/);
+  assert.doesNotMatch(heading, /overflow-wrap: anywhere;/);
+  assert.equal(css.match(/@media \(max-width: 480px\)/g)?.length, 1);
 });
 
 rmSync(scratch, { recursive: true, force: true });
