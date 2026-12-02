@@ -1,5 +1,12 @@
 # Changelog
 
+# [0.53.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.52.0...plugin/stardust/v0.53.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** the skills write and read a design/ folder instead of DESIGN.json ([#856](https://github.com/adobe/skills/issues/856)) ([3c3abe8](https://github.com/adobe/skills/commit/3c3abe807421234fd5b6d61ae7cdb7be01e0807b))
+
 # [0.52.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.51.0...plugin/stardust/v0.52.0) (2026-12-02)
 
 
