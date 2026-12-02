@@ -1,15 +1,15 @@
 # Scripts index — `<skill>/<script>` — what — key flags (CLIs only)
 
-Run the copies under `stardust/scripts/<skill>/`. Read before `--help`; ask it only for an unnamed flag. Full deploy/rollout/migrate calls: `../../replica/reference/handoff-contract.md` § 4.
+Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Full deploy/rollout/migrate calls: `../../replica/reference/handoff-contract.md` § 4.
 
 - `deploy/ai-readability.mjs` — AI-readability — `--origin <o> [--paths <f> --min 98]`
 - `deploy/block-roundtrip.mjs` — round-trip + editability — `<protoURL> content/<p>.html [--blocks a,b] --ew`
 - `deploy/build-harness.mjs` — structural harness — `content/<p>.html <out.html> [--root <dir>]`
 - `deploy/da-media-upload.mjs` — rehost images/mp4 — `--org --repo --scope <under media/> --dir|--manifest [--dry-run]`; exit 3 = token halt
 - `deploy/davids-model-lint.mjs` — content-model lint — `content/ | <page>.html [--json]`
-- `deploy/deploy-batch.mjs` — resumable PUT→preview→live — `--org --repo --branch --content content [--no-publish --token-env|--token-file]`; exit 3 = token halt
+- `deploy/deploy-batch.mjs` — resumable PUT→preview→live — `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; exit 3 = token halt
 - `deploy/ew-editability-probe.mjs` — editability gate — `--content <p>.html | <url…> [--simulate-editor]`
-- `deploy/localize-links.mjs` — source hrefs → root-relative — `--source-host <h> [--content content --check]`
+- `deploy/localize-links.mjs` — source hrefs → root-relative — `--source-host <h> [--content <d> --check]`
 - `deploy/martech-scaffold.mjs` — contract → martech.js + hooks — `[--contract <json> --dry-run --force]`; exit 1 = invalid/conflict/no hook
 - `deploy/qa-gate.mjs` — decoration asserts + width cap — `<harnessURL> --schema eds-schema/<p>.json [--sizing <f>|--no-cap]`
 - `deploy/render-harness.mjs` — screenshot decoration — `content/<p>.html <out.png> [<block>… --ew]`
@@ -36,7 +36,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read before `--help`; ask it o
 - `qa/from-knowledge.mjs` — knowledge → template map + 404 allowlist — `[--dry-run]`
 - `qa/qa.mjs` — read-only live sweep → report.json — `--base <live-url>`
 - `qa/report-html.mjs` — report.json → report.html — `[--report stardust/qa/report.json]`
-- `replica/breakpoint-lint.mjs` — mobile-first `@media` (`#162`) — `[--target 600,900 --root . --dirs …]` | `--inventory <path…>`; exit 1 = a finding
+- `replica/breakpoint-lint.mjs` — mobile-first `@media` — `[--target 600,900 --root . --dirs …]` | `--inventory <path…>`; exit 1 = a finding
 - `replica/cap-probe.mjs` — content caps — `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; `[--sizing <f>]`; exit 2 = FAIL
 - `replica/anchor.mjs` — section anchors — `<url> [--width 1440 --main <sel> --cache <json>]`
 - `replica/chrome-parity.mjs` — header/footer style parity — `<liveURL> <buildURL> [--width --live-cache <json>]`
@@ -45,14 +45,14 @@ Run the copies under `stardust/scripts/<skill>/`. Read before `--help`; ask it o
 - `replica/diff-report.mjs` — diff % per block, HTML — `<gateDir> <buildURL> [--blocks <css> --top 4]`
 - `replica/foundation-freeze.mjs` — frozen foundation, sha256 manifest — `freeze [--paths a,b]`; `check`
 - `replica/gate-all.mjs` — pixel tables (`--stage prototype --proto-base <u>`) — `[--only <slug,…> --sample <n> --prune-captures --skip-existing --eds-host <h> --wide]`; exit 2 = FAIL, 4 = no disk
-- `replica/gate-evidence.mjs` — sidecar gates from tables + jobs — `[--slug <s>]… [--check --dry-run]`; `--unit <slug,…|@file>` = unit close; exit 2 = no or stale gate row
+- `replica/gate-evidence.mjs` — sidecar gates — `[--slug <s>]… [--check --dry-run]`; `--unit <slug,…|@file>` = unit close; exit 2 = no or stale gate row
 - `replica/gate.sh` — gate round + overflow (`--full` + probes) — `<slug> <live> <build> <width> [iter --full --main <sel> --consent --[no-]dismiss --live-origin]`
 - `replica/html-slice.mjs` — one captured element — `<page.html> header|footer|main|.cls [--text --all]`
 - `replica/json-query.mjs` — bounded JSON view — `<f.json> [--path <p> --keys --match k=re --fields a,b]`
 - `replica/measure.mjs` — rects, computed values + renditions — `<url> --selectors "a,b" [--against <url> --width 1440,360]`
 - `replica/motion-compare.mjs` — live vs build motion, advisory — `<live.json> <build.json> [--tolerance-ms]`
 - `replica/motion-observe.mjs` — observe motion — `<url> <out.json> [--click <sel>]… [--hover <sel>]…`
-- `replica/pixel-compare.mjs` — pixel diff + bands — `<a.png> <b.png> [--out diff.png --threshold 10 --mask yA:h --text-boxes <json>]` (text % aux)
+- `replica/pixel-compare.mjs` — pixel diff + bands — `<a.png> <b.png> [--out diff.png --threshold 10 --mask yA:h --text-boxes <json>]`
 - `replica/reference.mjs` — frozen origin + noise — `freeze <url> <dir> --width <px>`; `status|mask <dir>`; `assess <a.png> <b.png>`; exit 2 = unstable
 - `replica/reference-url.mjs` — live URL is the inventory page? (gate.sh) — `<slug> <live-url>`; exit 7 = another rendering
 - `replica/rounds.mjs` — round cap ledger, exit 6 — `check|record|decide|status <dir> --stage <s>`; `count <root>`
@@ -92,6 +92,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read before `--help`; ask it o
 - `rollout/plan.mjs` — conversion plan — `[--out <dir> --pending-only]`
 - `rollout/section-fidelity.mjs` — authored vs source outline — `--file <html> --source <u>|--source-file <p>`
 - `rollout/seed-redirects.mjs` — knowledge → redirects.tsv — `[--dry-run]`
+- `rollout/site-index.mjs` — page blocks — `[--pages-using <b> --slugs]`
 - `rollout/update-coverage.mjs` — status writer — `<slug> --status <s> [--url]`; `--block <id> --status <s>`; `--gate <table> [--pin]`
 - `rollout/verify.mjs` — full-site verify — `[--base <u>|--root <dir> --all]`
 - `spec/spec-capture.mjs` — S6/S8 page + block crops — `[--urls <f> --from-cache]`

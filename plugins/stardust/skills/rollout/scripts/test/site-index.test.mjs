@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+// skills/rollout/scripts/test/site-index.test.mjs — the delivered-site index and site guide (site-index.mjs): blocks per page are read from
+// the delivered content, not the coverage plan; undocumented variants are the ones the block header does not name;
+// open items, deliberate differences and repo dependencies come from the run's records; the AGENTS.md block is
+// upserted between its markers without touching other lines; every input is optional; --dry-run and --help write
+// nothing. Run: node plugins/stardust/skills/rollout/scripts/test/site-index.test.mjs
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { blockDoc, blocksIn, bulletsUnder, collect, contentPath, indexJSON, pagesUsing, registerEntries, renderReadme, tableUnder, upsertBlock } from '../site-index.mjs';
+
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'site-index.mjs');
+let failed = 0;
+const tests = [];
+const check = (name, fn) => tests.push([name, fn]);
+
+function project(files) {
+  const root = mkdtempSync(join(tmpdir(), 'site-index-'));
+  for (const [p, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, p)), { recursive: true });
+    writeFileSync(join(root, p), typeof body === 'string' ? body : JSON.stringify(body));
+  }
+  return root;
+}
+
+const CARDS_JS = `/**
+ * cards — the source's card grid (div.cards) with an optional tab.
+ *
+ * @variants block: blue-tab | gray
+ *   | flush-top (no top padding)
+ */
+export default function decorate() {}
+`;
+const FULL = {
+  'blocks/cards/cards.js': CARDS_JS,
+  'blocks/hero/hero.js': '/**\n * hero — the big banner.\n */\n',
+  'blocks/header/header.js': '',
+  'content/index.html': '<main><div><div class="hero"><div></div></div><div class="cards blue-tab sky-tab"></div></div></main>',
+  'content/about.html': '<main><div><div class="cards gray"></div><div class="section-metadata"></div></div></main>',
+  'content/nav.html': '<div><p>nav</p></div>',
+  'stardust/state.json': { flow: 'replica', site: { originUrl: 'https://www.example.com', redirects: [{ from: '/old', to: '/' }], sourceMissing: [{ url: 'https://www.example.com/gone' }], appRoutes: [] } },
+  'stardust/rollout/rollout.json': { site: { liveHost: 'main--site--org.aem.live' } },
+  'stardust/rollout/coverage/pages.json': { pages: [
+    { slug: 'home', path: '/', templateId: 'home', blocks: ['hero', 'cards', 'event-calendar'], delivery: { status: 'verified' }, source: { sourceUrl: 'https://www.example.com/' } },
+    { slug: 'about', path: '/about', templateId: 'home', blocks: ['hero'], delivery: { status: 'verified' } },
+    { slug: 'later', path: '/later', templateId: 'home', blocks: [], delivery: { status: 'pending' } },
+  ] },
+  'stardust/rollout/report.md': '# Report\n\n## Owner actions\n- Wire the form endpoint.\n- Fonts licensing (register R-01).\n\n## Other\n- not an action\n',
+  'stardust/dynamic-features.md': '# Dynamic\n\n## Features\n| # | id | feature | status | disposition | decision / owner |\n|---|---|---|---|---|---|\n| 1 | f1 | lead form | `interim` | rebuild-native | OWNER: endpoint |\n| 2 | f2 | lead form 2 | interim | rebuild-native | OWNER: endpoint |\n| 3 | x | sign-in | interim | decided-out | OWNER: stays on source |\n| 4 | m | menu | done | rebuild-native | none |\n',
+  'stardust/replica/inconsistency-register.md': '# Register\n\n## R-01 — Fonts self-hosted\n\n- **Status:** deferred\n\n## R-02 — Tighter grid\n\n- **Status:** applied\n',
+  'stardust/replica/accepted.json': { accepted: [{ kind: 'MISSING CTA', text: 'Buy', root: 'header', reason: 'A/B test on the source' }] },
+  'stardust/direction.md': '# Direction\n\n## Link-audit decision — out-of-scope links point at the source\n',
+  'stardust/redirects.tsv': '# source\tdestination\n/old\t/\n',
+  'stardust/learnings.md': '### x\n- status: pending\n### y\n- status: folded\n',
+  'package.json': { scripts: { lint: 'eslint .', 'lint:breakpoints': 'node stardust/scripts/replica/breakpoint-lint.mjs' } },
+  '.hlxignore': '*.md\nstardust/\n',
+  'fonts/LICENSING.md': '# Fonts\n',
+};
+
+check('contentPath: leaves, the root and folder indexes', () => {
+  assert.equal(contentPath('index.html'), '/');
+  assert.equal(contentPath('about.html'), '/about');
+  assert.equal(contentPath(join('a', 'index.html')), '/a/');
+  assert.equal(contentPath(join('a', 'b.html')), '/a/b');
+});
+
+check('blocksIn: only known block names, in order, with their variants', () => {
+  const got = blocksIn('<div class="cards blue-tab  gray"></div><div class="section-metadata"></div><div class="hero"></div>', new Set(['cards', 'hero']));
+  assert.deepEqual(got, [{ name: 'cards', variants: ['blue-tab', 'gray'] }, { name: 'hero', variants: [] }]);
+});
+
+check('blockDoc: summary is the first sentence without parentheticals; @variants continuation lines count', () => {
+  const d = blockDoc(CARDS_JS);
+  assert.equal(d.summary, 'the source\'s card grid with an optional tab');
+  assert.equal(d.tagged, true);
+  assert.deepEqual([...d.documented].sort(), ['blue-tab', 'flush-top', 'gray']);
+  assert.equal(blockDoc('export default 1;').tagged, false);
+});
+
+check('tableUnder / bulletsUnder / registerEntries parse the record formats', () => {
+  assert.equal(tableUnder(FULL['stardust/dynamic-features.md'], 'Features').length, 4);
+  assert.equal(tableUnder(FULL['stardust/dynamic-features.md'], 'Features')[0]['decision / owner'], 'OWNER: endpoint');
+  assert.deepEqual(bulletsUnder(FULL['stardust/rollout/report.md'], 'Owner actions'), ['Wire the form endpoint.', 'Fonts licensing (register R-01).']);
+  assert.deepEqual(registerEntries(FULL['stardust/replica/inconsistency-register.md']).map((r) => `${r.id}:${r.status}`), ['R-01:deferred', 'R-02:applied']);
+});
+
+check('collect: blocks per page come from content, not the coverage plan; undelivered and other documents are kept apart', () => {
+  const root = project(FULL);
+  try {
+    const m = collect(root);
+    const home = m.pages.find((p) => p.path === '/');
+    assert.deepEqual(home.blocks.map((b) => b.name), ['hero', 'cards']); // not the plan's event-calendar
+    assert.equal(home.source, 'https://www.example.com/');
+    assert.equal(home.slug, 'home');
+    assert.deepEqual([...m.blocks.cards.pages].sort(), ['/', '/about']);
+    assert.deepEqual(m.blocks.cards.undocumented, ['sky-tab']);
+    assert.deepEqual(m.undelivered, [{ path: '/later', status: 'pending' }]);
+    assert.deepEqual(m.other.map((o) => `${o.path}:${o.kind}`), ['/nav:chrome']);
+    assert.deepEqual(m.ownerFeatures.map((f) => f.feature), ['lead form', 'lead form 2']); // decided-out is a difference, not open
+    assert.deepEqual(m.decidedOut.map((f) => f.feature), ['sign-in']);
+    assert.equal(m.redirectRows, 1); // the comment header is not a row
+    assert.equal(m.learningsPending, 1);
+    assert.deepEqual(m.npmDeps.map((d) => d.script), ['lint:breakpoints']);
+    assert.equal(m.hlxIgnoresStardust, true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('renderReadme: open items, deliberate differences, blocks and dependencies; deferred register entries only once', () => {
+  const root = project(FULL);
+  try {
+    const md = renderReadme(collect(root), { generatedAt: '2026-01-02T00:00:00Z' });
+    assert.match(md, /^# Site guide — www\.example\.com → main--site--org\.aem\.live/);
+    assert.match(md, /## Open before go-live\n\n- Wire the form endpoint\.\n- Fonts licensing \(register R-01\)\.\n/);
+    assert.doesNotMatch(md, /R-01 — Fonts self-hosted \(deferred/); // already named by the owner actions
+    assert.match(md, /\| lead form; lead form 2 \| interim \| OWNER: endpoint \|/); // grouped by decision
+    assert.match(md, /\*\*R-02\*\* Tighter grid — applied/);
+    assert.match(md, /\*\*Accepted:\*\* MISSING CTA "Buy" \(header\) — A\/B test on the source/);
+    assert.match(md, /\*\*Not rebuilt:\*\* sign-in/);
+    assert.match(md, /\*\*Decision:\*\* Link-audit decision/);
+    assert.match(md, /\| cards \| the source's card grid with an optional tab \| 2 \| [^|]*\bsky-tab\*[^|]* \|/);
+    assert.doesNotMatch(md, /blue-tab\*|gray\*/);
+    assert.match(md, /- \*\*Blocks:\*\* 3 in `blocks\/`\. \*\*Redirects:\*\* 1 row in/);
+    assert.match(md, /check the code and `content\/` too/);
+    assert.match(md, /`npm run lint:breakpoints` runs/);
+    assert.match(md, /\*\*In the plan but not in `content\/`:\*\* \/later \(pending\)/);
+    assert.doesNotMatch(md, /spec\/knowledge/); // where-to-look rows only for records that exist
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('renderReadme: a project with only content and blocks still renders, and flags stardust/ missing from .hlxignore', () => {
+  const root = project({ 'blocks/hero/hero.js': '', 'content/index.html': '<div class="hero"></div>', 'stardust/state.json': {} });
+  try {
+    const md = renderReadme(collect(root));
+    assert.match(md, /1 page in `content\/`/);
+    assert.match(md, /\*\*`stardust\/` is not in `\.hlxignore`\*\*/);
+    assert.doesNotMatch(md, /## Open before go-live/);
+    assert.doesNotMatch(md, /## Deliberate differences/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('indexJSON: only the delivered block index and the repo ties — nothing another record already holds', () => {
+  const root = project(FULL);
+  try {
+    const j = indexJSON(collect(root), '2026-01-02T00:00:00Z');
+    assert.deepEqual(Object.keys(j), ['_provenance', 'pages', 'other', 'blocks', 'repo']);
+    assert.deepEqual(Object.keys(j.pages[0]).sort(), ['blocks', 'file', 'path', 'slug']);
+    assert.deepEqual(j.other, [{ path: '/nav', slug: null, file: 'content/nav.html', kind: 'chrome', blocks: [] }]);
+    assert.deepEqual(Object.keys(j.blocks.cards).sort(), ['documented', 'pages', 'undocumented', 'variants']);
+    assert.deepEqual(j.blocks.cards.variants, { 'blue-tab': 1, 'sky-tab': 1, gray: 1 });
+    assert.deepEqual(j.repo.npmDeps.map((d) => d.script), ['lint:breakpoints']);
+    assert.equal(j._provenance.writtenAt, '2026-01-02T00:00:00Z');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('pagesUsing: any of the named blocks, in content order', () => {
+  const root = project(FULL);
+  try {
+    const m = collect(root);
+    assert.deepEqual(pagesUsing(m, ['hero']).map((p) => p.path), ['/']);
+    assert.deepEqual(pagesUsing(m, ['cards']).map((p) => p.path).sort(), ['/', '/about']);
+    assert.deepEqual(pagesUsing(m, ['header']), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('CLI --pages-using: paths, or gate-all --only slugs; unknown block exits 2; writes nothing', () => {
+  const root = project(FULL);
+  try {
+    const paths = spawnSync(process.execPath, [SCRIPT, '--root', root, '--pages-using', 'cards'], { encoding: 'utf8' });
+    assert.equal(paths.status, 0, paths.stderr);
+    assert.deepEqual(paths.stdout.trim().split('\n').sort(), ['/', '/about']);
+    const slugs = spawnSync(process.execPath, [SCRIPT, '--root', root, '--pages-using', 'hero,cards', '--slugs'], { encoding: 'utf8' });
+    assert.deepEqual(slugs.stdout.trim().split(',').sort(), ['about', 'home']);
+    const bad = spawnSync(process.execPath, [SCRIPT, '--root', root, '--pages-using', 'nope'], { encoding: 'utf8' });
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /not in blocks\/: nope/);
+    assert.equal(existsSync(join(root, 'stardust', 'site-index.json')), false);
+    assert.equal(existsSync(join(root, 'AGENTS.md')), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('upsertBlock: appends once, replaces in place, never touches lines outside the markers', () => {
+  const once = upsertBlock('# AGENTS.md\n\nKeep me.\n', 'v1');
+  assert.match(once, /^# AGENTS\.md\n\nKeep me\.\n\n<!-- >>> stardust[^\n]*-->\nv1\n<!-- <<< stardust -->\n$/);
+  const twice = upsertBlock(`${once}\nAfter.\n`, 'v2');
+  assert.equal(twice.match(/>>> stardust/g).length, 1);
+  assert.match(twice, /Keep me\.[\s\S]*v2[\s\S]*After\./);
+  assert.doesNotMatch(twice, /v1/);
+  assert.match(upsertBlock(null, 'x'), /^<!-- >>> stardust/);
+});
+
+check('CLI: writes README, site-index.json and the AGENTS.md block; CLAUDE.md only when it does not pull AGENTS.md in', () => {
+  const root = project({ ...FULL, 'AGENTS.md': '# AGENTS.md\n\nBoilerplate.\n', 'CLAUDE.md': 'See @AGENTS.md' });
+  try {
+    const r = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(readFileSync(join(root, 'stardust', 'README.md'), 'utf8'), /## Blocks as delivered/);
+    const json = JSON.parse(readFileSync(join(root, 'stardust', 'site-index.json'), 'utf8'));
+    assert.equal(json.pages.length, 2);
+    const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+    assert.match(agents, /^# AGENTS\.md\n\nBoilerplate\.\n\n<!-- >>> stardust/);
+    assert.match(agents, /read `stardust\/README\.md`/);
+    assert.equal(readFileSync(join(root, 'CLAUDE.md'), 'utf8'), 'See @AGENTS.md');
+    spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+    assert.equal(readFileSync(join(root, 'AGENTS.md'), 'utf8').match(/>>> stardust/g).length, 1); // idempotent
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('CLI: --dry-run prints and writes nothing; --no-agents leaves AGENTS.md alone; no stardust/ exits 2', () => {
+  const root = project(FULL);
+  try {
+    const dry = spawnSync(process.execPath, [SCRIPT, '--root', root, '--dry-run'], { encoding: 'utf8' });
+    assert.equal(dry.status, 0);
+    assert.match(dry.stdout, /^# Site guide/);
+    assert.equal(existsSync(join(root, 'stardust', 'README.md')), false);
+    spawnSync(process.execPath, [SCRIPT, '--root', root, '--no-agents'], { encoding: 'utf8' });
+    assert.equal(existsSync(join(root, 'AGENTS.md')), false);
+    const empty = mkdtempSync(join(tmpdir(), 'site-index-empty-'));
+    assert.equal(spawnSync(process.execPath, [SCRIPT, '--root', empty], { encoding: 'utf8' }).status, 2);
+    rmSync(empty, { recursive: true, force: true });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+check('CLI: --help prints the usage and writes nothing', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'site-index-help-'));
+  try {
+    const r = spawnSync(process.execPath, [SCRIPT, '--help'], { cwd, encoding: 'utf8' });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /Usage: node stardust\/scripts\/rollout\/site-index\.mjs/);
+    assert.deepEqual(readdirSync(cwd), []);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+for (const [name, fn] of tests) {
+  try { fn(); console.log(`ok   ${name}`); } catch (e) { failed += 1; console.log(`FAIL ${name}\n     ${e.message.split('\n').join('\n     ')}`); }
+}
+console.log(`\n${tests.length - failed}/${tests.length} passed`);
+process.exit(failed ? 1 : 0);

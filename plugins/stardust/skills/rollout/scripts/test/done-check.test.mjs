@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { doneGaps, deliveredPaths, headerGap, openP1, probeLive, probeSourceForms, readGateTables, readWideTables, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
+import { doneGaps, deliveredPaths, siteIndexGap, headerGap, openP1, probeLive, probeSourceForms, readGateTables, readWideTables, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
 import { SOURCE_PARITY_PREFIX, libraryGap, publicUrl } from '../lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -184,12 +184,13 @@ check('source_url_404: /a 404 while /a/ answers 200 is a gap; a 301 is ok; only 
 });
 
 // --- CLI ------------------------------------------------------------------------------------------
-function project({ pages = CLEAN_PAGES, ledger = ENDED, liveHost, library = true, libraryAt } = {}) {
+function project({ pages = CLEAN_PAGES, ledger = ENDED, liveHost, library = true, libraryAt, siteIndex = true } = {}) {
   const proj = mkdtempSync(join(tmpdir(), 'done-check-'));
   const out = join(proj, 'stardust', 'rollout');
   mkdirSync(join(out, 'coverage'), { recursive: true });
   if (library) { mkdirSync(join(out, 'library'), { recursive: true }); writeFileSync(join(out, 'library', 'published.json'), JSON.stringify({ pages: (pages || []).map((p) => p.path), at: libraryAt })); }
   if (pages) writeFileSync(join(out, 'coverage', 'pages.json'), JSON.stringify({ pages }));
+  if (siteIndex) writeFileSync(join(proj, 'stardust', 'site-index.json'), JSON.stringify({ _provenance: { writtenAt: new Date().toISOString() } }));
   writeFileSync(join(out, 'rollout.json'), JSON.stringify(liveHost ? { site: { liveHost } } : {}));
   writeFileSync(join(proj, 'stardust', 'status.jsonl'), ledger.map((l) => JSON.stringify(l)).join('\n'));
   return proj;
@@ -211,6 +212,24 @@ check('CLI: a clean offline run exits 0 and the JSON says the probe was skipped'
   const r = run(proj, ['--offline', '--json']);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), { complete: true, gaps: [], liveChecked: false });
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('siteIndexGap: none before a delivery; missing without site-index.json; stale when written before the last (re-)delivery', () => {
+  const d = (at) => ({ slug: 'a', path: '/a', delivery: { status: 'verified', deployedAt: at, verifiedAt: at } });
+  assert.equal(siteIndexGap(null, [row('a', '/a', 'pending')]), null);
+  assert.equal(siteIndexGap(null, [d('2026-01-02T00:00:00Z')]), 'site_index_missing');
+  assert.equal(siteIndexGap({ _provenance: { writtenAt: '2026-01-03T00:00:00Z' } }, [d('2026-01-02T00:00:00Z')]), null);
+  assert.match(siteIndexGap({ _provenance: { writtenAt: '2026-01-01T00:00:00Z' } }, [d('2026-01-02T00:00:00Z')]), /^site_index_missing:stale/);
+  assert.match(siteIndexGap({}, [d('2026-01-02T00:00:00Z')]), /^site_index_missing:stale/);
+  assert.deepEqual(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, siteIndex: 'site_index_missing' }).gaps, ['site_index_missing']);
+});
+
+check('CLI: delivered pages without stardust/site-index.json are not complete', () => {
+  const proj = project({ siteIndex: false });
+  const r = run(proj, ['--offline']);
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.stdout.trim().split('\n'), ['site_index_missing', '✗ 1 gap(s) (live probe skipped: --offline)']);
   rmSync(proj, { recursive: true, force: true });
 });
 

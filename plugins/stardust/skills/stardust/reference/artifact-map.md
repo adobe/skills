@@ -13,7 +13,7 @@ how its provenance block is shaped.
 | `DESIGN.md`, `PRODUCT.md` | links | with `design/`: symlinks to `design/DESIGN.md` and `design/PRODUCT.md` (`ln -sfn design/DESIGN.md DESIGN.md && ln -sfn design/PRODUCT.md PRODUCT.md`) — impeccable's context loader reads only the project root | impeccable, through its own loader |
 | `styles/tokens.css` | generated | `design-tokens.mjs css` (deploy Step 3, replica) — never by hand | the EDS pages (`head.html`) |
 | `.impeccable/design.json` | generated | `design-tokens.mjs sidecar` | impeccable's live panel only |
-| `AGENTS.md`      | impeccable   | never (read-only for stardust)                               | every sub-command (Design Context)     |
+| `AGENTS.md`      | impeccable   | only the block between `<!-- >>> stardust` markers (`rollout` site-index.mjs) | every sub-command (Design Context)     |
 
 `design/`, `DESIGN.md` and `PRODUCT.md` are listed in `.hlxignore` (one
 line each) so they are not served. Every design context — `design/`, `stardust/current/design/`,
@@ -88,6 +88,8 @@ stardust/
 ├── replica/design-debt.json          # migration-debt register: one-off looks (replica; § Beside the design files)
 ├── migration.json                    # migration settings: canon, modules, widgets, colorReservations, metadata (prep cascade)
 ├── learnings.md                      # per-run learnings ledger — rollout writes, maintainers harvest (learnings.md)
+├── README.md                         # site guide: open items, deliberate differences, blocks as delivered, where to look (rollout site-index.mjs)
+├── site-index.json                   # blocks and variants per delivered page and the reverse, read from content/; repo ties to stardust/
 ├── dynamic-features.md               # the dynamic-surface inventory: listings contract + one row per feature with class · disposition · reproducibility · status (dynamics Phase 3; prepare-migration 4.5 / replica Phase 2 / rollout B2)
 ├── dynamic-features-plan.md          # phases with deliverables, authoring contract, verification, owner decision (dynamics Phase 3)
 ├── dynamics/                         # dynamics working dir: generated-plan draft, parity.json (Phase 5), snapshot sync logs
@@ -161,6 +163,20 @@ direction, written using the format in
 section every time direction changes. Under hands-off mode the master
 skill also appends the activation line, named assumptions, and the
 chosen volume caps here.
+
+### `stardust/site-index.json` and `stardust/README.md`
+Owner: `rollout/scripts/site-index.mjs`, run by `deploy` after every delivery and by `$stardust rollout`'s
+report phase. `site-index.json` holds only what no other record does: the blocks and variants each
+delivered page in `content/` really uses, the reverse per block (with the variants its `@variants`
+header does not name), and the repo's ties to `stardust/` (npm scripts, workflows, `.hlxignore`).
+`--pages-using <block> --slugs` answers "which delivered pages does a change to this block touch" in the
+form `gate-all.mjs --only` takes; coverage's `blocks` stay the template's plan for conversion.
+`README.md` is the site guide: it quotes and links the records an owner needs (owner actions, the
+register, accepted residuals, dynamic-feature decisions) and explains their vocabulary. Never
+hand-edited; `done-check` reports `site_index_missing` when a page was delivered after it ran. The
+script also upserts a short block between `<!-- >>> stardust` and `<!-- <<< stardust -->` in the
+project's `AGENTS.md` (and `CLAUDE.md` when that does not pull `AGENTS.md` in) so a coding agent opened
+on the repo reads the guide first; lines outside the markers are never touched.
 
 ### `stardust/learnings.md`
 Owner: `$stardust rollout` (report phase), plus any skill that hits a
@@ -402,6 +418,7 @@ excluded folders tracked deletes that line or adds a negation below it.
 | Path | Tracked | Owner | Notes |
 |---|---|---|---|
 | `state.json`, `status.jsonl`, `journal.md`, `learnings.md`, `direction.md`, `direction.json`, `candidates/**`, `migration.json` | yes | master / all | delivery state and decisions; a clone is dead without `state.json` |
+| `README.md`, `site-index.json` | yes | rollout / deploy | the site guide and the delivered block index |
 | `dynamic-features.md`, `dynamic-features-plan.md`, `dynamics/parity.json`, `trees.json` | yes | dynamics | dispositions and parity checks |
 | `dynamics/` other (`*.generated-plan.*`, `sheets/_sync.json`) | yes | dynamics | small text; drafts superseded by the curated file |
 | `redirects.tsv`, `runtime-contract.json`, `eds-conversion-log.md`, `ai-readability-allowlist.json` | yes | rollout / deploy | |
