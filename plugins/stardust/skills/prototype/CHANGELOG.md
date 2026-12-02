@@ -1,3 +1,15 @@
+# [1.2.0](https://github.com/adobe/skills/compare/prototype-v1.1.0...prototype-v1.2.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **stardust:** mobile-first checks take a project's own breakpoint steps ([#682](https://github.com/adobe/skills/issues/682)) ([b761eee](https://github.com/adobe/skills/commit/b761eee55d938ae54610296359ec32f4a0cd356d))
+
+
+### Features
+
+* **stardust:** sizing, direction decisions and migration settings move out of DESIGN.json ([#849](https://github.com/adobe/skills/issues/849)) ([f566b6b](https://github.com/adobe/skills/commit/f566b6be1410fb755f625edd9bbbdc3f4de86a3c))
+
 # [1.1.0](https://github.com/adobe/skills/compare/prototype-v1.0.0...prototype-v1.1.0) (2026-11-15)
 
 
