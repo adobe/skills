@@ -877,8 +877,6 @@ public void monitorQueue(String agentId) {
     LOG.info("Queue size: {}", entries.size());
     
     for (ReplicationQueue.Entry entry : entries) {
-        LOG.info("  Path: {}", entry.getAction().getPath());
-        LOG.info("  Time: {}", entry.getAction().getTime());
         LOG.info("  ID: {}", entry.getId());
     }
 }
