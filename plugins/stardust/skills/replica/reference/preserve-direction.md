@@ -15,45 +15,48 @@ native preserve mode (a recorded round-2 candidate), replica owns this step.
 ## 1. Promotion contract
 
 Two branches, keyed on one observable fact: does
-`stardust/current/PRODUCT.md` exist? (`extract --prep` writes the
+`stardust/current/design/` exist? (`extract --prep` writes the
 descriptive synthesis; a bounded `--single`/`--pages` run does not —
 crawl.mjs alone writes only `pages/*.json` (+ the `pages/*.html`
 rendered-DOM sidecars), screenshots, and `_crawl-log.json`.) Never mix them: when the `--prep` artifacts exist,
 promotion is verbatim and synthesis is forbidden. **Exception:** first page first's Track A always takes § 1a,
-whatever `current/PRODUCT.md` says (`first-page-first.md`).
+whatever `current/design/` holds (`first-page-first.md`).
 
-### Full-prep branch — verbatim promotion (unchanged)
+### Full-prep branch — verbatim promotion
 
-Copy, verbatim, byte-for-byte:
-
-| From (descriptive, written by extract) | To (target spec, read by downstream) |
-|---|---|
-| `stardust/current/PRODUCT.md` | `PRODUCT.md` (project root) |
-| `stardust/current/DESIGN.md`  | `DESIGN.md` |
-| `stardust/current/DESIGN.json` | `DESIGN.json` |
+Copy the folder `stardust/current/design/` (written by extract) to
+`design/` at the project root (read by downstream), byte for byte: `DESIGN.md`, `PRODUCT.md`,
+`context.json`, `tokens/`, `components/`, then the root links (`ln -sfn design/DESIGN.md DESIGN.md && ln -sfn design/PRODUCT.md PRODUCT.md`; impeccable
+reads only the root). `design/`, `DESIGN.md`, `PRODUCT.md` are listed in `.hlxignore`, so they are never
+served; `design-validate.mjs design` exits 0.
 
 Rules:
 
 - **Verbatim means verbatim.** Do not "clean up", normalize, or fill gaps in
   the promoted files. A gap in the captured spec is a gap the recreation
   phase resolves from the source CSS (recreation-procedure.md), not
-  something to invent at promotion time.
-- **No per-variant files.** Replica has one target: the current state. Never
-  write `DESIGN-A/B/C` files — their presence would trigger prototype's
+  something to invent at promotion time. Two layers are later re-derived
+  from the delivered code, never edited by hand (§ 5): `tokens/` (with the
+  front matter regenerated from it) and the contracts of the blocks built.
+  The prose (DESIGN.md body, PRODUCT.md) and `context.json` stay as promoted.
+- **No per-variant folders.** Replica has one target: the current state. Never
+  write `stardust/candidates/` — its presence would trigger prototype's
   multi-variant machinery.
 - **Refresh rule.** If extract re-runs (e.g. `--refresh <slug>` after a
   source-site change), re-promote. The promoted spec must never be older
-  than `stardust/current/`.
-- **Nothing in the promoted files changes**; the target breakpoints (§ 4)
-  live in `stardust/replica/sizing.json`, outside them.
+  than `stardust/current/`. Once code exists, re-promotion copies all but
+  `tokens/` and the built blocks' contracts (the code is their origin), then
+  re-runs `design-tokens.mjs front-matter` and the validator.
+- **No direction data in `design/`:** the target breakpoints (§ 4) live in
+  `stardust/replica/sizing.json`.
 
 ### 1a. Bounded promotion branch (`--single` / `--pages` entry)
 
-When `current/PRODUCT.md` / `DESIGN.md` / `DESIGN.json` are absent, there is
+When `current/design/` is absent, there is
 nothing to promote verbatim — and the verbatim rule must NOT be "satisfied"
 by inventing prose that looks like an extract synthesis. Instead, replica
-**synthesizes a minimal descriptive target spec** from the two sources the
-bounded run already has:
+**synthesizes a minimal descriptive `design/`** from the two sources the
+bounded run already has, once Phase 3 has lifted the CSS:
 
 - the single page's captured JSON (`current/pages/<slug>.json` — title,
   metadata, headings, content structure, `customProps`);
@@ -61,16 +64,16 @@ bounded run already has:
   exactly the values `recreation-procedure.md` § CSS lifting produces
   anyway; the spec records them, it never invents beyond them).
 
-Write the three root files with that content, each carrying front-matter
-provenance `bounded-single`:
+Tokens come from the lift (`design-tokens.mjs from-css <the shared canon CSS>
+--out design/tokens`, § 5's step, until `styles/styles.css` exists);
+`design-tokens.mjs front-matter --name "<site>"` creates `DESIGN.md`; then the
+minimal prose of `DESIGN.md` and `PRODUCT.md`, `context.json` with the one page
+type, and the validator. Provenance is a body comment below the front matter
+of both files (the front matter holds only Stitch keys):
 
-```yaml
-_provenance:
-  writtenBy: stardust:replica
-  mode: bounded-single
-  synthesizedFrom:
-    - stardust/current/pages/<slug>.json
-    - <the Phase-3 lifted tokens file>
+```markdown
+<!-- stardust:provenance writtenBy: stardust:replica · mode: bounded-single ·
+     synthesizedFrom: stardust/current/pages/<slug>.json, <the lifted CSS file> -->
 ```
 
 Rules:
@@ -85,7 +88,8 @@ Rules:
 - **`direction.md` records the branch** (see § 2): downstream skills and a
   later site-scope re-run must be able to tell a `bounded-single` spec from
   a promoted one. When the pilot grows to site scope and Phase 1 re-runs
-  with `--prep`, the verbatim promotion REPLACES the synthesized spec.
+  with `--prep`, the verbatim promotion REPLACES the synthesized spec
+  (the refresh rule's exceptions apply).
 
 ## 2. `stardust/direction.md` — the preserve-mode record
 
@@ -99,9 +103,7 @@ _provenance:
   writtenAt: <ISO-8601>
   againstInput: <URL>
   readArtifacts:
-    - stardust/current/PRODUCT.md
-    - stardust/current/DESIGN.md
-    - stardust/current/DESIGN.json
+    - stardust/current/design/
 ---
 
 # Direction — preserve mode (same-design migration)
@@ -109,8 +111,7 @@ _provenance:
 Mode: PRESERVE. The target spec is the captured current state of <URL>,
 promoted verbatim (no direct invocation, no creative decisions).
 
-Promoted: current/PRODUCT.md → PRODUCT.md · current/DESIGN.md → DESIGN.md ·
-current/DESIGN.json → DESIGN.json (at <ISO-8601>).
+Promoted: stardust/current/design/ → design/ (at <ISO-8601>).
 
 Permitted deltas: ONLY the entries of stardust/replica/inconsistency-register.md
 (<N> entries / empty — pure replica).
@@ -123,7 +124,7 @@ With `--target-breakpoints`, append one line: `Breakpoints: target <list>
 
 On the bounded branch (§ 1a), the `Promoted:` line instead reads
 `Synthesized (bounded-single): current/pages/<slug>.json + Phase-3 CSS lift
-→ PRODUCT.md · DESIGN.md · DESIGN.json (at <ISO-8601>)` and the register
+→ design/ (at <ISO-8601>)` and the register
 statement is unchanged — the branch changes where the spec came from, never
 what is allowed to diverge from it.
 
@@ -244,3 +245,73 @@ re-gate the before and after builds on the same harness, the same day, at
 the same widths. State the cost first: a recorded retrofit moved about 250
 rules quickly, then re-gated about 105 pages × 6 widths × 2 builds overnight
 against a live CDN, with several retry rounds.
+
+## 5. The design context follows the code (tokens, contracts, debt, drift)
+
+The promoted `design/` describes the source; once replica has code, the code
+is the origin of two layers. `D=stardust/scripts/stardust` below.
+
+### Tokens from the lifted CSS — one origin
+
+The first time `styles/styles.css` carries Phase 3's lifted source CSS (C0's
+foundation; on first page first, Track A's deploy), its custom properties move
+into tokens, losslessly (CSS → tokens → CSS; measured: 0 computed-style
+differences on real archetypes). Replica's tokens are the lift's, not the
+capture's: `--force` overwrites the promoted `tokens/`.
+
+```bash
+node $D/design-tokens.mjs from-css styles/styles.css --out design/tokens --force   # prints the selectors it skipped
+node $D/design-tokens.mjs css          # design/tokens → styles/tokens.css, loaded before styles.css (deploy Step 3)
+# delete the :root custom-property blocks (their @media re-declarations too) from styles/styles.css
+node $D/design-tokens.mjs front-matter # design/DESIGN.md's token keys, from the tokens; the prose is untouched
+node $D/design-validate.mjs design     # exit 0; never skip
+```
+
+From here a value changes in `design/tokens/` and `styles/tokens.css` is
+regenerated, never hand-edited (`design-tokens.mjs check` fails when it is out
+of step). The step runs before the foundation commit and freeze; after fan-out
+a token change is a foundation request like any `styles/` change.
+
+### Contracts for the project's blocks
+
+Every block replica builds (C0's header and footer, each archetype's and
+cluster's new blocks) gets its contract in the same unit, before delivery:
+
+1. `node $D/design-seed.mjs blocks` drafts `design/components/<block>.json`
+   (looks from the block CSS's `.<block>.<class>` rules and the `@variants`
+   header) and `<block>.md` (`lifecycle: interim`; the rest of the header
+   comment under § 2 Rules and reasons). An existing contract is never touched.
+2. Fill `anatomy` and `properties` (one author field per authoring row).
+3. Shrink the block JS header comment to its first line (block name —
+   purpose) plus `Contract: design/components/<block>.json`.
+4. `node $D/design-validate.mjs design --new-blocks <block,…>` exits 0.
+
+### One-off looks are migration debt, never a contract look
+
+A look class that only reproduces a one-page deviation of the source (a
+sibling-variance delta one page needs, a source inconsistency the register
+keeps) is not declared in the contract's `looks`. Register it in
+`stardust/replica/design-debt.json`:
+
+```json
+{ "looks": [{ "block": "<block>", "class": "<class>", "pages": ["/<path>"], "reason": "<the source deviation it reproduces>" }] }
+```
+
+New content may not use a debt class. A look class shared by 3+ blocks is
+likely a section style (`.section.<style>`), not a block look (the validator
+warns).
+
+### Drift — advisory in replica
+
+After an archetype's blocks pass their gate row (unit `C-archetype`), and once
+more at C-final:
+
+```bash
+node $D/design-validate.mjs design --drift --content content
+```
+
+It warns on a look class the CSS styles that is neither declared nor debt, a
+declared look nothing uses, and a debt class on a page the register does not
+list. Its warnings are listed in the unit's journal section and rollout's
+report — never a gate, and never a reason to change code that passed the
+source-fidelity gate: the fix is the contract or the debt register.

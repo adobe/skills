@@ -7,7 +7,7 @@ Consumed by SKILL.md § Phase 6 — Update state and report, step 2.
    Extracted https://example.com (5/38 pages, sitemap.xml)
 
    stardust/current/
-     PRODUCT.md, DESIGN.md, DESIGN.json, brand-review.html,
+     design/ (validated), brand-review.html,
      pages/ (5), assets/logo.svg, _brand-extraction.json, _crawl-log.json
 
    Per-page evidence:

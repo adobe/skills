@@ -1,7 +1,7 @@
 # Divergence Toolkit
 
 Shared inputs used by the `stardust` pipeline (primarily `direct` when it
-authors the target `DESIGN.md` / `DESIGN.json`, and `prototype` when it
+authors the target design context, and `prototype` when it
 generates variants) to push back against the assistant's recurring default
 moves.
 
@@ -14,10 +14,9 @@ across successive test runs. It is deliberately imperfect.
 Designers should add corrections in §6 over time; that section is
 authoritative when it conflicts with §1.
 
-Storage location: `stardust/direction.json#divergence` (impeccable's
-sidecar reserves the `extensions` block for tool-specific data).
-§7 Optional House Standards land in `DESIGN.json.narrative.rules[]`
-(impeccable's canonical voice-rules slot).
+Storage location: `stardust/direction.json#divergence`.
+§7 Optional House Standards land in the `DESIGN.md` prose (§ Do's and
+Don'ts).
 
 ---
 
@@ -560,7 +559,7 @@ grows as designers notice defaults the assistant didn't self-identify._
 
 Rules that are defensible for many brands but should not be counted against
 the divergence budget. Brands that opt in stamp them in
-`DESIGN.json.narrative.rules`. They do NOT appear in
+`DESIGN.md` § Do's and Don'ts. They do NOT appear in
 `anti_toolbox_hits[]`.
 
 These rules are sensible universal voice conventions — not slop
@@ -608,12 +607,12 @@ does NOT contribute to `_divergence.anti_toolbox_count`.
 
 ## How skills consume this toolkit (stardust v2)
 
-- **`direct`** reads the toolkit when it authors the target `DESIGN.md` /
-  `DESIGN.json` from the resolved direction. It runs reference research
+- **`direct`** reads the toolkit when it authors the target design
+  context from the resolved direction. It runs reference research
   first (`reference-research.md`) and uses §2 only for dimensions
   research left un-implied (or entirely, when research is unavailable),
-  §3 to pick a font deck, §4 to validate role names in the palette
-  frontmatter, §5 to handle listicle references the user supplied —
+  §3 to pick a font deck, §4 to validate role names in the colour
+  tokens, §5 to handle listicle references the user supplied —
   extended by `reference-research.md` § 2 step 4 to researched
   references. It writes the choices into
   `stardust/direction.json#divergence` (the v2 home for what v1 called
@@ -624,7 +623,7 @@ does NOT contribute to `_divergence.anti_toolbox_count`.
   refuses to emit without a populated
   `stardust/direction.json#divergence.font_deck`.
 - **`migrate`** does not consult the toolkit directly — it consumes the
-  approved DESIGN.md tokens, which already reflect the divergence choices
+  approved design tokens, which already reflect the divergence choices
   baked in by `direct`.
 - Other skills may reference the toolkit advisorily; they are not required
   to enforce it.

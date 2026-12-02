@@ -17,8 +17,8 @@ hero bolder", "tighten the cup-note grid"). Mark `approved` once
 the user signs off in the conversation.
 
 `prototype` is not a renderer of its own design — it composes the
-target spec written by `direct` (`PRODUCT.md`, `DESIGN.md`,
-`DESIGN.json`, `stardust/direction.md`) onto the page content captured
+target spec written by `direct` (the design folder `<design>`, see
+Setup step 3, and `stardust/direction.md`) onto the page content captured
 by `extract` (`stardust/current/pages/<slug>.json`). Visual creativity
 is delegated to `$impeccable craft` and the iteration commands
 (`bolder`, `quieter`, `distill`, `polish`, `colorize`, `typeset`,
@@ -93,11 +93,16 @@ acknowledgement.
    (`skills/stardust/SKILL.md` § Setup).
 2. Verify `stardust/state.json` exists and contains at least one
    `directed` page. If not, recommend `$stardust direct` and stop.
-3. Verify the project-root `DESIGN.md` and `DESIGN.json` and
-   `stardust/direction.json` (per variant
-   `stardust/candidates/<id>/direction.json`) exist. If not, the
-   direction was not fully authored — recommend
-   `$stardust direct` and stop.
+3. **Resolve `<design>` and its direction file.** Variants are the
+   `stardust/candidates/*/design/` folders (`<id>` = the folder
+   name): per variant, `<design>` is
+   `stardust/candidates/<id>/design/` with
+   `stardust/candidates/<id>/direction.json`, and the root `design/`
+   is not required. With no candidates, `<design>` is the root
+   `design/` with `stardust/direction.json`. Refuse — recommend
+   `$stardust direct` — when the direction file is missing or
+   `node stardust/scripts/stardust/design-validate.mjs <design>`
+   fails (never skip the check).
 4. Verify `stardust/direction.md` has an active (not pending)
    direction. Pending directions block prototype.
 5. **Validate provenance on every page in scope.** Call
@@ -110,7 +115,7 @@ acknowledgement.
    — re-running `prototype` against a synthesized page record
    silently propagates the synthesis into the rendered prototype.
    Surface `Provenance OK on N pages` once the check passes.
-6. Read `stardust/current/DESIGN.md` (the descriptive snapshot of the
+6. Read `stardust/current/design/DESIGN.md` (the descriptive snapshot of the
    existing site, used as a fallback reference during render when the
    proposed file needs to mirror an aspect of the captured surface).
 
@@ -198,6 +203,7 @@ flag and update `againstDirection` to the new active direction.
 | `stardust/prototypes/<slug>-proposed.html`    | Proposed redesign (chat-driven iteration target, migration source, user-facing review surface). |
 | `stardust/state.json`                         | Updated with page status and approval history. |
 | `stardust/direction.json`                     | Updated with `divergence.anti_toolbox_hits` and any audit amendments from this prototype's render (`stardust/candidates/<id>/direction.json` for variant `<id>`). |
+| `design/`, `stardust/direction.json`          | On approval of variant `<id>`: copies of its `design/` and `direction.json` (Phase 5). |
 
 ## Failure modes
 
@@ -226,7 +232,7 @@ Read `skills/prototype/reference/prep-mode.md` in full before you act on this se
 - `reference/page-shape-brief.md` — per-page compositional brief
   format (Phase 1 output, craft input). Page-level deployment
   decisions live here; site-level system decisions live in
-  DESIGN.md.
+  `<design>`.
 - `reference/canon-extraction.md` — the five-step canon-extraction
   procedure performed on prototype approval in `--prep` mode.
 - `reference/proposed-file-shell.md` — proposed-file schema and
@@ -252,7 +258,7 @@ Read `skills/prototype/reference/prep-mode.md` in full before you act on this se
 - `reference/motion-registers.md` — five brand-faithful motion
   registers (`arrival`, `kinetic-display`, `live-systems`,
   `editorial`, `kinetic-grid`), the selection heuristic that
-  maps PRODUCT.md Brand Personality traits to a register, and the
+  maps `PRODUCT.md` Brand Personality traits to a register, and the
   § Extension rule for bespoke registers derived from the site's
   own captured motion. Consumed by Phase 2.4 (motion application).
 - `reference/motion-stack.md` — technology choice for cinematic

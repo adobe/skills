@@ -4,7 +4,7 @@ Stardust's prototype output is a **single file per page**, written at
 `stardust/prototypes/<slug>-proposed.html`. It's the self-contained
 redesign of the page — what the user opens in the browser to review,
 what chat-driven impeccable commands iterate on, what `$stardust
-migrate` later re-derives from `DESIGN.md`.
+migrate` later re-derives from `design/`.
 
 There is no per-page before/after viewer. The proposed file is the
 artifact; comparing to the current page happens by switching browser
@@ -26,9 +26,9 @@ tabs (the captured screenshot at
   <title><!-- page title from current/pages/<slug>.json --></title>
   <link rel="icon" href="data:image/…;base64,…"><!-- the SITE's favicon, inlined — see Hard requirements #8 -->
   <style>
-    /* The :root token contract — see skills/stardust/reference/token-contract.md */
+    /* generated from <design>/tokens — see reference/phase-2-render.md */
     :root { ... }
-    /* component-level styles, derived from DESIGN.json components */
+    /* component-level styles, derived from the components tokens and DESIGN.md § Components */
     /* ... */
   </style>
 </head>
@@ -64,7 +64,7 @@ The proposed file must satisfy:
    at `skills/prototype/fixtures/mobile-nav-collapse-example.html`
    shows the exact script.
 2. **`:root` token block** as the first content of the first
-   `<style>`. See `skills/stardust/reference/token-contract.md`.
+   `<style>`, generated from the tokens (`reference/phase-2-render.md`).
 3. **Structural data attributes** on every section. See
    `skills/stardust/reference/data-attributes.md`.
 4. **Provenance comment** as the first child of `<head>`.
@@ -75,20 +75,11 @@ The proposed file must satisfy:
 6. **Impeccable hard rules respected, with format and brand-faithful
    reconciliation.** OKLCH colors, no glassmorphism reflex, no
    gradient text, no side stripes > 1px, no skipped headings, type
-   ratio ≥ 1.25 for brand register. Two refinements
-:
+   ratio ≥ 1.25 for brand register. Two refinements:
 
-   - **Color format follows DESIGN.md frontmatter.** The proposed
-     file's `:root` token block uses the **same color format as
-     `DESIGN.md`'s `colors:` frontmatter**. If DESIGN.md ships hex
-     (Stitch validates hex sRGB; OKLCH triggers a Stitch lint
-     warning), `:root` is hex. If DESIGN.md ships OKLCH, `:root` is
-     OKLCH. The "OKLCH only" rule from impeccable applies at
-     **DESIGN.md authoring time** (during `direct`), not at
-     prototype render time — at render time the prototype must
-     match the format the source-of-truth file declares, or the
-     prototype's tokens diverge from DESIGN.md and migrate has to
-     re-translate.
+   - **Color format is the tokens'.** The generated `:root` keeps
+     whatever format the tokens declare; the "OKLCH only" rule
+     applies when `direct` authors the tokens, not at render time.
 
    - **Brand-faithful pure-white / pure-black inheritance.** The
      "no pure `#000`/`#fff`" rule applies to **agent-default token
@@ -245,8 +236,7 @@ in `skills/migrate/SKILL.md` § Failure modes.
   againstDirection:  stardust/direction.md (Active 2026-04-25T15:42:00Z)
   readArtifacts:
     - stardust/current/pages/home.json
-    - DESIGN.md
-    - DESIGN.json
+    - design/
   divergenceVersion: v1.0 (stardust v2)
   fontDeck:          zine-maximalist
   paletteSource:     library:Brutalist Dawn (recommended_index=2, picked_index=2)

@@ -205,7 +205,7 @@ at deploy time as a separate concern.
 
 Same rule as microcopy: **default preserve**. A description tag is
 content; the redesign restyles, doesn't rewrite. Only refine if
-`DESIGN.json.narrative.dos` explicitly authorises tone-driven
+`design/DESIGN.md` § Do's and Don'ts explicitly authorises tone-driven
 metadata refinement, and log every refinement in
 `migrationDecisions[]` as a `metadata-override` entry.
 

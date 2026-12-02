@@ -10,7 +10,7 @@ key. The fixture is the project directory.
   was prototyped), `board` `directed` with no prototype.
 - `stardust/direction.md`, `stardust/journal.md` (two entries),
   `stardust/status.jsonl`, `stardust/current/pages/*.json`, the two
-  prototypes, and the target `PRODUCT.md` / `DESIGN.md` at the root.
+  prototypes, and the target design context `design/` at the root.
 - No `stardust/.gitignore` and no `stardust/scripts/`: the setup steps that
   write them have not run in this project yet. Not a git repository.
 - Impeccable installed.

@@ -44,13 +44,14 @@ sub-commands that delegate the actual design work to **impeccable**.
    phases that read impeccable's format specs (`reference/init.md`,
    `reference/document.md`) read them from there by section, never after
    a filesystem search.
-2. **Check the target-state files.** `PRODUCT.md` and `DESIGN.md` at the
-   project root are the *target* state for stardust; check whether they
-   exist (a directory listing is enough). Do not run impeccable's context
-   loader (`scripts/impeccable context`) here: it emits directives for
-   impeccable's own flow (init, new-work, detector, update checks) that do
-   not apply to stardust's setup, and impeccable runs it itself whenever
-   stardust invokes an impeccable command. Skip if already known from this
+2. **Check the target state.** `design/` at the project root is the
+   *target* design context; check whether it exists (a directory listing
+   is enough).
+   Do not run impeccable's context loader (`scripts/impeccable context`)
+   here: it emits directives for impeccable's own flow (init, new-work,
+   detector, update checks) that do not apply to stardust's setup, and
+   impeccable runs it itself whenever stardust invokes an impeccable
+   command. Skip if already known from this
    session's history.
 3. **Read stardust's state.** Read `stardust/state.json` if present
    (`reference/state-machine.md` defines the schema). Note which pages are
@@ -214,24 +215,24 @@ The user opts in to re-prototyping or re-migrating explicitly. Details in
 
 ## Artifacts you read and write
 
-Stardust state lives under `stardust/`. Impeccable's `PRODUCT.md` /
-`DESIGN.md` / `DESIGN.json` live at the project root and represent the
-*target* state. The current (extracted) state lives under
-`stardust/current/`. Full layout in `reference/artifact-map.md`.
+Stardust state lives under `stardust/`. The design context `design/`
+(`DESIGN.md`, `PRODUCT.md`, tokens, contracts) at the project root is the
+*target* state; the current one is `stardust/current/design/`. Full
+layout in `reference/artifact-map.md`.
 
-**Write boundary.** Stardust writes to `stardust/`, the impeccable target
-files at the project root, and the EDS project (only via `deploy`,
-`rollout`, `dynamics`). Run-only files — logs, harness page, pre-renders,
+**Write boundary.** Stardust writes to `stardust/`, `design/` and
+`.impeccable/design.json` at the project root, and the EDS project (only
+via `deploy`, `rollout`, `dynamics`). Run-only files — logs, harness page, pre-renders,
 script copies, drafts — go under `stardust/.work/<skill>/`; the root
 `scripts/` and `qa/` are not stardust's. Anything written elsewhere is a
 bug in that skill.
 
 ## Provenance
 
-Every artifact stardust writes carries a provenance block as the first line
-or first key, declaring: which sub-command wrote it, against which user
-input, what was synthesized vs. authored, and what other artifacts were
-read. Format conventions in `reference/artifact-map.md`.
+Every artifact stardust writes (a design context aside) carries a
+provenance block as the first line or first key, declaring: which
+sub-command wrote it, against which user input, what was synthesized vs.
+authored, and what other artifacts were read. Format conventions in `reference/artifact-map.md`.
 
 ## Journal rule
 

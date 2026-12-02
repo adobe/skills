@@ -16,8 +16,8 @@ HTML:
 - `requestAnimationFrame` loops reading `getBoundingClientRect()` to
   drive transforms
 - IntersectionObserver-driven entry triggers (anim-enter pattern)
-- Lenis / Locomotive / GSAP ScrollTrigger choreographies declared
-  in DESIGN.json's `extensions.motion` tokens
+- Lenis / Locomotive / GSAP ScrollTrigger choreographies driven by
+  the design's `motion.*` tokens
 - A `[data-anim]`, `[data-tile-anim]`, `[data-countup]`,
   `[data-flip]`, `[data-fill]`, or `[data-split]` attribute
   anywhere in the document (the cinematic vocabulary —

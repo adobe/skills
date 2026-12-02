@@ -2,8 +2,8 @@
 
 ## Setup
 
-An empty project directory: no `stardust/` folder, no `PRODUCT.md` or
-`DESIGN*` files, no `node_modules`. The impeccable skill is installed
+An empty project directory: no `stardust/` folder, no `design/`
+folder, no `node_modules`. The impeccable skill is installed
 alongside stardust.
 
 The home page of a small store site is served on this machine:

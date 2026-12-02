@@ -8,8 +8,8 @@ but the written file must reflect every extracted page — including
 brand-source pages per § Cross-site brand sources.
 Produces `stardust/current/_brand-extraction.json`
 per `brand-surface.md`. Some fields are home-only (logo,
-voice samples, register heuristic); the visual tokens that drive
-DESIGN.md (palette, radius, shadow, type) are aggregated across **all
+voice samples, register heuristic); the visual tokens that
+`design-seed.mjs` turns into `design/tokens/` (palette, radius, shadow, type) are aggregated across **all
 extracted pages** to avoid the home-page bias documented in
 `brand-surface.md` § Aggregation scope.
 

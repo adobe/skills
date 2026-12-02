@@ -112,6 +112,8 @@ first). For each page:
      not a page get the metadata row
      `<div><div>Robots</div><div>noindex</div></div>`, or the served sitemap
      lists them as pages.
+   - **Every block built or reused has its contract before delivery**
+     (`reference/delivery-gates.md` § Block contracts, `--new-blocks`).
    - **`content-pending` pages** (archetypes-only): no document push, no shell
      or placeholder; record `content-pending`, report "awaiting content track".
 2. **Static contract lint, before the PUT** (`reference/delivery-lint.md`).
@@ -160,8 +162,7 @@ and passes its full gate row on the preview URL (`gate-all.mjs --only`) before
 any of its siblings is rendered or converted — the recorded unit `C-archetype`
 (`skills/replica/reference/handoff-contract.md` § 3, row C). Fix rounds follow
 `skills/replica/reference/source-fidelity-gate.md` § Iteration discipline:
-three counted rounds per page, width and stage (the first and two fix
-rounds); `gate.sh` exits 6 past them until `rounds.mjs decide` records a
+three counted rounds per page, width and stage; `gate.sh` exits 6 past them until `rounds.mjs decide` records a
 decision, and a `gate-all.mjs` round is decided with `--stage all-pages`.
 
 **Execution model: waves** (`reference/delivery-gates.md` § Batched delivery
@@ -172,10 +173,8 @@ in the background, `node skills/deploy/scripts/deploy-batch.mjs --org <org>
 --repo <repo> --branch <branch> --content <dir>`, then `update-coverage.mjs`
 per page. Lint AND commit `styles.css`, header/footer CSS and the contract
 file BEFORE the first agent spawns; no token or custom-property rename after
-fan-out. **Every tool call stays under 4 minutes, the main agent's
-included:** a long instrument goes through `run-bg.mjs start` with `wait` as
-the NEXT tool call, never two in one turn (`skills/stardust/SKILL.md`
-§ Hands-off mode, wait discipline).
+fan-out. **Every tool call stays under 4 minutes**
+(`skills/stardust/SKILL.md` § Hands-off mode, wait discipline).
 
 ### Phase D — Site assembly (whole-site artifacts)
 
@@ -313,6 +312,7 @@ Templates   <T> (per-template delivered/total)
 Blocks      <B> total · <c> converted · <p> pending
 Quality     health <H>/100 · open P1 <n> / P2 <n> / P3 <n>
 Pixel table prototypes <p>/<P> PASS · deployed <d>/<D> PASS (pixel-only <x>/<D>) — gates/{prototypes,all}-1440/summary.md
+Design      drift <w> warnings, advisory (delivery-gates.md § Design drift)
 To deliver  <list of remaining slugs>
 Content     <cp> pages awaiting content track
 ```
@@ -342,11 +342,10 @@ per line.
 
 ## What rollout does NOT do
 
-- **It never modifies the agnostic core, `state.json` or `migrated/`:** those
-  are read-only inputs. It writes under `stardust/rollout/` and — only via
-  `autofix-aem` — to the **EDS project** it delivers to.
-- **No upstream redesign, no new transport.** `design-pass` findings are
-  surfaced, not fixed; delivery is `deploy`'s DA Source API path
+- **It never modifies the agnostic core, `state.json` or `migrated/`** (read-only
+  inputs). It writes under `stardust/rollout/`, and to the **EDS project**
+  only through `deploy` (blocks and their contracts) and `autofix-aem`.
+- **No new transport:** `deploy`'s DA Source API path
   (`skills/deploy/da-deploy-protocol.md`), unchanged.
 
 ## References

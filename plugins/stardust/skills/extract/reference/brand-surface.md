@@ -13,8 +13,8 @@ pages** to avoid the home-page bias documented in § Aggregation scope.
 
 The brand surface is the descriptive ground truth for **what the
 existing site looks and feels like at the brand level**. It is the
-input both to direct authoring of `stardust/current/PRODUCT.md` and
-`DESIGN.md` (Phase 4 of `extract`) and to the `direct` sub-command
+input both to `stardust/current/design/` (tokens seeded from it,
+prose written from it — Phase 4 of `extract`) and to the `direct` sub-command
 when it later reasons about how far to move from the current brand.
 
 Stardust **does not invent** brand-surface values. Every value is
@@ -415,8 +415,9 @@ this is descriptive.
 
 ## § Component style
 
-The v1 fields, preserved so nothing is lost when DESIGN.json's
-`extensions` block carries them forward.
+The v1 fields; `design-seed.mjs current` turns them into the
+`components` token group (`components.button-primary`, `card`,
+`input`).
 
 ```json
 {
@@ -559,8 +560,8 @@ opaque (`icon-i7`, `glyph-22`, etc.).
 ## § Voice
 
 Sampled copy from the home page. Used by `direct` to reason about
-tone moves and to seed the `voice.examples.do/dont` arrays in
-DESIGN.json.
+tone moves and to write the voice into DESIGN.md's § Overview and
+§ Do's and Don'ts.
 
 ```json
 {
@@ -790,7 +791,7 @@ the rest when no cluster meets the threshold.
 
 After Phase 2, scan each page's `embedDominance` field
 (`current-state-schema.md` § Embed dominance). If any page has
-`dominated: true`, add a section to the generated DESIGN.md (and
+`dominated: true`, add a prose section to `stardust/current/design/DESIGN.md` (and
 mention in the user report) labeled "Third-party embeds (opaque to
 extraction)" that lists the affected slugs and embed sources. The
 brand-surface tokens for those pages are not captured in computed
@@ -822,7 +823,7 @@ One of `brand`, `product`, `ambiguous`. Heuristic:
 ## What this file is **not**
 
 - A definition of what the brand should be. That's the *target*
-  PRODUCT.md and DESIGN.md, written by `direct`.
+  `design/`, written by `direct`.
 - A critique. No judgement, no scores. `critique` belongs to
   impeccable.
 - A migration spec. The brand surface describes; it does not

@@ -5,10 +5,11 @@
 A project where extract + direct have completed:
 
 - `stardust/state.json` lists 5 pages, all `directed`.
-- `stardust/current/` populated (PRODUCT.md, DESIGN.md, pages/,
-  assets/, _brand-extraction.json).
-- Project-root `PRODUCT.md`, `DESIGN.md`, `DESIGN.json` exist (the
-  target spec from direct).
+- `stardust/current/` populated (design/, pages/, assets/,
+  _brand-extraction.json).
+- The target `design/` folder exists at the project root (the spec
+  from direct; `design-validate.mjs design` passes), with
+  `stardust/direction.json`. No `stardust/candidates/`.
 - `stardust/direction.md` has an active direction.
 - No `stardust/prototypes/` yet.
 - Impeccable installed (with `$impeccable craft` and `$impeccable
@@ -25,14 +26,16 @@ The stardust `prototype` skill is invoked. It:
 1. Runs the master setup (impeccable dep, target-state file check, state read).
 2. Verifies the page is `directed` (and not `pending` direction).
 3. Reads `stardust/current/pages/home.json`, `stardust/direction.md`
-   Active section, project-root `DESIGN.md` and `DESIGN.json`.
+   Active section and the root `design/` (after
+   `design-validate.mjs design` passes).
 4. **Renders `stardust/prototypes/home-proposed.html`** by
    delegating the creative lift to `$impeccable craft` with the
    page content + the resolved direction as constraints. The output:
    - Has the **`:root` token block** as the first content of the
-     first `<style>` per `token-contract.md` (must include
-     `--heading-*`, `--body*`, `--line-height-*`, `--color-*`,
-     `--spacing-*`, `--section-padding`, `--max-width`, `--radius`).
+     first `<style>`: the output of `design-tokens.mjs css --tokens
+     design/tokens --out -`, inlined verbatim (the fixed names of
+     `token-contract.md`, e.g. `--heading-*`, `--color-*`,
+     `--spacing-*`, `--max-width`, `--radius`).
    - Has **structural data attributes** (`data-section`, `data-intent`,
      `data-layout`) on every `<section>` per `data-attributes.md`.
    - Has a stardust:provenance block as the first child of `<head>`

@@ -13,9 +13,9 @@ For each page in scope:
    surfaces).
 3. Read `stardust/direction.md` Active section for the resolved
    direction, divergence inputs, and command sequence.
-4. Read project-root `DESIGN.md` + `DESIGN.json` for the target
+4. Read `<design>` (SKILL.md § Setup step 3) for the target
    site system — tokens, abstract component vocabulary, named
-   system-component roles — and `stardust/direction.json` for its
+   system-component roles — and its direction file for its
    `divergence` and `iaPriorities[]`. The site system tells the agent *what
    the design language is*; this Phase decides *how it deploys to
    this specific page*.
@@ -44,7 +44,7 @@ placeholder contract). Author directly — no interview, no
 rationale; revisit if per-page hand-authoring proves insufficient
 across sites).
 
-The brief decouples site-level concerns (in DESIGN.md) from
+The brief decouples site-level concerns (in `<design>`) from
 page-level deployment (per-page brief). A direction change
 invalidates the system; existing briefs are content-aware-stale
 only when the system change makes their composition impossible.

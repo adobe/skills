@@ -1,6 +1,6 @@
 ---
 name: direct
-description: Set a redesign direction for an existing website. Analyzes the user's intent, picks a palette and visual direction, and writes the target spec (PRODUCT.md, DESIGN.md, DESIGN.json) plus a reasoning trace at stardust/direction.md. Use when the user asks to redesign a site, refresh the design, set a new design direction, define a redesign target, or invokes `$stardust direct` (`/stardust:direct` in Claude Code).
+description: Set a redesign direction for an existing website. Analyzes the user's intent, picks a palette and visual direction, and writes the target design context (tokens, DESIGN.md and PRODUCT.md in design/) plus a reasoning trace at stardust/direction.md. Use when the user asks to redesign a site, refresh the design, set a new design direction, define a redesign target, or invokes `$stardust direct` (`/stardust:direct` in Claude Code).
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
@@ -10,9 +10,10 @@ metadata:
 # stardust:direct
 
 Resolve the user's freeform redesign intent into a complete **target
-specification**: project-root `PRODUCT.md` and `DESIGN.md` (impeccable
-format), `stardust/direction.json` with the divergence audit trail, and a
-`stardust/direction.md` with the full reasoning trace.
+specification**: the design context `design/` (tokens, `DESIGN.md`,
+`PRODUCT.md`, `context.json`), `stardust/direction.json` with the
+divergence audit trail, and a `stardust/direction.md` with the full
+reasoning trace.
 
 `direct` produces the spec against which `prototype` and `migrate`
 operate. It never writes prototypes or migrates pages — those are
@@ -40,8 +41,8 @@ downstream sub-commands.
   Typically invoked via the `prepare-migration` orchestrator.
 - `--add-variant <name>` — optional. Add a new variant against
   the existing direction without re-running intent reasoning or
-  mode detection. Writes `DESIGN-<name>.{md,json}` at the
-  project root and appends a per-variant section to
+  mode detection. Writes `stardust/candidates/<name>/design/`
+  and appends a per-variant section to
   `stardust/direction.md`; existing prototypes are **not**
   stale-flagged. See § Add-variant mode below.
 
@@ -177,32 +178,35 @@ differentiation contract (each variant pair differs by ≥ 2
 substantive changes), surface-fork rules, and render-refusal
 conditions before resolving any variant.
 
-### Phase 3 — Author target PRODUCT.md
+### Phase 3 — Resolve target PRODUCT.md
 
-Write `PRODUCT.md` at the project root using impeccable's
-`reference/init.md` § Write PRODUCT.md as the **format spec** (not as
-a runtime command to invoke; `init`, formerly `teach`, runs an
-interview). Read `reference/phase-3-product-md.md` before Phase 3.
+Resolve the PRODUCT.md sections with impeccable's `reference/init.md`
+§ Write PRODUCT.md as the **format spec** (never invoke `init`: it
+runs an interview). Read `reference/phase-3-product-md.md` before
+Phase 3; Phase 4 step 3 writes the file. Never invent strategy.
 
-Where a section cannot be populated with confidence from inputs,
-mark it `<!-- _provenance: inferred -->` with a one-line basis
-sentence. Never invent strategy.
+### Phase 4 — Author the target design context (site-level only)
 
-### Phase 4 — Author target DESIGN.md and DESIGN.json (site-level only)
+`<design>` is `design/` (single candidate; add the line `design/` to
+`.hlxignore`) or `stardust/candidates/<id>/design/` per variant
+(N > 1). In order, scripts from `stardust/scripts/stardust/`:
 
-Write `DESIGN.md` at the project root using impeccable's
-`reference/document.md` as the format spec — Stitch YAML frontmatter
-plus the 6 canonical sections in fixed order.
+1. `<design>/tokens/tokens.json` — every value; Mode A starts from
+   `stardust/current/design/tokens/tokens.json`; the fixed `:root`
+   names are token CSS names.
+2. `design-tokens.mjs front-matter --tokens <design>/tokens --design
+   <design>/DESIGN.md --name "<site>"` — never hand-write it.
+3. The DESIGN.md prose (impeccable's `reference/document.md`
+   sections), `<design>/PRODUCT.md`, `<design>/context.json`.
+4. `design-validate.mjs <design>` exits 0 (never skipped), then
+   `design-tokens.mjs sidecar --tokens <design>/tokens`.
 
-**Site-level only.** `direct` authors the design **system**, not
-page-level deployments. Page-specific composition decisions live
-in `stardust/prototypes/<slug>-shape.md` written by `prototype`
-Phase 1 — see `skills/prototype/reference/page-shape-brief.md`.
-
-Read `reference/phase-4-design-authoring.md` before Phase 4: token
-sources (density hard floor included), `DESIGN.json` and direction-file
-fields (`direct` selects the motion register, never applies it), the
-IA-priority audit (Mode A), and per-variant files when N > 1.
+Read `reference/phase-4-design-authoring.md` before Phase 4: the
+system-vs-page boundary, token sources and CSS names (density hard
+floor included), the prose, direction-file fields, the IA-priority
+audit (Mode A), and variant folders. Every variant's `motion` records
+a decision: `register` (one of the five) or `null`, always with
+`registerRationale` — never an empty object.
 
 ### Phase 5 — Write direction.md and update state
 
@@ -232,11 +236,9 @@ in `reference/phase-5-summary-report.md`.
 
 | Path                                  | Purpose                                            |
 |---------------------------------------|----------------------------------------------------|
-| `PRODUCT.md`                          | Target strategy (impeccable format). Shared across variants when N > 1 under Mode A. |
-| `DESIGN.md`                           | Target visual system (Stitch frontmatter + 6 sections). Single-variant runs only. |
-| `DESIGN.json`                         | Sidecar with extensions (componentStyle, voice) and narrative. Single-variant runs only. |
+| `design/`                             | Target design context (tokens, `DESIGN.md`, `PRODUCT.md`, `context.json`); single candidate. Listed in `.hlxignore`; `.impeccable/design.json` is its sidecar. |
 | `stardust/direction.json`             | Direction decisions: `divergence`, `iaPriorities`, `motion.register`, `capOverrides`. |
-| `DESIGN-{A,B,C,…}.{md,json}`, `stardust/candidates/<id>/direction.json` | Per-variant files when N > 1 (Phase 2.6). |
+| `stardust/candidates/<id>/design/`, `…/direction.json` | Per-variant design context and decisions when N > 1 (Phase 2.6). |
 | `stardust/prototypes/<slug>-improvements.md` | Improvements list (Mode A only, written in Phase 2.5). The load-bearing artifact for variant A. |
 | `stardust/direction.md`               | Resolved direction + full reasoning trace + per-variant resolutions when N > 1. |
 | `stardust/state.json`                 | Updated with direction + per-page status changes + `direction.variantMode` + `direction.variants[]` when N > 1. |
@@ -246,8 +248,8 @@ in `reference/phase-5-summary-report.md`.
 - **No extracted state.** Abort and recommend `$stardust extract`.
 - **Phrase too vague even after two questions.** Persist the partial
   reasoning to `stardust/direction.md` under a `# Pending` section,
-  ask the user to refine further, do **not** write `PRODUCT.md` /
-  `DESIGN.md` / `DESIGN.json` from incomplete reasoning.
+  ask the user to refine further, do **not** write a design
+  context from incomplete reasoning.
 - **Re-direct with prior approved or migrated pages.** Always confirm
   before stale-flagging. The flag is visible to the user and
   reversible (clearing happens automatically on successful re-run of
@@ -301,8 +303,8 @@ asks for B / C / etc. as alternatives, `--re-direct` is too heavy
 `--add-variant <name>` skips Phases 1–2 (mode, seed, palette, and
 ground family are inherited from the active direction), resolves
 the new variant's role per the variant role contract, and writes
-`DESIGN-<name>.{md,json}` plus a `## Variant <name>` section in
-`direction.md`, without stale-flagging any page. Read
+`stardust/candidates/<name>/design/` plus a `## Variant <name>`
+section in `direction.md`, without stale-flagging any page. Read
 `reference/add-variant.md` and follow its procedure, parentage
 and per-field inheritance rules, and failure modes before
 writing anything.
@@ -344,8 +346,8 @@ writing anything.
 - `reference/phase-2-divergence-inputs.md` — Phase 2 mode detection
   and Modes A, A+, B, C, default.
 - `reference/phase-3-product-md.md` — Phase 3 PRODUCT.md sections.
-- `reference/phase-4-design-authoring.md` — Phase 4 DESIGN.md /
-  DESIGN.json authoring and the IA-priority audit.
+- `reference/phase-4-design-authoring.md` — Phase 4 design-context
+  authoring (tokens, CSS names, prose) and the IA-priority audit.
 - `reference/phase-5-summary-report.md` — Phase 5 report shape.
 - `reference/mode-a-plus.md` — bounded brand-adjacent refinements.
 - `reference/cross-site-brand-inputs.md` — design-donor and

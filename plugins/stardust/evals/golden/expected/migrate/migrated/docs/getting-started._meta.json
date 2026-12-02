@@ -32,8 +32,7 @@
     "url": "https://www.example.com/docs/getting-started.html"
   },
   "migratedAt": "2026-01-01T00:00:00Z",
-  "designMdSha": "17d4361babe8",
-  "designJsonSha": "237588f19883",
+  "designSha": "efb3177749db",
   "migrationJsonSha": null,
   "directionJsonSha": null,
   "sourceCurrentSha": "1b69383cabb8",

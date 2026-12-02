@@ -4,6 +4,7 @@
  *
  * Usage:
  *   node design-validate.mjs [<dir>] [--json] [--blocks <dir>] [--new-blocks a,b]
+ *                            [--drift [--debt <file>] [--content <dir>]]
  *   node design-validate.mjs --legacy [<dir>] [--json]
  *
  * <dir> defaults to ./design. It checks the design context's five layers:
@@ -29,6 +30,13 @@
  * under the project's blocks/ (default: the folder beside <dir>, or --blocks) that has no contract — a warning,
  * an error for a block named in --new-blocks (a block created after the switch must have one).
  *
+ * --drift (advisory: warnings, never a failure) compares each contract with its block's code: a look class the CSS
+ * styles (`.<block>.<class>`) that is neither declared in `looks` nor registered as migration debt; a declared look
+ * class that neither the CSS nor the JS uses. The debt register (--debt, default stardust/replica/design-debt.json beside
+ * the project: `{ "looks": [{ "block", "class", "pages": [paths], "reason" }] }`) lists one-off looks a replica
+ * reproduced from the source; with --content <dir> a debt class used on a page the register does not list is reported
+ * (new content may not use debt classes).
+ *
  * --legacy validates an old root or stardust/current/ pair as layer 1: <dir> (default .) holds DESIGN.md and
  * DESIGN.json; DESIGN.md gets the DESIGN.md checks above, the unknown-file rule is skipped, and the shape of
  * DESIGN.json (top-level and extensions keys) is printed.
@@ -43,9 +51,15 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
+import {
+  INSTALL_LINE, LINTER_PACKAGE, LINTER_VERSION, STITCH_KEYS, SetupError, findPackage, loadLinter, loadYaml, parseYamlSubset, splitFrontMatter,
+} from './lib/design-files.mjs';
+import { headerOf, lookClassesOf } from './lib/blocks.mjs';
+import { GENERATED_FRONT_MATTER_KEYS, TokenError, frontMatterTokens, readTokens, tokensCss, typeOf as typeOfToken } from './lib/tokens.mjs';
+
+export { INSTALL_LINE, LINTER_PACKAGE, LINTER_VERSION, STITCH_KEYS, findPackage, loadLinter, loadYaml, parseYamlSubset, splitFrontMatter };
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -55,10 +69,6 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
   process.exit(0);
 }
 
-export const LINTER_PACKAGE = '@google/design.md';
-export const LINTER_VERSION = '0.4.0';
-export const INSTALL_LINE = `npm i -D --save-exact ${LINTER_PACKAGE}@${LINTER_VERSION} --legacy-peer-deps`;
-export const STITCH_KEYS = ['version', 'name', 'description', 'omitted', 'colors', 'typography', 'rounded', 'spacing', 'components'];
 export const REQUIREMENT_LINE = /^[-*] (\[open\] |\[review\] ){0,2}[FSBCAI][1-9][0-9]*: \S/;
 // A line that reads as a requirement whatever its form: optional indent, bullet and bracket markers, then a letter
 // and a number followed by `:` `.` `)` or a dash. Such a line must match REQUIREMENT_LINE.
@@ -132,145 +142,7 @@ export function schemaKeywords(schema, seen = new Set()) {
 export const SCHEMA_DIR = join(HERE, 'schemas');
 export const loadSchema = (name) => JSON.parse(readFileSync(join(SCHEMA_DIR, `${name}.schema.json`), 'utf8'));
 
-// ---- dependencies from the project's node_modules ----------------------------------------------------------
-class SetupError extends Error {}
-
-// Node's lookup: <dir>/node_modules/<pkg>, then each parent. The linter exports no ./package.json, so it is found
-// on disk rather than through require.resolve.
-export function findPackage(pkg, from) {
-  for (let dir = resolve(from); ; dir = dirname(dir)) {
-    const manifest = join(dir, 'node_modules', ...pkg.split('/'), 'package.json');
-    if (existsSync(manifest)) return { dir: dirname(manifest), manifest: JSON.parse(readFileSync(manifest, 'utf8')) };
-    if (dirname(dir) === dir) return null;
-  }
-}
-
-/**
- * The pinned linter, from the project (cwd) or the script's own location: { lint, note }. `lint` is null when the
- * package is absent, another version or unusable; `note` then says why (reported as one warning, never a stop).
- */
-export async function loadLinter(from = [process.cwd(), HERE]) {
-  const found = from.map((d) => findPackage(LINTER_PACKAGE, d)).find(Boolean);
-  if (!found) return { lint: null, note: `${LINTER_PACKAGE} ${LINTER_VERSION} is not in the project, so the Stitch lint did not run (add it as a devDependency to run it: ${INSTALL_LINE})` };
-  if (found.manifest.version !== LINTER_VERSION) return { lint: null, note: `${LINTER_PACKAGE} ${found.manifest.version} found at ${found.dir}; the Stitch lint runs only on the pinned ${LINTER_VERSION}, so it did not run` };
-  const entry = found.manifest.exports?.['./linter'];
-  const file = typeof entry === 'string' ? entry : entry?.import ?? entry?.default;
-  const mod = file ? await import(pathToFileURL(join(found.dir, file)).href).catch(() => null) : null;
-  if (typeof mod?.lint !== 'function') return { lint: null, note: `${LINTER_PACKAGE} at ${found.dir} has no usable ./linter export, so the Stitch lint did not run` };
-  return { lint: mod.lint, note: null };
-}
-
-/** A YAML `parse(text)` that keeps dates as strings: `yaml` (core schema), else `js-yaml` (CORE_SCHEMA), else the built-in subset. */
-export async function loadYaml(from = [process.cwd(), HERE]) {
-  for (const dir of from) {
-    const req = createRequire(join(dir, 'package.json'));
-    for (const [name, wrap] of [
-      ['yaml', (m) => (text) => m.parse(text)],
-      ['js-yaml', (m) => (text) => m.load(text, { schema: m.CORE_SCHEMA })],
-    ]) {
-      let url;
-      try { url = pathToFileURL(req.resolve(name)).href; } catch { continue; }
-      const mod = await import(url);
-      return wrap(mod.parse || mod.load ? mod : mod.default);
-    }
-  }
-  return parseYamlSubset;
-}
-
-/**
- * The YAML front matter of design files, read without a YAML package (the last fallback after `yaml` and `js-yaml`):
- * block mappings by indentation, `- ` lists of scalars, flow `[…]` / `{…}`, quoted and plain scalars (numbers,
- * true/false, null; dates stay strings), `#` comments. Anything else (block scalars, anchors, `- key: v` items) throws.
- */
-export function parseYamlSubset(text) {
-  const lines = String(text).split(/\r?\n/).map((raw, n) => ({ n: n + 1, indent: raw.match(/^ */)[0].length, body: stripComment(raw).trimEnd() }))
-    .filter((l) => l.body.trim() !== '' && l.body.trim() !== '---');
-  let i = 0;
-  const fail = (l, why) => { throw new Error(`YAML line ${l.n}: ${why} (the built-in reader handles the front-matter subset; install yaml for the rest)`); };
-  function block(indent) {
-    const first = lines[i];
-    if (first.body.trim().startsWith('- ')) {
-      const out = [];
-      while (i < lines.length && lines[i].indent === indent && lines[i].body.trim().startsWith('- ')) {
-        const item = lines[i].body.trim().slice(2).trim();
-        if (/^[^"'[{][^:]*:\s/.test(item) || /^[^"'[{][^:]*:$/.test(item)) fail(lines[i], 'a mapping inside a list item');
-        out.push(scalarOrFlow(item, lines[i])); i += 1;
-      }
-      return out;
-    }
-    const out = {};
-    while (i < lines.length && lines[i].indent === indent) {
-      const l = lines[i];
-      const m = /^([^:#][^:]*?)\s*:(?:\s+(.*))?$/.exec(l.body.trim());
-      if (!m) fail(l, 'expected "key: value"');
-      const key = unquote(m[1].trim()); i += 1;
-      const rest = (m[2] ?? '').trim();
-      if (rest === '') out[key] = i < lines.length && lines[i].indent > indent ? block(lines[i].indent) : null;
-      else if (/^[|>]/.test(rest) || /^[&*!]/.test(rest)) fail(l, 'block scalars, anchors and tags are not supported');
-      else out[key] = scalarOrFlow(rest, l);
-    }
-    if (i < lines.length && lines[i].indent > indent) fail(lines[i], 'unexpected indentation');
-    return out;
-  }
-  if (!lines.length) return null;
-  const doc = block(lines[0].indent);
-  if (i < lines.length) fail(lines[i], 'unexpected indentation');
-  return doc;
-}
-
-function stripComment(raw) {
-  let quote = null;
-  for (let k = 0; k < raw.length; k += 1) {
-    const ch = raw[k];
-    if (quote) { if (ch === '\\' && quote === '"') k += 1; else if (ch === quote) quote = null; continue; }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '#' && (k === 0 || /\s/.test(raw[k - 1]))) return raw.slice(0, k);
-  }
-  return raw;
-}
-
-function unquote(s) {
-  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) return JSON.parse(s);
-  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) return s.slice(1, -1).replace(/''/g, "'");
-  return s;
-}
-
-function plain(s) {
-  if (s === '' || s === '~' || s === 'null') return null;
-  if (s === 'true') return true;
-  if (s === 'false') return false;
-  if (/^-?(0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)?$/.test(s)) return Number(s);
-  return s;
-}
-
-function scalarOrFlow(s, l) {
-  if (s.startsWith('[') || s.startsWith('{')) {
-    let k = 0;
-    const ws = () => { while (k < s.length && /\s/.test(s[k])) k += 1; };
-    const item = (stop) => {
-      ws();
-      if (s[k] === '[') { k += 1; const out = []; ws(); if (s[k] === ']') { k += 1; return out; } for (;;) { out.push(item(',]')); ws(); if (s[k] === ',') { k += 1; continue; } if (s[k] === ']') { k += 1; return out; } throw new Error(`YAML line ${l.n}: bad flow list`); } }
-      if (s[k] === '{') { k += 1; const out = {}; ws(); if (s[k] === '}') { k += 1; return out; } for (;;) { const key = String(item(':')); ws(); if (s[k] !== ':') throw new Error(`YAML line ${l.n}: bad flow mapping`); k += 1; out[key] = item(',}'); ws(); if (s[k] === ',') { k += 1; continue; } if (s[k] === '}') { k += 1; return out; } throw new Error(`YAML line ${l.n}: bad flow mapping`); } }
-      if (s[k] === '"' || s[k] === "'") { const q = s[k]; let j = k + 1; while (j < s.length && s[j] !== q) { if (s[j] === '\\' && q === '"') j += 1; j += 1; } const tok = s.slice(k, j + 1); k = j + 1; return unquote(tok); }
-      let j = k; while (j < s.length && !stop.includes(s[j])) j += 1;
-      const tok = s.slice(k, j).trim(); k = j; return plain(tok);
-    };
-    const v = item(''); ws();
-    if (k !== s.length) throw new Error(`YAML line ${l.n}: text after a flow value`);
-    return v;
-  }
-  if (s.startsWith('"') || s.startsWith("'")) return unquote(s);
-  return plain(s);
-}
-
-
 // ---- helpers ------------------------------------------------------------------------------------------------
-/** Split `---` front matter from a markdown text. Returns { yaml, body } or null when there is none. */
-export function splitFrontMatter(text) {
-  const m = /^﻿?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-  return m ? { yaml: m[1], body: text.slice(m[0].length) } : null;
-}
-
 /**
  * Parse section 1 of a reference document. Returns { found, requirements: [{ id, open, review, line }], problems:
  * [{ line, message }] }. Lines are 1-based, counted in `body` from `offset`.
@@ -466,8 +338,39 @@ function checkComponents(report, root, { parseYaml }) {
   return contracts;
 }
 
+const sortKeys = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
+
+/**
+ * tokens/: a valid DTCG 2025.10 set the generator can turn into CSS (every token typed, or raw by its extension; aliases
+ * resolve, no cycles; resolver version and modes valid), and DESIGN.md's token keys exactly what it generates.
+ */
+function checkTokens(report, root, { parseYaml }) {
+  let set;
+  try {
+    set = readTokens(join(root, 'tokens'));
+    const untyped = [...set.tokens.values()].filter((t) => !t.raw && !typeOfToken(set.tokens, t));
+    for (const t of untyped) report.error('tokens/tokens.json', 'tokens', `${t.path} has no $type (and is not marked raw)`);
+    if (untyped.length) return;
+    tokensCss(set.tokens, set.resolver);
+  } catch (e) {
+    if (!(e instanceof TokenError)) throw e;
+    report.error('tokens/', 'tokens', e.message); return;
+  }
+  const md = join(root, 'DESIGN.md');
+  const fm = existsSync(md) ? splitFrontMatter(readFileSync(md, 'utf8')) : null;
+  if (!fm) return;
+  let own; try { own = parseYaml(fm.yaml) ?? {}; } catch { return; }
+  const { data } = frontMatterTokens(set.tokens, set.resolver);
+  for (const k of GENERATED_FRONT_MATTER_KEYS) {
+    if (k === 'components' && !data.components) continue;
+    if (JSON.stringify(sortKeys(own[k] ?? null)) !== JSON.stringify(sortKeys(data[k] ?? null))) {
+      report.error('DESIGN.md', 'front-matter-generated', `front matter ${k} differs from what design/tokens generates — the tokens are the origin: run design-tokens.mjs front-matter`, `/${k}`);
+    }
+  }
+}
+
 /** Validate a design/ folder. `deps` = { lint, parseYaml }. */
-export function validateDesignDir(root, deps, { blocksDir, newBlocks = [] } = {}) {
+export function validateDesignDir(root, deps, { blocksDir, newBlocks = [], drift = false, debtFile = null, contentDir = null } = {}) {
   const report = new Report(root);
   const known = new Set(['DESIGN.md', 'PRODUCT.md', 'context.json', 'tokens', 'components', 'checks']);
   for (const f of listFiles(root)) if (!known.has(f)) report.error(f, 'unknown-file', 'not part of the design context (DESIGN.md, PRODUCT.md, context.json, tokens/, components/, checks/)');
@@ -505,6 +408,7 @@ export function validateDesignDir(root, deps, { blocksDir, newBlocks = [] } = {}
     }
   }
   if (!existsSync(join(tokens, 'tokens.json'))) report.error('tokens/tokens.json', 'missing', 'required: the origin of every token value (DTCG format)');
+  else if (report.findings.every((f) => !f.file.startsWith('tokens/'))) checkTokens(report, root, deps);
 
   const checks = join(root, 'checks');
   if (isDir(checks)) {
@@ -528,7 +432,56 @@ export function validateDesignDir(root, deps, { blocksDir, newBlocks = [] } = {}
   for (const b of fresh) {
     if (!contracts.has(b) && !(blocks && isDir(join(blocks, b)))) report.error(`components/${b}.json`, 'block-without-contract', `block "${b}" was created after the switch and has no contract`);
   }
+  if (drift) checkDrift(report, root, contracts, { blocks, debtFile, contentDir });
   return report;
+}
+
+const DEBT_FILE = 'stardust/replica/design-debt.json';
+
+/** --drift: contracts vs block code, and debt classes in content. Warnings only. */
+function checkDrift(report, root, contracts, { blocks, debtFile, contentDir }) {
+  const project = basename(root) === 'design' ? dirname(root) : process.cwd();
+  const file = debtFile ?? join(project, DEBT_FILE);
+  let debt = [];
+  if (existsSync(file)) {
+    try { debt = JSON.parse(readFileSync(file, 'utf8')).looks ?? []; } catch (e) { report.error(relative(root, file), 'debt', `not valid JSON: ${e.message.split('\n')[0]}`); return; }
+    if (!Array.isArray(debt) || debt.some((d) => !d || typeof d.block !== 'string' || typeof d.class !== 'string' || !Array.isArray(d.pages ?? []))) { report.error(relative(root, file), 'debt', 'looks must be [{ block, class, pages[], reason }]'); return; }
+  }
+  const isDebt = (b, c) => debt.some((d) => d.block === b && d.class === c);
+  if (!blocks || !isDir(blocks)) { report.warn('components/', 'drift', 'no blocks/ folder to compare the contracts with (pass --blocks)'); return; }
+  for (const [name, c] of contracts) {
+    if (!c) continue;
+    const dir = join(blocks, name);
+    const css = c.files?.css ? join(project, c.files.css) : join(dir, `${name}.css`);
+    const js = c.files?.js ? join(project, c.files.js) : join(dir, `${name}.js`);
+    if (!existsSync(css) && !existsSync(js)) continue;
+    const cssText = existsSync(css) ? readFileSync(css, 'utf8') : '';
+    const jsText = existsSync(js) ? readFileSync(js, 'utf8') : '';
+    const styled = lookClassesOf(cssText, name);
+    const declared = new Set((c.looks ?? []).map((l) => l.class).filter(Boolean));
+    for (const cls of [...styled].sort()) {
+      if (!declared.has(cls) && !isDebt(name, cls)) report.warn(`components/${name}.json`, 'drift-undeclared-look', `the CSS styles .${name}.${cls}, which is neither a declared look nor registered debt`);
+    }
+    const header = headerOf(jsText);
+    const jsBody = header ? jsText.replace(/^\s*\/\*\*?[\s\S]*?\*\//, '') : jsText;
+    for (const cls of [...declared].sort()) {
+      if (!styled.has(cls) && !new RegExp(`['"\`.\\s]${cls.replace(/-/g, '\\-')}['"\`\\s)]`).test(jsBody)) report.warn(`components/${name}.json`, 'drift-unimplemented-look', `look "${cls}" is declared, but neither ${name}.css nor ${name}.js uses the class`);
+    }
+  }
+  if (contentDir && debt.length && isDir(contentDir)) {
+    const walk = (d) => readdirSync(d).flatMap((f) => (isDir(join(d, f)) ? walk(join(d, f)) : f.endsWith('.html') ? [join(d, f)] : []));
+    for (const f of walk(contentDir)) {
+      const page = `/${relative(contentDir, f).split(sep).join('/').replace(/(^|\/)index\.html$/, '$1').replace(/\.html$/, '')}`;
+      const html = readFileSync(f, 'utf8');
+      for (const m of html.matchAll(/class="([^"]+)"/g)) {
+        const [b, ...cls] = m[1].trim().split(/\s+/);
+        for (const cl of cls) {
+          const d = debt.find((x) => x.block === b && x.class === cl);
+          if (d && !(d.pages ?? []).some((p) => p.replace(/\/$/, '') === page.replace(/\/$/, ''))) report.warn(relative(root, f), 'debt-class-reused', `${b}.${cl} is migration debt registered for ${(d.pages ?? []).join(', ') || 'no page'}; new content may not use it`);
+        }
+      }
+    }
+  }
 }
 
 /** The shape of an old DESIGN.json, for --legacy. */
@@ -558,12 +511,17 @@ export function validateLegacy(root, deps) {
 
 // ---- CLI ----------------------------------------------------------------------------------------------------
 function parseArgs(argv) {
-  const opts = { legacy: false, json: false, dir: null, blocksDir: null, newBlocks: [] };
+  const opts = { legacy: false, json: false, dir: null, blocksDir: null, newBlocks: [], drift: false, debtFile: null, contentDir: null };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--legacy') opts.legacy = true;
     else if (a === '--json') opts.json = true;
-    else if (a === '--blocks' || a === '--new-blocks') {
+    else if (a === '--drift') opts.drift = true;
+    else if (a === '--debt' || a === '--content') {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith('--')) throw new SetupError(`${a} needs a value`);
+      i += 1; opts[a === '--debt' ? 'debtFile' : 'contentDir'] = resolve(v);
+    } else if (a === '--blocks' || a === '--new-blocks') {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) throw new SetupError(`${a} needs a value`);
       i += 1;
@@ -573,7 +531,8 @@ function parseArgs(argv) {
     else if (opts.dir) throw new SetupError(`one folder only (got ${opts.dir} and ${a})`);
     else opts.dir = a;
   }
-  if (opts.legacy && (opts.blocksDir || opts.newBlocks.length)) throw new SetupError('--blocks and --new-blocks do not apply to --legacy');
+  if (opts.legacy && (opts.blocksDir || opts.newBlocks.length || opts.drift)) throw new SetupError('--blocks, --new-blocks and --drift do not apply to --legacy');
+  if (!opts.drift && (opts.debtFile || opts.contentDir)) throw new SetupError('--debt and --content belong to --drift');
   return opts;
 }
 

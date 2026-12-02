@@ -154,7 +154,7 @@ Procedure:
      citation that scopes the moves to this page (per-SKU
      substrates that generalize only to catalog pages, etc.).
    - **What does NOT change** — direction Mode A pin, site-wide
-     iaPriorities, DESIGN.md, DESIGN.json (all unchanged).
+     iaPriorities, `design/` (all unchanged).
    - **Files updated under this addendum.**
 
 2. **Do NOT update `stardust/direction.json#iaPriorities[]`.**
@@ -256,7 +256,7 @@ as a site-wide IA priority.
 
 - `direction.md` Mode A pin: still active site-wide.
 - `iaPriorities[]`: unchanged.
-- `DESIGN.md` / `DESIGN.json`: unchanged.
+- `design/`: unchanged.
 - `/the-brewery` and `/taprooms` prototypes: NOT stale-flagged.
 ```
 

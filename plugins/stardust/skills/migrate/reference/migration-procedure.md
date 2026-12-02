@@ -21,7 +21,8 @@ preserving by default.
   come from its block-level nodes (`content-preservation.md`
   § Preserve verbatim).
 - `stardust/current/assets/` — extracted media and logo.
-- `DESIGN.md` (project root) — target visual system.
+- `design/` (project root) — target visual system: `DESIGN.md`, `tokens/`,
+  `components/`.
 - `stardust/migration.json` — `canon`, `modules[]`,
   `colorReservations[]`, `metadata` (written by `direct --prep` and
   `prototype --prep`).
@@ -43,14 +44,14 @@ The render branch is chosen by LLM judgment per
 selection:
 
 - **Path A** — page is itself `approved`. Use proposed.html
-  verbatim; refresh `:root` from latest DESIGN.md; inject canon
+  verbatim; refresh `:root` from the latest tokens; inject canon
   CSS alongside.
 - **Path A′** — page is `directed`, type matches an approved
   sibling. Fork the sibling's structure, inject this page's
   typed slots, adapt where content doesn't fit. Procedure in
   T&M § Path A′.
 - **Path B** — page typed `unique` or no template match. Render
-  one-off using DESIGN.md/json + canon + modules. Procedure in
+  one-off using `design/` + canon + modules. Procedure in
   T&M § Path B.
 
 All three branches apply canon chrome (header, footer) verbatim;
@@ -227,8 +228,7 @@ Schema:
   "metadata":         { "title": "...", "description": "...", "...": "..." },
   "jsonLd":           { "@type": "Article", "...": "..." },
   "migratedAt":       "<ISO timestamp>",
-  "designMdSha":      "<sha>",
-  "designJsonSha":    "<sha>",
+  "designSha":        "<sha of the whole design/ folder>",
   "migrationJsonSha": "<sha or null>",
   "directionJsonSha": "<sha or null>",
   "sourceCurrentSha": "<sha>",
@@ -246,9 +246,9 @@ Every migrated page exposes:
 
 1. The full `:root` block defined in
    `skills/stardust/reference/token-contract.md`, with values
-   from `stardust/migration.json#canon.pinned` first (overriding
-   DESIGN.md ranges where pinned), falling back to DESIGN.md
-   frontmatter for tokens not pinned.
+   from `stardust/migration.json#canon.pinned` first, falling back
+   to the default-mode output of `design-tokens.mjs css` for
+   `design/tokens` (never hand-written values).
 2. The contents of `stardust/canon/canon.css` injected as the
    second block in the page's first `<style>`.
 
@@ -335,8 +335,7 @@ the failure with the specific rule violated and a suggested fix.
   sourceProposed:   stardust/prototypes/home-proposed.html        (Path A only)
   sourceCurrent:    stardust/current/pages/home.json
   againstDirection: stardust/direction.md (Active 2026-04-25T15:42:00Z)
-  designMd:         DESIGN.md (sha: <short hash>)
-  designJson:       DESIGN.json (sha: <short hash>)
+  design:           design/ (sha: <short hash>)
   migrationJson:    stardust/migration.json (sha: <short hash>)
   directionJson:    stardust/direction.json (sha: <short hash>)
   canonShas:        header:<short> footer:<short> css:<short>
@@ -356,8 +355,8 @@ When re-running `$stardust migrate` (no flags), each page is
 checked:
 
 - If the migrated `index.html` exists AND its provenance shas
-  match the current values for `designMd`, `designJson`,
-  `migrationJson`, `directionJson`,
+  match the current values for `design`, `migrationJson`,
+  `directionJson`,
   `sourceCurrent`, `sourceProposed` (Path A), `canonShas`, and
   `archetypeSha` (Path A′) → **skip the page** and report
   `unchanged`. The archetype is recorded as both `archetypePath`
@@ -365,7 +364,7 @@ checked:
 - Otherwise re-render.
 
 This makes mass re-runs cheap. Common cases that trigger
-re-render: DESIGN.md or `stardust/migration.json` edited; current page re-extracted; proposed
+re-render: any file in `design/` or `stardust/migration.json` edited; current page re-extracted; proposed
 file re-iterated; canon updated by `prototype --prep`; archetype
 sibling re-approved.
 

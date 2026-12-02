@@ -23,7 +23,10 @@
  *            an explicit --paths entry (root-relative, comma-separated) must exist — and write
  *            the manifest, sorted by path:
  *            { "frozenAt": <ISO>, "root": <--root>, "paths": [...], "files": { <path>: <sha256> } }
- *            Prints `frozen N files → <out>`.
+ *            Prints `frozen N files → <out>`. Refuses (exit 1, nothing written) when the project has
+ *            design/tokens/tokens.json but no styles/tokens.css: the lifted :root has not become the tokens
+ *            yet (replica preserve-direction § Tokens from the lifted CSS; `design-tokens.mjs check` exit 0
+ *            first).
  *   check    recompute over the manifest's `paths`. Exit 0 and `foundation unchanged (N files)`
  *            when every recorded file exists with the same hash and no new file appeared under
  *            a frozen directory; otherwise one line per `changed <path>` / `missing <path>` /
@@ -38,7 +41,7 @@
  * `node_modules` and dot-entries (`.env`, `.DS_Store`, `.cache/`) are skipped, so `.env` is never
  * read. The manifest holds hashes only — never a file's contents — and is written through a temp
  * file + rename, so a crash mid-write leaves the previous manifest intact.
- * Exit codes: 0 ok · 1 check found a change · 2 usage OR a filesystem error while hashing
+ * Exit codes: 0 ok · 1 check found a change, or freeze refused · 2 usage OR a filesystem error while hashing
  * (EACCES, ENOENT on a path that vanished mid-walk, ELOOP …; one line on stderr naming the path)
  * — exit 1 always means "changed", never a crash. --help / -h prints this usage and touches no file.
  */
@@ -158,6 +161,10 @@ const rootDir = (root) => {
 
 export function freeze({ root, out, paths }) {
   const rootAbs = rootDir(root);
+  if (existsSync(join(rootAbs, 'design/tokens/tokens.json')) && !existsSync(join(rootAbs, 'styles/tokens.css'))) {
+    console.error('foundation-freeze: not frozen — design/tokens exists but styles/tokens.css does not. Move the lifted :root into the tokens first (design-tokens.mjs from-css styles/styles.css --out design/tokens --force, then css; delete the :root blocks from styles.css; design-tokens.mjs check exit 0)');
+    return 1;
+  }
   const list = paths
     ? frozenEntries(rootAbs, paths)
     : DEFAULT_PATHS.filter((p) => existsSync(join(rootAbs, p)));

@@ -91,8 +91,8 @@ Extract owns:
 - `stardust/current/pages/home.json` (full per-page capture).
 - `stardust/current/brand-review.html` with the tensions detectors
   applied — this is the load-bearing input for Phase 2.
-- `stardust/current/PRODUCT.md` and `DESIGN.md` (descriptive — the
-  current state, not the target).
+- `stardust/current/design/` (descriptive — the current state, not
+  the target).
 
 `uplift` does not crawl beyond one page. The brand surface from a
 single homepage is sufficient for three variants; multi-page extract
@@ -170,12 +170,12 @@ matter how well-referenced its move is.
 Default: three variants (A + B + C). When `--two-variants` is
 active, skip § 3c (B's candidate selection) and the direction.md
 authored in § 3d declares only A + C. Phase 4 then writes only
-`DESIGN-A` and `DESIGN-C` files at the project root, and Phase 5
+`stardust/candidates/A/` and `stardust/candidates/C/`, and Phase 5
 renders accordingly.
 
 #### 3a — Pick the cinematic register for variant C
 
-Read PRODUCT.md Brand Personality (from `stardust/current/PRODUCT.md`)
+Read PRODUCT.md Brand Personality (from `stardust/current/design/PRODUCT.md`)
 and apply the heuristic in `../prototype/reference/motion-registers.md`
 § Selection heuristic. Record the picked register + the one-line
 rationale.
@@ -222,8 +222,8 @@ Phase 3d.
 Invoke the stardust `direct` skill with the resolved direction. Pass the
 three-variant declaration as the input phrase ("uplift presales
 redesign — three variants per stardust/direction.md"). Direct owns
-the Mode A spec, the DESIGN-A / -B / -C files, the motion register
-block in DESIGN-C.json (only) and the validators listed in
+the Mode A spec, the variant designs `stardust/candidates/A|B|C/design/`,
+the motion register in C's `direction.json` (only) and the validators listed in
 `reference/hard-constraints.md` § What direct owns.
 
 `uplift` does not duplicate any of those checks; it relies on
@@ -238,8 +238,8 @@ Read `reference/phase-5-prototype.md` before Phase 5. In short:
    variant A. A establishes and **freezes the canon** that B and C
    inherit.
 2. **Render B, then C** — sequential by default. **Parallel is
-   permitted only via isolated workspace copies**, one
-   `DESIGN-<id>.json` each; the parent performs the **single**
+   permitted only via isolated workspace copies**, each holding only
+   its own `stardust/candidates/<id>/`; the parent performs the **single**
    `state.json` update.
 3. **Open each prototype as it completes** (Phase 6 step 1).
 
@@ -350,10 +350,11 @@ original presales prompt is preserved.
 
 Under `stardust/`: `state.json`, `direction.md`,
 `uplift-improvements.md`, `uplift-questions.md`, `current/` (from
-extract) and `prototypes/<slug>-{A,B,C}-shape.md` +
-`-proposed.html`, plus `<slug>-C-cinematic.html`. At the project
-root: `PRODUCT.md`, `DESIGN.md/.json` and `DESIGN-{A,B,C}.md/.json`
-(`stardust/candidates/C/direction.json` carries `motion.register`). Full tree:
+extract), `prototypes/<slug>-{A,B,C}-shape.md` +
+`-proposed.html`, plus `<slug>-C-cinematic.html`, and
+`candidates/{A,B,C}/`: `design/` + `direction.json` (C's carries
+`motion.register`). No root `design/` until the owner approves a
+variant. Full tree:
 `reference/outputs-and-summary.md` § Outputs.
 
 ## Scope
@@ -384,7 +385,7 @@ root: `PRODUCT.md`, `DESIGN.md/.json` and `DESIGN-{A,B,C}.md/.json`
 - `../prototype/reference/motion-validation.md` § Pass 6 —
   cinematic-mode validation gates that fire for variant C.
 - `../prototype/SKILL.md` — multi-variant rendering and motion
-  driven by the per-variant `DESIGN-<id>.json` files `direct` wrote
+  driven by the `stardust/candidates/<id>/` folders `direct` wrote
   in Phase 4, not by a CLI selector or flag (uplift never passes
   `--cinematic`).
 - `../direct/SKILL.md` § Phase 2.6 — multi-variant fork; uplift

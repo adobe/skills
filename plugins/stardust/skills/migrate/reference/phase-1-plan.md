@@ -39,8 +39,7 @@ In scope: 127 pages
 
 Skipped:  0 stale, 0 unscoped
 
-DESIGN.md sha:    1a2b3c4
-DESIGN.json sha:  5d6e7f8
+design/ sha:      1a2b3c4
 Canon shas:       header:7g8h9i  footer:9i0j1k  css:1k2l3m
 
 Output:           stardust/migrated/  +  per-page _meta.json sidecars

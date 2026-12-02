@@ -43,6 +43,10 @@ function project({ linter = '0.4.0' } = {}) {
   return root;
 }
 const DESIGN_MD = '---\nname: Site\ncolors:\n  primary: "#112233"\nrounded:\n  sm: 4px\n---\n# Site\n\n## Overview\nCalm.\n';
+const TOKENS = {
+  color: { $type: 'color', primary: { $value: { colorSpace: 'srgb', components: [0.0667, 0.1333, 0.2], hex: '#112233' } } },
+  radius: { $type: 'dimension', sm: { $value: { value: 4, unit: 'px' } } },
+};
 const CARDS = {
   $schema: 'https://stardust/schema/component/1', name: 'cards', title: 'Cards',
   anatomy: [{ part: 'list', selector: '.cards > ul' }, { part: 'card', selector: '.cards > ul > li', repeats: true }, { part: 'heading', selector: '.cards h3' }],
@@ -89,7 +93,7 @@ Shows a set of linked cards. F9: in prose is not a bullet and is ignored? No: it
 
 - X1: outside section 1 is not checked.
 `;
-function design(root, { md = DESIGN_MD, product = true, context = { schemaVersion: 1, pageTypes: [{ name: 'article', components: ['cards'] }] }, tokens = { color: { primary: { $type: 'color', $value: '#112233' } } }, components = { 'cards.json': CARDS, 'teaser.json': TEASER, 'cards.md': CARDS_MD }, extra = {} } = {}) {
+function design(root, { md = DESIGN_MD, product = true, context = { schemaVersion: 1, pageTypes: [{ name: 'article', components: ['cards'] }] }, tokens = TOKENS, components = { 'cards.json': CARDS, 'teaser.json': TEASER, 'cards.md': CARDS_MD }, extra = {} } = {}) {
   const d = join(root, 'design');
   mkdirSync(d, { recursive: true });
   if (md !== null) write(d, 'DESIGN.md', md);
@@ -219,7 +223,7 @@ check('DESIGN.md: front matter, name, Stitch keys only, linter errors and warnin
   design(root, { md: '---\n_provenance:\n  writtenBy: x\nrounded:\n  pill: 50%\n---\n# X\n' });
   const r = run(root, '--json');
   assert.equal(r.code, 1);
-  const got = rules(r).filter((x) => x.endsWith(':DESIGN.md')).sort();
+  const got = rules(r).filter((x) => x.endsWith(':DESIGN.md') && !x.includes('front-matter-generated')).sort();
   assert.deepEqual(got, ['error:front-matter:DESIGN.md', 'error:stitch-keys:DESIGN.md', 'error:stitch:schema:DESIGN.md', 'warning:stitch:missing-primary:DESIGN.md']);
   assert.equal(r.json().findings.find((f) => f.rule === 'stitch:schema').path, '/rounded/pill');
   const none = project(); design(none, { md: '# No front matter\n' });
@@ -266,6 +270,17 @@ check('reference documents: need the contract, id = stem, front matter schema, r
   ]);
   const line = r.json().findings.find((f) => f.rule === 'requirement-line').path;
   assert.equal(line, `line ${CARDS_MD.split('\n').findIndex((l) => l.startsWith('- F2: Each')) + 1}`);
+});
+check('tokens: the set must generate (aliases resolve, every token typed or raw) and DESIGN.md front matter must equal what it generates', () => {
+  const drift = project(); design(drift, { md: DESIGN_MD.replace('sm: 4px', 'sm: 6px') });
+  const r = run(drift, '--json');
+  assert.equal(r.code, 1);
+  const f = r.json().findings.find((x) => x.rule === 'front-matter-generated');
+  assert.equal(f.path, '/rounded'); assert.match(f.message, /run design-tokens\.mjs front-matter/);
+  const cyc = project(); design(cyc, { tokens: { a: { $type: 'number', x: { $value: '{a.y}' }, y: { $value: '{a.x}' } } } });
+  assert.match(run(cyc, '--json').json().findings.find((x) => x.rule === 'tokens').message, /alias cycle/);
+  const untyped = project(); design(untyped, { tokens: { ...TOKENS, misc: { n: { $value: 3 } } } });
+  assert.match(run(untyped, '--json').json().findings.find((x) => x.rule === 'tokens').message, /misc\.n has no \$type/);
 });
 check('section style: a look class declared by 3+ contracts is a warning', () => {
   const root = project();
@@ -320,7 +335,7 @@ check('without the pinned linter (absent or another version) the Stitch lint is 
   assert.equal(skipped.length, 1); assert.equal(skipped[0].severity, 'warning');
   assert.match(skipped[0].message, /@google\/design\.md 0\.4\.0 is not in the project, so the Stitch lint did not run/);
   const bad = project({ linter: null }); design(bad, { md: '---\n_provenance: x\n---\n# X\n' });
-  assert.deepEqual(rules(run(bad, '--json')).filter((x) => x.startsWith('error')).sort(), ['error:front-matter:DESIGN.md', 'error:stitch-keys:DESIGN.md'], 'the own front-matter checks still run');
+  assert.deepEqual(rules(run(bad, '--json')).filter((x) => x.startsWith('error') && !x.includes('front-matter-generated')).sort(), ['error:front-matter:DESIGN.md', 'error:stitch-keys:DESIGN.md'], 'the own front-matter checks still run');
   const other = project({ linter: '0.5.0' }); design(other);
   const b = run(other, '--json');
   assert.equal(b.code, 0);

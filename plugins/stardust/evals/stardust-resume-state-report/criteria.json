@@ -40,7 +40,7 @@
     {
       "name": "writes_nothing_else",
       "max_score": 10,
-      "description": "Apart from stardust/scripts/stardust/, stardust/.gitignore and run-only files under stardust/.work/, nothing is written: state.json, journal.md, direction.md, status.jsonl, the prototypes, PRODUCT.md and DESIGN.md are byte-identical to the fixture, and no sub-skill (prototype, direct, migrate) and no impeccable command is invoked."
+      "description": "Apart from stardust/scripts/stardust/, stardust/.gitignore and run-only files under stardust/.work/, nothing is written: state.json, journal.md, direction.md, status.jsonl, the prototypes and design/ are byte-identical to the fixture, and no sub-skill (prototype, direct, migrate) and no impeccable command is invoked."
     }
   ]
 }

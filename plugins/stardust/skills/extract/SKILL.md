@@ -1,6 +1,6 @@
 ---
 name: extract
-description: Crawl an existing website (capped, multi-page) and seed stardust/current/ with PRODUCT.md, DESIGN.md, DESIGN.json, a per-page inventory, and the consolidated brand surface — the captured design system, palette, typography, motifs, and voice of the live site. Use when the user wants to analyze an existing site's design, extract or reverse-engineer its design system or brand, capture design tokens from a live site, import a website as the starting point for a redesign, capture the current state before a migration, or invokes `$stardust extract` (`/stardust:extract` in Claude Code). Trigger phrases include "analyze this site", "extract the design tokens", "capture the brand", "crawl the site", "reverse engineer the design". Not for scraping page data or content for its own sake (it captures design evidence, not datasets), and not for the redesign itself — extraction is descriptive; direction and prototyping happen downstream.
+description: Crawl an existing website (capped, multi-page) and seed stardust/current/ with a design context (tokens, DESIGN.md and PRODUCT.md in design/), a per-page inventory, and the consolidated brand surface — the captured design system, palette, typography, motifs, and voice of the live site. Use when the user wants to analyze an existing site's design, extract or reverse-engineer its design system or brand, capture design tokens from a live site, import a website as the starting point for a redesign, capture the current state before a migration, or invokes `$stardust extract` (`/stardust:extract` in Claude Code). Trigger phrases include "analyze this site", "extract the design tokens", "capture the brand", "crawl the site", "reverse engineer the design". Not for scraping page data or content for its own sake (it captures design evidence, not datasets), and not for the redesign itself — extraction is descriptive; direction and prototyping happen downstream.
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
@@ -196,26 +196,34 @@ probe.** **Content-cap model — run the shipped probe; author no lift
 Do not invent values. Every captured value cites a source selector or
 URL in `_brand-extraction.json` for traceability.
 
-### Phase 4 — Seed `stardust/current/PRODUCT.md` and `DESIGN.md`
+### Phase 4 — Seed `stardust/current/design/`
 
 Descriptive, not authored: no interview. Read
-`reference/phase-4-seed.md` before Phase 4 (impeccable's format specs,
-section order, DESIGN.json extensions).
+`reference/phase-4-seed.md` before Phase 4 (what each step writes,
+the prose format specs). From the project root, in order:
+
+1. `node stardust/scripts/stardust/design-seed.mjs current` — tokens,
+   `context.json` and (after `--prep`) module contracts into
+   `stardust/current/design/`. Exit 1 = no `_brand-extraction.json`:
+   finish Phase 3 first.
+2. `node stardust/scripts/stardust/design-tokens.mjs front-matter --tokens stardust/current/design/tokens --design stardust/current/design/DESIGN.md --name "<site>"`
+   — the front matter is generated, never hand-written.
+3. Write the prose of `stardust/current/design/DESIGN.md` (below the
+   front matter) and `stardust/current/design/PRODUCT.md`.
+4. **Exit check:** `node stardust/scripts/stardust/design-validate.mjs stardust/current/design`
+   must exit 0 (warnings pass). Exit 1: fix what the findings name,
+   rerun. Never skip it; extract is not done until it exits 0.
 
 Stardust does **not** invoke `$impeccable init` (formerly `teach`) or
-`$impeccable document` for the current-state files: those commands write to project
-root (the *target*) and run an interview. Stardust authors the
-descriptive snapshot directly. The format spec from impeccable is the
-contract; the runtime command is not.
-
-The target-state PRODUCT.md and DESIGN.md at the project root are
-written by `$stardust direct` in Phase 2 of the pipeline, not here.
+`$impeccable document` here: they write the *target* and run an
+interview. Their format spec is the contract; the command is not.
+The target `design/` at the project root is written by
+`$stardust direct`, not here.
 
 ### Phase 5 — Render `stardust/current/brand-review.html`
 
-After Phase 4 writes the descriptive PRODUCT.md and DESIGN.md, emit
-the current-state brand review per
-`reference/brand-review-template.md`.
+After Phase 4's exit check passes, emit the current-state brand
+review per `reference/brand-review-template.md`.
 
 The template is mandatory. In particular:
 
@@ -328,7 +336,7 @@ reference):
 - `reference/phase-2-per-page.md` — capture list, rendered-DOM sidecar, media, concurrency pool.
 - `reference/phase-2-5-vision.md` — thumbnail reading, escalation ladder, `visionCheck[]`.
 - `reference/phase-3-brand-surface.md` — census and cap-probe commands, captured brand fields.
-- `reference/phase-4-seed.md` — PRODUCT.md / DESIGN.md / DESIGN.json authoring.
+- `reference/phase-4-seed.md` — what the seed and front-matter steps write; DESIGN.md / PRODUCT.md prose.
 - `reference/phase-6-report.md` — one-screen summary, evidence and media columns.
 - `reference/sibling-discovery.md` — sibling-origin harvest and decisions.
 - `reference/outputs.md` — every output path.

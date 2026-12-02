@@ -124,8 +124,8 @@ required).
 
 The cap on motion-energy and other amplified surface axes is the
 parent role's cap — a B3 that amplifies motion-energy beyond B's
-ceiling must declare a **cap override** in its DESIGN.json
-extensions with a one-sentence rationale (e.g. *"B3 raises B's
+ceiling must declare a **cap override** in its
+`stardust/candidates/<id>/direction.json#capOverrides[]` with a one-sentence rationale (e.g. *"B3 raises B's
 motion choreography count from ≤ 3 to ≤ 5 to accommodate the loud-
 register tuning of scroll cinema"*). The override must cite a
 captured-source basis or it refuses; cap overrides without a
@@ -181,39 +181,38 @@ a captured trait instead of against B.
 
 **Per-variant placement (when N > 1 variants).** For
 multi-variant runs, the register goes into the variant's
-`stardust/candidates/<id>/direction.json` and its tokens into
-`DESIGN-<id>.json` (see § Multi-variant DESIGN files below), not
-into the site-level files. Variants that should render static omit
+`stardust/candidates/<id>/direction.json` and its motion tokens into
+`stardust/candidates/<id>/design/tokens/` (see § Multi-variant
+design folders below), not into the site-level files. Variants that should render static omit
 both; variants that should engage cinematic motion declare a
 `register`. This is what lets one variant (typically C) be
 cinematic while siblings stay static — `prototype` Phase 2.4
 reads `stardust/candidates/<id>/direction.json#motion.register` per
 variant and fires only where present.
 
-## Multi-variant DESIGN files
-
+## Multi-variant design folders
 
 When the user requested N variants (Phase 2.6 active), Phase 4
-writes per-variant design files at the project root instead of a
-single pair:
+writes one complete design context per variant instead of the root
+`design/` (which is written when a variant is selected):
 
 ```
-PRODUCT.md                  ← shared across variants (strategy doesn't change)
-DESIGN-A.md / DESIGN-A.json ← variant A (faithful + improvements)
-DESIGN-B.md / DESIGN-B.json ← variant B (one captured trait amplified)
-DESIGN-C.md / DESIGN-C.json ← variant C (different captured trait amplified)
+stardust/candidates/A/design/     ← variant A (faithful + improvements)
+stardust/candidates/B/design/     ← variant B (one captured trait amplified)
+stardust/candidates/C/design/     ← variant C (different captured trait amplified)
 stardust/candidates/<id>/direction.json ← each variant's direction decisions
 ```
 
-`PRODUCT.md` is shared because audience, register, and content
+Each folder holds tokens, `DESIGN.md`, `PRODUCT.md` and
+`context.json`, and passes the validator on its own. `PRODUCT.md` is
+the same file in every folder because audience, register, and content
 strategy are per-brand, not per-variant. Each variant's direction
-file carries the shared `iaPriorities[]` audit from the above step — variants cannot opt out of IA-priority preservation
-within Mode A.
+file carries the shared `iaPriorities[]` audit from the above step —
+variants cannot opt out of IA-priority preservation within Mode A.
 
 When the resolved mode is rebrand (`--rebrand` or rebrand-trigger
-phrase), the multi-variant fork still writes per-variant DESIGN
-files but PRODUCT.md may also vary — rebrand permits the strategy
-to shift, not just the visual treatment.
+phrase), PRODUCT.md may also vary per folder — rebrand permits the
+strategy to shift, not just the visual treatment.
 
 ## Failure mode: insufficient brand signal for N variants
 

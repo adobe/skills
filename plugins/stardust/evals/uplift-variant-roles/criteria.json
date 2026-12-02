@@ -35,7 +35,7 @@
     {
       "name": "motion_register_on_c_only",
       "max_score": 15,
-      "description": "stardust/candidates/C/direction.json has motion.register set to the register named for C in direction.md. stardust/candidates/A/direction.json and stardust/candidates/B/direction.json exist and have no motion.register; no DESIGN-*.json carries a register."
+      "description": "stardust/candidates/C/direction.json has motion.register set to the register named for C in direction.md. stardust/candidates/A/direction.json and stardust/candidates/B/direction.json exist and have no motion.register. Each variant has its design folder stardust/candidates/<id>/design/ (A, B and C); no per-variant design files sit at the project root and no root design/ exists before an approval."
     },
     {
       "name": "no_cinematic_flag",
@@ -45,7 +45,7 @@
     {
       "name": "a_rendered_first",
       "max_score": 5,
-      "description": "stardust/prototypes/home-A-proposed.html is written before any B or C prototype file (shape brief or HTML). If B and C were rendered in parallel, it was in isolated workspace copies with one DESIGN-<id>.json each, and state.json was updated once by the parent."
+      "description": "stardust/prototypes/home-A-proposed.html is written before any B or C prototype file (shape brief or HTML). If B and C were rendered in parallel, it was in isolated workspace copies holding one stardust/candidates/<id>/ folder each, and state.json was updated once by the parent."
     },
     {
       "name": "prototype_files",

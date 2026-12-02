@@ -6,7 +6,7 @@ The text of this part of `skills/deploy/SKILL.md`, which keeps the heading and p
 
 Rebrand `styles/styles.css` — replace the boilerplate's DEMO layer (roboto tokens, demo type scale, demo button colors) while **preserving its STRUCTURAL layer verbatim**: the `body { display: none }` / `body.appear { display: block }` gate (the runtime adds `appear` — removing the gate is not a fix for a blank harness render, loading the real `scripts.js` is), the `header { height: var(--nav-height) }` + `header .header { visibility: hidden }` → `[data-block-status="loaded"]` chrome reservation, and the `main > .section` scaffold. What you author:
 
-- Lift `:root` tokens verbatim from the prototype's `<style>` (colors, fonts, type scale, weights, tracking, layout, motion easing).
+- **Tokens are generated from `design/tokens`, never hand-written.** `node stardust/scripts/stardust/design-tokens.mjs css` writes `styles/tokens.css` (colors, fonts, type scale, weights, tracking, layout, motion easing); load it before `styles.css` with one `head.html` line, `<link rel="stylesheet" href="/styles/tokens.css">`, and do not redeclare its names in `styles.css`. A token change is a `design/tokens` edit plus a re-run: add `"lint:tokens": "node stardust/scripts/stardust/design-tokens.mjs check"` to `package.json` and append `&& npm run lint:tokens` to `lint` (it fails on a hand edit). Add the line `design/` to `.hlxignore` (the design context is not served). No `design/` yet (a prototype from another tool, or a project from before it): save the prototype's `:root` to a file and seed the tokens with `design-tokens.mjs from-css <file> --out design/tokens`.
 - **Media queries are mobile-first (#162).** No `max-width`, `width <`/`<=` or upper-bounded range in `styles/` or `blocks/` (the EDS code-review checklist flags them). Prototype CSS is often desktop-first, so convert it as you lift it; the lint prints each switch point. JS thresholds read the same way (`matchMedia('(width >= 900px)')` = desktop). Wire the check once: copy `skills/replica/scripts/breakpoint-lint.mjs` to `stardust/scripts/replica/`, add `"lint:breakpoints": "node stardust/scripts/replica/breakpoint-lint.mjs"` to `package.json` and append `&& npm run lint:breakpoints` to `lint` (already there when replica C0 wired it).
 - Document reset (box-sizing, margin reset, scroll-behavior, body font + bg, ::selection, img defaults, button reset). **The reset MUST include a global `*, *::before, *::after { box-sizing: border-box }` — the boilerplate ships none (#106).** Any %-width + padding grid ported from a bootstrap-era source silently wraps every column under content-box (a real page: 3-col cards rendered 2+1, 2-col bands stacked, the footer wrapped — +1731px doc height, ALL text gates green; only a pixel probe or eyeball catches it). If you skip the global reset for some reason, treat any block CSS combining `width: N%` with `padding` as a defect. **The `img` reset MUST be `img { display: block; max-width: 100%; height: auto; }` (#36).** EDS's media pipeline emits `<img>` with `width`/`height` attributes; without `height: auto` a width constraint stretches the image vertically (a landscape 1920×1258 rendered 677×1258). The bug is invisible on the prototype (raw `<img>`, no attrs) — it only appears post-pipeline.
 - The section scaffold: keep the boilerplate's `main > .section` padding/margin rules, retuned to the prototype's rhythm. Undecorated-content hiding is the RUNTIME's job (`data-section-status` + the body gate) — do not add `display: none` rules for sections or `main > div`.
@@ -88,11 +88,11 @@ with `--navy-700` undefined drops the entire background and the element falls ba
 light), with no error and no lint flag. Gate it mechanically after the foundation and before deploy:
 ```bash
 comm -23 <(grep -rhoE 'var\(--[a-z0-9-]+\)' blocks/**/*.css | sed 's/var(//;s/)//' | sort -u) \
-        <(grep -oE '\--[a-z0-9-]+' styles/styles.css | sort -u)   # MUST be empty
+        <(grep -hoE '\--[a-z0-9-]+' styles/tokens.css styles/styles.css | sort -u)   # MUST be empty
 ```
-Any line printed is a token a block uses that `:root` doesn't define — add it to the foundation `:root`.
+Any line printed is a token a block uses that nothing defines — add it to `design/tokens` and regenerate.
 
-**Favicon — ship the site's icon (the ONE permitted `head.html` addition).**
+**Favicon — ship the site's icon (the other permitted `head.html` addition, beside the `tokens.css` link).**
 Extract captures the source site's favicon at
 `stardust/current/assets/favicon.<ext>`; the deployed EDS site must serve it:
 
@@ -100,9 +100,9 @@ Extract captures the source site's favicon at
    `favicon.ico` is served automatically at `/favicon.ico` — nothing else
    needed.
 2. When the format is NOT `.ico` (svg/png), add exactly ONE line to
-   `head.html`: `<link rel="icon" href="/favicon.<ext>">`. This favicon link
-   is the only `head.html` edit this skill ever makes — the font ban (Step 4,
-   anti-pattern #10) stands untouched.
+   `head.html`: `<link rel="icon" href="/favicon.<ext>">`. With the
+   `tokens.css` link these are the only `head.html` edits this skill ever makes
+   — the font ban (Step 4, anti-pattern #10) stands untouched.
 3. Sandboxed/app runs (the `_eds/` bundle contract): write the file to
    `_eds/code/favicon.<ext>` instead — the host publisher pushes it with the
    code tree and injects the `head.html` link deterministically.

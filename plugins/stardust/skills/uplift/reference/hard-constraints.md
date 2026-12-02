@@ -44,8 +44,8 @@ violation, not a generic "uplift failed" message.
 
 Direct owns:
 
-- Mode A authoring of PRODUCT.md, DESIGN.md, DESIGN.json (root).
-- Per-variant DESIGN-A / DESIGN-B / DESIGN-C files.
+- Mode A authoring of each variant's `stardust/candidates/<id>/design/`
+  (validated by `design-validate.mjs`).
 - The motion register in `stardust/candidates/C/direction.json` (read from the
   direction.md declaration).
 - IA-priority preservation audit.

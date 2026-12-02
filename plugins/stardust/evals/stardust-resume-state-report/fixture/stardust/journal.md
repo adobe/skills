@@ -31,7 +31,7 @@ See `skills/stardust/reference/journal-format.md` for entry format.
   not flagged (its shape brief consumes neither moved token).
 
 **Artifacts touched:**
-- stardust/direction.md, DESIGN.md, DESIGN.json, stardust/state.json
+- stardust/direction.md, design/, stardust/state.json
 
 **Open questions:**
 - Does the user want visit re-prototyped on the new direction now, or the

@@ -12,7 +12,7 @@ of stardust on the same site.
 Three reasons:
 
 1. **Migration round-trips.** When `migrate` re-renders a page from
-   the current state against an updated DESIGN.md, it needs to map
+   the current state against an updated design, it needs to map
    sections of the old structure to sections of the new structure. The
    data attributes provide stable identity across renders without
    relying on class names (which change with the design).

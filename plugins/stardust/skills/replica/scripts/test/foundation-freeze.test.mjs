@@ -208,6 +208,19 @@ check('exported helpers: snapshot() is sorted, skips absent entries and records 
   assert.deepEqual(d, { changed: ['b'], missing: ['c'], added: ['d'] });
 });
 
+check('freeze refuses while design/tokens exists without styles/tokens.css (the lifted :root not yet in the tokens)', () => {
+  const p = realpathSync(mkdtempSync(join(tmpdir(), 'foundation-freeze-tokens-')));
+  mkdirSync(join(p, 'design/tokens'), { recursive: true }); mkdirSync(join(p, 'styles'));
+  writeFileSync(join(p, 'design/tokens/tokens.json'), '{}\n');
+  writeFileSync(join(p, 'styles/styles.css'), ':root { --c-ink: #111; }\n');
+  const r = spawnSync(process.execPath, [SCRIPT, 'freeze'], { cwd: p, encoding: 'utf8' });
+  assert.equal(r.status, 1); assert.match(r.stderr, /not frozen — design\/tokens exists but styles\/tokens\.css does not/);
+  assert.equal(existsSync(join(p, DEFAULT_OUT)), false, 'nothing written');
+  writeFileSync(join(p, 'styles/tokens.css'), ':root { --c-ink: #111; }\n');
+  assert.equal(spawnSync(process.execPath, [SCRIPT, 'freeze'], { cwd: p, encoding: 'utf8' }).status, 0);
+  rmSync(p, { recursive: true, force: true });
+});
+
 rmSync(root, { recursive: true, force: true });
 console.log(failed ? `\n${failed} of ${checks} checks failing` : `\nfoundation-freeze: all ${checks} checks passed`);
 process.exit(failed ? 1 : 0);

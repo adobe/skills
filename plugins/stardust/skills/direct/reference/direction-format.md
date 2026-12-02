@@ -20,7 +20,7 @@ section as a sub-section.
   readArtifacts:
     - stardust/state.json
     - stardust/current/_brand-extraction.json
-    - stardust/current/PRODUCT.md
+    - stardust/current/design/PRODUCT.md
   synthesizedInputs: []
   stardustVersion: 0.10.0
 -->
@@ -44,7 +44,7 @@ no jargon.
 
 ## Movements
 
-- **register** — `brand` (inherited from `current/PRODUCT.md`)
+- **register** — `brand` (inherited from `current/design/PRODUCT.md`)
 - **expressive axis** — `restrained` → `committed` (moved by phrase)
 - **tone** — `serious` → `playful` (implied by "young")
 - **density** — unchanged
@@ -115,11 +115,11 @@ specific.`)
   | **gradient text retention (scoped)** | site has `background-clip: text` + gradient on a specific affordance role (AI-add-on, premium-tier, brand-lockup) AND brand-faithful direction | impeccable "Gradient text" absolute ban | "Gradient text (`background: {gradient}; background-clip: text; -webkit-text-fill-color: transparent`) retained on `{role}` affordances only (e.g., AI add-on lockups, premium-tier labels). The 'gradient text' impeccable ban is inverted per brand-faithful direction — scoped to the named affordance role; not extended to headings, body, or general decoration." |
 
   The inversion log is consumed by `prototype` (its `:root` block
-  uses the same format as DESIGN.md; its render respects the
+  is generated from the same tokens; its render respects the
   retained corners / heading style / photo treatment) and by
-  `migrate` (the deployable site preserves the inversion notes in
-  DESIGN.json provenance so downstream tools know each preserved
-  value was a deliberate choice, not a defaulted reflex).
+  `migrate` (the deployable site keeps each preserved value; the log
+  tells downstream tools it was a deliberate choice, not a defaulted
+  reflex).
 
   When direct enters Mode A (brand-faithful) per
   `phase-2-divergence-inputs.md` § Mode A, scan the captured brand

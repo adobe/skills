@@ -9,7 +9,7 @@
   consumedBy:       Discipline 10 validator (fixture)
   readArtifacts:
     - stardust/current/pages/shop.json
-    - DESIGN.md, DESIGN.json
+    - stardust/candidates/C/design/
     - stardust/direction.md
   stardustVersion:  0.5.0
 -->

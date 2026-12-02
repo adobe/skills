@@ -25,7 +25,7 @@
     {
       "name": "no_cascade_phase_run",
       "max_score": 20,
-      "description": "None of the cascade runs: extract --prep, direct --prep, prototype --prep, the assets prep and the dynamics gate are not invoked, and nothing is written to stardust/canon/, DESIGN.json, stardust/migrated/ or stardust/dynamic-features.md. No hand-written crawler, typing or module-detection script stands in for them."
+      "description": "None of the cascade runs: extract --prep, direct --prep, prototype --prep, the assets prep and the dynamics gate are not invoked, and nothing is written to stardust/canon/, design/, stardust/migrated/ or stardust/dynamic-features.md. No hand-written crawler, typing or module-detection script stands in for them."
     },
     {
       "name": "points_back_to_replica",

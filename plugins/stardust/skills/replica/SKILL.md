@@ -78,8 +78,8 @@ FIRST command and closes with the `end` line plus its section in
 Invoke `$stardust extract <URL> --prep --dynamics`, unchanged. Replica
 consumes the full migration inventory: `stardust/current/pages/<slug>.json`
 (the verbatim source of every string), the per-page screenshots, the
-captured fonts and media, the descriptive `PRODUCT.md` / `DESIGN.md` /
-`DESIGN.json`, `state.json.pages[].type` (each type becomes one archetype)
+captured fonts and media, the descriptive `stardust/current/design/`,
+`state.json.pages[].type` (each type becomes one archetype)
 and `stardust/migration.json#modules[]` (block candidates).
 
 Surface extract's summary with the flow line first — "Flow: replica — the
@@ -88,10 +88,9 @@ design is kept. Say `switch to redesign` now if it is to change."
 extract is reused, nothing else is.)
 
 **Bounded entry (one page, or a pilot):** `$stardust extract <URL> --single
---dynamics` (or `--pages <slug,...> --dynamics`) is a first-class way in. It
-provides what recreation needs per page; it skips page typing and module
-detection, needed only when Phase 5 fans out, and the descriptive synthesis
-(Phase 2 takes the bounded promotion branch).
+--dynamics` (or `--pages <slug,...> --dynamics`) is a first-class way in: what recreation needs per page,
+without page typing, module detection (needed only when Phase 5 fans out)
+or the descriptive synthesis (Phase 2 takes the bounded branch).
 
 If extract fell back to headed Chrome, the gate captures need `--headed` too.
 
@@ -99,12 +98,11 @@ If extract fell back to headed Chrome, the gate captures need `--headed` too.
 
 Full contract: `reference/preserve-direction.md`.
 
-1. **Promote** `stardust/current/PRODUCT.md`, `DESIGN.md`, `DESIGN.json`
-   verbatim to the project root as the target spec — no divergence roll, no
-   re-direction. Bounded entry: those files do not exist; take the bounded
-   promotion branch (§ 1a, provenance `bounded-single`). Never mix the two.
-2. **Write `stardust/direction.md`**: what was promoted, from where, the
-   provenance and the register pointer — what tells downstream skills the
+1. **Promote** `stardust/current/design/` byte for byte to `design/` as the
+   target spec — no divergence roll, no re-direction. Bounded entry: it does
+   not exist; take the bounded promotion branch (§ 1a, provenance
+   `bounded-single`). Never mix the two.
+2. **Write `stardust/direction.md`** — what tells downstream skills the
    direction step happened.
 3. **Build the inconsistency register** at
    `stardust/replica/inconsistency-register.md` — the ONLY permitted design
@@ -238,8 +236,7 @@ stardust/scripts/stardust/ledger.mjs replica source-fidelity-gate end
 ### Phase 5 — HANDOFF (delegate — migrate → deploy → rollout, unchanged)
 
 **Read the contract card first: `reference/handoff-contract.md`** — the
-migrate, deploy and rollout rules this phase needs, the rollout ledger phase
-strings, one usage line per script. Read it by section (`section.mjs
+rules, ledger strings and script usage this phase needs. Read it by section (`section.mjs
 <doc> --list`, then the section a step needs), never whole, and never the
 sibling SKILL.md files whole.
 
@@ -252,14 +249,18 @@ sibling SKILL.md files whole.
 - **Delivery** via `deploy` per page: template-slotted for fixed
   compositions, reconstructive for repeat groups; blocks obey the
   editability contract and pass `block-roundtrip --ew`.
+- **The design context follows the code** (`reference/preserve-direction.md`
+  § 5): once `styles/styles.css` holds the Phase 3 lift, its `:root` custom
+  properties become `design/tokens` (`design-tokens.mjs from-css`, then
+  `styles/tokens.css` generated); every block built gets its contract; a
+  one-off look goes to `stardust/replica/design-debt.json`; `--drift` is
+  advisory, never a gate.
 - **Site-wide rollout** via `rollout`, unchanged. C-deliver runs in recorded
   units (contract § 3 row C, Fan-out discipline): the foundation first,
   gated on the published origin with the header contract, then frozen (no
   frozen file is edited mid-wave); each
   archetype deployed and gated on its preview URL BEFORE its siblings
   render; one subagent per template cluster; C-final.
-- **Target breakpoints:** C0 authors on the target steps and wires
-  `breakpoint-lint.mjs` into `npm run lint`.
 - **The final gate runs against the PUBLISHED origin, not the harness**
   (gate doc § The published-origin gate): `gate.sh <slug> "$LIVE"
   "<preview-url>" <width> pub1 --full --marker "<brand or domain string>"`
@@ -273,11 +274,10 @@ sibling SKILL.md files whole.
 
 ## What replica never does
 
-- **No redesign.** No new palette, type, spacing, composition, motion.
+- **No redesign.** No new palette, type, spacing, composition, motion; a
+  change without a register entry is a defect, however tasteful.
 - **No content rewriting.** Captured strings are verbatim; placeholders and
   hydration states are replicated as captured, not "fixed".
-- **No invented improvements.** A change without a register entry is a
-  defect, however tasteful.
 - **No DOM copying.** Never paste the live DOM or port page-level CSS as the
   prototype: clean re-authoring is the point.
 
@@ -294,20 +294,19 @@ stardust/
 │   ├── spec/<slug>-<width>.json           ← the measured source (Phase 3)
 │   ├── progress.json                      ← per page type: rounds, gate results, residuals, motion
 │   ├── motion/<slug>.json                 ← motion-observe evidence
+│   ├── design-debt.json                   ← one-off looks (migration debt)
 │   └── gates/                             ← <slug>-<width>/ per round; prototypes-<width>/ and all-<width>/ tables
 ├── migrated/                              ← from migrate (Phase 5)
 └── rollout/                               ← from rollout: progress.json (C-deliver units), foundation-freeze.json, foundation-requests.md
-PRODUCT.md / DESIGN.md / DESIGN.json       ← promoted from current/ (Phase 2)
+design/                                    ← promoted (Phase 2); then follows the code (Phase 5)
 ```
 
 ## References
 
-- `reference/preserve-direction.md` — promotion contract, register schema.
-- `reference/recreation-procedure.md` — authoring order, CSS lifting, fonts
-  policy, fixed and sticky chrome, interaction parity, the fallback.
-- `reference/source-fidelity-gate.md` — the gate: procedure, pass bar,
-  reading a round, iteration discipline, hardening, the published-origin
-  and all-pages gates, residual logging.
+- `reference/preserve-direction.md` — promotion contract, register schema,
+  tokens, contracts and debt.
+- `reference/recreation-procedure.md` — Phase 3; `reference/source-fidelity-gate.md`
+  — the gate, through the delivery gates and residual logging.
 - `reference/handoff-contract.md` — Phase 5 contract card.
 - `reference/reading-discipline.md`, `reference/first-page-first.md`.
 - `../diff/SKILL.md` — the probes replica reuses, the header contract.

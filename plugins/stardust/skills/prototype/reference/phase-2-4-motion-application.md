@@ -15,8 +15,8 @@ Procedure:
 
 1. **Resolve the register.** For single-variant runs, read
    `stardust/direction.json#motion.register`. **For multi-variant
-   runs** (when `DESIGN-<id>.json` files exist at the project
-   root), read `stardust/candidates/<id>/direction.json#motion.register` for
+   runs** (`stardust/candidates/<id>/design/` folders exist), read
+   `stardust/candidates/<id>/direction.json#motion.register` for
    the variant currently being rendered — each variant may carry
    its own register, or omit it entirely (variant renders
    static). If `--cinematic=<register>` was passed at the CLI,
@@ -25,7 +25,7 @@ Procedure:
    variant(s) matching the filter).
 
    Record the source in `_provenance.motion.registerSource`
-   (`"direct"` for per-variant DESIGN-authored, `"user-override"`
+   (`"direct"` for a direction-file register, `"user-override"`
    for CLI). If neither path resolved a register for this
    variant, fall through to the selection heuristic in
    `reference/motion-registers.md` § Selection heuristic. If the
@@ -38,7 +38,8 @@ Procedure:
 
    The per-variant resolution is what lets `uplift` produce a
    three-variant set where only variant C engages motion: `direct`
-   writes the register into `DESIGN-C.json` only, and Phase 2.4
+   writes the register into `stardust/candidates/C/direction.json`
+   only, and Phase 2.4
    fires for C alone (A and B render static).
 
 2. **Stage Lenis assets.** Copy
@@ -48,9 +49,12 @@ Procedure:
 
 3. **Read the canonical runtime.** Embed the inline script from
    `reference/motion-runtime.md` § The canonical script verbatim,
-   with the `animConfig` constants rewritten per the active
-   register's token defaults (`reference/motion-registers.md` §
-   The five registers § Token defaults).
+   with the `animConfig` constants and the motion CSS taking their
+   values from `<design>`'s `motion.*` tokens (easings, durations,
+   parallax; in the generated `:root` under their fixed names, e.g.
+   `--ease-out-cubic`, `--enter-duration`). The register's token
+   defaults (`reference/motion-registers.md` § The five registers §
+   Token defaults) fill only values the design has no token for.
 
 4. **Layer the register's CSS.** Append the register-specific
    keyframes and class rules (entrance keyframes, parallax CSS

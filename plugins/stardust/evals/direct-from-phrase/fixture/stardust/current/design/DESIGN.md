@@ -1,17 +1,6 @@
-<!-- stardust:provenance
-  writtenBy: stardust:extract
-  writtenAt: 2026-07-21T09:47:05Z
-  readArtifacts:
-    - stardust/current/_brand-extraction.json
-    - stardust/current/pages/home.json
-  synthesizedInputs: []
-  stardustVersion: 0.10.0
-  note: DESCRIPTIVE snapshot of the existing visual system, captured from
-        computed styles. Not a target spec.
--->
 ---
-name: Ledgerline (current state)
-description: Captured visual system of the live ledgerline.com marketing site
+name: "Ledgerline (current state)"
+description: "Captured visual system of the live ledgerline.com marketing site"
 colors:
   ledger-navy: "#1f3a5f"
   chart-blue: "#3d6b9e"
@@ -64,6 +53,20 @@ components:
     rounded: "{rounded.md}"
     padding: "24px"
 ---
+
+<!-- stardust:provenance
+  writtenBy: stardust:extract
+  writtenAt: 2026-07-21T09:47:05Z
+  readArtifacts:
+    - stardust/current/_brand-extraction.json
+    - stardust/current/pages/home.json
+    - stardust/current/design/tokens/tokens.json
+  synthesizedInputs: []
+  stardustVersion: 0.10.0
+  note: DESCRIPTIVE snapshot of the existing visual system, captured from
+        computed styles. Not a target spec. Front matter generated from
+        tokens/ by design-tokens.mjs front-matter.
+-->
 
 # Design System: Ledgerline (current state)
 
@@ -159,6 +162,7 @@ white/mist ground alternation.
 - **Do** keep navy (#1f3a5f) as the only surface-filling color; it appears at hero, header CTA, and CTA band only.
 - **Do** hold the 64px section rhythm and white/mist alternation on every page.
 - **Do** keep serif display over sans body — it is the system's one deliberate pairing.
+- **Do** keep the professional-formal voice: "Bookkeeping your accountant will trust."; CTAs read "Request a demo", "See pricing", "Start 30-day trial", "Contact sales" (primary button, then a secondary link).
 
 ### Don't:
 - **Don't** introduce gradients — the captured system has zero.

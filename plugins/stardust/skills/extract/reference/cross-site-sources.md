@@ -47,9 +47,12 @@ extracted separately and its design system becomes the fixed
   brand-extraction shapes as `stardust/current/`, rooted there (own
   `pages/`, `assets/`, `_brand-extraction.json`, `_crawl-log.json`).
   The default cap (5) applies unless the user widens it.
-- Derive `stardust/canon-source/DESIGN.md` + `DESIGN.json` from the
-  donor's brand surface — **descriptive**, same authoring rules as
-  Phase 4.
+- Write `stardust/canon-source/design/` from the donor's brand
+  surface — **descriptive**, the Phase 4 sequence with
+  `design-seed.mjs current --from stardust/canon-source --out stardust/canon-source/design`,
+  `design-tokens.mjs front-matter --tokens stardust/canon-source/design/tokens --design stardust/canon-source/design/DESIGN.md --name "<donor>"`,
+  then the prose, then `design-validate.mjs stardust/canon-source/design`
+  (exit 0 required).
 - Stamp `state.json.designSource = { "url", "capturedAt", "path":
   "stardust/canon-source/" }`.
 
