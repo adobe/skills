@@ -7,7 +7,7 @@ description: >
   and custom ACL resources. Use
   whenever the user wants to extend the Commerce Admin — add a column to the
   order, product, customer, invoice, credit memo, shipment, or newsletter grid, add a
-  bulk/mass action to a grid, add a button to the order view page, add a
+  bulk/mass action to the order, product, or customer grid, add a button to the order view page, add a
   supported native Commerce form with an app page, a custom menu item or page,
   or declare custom permissions the app checks
   itself — even when they don't name the extension point.
@@ -24,9 +24,7 @@ metadata:
 
 # Configure Commerce App Admin UI
 
-Adds or modifies the `adminUi` block in an existing `app.commerce.config.ts`.
-The Admin UI extension point (`commerce/backend-ui/2`) lets a Commerce app extend the Commerce Admin with custom grid columns, mass actions, order, invoice, credit memo, and return view buttons, native UI form replacements, a menu entry, and custom ACL resources.
-Other extensibility domains (webhooks, events, business config) are added separately via their own skills.
+Adds or modifies the `adminUi` block in an existing `app.commerce.config.ts`. The Admin UI extension point (`commerce/backend-ui/2`) lets a Commerce app extend the Commerce Admin with custom grid columns, mass actions, order, invoice, credit memo, and return view buttons, native UI form replacements, a menu entry, and custom ACL resources. Other extensibility domains (webhooks, events, business config) are added separately via their own skills.
 
 ## Prerequisites
 
@@ -39,28 +37,26 @@ Other extensibility domains (webhooks, events, business config) are added separa
 
 ## Extension points at a glance
 
-| Extension point          | Entities                                                            | Variants      | Server handler | Reference                                                          |
-| ------------------------ | ------------------------------------------------------------------- | ------------- | -------------- | ------------------------------------------------------------------ |
-| Grid columns             | order, product, customer, invoice, creditMemo, shipment, newsletter | worker only   | yes            | [grid-columns](references/grid-columns.md)                         |
-| Mass actions             | order, product, customer                                            | view / worker | worker only    | [mass-actions](references/mass-actions.md)                         |
-| Order view buttons       | order only                                                          | view / worker | worker only    | [order-view-buttons](references/order-view-buttons.md)             |
-| Invoice view buttons     | invoice only                                                        | view / worker | worker only    | [invoice-view-buttons](references/invoice-view-buttons.md)         |
-| Credit memo view buttons | creditMemo only                                                     | view / worker | worker only    | [credit-memo-view-buttons](references/credit-memo-view-buttons.md) |
-| Return view buttons      | rma only                                                            | view / worker | worker only    | [rma-view-buttons](references/rma-view-buttons.md)                 |
-| Native UI forms          | supported form targets (`adminUi.nativeUi.replacedPages`)           | view (iframe) | no             | [native-ui-replaced-pages](references/native-ui-replaced-pages.md) |
-| Menu                     | single entry (`adminUi.menu`)                                       | view (iframe) | no             | [menu](references/menu.md)                                         |
-| Custom ACL               | list (`adminUi.acl`)                                                | none          | no             | [custom-acl](references/custom-acl.md)                             |
+| Extension point | Entities | Variants | Server handler | Reference |
+| --- | --- | --- | --- | --- |
+| Grid columns | order, product, customer, invoice, creditMemo, shipment, newsletter | worker only | yes | [grid-columns](references/grid-columns.md) |
+| Custom-attribute columns | creditMemo only | none | no | [grid-columns](references/grid-columns.md#custom-attribute-columns-credit-memo-only) |
+| Mass actions | order, product, customer | view / worker | worker only | [mass-actions](references/mass-actions.md) |
+| Order view buttons | order only | view / worker | worker only | [order-view-buttons](references/order-view-buttons.md) |
+| Invoice view buttons | invoice only | view / worker | worker only | [invoice-view-buttons](references/invoice-view-buttons.md) |
+| Credit memo view buttons | creditMemo only | view / worker | worker only | [credit-memo-view-buttons](references/credit-memo-view-buttons.md) |
+| Return view buttons | rma only | view / worker | worker only | [rma-view-buttons](references/rma-view-buttons.md) |
+| Native UI forms | supported form targets (`adminUi.nativeUi.replacedPages`) | view (iframe) | no | [native-ui-replaced-pages](references/native-ui-replaced-pages.md) |
+| Menu | single entry (`adminUi.menu`) | view (iframe) | no | [menu](references/menu.md) |
+| Custom ACL | list (`adminUi.acl`) | none | no | [custom-acl](references/custom-acl.md) |
 
-`view` renders an iframe into the app's web UI (`web-src`) at the entry's `path`; `worker` invokes a runtime action server-side. Native UI form replacement pages also render in an iframe at their `path`.
-Custom ACL resources have no variant and no handler: they are standalone permissions Commerce renders in the User Roles tree, and the app checks them itself (see [custom-acl](references/custom-acl.md)).
-Grid columns are always worker; native UI form replacements and the menu are always iframes.
+`view` renders an iframe into the app's web UI (`web-src`) at the entry's `path`; `worker` invokes a runtime action server-side. Native UI form replacement pages also render in an iframe at their `path`. Custom ACL resources have no variant and no handler: they are standalone permissions Commerce renders in the User Roles tree, and the app checks them itself (see [custom-acl](references/custom-acl.md)). Runtime-backed grid columns are always worker; custom-attribute columns need no handler. Native UI form replacements and the menu are always iframes.
 
 ## Step 1 — Understand intent
 
 For each thing the user wants to add, gather:
 
-- **Which extension point** — grid columns, mass actions, order, invoice, credit memo, or return view buttons, menu, native UI form replacements, or custom ACL resources
-- **Which entity** — grid columns support `order`, `product`, `customer`, `invoice`, `creditMemo`, `shipment`, or `newsletter`; mass actions support only `order`, `product`, `customer`, or `newsletter`; view buttons support `order`, `invoice`, `creditMemo`, and `rma`; native UI replacement targets are listed in [native-ui-replaced-pages](references/native-ui-replaced-pages.md); menu and custom ACL resources have no entity
+- **Which extension point and entity** — check the requested combination against the extension-point table above before writing config. For native UI replacements, check the supported targets in the linked reference. Explain any unsupported part of the request and configure only the supported parts.
 - **For mass actions and view buttons, the variant** — `worker` (runtime action) or `view` (iframe into `web-src`)
 - The fields for that extension point (column definitions, button labels, menu parent, etc.) — see the reference file in the table above for the full field set
 
@@ -70,11 +66,11 @@ Add (or merge into) the top-level `adminUi` block, preserving all other domains.
 
 These fields are shared across the extension points:
 
-| Field                | Constraint                                                                                                                    |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `runtimeAction`      | `<package>/<action>`; must resolve to a handler action you declare (Step 4)                                                   |
-| `confirm`            | Optional `{ title?, message? }` — confirmation dialog before the action runs                                                  |
-| `notifications`      | Optional `{ success?, error? }` — toast text Commerce shows on completion                                                     |
+| Field | Constraint |
+| --- | --- |
+| `runtimeAction` | `<package>/<action>`; must resolve to a handler action you declare (Step 4) |
+| `confirm` | Optional `{ title?, message? }` — confirmation dialog before the action runs |
+| `notifications` | Optional `{ success?, error? }` — toast text Commerce shows on completion |
 | `sandboxPermissions` | Optional array (view/iframe entries); non-empty, no duplicates; each one of `allow-downloads`, `allow-modals`, `allow-popups` |
 
 Minimal example covering each feature (use only the parts you need):
@@ -136,6 +132,8 @@ For the `view` variants (iframe) and the complete field set and constraints of e
 
 ## Step 3 — Register the extension point
 
+For an app declaring only `customAttributeGridColumns` and/or custom ACL resources, init uses the existing `commerce/extensibility/1` app-config flow. Do not add an empty `commerce/backend-ui/2` extension or worker handler. Custom-attribute columns are currently supported only under `adminUi.creditMemo`; see the grid-columns reference for their schema and required Commerce provider capabilities.
+
 Run init so that `commerce/backend-ui/2` is added to `app.config.yaml` and `install.yaml`, and the `src/commerce-backend-ui-2/` extension folder is generated. This is idempotent — safe to run even if the extension is already registered.
 
 ```sh
@@ -182,8 +180,7 @@ runtimeManifest:
 
 The `<package>/<action>` in `runtimeAction` maps directly: `my-app/order-grid` → package `my-app`, action `order-grid`. Commerce invokes these worker actions with an Adobe IMS token, so they need `require-adobe-auth: true` (and `final: true` to lock the bound inputs).
 
-Implement the handler with the wire-contract builders from the `@adobe/aio-commerce-sdk/admin-ui/*` entrypoints.
-The builders differ per extension point — the reference file gives the exact request shape and response builders. Grid columns example:
+Implement the handler with the wire-contract builders from the `@adobe/aio-commerce-sdk/admin-ui/*` entrypoints. The builders differ per extension point — the reference file gives the exact request shape and response builders. Grid columns example:
 
 ```typescript
 // src/commerce-backend-ui-2/actions/order-grid/index.ts
@@ -241,15 +238,15 @@ For each `view`-type **mass action** and **order, invoice, credit memo, or retur
 
 Pre-wire the hook by view type — all from `@adobe/aio-commerce-lib-admin-ui/web`:
 
-| View entry              | Context hook                                                                    | Also                                                                | Reference                                                          |
-| ----------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| Mass action (`view`)    | `useMassActionContext()` → `{ data, error }`; use `data.selectedIds`            | `useHostConnection()` → `{ actions, error }`; use `actions.close()` | [mass-actions](references/mass-actions.md)                         |
-| Order view button       | `useOrderViewButtonContext()` → `{ data, error }`; use `data.orderId`           | `useHostConnection()` → `{ actions, error }`; use `actions.close()` | [order-view-buttons](references/order-view-buttons.md)             |
-| Invoice view button     | `useInvoiceViewButtonContext()` → `{ data, error }`; use `data.invoiceId`       | `useHostConnection()` → `{ actions, error }`; use `actions.close()` | [invoice-view-buttons](references/invoice-view-buttons.md)         |
+| View entry | Context hook | Also | Reference |
+| --- | --- | --- | --- |
+| Mass action (`view`) | `useMassActionContext()` → `{ data, error }`; use `data.selectedIds` | `useHostConnection()` → `{ actions, error }`; use `actions.close()` | [mass-actions](references/mass-actions.md) |
+| Order view button | `useOrderViewButtonContext()` → `{ data, error }`; use `data.orderId` | `useHostConnection()` → `{ actions, error }`; use `actions.close()` | [order-view-buttons](references/order-view-buttons.md) |
+| Invoice view button | `useInvoiceViewButtonContext()` → `{ data, error }`; use `data.invoiceId` | `useHostConnection()` → `{ actions, error }`; use `actions.close()` | [invoice-view-buttons](references/invoice-view-buttons.md) |
 | Credit memo view button | `useCreditMemoViewButtonContext()` → `{ data, error }`; use `data.creditMemoId` | `useHostConnection()` → `{ actions, error }`; use `actions.close()` | [credit-memo-view-buttons](references/credit-memo-view-buttons.md) |
-| Return view button      | `useRmaViewButtonContext()` → `{ data, error }`; use `data.rmaId`               | `useHostConnection()` → `{ actions, error }`; use `actions.close()` | [rma-view-buttons](references/rma-view-buttons.md)                 |
-| Native UI form          | none                                                                            | none                                                                | [native-ui-replaced-pages](references/native-ui-replaced-pages.md) |
-| Menu                    | none (plain index page)                                                         | —                                                                   | [menu](references/menu.md)                                         |
+| Return view button | `useRmaViewButtonContext()` → `{ data, error }`; use `data.rmaId` | `useHostConnection()` → `{ actions, error }`; use `actions.close()` | [rma-view-buttons](references/rma-view-buttons.md) |
+| Native UI form | none | none | [native-ui-replaced-pages](references/native-ui-replaced-pages.md) |
+| Menu | none (plain index page) | — | [menu](references/menu.md) |
 
 These hooks return errors instead of throwing them. A route can throw a returned error during render to send it to the SDK's error boundary, which replaces the extension content with its fallback UI. If the route must stay mounted, handle the error locally by rendering a message, offering a retry, disabling the affected feature, or providing another degraded state. The placeholder examples below throw because they don't define custom recovery UI.
 
@@ -344,7 +341,6 @@ A build failure with a validation error points directly to the offending `adminU
 ## Common Issues
 
 - **`view` vs `worker` mismatch**: each variant is a strict object — a `worker` entry requires `runtimeAction` (and rejects `path`/`sandboxPermissions`); a `view` entry requires `path` (and rejects `runtimeAction`/`timeout`). They are discriminated by `type`.
-- **Grid columns are worker-only**: there is no `view` grid column. `order`, `product`, `customer`, `invoice`, `creditMemo`, `shipment`, and `newsletter` support `gridColumns`; only `order`, `product`, `customer`, and `newsletter` support `massActions`; only `order`, `invoice`, `creditMemo`, and `rma` support `viewButtons` (`rma` supports `viewButtons` only).
 - **`runtimeAction` with no handler**: a worker entry whose `<package>/<action>` is not declared under `runtimeManifest` in `src/commerce-backend-ui-2/ext.config.yaml` leaves the generated `workerProcess` reference unresolved at deploy.
 - **Wrong action location**: handler sources and their `runtimeManifest` entry belong in the Admin UI extension folder `src/commerce-backend-ui-2/` — not `src/commerce-extensibility-1/` (where webhook and event handlers live). The `function` path is relative to `src/commerce-backend-ui-2/`.
 - **Grid row keys must match column ids**: keys in the `okGridResponse` rows must equal the `id`s in `gridColumns.columns`, or cells render empty (or fall back to the defaults bag).
