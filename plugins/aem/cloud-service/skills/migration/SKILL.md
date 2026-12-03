@@ -15,7 +15,7 @@ description: |
   ui.content, all; beta).
 license: Apache-2.0
 metadata:
-  version: "1.3.1"
+  version: "1.3.2"
 ---
 
 # AEM as a Cloud Service — Code Migration
