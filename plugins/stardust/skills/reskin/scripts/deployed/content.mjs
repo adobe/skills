@@ -11,7 +11,7 @@
 // _provenance.scope the source scope), <dir>/reskin/normalize/<slug>.mjs (optional: the source-side ledger the capture
 // used) and <dir>/reskin/deltas/<slug>.json (optional: the declared differences, handed to dom-equality and
 // slot-coverage as --deltas; without one no difference is allowed for and a failed check blocks). page-sanity runs
-// only the structure checks (PAGE_SANITY_CHECKS: tables, footnotes, split sentences, accordions, tabs) at 1440 and
+// only the structure checks (PAGE_SANITY_CHECKS: tables, footnotes, split sentences, text beside an image, accordions, tabs) at 1440 and
 // takes no deltas: its failure always blocks.
 // The verdict is read from the exits alone, except that "advisory" is the gate's own ADVISORY line on stdout
 // (deployed/deltas.mjs ADVISORY, printed with exit 0 when a check failed and the delta file says "blocking": false):
@@ -33,7 +33,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const DOM_EQUALITY = resolve(HERE, '..', 'dom-equality.mjs');
 const SLOT_COVERAGE = resolve(HERE, '..', 'slot-coverage.mjs');
 const PAGE_SANITY = resolve(HERE, '..', 'page-sanity.mjs');
-export const PAGE_SANITY_CHECKS = 'tables,footnotes,split,accordion,tabs';
+export const PAGE_SANITY_CHECKS = 'tables,footnotes,split,beside,accordion,tabs';
 const UNUSED = /^\s*WARNING unused delta (.+)$/;
 const IGNORE_KEY = /^(metadata\.ignore "(?:[^"\\]|\\.)*"): /;
 // What a failed gate says on stdout or stderr about the failure itself, for the CLI to quote.

@@ -595,10 +595,12 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     }
     // The side an image sits on beside its text: the text runs level with it (their boxes overlap it by
     // half their height) all lie on one side. Text over or under the image, or none level with it: null.
+    // besideEls keeps, per image with a side, the text elements level with it.
+    const besideEls = new Map();
     function sideOf(imgEl, texts) {
       const R = imgEl.getBoundingClientRect();
       if (R.width < 2 || R.height < 2) return null;
-      let left = 0; let right = 0;
+      let left = 0; let right = 0; const level = [];
       for (const el of texts) {
         if (el.contains(imgEl)) continue;
         const rg = document.createRange(); rg.selectNodeContents(el);
@@ -606,8 +608,11 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
         if (T.width < 1 || T.height < 1) continue;
         if (Math.min(T.bottom, R.bottom) - Math.max(T.top, R.top) <= Math.min(T.height, R.height) / 2) continue;
         if (T.left >= R.right - 1) right += 1; else if (T.right <= R.left + 1) left += 1; else return null;
+        level.push(el);
       }
-      return right && !left ? 'left' : left && !right ? 'right' : null;
+      const side = right && !left ? 'left' : left && !right ? 'right' : null;
+      if (side) besideEls.set(imgEl, level);
+      return side;
     }
     const painted = (e) => {
       const st = getComputedStyle(e);
@@ -680,6 +685,15 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     const ordered = kindOf(sec) ? [nodeFor(sec)].filter(Boolean) : streamOf(sec, clampOf(sec));
     const orderedVerified = assignSeps(visibleText, ordered);
     assignSides(ordered);
+    // The slot's components (its children past single-child wrappers, as slots are found): per top-level stream
+    // node, the component holding it; per image beside its text, the components from the image to that text.
+    // stream-render's slotParts turns them into `parts`, so a split puts only that pair beside each other.
+    let croot = sec; while (contentKids(croot).length === 1) [croot] = contentKids(croot);
+    const kids = contentKids(croot);
+    const kidOf = (el) => (el ? kids.findIndex((k) => k.contains(el)) : -1);
+    const media = [...besideEls].map(([imgEl, els]) => [imgEl, ...els].map(kidOf).filter((k) => k >= 0))
+      .filter((ks) => ks.length).map((ks) => [Math.min(...ks), Math.max(...ks)]);
+    const partInfo = kids.length > 1 && media.length ? { childOf: ordered.map((n) => kidOf(nodeEl.get(n))), media } : null;
     // Behaviour the source gives this slot (content-model.md § Behaviour): a tray pinned to the
     // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), an
     // accordion (each item's header and panel runs), a scroll box. The mapping keeps or drops each one
@@ -738,6 +752,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       visibleText,
       headings, paragraphs, listItems, ctas, images, formControls, leftovers,
       ordered, orderedVerified,
+      ...(partInfo ? { partInfo } : {}),
       ...(align ? { align } : {}),
       ...(Object.keys(behaviour).length ? { behaviour } : {}),
     };
@@ -793,6 +808,12 @@ model.embeds = model.embeds.flatMap((e) => {
   return [{ ...e, ...id }];
 });
 model.altFlags = altFlags(model.sections.flatMap((sec) => sec.images.map((im) => ({ slot: sec.slot, src: im.currentSrc, alt: im.alt }))));
+const { captureSmells, slotParts } = await import(pathToFileURL(resolvePath(dirname(fileURLToPath(import.meta.url)), 'stream-render.mjs')).href);
+for (const sec of model.sections) {
+  const parts = sec.partInfo ? slotParts(sec.partInfo.childOf, sec.partInfo.media) : null;
+  delete sec.partInfo;
+  if (parts) sec.parts = parts;
+}
 
 const shot = `${opts.out.replace(/\/$/, '')}/source-full.png`;
 await page.screenshot({ path: shot, fullPage: true });
@@ -833,7 +854,6 @@ console.log(`[capture-content] coverage: scope ${model.coverage.scopeTextLen} / 
 const largestSlot = model.sections.reduce((m, s) => Math.max(m, s.visibleText.length), 0);
 const largestShare = model.visibleTextNormalized.length ? largestSlot / model.visibleTextNormalized.length : 0;
 console.log(`[capture-content] granularity: ${model.sections.length} slots — largest slot carries ${Math.round(largestShare * 100)}% of scope text`);
-const { captureSmells } = await import(pathToFileURL(resolvePath(dirname(fileURLToPath(import.meta.url)), 'stream-render.mjs')).href);
 const smells = captureSmells(model);
 for (const w of smells.warnings) console.log(`[capture-content] WARNING: ${w}`);
 for (const n of smells.notes) console.log(`[capture-content] note: ${n}`);

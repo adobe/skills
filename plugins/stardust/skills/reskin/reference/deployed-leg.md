@@ -27,7 +27,8 @@ site's own repo on its existing chrome (`nav`/`footer` left at `/nav`, `/footer`
 1. **Deploy, preview-only.** `deploy` Steps 1–9 with `stardust/reskin/pages/<slug>.html` (the page Phase 5 gated) as
    the prototype: the content page `content/<ns>/<slug>.html`, in a shared repo both chrome documents, and
    `eds-schema/<slug>.json` (Step 2b, `qa-gate`'s input). The content page is `deploy`'s own conversion of that page's
-   `<main>`, no custom converter: one block per `section[data-slot]` in page order, named for its `mapping.json`
+   `<main>`, no custom converter: one block per `section[data-slot]` in page order (its `.split-head` and
+   `.split-below` are default content before and after the block, in the same section), named for its `mapping.json`
    module — `blocks.<module id>`, else the module's EDS block in `donor-modules.md` (`deploy` Step 2,
    [`../../deploy/SKILL.md` § 2](../../deploy/SKILL.md#2-decide-names--reuse--lock-before-writing-any-code)), else the id lower-cased (`mapping-json.md` § `blocks`); a slot with no
    module, or whose module Step 2 makes default content, is default content. For Figma, add a `slot` row to each authored

@@ -128,7 +128,10 @@ Within a slot:
 Composite slots (one wrapper holding e.g. News *and* Events) are
 split at mapping time, not capture time — the brief addresses
 sub-units of a slot explicitly (`reference/mapping-brief.md`
-§ Slot splitting).
+§ Slot splitting). When a slot of several components holds an image
+beside its text, `sections[].parts` (`[{kind: flow | media,
+range: [start, end)}]` over `ordered`) marks the component pair as a
+`media` part and the full-width rest as `flow`; absent otherwise.
 
 ## The ordered stream
 

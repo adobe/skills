@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  chunks, detectLang, iconLigature, checkAdded, checkLang, checkTables, checkFootnotes, checkSplit, checkAccordion,
+  chunks, detectLang, iconLigature, checkAdded, checkLang, checkTables, checkFootnotes, checkSplit, checkAccordion, checkBeside,
   checkHyphens, checkEmptyCells, checkClippedMedia, checkTabs, textOverImage, runChecks, verdictLines, reportMd, parseArgs,
   extractSnapshot, sourceTabs, probeTabs, MARKER,
 } from '../page-sanity.mjs';
@@ -170,6 +170,18 @@ await check('accordion: fewer rendered items that open and close than the source
   assert.deepEqual(checkAccordion(src({ accordions: 1 }), rnd({ accordions: 0 })).findings, [], 'a lone toggle is not an accordion');
 });
 
+await check('beside: a heading or 5+ word line level with image N that the source sets full width fails; images paired by order', () => {
+  const pair = { landmark: 'main', blocks: [{ text: 'Symptoms', tag: 'h4' }, { text: 'Most patients experience no symptoms early on', tag: 'p' }] };
+  const s = src({ beside: [{ landmark: 'main', blocks: [] }, pair] });
+  const r = (extra) => rnd({ beside: [{ landmark: 'main', blocks: [] }, { landmark: 'div[data-slot="s05"]', blocks: [...pair.blocks, ...extra] }] });
+  assert.deepEqual(checkBeside(s, r([{ text: 'Risk Factors', tag: 'h3' }, { text: 'The most important risk factors are\nAge', tag: 'p' }, { text: 'See also', tag: 'p' }])).findings, [
+    'beside: "Risk Factors" beside image 2 in div[data-slot="s05"]; the source has it full width',
+    'beside: "The most important risk factors are" beside image 2 in div[data-slot="s05"]; the source has it full width',
+  ]);
+  assert.deepEqual(checkBeside(s, r([])).findings, [], 'the source pair itself');
+  assert.deepEqual(checkBeside(src({ beside: [pair] }), r([{ text: 'Risk Factors', tag: 'h3' }])).findings, [], 'image counts differ');
+});
+
 await check('tabs: a source tab whose panel a click does not show on the rendered page fails; under 2 source tabs or no probe passes', () => {
   const tabs = [{ set: 0, label: 'Herz', lines: ['Forxiga', 'Xigduo'] }, { set: 0, label: 'Lunge', lines: ['Breztri', 'Fasenra', 'Tezspire'] }, { set: 0, label: 'Onkologie', lines: ['Tagrisso'] }];
   const probe = [{ label: 'Herz', found: true, seen: 2, of: 2 }, { label: 'Lunge', found: true, seen: 1, of: 3 }, { label: 'Onkologie', found: false, seen: 0, of: 1 }];
@@ -318,6 +330,13 @@ if (playwrightOk) {
       const p = snap.blocks.find((b) => b.text.startsWith('Weltweit'));
       assert.deepEqual([p.inScope, p.markers, p.marks], [true, ['2'], [{ m: '2', before: 'ionen Menschen betroffen' }]]);
       assert.equal(snap.blocks.find((b) => b.text.startsWith('Impressum')).inScope, false);
+      await page.setContent(`<html><body><main>
+        <h2>Brustkrebs</h2>
+        <div style="display:flex;gap:20px"><div><h4>Symptome</h4><p>Die meisten Patientinnen haben früh keine Symptome</p></div>
+          <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="width:200px;height:200px"></div>
+        <p>Weitere Risikofaktoren lassen sich in drei Gruppen teilen</p></main></body></html>`);
+      const side = await page.evaluate(extractSnapshot, { scope: 'main', source: true, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
+      assert.deepEqual(side.beside.map((i) => i.blocks.map((b) => b.tag)), [['h4', 'p']]);
     } finally { await browser.close(); }
   });
 

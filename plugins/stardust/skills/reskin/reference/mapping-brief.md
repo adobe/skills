@@ -102,7 +102,9 @@ experiment's single `fullwidth` div holding News *and* Events), split
 it into sub-slots in the brief (`s07-news`, `s07-events`) so each
 mapping decision is atomic. The split is a brief-level construct —
 the content model is not edited — and slot-coverage still asserts the
-parent slot's full text, so a split can't shed content.
+parent slot's full text, so a split can't shed content. A `split`
+slot renders only its first `media` part beside the image, its `flow`
+full width; a slot with two `media` parts is split into sub-slots.
 
 ## Content fit
 

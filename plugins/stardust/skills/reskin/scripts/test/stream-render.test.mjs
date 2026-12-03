@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { donorModulesEds } from '../figma/eds-map.mjs';
-import { blockName, captureSmells, checkMapping, chromeTextMissing, contrast, deployMap, findRepeat, localSubpath, MAPPING_SCHEMA, mappingWarnings, modelHasButton, registerRendered, render, rendersButton, tokenVars } from '../stream-render.mjs';
+import { blockName, captureSmells, checkMapping, chromeTextMissing, contrast, deployMap, findRepeat, localSubpath, MAPPING_SCHEMA, mappingWarnings, modelHasButton, registerRendered, render, rendersButton, slotParts, tokenVars } from '../stream-render.mjs';
 import { advance } from '../../../stardust/scripts/state.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'stream-render.mjs');
@@ -392,6 +392,25 @@ check('split: a data table and what follows it go full width below the image and
   assert.match(right, /<p class="lead">Copy<\/p>\s*<\/div><div class="split-below">[\s\S]*<\/table>[\s\S]*<\/div><img class="split-img"[^>]*><\/div><\/div>/);
   assert.match(left, /\.layout-split \.split-below \{ grid-column: 1 \/ -1; grid-row: 2; \}/);
   assert.match(left, /@media \(max-width: 900px\) \{[^@]*\.site-main \.layout-split \.split-below \{ grid-row: auto; order: 1; \}/);
+});
+check('slotParts: the components from an image to its level text are a media part, the rest flow; null without both', () => {
+  assert.deepEqual(slotParts([0, 1, 2, 3, 3, 4, 5], [[3, 3]]), [{ kind: 'flow', range: [0, 3] }, { kind: 'media', range: [3, 5] }, { kind: 'flow', range: [5, 7] }]);
+  assert.deepEqual(slotParts([0, 1, -1, 2], [[1, 1]]), [{ kind: 'flow', range: [0, 1] }, { kind: 'media', range: [1, 3] }, { kind: 'flow', range: [3, 4] }], '-1 joins the node before it');
+  assert.deepEqual(slotParts([0, 1, 2], [[0, 1], [1, 2]]), null, 'overlapping spans merge into one media part covering all');
+  assert.deepEqual(slotParts([0, 1, 2, 3], [[0, 0], [2, 2]]).map((p) => p.kind), ['media', 'flow', 'media', 'flow'], 'separate spans are separate pairs');
+  assert.deepEqual(slotParts([0, 1], [[1, 1]]), [{ kind: 'flow', range: [0, 1] }, { kind: 'media', range: [1, 2] }]);
+});
+check('split with parts: only the media part is beside the image; flow before heads the split, flow after goes below, full width', () => {
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Breast cancer' }, { kind: 'paragraph', text: 'Intro' },
+    { kind: 'image', currentSrc: 'https://cdn.example.test/s.png', alt: 'S', side: 'right' }, { kind: 'heading', level: 'h4', text: 'Symptoms' }, { kind: 'paragraph', text: 'Lumps' },
+    { kind: 'heading', level: 'h3', text: 'Risk Factors' }, { kind: 'image', currentSrc: 'https://cdn.example.test/r.png', alt: 'R' }, { kind: 'paragraph', text: 'Age' }];
+  const render1 = (parts) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered, parts }] }, tokens, mapping: { pages: { t: { slots: { s01: { layout: 'split' } } } } }, now: 'x' });
+  const { html, warnings } = render1([{ kind: 'flow', range: [0, 2] }, { kind: 'media', range: [2, 5] }, { kind: 'flow', range: [5, 8] }]);
+  assert.match(html, /<div class="split-head">\s*<h2 class="heading">Breast cancer<\/h2>\s*<p class="lead">Intro<\/p>\s*<\/div>/);
+  assert.match(html, /<div class="flow" data-slot-body>\s*<h4 class="heading">Symptoms<\/h4>\s*<p class="lead">Lumps<\/p>\s*<\/div><div class="split-below">\s*<h3 class="heading">Risk Factors<\/h3>\s*<figure class="media"><img src="https:\/\/cdn\.example\.test\/r\.png"[^>]*><\/figure>\s*<p class="lead">Age<\/p>\s*<\/div><img class="split-img"[^>]*s\.png/);
+  assert.deepEqual(warnings.filter((w) => /pairs/.test(w)), []);
+  const two = render1([{ kind: 'media', range: [0, 5] }, { kind: 'flow', range: [5, 6] }, { kind: 'media', range: [6, 8] }]);
+  assert.deepEqual(two.warnings.filter((w) => /pairs/.test(w)), ['s01: split, but the source has 2 image-and-text pairs in this slot — only the first is beside its text; split the slot in the mapping']);
 });
 check('cards with no repeating run: the last image above its text and what follows it is one card, the text before it stays the intro', () => {
   const { html, warnings } = one([

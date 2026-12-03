@@ -227,6 +227,20 @@ if (playwrightOk) {
     const r = capture('side', page(`<main>${row('row')}${row('row-reverse')}<section><h2>Card</h2><div style="width:400px">${pic}<p>Text below the image</p></div></section></main>`));
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image').side), ['left', 'right', null]);
+    assert.equal(r.model.sections[2].parts, undefined, 'no image beside its text, no parts');
+  });
+
+  await check('a slot holding one image-and-text component among full-width ones records parts: the component is the media part, the rest flow', () => {
+    const pic = '<img width="400" height="300" alt="Symptoms" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E">';
+    const r = capture('parts', page(`<main><section><h2>Breast cancer</h2><p>Intro copy</p>
+      <div class="teaser" style="display:flex;gap:40px;width:1000px"><div><h4>Symptoms</h4><p>Lumps and changes</p></div>${pic}</div>
+      <p>Spread to other organs</p><h3>Risk factors</h3><p>Age and genes</p></section></main>`), ['--scope', 'section!']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [s] = r.model.sections;
+    assert.equal(s.partInfo, undefined, 'the raw component map stays in the browser');
+    assert.deepEqual(s.parts.map((p) => [p.kind, s.ordered.slice(...p.range).map((n) => n.text || n.alt)]), [
+      ['flow', ['Breast cancer', 'Intro copy']], ['media', ['Symptoms', 'Lumps and changes', 'Symptoms']], ['flow', ['Spread to other organs', 'Risk factors', 'Age and genes']],
+    ]);
   });
 
   await check('a slot whose every heading and paragraph is centered names align center; one left-aligned paragraph names none', () => {

@@ -28,6 +28,10 @@
  *                 marker the source raises after a run of text, in the rendered scope after that text but not raised
  *   split         a line of 5 words or more of one source block in scope, rebuilt only from consecutive rendered
  *                 blocks in scope that are not all on one line (a sentence broken into paragraphs at a bold run)
+ *   beside        in-scope images of 80×80 px or more, paired by order (skipped when the counts differ): a rendered
+ *                 block in scope level with image N (overlapping it by half the lower height, wholly left or right
+ *                 of it), a heading or a line of 5 words or more, whose text no source block level with image N holds
+ *                 (a composite source section pulled whole into an image-and-text module)
  *   accordion     fewer items that open and close in the rendered scope than in the source scope (2 or more): a
  *                 <details> with a <summary>, or an [aria-expanded][aria-controls] control (not a tab or popup, not in
  *                 a nav or header) whose panel is in scope, counted once per panel
@@ -66,6 +70,7 @@ nothing the source page does not. FAIL checks (--checks runs only those named):
   tables         fewer tables of 2+ rows in --rendered-scope than in --source-scope
   footnotes      a marker inline on the source rendered as a block of its own, or no longer raised
   split          a source line of 5+ words rebuilt only from several rendered blocks on separate lines
+  beside         a heading or 5+ word line beside an in-scope image (paired by order) that the source sets full width
   accordion      fewer items that open and close in --rendered-scope than in --source-scope
   tabs           a source ARIA tab whose label, clicked on the rendered page, does not show its panel's own lines
   hyphens        h1-h6 with hyphens:auto, word-break:break-all or overflow-wrap:anywhere, or a word broken across lines
@@ -79,7 +84,7 @@ stdout: "page-sanity PASS" or "page-sanity FAIL <k> checks: added 3, lang 1, ...
 --timeout bounds each page load (default 60000 ms).
 Exit: 0 pass, 1 fail, 2 usage/setup error, 3 bot challenge on a live page (never measured), 124 a page load timed out.`;
 
-export const CHECKS = ['added', 'lang', 'tables', 'footnotes', 'split', 'accordion', 'tabs', 'hyphens', 'empty-cells', 'clipped-media'];
+export const CHECKS = ['added', 'lang', 'tables', 'footnotes', 'split', 'beside', 'accordion', 'tabs', 'hyphens', 'empty-cells', 'clipped-media'];
 export const CAP = 20;
 export const MARKER = /^[*†‡§¶#]+$|^[¹²³⁴⁵⁶⁷⁸⁹⁰]+$|^\(?\d{1,2}\)?$/;
 const MEDIA_BUS = /^media_[0-9a-f]{8,}\./i;
@@ -284,6 +289,29 @@ export function checkAccordion(src, rnd) {
   return { findings: s >= 2 && r < s ? [`accordion: source ${s} items open and close, rendered ${r}`] : [] };
 }
 
+/**
+ * Text set beside an image that the source sets full width: in-scope images are paired by order (no findings when the
+ * counts differ); a rendered block beside image N, a heading or a line of 5+ words, whose text no source block beside
+ * image N holds.
+ */
+export function checkBeside(src, rnd) {
+  const s = src.beside ?? []; const r = rnd.beside ?? [];
+  if (s.length !== r.length) return { findings: [] };
+  const findings = [];
+  r.forEach((im, k) => {
+    const pool = (s[k].blocks ?? []).map((b) => squash(b.text)).join('\n');
+    for (const b of im.blocks ?? []) {
+      const heading = /^h[1-6]$/.test(b.tag);
+      for (const line of String(b.text ?? '').split('\n')) {
+        const t = norm(line);
+        if (!t || (!heading && t.split(' ').length < 5) || pool.includes(squash(t))) continue;
+        findings.push(`beside: "${clip(t, 70)}" beside image ${k + 1} in ${im.landmark}; the source has it full width`);
+      }
+    }
+  });
+  return { findings };
+}
+
 /** Each source tab (2 or more) whose label, clicked on the rendered page, shows under half the lines only its panel holds. */
 export function checkTabs(src, rnd) {
   if ((src.tabs?.length ?? 0) < 2 || !rnd.tabs) return { findings: [] };
@@ -355,6 +383,7 @@ export function runChecks(src, rnds, { only = CHECKS } = {}) {
     tables: () => checkTables(src, first).findings,
     footnotes: () => checkFootnotes(src, first).findings,
     split: () => checkSplit(src, first).findings,
+    beside: () => checkBeside(src, first).findings,
     accordion: () => checkAccordion(src, first).findings,
     tabs: () => checkTabs(src, first).findings,
     hyphens: () => checkHyphens(rnds).findings,
@@ -575,6 +604,15 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
   }
 
   const links = [...document.querySelectorAll('a[href]')].filter((a) => source || shown(a)).map((a) => ({ href: a.href, landmark: landmark(a) }));
+  // per in-scope image of 80×80 or more, the in-scope text blocks level with it, wholly left or right of it
+  const beside = [...document.images].filter((i) => inScope(i) && imgVisible(i)).map((i) => ({ i, r: box(i.getBoundingClientRect()) }))
+    .filter(({ r }) => r.w >= 80 && r.h >= 80)
+    .map(({ i, r }) => ({
+      landmark: landmark(i),
+      blocks: blocks.filter((b) => b.inScope && b.rect && !b.el.contains(i)
+        && Math.min(b.rect.y + b.rect.h, r.y + r.h) - Math.max(b.rect.y, r.y) > Math.min(b.rect.h, r.h) / 2
+        && (b.rect.x >= r.x + r.w - 1 || b.rect.x + b.rect.w <= r.x + 1)).map((b) => ({ text: b.text, tag: b.tag })),
+    }));
   let images;
   if (source) {
     const urls = new Set();
@@ -606,7 +644,7 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
   return {
     url: location.href, lang: document.documentElement.getAttribute('lang') || '', text,
     blocks: blocks.map(({ text: t, landmark: l, tag, sameLine, inScope: s, markers, marks }) => ({ text: t, landmark: l, tag, sameLine, inScope: s, markers, marks })),
-    inlineMarkers, links, images, tables, accordions, headings, cells, media, overlaps,
+    inlineMarkers, links, images, tables, accordions, headings, cells, media, overlaps, beside,
   };
 }
 

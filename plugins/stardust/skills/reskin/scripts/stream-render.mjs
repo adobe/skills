@@ -171,6 +171,28 @@ export const rendersButton = (n) => isButtonish(n)
   || (n?.kind === 'text' && (n.parentTag === 'button' || !!n.inButton));
 export const modelHasButton = (model) => (model?.sections || []).some((s) => (s.ordered || []).some(rendersButton));
 
+// A slot's parts (content-model.md § parts): childOf is, per top-level stream node, the index of the slot component
+// holding it (-1: none; it joins the node before it); media, per image beside its text, the [first, last] components
+// from the image to that text. Overlapping spans merge. Each run of nodes in one span is a media part, every other run
+// a flow part: [{ kind, range: [start, end) }]. Null unless there is at least one of each. Pure; exported.
+export function slotParts(childOf, media) {
+  const spans = [];
+  for (const [a, b] of [...media].filter(([x, y]) => x >= 0 && y >= x).sort((p, q) => p[0] - q[0])) {
+    const last = spans.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b); else spans.push([a, b]);
+  }
+  const parts = [];
+  let prev = 'flow';
+  childOf.forEach((c, k) => {
+    const g = c < 0 ? -1 : spans.findIndex(([a, b]) => c >= a && c <= b);
+    const id = c < 0 ? prev : g < 0 ? 'flow' : `media${g}`;
+    prev = id;
+    if (parts.at(-1)?.id === id) parts.at(-1).range[1] = k + 1; else parts.push({ id, range: [k, k + 1] });
+  });
+  const kinds = new Set(parts.map((p) => (p.id === 'flow' ? 'flow' : 'media')));
+  return kinds.size === 2 ? parts.map(({ id, range }) => ({ kind: id === 'flow' ? 'flow' : 'media', range })) : null;
+}
+
 // The repeating run of a slot's ordered stream — the items of a card grid, team, process list. A node's
 // signature is its kind (+ heading level, + parent class for bare text); the run is the start/period whose
 // signature sequence repeats back to back, covering the most nodes (ties: the later start, then the smaller period).
@@ -698,10 +720,17 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       else if (keep.has('accordion')) inner = accordionHtml(s, acc, ctx);
       else {
         // A split whose image follows only headings: the headings head the whole split, above the image and its text.
-        const headN = ctx.split && imgAt > 0 && s.ordered.slice(0, imgAt).every((n) => n.kind === 'heading') ? imgAt : 0;
-        if (headN) { splitHead = true; headHtml = `<div class="split-head">${streamHtml(s.ordered.slice(0, headN), ctx)}</div>`; }
-        if (cut > 0) { inner = streamHtml(s.ordered.slice(headN, cut), ctx); below = streamHtml(s.ordered.slice(cut), ctx); }
-        else inner = streamHtml(s.ordered.slice(headN), ctx);
+        // A slot whose capture records parts: only its first media part goes beside the image; the flow before it heads
+        // the split and the flow after it goes below, both full width — the source keeps them out of the pair.
+        const pair = ctx.split ? (s.parts || []).filter((p) => p.kind === 'media') : [];
+        if (pair.length > 1) warnings.push(`${sid}: split, but the source has ${pair.length} image-and-text pairs in this slot — only the first is beside its text; split the slot in the mapping`);
+        const [pa, pb] = pair[0]?.range || [0, s.ordered.length];
+        const headN = pa || (ctx.split && imgAt > 0 && s.ordered.slice(0, imgAt).every((n) => n.kind === 'heading') ? imgAt : 0);
+        const full = (nodes) => { const was = [ctx.split, ctx.band]; ctx.split = false; ctx.band = false; try { return streamHtml(nodes, ctx); } finally { [ctx.split, ctx.band] = was; } };
+        if (headN) { splitHead = true; headHtml = `<div class="split-head">${full(s.ordered.slice(0, headN))}</div>`; }
+        const end = cut > headN && cut < pb ? cut : pb;
+        inner = streamHtml(s.ordered.slice(headN, end), ctx);
+        if (end < s.ordered.length) below = full(s.ordered.slice(end));
       }
     }
     if (rep && keep.delete('tabs')) warnings.push(`${sid}: tabs kept but the layout is cards — rendered as cards`);
@@ -1111,8 +1140,11 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       for (const k of ['width', 'tone', 'heading']) if (m[k] !== undefined && !one(m[k], S[k])) out.push(`${sat}.${k}: "${m[k]}" is not ${S[k].join(' | ')}`);
       // A split puts its image beside the text: only where the source does (capture's side; an older capture has none).
       const parts = typeof m.layout === 'string' ? m.layout.split(/\s+/) : [];
-      const im = model?.sections?.find((sec) => sec.slot === id)?.ordered?.find((n) => n.kind === 'image');
-      if (parts.includes('split') && im && 'side' in im && !im.side) out.push(`${sat}: layout split, but the source's image is not beside its text (capture side) — keep its place: stack, or cards for a card`);
+      const sec = model?.sections?.find((x) => x.slot === id);
+      const im = sec?.ordered?.find((n) => n.kind === 'image');
+      const pair = sec?.parts?.find((p) => p.kind === 'media')?.range;
+      const splitIm = pair ? sec.ordered.slice(...pair).find((n) => n.kind === 'image') : im;
+      if (parts.includes('split') && splitIm && 'side' in splitIm && !splitIm.side) out.push(`${sat}: layout split, but the source's image is not beside its text (capture side) — keep its place: stack, or cards for a card`);
       // Text the source sets straight on its image (capture backdrop bare) keeps no panel box: overlay.
       if (parts.includes('media-band') && !parts.includes('overlay') && im?.backdrop === 'bare') out.push(`${sat}: layout media-band, but the source's text sits bare on its image (capture backdrop) — add overlay: media-band overlay`);
       if (m.columns !== undefined && !(Number.isInteger(m.columns) && m.columns > 0)) out.push(`${sat}.columns: ${JSON.stringify(m.columns)} is not a positive integer`);

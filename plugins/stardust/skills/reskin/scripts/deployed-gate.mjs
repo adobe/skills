@@ -6,7 +6,7 @@
 //            nav and footer metas of its head). Writes preview.json.
 //   content  A1: the preview's text and images against the live source (dom-equality), the content model slot by
 //            slot (slot-coverage), with the page's declared deltas, and its structure (page-sanity: tables, footnotes,
-//            split sentences, accordions). Blocking unless the delta file says otherwise; page-sanity always blocks.
+//            split sentences, text beside an image, accordions). Blocking unless the delta file says otherwise; page-sanity always blocks.
 //   tokens   A2: the donor tokens asserted on the EDS DOM of the preview, through donor-probe.mjs. Blocking.
 //   parity   A3: the preview held to the local reskin page with replica's instruments (stitch-shot, pixel-compare,
 //            crop-compare, chrome-parity, cap-probe) at 1440 and 360, and the source header's nav groups held to the
@@ -70,9 +70,9 @@ content  A1. Checks the preview's content against the live source, through three
          decoration settled first (--wait-eds): dom-equality (the text and images of the preview's main against the
          source page, <_provenance.url> and <_provenance.scope> of the content model, normalized by
          <dir>/reskin/normalize/<slug>.mjs when that file exists), slot-coverage (the content model slot by slot,
-         with the metadata) and page-sanity at 1440 (--checks tables,footnotes,split,accordion,tabs: no fewer
+         with the metadata) and page-sanity at 1440 (--checks tables,footnotes,split,beside,accordion,tabs: no fewer
          tables or accordion items than the source, each source tab's label clicked shows its panel, footnote markers
-         kept raised and inline, no source sentence split into blocks). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
+         kept raised and inline, no source sentence split into blocks, no full-width source text set beside an image). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
          "not run: skipped", exit 0), <dir>/reskin/content-model/<slug>/content-model.json (missing is exit 2) and,
          when it exists, the page's declared differences <dir>/reskin/deltas/<slug>.json, handed to dom-equality and
          slot-coverage as --deltas. Without that file nothing is allowed for and a failed check blocks; with it,
