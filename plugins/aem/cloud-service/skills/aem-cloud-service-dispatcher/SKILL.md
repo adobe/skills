@@ -9,6 +9,7 @@ compatibility: Tool-dependent checks require Dispatcher MCP configured for cloud
 allowed-tools: validate lint sdk trace_request inspect_cache monitor_metrics tail_logs
 metadata:
   mcp-tool-contract: core-7-tools
+  version: "1.0.0"
 ---
 
 # AEM Cloud Service Dispatcher
