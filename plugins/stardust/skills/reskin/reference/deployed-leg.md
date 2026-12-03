@@ -100,6 +100,9 @@ declares source → local render changes: `mapping-brief.md` § Deltas block), r
   `dom-equality`'s image-crop check still runs under it (images pair by order, not src): an EDS block that crops an
   image to another area than the source shows fails on the preview (`gates.md` § Image crop).
 - `links.localize.sourceHost`: a bare host; a CTA's href also matches as `deploy` localizes it onto the preview origin.
+  `links.localize.redirects` (optional): the redirects file `deploy` localized with (`localize-links --redirects`,
+  a path from the project root such as `stardust/redirects.tsv`). A CTA whose source path redirects then matches the
+  page it lands on, as the preview delivers it.
 - `metadata`: `ignore` keys (`title`, `description`, `canonical`, `og:…`, `twitter:…`) skip their check, `absent` keys
   must not be carried, `jsonLd` is `"count-only"` (the default: the block count) or `"ignore"`.
 

@@ -178,6 +178,10 @@ async function main() {
         li: b.querySelectorAll('li').length,
         figure: b.querySelectorAll('figure').length,
         details: b.querySelectorAll('details').length, // accordions/FAQ units (was a false-negative "units 0")
+        tr: b.querySelectorAll('tr').length, // table rows (the table block)
+        label: b.querySelectorAll('label').length, // form fields
+        fieldset: b.querySelectorAll('fieldset').length,
+        dt: b.querySelectorAll('dt').length,
       };
       const headingUnits = b.querySelectorAll('h3, h4, h5').length;
       const main = document.querySelector('main');

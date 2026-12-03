@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 import { readJson } from '../figma/io.mjs';
 import { main } from '../deployed-gate.mjs';
-import { edsSpec, figmaPaddingSkip, runTokens } from '../deployed/eds-spec.mjs';
+import { edsSpec, figmaPaddingSkip, headingSkips, modelHasLinkButton, runTokens } from '../deployed/eds-spec.mjs';
 import { deployedDir } from '../deployed/io.mjs';
 import { rootTokens } from '../render/root-tokens.mjs';
 import { fixturePath, startPreviewServer } from './fixtures/deployed/servers.mjs';
@@ -82,6 +82,19 @@ const variant = (name, ...pairs) => {
 const LABELS = ['page bg', 'body fg', 'font-family token string', 'body font size', 'display weight', 'heading color', 'primary button bg', 'primary button fg', 'primary button radius', 'primary button padding (±2px)', 'primary button font size'];
 const SECTION_LABELS = ['section rhythm (±16px)', 'section rhythm bottom (±16px)'];
 
+await check('edsSpec skips what the source has nothing for: no h1 drops display weight, no link styled as a button drops the button rows (a submit <button> does not count)', () => {
+  const t = sheet();
+  const labels = (o) => edsSpec({ tokens: t, runtimeContract: contract(), ...o }).filter((e) => e.selector !== ':root').map((e) => e.label);
+  assert.ok(!labels({ headingLevels: new Set(['h2']) }).includes('display weight'));
+  assert.ok(!labels({ linkButton: false }).some((l) => l.startsWith('primary button')));
+  assert.ok(labels({ linkButton: true }).includes('primary button bg'));
+  const form = { sections: [{ ordered: [{ kind: 'formControl', tag: 'button', text: 'Senden' }] }] };
+  const cta = { sections: [{ ordered: [{ kind: 'list', children: [{ kind: 'cta', text: 'Mehr', classes: 'btn' }] }] }] };
+  assert.equal(modelHasLinkButton(form), false);
+  assert.equal(modelHasLinkButton(cta), true);
+  assert.deepEqual(headingSkips(t, new Set(['h2']), false).map((x) => x.split(':')[0]), ['display weight', 'primary button bg', 'primary button fg', 'primary button radius', 'primary button padding (±2px)', 'primary button font size']);
+});
+
 await check('edsSpec on the fixture tokens: body, heading and primary-button entries on the EDS selectors, the section padding on every section, then the :root block verbatim', () => {
   const t = sheet();
   const spec = edsSpec({ tokens: t, runtimeContract: contract() });
@@ -92,7 +105,7 @@ await check('edsSpec on the fixture tokens: body, heading and primary-button ent
   assert.deepEqual(by('font-family token string'), { label: 'font-family token string', selector: 'body', property: 'fontFamily', value: 'Inter', compare: 'firstFamily', served: true });
   assert.deepEqual(by('body font size'), { label: 'body font size', selector: 'body', property: 'fontSize', value: '18px' });
   assert.deepEqual(by('display weight'), { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', value: '700' });
-  assert.deepEqual(by('heading color'), { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', value: 'rgb(31, 58, 95)' });
+  assert.deepEqual(by('heading color'), { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', value: 'rgb(31, 58, 95)', onPageBg: true });
   assert.deepEqual(by('primary button bg'), { label: 'primary button bg', selector: 'main a.button.primary', property: 'backgroundColor', value: 'rgb(31, 58, 95)' });
   assert.deepEqual(by('primary button padding (±2px)'), { label: 'primary button padding (±2px)', selector: 'main a.button.primary', property: 'padding', value: '12px 24px', tolerancePx: 2 });
   for (const [label, property, value] of [['primary button fg', 'color', 'rgb(255, 255, 255)'], ['primary button radius', 'borderRadius', '8px'], ['primary button font size', 'fontSize', '16px']]) {
@@ -174,7 +187,7 @@ await check('edsSpec with headingLevels leaves out the heading row of a level th
   assert.ok(!labels(['h1', 'h3']).includes('heading color'), 'no h2 in the model: no h2 row');
   assert.ok(labels(['h1', 'h3']).includes('display weight'));
   assert.ok(labels(['h2']).includes('heading color'));
-  assert.ok(labels(['h2']).includes('display weight'), 'h1 stays: .plain.html holds every page to one');
+  assert.ok(!labels(['h2']).includes('display weight'), 'no h1 in the model: no display weight row');
 });
 
 await check('edsSpec omits what the sheet does not carry, and an empty sheet gives no entries', () => {

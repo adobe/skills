@@ -158,8 +158,8 @@ const statusServer = (status) => new Promise((resolve) => {
 
 await check('plainAsserts: the fixture passes; two <h1>, none, about:error, an /img/ src and no top-level <div> are each a problem naming it', () => {
   assert.deepEqual(plainAsserts(PLAIN), []);
-  assert.deepEqual(plainAsserts(PLAIN.replace('<p>A calm', '<h1 class="b">Again</h1><p>A calm')), ['2 <h1>']);
-  assert.deepEqual(plainAsserts(PLAIN.replace(/<h1[^>]*>.*?<\/h1>/, '')), ['0 <h1>']);
+  assert.deepEqual(plainAsserts(PLAIN.replace('<p>A calm', '<h1 class="b">Again</h1><p>A calm')), ['2 <h1> (the source has 1)']);
+  assert.deepEqual(plainAsserts(PLAIN.replace(/<h1[^>]*>.*?<\/h1>/, '')), ['0 <h1> (the source has 1)']);
   assert.deepEqual(plainAsserts(PLAIN.replace('./media_5f2c0a9d4b7e1a63.png?width=750&#x26;format=png&#x26;optimize=medium', 'about:error')), ['about:error']);
   const slash = plainAsserts(PLAIN.replace('./media_5f2c0a9d4b7e1a63.png?width=750&#x26;format=png&#x26;optimize=medium', '/img/x.png'));
   assert.equal(slash.length, 1);
@@ -175,7 +175,7 @@ await check('plainAsserts: the fixture passes; two <h1>, none, about:error, an /
   assert.match(many[0], /^4 \/img\/ srcs: \/img\/a\.png, \/img\/b\.png, \/img\/c\.png/);
   assert.deepEqual(plainAsserts('<body><header></header><main><p>x</p><h1>t</h1></main></body>'), ['no top-level <div>']);
   assert.deepEqual(plainAsserts('<main><section><div><h1>t</h1></div></section></main>'), ['no top-level <div>'], 'a div inside another element is not top-level');
-  assert.deepEqual(plainAsserts(''), ['0 <h1>', 'no top-level <div>']);
+  assert.deepEqual(plainAsserts(''), ['0 <h1> (the source has 1)', 'no top-level <div>']);
   assert.deepEqual(plainAsserts('<div><h1>t</h1></div><div><p>b</p></div>'), [], 'a bare run of sections, as EDS serves them, is fine');
   assert.deepEqual(plainAsserts('<div><h1>t</h1><br><img src="./media_a.png"><img src="https://cdn.test/img/a.png"><p>see /img/ and a data-src="/img/x.png"</p></div>'), [], 'only a src that starts with /img/ counts');
   assert.deepEqual(plainAsserts('<!-- <h1>x</h1> src="/img/a.png" --><script>var h = "<h1>"; var s = \'src="/img/b.png"\';</script><style>h1 { }</style><div><h1>t</h1></div>'), [], 'comments, scripts and styles are not read');
@@ -186,9 +186,9 @@ await check('plainAsserts reads real tags only: <h1> and /img/ in attribute text
   assert.deepEqual(plainAsserts(page('<h1>t</h1><img alt="use <h1> here" src="./a.png">')), [], '<h1> in a double-quoted attribute');
   assert.deepEqual(plainAsserts(page("<h1>t</h1><a title='<h1>'>x</a>")), [], '<h1> in a single-quoted attribute');
   assert.deepEqual(plainAsserts(page('<h1 title="a>b">t</h1>')), [], 'a > inside a quoted attribute does not end the tag');
-  assert.deepEqual(plainAsserts(page('<a title="<h1>">x</a><a title=\'<h1>\'>y</a>')), ['0 <h1>'], 'attribute text is the only <h1>: none');
+  assert.deepEqual(plainAsserts(page('<a title="<h1>">x</a><a title=\'<h1>\'>y</a>')), ['0 <h1> (the source has 1)'], 'attribute text is the only <h1>: none');
   assert.deepEqual(plainAsserts(page('<H1>t</H1>')), [], '<H1> is an <h1>');
-  assert.deepEqual(plainAsserts(page('<H1>a</H1><h1 class="b">b</h1>')), ['2 <h1>']);
+  assert.deepEqual(plainAsserts(page('<H1>a</H1><h1 class="b">b</h1>')), ['2 <h1> (the source has 1)']);
   assert.deepEqual(plainAsserts(page('<h1>t</h1><h10>x</h10><h1-x>y</h1-x>')), [], 'h10 and h1-x are not <h1>');
   assert.deepEqual(plainAsserts('<script>var a="<!--";</script><div><h1>t</h1></div><!-- c -->'), [], 'a "<!--" in a script does not open a comment that eats the page');
   assert.deepEqual(plainAsserts('<!-- <script> --><div><h1>t</h1></div><script>var s = 1;</script>'), [], 'a "<script>" in a comment does not open a script');
@@ -288,7 +288,7 @@ await check('a clean preview: .plain.html, ai-readability and qa-gate pass, depl
   assert.equal(result.verdict, 'PASS');
   assert.equal(result.exit, 0);
   assert.deepEqual(brief(result.rows), [
-    { check: '.plain.html', value: '200, 1 <h1>', bar: '200, one <h1>, no about:error, no /img/ src', status: 'PASS' },
+    { check: '.plain.html', value: '200, 1 <h1>', bar: "200, the source's <h1> count, no about:error, no /img/ src", status: 'PASS' },
     { check: 'ai-readability', value: '99', bar: '≥ 98', status: 'PASS' },
     { check: 'qa-gate', value: '12 ok, 1 warn, 0 fail', bar: '0 fail', status: 'PASS' },
     { check: 'block css', value: '0 problems', bar: 'no literal font-weight, every selector inside its block', status: 'PASS' },
@@ -446,18 +446,18 @@ await check('.plain.html: a second <h1>, about:error and an /img/ src are a FAIL
   const found = await scenario('two-h1', { pages: { '/ns/home': two } });
   assert.ifError(found.error);
   assert.deepEqual([found.result.verdict, found.result.exit], ['FAIL', 1]);
-  assert.deepEqual(brief(found.result.rows).slice(0, 1), [{ check: '.plain.html', value: '2 <h1>', bar: '200, one <h1>, no about:error, no /img/ src', status: 'FAIL' }]);
-  assert.equal(inheritedLines(found.result)[1], '  .plain.html: 2 <h1>');
+  assert.deepEqual(brief(found.result.rows).slice(0, 1), [{ check: '.plain.html', value: '2 <h1> (the source has 1)', bar: "200, the source's <h1> count, no about:error, no /img/ src", status: 'FAIL' }]);
+  assert.equal(inheritedLines(found.result)[1], '  .plain.html: 2 <h1> (the source has 1)');
 
   const broken = variant('broken', ['<p>A calm', '<h1>Again</h1><p>A calm'], ['./media_5f2c0a9d4b7e1a63.png?width=750&#x26;format=png&#x26;optimize=medium', 'about:error'], ['<p>New</p>', '<p><img src="/img/x.png"></p>']);
   const many = await scenario('broken', { pages: { '/ns/home': broken } });
-  assert.equal(pick(many.result.rows, '.plain.html').value, '2 <h1>; about:error; 1 /img/ src: /img/x.png');
+  assert.equal(pick(many.result.rows, '.plain.html').value, '2 <h1> (the source has 1); about:error; 1 /img/ src: /img/x.png');
   assert.deepEqual(many.stub.calls().map((c) => c.tool), ['readability', 'qa'], 'the other gates still run, so one run shows every finding');
 
   const gone = await scenario('plain-404', { record: (origin) => ({ plain: `${origin}/ns/gone.plain.html` }) });
   assert.ifError(gone.error);
   assert.deepEqual([gone.result.verdict, gone.result.exit], ['FAIL', 1]);
-  assert.deepEqual(pick(gone.result.rows, '.plain.html'), { check: '.plain.html', value: 'HTTP 404', bar: '200, one <h1>, no about:error, no /img/ src', status: 'FAIL' });
+  assert.deepEqual(pick(gone.result.rows, '.plain.html'), { check: '.plain.html', value: 'HTTP 404', bar: "200, the source's <h1> count, no about:error, no /img/ src", status: 'FAIL' });
   assert.equal(inheritedLines(gone.result)[1], '  .plain.html: HTTP 404');
   assert.deepEqual(gone.stub.calls().map((c) => c.tool), ['readability', 'qa']);
 
@@ -645,6 +645,13 @@ if (playwrightOk) {
 
 }
 
+await check('plainAsserts: the <h1> count is the source\'s, so a page whose source has none or two passes with that many', () => {
+  assert.deepEqual(plainAsserts(PLAIN.replace(/<h1[^>]*>.*?<\/h1>/, ''), { h1Want: 0 }), []);
+  assert.deepEqual(plainAsserts(PLAIN.replace('<p>A calm', '<h1 class="b">Again</h1><p>A calm'), { h1Want: 2 }), []);
+  assert.deepEqual(plainAsserts(PLAIN, { h1Want: 0 }), ['1 <h1> (the source has 0)']);
+});
+
 rmSync(scratch, { recursive: true, force: true });
 console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
 process.exitCode = failed ? 1 : 0;
+

@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 import { readJson, writeJson } from '../figma/io.mjs';
 import { rootTokens } from '../render/root-tokens.mjs';
+import { isButtonish } from '../stream-render.mjs';
 import { childEnv, coded, outputOf, runChild, setupError } from './child.mjs';
 import { deployedDir, readInput } from './io.mjs';
 
@@ -53,13 +54,13 @@ const ROWS = [
   { label: 'body fg', selector: 'body', property: 'color', token: 'palette.bodyFg' },
   { label: 'font-family token string', selector: 'body', property: 'fontFamily', token: 'type.family', compare: 'firstFamily', served: true },
   { label: 'body font size', selector: 'body', property: 'fontSize', token: 'type.body.fontSize' },
-  { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', token: 'type.display.fontWeight' },
-  { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', token: 'palette.headingFg', level: 'h2' },
-  { label: 'primary button bg', selector: BUTTON, property: 'backgroundColor', token: 'buttons.primary.background' },
-  { label: 'primary button fg', selector: BUTTON, property: 'color', token: 'buttons.primary.color' },
-  { label: 'primary button radius', selector: BUTTON, property: 'borderRadius', token: 'buttons.primary.borderRadius' },
-  { label: 'primary button padding (±2px)', selector: BUTTON, property: 'padding', token: 'buttons.primary.padding', tolerancePx: 2 },
-  { label: 'primary button font size', selector: BUTTON, property: 'fontSize', token: 'buttons.primary.fontSize' },
+  { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', token: 'type.display.fontWeight', level: 'h1' },
+  { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', token: 'palette.headingFg', level: 'h2', onPageBg: true },
+  { label: 'primary button bg', selector: BUTTON, property: 'backgroundColor', token: 'buttons.primary.background', needs: 'link-button' },
+  { label: 'primary button fg', selector: BUTTON, property: 'color', token: 'buttons.primary.color', needs: 'link-button' },
+  { label: 'primary button radius', selector: BUTTON, property: 'borderRadius', token: 'buttons.primary.borderRadius', needs: 'link-button' },
+  { label: 'primary button padding (±2px)', selector: BUTTON, property: 'padding', token: 'buttons.primary.padding', tolerancePx: 2, needs: 'link-button' },
+  { label: 'primary button font size', selector: BUTTON, property: 'fontSize', token: 'buttons.primary.fontSize', needs: 'link-button' },
 ];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -82,20 +83,35 @@ export function modelHeadingLevels(model) {
   return new Set(model.sections.flatMap((s) => (Array.isArray(s?.headings) ? s.headings : [])).map((h) => String(h?.level ?? '').toLowerCase()));
 }
 
-// The rows a page without that heading level leaves out: a missing h2 is a FAIL only when the source had one.
-export function headingSkips(tokens, headingLevels) {
-  if (!headingLevels) return [];
-  return ROWS.filter((r) => r.level && !headingLevels.has(r.level) && present(lookup(tokens, r.token))).map((r) => `${r.label}: the content model has no ${r.level}`);
+// Whether the content model has a link styled as a button (a cta node, at any depth, that capture saw as one): what
+// EDS delivers as `a.button`. A submit <button> stays a <button> in the form block. null without a model.
+export function modelHasLinkButton(model) {
+  if (!isObject(model) || !Array.isArray(model.sections)) return null;
+  const walk = (nodes) => (Array.isArray(nodes) ? nodes : []).some((n) => isButtonish(n) || walk(n?.children));
+  return model.sections.some((s) => walk(s?.ordered) || (Array.isArray(s?.ctas) ? s.ctas : []).some((c) => isButtonish({ kind: 'cta', ...c })));
 }
 
-export function edsSpec({ tokens, runtimeContract, figmaChecks = null, headingLevels = null }) {
+// The rows a page leaves out because its source has nothing for them to measure: a missing h1 or h2 is a FAIL only
+// when the source had one, a missing primary button only when the source had a link button.
+export function headingSkips(tokens, headingLevels, linkButton = null) {
+  const out = [];
+  for (const r of ROWS) {
+    if (!present(lookup(tokens, r.token))) continue;
+    if (r.level && headingLevels && !headingLevels.has(r.level)) out.push(`${r.label}: the content model has no ${r.level}`);
+    else if (r.needs === 'link-button' && linkButton === false) out.push(`${r.label}: the content model has no link styled as a button`);
+  }
+  return out;
+}
+
+export function edsSpec({ tokens, runtimeContract, figmaChecks = null, headingLevels = null, linkButton = null }) {
   const rows = [];
-  for (const { token, level, ...row } of ROWS) {
+  for (const { token, level, needs, ...row } of ROWS) {
     const value = lookup(tokens, token);
     if (!present(value)) continue;
     if (level && headingLevels && !headingLevels.has(level)) continue;
+    if (needs === 'link-button' && linkButton === false) continue;
     if (typeof value !== 'string') throw new UsageError(`donor-tokens.json: ${token} must be a string, got ${typeof value}`);
-    rows.push({ label: row.label, selector: row.selector, property: row.property, value, ...(row.tolerancePx ? { tolerancePx: row.tolerancePx } : {}), ...(row.compare ? { compare: row.compare } : {}), ...(row.served ? { served: true } : {}) });
+    rows.push({ label: row.label, selector: row.selector, property: row.property, value, ...(row.tolerancePx ? { tolerancePx: row.tolerancePx } : {}), ...(row.compare ? { compare: row.compare } : {}), ...(row.served ? { served: true } : {}), ...(row.onPageBg ? { onPageBg: true } : {}) });
   }
   if (rows.some((r) => r.selector === BUTTON) && !PRIMARY_CLASS.test(String(runtimeContract?.buttonClasses ?? ''))) {
     throw new UsageError(`runtime-contract.json: buttonClasses (${JSON.stringify(runtimeContract?.buttonClasses ?? null)}) does not mention .button.primary, so the deployed site has no primary button for \`${BUTTON}\` to assert`);
@@ -134,10 +150,14 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
   const paddingSkip = present(lookup(tokens, 'layout.sectionPaddingY')) ? figmaPaddingSkip(figmaChecks) : null;
   const modelPath = join(dir, 'reskin', 'content-model', slug, 'content-model.json');
   let headingLevels = null;
+  let linkButton = null;
   if (existsSync(modelPath)) {
-    try { headingLevels = modelHeadingLevels(readJson(modelPath)); } catch (e) { throw new UsageError(`${modelPath} is not valid JSON: ${e.message}`); }
+    let model;
+    try { model = readJson(modelPath); } catch (e) { throw new UsageError(`${modelPath} is not valid JSON: ${e.message}`); }
+    headingLevels = modelHeadingLevels(model);
+    linkButton = modelHasLinkButton(model);
   }
-  const spec = edsSpec({ tokens, runtimeContract, figmaChecks, headingLevels });
+  const spec = edsSpec({ tokens, runtimeContract, figmaChecks, headingLevels, linkButton });
   if (!spec.length) throw new UsageError(`${sheetPath} holds no token to assert: nothing to assert is no pass`);
   const want = new Map(spec.map((e) => [e.label, e.value]));
   writeJson(files.spec, spec);
@@ -159,10 +179,11 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
     const label = x.label ?? x.check;
     return SELECTOR_NOTHING.test(x.detail) ? `${label}: ${x.detail}` : `${label}: got ${x.detail}, want ${want.get(label)}`;
   });
+  const probeSkips = probe.results.filter((x) => x.status === 'SKIP').map((x) => `${x.label ?? x.check}: ${x.detail}`);
   const unserved = probe.results.filter((x) => x.status === 'UNSERVED').map((x) => `${x.label ?? x.check}: ${x.detail}`);
   const fontFailures = figmaChecks ? unserved.map((u) => `font.unserved: ${u}`) : [];
   failures.push(...fontFailures);
-  const result = { verdict: failures.length ? 'FAIL' : 'PASS', exit: failures.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : []), ...headingSkips(tokens, headingLevels)], ...(unserved.length ? { unserved } : {}) };
+  const result = { verdict: failures.length ? 'FAIL' : 'PASS', exit: failures.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : []), ...headingSkips(tokens, headingLevels, linkButton), ...probeSkips], ...(unserved.length ? { unserved } : {}) };
   writeJson(files.record, result);
   return { ...result, total: scored.length + fontFailures.length, failures, unserved: figmaChecks ? [] : unserved };
 }

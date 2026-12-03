@@ -32,6 +32,8 @@
  *   - tolerancePx: componentwise numeric comparison (each px component of
  *     the computed value within ±tolerancePx of the token's component) —
  *     for paddings (±2), container width (±20), section rhythm (±16)
+ *   - onPageBg: true keeps only matches whose nearest painted ancestor is
+ *     as light (or dark) as the page, not an image; SKIP when none is
  *   - match "all": the entry is asserted on EVERY element the selector
  *     matches (default: the first match only). One result per entry; it
  *     passes when all matches do, and a failure names each failing match
@@ -339,13 +341,29 @@ for (const entry of spec) {
     continue;
   }
   const every = entry.match === 'all';
-  const gots = await page.evaluate(([sel, prop, all, exclude]) => {
+  const gots = await page.evaluate(([sel, prop, all, exclude, onPageBg]) => {
+    // onPageBg: only matches drawn on a background as light (or as dark) as the page's, not on an image or an
+    // inverted band: a heading colour token is the colour of a heading on the page, not of a white hero title.
+    const tone = (el) => {
+      const cs = getComputedStyle(el);
+      if (cs.backgroundImage !== 'none') return 'image';
+      const m = cs.backgroundColor.match(/[\d.]+/g)?.map(Number);
+      if (!m || (m.length > 3 && m[3] === 0)) return null;
+      return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255 >= 0.5 ? 'light' : 'dark';
+    };
+    const pageTone = tone(document.body) ?? tone(document.documentElement) ?? 'light';
+    const onPage = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) { const t = tone(a); if (t) return t === pageTone; } return true; };
     const found = [...document.querySelectorAll(sel)];
-    const kept = exclude ? found.filter((e) => !e.matches(exclude)) : found;
+    const kept = (exclude ? found.filter((e) => !e.matches(exclude)) : found).filter((e) => !onPageBg || onPage(e));
+    if (!kept.length && onPageBg && found.length) return { onBand: found.length };
     if (!kept.length) return found.length ? { excluded: found.length } : null;
     const els = all ? kept : [kept[0]];
     return els.map((el) => (String(prop ?? '').startsWith('--') ? getComputedStyle(el).getPropertyValue(prop).trim() : getComputedStyle(el)[prop]));
-  }, [entry.selector, entry.property, every, entry.exclude]);
+  }, [entry.selector, entry.property, every, entry.exclude, !!entry.onPageBg]);
+  if (gots?.onBand) {
+    results.push({ check: entry.label, label: entry.label, status: 'SKIP', detail: `all ${gots.onBand} match(es) sit on an image or a band of the opposite tone to the page` });
+    continue;
+  }
   if (gots && !Array.isArray(gots)) {
     // Every match carries a declared per-slot override (e.g. mapping.json `inset`), which
     // figma-gate geometry measures instead; the token has no undeclared surface to check.

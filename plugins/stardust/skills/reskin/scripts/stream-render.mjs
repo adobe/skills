@@ -351,7 +351,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   }
   // Consecutive top-level nodes in one source table (capture's cell) render as that table's rows and cells.
   // A table with no header cells takes its first row as the header, as the Block Collection table does.
-  // The first row's cells keep the source column widths (cell.w, percent of the table).
+  // The first row's cells keep the source column widths (cell.w, percent of the table); under 600px the table lays
+  // out by content, as the EDS table block does, so the page and its preview wrap alike.
   let tabled = false;
   function tableHtml(nodes, ctx) {
     tabled = true;
@@ -861,7 +862,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .table :is(th, td) { font-size: var(--type-table-font-size); line-height: ${v('--type-table-line-height', 'inherit')}; }` : ''}
   .site-main .table th { background: ${v('--palette-table-header-bg', v('--palette-light-band-bg', '#f3f3f3'))}; }${has('--palette-table-stripe-bg') ? `
   .site-main .table tr:nth-child(even of :has(> td)) td { background: var(--palette-table-stripe-bg); }` : ''}
-  .site-main .table :is(th, td) > :last-child { margin-bottom: 0; }` : ''}
+  .site-main .table :is(th, td) > :last-child { margin-bottom: 0; }
+  @media (max-width: 600px) { .site-main .table { table-layout: auto; } .site-main .table :is(th, td) { width: auto !important; } }` : ''}
   .site-main .field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
   .site-main .field label { font-weight: ${v('--type-label-font-weight', '600')}; }
   .site-main .req { color: ${accentText ? v('--palette-accent', 'inherit') : 'inherit'}; font-weight: ${v('--type-required-font-weight', 'inherit')}; }

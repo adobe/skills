@@ -1,6 +1,7 @@
 // skills/reskin/scripts/deployed/inherited.mjs — A5 of the deployed leg, `inherited`: the gates deploy runs on a delivered
 // page, run on the preview. The rows, in order:
-//   .plain.html         the authored form (preview.json's `plain`) fetched directly: 200, exactly one <h1>, no about:error,
+//   .plain.html         the authored form (preview.json's `plain`) fetched directly: 200, as many <h1> as the source page
+//                       (the content model's h1 headings; one without a model), no about:error,
 //                       no src, srcset candidate or poster that starts with /img/ (a repo-relative image the ingester could
 //                       not take) and a top-level <div> (the sections EDS delivers). Tags and attribute values are read,
 //                       never text that looks like them; a 5xx or 429 answer is no verdict, a 404 or other answer a FAIL
@@ -50,7 +51,7 @@ const MAX_BLOCKS = 3;
 const MAX_SRCS = 3;
 const BY_DEPLOY = ['localize-links --check', 'davids-model-lint', 'block-roundtrip --ew'];
 const BAR_OF = {
-  '.plain.html': '200, one <h1>, no about:error, no /img/ src',
+  '.plain.html': '200, the source\'s <h1> count, no about:error, no /img/ src',
   'ai-readability': `≥ ${MIN_READABILITY}`,
   'qa-gate': '0 fail',
   'block css': 'no literal font-weight, every selector inside its block',
@@ -141,16 +142,25 @@ function scanTags(markup) {
 
 // The problems of a `.plain.html` body, [] when it is as deploy delivers a page. Tags and their attributes are read from
 // the markup left once comments, scripts and styles are out; text that looks like a tag or an attribute is not one.
-export function plainAsserts(html) {
+export function plainAsserts(html, { h1Want = 1 } = {}) {
   const text = String(html ?? '');
   const { h1, sources, topLevelDiv } = scanTags(text.replace(INERT, ''));
   const problems = [];
-  if (h1 !== 1) problems.push(`${h1} <h1>`);
+  if (h1 !== h1Want) problems.push(`${h1} <h1> (the source has ${h1Want})`);
   if (text.includes('about:error')) problems.push('about:error');
   const imgs = sources.filter((src) => src.startsWith('/img/'));
   if (imgs.length) problems.push(`${imgs.length} /img/ src${imgs.length === 1 ? '' : 's'}: ${imgs.slice(0, MAX_SRCS).join(', ')}${imgs.length > MAX_SRCS ? ', …' : ''}`);
   if (!topLevelDiv) problems.push('no top-level <div>');
   return problems;
+}
+
+// The source page's <h1> count, from its content model's headings: 1 without a readable model.
+export function sourceH1Count(modelPath) {
+  if (!existsSync(modelPath)) return 1;
+  try {
+    const model = JSON.parse(readFileSync(modelPath, 'utf8'));
+    return (model.sections || []).flatMap((s) => s.headings || []).filter((h) => String(h?.level).toLowerCase() === 'h1').length;
+  } catch { return 1; }
 }
 
 // ---- rows ----------------------------------------------------------------------------------------------------------
@@ -160,15 +170,15 @@ const errorRow = (check, code, detail) => row(check, 'ERROR', `ERROR (exit ${cod
 const counted = (r) => r.status === 0 || r.status === 1;
 const readJsonFile = (file) => { try { return parseJson(readFileSync(file, 'utf8')); } catch { return null; } };
 
-async function plainRow({ preview }) {
+async function plainRow({ preview, h1Want }) {
   const got = await fetchOnce(preview.plain, REQUEST_MS);
   if (got.status === 0 || got.status === 429 || got.status >= 500) return errorRow('.plain.html', EXIT.ERROR, got.last);
   if (got.status === 401 || got.status === 403) {
     throw new UsageError(`${preview.plain} answered HTTP ${got.status}: the preview is protected, and a protected preview is out of scope: make it reachable without auth`);
   }
   if (got.status !== 200) return row('.plain.html', 'FAIL', `HTTP ${got.status}`);
-  const problems = plainAsserts(got.body);
-  return problems.length ? row('.plain.html', 'FAIL', problems.join('; ')) : row('.plain.html', 'PASS', '200, 1 <h1>');
+  const problems = plainAsserts(got.body, { h1Want });
+  return problems.length ? row('.plain.html', 'FAIL', problems.join('; ')) : row('.plain.html', 'PASS', `200, ${h1Want} <h1>`);
 }
 
 // The blocks a crawler that does not run scripts reads least of, by the words the served HTML lacks.
@@ -244,6 +254,7 @@ export async function runInherited({ dir, slug, preview, tools = null, env = pro
     design: join(deployed, 'design.json'),
     join: join(workDir(dir, slug, 'preview'), 'join.json'),
     root: dirname(resolve(dir)),
+    h1Want: sourceH1Count(join(dir, 'reskin', 'content-model', slug, 'content-model.json')),
   };
   const rows = [await plainRow(run), await readabilityRow(run), await qaRow(run), blockCssRow(run), ...BY_DEPLOY.map((check) => row(check, 'by deploy', 'by deploy'))];
   const verdict = verdictOf(rows);
