@@ -1,5 +1,15 @@
 # @adobe/aio-commerce-plugin-app-migration
 
+## 1.4.1
+
+### Patch Changes
+
+- [#819](https://github.com/adobe/aio-commerce-sdk/pull/819) [`7e9043f`](https://github.com/adobe/aio-commerce-sdk/commit/7e9043fc004f902c940ffe6d87e80cf10c2756c3) Thanks [@obarcelonap](https://github.com/obarcelonap)! - Guide migrated event and webhook handlers to be declared in `src/commerce-extensibility-1/ext.config.yaml`, so they pass the build-time runtime action checks.
+
+- [#816](https://github.com/adobe/aio-commerce-sdk/pull/816) [`6107acf`](https://github.com/adobe/aio-commerce-sdk/commit/6107acf0c03de862ebf9021bb8460b5c29eae49e) Thanks [@obarcelonap](https://github.com/obarcelonap)! - Ship the plugin manifest as a root `plugin.json`, so the plugin is built for every supported client.
+
+- [#817](https://github.com/adobe/aio-commerce-sdk/pull/817) [`7c4c04c`](https://github.com/adobe/aio-commerce-sdk/commit/7c4c04c8bcb5046895031d621789d6b89817498f) Thanks [@iivvaannxx](https://github.com/iivvaannxx)! - Keep `COMMERCE_WEBHOOKS_PUBLIC_KEY` and the README signature setup steps after migration when any webhook sets `requireAdobeAuth: false`.
+
 ## 1.4.0
 
 ### Minor Changes
@@ -49,7 +59,6 @@
 - [#593](https://github.com/adobe/aio-commerce-sdk/pull/593) [`554bc21`](https://github.com/adobe/aio-commerce-sdk/commit/554bc21fdaf745447ce0685bb7735da974f06904) Thanks [@iivvaannxx](https://github.com/iivvaannxx)! - `commerce-app-migrate` gains a `spectrum-s2-upgrade` reference so the migration executor can detect classic React Spectrum (v3) in a project's Admin UI `web-src` and offer to run the S1-to-S2 migration for the user.
 
 - [#594](https://github.com/adobe/aio-commerce-sdk/pull/594) [`a947231`](https://github.com/adobe/aio-commerce-sdk/commit/a9472317626df39adcef9258a8bcaa2885b64826) Thanks [@iivvaannxx](https://github.com/iivvaannxx)! - Improved the `commerce-app-migrate` skill:
-
   - `init` runs with the scoped package name (`npx --yes @adobe/aio-commerce-lib-app@latest init`) so first runs work without the library installed.
   - pnpm projects get esbuild's build script approved (`onlyBuiltDependencies`) before init, with recovery guidance for `ERR_PNPM_IGNORED_BUILDS`.
   - Descriptions over 255 characters are rewritten into a coherent shorter summary instead of truncated mid-sentence.
