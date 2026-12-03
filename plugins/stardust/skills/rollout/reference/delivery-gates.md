@@ -106,6 +106,36 @@ that **404 on the source** (stale entries) and pages with **no HTML body**
   that is correct. (Same root rule as Gate 1: reproduce the source, never
   out-author it.)
 
+## Block contracts — before a block ships
+
+Every block a page converts or reuses has its contract in
+`design/components/` before the page is delivered — the code stays the
+origin, the contract is checked against it. Written where the block is
+converted (the plan's `convert` step), never by an author-only agent:
+
+1. `node skills/stardust/scripts/design-seed.mjs blocks` drafts `<block>.json`
+   (looks from the block CSS and its `@variants` header) and `<block>.md`
+   (`lifecycle: interim`, the rest of the header comment) for every block
+   folder without one; an existing contract is never touched.
+2. Fill `anatomy` and `properties` (one author field per authoring row), then
+   shrink the block JS header comment to its first line plus
+   `Contract: design/components/<block>.json`.
+3. `node skills/stardust/scripts/design-validate.mjs design --new-blocks
+   <blocks created this rollout>` exits 0: a new block without a contract is
+   an error, an older one only warns.
+
+A look class only one page's source deviation needs is migration debt
+(`stardust/replica/design-debt.json`,
+`../../replica/reference/preserve-direction.md` § 5), never a contract look.
+
+## Design drift — a report line, never a gate
+
+Once the pages are delivered:
+`node skills/stardust/scripts/design-validate.mjs design --drift --content content`.
+Its warnings — a look class the CSS styles that no contract declares, a
+declared look nothing uses, a debt class on a page the register does not
+list — go into the Phase H report's `Design` line; they never block a page.
+
 ## Batched delivery at scale (clusters of 6–20+ siblings)
 
 Separate the concerns so an agent crash or token blowout can't corrupt state, and

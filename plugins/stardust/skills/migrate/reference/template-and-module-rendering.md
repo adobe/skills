@@ -6,7 +6,7 @@ matches no template and must be rendered as a one-off (Path B —
 `unique` rendering).
 
 Path A (page is itself `approved`) uses the proposed.html verbatim,
-with `:root` refreshed from latest DESIGN.md.
+with `:root` refreshed from the latest tokens (`design/tokens`).
 
 ## Render path selection
 
@@ -86,7 +86,7 @@ If the target page has a module instance the archetype doesn't
 position, insert the module at a sensible position; log as
 `template-adapted`.
 
-A widget instance (`DESIGN.json.extensions.widgets[]`) has no slot
+A widget instance (`stardust/migration.json#widgets[]`) has no slot
 values to inject: render it as the single mount link
 `<p><a data-widget="<path>/<name>" href="/widgets/<path>/<name>.html?<params>">…</a></p>`
 — a link, never `data-placeholder`, so the placeholder gate does not
@@ -119,10 +119,10 @@ archetype, render as a one-off:
 The page's primary guidance is the visual canon. Available
 inputs:
 
-- DESIGN.md tokens (colors, type, spacing, radii)
-- `DESIGN.json.extensions.canon.pinned` — concrete chosen values
-- `DESIGN.json.extensions.canon.compositionalMoves` — guidance text
-- `DESIGN.json.extensions.modules[]` — module catalog
+- `design/` — tokens (colors, type, spacing, radii) and `DESIGN.md` prose
+- `stardust/migration.json#canon.pinned` — concrete chosen values
+- `stardust/migration.json#canon.compositionalMoves` — guidance text
+- `stardust/migration.json#modules[]` — module catalog
 - `stardust/canon/header.html`, `footer.html`, `canon.css`
 
 ### Step 2 — compose the page
@@ -140,7 +140,7 @@ The LLM composes the page by:
      instance).
    - Compose other sections from primitives — `<section>` with
      `data-section`, `data-purpose`, `data-layout` attributes;
-     visual styling derived from DESIGN.md tokens and canon
+     visual styling derived from `design/` tokens and canon
      CSS classes.
    - Honor compositional moves as **soft guidance**, not strict
      rules.
@@ -172,7 +172,7 @@ Strict contracts (refuse-on-fail) regardless of render branch:
 | `data-section` on every `<section>`                                            | ✓ | ✓  | ✓ |
 | Provenance block as first child of `<head>`                                    | ✓ | ✓  | ✓ |
 | Required slots filled per template/module catalog                              | n/a | ✓ | n/a |
-| Color reservations not violated (`DESIGN.json.extensions.colorReservations[]`) | ✓ | ✓  | ✓ |
+| Color reservations not violated (`stardust/migration.json#colorReservations[]`) | ✓ | ✓  | ✓ |
 | Impeccable hard rules (with brand-faithful inversions lifted)                  | ✓ | ✓  | ✓ |
 | Sidecar `<slug-path>/_meta.json` written                                       | ✓ | ✓  | ✓ |
 
@@ -194,7 +194,7 @@ Soft contracts (log + surface, don't refuse):
 
 ### Brand-faithful inversion handling
 
-`DESIGN.json.extensions.divergence.brand_faithful_inversions[]`
+`stardust/direction.json#divergence.brand_faithful_inversions[]`
 declares which impeccable hard rules are deliberately inverted by
 the direction (e.g., pure `#FFFFFF` retained, `#000000` retained,
 hex format retained, 0px corners retained, ALL CAPS retained).

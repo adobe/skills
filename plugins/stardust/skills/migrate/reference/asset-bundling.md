@@ -180,7 +180,7 @@ Default prefix set:
 | `../assets/`, `../../assets/`, `../../../assets/` | Depth-N emitted form (nested page re-runs)         |
 
 Projects may extend the set via
-`DESIGN.json.extensions.canon.assetPrefixes[]`:
+`stardust/migration.json#canon.assetPrefixes[]`:
 
 ```json
 "extensions": {
@@ -395,7 +395,7 @@ re-renders, and the global Set is rebuilt from scratch.
 
 ### Configurable prefixes from `stardust.json`
 
-A project that doesn't have a `DESIGN.json.extensions.canon`
+A project that doesn't have a `stardust/migration.json#canon`
 object yet can declare prefixes in a top-level
 `stardust.json#migrate.assetPrefixes[]`. The two sources are
 merged (canon.assetPrefixes first, then stardust.json); a

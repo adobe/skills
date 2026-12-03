@@ -11,7 +11,7 @@ the render is the encoder's input, its gate is the row after PUT. For each page 
 `reference/template-and-module-rendering.md`:
 
 - **Idempotent skip check** first (sha-compare across
-  `designMd`, `designJson`, `sourceCurrent`, `sourceProposed`,
+  `design` (the whole `design/` folder), `sourceCurrent`, `sourceProposed`,
   `canonShas`, `archetypeSource`).
 - **Placeholder gate** (Path A and Path A′ only — pages with a
   proposed file or archetype). Refuse when `[data-placeholder]`

@@ -134,7 +134,7 @@ parity   A3. Holds the preview to the local reskin page with replica's instrumen
          preview renders the boilerplate's header: mapping.md maps no header chrome"; parity.json records
          ignored: { parts, reason }. Without mapping.md nothing is ignored. At 1440 also:
            chrome-parity  computed-style parity of the regions the reskin page has: ADVISORY, never a FAIL
-           cap-probe      the reskin page's content caps, captured to design.json, against the preview's: a
+           cap-probe      the reskin page's content caps, captured to sizing.json, against the preview's: a
                           cap outside ±20px, or missing, is a FAIL
            nav-depth      the live source's header (<_provenance.url> of the content model, after networkidle) against
                           the preview's (decoration settled). A source nav group is a top-level header item that owns a
@@ -152,7 +152,7 @@ parity   A3. Holds the preview to the local reskin page with replica's instrumen
          "n/a: <reason> (<rows>)" line per reason; "ERROR (exit 124) parity: <n> checks gave no verdict" and a line
          per row in error when an instrument gave no verdict (exit 124, 1 or another: re-run once). Writes
          parity.json ({ verdict, rows: [{ check, width, value, bar, status, artifact, detail }], ignored? }; without the
-         nav-depth row, which is in nav-depth.json), the captures and diffs under parity/ and design.json beside preview.json. Exit 1 on a FAIL row, 3 on a bot challenge, 124
+         nav-depth row, which is in nav-depth.json), the captures and diffs under parity/ and sizing.json beside preview.json. Exit 1 on a FAIL row, 3 on a bot challenge, 124
          on a row in error (the rows measured stay in parity.json).
 sanity   A4. The hard asserts on the preview, at 1440 and 360. Never waivable: no delta file, no residual
          accepts a failure here. Reads preview.json (no record, or one with problems, is exit 2; a skipped
@@ -192,13 +192,13 @@ inherited  A5. Deploy's own delivered-page gates, run on the preview. Reads prev
                            (its --json report); under 98 is "ai-readability <score> < 98", the blocks the served
                            HTML lacks most below it
            qa-gate         qa-gate.mjs on the delivered page with --schema <dir>/eds-schema/<slug>.json (deploy
-                           Step 2b) and --design <deployed>/design.json (parity's cap-probe capture): its exit is
+                           Step 2b) and --sizing <deployed>/sizing.json (parity's cap-probe capture; --no-cap without it): its exit is
                            the verdict, its ✗ lines the findings. It runs on the inputs there are; one missing is a FAIL
-                           ("incomplete: no eds-schema/<slug>.json (run deploy Step 2b)", "incomplete: no design.json
+                           ("incomplete: no eds-schema/<slug>.json (run deploy Step 2b)", "incomplete: no sizing.json
                            (run deployed-gate parity first)"), never a pass, with what qa-gate measured below it.
                            With figma-preview/join.json there, --join holds each repeat group to the block in
                            its joined section, not to the block at its order
-           block css       the project's blocks/<name>/<name>.css (header and footer are the foundation's): a literal
+            block css       the project's blocks/<name>/<name>.css (header and footer are the foundation's): a literal
                            font-weight (or a weight in font:) or a selector whose top level names neither .<name> nor
                            .<name>-wrapper, nor ends on .<name>-container (body:has(main .links) h3), is a FAIL line
                            "blocks/<name>/<name>.css:<line>: <what>"
@@ -279,7 +279,7 @@ DEPLOY_VERIFY_ORIGIN (environment) replaces the preview origin: a test hook, nev
 
 Evidence, all under <dir>/.work/reskin/gates/<slug>/deployed/: preview.json (preview); content.json,
 content-dom-equality.md, content-slot-coverage.md, content-page-sanity.md; tokens.json, tokens-spec.json, tokens-probe.md,
-tokens-probe.json; parity.json, parity/, design.json, nav-depth.json; sanity.json, sanity/; inherited.json, inherited/;
+tokens-probe.json; parity.json, parity/, sizing.json, nav-depth.json; sanity.json, sanity/; inherited.json, inherited/;
 summary.json (all). The figma-gate child writes its own files under <dir>/.work/reskin/gates/<slug>/figma-preview/.
 The tracked input is <dir>/reskin/deltas/<slug>.json.
 

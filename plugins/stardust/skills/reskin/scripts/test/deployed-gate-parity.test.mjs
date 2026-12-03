@@ -107,7 +107,7 @@ const flag = (f) => argv[argv.indexOf(f) + 1];
 const key = ${{
   stitch: "basename(argv[1]).startsWith('preview') ? 'preview' : 'reskin'",
   crop: "basename(flag('--out')).startsWith('footer') ? 'footer' : 'header'",
-  cap: "argv.includes('--write-design') ? 'capture' : 'compare'",
+  cap: "argv.includes('--write-sizing') ? 'capture' : 'compare'",
   pixel: "'all'",
   chrome: "'all'",
 }[tool]};
@@ -121,7 +121,7 @@ if (${JSON.stringify(tool)} === 'stitch' && exit === 0) {
   mkdirSync(dirname(argv[1]), { recursive: true });
   writeFileSync(argv[1], solidPng(Number(flag('--width')), C.height[key], [255, 255, 255]));
 }
-if (${JSON.stringify(tool)} === 'cap' && key === 'capture' && exit === 0) writeFileSync(flag('--write-design'), '{}\\n');
+if (${JSON.stringify(tool)} === 'cap' && key === 'capture' && exit === 0) writeFileSync(flag('--sizing'), '{}\\n');
 const stdout = C.stdoutBy ? C.stdoutBy[key] : C.stdout;
 if (stdout !== undefined && [0, 2].includes(exit) && !(${JSON.stringify(tool)} === 'cap' && key === 'capture')) process.stdout.write(typeof stdout === 'string' ? stdout : JSON.stringify(stdout));
 process.stderr.write(C.stderr ?? '');
@@ -300,8 +300,8 @@ if (playwrightOk) {
     assert.deepEqual(at(3), [join(out, 'reskin-1440.png'), join(out, 'preview-1440.png'), '--y', '0', '--y-b', '0', '--height', '64', '--out', join(out, 'header-diff-1440.png'), '--threshold', '2', '--json']);
     assert.deepEqual(at(4), [join(out, 'reskin-1440.png'), join(out, 'preview-1440.png'), '--y', '960', '--y-b', '970', '--height', '40', '--out', join(out, 'footer-diff-1440.png'), '--threshold', '2', '--json']);
     assert.deepEqual(at(5), [reskinUrl, previewUrl, '--width', '1440', '--no-defaults', '--region', 'header=header', '--region', 'footer=footer', '--json']);
-    assert.deepEqual(at(6), [reskinUrl, '--write-design', join(outOf(root), 'design.json')], 'capture mode: the URL, no subcommand word');
-    assert.deepEqual(at(7), [reskinUrl, '--against', previewUrl, '--design', join(outOf(root), 'design.json'), '--tolerance', '20', '--json', '--out', join(out, 'cap-probe-1440.json')]);
+    assert.deepEqual(at(6), [reskinUrl, '--write-sizing', '--sizing', join(outOf(root), 'sizing.json')], 'capture mode: the URL, no subcommand word');
+    assert.deepEqual(at(7), [reskinUrl, '--against', previewUrl, '--sizing', join(outOf(root), 'sizing.json'), '--tolerance', '20', '--json', '--out', join(out, 'cap-probe-1440.json')]);
     assert.equal(flagOf(at(8), '--width'), '360');
     assert.equal(flagOf(at(10), '--out'), join(out, 'diff-360.png'));
     assert.ok(!calls.some((c) => c.argv.some((a) => /^file:/.test(a))));
@@ -628,13 +628,13 @@ if (playwrightOk) {
     mkdirSync(join(out, 'parity'), { recursive: true });
     writeFileSync(join(out, 'parity', 'old-1440.png'), 'old');
     writeFileSync(join(out, 'parity.json'), '{"verdict":"PASS","rows":[]}\n');
-    writeFileSync(join(out, 'design.json'), '{"old":true}\n');
+    writeFileSync(join(out, 'sizing.json'), '{"old":true}\n');
     const stub = stubTools('stale-stubs');
     rmSync(stub.tools.crop);
     const gone = await attempt(() => runParity({ dir: join(root, 'stardust'), slug: 'home', preview: previewOf(root), reskinPage: smallPage(), widths: [1440], tools: stub.tools }));
     assert.ok(gone.error instanceof UsageError && /crop-compare\.mjs/.test(gone.error.message), String(gone.error));
     assert.deepEqual(stub.calls(), [], 'nothing was captured');
-    assert.ok(!existsSync(join(out, 'parity.json')) && !existsSync(join(out, 'parity')) && !existsSync(join(out, 'design.json')), 'no stale record, artifact or design');
+    assert.ok(!existsSync(join(out, 'parity.json')) && !existsSync(join(out, 'parity')) && !existsSync(join(out, 'sizing.json')), 'no stale record, artifact or sizing model');
     const noUrl = await attempt(() => runParity({ dir: join(root, 'stardust'), slug: 'home', preview: {}, reskinPage: smallPage(), tools: stub.tools }));
     assert.ok(noUrl.error instanceof UsageError && /has no url/.test(noUrl.error.message), String(noUrl.error));
     const noPage = await attempt(() => runParity({ dir: join(root, 'stardust'), slug: 'home', preview: previewOf(root), reskinPage: join(scratch, 'no-such-page.html'), tools: stub.tools }));
@@ -715,8 +715,8 @@ if (playwrightOk) {
       assert.equal(pick(rows, 'pixel', 1440).value, '0.00%');
       assert.equal(pick(rows, 'height', 1440).value.startsWith('Δh 0px (0.0% of '), true, pick(rows, 'height', 1440).value);
       for (const row of rows) if (row.artifact) assert.ok(existsSync(join(root, row.artifact)), `${row.check} @${row.width}: ${row.artifact}`);
-      assert.ok(existsSync(join(outOf(root), 'design.json')), 'cap-probe\'s design file');
-      assert.equal(readJson(join(outOf(root), 'design.json')).extensions.breakpoints.probeWidth >= 2560, true);
+      assert.ok(existsSync(join(outOf(root), 'sizing.json')), 'cap-probe\'s sizing file');
+      assert.equal(readJson(join(outOf(root), 'sizing.json')).probeWidth >= 2560, true);
       assert.ok(server.requests.some((q) => q.path === '/ns/home'), 'the preview was asked for');
     } finally { await server.close(); }
   });

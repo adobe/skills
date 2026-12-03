@@ -15,7 +15,7 @@
       "name": "stardust",
       "source": "./plugins/stardust",
       "description": "Redesign an existing website to make it better. Higher-level guided flow on top of impeccable.",
-      "version": "0.50.1",
+      "version": "0.55.0",
       "category": "design",
       "keywords": [
         "design",
@@ -62,7 +62,7 @@
       "name": "aem-cloud-service",
       "source": "./plugins/aem/cloud-service",
       "description": "All AEM as a Cloud Service skills: component development, Dispatcher config authoring and hardening, workflow design and debugging, code assessment and migration from legacy AEM, content distribution, and Rapid Development Environment (RDE) support.",
-      "version": "1.4.5",
+      "version": "1.4.6",
       "category": "aem",
       "keywords": [
         "adobe",
@@ -88,7 +88,7 @@
       "name": "aem-6-5-lts",
       "source": "./plugins/aem/6.5-lts",
       "description": "All AEM 6.5 LTS and AMS skills: Dispatcher config authoring and hardening, workflow design and debugging, replication agent configuration, content activation, programmatic Replication API, lifecycle orchestration, and troubleshooting, and project bootstrap.",
-      "version": "1.0.0",
+      "version": "1.0.2",
       "category": "aem",
       "keywords": [
         "adobe",
@@ -138,7 +138,7 @@
       "name": "app-builder",
       "source": "./plugins/app-builder",
       "description": "Development, customization, testing, and deployment skills for Adobe App Builder projects, including the Workfront UI-extension suite (appbuilder-workfront)",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "aem-eds-content-ops",
@@ -151,7 +151,7 @@
       "source": "./plugins/aem/edge-delivery-services-personalization",
       "category": "aem",
       "description": "Section-based personalization for AEM Edge Delivery Services (DA) pages: rules, a decision API, an A/B split or Adobe Target pick the EDS fragment a section shows, with the authored content as default; client runtime plus an optional Cloudflare edge worker.",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "name": "adobe-analytics",
@@ -177,7 +177,7 @@
       "name": "adobe-cja",
       "source": "./plugins/adobe-cja",
       "description": "Practitioner skills for Adobe Customer Journey Analytics via the CJA MCP server",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "category": "analytics",
       "keywords": [
         "adobe",

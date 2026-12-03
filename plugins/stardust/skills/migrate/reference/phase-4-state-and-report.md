@@ -63,5 +63,5 @@ Next:
   - Audit:     $impeccable critique stardust/migrated/
   - Deploy:    cd stardust/migrated && zip -r ../site.zip .
                upload the zip to any static host that serves at the host root
-  - Refine:    edit DESIGN.md or canon files, then re-run $stardust migrate
+  - Refine:    edit design/ or canon files, then re-run $stardust migrate
 ```

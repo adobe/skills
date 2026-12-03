@@ -8,7 +8,7 @@
 //   ai-readability      deploy's ai-readability.mjs on the preview's origin and path, --min 98: the page's code score, read
 //                       from the --json report
 //   qa-gate             deploy's qa-gate.mjs on the preview with the page's section schema (<dir>/eds-schema/<slug>.json,
-//                       deploy Step 2b) and the sizing model parity's cap-probe captured (<deployed>/design.json); run on
+//                       deploy Step 2b) and the sizing model parity's cap-probe captured (<deployed>/sizing.json); run on
 //                       the inputs there are, and a missing one makes the row a FAIL ("incomplete: ..."), never a pass;
 //                       with the Figma leg's join (figma-preview/join.json) repeat groups are matched to blocks by slot
 //   block css           the project's blocks/<name>/<name>.css (header and footer left out) read by block-css.mjs: no
@@ -204,11 +204,11 @@ async function readabilityRow({ preview, out, tools, env }) {
 
 // qa-gate runs on whatever inputs there are (its schema-free checks need neither). An input it is meant to read that is missing
 // makes the row a FAIL naming the step that writes it: the preview is not accepted on a partial run, and the fix is a step to run.
-async function qaRow({ preview, schema, design, join: joined, out, tools, env }) {
+async function qaRow({ preview, schema, sizing, join: joined, out, tools, env }) {
   const missing = [];
   const flags = [];
   if (existsSync(schema)) flags.push('--schema', schema); else missing.push(`no eds-schema/${basename(schema)} (run deploy Step 2b)`);
-  if (existsSync(design)) flags.push('--design', design); else missing.push('no design.json (run deployed-gate parity first)');
+  if (existsSync(sizing)) flags.push('--sizing', sizing); else { flags.push('--no-cap'); missing.push('no sizing.json (run deployed-gate parity first)'); }
   if (existsSync(joined)) flags.push('--join', joined);
   const incomplete = missing.length ? `incomplete: ${missing.join('; ')}` : null;
   const r = await callTool('qa-gate', tools.qa, [preview.url, ...flags], env);
@@ -251,7 +251,7 @@ export async function runInherited({ dir, slug, preview, tools = null, env = pro
     tools: instruments,
     env: childEnv(env),
     schema: join(dir, 'eds-schema', `${slug}.json`),
-    design: join(deployed, 'design.json'),
+    sizing: join(deployed, 'sizing.json'),
     join: join(workDir(dir, slug, 'preview'), 'join.json'),
     root: dirname(resolve(dir)),
     h1Want: sourceH1Count(join(dir, 'reskin', 'content-model', slug, 'content-model.json')),

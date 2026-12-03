@@ -138,9 +138,9 @@ export function curate({ foundation, moduleCandidates, rules, manifest, screensh
     '',
   ].join('\n');
 
-  const { designJson, designMd } = buildDesign({ foundation, moduleCandidates, rules, manifest, donorTokens, dir });
+  const { tokens: designTokens, context, designMd } = buildDesign({ foundation, moduleCandidates, rules, manifest, donorTokens, dir });
   const brandExtraction = buildBrandExtraction({ foundation, moduleCandidates, rules, resolvedModules: r.modules, manifest, donorTokens, donorUrl, dir });
-  return { donorTokens, donorModulesMd, designJson, designMd, brandExtraction };
+  return { donorTokens, donorModulesMd, designTokens, context, designMd, brandExtraction };
 }
 
 const withoutMeta = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_')));
@@ -175,8 +175,9 @@ export function runCurate({ dir = 'stardust' } = {}) {
   const files = [
     ['reskin/donor-tokens.json', result.donorTokens],
     ['reskin/donor-modules.md', result.donorModulesMd],
-    ['canon-source/DESIGN.json', result.designJson],
-    ['canon-source/DESIGN.md', result.designMd],
+    ['canon-source/design/DESIGN.md', result.designMd],
+    ['canon-source/design/tokens/tokens.json', result.designTokens],
+    ['canon-source/design/context.json', result.context],
     ['canon-source/_brand-extraction.json', result.brandExtraction],
   ];
   for (const [rel, body] of files) {

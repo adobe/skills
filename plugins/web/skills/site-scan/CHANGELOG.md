@@ -1,3 +1,10 @@
+# [2.1.0](https://github.com/adobe/skills/compare/site-scan-v2.0.0...site-scan-v2.1.0) (2026-12-02)
+
+
+### Features
+
+* **web:** mark path-only site scan language tags ([#832](https://github.com/adobe/skills/issues/832)) ([309709f](https://github.com/adobe/skills/commit/309709f6ae75ab861c83ab491e82b2d953aa5a5c))
+
 # [2.0.0](https://github.com/adobe/skills/compare/site-scan-v1.1.0...site-scan-v2.0.0) (2026-11-24)
 
 

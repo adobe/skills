@@ -9,17 +9,19 @@
  * decoration contract in one run.
  *
  *   node skills/deploy/scripts/qa-gate.mjs http://localhost:3000/stardust/.work/harness/page.html \
- *        --schema stardust/eds-schema/<page>.json [--design DESIGN.json] [--maxw <px>] [--full-bleed hero,band]
+ *        --schema stardust/eds-schema/<page>.json [--join <join.json>] [--sizing <file> | --no-cap] [--maxw <px>] [--full-bleed hero,band]
  *
- *   --design <file>  DESIGN.json whose extensions.breakpoints carry the measured sizing model
- *                    (cap-probe.mjs --write-design): probeWidth sets the wide pass's viewport,
- *                    containerMaxWidth is the cap asserted there and the --maxw default.
- *                    Default: ./DESIGN.json when it exists. The URL may be the harness or the
- *                    published origin — the cap assert is the same on both.
+ *   --sizing <file>  the measured sizing model (default stardust/replica/sizing.json, written by
+ *                    cap-probe.mjs --write-sizing): probeWidth sets the wide pass's viewport,
+ *                    containerMaxWidth is the cap asserted there and the --maxw default (1340 when
+ *                    fluid). No model is a setup error (exit 2), never a silent default. The URL
+ *                    may be the harness or the published origin — the cap assert is the same on both.
+ *   --no-cap         a prototype with no captured source: no model is read, the wide width is
+ *                    derived from the build and the outer cap is not asserted (one WARN line).
  *
  * Writes: nothing — PASS/WARN/FAIL lines go to stdout.
  *
- * Exit 2: usage, or a setup error (browser.mjs or playwright missing).
+ * Exit 2: usage, or a setup error (browser.mjs, playwright, cap-probe.mjs or the sizing model missing).
  * Asserts (FAIL → exit 1):
  *   - the runtime booted: body.appear present (a blank render = harness bug, #40)
  *   - exactly one <h1>, no heading nested inside it (#35/#55)
@@ -34,9 +36,9 @@
  *     --join <join.json> (figma-gate's join on the preview: { sections: [{ slot, index }] })
  *     matches a schema section that carries a slot to the block in its joined
  *     main > div instead: a section holding no block no longer shifts the rest.
- *   - wide pass at the DERIVED width (#13 → #124): the viewport is DESIGN.json's probeWidth
+ *   - wide pass at the DERIVED width (#13 → #124): the viewport is the sizing model's probeWidth
  *     (max(2560, largest captured cap × 1.25) — never a fixed 1600/1920: a probe at a cap's
- *     own width cannot see the cap; 2560 without a DESIGN.json). It asserts the OUTER cap
+ *     own width cannot see the cap). It asserts the OUTER cap
  *     through the shared ../../replica/scripts/cap-probe.mjs (probePage): the page's content
  *     cap (main / section scaffold) must hold within ±20 px of containerMaxWidth — FAIL names
  *     the scaffold rule (recorded: a build declared --container-max and never applied it,
@@ -121,22 +123,35 @@ async function main() {
     console.error('qa-gate: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
     process.exit(2);
   }
-  const { openBrowser, newPage, goto } = await import(BROWSER.href);
+  const { openBrowser, newPage, goto, loadPlaywright } = await import(BROWSER.href);
+  // playwright first: a missing browser is the first setup error to name (then the sizing model).
+  if (!process.argv.slice(2).includes('--help')) await loadPlaywright().catch((e) => { console.error(`qa-gate: ${e.message}`); process.exit(2); });
 
   const args = process.argv.slice(2);
   const url = args.find((a) => !a.startsWith('--'));
   const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
   const schemaPath = opt('schema', null);
-  // The sizing model lives in DESIGN.json (cap-probe.mjs --write-design); the probe itself is the
-  // replica skill's cap-probe.mjs — plugin tree or the documented project copy (stardust/scripts/).
-  const designPath = opt('design', fs.existsSync('DESIGN.json') ? 'DESIGN.json' : null);
+  // The sizing model is stardust/replica/sizing.json (lib/sizing.mjs; cap-probe.mjs --write-sizing writes it); the
+  // probe itself is the replica skill's cap-probe.mjs — plugin tree or the documented project copy (stardust/scripts/).
+  if (args.includes('--design')) { console.error('qa-gate: --design is gone: the sizing model moved out of DESIGN.json to stardust/replica/sizing.json — use --sizing <file> (or --no-cap for a prototype with no captured source)'); process.exit(2); }
+  if (!url) { console.error('usage: qa-gate.mjs <harnessURL> [--schema <eds-schema.json>] [--join <join.json>] [--sizing <file> | --no-cap] [--maxw <px>] [--full-bleed hero,band]'); process.exit(2); }
+  const noCap = args.includes('--no-cap');
   const HERE = new URL('.', import.meta.url);
+  const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, HERE)).find((u) => fs.existsSync(u));
+  if (!CONTRACTS) { console.error('qa-gate: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(2); }
+  const { SIZING_FILE, SizingError, readSizing } = await import(CONTRACTS.href);
+  let sizing = null;
+  if (!noCap) {
+    try { sizing = readSizing(opt('sizing', SIZING_FILE), { need: ['probeWidth', 'containerMaxWidth'] }); } catch (e) {
+      if (!(e instanceof SizingError)) throw e;
+      console.error(`qa-gate: ${e.message}; or pass --no-cap for a prototype with no captured source`); process.exit(2);
+    }
+  }
   const capProbeUrl = ['../../replica/scripts/cap-probe.mjs', '../replica/cap-probe.mjs'].map((p) => new URL(p, HERE)).find((u) => fs.existsSync(u));
-  const capProbe = capProbeUrl ? await import(capProbeUrl.href) : null;
-  const sizing = capProbe && designPath ? capProbe.readDesignSizing(designPath) : null;
+  if (!capProbeUrl) { console.error('qa-gate: cap-probe.mjs not found beside this script (../../replica/scripts/ or ../replica/) — copy the replica scripts dir; the wide pass asserts the outer cap through it (#124)'); process.exit(2); }
+  const capProbe = await import(capProbeUrl.href);
   const maxw = Number(opt('maxw', sizing && sizing.containerMaxWidth ? sizing.containerMaxWidth : 1340));
   const fullBleed = (opt('full-bleed', '') || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (!url) { console.error('usage: qa-gate.mjs <harnessURL> [--schema <eds-schema.json>] [--join <join.json>] [--design DESIGN.json] [--maxw <px>] [--full-bleed hero,band]'); process.exit(2); }
   const schema = schemaPath ? JSON.parse(fs.readFileSync(schemaPath, 'utf8')) : null;
   const joinPath = opt('join', null);
   const join = joinPath ? JSON.parse(fs.readFileSync(joinPath, 'utf8')) : null;
@@ -248,18 +263,14 @@ async function main() {
 
   // wide pass at the derived width (#13 → #124): the outer cap first, through the shared probe, then the
   // per-block boxes at the same viewport.
-  let wideW = (sizing && sizing.probeWidth) || 2560;
-  if (capProbe) {
-    const model = await capProbe.probePage(page, { rootSel: 'main', probeWidth: (sizing && sizing.probeWidth) || null });
+  let wideW;
+  {
+    const model = await capProbe.probePage(page, { rootSel: 'main', probeWidth: sizing ? sizing.probeWidth : null });
     wideW = model.probeWidth;
     const got = model.contentMaxWidth;
-    if (!sizing) warns.push(`wide-${wideW}: no DESIGN.json sizing model (${designPath || '--design'}) — the outer cap is not asserted; run cap-probe.mjs --write-design (#124). Build content cap: ${got === null ? 'none (fluid)' : `${got}px`}`);
-    else if (sizing.containerMaxWidth === null) check(got === null, `no content cap at ${wideW} (DESIGN.json containerMaxWidth null — live is fluid, #124)`, got === null ? '' : `build caps content at ${got}px (${model.contentFrom}) — remove the scaffold cap`);
-    else check(got !== null && Math.abs(got - sizing.containerMaxWidth) <= 20, `content cap ${sizing.containerMaxWidth}px holds at ${wideW} (#124)`, got === null ? `content runs ${model.root.w2}px wide — apply the cap on the section scaffold (main { max-width } for a shell/content cap, main > .section > div { max-width } for a module cap; deploy Step 3)` : `build cap ${got}px (${model.contentFrom}) vs DESIGN.json ${sizing.containerMaxWidth}px`);
-  } else {
-    warns.push(`wide-${wideW}: cap-probe.mjs not found beside this script (../../replica/scripts/ or ../replica/) — the outer cap is not asserted (#124); copy the replica scripts dir`);
-    await page.setViewportSize({ width: wideW, height: 900 });
-    await page.waitForTimeout(600);
+    if (!sizing) warns.push(`wide-${wideW}: --no-cap — the outer cap is not asserted (#124). Build content cap: ${got === null ? 'none (fluid)' : `${got}px`}`);
+    else if (sizing.containerMaxWidth === null) check(got === null, `no content cap at ${wideW} (sizing containerMaxWidth null — live is fluid, #124)`, got === null ? '' : `build caps content at ${got}px (${model.contentFrom}) — remove the scaffold cap`);
+    else check(got !== null && Math.abs(got - sizing.containerMaxWidth) <= 20, `content cap ${sizing.containerMaxWidth}px holds at ${wideW} (#124)`, got === null ? `content runs ${model.root.w2}px wide — apply the cap on the section scaffold (main { max-width } for a shell/content cap, main > .section > div { max-width } for a module cap; deploy Step 3)` : `build cap ${got}px (${model.contentFrom}) vs sizing ${sizing.containerMaxWidth}px`);
   }
   const wide = await page.evaluate(() => [...document.querySelectorAll('[data-block-name]')].map((b) => {
     const inner = b.querySelector('.wrap, [class*="inner"], [class*="container"]') || b.firstElementChild;

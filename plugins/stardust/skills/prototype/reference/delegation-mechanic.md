@@ -9,10 +9,10 @@ heavy creative lift is delegated to `$impeccable craft`, and (when
 needed) the structural plan to `$impeccable shape`. Spelling out the
 mechanic matters because the carve-out documented in
 `skills/stardust/reference/artifact-map.md` (where stardust authors
-`PRODUCT.md`, `DESIGN.md`, `DESIGN.json`, `current/PRODUCT.md`,
-`current/DESIGN.md` directly, treating impeccable's references as
-*format specs*, not runtime commands) is **load-bearing for those
-five files only**. It does NOT extend to:
+the `design/` folders' `PRODUCT.md` and `DESIGN.md` directly,
+treating impeccable's references as *format specs*, not runtime
+commands) is **load-bearing for those files only**. It does NOT
+extend to:
 
 - `stardust/prototypes/<slug>-proposed.html` — must be authored by
   `$impeccable craft`, not by stardust direct authoring.
@@ -62,11 +62,15 @@ authoring, and falling back silently ships unverified output.
 Stardust's job inside Phase 2 is therefore:
 
 - Compose the inputs craft needs (page content from
-  `current/pages/<slug>.json`, target spec from `DESIGN.md` /
-  `DESIGN.json`, hard constraints from `direction.md`, content
+  `current/pages/<slug>.json`, target spec from `<design>`,
+  direction decisions from its direction file,
+  hard constraints from `direction.md`, content
   sourcing rules from `reference/proposed-file-shell.md` § Content
   sourcing hierarchy).
-- Invoke craft through the skill-invocation tool.
+- Invoke craft through the skill-invocation tool. impeccable's context
+  loader reads `DESIGN.md` / `PRODUCT.md` only at the project root: for
+  variant `<id>` point the root links at
+  `stardust/candidates/<id>/design/` first (`ln -sfn`), one variant at a time.
 - Validate the result against the contract (`:root` block, data
   attributes, divergence audit, impeccable hard rules, content
   sourcing). If validation fails, refuse to write — never paper over

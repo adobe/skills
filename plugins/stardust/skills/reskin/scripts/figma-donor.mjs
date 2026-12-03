@@ -4,7 +4,7 @@
 //   capture  Figma REST → raw cache (.work/reskin/figma/) → canon-source/ foundation, role and module
 //            candidates, spec tables, frame screenshots and the crawl log. Network only here.
 //   curate   offline: foundation + reskin/curation-rules.json → reskin/donor-tokens.json,
-//            reskin/donor-modules.md and canon-source/DESIGN.{md,json} + _brand-extraction.json
+//            reskin/donor-modules.md and canon-source/design/ (DESIGN.md, tokens, context) + _brand-extraction.json
 //            (figma/rules.mjs documents the rules, figma/curate.mjs and figma/design.mjs the outputs).
 //   stamp    state.json designSource only, through the master skill's state.mjs (figma/stamp.mjs).
 // The token comes from FIGMA_TOKEN only (never a flag, never logged), sent as X-Figma-Token to the
@@ -68,13 +68,13 @@ curate   offline and deterministic: canon-source/foundation + module-candidates.
          suspect paths, recommended { curated, missing } and, when any, hollow: included modules
          whose frame holds only childless instances, warned on stderr), <dir>/reskin/donor-modules.md
          (the module vocabulary, one screenshot and node per row) and the descriptive design files
-         direct reads: <dir>/canon-source/DESIGN.json, DESIGN.md and _brand-extraction.json (prose
+         direct reads: <dir>/canon-source/design/ (DESIGN.md, tokens/tokens.json) and _brand-extraction.json (prose
          only from rules.design). Every rule problem is listed at once (exit 1). Re-run after any
          capture or rules change.
 stamp    sets <dir>/state.json designSource = { url, capturedAt, path: "<dir>/canon-source/" } and
          nothing else, through the master skill's state.mjs (beside the scripts: the plugin tree, or
          stardust/scripts/stardust/state.mjs in a project copy). Needs state.json (from
-         $stardust extract <content-url> --all) and canon-source/DESIGN.{md,json} (from curate); exit 2 otherwise.
+         $stardust extract <content-url> --all) and canon-source/design/ (from curate); exit 2 otherwise.
 --confidential  for a design that must not reach git: capture and curate first check, with
          git check-ignore, every path they would write or move (every foundation file, every
          screenshot, the cache files and the backup of a replaced capture once the file version is

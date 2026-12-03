@@ -8,7 +8,8 @@
 // contracts.mjs re-exports every lib export (no name lost to a clash).
 // The cross-implementation pins live in contracts-characterize.test.mjs; the project-copy layout in layout.test.mjs. Run: node <this file>.
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as paths from '../lib/paths.mjs';
@@ -18,6 +19,9 @@ import * as taxonomy from '../lib/taxonomy.mjs';
 import * as resolve from '../lib/resolve.mjs';
 import * as daToken from '../lib/da-token.mjs';
 import * as publish from '../lib/publish.mjs';
+import * as sizing from '../lib/sizing.mjs';
+import * as tokens from '../lib/tokens.mjs';
+import * as designFiles from '../lib/design-files.mjs';
 import * as contracts from '../contracts.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -25,14 +29,14 @@ const LIB = join(HERE, '..', 'lib');
 let failed = 0;
 const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
 
-check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs and da-token.mjs (read when called)', () => {
+check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs and design-files.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['da-token.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'publish.mjs', 'resolve.mjs', 'taxonomy.mjs']);
+  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'publish.mjs', 'resolve.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);
     assert.match(src.slice(0, 2500), /\bOwns?\b|\bowns\b|one copy/, `${f}: says what it owns`);
-    if (f !== 'resolve.mjs' && f !== 'da-token.mjs') assert.ok(!/from 'node:(fs|child_process)'/.test(src), `${f}: no I/O modules`);
+    if (!['resolve.mjs', 'da-token.mjs', 'sizing.mjs', 'tokens.mjs', 'design-files.mjs'].includes(f)) assert.ok(!/from 'node:(fs|child_process)'/.test(src), `${f}: no I/O modules`);
   }
 });
 
@@ -225,12 +229,43 @@ check('publish: under Figma a page also needs its own preview sanity PASS for th
   assert.equal(ok(l, state, 'sib', { codeStamp: 'c1', previewPending: true }).ok, false, 'previewPending never skips the local gate');
 });
 
+// ---- sizing.mjs ------------------------------------------------------------------------------------------------------
+check('sizing: readSizing parses the model, a missing file / bad JSON / missing needed key is a SizingError naming the capture', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sizing-'));
+  const f = join(dir, 'sizing.json');
+  assert.throws(() => sizing.readSizing(f), (e) => e instanceof sizing.SizingError && /no sizing model at .*--write-sizing --sizing /.test(e.message));
+  assert.match(sizing.sizingFix(), /--write-sizing first \(it writes stardust\/replica\/sizing\.json\)$/);
+  writeFileSync(f, '{bad'); assert.throws(() => sizing.readSizing(f), /not valid JSON/);
+  writeFileSync(f, '[]'); assert.throws(() => sizing.readSizing(f), /not a JSON object/);
+  writeFileSync(f, JSON.stringify({ target: [600, 900] }));
+  assert.throws(() => sizing.readSizing(f), /has no probeWidth/);
+  assert.deepEqual(sizing.readSizing(f, { need: [] }).target, [600, 900]);
+  writeFileSync(f, JSON.stringify({ probeWidth: 2560 }));
+  assert.throws(() => sizing.readSizing(f, { need: ['probeWidth', 'containerMaxWidth'] }), /has no containerMaxWidth/);
+  writeFileSync(f, JSON.stringify({ probeWidth: 3000, containerMaxWidth: '1600px' }));
+  const r = sizing.readSizing(f);
+  assert.equal(r.probeWidth, 3000); assert.equal(r.containerMaxWidth, 1600); assert.equal(r.target, null);
+  writeFileSync(f, JSON.stringify({ probeWidth: 2560, containerMaxWidth: null }));
+  assert.equal(sizing.readSizing(f, { need: ['probeWidth', 'containerMaxWidth'] }).containerMaxWidth, null);
+  rmSync(dir, { recursive: true, force: true });
+});
+check('sizing: mergeSizing replaces the measured keys, keeps target and unknown keys, writes a fresh object when there is no file', () => {
+  const agg = { containerMaxWidth: '1600px', probeWidth: 2560, shellMaxWidth: 1920, caps: [{ kind: 'content', px: 1600, via: 'max-width', selector: 'main', pages: 2, extra: 1 }], modules: [], register: [] };
+  const out = JSON.parse(sizing.mergeSizing(JSON.stringify({ target: [600], probeWidth: 1, note: 'x' }), agg, { writtenBy: 't' }));
+  assert.deepEqual(out.target, [600]); assert.equal(out.note, 'x'); assert.equal(out.probeWidth, 2560); assert.equal(out.shellMaxWidth, '1920px');
+  assert.deepEqual(out.caps, [{ kind: 'content', px: 1600, via: 'max-width', selector: 'main', pages: 2 }]);
+  assert.deepEqual(out.capRegister, []); assert.deepEqual(out.capProvenance, { writtenBy: 't' });
+  assert.deepEqual(Object.keys(JSON.parse(sizing.mergeSizing(null, { ...agg, shellMaxWidth: null }, {}))), sizing.SIZING_MODEL_KEYS);
+  // An array (impeccable's breakpoints form) is never merged into: the model would be lost on stringify.
+  assert.throws(() => sizing.mergeSizing('[]', agg, {}), /not a JSON object/);
+});
+
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {
-  const all = [paths, names, kinds, taxonomy, resolve, daToken, publish].flatMap((m) => Object.keys(m));
+  const all = [paths, names, kinds, taxonomy, resolve, daToken, publish, sizing, tokens, designFiles].flatMap((m) => Object.keys(m));
   assert.equal(new Set(all).size, all.length, 'two lib files export the same name');
   assert.deepEqual(Object.keys(contracts).sort(), [...all].sort());
-  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, publish]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
+  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, publish, sizing, tokens, designFiles]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
 });
 
 console.log(`\n${failed ? `${failed} check(s) failed` : 'all checks passed'}`);

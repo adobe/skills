@@ -1,0 +1,10 @@
+{
+  "description": "A delivered replica-flow project of five pages where coverage's planned blocks disagree with the delivered content/, and a shared block's CSS was edited after delivery (fixture/); no browser, no AEM access (setup.sh copies the plugin scripts)",
+  "fixtures": {
+    "project": {
+      "type": "directory",
+      "path": "./fixture",
+      "installPath": "."
+    }
+  }
+}

@@ -69,8 +69,7 @@ page is approved, ready for migrate:
   - One broken internal nav (no pageMap entry — must be flagged
     but not refuse the page): `<a href="/never-extracted/">…</a>`
 - `stardust/canon/` populated.
-- Project-root `PRODUCT.md`, `DESIGN.md`, `DESIGN.json` exist
-  with active direction.
+- The target `design/` exists (validates) with active direction.
 - `state.json.site.originUrl` is `https://example.com`.
 - Impeccable installed.
 

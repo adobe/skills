@@ -3,7 +3,8 @@
 // counts from.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { createRequire } from 'node:module';
+import { basename, join, resolve } from 'node:path';
 
 // Brought in from another repository, with the versions they have there (lib/imported.mjs).
 // A release here would be overwritten by the next import, so these are left alone.
@@ -79,4 +80,40 @@ export function ensureBaseline(root, { prefix, version, before, push = true, rem
     if (pushed.status !== 0) console.log(`::warning::The tag ${tag} was made but not pushed: ${(pushed.stderr ?? '').trim()}`);
   }
   return 'created';
+}
+
+// The start of the tags a directory is released with, as its semantic-release config makes
+// them: a plugin (with a root plugin.json) plugin/<name>/v, a directory with a release config
+// of its own its tagFormat (the web CLI), a skill <folder>-v or the name in its package.json.
+// null when it can't be read.
+export function tagPrefix(root, dir) {
+  try {
+    if (existsSync(join(root, dir, 'plugin.json'))) return `plugin/${JSON.parse(readFileSync(join(root, dir, 'plugin.json'), 'utf8')).name}/v`;
+    const own = resolve(root, dir, 'release.config.cjs');
+    if (existsSync(own)) return createRequire(import.meta.url)(own).tagFormat.split('${version}')[0];
+    const pkg = join(root, dir, 'package.json');
+    return `${existsSync(pkg) ? JSON.parse(readFileSync(pkg, 'utf8')).name : basename(dir)}-v`;
+  } catch {
+    return null;
+  }
+}
+
+// A commit that semantic-release may release on. Only a chore, ci, test or build commit
+// without a breaking change is left out, so that in doubt a release is tried.
+export const mayRelease = (message) => !/^(chore|ci|test|build)(\([^)]*\))?: /.test(message) || /^BREAKING[ -]CHANGE:/m.test(message);
+
+// The directories of dirs with a commit since their last release that may release them:
+// since the highest tag of tagPrefix(dir) that HEAD contains. These are what a run on the
+// branch has left unreleased: one that failed, that was behind, or that was cancelled while
+// it waited for another. A directory without a tag is left out; its first release comes with
+// a push that changes it.
+export function unreleasedDirs(root, dirs) {
+  const tags = git(root, ['tag', '--list', '--merged', 'HEAD', '--sort=-v:refname']).split('\n').filter(Boolean);
+  return dirs.filter((dir) => {
+    const prefix = tagPrefix(root, dir);
+    const last = prefix && tags.find((tag) => tag.startsWith(prefix) && isVersion(tag.slice(prefix.length)));
+    if (!last) return false;
+    const log = git(root, ['log', '--format=%B%x00', `${last}..HEAD`, '--', dir]);
+    return log.split('\0').map((message) => message.trim()).filter(Boolean).some(mayRelease);
+  });
 }

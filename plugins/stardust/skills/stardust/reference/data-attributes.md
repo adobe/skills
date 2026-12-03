@@ -12,7 +12,7 @@ of stardust on the same site.
 Three reasons:
 
 1. **Migration round-trips.** When `migrate` re-renders a page from
-   the current state against an updated DESIGN.md, it needs to map
+   the current state against an updated design, it needs to map
    sections of the old structure to sections of the new structure. The
    data attributes provide stable identity across renders without
    relying on class names (which change with the design).
@@ -93,13 +93,13 @@ HTML mechanically rather than re-deriving structure.
 ### Module-instance
 
 - **`data-module`** — module identifier matching an entry in
-  `DESIGN.json.extensions.modules[]`. Lives on the module's root
+  `stardust/migration.json#modules[]`. Lives on the module's root
   element. Examples: `"hotline-211"`, `"donate-band"`,
   `"story-card"`.
 
 - **`data-widget="<path>/<name>"`** — an EDS widget
   (`widgets/<path>/<name>.html|.css|.js`, code only, no authored
-  content), matching `DESIGN.json.extensions.widgets[]`. Widget when
+  content), matching `stardust/migration.json#widgets[]`. Widget when
   the section carries no authored content — configuration only, or
   everything arrives from code, index, API or user input; block when
   authors fill rows. The mount is a link alone in its paragraph,
@@ -280,7 +280,7 @@ not here, because motion attributes:
    carry **only** the structural attributes documented above.
 3. Are register-scoped — which attributes appear in a given
    prototype depends on the register selected in
-   `DESIGN.json.extensions.motion.register`.
+   `stardust/direction.json#motion.register`.
 
 A page can carry both vocabularies simultaneously without
 conflict:
