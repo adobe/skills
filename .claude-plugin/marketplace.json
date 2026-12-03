@@ -218,12 +218,14 @@
     {
       "name": "commerce-app-management",
       "source": "./plugins/commerce/app-management",
-      "description": "Skills for Adobe Commerce App Management — scaffold and configure Commerce apps using the aio-commerce-sdk."
+      "description": "Skills for Adobe Commerce App Management — scaffold and configure Commerce apps using the aio-commerce-sdk.",
+      "version": "1.7.0"
     },
     {
       "name": "commerce-app-migration",
       "source": "./plugins/commerce/app-migration",
-      "description": "Migrate an Adobe Commerce App Builder project from the Integration Starter Kit or Checkout Starter Kit to the new App Management approach."
+      "description": "Migrate an Adobe Commerce App Builder project from the Integration Starter Kit or Checkout Starter Kit to the new App Management approach.",
+      "version": "1.4.1"
     },
     {
       "name": "commerce-app-review",
