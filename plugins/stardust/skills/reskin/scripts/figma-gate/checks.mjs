@@ -306,7 +306,7 @@ export function rowsOf(rootBox, skip = []) {
   const rows = [];
   const walk = (box) => {
     if (skip.includes(box.id)) return;
-    const items = box.layout?.mode === 'HORIZONTAL' ? box.children.filter(holdsText) : [];
+    const items = box.layout?.mode === 'HORIZONTAL' ? box.children.filter((c) => !skip.includes(c.id) && holdsText(c)) : [];
     if (items.length >= 2) rows.push({ row: box, items });
     box.children.forEach(walk);
   };
@@ -533,7 +533,7 @@ export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAI
           const itemOf = (id) => items.findIndex((it) => findBox(it, id));
           const held = geometry.some((e) => e.measure === 'gapX' && String(e.width) === w && Array.isArray(e.nodes) && e.nodes.length === 2
             && itemOf(e.nodes[0]) >= 0 && itemOf(e.nodes[1]) >= 0 && itemOf(e.nodes[0]) !== itemOf(e.nodes[1]));
-          if (!held) problems.push(`${slot} @${w}: row ${row.id} (${row.name}) sets ${items.length} items side by side in Figma and has no gapX entry between two of them: add { "measure": "gapX", "nodes": [a, b] } on two of ${items.map((it) => it.id).join(', ')} (a page that stacks them fails)`);
+          if (!held) problems.push(`${slot} @${w}: row ${row.id} (${row.name}) sets ${items.length} items side by side in Figma and has no gapX entry between two of them: add { "measure": "gapX", "nodes": [a, b] } on two of ${items.map((it) => it.id).join(', ')} (a page that stacks them fails), or, when the source has fewer items than Figma, list each item it does not fill in absent (one item left: no gap to measure)`);
         }
       }
     }

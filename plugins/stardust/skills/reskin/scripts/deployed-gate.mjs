@@ -15,8 +15,10 @@
 //            clip-probe, content-presence). Blocking and never waivable.
 //   inherited  A5: deploy's delivered-page gates on the preview: the .plain.html asserts, ai-readability, qa-gate; the
 //            pre-delivery gates are recorded as run by deploy. Blocking.
-//   all      The whole leg in one run: content, tokens, parity, sanity, inherited in this process, then figma-gate
-//            all --target preview as a child process when the page has a figma-checks file. One verdict line per
+//   all      The whole leg in one run: content, tokens, parity, sanity in this process, then figma-gate all --target
+//            preview as a child process when the page has a figma-checks file, then inherited (its qa-gate reads the
+//            join figma-gate just wrote, so a section added or dropped since the last run is not paired by an old
+//            join). One verdict line per
 //            step, and summary.json with the ledger fragment for pages.<slug>.gates.deployed.
 //   stamp    Whether summary.json's codeStamp still matches the project's code: current, or stale (re-run the leg).
 // Writes go only under <dir>/.work/reskin/gates/<slug>/deployed/ (and, for the figma-gate child, its own figma-preview/).
@@ -214,9 +216,10 @@ inherited  A5. Deploy's own delivered-page gates, run on the preview. Reads prev
          ({ verdict, rows: [{ check, value, bar, status, detail? }] }) and inherited/ (ai-readability.json,
          qa-gate.txt) beside preview.json. Exit 1 on a FAIL row, 3 on a bot challenge, 124 on a row in error (the
          rows measured stay in inherited.json).
-all      The whole leg: content, tokens, parity, sanity and inherited in turn, each as above and in this process,
-         then figma-gate.mjs all --target preview as a child process (the one beside this script) when
-         <dir>/reskin/figma-checks/<slug>.json exists, else "ADVISORY figma not run: no figma checks". Reads
+all      The whole leg: content, tokens, parity and sanity in turn, each as above and in this process, then
+         figma-gate.mjs all --target preview as a child process (the one beside this script) when
+         <dir>/reskin/figma-checks/<slug>.json exists, else "ADVISORY figma not run: no figma checks", then
+         inherited, whose qa-gate reads the join.json that figma-gate wrote on this deploy. Reads
          preview.json once: no record, or one with problems, is exit 2, before any step starts; a skipped leg is one "ADVISORY <step> not
          run: skipped" line per step (figma included) and exit 0. First it deletes the previous content.json,
          tokens.json, parity.json, nav-depth.json, sanity.json, inherited.json and summary.json, so a stale file never feeds the
@@ -231,7 +234,7 @@ all      The whole leg: content, tokens, parity, sanity and inherited in turn, e
          line is a stalled decoration ("<step> CRASH: stalled decoration: <what>", how figma-gate says a preview
          never decorated), which is FAIL figma as it is for the other steps, 1 FAIL, 0 PASS; an exit 0 or 1 that
          left no summary.json of the preview regime, or any other exit, is ERROR (exit 124).
-         Prints one verdict line per step, in the order content, tokens, parity, sanity, inherited, figma, each
+         Prints one verdict line per step, in the order content, tokens, parity, sanity, figma, inherited, each
          matching run-bg's default verdict filter, with the step's findings indented below it:
            PASS <step>            FAIL <step> <k/n, or the failing gates or steps>      ERROR (exit N) <step>: <why>
            FAIL <step>: stalled decoration: <what>      a gate that stalled on the preview's decoration
@@ -684,7 +687,8 @@ export async function runNavDepth({ dir, slug, preview, measure = measureNav }) 
 
 // ---- all: the whole leg in one run ---------------------------------------------------------------------------------------
 
-const ALL_STEPS = ['content', 'tokens', 'parity', 'sanity', 'inherited', 'figma'];
+// figma before inherited: qa-gate --join reads the join.json figma-gate writes, which must be this deploy's.
+const ALL_STEPS = ['content', 'tokens', 'parity', 'sanity', 'figma', 'inherited'];
 // Parity rows a frozen foundation owns (styles/, blocks/header/, blocks/footer/): their FAIL is a request, not a fix.
 const FOUNDATION_ROWS = new Set(['header crop', 'footer crop', 'nav-depth']);
 const FREEZE_FILE = join('stardust', 'rollout', 'foundation-freeze.json');

@@ -728,7 +728,7 @@ check('row floor: a HORIZONTAL auto-layout row of 2+ items that hold text needs 
   const run = (section, kids = [link('R:4', 'One'), link('R:5', 'Two'), link('R:6', 'Three')]) => validateChecks({ version: 1, page: 'home', sections: { s07: section } }, { join: { sections: [{ slot: 's07', module: 'M7', node: 'R:1' }] }, boxes: buildBoxes({ nodes: nodesOf(kids), roots: ['R:1', 'R:2'] }), tokens: {}, waiverBudget: 100 });
   const type = [{ id: 't1', selector: 'h2', node: 'R:2t' }, { id: 't2', selector: 'a', node: 'R:4t' }, { id: 't3', selector: '.button', node: 'R:9t' }];
   const width = { id: 'g1', selector: 'h2', node: 'R:2t', measure: 'width' };
-  const LINE = 's07 @1440: row R:3 (Links) sets 3 items side by side in Figma and has no gapX entry between two of them: add { "measure": "gapX", "nodes": [a, b] } on two of R:4, R:5, R:6 (a page that stacks them fails)';
+  const LINE = 's07 @1440: row R:3 (Links) sets 3 items side by side in Figma and has no gapX entry between two of them: add { "measure": "gapX", "nodes": [a, b] } on two of R:4, R:5, R:6 (a page that stacks them fails), or, when the source has fewer items than Figma, list each item it does not fill in absent (one item left: no gap to measure)';
   assert.deepEqual(run({ node: 'R:2', geometry: [width], type }).problems, [LINE]);
   for (const nodes of [['R:4', 'R:5'], ['R:4t', 'R:6t']]) {
     assert.deepEqual(run({ node: 'R:2', geometry: [width, { id: 'g2', selector: 'a', nodes, measure: 'gapX' }], type }).problems, [], nodes.join());
@@ -736,6 +736,10 @@ check('row floor: a HORIZONTAL auto-layout row of 2+ items that hold text needs 
   assert.deepEqual(run({ node: 'R:2', geometry: [width, { id: 'g2', selector: 'a', nodes: ['R:4', 'R:4t'], measure: 'gapX' }], type }).problems.filter((p) => p.startsWith('s07 @')), [LINE], 'two nodes in one item measure no gap between items');
   assert.deepEqual(run({ node: 'R:2', geometry: [width], type: type.filter((t) => t.id !== 't2'), waive: [{ node: 'R:3', why: 'decorative' }] }).problems, []);
   assert.deepEqual(run({ node: 'R:2', geometry: [width], type }, [link('R:4', 'One')]).problems, [], 'a row of one item is no row');
+  const one = run({ node: 'R:2', geometry: [width], type, absent: [{ node: 'R:5', why: 'the source has one card' }, { node: 'R:6', why: 'the source has one card' }] });
+  assert.deepEqual(one.problems, [], 'a source with one item: the unfilled items are absent, no gap to measure');
+  assert.equal(one.coverage.s07.absent, 2);
+  assert.deepEqual(run({ node: 'R:2', geometry: [width], type, absent: [{ node: 'R:6', why: 'the source has two cards' }] }).problems, [LINE.replace('3 items', '2 items').replace('R:4, R:5, R:6', 'R:4, R:5')], 'two items left still need their gap');
   assert.deepEqual(run({ node: 'R:2', skip: 'not on this page', geometry: [], type: [] }).problems, []);
 });
 

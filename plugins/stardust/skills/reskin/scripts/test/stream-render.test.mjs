@@ -374,6 +374,18 @@ check('mappingWarnings: a card (last image above a sub-heading and its text, und
   assert.match(w[0], /a card\? the source sets its last image above/); assert.match(w[0], /layout cards/);
   assert.equal(checkMapping(m, { models }).some((p) => /a card\?/.test(p)), false, 'a warning, never a --check problem');
 });
+check('checkMapping: a slot holding a source table must take the kit\'s table module', () => {
+  const eds = donorModulesEds('| # | Module | EDS block |\n|---|---|---|\n| M4 | Text | default content |\n| M6 | Cards | cards |\n| M15 | Table | table |\n');
+  const cell = (row, col) => ({ kind: 'paragraph', text: `r${row}c${col}`, cell: { table: 0, row, col } });
+  const models = { t: { sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Doses' }, cell(0, 0), cell(0, 1)] }, { slot: 's02', ordered: [{ kind: 'paragraph', text: 'Plain' }] }] } };
+  const m = (s01) => ({ pages: { t: { slots: { s01: { module: s01 }, s02: { module: 'M4' } } } } });
+  const table = (errs) => errs.filter((e) => /authors a table/.test(e));
+  assert.deepEqual(table(checkMapping(m('M4'), { models, eds })), ['pages.t.slots.s01.module: M4 is default content, but the source authors a table here — map it to the kit\'s table module (M15; mapping-brief.md § Content fit)']);
+  assert.match(table(checkMapping(m('M6'), { models, eds }))[0], /M6 is the cards block/);
+  assert.deepEqual(table(checkMapping(m('M15'), { models, eds })), []);
+  assert.deepEqual(table(checkMapping({ ...m('M9'), blocks: { M9: 'table' } }, { models, eds })), [], 'mapping.json blocks can name a table module');
+  assert.deepEqual(table(checkMapping(m('M4'), { models })), [], 'no donor-modules.md, no kit table to require');
+});
 check('split: the text starts level with the image, a closing button sits level with its bottom, the image goes first on mobile', () => {
   const { html } = one([{ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'right' }, { kind: 'paragraph', text: 'Copy' }], { layout: 'split' });
   assert.match(html, /\.layout-split \.panel \{ display: grid; grid-template-columns: var\(--split-columns, 1fr 1fr\); gap: [^;]+; align-items: start; \}/);

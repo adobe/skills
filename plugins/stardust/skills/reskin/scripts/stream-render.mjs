@@ -1073,10 +1073,12 @@ const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const annotation = (k) => k.startsWith('_') || k.startsWith('$');
 
 // Validates a parsed mapping.json. models: { <slug>: content model | null } (null/absent: slot ids not
-// checked); chromeModel: the chrome content model or null; slugs: pages that must be present.
+// checked); chromeModel: the chrome content model or null; slugs: pages that must be present; eds: the donor
+// modules' EDS blocks (donorModulesEds) or null — with it, a slot holding a source table must take a table module.
 // Returns ["<path>: <problem>", …]; empty when valid.
-export function checkMapping(mapping, { models = {}, chromeModel = null, slugs = [] } = {}) {
+export function checkMapping(mapping, { models = {}, chromeModel = null, slugs = [], eds = null } = {}) {
   const S = MAPPING_SCHEMA; const out = [];
+  const tableModules = eds ? [...new Set([...eds.keys(), ...Object.keys(isObj(mapping?.blocks) ? mapping.blocks : {})])].filter((id) => blockName(mapping, id, eds) === 'table') : [];
   const one = (v, allowed) => allowed.includes(v);
   const unknown = (o, allowed, at) => { for (const k of Object.keys(o)) if (!annotation(k) && !allowed.includes(k)) out.push(`${at}${k}: unknown key (allowed: ${allowed.join(', ')})`); };
   if (!isObj(mapping)) return ['(root): mapping.json must be a JSON object'];
@@ -1147,6 +1149,11 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       if (parts.includes('split') && splitIm && 'side' in splitIm && !splitIm.side) out.push(`${sat}: layout split, but the source's image is not beside its text (capture side) — keep its place: stack, or cards for a card`);
       // Text the source sets straight on its image (capture backdrop bare) keeps no panel box: overlay.
       if (parts.includes('media-band') && !parts.includes('overlay') && im?.backdrop === 'bare') out.push(`${sat}: layout media-band, but the source's text sits bare on its image (capture backdrop) — add overlay: media-band overlay`);
+      // A kit table wins for a source table (mapping-brief.md § Content fit): any other module puts it in a block that is not a table.
+      if (tableModules.length && typeof m.module === 'string' && sec?.ordered?.some((n) => n.cell) && !tableModules.includes(m.module)) {
+        const b = blockName(mapping, m.module, eds);
+        out.push(`${sat}.module: ${m.module} is ${b === null ? 'default content' : `the ${b} block`}, but the source authors a table here — map it to the kit's table module (${tableModules.join(', ')}; mapping-brief.md § Content fit)`);
+      }
       if (m.columns !== undefined && !(Number.isInteger(m.columns) && m.columns > 0)) out.push(`${sat}.columns: ${JSON.stringify(m.columns)} is not a positive integer`);
       if (m.inset !== undefined && !(typeof m.inset === 'string' && /^\d+(\.\d+)?(px|rem|%)$/.test(m.inset))) out.push(`${sat}.inset: ${JSON.stringify(m.inset)} is not a length (px | rem | %)`);
       if (m.split !== undefined && !(typeof m.split === 'string' && /^(\d+(\.\d+)?(px|fr|%) ?){2}$/.test(m.split.trim()))) out.push(`${sat}.split: ${JSON.stringify(m.split)} is not two column tracks (px | fr | %)`);
@@ -1333,6 +1340,8 @@ function readJsonFile(p, what) {
   if (!existsSync(p)) throw new SetupError(`missing ${what}: ${p}`);
   try { return JSON.parse(readFileSync(p, 'utf8')); } catch (e) { throw new SetupError(`${what} is not valid JSON: ${p} (${e.message})`); }
 }
+// The donor modules' EDS blocks (deploy Step 2), or null when donor-modules.md is not written yet.
+const edsOf = (dir) => { const md = join(dir, 'reskin', 'donor-modules.md'); return existsSync(md) ? donorModulesEds(readFileSync(md, 'utf8')) : null; };
 const optionalJson = (p) => { try { return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null; } catch { return null; } };
 
 // --check: validate mapping.json against the schema and the content models on disk. No render, no writes.
@@ -1351,7 +1360,7 @@ function checkCli(o, mappingFile, modelDir) {
   }
   const chromeDir = isObj(mapping?.chrome) && typeof mapping.chrome.model === 'string' ? mapping.chrome.model : null;
   const chromeModel = chromeDir ? optionalJson(join(chromeDir, 'content-model.json')) : null;
-  const problems = checkMapping(mapping, { models, chromeModel, slugs });
+  const problems = checkMapping(mapping, { models, chromeModel, slugs, eds: edsOf(o.dir) });
   if (chromeDir && !chromeModel) problems.push(`chrome.model: no content-model.json under ${chromeDir}`);
   if (unmodelled.length) console.error(`note: no content model under ${modelDir} for ${unmodelled.join(', ')} — their slot ids are not checked`);
   for (const p of problems) console.log(p);
@@ -1421,10 +1430,10 @@ function registerCli({ lib, state, file, type }, slug, out, dir) {
 
 // Render and --deploy-map refuse what --check refuses for <slug> (Phase 3: --check exits 0 first), so a
 // later mapping edit — a gate fix — cannot skip it. Other pages' problems do not block this one.
-function refusePage(mapping, slug, model, chromeModel, what) {
+function refusePage(mapping, slug, model, chromeModel, what, eds = null) {
   const models = model ? { [slug]: model } : {};
   const mine = (p) => !p.startsWith('pages.') || p.startsWith(`pages.${slug}.`) || p.startsWith(`pages.${slug}:`);
-  const problems = checkMapping(mapping, { models, chromeModel }).filter(mine);
+  const problems = checkMapping(mapping, { models, chromeModel, eds }).filter(mine);
   for (const w of mappingWarnings(mapping, { models })) console.error(`warning: ${w}`);
   for (const p of problems) console.error(p);
   if (problems.length) console.error(`stream-render: ${problems.length} mapping.json problem(s) for ${slug} (as --check) — nothing ${what}`);
@@ -1444,11 +1453,10 @@ async function main(argv) {
   if (!slug) { console.error(HELP); return 2; }
   if (o.pos.length > 1) throw new SetupError(`one <slug> per ${o['deploy-map'] ? '--deploy-map' : 'render'} (got ${o.pos.join(', ')})`);
   if (o['deploy-map']) {
-    const modulesMd = join(dir, 'reskin', 'donor-modules.md');
-    const eds = existsSync(modulesMd) ? donorModulesEds(readFileSync(modulesMd, 'utf8')) : null;
+    const eds = edsOf(dir);
     const mapping = readJsonFile(mappingFile, 'mapping.json');
     const model = optionalJson(join(modelDir, slug, 'content-model.json'));
-    if (refusePage(mapping, slug, model, null, 'printed')) return 1;
+    if (refusePage(mapping, slug, model, null, 'printed', eds)) return 1;
     const dm = deployMap(mapping, slug, model, eds);
     console.log(dm.args);
     for (const b of dm.blocks) console.error(`${b.block} (${b.modules.map((m) => (b.variants[m] ? `${m}: ${b.variants[m]}` : m)).join(', ')}): ${b.slots.join(', ')}`);
@@ -1464,7 +1472,7 @@ async function main(argv) {
   const chromeModel = mapping.chrome?.model ? readJson(join(mapping.chrome.model, 'content-model.json'), 'chrome content model') : null;
   const out = resolve(o.out || join(dir, 'reskin', 'pages', `${slug}.html`));
   const input = { slug, model, tokens, mapping, chromeModel };
-  if (mapping?.pages?.[slug] && refusePage(mapping, slug, model, chromeModel, 'rendered or written')) return 1;
+  if (mapping?.pages?.[slug] && refusePage(mapping, slug, model, chromeModel, 'rendered or written', edsOf(dir))) return 1;
 
   let result = render(input);
   if (o['localize-images']) {

@@ -91,7 +91,8 @@ node stardust/scripts/reskin/stream-render.mjs --check [<slug>…] [--mapping <f
 Reports, one per line on stdout: unknown keys, values outside the enums, malformed `columns` / `inset` /
 `split`, slot ids absent from the page's content model (checked when the model exists; a missing model is
 a note on stderr), a behaviour in the model that the slot neither keeps nor drops with a why, a kept
-behaviour the model lacks, chrome slot ids absent from the chrome model, `header` / `footer` without `model`, and
+behaviour the model lacks, a slot holding a source table (`cell` nodes) on a module whose EDS block is not
+`table` (when `donor-modules.md` names one), chrome slot ids absent from the chrome model, `header` / `footer` without `model`, and
 each requested `<slug>` with no `pages` entry. Nothing is rendered or written. Exit 0 valid, 1 problems,
 2 the file is missing. A render or `--deploy-map` of a page with a problem is refused (exit 1). A card in a
 slot not laid out `cards` is a warning on stderr, never a failure.

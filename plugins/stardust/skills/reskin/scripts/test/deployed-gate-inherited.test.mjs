@@ -132,7 +132,7 @@ const scenario = async (name, { cfg = {}, record = {}, schema = true, design = t
     const root = project(name, { origin: server.origin, record: typeof record === 'function' ? record(server.origin) : record });
     if (schema) writeSchema(root);
     if (design) writeDesign(root);
-    if (joined) { mkdirSync(join(root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview'), { recursive: true }); writeFileSync(join(root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview', 'join.json'), '{"sections":[]}\n'); }
+    if (joined) { mkdirSync(join(root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview'), { recursive: true }); writeFileSync(join(root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview', 'join.json'), `${JSON.stringify({ url: joined === 'other' ? 'https://main--old--org.aem.page/home' : previewOf(root).url, sections: [] })}\n`); }
     const stub = stubTools(name, cfg);
     const got = await attempt(() => runInherited({ dir: join(root, 'stardust'), slug: 'home', preview: previewOf(root), tools: stub.tools, env }));
     return { result: got.value, error: got.error, stub, root, requests: server.requests, origin: server.origin };
@@ -351,6 +351,9 @@ await check('qa-gate with a missing input is a FAIL, never a pass: it still runs
   const withJoin = await scenario('with-join', { joined: true });
   assert.ifError(withJoin.error);
   assert.deepEqual(withJoin.stub.calls().find((c) => c.tool === 'qa')?.argv.slice(-2), ['--join', join(withJoin.root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview', 'join.json')], 'the Figma leg\'s join is handed to qa-gate');
+  const oldJoin = await scenario('old-join', { joined: 'other' });
+  assert.ifError(oldJoin.error);
+  assert.equal(oldJoin.stub.calls().find((c) => c.tool === 'qa')?.argv.includes('--join'), false, 'a join of another preview is not handed to qa-gate');
   const noSchema = await scenario('no-schema', { schema: false });
   assert.ifError(noSchema.error);
   assert.deepEqual([noSchema.result.verdict, noSchema.result.exit], ['FAIL', 1], 'the preview is not accepted without the schema');

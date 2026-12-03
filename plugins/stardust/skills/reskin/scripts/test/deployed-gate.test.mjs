@@ -551,10 +551,13 @@ await check('main dispatches to a replaceable step and returns its exit code; th
 
 // ---- all: the whole leg in one run, against stand-in steps and stand-in figma-gate scripts -----------------------------
 
-const STEPS = ['content', 'tokens', 'parity', 'sanity', 'inherited', 'figma'];
+const STEPS = ['content', 'tokens', 'parity', 'sanity', 'figma', 'inherited'];
 const VERDICT_WORD = /^(PASS|FAIL|ADVISORY|ERROR \(exit \d+\)) /;
 const verdictLines = (lines) => lines.filter((l) => VERDICT_WORD.test(l));
 const stepOf = (line) => line.replace(VERDICT_WORD, '').split(/[ :]/)[0];
+// The verdict lines but figma's, in order; figma's own line.
+const notFigma = (verdicts) => verdicts.filter((l) => stepOf(l) !== 'figma');
+const figmaOf = (verdicts) => verdicts.find((l) => stepOf(l) === 'figma');
 const ALL_URL = 'http://127.0.0.1:9/ns/home';
 
 // A project root holding the record of the preview step, and the page's checks file when `checks` is set.
@@ -627,7 +630,7 @@ const stubFigma = ({ exit = 0, summary = { regime: 'preview', ledgerFragment: FR
   return { file, calls: () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []) };
 };
 
-await check('all: content, tokens, parity, sanity, inherited, then figma-gate as a child; one verdict line per step, each matching run-bg\'s VERDICT_RE; summary.json carries the ledger fragment', async () => {
+await check('all: content, tokens, parity, sanity, figma-gate as a child, then inherited; one verdict line per step, each matching run-bg\'s VERDICT_RE; summary.json carries the ledger fragment', async () => {
   const root = allRoot('all-pass', { checks: true });
   const out = deployedDir(dirOf(root), 'home');
   for (const f of ['content.json', 'tokens.json', 'parity.json', 'sanity.json', 'inherited.json', 'summary.json']) writeFileSync(join(out, f), '{"stale":true}\n');
@@ -639,7 +642,7 @@ await check('all: content, tokens, parity, sanity, inherited, then figma-gate as
   const verdicts = verdictLines(r.lines);
   assert.deepEqual(verdicts.map(stepOf), STEPS, verdicts.join('\n'));
   for (const l of verdicts) assert.match(l, VERDICT_RE, l);
-  assert.deepEqual(verdicts, ['PASS content', 'PASS tokens 12/12', 'PASS parity', 'PASS sanity', 'PASS inherited', 'PASS figma']);
+  assert.deepEqual(verdicts, ['PASS content', 'PASS tokens 12/12', 'PASS parity', 'PASS sanity', 'PASS figma', 'PASS inherited']);
   assert.match(r.lines.at(-1), /^summary written: .*summary\.json/);
   assert.deepEqual(['content', 'tokens', 'parity', 'sanity', 'inherited'].map((s) => existsSync(join(out, `${s}.json`))), [false, false, false, false, false], 'the previous step records were deleted first');
   const s = summaryAt(root);
@@ -753,7 +756,7 @@ await check('all: --reskin reaches parity, sanity and figma-gate and the invocat
   assert.equal(r.args.parity.reskinPage, 'my page.html');
   assert.equal(r.args.sanity.reskinPage, 'my page.html');
   assert.deepEqual(figma.calls(), []);
-  const figmaLine = verdictLines(r.lines).at(-1);
+  const figmaLine = figmaOf(verdictLines(r.lines));
   assert.equal(figmaLine.startsWith('ADVISORY figma not run: no figma checks'), true, figmaLine);
   assert.match(figmaLine, VERDICT_RE);
   const s = summaryAt(root);
@@ -793,7 +796,7 @@ await check('all: failing steps are "FAIL k/n" in the fragment (sanity with hard
   const verdicts = verdictLines(r.lines);
   assert.deepEqual(verdicts.map(stepOf), STEPS, r.lines.join('\n'));
   for (const l of verdicts) assert.match(l, VERDICT_RE, l);
-  assert.deepEqual(verdicts.slice(0, 5), ['FAIL content: dom-equality', 'FAIL tokens 2/12', 'FAIL parity 2/4', 'FAIL sanity (hard) 1/3', 'FAIL inherited 2/3']);
+  assert.deepEqual(notFigma(verdicts), ['FAIL content: dom-equality', 'FAIL tokens 2/12', 'FAIL parity 2/4', 'FAIL sanity (hard) 1/3', 'FAIL inherited 2/3']);
   for (const finding of ['  dom-equality — report dom-equality.md', '    FAIL text diverges at char 12', '  WARNING unused delta T9', '  page bg: got rgb(0, 0, 0), want rgb(255, 255, 255)', '  pixel @1440: 13% (bar ≤ 10%)', '  height @360: Δh +90px (bar ≤ 5%)', '  overflow 240px > 4px @360', '  .plain.html: 2 <h1>', '  qa-gate: incomplete: no eds-schema/home.json (run deploy Step 2b)']) {
     assert.ok(r.lines.includes(finding), `${finding}\n${r.lines.join('\n')}`);
   }
@@ -802,7 +805,7 @@ await check('all: failing steps are "FAIL k/n" in the fragment (sanity with hard
   assert.deepEqual([f.content, f.tokens, f.parity, f.inherited], ['FAIL 1/2', 'FAIL 2/12', 'FAIL 2/4', 'FAIL 2/3']);
   assert.deepEqual(f.sanity, { verdict: 'FAIL 1/3', hard: true });
   assert.equal(f.figma, 'not run: no figma checks');
-  assert.deepEqual(Object.values(summaryAt(root).steps).map((x) => x.exit).slice(0, 5), [1, 1, 1, 1, 1]);
+  assert.deepEqual(Object.entries(summaryAt(root).steps).filter(([k]) => k !== 'figma').map(([, x]) => x.exit), [1, 1, 1, 1, 1]);
 });
 
 await check('all: an advisory content gate is "ADVISORY …": exit 0, every line still matches VERDICT_RE', async () => {
@@ -817,7 +820,7 @@ await check('all: an advisory content gate is "ADVISORY …": exit 0, every line
   assert.deepEqual(verdicts.map(stepOf), STEPS);
   for (const l of verdicts) assert.match(l, VERDICT_RE, l);
   assert.match(verdicts[0], /^ADVISORY content: dom-equality/);
-  assert.deepEqual(verdicts.slice(2, 5), ['PASS parity', 'PASS sanity', 'PASS inherited']);
+  assert.deepEqual(notFigma(verdicts).slice(2), ['PASS parity', 'PASS sanity', 'PASS inherited']);
   assert.ok(r.lines.includes('    FAIL text diverges at char 12'));
   const f = summaryAt(root).ledgerFragment;
   assert.deepEqual([f.content, f.parity, f.sanity, f.inherited], ['ADVISORY dom-equality (deltas.blocking false)', 'PASS', { verdict: 'PASS', hard: true }, 'PASS']);
@@ -862,8 +865,8 @@ await check('all: a bot challenge (exit 3) in any step stops the rest: "ERROR (e
     'ERROR (exit 3) tokens: bot challenge at the preview',
     'ERROR (exit 3) parity not run: bot challenge',
     'ERROR (exit 3) sanity not run: bot challenge',
-    'ERROR (exit 3) inherited not run: bot challenge',
     'ERROR (exit 3) figma not run: bot challenge',
+    'ERROR (exit 3) inherited not run: bot challenge',
   ]);
   for (const l of verdicts) assert.match(l, VERDICT_RE, l);
   const f = summaryAt(root).ledgerFragment;
@@ -905,12 +908,12 @@ await check('all: a step whose gate stalls on the decoration is that step\'s FAI
   assert.deepEqual(verdicts.map(stepOf), STEPS, r.lines.join('\n'));
   for (const l of verdicts) assert.match(l, VERDICT_RE, l);
   assert.deepEqual(verdicts, [
-    'FAIL content: stalled decoration: block cards', 'FAIL tokens: stalled decoration: block cards', 'PASS parity', 'FAIL sanity (hard) 1/2', 'PASS inherited',
-    'FAIL figma: stalled decoration: block cards, block hero',
+    'FAIL content: stalled decoration: block cards', 'FAIL tokens: stalled decoration: block cards', 'PASS parity', 'FAIL sanity (hard) 1/2',
+    'FAIL figma: stalled decoration: block cards, block hero', 'PASS inherited',
   ]);
   assert.ok(r.lines.includes('  decoration: block cards @1440'), 'sanity records its hard decoration FAIL');
   const s = summaryAt(root);
-  assert.deepEqual(Object.values(s.steps).map((x) => [x.verdict, x.exit]), [['FAIL', 1], ['FAIL', 1], ['PASS', 0], ['FAIL', 1], ['PASS', 0], ['FAIL', 1]]);
+  assert.deepEqual(Object.values(s.steps).map((x) => [x.verdict, x.exit]), [['FAIL', 1], ['FAIL', 1], ['PASS', 0], ['FAIL', 1], ['FAIL', 1], ['PASS', 0]]);
   assert.deepEqual(s.ledgerFragment, {
     regime: 'preview', url: ALL_URL, content: 'FAIL stalled decoration: block cards', tokens: 'FAIL stalled decoration: block cards', parity: 'PASS', chrome: { navDepth: 'n/a: no content model _provenance.url: the source page is unknown' }, sanity: { verdict: 'FAIL 1/2', hard: true },
     inherited: 'PASS', figma: 'FAIL stalled decoration: block cards, block hero', codeStamp: codeStamp(root), invocation: s.invocation,
@@ -927,11 +930,11 @@ await check('all: a step whose gate stalls on the decoration is that step\'s FAI
   assert.ok(echoed.error instanceof UsageError && /text near "stalled decoration: x" differs/.test(echoed.error.message), 'a setup error that merely quotes the words stays a setup error');
   const quotedFigma = await runAll(allRoot('all-stalled-quoted-figma', { checks: true }), { figmaGate: crash.file });
   assert.equal(quotedFigma.code, 124, quotedFigma.lines.join('\n'));
-  assert.equal(verdictLines(quotedFigma.lines).at(-1), 'ERROR (exit 124) figma: join CRASH: the page said stalled decoration: not really');
+  assert.equal(figmaOf(verdictLines(quotedFigma.lines)), 'ERROR (exit 124) figma: join CRASH: the page said stalled decoration: not really');
   const ramp = stubFigma({ exit: 124, summary: null, stdout: 'ERROR (exit 124) ramp CRASH: donor-probe at 1440px: [donor-probe] stalled decoration: block cards\n' });
   const rampStall = await runAll(allRoot('all-stalled-ramp', { checks: true }), { figmaGate: ramp.file });
   assert.equal(rampStall.code, 1, rampStall.lines.join('\n'));
-  assert.equal(verdictLines(rampStall.lines).at(-1), 'FAIL figma: stalled decoration: block cards');
+  assert.equal(figmaOf(verdictLines(rampStall.lines)), 'FAIL figma: stalled decoration: block cards');
 });
 
 await check('all: a step that passed with n/a rows is "PASS (n/a: <checks>)" in the fragment, one without is "PASS"; the verdict line and the step record stay PASS and the reasons stay in the detail', async () => {
@@ -945,7 +948,7 @@ await check('all: a step that passed with n/a rows is "PASS (n/a: <checks>)" in 
     },
   });
   assert.equal(r.code, 0, r.lines.join('\n'));
-  assert.deepEqual(verdictLines(r.lines).slice(0, 5), ['PASS content', 'PASS tokens 12/12', 'PASS parity', 'PASS sanity', 'PASS inherited']);
+  assert.deepEqual(notFigma(verdictLines(r.lines)), ['PASS content', 'PASS tokens 12/12', 'PASS parity', 'PASS sanity', 'PASS inherited']);
   const s = summaryAt(root);
   const f = s.ledgerFragment;
   assert.deepEqual([f.content, f.tokens, f.parity, f.sanity, f.inherited], ['PASS', 'PASS', 'PASS (n/a: header crop, footer crop)', { verdict: 'PASS', hard: true }, 'PASS']);
@@ -962,7 +965,7 @@ await check('all: inherited with a missing QA input is "FAIL k/n", exit 1, never
     },
   });
   assert.equal(r.code, 1, r.lines.join('\n'));
-  assert.deepEqual(verdictLines(r.lines).slice(0, 5), ['PASS content', 'PASS tokens 12/12', 'PASS parity', 'PASS sanity', 'FAIL inherited 1/3']);
+  assert.deepEqual(notFigma(verdictLines(r.lines)), ['PASS content', 'PASS tokens 12/12', 'PASS parity', 'PASS sanity', 'FAIL inherited 1/3']);
   assert.ok(r.lines.includes(`  qa-gate: ${incomplete}`), r.lines.join('\n'));
   const s = summaryAt(root);
   assert.equal(s.ledgerFragment.inherited, 'FAIL 1/3');
@@ -1003,7 +1006,7 @@ await check('all: figma-gate\'s exit 1 is "FAIL figma" with its fragment; 3 and 
     mkdirSync(join(gates, 'figma'), { recursive: true });
     writeFileSync(join(gates, 'figma', 'summary.json'), JSON.stringify({ regime: 'preview', ledgerFragment: { local: true } }));
     const r = await runAll(root, { figmaGate: figma.file, extra });
-    return { ...r, root, figma, line: verdictLines(r.lines).at(-1), fragment: existsSync(join(deployedDir(dirOf(root), 'home'), 'summary.json')) ? summaryAt(root).ledgerFragment : null };
+    return { ...r, root, figma, line: figmaOf(verdictLines(r.lines)), fragment: existsSync(join(deployedDir(dirOf(root), 'home'), 'summary.json')) ? summaryAt(root).ledgerFragment : null };
   };
   const one = await run('fig-1', { exit: 1, summary: { regime: 'preview', ledgerFragment: failing } });
   assert.equal(one.code, 1);
@@ -1031,7 +1034,7 @@ await check('all: figma-gate\'s exit 1 is "FAIL figma" with its fragment; 3 and 
   const setup = await run('fig-2', { exit: 2, summary: null, stderr: 'figma-gate: missing donor-tokens.json: write it first\n' });
   assert.ok(setup.error instanceof UsageError && setup.error.code === 2 && /missing donor-tokens\.json: write it first/.test(setup.error.message), String(setup.error));
   assert.ok(!existsSync(join(deployedDir(dirOf(setup.root), 'home'), 'summary.json')), 'a setup error writes no summary');
-  assert.deepEqual(setup.called, ['content', 'tokens', 'parity', 'sanity', 'inherited']);
+  assert.deepEqual(setup.called, ['content', 'tokens', 'parity', 'sanity'], 'figma runs before inherited: its setup error stops inherited');
 });
 
 await check('all: setup errors are exit 2 and write nothing but the removal of the old summary: no --page, no record, a record with problems; --help documents all', async () => {
@@ -1140,9 +1143,9 @@ if (playwrightOk) {
       const verdicts = verdictLines(r.stdout.split('\n'));
       assert.deepEqual(verdicts.map(stepOf), STEPS, r.stdout);
       for (const l of verdicts) assert.match(l, VERDICT_RE, l);
-      assert.deepEqual(verdicts.slice(0, 5).map((l) => l.split(' ')[0]), Array(5).fill('PASS'), r.stdout);
+      assert.deepEqual(notFigma(verdicts).map((l) => l.split(' ')[0]), Array(5).fill('PASS'), r.stdout);
       assert.match(verdicts[1], /^PASS tokens (\d+)\/\1$/);
-      assert.equal(verdicts[5].startsWith('ADVISORY figma not run: no figma checks'), true, verdicts[5]);
+      assert.equal(figmaOf(verdicts).startsWith('ADVISORY figma not run: no figma checks'), true, figmaOf(verdicts));
       const s = summaryAt(root);
       const out = deployedDir(dirOf(root), 'home');
       // A step that passed with n/a rows lists their checks.
@@ -1173,8 +1176,8 @@ if (playwrightOk) {
       const r = await allIn(root, server.origin, ['--reskin', reskinPage()]);
       assert.equal(r.status, 1, r.all);
       const verdicts = verdictLines(r.stdout.split('\n'));
-      assert.deepEqual(verdicts.slice(0, 5).map((l) => l.split(' ')[0]), ['PASS', 'PASS', 'PASS', 'PASS', 'FAIL'], r.stdout);
-      assert.equal(verdicts[4], 'FAIL inherited 1/4', r.stdout);
+      assert.deepEqual(notFigma(verdicts).map((l) => l.split(' ')[0]), ['PASS', 'PASS', 'PASS', 'PASS', 'FAIL'], r.stdout);
+      assert.equal(notFigma(verdicts)[4], 'FAIL inherited 1/4', r.stdout);
       assert.ok(r.stdout.includes('  qa-gate: incomplete: no eds-schema/home.json (run deploy Step 2b)'), r.stdout);
       assert.equal(/PASS \(n\/a: qa-gate\)/.test(r.stdout), false);
       const out = deployedDir(dirOf(root), 'home');
@@ -1196,7 +1199,7 @@ if (playwrightOk) {
       const code = await main(['all', '--page', 'home', '--dir', dirOf(root), '--reskin', reskinPage()], { env: { DEPLOY_VERIFY_ORIGIN: server.origin }, log: (m) => lines.push(m), runners: { parity } });
       assert.equal(code, 1, lines.join('\n'));
       const verdicts = verdictLines(lines);
-      assert.deepEqual(verdicts.map((l) => l.split(' ')[0]).slice(0, 5), ['PASS', 'PASS', 'PASS', 'FAIL', 'PASS'], lines.join('\n'));
+      assert.deepEqual(notFigma(verdicts).map((l) => l.split(' ')[0]), ['PASS', 'PASS', 'PASS', 'FAIL', 'PASS'], lines.join('\n'));
       assert.match(verdicts[3], /^FAIL sanity \(hard\) \d+\/\d+$/);
       for (const l of verdicts) assert.match(l, VERDICT_RE, l);
       assert.ok(lines.includes('  overflow 240px > 4px @360'), lines.join('\n'));
@@ -1261,8 +1264,8 @@ if (playwrightOk) {
       assert.equal(code, 0, text);
       const verdicts = verdictLines(lines);
       assert.deepEqual(verdicts.map(stepOf), STEPS, text);
-      assert.deepEqual(verdicts.slice(0, 5).map((l) => l.split(' ')[0]), Array(5).fill('PASS'), text);
-      assert.equal(verdicts[5], 'PASS figma', verdicts[5]);
+      assert.deepEqual(notFigma(verdicts).map((l) => l.split(' ')[0]), Array(5).fill('PASS'), text);
+      assert.equal(figmaOf(verdicts), 'PASS figma', text);
       const s = summaryAt(root);
       assert.equal(s.ledgerFragment.figma.regime, 'preview');
       assert.equal(s.ledgerFragment.figma.join, 'PASS');

@@ -31,7 +31,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
-import { writeJson } from '../figma/io.mjs';
+import { readJsonIf, writeJson } from '../figma/io.mjs';
 import { workDir } from '../figma-gate/io.mjs';
 import { blockCssProblems } from './block-css.mjs';
 import { callTool, childEnv, exitOf, firstLine, outputOf, parseJson } from './child.mjs';
@@ -209,7 +209,9 @@ async function qaRow({ preview, schema, sizing, join: joined, out, tools, env })
   const flags = [];
   if (existsSync(schema)) flags.push('--schema', schema); else missing.push(`no eds-schema/${basename(schema)} (run deploy Step 2b)`);
   if (existsSync(sizing)) flags.push('--sizing', sizing); else { flags.push('--no-cap'); missing.push('no sizing.json (run deployed-gate parity first)'); }
-  if (existsSync(joined)) flags.push('--join', joined);
+  // A join of another preview (a renamed page, an old run) would pair repeat groups with the wrong sections.
+  let joinUrl; try { joinUrl = readJsonIf(joined)?.url; } catch { joinUrl = undefined; }
+  if (joinUrl === preview.url) flags.push('--join', joined);
   const incomplete = missing.length ? `incomplete: ${missing.join('; ')}` : null;
   const r = await callTool('qa-gate', tools.qa, [preview.url, ...flags], env);
   writeFileSync(join(out, 'qa-gate.txt'), r.stdout);
