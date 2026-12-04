@@ -1,3 +1,5 @@
+## [1.0.2](https://github.com/adobe/skills/compare/slicc-handoff-v1.0.1...slicc-handoff-v1.0.2) (2026-12-02)
+
 ## [1.0.1](https://github.com/adobe/skills/compare/slicc-handoff-v1.0.0...slicc-handoff-v1.0.1) (2026-05-21)
 
 

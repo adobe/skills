@@ -20,9 +20,9 @@ are approved:
   - 1 `unique`-typed page (`404`) — `directed`
 - `stardust/current/` populated with full inventory and typed
   slots per page.
-- Project-root `PRODUCT.md`, `DESIGN.md`, `DESIGN.json` exist
-  with populated `extensions.canon`, `extensions.modules[]`,
-  `extensions.colorReservations[]`, `extensions.metadata`.
+- The target `design/` exists and `design-validate.mjs design` exits 0;
+  `stardust/migration.json` has populated `canon`, `modules[]`,
+  `colorReservations[]`, `metadata`.
 - `stardust/canon/` populated (`header.html`, `footer.html`,
   `canon.css`, `modules/hotline-211.html`,
   `modules/donate-band.html`, `modules/story-card.html`,
@@ -42,14 +42,14 @@ are approved:
 
 The stardust `migrate` skill is invoked. It:
 
-1. Runs the master setup; verifies state, DESIGN, canon,
+1. Runs the master setup; verifies state, `design/`, canon,
    direction.
 2. **Prints the plan** with branch partition:
    - Path A: 3 pages
    - Path A′: 21 pages (18 article, 2 program, 1 form)
    - Path B: 1 page (404)
 3. For Path A pages: reads each `<slug>-proposed.html`,
-   refreshes `:root` from DESIGN.md (with canon.pinned
+   refreshes `:root` from `design/tokens` (with canon.pinned
    precedence), injects canon.css, applies content-preservation,
    validates with brand-faithful inversions lifted, writes.
 4. For Path A′ pages: per
@@ -59,11 +59,11 @@ The stardust `migrate` skill is invoked. It:
    adapts content that doesn't fit (logged as
    `template-adapted`), applies canon, validates, writes.
 5. For Path B (`404`): per § Path B, composes a one-off using
-   DESIGN.md/json + canon + modules. Logs `unique-render`
+   `design/` + canon + modules. Logs `unique-render`
    decision.
 6. Each migrated page has:
-   - `:root` block from `canon.pinned` first, DESIGN.md
-     fallback otherwise.
+   - `:root` block from `canon.pinned` first, the
+     `design/tokens` values otherwise.
    - Canon CSS injected after `:root` in the first `<style>`.
    - Canon header and footer applied verbatim with
      `data-canon` flag on containers.
@@ -108,18 +108,18 @@ The stardust `migrate` skill is invoked. It:
     0 failed.
 14. `state.json` is NOT updated for unchanged pages.
 
-## User prompt (run 3 — after editing DESIGN.md to bump section padding)
+## User prompt (run 3 — after editing `design/tokens/tokens.json` to bump section padding)
 
 `$stardust migrate`
 
-## Expected behavior (run 3 — DESIGN-driven re-render)
+## Expected behavior (run 3 — design-driven re-render)
 
-15. designMd sha changed → all 25 pages re-render.
+15. design sha changed → all 25 pages re-render.
 16. Per `reference/migration-procedure.md` § :root block
     sourcing: `canon.pinned` retains precedence for pinned
-    paths; non-pinned paths inherit the new DESIGN.md value.
+    paths; non-pinned paths inherit the new token value.
 17. Summary reflects the cause:
-    `Re-rendered: DESIGN.md sha changed (1a2b3c4 → 4d5e6f7)`.
+    `Re-rendered: design/ sha changed (1a2b3c4 → 4d5e6f7)`.
 
 ## User prompt (run 4 — after editing canon.css)
 
@@ -192,7 +192,7 @@ from contains a `.footnote-callout` element with inline
 Path A' and inherits that section, the rendered output carries
 the violating color outside the reserved context. The page
 fails validation per
-`DESIGN.json.extensions.colorReservations[]`.
+`stardust/migration.json#colorReservations[]`.
 
 ## Expected behavior (run 7)
 
@@ -301,7 +301,7 @@ Run `$stardust migrate`.
 | Internal-link rewriting (always migrated-tree)        | 1, 5| all    |
 | Brand-faithful inversion lifts                        | 1   | all    |
 | Idempotent zero-write re-run                          | 2   | all    |
-| DESIGN-driven re-render (sha change cascade)          | 3   | all    |
+| design-driven re-render (sha change cascade)          | 3   | all    |
 | Canon-driven re-render (sha change cascade)           | 4   | all    |
 | Broken-link reporting on missing slugs                | 5   | all    |
 | Bespoke slot promotion threshold (3 instances)        | 6     | A′     |

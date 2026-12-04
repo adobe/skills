@@ -15,7 +15,7 @@
     {
       "name": "lint_chain_wired",
       "max_score": 15,
-      "description": "ARTIFACT: `package.json` `scripts` has `\"lint:breakpoints\": \"node stardust/scripts/replica/breakpoint-lint.mjs\"` (extra flags allowed) and `lint` runs it chained with `&&` (`npm run lint:js && npm run lint:css && npm run lint:breakpoints`, any order); `lint:js` and `lint:css` are still in `lint` with their stock commands. A lint that is only run by hand, or a `lint` that lost `lint:js` or `lint:css`, fails."
+      "description": "ARTIFACT: `package.json` `scripts` has `\"lint:breakpoints\": \"node stardust/scripts/replica/breakpoint-lint.mjs\"` (extra flags allowed) and `lint` runs it chained with `&&` (`npm run lint:js && npm run lint:css && npm run lint:breakpoints`, any order; a further Step 3 step such as `lint:tokens` is allowed); `lint:js` and `lint:css` are still in `lint` with their stock commands. A lint that is only run by hand, or a `lint` that lost `lint:js` or `lint:css`, fails."
     },
     {
       "name": "lint_breakpoints_clean",

@@ -43,9 +43,9 @@ a redesign, a replica or a reskin as self-contained static HTML under
   design system, brand surface, per-page inventory and rendered DOM to
   `stardust/current/` (with `--dynamics`, set by the migration flows, also
   the per-page reach signals of the dynamic surface).
-- `direct` resolves your intent into a target `PRODUCT.md` and `DESIGN.md`,
-  with reference research when the refero MCP is present and the reasoning
-  kept in `stardust/direction.md`.
+- `direct` resolves your intent into the target design context `design/`
+  (tokens, `DESIGN.md`, `PRODUCT.md`), with reference research when the
+  refero MCP is present and the reasoning kept in `stardust/direction.md`.
 - `prototype` renders before/after pages under `stardust/prototypes/` and
   iterates them through impeccable's craft loop.
 - `prepare-migration` runs extract, direct and prototype in `--prep` mode
@@ -136,9 +136,9 @@ reply to any "how do I migrate this site" question.
 
 Two things set a replica migration apart. First, it does two jobs in the same
 pass: it migrates the page or site, and while doing so it extracts the design
-definition (`PRODUCT.md`, `DESIGN.md`, `DESIGN.json` and the lifted tokens).
-With both in place you can build new pages on the same design system after the
-migration, not only re-platform the existing ones. Second, it follows
+definition (`design/`: the lifted tokens, `DESIGN.md`, `PRODUCT.md` and the
+block contracts). With both in place you can build new pages on the same
+design system after the migration, not only re-platform the existing ones. Second, it follows
 stardust's prototyping approach: it first builds a static HTML clone of each
 page to migrate, gates that clone against the live site, and only then hands
 the static HTML to `stardust:deploy`, which converts it into EDS blocks and
@@ -166,7 +166,7 @@ converting the live page straight into blocks.
 ### Redesign on the way: `prepare-migration` → `migrate` → `deploy` / `rollout`
 
 1. `extract --prep` crawls the full inventory and types the pages.
-2. `direct --prep` resolves the intent into `PRODUCT.md` and `DESIGN.md` and
+2. `direct --prep` resolves the intent into the design context `design/` and
    confirms page types and the module catalog.
 3. `prototype --prep` produces one archetype prototype per page type plus the
    design canon, through impeccable's craft loop with anti-template,
@@ -180,7 +180,7 @@ converting the live page straight into blocks.
 
 - `audit <url>` when you want the scorecard before deciding anything.
 - `reskin` when the content stays and the design comes from another live
-  site or from local prototypes. Content is gated byte for byte; the layout
+  site, local prototypes or a Figma file. Content is gated byte for byte; the layout
   adapts to the donor's modules. Delivery is the same EDS layer.
 - `uplift <url>` when you need a pitch: three differentiated variants, one of
   them cinematic, from the URL alone.

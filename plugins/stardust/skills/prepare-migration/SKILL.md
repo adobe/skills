@@ -3,6 +3,8 @@ name: prepare-migration
 description: Prepare a whole site for migration by orchestrating the prep cascade — a full-inventory crawl (extract --prep), page-type and module-catalog confirmation (direct --prep), archetype prototypes plus design canon (prototype --prep), and asset preparation — with confirmation gates between phases. Builds the typed page inventory, confirmed module catalog, and canon that `migrate` consumes. Use when the user wants to prepare or set up a full-site migration, run migration prep, confirm page types and modules before migrating a site, get a large site ready to migrate, or invokes `$stardust prepare-migration`. Trigger phrases include "prepare the migration", "migration prep", "set up the migration data", "get the site ready to migrate". Redesign-flow only — for same-design migrations `replica` runs its own preserve-mode prep cascade; never chain prepare-migration with replica. Not for running the migration itself (`migrate`) or converting a single page (`deploy`).
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
+metadata:
+  version: "1.2.0"
 ---
 
 # stardust:prepare-migration
@@ -44,7 +46,7 @@ this site" a conscious gesture and keeps idempotency obvious.
   module-catalog step for one module — the target of `migrate`'s
   "bespoke slot crossing promotion threshold" hint. Promotes the
   recurring bespoke slot into that module's slot schema
-  (`DESIGN.json.extensions.modules[]`), surfaces the change for
+  (`stardust/migration.json#modules[]`), surfaces the change for
   confirmation, then stops; it does not re-run the full cascade.
   Affected pages are stale-flagged content-aware per
   `skills/stardust/reference/state-machine.md`.
@@ -66,18 +68,19 @@ this site" a conscious gesture and keeps idempotency obvious.
    does not apply — say so and hand to `replica`.
 2. Verify `stardust/state.json` exists with at least one extracted
    page. If not, recommend `$stardust extract <url>` and stop.
-3. Verify `stardust/direction.md` exists with an active direction.
-   If not, recommend `$stardust direct` and stop.
+3. Verify `stardust/direction.md` exists with an active direction
+   and the target `design/` exists. If not, recommend
+   `$stardust direct` and stop.
 4. Determine which phases are already complete by inspecting
    project state:
    - **extract**: every page has a non-null `type` in `state.json`
      and `current/pages/<slug>.json` carries a `slots` block.
-   - **direct**: `DESIGN.json.extensions.modules[]` entries all
+   - **direct**: `stardust/migration.json#modules[]` entries all
      have `status: confirmed`; `colorReservations` and `metadata`
      blocks present.
    - **prototype**: every page-type has at least one approved
      archetype; `stardust/canon/` populated;
-     `DESIGN.json.extensions.canon` populated.
+     `stardust/migration.json#canon` populated.
    - **assets**: favicon variants in
      `stardust/migrated/assets/`; fonts downloaded.
    - **dynamics**: `stardust/dynamic-features.md` present with every
@@ -281,11 +284,11 @@ After the cascade runs, the project state has:
 |---------------------------------------------------------|---------------------------------|
 | `state.json.pages[].type`                               | extract --prep                  |
 | `current/pages/<slug>.json` § slots                     | extract --prep                  |
-| `DESIGN.json.extensions.modules[]` (`status: confirmed`)| extract --prep + direct --prep  |
-| `DESIGN.json.extensions.colorReservations[]`            | direct --prep                   |
-| `DESIGN.json.extensions.metadata`                       | direct --prep                   |
+| `stardust/migration.json#modules[]` (`status: confirmed`)| extract --prep + direct --prep  |
+| `stardust/migration.json#colorReservations[]`            | direct --prep                   |
+| `stardust/migration.json#metadata`                       | direct --prep                   |
 | `stardust/canon/` (header, footer, css, modules/)       | prototype --prep                |
-| `DESIGN.json.extensions.canon`                          | prototype --prep                |
+| `stardust/migration.json#canon`                          | prototype --prep                |
 | `stardust/migrated/assets/favicon-*`                    | assets prep                     |
 | `stardust/migrated/assets/fonts/`                       | assets prep                     |
 | `stardust/dynamic-features.md` + `-plan.md` (inventory, four axes, decision batch) | dynamics gate (Phase 4.5) |
@@ -296,7 +299,7 @@ After the cascade runs, the project state has:
 
 - **No state.json or no extracted pages.** Recommend
   `$stardust extract <url>` and stop.
-- **No active direction.** Recommend `$stardust direct` and stop.
+- **No active direction or no `design/`.** Recommend `$stardust direct` and stop.
 - **User refuses a phase.** Stop the cascade cleanly. State is
   left in a consistent intermediate (the underlying skill's writes
   have landed); the user can resume with
@@ -353,4 +356,4 @@ canon-author prototype was re-iterated, etc.).
 - `skills/stardust/reference/state-machine.md` — page typing,
   stale-flagging cascade
 - `skills/stardust/reference/artifact-map.md` — file structure,
-  DESIGN.json.extensions shape
+  `stardust/migration.json` shape

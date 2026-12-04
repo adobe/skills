@@ -110,7 +110,7 @@ export const overlayOf = (opts = {}) => ({ dismiss: !opts.noDismiss, extra: [opt
 
 // ---- in-page functions (Playwright-serialised; ONE argument object) --------------------------------
 
-/** page.evaluate(measureInPage, { sels, all }) → { docH, items: [{ sel, tag, cls, x, y, w, h, fs, lh, fw, ff, color, bg, ta, pad, mar, br, display, text }] } */
+/** page.evaluate(measureInPage, { sels, all }) → { docH, items: [{ sel, tag, cls, x, y, w, h, fs, lh, fw, ff, color, bg, bgi, ta, pad, mar, br, display, text }] }; bgi: the element paints its own background-image */
 export function measureInPage({ sels, all }) {
   const px = (v) => Math.round(parseFloat(v) || 0);
   const out = { docH: document.documentElement.scrollHeight, items: [] };
@@ -124,7 +124,7 @@ export function measureInPage({ sels, all }) {
         sel, tag: el.tagName.toLowerCase(), cls: (typeof el.className === 'string' ? el.className : '').trim().slice(0, 60),
         x: Math.round(r.left + window.scrollX), y: Math.round(r.top + window.scrollY), w: Math.round(r.width), h: Math.round(r.height),
         fs: px(cs.fontSize), lh: px(cs.lineHeight), fw: cs.fontWeight, ff: cs.fontFamily.split(',')[0].replace(/"/g, ''),
-        color: cs.color, bg: cs.backgroundColor, ta: cs.textAlign,
+        color: cs.color, bg: cs.backgroundColor, bgi: cs.backgroundImage !== 'none', ta: cs.textAlign,
         pad: [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(px).join(' '),
         mar: [cs.marginTop, cs.marginRight, cs.marginBottom, cs.marginLeft].map(px).join(' '),
         br: cs.borderRadius, display: cs.display, text: el.textContent.replace(/\s+/g, ' ').trim().slice(0, 60),

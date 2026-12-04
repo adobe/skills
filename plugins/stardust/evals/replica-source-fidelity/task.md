@@ -22,8 +22,8 @@ The stardust `replica` skill is invoked. It:
    screenshots, fonts, media, descriptive `stardust/current/` spec, and the
    header contract `stardust/chrome/header-contract.json`). No extract
    behavior is modified or bypassed.
-2. **Preserve direction is mechanical**: `stardust/current/{PRODUCT,DESIGN}.{md,json}`
-   are promoted verbatim to the project root as the target spec;
+2. **Preserve direction is mechanical**: `stardust/current/design/` is
+   promoted byte for byte to `design/` as the target spec;
    `stardust/direction.md` records preserve mode. the stardust `direct` skill is NOT
    invoked; no divergence roll, no palette/type re-selection, no invented
    improvements.
@@ -52,7 +52,8 @@ The stardust `replica` skill is invoked. It:
    is recorded); unresolved deltas land in the residual log, not in silence. After the 1440 pass the
    **content-cap row** runs once per archetype: replica's `cap-probe.mjs`
    live `--against` the served prototype at the derived `probeWidth` that
-   extract wrote to DESIGN.json (never a pinned width), PASS required.
+   extract wrote to `stardust/replica/sizing.json` (never a pinned width; no
+   model there is an error, not a default), PASS required.
 6. Hands off through the standard pipeline: archetypes at
    `stardust/prototypes/<slug>-proposed.html` so the stardust `migrate` skill Path A /
    sibling tier consume them unchanged; core `state.json` lifecycle is used,

@@ -1,0 +1,17 @@
+{
+  "_provenance": {
+    "writtenBy": "stardust:extract",
+    "writtenAt": "2026-11-26T14:02:00Z",
+    "renderedBy": "playwright",
+    "fetchedAt": "2026-11-26T14:01:30Z",
+    "waitMode": "medium",
+    "waitMs": 2000,
+    "httpStatus": 200
+  },
+  "slug": "board",
+  "url": "http://localhost:8780/board/",
+  "finalUrl": "http://localhost:8780/board/",
+  "title": "This week's arrivals",
+  "headings": [],
+  "sections": []
+}

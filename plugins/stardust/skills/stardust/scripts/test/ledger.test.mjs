@@ -126,8 +126,12 @@ check('unknown phase: warning on stderr, line still written (exit 0); phase writ
   assert.equal(lines().length, before + 1); assert.equal(lines().at(-1).phase, 'Paint');
 });
 check('unknown skill: warning, still written', () => {
-  const r = run('reskin', 'tokens', 'start');
-  assert.equal(r.code, 0); assert.match(r.err, /warning: unknown skill stardust:reskin/); assert.equal(lines().at(-1).skill, 'stardust:reskin');
+  const r = run('nope', 'tokens', 'start');
+  assert.equal(r.code, 0); assert.match(r.err, /warning: unknown skill stardust:nope/); assert.equal(lines().at(-1).skill, 'stardust:nope');
+});
+check('reskin is a known skill: its six phases and aliases pass, an unknown reskin phase warns', () => {
+  assert.equal(checkPhase('stardust:reskin', 'handoff'), null); assert.equal(checkPhase('stardust:reskin', 'Gate'), null);
+  assert.match(checkPhase('stardust:reskin', 'tokens'), /unknown phase "tokens" for stardust:reskin \(known: ingest-donor, content-model-capture, mapping-brief, programmatic-render, gates, handoff\)/);
 });
 check('--strict refuses an unknown phase with exit 2 and writes nothing', () => {
   const before = lines().length;
@@ -156,7 +160,7 @@ check('usage errors exit 2: wrong arity, bad event, unknown option, missing valu
   assert.equal(run('migrate', 'render', 'start', '--bogus').code, 2);
   assert.equal(run('migrate', 'render', 'start', '--detail').code, 2);
   const none = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' }); assert.equal(none.status, 2); assert.match(none.stderr, /Usage:/);
-  const h = run('--help'); assert.equal(h.code, 0); assert.match(h.out, /node ledger\.mjs <skill> <phase> <start\|end\|blocked>/); assert.match(h.out, /Known skills: stardust, extract, prototype, migrate, replica, dynamics, spec, rollout, deploy/);
+  const h = run('--help'); assert.equal(h.code, 0); assert.match(h.out, /node ledger\.mjs <skill> <phase> <start\|end\|blocked>/); assert.match(h.out, /Known skills: stardust, extract, prototype, migrate, replica, reskin, dynamics, spec, rollout, deploy/);
   assert.match(h.out, /\[--next "…"\] \[--owner "…"\]/); assert.match(h.out, /explicit --dir must already exist/);
 });
 check('an unknown reader verb exits 2 with one line naming tail, last and state.mjs summary', () => {
@@ -299,6 +303,20 @@ check('first page first: the reconcile alias is written as reconcile-first-page 
   const s = runIn(rdir, 'replica', 'reconcile', 'start', '--strict'); assert.equal(s.code, 0, s.err); assert.equal(JSON.parse(s.out).phase, 'reconcile-first-page');
   const e = runIn(rdir, 'replica', 'reconcile-first-page', 'end', '--strict', '--detail', '7 checks: 6 confirmed, 1 corrected'); assert.equal(e.code, 0, e.err);
   const e2 = runIn(rdir, 'replica', 'Reconcile', 'end', '--strict', '--detail', 'x'); assert.equal(e2.code, 2, 'the alias end finds the start already closed');
+});
+check('extend pass: replica extend is a known phase; a pass\'s C-deliver pair (--track x1) opens and closes after the first pass closed its own, untagged', () => {
+  assert.equal(checkPhase('stardust:replica', 'extend'), null);
+  const xdir = join(root, 'extend'); mkdirSync(xdir);
+  for (const [skill, phase, event] of [['replica', 'handoff', 'start'], ['rollout', 'C-deliver', 'start'], ['rollout', 'C-deliver', 'end'], ['replica', 'handoff', 'end']]) {
+    assert.equal(runIn(xdir, skill, phase, event, '--strict', '--detail', 'pass 0').code, 0);
+  }
+  assert.equal(runIn(xdir, 'replica', 'extend', 'start', '--track', 'x1', '--strict').code, 0);
+  assert.equal(runIn(xdir, 'rollout', 'C-deliver', 'start', '--track', 'x1', '--strict').code, 0);
+  const e = runIn(xdir, 'rollout', 'C-deliver', 'end', '--track', 'x1', '--strict', '--detail', '12 pages'); assert.equal(e.code, 0, e.err);
+  assert.equal(JSON.parse(e.out).track, 'x1');
+  assert.equal(runIn(xdir, 'replica', 'handoff', 'start', '--track', 'x1', '--strict').code, 0);
+  assert.equal(runIn(xdir, 'replica', 'handoff', 'end', '--track', 'x1', '--strict', '--detail', 'x').code, 0);
+  assert.equal(runIn(xdir, 'replica', 'extend', 'end', '--track', 'x1', '--strict', '--detail', '12 pages delivered').code, 0);
 });
 check('buildLine: --track lands as `track` right after event, lower-cased; a track that is not one token is a usage error', () => {
   const l = buildLine({ skill: 'replica', phase: 'extract', event: 'start', track: 'First-Page', detail: 'x' });

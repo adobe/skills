@@ -1,3 +1,17 @@
+# [1.4.0](https://github.com/adobe/skills/compare/migration-v1.3.2...migration-v1.4.0) (2026-12-04)
+
+
+### Features
+
+* **aem-cloud-service:** add admin-resource-resolver migration pattern ([#758](https://github.com/adobe/skills/issues/758)) ([89d4324](https://github.com/adobe/skills/commit/89d43240e41e3a551e01431e7ac7e108dca06b15))
+
+## [1.3.2](https://github.com/adobe/skills/compare/migration-v1.3.1...migration-v1.3.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** rename Dispatcher entry skill and scope MCP to publish ([#521](https://github.com/adobe/skills/issues/521)) ([3d3f1d2](https://github.com/adobe/skills/commit/3d3f1d2c00d118646331544aef8b2581ed52f1d9)), closes [#519](https://github.com/adobe/skills/issues/519)
+
 ## [1.3.1](https://github.com/adobe/skills/compare/migration-v1.3.0...migration-v1.3.1) (2026-11-26)
 
 # [1.3.0](https://github.com/adobe/skills/compare/migration-v1.2.0...migration-v1.3.0) (2026-11-15)

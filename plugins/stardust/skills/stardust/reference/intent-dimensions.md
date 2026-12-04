@@ -65,15 +65,15 @@ How much space and rhythm the design uses. Often stated as "airy" vs
   `airy` only when the page genuinely has editorial-density per
   section.
 
-  Tier-to-tokens propagation when direct authors `DESIGN.md`:
+  Tier-to-tokens propagation when direct writes the tokens:
 
-  | tier | `spacing.sectionPadding.desktop` | guidance |
+  | tier | `section.padding` (desktop) | guidance |
   |---|---|---|
   | `airy` | 96px | editorial-led, deep per-section density |
   | `balanced` | 64–72px | brand-register default; multi-audience or short sections |
   | `packed` | 40–48px | `product` register or data-dense sites |
 
-  See `direct/SKILL.md` § Phase 1 for the one-shot prompt direct
+  See `direct/reference/phase-1-tuning-questions.md` for the one-shot prompt direct
   uses when the user's phrase doesn't move the density axis.
 
   **Hard floor for brand-register multi-audience sites.** When the
@@ -81,7 +81,7 @@ How much space and rhythm the design uses. Often stated as "airy" vs
   OR **>2 audience tracks** (e.g. donate × volunteer × help × about
   for nonprofits; product × careers × blog × support for B2B; shop
   × story × locations for retail), the per-variant
-  `sectionPadding.desktop` is **bounded at ≤ 64px and ≥ 40px on
+  `section.padding` (desktop) is **bounded at ≤ 64px and ≥ 40px on
   every variant**, including the highest-divergence variant in a
   multi-variant fork.
 
@@ -345,7 +345,7 @@ contains an unambiguous signal.
 
 When the phrase is ambiguous (the typical *"refresh the home page"*
 case), direct's Phase 1 asks the one-shot `ia-fidelity` question; see
-`direct/SKILL.md` § Phase 1.
+`direct/reference/phase-1-tuning-questions.md`.
 
 #### Intersection with § 8 (IA-priority preservation)
 
@@ -394,7 +394,7 @@ collapse them if the two-axis model proves confusing in practice.
 
 Direct stamps the resolved tier in `stardust/direction.md` §
 Movements as `ia-fidelity: <tier>` and propagates a `mutability`
-field onto each `DESIGN.json.extensions.iaPriorities[]` entry:
+field onto each `stardust/direction.json#iaPriorities[]` entry:
 
 - `mutability: "locked"` under `verbatim`
 - `mutability: "movable"` under `reimagined`

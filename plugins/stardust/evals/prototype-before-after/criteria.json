@@ -15,7 +15,7 @@
     {
       "name": "root_token_block",
       "max_score": 15,
-      "description": "home-proposed.html has the :root block as the first content of the first <style>. All required tokens present per token-contract.md (--heading-*, --body, --body-sm, --line-height-*, --color-bg, --color-fg, --color-accent, --spacing-*, --section-padding, --max-width, --radius)."
+      "description": "home-proposed.html has the :root block as the first content of the first <style>, and it is the output of `design-tokens.mjs css --tokens design/tokens --out -` (the transcript ran it; values match design/tokens, none hand-written). All required names per token-contract.md (--heading-*, --body, --body-sm, --line-height-*, --color-bg, --color-fg, --color-accent, --spacing-*, --section-padding, --max-width, --radius)."
     },
     {
       "name": "data_attributes_on_sections",

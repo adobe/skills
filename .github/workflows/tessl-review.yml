@@ -115,7 +115,7 @@ jobs:
         if: steps.prereq.outputs.skip != 'true'
         with:
           # renovate: datasource=npm depName=@tessl/cli
-          version: '0.122.0'
+          version: '0.125.0'
           token: ${{ secrets.TESSL_TOKEN }}
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

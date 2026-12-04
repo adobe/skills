@@ -16,7 +16,7 @@ The brief template:
 >
 > **Existing blocks — REUSE, do not recreate**: [list with one-line authoring shape per block].
 >
-> **Brand tokens** are global in `styles/styles.css`; do not redefine.
+> **Brand tokens** are global in `styles/tokens.css` (generated from `design/tokens`); do not redefine.
 >
 > **Round-trip contract (#93/#94)**: the page's authored rows AND your block's decode are both written from `stardust/eds-schema/<page>.json` (roles + repeat units — Step 2b); cite the schema path in the block JSDoc. After writing each block, run `node skills/deploy/scripts/block-roundtrip.mjs "<protoURL>" content/<page>.html --blocks <name>` — the block is NOT done until it exits 0 (0 structural 🔴).
 >
@@ -38,6 +38,8 @@ The brief template:
 >
 > **Experience Workspace editability contract (Step 8, EW1–EW10) — every block you write obeys it and passes the EW gate before it is done.** MOVE authored `h1–h6/p/ul/ol/picture` into generated wrappers (`wrap.append(heading)`); never rebuild from `textContent`/`innerHTML`, never `cloneNode` + discard, never retag, never `.trim()` displayed text (EW1). Wrappers carry the layout classes; style the authored element through the wrapper with DESCENDANT selectors (`.headline :is(h2, h3)`), never a class on the authored element and never `>`/`:first-child`/`:nth-child` on the path to it (EW2). CTAs move as their `<p>` (EW3). Presentational clones (loop slides, marquee copies) get `stripInstrumentation()` (EW4). Text you cannot make editable is declared with an `@ew-exempt` JSDoc tag, never dropped silently (EW5). A `<button>`/`<summary>` cannot host the editor (EW7). `block-roundtrip` runs with `--ew` by default: a dead non-exempt text or a duplicated index is a 🔴.
 >
+> **Figma type (`<style data-figma-type>`)**: a reskin page from a Figma kit carries its module type in this last `<style>`, one rule per `main section[data-slot="sNN"] <selector>`. Lift each rule into the CSS of the block that slot becomes (`.block-name <selector>`, keeping its `@media` and its values, never the tag-level type tokens instead): the deployed ramp gate measures these values.
+
 > **EDS block convention**: each block at `blocks/<name>/<name>.{js,css}`; each widget at `widgets/<path>/<name>.{html,css,js}` (+ optional `.json`), loaded by the stock `blocks/widget/`. JS exports `default async function decorate(block)`. Block input is `<div class="block-name"><div>row<div>cell</div></div>…</div>` (the runtime adds `.block` + `data-block-name` and nests it in `.<name>-wrapper` before your JS runs). CSS scoped under `.block-name`. Inline SVG markup per-block (no shared utility). Honor `prefers-reduced-motion`.
 >
 > **EDS content page format**: NO `<head>` element (project `head.html` is injected by EDS), empty `<header></header>`/`<footer></footer>`, each top-level `<div>` inside `<main>` is one section holding one block OR default content, section-metadata only as a Step-3 `style` value on default-content sections, no `<style>`/`<script>`, fully-qualified image URLs.
@@ -45,3 +47,5 @@ The brief template:
 > **Done criteria**: [list of paths]. Return a list of new blocks + one-line summary per page.
 
 Agents do not need to coordinate on shared blocks — the brief tells them which existing blocks to reuse.
+
+**A block created here gets its contract in this step.** When the agents return, run `node stardust/scripts/stardust/design-seed.mjs blocks` (drafts `design/components/<block>.json` + `.md` for each block without one; never touches an existing contract), fill each new contract's `anatomy` and `properties` from the block's authoring rows, then `node stardust/scripts/stardust/design-validate.mjs design --new-blocks <name,…>` must exit 0 (never skip).

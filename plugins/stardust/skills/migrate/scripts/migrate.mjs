@@ -90,7 +90,7 @@ export const RENDERABLE = new Set(['approved', 'migrated', 'directed']);
 // asset-bundling.md § Prefix resolution — the default set, longest first.
 export const ASSET_PREFIXES = ['../current/assets/', '../../../assets/', '../../assets/', '../assets/', './assets/', '/assets/', 'assets/'];
 const SKIP_SCHEMES = /^(#|mailto:|tel:|javascript:|data:)/i;
-const SIDECAR_KEYS = ['slug', 'type', 'renderBranch', 'template', 'modules', 'widgets', 'slotsFilled', 'canonShas', 'deviations', 'migrationDecisions', 'metadata', 'jsonLd', 'migratedAt', 'designMdSha', 'designJsonSha', 'sourceCurrentSha', 'sourceProposedSha',
+const SIDECAR_KEYS = ['slug', 'type', 'renderBranch', 'template', 'modules', 'widgets', 'slotsFilled', 'canonShas', 'deviations', 'migrationDecisions', 'metadata', 'jsonLd', 'migratedAt', 'designSha', 'migrationJsonSha', 'directionJsonSha', 'sourceCurrentSha', 'sourceProposedSha',
   'fidelityTier', 'archetypeSource', 'archetypeSha', 'variants', 'gatesPassed', 'gateEvidence', 'contentDeviations', 'assetsBundled', 'missingAssets', 'brokenInternalLinks', 'outputPath', 'outputPathDefault', 'sidecar', 'driverVersion'];
 const CARRIED = ['gatesPassed', 'gateEvidence', 'variants', 'contentDeviations', 'deviations'];
 const SELF = fileURLToPath(import.meta.url);
@@ -103,6 +103,22 @@ export class RunRefusal extends Error {}
 
 // ---- io helpers ---------------------------------------------------------------------------------
 export const sha = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
+// The migration settings (canon, modules, widgets, colorReservations, metadata) and the direction decisions (divergence
+// inversions) a render reads: a change to either re-renders, like a change to the design context.
+// The design context of the selected candidate (`design/` at the project root): every file under it, path and bytes,
+// in one hash — a token, a contract, a reference document or the DESIGN.md prose changed re-renders the pages.
+export const DESIGN_DIR = 'design';
+export function dsha(dir) {
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return null;
+  const files = [];
+  const walk = (d) => { for (const f of readdirSync(d).sort()) { if (f === '.DS_Store') continue; const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else files.push(p); } };
+  walk(dir);
+  const h = createHash('sha256');
+  for (const f of files) h.update(relative(dir, f).split('\\').join('/')).update('\0').update(readFileSync(f)).update('\0');
+  return h.digest('hex').slice(0, 12);
+}
+export const MIGRATION_JSON = 'stardust/migration.json';
+export const DIRECTION_JSON = 'stardust/direction.json';
 export const fsha = (file) => (file && existsSync(file) && statSync(file).isFile() ? sha(readFileSync(file)) : null);
 export const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 const isFile = (p) => { try { return statSync(p).isFile(); } catch { return false; } };
@@ -186,6 +202,7 @@ export function rewriteLinks(html, ctx) {
     if (reason) broken.push({ href, reason });
     let a = attrs.replace(hm[0], `href=${hm[1]}${hadAmp ? next.replace(/&/g, '&amp;') : next}${hm[1]}`);
     if (reason && !/(?<![\w-])data-broken-link=/.test(a)) a += ' data-broken-link="true"';
+    if (ctx.reskin && !/(?<![\w-])data-source-href=/.test(a)) a += ` data-source-href="${new URL(href, ctx.base).href.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`;
     return `<${tag}${a}>`;
   });
   return { html: out, links, broken };
@@ -194,7 +211,7 @@ export function rewriteLinks(html, ctx) {
 // ---- <main>: data-template + data-section (attributes only; markup is never reordered) --------------
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 const RAW = new Set(['script', 'style', 'template', 'textarea', 'title']); // never a section; contents skipped
-export function tagSections(main, template) {
+export function tagSections(main, template, { reskin = false } = {}) {
   const open = main.match(/^<main\b([^>]*)>/i);
   if (!open) return null;
   let attrs = open[1].replace(/\s+$/, '');
@@ -210,8 +227,10 @@ export function tagSections(main, template) {
     if (RAW.has(tag)) { if (!self) { const c = inner.toLowerCase().indexOf(`</${tag}>`, re.lastIndex); if (c >= 0) re.lastIndex = c + tag.length + 3; } continue; }
     if (depth === 0) {
       n += 1;
+      // flow: reskin — an explicit data-slot (reskin renderer) names the slot; else the first class, else the tag
+      const ds = reskin && a.match(/(?<![\w-])data-slot\s*=\s*(["'])(.*?)\1/s);
       const cls = a.match(/(?<![\w-])class\s*=\s*(["'])(.*?)\1/s);
-      slots.push(cls && cls[2].trim() ? cls[2].trim().split(/\s+/)[0] : tag);
+      slots.push(ds && ds[2].trim() ? ds[2].trim() : cls && cls[2].trim() ? cls[2].trim().split(/\s+/)[0] : tag);
       if (!/(?<![\w-])data-section=/.test(a)) { out += `${inner.slice(last, m.index)}<${tagRaw}${a.replace(/\s+$/, '')} data-section="${n}"${self}>`; last = m.index + full.length; }
     }
     if (!VOID.has(tag) && !self) depth += 1;
@@ -339,7 +358,8 @@ export function provenanceComment(f) {
   const rows = [line('writtenBy', 'stardust:migrate'), line('writtenAt', f.at), line('page', f.title), line('slug', f.slug), line('pagePath', f.pagePath), line('renderBranch', f.branch)];
   if (f.branch === "A'") rows.push(line('template', f.template), line('archetypePath', f.archetypePath), line('archetypeSha', f.archetypeSha));
   if (f.branch === 'A') rows.push(line('sourceProposed', f.sourceProposed));
-  rows.push(line('sourceCurrent', f.sourceCurrent), line('againstDirection', f.direction), line('designMd', `DESIGN.md (sha: ${f.designMdSha})`), line('designJson', `DESIGN.json (sha: ${f.designJsonSha})`),
+  rows.push(line('sourceCurrent', f.sourceCurrent), line('againstDirection', f.direction), line('design', `${DESIGN_DIR}/ (sha: ${f.designSha})`),
+    line('migrationJson', `${MIGRATION_JSON} (sha: ${f.migrationJsonSha})`), line('directionJson', `${DIRECTION_JSON} (sha: ${f.directionJsonSha})`),
     line('canonShas', `header:${f.canonShas.header} footer:${f.canonShas.footer} css:${f.canonShas.css}`), line('decisionTrace', f.decisionTrace), line('brokenInternalLinks', String(f.broken)), line('stardustVersion', f.stardustVersion));
   return `<!-- stardust:migrate\n${rows.join('\n')}\n-->`;
 }
@@ -374,7 +394,7 @@ export function composeHead(html, h) {
   }
   const parts = [h.prov, `<style>\n${h.rootBlock}${h.inlineCss ? `\n${h.inlineCss}` : ''}\n</style>`];
   if (h.canonLink) parts.push(`<link rel="stylesheet" href="${h.canonLink}">`);
-  if (insertedLd) parts.push(`<script type="application/ld+json">${JSON.stringify(insertedLd)}</script>`);
+  if (insertedLd) parts.push(`<script type="application/ld+json"${h.reskin ? ' data-migrate-default' : ''}>${JSON.stringify(insertedLd)}</script>`);
   const at = headOpen.index + headOpen[0].length;
   return { html: `${html.slice(0, at)}\n${[...parts, ...inserts].join('\n')}${html.slice(at)}`, metadata: { title, description: description ?? null, canonical: canonical ?? null, lang }, jsonLd };
 }
@@ -438,7 +458,7 @@ export function renderPage(run, page, entry) {
   const ownSlice = (tag) => { const m = sourceHtml.match(new RegExp(`<${tag}\\b[\\s\\S]*?<\\/${tag}>`, 'i')); return m ? sha(m[0]) : null; };
   const canonShas = { header: fsha(join(canonDir, 'header.html')) ?? ownSlice('header'), footer: fsha(join(canonDir, 'footer.html')) ?? ownSlice('footer'), css: run.canon.sha };
   const archetypeSource = archetype ? sourceFor(run, archetype) : null;
-  const keys = { designMdSha: run.designMdSha, designJsonSha: run.designJsonSha, sourceCurrentSha: fsha(capturePath), sourceProposedSha: sha(sourceHtml), canonShas, archetypeSha: archetype ? fsha(archetypeSource) : null, driverVersion: DRIVER_VERSION };
+  const keys = { designSha: run.designSha, migrationJsonSha: run.migrationJsonSha, directionJsonSha: run.directionJsonSha, sourceCurrentSha: fsha(capturePath), sourceProposedSha: sha(sourceHtml), canonShas, archetypeSha: archetype ? fsha(archetypeSource) : null, driverVersion: DRIVER_VERSION };
   const old = readJson(sideFile);
   if (old === null && isFile(sideFile)) throw new Refusal(slug, 'sidecar', `${toPosix(sideFile)} exists but is not valid JSON`, 'fix or delete the sidecar (its recorded judgments would be lost by overwriting), then re-run');
   // idempotent skip (migration-procedure.md § Idempotent skip) — the recorded input shas equal the current set
@@ -450,7 +470,7 @@ export function renderPage(run, page, entry) {
   const mi = sourceHtml.search(/<main\b/i); const mj = sourceHtml.toLowerCase().lastIndexOf('</main>');
   if (mi < 0 || mj < mi) throw new Refusal(slug, 2, 'no <main> element', 'wrap the page content in <main>');
   const template = branch === 'A' ? slug : branch === "A'" ? archetype.slug : (page.type || 'unique');
-  const tagged = tagSections(sourceHtml.slice(mi, mj + 7), template);
+  const tagged = tagSections(sourceHtml.slice(mi, mj + 7), template, { reskin: run.reskin });
   tagged.html = fixWidgetMounts(tagged.html, (msg) => console.warn(`${slug}: ${msg}`));
   let html = sourceHtml.slice(0, mi) + tagged.html + sourceHtml.slice(mj + 7);
   const modules = modulesIn(tagged.html); const modulesOut = modules.length ? modules : (old?.modules?.length ? old.modules : []);
@@ -458,7 +478,7 @@ export function renderPage(run, page, entry) {
   // internal links via the page map
   let pageUrl; try { pageUrl = new URL(page.url, run.originUrl || 'https://origin.invalid').href; } catch { pageUrl = page.url; }
   const hosts = new Set(run.originHosts); try { hosts.add(normHost(new URL(pageUrl).host)); } catch { /* relative url — origin hosts only */ }
-  const linked = rewriteLinks(html, { base: pageUrl, originHosts: hosts, origin: run.origin, byPath: run.pageMap.byPath, depth, available: run.available });
+  const linked = rewriteLinks(html, { base: pageUrl, originHosts: hosts, origin: run.origin, byPath: run.pageMap.byPath, depth, available: run.available, reskin: run.reskin });
   html = linked.html;
   // assets (the canon CSS is bundled like any other asset unless --inline-canon)
   const report = { refs: new Set(), missing: [], traversal: [] }; run.bundler.begin(report);
@@ -467,8 +487,8 @@ export function renderPage(run, page, entry) {
   if (!run.inlineCanon && !report.refs.has(run.canon.subpath)) { run.bundler.ensure(run.canon.subpath, [run.canon.file]); report.refs.add(run.canon.subpath); canonLink = `${prefix}assets/${run.canon.subpath}`; }
   // <head>
   const at = nowIso();
-  const prov = provenanceComment({ at, title: String(page.title || slug).replace(/\s+/g, ' ').replace(/--/g, '-'), slug, pagePath: posix.join(basename(run.outDir), outputPath), branch, template: archetype?.slug, archetypePath: archetypeSource && toPosix(archetypeSource), archetypeSha: keys.archetypeSha, sourceProposed: toPosix(source), sourceCurrent: toPosix(capturePath), direction: run.direction, designMdSha: run.designMdSha, designJsonSha: run.designJsonSha, canonShas, decisionTrace: posix.basename(sideRel), broken: linked.broken.length, stardustVersion: run.stardustVersion });
-  const head = composeHead(html, { prov, rootBlock: run.canon.rootBlock, inlineCss: run.inlineCanon ? run.canon.css : null, canonLink, capture, deployHost: run.deployHost, outputPath, pageUrl, type: page.type });
+  const prov = provenanceComment({ at, title: String(page.title || slug).replace(/\s+/g, ' ').replace(/--/g, '-'), slug, pagePath: posix.join(basename(run.outDir), outputPath), branch, template: archetype?.slug, archetypePath: archetypeSource && toPosix(archetypeSource), archetypeSha: keys.archetypeSha, sourceProposed: toPosix(source), sourceCurrent: toPosix(capturePath), direction: run.direction, designSha: run.designSha, migrationJsonSha: run.migrationJsonSha, directionJsonSha: run.directionJsonSha, canonShas, decisionTrace: posix.basename(sideRel), broken: linked.broken.length, stardustVersion: run.stardustVersion });
+  const head = composeHead(html, { prov, rootBlock: run.canon.rootBlock, inlineCss: run.inlineCanon ? run.canon.css : null, canonLink, capture, deployHost: run.deployHost, outputPath, pageUrl, type: page.type, reskin: run.reskin });
   if (!head) throw new Refusal(slug, 3, 'no <head> element', 'add <head> to the source');
   html = head.html;
   // sidecar: spec keys first, then the tier/judgment fields; recorded judgments are carried over
@@ -478,6 +498,8 @@ export function renderPage(run, page, entry) {
     fidelityTier: tier, archetypeSource: archetype ? archetype.slug : null, assetsBundled: report.refs.size, missingAssets: report.missing, brokenInternalLinks: linked.broken, outputPath, outputPathDefault, sidecar: sideRel };
   const defaults = { gatesPassed: [], gateEvidence: {}, variants: [], contentDeviations: [], deviations: [] };
   for (const k of CARRIED) meta[k] = old?.[k] ?? defaults[k];
+  // flow: reskin — gates passed before the first render live in reskin/ledger.json handoff (they have no sidecar yet)
+  for (const [g, ev] of Object.entries(run.reskinGates?.[slug] || {})) { meta.gatesPassed = pushUnique([...meta.gatesPassed], g); meta.gateEvidence = { ...meta.gateEvidence, [g]: meta.gateEvidence[g] || ev }; }
   const sidecar = Object.fromEntries(SIDECAR_KEYS.map((k) => [k, meta[k] ?? null]));
   validatePage(slug, html, sidecar, run.outDir, report.refs);
   mkdirSync(dirname(outFile), { recursive: true });
@@ -498,6 +520,13 @@ function writeMigrateBlock(file, state, block) {
   const prev = state.migrate && typeof state.migrate === 'object' && !Array.isArray(state.migrate) ? state.migrate : {};
   state.migrate = { ...prev, ...block };
   const tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`); renameSync(tmp, file);
+}
+// reskin/ledger.json `handoff.<type>.gates.<slug>.<gate> = evidence` → { slug: { gate: evidence } }
+export function reskinHandoffGates(stateFile) {
+  const ledger = readJson(join(dirname(stateFile), 'reskin', 'ledger.json'));
+  const out = {};
+  for (const t of Object.values(ledger?.handoff || {})) for (const [slug, gates] of Object.entries(t?.gates || {})) if (gates && typeof gates === 'object') out[slug] = { ...out[slug], ...gates };
+  return out;
 }
 function directionLine(stateFile) {
   const f = toPosix(join(dirname(stateFile), 'direction.md'));
@@ -536,7 +565,8 @@ export function renderRun(o) {
   if (state.site?.deployUrl) { try { deployHost = new URL(/^[a-z]+:\/\//i.test(state.site.deployUrl) ? state.site.deployUrl : `https://${state.site.deployUrl}`).host; } catch { deployHost = state.site.deployUrl; } }
   const bundler = new Bundler({ protoDir: o.protoDir, currentDir: o.current, outDir: o.out, seed: state.migrate?.bundledAssets || [] });
   const run = { stateFile: o.state, pages, bySlug, pageMap, bundler, canon, inlineCanon: o.inlineCanon, force: o.force, sources: new Map(Object.entries(o.sources || {})), archetypes: new Map(Object.entries(o.archetypes || {})), branchB: o.branchB instanceof Set ? o.branchB : new Set(o.branchB || []), protoDir: o.protoDir, currentDir: o.current, outDir: o.out, originUrl, origin, originHosts, deployHost,
-    designMdSha: fsha('DESIGN.md'), designJsonSha: fsha('DESIGN.json'), direction: directionLine(o.state), stardustVersion: o.stardustVersion || process.env.STARDUST_VERSION || 'local',
+    reskin: state.flow === 'reskin', reskinGates: state.flow === 'reskin' ? reskinHandoffGates(o.state) : null,
+    designSha: dsha(DESIGN_DIR), migrationJsonSha: fsha(MIGRATION_JSON), directionJsonSha: fsha(DIRECTION_JSON), direction: directionLine(o.state), stardustVersion: o.stardustVersion || process.env.STARDUST_VERSION || 'local',
     available: (e) => isFile(join(o.out, e.outputPath)) || (renderSet.has(e.slug) && !e.passthrough) };
   const missing = []; const modulesEmpty = []; const rendered = new Map();
   for (const slug of set) {

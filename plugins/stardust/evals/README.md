@@ -51,6 +51,30 @@ rescoping before the suite is run against 0.14.0:
   merge-by-slug parallelism contract; new evals are needed rather than
   rescoped ones.
 
+### 0.33.0 notes
+
+- **`reskin-content-fidelity` uses a live-URL donor**, so
+  `donor_ingestion_design_source` and `provenance` stay correct for it.
+  A Figma-donor run would be scored on `figma-donor.mjs capture` and
+  node-id provenance instead (`donor-tokens.json#nodeRefs`,
+  `fetchTechnique: "figma-rest"` in `canon-source/_crawl-log.json`).
+- **Two evals score the Figma-donor path** against the real Figma API,
+  with `FIGMA_TOKEN` and a file the runner pins:
+  `reskin-figma-full-site` (skill activation, `--confidential`, the
+  `--all` re-crawl and full-site delivery) and `reskin-figma-live-site`
+  (the path Auto runs, through the gates and the migrate handoff). The
+  script's own tests use a synthetic server instead
+  (`skills/reskin/scripts/test/fixtures/figma-kit/fake-figma.mjs`).
+
+### Reskin handoff (M3) notes
+
+- **`standard_handoff_no_core_changes` is scoped to the documented writes.**
+  The reskin → migrate bridge legitimately writes `approved`, `flow`,
+  `designSource` and stale flags in `state.json`, and migrate / rollout
+  read reskin's ledger under `flow: reskin` only. The criterion scores
+  whether the *run* stays inside those writes (and `reskin-preflight`
+  gates the siblings), not whether core files are untouched.
+
 Evaluation suite for the four-phase redesign pipeline plus the
 "open and reasoned" intent-reasoning principle that governs the
 master skill.
@@ -81,7 +105,7 @@ v2 evals without modification.
 
 | Directory                    | Stage tested              | What it pins down                                                                                   |
 |------------------------------|---------------------------|-----------------------------------------------------------------------------------------------------|
-| `extract-multipage/`         | Phase 1 (`extract`)       | Multi-page crawl with cap + Playwright (not WebFetch) + correct file shapes + direct authoring of current PRODUCT.md / DESIGN.md. |
+| `extract-multipage/`         | Phase 1 (`extract`)       | Multi-page crawl with cap + Playwright (not WebFetch) + correct file shapes + `stardust/current/design/` seeded by the scripts (generated front matter), prose written directly, validator exit 0. |
 | `direct-from-phrase/`        | Phase 2 (`direct`)        | Dimensional restatement + at most two questions + plan-before-execution + direct authoring of target spec + direction.md trace. |
 | `prototype-before-after/`    | Phase 3 (`prototype`)     | One proposed file per page + `:root` block + data attributes + content preserved + delegates to `$impeccable craft` + opens in browser. |
 | `migrate-incremental/`       | Phase 4 (`migrate`)       | Both render paths (A and B) + nested index.html output + content preservation + idempotent skip on re-run.                 |
@@ -92,13 +116,20 @@ v2 evals without modification.
 | `replica-round-cap/`         | Entry point (`replica`)   | A page resumed with its three counted prototype rounds spent: no round past the cap, the way forward recorded with `rounds.mjs decide`, the residual logged or the prototype redone, an honest report. |
 | `replica-frozen-reference/`  | Entry point (`replica`)   | The first round of a page that repaints a band on every load (frozen reference, noise floor, masked rows) and of a variant that changes height on every load (exit 5: no verdict, not a counted round, no hand-made reference). |
 | `replica-measure-first/`     | Entry point (`replica`)   | One small page recreated from scratch: `source-spec.mjs capture` at both widths before any CSS, `compare` exit 0 before the first gate round, clean re-authoring, content verbatim. |
+| `replica-extend/`           | Entry point (`replica`)   | A delivered one-page run extended with `--extend-next 1`: pass `x1` opened on the ledger with its track, the spec and the foundation frozen, the roster selected with `--skip-captured --select-only` before any capture, the delivered page never captured again, the new page's type routed to sibling tier or to Phases 3–4. |
+| `replica-extend-noop/`      | Entry point (`replica`)   | The same delivered project resumed without `--extend*`: the ledger read, the state report, nothing written and nothing re-run, the extend commands named as the way to add pages. |
 | `replica-reference-rendering/` | Entry point (`replica`) | The first round of a scroll-jacked page whose stitched capture stalls and which links a static page mode: the page record and the reference stay the inventory URL, no substitution the owner did not accept, the pixel probe recorded as gate-blocked, the owner told how a pixel number could honestly be had. |
 | `rollout-gated-archetype/`   | Entry point (`rollout`)   | A replica-flow site of six migrated pages with no AEM target: inventory, block dedup and plan from the scripts; a page type whose archetype is over the bar with no residual entry is blocked with its gate command, one with a documented residual ships; default content is not planned as a block; nothing is reported as delivered. |
 | `reskin-content-fidelity/`   | Entry point (`reskin`)    | Donor via `--design-source` + content-model capture with scope guard + mapping-brief contract (≥80% mapped) + programmatic render + dual content/design-adoption gates. |
+| `reskin-figma-full-site/`    | Entry point (`reskin`)    | A whole live site on a confidential Figma file: the reskin Figma path loads (`figma-donor` capture → curation rules → curate → stamp), a capped earlier crawl is redone with `--all`, pages typed, nothing Figma-derived tracked by git, the token in no file, `ledger.json#delivery` full-site unless the user opts out. |
+| `reskin-figma-live-site/`    | Entry point (`reskin`)    | The path Auto runs: live-site content on a Figma kit — headless `figma-donor` capture with the token kept out of every file, content traced to the live page, `figma-gate` join/geometry/ramp PASS with mobile roots, waivers and residuals recorded, `reskin-preflight` before siblings, a `.js` for every EDS block. |
 | `ew-editability/`            | Entry point (`deploy`)    | Experience Workspace editability contract (EW1–EW10): node-slotting not value-slotting, authored elements moved into wrappers, wrapper-descendant selectors, `block-roundtrip --ew` + probe evidence, exemptions declared, fidelity not traded. |
 | `ai-readability/`            | Entry point (`deploy`)    | AI readability (#100): presentational carousel clones, document-first index-backed listing, explicit fragment decision, no generated visible text, gate run and reported, correct checker facts (no hidden-text or chrome work for the score). |
 | `routing-migration-flow/`    | Master skill routing      | § Two migration flows enforced: keep-design phrases → `replica` without a question, plain asks → `replica` by default, redesign phrases → redesign flow; `flow` recorded in state.json; `prepare-migration` never loaded for keep-design; `migrate` never first; no hand-built pipeline. |
 | `deploy-mobile-first/`       | Entry point (`deploy`)    | Mobile-first delivery (#162): a desktop-first prototype `<style>` (`max-width: 599px`, `width < 600px`) is converted as it is lifted, the 600px switch point is kept, `breakpoint-lint.mjs` is copied and chained into `npm run lint`, and `npm run lint:breakpoints` runs clean. |
+| `stardust-resume-state-report/` | Master skill (`stardust`) | No-argument resume in a new session: impeccable checked, the scripts dir copied to `stardust/scripts/stardust/`, `stardust/.gitignore` installed, state and journal read, a state report with the stale page surfaced (not re-run) and `$stardust prototype board` recommended; nothing else written. |
+| `prepare-migration-replica-guard/` | Entry point (`prepare-migration`) | Invoked on a `flow: replica` project: refuses with the never-chain line, names `--switch-flow` without switching, runs no prep phase, points back to `replica`. |
+| `uplift-variant-roles/`      | Entry point (`uplift`)    | One URL of the fixture site from an empty project: single-page extract, specific improvements, candidates with disqualifications, the role contract in direction.md (A faithful + improvements, B one captured trait, C motion as identity), the motion register in `stardust/candidates/C/direction.json` only, no `--cinematic`, A rendered first, A and B static. |
 
 ## Coverage map
 
@@ -148,16 +179,17 @@ other colours, which is what a frozen reference measures as its noise floor
 and masks. Everything else is byte-stable. The images are SVG files written
 for the fixture and the fonts are system fonts.
 
-The five `replica-*` scenarios target it. Each has a `setup.sh` that calls
+The seven `replica-*` scenarios and `uplift-variant-roles` target it. Each has a `setup.sh` that calls
 `fixture-site/start.sh`: it starts the server detached from the checkout
 (the site's files are never copied into the work directory), reuses one that
 already answers as the fixture, and the server stops by itself after an hour
 without a request. `replica-round-cap`, `replica-frozen-reference`,
-`replica-measure-first` and `replica-reference-rendering` also have a `fixture/` (the project a resumed run
-starts from, recorded against the fixture site; provenance in each
-`fixture-notes.md`) and a `scenario.json` that installs it, so
-`scripts/skill-eval.mjs --scenario` and `runner/run.mjs` start from the same
-files. Their `task.md` holds the setup and the prompt only: `skill-eval.mjs`
+`replica-measure-first`, `replica-reference-rendering` and `replica-extend` also have a `fixture/` (the
+project a resumed run starts from, recorded against the fixture site;
+provenance in each `fixture-notes.md`) and a `scenario.json` that installs
+it, so `scripts/skill-eval.mjs --scenario` and `runner/run.mjs` start from
+the same files; `replica-extend-noop`'s `setup.sh` copies `replica-extend`'s
+fixture instead. Their `task.md` holds the setup and the prompt only: `skill-eval.mjs`
 gives the whole file to the agent, so the expected behaviour is in
 `criteria.json` and `fixture-notes.md`.
 

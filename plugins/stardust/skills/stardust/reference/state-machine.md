@@ -173,7 +173,7 @@ it.
 **Effect on migrate.** A page typed `article` whose own status is
 `directed` is migrated by forking the approved `article` sibling's
 structure (Path A′ in `skills/migrate/SKILL.md`). A page typed
-`unique` is rendered as a one-off using DESIGN.md/json + canon +
+`unique` is rendered as a one-off using `design/` + canon +
 brand modules.
 
 ---
@@ -191,27 +191,29 @@ pages whose composition was unchanged by the direction edit.
 
 The rule:
 
-1. Compute the **delta** between old and new direction:
-   - Token vocabulary changes (colors, typography, spacing,
-     radii) — affects every page that consumed the changed
-     tokens.
-   - Voice rule additions/removals — affects every page whose
-     content the new rule would re-judge.
-   - Anti-toolbox audit changes — affects every page whose
-     proposed file declared an audited move.
-   - Abstract component vocabulary changes (button-primary
-     redefined, etc.) — affects every page deploying that
-     component.
-   - Named system-component role changes — affects every page
-     deploying that role.
-   - Canon changes (chrome HTML in `stardust/canon/header.html`
-     or `footer.html`, compound CSS in `canon.css`, pinned token
-     values, compositional moves) — affects every approved or
-     migrated page (canon is universal once written).
-   - Module catalog changes (a module added or removed; a
-     module's `canonicalRendering` edited; a slot added,
-     removed, or re-typed) — affects every page deploying that
-     module.
+1. Compute the **delta** between the prior and the new version:
+   - **Token paths** in `design/tokens/` whose value changed, or
+     that were added or removed (the `components.*` style group
+     included) — affects every page that consumes them (by CSS
+     name, per `token-contract.md`).
+   - **Contracts** `design/components/<block>.json` whose `looks`
+     or author fields changed — affects every page deploying that
+     block.
+   - **`DESIGN.md` prose rules** — a voice rule, Do / Don't or
+     system-component role (§ Components) added, removed or
+     changed — affects every page whose content the rule would
+     re-judge or that deploys the role.
+   - **`stardust/direction.json`** — `divergence` (anti-toolbox
+     audit), `iaPriorities`, `motion.register`, `capOverrides` —
+     affects every page whose proposed file declared a changed
+     move.
+   - **`stardust/migration.json`** — `canon` (chrome HTML in
+     `stardust/canon/header.html` or `footer.html`, compound CSS
+     in `canon.css`, pinned token values, compositional moves)
+     affects every approved or migrated page (canon is universal
+     once written); `modules[]` (a module added or removed, its
+     `canonicalRendering` edited, a slot added, removed or
+     re-typed) affects every page deploying that module.
 
    The trigger for delta computation is direction-edit by default,
    but applies identically when canon updates land via
@@ -312,7 +314,15 @@ recommendation (§ Flow keys). Under `flow: replica` the redesign heuristics
 below do not apply: recommend from `stardust/replica/progress.json` — an
 ungated archetype → `$stardust replica <archetype>`, all archetypes gated →
 `$stardust migrate` / `rollout` — and print the last gate numbers per
-archetype so a resumed session restarts without re-diagnosis.
+archetype so a resumed session restarts without re-diagnosis. Under
+`flow: reskin` the guards, the archetype predicate and the resume
+recommendation are in `skills/reskin/reference/handoff.md`.
+
+A resumed session enters the next phase through its skill, never from
+memory (master skill § Routing). (Recorded: a
+144-hour resume session invoked no stardust skill at all, re-read
+the procedure through `grep`, and followed whatever the previous
+context remembered.)
 
 The recommended next step uses these heuristics, in order:
 
@@ -414,7 +424,7 @@ twice; a quiet absence of that line is itself a smell.
   required under reimagined; forbidden under verbatim).
 
 The `direction.iaFidelity` value propagates to each
-`DESIGN.json.extensions.iaPriorities[]` entry as a `mutability`
+`stardust/direction.json#iaPriorities[]` entry as a `mutability`
 field: `locked` under verbatim (variants may not move the
 priority), `movable` under reimagined (variants may demote /
 promote / re-shape the priority's deployment).

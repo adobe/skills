@@ -1,0 +1,22 @@
+{
+  "modules": [
+    {
+      "id": "hero",
+      "status": "confirmed",
+      "instances": [
+        {
+          "slug": "index"
+        }
+      ]
+    },
+    {
+      "id": "shelf-cards",
+      "status": "confirmed",
+      "instances": [
+        {
+          "slug": "index"
+        }
+      ]
+    }
+  ]
+}

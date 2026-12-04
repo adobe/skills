@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -186,6 +186,84 @@ await check('re-run skips pages already live (re-verified on the delivered origi
   assert.equal(since(from2).filter((q) => q.method === 'PUT').length, 2);
   assert.equal(ledgerOf('site-a')['/a1'].attempts, 1, '--force starts a fresh ledger');
 });
+await check('the publish guard: while <content>/.deploy-allow exists only the documents it lists are sent, --force or not; a --paths entry it does not list exits 2 with no request; without the file nothing changes', async () => {
+  site('site-guard', ['new', 'visit/index', 'old', 'nav']);
+  writeFileSync(join(proj, 'site-guard', '.deploy-allow'), '/new\n/visit/index\n');
+  let from = requests.length;
+  const r = await run(['--content', 'site-guard', '--force']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(requests.slice(from).filter((q) => q.method === 'PUT').map((q) => q.url).sort(), [`${SRC}/new.html`, `${SRC}/visit/index.html`], 'the actual PUT paths');
+  assert.match(r.err, /\.deploy-allow: 2 document\(s\) it does not list are held — not sent/);
+  writeFileSync(join(proj, 'site-guard.paths'), '/old\n/new\n');
+  from = requests.length;
+  const listed = await run(['--content', 'site-guard', '--paths', 'site-guard.paths', '--force']);
+  assert.equal(listed.code, 2, listed.out + listed.err);
+  assert.match(listed.err, /does not list \/old \(named in --paths\) — nothing was sent/);
+  assert.equal(requests.length, from, 'no request at all');
+  // a requested path whose file is absent (a ledger-only footer) is still a request for an older document
+  writeFileSync(join(proj, 'site-guard.paths'), '/footer\n/new\n');
+  from = requests.length;
+  const absent = await run(['--content', 'site-guard', '--paths', 'site-guard.paths', '--force']);
+  assert.equal(absent.code, 2, absent.out + absent.err);
+  assert.match(absent.err, /does not list \/footer \(named in --paths\) — nothing was sent/);
+  assert.equal(requests.length, from, 'no request at all, the allowed /new included');
+  writeFileSync(join(proj, 'site-guard.paths'), '/old\n/new\n');
+  writeFileSync(join(proj, 'site-guard', '.deploy-allow'), '');
+  from = requests.length;
+  assert.equal((await run(['--content', 'site-guard', '--force'])).code, 0);
+  assert.equal(requests.length, from, 'an empty guard (a pass with no output yet) sends nothing');
+  rmSync(join(proj, 'site-guard', '.deploy-allow'));
+  from = requests.length;
+  assert.equal((await run(['--content', 'site-guard', '--paths', 'site-guard.paths', '--force'])).code, 0);
+  assert.deepEqual(requests.slice(from).filter((q) => q.method === 'PUT').map((q) => q.url).sort(), [`${SRC}/new.html`, `${SRC}/old.html`], 'no guard: --paths as before');
+});
+
+await check('the publish guard fails closed: the ledger beside --content shows an open extend pass and the guard file is missing — exit 2, no request; a closed pass, or no ledger, changes nothing', async () => {
+  site('open-pass/content', ['old', 'new']);
+  const ledger = join(proj, 'open-pass', 'stardust', 'status.jsonl');
+  mkdirSync(dirname(ledger), { recursive: true });
+  const line = (o) => `${JSON.stringify({ skill: 'stardust:replica', ...o })}\n`;
+  writeFileSync(ledger, `${line({ phase: 'handoff', event: 'end' })}not json\n${line({ phase: 'extend', event: 'start', track: 'x1' })}${line({ phase: 'handoff', event: 'end', track: 'x1' })}`);
+  let from = requests.length;
+  const open = await run(['--content', 'open-pass/content', '--force']);
+  assert.equal(open.code, 2, open.out + open.err);
+  assert.match(open.err, /extend pass x1 is open .*and open-pass\/content\/\.deploy-allow is missing — nothing was sent or written/);
+  assert.equal(requests.length, from, 'no request at all');
+  writeFileSync(ledger, `${readFileSync(ledger, 'utf8')}${line({ phase: 'extend', event: 'end', track: 'x1' })}`);
+  from = requests.length;
+  assert.equal((await run(['--content', 'open-pass/content', '--force'])).code, 0);
+  assert.equal(requests.slice(from).filter((q) => q.method === 'PUT').length, 2, 'the pass is closed: as on main');
+});
+
+await check('the publish guard is found from the project: with a pass open, --content naming a sub-directory of content/, or a copy below the project, exits 2 with no request; --content content still sends the guard\'s documents', async () => {
+  site('sub-pass/content', ['old', 'new']); site('sub-pass/content/en', ['about']); site('sub-pass/copy/content', ['old']);
+  const line = (o) => `${JSON.stringify({ skill: 'stardust:replica', phase: 'extend', ...o })}\n`;
+  mkdirSync(join(proj, 'sub-pass', 'stardust'), { recursive: true });
+  writeFileSync(join(proj, 'sub-pass', 'stardust', 'status.jsonl'), line({ event: 'start', track: 'x1' }));
+  writeFileSync(join(proj, 'sub-pass', 'content', '.deploy-allow'), '# pass x1\n/new\n');
+  for (const dir of ['sub-pass/content/en', 'sub-pass/copy/content', 'sub-pass']) {
+    const from = requests.length;
+    const r = await run(['--content', dir, '--force']);
+    assert.equal(r.code, 2, `${dir}: ${r.out}${r.err}`);
+    assert.match(r.err, /extend pass x1 is open .* is not a directory directly under that project .*nothing was sent or written/, dir);
+    assert.equal(requests.length, from, `${dir}: no request at all`);
+  }
+  // the content directory itself — by its path, through a link from outside the project, or as a link the project
+  // holds to a tree kept elsewhere: the guard applies
+  symlinkSync(join(proj, 'sub-pass', 'content'), join(proj, 'sub-link'));
+  site('kept-elsewhere', ['aged', 'fresh']);   // no ledger at or above it: the project is found from the link's own path
+  writeFileSync(join(proj, 'kept-elsewhere', '.deploy-allow'), '# pass x1\n/fresh\n');
+  mkdirSync(join(proj, 'lnk-pass', 'stardust'), { recursive: true });
+  writeFileSync(join(proj, 'lnk-pass', 'stardust', 'status.jsonl'), line({ event: 'start', track: 'x1' }));
+  symlinkSync(join(proj, 'kept-elsewhere'), join(proj, 'lnk-pass', 'content'));
+  for (const [dir, sent] of [['sub-pass/content', 'new'], ['sub-link', 'new'], ['lnk-pass/content', 'fresh']]) {
+    const from = requests.length;
+    const r = await run(['--content', dir, '--force']);
+    assert.equal(r.code, 0, `${dir}: ${r.err}`);
+    assert.deepEqual(requests.slice(from).filter((q) => q.method === 'PUT').map((q) => q.url), [`${SRC}/${sent}.html`], dir);
+  }
+});
+
 await check('--no-publish: PUT → preview → verify only, ledger `previewed`, no POST /live', async () => {
   site('site-np', ['np1']);
   const from = requests.length;

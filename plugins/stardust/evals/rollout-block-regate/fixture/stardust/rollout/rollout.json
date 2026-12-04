@@ -1,0 +1,1 @@
+{ "site": { "sourceUrl": "https://shop.example.com/", "da": { "org": "example", "site": "shop", "ref": "main" }, "liveHost": "main--shop--example.aem.live" } }

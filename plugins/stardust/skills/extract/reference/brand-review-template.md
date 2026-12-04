@@ -38,10 +38,8 @@ The template reads from:
 
 | input | role |
 |---|---|
-| `stardust/current/PRODUCT.md` | Voice, personas, content pillars, register, brand personality |
-| `stardust/current/DESIGN.md` | Frontmatter tokens (colors, typography, rounded, spacing) |
-| `stardust/current/DESIGN.json` | `extensions` block — motifs, voice, componentStyle, systemComponents, scaleAudit |
-| `stardust/current/_brand-extraction.json` | Palette, type, motifs, system components, voice, voiceTable (CTA + heading frequency, tone metrics), crossPromo, register, embed-dominated pages |
+| `stardust/current/design/PRODUCT.md` | Voice, personas, content pillars, register, brand personality |
+| `stardust/current/_brand-extraction.json` | Palette, type, radii, shadows, motifs, componentStyle, systemComponents, scaleAudit, voice, voiceTable (CTA + heading frequency, tone metrics), crossPromo, register, embed-dominated pages |
 | `stardust/current/pages/<slug>.json` | Per-page data: heading outlines, CTAs, components inventory, embedDominance, cssCustomProperties |
 | `stardust/current/_crawl-log.json` | Coverage data: pages crawled, filtered, wait summary |
 | `stardust/current/assets/screenshots/<slug>.png` | Thumbnails strip |
