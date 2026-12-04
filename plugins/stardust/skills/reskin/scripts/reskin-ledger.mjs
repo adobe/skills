@@ -224,6 +224,14 @@ export const residualAccepted = (residuals, g) => !strictGate(g)
   && (residuals || []).some((r) => residualCovers(r, g) && ((r.verdict === 'accepted' && (!ownerOnly(g) || r.by === 'user')) || (r.verdict === 'fallback' && fallbackGate(g))));
 // NOT-CHECKED (figma-gate over no checks: every section out-of-kit) is reported, never blocking: nothing failed.
 export const passing = (verdict) => verdict === 'PASS' || verdict === 'NOT-CHECKED';
+// A needs-owner or blocked residual is retired once the recorded evidence of every gate it covers passes: the failure
+// it waited on is gone, so there is nothing left for the owner to decide. A residual on a gate with no recorded
+// verdict (step10 receipts, a free-form gate name) stays open.
+export const residualRetired = (gates, r) => {
+  if (!['needs-owner', 'blocked'].includes(r?.verdict)) return false;
+  const covered = gateVerdicts(gates).filter((v) => residualCovers(r, v.gate));
+  return covered.length > 0 && covered.every((v) => passing(v.verdict));
+};
 // The gates neither passing nor covered by an accepted residual.
 export const openGates = (gates, residuals = []) => gateVerdicts(gates).filter(({ gate, verdict }) => !passing(verdict) && !residualAccepted(residuals, gate));
 export const gatesOk = (gates, residuals = []) => openGates(gates, residuals).length === 0;

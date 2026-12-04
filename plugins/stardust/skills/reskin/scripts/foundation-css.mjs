@@ -57,6 +57,7 @@ export function foundationBlock(tokens) {
   }
   parts.push(`@media (max-width: 480px) {
   main :is(p, li, a, button, td, th) { overflow-wrap: anywhere; }
+  main :is(h1, h2, h3, h4, h5, h6, [role="heading"]) { overflow-wrap: break-word; }
   main :is(h1, h2, h3, h4, h5, h6, [role="heading"]) a { overflow-wrap: normal; }
   main :is(a.button, button) { max-width: 100%; white-space: normal; }
 }`);

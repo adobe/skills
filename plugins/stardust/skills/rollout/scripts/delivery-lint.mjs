@@ -11,7 +11,9 @@
  *
  * Usage:
  *   node skills/rollout/scripts/delivery-lint.mjs --file <html> [--path </da/path>]
- *        [--type page|fragment|index] [--content content] [--json] [--optimizing-blocks a,b,c]
+ *        [--type page|fragment|index] [--content content] [--json] [--optimizing-blocks a,b,c] [--h1 <n>]
+ * --h1: the <h1> count a page must have (default 1). A reskin passes the source page's count (its content
+ * model's h1 headings), so a source with no h1, or two, is not forced to one.
  * --content: the content tree (default ./content when present) — tells a folder index, served at /x/,
  * from a leaf served at /x, so a trailing slash is judged by its target. Its parent is the code tree:
  * when it holds widgets/, every /widgets/<path>/<name>.html link must resolve to a file there.
@@ -41,6 +43,8 @@ const DAPATH = arg('path', null);
 const TYPE = arg('type', null); // page | fragment | index — inferred if absent
 const JSON_OUT = process.argv.includes('--json');
 const OPTIMIZING = (arg('optimizing-blocks', 'cards,columns,hero')).split(',').map((s) => s.trim()).filter(Boolean);
+const H1_WANT = Number(arg('h1', '1'));
+if (!Number.isInteger(H1_WANT) || H1_WANT < 0) { console.error(`delivery-lint: --h1 needs a whole number ≥ 0, got ${arg('h1', '')}`); process.exit(2); }
 if (!FILE) { console.error('delivery-lint: need --file <html>'); process.exit(2); }
 // the content tree tells a folder index (x/index.html, served at /x/) from a leaf (x.html, served at /x)
 const CONTENT = arg('content', existsSync('content') ? 'content' : null);
@@ -70,7 +74,7 @@ if (type !== 'index') {
 
 /* ---- h1 cardinality (typed) ---- */
 const h1Count = (html.match(/<h1[\s>]/gi) || []).length;
-if (type === 'page' && h1Count !== 1) add(h1Count === 0 ? 'P0' : 'P1', 'h1', `expected exactly one <h1>, found ${h1Count}`);
+if (type === 'page' && h1Count !== H1_WANT) add(h1Count === 0 ? 'P0' : 'P1', 'h1', `expected ${H1_WANT === 1 ? 'exactly one' : H1_WANT} <h1>, found ${h1Count}`);
 if (type === 'fragment' && h1Count > 0) add('P1', 'h1', `fragment should not contain an <h1> (found ${h1Count})`);
 
 /* ---- one CTA per <p> (decorateButtons only buttonizes a link that is the

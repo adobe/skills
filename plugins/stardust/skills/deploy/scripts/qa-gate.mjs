@@ -10,6 +10,7 @@
  *
  *   node skills/deploy/scripts/qa-gate.mjs http://localhost:3000/stardust/.work/harness/page.html \
  *        --schema stardust/eds-schema/<page>.json [--join <join.json>] [--sizing <file> | --no-cap] [--maxw <px>] [--full-bleed hero,band]
+ *        [--h1 <n>]
  *
  *   --sizing <file>  the measured sizing model (default stardust/replica/sizing.json, written by
  *                    cap-probe.mjs --write-sizing): probeWidth sets the wide pass's viewport,
@@ -18,17 +19,20 @@
  *                    may be the harness or the published origin — the cap assert is the same on both.
  *   --no-cap         a prototype with no captured source: no model is read, the wide width is
  *                    derived from the build and the outer cap is not asserted (one WARN line).
+ *   --h1 <n>         the <h1> count the page must have (default 1). A reskin passes the source page's
+ *                    count (its content model): a source with no h1, or two, keeps it.
  *
  * Writes: nothing — PASS/WARN/FAIL lines go to stdout.
  *
  * Exit 2: usage, or a setup error (browser.mjs, playwright, cap-probe.mjs or the sizing model missing).
  * Asserts (FAIL → exit 1):
  *   - the runtime booted: body.appear present (a blank render = harness bug, #40)
- *   - exactly one <h1>, no heading nested inside it (#35/#55)
+ *   - exactly one <h1> (--h1 <n> for another count), no heading nested inside it (#35/#55)
  *   - >0 sections; every [data-block-name] reaches data-block-status="loaded" (an EDS widget
  *     is a `widget` block loaded from widgets/<path>/<name>.* — the dev server must serve widgets/)
  *   - zero pageerror events; zero broken images (loaded but naturalWidth 0)
- *   - every block instance renders non-empty (height > 5px, has child elements)
+ *   - every block instance renders non-empty (height > 5px, has child elements); a block inside a
+ *     closed tab panel ([role=tabpanel] hidden or not displayed) is not laid out, so it is skipped
  *   - schema unit counts: each schema section with repeats count N≥2 renders
  *     ≥N units in its matching page block, matched by ORDER among the non-chrome
  *     sections, never by section name (grid/flex children or unit-level
@@ -107,6 +111,21 @@ export function checkUnits(schema, instances, join = null) {
   return out;
 }
 
+/** The <h1> assert: `want` is --h1 (default 1). Pure. */
+export function h1Check(found, want = 1) {
+  return { pass: found === want, label: want === 1 ? 'exactly one <h1>' : `${want} <h1> (the source's count)`, detail: `found ${found}` };
+}
+
+/**
+ * The non-empty render assert per block. A block in a closed tab panel has no layout box by design (an inactive
+ * tab), so it is reported as skipped rather than failed. Pure: `blocks` are the page evaluation's measurements.
+ */
+export function renderChecks(blocks) {
+  return blocks.map((b) => (b.inClosedPanel
+    ? { pass: true, label: `block ${b.name} renders non-empty`, detail: 'skipped: in a closed tab panel' }
+    : { pass: b.height > 5 && b.kids > 0, label: `block ${b.name} renders non-empty`, detail: `h=${b.height} kids=${b.kids}` }));
+}
+
 async function main() {
   // --help prints this file's usage header, so an agent never reads the source to learn the flags.
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -134,7 +153,9 @@ async function main() {
   // The sizing model is stardust/replica/sizing.json (lib/sizing.mjs; cap-probe.mjs --write-sizing writes it); the
   // probe itself is the replica skill's cap-probe.mjs — plugin tree or the documented project copy (stardust/scripts/).
   if (args.includes('--design')) { console.error('qa-gate: --design is gone: the sizing model moved out of DESIGN.json to stardust/replica/sizing.json — use --sizing <file> (or --no-cap for a prototype with no captured source)'); process.exit(2); }
-  if (!url) { console.error('usage: qa-gate.mjs <harnessURL> [--schema <eds-schema.json>] [--join <join.json>] [--sizing <file> | --no-cap] [--maxw <px>] [--full-bleed hero,band]'); process.exit(2); }
+  if (!url) { console.error('usage: qa-gate.mjs <harnessURL> [--schema <eds-schema.json>] [--join <join.json>] [--sizing <file> | --no-cap] [--maxw <px>] [--full-bleed hero,band] [--h1 <n>]'); process.exit(2); }
+  const h1Want = Number(opt('h1', '1'));
+  if (!Number.isInteger(h1Want) || h1Want < 0) { console.error(`qa-gate: --h1 needs a whole number ≥ 0, got ${opt('h1')}`); process.exit(2); }
   const noCap = args.includes('--no-cap');
   const HERE = new URL('.', import.meta.url);
   const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, HERE)).find((u) => fs.existsSync(u));
@@ -201,8 +222,13 @@ async function main() {
       const headingUnits = b.querySelectorAll('h3, h4, h5').length;
       const main = document.querySelector('main');
       const top = main ? [...main.children].find((c) => c.contains(b)) : null;
+      let inClosedPanel = false;
+      for (let p = b.parentElement?.closest('[role="tabpanel"]'); p && !inClosedPanel; p = p.parentElement?.closest('[role="tabpanel"]')) {
+        inClosedPanel = p.hidden || p.getAttribute('aria-hidden') === 'true' || getComputedStyle(p).display === 'none';
+      }
       return {
         name: b.dataset.blockName,
+        inClosedPanel,
         section: top ? [...main.children].indexOf(top) : -1,
         status: b.dataset.blockStatus,
         height: Math.round(rect.height || b.scrollHeight),
@@ -230,15 +256,16 @@ async function main() {
   });
 
   check(r.appear, 'body.appear set (runtime booted)');
-  check(r.h1 === 1, 'exactly one <h1>', `found ${r.h1}`);
+  { const h = h1Check(r.h1, h1Want); check(h.pass, h.label, h.detail); }
   check(r.h1Nested === 0, 'no heading nested inside <h1>', `found ${r.h1Nested}`);
   check(r.sections > 0, 'main .section count > 0', `${r.sections} sections`);
   check(pageErrors.length === 0, 'zero pageerror events', pageErrors.slice(0, 3).join(' | '));
   check(r.brokenImgs === 0, 'zero broken images', `${r.brokenImgs} broken`);
-  for (const b of r.blocks) {
+  const rendered = renderChecks(r.blocks);
+  r.blocks.forEach((b, i) => {
     check(b.status === 'loaded', `block ${b.name} loaded`, `status=${b.status}`);
-    check(b.height > 5 && b.kids > 0, `block ${b.name} renders non-empty`, `h=${b.height} kids=${b.kids}`);
-  }
+    check(rendered[i].pass, rendered[i].label, rendered[i].detail);
+  });
 
   // schema unit counts, matched to the page's block instances by slot through --join, else by ORDER (checkUnits)
   const bucket = { ok, warn: warns, fail: fails };

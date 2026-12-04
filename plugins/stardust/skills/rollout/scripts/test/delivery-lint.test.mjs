@@ -77,6 +77,13 @@ check('block-code: skipped when the code tree has no blocks/', () => {
   assert.deepEqual(rule(blockLint(other, '--content', join(other, 'content')), 'block-code'), []);
   rmSync(other, { recursive: true });
 });
+check('h1: a page is held to --h1 (the source\'s count), one by default', () => {
+  const h1 = (...extra) => rule(blockLint(blockRoot, ...extra), 'h1');
+  assert.deepEqual(h1(), []);
+  assert.deepEqual(h1('--h1', '1'), []);
+  assert.match(h1('--h1', '2')[0], /^P1 expected 2 <h1>, found 1/);
+  assert.match(h1('--h1', '0')[0], /^P1 expected 0 <h1>, found 1/);
+});
 rmSync(blockRoot, { recursive: true });
 check('--help prints usage before any I/O', () => { const r = spawnSync(process.execPath, [join(HERE, '..', 'delivery-lint.mjs'), '--help'], { encoding: 'utf8' }); assert.equal(r.status, 0); assert.match(r.stdout, /delivery-lint/); });
 rmSync(root, { recursive: true });

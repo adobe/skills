@@ -301,7 +301,7 @@ await check('a clean preview: .plain.html, ai-readability and qa-gate pass, depl
   assert.equal(ai.tool, 'readability');
   assert.deepEqual(ai.argv, ['--origin', origin, '/ns/home', '--min', '98', '--json', join(outOf(root), 'inherited', 'ai-readability.json')]);
   assert.equal(qa.tool, 'qa');
-  assert.deepEqual(qa.argv, [`${origin}/ns/home`, '--schema', join(root, 'stardust', 'eds-schema', 'home.json'), '--sizing', join(outOf(root), 'sizing.json')]);
+  assert.deepEqual(qa.argv, [`${origin}/ns/home`, '--h1', '1', '--schema', join(root, 'stardust', 'eds-schema', 'home.json'), '--sizing', join(outOf(root), 'sizing.json')]);
   assert.deepEqual(requests.map((q) => `${q.method} ${q.path}`), ['GET /ns/home.plain.html']);
   assert.deepEqual(readJson(join(outOf(root), 'inherited.json')), { verdict: 'PASS', rows: result.rows });
   assert.equal(readFileSync(join(outOf(root), 'inherited', 'qa-gate.txt'), 'utf8'), QA_PASS.stdout, 'qa-gate\'s report is kept');
@@ -362,7 +362,7 @@ await check('qa-gate with a missing input is a FAIL, never a pass: it still runs
     check: 'qa-gate', value: missingSchema, bar: '0 fail', status: 'FAIL', detail: 'what it measured: 12 ok, 1 warn, 0 fail',
   });
   const qaCall = noSchema.stub.calls().find((c) => c.tool === 'qa');
-  assert.deepEqual(qaCall?.argv, [URL_AT(noSchema.origin), '--sizing', join(outOf(noSchema.root), 'sizing.json')], 'qa-gate ran, without --schema');
+  assert.deepEqual(qaCall?.argv, [URL_AT(noSchema.origin), '--h1', '1', '--sizing', join(outOf(noSchema.root), 'sizing.json')], 'qa-gate ran, without --schema');
   assert.equal(readFileSync(join(outOf(noSchema.root), 'inherited', 'qa-gate.txt'), 'utf8'), QA_PASS.stdout, 'its report is kept');
   assert.deepEqual(inheritedLines(noSchema.result), [
     'FAIL inherited', `  qa-gate: ${missingSchema}`, '    what it measured: 12 ok, 1 warn, 0 fail', 'by deploy (localize-links --check, davids-model-lint, block-roundtrip --ew)',
@@ -373,11 +373,11 @@ await check('qa-gate with a missing input is a FAIL, never a pass: it still runs
   const noDesign = await scenario('no-design', { design: false });
   assert.deepEqual([noDesign.result.verdict, noDesign.result.exit], ['FAIL', 1]);
   assert.equal(pick(noDesign.result.rows, 'qa-gate').value, 'incomplete: no sizing.json (run deployed-gate parity first)');
-  assert.deepEqual(noDesign.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(noDesign.origin), '--schema', join(noDesign.root, 'stardust', 'eds-schema', 'home.json'), '--no-cap'], 'qa-gate ran with --no-cap, without --sizing');
+  assert.deepEqual(noDesign.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(noDesign.origin), '--h1', '1', '--schema', join(noDesign.root, 'stardust', 'eds-schema', 'home.json'), '--no-cap'], 'qa-gate ran with --no-cap, without --sizing');
 
   const neither = await scenario('no-schema-no-design', { schema: false, design: false });
   assert.equal(pick(neither.result.rows, 'qa-gate').value, `${missingSchema}; no sizing.json (run deployed-gate parity first)`, 'both are named, the schema first');
-  assert.deepEqual(neither.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(neither.origin), '--no-cap']);
+  assert.deepEqual(neither.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(neither.origin), '--h1', '1', '--no-cap']);
 
   const failing = { exit: 1, stdout: '  ✗ exactly one <h1> — found 2\nQA GATE: FAIL — 0 ok, 0 warn, 1 fail\n' };
   const both = await scenario('no-schema-qa-fails', { schema: false, cfg: { qa: failing } });

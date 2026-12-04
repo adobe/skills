@@ -84,6 +84,7 @@ await check('delivery uses the donor cap, heading ramp and table stripe; copy an
   assert.match(css, /main :is\(p, li, a, button, td, th\) \{[^}]*overflow-wrap: anywhere;/);
   assert.match(css, /main :is\(a\.button, button\) \{[^}]*white-space: normal;/);
   assert.doesNotMatch(heading, /overflow-wrap: anywhere;/);
+  assert.match(css, /main :is\(h1, h2, h3, h4, h5, h6, \[role="heading"\]\) \{ overflow-wrap: break-word; \}/, 'a heading word wider than the 360 column breaks instead of overflowing');
   assert.equal(css.match(/@media \(max-width: 480px\)/g)?.length, 1);
 });
 

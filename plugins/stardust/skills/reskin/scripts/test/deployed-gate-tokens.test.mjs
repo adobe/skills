@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 import { readJson } from '../figma/io.mjs';
 import { main } from '../deployed-gate.mjs';
-import { edsSpec, figmaPaddingSkip, headingSkips, modelHasLinkButton, runTokens } from '../deployed/eds-spec.mjs';
+import { edsSpec, figmaPaddingSkip, figmaWeightSkip, headingSkips, modelHasLinkButton, runTokens } from '../deployed/eds-spec.mjs';
 import { deployedDir } from '../deployed/io.mjs';
 import { rootTokens } from '../render/root-tokens.mjs';
 import { fixturePath, startPreviewServer } from './fixtures/deployed/servers.mjs';
@@ -156,6 +156,16 @@ await check('edsSpec with the page\'s Figma checks file leaves the section paddi
   assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: null }).some((e) => e.selector === SECTIONS), 'without a checks file: every section, as before');
 });
 
+await check('edsSpec with Figma type checks leaves the display weight row to figma-gate\'s ramp (a kit sets heading weight per module); without type checks the row stays', () => {
+  const typed = { version: 1, page: 'home', sections: { s01: { geometry: [], type: [{ id: 't1', selector: 'h1', node: '768:12441' }] }, s02: { geometry: [], type: [] }, s03: { skip: 'not drawn' } } };
+  assert.ok(!edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: typed }).some((e) => e.label === 'display weight'));
+  assert.equal(figmaWeightSkip(typed), 'type.display.fontWeight: a Figma donor sets heading weight per module; figma checks hold the type of 1 of 2 section(s) to their module (deployed-gate figma ramp)');
+  const untyped = { version: 1, page: 'home', sections: { s01: { geometry: [], type: [] } } };
+  assert.equal(figmaWeightSkip(untyped), null);
+  assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: untyped }).some((e) => e.label === 'display weight'));
+  assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract() }).some((e) => e.label === 'display weight'));
+});
+
 await check('edsSpec: the optional curated paths (cards.primary.*, buttons.primary.height, layout.mobile.*) are asserted as :root entries when present, and add nothing when absent', () => {
   const t = sheet();
   const base = edsSpec({ tokens: t, runtimeContract: contract() });
@@ -288,6 +298,22 @@ await check('runTokens with a Figma checks file: no section padding row in the s
   assert.equal(recordOf(root).verdict, 'FAIL');
   writeFileSync(join(root, 'stardust', 'reskin', 'figma-checks', 'home.json'), '{ not json');
   await assert.rejects(runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stub.file }), (e) => e instanceof UsageError && /figma-checks/.test(e.message));
+});
+
+await check('runTokens: a heading row that matched nothing is a SKIP line and leaves the total; a non-heading row that matched nothing still fails', async () => {
+  const root = project('stub-heading-nothing');
+  const json = { pass: false, results: [
+    { check: 'page bg', label: 'page bg', status: 'PASS', detail: 'rgb(255, 255, 255)' },
+    { check: 'heading color', label: 'heading color', status: 'FAIL', detail: 'selector "main :is(h2)" matched nothing' },
+  ] };
+  const r = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stubProbe('probe-heading-nothing', { exit: 1, json }).file });
+  assert.equal(r.verdict, 'PASS');
+  assert.equal(r.total, 1);
+  assert.ok(r.skipped.includes('heading color: selector "main :is(h2)" matched nothing on the preview'));
+  const button = { pass: false, results: [...json.results, { check: 'primary button bg', label: 'primary button bg', status: 'FAIL', detail: 'selector "main a.button.primary" matched nothing' }] };
+  const f = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stubProbe('probe-button-nothing', { exit: 1, json: button }).file });
+  assert.equal(f.verdict, 'FAIL');
+  assert.deepEqual(f.failures, ['primary button bg: selector "main a.button.primary" matched nothing']);
 });
 
 await check('runTokens: donor-probe exit 1 with its JSON is the FAIL verdict with one line per failing assertion; the record says so', async () => {
@@ -506,7 +532,7 @@ if (playwrightOk) {
     } finally { await server.close(); }
   });
 
-  await check('heading probes find an explicitly levelled heading; a missing heading remains a failure unless the content model has no heading of that level', async () => {
+  await check('heading probes find an explicitly levelled heading; a heading level the preview does not deliver is a SKIP line, not a failure (the content and inherited gates judge heading levels)', async () => {
     const aria = variant('page-heading-role', ['.cards h2 {', '.cards [role="heading"] {'],
       ['<h2 id="everything-in-one-place">Everything in one place</h2>', '<div role="heading" aria-level="2">Everything in one place</div>']);
     const missing = variant('page-heading-missing', ['<h2 id="everything-in-one-place">Everything in one place</h2>', '<div>Everything in one place</div>']);
@@ -517,9 +543,9 @@ if (playwrightOk) {
       assert.equal(pass.status, 0, pass.all);
       const record = readJson(join(outOf(root), 'preview.json'));
       writeFileSync(join(outOf(root), 'preview.json'), JSON.stringify({ ...record, url: `${server.origin}/ns/missing` }));
-      const fail = await tokens(root);
-      assert.equal(fail.status, 1, fail.all);
-      assert.match(fail.stdout, /heading color: selector .* matched nothing/);
+      const unmatched = await tokens(root);
+      assert.equal(unmatched.status, 0, unmatched.all);
+      assert.ok(recordOf(root).skipped.some((x) => /^heading color: selector .* matched nothing on the preview$/.test(x)), JSON.stringify(recordOf(root).skipped));
       const model = join(root, 'stardust', 'reskin', 'content-model', 'home');
       mkdirSync(model, { recursive: true });
       writeFileSync(join(model, 'content-model.json'), JSON.stringify({ sections: [{ headings: [{ level: 'h1', text: 'Home' }, { level: 'h3', text: 'Everything in one place' }] }] }));

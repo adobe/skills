@@ -9,7 +9,10 @@
 //                                         them). With figmaChecks (the page's <dir>/reskin/figma-checks/<slug>.json, a
 //                                         Figma donor) the section padding rows are left out: a Figma kit pads per
 //                                         module and figma-gate's geometry holds each section to its own module
-//                                         (figmaPaddingSkip names the SKIP line and how many sections it covers). A token the sheet does not carry has no entry. The probe loads the
+//                                         (figmaPaddingSkip names the SKIP line and how many sections it covers). When
+//                                         those checks carry type entries the display weight row is left out too: a
+//                                         kit sets heading weight per module and figma-gate's ramp holds each heading
+//                                         to its own module's text style (figmaWeightSkip). A token the sheet does not carry has no entry. The probe loads the
 //                                         preview at 1440px only, so layout.mobile.sectionPaddingY is asserted as
 //                                         :root --section-padding-mobile, not on the sections.
 //                                         layout.containerMaxWidth is not asserted here (A3's cap-probe measures it:
@@ -21,7 +24,9 @@
 //                                         an unserved line ("font-family token string: declared X, served fallback"),
 //                                         left out of total, never a failure (deployed-leg.md § Defaults: a declared
 //                                         difference, logged as a font.unserved residual). A probe that cannot give a verdict throws: a UsageError (exit 2),
-//                                         an error with code 3 (bot challenge) or code 124 (no verdict).
+//                                         an error with code 3 (bot challenge) or code 124 (no verdict). A heading row
+//                                         whose selector matches nothing on the preview is a SKIP line, not a failure:
+//                                         the heading levels a page delivers are the content and inherited gates' to judge.
 // The labels are donor-probe's DEFAULT_SPEC labels for the same token paths, so a failure reads as it does in Phase 5.
 import { existsSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -77,6 +82,16 @@ export function figmaPaddingSkip(figmaChecks) {
   return `layout.sectionPaddingY: a Figma donor pads per module; figma checks hold the padding of ${padded} of ${sections.length} section(s) to their module (deployed-gate figma)`;
 }
 
+// A Figma donor's modules set heading weight per module (a Text Container heading at 48/700 beside a hero display at
+// 400), so the sheet's one display weight fails a page whose h1 is not a display heading: with type entries in the
+// page's Figma checks the row is left to figma-gate's ramp. → the SKIP line, or null.
+export function figmaWeightSkip(figmaChecks) {
+  if (!isObject(figmaChecks)) return null;
+  const sections = Object.values(isObject(figmaChecks.sections) ? figmaChecks.sections : {}).filter((x) => isObject(x) && !x.skip);
+  const typed = sections.filter((x) => Array.isArray(x.type) && x.type.length).length;
+  return typed ? `type.display.fontWeight: a Figma donor sets heading weight per module; figma checks hold the type of ${typed} of ${sections.length} section(s) to their module (deployed-gate figma ramp)` : null;
+}
+
 // The heading levels the page's content model carries (sections[].headings[].level), or null without a model.
 export function modelHeadingLevels(model) {
   if (!isObject(model) || !Array.isArray(model.sections)) return null;
@@ -105,9 +120,11 @@ export function headingSkips(tokens, headingLevels, linkButton = null) {
 
 export function edsSpec({ tokens, runtimeContract, figmaChecks = null, headingLevels = null, linkButton = null }) {
   const rows = [];
+  const weightSkip = figmaWeightSkip(figmaChecks);
   for (const { token, level, needs, ...row } of ROWS) {
     const value = lookup(tokens, token);
     if (!present(value)) continue;
+    if (token === 'type.display.fontWeight' && weightSkip) continue;
     if (level && headingLevels && !headingLevels.has(level)) continue;
     if (needs === 'link-button' && linkButton === false) continue;
     if (typeof value !== 'string') throw new UsageError(`donor-tokens.json: ${token} must be a string, got ${typeof value}`);
@@ -129,6 +146,7 @@ export function edsSpec({ tokens, runtimeContract, figmaChecks = null, headingLe
 }
 
 const SELECTOR_NOTHING = /^selector ".*" matched nothing$/;
+const HEADING_ROWS = new Set(ROWS.filter((r) => r.level).map((r) => r.label));
 
 // preview is the record of `deployed-gate preview`. The sheet is
 // <dir>/reskin/donor-tokens.json, the runtime contract <parent of dir>/stardust/runtime-contract.json (as the
@@ -148,6 +166,7 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
     try { figmaChecks = readJson(checksPath); } catch (e) { throw new UsageError(`${checksPath} is not valid JSON: ${e.message}`); }
   }
   const paddingSkip = present(lookup(tokens, 'layout.sectionPaddingY')) ? figmaPaddingSkip(figmaChecks) : null;
+  const weightSkip = present(lookup(tokens, 'type.display.fontWeight')) ? figmaWeightSkip(figmaChecks) : null;
   const modelPath = join(dir, 'reskin', 'content-model', slug, 'content-model.json');
   let headingLevels = null;
   let linkButton = null;
@@ -175,7 +194,8 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
   if (!scored || (r.status === 0) !== (bad.length === 0)) {
     throw coded(124, `donor-probe did not give a verdict (exit ${r.status ?? r.signal}): ${outputOf(r)}`);
   }
-  const failures = bad.map((x) => {
+  const unmatched = bad.filter((x) => HEADING_ROWS.has(x.label ?? x.check) && SELECTOR_NOTHING.test(x.detail));
+  const failures = bad.filter((x) => !unmatched.includes(x)).map((x) => {
     const label = x.label ?? x.check;
     return SELECTOR_NOTHING.test(x.detail) ? `${label}: ${x.detail}` : `${label}: got ${x.detail}, want ${want.get(label)}`;
   });
@@ -183,7 +203,8 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
   const unserved = probe.results.filter((x) => x.status === 'UNSERVED').map((x) => `${x.label ?? x.check}: ${x.detail}`);
   const fontFailures = figmaChecks ? unserved.map((u) => `font.unserved: ${u}`) : [];
   failures.push(...fontFailures);
-  const result = { verdict: failures.length ? 'FAIL' : 'PASS', exit: failures.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : []), ...headingSkips(tokens, headingLevels, linkButton), ...probeSkips], ...(unserved.length ? { unserved } : {}) };
+  const nothingSkips = unmatched.map((x) => `${x.label ?? x.check}: ${x.detail} on the preview`);
+  const result = { verdict: failures.length ? 'FAIL' : 'PASS', exit: failures.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : []), ...(weightSkip ? [weightSkip] : []), ...headingSkips(tokens, headingLevels, linkButton), ...probeSkips, ...nothingSkips], ...(unserved.length ? { unserved } : {}) };
   writeJson(files.record, result);
-  return { ...result, total: scored.length + fontFailures.length, failures, unserved: figmaChecks ? [] : unserved };
+  return { ...result, total: scored.length - unmatched.length + fontFailures.length, failures, unserved: figmaChecks ? [] : unserved };
 }

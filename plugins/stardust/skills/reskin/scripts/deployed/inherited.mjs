@@ -204,9 +204,9 @@ async function readabilityRow({ preview, out, tools, env }) {
 
 // qa-gate runs on whatever inputs there are (its schema-free checks need neither). An input it is meant to read that is missing
 // makes the row a FAIL naming the step that writes it: the preview is not accepted on a partial run, and the fix is a step to run.
-async function qaRow({ preview, schema, sizing, join: joined, out, tools, env }) {
+async function qaRow({ preview, schema, sizing, join: joined, out, tools, env, h1Want = 1 }) {
   const missing = [];
-  const flags = [];
+  const flags = ['--h1', String(h1Want)];
   if (existsSync(schema)) flags.push('--schema', schema); else missing.push(`no eds-schema/${basename(schema)} (run deploy Step 2b)`);
   if (existsSync(sizing)) flags.push('--sizing', sizing); else { flags.push('--no-cap'); missing.push('no sizing.json (run deployed-gate parity first)'); }
   // A join of another preview (a renamed page, an old run) would pair repeat groups with the wrong sections.

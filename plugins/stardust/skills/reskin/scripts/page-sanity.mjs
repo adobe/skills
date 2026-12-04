@@ -40,7 +40,9 @@
  *                 with that text, interactive first; a link off the page never followed), shows under half the lines
  *                 only its panel holds (up to 10); panels the rendered page shows all at once pass
  *   hyphens       h1–h6 / [role=heading] with hyphens: auto, word-break: break-all or overflow-wrap: anywhere, or a
- *                 word (between spaces, hyphens and slashes) drawn on more than one line
+ *                 word (between spaces, hyphens and slashes) drawn on more than one line that fits the heading's
+ *                 content box whole (a single word wider than the box, a long compound at 360, may break: kept whole
+ *                 it would overflow the page)
  *   empty-cells   a grid / flex child in the rendered scope, 40×40 px or more, with no text, no media or form control
  *                 and no background image
  *   clipped-media an img / video / iframe in the rendered scope with under 60% of its box visible inside its clipping
@@ -75,6 +77,7 @@ nothing the source page does not. FAIL checks (--checks runs only those named):
   accordion      fewer items that open and close in --rendered-scope than in --source-scope
   tabs           a source ARIA tab whose label, clicked on the rendered page, does not show its panel's own lines
   hyphens        h1-h6 with hyphens:auto, word-break:break-all or overflow-wrap:anywhere, or a word broken across lines
+                 that fits the heading whole
   empty-cells    a 40x40+ grid/flex child in --rendered-scope with no text, media or background image
   clipped-media  under 60% of a media box visible inside its clipping ancestors; a broken image; an image stretched
                  out of its own shape (object-fit: fill, aspect off by over 10%)
@@ -539,13 +542,18 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
 
   const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')].filter(shown).map((h) => {
     const cs = style(h); const broken = [];
+    const box = h.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
     for (let n = w.nextNode(); n; n = w.nextNode()) {
       for (const m of n.nodeValue.matchAll(/[^\s\-‐‑–—/]{2,}/gu)) {
         const rg = document.createRange(); rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length);
-        const tops = [];
-        for (const q of rg.getClientRects()) if (q.width > 0.5 && q.height > 0.5 && !tops.some((t) => Math.abs(t - q.top) < q.height / 2)) tops.push(q.top);
-        if (tops.length > 1 && broken.length < 5) broken.push(m[0].replace(/\u00ad/g, ''));
+        const tops = []; let wide = 0;
+        for (const q of rg.getClientRects()) {
+          if (q.width > 0.5 && q.height > 0.5) wide += q.width;
+          if (q.width > 0.5 && q.height > 0.5 && !tops.some((t) => Math.abs(t - q.top) < q.height / 2)) tops.push(q.top);
+        }
+        // a word wider than the heading's box cannot be kept whole without overflowing the page
+        if (tops.length > 1 && wide <= box + 1 && broken.length < 5) broken.push(m[0].replace(/\u00ad/g, ''));
       }
     }
     return { text: norm(h.textContent).slice(0, 120), tag: h.tagName.toLowerCase(), landmark: landmark(h), hyphens: cs.hyphens || cs.webkitHyphens || 'manual', wordBreak: cs.wordBreak, overflowWrap: cs.overflowWrap || cs.wordWrap, brokenWords: broken };

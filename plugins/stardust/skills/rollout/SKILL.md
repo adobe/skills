@@ -117,7 +117,8 @@ first). For each page:
    - **`content-pending` pages** (archetypes-only): no document push, no shell
      or placeholder; record `content-pending`, report "awaiting content track".
 2. **Static contract lint, before the PUT** (`reference/delivery-lint.md`).
-   **A P0/P1 blocks the PUT.** Then the image resolver:
+   **A P0/P1 blocks the PUT.** A reskin page passes `--h1 <n>`, its source's `<h1>` count: never add or drop an h1 to
+   satisfy the lint. Then the image resolver:
    ```bash
    node skills/rollout/scripts/delivery-lint.mjs --file <html> --path </da/path>
    node skills/rollout/scripts/media-reconcile.mjs --file <html> --deploy-host <branch>--<repo>--<owner>.aem.live [--media-ledger <file>] [--apply]

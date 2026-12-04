@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkUnits } from '../qa-gate.mjs';
+import { checkUnits, h1Check, renderChecks } from '../qa-gate.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'qa-gate.mjs');
 
@@ -96,6 +96,24 @@ test('groups below 2 units and a schema without sections check nothing', () => {
   assert.deepEqual(checkUnits({ sections: [{ section: 'm', repeats: [rep(1)] }] }, [inst('x')]), []);
   assert.deepEqual(checkUnits(null, []), []);
   assert.deepEqual(checkUnits({}, []), []);
+});
+
+test('--h1 holds the page to the source\'s count: 0 or 2 pass when the source has them, 1 is the default', () => {
+  assert.equal(h1Check(1).pass, true);
+  assert.equal(h1Check(0).pass, false);
+  assert.equal(h1Check(0, 0).pass, true);
+  assert.equal(h1Check(2, 2).pass, true);
+  assert.equal(h1Check(1, 2).pass, false);
+});
+
+test('a block in a closed tab panel is skipped, not failed, by the non-empty render check', () => {
+  const [open, closed, empty] = renderChecks([
+    { name: 'cards', height: 300, kids: 4 },
+    { name: 'cards', height: 0, kids: 4, inClosedPanel: true },
+    { name: 'cards', height: 0, kids: 4 },
+  ]);
+  assert.deepEqual([open.pass, closed.pass, empty.pass], [true, true, false]);
+  assert.match(closed.detail, /closed tab panel/);
 });
 
 test('--help: exit 0 and the usage header, before any browser or file work', () => {

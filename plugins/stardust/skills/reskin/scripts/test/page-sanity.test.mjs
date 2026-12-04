@@ -347,6 +347,11 @@ if (playwrightOk) {
         <p>Weitere Risikofaktoren lassen sich in drei Gruppen teilen</p></main></body></html>`);
       const side = await page.evaluate(extractSnapshot, { scope: 'main', source: true, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
       assert.deepEqual(side.beside.map((i) => i.blocks.map((b) => b.tag)), [['h4', 'p']]);
+      await page.setContent(`<html><body><main style="font:36px serif">
+        <h2 style="width:200px;overflow-wrap:break-word">Produktinformationsübersicht</h2>
+        <h2 style="width:360px;word-break:break-all">Ein Wortspielzeug</h2></main></body></html>`);
+      const heads = (await page.evaluate(extractSnapshot, { scope: 'main', source: false, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source })).headings;
+      assert.deepEqual(heads.map((x) => x.brokenWords), [[], ['Wortspielzeug']], 'a word wider than its heading may break; one that fits whole may not');
     } finally { await browser.close(); }
   });
 
