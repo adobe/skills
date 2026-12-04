@@ -164,10 +164,9 @@ assert_absent  "clean file not flagged"                 "$OUT" 'Clean.java'
 assert_absent  "near-miss names not flagged"            "$OUT" 'Negatives.java'
 
 echo "[wiring] each registered detector has a pattern guide + ready/analyzer catalog row"
-# A pattern guide is <slug>/guide.md; patterns added before guide.md keep <slug>/SKILL.md.
 PATTERNS_MD="$SKILL_ROOT/references/patterns.md"
 for slug in $(bash "$ANALYZE" --list-patterns); do
-  if [ -f "$SKILL_ROOT/$slug/guide.md" ] || [ -f "$SKILL_ROOT/$slug/SKILL.md" ]; then
+  if [ -f "$SKILL_ROOT/$slug/guide.md" ]; then
     echo "  PASS: $slug has a pattern guide"; PASS=$((PASS+1))
   else
     echo "  FAIL: $slug missing $SKILL_ROOT/$slug/guide.md"; FAIL=$((FAIL+1))

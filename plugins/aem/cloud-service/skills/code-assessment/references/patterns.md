@@ -30,16 +30,16 @@ Adding a pattern: add a row here, then build the expert skill from
 
 | pattern | description | severity | status | detection | fix |
 |---|---|---|---|---|---|
-| [`inject-in-sling-model`](../inject-in-sling-model/SKILL.md) | migrate `@Inject` fields in `@Model` classes to injector-specific annotations | high | ready | analyzer | mechanical |
-| [`outdated-dependencies`](../outdated-dependencies/SKILL.md) | upgrade stale Maven dependency versions | medium | ready | analyzer | mechanical |
-| [`scheduler`](../scheduler/SKILL.md) | migrate `org.apache.sling.commons.scheduler.Scheduler` / `implements Job` to Cloud Service-compatible OSGi properties or Sling Jobs via `JobManager` | high | ready | analyzer | guided |
-| [`resource-change-listener`](../resource-change-listener/SKILL.md) | migrate JCR `EventListener` / resource-topic `EventHandler` to lightweight `ResourceChangeListener` + `JobConsumer` | high | ready | analyzer | guided |
+| [`inject-in-sling-model`](../inject-in-sling-model/guide.md) | migrate `@Inject` fields in `@Model` classes to injector-specific annotations | high | ready | analyzer | mechanical |
+| [`outdated-dependencies`](../outdated-dependencies/guide.md) | upgrade stale Maven dependency versions | medium | ready | analyzer | mechanical |
+| [`scheduler`](../scheduler/guide.md) | migrate `org.apache.sling.commons.scheduler.Scheduler` / `implements Job` to Cloud Service-compatible OSGi properties or Sling Jobs via `JobManager` | high | ready | analyzer | guided |
+| [`resource-change-listener`](../resource-change-listener/guide.md) | migrate JCR `EventListener` / resource-topic `EventHandler` to lightweight `ResourceChangeListener` + `JobConsumer` | high | ready | analyzer | guided |
 | [`replication`](../replication/guide.md) | migrate the Sling Replication Agent API (`org.apache.sling.replication.*`, not in the Cloud Service SDK) to the Sling Distribution API; CQ `Replicator` is supported and not flagged | high | ready | analyzer | guided |
 | [`event-migration`](../event-migration/guide.md) | migrate OSGi `EventHandler` with inline business logic (replication / workflow / custom topics) to lightweight `EventHandler` + `JobConsumer` split, with `TopologyEventListener` for leader-only execution | high | ready | analyzer | guided |
 | [`asset-manager`](../asset-manager/guide.md) | migrate DAM `AssetManager` create/upload via Direct Binary Access (`@adobe/aem-upload`) and delete via in-JVM `resolver.delete()` + `commit()` or HTTP Assets API; removes `createAssetForBinary` / `getAssetForBinary` / `removeAssetForBinary` (not available on CS) | high | ready | analyzer | guided |
 | [`outbound-call-timeouts`](../outbound-call-timeouts/guide.md) | add connect/read/socket timeouts to outbound HTTP client construction (Apache HttpClient, OkHttp, JDK HttpClient) | high | ready | analyzer | mechanical |
-| [`unbounded-query`](../unbounded-query/SKILL.md) | bound or escalate an explicitly-unbounded query (`p.limit=-1` predicate / `setLimit(-1)`) — safe-cap where provable, else flag for pagination | high | ready | analyzer | guided |
-| [`tuning-oak-query-indexes`](../tuning-oak-query-indexes/SKILL.md) | check a JCR/Oak query is served by an index and propose the property/Lucene index-definition change when it is not (requires the index definition; deferred if not supplied) | high | ready | analyzer | guided |
+| [`unbounded-query`](../unbounded-query/guide.md) | bound or escalate an explicitly-unbounded query (`p.limit=-1` predicate / `setLimit(-1)`) — safe-cap where provable, else flag for pagination | high | ready | analyzer | guided |
+| [`tuning-oak-query-indexes`](../tuning-oak-query-indexes/guide.md) | check a JCR/Oak query is served by an index and propose the property/Lucene index-definition change when it is not (requires the index definition; deferred if not supplied) | high | ready | analyzer | guided |
 | [`request-controlled-security-bypass`](../request-controlled-security-bypass/guide.md) | security code (captcha, authentication, authorization, rate limit) skipped when the request carries a cookie, header or parameter named for test automation, debug, bypass or skip; a finding when reachable through the deployed Dispatcher | high | ready | analyzer | guided |
 | [`admin-resource-resolver`](../admin-resource-resolver/guide.md) | replace administrative resource resolvers (`getAdministrativeResourceResolver`, `loginAdministrative`, `ResourceProvider.AUTH_ADMIN`) and service-user mappings to `admin` with per-caller least-privilege service users provisioned through Repoinit; the permissions to grant need human review | high | ready | analyzer | guided |
 | `unclosed-resources` | close `ResourceResolver` / `Session` / streams via try-with-resources | high | planned | - | - |
@@ -49,7 +49,7 @@ Adding a pattern: add a row here, then build the expert skill from
 | `unbounded-recursion` | add a depth guard to self-recursive / tree-traversal methods (incl. navigation & breadcrumb) | medium | planned | - | - |
 | `unbounded-graphql` | add pagination (`first` / `limit`) to GraphQL queries | medium | planned | - | - |
 | `logging-in-loops` | move logging out of hot loops / add level guards | low | planned | - | - |
-| [`remove-deprecated-api`](../remove-deprecated-api/SKILL.md) | migrate deprecated and removed Java APIs to comply with AEM as a Cloud Service enforcement | high | ready | analyzer | guided |
+| [`remove-deprecated-api`](../remove-deprecated-api/guide.md) | migrate deprecated and removed Java APIs to comply with AEM as a Cloud Service enforcement | high | ready | analyzer | guided |
 
 > Out-of-memory / leak incidents — a frequent symptom — are usually caused by
 > the patterns above (unbounded queries, unclosed resources, in-process image work, heavy init).

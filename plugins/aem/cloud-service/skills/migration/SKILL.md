@@ -36,7 +36,7 @@ From the **repository root** (parent of the `skills/` directory):
 |--------|------|
 | **`{code-assessment}`** | `skills/aem/cloud-service/skills/code-assessment/` |
 
-Examples: `{code-assessment}/SKILL.md`, `{code-assessment}/scheduler/SKILL.md`, `{code-assessment}/references/scr-to-osgi-ds.md`.
+Examples: `{code-assessment}/SKILL.md`, `{code-assessment}/scheduler/guide.md`, `{code-assessment}/references/scr-to-osgi-ds.md`.
 
 ## Workspace scope (IDE) — user code only
 
@@ -69,8 +69,8 @@ Find the branch for the request and read its file before anything else. Each of 
 
 1. Read **`{code-assessment}/SKILL.md`** — critical rules, Java baseline links, **Pattern Guides** table, **Manual Pattern Hints**.
 2. Read the **pattern guide** (or reference) for the **single** active pattern:
-   - `scheduler` → **`{code-assessment}/scheduler/SKILL.md`** *(pattern guide)*
-   - `resourceChangeListener` → **`{code-assessment}/resource-change-listener/SKILL.md`** *(pattern guide)*
+   - `scheduler` → **`{code-assessment}/scheduler/guide.md`** *(pattern guide)*
+   - `resourceChangeListener` → **`{code-assessment}/resource-change-listener/guide.md`** *(pattern guide)*
    - `replication` → **`{code-assessment}/replication/guide.md`** *(pattern guide)*
    - `eventListener` / `eventHandler` → **`{code-assessment}/event-migration/guide.md`** *(pattern guide — both JCR and OSGi Event Admin paths)*
    - `assetApi` → **`{code-assessment}/asset-manager/guide.md`** *(pattern guide)*

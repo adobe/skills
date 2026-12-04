@@ -1,6 +1,6 @@
 # Recipe — unbounded query
 
-> Read this fully before editing. Control plane: [SKILL.md](SKILL.md).
+> Read this fully before editing. Control plane: [guide.md](guide.md).
 
 ## Cardinal rule
 
@@ -30,7 +30,7 @@ Per invocation, a deduplicated list of findings — each an explicit unbounded m
 Sources:
 
 1. **User-named** — the user names the Java file(s) directly.
-2. **Discover** — the file/line list is the output of the **Discovery** scan in [`SKILL.md`](SKILL.md).
+2. **Discover** — the file/line list is the output of the **Discovery** scan in [`guide.md`](guide.md).
 
 The `snippet` tells you which marker it is (`put("p.limit", "-1")` predicate vs `setLimit(-1)` call);
 how the **result is consumed** decides the action — read the surrounding method to classify it.
