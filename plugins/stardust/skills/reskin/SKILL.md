@@ -285,9 +285,9 @@ delivery is an opt-out the user asks for in words, recorded in
   the script lets it accept, and the eyeball recorded; `state.mjs`
   refuses otherwise. A `needs-owner` residual stops the run at
   handoff with the report. Then `reskin-ledger.mjs record <archetype>`,
-  `canon-from-reskin.mjs <archetype>`, render the siblings, and
-  Check `reskin-preflight.mjs --publish` before deploy; hold failed pages
-  and their dependent siblings, not pages whose own checks and archetype pass.
+  `canon-from-reskin.mjs <archetype>`, render the siblings;
+  `reskin-preflight.mjs --publish` must exit 0 before deploy. Hold failed
+  pages and their dependent siblings, not pages whose own checks and archetype pass.
   Never run `prepare-migration` or
   `direct` under `flow: reskin`.
 - **Scale via the stardust `migrate` skill** with the donor-pinned

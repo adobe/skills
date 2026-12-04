@@ -385,6 +385,8 @@ check('checkMapping: a slot holding a source table must take the kit\'s table mo
   assert.deepEqual(table(checkMapping(m('M15'), { models, eds })), []);
   assert.deepEqual(table(checkMapping({ ...m('M9'), blocks: { M9: 'table' } }, { models, eds })), [], 'mapping.json blocks can name a table module');
   assert.deepEqual(table(checkMapping(m('M4'), { models })), [], 'no donor-modules.md, no kit table to require');
+  const teaser = { t: { sections: [{ slot: 's01', ordered: [{ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'right' }, { kind: 'heading', level: 'h2', text: 'Doses' }, cell(0, 0), cell(0, 1)] }, { slot: 's02', ordered: [{ kind: 'paragraph', text: 'Plain' }] }] } };
+  assert.deepEqual(table(checkMapping(m('M6'), { models: teaser, eds })), [], 'an image-and-text teaser keeps its table below (split-below)');
 });
 check('split: the text starts level with the image, a closing button sits level with its bottom, the image goes first on mobile', () => {
   const { html } = one([{ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'right' }, { kind: 'paragraph', text: 'Copy' }], { layout: 'split' });
@@ -715,6 +717,15 @@ check('findRepeat: li cards holding an image, a heading and text repeat; a run o
   assert.equal(findRepeat([...intro, li, li, li, li]), null);
   const { html } = one([...intro, card('a'), card('b'), card('c')], { layout: 'cards' });
   assert.equal((html.match(/class="card"/g) || []).length, 3, 'three cards, not one list');
+});
+check('findRepeat: list items holding only a link stay one list; the lone card after them is still a card', () => {
+  const link = (t) => ({ kind: 'listItem', text: t, children: [{ kind: 'cta', text: t, href: `/${t}` }] });
+  const card = { kind: 'listItem', text: 'Card', children: [{ kind: 'image', src: 'c.png' }, { kind: 'heading', level: 'h3', text: 'Card' }, { kind: 'paragraph', text: 'p' }] };
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Resources' }, link('a'), link('b'), link('c'), card];
+  assert.equal(findRepeat(stream), null, 'linked list items are not a repeating card run');
+  const { html } = one(stream, { layout: 'cards' });
+  assert.equal((html.match(/class="card"/g) || []).length, 1, 'one card, and the links are not cards');
+  assert.ok(['a', 'b', 'c'].every((t) => html.includes(`href="/${t}"`)), html);
 });
 check('checkMapping: unknown keys at every level', () => {
   const m = structuredClone(goodMapping); m.extra = 1; m.chrome.logo = 'x'; m.pages.login.status = 'mapped'; m.pages.login.slots.s01.rationale = 'why';

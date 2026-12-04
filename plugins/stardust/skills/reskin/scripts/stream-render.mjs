@@ -202,15 +202,15 @@ export function findRepeat(ordered, { maxStart = 6, maxPeriod = 12 } = {}) {
   const sig = ordered.map((n) => [n.kind, n.level || '', n.kind === 'text' ? n.parentClass || n.parentTag || '' : ''].join(':'));
   let best = null;
   for (let start = 0; start <= Math.min(maxStart, sig.length - 2); start++) {
-    // An li card (ul > li, each holding its own image, heading, text) is one item on its own: period 1.
-    const liCard = ordered[start].kind === 'listItem' && ordered[start].children?.length > 0;
+    // An li card (ul > li, each holding its own image or heading) is one item on its own: period 1.
+    const liCard = isLiCard(ordered[start]);
     for (let period = liCard ? 1 : 2; period <= maxPeriod && start + 2 * period <= sig.length; period++) {
       let count = 1;
       while (start + (count + 1) * period <= sig.length
         && sig.slice(start, start + period).every((s, j) => s === sig[start + count * period + j])) count++;
       if (count < 2) continue;
-      // A run of bare list items (text only, no children) is one list; an li card (image, heading, text) repeats.
-      if (ordered.slice(start, start + period).every((n) => n.kind === 'listItem' && !n.children?.length)) continue;
+      // A run of list items that are not cards (bare text, a link, emphasis) is one list; an li card repeats.
+      if (ordered.slice(start, start + period).every((n) => n.kind === 'listItem' && !isLiCard(n))) continue;
       const covered = count * period;
       // Tie on coverage: the run that ends nearer the stream's end (a shifted run drags an intro node into
       // item 1 and leaves the last item's tail outside), then the smaller period.
@@ -223,6 +223,8 @@ export function findRepeat(ordered, { maxStart = 6, maxPeriod = 12 } = {}) {
   if (anchored && (!best || anchored.covered > best.covered)) return anchored;
   return best && withBounds({ start: best.start, period: best.period, count: best.count });
 }
+// An li holding card structure, an image or a heading at any depth; a link or emphasis alone is a list item.
+const isLiCard = (n) => n.kind === 'listItem' && (function has(c) { return (c.children || []).some((k) => k.kind === 'image' || k.kind === 'heading' || has(k)); }(n));
 // bounds: each item's start index in the stream, then the run's end (item k is bounds[k]..bounds[k + 1]).
 const withBounds = (r) => ({ ...r, bounds: Array.from({ length: r.count + 1 }, (_, k) => r.start + k * r.period) });
 // A listing whose items share an opening (image + heading, or a heading of one level) but differ in how many
@@ -689,11 +691,13 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     ].filter(Boolean).join('\n        ');
   }
   const tabsOk = (tabs) => tabs?.panels?.length === tabs?.labels?.length && tabs.panels.every(Array.isArray);
-  // A cards layout with no repeating run: the last image with text after it is one card (it and what follows);
+  // A cards layout with no repeating run: the last li card, or last image with text after it, is one card (it and what follows);
   // the nodes before it stay the slot's intro — a section's copy, then its one teaser card.
   const lastCard = (ordered) => {
-    const k = ordered.findLastIndex((n) => n.kind === 'image');
-    if (k < 0 || !ordered.slice(k + 1).some((n) => ['heading', 'paragraph', 'text'].includes(n.kind))) return null;
+    const k = ordered.findLastIndex((n) => n.kind === 'image' || isLiCard(n));
+    if (k < 0) return null;
+    // An li card carries its own heading and text; an image needs text after it.
+    if (!isLiCard(ordered[k]) && !ordered.slice(k + 1).some((n) => ['heading', 'paragraph', 'text'].includes(n.kind))) return null;
     return { start: k, period: ordered.length - k, count: 1, bounds: [k, ordered.length] };
   };
   const sections = model.sections.map((s, i) => {
@@ -1164,7 +1168,10 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       // Text the source sets straight on its image (capture backdrop bare) keeps no panel box: overlay.
       if (parts.includes('media-band') && !parts.includes('overlay') && im?.backdrop === 'bare') out.push(`${sat}: layout media-band, but the source's text sits bare on its image (capture backdrop) — add overlay: media-band overlay`);
       // A kit table wins for a source table (mapping-brief.md § Content fit): any other module puts it in a block that is not a table.
-      if (tableModules.length && typeof m.module === 'string' && sec?.ordered?.some((n) => n.cell) && !tableModules.includes(m.module)) {
+      // Not when an image comes before the table: an image-and-text teaser whose table renders below it (.split-below).
+      const cellAt = sec?.ordered?.findIndex((n) => n.cell) ?? -1;
+      const teaser = cellAt > 0 && sec.ordered.slice(0, cellAt).some((n) => n.kind === 'image');
+      if (tableModules.length && typeof m.module === 'string' && cellAt >= 0 && !teaser && !tableModules.includes(m.module)) {
         const b = blockName(mapping, m.module, eds);
         out.push(`${sat}.module: ${m.module} is ${b === null ? 'default content' : `the ${b} block`}, but the source authors a table here — map it to the kit's table module (${tableModules.join(', ')}; mapping-brief.md § Content fit)`);
       }
