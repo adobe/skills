@@ -1,6 +1,6 @@
 # Recipe — Outdated Maven dependencies
 
-> Read this fully before editing. Control plane: [SKILL.md](SKILL.md).
+> Read this fully before editing. Control plane: [guide.md](guide.md).
 
 ## Input contract
 

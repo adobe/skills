@@ -1,6 +1,6 @@
 # Recipe — tuning Oak query indexes
 
-> Read this fully before assessing or proposing any index change. Control plane: [SKILL.md](SKILL.md).
+> Read this fully before assessing or proposing any index change. Control plane: [guide.md](guide.md).
 
 This is the deep, step-by-step assessment procedure the runbook applies once the analyzer has located
 query-construction sites **and** the user has supplied the index definition(s). It is `guided`: never

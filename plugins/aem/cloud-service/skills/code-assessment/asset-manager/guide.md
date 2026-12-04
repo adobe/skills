@@ -692,7 +692,7 @@ if (!response.isSuccessful()) {
 }
 ```
 
-**React to asset add/remove events:** use the [`resource-change-listener` skill](../resource-change-listener/SKILL.md) to observe `/content/dam`, then a `JobConsumer` to handle the business logic. Do not put asset processing inside `onChange()`.
+**React to asset add/remove events:** use the [`resource-change-listener` skill](../resource-change-listener/guide.md) to observe `/content/dam`, then a `JobConsumer` to handle the business logic. Do not put asset processing inside `onChange()`.
 
 **Hook into the asset processing pipeline:** Adobe-managed asset processing runs out-of-band on AEMaaCS. To act *after* processing completes (renditions ready, metadata extracted), listen for the relevant DAM workflow completion event via the [`event-migration` skill](../event-migration/guide.md).
 

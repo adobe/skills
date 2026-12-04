@@ -485,7 +485,7 @@ What this template captures:
 
 ## Composition — calling Distributor from a JobConsumer
 
-A common production pattern is **`ResourceChangeListener` → `JobConsumer` → `Distributor`**: the listener stays lightweight (per the [`resource-change-listener` skill](../resource-change-listener/SKILL.md)), the consumer runs the distribution off the listener thread and gets Sling Job retry semantics for free.
+A common production pattern is **`ResourceChangeListener` → `JobConsumer` → `Distributor`**: the listener stays lightweight (per the [`resource-change-listener` skill](../resource-change-listener/guide.md)), the consumer runs the distribution off the listener thread and gets Sling Job retry semantics for free.
 
 ```java
 import org.apache.sling.api.resource.LoginException;
