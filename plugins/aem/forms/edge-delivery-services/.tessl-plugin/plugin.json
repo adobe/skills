@@ -9,6 +9,7 @@
   "license": "Apache-2.0",
   "private": false,
   "skills": [
-    "skills/create-custom-component"
+    "skills/create-custom-component",
+    "skills/style-form"
   ]
 }
