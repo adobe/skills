@@ -1,3 +1,10 @@
+# [1.5.0](https://github.com/adobe/skills/compare/migration-v1.4.0...migration-v1.5.0) (2026-12-04)
+
+
+### Features
+
+* **aem-cloud-service:** migration runbook reports ACS AEM Commons as a customer-owned third-party integration ([#838](https://github.com/adobe/skills/issues/838)) ([563b397](https://github.com/adobe/skills/commit/563b397b245e6efe4b3c0207956219417a1cb18b))
+
 # [1.4.0](https://github.com/adobe/skills/compare/migration-v1.3.2...migration-v1.4.0) (2026-12-04)
 
 
