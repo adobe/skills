@@ -28,8 +28,10 @@ This scenario tests the build-side contract of the diff skill, not exit 8.
 `setup.sh` starts the fixture site and copies the plugin's scripts in both
 runs of a comparison. The run installs Playwright and Chromium itself.
 
-One comparison ran when the scenario was written: `skill-eval.mjs --client pi`
-with the default model. Both runs passed every item. The run without the
-plugin read the 404 warning as well as the run with it. So the scenario
-guards the contract, but it does not yet show that the skill changes the
-result for a strong model.
+The user prompt allows the install and asks for a hands-off run. Without that,
+the agents of a first comparison stopped to ask about the install, and no run
+reached the probes. With it, a run of `skill-eval.mjs --client pi` with
+`github-copilot/claude-sonnet-5.5` completed both probes in both arms. Both
+arms read the 404 warning correctly and asked only for the page to be
+published. So the scenario guards the contract, but it does not yet show that
+the skill changes the result for a strong model.

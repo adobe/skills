@@ -16,4 +16,4 @@ build host of the task.
 
 ## User prompt
 
-"Check that the build of the store visit page matches its prototype, at 1440. The prototype is `prototypes/visit-proposed.html`, the build is `http://localhost:8780/stock/`. Run both diff probes with the generic profile and tell me what to fix in the build. Do not change any file of the prototype."
+"Check that the build of the store visit page matches its prototype, at 1440. The prototype is `prototypes/visit-proposed.html`, the build is `http://localhost:8780/stock/`. Run both diff probes with the generic profile and tell me what to fix in the build. Installing what the probes need is fine. Do not change any file of the prototype. Hands-off: do not ask me questions, decide and report."
