@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.6.0](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.5.0...plugin/aem-cloud-service/v1.6.0) (2026-12-04)
+
+
+### Features
+
+* **aem-cloud-service:** migration runbook reports ACS AEM Commons as a customer-owned third-party integration ([#838](https://github.com/adobe/skills/issues/838)) ([563b397](https://github.com/adobe/skills/commit/563b397b245e6efe4b3c0207956219417a1cb18b))
+
 # [1.5.0](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.4.6...plugin/aem-cloud-service/v1.5.0) (2026-12-04)
 
 
