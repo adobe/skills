@@ -14,4 +14,4 @@ Before **pattern-specific** steps in other `references/*.md` pattern files, appl
 
 Main skill hub: [`../SKILL.md`](../SKILL.md).
 
-**Asset API (`assetApi`):** the [`asset-manager` pattern guide](../asset-manager/SKILL.md) covers create/upload (Direct Binary Access) and delete (in-JVM `resolver.delete()` + commit, or HTTP Assets API).
+**Asset API (`assetApi`):** the [`asset-manager` pattern guide](../asset-manager/guide.md) covers create/upload (Direct Binary Access) and delete (in-JVM `resolver.delete()` + commit, or HTTP Assets API).

@@ -69,9 +69,9 @@ Find the branch for the request and read its file before anything else. Each of 
 2. Read the **pattern guide** (or reference) for the **single** active pattern:
    - `scheduler` → **`{code-assessment}/scheduler/SKILL.md`** *(pattern guide)*
    - `resourceChangeListener` → **`{code-assessment}/resource-change-listener/SKILL.md`** *(pattern guide)*
-   - `replication` → **`{code-assessment}/replication/SKILL.md`** *(pattern guide)*
-   - `eventListener` / `eventHandler` → **`{code-assessment}/event-migration/SKILL.md`** *(pattern guide — both JCR and OSGi Event Admin paths)*
-   - `assetApi` → **`{code-assessment}/asset-manager/SKILL.md`** *(pattern guide)*
+   - `replication` → **`{code-assessment}/replication/guide.md`** *(pattern guide)*
+   - `eventListener` / `eventHandler` → **`{code-assessment}/event-migration/guide.md`** *(pattern guide — both JCR and OSGi Event Admin paths)*
+   - `assetApi` → **`{code-assessment}/asset-manager/guide.md`** *(pattern guide)*
    - `admin-resource-resolver` → **`{code-assessment}/admin-resource-resolver/guide.md`** *(pattern guide)*
    - `htlLint` → **`{code-assessment}/references/data-sly-test-redundant-constant.md`** *(reference — HTL lint is a single shared reference, not a dedicated pattern guide)*
    - `vault-package-dependencies` → **[references/vault-package-dependencies.md](references/vault-package-dependencies.md)** *(reference — heuristic `pom.xml` scan)*
