@@ -33,7 +33,10 @@
  *     the computed value within ±tolerancePx of the token's component) —
  *     for paddings (±2), container width (±20), section rhythm (±16)
  *   - onPageBg: true keeps only matches whose nearest painted ancestor is
- *     as light (or dark) as the page, not an image; SKIP when none is
+ *     as light (or dark) as the page, not an image; with no painted
+ *     ancestor, a match whose centre lies over an image or a layer of the
+ *     opposite tone inside main (a hero image and its scrim positioned
+ *     behind a banner) is not on the page either; SKIP when none is
  *   - match "all": the entry is asserted on EVERY element the selector
  *     matches (default: the first match only). One result per entry; it
  *     passes when all matches do, and a failure names each failing match
@@ -344,15 +347,36 @@ for (const entry of spec) {
   const gots = await page.evaluate(([sel, prop, all, exclude, onPageBg]) => {
     // onPageBg: only matches drawn on a background as light (or as dark) as the page's, not on an image or an
     // inverted band: a heading colour token is the colour of a heading on the page, not of a white hero title.
-    const tone = (el) => {
-      const cs = getComputedStyle(el);
+    const toneOf = (cs) => {
       if (cs.backgroundImage !== 'none') return 'image';
       const m = cs.backgroundColor.match(/[\d.]+/g)?.map(Number);
       if (!m || (m.length > 3 && m[3] === 0)) return null;
       return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255 >= 0.5 ? 'light' : 'dark';
     };
+    const tone = (el) => toneOf(getComputedStyle(el));
     const pageTone = tone(document.body) ?? tone(document.documentElement) ?? 'light';
-    const onPage = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) { const t = tone(a); if (t) return t === pageTone; } return true; };
+    // A surface under the element's centre that is no ancestor: a positioned image or scrim layered behind it.
+    const under = (el) => {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return null;
+      const x = r.left + r.width / 2; const y = r.top + r.height / 2;
+      for (const c of document.querySelectorAll('main *')) {
+        if (c === el || c.contains(el) || el.contains(c)) continue;
+        const q = c.getBoundingClientRect();
+        if (!(q.width && q.height && x >= q.left && x <= q.right && y >= q.top && y <= q.bottom)) continue;
+        const cs = getComputedStyle(c);
+        if (cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+        if (/^(IMG|VIDEO|CANVAS|PICTURE)$/.test(c.tagName)) return 'image';
+        for (const p of [null, '::before', '::after']) {
+          const ps = p ? getComputedStyle(c, p) : cs;
+          if (p && !/^(absolute|fixed)$/.test(ps.position)) continue;
+          const t = toneOf(ps);
+          if (t && t !== pageTone) return t;
+        }
+      }
+      return null;
+    };
+    const onPage = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) { const t = tone(a); if (t) return t === pageTone; } return !under(el); };
     const found = [...document.querySelectorAll(sel)];
     const kept = (exclude ? found.filter((e) => !e.matches(exclude)) : found).filter((e) => !onPageBg || onPage(e));
     if (!kept.length && onPageBg && found.length) return { onBand: found.length };
