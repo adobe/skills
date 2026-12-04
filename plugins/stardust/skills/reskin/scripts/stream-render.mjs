@@ -1168,9 +1168,9 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       // Text the source sets straight on its image (capture backdrop bare) keeps no panel box: overlay.
       if (parts.includes('media-band') && !parts.includes('overlay') && im?.backdrop === 'bare') out.push(`${sat}: layout media-band, but the source's text sits bare on its image (capture backdrop) — add overlay: media-band overlay`);
       // A kit table wins for a source table (mapping-brief.md § Content fit): any other module puts it in a block that is not a table.
-      // Not when an image comes before the table: an image-and-text teaser whose table renders below it (.split-below).
+      // Not a split whose image comes before the table: an image-and-text teaser with its table below (.split-below).
       const cellAt = sec?.ordered?.findIndex((n) => n.cell) ?? -1;
-      const teaser = cellAt > 0 && sec.ordered.slice(0, cellAt).some((n) => n.kind === 'image');
+      const teaser = parts.includes('split') && cellAt > 0 && sec.ordered.slice(0, cellAt).some((n) => n.kind === 'image');
       if (tableModules.length && typeof m.module === 'string' && cellAt >= 0 && !teaser && !tableModules.includes(m.module)) {
         const b = blockName(mapping, m.module, eds);
         out.push(`${sat}.module: ${m.module} is ${b === null ? 'default content' : `the ${b} block`}, but the source authors a table here — map it to the kit's table module (${tableModules.join(', ')}; mapping-brief.md § Content fit)`);

@@ -386,7 +386,9 @@ check('checkMapping: a slot holding a source table must take the kit\'s table mo
   assert.deepEqual(table(checkMapping({ ...m('M9'), blocks: { M9: 'table' } }, { models, eds })), [], 'mapping.json blocks can name a table module');
   assert.deepEqual(table(checkMapping(m('M4'), { models })), [], 'no donor-modules.md, no kit table to require');
   const teaser = { t: { sections: [{ slot: 's01', ordered: [{ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'right' }, { kind: 'heading', level: 'h2', text: 'Doses' }, cell(0, 0), cell(0, 1)] }, { slot: 's02', ordered: [{ kind: 'paragraph', text: 'Plain' }] }] } };
-  assert.deepEqual(table(checkMapping(m('M6'), { models: teaser, eds })), [], 'an image-and-text teaser keeps its table below (split-below)');
+  const split = (mod, layout) => ({ pages: { t: { slots: { s01: { module: mod, layout }, s02: { module: 'M4' } } } } });
+  assert.deepEqual(table(checkMapping(split('M6', 'split'), { models: teaser, eds })), [], 'a split teaser keeps its table below (split-below)');
+  assert.equal(table(checkMapping(split('M6', 'cards'), { models: teaser, eds })).length, 1, 'no split, no split-below: the table needs the kit table');
 });
 check('split: the text starts level with the image, a closing button sits level with its bottom, the image goes first on mobile', () => {
   const { html } = one([{ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'right' }, { kind: 'paragraph', text: 'Copy' }], { layout: 'split' });
