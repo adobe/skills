@@ -515,7 +515,7 @@ retry_once() {
 # script's line, with no verdict and not counted.
 source_changed() {
   local l; l=$(grep -ohE 'SOURCE CHANGED: .*' "$1" 2>/dev/null | tail -1)
-  echo "gate.sh: ${l:-SOURCE CHANGED: $LIVE_URL (exit 8)}: no verdict, the round is not counted. The live page is not the one the inventory lists: if it moved, pass its new URL as --expect-url, or fix the inventory. If it is gone, take it out of the inventory (source-fidelity-gate.md § Hardening rule 12)" >&2
+  echo "gate.sh: ${l:-SOURCE CHANGED: $LIVE_URL (exit 8)}: no verdict, the round is not counted. The live page is not the one the inventory lists: if it moved, re-extract it (extract --refresh <slug>) or fix the inventory. If it is gone, take it out of the inventory (source-fidelity-gate.md § Hardening rule 12)" >&2
   exit 8
 }
 # The live capture's stderr is passed on and also kept here: source_changed reads its line.

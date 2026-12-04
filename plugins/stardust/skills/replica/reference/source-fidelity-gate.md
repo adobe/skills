@@ -607,9 +607,7 @@ rather than erroring.
 12. **A challenge/blocked response FAILS LOUD — it is never measured.** Every
     live instrument detects bot-management interstitials on every
     navigation (live-session.mjs `challengeMarker`, crawl.mjs semantics) and
-    exits **3** with a `BotChallengeError` naming the URL and the marker.
-    Recorded: Akamai served "Access Denied" to headless instruments, which
-    would otherwise have diffed it as the source. A **2xx
+    exits **3** with a `BotChallengeError` naming the URL and the marker. A **2xx
     denial page** (a vendor wall answering 200, so no header classifies it)
     fails the same way: `gotoLive` reads the page after the settle
     (`pageDenial` owns what counts), and stitch-shot reads it again after its
@@ -623,9 +621,10 @@ rather than erroring.
     live side lands on another page than expected (an HTTP, meta or script
     redirect: `gotoLive` `expectUrl`, the record's `finalUrl` via `--expect-url`),
     or answers 404 / 410. The instrument prints `SOURCE CHANGED: <url> now <final URL | HTTP n>`.
-    gate.sh and gate-all report it with no verdict. Never escalate it. A page
-    that moved: pass its new URL as `--expect-url`, or fix the inventory. A page
-    that is gone: take it out of the inventory.
+    gate.sh and gate-all report it with no verdict. They read the expected URL
+    from the page record. A page that moved: re-extract it (extract `--refresh
+    <slug>`) or fix the inventory. A page that is gone: take it out of the
+    inventory. Only a single instrument takes `--expect-url`.
 13. **Inner-scroller, scroll-jacked and virtual-scroll pages fail loud, and
     no other rendering stands in for them.** When `html`/`body` are
     `overflow:hidden` and an inner container scrolls, `window.scrollTo` is a
