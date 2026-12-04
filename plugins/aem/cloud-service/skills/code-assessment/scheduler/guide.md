@@ -1,9 +1,3 @@
----
-name: scheduler
-description: AEM Cloud Service expert skill for Sling Scheduler. Routes to path-a.md (Runnable + OSGi properties) or path-b.md (Sling Jobs via JobManager). Covers classification, CS-specific constraints (no @SlingScheduled, multi-pod runOn, Boolean type hint), review checklist, troubleshooting fingerprints, and common pitfalls.
-license: Apache-2.0
----
-
 # Scheduler — AEM as a Cloud Service
 
 ## Overview

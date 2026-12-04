@@ -1,19 +1,3 @@
----
-name: remove-deprecated-api
-description: |
-  AEM Cloud Service expert skill — migrate deprecated and removed Java APIs to
-  comply with AEM as a Cloud Service enforcement policies. Detection is **plugin-driven,
-  not table-driven**: the skill runs the AEM Analyser Maven Plugin
-  (`com.adobe.aem:aemanalyser-maven-plugin`) at its latest published version against the
-  project and parses the `region-deprecated-api` output — the same data Cloud Manager's
-  pipeline uses. Each finding carries the plugin's own deprecation hint (typically a
-  successor package parsed from the analyser message), which drives the fix. Use when
-  auditing deprecated APIs, fixing Cloud Manager pipeline failures citing
-  `region-deprecated-api` / `api-regions-check` / `Import-Package not satisfied`, or
-  proactively modernizing AEM projects before enforcement deadlines.
-license: Apache-2.0
----
-
 # Remove Deprecated API — AEM as a Cloud Service
 
 > This pattern is executed by the code-assessment runbook — follow
