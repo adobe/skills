@@ -6,38 +6,38 @@ const { getBundleDiagnosis } = require('../lib/diagnosis.js');
 const { bundleGate } = require('../lib/runtime-gate.js');
 
 module.exports = {
-  describe: 'CQ Replicator / Sling Replicator → Sling Distribution API',
+  describe: 'Sling Replication Agent → CQ Replicator or Sling Distribution API',
   discover: (jar, args) => {
-    // Discovery on manifest: bundle imports org.apache.sling.distribution
-    // (migrated) and NOT com.day.cq.replication (legacy). Class detection
-    // is optional; we verify at the bundle level.
+    // Only the Sling Replication Agent API is missing from the Cloud Service SDK;
+    // CQ Replicator and Sling Distribution are both supported.
     const manifest = readJarManifest(jar);
     const importsDistribution = manifestImportsPackage(manifest, 'org.apache.sling.distribution');
-    const importsLegacy = manifestImportsPackage(manifest, 'com.day.cq.replication');
-    return { importsDistribution, importsLegacy, fqcn: (args && args.fqcn) || null };
+    const importsCqReplication = manifestImportsPackage(manifest, 'com.day.cq.replication');
+    const importsSlingReplication = manifestImportsPackage(manifest, 'org.apache.sling.replication');
+    return { importsDistribution, importsCqReplication, importsSlingReplication, fqcn: (args && args.fqcn) || null };
   },
   async verify({ bundleBSN, discovered, args }) {
     // Bundle state via MCP. Manifest headers are inspected offline from the
-    // built artifact (see discover); the Distributor service list is not
+    // built artifact (see discover); the publishing service references are not
     // exposed by diagnose-osgi-bundle today — tracked as a restricted check.
     const diagnosis = await getBundleDiagnosis({ bundleBSN, args });
     const bundleFailure = bundleGate(diagnosis, bundleBSN);
     if (bundleFailure) return bundleFailure;
 
-    if (discovered.importsLegacy) {
+    if (discovered.importsSlingReplication) {
       return {
         result: 'fail',
         failure_class: FAILURE_CLASSES.CONTRACT_MISMATCH,
         bundle_state: 'Active', component_state: 'Active',
-        evidence: 'bundle still imports com.day.cq.replication — migration incomplete',
+        evidence: 'bundle still imports org.apache.sling.replication, which the Cloud Service SDK does not provide — migration incomplete',
       };
     }
-    if (!discovered.importsDistribution) {
+    if (!discovered.importsCqReplication && !discovered.importsDistribution) {
       return {
         result: 'fail',
         failure_class: FAILURE_CLASSES.CONTRACT_MISMATCH,
         bundle_state: 'Active', component_state: 'Active',
-        evidence: 'bundle does not import org.apache.sling.distribution — migration incomplete',
+        evidence: 'bundle imports neither com.day.cq.replication nor org.apache.sling.distribution — no supported publishing API',
       };
     }
 
@@ -45,8 +45,8 @@ module.exports = {
       result: 'pass',
       bundle_state: 'Active', component_state: 'Active',
       restricted: true,
-      restricted_reason: 'Distributor service registration not exposed by diagnose-osgi-bundle',
-      checks: { imports_distribution: true, imports_legacy: false },
+      restricted_reason: 'Replicator/Distributor service reference not exposed by diagnose-osgi-bundle',
+      checks: { imports_cq_replication: discovered.importsCqReplication, imports_distribution: discovered.importsDistribution },
     };
   },
 };

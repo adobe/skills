@@ -19,7 +19,7 @@ patterns that preserve a behavioral seam a single test can bind to on both sides
 | `scheduler` | ✅ | The job's **work method** (`run()` body / extracted `doJob()`) — only registration changes |
 | `resourceChangeListener` | ✅ *(conditional)* | The **business method the callback delegates to** — only when a stable delegate exists |
 | `eventListener` / `eventHandler` | ✅ *(conditional)* | The delegated handler method / `JobConsumer#process` outcome |
-| `replication` (Replicator → Distribution) | ❌ | Sync → **async** model change — a before-test pins behavior that no longer exists |
+| `replication` (Sling Replication Agent → Distribution) | ❌ | Sync → **async** model change — a before-test pins behavior that no longer exists |
 | `assetApi` (AssetManager → external) | ❌ | In-JVM → out-of-process — no surviving in-process seam |
 | `admin-resource-resolver` (admin → service user) | ❌ | Identity / ACL change — a unit-test mock cannot pin repository permissions |
 

@@ -104,6 +104,27 @@ for (const example of [
   });
 }
 
+test('replication contract accepts a bundle that keeps the supported CQ Replicator API', (context) => {
+  const { outcome, execution } = verifyContractFixture(context, 'replication', '', 'com.acme.PublishService',
+    'Import-Package: com.day.cq.replication;version="[6.0,7)",javax.jcr\n');
+  assert.strictEqual(execution.status, 0, execution.stderr || execution.stdout);
+  assert.strictEqual(outcome.result, 'pass');
+  assert.strictEqual(outcome.checks.migration_contract, 'pass');
+});
+
+for (const [manifest, evidence] of [
+  ['Import-Package: com.day.cq.replication,org.apache.sling.replication.agent.api\n', /org\.apache\.sling\.replication/],
+  ['Import-Package: org.osgi.framework\n', /no supported publishing API/],
+]) {
+  test(`replication contract rejects ${manifest.trim()}`, (context) => {
+    const { outcome, execution } = verifyContractFixture(context, 'replication', '', 'com.acme.PublishService', manifest);
+    assert.strictEqual(execution.status, 1);
+    assert.strictEqual(outcome.result, 'fail');
+    assert.strictEqual(outcome.failure_class, FAILURE_CLASSES.CONTRACT_MISMATCH);
+    assert.match(outcome.evidence, evidence);
+  });
+}
+
 for (const pattern of Object.keys(PATTERNS)) {
   test(`business behavior stays untested in the ${pattern} MCP outcome`, () => {
     const entry = toClassEntry({ pattern, result: 'pass', checks: { migration_contract: 'pass' } });

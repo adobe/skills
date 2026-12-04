@@ -164,9 +164,9 @@ const PATTERN_META = {
     severity: 'high',
     strategy: 'cascade',
     // BPA reports replication agents under replication.agent / forward|reverse.
-    // When no CSV is present, the analyzer detects Replicator usage from source.
+    // When no CSV is present, the analyzer detects Sling Replication Agent usage from source.
     bpaSlugs: ['replication'],
-    description: 'Usage of `com.day.cq.replication.Replicator` / Sling Replication Agent. Migrate to the Sling Distribution API (`Distributor` + `SimpleDistributionRequest`).',
+    description: 'Usage of the Sling Replication Agent API (`org.apache.sling.replication.*`), which the Cloud Service SDK does not provide. Migrate to the CQ `Replicator` or the Sling Distribution API (`Distributor`); CQ `Replicator` code is supported and stays.',
     promptPattern: 'replication',
   },
   'admin-resource-resolver': {
