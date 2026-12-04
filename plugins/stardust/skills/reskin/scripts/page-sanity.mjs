@@ -46,7 +46,8 @@
  *   clipped-media an img / video / iframe in the rendered scope with under 60% of its box visible inside its clipping
  *                 ancestors (0% is hidden, a scrolling or overflowing carousel track is exempt, and so is object-fit:
  *                 cover clipped by its own frame); a broken image (complete, naturalWidth 0) anywhere; an in-scope img
- *                 drawn with object-fit: fill at an aspect ratio more than 10% off its natural one
+ *                 drawn with object-fit: fill at an aspect ratio more than 10% off its natural one (its content box,
+ *                 padding and border excluded; an SVG is exempt: it keeps its own aspect)
  *   text over image (advisory, never fails) a text block 30% or more of whose box lies over a foreground img, not on a
  *                 panel, where the source had no such overlap for that text
  *
@@ -355,9 +356,11 @@ export function checkClippedMedia(rnds) {
       if (m.broken) return [`broken image: ${m.path} ${m.src}`];
       const out = [];
       const [nw, nh] = m.natural ?? [];
-      if (m.inScope && m.objectFit === 'fill' && nw > 0 && nh > 0 && m.width > 0 && m.height > 0
-        && Math.abs(Math.log((m.width / m.height) / (nw / nh))) > Math.log(1.1)) {
-        out.push(`stretched: ${m.path} ${m.width}×${m.height} drawn from ${nw}×${nh} (object-fit: fill)`);
+      // An SVG keeps its own aspect inside the box (preserveAspectRatio), whatever object-fit says.
+      const [w, h] = m.content ?? [m.width, m.height];
+      if (m.inScope && !m.svg && m.objectFit === 'fill' && nw > 0 && nh > 0 && w > 0 && h > 0
+        && Math.abs(Math.log((w / h) / (nw / nh))) > Math.log(1.1)) {
+        out.push(`stretched: ${m.path} ${w}×${h} drawn from ${nw}×${nh} (object-fit: fill)`);
       }
       if (!m.inScope || m.carousel || !(m.visible > 0) || m.visible >= 0.6) return out;
       if (m.objectFit === 'cover' && m.clipOwn) return out;
@@ -584,7 +587,11 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
     }
     const visible = (Math.max(0, x2 - x1) * Math.max(0, y2 - y1)) / (q.width * q.height);
     const clipOwn = !!clipper && clipper.querySelectorAll('img,video,iframe').length === 1 && !norm(clipper.innerText);
-    media.push({ path: cssPath(el), tag: el.tagName.toLowerCase(), src: fileOf(el.currentSrc || el.src || ''), landmark: landmark(el), inScope: inScope(el), width: Math.round(q.width), height: Math.round(q.height), visible: Math.round(visible * 1000) / 1000, objectFit: style(el).objectFit, clipOwn, carousel, broken, natural: el.tagName === 'IMG' && el.naturalWidth > 0 ? [el.naturalWidth, el.naturalHeight] : null });
+    // object-fit draws into the content box: padding and border are not part of the drawn image.
+    const es = style(el); const px = (k) => parseFloat(es[k]) || 0;
+    const content = [q.width - px('paddingLeft') - px('paddingRight') - px('borderLeftWidth') - px('borderRightWidth'), q.height - px('paddingTop') - px('paddingBottom') - px('borderTopWidth') - px('borderBottomWidth')].map(Math.round);
+    const svg = /^data:image\/svg\+xml|\.svg(?:[?#]|$)/i.test(el.currentSrc || el.getAttribute('src') || '');
+    media.push({ content, svg, path: cssPath(el), tag: el.tagName.toLowerCase(), src: fileOf(el.currentSrc || el.src || ''), landmark: landmark(el), inScope: inScope(el), width: Math.round(q.width), height: Math.round(q.height), visible: Math.round(visible * 1000) / 1000, objectFit: style(el).objectFit, clipOwn, carousel, broken, natural: el.tagName === 'IMG' && el.naturalWidth > 0 ? [el.naturalWidth, el.naturalHeight] : null });
   }
 
   const alpha = (c) => { if (c === 'transparent') return 0; const m = /rgba?\(([^)]*)\)/.exec(c); if (!m) return 1; const p = m[1].split(/[\s,/]+/).filter(Boolean); return p.length >= 4 ? parseFloat(p[3]) : 1; };

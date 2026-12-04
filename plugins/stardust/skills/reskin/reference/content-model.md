@@ -178,8 +178,9 @@ Node shape:
 - `display` — the computed display value, so the renderer knows an
   inline `li` run from a block list without guessing.
 - `small` — `true` on a paragraph or list item set below 90% of the
-  body copy size (the font size that sets the most visible paragraph
-  text in the scopes): references, abbreviations, footnotes. The
+  body copy size (the font size that sets the most visible text in
+  the scopes, headings excluded, whatever element holds it):
+  references, abbreviations, footnotes. The
   renderer adds a `small` class, sized by `type.small` when the donor
   has it.
 - `lineClamp` / `clampGroup` — present when the source clamps the
@@ -193,13 +194,19 @@ Node shape:
   `<div class="clamp" style="-webkit-line-clamp: N">`: the text stays
   whole in the DOM (and in `innerText`, so the byte gate is unchanged),
   only its painting is clamped, as in the source.
+- `anchor` — the id of an in-page link target (some `a[href="#id"]`
+  on the page points at it) at or before this node. The renderer puts
+  it on the node's element, so a `#id` link, emitted as written,
+  lands on the rendered page and not the source.
 - `children` — present when the node contains structure of its own:
   a hero `<a>` wrapping its `<h2>` is a `cta` node with a `heading`
   child; a news `<h3>` wrapping its link is the reverse. Pure-text
   leaves have no `children`, unless their one run carries `marks`.
 - `marks` (a text run inside `b`/`strong`, `i`/`em`, `sup`, `sub`:
   any of `strong em sup sub`), `br` (the node follows a `<br>`),
-  `cell` (`{table, row, col, header?, w?}` in a data table's `td`/`th`,
+  `cell` (`{table, row, col, colspan?, rowspan?, header?, w?}` in a
+  data table's `td`/`th`; `col` is the grid column, a span from a cell
+  to the left or above counted; `colspan`/`rowspan` only when over 1;
   `w` its width in % of the table)
   and `side` (an image's place beside the text level with it: `left`,
   `right`, or `null` when text sits over, under or nowhere level).

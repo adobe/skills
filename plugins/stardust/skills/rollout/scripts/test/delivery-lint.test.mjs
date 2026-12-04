@@ -48,8 +48,10 @@ check('no widgets/ in the code tree: the existence check is skipped, the stem ru
 const blockRoot = mkdtempSync(join(tmpdir(), 'delivery-lint-blocks-'));
 mkdirSync(join(blockRoot, 'content'));
 for (const b of ['hero', 'table']) { mkdirSync(join(blockRoot, 'blocks', b), { recursive: true }); writeFileSync(join(blockRoot, 'blocks', b, `${b}.js`), ''); }
+mkdirSync(join(blockRoot, 'blocks', 'quote')); writeFileSync(join(blockRoot, 'blocks', 'quote', 'quote.css'), '');
 const blockPage = join(blockRoot, 'content', 'page.html');
-writeFileSync(blockPage, '<body><header></header><main><div><div class="hero"><div><div><h1>T</h1></div></div></div>'
+writeFileSync(blockPage, '<body><header></header><main><div><div class="hero"><div><div class="hero-copy"><h1>T</h1></div></div></div>'
+  + '<div class="quote"><div><div><div class="attribution">A. Author</div></div></div></div>'
   + '<table><tbody><tr><th><p>GOLD stage</p></th><th><p>FEV₁</p></th></tr><tr><td><p>GOLD 1</p></td><td><p>≥ 80 %</p></td></tr></tbody></table>'
   + '<table><tr><td colspan="2">Cards (horizontal)</td></tr><tr><td>a</td><td>b</td></tr></table>'
   + '<div class="teaser dark"><div><div>x</div></div></div><div class="table"><div><div>a</div><div>b</div></div></div>'
@@ -65,6 +67,10 @@ check('block-code: an authored block with no blocks/<name>/<name>.js is P0; meta
   const fs = rule(blockLint(blockRoot), 'block-code');
   assert.deepEqual(fs.map((f) => f.match(/blocks\/([\w-]+)\//)[1]).sort(), ['cards', 'gold-stage', 'teaser'], fs.join('\n'));
   assert.ok(fs.every((f) => f.startsWith('P0 ')), fs.join('\n'));
+});
+check('block-code: a CSS-only block has code, and a class inside a block is not a block', () => {
+  const fs = rule(blockLint(blockRoot), 'block-code').join('\n');
+  for (const name of ['quote', 'hero-copy', 'attribution']) assert.doesNotMatch(fs, new RegExp(`"${name}"`), fs);
 });
 check('block-code: skipped when the code tree has no blocks/', () => {
   const other = mkdtempSync(join(tmpdir(), 'delivery-lint-noblocks-')); mkdirSync(join(other, 'content'));

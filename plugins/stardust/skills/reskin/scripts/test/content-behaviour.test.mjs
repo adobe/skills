@@ -130,6 +130,9 @@ if (playwrightOk) {
     '/tabs-grid': page('<main><h1>Products</h1><ul><li>Heart</li><li>Lungs</li></ul><h4>Forxiga</h4><h4>Fasenra</h4></main>'),
     '/tabs-lost': page(`<style>[aria-hidden="true"]{display:none}</style><main><h1>Products</h1><div role="tablist"><button role="tab" aria-selected="true" aria-controls="rp1">Heart</button>
       <button role="tab" aria-selected="false" aria-controls="rp2">Lungs</button></div><div id="rp1" role="tabpanel" aria-hidden="false"><h4>Forxiga</h4></div><div id="rp2" role="tabpanel" aria-hidden="true"></div></main>`),
+    // an in-page link rendered as written (#faq) next to one that leaves the page for the same id
+    '/anchor-ok': page('<main><h1>Help</h1><p><a href="#faq">FAQ</a></p><h2 id="faq">Questions</h2></main>'),
+    '/anchor-off': page('<main><h1>Help</h1><p><a href="/other#faq">FAQ</a></p><h2 id="faq">Questions</h2></main>'),
   };
   const requests = [];
   const server = createServer((req, res) => {
@@ -199,6 +202,13 @@ if (playwrightOk) {
   await check('slot-coverage: every tab panel of a tabs block counts though only one shows; a product no panel holds still FAILS', () => {
     assert.equal(tabsBlock.status, 0, tabsBlock.all);
     assert.equal(tabsLost.status, 1, tabsLost.all);
+  });
+  writeFileSync(join(scratch, 'anchor-model.json'), JSON.stringify({ ...model([]), altFlags: [], sections: [{ slot: 's01', visibleText: 'Help FAQ Questions', ctas: [{ text: 'FAQ', href: '#faq', absHref: 'https://src.test/help#faq' }], images: [] }] }));
+  const anchorCover = (rendered) => run('slot-coverage.mjs', ['--model', join(scratch, 'anchor-model.json'), '--rendered', `${origin}${rendered}`, '--report', join(scratch, `cover${rendered.replace(/\//g, '-')}.md`)]);
+  const [anchorOk, anchorOff] = await Promise.all([anchorCover('/anchor-ok'), anchorCover('/anchor-off')]);
+  await check('slot-coverage: an in-page CTA (#faq) matches its link on the rendered page; one that leaves the page FAILS', () => {
+    assert.equal(anchorOk.status, 0, anchorOk.all);
+    assert.equal(anchorOff.status, 1, anchorOff.all);
   });
   server.close();
 }

@@ -383,16 +383,26 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
   let bodySize;
   const bodyPx = () => {
     if (bodySize !== undefined) return bodySize;
-    const weight = new Map();
+    // The mode over every visible text run, weighted by length: body copy set in li, td or a bare div counts as
+    // much as body copy in a p. Headings are display type, not body.
+    const weight = new Map(); const shownEl = new Map();
     for (const root of scopes) {
-      for (const p of root.querySelectorAll('p')) {
-        const len = isVisible(p) ? norm(p.innerText).length : 0;
-        if (len) { const px = parseFloat(getComputedStyle(p).fontSize); weight.set(px, (weight.get(px) || 0) + len); }
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+        const el = t.parentElement; const len = norm(t.data).length;
+        if (!len || !el || el.closest('h1,h2,h3,h4,h5,h6,[role="heading"],script,style,noscript,template')) continue;
+        if (!shownEl.has(el)) shownEl.set(el, isVisible(el));
+        if (shownEl.get(el)) { const px = parseFloat(getComputedStyle(el).fontSize); weight.set(px, (weight.get(px) || 0) + len); }
       }
     }
     bodySize = [...weight].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
     return bodySize;
   };
+
+  // In-page link targets (a[href="#id"] anywhere on the page): each id goes to the first stream node at or after
+  // its element, once, so the rendered page keeps the target (content-model.md § The ordered stream, anchor).
+  const linkedIds = new Set([...document.querySelectorAll('a[href^="#"]')].map((a) => { try { return decodeURIComponent(a.getAttribute('href').slice(1)); } catch { return ''; } }).filter(Boolean));
+  const anchored = new Set();
 
   const sections = sectionEls.map((sec, i) => {
     const accordion = accordionOf(sec);
@@ -477,6 +487,25 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     const listIds = new Map();
     const tableIds = new Map();
     const MARKS = { B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', SUP: 'sup', SUB: 'sub' };
+    // A cell's column in the table's grid: cellIndex counts cells, so a colspan or a rowspan from a row above shifts it.
+    const grids = new Map();
+    const gridCol = (table, cell) => {
+      if (!grids.has(table)) {
+        const at = new Map(); const taken = [];
+        [...table.rows].forEach((tr, r) => {
+          let c = 0;
+          for (const td of tr.cells) {
+            while (taken[r]?.has(c)) c++;
+            at.set(td, c);
+            const cs = Math.max(1, parseInt(td.getAttribute('colspan'), 10) || 1); const rs = Math.max(1, parseInt(td.getAttribute('rowspan'), 10) || 1);
+            for (let dr = 0; dr < rs; dr++) for (let dc = 0; dc < cs; dc++) (taken[r + dr] ||= new Set()).add(c + dc);
+            c += cs;
+          }
+        });
+        grids.set(table, at);
+      }
+      return grids.get(table).get(cell) ?? cell.cellIndex;
+    };
     const cellOf = (el) => {
       if (el.tagName !== 'TD' && el.tagName !== 'TH') return null;
       const table = el.closest('table');
@@ -484,7 +513,9 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       if (!tableIds.has(table)) tableIds.set(table, tableIds.size);
       const tw = table.getBoundingClientRect().width;
       const w = tw ? Math.round((el.getBoundingClientRect().width / tw) * 100) : 0;
-      return { table: tableIds.get(table), row: el.parentElement.rowIndex, col: el.cellIndex, ...(el.tagName === 'TH' || el.closest('thead') ? { header: true } : {}), ...(w ? { w } : {}) };
+      const span = (a) => Math.max(1, parseInt(el.getAttribute(a), 10) || 1);
+      const colspan = span('colspan'); const rowspan = span('rowspan');
+      return { table: tableIds.get(table), row: el.parentElement.rowIndex, col: gridCol(table, el), ...(colspan > 1 ? { colspan } : {}), ...(rowspan > 1 ? { rowspan } : {}), ...(el.tagName === 'TH' || el.closest('thead') ? { header: true } : {}), ...(w ? { w } : {}) };
     };
     function nodeFor(el, inherited = null, marks = []) {
       const kind = kindOf(el);
@@ -685,6 +716,12 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     const ordered = kindOf(sec) ? [nodeFor(sec)].filter(Boolean) : streamOf(sec, clampOf(sec));
     const orderedVerified = assignSeps(visibleText, ordered);
     assignSides(ordered);
+    for (const id of linkedIds) {
+      const target = anchored.has(id) ? null : document.getElementById(id);
+      if (!target || !(sec.contains(target) || target.contains(sec))) continue;
+      const n = ordered.find((o) => { const el = nodeEl.get(o); return el && (el === target || target.contains(el) || (target.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)); });
+      if (n && !n.anchor) { n.anchor = id; anchored.add(id); }
+    }
     // The slot's components (its children past single-child wrappers, as slots are found): per top-level stream
     // node, the component holding it; per image beside its text, the components from the image to that text.
     // stream-render's slotParts turns them into `parts`, so a split puts only that pair beside each other.

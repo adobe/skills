@@ -2,14 +2,14 @@
 // skills/reskin/scripts/test/deployed-nav-depth.test.mjs — deployed-gate.mjs's nav-depth row of parity: the source
 // header's nav groups held to the delivered header's dropdowns, from hand-built navTree trees (the shape navTree reads in
 // the page). Then runNavDepth with a stand-in measure, and `all` with stand-in steps: the row is blocking and the ledger
-// fragment carries it as chrome.navDepth. No browser, no network.
+// fragment carries it as chrome.navDepth. No network; navTree itself runs in a browser when playwright is importable.
 // Run: node <this file>.
 
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main, navDepthLedger, navDepthRow, navGroups, runNavDepth } from '../deployed-gate.mjs';
+import { main, navDepthLedger, navDepthRow, navGroups, navTree, runNavDepth } from '../deployed-gate.mjs';
 import { deployedDir } from '../deployed/io.mjs';
 
 let failed = 0;
@@ -136,6 +136,27 @@ await check('all: a flat delivered nav fails parity (exit 1) and the ledger frag
   const none = await run('all-none', navDepthRow({ source: sourceHeader(0) }));
   assert.equal(none.code, 0);
   assert.deepEqual([none.s.ledgerFragment.parity, none.s.ledgerFragment.chrome], ['PASS', { navDepth: 'n/a: the source header has no nav groups' }]);
+});
+
+await check('navTree in a page with no <header>: the site menu (most links, outside main/footer, not a breadcrumb) is read, not the first <nav> (a language switcher); its groups count', async () => {
+  let chromium;
+  try { ({ chromium } = await import('playwright')); } catch { console.log('skip  navTree in a page (playwright not importable here)'); return; }
+  const sub = (label, hrefs) => `<li><a href="#">${label}</a><ul>${hrefs.map((h) => `<li><a href="/${h}">${h}</a></li>`).join('')}</ul></li>`;
+  const html = `<body><div class="root">
+    <nav class="cmp-languagenavigation"><ul><li><a href="/de">DE</a></li><li><a href="/en">EN</a></li><li><a href="/fr">FR</a></li></ul></nav>
+    <div class="megamenu-header"><nav class="cmp-megamenu" aria-label="primary"><ul>${sub('Our medicines', ['a', 'b', 'c'])}${sub('Therapeutic Areas', ['d', 'e', 'f'])}<li><a href="/contact">Contact us</a></li></ul></nav></div>
+    <nav class="cmp-breadcrumb" aria-label="Breadcrumb"><ol>${Array.from({ length: 12 }, (_, i) => `<li><a href="/c${i}">c${i}</a></li>`).join('')}</ol></nav>
+    <footer><nav><ul>${Array.from({ length: 20 }, (_, i) => `<li><a href="/f${i}">f${i}</a></li>`).join('')}</ul></nav></footer>
+  </div></body>`;
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(html);
+    const tree = await page.evaluate(navTree);
+    assert.equal(tree.cls, 'cmp-megamenu');
+    assert.deepEqual(navGroups(tree).labels, ['Our medicines', 'Therapeutic Areas']);
+    assert.equal(navDepthRow({ source: tree, delivered: edsHeader([item('Our medicines'), item('Therapeutic Areas')]) }).status, 'FAIL');
+  } finally { await browser.close(); }
 });
 
 rmSync(scratch, { recursive: true, force: true });

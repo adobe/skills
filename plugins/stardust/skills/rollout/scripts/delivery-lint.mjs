@@ -137,13 +137,22 @@ for (const m of mainHtml.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/gi)) {
   if (cells.length > 1) add('P0', 'raw-table', `a <table> whose first row has ${cells.length} cells: DA reads its first cell "${cells[0]}" as the block name ${name} — author a data table as a table block, one row per source row (deploy encode contract D3)`);
   authored.add(name);
 }
-for (const m of mainHtml.matchAll(/<div\b[^>]*\bclass="([^"]+)"/gi)) authored.add(m[1].trim().split(/\s+/)[0]);
+// A block is a div directly in a section (main > div > div.name); a class deeper down is the block's own markup.
+let depth = 0;
+for (const m of mainHtml.matchAll(/<(\/?)div\b([^>]*)>/gi)) {
+  if (m[1]) { depth = Math.max(0, depth - 1); continue; }
+  depth += 1;
+  const cls = depth !== 2 ? '' : (m[2].match(/\bclass="([^"]+)"/i) || [])[1] || '';
+  if (cls && cls.trim()) authored.add(cls.trim().split(/\s+/)[0]);
+}
 // the code tree is the content tree's parent, as for widgets/; checked only when it has blocks/
 const BLOCKS_DIR = CONTENT ? resolve(CONTENT, '..', 'blocks') : (existsSync('blocks') ? resolve('blocks') : null);
 const NO_CODE = new Set(['metadata', 'section-metadata']);
 if (BLOCKS_DIR && existsSync(BLOCKS_DIR)) {
   for (const name of authored) {
-    if (!NO_CODE.has(name) && !existsSync(join(BLOCKS_DIR, name, `${name}.js`))) add('P0', 'block-code', `block "${name}" has no code (blocks/${name}/${name}.js missing): it ships undecorated and its JS and CSS 404`);
+    // EDS loads a block's CSS and JS each on its own: a CSS-only block is styled, not undecorated
+    const has = (ext) => existsSync(join(BLOCKS_DIR, name, `${name}.${ext}`));
+    if (!NO_CODE.has(name) && !has('js') && !has('css')) add('P0', 'block-code', `block "${name}" has no code (blocks/${name}/${name}.js and .css missing): it ships undecorated and its JS and CSS 404`);
   }
 }
 

@@ -221,6 +221,29 @@ if (playwrightOk) {
     assert.deepEqual(w, [25, 75, 25, 75]);
   });
 
+  await check('a table with spans: col is the grid column under a colspan or rowspan, and the spans are recorded', () => {
+    const r = capture('table-span', page('<main><section><h2>Grades</h2><table border="1"><tr><th colspan="2">Grade</th><th>Note</th></tr><tr><td rowspan="2">A</td><td>B</td><td>C</td></tr><tr><td>D</td><td>E</td></tr></table></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const cells = r.model.sections.flatMap((s) => s.ordered).filter((n) => n.cell).map((n) => [n.text, n.cell.row, n.cell.col, n.cell.colspan, n.cell.rowspan]);
+    assert.deepEqual(cells, [['Grade', 0, 0, 2, undefined], ['Note', 0, 2, undefined, undefined], ['A', 1, 0, undefined, 2], ['B', 1, 1, undefined, undefined], ['C', 1, 2, undefined, undefined], ['D', 2, 1, undefined, undefined], ['E', 2, 2, undefined, undefined]]);
+  });
+
+  await check('an in-page link target: the first node at its element carries anchor, once', () => {
+    const r = capture('anchor', page('<main><section><h2>Help</h2><p><a href="#faq">FAQ</a></p></section><section id="faq"><h2>Questions</h2><p>Answer</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered).flatMap(function flat(n) { return [n, ...(n.children || []).flatMap(flat)]; });
+    assert.deepEqual(nodes.filter((n) => n.anchor).map((n) => [n.text, n.anchor]), [['Questions', 'faq']]);
+  });
+
+  await check('small print: body size counts list text too, so 16px list body beside one large intro is not small', () => {
+    const items = Array.from({ length: 6 }, (_, i) => `<li>Body list item ${i} with enough words to weigh in on the body size.</li>`).join('');
+    const r = capture('small-li', page(`<main><section><h2>COPD</h2><p style="font-size:24px">A large intro paragraph that is the only p on the page.</p><ul style="font-size:16px">${items}</ul><p style="font-size:12px">Ref one</p></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered).flatMap(function flat(n) { return [n, ...(n.children || []).flatMap(flat)]; });
+    assert.ok(nodes.filter((n) => /^Body list item/.test(n.text)).every((n) => !n.small), 'list body is not small');
+    assert.equal(nodes.find((n) => n.text === 'Ref one').small, true);
+  });
+
   await check('an image beside its text names the side it sits on; an image above its text names none', () => {
     const pic = '<img width="400" height="300" alt="Lungs" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E">';
     const row = (dir) => `<section><h2>Teaser</h2><div style="display:flex;flex-direction:${dir};gap:40px;width:1000px">${pic}<div><p>Text beside the image</p></div></div></section>`;

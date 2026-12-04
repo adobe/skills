@@ -139,7 +139,9 @@ parity   A3. Holds the preview to the local reskin page with replica's instrumen
            cap-probe      the reskin page's content caps, captured to sizing.json, against the preview's: a
                           cap outside ±20px, or missing, is a FAIL
            nav-depth      the live source's header (<_provenance.url> of the content model, after networkidle) against
-                          the preview's (decoration settled). A source nav group is a top-level header item that owns a
+                          the preview's (decoration settled). With no <header> or [role=banner], the source header is
+                          its site menu: the outermost <nav> outside main/footer/aside, not a breadcrumb, with the most
+                          links. A source nav group is a top-level header item that owns a
                           submenu: a <li> holding a nested list of links (or a panel of 3+ links), or a shown, labeled
                           disclosure (aria-controls / aria-haspopup / <details>) whose panel holds 2+ links; the same
                           label counts once. The preview's groups are its .nav-sections li holding a list (nav-drop).
@@ -499,11 +501,19 @@ const NAV_TIMEOUT_MS = 60000;
 // A disclosure that opens the whole menu, a search, a language or account panel: never a nav group of its own.
 const NOT_A_GROUP = /\b(menu|navigation|nav|search|languages?|locale|country|region|account|log ?in|sign ?in|cart|basket)\b/i;
 
-// In the page, self-contained: the outermost <header> (else [role=banner], else the first <nav>) as a tree of
+// In the page, self-contained: the outermost <header> (else [role=banner], else the site menu: of the outermost <nav>s
+// outside main, footer and aside and not a breadcrumb, the one with the most links — never just the first, which on an
+// AEM page is often the language switcher above the mega menu) as a tree of
 // { t, cls, role, label, shown, expanded, links, trig, kids }; trig is a disclosure's panel (aria-controls,
 // aria-haspopup's next sibling, or a <details>): { links, nested, shown }.
 export const navTree = () => {
-  const root = [...document.querySelectorAll('header')].find((h) => !h.parentElement?.closest('header')) || document.querySelector('[role=banner]') || document.querySelector('nav');
+  const siteMenu = () => {
+    const navs = [...document.querySelectorAll('nav')].filter((n) => !n.parentElement?.closest('nav, main, footer, aside, [role=main], [role=contentinfo]')
+      && !/breadcrumb/i.test(`${n.getAttribute('aria-label') ?? ''} ${typeof n.className === 'string' ? n.className : ''}`));
+    const count = (n) => n.querySelectorAll('a[href]').length;
+    return navs.reduce((best, n) => (!best || count(n) > count(best) ? n : best), null);
+  };
+  const root = [...document.querySelectorAll('header')].find((h) => !h.parentElement?.closest('header')) || document.querySelector('[role=banner]') || siteMenu() || document.querySelector('nav');
   if (!root) return null;
   const LISTS = 'ul, ol, [role=menu], [role=menubar]';
   const SKIP = new Set(['svg', 'script', 'style', 'template', 'noscript']);
