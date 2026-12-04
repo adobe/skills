@@ -24,7 +24,8 @@
           "name": "adobe/aem-forms-edge-delivery-services",
           "private": false,
           "skills": [
-            "skills/create-custom-component"
+            "skills/create-custom-component",
+            "skills/style-form"
           ]
         }
       },
