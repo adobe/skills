@@ -2,6 +2,8 @@
 name: style-form
 description: "Style and theme forms built with the AEM Forms Edge Delivery Services Form block: form CSS variables for the overall look, component selectors for every field of a type, and named-field or named-form rules for one-off changes, packaged as themes authors can pick per form. Use when asked to style, theme, brand or restyle a form, a field type or one field, including from a screenshot, image or Figma design, or to fix form CSS that doesn't apply. For a custom component's own stylesheet, use create-custom-component."
 license: Apache-2.0
+metadata:
+  version: "1.0.0"
 ---
 
 # Style a Form
