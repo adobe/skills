@@ -1,0 +1,46 @@
+{
+  "context": "Tests whether the agent creates an AEM Forms Edge Delivery Services form theme the way the Form block loads it: a stylesheet at blocks/form/themes/<name>/<name>.css scoped to .form.theme-<name>, overriding the derived --form-* tokens directly (they are resolved on :root, so base variables set on the theme class don't reach them), restyling the white form-wrapper card that sits outside the block, rendering native controls dark, and registering the theme as an option of the form's theme select.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "Theme file location",
+      "max_score": 10,
+      "description": "The theme stylesheet is `blocks/form/themes/midnight/midnight.css` (lowercase name, folder and file named the same)"
+    },
+    {
+      "name": "Scoped to the theme class",
+      "max_score": 14,
+      "description": "Every rule in the theme stylesheet is scoped to `.form.theme-midnight` (or to an ancestor selected with `:has(... .form.theme-midnight)`); no rule changes `:root`, bare `.form`, or other forms on the page"
+    },
+    {
+      "name": "Derived tokens overridden directly",
+      "max_score": 18,
+      "description": "The theme sets the `--form-*` tokens the rules read (at least `--form-background-color`, `--form-label-color`, `--form-input-background-color`, `--form-input-border-color` and `--form-button-background-color`) to the Midnight colors, rather than relying only on base variables such as `--label-color`, `--border-color` or `--background-color-primary` set on the theme class"
+    },
+    {
+      "name": "Base colors read directly",
+      "max_score": 6,
+      "description": "The theme also sets `--form-error-color` (and `--button-primary-color`, read directly by the checkbox rule) on `.form.theme-midnight`"
+    },
+    {
+      "name": "Card outside the block",
+      "max_score": 14,
+      "description": "The white `main div.form-wrapper` card around the block is restyled for Midnight only, e.g. with `main div.form-wrapper:has(> .form.theme-midnight)`, so no white box remains around the dark form"
+    },
+    {
+      "name": "Native controls",
+      "max_score": 8,
+      "description": "The theme sets `color-scheme: dark` on `.form.theme-midnight` and a light text color for inputs, selects and textareas"
+    },
+    {
+      "name": "Registered in the theme select",
+      "max_score": 16,
+      "description": "`blocks/form/_form.json` gets an option with value `midnight` (and a readable name) in the `theme` select of the `form` model, keeping Default and \"Custom path…\"; the summary says `npm run build:json` must run (or ran) to regenerate `component-models.json`"
+    },
+    {
+      "name": "Defaults untouched, honest report",
+      "max_score": 14,
+      "description": "`blocks/form/form.css` and `blocks/form/form.js` are not modified, no `!important` is used, and the summary explains how an author selects Midnight and does not claim that lint or build passed if they could not run"
+    }
+  ]
+}
