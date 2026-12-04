@@ -1,3 +1,10 @@
+# [1.4.0](https://github.com/adobe/skills/compare/migration-v1.3.2...migration-v1.4.0) (2026-12-04)
+
+
+### Features
+
+* **aem-cloud-service:** add admin-resource-resolver migration pattern ([#758](https://github.com/adobe/skills/issues/758)) ([89d4324](https://github.com/adobe/skills/commit/89d43240e41e3a551e01431e7ac7e108dca06b15))
+
 ## [1.3.2](https://github.com/adobe/skills/compare/migration-v1.3.1...migration-v1.3.2) (2026-12-03)
 
 
