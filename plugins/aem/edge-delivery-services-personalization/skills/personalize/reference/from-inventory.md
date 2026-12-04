@@ -60,6 +60,9 @@ Take `proposedSection.rows` as written, with these changes:
   chooses them and its Rule rows are only the fallback. Never write a `<…>` value into content.
 - `target` sections: the region is one Target owns (Step 2), and its `Personalization Location`
   row is kept.
+- `split` sections: build only with the owner's weights, never an even split by default. Without
+  them, ask in Step 2; on a hands-off run, leave the region out and list it. A `split` that
+  replaces a vendor experiment starts a new test: say so in the summary.
 - `api` sections: the engine's endpoint and its samples are still Step 2 choices. The
   inventory doesn't know them. Build the section even when no fallback rule and no endpoint are
   left: it shows its default until the engine route is set, and the summary says so. The

@@ -123,8 +123,9 @@ For each region that differs after you subtract the noise, decide each of these:
    sections differ.
 4. **Nature and disposition.** Use the table in `reference/inventory-contract.md`. A vendor
    decision with no observed axis is an `api` region (or `target` for Adobe Target / Web SDK
-   slots), with the segment as an owner question. Different experiences on identical loads is
-   `split`.
+   slots), with the segment as an owner question. Different experiences on identical loads are
+   an experiment: `target` or `keep-vendor` when a vendor runs it, `split` only when the site's
+   own script does (`reference/vendors.md`).
 5. **Confidence.** `high` when one comparison explains it and a second load reproduces it;
    `medium` when the explanation is inferred, such as a vendor decision without a visible
    change; `low` otherwise, which also adds an owner question.

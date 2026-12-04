@@ -72,7 +72,7 @@ The first four are personalize's `Personalization Source` values.
 |---|---|---|
 | `rules` | a criterion the rules evaluate: geo, device, visitor, param; referrer, time and signed-in as custom audiences | a `rules` section with Rule rows |
 | `api` | an opaque segment decided by an engine or a vendor, with no observed axis | an `api` section, with the Rule rows as the written fallback |
-| `split` | random assignment on one slot | a `split` section, split evenly unless the owner gives weights |
+| `split` | random assignment by the site's own script, or a vendor experiment the owner chose to restart on EDS | a `split` section with the owner's weights |
 | `target` | an Adobe Target / Web SDK slot the owner keeps with Target | a `target` section; the Target user points the offers at the fragments |
 | `keep-vendor` | another vendor keeps controlling the slot on EDS | leaves the region alone |
 | `recommendation` | algorithmic recommendations | out of scope: the decision API or the vendor's widget |
@@ -82,7 +82,11 @@ The first four are personalize's `Personalization Source` values.
 | `not-personalized` | no meaningful difference | nothing |
 
 A vendor region with a rule criterion has the alternatives `api` and `target` (Adobe) or
-`keep-vendor` (others). The owner chooses. A scheduled campaign (content that starts or ends
+`keep-vendor` (others). The owner chooses. A vendor experiment (random assignment) stays with
+its vendor: `target` (Adobe) or `keep-vendor` (others), with the alternative `split`. The
+observation doesn't decide who owns it after the migration (`reference/vendors.md`). A `split`
+proposal always has a `Personalization Split | <weights>` row: the weights seen are not the
+weights set. A scheduled campaign (content that starts or ends
 at a date) is `rules` with `audience: <window>`, or published as a content swap; ask the owner.
 It isn't noise. When one section mixes observed rules with segments a vendor decides, use one
 section: `api` with the observed conditions as its Rule rows (the fallback), or `target` when

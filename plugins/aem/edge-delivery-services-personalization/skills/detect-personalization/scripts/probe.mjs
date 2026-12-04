@@ -11,8 +11,8 @@
  * It only collects. Comparing and explaining the differences is the agent's job.
  *
  * Read-only toward the site: it clicks nothing but a consent banner's accept button. A refusal
- * (403, 429, 503, a reset connection, an HTTP/2 error) stops the run with exit 3; it never
- * retries with another user agent or client.
+ * (403, 429, 503, a bot challenge, a reset connection, an HTTP/2 error) stops the run with
+ * exit 3; it never retries with another user agent or client.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -66,7 +66,19 @@ const EXTRACT = `(() => {
   }));
 })()`;
 
-/** Removes identity handles and stored state from a decision response (mutates and returns it). */
+const ID_KEY = /^_?(ecid|mcid|tntid|tnt_?id|visitorid|marketingcloudvisitorid|identitymap|id5|uuid|sessionid|dyid(_server)?|dyjsession)$/i;
+
+/** A decision's cookies, names only: [{name, value}], {name: value} or "a=1; b=2". */
+const cookieNames = (c) => {
+  if (Array.isArray(c)) return c.map((x) => (x && typeof x === 'object' ? { name: x.name ?? x.key } : String(x).split('=')[0].trim()));
+  if (typeof c === 'string') return c.split(/;\s*/).map((x) => x.split('=')[0].trim()).filter(Boolean);
+  return c && typeof c === 'object' ? Object.keys(c) : c;
+};
+
+/**
+ * Removes identity handles, stored state and cookie values from a decision response (mutates
+ * and returns it). Dynamic Yield's choose response, for one, returns its visitor cookies.
+ */
 export function stripIdentity(json) {
   const walk = (v) => {
     if (Array.isArray(v)) {
@@ -76,7 +88,8 @@ export function stripIdentity(json) {
       }
     } else if (v && typeof v === 'object') {
       Object.keys(v).forEach((k) => {
-        if (/^(ecid|mcid|tntid|tnt_?id|visitorid|marketingcloudvisitorid|identitymap|id5|uuid|sessionid)$/i.test(k)) delete v[k];
+        if (ID_KEY.test(k)) delete v[k];
+        else if (/^(set-?)?cookies?$/i.test(k)) v[k] = cookieNames(v[k]);
         else walk(v[k]);
       });
     }
@@ -139,29 +152,60 @@ function signatures() {
 
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
-/** True when a navigation was refused: an error (reset, HTTP/2, timeout) or 403, 429, 503. */
-export function refused({ status, error }) {
-  return !!error || [403, 429, 503].includes(status);
+/**
+ * The bot-challenge header of a response, or null. Documented by Cloudflare (`cf-mitigated`)
+ * and AWS WAF (`x-amzn-waf-action`, with 202 or 405), whose statuses alone aren't refusals.
+ */
+export function challenge(headers = {}) {
+  const cf = headers['cf-mitigated'];
+  if (/challenge/i.test(cf || '')) return `cf-mitigated: ${cf}`;
+  const waf = headers['x-amzn-waf-action'];
+  if (/^\s*(challenge|captcha)\s*$/i.test(waf || '')) return `x-amzn-waf-action: ${waf.trim()}`;
+  return null;
 }
 
-/** Runs one navigation (goto or reload) and returns its status or its error, never throws. */
+/** True when a navigation was refused: an error (reset, HTTP/2, timeout), 403, 429, 503 or a challenge. */
+export function refused({ status, error, challenge: wall }) {
+  return !!error || !!wall || [403, 429, 503].includes(status);
+}
+
+/** Runs one navigation (goto or reload) and returns its status, challenge or error, never throws. */
 async function navigate(run) {
   try {
     const response = await run();
-    return { status: response?.status() ?? null };
+    if (!response) return { status: null };
+    const headers = await response.allHeaders().catch(() => response.headers());
+    return { status: response.status(), challenge: challenge(headers) ?? undefined };
   } catch (e) {
     return { status: null, error: e.message.split('\n')[0] };
   }
 }
 
+// The scroll pass that wakes lazy content stops at 40 steps of 800 px (32,000 px) or 10 s, so a
+// page that keeps growing (infinite scroll) can't hold the run.
+export const SCROLL = { step: 800, steps: 40, pause: 120, ms: 10000 };
+
+/** Waits for the page to settle and scrolls it once; returns why the scroll stopped early, or null. */
 async function settle(page, wait) {
   await page.waitForLoadState('networkidle', { timeout: wait }).catch(() => {});
   await sleep(1500);
-  await page.evaluate(async () => {
-    for (let y = 0; y < document.body.scrollHeight; y += 800) { window.scrollTo(0, y); await new Promise((r) => { setTimeout(r, 120); }); }
+  const scroll = page.evaluate(async ({ step, steps, pause, ms }) => {
+    const end = Date.now() + ms;
+    let y = 0;
+    for (let i = 0; y < document.body.scrollHeight; i += 1, y += step) {
+      if (i >= steps || Date.now() > end) { window.scrollTo(0, 0); return i >= steps ? `scroll stopped at ${y} px` : `scroll stopped after ${ms / 1000} s`; }
+      window.scrollTo(0, y);
+      await new Promise((r) => { setTimeout(r, pause); });
+    }
     window.scrollTo(0, 0);
-  }).catch(() => {});
+    return null;
+  }, SCROLL).catch(() => null);
+  let timer;
+  const deadline = new Promise((r) => { timer = setTimeout(() => r(`scroll stopped after ${SCROLL.ms / 1000} s`), SCROLL.ms + 5000); });
+  const capped = await Promise.race([scroll, deadline]);
+  clearTimeout(timer);
   await sleep(500);
+  return capped;
 }
 
 async function acceptConsent(page) {
@@ -229,21 +273,25 @@ export async function probe(options) {
       const meta = { visitor: name, url: target, at: new Date().toISOString() };
       // Every navigation, the reloads included, stops the whole run when it is refused.
       const stop = async (nav, step) => {
-        Object.assign(meta, { status: nav.status, error: nav.error, blocked: true, refusedAt: step });
+        Object.assign(meta, {
+          status: nav.status, error: nav.error, challenge: nav.challenge, blocked: true, refusedAt: step,
+        });
         writeFileSync(join(dir, `${name}-meta.json`), `${JSON.stringify(meta, null, 2)}\n`);
         await context.close();
-        log(`${name}: ${step} refused (${nav.error || `HTTP ${nav.status}`}); stopping: never retry with another client or user agent`);
+        log(`${name}: ${step} refused (${nav.error || nav.challenge || `HTTP ${nav.status}`}); stopping: never retry with another client or user agent`);
         return { blocked: true, visitors: done, dir };
       };
       const first = await navigate(() => page.goto(target, { referer: spec.referer, waitUntil: 'domcontentloaded', timeout: 45000 }));
       meta.status = first.status;
       if (refused(first)) return await stop(first, 'load'); // await: the finally below closes the browser
-      await settle(page, wait);
+      const incomplete = new Set();
+      const settled = async () => { const capped = await settle(page, wait); if (capped) incomplete.add(capped); };
+      await settled();
       if (spec.consent || (spec.off && options.secondView)) {
         if (spec.consent) meta.consentClicked = await acceptConsent(page);
         const again = await navigate(() => page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }));
         if (refused(again)) return await stop(again, 'reload');
-        await settle(page, wait);
+        await settled();
       }
       const regions = await page.evaluate(EXTRACT).catch(() => []);
       const htmlDir = join(dir, `${name}-html`);
@@ -267,11 +315,13 @@ export async function probe(options) {
       meta.hosts = hosts;
       meta.decisions = decisions.length;
       if (spec.off) meta.blockedRequests = blocked;
+      // A capped scroll: regions below the stop, or loaded only by scrolling further, are missing.
+      if (incomplete.size) meta.incomplete = [...incomplete];
       writeFileSync(join(dir, `${name}-meta.json`), `${JSON.stringify(meta, null, 2)}\n`);
       if (spec.consent) consentState = await context.storageState();
       await context.close();
       done.push(name);
-      log(`${name}: ${regions.length} regions, ${decisions.length} decision(s)${spec.off ? `, ${blocked} request(s) blocked` : ''}${spec.consent ? `, consent ${meta.consentClicked || 'no banner'}` : ''}`);
+      log(`${name}: ${regions.length} regions, ${decisions.length} decision(s)${spec.off ? `, ${blocked} request(s) blocked` : ''}${spec.consent ? `, consent ${meta.consentClicked || 'no banner'}` : ''}${meta.incomplete ? `, INCOMPLETE: ${meta.incomplete.join('; ')}` : ''}`);
       await sleep(delay);
     }
   } finally {

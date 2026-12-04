@@ -42,12 +42,19 @@ not every country's.
 ```bash
 E=personalization-detect/evidence/home; mkdir -p "$E"
 fetch() { # fetch <visitor> <url> [curl options…]; fails on a refusal, so the && chain stops
-  local v=$1 u=$2 code rc; shift 2
+  local v=$1 u=$2 code rc=0 why=; shift 2
   code=$(curl -sS -L --compressed --max-time 30 -A "$UA" -H 'Accept-Language: en-US,en;q=0.9' \
-    -D "$E/$v.headers" -o "$E/$v.html" -w '%{http_code}' "$@" "$u") \
-    || { rc=$?; echo "REFUSED $v: curl error $rc. Stop the probe: no other client or user agent" >&2; return 1; }
-  perl -pi -e 's/^(set-cookie:\s*[^=]+)=.*/$1=…/i' "$E/$v.headers"   # keep cookie names, never values
-  case $code in 403|429|503) echo "REFUSED $v: HTTP $code. Stop the probe: no other client or user agent" >&2; return 1 ;; esac
+    -D "$E/$v.headers" -o "$E/$v.html" -w '%{http_code}' "$@" "$u") || rc=$?
+  # cookie names, never values: also when curl failed after the headers arrived
+  [ -f "$E/$v.headers" ] && perl -pi -e 's/^(set-cookie:\s*[^=]+)=.*/$1=…/i' "$E/$v.headers"
+  if [ "$rc" != 0 ]; then why="curl error $rc"
+  elif [ "$code" = 403 ] || [ "$code" = 429 ] || [ "$code" = 503 ]; then why="HTTP $code"
+  else why=$(grep -i -m1 -E '^(cf-mitigated: *challenge|x-amzn-waf-action: *(challenge|captcha))' "$E/$v.headers" | tr -d '\r')
+  fi
+  if [ -n "$why" ]; then
+    rm -f "$E/jar.txt"   # holds cookie values
+    echo "REFUSED $v: $why. Stop the probe: no other client or user agent" >&2; return 1
+  fi
   sleep 1
 }
 fetch base "$URL" -c "$E/jar.txt" &&        # keeps the cookies the first response set
@@ -61,7 +68,8 @@ fetch language "$URL" -H 'Accept-Language: de-DE,de;q=0.9'
 ```
 
 A `REFUSED` line ends the probe of the whole site: record the page in `source.blocked` (SKILL.md
-Critical Rules).
+Critical Rules). A challenge header (`cf-mitigated: challenge`, `x-amzn-waf-action: challenge`
+or `captcha`) is a refusal even with a 200, 202 or 405.
 
 Grep the raw HTML of `base` before you normalize it. It holds the markers that comments and
 scripts carry (`reference/vendors.md` § Server and edge markers), and data-layer keys such as
@@ -118,8 +126,8 @@ Per visitor it writes these to `evidence/<page>/`:
 |---|---|
 | `<visitor>.json` | the regions: `selector`, `top`, `text`, `media`, `late` |
 | `<visitor>-html/` | every region's markup without scripts; `index.json` maps a selector to its file |
-| `<visitor>-decision-<n>.json` | the vendor decision responses, with identity handles removed |
-| `<visitor>-meta.json` | status, the consent button clicked, cookie **names**, storage keys, vendor globals, request hosts, blocked requests |
+| `<visitor>-decision-<n>.json` | the vendor decision responses, with identity handles and cookie values removed |
+| `<visitor>-meta.json` | status, the consent button clicked, cookie **names**, storage keys, vendor globals, request hosts, blocked requests, `incomplete` |
 | `<visitor>.jpg` | the fold screenshot |
 
 Choose the options for the site:
@@ -135,8 +143,10 @@ Choose the options for the site:
 - Leave `campaign` out when robots.txt disallows query URLs.
 - Add `geo-<CC>` visitors only with a proxy the user gives (`--proxy CC=url`).
 
-The script stops with exit 3 on a refusal (403, 429, 503, a reset connection). Don't retry with
-another client or user agent. On a heavy site, expect about 20 to 60 s per visitor, and tell the
+The script stops with exit 3 on a refusal (403, 429, 503, a challenge header, a reset
+connection). Don't retry with another client or user agent. `incomplete` in a visitor's meta
+means the scroll stopped at its cap (an infinite-scroll page): regions below it weren't
+captured, so say so in the report rather than reading their absence as a difference. On a heavy site, expect about 20 to 60 s per visitor, and tell the
 user how long it will take. Copy the markup of the regions that differ from `<visitor>-html/`
 to `variants/<sectionId>/<variant>.html` and `default.html`.
 

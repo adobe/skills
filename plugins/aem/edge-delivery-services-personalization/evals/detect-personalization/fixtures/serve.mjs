@@ -9,9 +9,12 @@
  *   /about            nothing personalized
  *   /ee/v1/interact   the Edge Network decision mock
  *   /robots.txt, /sitemap.xml
- * Usage: node serve.mjs [--port 0] [--ttl <seconds>] [--refuse-after <n>]
- *   --ttl: stop after that long; --refuse-after: answer 429 to page requests after the first n
- *   (a bot wall, for the probe's refusal tests)
+ *   /stall            sends Set-Cookie with a value, then never finishes the body
+ *   /infinite         a page that appends content whenever it is scrolled near its end
+ * Usage: node serve.mjs [--port 0] [--ttl <seconds>] [--refuse-after <n>] [--refuse-with <kind>]
+ *   --ttl: stop after that long; --refuse-after: refuse page requests after the first n (a bot
+ *   wall, for the probe's refusal tests), with --refuse-with 429 (default), aws-challenge (202,
+ *   x-amzn-waf-action: challenge), aws-captcha (405, captcha) or cf-challenge (cf-mitigated)
  */
 
 import { readFileSync } from 'node:fs';
@@ -24,7 +27,21 @@ const portArg = process.argv.indexOf('--port');
 const port = portArg > 0 ? Number(process.argv[portArg + 1]) : 0;
 const refuseArg = process.argv.indexOf('--refuse-after');
 const refuseAfter = refuseArg > 0 ? Number(process.argv[refuseArg + 1]) : Infinity;
+const withArg = process.argv.indexOf('--refuse-with');
+const WALLS = {
+  429: [429, {}],
+  'aws-challenge': [202, { 'x-amzn-waf-action': 'challenge' }],
+  'aws-captcha': [405, { 'x-amzn-waf-action': 'captcha' }],
+  'cf-challenge': [200, { 'cf-mitigated': 'challenge' }],
+};
+const [wallStatus, wallHeaders] = WALLS[withArg > 0 ? process.argv[withArg + 1] : 429];
 let pages = 0;
+const INFINITE = `<!doctype html><html><body><main><h1>Feed</h1><div id="feed"></div></main><script>
+const feed = document.getElementById('feed');
+const more = () => { for (let i = 0; i < 3; i += 1) { const d = document.createElement('div'); d.style.height = '900px'; d.textContent = 'item'; feed.append(d); } };
+more();
+addEventListener('scroll', () => { if (scrollY + innerHeight > document.body.scrollHeight - 1200) more(); });
+</script></body></html>`;
 
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://x');
@@ -38,7 +55,12 @@ const server = createServer((req, res) => {
     const origin = `http://${req.headers.host}`;
     return send(200, 'application/xml', `<urlset><url><loc>${origin}/</loc></url><url><loc>${origin}/about</loc></url><url><loc>${origin}/private/x</loc></url></urlset>`);
   }
-  if ((pathname === '/' || pathname === '/about') && ++pages > refuseAfter) return send(429, 'text/plain', 'Too Many Requests');
+  if (pathname === '/stall') {
+    res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'fx-session=s3cr3t-value; Path=/' });
+    return res.write('<!doctype html><html><body>');
+  }
+  if (pathname === '/infinite') return send(200, 'text/html', INFINITE);
+  if ((pathname === '/' || pathname === '/about') && ++pages > refuseAfter) return send(wallStatus, 'text/plain', 'Checking your browser', wallHeaders);
   if (pathname === '/') {
     const member = /(?:^|;\s*)fx-member=1/.test(req.headers.cookie || '');
     const html = readFileSync(join(SITE, 'index.html'), 'utf8').replace(

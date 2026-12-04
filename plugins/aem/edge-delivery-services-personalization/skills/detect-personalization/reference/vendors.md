@@ -41,8 +41,11 @@ Hints of random assignment:
 - Target's `trafficType`, an `experiment` in the activity type, or Optimizely or VWO, whose
   activities are experiments unless the audience says otherwise.
 
-That makes the region `split` (personalize's section A/B), or `target` for an Adobe A/B
-activity the owner keeps in Target.
+That is an experiment the vendor runs, and it stays the vendor's: `target` for an Adobe
+activity, `keep-vendor` for another vendor, with `split` in `alternatives`. Two experiences
+seen don't give the traffic weights or keep the visitors' assignments, so a local `split` is a
+new experiment that restarts the test. Propose it only when the owner chooses it and gives the
+weights, and say that it restarts.
 
 Activity names are the customer's. Record them in the inventory as evidence. Never put them
 into `assets/signatures.json` or any shared file.
