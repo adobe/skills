@@ -1,6 +1,20 @@
-# CSS Custom Properties
+# Form CSS Variables
 
-The Adaptive Forms Block defines its design tokens as CSS custom properties at `:root` in `blocks/form/form.css`. Component rules reference these variables, so overriding a variable at `:root` restyles every component that uses it, in every form on the site. To restyle only the forms that use a theme, override the variables on `.form.theme-<name>` instead: see `themes.md` for which ones a theme has to set itself.
+The first control, and the one that sets most of a form's look: field look and feel, labels, error messages, buttons and other controls. The Form block defines these variables on `:root` in `blocks/form/form.css`, and its rules read them, so one override restyles every component that uses it.
+
+The `--form-*` variables build on page-style variables: `--background-color-primary`, `--label-color`, `--border-color`, `--button-primary-color` and `--button-secondary-color`. Map those to the site's own variables so forms follow the page:
+
+```css
+/* styles/styles.css */
+:root {
+    --background-color-primary: var(--background-color);
+    --label-color: var(--text-color);
+    --button-primary-color: var(--link-color);
+    --button-primary-hover-color: var(--link-hover-color);
+}
+```
+
+Overrides on `:root` apply to every form on the site. To restyle only the forms that use a theme, override the variables on `.form.theme-<name>` instead: see `themes.md` for which ones a theme has to set itself.
 
 Check the project's own `blocks/form/form.css` for the exact list before overriding; projects may have added or renamed variables. Variables that are not defined there have no effect.
 
@@ -83,18 +97,6 @@ Check the project's own `blocks/form/form.css` for the exact list before overrid
 ## Override patterns
 
 For one look on every form of the site, override variables at `:root` in `styles/styles.css`. There, base variables (`--background-color-primary`, `--label-color`, `--border-color`, `--button-primary-color`) cascade into the derived `--form-*` variables, because both are resolved on `:root`. Inside `.form.theme-<name>` they don't: set the `--form-*` variables themselves (`themes.md`).
-
-**Dark site**
-
-```css
-:root {
-    --background-color-primary: #1a1a1a;
-    --label-color: #e0e0e0;
-    --border-color: #404040;
-    --form-error-color: #ff6b6b;
-    --button-primary-color: #4a9eff;
-}
-```
 
 **Compact layout**
 

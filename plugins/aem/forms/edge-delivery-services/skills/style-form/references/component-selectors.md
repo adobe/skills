@@ -1,6 +1,8 @@
-# Component HTML Structure and Selectors
+# Component Selectors
 
-The Adaptive Forms Block renders every component with a predictable wrapper, so CSS can target components by type or by name.
+The second control: style a component type the same way in every form, e.g. all dropdowns, all radio groups, all panels. The Form block renders every component in a predictable wrapper, so a rule on the wrapper class of a type applies to all fields of that type. Use it for what the form variables don't control; for one field or one form, see `named-fields-and-forms.md`.
+
+Rules start with `.form`. Put them in `styles/styles.css` for every form on the site, or in a theme, prefixed with `.form.theme-<name>`, for the forms that select it.
 
 ## Wrapper classes
 
@@ -17,7 +19,7 @@ A custom component keeps the wrapper class of its base `fieldType`; the form blo
 Selector guidance:
 
 - `.form .{type}-wrapper input` — all fields of one type. Preferred for consistent restyling.
-- `.form .field-{name} input` — one specific field. Use for form-specific, one-off styling.
+- `.form .field-{name} input` — one specific field: see `named-fields-and-forms.md`.
 - Avoid `main .form form .{type}-wrapper` unless you must outrank an equally specific default rule (see `troubleshooting.md`).
 
 ## General fields (text, number, email, date, …)

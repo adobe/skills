@@ -8,7 +8,7 @@ A theme is a stylesheet that authors pick per form in the Universal Editor. Chec
 
 | Theme property (`theme`) | Class on the form block | Stylesheet loaded |
 |---|---|---|
-| A theme name, e.g. `dark` | `theme-dark` | `blocks/form/themes/dark/dark.css` |
+| A theme name, e.g. `acme` | `theme-acme` | `blocks/form/themes/acme/acme.css` |
 | `custom` ("Custom path…") | `theme-<themeName>` when the optional "Theme name" is set | The "Form Specific styles path" (`style`) |
 | Not set (forms made before themes) | none | The `style` path, if set |
 
@@ -19,10 +19,14 @@ A theme is a stylesheet that authors pick per form in the Universal Editor. Chec
 
 ## Create a theme
 
+A theme uses the three controls, in this order, all scoped to `.form.theme-<name>`:
+
 1. Create `blocks/form/themes/<name>/<name>.css`. Put fonts and images next to it, and reference them with relative `url()`s.
-2. Override variables on `.form.theme-<name>`; add rules only where a variable can't do it.
-3. Restyle anything outside the block that the theme changes (below).
-4. Register it: add `{ "name": "<Label>", "value": "<name>" }` to the `theme` select of the `form` model in `blocks/form/_form.json`, before "Custom path…". Run `npm run build:json` and keep the regenerated `component-models.json`.
+2. Form variables: override them on `.form.theme-<name>` (see the tokens below).
+3. Component selectors: `.form.theme-<name> .<type>-wrapper …`, only where a variable can't do it.
+4. Named fields, if the theme is for one form: `.form.theme-<name> .field-<name> …`.
+5. Restyle anything outside the block that the theme changes (below).
+6. Register it: add `{ "name": "<Label>", "value": "<name>" }` to the `theme` select of the `form` model in `blocks/form/_form.json`, before "Custom path…". Run `npm run build:json` and keep the regenerated `component-models.json`.
 
 ```css
 /* blocks/form/themes/acme/acme.css */
@@ -51,9 +55,14 @@ A theme is a stylesheet that authors pick per form in the Universal Editor. Chec
     font-family: acme-sans, sans-serif;
 }
 
-/* Components */
+/* Component selectors */
 .form.theme-acme .button-wrapper button {
     border-radius: 999px;
+}
+
+/* Named fields */
+.form.theme-acme .field-policynumber input {
+    font-family: monospace;
 }
 ```
 
@@ -83,17 +92,11 @@ The form block sits in a section. `form.css` styles two of its ancestors, which 
 A theme that changes the background restyles them:
 
 ```css
-main div.form-wrapper:has(> .form.theme-dark) {
-    background: #1e1e1e;
-    box-shadow: 0 4px 24px rgb(0 0 0 / 35%);
+main div.form-wrapper:has(> .form.theme-acme) {
+    background: #f4f6fa;
+    box-shadow: none;
 }
 ```
-
-## Dark themes
-
-- Set `color-scheme: dark` on `.form.theme-<name>`, so native checkboxes, radios, date pickers and dropdowns render dark, and `accent-color` for their checked state.
-- Set `color` on `input`, `select` and `textarea`, and a placeholder color with enough contrast.
-- Check the error color against the dark background.
 
 ## A stylesheet for one form
 

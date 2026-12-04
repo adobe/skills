@@ -1,14 +1,18 @@
-# Midnight — A Dark Theme Authors Can Pick
+# Coastal — A Brand Theme Authors Can Pick
 
 ## Problem/Feature Description
 
-Acme Insurance builds its forms with the AEM Forms Form block on Edge Delivery Services. Some campaign pages have a dark design, and the forms on them look out of place: a bright white form in the middle of a dark page.
+Acme Insurance builds its forms with the AEM Forms Form block on Edge Delivery Services. Its new claims campaign uses the "Coastal" brand, and the claims forms must match it. Other forms, including other forms on the same page, must keep their current look.
 
-The marketing team wants a dark theme called **Midnight** that a form author can choose per form in the Universal Editor. Other forms, including other forms on the same page, must keep their current look. Colors: page and form background `#0f1424`, inputs `#1a2138` with border `#3a4466`, text and labels `#e6e9f2`, primary buttons `#5b8cff` (hover `#3f6fe0`), errors `#ff7a7a`.
+The brand team wants a theme called **Coastal** that a form author can choose per form in the Universal Editor:
+
+- Colors: form background `#f4f6fa`, labels and text `#14324a`, input borders `#9fb3c8`, primary buttons `#0b7a75` (hover `#085e5a`), errors `#c0392b`. The card around the form uses the same background, without a shadow.
+- Every button in a Coastal form is pill-shaped (fully rounded corners).
+- The `policyNumber` field, used in all claims forms, shows its value in a monospace font and in uppercase.
 
 ## Output Specification
 
-Add the Midnight theme to the project so authors can select it in the form's properties, with all the files it needs. Explain in a short summary which files you changed, how an author selects the theme, and what you verified.
+Add the Coastal theme to the project so authors can select it in the form's properties, with all the files it needs. Explain in a short summary which files you changed, how an author selects the theme, and what you verified.
 
 ## Input Files
 
