@@ -35,6 +35,7 @@ test('registry includes all 17 migration patterns with a valid strategy', () => 
     'scheduler', 'resourceChangeListener', 'event-migration', 'assetApi', 'replication',
     'admin-resource-resolver', 'vault-package-dependencies', 'htlLint', 'osgiConfig', 'lui', 'cdw', 'templateModernization',
     'guavaCache', 'inputStream', 'dispatcherConversion', 'oakIndex', 'assetWorkflowMigration',
+    'acsCommons',
   ];
   assert.strictEqual(CANONICAL_PATTERNS.length, expected.length, 'no unexpected patterns');
   for (const key of expected) {
