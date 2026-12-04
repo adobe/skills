@@ -19,6 +19,8 @@
 // contract was recorded on, NOT COMPARED / FAIL is a failed probe once the pixels pass, PASS / CAPPED is not; another
 // page, another stage or no contract prints nothing; a contract that cannot be read is no verdict (exit 1). No contract
 // in a replica project (state.json flow "replica"): every page's round prints NOT RECORDED, a failed probe.
+// Source changed: exit 8 from a live capture, the freeze or a --full probe ends the round with its SOURCE CHANGED line
+// (exit 8, no verdict). On the build capture it is exit 1. A record's redirect reaches the live steps as --expect-url.
 // Run: node skills/replica/scripts/test/gate.test.mjs
 import { spawn } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -48,6 +50,7 @@ chmodSync(join(replica, 'gate.sh'), 0o755);
 cpSync(join(scripts, 'run-capped.mjs'), join(replica, 'run-capped.mjs'));
 // The reference URL guard (gate.sh § Reference URL) is real in every section: without it a round does not run.
 cpSync(join(scripts, 'reference-url.mjs'), join(replica, 'reference-url.mjs'));
+cpSync(join(scripts, '../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: contracts.mjs
 
 // Stubs read their behaviour from environment variables so one sandbox covers every case. stitch-shot: per side
 // (LIVE = the https://live.example URL, BUILD = anything else) an exit code (STUB_STITCH_RC_<side>) or a fail-ONCE
@@ -78,7 +81,7 @@ stub(replica, 'stitch-shot.mjs', `
   const once = process.env['STUB_FAIL_ONCE_' + side];
   if (once && !existsSync(once)) { writeFileSync(once, '1'); console.error('stitch-shot error: Target page, context or browser has been closed'); process.exit(1); }
   const rc = Number(process.env['STUB_STITCH_RC_' + side] || 0);
-  if (rc) { console.error('stitch-shot error: stub exit ' + rc); process.exit(rc); }
+  if (rc) { console.error('stitch-shot error: stub exit ' + rc); if (rc === 8) console.error('stitch-shot: SOURCE CHANGED: ' + url + ' now HTTP 404'); process.exit(rc); }
   writeFileSync(out, 'png');
   const json = out.replace(/\\.png$/i, '') + '.capture.json';
   const fonts = process.env['STUB_FONTS_NULL_' + side] ? { fontsFailed: null, fontCheck: 'failed: Execution context was destroyed' }
@@ -150,6 +153,7 @@ stub(replica, 'reference.mjs', `
   if (hint) console.log('hint: ' + hint);
   if (rc === 2) { writeFileSync(join(dir, 'reference-unstable.json'), JSON.stringify({ stable: false, ...(hint ? { hint } : {}) })); console.log('reference: UNSTABLE — heights 2000 vs 2640 after priming; not frozen'); process.exit(2); }
   if (rc === 3) { console.log('reference: not frozen — the priming capture met a bot challenge (stitch-shot exit 3)'); process.exit(3); }
+  if (rc === 8) { console.log('reference: not frozen — SOURCE CHANGED: ' + url + ' now https://live.example/elsewhere'); process.exit(8); }
   if (rc) { console.log('reference: not frozen — the capture failed (stitch-shot exit ' + rc + ')'); process.exit(rc); }
   const maskArg = process.env.STUB_REF_MASK || ''; const variable = maskArg.split(',').filter(Boolean).map((m) => ({ y: Number(m.split(':')[0]), h: Number(m.split(':')[1]), pct: 12 }));
   const noiseFloor = Number(process.env.STUB_REF_FLOOR || 0);
@@ -1013,6 +1017,40 @@ unlinkSync(join(replica, 'rounds.mjs'));
   check('reference URL: a slug with no state.json row is unchecked, said on stdout (the helper\'s own line), and the round runs', r.status === 0
     && /^gate\.sh: reference: unchecked: state\.json has no row for norow$/m.test(r.stdout) && verdictJson('norow', 'c6') !== null, `status ${r.status} ${r.stdout} ${r.stderr}`);
   rmSync(stateFile); unlinkSync(join(replica, 'rounds.mjs'));
+}
+
+// Source changed (header § Source changed): a live capture, the reference freeze or a --full probe that exits 8 ends the
+// round with exit 8 and the instrument's SOURCE CHANGED line: no verdict, not counted, not retried. The same exit on the
+// build capture is a capture error (exit 1). A page record that followed a redirect from the live URL: the live steps
+// get --expect-url <its finalUrl>, the build side nothing.
+{
+  r = await gate(['moved', 'https://live.example/moved', buildUrl, '1440', 's1', '--marker', 'home-proposed'], { STUB_STITCH_RC_LIVE: '8', STUB_STITCH_COUNT: (resetCount(), countFile) });
+  check('source changed: a live capture that exits 8 ends the round with exit 8 on the first attempt, the SOURCE CHANGED line, no build capture, no live.png, no verdict', r.status === 8 && attempts().join(',') === 'LIVE'
+    && /^gate\.sh: SOURCE CHANGED: https:\/\/live\.example\/moved now HTTP 404: no verdict, the round is not counted\./m.test(r.stderr) && !/retrying/.test(r.stderr)
+    && !existsSync(join(root, gdir('moved'), 'live.png')) && verdictJson('moved', 's1') === null, `status ${r.status} attempts ${attempts().join(',')} ${r.stderr}`);
+  r = await gate(['moved', 'https://live.example/moved', buildUrl, '1440', 's2', '--marker', 'home-proposed'], { STUB_STITCH_RC_BUILD: '8' });
+  check('source changed: exit 8 on the build capture is a capture error, exit 1, never SOURCE CHANGED', r.status === 1 && /^gate\.sh: build capture: the build URL is not the page \(exit 8/m.test(r.stderr) && !/gate\.sh: SOURCE CHANGED/.test(r.stderr), `status ${r.status} ${r.stderr}`);
+  resetCount();
+  r = await refRound('refmoved', 'm1', [], { STUB_REF_RC: '8' });
+  check('source changed: a freeze that exits 8 is exit 8, reference.mjs\'s line on the gate line, no retry, no build capture', r.status === 8 && attempts().join(',') === 'REF'
+    && /^gate\.sh: SOURCE CHANGED: https:\/\/live\.example\/refmoved now https:\/\/live\.example\/elsewhere: no verdict/m.test(r.stderr) && verdictJson('refmoved', 'm1') === null, `status ${r.status} attempts ${attempts().join(',')} ${r.stderr}`);
+  stub(diff, 'content-diff.mjs', `console.error('content-diff: SOURCE CHANGED: ' + process.argv[2] + ' now HTTP 410'); process.exit(8);`);
+  r = await gate(['moved', 'https://live.example/moved', buildUrl, '1440', 's3', '--marker', 'home-proposed', '--full']);
+  check('source changed: a --full probe that exits 8 prints its line and ends the round with exit 8, whatever the pixel verdict', r.status === 8
+    && /^content-diff: SOURCE CHANGED: https:\/\/live\.example\/moved now HTTP 410 \(exit 8\): no verdict$/m.test(r.stdout) && /^gate\.sh: SOURCE CHANGED: https:\/\/live\.example\/moved now HTTP 410: no verdict/m.test(r.stderr), `status ${r.status} ${r.stdout} ${r.stderr}`);
+  stub(diff, 'content-diff.mjs', `console.log('argv ' + process.argv.slice(2).join(' ')); console.log('Findings: none — content + roles match');`);
+  const stateFile = join(root, 'stardust/state.json'); const recFile = join(root, 'stardust/current/pages/oldabout.json');
+  mkdirSync(dirname(recFile), { recursive: true });
+  writeFileSync(stateFile, JSON.stringify({ pages: [{ slug: 'oldabout', url: 'https://live.example/old-about', currentStatePath: 'stardust/current/pages/oldabout.json' }] }));
+  writeFileSync(recFile, JSON.stringify({ url: 'https://live.example/old-about', finalUrl: 'https://live.example/about' }));
+  const argsFile2 = join(root, 'stitch-args-moved.txt');
+  r = await gate(['oldabout', 'https://live.example/old-about', buildUrl, '1440', 'x1', '--marker', 'home-proposed', '--full'], { STUB_STITCH_ARGS: argsFile2 });
+  const seen = readFileSync(argsFile2, 'utf8');
+  const probeArgs = readFileSync(join(root, gdir('oldabout'), 'content-diff-x1.txt'), 'utf8');
+  check('a record redirected from the live URL: the live capture and the probes get --expect-url <finalUrl>, the build capture does not', r.status === 0
+    && /^LIVE https:\/\/live\.example\/old-about .* --expect-url https:\/\/live\.example\/about$/m.test(seen) && !/^BUILD .*--expect-url/m.test(seen)
+    && / --expect-url https:\/\/live\.example\/about/.test(probeArgs), `status ${r.status} ${seen} ${probeArgs} ${r.stderr}`);
+  rmSync(stateFile); rmSync(recFile);
 }
 
 server.close();

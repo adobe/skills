@@ -68,7 +68,7 @@ across iterations — re-take it only if it is genuinely stale (site changed,
 capture hardening changed). This is a bot-block control, not just a cost
 note: content-diff + visual-diff each navigate the live URL per run, so a
 full 3-iter, 2-breakpoint gate is already ≈12–18 live hits, and hard-CDN
-sites (recorded: an Akamai-defended luggage retailer) escalate to an IP block after a handful.
+sites escalate to an IP block after a handful (§ Hit minimization).
 The prototype capture is re-taken every iteration.
 
 ## Pass bar (all five per breakpoint, plus the content-cap row)
@@ -439,10 +439,8 @@ published): the first and two fix rounds. A round is a `gate.sh` or
   live hits as spent budget — the recorded failure mode (luggage retailer) was an
   IP-level block escalating within ~3–4 automated requests, after which
   iteration 2's numbers measure the block, not the site. A challenged
-  headless run costs exactly **1** hit: `gotoLive` throws
-  `BotChallengeError` on the first challenge-classified response (the
-  wait+reload solve window runs only under `--headed`, where clearance can
-  actually land) — so the block budget is still intact when you escalate.
+  headless run costs **1** hit (the solve window runs only under
+  `--headed`), so the block budget is still intact when you escalate.
 - **Origin reference (the default): every round gates against ONE frozen
   origin.** `gate.sh` freezes it on the page's first round
   (`reference.mjs freeze`: session primed, the page measured against itself,
@@ -608,25 +606,26 @@ rather than erroring.
     `recreation-procedure.md` § Fixed and sticky chrome.
 12. **A challenge/blocked response FAILS LOUD — it is never measured.** Every
     live instrument detects bot-management interstitials on every
-    navigation (crawl.mjs semantics: `cf-mitigated: challenge`, or
-    403/429/503 with a Cloudflare/Akamai/F5/Imperva/CloudFront-AWS WAF edge signature) and
+    navigation (live-session.mjs `challengeMarker`, crawl.mjs semantics) and
     exits **3** with a `BotChallengeError` naming the URL and the marker.
-    Recorded (luggage retailer): Akamai served "Access Denied" to the headless
-    instruments — which, without this rule, would have silently measured
-    the block page as the source and diffed it cleanly, wrongly. A **2xx
-    denial page** — a vendor wall answering 200 with its denial text, so no
-    header classifies it — fails the same way: after the settle `gotoLive`
-    reads the page (`pageDenial` owns what counts) and throws the
-    same error (marker `HTTP <status> denial page — …`, "origin blocked");
-    stitch-shot reads once more after its dismissal sweeps and leaves no PNG
-    and no `capture.json`. The escalation ladder: default (real Chrome, its own
-    identity + standard headers, paced) → `--headed` (the same browser plus the
-    challenge-solve window and existing launch flags, window-free; `STARDUST_STEALTH=0` disables
-    automation-signal handling, while `STARDUST_HEADED_WINDOW=1` opens a window) → if STILL
+    Recorded: Akamai served "Access Denied" to headless instruments, which
+    would otherwise have diffed it as the source. A **2xx
+    denial page** (a vendor wall answering 200, so no header classifies it)
+    fails the same way: `gotoLive` reads the page after the settle
+    (`pageDenial` owns what counts), and stitch-shot reads it again after its
+    dismissal sweeps. The escalation ladder: default (real Chrome, its own
+    identity + standard headers, paced) → `--headed` (live-session.mjs header) → if STILL
     blocked, the site needs crawl.mjs-class capture and **the gate must
-    not silently degrade** — record the breakpoint as gate-blocked in the
-    ledger and surface it to the user; a gate that can't read the live
+    not silently degrade**: record the breakpoint as gate-blocked in the
+    ledger and surface it to the user. A gate that can't read the live
     source has no pass to report.
+    A source that is **no longer the page** exits **8**. The
+    live side lands on another page than expected (an HTTP, meta or script
+    redirect: `gotoLive` `expectUrl`, the record's `finalUrl` via `--expect-url`),
+    or answers 404 / 410. The instrument prints `SOURCE CHANGED: <url> now <final URL | HTTP n>`.
+    gate.sh and gate-all report it with no verdict. Never escalate it. A page
+    that moved: pass its new URL as `--expect-url`, or fix the inventory. A page
+    that is gone: take it out of the inventory.
 13. **Inner-scroller, scroll-jacked and virtual-scroll pages fail loud, and
     no other rendering stands in for them.** When `html`/`body` are
     `overflow:hidden` and an inner container scrolls, `window.scrollTo` is a

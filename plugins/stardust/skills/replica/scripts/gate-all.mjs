@@ -91,7 +91,11 @@
  * ERROR row — reason `reference-unstable: <its line>`, counted in totals.error and totals.referenceUnstable — never a
  * FAIL, never a pass, and no crawl shot stands in. --recapture-origin deletes the page's frozen reference (where it
  * lives: the archetype gate dir when that holds one, else the page dir) and freezes again in the same place — never
- * --force: an unstable page stays an error. --live-origin (or GATE_REFERENCE=live in the environment, gate.sh's
+ * --force: an unstable page stays an error. A source that changed (stitch-shot or reference.mjs exit 8: the origin
+ * URL lands on another page, or answers 404 / 410) is an ERROR row whose reason is the instrument's line,
+ * `SOURCE CHANGED: <url> now <final URL | HTTP n>`. No crawl shot or earlier reference stands in. A page record that
+ * followed a redirect from the inventory URL (reference-url.mjs landingOf) gives the origin capture --expect-url
+ * <its finalUrl>. --live-origin (or GATE_REFERENCE=live in the environment, gate.sh's
  * opt-out) is the origin as it was: the prototype stage's cached live.png, else a fresh stitch on every run.
  * REFERENCE URL (reference-url.mjs owns the rule; source-fidelity-gate.md § Hardening rule 13): a page whose record
  * (state.json currentStatePath, else stardust/current/pages/<slug>.json) was captured from another rendering than its
@@ -335,8 +339,10 @@ Verdict = pixel criterion AND |Δh| ≤ height-tol × origin height AND clipped 
   tolerance: …"), counted in totals.offsetsWithinTolerance. gate.sh and --stage prototype keep the strict bound.
   Origin = the page's frozen reference (reference.mjs: primed, noise floor measured): the archetype gate dir's
   (gates/<slug>-<width>/), else one frozen once into the page's dir and reused; its self-varying rows are masked and
-  the row records noiseFloor and variableRows. An UNSTABLE reference is an error row — reference-unstable: <line> —
-  never a FAIL or a pass: pin the page's state (--consent / --dismiss / --locale), or freeze it by hand with --force.
+  the row records noiseFloor and variableRows. A source that changed (exit 8 of the origin capture) is an error
+  row, SOURCE CHANGED: <url> now <final URL | HTTP n>, with no crawl shot in its place. An UNSTABLE reference is an
+  error row — reference-unstable: <line> — never a FAIL or a pass: pin the page's state (--consent / --dismiss /
+  --locale), or freeze it by hand with --force.
   Timer hold: stitch-shot's (its --help; a bare stitch-shot or reference.mjs call stays unheld), ON by default at
   2000 ms on the reference and both captures, so a page whose carousel advances on its own is captured in one state on
   both sides. Precedence: a flag wins over GATE_HOLD_TIMERS (0 = off, 1 = 2000, a number = that threshold), which
@@ -738,7 +744,7 @@ export function verdict({ pixel = {}, clip = null, content = null, units = null,
   const contentPass = !contentOn ? null : cTot ? (cTot.missing + cTot.hidden) === 0 : null;
   const unitPass = units && units.verdict && units.required ? (units.verdict.off + units.verdict.hidden + units.verdict.missing + units.verdict.errors) === 0 : null;
   const reasons = [];
-  if (!compared) reasons.push(pixel.error ? (UNSTABLE.test(pixel.error) ? pixel.error : `pixel error: ${pixel.error}`) : 'missing capture');
+  if (!compared) reasons.push(pixel.error ? (asStated(pixel.error) ? pixel.error : `pixel error: ${pixel.error}`) : 'missing capture');
   if (compared && !pixelPass) reasons.push(pctPass && ro.over ? `${pv.reason} — ${ro.over}` : pv.reason);
   if (compared && !heightPass) reasons.push(`Δh ${pixel.heightDelta}px > ${Math.round(heightTol * 100)}% of ${originH}`);
   if (clipPass === false) reasons.push(`clipped ${clipped}${allowance ? ` > allowance ${allowance}` : ''}${clip.counts ? ` (text ${clip.counts.textClipped + clip.counts.textHidden}, controls ${clip.counts.controlHidden + clip.counts.controlClipped})` : ''}`);
@@ -767,6 +773,13 @@ export function verdict({ pixel = {}, clip = null, content = null, units = null,
 }
 // An unstable frozen reference: the origin's error, the pixel error and the row's reason, as one string.
 export const UNSTABLE = /^reference-unstable: /;
+// The source changed (stitch-shot / reference.mjs exit 8, header § ORIGIN): the instrument's line, the same way.
+export const SOURCE_CHANGED = /^SOURCE CHANGED: /;
+const asStated = (error) => UNSTABLE.test(error) || SOURCE_CHANGED.test(error);
+/** The last `SOURCE CHANGED: <url> now …` line of an instrument's output, or null. */
+export const sourceChangedIn = (text) => (String(text || '').match(/SOURCE CHANGED: .*/g) || []).pop() || null;
+/** stitch-shot / reference.mjs --expect-url for a page whose record followed a redirect (pages[].expectUrl), else nothing. */
+const expectArgs = (p) => (p.expectUrl ? ['--expect-url', p.expectUrl] : []);
 // Totals: an error row has no percentage or a probe that errored — never counted as FAIL; a FAIL was fully measured.
 export const isErrorRow = (r) => r.pct == null || !!(r.probeErrors && r.probeErrors.length);
 // UNITS NOT DECLARED: a page no family applies to (no units.json, an empty one, none naming its slug or template) did
@@ -1181,7 +1194,8 @@ async function main() {
     const alt = alternateFor(p.url, refCtx.register);
     const c = checkReference({ slug: p.slug, inventoryUrl: p.url, url: alt ? alt.url : null, ...pageRecord(p), crawlLog: refCtx.crawlLog, register: refCtx.register });
     if (c.verdict === 'refused') { refused.set(p.slug, `reference-refused: ${c.line.replace(/^reference: REFUSED for [^:]*: /, '')}`); console.error(`gate-all: ${p.slug}: ${c.line}`); return p; }
-    if (c.verdict !== 'substituted') return p;
+    // a record redirected from the inventory URL: the origin capture expects its landing (stitch-shot --expect-url)
+    if (c.verdict !== 'substituted') return c.expectUrl ? { ...p, expectUrl: c.expectUrl } : p;
     console.error(`gate-all: ${p.slug}: ${c.line}`);
     return { ...p, url: c.substitution.url, inventoryUrl: p.url, referenceSubstitution: c.substitution };
   });
@@ -1314,11 +1328,14 @@ async function main() {
     }
     let r;
     if (freezeInto) {
-      const s = await browsers('origin', () => run('node', [REFERENCE, 'freeze', p.url, freezeInto, '--width', String(opts.width), ...passThrough('stitch-shot', freezeOpts), ...(opts.vh ? ['--vh', String(opts.vh)] : []), '--headed'], { timeoutMs: 3 * 480000 }));
+      const s = await browsers('origin', () => run('node', [REFERENCE, 'freeze', p.url, freezeInto, '--width', String(opts.width), ...passThrough('stitch-shot', freezeOpts), ...(opts.vh ? ['--vh', String(opts.vh)] : []), '--headed', ...expectArgs(p)], { timeoutMs: 3 * 480000 }));
       const line = lastLine(s.out).replace(/^reference: /, '');
-      // frozen (0) or measured unstable (2): the old reference is superseded; anything else answered nothing
-      for (const from of setAside) { if (s.code === 0 || s.code === 2) rmSync(`${from}.prev`, { force: true }); else renameSync(`${from}.prev`, from); }
-      if (s.code !== 0 && s.code !== 2 && setAside.length && await usable(freezeInto, p)) { refDir = freezeInto; log(`origin ${p.slug}: re-freeze exit ${s.code} (${line || lastLine(s.err)}) — the previous frozen reference is kept`); }
+      const changed = s.code !== 0 && sourceChangedIn(s.out);
+      // frozen (0) or measured unstable (2): the old reference is superseded. The source changed: it stays set aside
+      // (.prev), or the next run would gate against a page that is gone. Anything else answered nothing: it goes back.
+      for (const from of setAside) { if (s.code === 0 || s.code === 2) rmSync(`${from}.prev`, { force: true }); else if (!changed) renameSync(`${from}.prev`, from); }
+      if (changed) r = { instrument: 'none', error: changed };
+      else if (s.code !== 0 && s.code !== 2 && setAside.length && await usable(freezeInto, p)) { refDir = freezeInto; log(`origin ${p.slug}: re-freeze exit ${s.code} (${line || lastLine(s.err)}) — the previous frozen reference is kept`); }
       else if (s.code === 0) {
         refDir = freezeInto;
         if (refrozen) log(`origin ${p.slug}: reference: re-frozen — capture settings changed (${refrozen})${why}`);
@@ -1343,9 +1360,11 @@ async function main() {
       if (existsSync(crawlShot)) { copyFileSync(crawlShot, out); r = { instrument: 'crawl-fullpage', asymmetric: true, note: `origin matches --blocked ${opts.blocked}; crawl screenshot used (lazy rails may be placeholders)` }; }
       else r = { instrument: 'none', error: `origin blocked and no crawl shot at ${crawlShot}` };
     } else {
-      const s = await stitch('origin', p.url, out, ['--headed']);
+      const s = await stitch('origin', p.url, out, ['--headed', ...expectArgs(p)]);
       if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
-      if (s.code === 0) r = { instrument: 'stitch-live', url: p.url, log: s.out.trim().split('\n').slice(-2), ...shotFonts(readJsonSafe(captureRecordOf(out))) };
+      const changed = s.code !== 0 && sourceChangedIn(s.err);
+      if (changed) r = { instrument: 'none', error: changed };
+      else if (s.code === 0) r = { instrument: 'stitch-live', url: p.url, log: s.out.trim().split('\n').slice(-2), ...shotFonts(readJsonSafe(captureRecordOf(out))) };
       else if (existsSync(crawlShot)) { copyFileSync(crawlShot, out); r = { instrument: 'crawl-fullpage', asymmetric: true, note: `stitch exit ${s.code}: ${lastLine(s.err)} — crawl screenshot used` }; }
       else r = { instrument: 'none', error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     }
@@ -1440,7 +1459,7 @@ async function main() {
     if (!existsSync(join(d, 'origin.png')) || !existsSync(join(d, 'eds.png'))) {
       // pruned, then measured under other masks or another eds URL: an error row now, the recorded measurement kept on disk
       const pruned = opts.compareOnly && (readJsonSafe(join(d, 'pixel.json')) || {}).capturesPruned;
-      const px = { error: UNSTABLE.test(originMeta.error || '') ? originMeta.error : pruned ? 'missing capture — pruned (--prune-captures) and the masks or eds URL changed since; re-capture (run without --compare-only)' : 'missing capture' };
+      const px = { error: asStated(originMeta.error || '') ? originMeta.error : pruned ? 'missing capture — pruned (--prune-captures) and the masks or eds URL changed since; re-capture (run without --compare-only)' : 'missing capture' };
       if (!pruned) { mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'pixel.json'), JSON.stringify(px, null, 2)); }
       rec(p, 'pixel', px); return;
     }

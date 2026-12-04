@@ -63,7 +63,9 @@
 #   path or host) ends the round first, exit 7, its REFUSED line on stderr: nothing captured, nothing counted. A
 #   substitution the inconsistency register records runs, and the round says so after its reference line,
 #   `gate.sh: reference: SUBSTITUTED: <alt> stands in for <url> (…), accepted by R-<nn> …`, and in verdict-<label>.json
-#   `reference.substitution`. No stardust/state.json, or no row or URL for the slug: the helper's
+#   `reference.substitution`. A page record that followed a redirect from <live-url> ends the helper's line with
+#   `; lands on <finalUrl>`: the live steps below get `--expect-url <finalUrl>`, so that landing is the page.
+#   No stardust/state.json, or no row or URL for the slug: the helper's
 #   `reference: unchecked: <why>` line on stdout, the round runs. The guard fails closed: without reference-url.mjs
 #   beside this script, or when it ends with any other code than 0 or 7, or exits 0 without one of its lines (a crash,
 #   a usage error, a state.json it cannot read), the round does not run (exit 1, before the cap and any capture; the
@@ -214,13 +216,19 @@
 # server), 5 origin reference UNSTABLE — nothing frozen, no verdict, not a counted
 # round (§ Origin reference), 124 instrument deadline exceeded (not a measurement —
 # see below), 125 unknown argument (usage), 6 round refused by the cap, 7 another rendering than
-# the inventory's page (§ Reference URL).
+# the inventory's page (§ Reference URL), 8 SOURCE CHANGED (below).
+#
+# Source changed (exit 8, source-fidelity-gate.md § Hardening rule 12): a live step (the reference freeze, a live
+#   capture, a --full probe) found <live-url> on another page than expected, or answering 404 / 410. The round prints
+#   `gate.sh: SOURCE CHANGED: <live-url> now <final URL | HTTP n>` and ends with no verdict, not counted, not retried.
+#   The same exit on the build capture is a capture error (exit 1). The live capture's stderr is kept in
+#   <evidence dir>/live-capture.log, where the line is read.
 #
 # Round cap (source-fidelity-gate.md § Iteration discipline): before any other work
 #   `rounds.mjs check` reads <evidence dir>/rounds.json for this stage (§ Stage); at the cap, or after a recorded
 #   decision closed the triple, the round ends with rounds.mjs's one line on stderr (it names
 #   the `rounds.mjs decide` command) and exit 6 — no curl, no capture. A round that ends with
-#   a verdict (exit 0 or 2) is recorded by `rounds.mjs record`; 1, 3, 4, 5, 124 and 125 never are.
+#   a verdict (exit 0 or 2) is recorded by `rounds.mjs record`; 1, 3, 4, 5, 8, 124 and 125 never are.
 #   A round that failed the overflow assert is recorded with --overflow: its re-run is not refused.
 #   STARDUST_ROUND_CAP=0 turns the refusal off (rounds are still recorded) — for a project
 #   mid-run when this check arrives. The guard fails closed: without rounds.mjs beside this
@@ -395,7 +403,7 @@ esac
 case "$REGIME" in local-build) OFFSET_STAGE=prototype; UNIT_STAGE=published ;; *) OFFSET_STAGE=$REGIME; UNIT_STAGE=$REGIME ;; esac
 # Reference URL (header § Reference URL): before the cap is asked and before anything is fetched. Exit 7 = another
 # rendering than the inventory's page, nothing ran; a substitution the register records rides to the reference line.
-REF_SUB=""
+REF_SUB=""; EXPECT_OPTS=()
 # The guard fails closed: no helper, another exit, or exit 0 without one of its lines ends the round (exit 1), its stderr kept.
 [ -f "$HERE/reference-url.mjs" ] || { echo "gate.sh: $HERE/reference-url.mjs missing: the reference URL cannot be checked, so the round does not run; re-copy the replica scripts dir (replica SKILL.md § Setup)" >&2; exit 1; }
 REF_URL_LINE=$(node "$HERE/reference-url.mjs" "$SLUG" "$LIVE_URL"); rc=$?
@@ -405,6 +413,8 @@ case "$rc:$REF_URL_LINE" in
      echo "gate.sh: REFUSED (exit 7): the live side is not the page the inventory lists, so the round did not run and is not counted" >&2; exit 7 ;;
   "0:reference: SUBSTITUTED: "*) REF_SUB=${REF_URL_LINE#reference: } ;;
   "0:reference: unchecked: "*) echo "gate.sh: $REF_URL_LINE" ;;
+  # the record's landing (header § Reference URL): the live steps expect it instead of <live-url>
+  "0:reference: the inventory URL "*"; lands on "*) EXPECT_OPTS=(--expect-url "${REF_URL_LINE##*; lands on }") ;;
   "0:reference: the inventory URL "*) ;;
   *) echo "gate.sh: reference-url.mjs exited $rc${REF_URL_LINE:+ ($REF_URL_LINE)}: the reference URL could not be checked, so the round does not run (its stderr above); re-copy the replica scripts dir (replica SKILL.md § Setup), or repair what it names" >&2; exit 1 ;;
 esac
@@ -501,9 +511,23 @@ retry_once() {
   fi
   return "$rc"
 }
+# Exit 8 (header § Source changed): the instrument's `SOURCE CHANGED: <url> now …` line, read from $1, on this
+# script's line, with no verdict and not counted.
+source_changed() {
+  local l; l=$(grep -ohE 'SOURCE CHANGED: .*' "$1" 2>/dev/null | tail -1)
+  echo "gate.sh: ${l:-SOURCE CHANGED: $LIVE_URL (exit 8)}: no verdict, the round is not counted. The live page is not the one the inventory lists: if it moved, pass its new URL as --expect-url, or fix the inventory. If it is gone, take it out of the inventory (source-fidelity-gate.md § Hardening rule 12)" >&2
+  exit 8
+}
+# The live capture's stderr is passed on and also kept here: source_changed reads its line.
+LIVE_ERR="$DIR/live-capture.log"
 # A capture that did not exit 0 ends the round without a verdict. 3 is the blocked class — a bot challenge or a 2xx
-# denial page (stitch-shot's reason line precedes this one): never a pixel number, escalate --headed. $1 side, $2 rc.
+# denial page (stitch-shot's reason line precedes this one): never a pixel number, escalate --headed. 8 on the
+# live side is source_changed, on the build side a capture error. $1 side, $2 rc.
 capture_failed() {
+  if [ "$2" -eq 8 ] && [ "$1" = build ]; then
+    echo "gate.sh: build capture: the build URL is not the page (exit 8, the line above): not comparing" >&2; exit 1
+  fi
+  [ "$2" -eq 8 ] && source_changed "$LIVE_ERR"
   if [ "$2" -eq 3 ]; then
     echo "gate.sh: $1 capture BLOCKED (exit 3) — a bot challenge or 2xx denial page, not the page: no verdict for this round; escalate --headed" >&2
   else
@@ -593,7 +617,7 @@ if [ "$BASELINE" = 1 ] && [ "$HAVE_BASE" = 0 ]; then
     echo "gate.sh: no usable frozen reference for $SLUG@$W (${BASE_AT:-none}) — freezing one: a priming capture, then two kept (reference.mjs freeze)"
   fi
   REF_LINE="$DIR/reference-freeze.txt"
-  freeze_ref() { capped "$REF_TIMEOUT" "reference freeze $SLUG@$W" node "$HERE/reference.mjs" freeze "$LIVE_URL" "$DIR" --width "$W" --timeout "$STITCH_TIMEOUT" ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"} > "$REF_LINE"; }
+  freeze_ref() { capped "$REF_TIMEOUT" "reference freeze $SLUG@$W" node "$HERE/reference.mjs" freeze "$LIVE_URL" "$DIR" --width "$W" --timeout "$STITCH_TIMEOUT" ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} > "$REF_LINE"; }
   retry_once "reference freeze" freeze_ref
   rc=$?
   WHY=$(grep -E '^reference:' "$REF_LINE" 2>/dev/null | tail -1)
@@ -607,6 +631,7 @@ if [ "$BASELINE" = 1 ] && [ "$HAVE_BASE" = 0 ]; then
        echo "gate.sh: REFERENCE UNSTABLE (exit 5) — the live page is not one page from capture to capture, so no build could meet it: NO VERDICT, the round is not counted. Pin the page's state and re-run — overlay flags (--consent <sel> / --dismiss <sel,…>), --locale <tag> — or read $DIR/reference-unstable.json (+ ref-*.png) and, when the variation is the page's own, freeze it anyway: node $HERE/reference.mjs freeze \"$LIVE_URL\" $DIR --width $W${FLAGS:+ $FLAGS} --force" >&2
        exit 5 ;;
     3) [ -n "$WHY" ] && echo "gate.sh: $WHY" >&2; capture_failed reference 3 ;;
+    8) source_changed "$REF_LINE" ;;
     124) echo "gate.sh: reference freeze hit its deadline (exit 124) — no verdict, re-run the round${WHY:+: $WHY}" >&2; exit 124 ;;
     *) [ -n "$WHY" ] && echo "gate.sh: $WHY" >&2; capture_failed reference "$rc" ;;
   esac
@@ -642,7 +667,11 @@ else
     rm -f "$DIR/live.png" "$DIR/live.json" "$DIR/live.capture.json"
   fi
   if [ ! -f "$DIR/live.png" ]; then
-    capture_live() { rm -f "$DIR/live.png"; capped "$STITCH_TIMEOUT" "stitch-shot live $SLUG@$W" node "$HERE/stitch-shot.mjs" "$LIVE_URL" "$DIR/live.png" --width "$W" --settle ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"}; }
+    capture_live() {
+      rm -f "$DIR/live.png"
+      { capped "$STITCH_TIMEOUT" "stitch-shot live $SLUG@$W" node "$HERE/stitch-shot.mjs" "$LIVE_URL" "$DIR/live.png" --width "$W" --settle ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} 2>&1 1>&3 | tee "$LIVE_ERR" >&2; } 3>&1
+      return "${PIPESTATUS[0]}"
+    }
     retry_once "live capture" capture_live
     rc=$?
     [ $rc -ne 0 ] && rm -f "$DIR/live.png"   # never leave a partial live capture to be reused
@@ -788,13 +817,13 @@ CD="$DIR/content-diff-$LBL.txt"; VD="$DIR/visual-diff-$LBL.txt"; CP="$DIR/chrome
 CL="$DIR/clip-$LBL.txt"; PR="$DIR/content-presence-$LBL.txt"; UG="$DIR/units-$LBL.txt"
 UNITS_FILE="stardust/replica/units.json"
 capped "$PROBE_TIMEOUT" "content-diff $SLUG@$W" node "$DIFF/content-diff.mjs" "$LIVE_URL" "$BUILD_URL" \
-  --profile generic --width "$W" --main "$MAIN" ${PROBE_OPTS[@]+"${PROBE_OPTS[@]}"} > "$CD" 2>&1 &
+  --profile generic --width "$W" --main "$MAIN" ${PROBE_OPTS[@]+"${PROBE_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} > "$CD" 2>&1 &
 P_CD=$!
 capped "$PROBE_TIMEOUT" "visual-diff $SLUG@$W" node "$DIFF/visual-diff.mjs" "$LIVE_URL" "$BUILD_URL" \
-  --profile generic --width "$W" --main "$MAIN" ${PROBE_OPTS[@]+"${PROBE_OPTS[@]}"} --out "$DIR/vdiff-$LBL" > "$VD" 2>&1 &
+  --profile generic --width "$W" --main "$MAIN" ${PROBE_OPTS[@]+"${PROBE_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} --out "$DIR/vdiff-$LBL" > "$VD" 2>&1 &
 P_VD=$!
 capped "$PROBE_TIMEOUT" "chrome-parity $SLUG@$W" node "$HERE/chrome-parity.mjs" "$LIVE_URL" "$BUILD_URL" \
-  --width "$W" --live-cache "$DIR/chrome-live.json" ${CHROME_OPTS[@]+"${CHROME_OPTS[@]}"} ${PARITY_OPTS[@]+"${PARITY_OPTS[@]}"} > "$CP" 2>&1 &
+  --width "$W" --live-cache "$DIR/chrome-live.json" ${CHROME_OPTS[@]+"${CHROME_OPTS[@]}"} ${PARITY_OPTS[@]+"${PARITY_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} > "$CP" 2>&1 &
 P_CP=$!
 # clip-probe on the BUILD side (every regime, no live hit); content-presence live vs build in the published regime;
 # unit-geometry when the project declares repeated-unit families (a slug with none prints n/a, exit 0).
@@ -832,6 +861,7 @@ verdict() { # $1 rc, $2 label, $3 line
          *) echo "$2: ERROR (exit 4) — $(grep -iE 'error|HTTP [45][0-9][0-9]' "$4" | head -1 | cut -c1-160)" ;;
        esac ;;
     3) echo "$2: BLOCKED (exit 3) — bot challenge or 2xx denial page on the live side, escalate --headed" ;;
+    8) echo "$2: $(grep -ohE 'SOURCE CHANGED: .*' "$4" | tail -1) (exit 8): no verdict" ;;
     *) echo "$2: ERROR (exit $1) — $(grep -iE 'error' "$4" | head -1 | cut -c1-160)" ;;
   esac
 }
@@ -878,6 +908,8 @@ write_verdict content-diff "$RC_CD" "$CD" visual-diff "$RC_VD" "$VD" chrome-pari
 # Exit: any deadline → 124 (re-run); else the pixel verdict rules, and a structural content 🔴, a
 # nothing-lost 🟡 or a chrome delta fails the round the same way an over-threshold pixel diff does.
 for rc in "$RC_CD" "$RC_VD" "$RC_CP" "$RC_CL" "$RC_PR" "$RC_UG" "$PIXEL_RC"; do [ "$rc" = 124 ] && exit 124; done
+# a probe found the source changed (header § Source changed): no verdict, whatever the pixel number said
+[ "$RC_CD" = 8 ] && source_changed "$CD"; [ "$RC_VD" = 8 ] && source_changed "$VD"; [ "$RC_CP" = 8 ] && source_changed "$CP"
 [ "$PIXEL_RC" != 0 ] && exit $PIXEL_RC
 [ "${STRUCTURAL:-0}" -gt 0 ] 2>/dev/null && exit 2
 # nothing-lost: an invisible loss (an aria-label, sr-only text, a heading flattened) fails the round like a visible one

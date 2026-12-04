@@ -28,7 +28,7 @@
  * Usage:
  *   node skills/replica/scripts/reference.mjs freeze <url> <dir> --width <px> [options]
  *     --consent <sel> | --dismiss <sel,…> | --no-dismiss | --locale <tag> | --vh <px> | --headed |
- *     --hold-timers | --hold-min <ms>
+ *     --hold-timers | --hold-min <ms> | --expect-url <url>
  *                          passed to every stitch-shot capture unchanged (--settle always rides)
  *     --captures <n>       kept captures, 2 or 3                                   (default 2)
  *     --floor-max <pct>    largest % allowed outside the variable regions           (default 1)
@@ -68,7 +68,9 @@
  * thresholds[, hint] }.
  *
  * Exit codes: 0 frozen / reused / usable (status, mask) / stable (assess), 1 error or no usable reference,
- * 2 unstable (not frozen), 3 bot challenge (stitch-shot's), 124 a capture exceeded --timeout (no verdict), 125 usage.
+ * 2 unstable (not frozen), 3 bot challenge (stitch-shot's), 8 the source changed (stitch-shot's: the verdict line is
+ * `reference: not frozen — SOURCE CHANGED: <url> now <final URL | HTTP n>`), 124 a capture exceeded --timeout (no
+ * verdict), 125 usage.
  */
 
 /* eslint-disable no-restricted-syntax, brace-style, object-curly-newline, max-len, no-continue */
@@ -81,7 +83,7 @@ import { fileURLToPath } from 'node:url';
 export const HELP = `reference — freeze a page's origin reference after priming the session and measuring its noise floor
 
 Usage: node reference.mjs freeze <url> <dir> --width <px> [options]
-  --consent <sel> | --dismiss <sel,…> | --no-dismiss | --locale <tag> | --vh <px> | --headed
+  --consent <sel> | --dismiss <sel,…> | --no-dismiss | --locale <tag> | --vh <px> | --headed | --expect-url <url>
                        passed to every stitch-shot capture unchanged (--settle always rides)
   --hold-timers | --hold-min <ms>
                        stitch-shot's timer hold (default OFF; --hold-min implies it, default and floor 2000 ms), on every capture
@@ -122,12 +124,14 @@ records it as "hint" in the JSON: the page changes on its own, and --hold-timers
 state (the gates hold by default; --no-hold-timers / GATE_HOLD_TIMERS=0 turns that off). It changes no verdict and no
 exit code; under the hold there is none.
 Exit codes: 0 frozen / reused / usable / stable, 1 error or no usable reference, 2 unstable (not frozen),
-3 bot challenge (stitch-shot's exit 3), 124 a capture exceeded --timeout, 125 usage.`;
+3 bot challenge (stitch-shot's exit 3), 8 the source changed (stitch-shot's exit 8: the verdict line names the
+URL and what it is now), 124 a capture exceeded --timeout, 125 usage.`;
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) { console.log(HELP); process.exit(0); }
 
 const HERE = dirname(fileURLToPath(import.meta.url)); // stitch-shot.mjs and pixel-compare.mjs sit beside this file in both layouts
 export const WRITER = 'skills/replica/scripts/reference.mjs freeze';
+export const SOURCE_CHANGED_EXIT = 8; // stitch-shot's (live-session.mjs): the source changed
 export const DEFAULTS = { captures: 2, floorMax: 1, heightMax: 8, variableMax: 50, band: 20, bandMin: 0.5, pad: 8, timeout: 300 };
 export class UsageError extends Error {}
 const round2 = (n) => Number(Number(n).toFixed(2));
@@ -135,11 +139,11 @@ const round2 = (n) => Number(Number(n).toFixed(2));
 // ── pure ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const HOLD_MIN_DEFAULT = 2000; // stitch-shot's
 const NUM = { '--hold-min': 'holdMin', '--width': 'width', '--vh': 'vh', '--captures': 'captures', '--floor-max': 'floorMax', '--height-max': 'heightMax', '--variable-max': 'variableMax', '--band': 'band', '--band-min': 'bandMin', '--pad': 'pad', '--timeout': 'timeout' };
-const STR = { '--consent': 'consent', '--dismiss': 'dismiss', '--locale': 'locale', '--url': 'url' };
+const STR = { '--consent': 'consent', '--dismiss': 'dismiss', '--locale': 'locale', '--url': 'url', '--expect-url': 'expectUrl' };
 const BOOL = { '--hold-timers': 'holdTimers', '--no-dismiss': 'noDismiss', '--headed': 'headed', '--force': 'force', '--json': 'json', '--inherit': 'inherit' };
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
-  const o = { cmd, pos: [], width: null, vh: null, consent: null, dismiss: null, noDismiss: false, locale: null, holdTimers: null, holdMin: null, headed: false, force: false, json: false, url: null, ...DEFAULTS };
+  const o = { cmd, pos: [], width: null, vh: null, consent: null, dismiss: null, noDismiss: false, locale: null, holdTimers: null, holdMin: null, headed: false, force: false, json: false, url: null, expectUrl: null, ...DEFAULTS };
   if (!['freeze', 'status', 'mask', 'settings', 'assess'].includes(cmd)) throw new UsageError(`unknown command ${cmd ?? '(none)'} — freeze | status | mask | settings | assess`);
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
@@ -177,7 +181,7 @@ export function parseArgs(argv) {
 export function captureArgs(o) {
   return ['--width', String(o.width), '--settle', ...(o.vh ? ['--vh', String(o.vh)] : []), ...(o.consent ? ['--consent', o.consent] : []),
     ...(o.dismiss ? ['--dismiss', o.dismiss] : []), ...(o.noDismiss ? ['--no-dismiss'] : []), ...(o.locale ? ['--locale', o.locale] : []), ...(o.headed ? ['--headed'] : []),
-    ...(holdOf(o) ? ['--hold-timers', '--hold-min', String(holdOf(o))] : [])];
+    ...(holdOf(o) ? ['--hold-timers', '--hold-min', String(holdOf(o))] : []), ...(o.expectUrl ? ['--expect-url', o.expectUrl] : [])];
 }
 // The timer hold of a call's options or of a recorded reference: its threshold in ms, or null (not held). A record's
 // is flags.holdTimers (this script's freeze) or timers.hold (stitch-shot --freeze-baseline --hold-timers).
@@ -334,7 +338,8 @@ export function freeze(o, deps) {
   for (const f of readdirSync(o.dir)) if (OURS.test(f)) rmSync(join(o.dir, f), { force: true });
   const names = ['prime', ...Array.from({ length: o.captures }, (_, i) => `ref-${i + 1}`)].map((n) => join(o.dir, `${n}.png`));
   for (const png of names) {
-    const code = deps.capture(o.url, png, o);
+    const { code, why } = deps.capture(o.url, png, o);
+    if (code === SOURCE_CHANGED_EXIT) return { code, line: `reference: not frozen — ${why || `SOURCE CHANGED: ${o.url} (stitch-shot exit ${code})`}` };
     if (code !== 0) return { code: code === 3 || code === 124 ? code : 1, line: `reference: not frozen — the ${png === names[0] ? 'priming ' : ''}capture ${code === 3 ? 'met a bot challenge (stitch-shot exit 3)' : code === 124 ? `exceeded its ${o.timeout}s deadline (exit 124 — no verdict, re-run)` : `failed (stitch-shot exit ${code})`}` };
   }
   const [primePng, ...refs] = names;
@@ -382,11 +387,14 @@ export const realDeps = {
   compare,
   readJson,
   now: () => new Date().toISOString(),
-  // stitch-shot's own pacing, jar and exit codes; its output goes to stderr so stdout stays the verdict line
+  // stitch-shot's own pacing, jar and exit codes; its output goes to stderr so stdout stays the verdict line. → { code,
+  // why }: why = its `SOURCE CHANGED: …` line on exit 8 (read from its stderr, which is passed on).
   capture(url, png, o) {
-    const r = spawnSync(process.execPath, [join(HERE, 'stitch-shot.mjs'), url, png, ...captureArgs(o)], { stdio: ['ignore', 2, 2], timeout: o.timeout > 0 ? o.timeout * 1000 : undefined });
+    const r = spawnSync(process.execPath, [join(HERE, 'stitch-shot.mjs'), url, png, ...captureArgs(o)], { stdio: ['ignore', 2, 'pipe'], encoding: 'utf8', timeout: o.timeout > 0 ? o.timeout * 1000 : undefined });
+    process.stderr.write(r.stderr || '');
     if (r.error) console.error(`reference: stitch-shot ${r.error.code === 'ETIMEDOUT' ? `exceeded ${o.timeout}s` : r.error.message}`);
-    return r.error && r.error.code === 'ETIMEDOUT' ? 124 : r.status ?? 1;
+    const why = (String(r.stderr || '').match(/SOURCE CHANGED: .*/g) || []).pop() || null;
+    return { code: r.error && r.error.code === 'ETIMEDOUT' ? 124 : r.status ?? 1, why };
   },
   // stitch-shot's `baseline <dir>` — the one definition of a usable frozen baseline
   baselineCheck(dir, { url = null, width = null } = {}) {
