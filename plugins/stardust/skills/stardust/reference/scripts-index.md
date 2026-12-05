@@ -79,7 +79,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `reskin/slot-coverage.mjs` — slot gate — `--model <f> --rendered <u|f>`
 - `reskin/source-normalize.mjs` — normalize — no flags
 - `reskin/stream-render.mjs` — renderer — `<s> | --check | --deploy-map`
-- `reskin/vocabulary-check.mjs` — vocabulary — `[--modules <f> --json]`
+- `reskin/vocabulary-check.mjs` — vocabulary — `[--modules <f> --render <url>]`
 - `rollout/assemble.mjs` — sitemap, robots, manifest; served-sitemap check: `[--canon <dir> --verify-origin <origin>]`
 - `rollout/autofix-aem.mjs` — fix findings in the project: `--project <root> [--dry-run]`
 - `rollout/blocks.mjs` — block dedup ledger: `[--out <dir>]`

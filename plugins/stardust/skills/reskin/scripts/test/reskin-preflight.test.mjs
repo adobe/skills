@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { preflight } from '../reskin-preflight.mjs';
+import { preflight as runPreflight } from '../reskin-preflight.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'reskin-preflight.mjs');
 let failed = 0;
@@ -22,6 +22,8 @@ const HEADER = '<header class="site-header"></header>';
 const DYN = '| # | feature | disposition | status |\n|---|---|---|---|\n| 1 | search | rebuild | confirmed |\n';
 const PASS = { verdict: 'PASS' };
 const gated = (extra = {}) => ({ status: 'gated', gates: { 'reskin-dom-equality': PASS, 'reskin-slot-coverage': PASS, 'reskin-donor-probe': PASS, 'mobile-adapt-static': PASS }, eyeball: { verdict: 'pass' }, residuals: [], ...extra });
+const MODULES = '| # | Module | EDS block | Disposition | Where seen | Description |\n|---|---|---|---|---|---|\n| M1 | Card row | cards | block | s.png | a |\n| M2 | Breadcrumb | default content | feature: trail from the page path (scripts/) | s.png | a |\n';
+const CRUMBS = '// stardust-module: M2 nav.breadcrumbs\nexport function crumbs(main) { main.prepend(document.createElement(\'nav\')); }\n';
 const LEDGER = JSON.stringify({ pages: { login: gated() }, handoff: { form: { archetype: 'login', gates: { login: { 'reskin-dom-equality': 'PASS' } } } } });
 function project(over = {}) {
   const files = {
@@ -33,14 +35,27 @@ function project(over = {}) {
     'stardust/direction.md': '# Direction\n\n## Active\n\nDonor reskin.\n',
     'stardust/dynamic-features.md': DYN,
     'stardust/reskin/ledger.json': LEDGER,
+    'stardust/reskin/donor-modules.md': MODULES,
+    'blocks/cards/cards.js': 'export default function decorate() {}',
+    'scripts/crumbs.js': CRUMBS,
     ...over,
   };
   return (rel) => (files[rel] ?? null);
 }
+const FILES = ['blocks/cards/cards.js', 'scripts/crumbs.js'];
+// The fixture project's scripts/ blocks/ paths (main lists them from disk).
+const preflight = (read, o = {}) => runPreflight(read, { files: FILES, ...o });
 const levels = (res, check) => res.filter((r) => r.check === check).map((r) => r.level);
 const fails = (res) => res.filter((r) => r.level === 'fail').map((r) => r.check);
 
 check('a ready project has no failing check', () => assert.deepEqual(fails(preflight(project())), []));
+check('vocabulary: every donor module built before scaling; a feature with only a why, an unbuilt block or no donor-modules.md fails', () => {
+  assert.deepEqual(levels(preflight(project()), 'vocabulary'), ['ok']);
+  const noCode = preflight(project(), { files: ['blocks/cards/cards.js'] }).find((r) => r.check === 'vocabulary');
+  assert.equal(noCode.level, 'fail'); assert.match(noCode.detail, /M2 Breadcrumb .*no code carries "stardust-module: M2"/);
+  assert.match(preflight(project({ 'blocks/cards/cards.js': null })).find((r) => r.check === 'vocabulary').detail, /M1 Card row .*blocks\/cards\/cards\.js does not exist/);
+  assert.match(preflight(project({ 'stardust/reskin/donor-modules.md': null })).find((r) => r.check === 'vocabulary').detail, /donor-modules\.md is missing/);
+});
 check('flow other than reskin fails', () => {
   const st = JSON.stringify({ flow: 'redesign', pages: [{ slug: 'login', type: 'form', status: 'approved' }] });
   assert.deepEqual(fails(preflight(project({ 'stardust/state.json': st }))), ['flow']);
@@ -228,7 +243,7 @@ check('usage errors exit 2', () => {
 check('CLI exits 0 on a ready project and 1 after breaking it', () => {
   const root = mkdtempSync(join(tmpdir(), 'rp-'));
   const read = project();
-  for (const rel of ['stardust/state.json', 'stardust/canon/canon.css', 'stardust/canon/header.html', 'design/DESIGN.md', 'stardust/migration.json', 'stardust/direction.md', 'stardust/dynamic-features.md', 'stardust/reskin/ledger.json']) {
+  for (const rel of ['stardust/state.json', 'stardust/canon/canon.css', 'stardust/canon/header.html', 'design/DESIGN.md', 'stardust/migration.json', 'stardust/direction.md', 'stardust/dynamic-features.md', 'stardust/reskin/ledger.json', 'stardust/reskin/donor-modules.md', 'blocks/cards/cards.js', 'scripts/crumbs.js']) {
     mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), read(rel));
   }
   const ok = run(['--root', root, '--json']);
@@ -237,6 +252,10 @@ check('CLI exits 0 on a ready project and 1 after breaking it', () => {
   const bad = run(['--root', root]);
   assert.equal(bad.status, 1); assert.match(bad.stdout, /FAIL canon/); assert.match(bad.stdout, /not ready/);
   writeFileSync(join(root, 'stardust/canon/canon.css'), read('stardust/canon/canon.css'));
+  writeFileSync(join(root, 'scripts/crumbs.js'), '// M2 lives in the why only\n');
+  const vocab = run(['--root', root]);
+  assert.equal(vocab.status, 1, vocab.stdout); assert.match(vocab.stdout, /FAIL vocabulary .*M2/);
+  writeFileSync(join(root, 'scripts/crumbs.js'), CRUMBS);
   writeFileSync(join(root, 'stardust/state.json'), JSON.stringify({ flow: 'reskin', pages: [{ slug: 'login', type: 'form', status: 'approved' }, { slug: 'registration', type: 'form', status: 'migrated' }] }));
   assert.equal(run(['--root', root]).status, 0, 'without --publish an ungated sibling only warns');
   const pub = run(['--root', root, '--publish']);

@@ -373,8 +373,9 @@ Rules:
   colon (required for every blockless kind). Blocks are derived from
   the EDS block; a Figma donor names a blockless kind in `eds.as`
   (`eds.name` for a section-style's Style value) and the reason in
-  `edsWhy`. Deploy builds every row (`vocabulary.md`);
-  `scripts/vocabulary-check.mjs` checks the project against it. A table
+  `edsWhy`. Deploy builds every row (`vocabulary.md`) before pages
+  scale; `scripts/vocabulary-check.mjs` checks the project against it
+  (a style or feature needs code tagged `stardust-module: <id>`). A table
   without the column is read from its EDS block column.
 
 - **Evidence-bound**: every module cites the donor screenshot

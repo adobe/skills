@@ -18,6 +18,8 @@
  *   FAIL  direction.md carries an "## Active" direction
  *   FAIL  dynamic-features.md exists and every feature row has a disposition
  *   FAIL  every module a typed page's mapping uses has a canon skeleton (stardust/migration.json modules)
+ *   FAIL  vocabulary: every reskin/donor-modules.md module is built before scaling (vocabulary-check.mjs, no
+ *         --library / --render; a feature or style needs its tagged code, a why alone is not a build)
  *   FAIL  no agent approval outside hands-off (approvedBy hands-off/autopilot/agent needs state.handsOff and "hands-off")
  *   FAIL  the reskin predicate: each type's archetype is gated in reskin/ledger.json (reskin-ledger.mjs) —
  *         its deployed evidence's codeStamp still the project's code (deployed-gate stamp) —
@@ -43,6 +45,7 @@ import { fileURLToPath } from 'node:url';
 import { codeStamp } from './deployed/stamp.mjs';
 import { fallbackGate, gateVerdicts, passing, residualAccepted, residualRetired } from './reskin-ledger.mjs';
 import { MARKUP_VARS } from './stream-render.mjs';
+import { checkVocabulary, parseModulesMd, projectBlocks, projectFiles } from './vocabulary-check.mjs';
 
 // The publish rule is shared with rollout and deploy (contracts.mjs, lib/publish.mjs): the plugin tree or the Setup step 7 copy.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
@@ -88,7 +91,8 @@ export function canonTokenGaps(css, markup = []) {
 // Pure over a file reader: read(rel) → string | null. Returns [{ level: 'ok'|'fail'|'warn', check, detail }].
 // stamp(): the project's current code stamp (deployed/stamp.mjs codeStamp of the parent of dir), or null to skip the check.
 // publish: the check handoff step 8 runs before deploy/rollout — sibling-gates and deployed-coverage FAIL instead of WARN.
-export function preflight(read, { dir = 'stardust', stamp = null, publish = false } = {}) {
+// blocks / files: the project's block names and its scripts/ blocks/ styles/ paths, for the vocabulary check.
+export function preflight(read, { dir = 'stardust', stamp = null, publish = false, blocks = [], files = [] } = {}) {
   const out = [];
   const ok = (check, detail = '') => out.push({ level: 'ok', check, detail });
   const fail = (check, detail) => out.push({ level: 'fail', check, detail });
@@ -248,6 +252,14 @@ export function preflight(read, { dir = 'stardust', stamp = null, publish = fals
     if (gaps.length) fail('canon-modules', `mapped module(s) with no canon skeleton: ${gaps.map(([id, ps]) => `${id} (${[...ps].join(', ')})`).join('; ')} — re-run canon-from-reskin.mjs --force, which renders each from a page that maps it; never remap the slots to another module to pass`);
     else if (used.size) ok('canon-modules', `${used.size} mapped module(s) have canon skeletons`);
   }
+  // The whole donor vocabulary is built before scaling (reference/vocabulary.md), used by a page or not.
+  const modulesMd = read(`${dir}/reskin/donor-modules.md`);
+  const vocab = modulesMd == null ? null : checkVocabulary(parseModulesMd(modulesMd), read, { blocks, files });
+  const unbuilt = (vocab || []).filter((r) => r.verdict === 'FAIL');
+  if (!vocab) fail('vocabulary', `${dir}/reskin/donor-modules.md is missing — reskin Phase 1 writes it`);
+  else if (!vocab.length) fail('vocabulary', `${dir}/reskin/donor-modules.md has no module table`);
+  else if (unbuilt.length) fail('vocabulary', `${unbuilt.length} of ${vocab.length} donor module(s) not built: ${unbuilt.map((r) => `${r.id} ${r.name} → ${r.why}`).join('; ')} — build every one (reference/vocabulary.md) until vocabulary-check.mjs exits 0`);
+  else ok('vocabulary', `${vocab.length} donor module(s) built`);
   return out;
 }
 
@@ -262,7 +274,7 @@ function main(argv) {
   }
   const root = resolve(o.root);
   const read = (rel) => { const f = join(root, rel); return existsSync(f) ? readFileSync(f, 'utf8') : null; };
-  const res = preflight(read, { dir: o.dir, stamp: () => codeStamp(dirname(resolve(o.dir))), publish: o.publish });
+  const res = preflight(read, { dir: o.dir, stamp: () => codeStamp(dirname(resolve(o.dir))), publish: o.publish, blocks: projectBlocks(root), files: projectFiles(root) });
   const fails = res.filter((r) => r.level === 'fail').length;
   if (o.json) console.log(JSON.stringify({ ready: !fails, checks: res }, null, 2));
   else {
