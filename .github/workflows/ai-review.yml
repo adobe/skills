@@ -7,9 +7,10 @@ name: AI Review
 # The check is advisory until it is added to a ruleset. Drafts and Renovate's pull
 # requests are not reviewed.
 #
-# Pull requests come from branches of this repository and are reviewed on pull_request. A
-# fork gets no secrets there, and GitHub blocks pull_request_target in public
-# repositories, so a fork is not reviewed: the Merge Policy workflow closes it.
+# A pull request from a branch of this repository is reviewed on pull_request. A fork gets
+# no secrets there, and GitHub blocks pull_request_target in public repositories, so a
+# fork is not reviewed. The Merge Policy workflow closes a fork whose author can push
+# here; one from someone without write access stays open and a code owner reviews it.
 
 on:
   pull_request:

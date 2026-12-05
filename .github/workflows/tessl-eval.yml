@@ -10,8 +10,9 @@ permissions:
 
 jobs:
   # Whether the last commit asks for evals. The request is the commit message; nobody has
-  # to approve it. Pull requests come from branches of this repository, which get
-  # TESSL_TOKEN on pull_request.
+  # to approve it. A branch of this repository gets TESSL_TOKEN on pull_request. A fork
+  # from someone who can't push here stays open but gets no secrets, so its evals are
+  # skipped with a note.
   eval-requested:
     runs-on: ubuntu-latest
     outputs:
@@ -24,10 +25,21 @@ jobs:
 
       - name: Check eval trigger
         id: trigger
+        env:
+          HAS_TOKEN: ${{ secrets.TESSL_TOKEN != '' }}
         run: |
           LAST_MSG=$(git log -1 --format=%s)
           echo "commit_message=$LAST_MSG"
-          if [[ "$LAST_MSG" =~ ^eval: ]]; then
+          if [[ "$LAST_MSG" =~ ^eval: ]] && [ "$HAS_TOKEN" != true ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Skill Eval"
+              echo ""
+              echo "Eval requested, but \`TESSL_TOKEN\` is not available to this run. Pull requests from forks get no secrets:"
+              echo "ask a maintainer to run the evals from a branch in this repository."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Skill Eval::Evals were requested but can't run for a pull request from a fork"
+          elif [[ "$LAST_MSG" =~ ^eval: ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Eval triggered by commit: $LAST_MSG"
           else
