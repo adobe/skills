@@ -7,7 +7,7 @@ The short list of what catches agents out here. [CONTRIBUTING.md](CONTRIBUTING.m
 - **Merged is shipped.** People install straight from `main`. No release step catches a mistake.
 - **Your pull request is closed if its review goes unanswered for 24 hours.** Every pull request counts as an agent's unless it has the `human` label. Answer each denial and line comment of the AI review within 24 hours, with a fix or a reply. Otherwise the [merge policy](CONTRIBUTING.md#merge-policy) workflow closes it.
 - **Drafts are never merged**, and the AI review skips them.
-- **Open pull requests from a branch of adobe/skills.** A pull request from a fork is closed: the AI review can't run on it.
+- **Open pull requests from a branch of adobe/skills.** If you can push here, a pull request from a fork is closed: the AI review can't run on it.
 - **Code owners have one week.** After that a maintainer may close, merge or change the pull request.
 - **The review denies what an agent already knows.** It asks a small model without tools the questions your skill answers. A line that model gets right twice must go. Write only what a capable agent gets wrong. A line that guards an action always stays.
 - **A `SKILL.md` has a budget of 1,000 tokens, or 5,000 with an eval.** When you change a skill that is over its budget, bring it under: add an eval, or move detail to `references/`. Check with `node scripts/check-skills.mjs --tokens <plugin dir>`.

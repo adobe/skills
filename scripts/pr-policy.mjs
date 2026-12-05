@@ -12,10 +12,12 @@
 //   once; a maintainer who reopens it has decided otherwise. One that its code owners
 //   opened is not closed for the AI review: it brings what was decided elsewhere, and a
 //   maintainer merges it (scripts/check-imported.mjs).
-// - A pull request from a fork, a draft too, is closed once, with a comment that says how to
-//   open it from a branch here: GitHub no longer runs pull_request_target in public
-//   repositories, so the AI review can't run on a fork, and the policy needs that review.
-//   A maintainer who reopens it has decided to keep it.
+// - A pull request from a fork, a draft too, by someone who can push to this repository, is
+//   closed once, with a comment that says to open it from a branch here: GitHub no longer
+//   runs pull_request_target in public repositories, so the AI review can't run on a fork,
+//   and the policy needs that review. Someone who can't push here keeps their fork; when
+//   whether they can push can't be read, the pull request is left open. A maintainer who
+//   reopens it has decided to keep it.
 // - An issue whose form names a plugin brought in from another repository is closed the
 //   same way, once, with its code owners mentioned, unless one of them opened it.
 //
@@ -157,12 +159,14 @@ export function importedChange(pr, files, { importers = [], anyone = false }) {
 const marked = (comments, marker) => comments.some(({ body, author, user }) => (author ?? user) && isBot(author ?? user) && body?.includes(marker));
 
 // What the policy does with one pull request. `imported` is what importedChange says.
-export function decide(pr, { now, owners, anyone = false, start = POLICY_START, imported = null }) {
+export function decide(pr, { now, owners, anyone = false, start = POLICY_START, imported = null, canPush = false }) {
   const labels = pr.labels.nodes.map(({ name }) => name);
   const actions = [];
   if (isBot(pr.author)) return { actions, notes: ['opened by a bot'] };
   const notes = [];
-  if (pr.isCrossRepository) {
+  if (pr.isCrossRepository && canPush !== true) {
+    notes.push(`from ${pr.headRepository?.nameWithOwner ?? 'a fork'}: ${canPush === null ? 'whether its author can push here could not be read, so kept' : 'its author can\'t push here, so kept'}`);
+  } else if (pr.isCrossRepository) {
     const fork = pr.headRepository?.nameWithOwner ?? 'a fork';
     const comments = pr.timelineItems.nodes.filter(({ __typename }) => __typename === 'IssueComment');
     if (!marked(comments, MARKER.fork)) {
@@ -245,9 +249,9 @@ export function forkComment(repo) {
   const server = process.env.GITHUB_SERVER_URL || 'https://github.com';
   return [
     MARKER.fork,
-    `Thank you for the pull request! It comes from a fork, and the AI review that [the merge policy](${policy(repo)}) needs can't run on a fork: GitHub no longer runs \`pull_request_target\` workflows in public repositories. So pull requests here come from branches of ${repo}, and this one is closed.`,
+    `Thank you for the pull request! It comes from a fork, and the AI review that [the merge policy](${policy(repo)}) needs can't run on a fork: GitHub no longer runs \`pull_request_target\` workflows in public repositories. You can push to ${repo}, so this one is closed.`,
     '',
-    `Push your branch to ${repo} and open the pull request from there: the review runs on it. If you can't push there, ask a maintainer for write access in [an issue](${server}/${repo}/issues/new/choose), as [CONTRIBUTING.md](${server}/${repo}/blob/main/CONTRIBUTING.md#how-to-contribute) says, or open one that describes the change.`,
+    `Push your branch to ${repo} and open the pull request from there: the review runs on it. See [CONTRIBUTING.md](${server}/${repo}/blob/main/CONTRIBUTING.md#how-to-contribute).`,
   ].join('\n');
 }
 
@@ -344,6 +348,16 @@ const LABELS = [
   { name: TAKEOVER, color: 'd93f0b', description: 'Waited a week for its code owners: a maintainer may close, merge or change it' },
 ];
 
+// Whether someone can push to the repository: true, false, or null when it can't be read.
+async function pushAccess(gh, repo, login) {
+  try {
+    const { permission } = await gh.call('GET', `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`);
+    return permission === 'admin' || permission === 'write';
+  } catch {
+    return null;
+  }
+}
+
 async function ensureLabels(gh, repo) {
   for (const label of LABELS) {
     await gh.call('GET', `repos/${repo}/labels/${label.name}`)
@@ -404,7 +418,8 @@ async function main() {
       const importers = ownersOf(rules, importedFiles);
       const resolved = importedFiles.length ? await resolveOwners(gh, importers, teams) : { owners: [], anyone: false };
       const imported = importedChange(pr, files, { importers: resolved.owners, anyone: resolved.anyone });
-      const { actions, notes } = decide(pr, { now, owners, anyone, imported });
+      const canPush = pr.isCrossRepository && !isBot(pr.author) ? await pushAccess(gh, repo, pr.author.login) : false;
+      const { actions, notes } = decide(pr, { now, owners, anyone, imported, canPush });
       const did = [];
       for (const action of actions) {
         if (action.type === 'close-fork') {
