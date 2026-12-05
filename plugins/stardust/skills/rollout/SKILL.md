@@ -237,7 +237,8 @@ node skills/rollout/scripts/verify.mjs   # rollout.json site.liveHost; or --base
 
 Flips each delivered page to `verified` or `failed`
 (`reference/coverage-model.md` § Verify); exits non-zero if any page failed.
-A reskin project verifies no page while a donor module is unbuilt.
+A reskin project verifies no page while a donor module is unbuilt: build each module
+the FAIL names (`../reskin/reference/vocabulary.md`), re-deploy, then re-run `verify`.
 
 **Headless render check (per template).** A 200 `.plain.html` can still
 render blank. On the FIRST delivered page of each template (home included),

@@ -2,7 +2,8 @@
 
 Reskin flow only (`state.json.flow: "reskin"`), during `deploy` Steps 2–8
 (`../../deploy/reference/step-2-names-and-schema.md` points here) of the archetype, before any page scales:
-`reskin-preflight.mjs` and rollout `verify.mjs` FAIL while a module is not built.
+`reskin-preflight.mjs` and rollout `verify.mjs` FAIL while a module is not built. On that FAIL, build each
+module it names, then re-run the check; don't end the run on it.
 
 With a donor design (`stardust/reskin/donor-modules.md`), the project ships the donor's **whole** vocabulary, not only
 what the migrated pages use, so a later page's author can pick any module from the block library. Each included row
