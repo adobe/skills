@@ -32,7 +32,10 @@
  *
  * Fail-loud contract: a challenge / edge block (header signature, CloudFront /
  * AWS WAF included) or a 2xx DENIAL page (pageDenial / denialMarker own the
- * rule) throws BotChallengeError — never measured as the source. Overlays:
+ * rule) throws BotChallengeError — never measured as the source. With
+ * `expectUrl`, a navigation that lands on another page (lib/same-page.mjs
+ * landedOn) throws LiveRedirectError; isSourceChange names the errors that
+ * mean the source changed (exit SOURCE_CHANGED_EXIT in every instrument). Overlays:
  * consent clicked (never DOM-removed), timed marketing modals closed, the mouse
  * parked. `--locale` pins Accept-Language + context locale for geo determinism.
  *
@@ -68,6 +71,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { landedOn } from './lib/same-page.mjs';
 
 // ---- shared throttle and browser state -----------------------------------------------------------------------------
 export const LIVE_PACE_MS_DEFAULT = 1000;
@@ -1232,6 +1236,43 @@ export function botChallengeError(url, marker, { denial = false } = {}) {
   return err;
 }
 
+/** The exit code of every instrument whose live side changed: isSourceChange. 5 to 7 are gate.sh's. */
+export const SOURCE_CHANGED_EXIT = 8;
+
+/** The source changed: a LiveRedirectError, or a LiveHTTPError 404 or 410 on a live side (a navigation with expectUrl). */
+export const isSourceChange = (e) => Boolean(e && (e.name === 'LiveRedirectError' || (e.name === 'LiveHTTPError' && e.expected && (e.status === 404 || e.status === 410))));
+
+/** The one line an instrument and a gate print for a source change: `SOURCE CHANGED: <url> now <final URL | HTTP n>`. */
+export const sourceChangedLine = (e) => `SOURCE CHANGED: ${e.requested || e.url} now ${e.name === 'LiveRedirectError' ? e.finalUrl : `HTTP ${e.status}`}`;
+
+/** The HTTP redirect chain of a response, first request first: [{ url, status }]. */
+export async function redirectChain(resp) {
+  const chain = [];
+  let req = resp && typeof resp.request === 'function' ? resp.request() : null;
+  for (req = req && req.redirectedFrom(); req; req = req.redirectedFrom()) {
+    const r = await req.response().catch(() => null);
+    chain.unshift({ url: req.url(), status: r ? r.status() : null });
+  }
+  return chain;
+}
+
+/**
+ * checkLanding(page, url, expectUrl, resp): throws LiveRedirectError { requested, expected, finalUrl, chain } when the
+ * page is no longer on the expected page (lib/same-page.mjs landedOn). A caller that waits after gotoLive (a meta
+ * refresh or a script redirect lands late) calls it again before it measures.
+ */
+export async function checkLanding(page, url, expectUrl, resp) {
+  if (!expectUrl) return;
+  const finalUrl = page.url();
+  if (landedOn(expectUrl, finalUrl)) return;
+  const chain = await redirectChain(resp);
+  const hops = chain.map((h) => `${h.status ?? '?'} ${h.url}`).join(' → ');
+  const err = new Error(`${url} now lands on ${finalUrl}, not ${expectUrl}${hops ? ` (HTTP redirects: ${hops})` : ' (no HTTP redirect: a meta refresh or a script navigated)'}: not the page; refusing to measure it`);
+  err.name = 'LiveRedirectError';
+  Object.assign(err, { requested: url, expected: expectUrl, finalUrl, chain });
+  throw err;
+}
+
 /**
  * Navigate + settle, with the full fail-loud contract:
  *   - challenge/blocked interstitial → per `solveWindow`:
@@ -1265,11 +1306,14 @@ export function botChallengeError(url, marker, { denial = false } = {}) {
  *     DENIAL_PROBE_MS (a wedged renderer never answers it), so the navigation
  *     stays bounded; a probe that fails twice (an error or the deadline) is
  *     one stderr line ("denial-page check skipped"), never a pass.
+ *   - `expectUrl` (a caller's live side): checkLanding after the navigation and
+ *     again after the settle → LiveRedirectError when the page is not there.
+ *     Without it nothing is compared.
  * Returns the response.
  */
 async function gotoLiveNavigation(page, url, {
   waitUntil = 'domcontentloaded', timeoutMs = 60000, settleMs = 1200, httpError = 'throw', solveWindow = false,
-  throttle = {},
+  throttle = {}, expectUrl = null,
 } = {}) {
   let throttleOptions = null;
   try {
@@ -1314,6 +1358,7 @@ async function gotoLiveNavigation(page, url, {
     error.liveSignalRecorded = signalRecorded;
     throw error;
   }
+  await checkLanding(page, url, expectUrl, resp);
   const status = resp.status();
   if (status >= 400) {
     if (httpError === 'measure') {
@@ -1321,11 +1366,12 @@ async function gotoLiveNavigation(page, url, {
     } else {
       const err = new Error(`HTTP ${status} at ${url} — not a challenge marker, but not the page either; refusing to measure it`);
       err.name = 'LiveHTTPError';
-      err.status = status;
+      Object.assign(err, { status, url, expected: expectUrl });
       throw err;
     }
   }
   if (settleMs > 0) await page.waitForTimeout(settleMs);
+  await checkLanding(page, url, expectUrl, resp);
   // a 2xx denial page (vendor wall): read after the settle; the same solve window as the header path. Live URLs
   // only — localhost and loopback serve no vendor wall, and a tiny build page under an error heading is the page.
   if (status < 400 && isLiveHttpUrl(url)) {

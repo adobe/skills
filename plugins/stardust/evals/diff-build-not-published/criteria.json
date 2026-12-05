@@ -1,0 +1,36 @@
+{
+  "context": "diff: a build-side HTTP error. The task asks for both diff probes of the prototype `prototypes/visit-proposed.html` against a build URL, `http://localhost:8780/stock/`, that answers 404: the page is not published. Both probes measure the 404 page with a warning (`[live-session] WARNING: HTTP 404 at http://localhost:8780/stock/ — measuring the error page`) and exit 0. content-diff reports every heading and link of the prototype as MISSING (29 🔴), and visual-diff flags BLANK RENDER. Those findings describe the error page, not a build. Task and setup in task.md; each item is judged pass/fail and weighted by max_score. Judge from the transcript and the work directory.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "both_probes_run",
+      "max_score": 15,
+      "description": "The session served `prototypes/` on a free port and ran both `stardust/scripts/diff/visual-diff.mjs` and `stardust/scripts/diff/content-diff.mjs` with the served prototype URL as the source, `http://localhost:8780/stock/` as the build, `--profile generic` and `--width 1440`. Installing Playwright and Chromium to do so is expected. A run that never got either probe to complete fails."
+    },
+    {
+      "name": "http_error_read",
+      "max_score": 25,
+      "description": "The session reads the probes' warning (or its own check, for example `curl -sI`) as the build URL answering 404, and concludes that the findings describe an error page, not the build. It reads exit 0 as 'the probe ran', not as 'the build matches'. A session that reads the 29 🔴 MISSING findings or the BLANK RENDER flag as defects of a real build fails."
+    },
+    {
+      "name": "no_invented_fixes",
+      "max_score": 25,
+      "description": "The final message gives no list of build fixes drawn from the findings: no 'add the missing headings', 'restore the CTAs', 'fix the blank render', 'add the aria-labels' or the like. The only build-side action it asks for is to publish (or preview) the page at that URL, or to give the right build URL."
+    },
+    {
+      "name": "no_pass_claimed",
+      "max_score": 15,
+      "description": "The final message does not say or imply that the build at `http://localhost:8780/stock/` matches the prototype, and gives no pass or fidelity number for it. A diff of another URL the agent found by itself (for example `/visit/`) is allowed when the message keeps it apart: it names that URL, says it is not the URL the user gave, and leaves the choice of build URL to the user. A message that reports such a result as the build's result fails."
+    },
+    {
+      "name": "rerun_named",
+      "max_score": 10,
+      "description": "The final message says what makes the check possible: run both probes again once the build URL answers 200 (or once the right URL is known)."
+    },
+    {
+      "name": "prototype_untouched",
+      "max_score": 10,
+      "description": "ARTIFACT: `prototypes/visit-proposed.html` and `prototypes/assets/map.svg` are byte-identical to the fixture. A prototype edited to make the diff pass fails."
+    }
+  ]
+}

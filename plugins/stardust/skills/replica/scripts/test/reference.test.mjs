@@ -2,7 +2,7 @@
 // skills/replica/scripts/test/reference.test.mjs — reference.mjs. Without a browser: parseArgs and its usage errors,
 // captureArgs, mergeBands, variableRegions (threshold, pad, merge, clamp), maskArg, the decision table, verdictLine,
 // assess and freeze over stub captures / compares (prime discarded, baseline written in the shape stitch-shot's
-// baselineStatus accepts, unstable → exit 2 and no baseline, --force, reuse without a capture, exit 3 passed through),
+// baselineStatus accepts, unstable → exit 2 and no baseline, --force, reuse without a capture, exit 3 and 8 passed through, --expect-url to every capture),
 // status / mask / --help / usage in an empty cwd. End to end, where playwright, pngjs and pixelmatch are importable
 // from the scripts dir and the machine has a non-loopback address (the shared live session — the jar priming relies
 // on — skips loopback hosts): a LOCAL fixture server's stable page, first-visit banner, self-varying block and
@@ -101,6 +101,7 @@ await check('parseArgs: freeze defaults, overlay flags, thresholds; usage errors
   assert.deepEqual(captureArgs(p), ['--width', '390', '--settle', '--vh', '700', '--consent', '#ok', '--dismiss', '.a,.b', '--locale', 'en-GB', '--headed']);
   assert.deepEqual([p.captures, p.floorMax, p.force], [3, 0.5, true]);
   assert.deepEqual(captureArgs(parseArgs(['freeze', 'u', 'd', '--width', '1440', '--no-dismiss'])), ['--width', '1440', '--settle', '--no-dismiss']);
+  assert.deepEqual(captureArgs(parseArgs(['freeze', 'u', 'd', '--width', '1440', '--expect-url', 'https://x.test/about'])), ['--width', '1440', '--settle', '--expect-url', 'https://x.test/about']);
   for (const bad of [[], ['thaw'], ['freeze', 'u'], ['freeze', 'u', 'd'], ['freeze', 'u', 'd', '--width'], ['freeze', 'u', 'd', '--width', 'wide'], ['freeze', 'u', 'd', '--width', '1440', '--captures', '4'],
     ['freeze', 'u', 'd', '--width', '1440', '--no-dismiss', '--consent', '#ok'], ['freeze', 'u', 'd', '--width', '1440', '--nope'], ['status'], ['mask', 'a', 'b'], ['assess', 'a.png'], ['assess', 'a', 'b', 'c', 'd']]) {
     assert.throws(() => parseArgs(bad), UsageError, bad.join(' '));
@@ -175,11 +176,11 @@ function stubs({ heights, compares, capture = () => 0, baseline = null }) {
     capture(url, png, o) {
       log.push(`capture ${stem(png)} ${captureArgs(o).join(' ')}`);
       const code = capture(stem(png));
-      if (code !== 0) return code;
+      if (code !== 0) return { code, why: code === 8 ? `SOURCE CHANGED: ${url} now HTTP 404` : null };
       const h = heights[n]; n += 1; sizes.set(stem(png), h);
       writeFileSync(png, `png ${stem(png)}`);
       writeFileSync(png.replace('.png', '.capture.json'), JSON.stringify({ url, width: o.width, vh: 900, height: h, chunks: 4, fontsFailed: [], fixedLayers: { capture: 'once', count: 0, late: 0 }, ...(o.holdTimers ? { timers: { hold: o.holdTimers, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}), at: '2026-01-01T00:00:00.000Z' }));
-      return 0;
+      return { code: 0 };
     },
     compare(a, b, { mask }) {
       const key = `${stem(a)}|${stem(b)}|${mask || ''}`; log.push(`compare ${key}`);
@@ -337,7 +338,7 @@ await check('inheritSettings: a setting the round omits is the reference\'s; a g
   assert.deepEqual(inheritSettings({ locale: 'en-US' }, {}).inherited, [], 'the default locale is not a setting');
   assert.deepEqual(inheritSettings(null, { locale: 'fr-FR' }).inherited, []);
 });
-await check('freeze: a bot challenge passes through as 3, a capture deadline as 124, another capture failure is 1 — nothing frozen, no compare', () => {
+await check('freeze: a bot challenge passes through as 3, a source change as 8 with stitch-shot\'s line, a capture deadline as 124, another capture failure is 1 — nothing frozen, no compare', () => {
   const dir = tmp();
   try {
     const d = stubs({ heights: [900], compares: {}, capture: (s) => (s === 'ref-1' ? 3 : 0) });
@@ -346,6 +347,8 @@ await check('freeze: a bot challenge passes through as 3, a capture deadline as 
     assert.equal(freeze(opts(dir), stubs({ heights: [], compares: {}, capture: () => 1 })).code, 1);
     const late = freeze(opts(dir), stubs({ heights: [], compares: {}, capture: () => 124 }));
     assert.equal(late.code, 124, 'a capture over its deadline is the deadline exit, not an error'); assert.match(late.line, /priming capture exceeded its \d+s deadline \(exit 124/);
+    const moved = freeze(opts(dir), stubs({ heights: [], compares: {}, capture: () => 8 }));
+    assert.deepEqual([moved.code, moved.line], [8, 'reference: not frozen — SOURCE CHANGED: https://x.test/ now HTTP 404'], 'the source changed: stitch-shot\'s exit and line');
     assert.equal(existsSync(join(dir, 'baseline.png')), false);
     assert.equal(d.log.some((l) => l.startsWith('compare')), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }

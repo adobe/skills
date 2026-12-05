@@ -34,7 +34,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HINT, deadlineHint, PASS_FORMAT, localInputs, passKey, recordedPass, repeatGroups, unitsNote, unitsState, rosterOffsets, ROSTER_OFFSETS, BROWSER_BYTES, DISK_RESERVE, PAGE_BYTES_DEFAULT, budgetPeak, captureBytes, pickSample, preflight, prunedMeasurement, sampleSignals } from '../gate-all.mjs';
+import { HINT, SOURCE_CHANGED, sourceChangedIn, deadlineHint, PASS_FORMAT, localInputs, passKey, recordedPass, repeatGroups, unitsNote, unitsState, rosterOffsets, ROSTER_OFFSETS, BROWSER_BYTES, DISK_RESERVE, PAGE_BYTES_DEFAULT, budgetPeak, captureBytes, pickSample, preflight, prunedMeasurement, sampleSignals } from '../gate-all.mjs';
 import { BATCH, CHILD_FLAGS, DELIVERED, HOLD_DEFAULT, HOLD_DEFAULT_WHY, refHold, UNSTABLE, referenceOf, wideFlagged, wideLine, wideWidth, captureRecordOf, clipArgs, contentArgs, limiter, browserBudget, maxBrowsersOf, budgetLine, dropPassedCaptures, droppedPass, fontChecksSkipped, fontFails, fontsNotLoaded, unselected, referenceIgnoreNote, REFERENCE_IGNORES, givenFlags, inheritedOpts, formatSummary, isErrorRow, LEGACY_WAIVES, overrideScope, parseArgs, passThrough, hostOrigin, migratedPathOf, recordedProbes, recordRounds, selectPages, shotFonts, staleCapture, staleReason, holdMismatch, envHold, hintOf, stitchArgs, unitArgs, verdict } from '../gate-all.mjs';
 
 // pixel-compare imports pngjs at module level (a project devDependency, absent in the plugin checkout):
@@ -283,11 +283,12 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
   cpSync(join(HERE, '../../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: the shared contracts
   const stub = (name, body) => writeFileSync(join(replica, name), `#!/usr/bin/env node\n${body}\n`);
   stub('stitch-shot.mjs', `
-    import { writeFileSync } from 'node:fs';
+    import { appendFileSync, writeFileSync } from 'node:fs';
     const url = process.argv[2]; const out = process.argv[3];
     const side = /^https:\\/\\/origin\\.example/.test(url) ? 'ORIGIN' : 'EDS';
+    if (process.env.STUB_ARGS) appendFileSync(process.env.STUB_ARGS, side + ' ' + process.argv.slice(2).join(' ') + '\\n');
     const rc = Number(process.env['STUB_STITCH_RC_' + side] || 0);
-    if (rc) { console.error('stitch-shot error: stub exit ' + rc); process.exit(rc); }
+    if (rc) { console.error('stitch-shot error: stub exit ' + rc); if (rc === 8) console.error('stitch-shot: SOURCE CHANGED: ' + url + ' now https://origin.example/elsewhere'); process.exit(rc); }
     writeFileSync(out, 'png');
     const json = out.replace(/\\.png$/i, '') + '.capture.json';
     const fonts = process.env['STUB_FONTS_NULL_' + side] ? { fontsFailed: null, fontCheck: 'failed: Execution context was destroyed' } : { fontsFailed: (process.env['STUB_FONTS_' + side] || '').split(',').filter(Boolean) };
@@ -305,6 +306,27 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
     return { status: r.status, stdout: r.stdout, stderr: r.stderr, summary: read('summary.json'), origin: read('a/origin.json'), eds: read('a/eds.json'), record: read('a/origin.capture.json'), out };
   };
   try {
+    check('runner: the source changed (origin stitch exit 8) is an error row whose reason is the instrument\'s SOURCE CHANGED line, no crawl shot in its place (exit 2)', () => {
+      mkdirSync(join(root, 'stardust/current/assets/screenshots'), { recursive: true }); writeFileSync(join(root, 'stardust/current/assets/screenshots/a.png'), 'crawl');
+      const r = runAll('moved', [], { STUB_STITCH_RC_ORIGIN: '8' });
+      rmSync(join(root, 'stardust/current/assets/screenshots/a.png'));
+      assert.equal(r.status, 2, r.stderr);
+      assert.deepEqual([r.origin.instrument, r.origin.error], ['none', 'SOURCE CHANGED: https://origin.example/a now https://origin.example/elsewhere']);
+      const row = r.summary.rows[0];
+      assert.deepEqual([row.pass, row.pct, row.error, row.reasons], [false, null, 'SOURCE CHANGED: https://origin.example/a now https://origin.example/elsewhere', ['SOURCE CHANGED: https://origin.example/a now https://origin.example/elsewhere']]);
+      assert.match(readFileSync(join(r.out, 'summary.md'), 'utf8'), /ERROR SOURCE CHANGED: https:\/\/origin\.example\/a now https:\/\/origin\.example\/elsewhere/);
+    });
+    check('runner: a page record redirected from the inventory URL gives the origin stitch --expect-url <its finalUrl>, never the eds stitch', () => {
+      const argsFile = join(root, 'args-expect.txt'); const recFile = join(root, 'stardust/current/pages/a.json');
+      mkdirSync(dirname(recFile), { recursive: true });
+      writeFileSync(recFile, JSON.stringify({ url: 'https://origin.example/a', finalUrl: 'https://origin.example/a-new' }));
+      const r = runAll('expect', [], { STUB_ARGS: argsFile });
+      rmSync(recFile);
+      assert.equal(r.status, 0, r.stderr);
+      const seen = readFileSync(argsFile, 'utf8');
+      assert.match(seen, /^ORIGIN https:\/\/origin\.example\/a .* --expect-url https:\/\/origin\.example\/a-new$/m);
+      assert.doesNotMatch(seen, /^EDS .*--expect-url/m);
+    });
     check('runner: both stitches are asked for their capture record; the metas carry fontsFailed [] and the clean row passes (exit 0)', () => {
       const r = runAll('clean', []);
       assert.equal(r.status, 0, r.stderr);
@@ -502,6 +524,7 @@ if (process.env.STUB_TIMES) appendFileSync(process.env.STUB_TIMES, JSON.stringif
 mkdirSync(dir, { recursive: true });
 for (const f of ['ref-1.png', 'ref-2.png', 'ref-diff-1-2.png', 'ref-1.capture.json']) writeFileSync(join(dir, f), 'x');
 if (url === process.env.STUB_REF_FAIL) { console.log('reference: not frozen — the capture met a bot challenge (stitch-shot exit 3)'); process.exit(3); }
+if (url === process.env.STUB_REF_MOVED) { console.log('reference: not frozen — SOURCE CHANGED: ' + url + ' now https://origin.example/elsewhere'); process.exit(8); }
 const hold = rest.includes('--hold-min') ? Number(flag('--hold-min')) : null; // the timer hold, as reference.mjs records it
 const hint = process.env.STUB_REF_HINT && !hold ? process.env.STUB_REF_HINT : null; // reference.mjs's hint: only without the hold, before its verdict line
 if (hint) console.log('hint: ' + hint);
@@ -759,6 +782,14 @@ check('CHILD_FLAGS is what each child\'s own parseArgs accepts — a flag listed
 });
 
 // ---- verdict integrity: a probe error is an error row -------------------------------------------------------------------
+check('sourceChangedIn / verdict: the instrument\'s last SOURCE CHANGED line is the error row\'s reason as it stands, never "pixel error: …"', () => {
+  assert.equal(sourceChangedIn('stitch-shot error: x\nstitch-shot: SOURCE CHANGED: https://origin.example/a now HTTP 404\n'), 'SOURCE CHANGED: https://origin.example/a now HTTP 404');
+  assert.equal(sourceChangedIn('reference: not frozen — SOURCE CHANGED: https://origin.example/a now https://origin.example/b'), 'SOURCE CHANGED: https://origin.example/a now https://origin.example/b');
+  assert.equal(sourceChangedIn('stitch-shot error: HTTP 500 at https://origin.example/a'), null); assert.equal(sourceChangedIn(undefined), null);
+  assert.ok(SOURCE_CHANGED.test('SOURCE CHANGED: https://origin.example/a now HTTP 410'));
+  assert.deepEqual(verdict({ pixel: { error: 'SOURCE CHANGED: https://origin.example/a now HTTP 410' } }).reasons, ['SOURCE CHANGED: https://origin.example/a now HTTP 410']);
+  assert.deepEqual(verdict({ pixel: { error: 'stitch exit 1' } }).reasons, ['pixel error: stitch exit 1']);
+});
 check('verdict: a unit selector error is named in the reason, with the selector and what to fix — "off 0 hidden 0 missing 0" alone said nothing', () => {
   const ok = { pixel: px(1.5, 0), clip: clip(0), content: content(0, 0) };
   const v = verdict({ ...ok, units: { verdict: { off: 0, hidden: 0, missing: 0, errors: 1 }, required: true, errors: ['.cards > li=.cards > div — no visible unit on the served side (3 / 0 DOM matches)'] } });
@@ -1532,6 +1563,12 @@ check('reference: an UNSTABLE reference is an error row — reason reference-uns
     r = gateAll(['--recapture-origin'], { ...REF, STUB_REF_FAIL: 'https://origin.example/good' });
     assert.deepEqual([r.status, rows().good.pass, existsSync(join(out, 'good/baseline.png')), existsSync(join(out, 'good/baseline.png.prev'))], [0, true, true, false], 'a re-freeze that ends without an answer (a challenge) keeps the previous reference and gates against it');
     assert.match(r.stdout + r.stderr, /re-freeze exit 3 .* the previous frozen reference is kept/);
+    r = gateAll(['--recapture-origin'], { ...REF, STUB_REF_MOVED: 'https://origin.example/good' });
+    assert.deepEqual([r.status, rows().good.error, existsSync(join(out, 'good/baseline.png')), existsSync(join(out, 'good/baseline.png.prev'))], [2, 'SOURCE CHANGED: https://origin.example/good now https://origin.example/elsewhere', false, true], 'a re-freeze that finds the source changed leaves the previous reference set aside, never back in place');
+    r = gateAll([], { ...REF, STUB_REF_MOVED: 'https://origin.example/good' });
+    assert.deepEqual([r.status, rows().good.error, shots().filter((x) => x === 'freeze https://origin.example/good').length], [2, 'SOURCE CHANGED: https://origin.example/good now https://origin.example/elsewhere', 1], 'the next run freezes again and says so again: it never gates against the set-aside reference');
+    r = gateAll([], { ...REF });
+    assert.equal(rows().good.pass, true, 'the source is back: frozen again');
     r = gateAll(['--recapture-origin'], { ...REF, STUB_REF_UNSTABLE: 'https://origin.example/good' });
     assert.equal(r.status, 2);
     assert.deepEqual([rows().good.pct, totals().error, existsSync(join(out, 'good/baseline.png'))], [null, 1, false], 'a re-freeze that finds the page unstable leaves an error row and no reference');

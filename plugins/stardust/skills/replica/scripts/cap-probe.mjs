@@ -48,6 +48,8 @@
  *                            cap-<label>.json (+ .txt), like the pixel rounds (--label default iter)
  *     --json / --out <file>  the JSON on stdout / written to <file>
  *     --timeout-ms, --ua, --consent <sel>, --dismiss <sel,…>, --headed, --locale <tag>  as measure.mjs
+ *     --expect-url <url>     compare: the page <live-url> must land on (default <live-url>, or a recorded
+ *                            redirect source's finalUrl). Capture checks each live URL against itself
  *
  * Output (capture): per URL the probe width and its derivation, one line per cap origin (kind, px,
  * via, selector, tier, share), a modules line (capped values × count, full-bleed count); then across
@@ -63,7 +65,9 @@
  *
  * Exit codes: 0 pass / measured, 2 compare FAIL, 1 a page failed to load, playwright missing or no
  * sizing model,
- * 3 bot challenge on the live side (escalate --headed), 125 usage. probePage and the pure
+ * 3 bot challenge on the live side (escalate --headed), 8 compare: the source changed (<live-url> lands on another
+ * page than --expect-url, or answers 404 / 410: `cap-probe: SOURCE CHANGED: <url> now <final URL | HTTP n>`. In
+ * capture such a URL is a page that failed to load), 125 usage. probePage and the pure
  * functions (classifyCaps, deriveProbeWidth, aggregateCaps, compareCaps, formatCapture,
  * formatCompare, parseArgs) are exported — the contract test runs them without a browser.
  * Requires playwright importable from this file's location and the master skill's browser.mjs
@@ -106,7 +110,7 @@ async function loadLiveSession() {
 const splitList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
 
 export function parseArgs(argv) {
-  const o = { urls: [], against: null, width: BASE_WIDTH, probeWidth: null, tolerance: CAP_TOLERANCE, main: null, buildMain: 'main', sizing: SIZING_FILE, writeSizing: false, slug: null, label: 'iter', json: false, out: null, timeoutMs: 30000, ua: null, consent: null, dismiss: [], headed: false, locale: null };
+  const o = { urls: [], against: null, width: BASE_WIDTH, probeWidth: null, tolerance: CAP_TOLERANCE, main: null, buildMain: 'main', sizing: SIZING_FILE, writeSizing: false, slug: null, label: 'iter', json: false, out: null, timeoutMs: 30000, ua: null, consent: null, dismiss: [], headed: false, locale: null, expectUrl: null };
   const need = (i, flag) => { if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new UsageError(`${flag} needs a value`); return argv[i + 1]; };
   const int = (v, flag) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw new UsageError(`${flag} must be a positive integer, got ${v}`); return n; };
   for (let i = 0; i < argv.length; i += 1) {
@@ -130,12 +134,14 @@ export function parseArgs(argv) {
     else if (a === '--dismiss') { o.dismiss.push(...splitList(need(i, a))); i += 1; }
     else if (a === '--headed') { o.headed = true; }
     else if (a === '--locale') { o.locale = need(i, a); i += 1; }
+    else if (a === '--expect-url') { o.expectUrl = need(i, a); i += 1; }
     else if (a.startsWith('--')) { throw new UsageError(`unknown flag ${a} (see --help)`); }
     else { o.urls.push(a); }
   }
   if (!o.urls.length) throw new UsageError('need <url> (see --help)');
   if (o.against && o.urls.length > 1) throw new UsageError('compare takes ONE live url and --against <build-url>');
   if (o.against && o.writeSizing) throw new UsageError('--write-sizing is a capture flag; compare reads --sizing');
+  if (o.expectUrl && !o.against) throw new UsageError('--expect-url is a compare flag: capture checks each live URL against itself');
   if (o.slug && !o.against) throw new UsageError('--slug records compare evidence; it needs --against');
   if (o.probeWidth && o.probeWidth <= o.width) throw new UsageError(`--probe-width must exceed the base width ${o.width}`);
   return o;
@@ -446,7 +452,7 @@ export async function probePage(page, { rootSel = null, baseWidth = BASE_WIDTH, 
   return { ...model, probeNote: note, candidates: base.candidates };
 }
 
-async function openAndProbe(browser, url, o, session, { rootSel, probeWidth }) {
+async function openAndProbe(browser, url, o, session, { rootSel, probeWidth, expectUrl = url }) {
   const { goto, newContext } = session;
   const live = isLiveHttpUrl(url);
   const viewport = { width: o.width, height: VIEWPORT_H };
@@ -457,7 +463,10 @@ async function openAndProbe(browser, url, o, session, { rootSel, probeWidth }) {
   const page = await context.newPage();
   try {
     if (live) {
-      await session.gotoLive(page, url, { waitUntil: session.defaultWaitUntil(url), timeoutMs: o.timeoutMs, settleMs: 1500, solveWindow: o.headed });
+      await session.gotoLive(page, url, { waitUntil: session.defaultWaitUntil(url), timeoutMs: o.timeoutMs, settleMs: 1500, solveWindow: o.headed, expectUrl }).catch((e) => {
+        if (session.isSourceChange(e)) Object.assign(e, { code: session.SOURCE_CHANGED_EXIT, sourceChanged: session.sourceChangedLine(e) });
+        throw e;
+      });
       const d = await session.dismissOverlays(page, { extra: [...(o.consent ? [o.consent] : []), ...o.dismiss], lateWindowMs: 6000 });
       for (const sel of [d.consent, ...d.extra, ...d.marketing].filter(Boolean)) console.error(`cap-probe: overlay dismissed via ${sel}`);
     } else {
@@ -487,8 +496,8 @@ async function main(argv) {
   try {
     if (o.against) {
       const pinned = o.probeWidth || design.probeWidth;
-      const live = await openAndProbe(browser, o.urls[0], o, session, { rootSel: o.main, probeWidth: pinned });
-      const build = await openAndProbe(browser, o.against, o, session, { rootSel: o.buildMain, probeWidth: live.probeWidth });
+      const live = await openAndProbe(browser, o.urls[0], o, session, { rootSel: o.main, probeWidth: pinned, expectUrl: o.expectUrl || o.urls[0] });
+      const build = await openAndProbe(browser, o.against, o, session, { rootSel: o.buildMain, probeWidth: live.probeWidth, expectUrl: null });
       const compare = compareCaps(live, build, o.tolerance);
       const probeNote = o.probeWidth ? 'pinned by --probe-width' : `from ${o.sizing}`;
       result = { _provenance: { ...provenance, urls: [o.urls[0], o.against], probeWidth: live.probeWidth, probeNote, tolerance: o.tolerance }, urls: [o.urls[0], o.against], probeNote, live, build, compare };
@@ -533,6 +542,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === safeRealpath(process.a
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => {
     const blocked = e.name === 'BotChallengeError';
     console.error(`cap-probe: ${blocked ? 'BLOCKED (bot challenge on the live side — escalate --headed) — ' : ''}${e.message}`);
+    if (e.sourceChanged) console.error(`cap-probe: ${e.sourceChanged}`);
     process.exitCode = blocked ? 3 : (e.code || 1);
   });
 }
