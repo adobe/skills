@@ -204,12 +204,7 @@ API: no browser, no crawl, no MCP server. The token is `FIGMA_TOKEN`
    `donor-modules.md`, `canon-source/design/` (tokens, generated front
    matter, the DESIGN prose) and `_brand-extraction.json`. Re-run after any rules change.
 5. `figma-donor.mjs stamp` — `state.json.designSource`, nothing else.
-6. After Phase 3's first mapping pass, `figma-donor.mjs templates` —
-   offline: binds each page type to the page template it fits
-   (`canon-source/templates.json`, detected from the whole file, scored
-   on the modules `reskin/mapping.json` maps it to) →
-   `reskin/template-binding.json`. Rules: `reference/templates.md`.
-7. After Phase 4, `figma-gate.mjs` checks the page against this capture
+6. After Phase 4, `figma-gate.mjs` checks the page against this capture
    (`reference/gates.md` § (d)); it reads `.work/reskin/figma/`, so
    keep it, and the rules' `weightMap` and `familyEquivalence` apply to
    the Figma side of its type ramp.
@@ -224,6 +219,21 @@ label color, `height` its painted box), a spacing record at the mobile
 frame, or a curation with its proving rule. `curate` prints a `note:`
 for each one neither mapped nor marked absent and lists them in
 `coverage.recommended`; the exit code is unchanged.
+
+Optional palette and type roles: `palette.overlay` (an image scrim,
+for `layout: overlay`), `palette.tableHeaderBg|tableStripeBg` (data
+table header and even-row fills), `palette.linkFg|linkHoverFg|focusRing`
+(inline link rest and hover colors, and the keyboard focus ring),
+`type.small` (references and footnotes the capture flags `small`),
+`type.table` (data table cell text), `layout.tableCellPadding` and
+`type.mobile.display|h2|h3|h4`
+(heading sizes under 640px). When the kit names a heading text style
+(`H2`, `Heading 3`, `Mobile/H2`), `curate` fails unless
+`type.h2`–`h4` and `type.mobile.h2`–`h4` map that style's record, are
+curated, or are marked absent with a why. A kit with a table component
+set or library component fails the same way until
+`palette.tableHeaderBg` and `palette.tableStripeBg` are settled: the
+foundation stripes delivered tables only from that token.
 
 | Figma source | Maps to | Canon-source artifact |
 |---|---|---|
@@ -245,7 +255,7 @@ strings. Flags, schemas and exit codes: `figma-donor.mjs --help`.
 `type.family` is the bare Figma family name; map it with a
 `familyEquivalence` normalization to the exact stack the renderer will
 emit (the probe compares the whole string). A design that must not reach
-git: pass `--confidential` to `capture` (sticky: `curate`, `templates` and `stamp`
+git: pass `--confidential` to `capture` (sticky: `curate` and `stamp`
 inherit it; every output and cache path must be git-ignored and
 untracked, else nothing is written; the stamp redacts the URL). Color
 names come from styles or `design.colorNames` in the
@@ -363,8 +373,9 @@ Rules:
   colon (required for every blockless kind). Blocks are derived from
   the EDS block; a Figma donor names a blockless kind in `eds.as`
   (`eds.name` for a section-style's Style value) and the reason in
-  `edsWhy`. Deploy builds every row (`vocabulary.md`);
-  `scripts/vocabulary-check.mjs` checks the project against it. A table
+  `edsWhy`. Deploy builds every row (`vocabulary.md`) before pages
+  scale; `scripts/vocabulary-check.mjs` checks the project against it
+  (a style or feature needs code tagged `stardust-module: <id>`). A table
   without the column is read from its EDS block column.
 
 - **Evidence-bound**: every module cites the donor screenshot

@@ -16,6 +16,8 @@
  *                     href) pair: an <a> whose href equals absHref and
  *                     whose text contains the captured label. A link
  *                     migrate rewrote is matched by its data-source-href.
+ *                     An in-page link (href "#id") also matches its
+ *                     target on the rendered page.
  *   (3) IMAGES      — each captured image src is present, URL-normalized
  *                     to host+path. A localized image (stream-render
  *                     --localize-images) is matched by its data-source-src.
@@ -75,7 +77,8 @@
  *                                  `images total` check compares every visible image in scope
  *                                  with the model's, so extras anywhere fail; (3b) paint stays;
  *                                  links.localize also accepts a CTA's href as deploy
- *                                  localizes it onto the --rendered origin; metadata.ignore
+ *                                  localizes it onto the --rendered origin (through
+ *                                  links.localize.redirects when declared); metadata.ignore
  *                                  keys skip their check, jsonLd "ignore" the count,
  *                                  metadata.absent keys are asserted NOT carried. The report
  *                                  gains a "Declared deltas" section (applied with counts,
@@ -315,7 +318,7 @@ const paintCheck = (label, painted) => {
 // them), the CTA hrefs' localization onto the rendered origin, and the images taken slot by slot in document order.
 const textsOf = (s) => [s.visibleText, ...s.ctas.map((c) => c.text)];
 const textDeltas = deltas ? deltasLib.applyTexts(model.sections.flatMap(textsOf), deltas) : null;
-const localize = deltas?.links.localize && /^https?:/.test(renderedUrl) ? { sourceHost: deltas.links.localize.sourceHost, renderedOrigin: new URL(renderedUrl).origin } : null;
+const localize = deltas?.links.localize && /^https?:/.test(renderedUrl) ? { sourceHost: deltas.links.localize.sourceHost, renderedOrigin: new URL(renderedUrl).origin, redirects: deltas.links.localize.redirects ?? null } : null;
 let nextImg = 0; let nextText = 0;
 for (const s of model.sections) {
   const [text, ...ctaTexts] = textDeltas ? textDeltas.texts.slice(nextText, nextText + 1 + s.ctas.length).map(squash) : textsOf(s);
@@ -323,6 +326,8 @@ for (const s of model.sections) {
   R('slot-coverage', `${s.slot} text present`, shownText.includes(text) || rendered.text.includes(text), text.slice(0, 50));
   for (const [ci, c] of s.ctas.entries()) {
     const hrefs = localize ? [c.absHref, deltasLib.normalizeHref(c.absHref, localize)] : [c.absHref];
+    // An in-page link (#id) renders as written, so it resolves on the rendered page, not the source's.
+    if (/^#/.test(c.href || '')) hrefs.push(new URL(c.href, renderedUrl).href);
     const hit = rendered.hrefs.find((h) => hrefs.includes(h.href) && h.text.includes(ctaTexts[ci]));
     R('slot-coverage', `${s.slot} CTA "${c.text.slice(0, 30)}" -> ${c.absHref.slice(0, 60)}`, !!hit);
   }
@@ -428,7 +433,7 @@ const unused = deltas ? [...textDeltas.unused, ...[...plan.ignore].filter((k) =>
 if (deltas) {
   const notes = [];
   if (deltas.images) notes.push(`Images: ${deltas.images} over the visible images in scope (as the model capture counts them): per slot, positional by cumulative count (slot s takes the next k), plus one total over every image. An image moved across a slot boundary with the document order kept, or replaced by one with the same alt, is not detected`);
-  if (deltas.links.localize) notes.push(localize ? `Links: CTA hrefs on \`${deltas.links.localize.sourceHost}\` also match as localized onto \`${localize.renderedOrigin}\`` : 'Links: localize not applied (the rendered target is not an http(s) origin)');
+  if (deltas.links.localize) notes.push(localize ? `Links: CTA hrefs on \`${deltas.links.localize.sourceHost}\` also match as localized onto \`${localize.renderedOrigin}\`${localize.redirects ? `, through ${localize.redirects.size} declared redirect(s)` : ''}` : 'Links: localize not applied (the rendered target is not an http(s) origin)');
   if (deltas.metadata.jsonLd === 'count-only') notes.push('JSON-LD: count-only (the block count is compared, not the content)');
   if (advisory) md += `\n${deltasLib.ADVISORY}: the failed checks above are reported, the exit code is 0\n`;
   md += `\n${deltasLib.reportSection(deltas, { file: args.deltas, applied, unused, ignored: ignoredKeys, notes })}`;

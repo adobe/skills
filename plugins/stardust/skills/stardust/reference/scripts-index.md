@@ -7,11 +7,11 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`
 - `deploy/da-media-upload.mjs` — rehost images/mp4: `--org --repo --scope <under media/> --dir|--manifest [--dry-run]`; exit 3 = token halt
 - `deploy/davids-model-lint.mjs` — content-model lint: `content/ | <page>.html [--json]`
-- `deploy/deploy-batch.mjs` — resumable PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; exit 3 = token halt
+- `deploy/deploy-batch.mjs` — PUT→preview→live: `--org --repo --branch --content <d> [--stardust --no-publish --token-env|--token-file]`; exit 3 = token halt
 - `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative: `--source-host <h> [--content <d> --check]`
 - `deploy/martech-scaffold.mjs` — contract → martech.js + hooks: `[--contract <json> --dry-run --force]`; exit 1 = invalid/conflict/no hook
-- `deploy/qa-gate.mjs` — decoration asserts + width cap: `<harnessURL> --schema eds-schema/<p>.json [--sizing <f>|--no-cap]`
+- `deploy/qa-gate.mjs` — decoration + width cap: `<harnessURL> --schema eds-schema/<p>.json [--join <f> --sizing <f>|--no-cap]`
 - `deploy/render-harness.mjs` — screenshot decoration: `content/<p>.html <out.png> [<block>… --ew]`
 - `deploy/sanitise.js` — non-ASCII → entities, in place: `content/<p>.html`
 - `deploy/section-schema.mjs` — section role inventory: `<protoURL> [--out <f> --profile eds|generic]`
@@ -71,15 +71,15 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `reskin/dom-equality.mjs` — content gate — `--source --rendered --report`
 - `reskin/donor-probe.mjs` — adoption gate — `--tokens <f> --rendered <u|f>`
 - `reskin/foundation-css.mjs` — base CSS — `[--check]`
-- `reskin/figma-donor.mjs` — Figma donor — `capture <u> | curate | templates | stamp`; 3 = blocked
-- `reskin/figma-gate.mjs` — Figma gate — `boxes | all | page | type-css --page <s>`; 124 = none
+- `reskin/figma-donor.mjs` — Figma donor — `capture <u> | curate | stamp`; 3 = blocked
+- `reskin/figma-gate.mjs` — Figma gate — `boxes | all | type-css --page <s>`; 124 = none
 - `reskin/page-sanity.mjs` — sanity gate — `--source --rendered`
 - `reskin/reskin-ledger.mjs` — gate ledger — `record <s> | eyeball | residual | show`
-- `reskin/reskin-preflight.mjs` — ready? 0 = yes — `[--json]`
+- `reskin/reskin-preflight.mjs` — readiness — `[--json --publish]`
 - `reskin/slot-coverage.mjs` — slot gate — `--model <f> --rendered <u|f>`
 - `reskin/source-normalize.mjs` — normalize — no flags
 - `reskin/stream-render.mjs` — renderer — `<s> | --check | --deploy-map`
-- `reskin/vocabulary-check.mjs` — vocabulary — `[--modules <f> --json]`
+- `reskin/vocabulary-check.mjs` — vocabulary — `[--modules <f> --render <u>... --json <o>]`
 - `rollout/assemble.mjs` — sitemap, robots, manifest; served-sitemap check: `[--canon <dir> --verify-origin <origin>]`
 - `rollout/autofix-aem.mjs` — fix findings in the project: `--project <root> [--dry-run]`
 - `rollout/blocks.mjs` — block dedup ledger: `[--out <dir>]`

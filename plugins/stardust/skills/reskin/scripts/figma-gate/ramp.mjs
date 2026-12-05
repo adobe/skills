@@ -157,7 +157,7 @@ const STALLED = /stalled decoration:/;
 // never a ramp failure. Properties Figma gives no value for are listed as UNASSERTED results; they do
 // not fail the ramp. A fontFamily whose declared first family matches Figma's but that the page does not serve (no loaded
 // face of it for the element's weight and style, not installed: donor-probe's served check) is an UNSERVED result,
-// "declared <family>, served fallback": no PASS and no FAIL, the residual class font.unserved. Every result carries root, the checks root its entry was measured against (null for a :root entry).
+// "declared <family>, served fallback": a blocking font.unserved result. Each result names its checks root, or null for :root.
 // On a preview target the probe settles the page's EDS decoration (--wait-eds); a probe that stalls on the decoration is
 // no verdict (code 124), a bot challenge code 3. The probe runs as an async child, so a server in this process
 // can answer it.
@@ -222,7 +222,7 @@ export async function runRamp({ target, join: joined, checks, boxes, tokens, rul
 
   results.push(...unasserted);
   const literals = tokenLiterals(await pageSource(target.url), rootEntries);
-  const result = { pass: results.every((x) => x.status !== 'FAIL'), results, perWidth, literals };
+  const result = { pass: results.every((x) => x.status === 'PASS' || x.status === 'UNASSERTED'), results, perWidth, literals };
   writeFileSync(join(out, 'ramp.json'), `${JSON.stringify({ url: target.url, regime: target.regime, checksStamp: stampsOf(checks), ...result }, null, 2)}\n`);
   return result;
 }

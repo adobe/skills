@@ -42,8 +42,8 @@ page type, a donor-sourced canon, and a ledger; `migrate`, `deploy` and
    the default `--proto-dir`; no `--proto-dir` / `--current` override.
 7. Sibling gate per migrated page (§ Sibling gate) →
    `reskin-ledger.mjs record <slug> --stage migrated`.
-8. `deploy` / `rollout`, unchanged; `rollout` over the whole migrated site
-   (§ Full inventory) re-checks the predicate.
+8. Run `reskin-preflight.mjs --publish` to identify holds. Deploy/rollout
+   only eligible pages (§ Sibling gate); keep held pages in the full inventory.
 
 ## The predicate (`flow: reskin`)
 
@@ -82,11 +82,12 @@ record drift, active direction, dynamics dispositions, canon skeleton per
 mapped module, approval honesty). A failing predicate blocks the type in
 `migrate` (sibling tier) and `rollout`; hands-off is not a bypass.
 
-Coverage of the deployed leg is a warning, not yet a condition: per type,
-`deployed-coverage` warns when fewer than max(2, ⌈10 %⌉) of its `migrated`
+Coverage of the deployed leg: per type, `deployed-coverage` warns when fewer
+than max(2, ⌈10 %⌉) of its `migrated`
 pages (all of them when it has fewer than 2) carry preview evidence in the
-ledger (`pages.<slug>.gates.deployed`, regime `preview`) — one gated
-archetype does not show the blocks hold across the type. It names the count
+ledger (`pages.<slug>.gates.deployed` or `migratedGates.deployed`, regime
+`preview`) — one gated archetype does not show the blocks hold across the
+type; with `--publish` it fails. It names the count
 and the pages to run the leg on (`deployed-leg.md`, then `reskin-ledger.mjs
 record <slug>`).
 
@@ -156,13 +157,37 @@ sibling tier.
 
 The archetype gate proves the prototype; migrate re-renders siblings from the
 canon, so each migrated page is gated again on migrate's output — the same
-gates against the source URL (page-sanity included; a Figma donor adds
-`figma-gate.mjs page`, `reference/templates.md`), reports in
+gates against the source URL (page-sanity included), reports in
 `stardust/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe,page-sanity}.md`
 — and recorded with `reskin-ledger.mjs record <slug> --stage migrated`
 (`pages[slug].migratedStatus`, `handoff.<type>.siblings`). Preflight warns
-(`sibling-gates`) on migrated pages without a passing one; rollout does not
-publish them.
+(`sibling-gates`) on migrated pages without a passing one.
+
+**Publish rule** (`reskinPublishable`, `skills/stardust/scripts/lib/publish.mjs`):
+a migrated page publishes only when its own `migratedStatus` is `gated` AND its
+type's archetype is `gated`. A failing sibling is fixed and re-gated, not
+waived: each `record --stage migrated` after the first is a fix round; after
+5 (`MIGRATED_FIX_ROUNDS`) still failing, or a fix round that left the failures
+unchanged, the page is `held` (`migratedHeld`, exit 3) and stays unpublished,
+the owner's. No residual waives a sibling check. Figma reskins require passing
+local and deployed archetype evidence for the same design version, and each
+page (archetype or sibling) needs its own preview evidence:
+`pages.<slug>.migratedPreview` with verdict `PASS` and the current EDS
+`codeStamp`. After each upload, `deploy-batch` runs deployed sanity on that
+page's own preview and records the result in the ledger, under the ledger lock,
+with or without `--no-publish`. That way a preview-only run produces the evidence
+that rollout's later `deployed` row needs. A `FAIL` counts as a fix round, like
+`record --stage migrated`; the same failure twice holds the page. A check that
+cannot finish, or whose code or content changes during the check, records
+nothing and keeps the page unpublished. A code change makes the evidence stale:
+deploy the page again. Repair loop: fix the page → `record --stage migrated`
+(clears the old preview evidence) → deploy again, which measures it again. Enforced by `reskin-preflight.mjs --publish` (FAIL `sibling-gates`;
+held pages WARN), `update-coverage.mjs` (refuses `--status deployed|verified`;
+`--gate` does not move such pages to deployed), `done-check.mjs`
+(`sibling_gates_failing`) and `deploy-batch.mjs` (previews, never publishes;
+`HELD`, exit 1). Holding never unpublishes: when an earlier run published the
+page, `HELD` says that copy is still live, and unpublishing it is the owner's
+decision, asked every time.
 
 When `state.json` `site.deployUrl` is set, `migrate` rewrites the page's
 `canonical` and `og:url` to the deploy host, so the source's values no longer

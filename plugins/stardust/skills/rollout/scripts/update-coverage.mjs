@@ -43,6 +43,12 @@
  *   `inventory.mjs` keeps these rows on a re-run (the origin marker identifies them; status untouched)
  *   until the migrated tree holds a file for the slug or a migrated page owns the path — the line runs once.
  *
+ * Reskin publish rule: when the stardust dir's state.json (the parent of --out) has flow "reskin", a page is
+ *   recorded deployed / verified only when contracts.mjs reskinPublishable passes it — its own sibling gate gated
+ *   (ledger migratedStatus) AND its type's archetype gated — else exit 1, the row unchanged; --gate never moves
+ *   such a page to deployed (flip-back or --pin) and names it. Fails closed: an unreadable state.json refuses, and
+ *   under reskin a missing ledger does. No state.json, another flow, or a slug that is not a state page: no rule.
+ *
  * Re-derives templates.json + rollout.json roll-ups after every write.
  *
  * Safe under a fan-out: the whole read-modify-write (pages or blocks, then the roll-ups) runs
@@ -55,10 +61,10 @@
  * coverage/blocks.json (block form), then coverage/templates.json and rollout.json when
  * they exist. One result line on stdout. Exit 0 ok, 2 usage, 1 missing ledger / refused row.
  */
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict, gateFailureIsCaptureErrorOnly } from './lib.mjs';
-import { readFileSync } from 'node:fs';
+import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict, gateFailureIsCaptureErrorOnly, reskinPublishable, reskinCodeStamp } from './lib.mjs';
+import { existsSync, readFileSync } from 'node:fs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -99,6 +105,25 @@ function reRoll() {
   if (tDoc) { rollupTemplates(tDoc, pages); tDoc.generatedAt = now; writeJSON(templatesPath, tDoc); }
   if (config) { rollupConfig(config, pages, blocksDoc && blocksDoc.blocks, now); writeJSON(configPath, config); }
 }
+
+// Reskin publish rule (contracts.mjs reskinPublishable): under the stardust dir's state.json (the parent of --out) flow
+// "reskin", a page is recorded deployed / verified only when its own sibling gate and its type's archetype are gated.
+// Fails closed: an unreadable state.json refuses, and under reskin a missing ledger does. No state.json: not a reskin run.
+// Under a Figma donor the rule also compares preview evidence with the current EDS code stamp; no stamp refuses.
+const publishBlock = await (async () => {
+  const statePath = join(dirname(OUT), 'state.json');
+  if (!existsSync(statePath)) return () => null;
+  const state = readJSON(statePath);
+  if (!state) return () => `${statePath} is unreadable`;
+  if (state.flow !== 'reskin') return () => null;
+  const ledger = readJSON(join(dirname(OUT), 'reskin', 'ledger.json'));
+  let codeStamp;
+  try { codeStamp = await reskinCodeStamp(state, dirname(OUT)); } catch (e) {
+    const why = `the EDS code stamp can't be computed (${String(e.message).split('\n')[0]})`;
+    return () => why;
+  }
+  return (slug) => { const r = reskinPublishable(ledger, state, slug, { codeStamp }); return r.ok ? null : r.reason; };
+})();
 
 // --- New row (a page built outside the migrated tree) ---------------------------
 // The origin marker lives in source.migratedHtml (`<origin>:<slug>`) — a real migrated file is a
@@ -205,7 +230,8 @@ if (gateFile) {
   if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs first.`); process.exit(1); }
   const PIN = process.argv.includes('--pin');
   const eds = (table._provenance && table._provenance.eds) || null;
-  let matched = 0; let flipped = 0; const pinned = [];
+  let matched = 0; let flipped = 0; const pinned = []; const unpublishable = [];
+  const mayDeploy = (p) => { const why = publishBlock(p.slug); if (why) unpublishable.push(`${p.slug}: ${why}`); return !why; };
   for (const r of table.rows) {
     const p = (doc.pages || []).find((x) => x.slug === r.slug || (r.path && x.path === r.path));
     if (!p) continue;
@@ -223,10 +249,10 @@ if (gateFile) {
       ? { ...prev, error: r.error, table: gateFile, at: now }
       : { pass, pct: r.pct, heightDelta: r.heightDelta, clipped: r.clipped ?? null, content: r.content || null, reasons: r.reasons || [], override: r.override ? r.override.verdict : null, ...(pass === null ? { error: r.error } : {}), table: gateFile, at: now };
     if (pass === false && ['deployed', 'verified'].includes(p.delivery.status)) { p.delivery.status = 'failed'; p.delivery.error = `gate: ${(r.reasons || []).join('; ') || 'FAIL'}`; flipped += 1; }
-    else if (p.delivery.status === 'failed' && (pass === true ? /^gate: /.test(p.delivery.error || '') : pass === null && gateFailureIsCaptureErrorOnly(p.delivery.error))) { p.delivery.status = 'deployed'; p.delivery.error = null; flipped += 1; }
+    else if (p.delivery.status === 'failed' && (pass === true ? /^gate: /.test(p.delivery.error || '') : pass === null && gateFailureIsCaptureErrorOnly(p.delivery.error)) && mayDeploy(p)) { p.delivery.status = 'deployed'; p.delivery.error = null; flipped += 1; }
     if (PIN && pass) {
       p.delivery.pinned = { by: 'first-page', table: gateFile, at: now };
-      if (['pending', 'content-pending', 'stale'].includes(p.delivery.status)) {
+      if (['pending', 'content-pending', 'stale'].includes(p.delivery.status) && mayDeploy(p)) {
         p.delivery.status = 'deployed'; p.delivery.deployedAt = now; p.delivery.error = null; flipped += 1;
         if (eds && (r.path || p.path)) p.delivery.deployedUrl = `${eds.replace(/\/$/, '')}${r.path || p.path}`;
       }
@@ -236,7 +262,7 @@ if (gateFile) {
   doc.generatedAt = now;
   writeJSON(pagesPath, doc);
   reRoll();
-  console.log(`gate ${gateFile} → ${matched} of ${table.rows.length} rows matched, ${flipped} status flip(s)${PIN ? `, pinned ${pinned.length}: ${pinned.join(', ') || '-'}` : ''}`);
+  console.log(`gate ${gateFile} → ${matched} of ${table.rows.length} rows matched, ${flipped} status flip(s)${PIN ? `, pinned ${pinned.length}: ${pinned.join(', ') || '-'}` : ''}${unpublishable.length ? `, not moved to deployed (reskin publish rule) — ${unpublishable.join('; ')}` : ''}`);
   process.exit(0);
 }
 
@@ -252,6 +278,11 @@ const doc = readJSON(pagesPath);
 if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs first.`); process.exit(1); }
 const page = (doc.pages || []).find((p) => p.slug === slug);
 if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exit(1); }
+const blocked = ['deployed', 'verified'].includes(status) ? publishBlock(slug) : null;
+if (blocked) {
+  console.error(`rollout: ${slug} not recorded ${status} — not publishable: ${blocked}. Fix and re-gate it (reskin-ledger.mjs record ${slug} --stage migrated) or record it failed; reskin-preflight.mjs --publish lists every such page.`);
+  process.exit(1);
+}
 
 const url = arg('url', null);
 page.delivery = page.delivery || {};

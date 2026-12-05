@@ -51,6 +51,17 @@ if (playwrightOk) {
     assert.ok(!r.model.visibleTextNormalized.includes('@context'));
   });
 
+  await check('small print: a paragraph or list item set clearly below the body copy size carries small; body copy does not', () => {
+    const r = capture('small-print', page('<main><section><h2>COPD</h2><p>Body copy that runs long enough to be the page size.</p><p>More body copy.</p></section><section><h2>References</h2><p style="font-size:12px">Abbreviations: x</p><ul><li style="font-size:12px">Ref one</li></ul><p style="font-size:15px">Near body size</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered);
+    const by = (t) => nodes.find((n) => n.text === t);
+    assert.equal(by('Abbreviations: x').small, true);
+    assert.equal(by('Ref one').small, true);
+    assert.equal(by('More body copy.').small, undefined);
+    assert.equal(by('Near body size').small, undefined, 'a size within 10% of the body copy is body copy');
+  });
+
   await check('a script beside a single wrapper does not stop the descent into it: the wrapper\'s sections are the slots', () => {
     const r = capture('ld-beside-wrapper', page(`<main><div class="wrap">${SECTIONS}</div><script type="application/ld+json">${LD_PAGE}</script></main>`));
     assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -151,6 +162,19 @@ if (playwrightOk) {
     assert.equal(menu.behaviour, undefined);
   });
 
+  await check('behaviour: tabs whose inactive panels are hidden are captured whole, every panel a stream range, and closed again after', () => {
+    const tab = (n, on) => `<li role="tab" aria-selected="${on}" aria-controls="tp${n}">Area ${n}</li>`;
+    const panel = (n, on) => `<div id="tp${n}" role="tabpanel" class="${on ? '' : 'off'}"><h4>Product ${n}</h4><p>Use ${n}</p></div>`;
+    const r = capture('hidden-tabs', page('<style>.off{display:none}</style><main><section><h2>Intro</h2><p>Copy</p></section><section><h2>Products</h2>'
+      + `<ol role="tablist">${tab(1, true)}${tab(2, false)}${tab(3, false)}</ol>${panel(1, true)}${panel(2, false)}${panel(3, false)}</section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[1];
+    assert.match(s.visibleText, /Product 2 Use 2 Product 3 Use 3/);
+    assert.deepEqual(s.behaviour.tabs.panels.map((p) => p && s.ordered.slice(...p).map((n) => n.text)), [['Product 1', 'Use 1'], ['Product 2', 'Use 2'], ['Product 3', 'Use 3']]);
+    assert.equal(s.behaviour.tabs.columns, 1);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Product 2/, 'the panels close again after the capture');
+  });
+
   await check('header tiers: each list item names its list and the list\'s page box', () => {
     const r = capture('tiers', page('<header style="margin:0"><ul style="margin:0;height:30px"><li><a href="/p">Patients</a></li><li><a href="/h">HCPs</a></li></ul>'
       + '<div style="display:flex"><a href="/"><img alt="Logo" width="80" height="40" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'8\' height=\'4\'/%3E"></a>'
@@ -170,6 +194,91 @@ if (playwrightOk) {
     assert.deepEqual(r.model.embeds.map((e) => `${e.slot} ${e.kind} ${e.key}`), ['s01 iframe youtube:dQw4w9WgXcQ', 's01 player wistia:abc123def4', 's02 video url:cdn.example.com/v/intro.mp4']);
     assert.deepEqual(r.model.altFlags.map((f) => `${f.slot} ${f.alt} ${f.reason}`), ['s02 icon generic', 's02 IMG_1234.jpg file-name']);
     assert.match(r.stdout, /alt flag \(generic\): s02 "icon"/);
+  });
+
+  await check('inline marks and line breaks: a text run inside <b>, <sup> or <em> names its marks, a run after a <br> carries br, and a paragraph that is all bold keeps its marked child', () => {
+    const r = capture('marks', page('<main><section><h2>Marks</h2><p>Fig. 2.10<sup>6</sup> and <b><span>bold</span></b> and <em>it</em></p><p><b>History</b></p><p>Line one<br>Line two</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [p1, p2, p3] = r.model.sections.flatMap((s) => s.ordered).filter((n) => n.kind === 'paragraph');
+    assert.deepEqual(p1.children.map((c) => [c.text, c.marks || []]), [['Fig. 2.10', []], ['6', ['sup']], ['and', []], ['bold', ['strong']], ['and', []], ['it', ['em']]]);
+    assert.deepEqual(p2.children.map((c) => [c.text, c.marks]), [['History', ['strong']]]);
+    assert.deepEqual(p3.children.map((c) => [c.text, !!c.br]), [['Line one', false], ['Line two', true]]);
+  });
+
+  await check('a data table: each node in a cell names its table, row, column and whether the cell is a header', () => {
+    const r = capture('table', page('<main><section><h2>Grades</h2><table border="1"><tr><th>Grade</th><td><p>FEV1</p></td></tr><tr><td><p>1</p></td><td>&ge; 80%</td></tr></table><p>After</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered);
+    const cells = nodes.filter((n) => n.cell).map((n) => [n.text, n.cell.table, n.cell.row, n.cell.col, !!n.cell.header]);
+    assert.deepEqual(cells, [['Grade', 0, 0, 0, true], ['FEV1', 0, 0, 1, false], ['1', 0, 1, 0, false], ['≥ 80%', 0, 1, 1, false]]);
+    assert.ok(!nodes.find((n) => n.text === 'After').cell, 'text after the table is not a cell');
+  });
+
+  await check('a table cell names its share of the table width, in percent', () => {
+    const r = capture('table-w', page('<main><section><h2>Grades</h2><table border="1" width="100%"><tr><td width="25%"><p>Grade</p></td><td width="75%"><p>FEV1 of the predicted value</p></td></tr><tr><td><p>1</p></td><td><p>Mild</p></td></tr></table></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const w = r.model.sections.flatMap((s) => s.ordered).filter((n) => n.cell).map((n) => n.cell.w);
+    assert.deepEqual(w, [25, 75, 25, 75]);
+  });
+
+  await check('a table with spans: col is the grid column under a colspan or rowspan, and the spans are recorded', () => {
+    const r = capture('table-span', page('<main><section><h2>Grades</h2><table border="1"><tr><th colspan="2">Grade</th><th>Note</th></tr><tr><td rowspan="2">A</td><td>B</td><td>C</td></tr><tr><td>D</td><td>E</td></tr></table></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const cells = r.model.sections.flatMap((s) => s.ordered).filter((n) => n.cell).map((n) => [n.text, n.cell.row, n.cell.col, n.cell.colspan, n.cell.rowspan]);
+    assert.deepEqual(cells, [['Grade', 0, 0, 2, undefined], ['Note', 0, 2, undefined, undefined], ['A', 1, 0, undefined, 2], ['B', 1, 1, undefined, undefined], ['C', 1, 2, undefined, undefined], ['D', 2, 1, undefined, undefined], ['E', 2, 2, undefined, undefined]]);
+  });
+
+  await check('an in-page link target: the first node at its element carries anchor, once', () => {
+    const r = capture('anchor', page('<main><section><h2>Help</h2><p><a href="#faq">FAQ</a></p></section><section id="faq"><h2>Questions</h2><p>Answer</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered).flatMap(function flat(n) { return [n, ...(n.children || []).flatMap(flat)]; });
+    assert.deepEqual(nodes.filter((n) => n.anchor).map((n) => [n.text, n.anchor]), [['Questions', 'faq']]);
+  });
+
+  await check('small print: body size counts list text too, so 16px list body beside one large intro is not small', () => {
+    const items = Array.from({ length: 6 }, (_, i) => `<li>Body list item ${i} with enough words to weigh in on the body size.</li>`).join('');
+    const r = capture('small-li', page(`<main><section><h2>COPD</h2><p style="font-size:24px">A large intro paragraph that is the only p on the page.</p><ul style="font-size:16px">${items}</ul><p style="font-size:12px">Ref one</p></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered).flatMap(function flat(n) { return [n, ...(n.children || []).flatMap(flat)]; });
+    assert.ok(nodes.filter((n) => /^Body list item/.test(n.text)).every((n) => !n.small), 'list body is not small');
+    assert.equal(nodes.find((n) => n.text === 'Ref one').small, true);
+  });
+
+  await check('an image beside its text names the side it sits on; an image above its text names none', () => {
+    const pic = '<img width="400" height="300" alt="Lungs" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E">';
+    const row = (dir) => `<section><h2>Teaser</h2><div style="display:flex;flex-direction:${dir};gap:40px;width:1000px">${pic}<div><p>Text beside the image</p></div></div></section>`;
+    const r = capture('side', page(`<main>${row('row')}${row('row-reverse')}<section><h2>Card</h2><div style="width:400px">${pic}<p>Text below the image</p></div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image').side), ['left', 'right', null]);
+    assert.equal(r.model.sections[2].parts, undefined, 'no image beside its text, no parts');
+  });
+
+  await check('a slot holding one image-and-text component among full-width ones records parts: the component is the media part, the rest flow', () => {
+    const pic = '<img width="400" height="300" alt="Symptoms" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E">';
+    const r = capture('parts', page(`<main><section><h2>Breast cancer</h2><p>Intro copy</p>
+      <div class="teaser" style="display:flex;gap:40px;width:1000px"><div><h4>Symptoms</h4><p>Lumps and changes</p></div>${pic}</div>
+      <p>Spread to other organs</p><h3>Risk factors</h3><p>Age and genes</p></section></main>`), ['--scope', 'section!']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [s] = r.model.sections;
+    assert.equal(s.partInfo, undefined, 'the raw component map stays in the browser');
+    assert.deepEqual(s.parts.map((p) => [p.kind, s.ordered.slice(...p.range).map((n) => n.text || n.alt)]), [
+      ['flow', ['Breast cancer', 'Intro copy']], ['media', ['Symptoms', 'Lumps and changes', 'Symptoms']], ['flow', ['Spread to other organs', 'Risk factors', 'Age and genes']],
+    ]);
+  });
+
+  await check('a slot whose every heading and paragraph is centered names align center; one left-aligned paragraph names none', () => {
+    const r = capture('align', page('<main><section style="text-align:center"><h2>Centered</h2><p>Copy</p><a href="#a">Go</a></section><section><h2 style="text-align:center">Mixed</h2><p>Left copy</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.align ?? null), ['center', null]);
+  });
+
+  await check('text over an image names its backdrop (bare, or panel when a box between them paints), whether the image bleeds, and its height; text below names none', () => {
+    const src = 'data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E';
+    const over = (w, h, inner) => `<section><div style="position:relative;width:${w};height:${h}px"><img alt="Band" src="${src}" style="display:block;width:100%;height:${h}px"><div style="position:absolute;inset:0;padding:40px">${inner}</div></div></section>`;
+    const r = capture('over', page(`<style>body{margin:0}</style><main>${over('600px', 300, '<h2>Bare</h2><a href="#c" style="background:#d0006f;padding:10px 20px;border-radius:4px">Contact</a>')}${over('600px', 300, '<div style="background:#fff;padding:20px"><h2>Panel</h2></div>')}${over('100%', 200, '<h2>Wide</h2>')}<section><h2>Card</h2><div style="width:400px"><img alt="Card" width="400" height="300" src="${src}"><p>Text below the image</p></div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const facts = r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image')).map((n) => [n.backdrop ?? null, n.bleed ?? null, n.height ?? null]);
+    assert.deepEqual(facts, [['bare', false, 300], ['panel', false, 300], ['bare', true, 200], [null, null, null]]);
   });
 }
 

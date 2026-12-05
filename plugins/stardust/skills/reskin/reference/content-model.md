@@ -128,7 +128,10 @@ Within a slot:
 Composite slots (one wrapper holding e.g. News *and* Events) are
 split at mapping time, not capture time — the brief addresses
 sub-units of a slot explicitly (`reference/mapping-brief.md`
-§ Slot splitting).
+§ Slot splitting). When a slot of several components holds an image
+beside its text, `sections[].parts` (`[{kind: flow | media,
+range: [start, end)}]` over `ordered`) marks the component pair as a
+`media` part and the full-width rest as `flow`; absent otherwise.
 
 ## The ordered stream
 
@@ -174,6 +177,12 @@ Node shape:
   tokens, never flattened to plain text and never dropped.
 - `display` — the computed display value, so the renderer knows an
   inline `li` run from a block list without guessing.
+- `small` — `true` on a paragraph or list item set below 90% of the
+  body copy size (the font size that sets the most visible text in
+  the scopes, headings excluded, whatever element holds it):
+  references, abbreviations, footnotes. The
+  renderer adds a `small` class, sized by `type.small` when the donor
+  has it.
 - `lineClamp` / `clampGroup` — present when the source clamps the
   node's text: its element (or the transparent wrapper it sits in) has
   a computed `-webkit-line-clamp` on a vertical `-webkit-box` (Chrome
@@ -185,10 +194,34 @@ Node shape:
   `<div class="clamp" style="-webkit-line-clamp: N">`: the text stays
   whole in the DOM (and in `innerText`, so the byte gate is unchanged),
   only its painting is clamped, as in the source.
+- `anchor` — the id of an in-page link target (some `a[href="#id"]`
+  on the page points at it) at or before this node. The renderer puts
+  it on the node's element, so a `#id` link, emitted as written,
+  lands on the rendered page and not the source.
 - `children` — present when the node contains structure of its own:
   a hero `<a>` wrapping its `<h2>` is a `cta` node with a `heading`
   child; a news `<h3>` wrapping its link is the reverse. Pure-text
-  leaves have no `children`.
+  leaves have no `children`, unless their one run carries `marks`.
+- `marks` (a text run inside `b`/`strong`, `i`/`em`, `sup`, `sub`:
+  any of `strong em sup sub`), `br` (the node follows a `<br>`),
+  `cell` (`{table, row, col, colspan?, rowspan?, header?, w?}` in a
+  data table's `td`/`th`; `col` is the grid column, a span from a cell
+  to the left or above counted; `colspan`/`rowspan` only when over 1;
+  `w` its width in % of the table)
+  and `side` (an image's place beside the text level with it: `left`,
+  `right`, or `null` when text sits over, under or nowhere level).
+  The renderer rebuilds the emphasis, line breaks and table from them,
+  and `split` puts the image on its `side`.
+- `backdrop`, `bleed`, `height` — on an image with text over it:
+  `backdrop` is `bare` when the text sits straight on the image, or
+  `panel` when a box between them paints a background; `bleed` is
+  whether the image spans the viewport; `height` is its rendered px.
+  `checkMapping` refuses `media-band` without `overlay` over a bare
+  backdrop, and a band image with `bleed: false` renders inside the
+  panel at `height` (min-width 900px), not full-bleed.
+- Section `align: "center"` — every heading, paragraph and list item
+  of the slot is centred in the source; the renderer adds
+  `align-center` (centred text, a narrow panel centred).
 - `sep` — the separator between this node's text and the previous
   text in the same parent, after whitespace normalization: `' '`
   (separated) or `''` (**tight join** — the source renders them

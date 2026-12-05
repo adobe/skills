@@ -29,15 +29,18 @@
  *     "blocks": { "M2": "<eds block name>" },   (optional; read by --deploy-map only, default the module's
  *                                                donor-modules.md EDS block (deploy Step 2), else the id lower-cased)
  *     "pages": { "<slug>": { "template": "<archetype slug>",
- *       "slots": { "s01": { "module": "M2", "layout": "stack|grid-2|media-band|split|cards (space-separated)",
+ *       "slots": { "s01": { "module": "M2", "layout": "stack|grid-2|media-band|overlay|split|cards (space-separated)",
  *         "width": "narrow|wide", "tone": "dark|light|accent", "columns": 3,
  *         "heading": "display|h2|h3|h4", "inset": "80px", "split": "531px 1fr" } } } } }
  *   chrome.navAlign: where a branded header row (logo + menu list) puts its menu between the logo and the
  *   actions; an override of the donor's layout.navAlign (a Figma donor's curate measures it), default end.
  *   layout stack: the stream in order; grid-2: form fields two-up; media-band: the slot's first image as a
- *   cover backdrop behind a panel; split: the first image beside the text; cards: the stream's repeating
+ *   cover backdrop behind a panel; overlay (with media-band): palette.overlay as a scrim over the whole
+ *   image and the text on it in palette.darkBandFg, no panel box (required when the capture's image backdrop is bare); a band
+ *   image the capture marks bleed false sits inside the panel at its captured height; split: the first image beside the text, top-aligned, a closing
+ *   button level with the image bottom, the image first on mobile; cards: the stream's repeating
  *   run (findRepeat — same node-kind sequence back to back, e.g. image+h3+p per team member) as a grid of
- *   cards, `columns` wide (default 3 when the count divides by 3, else 2), intro above and tail below.
+ *   cards, `columns` wide (default 3 for one card or a count that divides by 3, else 2), intro above and tail below.
  *   tone paints the panel from palette.darkBandBg/Fg, lightBandBg or accent. Content-driven, never per
  *   site: 3+ consecutive images render as one logo row; h2–h4 take type.h2–h4 sizes when the donor has
  *   them; a slot's leading heading in the h2 role (an h2 with no heading option, or heading: h2) sits on an
@@ -70,13 +73,16 @@
  *   node stream-render.mjs --check [<slug>…] [--dir stardust] [--mapping <f>] [--model-dir <d>]
  *     validates mapping.json (reference/mapping-json.md): unknown keys, values outside the enums above,
  *     slot ids the page's content model lacks, requested slugs without a pages entry — one problem per
- *     line on stdout, nothing rendered or written; exit 0 valid, 1 problems, 2 setup error.
+ *     line on stdout, nothing rendered or written; exit 0 valid, 1 problems, 2 setup error. Warnings
+ *     (mappingWarnings: a card the slot does not lay out as cards) go to stderr and never fail it.
  *   node stream-render.mjs <slug> --deploy-map [--dir stardust] [--mapping <f>] [--model-dir <d>]
  *     prints deploy's block-roundtrip arguments for the page (the deployed leg, reference/deployed-leg.md):
  *     `--map '<block>=section[data-slot="sNN"],…'`, one per block, instances in page order. The block is
  *     mapping.json blocks.<module id> when set, else the module's EDS block in donor-modules.md (deploy
  *     Step 2, figma/eds-map.mjs), else the module id lower-cased; slots with no module, and slots whose
  *     module is default content, are listed on stderr. Nothing rendered or written.
+ *   A render or --deploy-map whose page --check fails is refused: its problems on stderr, exit 1, nothing
+ *   printed or written; other pages' problems do not block it.
  *
  * Reads:  <dir>/reskin/content-model/<slug>/content-model.json, <dir>/reskin/donor-tokens.json,
  *         the mapping, the chrome model when mapped.
@@ -85,7 +91,8 @@
  * Writes: --out (parent dirs created); with --localize-images also <dir>/prototypes/assets/img/** and
  *         <out dir>/assets/img/**;
  *         with --register <dir>/state.json.
- * Exit:   0 rendered, 1 render error (unknown node kind, label round-trip), 2 setup error.
+ * Exit:   0 rendered, 1 render error (unknown node kind, label round-trip) or a --check problem for the
+ *         page, 2 setup error.
  */
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -120,17 +127,20 @@ Render one page from <dir>/reskin/content-model/<slug>/content-model.json with t
                        mapped modules (mapping.json blocks.<module>, else the module's EDS block in
                        <dir>/reskin/donor-modules.md — deploy Step 2 — else the module id lower-cased), its
                        section[data-slot] instances in page order; a module that is default content gets no
-                       block (listed on stderr); nothing rendered or written
+                       block (listed on stderr); nothing rendered or written; refused (exit 1) when --check
+                       fails for <slug>
   --check              validate mapping.json only (unknown keys, bad values, slots missing from the
                        content model, requested <slug>s without a page entry): one problem per line on
-                       stdout; renders and writes nothing. Exit 0 valid, 1 problems, 2 setup error.
-Exit 0 rendered, 1 render error, 2 setup error.`;
+                       stdout; warnings (a card not laid out as cards) on stderr, never failing; renders
+                       and writes nothing. Exit 0 valid, 1 problems, 2 setup error.
+Exit 0 rendered, 1 render error or a --check problem for <slug> (on stderr; nothing written), 2 setup error.`;
 
 class SetupError extends Error {}
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unesc = (s) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-const url = (n) => esc(n.absHref || n.href);
+// An in-page link (#…) stays on the page: its absHref would point back at the source.
+const url = (n) => esc(/^#/.test(n.href || '') ? n.href : n.absHref || n.href);
 const SKIP = new Set(['donor', 'curatedFrom', 'note', 'nodeRefs', 'coverage', 'motifs', '_provenance', 'familyNote']);
 
 // Every string leaf of the donor sheet becomes a path-named CSS custom property (type.display.fontWeight →
@@ -162,6 +172,28 @@ export const rendersButton = (n) => isButtonish(n)
   || (n?.kind === 'text' && (n.parentTag === 'button' || !!n.inButton));
 export const modelHasButton = (model) => (model?.sections || []).some((s) => (s.ordered || []).some(rendersButton));
 
+// A slot's parts (content-model.md § parts): childOf is, per top-level stream node, the index of the slot component
+// holding it (-1: none; it joins the node before it); media, per image beside its text, the [first, last] components
+// from the image to that text. Overlapping spans merge. Each run of nodes in one span is a media part, every other run
+// a flow part: [{ kind, range: [start, end) }]. Null unless there is at least one of each. Pure; exported.
+export function slotParts(childOf, media) {
+  const spans = [];
+  for (const [a, b] of [...media].filter(([x, y]) => x >= 0 && y >= x).sort((p, q) => p[0] - q[0])) {
+    const last = spans.at(-1);
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b); else spans.push([a, b]);
+  }
+  const parts = [];
+  let prev = 'flow';
+  childOf.forEach((c, k) => {
+    const g = c < 0 ? -1 : spans.findIndex(([a, b]) => c >= a && c <= b);
+    const id = c < 0 ? prev : g < 0 ? 'flow' : `media${g}`;
+    prev = id;
+    if (parts.at(-1)?.id === id) parts.at(-1).range[1] = k + 1; else parts.push({ id, range: [k, k + 1] });
+  });
+  const kinds = new Set(parts.map((p) => (p.id === 'flow' ? 'flow' : 'media')));
+  return kinds.size === 2 ? parts.map(({ id, range }) => ({ kind: id === 'flow' ? 'flow' : 'media', range })) : null;
+}
+
 // The repeating run of a slot's ordered stream — the items of a card grid, team, process list. A node's
 // signature is its kind (+ heading level, + parent class for bare text); the run is the start/period whose
 // signature sequence repeats back to back, covering the most nodes (ties: the later start, then the smaller period).
@@ -169,12 +201,16 @@ export const modelHasButton = (model) => (model?.sections || []).some((s) => (s.
 export function findRepeat(ordered, { maxStart = 6, maxPeriod = 12 } = {}) {
   const sig = ordered.map((n) => [n.kind, n.level || '', n.kind === 'text' ? n.parentClass || n.parentTag || '' : ''].join(':'));
   let best = null;
-  for (let start = 0; start <= Math.min(maxStart, sig.length - 4); start++) {
-    for (let period = 2; period <= maxPeriod && start + 2 * period <= sig.length; period++) {
+  for (let start = 0; start <= Math.min(maxStart, sig.length - 2); start++) {
+    // An li card (ul > li, each holding its own image or heading) is one item on its own: period 1.
+    const liCard = isLiCard(ordered[start]);
+    for (let period = liCard ? 1 : 2; period <= maxPeriod && start + 2 * period <= sig.length; period++) {
       let count = 1;
       while (start + (count + 1) * period <= sig.length
         && sig.slice(start, start + period).every((s, j) => s === sig[start + count * period + j])) count++;
       if (count < 2) continue;
+      // A run of list items that are not cards (bare text, a link, emphasis) is one list; an li card repeats.
+      if (ordered.slice(start, start + period).every((n) => n.kind === 'listItem' && !isLiCard(n))) continue;
       const covered = count * period;
       // Tie on coverage: the run that ends nearer the stream's end (a shifted run drags an intro node into
       // item 1 and leaves the last item's tail outside), then the smaller period.
@@ -187,6 +223,8 @@ export function findRepeat(ordered, { maxStart = 6, maxPeriod = 12 } = {}) {
   if (anchored && (!best || anchored.covered > best.covered)) return anchored;
   return best && withBounds({ start: best.start, period: best.period, count: best.count });
 }
+// An li holding card structure, an image or a heading at any depth; a link or emphasis alone is a list item.
+const isLiCard = (n) => n.kind === 'listItem' && (function has(c) { return (c.children || []).some((k) => k.kind === 'image' || k.kind === 'heading' || has(k)); }(n));
 // bounds: each item's start index in the stream, then the run's end (item k is bounds[k]..bounds[k + 1]).
 const withBounds = (r) => ({ ...r, bounds: Array.from({ length: r.count + 1 }, (_, k) => r.start + k * r.period) });
 // A listing whose items share an opening (image + heading, or a heading of one level) but differ in how many
@@ -263,8 +301,19 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   const v = (name, fallback) => (has(name) ? `var(${name})` : fallback);
   // The optional contract tokens (render/root-tokens: --card-*, --button-height, --section-padding-mobile, --gutter-mobile)
   // sit in the first :root block, the one canon keeps; absent, the literal fallback renders as before.
-  const rootNames = new Set(rootTokens(tokens).entries.map((e) => e.name));
+  const rootEntries = rootTokens(tokens).entries;
+  const rootNames = new Set(rootEntries.map((e) => e.name));
   const r = (name, fallback) => (rootNames.has(name) ? `var(${name})` : fallback);
+  // A card's leading image bleeds to the card edges: the card padding negated per side; none when the padding can't be split.
+  const cardBleed = (() => {
+    const pad = rootEntries.find((e) => e.name === '--card-padding')?.value;
+    if (!pad) return '-40px -40px 24px';
+    const p = pad.split(/\s+/);
+    if (p.length === 1) return 'calc(-1 * var(--card-padding)) calc(-1 * var(--card-padding)) 24px';
+    if (p.length > 4 || !p.every((x) => /^\d*\.?\d+(px|r?em)?$/.test(x))) return null;
+    const [t, rt = t, , l = rt] = p;
+    return `-${t} -${rt} 24px -${l}`;
+  })();
   const val = (name) => vars.find(([n]) => n === name)?.[1];
   // An accent that fails 4.5:1 on the light grounds it sits on stays a decoration, never the text colour.
   const accentRatios = ['--palette-page-bg', '--palette-light-band-bg'].map((g) => contrast(val('--palette-accent'), val(g) ?? (g === '--palette-page-bg' ? '#fff' : null))).filter((r) => r != null);
@@ -302,15 +351,61 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   const glyphHtml = (t) => `<span class="glyph glyph-${GLYPHS.find(([re]) => re.test(t))[1]}" aria-hidden="true">${esc(t)}</span>`;
   const isGlyphLeaf = (n) => n.glyph || (n.kind === 'text' && /material-(icons|symbols)|\bicons?\b/i.test(n.parentClass || '') && /^[a-z_]+$/.test((n.text || '').trim()));
   const isSrOnlyLeaf = (n) => n.srOnly || (n.kind === 'text' && /\b(sr-only|visually-hidden|screen-reader-text)\b/.test(n.parentClass || ''));
+  // A text run keeps the source's inline marks (capture's marks: strong, em, sup, sub).
+  const marked = (n, h) => (n.marks || []).filter((m) => ['strong', 'em', 'sup', 'sub'].includes(m)).reduceRight((a, m) => `<${m}>${a}</${m}>`, h);
+  const liHtml = (items, cls = 'list') => `<ul class="${cls}">${items.map((li) => `<li>${li.children ? inlineHtml(li.children) : marked(li, esc(li.text))}</li>`).join('')}</ul>`;
+  // A run of in-page anchor links (each item only a #id link) is the page's section nav.
+  let pageNav = false; let backTop = false; let smallPrint = false;
+  const anchorOnly = (li) => li.children?.length === 1 && li.children[0].kind === 'cta' && /^#./.test(li.children[0].href || '');
+  // A "#top" link (bare, or the only content of its paragraph) is back to top.
+  const topLink = (n) => (n.kind === 'cta' && n.href === '#top' ? n : n.kind === 'paragraph' && n.children?.length === 1 && n.children[0].kind === 'cta' && n.children[0].href === '#top' ? n.children[0] : null);
   function inlineHtml(nodes) {
-    return nodes.map((n) => {
-      const sep = n.sep ?? '';
-      if (n.kind === 'cta') return `${sep}<a class="link" href="${url(n)}">${n.children ? inlineHtml(n.children) : esc(n.text)}</a>`;
+    const out = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      const sep = n.br ? '<br>' : n.sep ?? '';
+      if (n.kind === 'cta') out.push(`${sep}<a class="link" href="${url(n)}">${n.children ? inlineHtml(n.children) : esc(n.text)}</a>`);
       // An image inside a link or paragraph (arrow, social badge) is content: it stays, inline.
-      if (n.kind === 'image') return `${sep}<img class="icon" ${img(n.currentSrc || n.src)} alt="${esc(n.alt)}">`;
-      if (n.children) return `${sep}${inlineHtml(n.children)}`;
-      return `${sep}${isGlyphLeaf(n) ? glyphHtml(n.text) : esc(n.text)}`;
-    }).join('');
+      else if (n.kind === 'image') out.push(`${sep}<img class="icon" ${img(n.currentSrc || n.src)} alt="${esc(n.alt)}">`);
+      // A nested list stays a list inside its item.
+      else if (n.kind === 'listItem') {
+        const items = [n]; while (nodes[i + 1]?.kind === 'listItem') items.push(nodes[++i]);
+        out.push(`${n.sep ?? ''}${liHtml(items)}`);
+      } else if (n.children) out.push(`${sep}${inlineHtml(n.children)}`);
+      else out.push(`${sep}${isGlyphLeaf(n) ? glyphHtml(n.text) : marked(n, esc(n.text))}`);
+    }
+    return out.join('');
+  }
+  // Consecutive top-level nodes in one source table (capture's cell) render as that table's rows and cells.
+  // A table with no header cells takes its first row as the header, as the Block Collection table does.
+  // The first row's cells keep the source column widths (cell.w, percent of the table); under 600px the table lays
+  // out by content, as the EDS table block does, so the page and its preview wrap alike.
+  let tabled = false;
+  function tableHtml(nodes, ctx) {
+    tabled = true;
+    const rows = new Map();
+    for (const { cell, ...n } of nodes) {
+      if (!rows.has(cell.row)) rows.set(cell.row, new Map());
+      const cols = rows.get(cell.row);
+      if (!cols.has(cell.col)) cols.set(cell.col, { th: false, w: cell.w, colspan: cell.colspan || 1, rowspan: cell.rowspan || 1, nodes: [] });
+      const c = cols.get(cell.col); c.th ||= !!cell.header; c.nodes.push(n);
+    }
+    const keys = [...rows.keys()]; const list = [...rows.values()];
+    if (list.length > 1 && !list.some((cols) => [...cols.values()].some((c) => c.th))) for (const c of list[0].values()) c.th = true;
+    // The grid positions a colspan or rowspan already fills (capture's cell.col is the grid column).
+    const covered = new Set();
+    list.forEach((cols, r) => cols.forEach((c, col) => {
+      for (let dr = 0; dr < c.rowspan; dr++) for (let dc = 0; dc < c.colspan; dc++) if (dr || dc) covered.add(`${keys[r] + dr}:${col + dc}`);
+    }));
+    // A row short of cells (an empty source cell holds no node) is filled to the widest row, so every row keeps its borders.
+    const width = Math.max(...list.flatMap((cols) => [...cols].map(([k, c]) => k + c.colspan)));
+    list.forEach((cols, r) => {
+      const th = [...cols.values()].every((c) => c.th);
+      for (let k = 0; k < width; k++) if (!cols.has(k) && !covered.has(`${keys[r]}:${k}`)) cols.set(k, { th, colspan: 1, rowspan: 1, nodes: [] });
+    });
+    const spans = (c) => `${c.colspan > 1 ? ` colspan="${c.colspan}"` : ''}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ''}`;
+    const cellHtml = (c, r) => { const t = c.th ? 'th' : 'td'; return `<${t}${spans(c)}${r === 0 && c.w > 0 ? ` style="width: ${c.w}%"` : ''}>${streamHtml(c.nodes, ctx)}</${t}>`; };
+    return `<table class="table">${list.map((cols, r) => `<tr>${[...cols.entries()].sort(([a], [b]) => a - b).map(([, c]) => cellHtml(c, r)).join('')}</tr>`).join('')}</table>`;
   }
   // The first button of a slot is primary; later ones take the donor's secondary spec (when it exists).
   const btnClass = (ctx) => (ctx.buttons++ === 0 ? 'btn' : 'btn btn-secondary');
@@ -330,18 +425,32 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     return parts.join('\n        ');
   }
   function streamHtml(ordered, ctx) {
-    const out = []; const tags = []; let cur = null;
+    const out = []; const tags = []; let cur = null; const anchors = [];
     const tag = () => { while (tags.length < out.length) tags.push(cur); };
     for (let i = 0; i < ordered.length; i++) {
       tag();
       const n = ordered[i]; const next = ordered[i + 1];
+      if (n.anchor) anchors.push({ at: out.length, id: n.anchor });
+      if (n.cell && Number.isInteger(n.cell.table)) {
+        const run = [n]; while (ordered[i + 1]?.cell?.table === n.cell.table) run.push(ordered[++i]);
+        cur = null; out.push(tableHtml(run, ctx)); continue;
+      }
       cur = Number.isInteger(n.lineClamp) && n.lineClamp > 0 ? { lines: n.lineClamp, group: n.clampGroup ?? `n${i}` } : null;
+      const top = topLink(n);
+      if (top) {
+        backTop = true;
+        out.push(`<p class="back-to-top"><a class="link" href="${url(top)}">${top.children ? inlineHtml(top.children) : esc(top.text)}<span class="glyph glyph-up" aria-hidden="true"></span></a></p>`);
+        continue;
+      }
+      if (n.small) smallPrint = true;
       switch (n.kind) {
         case 'heading': out.push(`<${n.level || 'h2'} class="heading">${esc(n.text)}</${n.level || 'h2'}>`); break;
-        case 'paragraph': out.push(`<p class="${n.children?.some((c) => c.kind === 'cta') ? 'aux' : 'lead'}">${n.children ? inlineHtml(n.children) : esc(n.text)}</p>`); break;
+        case 'paragraph': out.push(`<p class="${n.children?.some((c) => c.kind === 'cta') ? 'aux' : 'lead'}${n.small ? ' small' : ''}">${n.children ? inlineHtml(n.children) : esc(n.text)}</p>`); break;
         case 'listItem': {
           const items = [n]; while (ordered[i + 1]?.kind === 'listItem') items.push(ordered[++i]);
-          out.push(`<ul class="list">${items.map((li) => `<li>${li.children ? inlineHtml(li.children) : esc(li.text)}</li>`).join('')}</ul>`); break;
+          const nav = items.length >= 2 && items.every(anchorOnly);
+          pageNav ||= nav;
+          out.push(liHtml(items, nav ? 'list page-nav' : items.every((li) => li.small) ? 'list small' : 'list')); break;
         }
         case 'cta':
           out.push(isButtonish(n) ? `<div class="actions"><a class="${btnClass(ctx)}" href="${url(n)}">${n.children?.some((c) => c.kind === 'image') ? inlineHtml(n.children) : esc(n.text)}</a></div>`
@@ -370,12 +479,14 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
             const id = `f${++uid}`; out.push(`<div class="field"><label for="${id}">${labelHtml(n.text)}</label>${controlHtml(next, id)}</div>`); i++;
           } else if (n.parentTag === 'button' || n.inButton) out.push(`<div class="actions"><button class="${btnClass(ctx)}" type="submit">${esc(n.text)}</button></div>`);
           else if (isGlyphLeaf(n)) out.push(glyphHtml(n.text));
-          else out.push(`<p class="text">${esc(n.text)}</p>`);
+          else out.push(`<p class="text">${marked(n, esc(n.text))}</p>`);
           break;
         default: throw new Error(`unhandled stream node kind "${n.kind}" in ${slug} — extend stream-render, never drop content`);
       }
     }
     tag();
+    // A source in-page link target (capture's anchor) keeps its id on the element the node rendered to.
+    for (const { at, id } of anchors) if (out[at] && !/^<[a-z0-9]+\b[^>]*\sid=/.test(out[at])) out[at] = out[at].replace(/^<([a-z0-9]+)/, `<$1 id="${esc(id)}"`);
     return clampJoin(out, tags);
   }
 
@@ -540,6 +651,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     .map((e) => (e.what.match(/under\s+["“]([^"”]+)["”]/) || [])[1]?.trim().toLowerCase()).filter(Boolean));
   // Source behaviour the mapping keeps (mapping-json.md `behaviour`, render.md § Behaviour).
   const used = { tray: false, tabs: false, accordion: false, scroll: false };
+  let splitHead = false;
   // Each item's header run goes in a <summary>; its panel runs to the next header, so no node between items is lost.
   const accordionOk = (acc, n) => acc?.items?.length >= 2 && acc.items.every((it, k) => [it.head, it.panel].every((r) => Array.isArray(r) && r[0] < r[1])
     && it.head[1] <= it.panel[0] && (k ? acc.items[k - 1].panel[1] <= it.head[0] : true)) && acc.items.at(-1).panel[1] <= n;
@@ -571,7 +683,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   function cardsHtml(ordered, rep, m, ctx) {
     const end = rep.bounds[rep.count];
     const items = Array.from({ length: rep.count }, (_, k) => ordered.slice(rep.bounds[k], rep.bounds[k + 1]));
-    const cols = Number.isInteger(m.columns) && m.columns > 0 ? m.columns : (rep.count % 3 === 0 ? 3 : 2);
+    const cols = Number.isInteger(m.columns) && m.columns > 0 ? m.columns : (rep.count === 1 || rep.count % 3 === 0 ? 3 : 2);
     return [
       streamHtml(ordered.slice(0, rep.start), ctx),
       `<div class="cards" style="--cards-columns: ${cols}">${items.map((it) => `<div class="card">${streamHtml(it, { ...ctx, band: false, split: false })}</div>`).join('')}</div>`,
@@ -579,6 +691,15 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     ].filter(Boolean).join('\n        ');
   }
   const tabsOk = (tabs) => tabs?.panels?.length === tabs?.labels?.length && tabs.panels.every(Array.isArray);
+  // A cards layout with no repeating run: the last li card, or last image with text after it, is one card (it and what follows);
+  // the nodes before it stay the slot's intro — a section's copy, then its one teaser card.
+  const lastCard = (ordered) => {
+    const k = ordered.findLastIndex((n) => n.kind === 'image' || isLiCard(n));
+    if (k < 0) return null;
+    // An li card carries its own heading and text; an image needs text after it.
+    if (!isLiCard(ordered[k]) && !ordered.slice(k + 1).some((n) => ['heading', 'paragraph', 'text'].includes(n.kind))) return null;
+    return { start: k, period: ordered.length - k, count: 1, bounds: [k, ordered.length] };
+  };
   const sections = model.sections.map((s, i) => {
     const m = pageMap.slots?.[s.slot] || {};
     const sid = s.slot || `s${String(i + 1).padStart(2, '0')}`;
@@ -589,10 +710,13 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     }));
     const layout = (m.layout || 'stack').split(/\s+/);
     const ctx = { band: layout.includes('media-band'), split: layout.includes('split'), bandImage: null, buttons: 0 };
-    let inner;
+    // A split's data table and what follows it go full width below the image and its text (.split-below).
+    const imgAt = s.ordered.findIndex((n) => n.kind === 'image');
+    const cut = ctx.split && imgAt >= 0 ? s.ordered.findIndex((n, k) => k > imgAt && Number.isInteger(n.cell?.table)) : -1;
+    let inner; let below = ''; let headHtml = '';
     // Kept tabs with a cards layout stay tabs; each panel's repeat becomes its grid (tabsHtml).
     const cardTabs = layout.includes('cards') && keep.has('tabs') && tabsOk(s.behaviour.tabs);
-    const rep = layout.includes('cards') && !cardTabs ? findRepeat(s.ordered) : null;
+    const rep = layout.includes('cards') && !cardTabs ? findRepeat(s.ordered) ?? lastCard(s.ordered) : null;
     if (rep) {
       inner = cardsHtml(s.ordered, rep, m, ctx);
     } else {
@@ -609,7 +733,21 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
         keep.delete('accordion');
       }
       if (keep.has('tabs')) inner = tabsHtml(s, tabs, ctx, sid, cardTabs ? m : null);
-      else inner = keep.has('accordion') ? accordionHtml(s, acc, ctx) : streamHtml(s.ordered, ctx);
+      else if (keep.has('accordion')) inner = accordionHtml(s, acc, ctx);
+      else {
+        // A split whose image follows only headings: the headings head the whole split, above the image and its text.
+        // A slot whose capture records parts: only its first media part goes beside the image; the flow before it heads
+        // the split and the flow after it goes below, both full width — the source keeps them out of the pair.
+        const pair = ctx.split ? (s.parts || []).filter((p) => p.kind === 'media') : [];
+        if (pair.length > 1) warnings.push(`${sid}: split, but the source has ${pair.length} image-and-text pairs in this slot — only the first is beside its text; split the slot in the mapping`);
+        const [pa, pb] = pair[0]?.range || [0, s.ordered.length];
+        const headN = pa || (ctx.split && imgAt > 0 && s.ordered.slice(0, imgAt).every((n) => n.kind === 'heading') ? imgAt : 0);
+        const full = (nodes) => { const was = [ctx.split, ctx.band]; ctx.split = false; ctx.band = false; try { return streamHtml(nodes, ctx); } finally { [ctx.split, ctx.band] = was; } };
+        if (headN) { splitHead = true; headHtml = `<div class="split-head">${full(s.ordered.slice(0, headN))}</div>`; }
+        const end = cut > headN && cut < pb ? cut : pb;
+        inner = streamHtml(s.ordered.slice(headN, end), ctx);
+        if (end < s.ordered.length) below = full(s.ordered.slice(end));
+      }
     }
     if (rep && keep.delete('tabs')) warnings.push(`${sid}: tabs kept but the layout is cards — rendered as cards`);
     if (rep && keep.delete('accordion')) warnings.push(`${sid}: accordion kept but the layout is cards — rendered as cards`);
@@ -618,6 +756,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     if (tray) inner = inner.replace(/<(h[1-6]) class="heading">/, `<$1 class="heading" id="${sid}-title">`);
     const head = s.ordered.find((n) => n.kind === 'heading');
     if (head && embedAfter.has(String(head.text || '').trim().toLowerCase())) inner += '\n        <div class="embed-placeholder" aria-hidden="true"></div>';
+    if (layout.includes('overlay') && !has('--palette-overlay')) warnings.push(`${s.slot}: overlay but the donor has no palette.overlay — the scrim takes palette.darkBandBg`);
     const tone = ['dark', 'light', 'accent'].includes(m.tone) ? m.tone : null;
     if (m.tone && !tone) warnings.push(`${s.slot}: unknown tone "${m.tone}" (dark | light | accent) — ignored`);
     const role = ['display', 'h2', 'h3', 'h4'].includes(m.heading) ? m.heading : null;
@@ -627,17 +766,22 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     if (m.inset && !inset) warnings.push(`${s.slot}: inset "${m.inset}" is not a length (px | rem | %) — ignored`);
     const split = typeof m.split === 'string' && /^(\d+(\.\d+)?(px|fr|%) ?){2}$/.test(m.split.trim()) ? m.split.trim() : null;
     if (m.split && !split) warnings.push(`${s.slot}: split "${m.split}" is not two column tracks (px | fr | %) — ignored`);
+    const contained = ctx.band && ctx.bandImage?.bleed === false;
     const vars = [...(inset ? [`--band-inset: ${inset}`] : []), ...(split ? [`--split-columns: ${split}`] : []),
-      ...(tray ? [`--tray-height: ${s.behaviour.tray.height}px`] : []), ...(keep.has('scroll') ? [`--scroll-max: ${s.behaviour.scroll.maxHeight}px`] : [])];
+      ...(tray ? [`--tray-height: ${s.behaviour.tray.height}px`] : []), ...(keep.has('scroll') ? [`--scroll-max: ${s.behaviour.scroll.maxHeight}px`] : []),
+      ...(contained && ctx.bandImage.height ? [`--media-height: ${ctx.bandImage.height}px`] : [])];
     const cls = ['band', ...layout.map((l) => `layout-${l}`), `width-${m.width || 'narrow'}`, ...(tone ? [`tone-${tone}`] : []), ...(role ? [`heading-${role}`] : []), ...(inset ? ['inset'] : []),
-      ...(tray ? ['tray'] : []), ...(keep.has('scroll') ? ['scroll'] : [])].join(' ');
+      ...(tray ? ['tray'] : []), ...(keep.has('scroll') ? ['scroll'] : []), ...(s.align === 'center' ? ['align-center'] : [])].join(' ');
     const toggle = tray ? `<button type="button" class="tray-toggle" aria-expanded="false" aria-controls="${sid}-body"${inner.includes(`id="${sid}-title"`) ? ` aria-labelledby="${sid}-title"` : ''}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>` : '';
     const media = ctx.bandImage ? `<img class="${ctx.split ? 'split-img' : 'band-img'}" ${img(ctx.bandImage.currentSrc || ctx.bandImage.src)} alt="${esc(ctx.bandImage.alt)}">` : '';
-    return `${tray ? '<div class="tray-sentinel" aria-hidden="true"></div>\n  ' : ''}<section class="${cls}"${vars.length ? ` style="${vars.join('; ')}"` : ''} data-slot="${esc(sid)}"${m.module ? ` data-module="${esc(m.module)}"` : ''}${typeof m.templateSection === 'string' && NODE_ID.test(m.templateSection) ? ` data-template-section="${m.templateSection}"` : ''}${keep.size ? ` data-behaviour="${[...keep].join(' ')}"` : ''}>
-      ${ctx.split ? '' : media}${toggle}
-      <div class="container"><div class="panel"><div class="flow" data-slot-body${tray ? ` id="${sid}-body"` : ''}>
+    // A split keeps the side the source gives its image (capture's side); a contained band image (capture
+    // bleed false) sits in the panel, the band around it.
+    const left = ctx.split && ctx.bandImage?.side === 'left';
+    return `${tray ? '<div class="tray-sentinel" aria-hidden="true"></div>\n  ' : ''}<section class="${cls}"${vars.length ? ` style="${vars.join('; ')}"` : ''} data-slot="${esc(sid)}"${m.module ? ` data-module="${esc(m.module)}"` : ''}${keep.size ? ` data-behaviour="${[...keep].join(' ')}"` : ''}>
+      ${ctx.split || contained ? '' : media}${toggle}
+      <div class="container"><div class="panel${left ? ' media-left' : ''}${contained ? ' media-contained' : ''}">${headHtml}${left || contained ? media : ''}<div class="flow" data-slot-body${tray ? ` id="${sid}-body"` : ''}>
           ${inner}
-      </div>${ctx.split ? media : ''}</div></div>
+      </div>${below ? `<div class="split-below">\n          ${below}\n      </div>` : ''}${ctx.split && !left ? media : ''}</div></div>
     </section>`;
   });
   const md = model.metadata || {};
@@ -650,6 +794,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     md.favicon ? `<link rel="icon" href="${esc(md.favicon)}">` : '',
   ].filter(Boolean).join('\n');
 
+  // The kit's mobile heading sizes (type.mobile.*), on the selectors that set the desktop ones.
+  const MOBILE_HEADS = { display: '.site-main .heading, .site-main .heading-display .heading', h2: '.site-main .heading-h2 .heading, .site-main h2.heading', h3: '.site-main .heading-h3 .heading, .site-main h3.heading, .site-main .card .heading', h4: '.site-main .heading-h4 .heading, .site-main h4.heading' };
+  const mobileHeadings = Object.entries(MOBILE_HEADS).filter(([h]) => has(`--type-mobile-${h}-font-size`))
+    .map(([h, sel]) => `\n    ${sel} { font-size: var(--type-mobile-${h}-font-size);${has(`--type-mobile-${h}-line-height`) ? ` line-height: var(--type-mobile-${h}-line-height);` : ''} }`).join('');
   const css = `${rootTokens(tokens).css.trimEnd()}
   :root {
   ${vars.map(([n, val]) => `  ${n}: ${val};`).join('\n')}
@@ -684,7 +832,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   html[data-stardust-measure] .site-main .scroll .flow { max-height: none; overflow: visible; }` : ''}
   .container { box-sizing: content-box; max-width: ${v('--layout-container-max-width', '1200px')}; margin: 0 auto; padding: ${v('--layout-container-padding', '0 24px')}; }
   :where(.site-header, .site-main, .site-footer) a { color: inherit; }
-  .link { ${accentText ? `color: ${v('--palette-accent', 'inherit')}; text-decoration: underline;` : `color: inherit; text-decoration: underline; text-decoration-color: var(--palette-accent); text-decoration-thickness: 2px; text-underline-offset: 3px;`} }
+  .link { ${has('--palette-link-fg') ? 'color: var(--palette-link-fg); text-decoration: underline;' : accentText ? `color: ${v('--palette-accent', 'inherit')}; text-decoration: underline;` : `color: inherit; text-decoration: underline; text-decoration-color: var(--palette-accent); text-decoration-thickness: 2px; text-underline-offset: 3px;`} }${has('--palette-link-hover-fg') ? `
+  .link:hover { color: var(--palette-link-hover-fg); }` : ''}${has('--palette-focus-ring') ? `
+  .link:focus-visible { outline: 2px solid var(--palette-focus-ring); outline-offset: 2px; border-radius: 4px; }` : ''}${has('--palette-link-fg') ? `
+  .site-main :is(.tone-dark, .layout-overlay) .link { color: inherit; }` : ''}
   :where(.site-header, .site-main, .site-footer) img { max-width: 100%; height: auto; }
   .site-header .chrome-row { border-bottom: 1px solid ${v('--palette-light-band-bg', '#eee')}; }
   .site-header .chrome-row .container { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 56px; flex-wrap: wrap; }
@@ -734,6 +885,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .panel { position: relative; }
   .site-main .layout-media-band .panel { background: ${v('--palette-page-bg', '#fff')}; border-radius: ${v('--radii-card', '0')}; padding: 40px; }
   .site-main .width-narrow .panel { max-width: 550px; }
+  .site-main .align-center :is(.flow, .heading) { text-align: center; }
+  .site-main .align-center.width-narrow .panel { margin-inline: auto; }
+  .site-main section.layout-media-band .panel.media-contained { max-width: none; overflow: hidden; border-radius: ${v('--radii-card', '0')}; background: transparent; padding: 40px; display: flex; flex-direction: column; justify-content: center; }
+  @media (min-width: 900px) { .site-main section.layout-media-band .panel.media-contained { min-height: var(--media-height); } }
+  .site-main .media-contained > .flow { position: relative; z-index: 1; }
+  .site-main section.layout-media-band:not(.layout-overlay) .media-contained > .flow { background: ${v('--palette-page-bg', '#fff')}; border-radius: ${v('--radii-card', '0')}; padding: 40px; }
   .site-main .layout-grid-2 .flow { display: grid; grid-template-columns: 1fr 1fr; column-gap: ${v('--layout-column-gap', '40px')}; }
   .site-main .layout-grid-2 .flow > :not(.field) { grid-column: 1 / -1; }
   .site-main h1, .site-main h2, .site-main h3, .site-main h4 { font-family: ${v('--type-display-font-family', 'inherit')}; font-weight: ${v('--type-display-font-weight', '700')}; color: ${v('--palette-heading-fg', 'inherit')}; margin: 0 0 24px; }
@@ -744,7 +901,14 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   ${['h2', 'h3', 'h4'].filter((h) => has(`--type-${h}-font-size`)).map((h) => `.site-main ${h}.heading { font-size: var(--type-${h}-font-size); line-height: ${v(`--type-${h}-line-height`, '1.2')}; font-weight: ${v(`--type-${h}-font-weight`, 'inherit')}; }`).join('\n  ')}
   ${has('--type-h3-font-size') ? `.site-main .card .heading { font-size: var(--type-h3-font-size); line-height: ${v('--type-h3-line-height', '1.2')}; font-weight: ${v('--type-h3-font-weight', 'inherit')}; }` : ''}
   ${has('--radii-label') ? `.site-main .band:not([class*="heading-"]) .flow > h2.heading:first-child, .site-main .heading-h2 .flow > .heading:first-child { display: inline-block; justify-self: start; background: ${v('--palette-accent', 'transparent')}; border-radius: var(--radii-label); padding: 0 7px; }` : ''}
-  .site-main p { margin: 0 0 16px; }
+  .site-main p { margin: 0 0 16px; }${tabled ? `
+  .site-main .table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0 0 16px; }
+  .site-main .table :is(th, td) { border: 1px solid ${v('--palette-border', '#ccc')}; padding: ${v('--layout-table-cell-padding', '8px 12px')}; text-align: left; vertical-align: top; overflow-wrap: anywhere; }${has('--type-table-font-size') ? `
+  .site-main .table :is(th, td) { font-size: var(--type-table-font-size); line-height: ${v('--type-table-line-height', 'inherit')}; }` : ''}
+  .site-main .table th { background: ${v('--palette-table-header-bg', v('--palette-light-band-bg', '#f3f3f3'))}; }${has('--palette-table-stripe-bg') ? `
+  .site-main .table tr:nth-child(even of :has(> td)) td { background: var(--palette-table-stripe-bg); }` : ''}
+  .site-main .table :is(th, td) > :last-child { margin-bottom: 0; }
+  @media (max-width: 600px) { .site-main .table { table-layout: auto; } .site-main .table :is(th, td) { width: auto !important; } }` : ''}
   .site-main .field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 24px; }
   .site-main .field label { font-weight: ${v('--type-label-font-weight', '600')}; }
   .site-main .req { color: ${accentText ? v('--palette-accent', 'inherit') : 'inherit'}; font-weight: ${v('--type-required-font-weight', 'inherit')}; }
@@ -756,16 +920,33 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .btn-secondary, .site-header .btn-secondary { background: ${v('--buttons-secondary-background', 'transparent')}; color: ${v('--buttons-secondary-color', 'inherit')}; border: ${v('--buttons-secondary-border', '1px solid currentColor')}; }
   .site-main .width-narrow .btn { width: 100%; }
 
-  .site-main .list { padding-left: 1.2em; }
+  .site-main .list { padding-left: 1.2em; }${pageNav ? `
+  .site-main .page-nav { display: flex; flex-wrap: wrap; gap: 8px 32px; padding: 0; list-style: none; }
+  .site-main .page-nav .link { font-weight: 700; }` : ''}${backTop ? `
+  .site-main .back-to-top { text-align: right; }
+  .site-main .back-to-top .link { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: ${v('--palette-link-hover-fg', accentText ? v('--palette-accent', 'inherit') : 'inherit')}; }
+  .site-main .back-to-top .glyph { width: 20px; height: 20px; }` : ''}${smallPrint ? `
+  .site-main .small { font-size: ${v('--type-small-font-size', '0.75em')}; line-height: ${v('--type-small-line-height', '1.5')}; }` : ''}
   .site-main .media img { max-height: 360px; width: auto; }
   .site-main .icon { display: inline-block; height: 1.6em; width: auto; vertical-align: middle; margin-right: 0.5em; }
   .site-main .logos { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px 40px; margin: 0 0 16px; }
   .site-main .logos img { height: 48px; width: auto; }
-  .site-main .layout-split .panel { display: grid; grid-template-columns: var(--split-columns, 1fr 1fr); gap: ${v('--layout-column-gap', '40px')}; align-items: center; }
+  .site-main .layout-split .panel { display: grid; grid-template-columns: var(--split-columns, 1fr 1fr); gap: ${v('--layout-column-gap', '40px')}; align-items: start; }
+  .site-main .layout-split .flow:has(> .actions:last-child) { align-self: stretch; display: flex; flex-direction: column; }
+  .site-main .layout-split .flow > .actions:last-child { margin-top: auto; padding-top: 24px; }
   .site-main .split-img { max-width: 100%; max-height: 520px; justify-self: end; }
+  .site-main .media-left .split-img { justify-self: start; }
+  .site-main .layout-split .split-below { grid-column: 1 / -1; grid-row: 2; }${splitHead ? `
+  .site-main .layout-split .split-head { grid-column: 1 / -1; }
+  .site-main .layout-split .split-head > :last-child { margin-bottom: 0; }
+  .site-main .layout-split .split-head ~ .split-below { grid-row: 3; }` : ''}
   .site-main .cards { display: grid; grid-template-columns: repeat(var(--cards-columns, 3), minmax(0, 1fr)); gap: ${v('--layout-column-gap', '40px')}; margin: 16px 0; }
   .site-main .card { background: ${r('--card-bg', v('--palette-light-band-bg', 'transparent'))}; border-radius: ${r('--card-radius', v('--radii-card', '0'))}; box-shadow: ${v('--shadows-card', 'none')}; padding: ${r('--card-padding', '40px')}; }${rootNames.has('--card-title-color') ? '\n  .site-main .card :is(h2, h3, h4, .heading) { color: var(--card-title-color); }' : ''}
   .site-main .card > :last-child { margin-bottom: 0; }
+  .site-main .card .media { margin: 0 0 16px; }
+  .site-main .card .media img { display: block; width: 100%; max-height: none; }
+  .site-main .card:has(> .media:first-child) { overflow: hidden; }${cardBleed ? `
+  .site-main .card > .media:first-child { margin: ${cardBleed}; }` : ''}
   .site-main .card > p.aux:first-child:has(> .link:only-child) .link { font-family: ${v('--type-heading-family', 'inherit')}; font-size: ${v('--type-h4-font-size', '1.5em')}; line-height: 1.25; color: ${v('--palette-accent', 'inherit')}; text-decoration: none; }
   .site-main .card > .glyph:last-child { display: flex; width: 28px; height: 28px; margin-top: 12px; color: ${v('--palette-accent', 'currentColor')}; position: relative; }
   .site-main .card > .glyph-right:last-child::before { position: absolute; right: 6px; width: 9px; height: 9px; transform: rotate(-45deg); }
@@ -781,6 +962,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .tone-light .card { background: ${v('--palette-page-bg', '#fff')}; }
   .site-main .tone-accent .panel { background: ${v('--palette-accent', 'transparent')}; }
   .site-main .tone-accent .link { color: inherit; }
+  .site-main .layout-overlay::after { content: ''; position: absolute; inset: 0; background: ${v('--palette-overlay', v('--palette-dark-band-bg', 'rgb(0 0 0 / 50%)'))}; }
+  .site-main .layout-overlay > .container { position: relative; z-index: 1; }
+  .site-main section.layout-overlay .panel { background: transparent; border-radius: 0; padding: 0; color: ${v('--palette-dark-band-fg', '#fff')}; }
+  .site-main .layout-overlay :is(h1, h2, h3, h4) { color: inherit; }
+  .site-main .layout-overlay:has(.media-contained)::after { content: none; }
+  .site-main .layout-overlay .media-contained::after { content: ''; position: absolute; inset: 0; background: ${v('--palette-overlay', v('--palette-dark-band-bg', 'rgb(0 0 0 / 50%)'))}; }
   .site-footer { padding: 48px 0; }
   .site-footer .chrome-footer { display: grid; grid-template-columns: 1fr 2fr; gap: 40px; }
   .site-footer ul { list-style: none; margin: 0; padding: 0; columns: 2; }
@@ -806,7 +993,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   @media (max-width: 900px) {
     .site-main .layout-grid-2 .flow { grid-template-columns: 1fr; }
     .site-main .layout-split .panel { grid-template-columns: 1fr; }
-    .site-main .split-img { justify-self: stretch; width: 100%; }
+    .site-main .split-img { justify-self: stretch; width: 100%; order: -1; }
+    .site-main .layout-split .split-below { grid-row: auto; order: 1; }${splitHead ? `
+    .site-main .layout-split .split-head { order: -2; }
+    .site-main .layout-split .split-head ~ .split-below { grid-row: auto; }` : ''}
     .site-main .cards { grid-template-columns: 1fr; }
     .site-footer .chrome-footer { grid-template-columns: 1fr; }
     .site-footer .footer-main { flex-direction: column; gap: 24px; }
@@ -830,8 +1020,11 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     .site-main section { padding-top: ${r('--section-padding-mobile', '24px')}; padding-bottom: ${r('--section-padding-mobile', '24px')}; }
     .site-main .layout-media-band .panel { padding: 24px; }
     .site-main .inset > .container { padding: 0 ${r('--gutter-mobile', '20px')}; }${rootNames.has('--gutter-mobile') ? '\n    .container { padding-left: var(--gutter-mobile); padding-right: var(--gutter-mobile); }' : ''}
-    .site-main .tone-dark .panel, .site-main .tone-light .panel, .site-main .tone-accent .panel { padding: 32px ${r('--gutter-mobile', '20px')}; }
-    .site-footer ul { columns: 1; }
+    .site-main .tone-dark .panel, .site-main .tone-light .panel, .site-main .tone-accent .panel { padding: 32px ${r('--gutter-mobile', '20px')}; }${rootNames.has('--card-padding') ? '' : `
+    .site-main .card { padding: 24px; }
+    .site-main .card > .media:first-child { margin: -24px -24px 24px; }`}
+    .site-footer ul { columns: 1; }${pageNav ? `
+    .site-main .page-nav { flex-direction: column; }` : ''}${mobileHeadings}
   }`;
 
   const headerHtml = chromeHtml(mapping.chrome?.header || [], 'header');
@@ -884,25 +1077,26 @@ export const MAPPING_SCHEMA = {
   top: ['chrome', 'pages', 'blocks'],
   chrome: ['model', 'header', 'footer', 'footerTone', 'navAlign'],
   page: ['template', 'slots'],
-  slot: ['module', 'layout', 'width', 'tone', 'columns', 'heading', 'inset', 'split', 'behaviour', 'dropped', 'templateSection'],
+  slot: ['module', 'layout', 'width', 'tone', 'columns', 'heading', 'inset', 'split', 'behaviour', 'dropped'],
+  // Keys an older mapping may still carry: accepted, ignored, and named in mappingWarnings.
+  deprecated: { slot: ['templateSection'] },
   behaviour: ['tray', 'tabs', 'accordion', 'scroll'],
-  layout: ['stack', 'grid-2', 'media-band', 'split', 'cards'],
+  layout: ['stack', 'grid-2', 'media-band', 'overlay', 'split', 'cards'],
   width: ['narrow', 'wide'],
   tone: ['dark', 'light', 'accent'],
   heading: ['display', 'h2', 'h3', 'h4'],
   navAlign: ['start', 'center', 'end'],
 };
-// A Figma node id, "12:34" or an instance path "I12:34;56:78": a slot's templateSection, the section of its page's
-// Figma template it renders (template-binding.json; figma-gate.mjs page pairs them).
-export const NODE_ID = /^(\d+:\d+|I\d+:\d+(;\d+:\d+)+)$/;
 const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const annotation = (k) => k.startsWith('_') || k.startsWith('$');
 
 // Validates a parsed mapping.json. models: { <slug>: content model | null } (null/absent: slot ids not
-// checked); chromeModel: the chrome content model or null; slugs: pages that must be present.
+// checked); chromeModel: the chrome content model or null; slugs: pages that must be present; eds: the donor
+// modules' EDS blocks (donorModulesEds) or null — with it, a slot holding a source table must take a table module.
 // Returns ["<path>: <problem>", …]; empty when valid.
-export function checkMapping(mapping, { models = {}, chromeModel = null, slugs = [] } = {}) {
+export function checkMapping(mapping, { models = {}, chromeModel = null, slugs = [], eds = null } = {}) {
   const S = MAPPING_SCHEMA; const out = [];
+  const tableModules = eds ? [...new Set([...eds.keys(), ...Object.keys(isObj(mapping?.blocks) ? mapping.blocks : {})])].filter((id) => blockName(mapping, id, eds) === 'table') : [];
   const one = (v, allowed) => allowed.includes(v);
   const unknown = (o, allowed, at) => { for (const k of Object.keys(o)) if (!annotation(k) && !allowed.includes(k)) out.push(`${at}${k}: unknown key (allowed: ${allowed.join(', ')})`); };
   if (!isObj(mapping)) return ['(root): mapping.json must be a JSON object'];
@@ -955,17 +1149,34 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       const sat = `${at}.slots.${id}`;
       if (have && !have.has(id)) out.push(`${sat}: no slot ${id} in the content model (slots: ${[...have].join(', ') || 'none'})`);
       if (!isObj(m)) { out.push(`${sat}: must be an object`); continue; }
-      unknown(m, S.slot, `${sat}.`);
+      unknown(Object.fromEntries(Object.entries(m).filter(([k]) => !S.deprecated.slot.includes(k))), S.slot, `${sat}.`);
       if (m.module !== undefined && (typeof m.module !== 'string' || !m.module.trim())) out.push(`${sat}.module: must be a donor module id (e.g. "M2")`);
       if (m.layout !== undefined) {
         const parts = typeof m.layout === 'string' ? m.layout.trim().split(/\s+/) : [];
         const bad = parts.filter((l) => !S.layout.includes(l));
         if (!parts.length || parts[0] === '' || bad.length) out.push(`${sat}.layout: "${m.layout}" is not space-separated ${S.layout.join(' | ')}`);
+        if (parts.includes('overlay') && !parts.includes('media-band')) out.push(`${sat}.layout: overlay needs media-band (the image it darkens)`);
       }
       for (const k of ['width', 'tone', 'heading']) if (m[k] !== undefined && !one(m[k], S[k])) out.push(`${sat}.${k}: "${m[k]}" is not ${S[k].join(' | ')}`);
+      // A split puts its image beside the text: only where the source does (capture's side; an older capture has none).
+      const parts = typeof m.layout === 'string' ? m.layout.split(/\s+/) : [];
+      const sec = model?.sections?.find((x) => x.slot === id);
+      const im = sec?.ordered?.find((n) => n.kind === 'image');
+      const pair = sec?.parts?.find((p) => p.kind === 'media')?.range;
+      const splitIm = pair ? sec.ordered.slice(...pair).find((n) => n.kind === 'image') : im;
+      if (parts.includes('split') && splitIm && 'side' in splitIm && !splitIm.side) out.push(`${sat}: layout split, but the source's image is not beside its text (capture side) — keep its place: stack, or cards for a card`);
+      // Text the source sets straight on its image (capture backdrop bare) keeps no panel box: overlay.
+      if (parts.includes('media-band') && !parts.includes('overlay') && im?.backdrop === 'bare') out.push(`${sat}: layout media-band, but the source's text sits bare on its image (capture backdrop) — add overlay: media-band overlay`);
+      // A kit table wins for a source table (mapping-brief.md § Content fit): any other module puts it in a block that is not a table.
+      // Not a split whose image comes before the table: an image-and-text teaser with its table below (.split-below).
+      const cellAt = sec?.ordered?.findIndex((n) => n.cell) ?? -1;
+      const teaser = parts.includes('split') && cellAt > 0 && sec.ordered.slice(0, cellAt).some((n) => n.kind === 'image');
+      if (tableModules.length && typeof m.module === 'string' && cellAt >= 0 && !teaser && !tableModules.includes(m.module)) {
+        const b = blockName(mapping, m.module, eds);
+        out.push(`${sat}.module: ${m.module} is ${b === null ? 'default content' : `the ${b} block`}, but the source authors a table here — map it to the kit's table module (${tableModules.join(', ')}; mapping-brief.md § Content fit)`);
+      }
       if (m.columns !== undefined && !(Number.isInteger(m.columns) && m.columns > 0)) out.push(`${sat}.columns: ${JSON.stringify(m.columns)} is not a positive integer`);
       if (m.inset !== undefined && !(typeof m.inset === 'string' && /^\d+(\.\d+)?(px|rem|%)$/.test(m.inset))) out.push(`${sat}.inset: ${JSON.stringify(m.inset)} is not a length (px | rem | %)`);
-      if (m.templateSection !== undefined && !(typeof m.templateSection === 'string' && NODE_ID.test(m.templateSection))) out.push(`${sat}.templateSection: ${JSON.stringify(m.templateSection)} is not a Figma node id ("12:34" or "I12:34;56:78")`);
       if (m.split !== undefined && !(typeof m.split === 'string' && /^(\d+(\.\d+)?(px|fr|%) ?){2}$/.test(m.split.trim()))) out.push(`${sat}.split: ${JSON.stringify(m.split)} is not two column tracks (px | fr | %)`);
       if (m.behaviour !== undefined) {
         const parts = typeof m.behaviour === 'string' ? m.behaviour.trim().split(/\s+/).filter(Boolean) : [];
@@ -982,6 +1193,36 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
           else if (['tabs', 'accordion'].includes(b) && !(typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) out.push(`${sat}.dropped.${b}: ${b === 'tabs' ? 'tabs render over any module — keep them' : 'an accordion renders over any module but cards — keep it'} (behaviour: "${b}")`);
         }
       }
+    }
+  }
+  return out;
+}
+
+// A card: the source sets the slot's last image above its text (capture side null, not beside it), then a
+// heading below the section's own and copy — a teaser after the section copy, alone or the last of a set.
+// Captures without side are not judged.
+const headingLevel = (n) => (n.kind === 'heading' ? Number(String(n.level).replace(/\D/g, '')) || 0 : 0);
+function cardBelowCopy(ordered = []) {
+  const k = ordered.findLastIndex((n) => n.kind === 'image');
+  if (k < 0 || !('side' in ordered[k]) || ordered[k].side) return false;
+  const lead = ordered.slice(0, k).map(headingLevel).find(Boolean);
+  const subs = ordered.slice(k + 1).map(headingLevel).filter(Boolean);
+  return Boolean(lead && subs.length && subs.every((l) => l > lead) && ordered.slice(k + 1).some((n) => ['paragraph', 'text'].includes(n.kind)));
+}
+// Advisory, never a --check problem (a sub-section can look the same): printed on stderr by --check,
+// render and --deploy-map, which exit as they would without it.
+export function mappingWarnings(mapping, { models = {} } = {}) {
+  const out = [];
+  if (!isObj(mapping?.pages)) return out;
+  for (const [slug, pm] of Object.entries(mapping.pages)) {
+    if (annotation(slug) || !isObj(pm?.slots)) continue;
+    for (const [id, m] of Object.entries(pm.slots)) {
+      for (const k of MAPPING_SCHEMA.deprecated.slot) if (isObj(m) && k in m) out.push(`pages.${slug}.slots.${id}.${k}: deprecated, ignored — remove it`);
+    }
+    for (const sec of models[slug]?.sections || []) {
+      const m = pm.slots[sec.slot];
+      if (!isObj(m) || (typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) continue;
+      if (cardBelowCopy(sec.ordered)) out.push(`pages.${slug}.slots.${sec.slot}: a card? the source sets its last image above, not beside, a sub-heading and its text — a card, alone or in a set, is layout cards with the card set's module (the deployed block follows the module, not the layout)`);
     }
   }
   return out;
@@ -1123,6 +1364,8 @@ function readJsonFile(p, what) {
   if (!existsSync(p)) throw new SetupError(`missing ${what}: ${p}`);
   try { return JSON.parse(readFileSync(p, 'utf8')); } catch (e) { throw new SetupError(`${what} is not valid JSON: ${p} (${e.message})`); }
 }
+// The donor modules' EDS blocks (deploy Step 2), or null when donor-modules.md is not written yet.
+const edsOf = (dir) => { const md = join(dir, 'reskin', 'donor-modules.md'); return existsSync(md) ? donorModulesEds(readFileSync(md, 'utf8')) : null; };
 const optionalJson = (p) => { try { return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null; } catch { return null; } };
 
 // --check: validate mapping.json against the schema and the content models on disk. No render, no writes.
@@ -1141,10 +1384,11 @@ function checkCli(o, mappingFile, modelDir) {
   }
   const chromeDir = isObj(mapping?.chrome) && typeof mapping.chrome.model === 'string' ? mapping.chrome.model : null;
   const chromeModel = chromeDir ? optionalJson(join(chromeDir, 'content-model.json')) : null;
-  const problems = checkMapping(mapping, { models, chromeModel, slugs });
+  const problems = checkMapping(mapping, { models, chromeModel, slugs, eds: edsOf(o.dir) });
   if (chromeDir && !chromeModel) problems.push(`chrome.model: no content-model.json under ${chromeDir}`);
   if (unmodelled.length) console.error(`note: no content model under ${modelDir} for ${unmodelled.join(', ')} — their slot ids are not checked`);
   for (const p of problems) console.log(p);
+  for (const w of mappingWarnings(mapping, { models })) console.error(`warning: ${w}`);
   const slots = pageSlugs.reduce((n, s) => n + (isObj(mapping.pages[s]?.slots) ? Object.keys(mapping.pages[s].slots).length : 0), 0);
   console.error(problems.length ? `${mappingFile}: ${problems.length} problem(s)` : `${mappingFile}: ok — ${pageSlugs.length} page(s), ${slots} slot(s)`);
   return problems.length ? 1 : 0;
@@ -1208,6 +1452,18 @@ function registerCli({ lib, state, file, type }, slug, out, dir) {
   if (['approved', 'migrated'].includes(r.from)) console.log(`note: ${slug} is ${r.from}; re-run its gates and reskin-ledger.mjs record ${slug} (preflight fails a prototype changed since it was recorded)`);
 }
 
+// Render and --deploy-map refuse what --check refuses for <slug> (Phase 3: --check exits 0 first), so a
+// later mapping edit — a gate fix — cannot skip it. Other pages' problems do not block this one.
+function refusePage(mapping, slug, model, chromeModel, what, eds = null) {
+  const models = model ? { [slug]: model } : {};
+  const mine = (p) => !p.startsWith('pages.') || p.startsWith(`pages.${slug}.`) || p.startsWith(`pages.${slug}:`);
+  const problems = checkMapping(mapping, { models, chromeModel, eds }).filter(mine);
+  for (const w of mappingWarnings(mapping, { models })) console.error(`warning: ${w}`);
+  for (const p of problems) console.error(p);
+  if (problems.length) console.error(`stream-render: ${problems.length} mapping.json problem(s) for ${slug} (as --check) — nothing ${what}`);
+  return problems.length > 0;
+}
+
 async function main(argv) {
   const o = parseArgs(argv);
   if (o.help || o.h) { console.log(HELP); return 0; }
@@ -1221,9 +1477,11 @@ async function main(argv) {
   if (!slug) { console.error(HELP); return 2; }
   if (o.pos.length > 1) throw new SetupError(`one <slug> per ${o['deploy-map'] ? '--deploy-map' : 'render'} (got ${o.pos.join(', ')})`);
   if (o['deploy-map']) {
-    const modulesMd = join(dir, 'reskin', 'donor-modules.md');
-    const eds = existsSync(modulesMd) ? donorModulesEds(readFileSync(modulesMd, 'utf8')) : null;
-    const dm = deployMap(readJsonFile(mappingFile, 'mapping.json'), slug, optionalJson(join(modelDir, slug, 'content-model.json')), eds);
+    const eds = edsOf(dir);
+    const mapping = readJsonFile(mappingFile, 'mapping.json');
+    const model = optionalJson(join(modelDir, slug, 'content-model.json'));
+    if (refusePage(mapping, slug, model, null, 'printed', eds)) return 1;
+    const dm = deployMap(mapping, slug, model, eds);
     console.log(dm.args);
     for (const b of dm.blocks) console.error(`${b.block} (${b.modules.map((m) => (b.variants[m] ? `${m}: ${b.variants[m]}` : m)).join(', ')}): ${b.slots.join(', ')}`);
     if (dm.defaultContent.length) console.error(`default content (deploy Step 2 D1), no block: ${dm.defaultContent.join(', ')}`);
@@ -1238,6 +1496,7 @@ async function main(argv) {
   const chromeModel = mapping.chrome?.model ? readJson(join(mapping.chrome.model, 'content-model.json'), 'chrome content model') : null;
   const out = resolve(o.out || join(dir, 'reskin', 'pages', `${slug}.html`));
   const input = { slug, model, tokens, mapping, chromeModel };
+  if (mapping?.pages?.[slug] && refusePage(mapping, slug, model, chromeModel, 'rendered or written', edsOf(dir))) return 1;
 
   let result = render(input);
   if (o['localize-images']) {

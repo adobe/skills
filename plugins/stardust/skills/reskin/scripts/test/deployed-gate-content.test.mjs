@@ -96,7 +96,7 @@ await check('runContent starts dom-equality, then slot-coverage, then page-sanit
   assert.deepEqual(calls[1].args, [join(SCRIPTS, 'slot-coverage.mjs'), '--model', modelPath(root),
     '--rendered', preview.url, '--deltas', deltasPath(root), '--wait-eds', '--report', join(out, 'content-slot-coverage.md')]);
   assert.deepEqual(calls[2].args, [join(SCRIPTS, 'page-sanity.mjs'), '--source', `${SOURCE}/`, '--source-scope', 'main', '--normalize', join(dirOf(root), 'reskin', 'normalize', 'home.mjs'),
-    '--rendered', preview.url, '--rendered-scope', 'main', '--widths', '1440', '--checks', 'tables,footnotes,split,accordion', '--wait-eds', '--report', join(out, 'content-page-sanity.md')]);
+    '--rendered', preview.url, '--rendered-scope', 'main', '--widths', '1440', '--checks', 'tables,footnotes,split,beside,accordion,tabs', '--wait-eds', '--report', join(out, 'content-page-sanity.md')]);
   for (const c of calls) assert.equal(c.command, process.execPath);
   assert.deepEqual(Object.keys(r).filter((k) => !['gates'].includes(k)), ['verdict', 'domEquality', 'slotCoverage', 'pageSanity', 'unusedDeltas']);
   assert.deepEqual(r.domEquality, { exit: 0, report: join(out, 'content-dom-equality.md') });
@@ -254,7 +254,7 @@ await check('--help documents content beside preview and tokens; the usage error
   const r = await run(['--help'], { cwd: dir, script: join(dir, 'deployed-gate.mjs') });
   assert.equal(r.status, 0, r.all);
   assert.match(r.stdout, /deployed-gate\.mjs content --page <slug> \[--dir stardust\]/);
-  for (const re of [/dom-equality/, /slot-coverage/, /page-sanity/, /--checks tables,footnotes,split,accordion/, /content-page-sanity\.md/, /reskin\/content-model\/<slug>\/content-model\.json/, /reskin\/deltas\/<slug>\.json/, /reskin\/normalize\/<slug>\.mjs/, /"blocking": false/, /ADVISORY content:/, /FAIL content:/, /PASS content/, /WARNING unused delta/, /content\.json/, /not run: skipped/]) assert.match(r.stdout, re);
+  for (const re of [/dom-equality/, /slot-coverage/, /page-sanity/, /--checks tables,footnotes,split,beside,accordion,tabs/, /content-page-sanity\.md/, /reskin\/content-model\/<slug>\/content-model\.json/, /reskin\/deltas\/<slug>\.json/, /reskin\/normalize\/<slug>\.mjs/, /"blocking": false/, /ADVISORY content:/, /FAIL content:/, /PASS content/, /WARNING unused delta/, /content\.json/, /not run: skipped/]) assert.match(r.stdout, re);
   assert.deepEqual(readdirSync(dir), ['deployed-gate.mjs'], 'wrote nothing');
 
   const root = project('content-usage', { preview: false });

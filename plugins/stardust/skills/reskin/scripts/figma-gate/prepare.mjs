@@ -16,11 +16,11 @@ import { localTarget } from './target.mjs';
 // floor ({ styles: { covered, total }, widths, waived }); an invalid checks file is a usage error listing every problem,
 // and with `out` (the regime's evidence directory) the whole list is also written to out/floor-problems.txt, which the
 // error ends with: a run-bg wait shows the last lines of the output only. A valid file removes a stale list.
-// inputs holds checks and donorTokens (readInputs). waiverBudget (percent) raises the waiver budget; budget is the count
+// inputs holds checks, donorTokens and contentModel (readInputs; the last optional, for the capacity check). waiverBudget (percent) raises the waiver budget; budget is the count
 // validateChecks made of it ({ limitPct, required, excused, mobileRequired, mobileExcused }).
 export function checksFor({ dir, slug, inputs, join, out = null, waiverBudget }) {
   const boxes = loadBoxes(dir, rootsNamed(inputs.checks, join));
-  const { sections, problems, coverage, budget } = validateChecks(inputs.checks, { join, boxes, tokens: inputs.donorTokens, waiverBudget });
+  const { sections, problems, coverage, budget } = validateChecks(inputs.checks, { join, boxes, tokens: inputs.donorTokens, waiverBudget, model: inputs.contentModel });
   const listFile = out ? pathJoin(out, 'floor-problems.txt') : null;
   if (!problems.length) {
     if (listFile) rmSync(listFile, { force: true });

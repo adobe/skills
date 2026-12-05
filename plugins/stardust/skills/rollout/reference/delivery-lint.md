@@ -15,7 +15,7 @@ to "the tool enforces".
 
 ```bash
 node skills/rollout/scripts/delivery-lint.mjs --file <content.html> \
-  --path </da/target/path> [--type page|fragment|index] [--json]
+  --path </da/target/path> [--type page|fragment|index] [--h1 <n>] [--json]
 ```
 
 `--type` is inferred from the path when omitted (`/nav`, `/footer`, `*/fragments/*`
@@ -28,7 +28,7 @@ advisory (surfaced, never blocks).
 | Rule | Sev | Why it breaks delivery |
 |---|---|---|
 | `wrapper` | P0 | No `<body>…<main>…</main></body>` → DA silently discards the content. `<header>`/`<footer>` absent → P1. |
-| `h1` | P0/P1 | A page needs exactly one `<h1>` (SEO + decoration). 0 → P0; >1 → P1. A fragment must have none. |
+| `h1` | P0/P1 | A page needs exactly one `<h1>` (SEO + decoration), or `--h1 <n>`: a reskin passes the source page's count from its content model, so a source with none or two keeps it. 0 found → P0; any other mismatch → P1. A fragment must have none. |
 | `one-cta-per-p` | P1 | `decorateButtons` only buttonizes a link that is the **sole** content of its `<p>`. Two emphasized links in one paragraph ship as unstyled text — invisible on light grounds, glaring on a photo hero. Split each CTA into its own `<p>`. |
 | `about-error` | P0 | `about:error` in the source means a broken image rendition already shipped. |
 | `img-path` | P0 | A `/img/...` src 404s at delivery. |

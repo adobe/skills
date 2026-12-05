@@ -16,7 +16,8 @@
  *                 sentences, whitespace-normalised, case-sensitive; chunks of 2 characters or fewer, punctuation and
  *                 digits, icon-font ligature words left out) occurs in the source page's text (innerText after the
  *                 ledger, hidden text and alt / title / aria-label / placeholder included); every visible link href
- *                 and image src is on the source page (a link on the rendered page's own host by path; an image by
+ *                 and image src is on the source page (a link on the rendered page's own host by path — on a file
+ *                 render, by its path below the folder the source path mirrors; an image by
  *                 host+path, its data-source-src, or by file name when its host serves no source image; EDS
  *                 media-bus names are not comparable and are counted, not failed)
  *   lang          <html lang> primary subtag equals the source's; a rendered text block of 8 words or more whose
@@ -27,16 +28,28 @@
  *                 marker the source raises after a run of text, in the rendered scope after that text but not raised
  *   split         a line of 5 words or more of one source block in scope, rebuilt only from consecutive rendered
  *                 blocks in scope that are not all on one line (a sentence broken into paragraphs at a bold run)
+ *   beside        in-scope images of 80×80 px or more, paired by order (skipped when the counts differ): a rendered
+ *                 block in scope level with image N (overlapping it by half the lower height, wholly left or right
+ *                 of it), a heading or a line of 5 words or more, whose text no source block level with image N holds
+ *                 (a composite source section pulled whole into an image-and-text module)
  *   accordion     fewer items that open and close in the rendered scope than in the source scope (2 or more): a
  *                 <details> with a <summary>, or an [aria-expanded][aria-controls] control (not a tab or popup, not in
  *                 a nav or header) whose panel is in scope, counted once per panel
+ *   tabs          each source tab (an ARIA [role=tab] of a set of 2 or more, its panel in scope, clicked one by one on the
+ *                 source) whose label, clicked on the rendered page at the first width (the innermost in-scope element
+ *                 with that text, interactive first; a link off the page never followed), shows under half the lines
+ *                 only its panel holds (up to 10); panels the rendered page shows all at once pass
  *   hyphens       h1–h6 / [role=heading] with hyphens: auto, word-break: break-all or overflow-wrap: anywhere, or a
- *                 word (between spaces, hyphens and slashes) drawn on more than one line
+ *                 word (between spaces, hyphens and slashes) drawn on more than one line that fits the heading's
+ *                 content box whole (a single word wider than the box, a long compound at 360, may break: kept whole
+ *                 it would overflow the page)
  *   empty-cells   a grid / flex child in the rendered scope, 40×40 px or more, with no text, no media or form control
  *                 and no background image
  *   clipped-media an img / video / iframe in the rendered scope with under 60% of its box visible inside its clipping
  *                 ancestors (0% is hidden, a scrolling or overflowing carousel track is exempt, and so is object-fit:
- *                 cover clipped by its own frame); a broken image (complete, naturalWidth 0) anywhere
+ *                 cover clipped by its own frame); a broken image (complete, naturalWidth 0) anywhere; an in-scope img
+ *                 drawn with object-fit: fill at an aspect ratio more than 10% off its natural one (its content box,
+ *                 padding and border excluded; an SVG is exempt: it keeps its own aspect)
  *   text over image (advisory, never fails) a text block 30% or more of whose box lies over a foreground img, not on a
  *                 panel, where the source had no such overlap for that text
  *
@@ -60,10 +73,14 @@ nothing the source page does not. FAIL checks (--checks runs only those named):
   tables         fewer tables of 2+ rows in --rendered-scope than in --source-scope
   footnotes      a marker inline on the source rendered as a block of its own, or no longer raised
   split          a source line of 5+ words rebuilt only from several rendered blocks on separate lines
+  beside         a heading or 5+ word line beside an in-scope image (paired by order) that the source sets full width
   accordion      fewer items that open and close in --rendered-scope than in --source-scope
+  tabs           a source ARIA tab whose label, clicked on the rendered page, does not show its panel's own lines
   hyphens        h1-h6 with hyphens:auto, word-break:break-all or overflow-wrap:anywhere, or a word broken across lines
+                 that fits the heading whole
   empty-cells    a 40x40+ grid/flex child in --rendered-scope with no text, media or background image
-  clipped-media  under 60% of a media box visible inside its clipping ancestors; a broken image
+  clipped-media  under 60% of a media box visible inside its clipping ancestors; a broken image; an image stretched
+                 out of its own shape (object-fit: fill, aspect off by over 10%)
 Advisory (never fails): text over image.
 stdout: "page-sanity PASS" or "page-sanity FAIL <k> checks: added 3, lang 1, ..." then the findings (20 per check,
 "+N more"). --report writes the markdown report; --json { pass, checks: { <check>: { pass, findings } }, advisories }.
@@ -71,7 +88,7 @@ stdout: "page-sanity PASS" or "page-sanity FAIL <k> checks: added 3, lang 1, ...
 --timeout bounds each page load (default 60000 ms).
 Exit: 0 pass, 1 fail, 2 usage/setup error, 3 bot challenge on a live page (never measured), 124 a page load timed out.`;
 
-export const CHECKS = ['added', 'lang', 'tables', 'footnotes', 'split', 'accordion', 'hyphens', 'empty-cells', 'clipped-media'];
+export const CHECKS = ['added', 'lang', 'tables', 'footnotes', 'split', 'beside', 'accordion', 'tabs', 'hyphens', 'empty-cells', 'clipped-media'];
 export const CAP = 20;
 export const MARKER = /^[*†‡§¶#]+$|^[¹²³⁴⁵⁶⁷⁸⁹⁰]+$|^\(?\d{1,2}\)?$/;
 const MEDIA_BUS = /^media_[0-9a-f]{8,}\./i;
@@ -162,10 +179,18 @@ export function checkAdded(src, rnd) {
   const sLinks = (src.links ?? []).map((l) => linkKey(l.href, src.url)).filter(Boolean);
   const abs = new Set(sLinks.map((k) => k.abs)); const paths = new Set(sLinks.map((k) => k.path));
   const self = linkKey(rnd.url ?? '', 'file:///');
+  // A file render mirrors the site below a root (…/migrated/en/x.html for /en/x): its relative links resolve under that root.
+  const sPath = src.url ? linkKey(src.url)?.path : null;
+  let root = null;
+  if (rHost === 'file:' && self && sPath) {
+    if (sPath === '/') root = self.path;
+    else if (self.path.endsWith(sPath) && self.path.length > sPath.length) root = self.path.slice(0, -sPath.length);
+  }
+  const local = (k) => (root && (k.path === root || k.path.startsWith(`${root}/`)) ? k.path.slice(root.length) || '/' : k.path);
   for (const l of rnd.links ?? []) {
     const k = linkKey(l.href, rnd.url);
     if (!k || (self && k.abs === self.abs && /#/.test(l.href))) continue; // an in-page anchor
-    if (abs.has(k.abs) || (k.host === rHost && paths.has(k.path)) || seen.has(`link ${k.abs}`)) continue;
+    if (abs.has(k.abs) || (k.host === rHost && (paths.has(k.path) || paths.has(local(k)))) || seen.has(`link ${k.abs}`)) continue;
     seen.add(`link ${k.abs}`); findings.push(`added link: ${l.landmark}: ${l.href}`);
   }
   const sImgs = (src.images ?? []).map((i) => imageKey(i.src, src.url)).filter(Boolean);
@@ -268,6 +293,38 @@ export function checkAccordion(src, rnd) {
   return { findings: s >= 2 && r < s ? [`accordion: source ${s} items open and close, rendered ${r}`] : [] };
 }
 
+/**
+ * Text set beside an image that the source sets full width: in-scope images are paired by order (no findings when the
+ * counts differ); a rendered block beside image N, a heading or a line of 5+ words, whose text no source block beside
+ * image N holds.
+ */
+export function checkBeside(src, rnd) {
+  const s = src.beside ?? []; const r = rnd.beside ?? [];
+  if (s.length !== r.length) return { findings: [] };
+  const findings = [];
+  r.forEach((im, k) => {
+    const pool = (s[k].blocks ?? []).map((b) => squash(b.text)).join('\n');
+    for (const b of im.blocks ?? []) {
+      const heading = /^h[1-6]$/.test(b.tag);
+      for (const line of String(b.text ?? '').split('\n')) {
+        const t = norm(line);
+        if (!t || (!heading && t.split(' ').length < 5) || pool.includes(squash(t))) continue;
+        findings.push(`beside: "${clip(t, 70)}" beside image ${k + 1} in ${im.landmark}; the source has it full width`);
+      }
+    }
+  });
+  return { findings };
+}
+
+/** Each source tab (2 or more) whose label, clicked on the rendered page, shows under half the lines only its panel holds. */
+export function checkTabs(src, rnd) {
+  if ((src.tabs?.length ?? 0) < 2 || !rnd.tabs) return { findings: [] };
+  return {
+    findings: rnd.tabs.filter((t) => t.seen * 2 < t.of)
+      .map((t) => `tabs: "${clip(t.label, 60)}" ${t.found ? 'clicked' : 'no control with this label'}, ${t.seen} of ${t.of} lines of its source panel shown`),
+  };
+}
+
 const perWidth = (rnds, fn) => {
   const by = new Map();
   for (const r of rnds) for (const f of fn(r)) { if (!by.has(f)) by.set(f, []); by.get(f).push(r.width); }
@@ -300,9 +357,17 @@ export function checkClippedMedia(rnds) {
   return {
     findings: perWidth(rnds, (r) => (r.media ?? []).flatMap((m) => {
       if (m.broken) return [`broken image: ${m.path} ${m.src}`];
-      if (!m.inScope || m.carousel || !(m.visible > 0) || m.visible >= 0.6) return [];
-      if (m.objectFit === 'cover' && m.clipOwn) return [];
-      return [`clipped: ${m.path} ${Math.round(m.visible * 100)}% visible`];
+      const out = [];
+      const [nw, nh] = m.natural ?? [];
+      // An SVG keeps its own aspect inside the box (preserveAspectRatio), whatever object-fit says.
+      const [w, h] = m.content ?? [m.width, m.height];
+      if (m.inScope && !m.svg && m.objectFit === 'fill' && nw > 0 && nh > 0 && w > 0 && h > 0
+        && Math.abs(Math.log((w / h) / (nw / nh))) > Math.log(1.1)) {
+        out.push(`stretched: ${m.path} ${w}×${h} drawn from ${nw}×${nh} (object-fit: fill)`);
+      }
+      if (!m.inScope || m.carousel || !(m.visible > 0) || m.visible >= 0.6) return out;
+      if (m.objectFit === 'cover' && m.clipOwn) return out;
+      return [...out, `clipped: ${m.path} ${Math.round(m.visible * 100)}% visible`];
     })),
   };
 }
@@ -324,7 +389,9 @@ export function runChecks(src, rnds, { only = CHECKS } = {}) {
     tables: () => checkTables(src, first).findings,
     footnotes: () => checkFootnotes(src, first).findings,
     split: () => checkSplit(src, first).findings,
+    beside: () => checkBeside(src, first).findings,
     accordion: () => checkAccordion(src, first).findings,
+    tabs: () => checkTabs(src, first).findings,
     hyphens: () => checkHyphens(rnds).findings,
     'empty-cells': () => checkEmptyCells(rnds).findings,
     'clipped-media': () => checkClippedMedia(rnds).findings,
@@ -475,13 +542,18 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
 
   const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')].filter(shown).map((h) => {
     const cs = style(h); const broken = [];
+    const box = h.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT);
     for (let n = w.nextNode(); n; n = w.nextNode()) {
       for (const m of n.nodeValue.matchAll(/[^\s\-‐‑–—/]{2,}/gu)) {
         const rg = document.createRange(); rg.setStart(n, m.index); rg.setEnd(n, m.index + m[0].length);
-        const tops = [];
-        for (const q of rg.getClientRects()) if (q.width > 0.5 && q.height > 0.5 && !tops.some((t) => Math.abs(t - q.top) < q.height / 2)) tops.push(q.top);
-        if (tops.length > 1 && broken.length < 5) broken.push(m[0].replace(/\u00ad/g, ''));
+        const tops = []; let wide = 0;
+        for (const q of rg.getClientRects()) {
+          if (q.width > 0.5 && q.height > 0.5) wide += q.width;
+          if (q.width > 0.5 && q.height > 0.5 && !tops.some((t) => Math.abs(t - q.top) < q.height / 2)) tops.push(q.top);
+        }
+        // a word wider than the heading's box cannot be kept whole without overflowing the page
+        if (tops.length > 1 && wide <= box + 1 && broken.length < 5) broken.push(m[0].replace(/\u00ad/g, ''));
       }
     }
     return { text: norm(h.textContent).slice(0, 120), tag: h.tagName.toLowerCase(), landmark: landmark(h), hyphens: cs.hyphens || cs.webkitHyphens || 'manual', wordBreak: cs.wordBreak, overflowWrap: cs.overflowWrap || cs.wordWrap, brokenWords: broken };
@@ -523,7 +595,11 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
     }
     const visible = (Math.max(0, x2 - x1) * Math.max(0, y2 - y1)) / (q.width * q.height);
     const clipOwn = !!clipper && clipper.querySelectorAll('img,video,iframe').length === 1 && !norm(clipper.innerText);
-    media.push({ path: cssPath(el), tag: el.tagName.toLowerCase(), src: fileOf(el.currentSrc || el.src || ''), landmark: landmark(el), inScope: inScope(el), width: Math.round(q.width), height: Math.round(q.height), visible: Math.round(visible * 1000) / 1000, objectFit: style(el).objectFit, clipOwn, carousel, broken });
+    // object-fit draws into the content box: padding and border are not part of the drawn image.
+    const es = style(el); const px = (k) => parseFloat(es[k]) || 0;
+    const content = [q.width - px('paddingLeft') - px('paddingRight') - px('borderLeftWidth') - px('borderRightWidth'), q.height - px('paddingTop') - px('paddingBottom') - px('borderTopWidth') - px('borderBottomWidth')].map(Math.round);
+    const svg = /^data:image\/svg\+xml|\.svg(?:[?#]|$)/i.test(el.currentSrc || el.getAttribute('src') || '');
+    media.push({ content, svg, path: cssPath(el), tag: el.tagName.toLowerCase(), src: fileOf(el.currentSrc || el.src || ''), landmark: landmark(el), inScope: inScope(el), width: Math.round(q.width), height: Math.round(q.height), visible: Math.round(visible * 1000) / 1000, objectFit: style(el).objectFit, clipOwn, carousel, broken, natural: el.tagName === 'IMG' && el.naturalWidth > 0 ? [el.naturalWidth, el.naturalHeight] : null });
   }
 
   const alpha = (c) => { if (c === 'transparent') return 0; const m = /rgba?\(([^)]*)\)/.exec(c); if (!m) return 1; const p = m[1].split(/[\s,/]+/).filter(Boolean); return p.length >= 4 ? parseFloat(p[3]) : 1; };
@@ -543,6 +619,15 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
   }
 
   const links = [...document.querySelectorAll('a[href]')].filter((a) => source || shown(a)).map((a) => ({ href: a.href, landmark: landmark(a) }));
+  // per in-scope image of 80×80 or more, the in-scope text blocks level with it, wholly left or right of it
+  const beside = [...document.images].filter((i) => inScope(i) && imgVisible(i)).map((i) => ({ i, r: box(i.getBoundingClientRect()) }))
+    .filter(({ r }) => r.w >= 80 && r.h >= 80)
+    .map(({ i, r }) => ({
+      landmark: landmark(i),
+      blocks: blocks.filter((b) => b.inScope && b.rect && !b.el.contains(i)
+        && Math.min(b.rect.y + b.rect.h, r.y + r.h) - Math.max(b.rect.y, r.y) > Math.min(b.rect.h, r.h) / 2
+        && (b.rect.x >= r.x + r.w - 1 || b.rect.x + b.rect.w <= r.x + 1)).map((b) => ({ text: b.text, tag: b.tag })),
+    }));
   let images;
   if (source) {
     const urls = new Set();
@@ -574,8 +659,89 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
   return {
     url: location.href, lang: document.documentElement.getAttribute('lang') || '', text,
     blocks: blocks.map(({ text: t, landmark: l, tag, sameLine, inScope: s, markers, marks }) => ({ text: t, landmark: l, tag, sameLine, inScope: s, markers, marks })),
-    inlineMarkers, links, images, tables, accordions, headings, cells, media, overlaps,
+    inlineMarkers, links, images, tables, accordions, headings, cells, media, overlaps, beside,
   };
+}
+
+/**
+ * Runs in the source page (page.evaluate): clicks each ARIA tab ([role=tablist] [role=tab] whose aria-controls or
+ * #href panel exists, the tab or its panel in scope) and returns, per tab of a set of 2 or more, its label and up to 10
+ * lines of its panel that no other panel of the set holds and that are not a tab label.
+ */
+export async function sourceTabs({ scope, waitMs = 250 }) {
+  const norm = (s) => String(s ?? '').replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  const lines = (t) => String(t ?? '').split(/\n+/).map(norm).filter((c) => c.length > 2 && !/^[\p{P}\p{S}\p{N}\s]+$/u.test(c));
+  const scopes = scope.split(',').map((x) => x.trim().replace(/!$/, '')).filter(Boolean).map((x) => { try { return document.querySelector(x); } catch { return null; } }).filter(Boolean);
+  const inScope = (el) => scopes.some((x) => x === el || x.contains(el));
+  const panelOf = (t) => {
+    const id = (t.getAttribute('aria-controls') || '').trim().split(/\s+/)[0] || (/^#./.test(t.getAttribute('href') || '') ? t.getAttribute('href').slice(1) : '');
+    return id ? document.getElementById(id) : null;
+  };
+  const here = location.href.split('#')[0];
+  const guard = (e) => {
+    const a = e.target instanceof Element ? e.target.closest('a[href],area[href]') : null;
+    if (a && a.href.split('#')[0] !== here) e.preventDefault();
+  };
+  window.addEventListener('click', guard, true);
+  const out = []; let set = 0;
+  try {
+    for (const list of document.querySelectorAll('[role="tablist"]')) {
+      const pairs = [...list.querySelectorAll('[role="tab"]')].filter((t) => t.closest('[role="tablist"]') === list)
+        .map((t) => ({ t, p: panelOf(t) })).filter(({ t, p }) => p && (inScope(t) || inScope(p)));
+      if (pairs.length < 2) continue;
+      const texts = [];
+      for (const { t, p } of pairs) { t.click(); await new Promise((r) => { setTimeout(r, waitMs); }); texts.push([...new Set(lines(p.innerText))]); }
+      const labels = pairs.map(({ t }) => norm(t.innerText || t.textContent));
+      const taken = new Set(labels.map((l) => l.toLowerCase()));
+      const kept = pairs.map((_, i) => ({ set, label: labels[i], lines: texts[i].filter((l) => !taken.has(l.toLowerCase()) && !texts.some((o, j) => j !== i && o.includes(l))).slice(0, 10) }))
+        .filter((x) => x.label && x.lines.length);
+      if (kept.length >= 2) { out.push(...kept); set += 1; }
+    }
+  } finally { window.removeEventListener('click', guard, true); }
+  return out;
+}
+
+/**
+ * Runs in the rendered page (page.evaluate): for each source tab, clicks the innermost shown in-scope element whose text
+ * is the tab's label (an interactive one first; up to 3 tried, a link off the page never followed) and counts the
+ * panel lines then visible in scope. Panels shown all at once count too.
+ */
+export async function probeTabs({ scope, tabs, waitMs = 250 }) {
+  const norm = (s) => String(s ?? '').replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  const scopes = scope.split(',').map((x) => x.trim().replace(/!$/, '')).filter(Boolean).map((x) => { try { return document.querySelector(x); } catch { return null; } }).filter(Boolean);
+  const shown = (e) => (e.checkVisibility ? e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) : e.getClientRects().length > 0);
+  const lower = (s) => norm(s).toLowerCase();
+  const seen = (ls) => { const v = lower(scopes.map((x) => x.innerText).join('\n')); return ls.filter((l) => v.includes(lower(l))).length; };
+  const here = location.href.split('#')[0];
+  const guard = (e) => {
+    const el = e.target instanceof Element ? e.target : null;
+    const a = el?.closest('a[href],area[href]');
+    if (a && a.href.split('#')[0] !== here) e.preventDefault();
+    const b = el?.closest('button,input');
+    if (b?.form && /^(submit|image)$/.test(b.type)) e.preventDefault();
+  };
+  const ACT = '[role="tab"],button,a[href],summary,[tabindex],li,label';
+  window.addEventListener('click', guard, true);
+  const out = [];
+  try {
+    for (const tab of tabs) {
+      const want = lower(tab.label);
+      const all = scopes.flatMap((x) => [x, ...x.querySelectorAll('*')])
+        .filter((e) => { const t = lower(e.textContent); return (t === want || (t.includes(want) && lower(e.innerText) === want)) && shown(e); });
+      const cands = all.filter((e) => !all.some((o) => o !== e && e.contains(o)))
+        .map((e) => ({ e, rank: e.closest('[role="tab"]') ? 0 : (e.closest(ACT) || getComputedStyle(e).cursor === 'pointer' ? 1 : 2) }))
+        .sort((x, y) => x.rank - y.rank).slice(0, 3);
+      let best = 0;
+      for (const { e } of cands) {
+        e.click(); await new Promise((r) => { setTimeout(r, waitMs); });
+        best = Math.max(best, seen(tab.lines));
+        if (best * 2 >= tab.lines.length) break;
+      }
+      if (!cands.length) best = seen(tab.lines);
+      out.push({ label: tab.label, found: cands.length > 0, seen: best, of: tab.lines.length });
+    }
+  } finally { window.removeEventListener('click', guard, true); }
+  return out;
 }
 
 // ---- CLI ----------------------------------------------------------------------------------------------------------
@@ -609,7 +775,7 @@ export function parseArgs(argv) {
 
 const toUrl = (p) => (/^(https?|file):/.test(p) ? p : pathToFileURL(resolve(p)).href);
 
-async function capture({ browser, live, eds, url, width, scope, normalize, rendered, opts, args }) {
+async function capture({ browser, live, eds, url, width, scope, normalize, rendered, opts, args, tabs }) {
   const ctx = await live.newLiveContext(browser, { ua: opts.ua, locale: opts.locale, viewport: { width, height: 900 }, stateUrl: url });
   try {
     const page = await ctx.newPage();
@@ -642,6 +808,11 @@ async function capture({ browser, live, eds, url, width, scope, normalize, rende
     if (normalize) { await page.evaluate(normalize); await page.waitForTimeout(300); }
     const snap = await page.evaluate(extractSnapshot, { scope, source: !rendered, ...args });
     if (snap.error) throw new Halt(`${snap.error} (page: ${url})`, 2);
+    if (tabs) {
+      try {
+        snap.tabs = tabs === 'source' ? await page.evaluate(sourceTabs, { scope }) : await page.evaluate(probeTabs, { scope, tabs });
+      } catch (e) { throw new Halt(`tabs: clicking the tabs failed: ${String(e.message).split('\n')[0]} (page: ${url})`, 2); }
+    }
     return { ...snap, width };
   } finally {
     await ctx.close().catch(() => {});
@@ -674,12 +845,15 @@ export async function main(argv, { log = console.log, err = (m) => console.error
   const args = { imgVisibleSrc: normalizeLib.IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source };
   const browser = await live.openBrowser({ mode: opts.headed ? 'headed' : 'plain' });
   let src; const rnds = [];
+  const wantTabs = opts.checkList.includes('tabs');
   try {
     err(`source ${opts.source} scope=${opts['source-scope']} normalize=${ledger.source}`);
-    src = await capture({ browser, live, eds, url: toUrl(opts.source), width: 1440, scope: opts['source-scope'], normalize: ledger.script, rendered: false, opts, args });
+    src = await capture({ browser, live, eds, url: toUrl(opts.source), width: 1440, scope: opts['source-scope'], normalize: ledger.script, rendered: false, opts, args, tabs: wantTabs ? 'source' : null });
     for (const width of opts.widthList) {
       err(`rendered ${opts.rendered} scope=${opts['rendered-scope']} @${width}`);
-      rnds.push(await capture({ browser, live, eds, url: toUrl(opts.rendered), width, scope: opts['rendered-scope'], normalize: null, rendered: true, opts, args }));
+      // the tabs are clicked at the first (widest) width only, where the check reads them
+      const tabs = wantTabs && !rnds.length && (src.tabs?.length ?? 0) >= 2 ? src.tabs : null;
+      rnds.push(await capture({ browser, live, eds, url: toUrl(opts.rendered), width, scope: opts['rendered-scope'], normalize: null, rendered: true, opts, args, tabs }));
     }
   } catch (e) {
     if (!(e instanceof Halt)) throw e;

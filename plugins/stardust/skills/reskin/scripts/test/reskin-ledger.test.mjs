@@ -5,11 +5,11 @@
 // errors, refusal on missing reports, record → eyeball → residual → show → step10 → record (kept). step10's verdicts. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyRecord, applyStep10, chromeVerdict, fragmentVerdict, gateVerdicts, gatesOk, mobileStatic, overall, ownerOnly, step10Verdict, WAIVED } from '../reskin-ledger.mjs';
+import { applyPreview, applyRecord, applyStep10, lockLedger, updateLedger, chromeVerdict, fragmentVerdict, gateVerdicts, gatesOk, MIGRATED_FIX_ROUNDS, mobileStatic, overall, ownerOnly, step10Verdict, WAIVED } from '../reskin-ledger.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'reskin-ledger.mjs');
 let failed = 0;
@@ -63,6 +63,82 @@ check('migrated stage records the sibling gate without touching the prototype re
   L = applyRecord(L, { state, slug: 'reg', stage: 'migrated', reports: R('FAIL'), at: 't2' });
   assert.equal(L.pages.reg.status, 'gated'); assert.equal(L.pages.reg.migratedStatus, 'failing'); assert.equal(L.handoff.form.siblings.reg.gate, 'failing');
 });
+// migrate's output: the three content gates plus page sanity; sig is the report without its Generated line, stamp the whole file
+const MG = ['reskin-dom-equality', 'reskin-slot-coverage', 'reskin-donor-probe', 'sanity.page'];
+const M = (fail = [], stamp = 's', sig = {}) => Object.fromEntries(MG.map((g) => [g, { verdict: fail.includes(g) ? 'FAIL' : 'PASS', report: `${g}.md`, sig: sig[g] ?? `${g}:${fail.includes(g)}`, stamp: `${g}@${stamp}` }]));
+const rec = (L, fail, stamp, sig) => applyRecord(L, { state, slug: 'reg', stage: 'migrated', reports: M(fail, stamp, sig), at: stamp });
+check('migrated stage: page sanity is required and residuals cannot waive any sibling gate', () => {
+  const { 'sanity.page': _, ...noSanity } = M();
+  assert.equal(applyRecord({}, { state, slug: 'reg', stage: 'migrated', reports: noSanity, at: 't' }).pages.reg.migratedStatus, 'failing');
+  const pre = { pages: { reg: { residuals: MG.map((gate) => ({ gate, verdict: 'accepted', by: 'user' })) } } };
+  for (const g of MG) assert.equal(rec(pre, [g], 't').pages.reg.migratedStatus, 'failing', g);
+});
+check('migrated rounds: first, a fix, a free confirm; re-recording the same reports counts no round', () => {
+  let L = rec({}, ['sanity.page'], 'a');
+  L = rec(L, ['sanity.page'], 'a');
+  assert.deepEqual(L.pages.reg.migratedRounds.map((r) => [r.kind, r.verdict, r.failing.join()]), [['first', 'FAIL', 'sanity.page']]);
+  L = rec(rec(L, [], 'b'), [], 'c');
+  assert.deepEqual(L.pages.reg.migratedRounds.map((r) => [r.kind, r.verdict]), [['first', 'FAIL'], ['fix', 'PASS'], ['confirm', 'PASS']]);
+  assert.equal(L.pages.reg.migratedStatus, 'gated');
+});
+check(`migrated rounds: still failing after ${MIGRATED_FIX_ROUNDS} fix rounds holds the page until a PASS`, () => {
+  assert.equal(MIGRATED_FIX_ROUNDS, 5);
+  let L = rec({}, ['sanity.page'], 's0', { 'sanity.page': 'v0' });
+  for (let i = 1; i < 5; i++) { L = rec(L, ['sanity.page'], `s${i}`, { 'sanity.page': `v${i}` }); assert.equal(L.pages.reg.migratedStatus, 'failing', `round ${i}`); }
+  L = rec(L, ['sanity.page'], 's5', { 'sanity.page': 'v5' });
+  assert.equal(L.pages.reg.migratedStatus, 'held'); assert.match(L.pages.reg.migratedHeld.reason, /5 fix rounds/);
+  assert.equal(L.handoff.form.siblings.reg.gate, 'held');
+  assert.equal(rec(L, ['sanity.page'], 's6', { 'sanity.page': 'v6' }).pages.reg.migratedStatus, 'held', 'held stays held on a FAIL');
+  L = rec(L, [], 's7');
+  assert.equal(L.pages.reg.migratedStatus, 'gated'); assert.equal(L.pages.reg.migratedHeld, undefined);
+});
+check('migrated rounds: a fix round that leaves the failures unchanged holds the page', () => {
+  const L = rec(rec({}, ['reskin-dom-equality'], 'a'), ['reskin-dom-equality'], 'b');
+  assert.equal(L.pages.reg.migratedStatus, 'held'); assert.match(L.pages.reg.migratedHeld.reason, /unchanged/);
+});
+const pv = (L, verdict, at, { sig = verdict === 'PASS' ? '' : 'overflow@360:FAIL:240px', content = at } = {}) => applyPreview(L, { state, slug: 'reg', verdict, sig, detail: verdict === 'PASS' ? null : 'overflow 240px > 4px @360', codeStamp: 'code1', contentSha: content, url: 'https://p/reg', at });
+check('preview evidence: a PASS keeps the page gated; a FAIL is a fix round; the same upload again counts no round', () => {
+  let L = rec({}, [], 't1');
+  assert.throws(() => applyPreview({}, { state, slug: 'reg', verdict: 'PASS', codeStamp: 'c', contentSha: 'x', at: 't' }), /no sibling gate recorded/);
+  assert.throws(() => applyPreview(L, { state, slug: 'reg', verdict: 'ERROR', codeStamp: 'c', contentSha: 'x', at: 't' }), /PASS or FAIL/);
+  assert.throws(() => applyPreview(L, { state, slug: 'reg', verdict: 'PASS', contentSha: 'x', at: 't' }), /code stamp/);
+  L = pv(L, 'PASS', 'p1');
+  assert.equal(L.pages.reg.migratedStatus, 'gated'); assert.deepEqual(L.pages.reg.migratedPreview, { verdict: 'PASS', codeStamp: 'code1', contentSha: 'p1', url: 'https://p/reg', detail: null, at: 'p1' });
+  L = pv(L, 'FAIL', 'p2');
+  assert.equal(L.pages.reg.migratedStatus, 'failing'); assert.equal(L.handoff.form.siblings.reg.gate, 'failing');
+  assert.deepEqual(L.pages.reg.migratedRounds.at(-1).failing, ['preview']);
+  const n = L.pages.reg.migratedRounds.length;
+  L = pv(L, 'FAIL', 'p2b', { content: 'p2' });
+  assert.equal(L.pages.reg.migratedRounds.length, n, 'the same upload measured again replaces its round');
+  assert.equal(L.pages.reg.migratedStatus, 'failing');
+});
+check('preview evidence: a new local record drops it; the same preview failure after a fix holds the page', () => {
+  let L = pv(rec({}, [], 't1'), 'FAIL', 'p1');
+  L = rec(L, [], 't2');
+  assert.equal(L.pages.reg.migratedPreview, undefined); assert.equal(L.pages.reg.migratedGates.preview, undefined);
+  assert.equal(L.pages.reg.migratedStatus, 'gated');
+  L = pv(L, 'FAIL', 'p2');
+  assert.equal(L.pages.reg.migratedStatus, 'held'); assert.match(L.pages.reg.migratedHeld.reason, /preview sanity unchanged/);
+  L = rec(L, [], 't3'); L = pv(L, 'FAIL', 'p3', { sig: 'overflow@360:FAIL:12px' });
+  assert.notEqual(L.pages.reg.migratedStatus, 'gated', 'a held page records no FAIL as passing');
+});
+check('preview evidence: updateLedger writes under the ledger lock and refuses while another writer holds it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ledger-lock-'));
+  const f = join(dir, 'ledger.json');
+  writeFileSync(f, JSON.stringify(rec({}, [], 't1')));
+  const next = updateLedger(f, (L) => pv(L, 'PASS', 'p1'));
+  assert.equal(JSON.parse(readFileSync(f, 'utf8')).pages.reg.migratedPreview.verdict, 'PASS'); assert.equal(next.pages.reg.migratedPreview.verdict, 'PASS');
+  assert.ok(!existsSync(`${f}.lock`), 'the lock is released');
+  const release = lockLedger(f);
+  try { assert.throws(() => updateLedger(f, (L) => L, { timeoutMs: 50 }), /lock/); } finally { release(); }
+});
+check('migrated stage: preview-deployed evidence is a blocking part of the sibling gate', () => {
+  const dep = { regime: 'preview', content: 'PASS', tokens: 'PASS', parity: 'FAIL 1/9', sanity: 'PASS', inherited: 'PASS' };
+  const L = applyRecord({}, { state, slug: 'reg', stage: 'migrated', reports: M(), at: 't', m2: { deployed: dep } });
+  assert.equal(L.pages.reg.migratedStatus, 'failing'); assert.deepEqual(L.pages.reg.migratedRounds[0].failing, ['deployed.parity']);
+  assert.equal(L.pages.reg.migratedGates.deployed.regime, 'preview');
+  assert.equal(rec(L, [], 't2').pages.reg.migratedGates.deployed.parity, 'FAIL 1/9', 'kept without fresh evidence');
+});
 
 check('M2 fragments: verdict strings, flattening, figmaRequired, kept fragment, handoff keys', () => {
   assert.deepEqual(['PASS 3/3', 'ADVISORY x', 'n/a: y', 'FAIL 1/3', 'not run: skipped', 'CRASH: z', undefined, 'weird'].map(fragmentVerdict), ['PASS', 'PASS', 'PASS', 'FAIL', 'NOT-RUN', 'NOT-RUN', 'NOT-RUN', 'UNKNOWN']);
@@ -82,7 +158,7 @@ check('M2 fragments: verdict strings, flattening, figmaRequired, kept fragment, 
   assert.equal(fragmentVerdict('CHALLENGE: bot wall'), 'NOT-RUN'); assert.equal(fragmentVerdict('ERROR (exit 3)'), 'NOT-RUN');
   assert.deepEqual(gateVerdicts({ domEquality: 'PASS', slotCoverage: 'FAIL 1/9' }).map((v) => v.verdict), ['PASS', 'FAIL'], 'hand-written string gates');
   const withClass = applyRecord({ pages: { login: { residuals: [{ gate: 'figma', class: 'figma.geometry', verdict: 'accepted', by: 'user' }] } } }, { ...base, m2: { figma: fig } });
-  assert.equal(withClass.pages.login.status, 'gated', 'a residual names its family by class (M2b SKILL)');
+  assert.equal(withClass.pages.login.status, 'failing', 'a Figma failure cannot be accepted by class either');
 });
 check('step10: verdicts (FAIL beats NOT-RUN beats PASS), unresolved adds a needs-owner residual, record keeps gates.step10', () => {
   assert.equal(step10Verdict({ eyeball: 'pass', cls: '0.04', header: 'n/a: no header contract' }), 'PASS');
@@ -135,36 +211,40 @@ check('CLI: refuses without reports, then record → eyeball → residual → sh
   assert.deepEqual([L2.pages.login.gates.step10.verdict, L2.pages.login.gates.step10.header, L2.pages.login.gates.step10.by], ['PASS', 'pass', 'user']);
 });
 
-check('owner-only gates: an accepted residual covers figma/exact/step10/chrome only when by user; legacy (no by) fails closed', () => {
+check('CLI --stage migrated: page-sanity.md required; an unchanged fix round holds (exit 3); a FAIL on a held page is refused, a PASS recorded', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rl-'));
+  const w = (rel, s) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), s); };
+  const rep = (f, v, at) => w(`stardust/reskin/gates/reg/migrated/${f}.md`, `# ${f}\n\n- Generated: ${at}\n\n**Overall: ${v}**\n`);
+  const status = () => JSON.parse(readFileSync(join(root, 'stardust/reskin/ledger.json'), 'utf8')).pages.reg.migratedStatus;
+  w('stardust/state.json', JSON.stringify(state));
+  for (const f of ['dom-equality', 'slot-coverage', 'donor-probe']) rep(f, 'PASS', 't0');
+  const r0 = run(['record', 'reg', '--stage', 'migrated'], root); assert.equal(r0.status, 1); assert.match(r0.stderr, /page-sanity\.md/);
+  rep('page-sanity', 'FAIL', 't1'); assert.equal(run(['record', 'reg', '--stage', 'migrated'], root).status, 0); assert.equal(status(), 'failing');
+  rep('page-sanity', 'FAIL', 't2');
+  const r2 = run(['record', 'reg', '--stage', 'migrated'], root); assert.equal(r2.status, 3, r2.stderr); assert.match(r2.stdout, /held/); assert.equal(status(), 'held');
+  rep('page-sanity', 'FAIL', 't3');
+  const r3 = run(['record', 'reg', '--stage', 'migrated'], root); assert.equal(r3.status, 1); assert.match(r3.stderr, /held/);
+  const L = JSON.parse(readFileSync(join(root, 'stardust/reskin/ledger.json'), 'utf8')); assert.equal(L.pages.reg.migratedRounds.length, 2, 'the refused record wrote nothing');
+  rep('page-sanity', 'PASS', 't4'); assert.equal(run(['record', 'reg', '--stage', 'migrated'], root).status, 0); assert.equal(status(), 'gated');
+});
+
+check('owner-only gates require user acceptance, and Figma failures cannot be accepted', () => {
   for (const g of ['figma.join', 'figma.geometry', 'figma.ramp', 'deployed.figma.geometry', 'exact', 'step10', 'deployed.chrome', 'A6 header crop', 'footer']) assert.ok(ownerOnly(g), g);
   for (const g of ['font.unserved', 'reskin-dom-equality', 'deployed.content', 'mobile-adapt-runtime']) assert.ok(!ownerOnly(g), g);
   const gates = { figma: { join: 'PASS', geometry: 'FAIL 2/9', ramp: 'PASS' } };
   const res = (by) => [{ gate: 'figma.geometry', class: 'figma.geometry', verdict: 'accepted', ...(by === undefined ? {} : { by }) }];
   assert.equal(gatesOk(gates, res(undefined)), false, 'legacy residual without by');
   assert.equal(gatesOk(gates, res('hands-off')), false);
-  assert.equal(gatesOk(gates, res('user')), true);
+  assert.equal(gatesOk(gates, res('user')), false, 'owner acceptance does not turn a Figma failure into a pass');
   assert.equal(gatesOk({ 'font.unserved': { verdict: 'FAIL' } }, [{ gate: 'font.unserved', verdict: 'accepted', by: 'hands-off' }]), true, 'an agent may accept a non-owner gate');
   assert.equal(gatesOk({ deployed: { content: 'PASS', tokens: 'PASS', parity: 'PASS', sanity: { verdict: 'FAIL 1/4' }, inherited: 'PASS' } }, [{ gate: 'deployed.sanity', verdict: 'accepted', by: 'user' }]), false, 'deployed.sanity is never accepted');
   const fb = (gate) => [{ gate, verdict: 'fallback', by: 'hands-off', note: 'x' }];
-  assert.equal(gatesOk({ figma: { join: 'PASS', geometry: 'PASS', ramp: 'FAIL 1/4' } }, fb('figma.ramp')), true, 'a fallback covers figma.ramp');
-  assert.equal(gatesOk({ deployed: { content: 'PASS', tokens: 'PASS', parity: 'PASS', sanity: 'PASS', inherited: 'PASS', figma: { join: 'PASS', geometry: 'PASS', ramp: 'FAIL 1/4' } } }, fb('figma.ramp')), true, 'and its deployed re-run');
+  assert.equal(gatesOk({ figma: { join: 'PASS', geometry: 'PASS', ramp: 'FAIL 1/4' } }, fb('figma.ramp')), false, 'old fallback cannot cover figma.ramp');
+  assert.equal(gatesOk({ deployed: { content: 'PASS', tokens: 'PASS', parity: 'PASS', sanity: 'PASS', inherited: 'PASS', figma: { join: 'PASS', geometry: 'PASS', ramp: 'FAIL 1/4' } } }, fb('figma.ramp')), false, 'nor its deployed re-run');
   assert.equal(gatesOk({ step10: { eyeball: 'fail', cls: '0.02', header: 'pass' } }, fb('step10')), true);
   assert.equal(gatesOk({ exact: { verdict: 'FAIL' } }, fb('exact')), true);
-  assert.equal(gatesOk(gates, fb('figma.geometry')), false, 'a geometry miss holds the page');
+  assert.equal(gatesOk(gates, fb('figma.geometry')), false, 'a fitting module still needs a geometry pass');
   assert.equal(gatesOk({ figma: { join: 'FAIL 1/3', geometry: 'PASS', ramp: 'PASS' } }, fb('figma.join')), false, 'a join failure is remapped, never a fallback');
-  const paged = (page) => ({ figma: { join: 'PASS', page, geometry: 'PASS', ramp: 'PASS' } });
-  assert.equal(gatesOk(paged('FAIL 71% vs Product'), []), false, 'a page-match failure blocks');
-  assert.equal(gatesOk(paged('FAIL 71% vs Product'), fb('figma.page')), true, 'a fallback covers figma.page');
-  assert.equal(gatesOk(paged('FAIL 71% vs Product'), [{ gate: 'figma.page', verdict: 'accepted', by: 'hands-off' }]), false, 'an agent never accepts figma.page');
-  assert.equal(gatesOk(paged('n/a: Article has no bound template (section approach)'), []), true, 'an unbound type passes');
-  const review = 'needs-review: no template fit products (best Product 0.43)';
-  assert.equal(fragmentVerdict(review), 'FAIL');
-  assert.equal(gatesOk(paged(review), []), false, 'a type no template fits is reviewed, not passed');
-  assert.equal(gatesOk(paged(review), fb('figma.page')), true, 'a hands-off fallback keeps the section approach');
-  assert.ok(ownerOnly('figma.page'));
-  assert.ok(gateVerdicts(paged('PASS 86% vs Product')).some((v) => v.gate === 'figma.page' && v.verdict === 'PASS'));
-  assert.ok(!gateVerdicts({ figma: { join: 'PASS', geometry: 'PASS', ramp: 'PASS' } }).some((v) => v.gate === 'figma.page'), 'a fragment without page has no figma.page row');
-  assert.ok(gateVerdicts({ deployed: { content: 'PASS', figma: { join: 'PASS', page: 'FAIL 60% vs Product' } } }).some((v) => v.gate === 'deployed.figma.page' && v.verdict === 'FAIL'));
   assert.equal(gatesOk({ deployed: { content: 'PASS', tokens: 'PASS', parity: 'PASS', sanity: 'FAIL 1/4', inherited: 'PASS' } }, fb('deployed.sanity')), false);
 });
 check('chromeVerdict: no fragment / parity header crop n/a is NOT-RUN, FAIL is FAIL, explicit chrome keys win over parity', () => {
@@ -187,14 +267,14 @@ check('CLI: owner-only residuals, step10 header refusal for an agent, flag, deli
   const read = () => JSON.parse(readFileSync(join(root, 'stardust/reskin/ledger.json'), 'utf8'));
   w('stardust/state.json', JSON.stringify({ ...state, handsOff: true }));
   const res = (gate, ...extra) => run(['residual', 'login', '--gate', gate, '--cause', 'off by 3px', '--verdict', 'accepted', ...extra], root);
-  const r1 = res('figma.geometry', '--by', 'hands-off'); assert.equal(r1.status, 1); assert.match(r1.stderr, /--verdict needs-owner; only --by user accepts/);
+  const r1 = res('figma.geometry', '--by', 'hands-off'); assert.equal(r1.status, 1); assert.match(r1.stderr, /cannot be accepted/);
   assert.equal(res('figma.ramp').status, 1, 'no --by is not the user');
   assert.equal(res('deployed.chrome', '--by', 'hands-off').status, 1);
   assert.equal(res('step10', '--by', 'hands-off').status, 1);
   assert.equal(res('font.unserved', '--by', 'hands-off').status, 0);
-  const u = res('figma.geometry', '--by', 'user'); assert.equal(u.status, 0, u.stderr);
+  const u = res('deployed.chrome', '--by', 'user'); assert.equal(u.status, 0, u.stderr);
   assert.equal(run(['residual', 'login', '--gate', 'figma.join', '--cause', 'x', '--verdict', 'needs-owner', '--by', 'hands-off'], root).status, 0);
-  assert.deepEqual(read().pages.login.residuals.map((r) => [r.gate, r.verdict, r.by]), [['font.unserved', 'accepted', 'hands-off'], ['figma.geometry', 'accepted', 'user'], ['figma.join', 'needs-owner', 'hands-off']]);
+  assert.deepEqual(read().pages.login.residuals.map((r) => [r.gate, r.verdict, r.by]), [['font.unserved', 'accepted', 'hands-off'], ['deployed.chrome', 'accepted', 'user'], ['figma.join', 'needs-owner', 'hands-off']]);
 
   const s10 = (header, ...extra) => run(['step10', 'login', '--eyeball', 'pass', '--cls', '0.01', '--header', header, ...extra], root);
   const h1 = s10('pass', '--by', 'hands-off'); assert.equal(h1.status, 1); assert.match(h1.stderr, /refused.*NOT-RUN.*no gates\.deployed/);
@@ -208,22 +288,20 @@ check('CLI: owner-only residuals, step10 header refusal for an agent, flag, deli
   const L2 = read(); L2.pages.login.gates.deployed = { parity: 'PASS' }; w('stardust/reskin/ledger.json', JSON.stringify(L2));
   assert.equal(s10('pass', '--by', 'hands-off').status, 0, 'an agent may pass the header when the chrome evidence passes');
 
-  // fallback: hands-off only, figma.geometry|figma.ramp|exact|step10 only, a --note, step10 after a second run
+  // Figma failures cannot be accepted or covered by a fallback, even in hands-off.
   const fbk = (gate, ...extra) => run(['residual', 'login', '--gate', gate, '--cause', 'still fails', '--verdict', 'fallback', ...extra], root);
   assert.match(fbk('figma.join', '--note', 'x').stderr, /takes no fallback/);
   assert.match(fbk('deployed.chrome', '--note', 'x').stderr, /takes no fallback/);
-  assert.match(fbk('figma.geometry', '--note', 'x').stderr, /takes no fallback/);
-  assert.match(fbk('figma.ramp').stderr, /needs --note/);
+  assert.match(fbk('figma.ramp').stderr, /takes no fallback/);
   const L3 = read(); L3.pages.login.gates.step10 = { ...L3.pages.login.gates.step10, attempts: 1 }; w('stardust/reskin/ledger.json', JSON.stringify(L3));
   assert.match(fbk('step10', '--note', 'finished on a failing eyeball').stderr, /step10 run twice/);
   assert.equal(s10('unresolved: header not measured', '--by', 'hands-off').status, 0);
   assert.equal(read().pages.login.gates.step10.attempts, 2);
   const f10 = fbk('step10', '--note', 'header unchecked after two runs', '--by', 'hands-off'); assert.equal(f10.status, 0, f10.stderr);
   assert.deepEqual(read().pages.login.residuals.filter((r) => r.gate === 'step10').map((r) => r.verdict), ['fallback'], 'replaces the needs-owner one');
-  assert.equal(fbk('figma.ramp', '--note', 'source value for --heading-color').status, 0);
+  assert.equal(res('figma.ramp', '--by', 'user').status, 1);
+  assert.equal(fbk('figma.ramp', '--note', 'source value for --heading-color').status, 1);
   assert.equal(fbk('exact', '--note', 'source text kept').status, 0);
-  assert.equal(fbk('figma.page', '--note', 'section approach: the page keeps its own sections').status, 0);
-  assert.equal(res('figma.page', '--by', 'hands-off').status, 1, 'an agent never accepts figma.page');
   assert.equal(res('sanity.page', '--by', 'hands-off').status, 1, 'an agent never accepts its own page-sanity failure');
   assert.match(fbk('sanity.page', '--note', 'x').stderr, /takes no fallback/);
   w('stardust/state.json', JSON.stringify(state));

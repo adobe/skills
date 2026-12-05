@@ -126,12 +126,13 @@ const BY_DEPLOY_BAR = 'run by deploy before the DA push';
 
 // One runInherited against a fake preview serving `pages` (token: it demands one, a protected preview; record: preview.json's extra fields, or a
 // function of the origin); → { result | error, stub, root, requests, origin }: no throw.
-const scenario = async (name, { cfg = {}, record = {}, schema = true, design = true, token = null, pages, env = process.env } = {}) => {
+const scenario = async (name, { cfg = {}, record = {}, schema = true, design = true, joined = false, token = null, pages, env = process.env } = {}) => {
   const server = await startPreviewServer({ token, pages });
   try {
     const root = project(name, { origin: server.origin, record: typeof record === 'function' ? record(server.origin) : record });
     if (schema) writeSchema(root);
     if (design) writeDesign(root);
+    if (joined) { mkdirSync(join(root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview'), { recursive: true }); writeFileSync(join(root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview', 'join.json'), `${JSON.stringify({ url: joined === 'other' ? 'https://main--old--org.aem.page/home' : previewOf(root).url, sections: [] })}\n`); }
     const stub = stubTools(name, cfg);
     const got = await attempt(() => runInherited({ dir: join(root, 'stardust'), slug: 'home', preview: previewOf(root), tools: stub.tools, env }));
     return { result: got.value, error: got.error, stub, root, requests: server.requests, origin: server.origin };
@@ -157,8 +158,8 @@ const statusServer = (status) => new Promise((resolve) => {
 
 await check('plainAsserts: the fixture passes; two <h1>, none, about:error, an /img/ src and no top-level <div> are each a problem naming it', () => {
   assert.deepEqual(plainAsserts(PLAIN), []);
-  assert.deepEqual(plainAsserts(PLAIN.replace('<p>A calm', '<h1 class="b">Again</h1><p>A calm')), ['2 <h1>']);
-  assert.deepEqual(plainAsserts(PLAIN.replace(/<h1[^>]*>.*?<\/h1>/, '')), ['0 <h1>']);
+  assert.deepEqual(plainAsserts(PLAIN.replace('<p>A calm', '<h1 class="b">Again</h1><p>A calm')), ['2 <h1> (the source has 1)']);
+  assert.deepEqual(plainAsserts(PLAIN.replace(/<h1[^>]*>.*?<\/h1>/, '')), ['0 <h1> (the source has 1)']);
   assert.deepEqual(plainAsserts(PLAIN.replace('./media_5f2c0a9d4b7e1a63.png?width=750&#x26;format=png&#x26;optimize=medium', 'about:error')), ['about:error']);
   const slash = plainAsserts(PLAIN.replace('./media_5f2c0a9d4b7e1a63.png?width=750&#x26;format=png&#x26;optimize=medium', '/img/x.png'));
   assert.equal(slash.length, 1);
@@ -174,7 +175,7 @@ await check('plainAsserts: the fixture passes; two <h1>, none, about:error, an /
   assert.match(many[0], /^4 \/img\/ srcs: \/img\/a\.png, \/img\/b\.png, \/img\/c\.png/);
   assert.deepEqual(plainAsserts('<body><header></header><main><p>x</p><h1>t</h1></main></body>'), ['no top-level <div>']);
   assert.deepEqual(plainAsserts('<main><section><div><h1>t</h1></div></section></main>'), ['no top-level <div>'], 'a div inside another element is not top-level');
-  assert.deepEqual(plainAsserts(''), ['0 <h1>', 'no top-level <div>']);
+  assert.deepEqual(plainAsserts(''), ['0 <h1> (the source has 1)', 'no top-level <div>']);
   assert.deepEqual(plainAsserts('<div><h1>t</h1></div><div><p>b</p></div>'), [], 'a bare run of sections, as EDS serves them, is fine');
   assert.deepEqual(plainAsserts('<div><h1>t</h1><br><img src="./media_a.png"><img src="https://cdn.test/img/a.png"><p>see /img/ and a data-src="/img/x.png"</p></div>'), [], 'only a src that starts with /img/ counts');
   assert.deepEqual(plainAsserts('<!-- <h1>x</h1> src="/img/a.png" --><script>var h = "<h1>"; var s = \'src="/img/b.png"\';</script><style>h1 { }</style><div><h1>t</h1></div>'), [], 'comments, scripts and styles are not read');
@@ -185,9 +186,9 @@ await check('plainAsserts reads real tags only: <h1> and /img/ in attribute text
   assert.deepEqual(plainAsserts(page('<h1>t</h1><img alt="use <h1> here" src="./a.png">')), [], '<h1> in a double-quoted attribute');
   assert.deepEqual(plainAsserts(page("<h1>t</h1><a title='<h1>'>x</a>")), [], '<h1> in a single-quoted attribute');
   assert.deepEqual(plainAsserts(page('<h1 title="a>b">t</h1>')), [], 'a > inside a quoted attribute does not end the tag');
-  assert.deepEqual(plainAsserts(page('<a title="<h1>">x</a><a title=\'<h1>\'>y</a>')), ['0 <h1>'], 'attribute text is the only <h1>: none');
+  assert.deepEqual(plainAsserts(page('<a title="<h1>">x</a><a title=\'<h1>\'>y</a>')), ['0 <h1> (the source has 1)'], 'attribute text is the only <h1>: none');
   assert.deepEqual(plainAsserts(page('<H1>t</H1>')), [], '<H1> is an <h1>');
-  assert.deepEqual(plainAsserts(page('<H1>a</H1><h1 class="b">b</h1>')), ['2 <h1>']);
+  assert.deepEqual(plainAsserts(page('<H1>a</H1><h1 class="b">b</h1>')), ['2 <h1> (the source has 1)']);
   assert.deepEqual(plainAsserts(page('<h1>t</h1><h10>x</h10><h1-x>y</h1-x>')), [], 'h10 and h1-x are not <h1>');
   assert.deepEqual(plainAsserts('<script>var a="<!--";</script><div><h1>t</h1></div><!-- c -->'), [], 'a "<!--" in a script does not open a comment that eats the page');
   assert.deepEqual(plainAsserts('<!-- <script> --><div><h1>t</h1></div><script>var s = 1;</script>'), [], 'a "<script>" in a comment does not open a script');
@@ -287,9 +288,10 @@ await check('a clean preview: .plain.html, ai-readability and qa-gate pass, depl
   assert.equal(result.verdict, 'PASS');
   assert.equal(result.exit, 0);
   assert.deepEqual(brief(result.rows), [
-    { check: '.plain.html', value: '200, 1 <h1>', bar: '200, one <h1>, no about:error, no /img/ src', status: 'PASS' },
+    { check: '.plain.html', value: '200, 1 <h1>', bar: "200, the source's <h1> count, no about:error, no /img/ src", status: 'PASS' },
     { check: 'ai-readability', value: '99', bar: '≥ 98', status: 'PASS' },
     { check: 'qa-gate', value: '12 ok, 1 warn, 0 fail', bar: '0 fail', status: 'PASS' },
+    { check: 'block css', value: '0 problems', bar: 'no literal font-weight, every selector inside its block', status: 'PASS' },
     ...BY_DEPLOY.map((c) => ({ check: c, value: 'by deploy', bar: BY_DEPLOY_BAR, status: 'by deploy' })),
   ]);
   for (const row of result.rows) assert.ok(!('width' in row) && !('artifact' in row), `${row.check}: the record's row shape`);
@@ -299,7 +301,7 @@ await check('a clean preview: .plain.html, ai-readability and qa-gate pass, depl
   assert.equal(ai.tool, 'readability');
   assert.deepEqual(ai.argv, ['--origin', origin, '/ns/home', '--min', '98', '--json', join(outOf(root), 'inherited', 'ai-readability.json')]);
   assert.equal(qa.tool, 'qa');
-  assert.deepEqual(qa.argv, [`${origin}/ns/home`, '--schema', join(root, 'stardust', 'eds-schema', 'home.json'), '--sizing', join(outOf(root), 'sizing.json')]);
+  assert.deepEqual(qa.argv, [`${origin}/ns/home`, '--h1', '1', '--schema', join(root, 'stardust', 'eds-schema', 'home.json'), '--sizing', join(outOf(root), 'sizing.json')]);
   assert.deepEqual(requests.map((q) => `${q.method} ${q.path}`), ['GET /ns/home.plain.html']);
   assert.deepEqual(readJson(join(outOf(root), 'inherited.json')), { verdict: 'PASS', rows: result.rows });
   assert.equal(readFileSync(join(outOf(root), 'inherited', 'qa-gate.txt'), 'utf8'), QA_PASS.stdout, 'qa-gate\'s report is kept');
@@ -312,7 +314,7 @@ await check('ai-readability below 98 is a FAIL naming the score and the blocks t
   assert.ifError(error);
   assert.equal(result.verdict, 'FAIL');
   assert.equal(result.exit, 1);
-  assert.deepEqual(brief(result.rows).filter((r) => r.status !== 'by deploy').map((r) => `${r.check} ${r.value} ${r.status}`), ['.plain.html 200, 1 <h1> PASS', 'ai-readability 97 FAIL', 'qa-gate 12 ok, 1 warn, 0 fail PASS']);
+  assert.deepEqual(brief(result.rows).filter((r) => r.status !== 'by deploy').map((r) => `${r.check} ${r.value} ${r.status}`), ['.plain.html 200, 1 <h1> PASS', 'ai-readability 97 FAIL', 'qa-gate 12 ok, 1 warn, 0 fail PASS', 'block css 0 problems PASS']);
   assert.equal(pick(result.rows, 'ai-readability').detail, 'strict 93%\ncards: 45 of 120 words not in the served HTML\nhero: 15 of 80 words not in the served HTML');
   assert.deepEqual(inheritedLines(result), [
     'FAIL inherited',
@@ -326,8 +328,32 @@ await check('ai-readability below 98 is a FAIL naming the score and the blocks t
   assert.equal(edge.result.verdict, 'PASS', '98 is the bar');
 });
 
+await check('block css: a block stylesheet with a literal weight or a selector leaving its block is a FAIL naming file and line; header and footer are left out', async () => {
+  const blocks = (root) => {
+    for (const [name, css] of [['links', '.links a { color: red; }\nbody:has(main .links) h3 { font-weight: var(--w); }'], ['header', 'header nav { font-weight: 700; }']]) {
+      mkdirSync(join(root, 'blocks', name), { recursive: true });
+      writeFileSync(join(root, 'blocks', name, `${name}.css`), css);
+    }
+  };
+  const server = await startPreviewServer({});
+  try {
+    const root = project('block-css', { origin: server.origin });
+    writeSchema(root); writeDesign(root); blocks(root);
+    const stub = stubTools('block-css');
+    const result = await runInherited({ dir: join(root, 'stardust'), slug: 'home', preview: previewOf(root), tools: stub.tools });
+    assert.deepEqual([result.verdict, result.exit], ['FAIL', 1]);
+    assert.deepEqual(pick(result.rows, 'block css'), { check: 'block css', value: '1 problem', bar: 'no literal font-weight, every selector inside its block', status: 'FAIL', detail: 'blocks/links/links.css:2: body:has(main .links) h3 reaches outside .links: scope it under .links' });
+  } finally { await server.close(); }
+});
+
 await check('qa-gate with a missing input is a FAIL, never a pass: it still runs on the inputs there are (its schema-free checks need neither), the row names the step that writes the missing one and says what qa-gate measured', async () => {
   const URL_AT = (origin) => `${origin}/ns/home`;
+  const withJoin = await scenario('with-join', { joined: true });
+  assert.ifError(withJoin.error);
+  assert.deepEqual(withJoin.stub.calls().find((c) => c.tool === 'qa')?.argv.slice(-2), ['--join', join(withJoin.root, 'stardust', '.work', 'reskin', 'gates', 'home', 'figma-preview', 'join.json')], 'the Figma leg\'s join is handed to qa-gate');
+  const oldJoin = await scenario('old-join', { joined: 'other' });
+  assert.ifError(oldJoin.error);
+  assert.equal(oldJoin.stub.calls().find((c) => c.tool === 'qa')?.argv.includes('--join'), false, 'a join of another preview is not handed to qa-gate');
   const noSchema = await scenario('no-schema', { schema: false });
   assert.ifError(noSchema.error);
   assert.deepEqual([noSchema.result.verdict, noSchema.result.exit], ['FAIL', 1], 'the preview is not accepted without the schema');
@@ -336,7 +362,7 @@ await check('qa-gate with a missing input is a FAIL, never a pass: it still runs
     check: 'qa-gate', value: missingSchema, bar: '0 fail', status: 'FAIL', detail: 'what it measured: 12 ok, 1 warn, 0 fail',
   });
   const qaCall = noSchema.stub.calls().find((c) => c.tool === 'qa');
-  assert.deepEqual(qaCall?.argv, [URL_AT(noSchema.origin), '--sizing', join(outOf(noSchema.root), 'sizing.json')], 'qa-gate ran, without --schema');
+  assert.deepEqual(qaCall?.argv, [URL_AT(noSchema.origin), '--h1', '1', '--sizing', join(outOf(noSchema.root), 'sizing.json')], 'qa-gate ran, without --schema');
   assert.equal(readFileSync(join(outOf(noSchema.root), 'inherited', 'qa-gate.txt'), 'utf8'), QA_PASS.stdout, 'its report is kept');
   assert.deepEqual(inheritedLines(noSchema.result), [
     'FAIL inherited', `  qa-gate: ${missingSchema}`, '    what it measured: 12 ok, 1 warn, 0 fail', 'by deploy (localize-links --check, davids-model-lint, block-roundtrip --ew)',
@@ -347,11 +373,11 @@ await check('qa-gate with a missing input is a FAIL, never a pass: it still runs
   const noDesign = await scenario('no-design', { design: false });
   assert.deepEqual([noDesign.result.verdict, noDesign.result.exit], ['FAIL', 1]);
   assert.equal(pick(noDesign.result.rows, 'qa-gate').value, 'incomplete: no sizing.json (run deployed-gate parity first)');
-  assert.deepEqual(noDesign.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(noDesign.origin), '--schema', join(noDesign.root, 'stardust', 'eds-schema', 'home.json'), '--no-cap'], 'qa-gate ran with --no-cap, without --sizing');
+  assert.deepEqual(noDesign.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(noDesign.origin), '--h1', '1', '--schema', join(noDesign.root, 'stardust', 'eds-schema', 'home.json'), '--no-cap'], 'qa-gate ran with --no-cap, without --sizing');
 
   const neither = await scenario('no-schema-no-design', { schema: false, design: false });
   assert.equal(pick(neither.result.rows, 'qa-gate').value, `${missingSchema}; no sizing.json (run deployed-gate parity first)`, 'both are named, the schema first');
-  assert.deepEqual(neither.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(neither.origin), '--no-cap']);
+  assert.deepEqual(neither.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(neither.origin), '--h1', '1', '--no-cap']);
 
   const failing = { exit: 1, stdout: '  ✗ exactly one <h1> — found 2\nQA GATE: FAIL — 0 ok, 0 warn, 1 fail\n' };
   const both = await scenario('no-schema-qa-fails', { schema: false, cfg: { qa: failing } });
@@ -423,18 +449,18 @@ await check('.plain.html: a second <h1>, about:error and an /img/ src are a FAIL
   const found = await scenario('two-h1', { pages: { '/ns/home': two } });
   assert.ifError(found.error);
   assert.deepEqual([found.result.verdict, found.result.exit], ['FAIL', 1]);
-  assert.deepEqual(brief(found.result.rows).slice(0, 1), [{ check: '.plain.html', value: '2 <h1>', bar: '200, one <h1>, no about:error, no /img/ src', status: 'FAIL' }]);
-  assert.equal(inheritedLines(found.result)[1], '  .plain.html: 2 <h1>');
+  assert.deepEqual(brief(found.result.rows).slice(0, 1), [{ check: '.plain.html', value: '2 <h1> (the source has 1)', bar: "200, the source's <h1> count, no about:error, no /img/ src", status: 'FAIL' }]);
+  assert.equal(inheritedLines(found.result)[1], '  .plain.html: 2 <h1> (the source has 1)');
 
   const broken = variant('broken', ['<p>A calm', '<h1>Again</h1><p>A calm'], ['./media_5f2c0a9d4b7e1a63.png?width=750&#x26;format=png&#x26;optimize=medium', 'about:error'], ['<p>New</p>', '<p><img src="/img/x.png"></p>']);
   const many = await scenario('broken', { pages: { '/ns/home': broken } });
-  assert.equal(pick(many.result.rows, '.plain.html').value, '2 <h1>; about:error; 1 /img/ src: /img/x.png');
+  assert.equal(pick(many.result.rows, '.plain.html').value, '2 <h1> (the source has 1); about:error; 1 /img/ src: /img/x.png');
   assert.deepEqual(many.stub.calls().map((c) => c.tool), ['readability', 'qa'], 'the other gates still run, so one run shows every finding');
 
   const gone = await scenario('plain-404', { record: (origin) => ({ plain: `${origin}/ns/gone.plain.html` }) });
   assert.ifError(gone.error);
   assert.deepEqual([gone.result.verdict, gone.result.exit], ['FAIL', 1]);
-  assert.deepEqual(pick(gone.result.rows, '.plain.html'), { check: '.plain.html', value: 'HTTP 404', bar: '200, one <h1>, no about:error, no /img/ src', status: 'FAIL' });
+  assert.deepEqual(pick(gone.result.rows, '.plain.html'), { check: '.plain.html', value: 'HTTP 404', bar: "200, the source's <h1> count, no about:error, no /img/ src", status: 'FAIL' });
   assert.equal(inheritedLines(gone.result)[1], '  .plain.html: HTTP 404');
   assert.deepEqual(gone.stub.calls().map((c) => c.tool), ['readability', 'qa']);
 
@@ -622,6 +648,13 @@ if (playwrightOk) {
 
 }
 
+await check('plainAsserts: the <h1> count is the source\'s, so a page whose source has none or two passes with that many', () => {
+  assert.deepEqual(plainAsserts(PLAIN.replace(/<h1[^>]*>.*?<\/h1>/, ''), { h1Want: 0 }), []);
+  assert.deepEqual(plainAsserts(PLAIN.replace('<p>A calm', '<h1 class="b">Again</h1><p>A calm'), { h1Want: 2 }), []);
+  assert.deepEqual(plainAsserts(PLAIN, { h1Want: 0 }), ['1 <h1> (the source has 0)']);
+});
+
 rmSync(scratch, { recursive: true, force: true });
 console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
 process.exitCode = failed ? 1 : 0;
+

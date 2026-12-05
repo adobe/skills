@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 import { readJson } from '../figma/io.mjs';
 import { main } from '../deployed-gate.mjs';
-import { edsSpec, figmaPaddingSkip, runTokens } from '../deployed/eds-spec.mjs';
+import { edsSpec, figmaPaddingSkip, figmaWeightSkip, headingSkips, modelHasLinkButton, runTokens } from '../deployed/eds-spec.mjs';
 import { deployedDir } from '../deployed/io.mjs';
 import { rootTokens } from '../render/root-tokens.mjs';
 import { fixturePath, startPreviewServer } from './fixtures/deployed/servers.mjs';
@@ -82,6 +82,19 @@ const variant = (name, ...pairs) => {
 const LABELS = ['page bg', 'body fg', 'font-family token string', 'body font size', 'display weight', 'heading color', 'primary button bg', 'primary button fg', 'primary button radius', 'primary button padding (±2px)', 'primary button font size'];
 const SECTION_LABELS = ['section rhythm (±16px)', 'section rhythm bottom (±16px)'];
 
+await check('edsSpec skips what the source has nothing for: no h1 drops display weight, no link styled as a button drops the button rows (a submit <button> does not count)', () => {
+  const t = sheet();
+  const labels = (o) => edsSpec({ tokens: t, runtimeContract: contract(), ...o }).filter((e) => e.selector !== ':root').map((e) => e.label);
+  assert.ok(!labels({ headingLevels: new Set(['h2']) }).includes('display weight'));
+  assert.ok(!labels({ linkButton: false }).some((l) => l.startsWith('primary button')));
+  assert.ok(labels({ linkButton: true }).includes('primary button bg'));
+  const form = { sections: [{ ordered: [{ kind: 'formControl', tag: 'button', text: 'Senden' }] }] };
+  const cta = { sections: [{ ordered: [{ kind: 'list', children: [{ kind: 'cta', text: 'Mehr', classes: 'btn' }] }] }] };
+  assert.equal(modelHasLinkButton(form), false);
+  assert.equal(modelHasLinkButton(cta), true);
+  assert.deepEqual(headingSkips(t, new Set(['h2']), false).map((x) => x.split(':')[0]), ['display weight', 'primary button bg', 'primary button fg', 'primary button radius', 'primary button padding (±2px)', 'primary button font size']);
+});
+
 await check('edsSpec on the fixture tokens: body, heading and primary-button entries on the EDS selectors, the section padding on every section, then the :root block verbatim', () => {
   const t = sheet();
   const spec = edsSpec({ tokens: t, runtimeContract: contract() });
@@ -91,8 +104,8 @@ await check('edsSpec on the fixture tokens: body, heading and primary-button ent
   assert.deepEqual(by('body fg'), { label: 'body fg', selector: 'body', property: 'color', value: 'rgb(26, 26, 26)' });
   assert.deepEqual(by('font-family token string'), { label: 'font-family token string', selector: 'body', property: 'fontFamily', value: 'Inter', compare: 'firstFamily', served: true });
   assert.deepEqual(by('body font size'), { label: 'body font size', selector: 'body', property: 'fontSize', value: '18px' });
-  assert.deepEqual(by('display weight'), { label: 'display weight', selector: 'main h1', property: 'fontWeight', value: '700' });
-  assert.deepEqual(by('heading color'), { label: 'heading color', selector: 'main h2', property: 'color', value: 'rgb(31, 58, 95)' });
+  assert.deepEqual(by('display weight'), { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', value: '700' });
+  assert.deepEqual(by('heading color'), { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', value: 'rgb(31, 58, 95)', onPageBg: true });
   assert.deepEqual(by('primary button bg'), { label: 'primary button bg', selector: 'main a.button.primary', property: 'backgroundColor', value: 'rgb(31, 58, 95)' });
   assert.deepEqual(by('primary button padding (±2px)'), { label: 'primary button padding (±2px)', selector: 'main a.button.primary', property: 'padding', value: '12px 24px', tolerancePx: 2 });
   for (const [label, property, value] of [['primary button fg', 'color', 'rgb(255, 255, 255)'], ['primary button radius', 'borderRadius', '8px'], ['primary button font size', 'fontSize', '16px']]) {
@@ -143,6 +156,16 @@ await check('edsSpec with the page\'s Figma checks file leaves the section paddi
   assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: null }).some((e) => e.selector === SECTIONS), 'without a checks file: every section, as before');
 });
 
+await check('edsSpec with Figma type checks leaves the display weight row to figma-gate\'s ramp (a kit sets heading weight per module); without type checks the row stays', () => {
+  const typed = { version: 1, page: 'home', sections: { s01: { geometry: [], type: [{ id: 't1', selector: 'h1', node: '768:12441' }] }, s02: { geometry: [], type: [] }, s03: { skip: 'not drawn' } } };
+  assert.ok(!edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: typed }).some((e) => e.label === 'display weight'));
+  assert.equal(figmaWeightSkip(typed), 'type.display.fontWeight: a Figma donor sets heading weight per module; figma checks hold the type of 1 of 2 section(s) to their module (deployed-gate figma ramp)');
+  const untyped = { version: 1, page: 'home', sections: { s01: { geometry: [], type: [] } } };
+  assert.equal(figmaWeightSkip(untyped), null);
+  assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: untyped }).some((e) => e.label === 'display weight'));
+  assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract() }).some((e) => e.label === 'display weight'));
+});
+
 await check('edsSpec: the optional curated paths (cards.primary.*, buttons.primary.height, layout.mobile.*) are asserted as :root entries when present, and add nothing when absent', () => {
   const t = sheet();
   const base = edsSpec({ tokens: t, runtimeContract: contract() });
@@ -166,6 +189,15 @@ await check('edsSpec: a layout.sectionPaddingY that is not a px length cannot be
   const t = sheet();
   t.layout.sectionPaddingY = '4rem';
   assert.throws(() => edsSpec({ tokens: t, runtimeContract: contract() }), /must be a px length such as "64px".*got "4rem"/);
+});
+
+await check('edsSpec with headingLevels leaves out the heading row of a level the content model lacks; without them every row stays', () => {
+  const labels = (levels) => edsSpec({ tokens: sheet(), runtimeContract: contract(), ...(levels ? { headingLevels: new Set(levels) } : {}) }).map((e) => e.label);
+  assert.ok(labels().includes('heading color') && labels().includes('display weight'));
+  assert.ok(!labels(['h1', 'h3']).includes('heading color'), 'no h2 in the model: no h2 row');
+  assert.ok(labels(['h1', 'h3']).includes('display weight'));
+  assert.ok(labels(['h2']).includes('heading color'));
+  assert.ok(!labels(['h2']).includes('display weight'), 'no h1 in the model: no display weight row');
 });
 
 await check('edsSpec omits what the sheet does not carry, and an empty sheet gives no entries', () => {
@@ -256,8 +288,32 @@ await check('runTokens with a Figma checks file: no section padding row in the s
   const r = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stub.file });
   assert.ok(!readJson(join(outOf(root), 'tokens-spec.json')).some((e) => e.selector === 'main > .section:not(:empty)'));
   assert.deepEqual(r.skipped, ['layout.containerMaxWidth: measured by parity cap-probe', 'layout.sectionPaddingY: a Figma donor pads per module; figma checks hold the padding of 1 of 1 section(s) to their module (deployed-gate figma)']);
+  const missingFace = stubProbe('probe-figma-missing-face', { exit: 0, json: { ...PASSING, results: [...PASSING.results,
+    { label: 'font-family token string', status: 'UNSERVED', detail: 'declared Fixture, served fallback' },
+  ] } });
+  const blocked = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: missingFace.file });
+  assert.equal(blocked.exit, 1);
+  assert.equal(blocked.total, 2);
+  assert.deepEqual(blocked.failures, ['font.unserved: font-family token string: declared Fixture, served fallback']);
+  assert.equal(recordOf(root).verdict, 'FAIL');
   writeFileSync(join(root, 'stardust', 'reskin', 'figma-checks', 'home.json'), '{ not json');
   await assert.rejects(runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stub.file }), (e) => e instanceof UsageError && /figma-checks/.test(e.message));
+});
+
+await check('runTokens: a heading row that matched nothing is a SKIP line and leaves the total; a non-heading row that matched nothing still fails', async () => {
+  const root = project('stub-heading-nothing');
+  const json = { pass: false, results: [
+    { check: 'page bg', label: 'page bg', status: 'PASS', detail: 'rgb(255, 255, 255)' },
+    { check: 'heading color', label: 'heading color', status: 'FAIL', detail: 'selector "main :is(h2)" matched nothing' },
+  ] };
+  const r = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stubProbe('probe-heading-nothing', { exit: 1, json }).file });
+  assert.equal(r.verdict, 'PASS');
+  assert.equal(r.total, 1);
+  assert.ok(r.skipped.includes('heading color: selector "main :is(h2)" matched nothing on the preview'));
+  const button = { pass: false, results: [...json.results, { check: 'primary button bg', label: 'primary button bg', status: 'FAIL', detail: 'selector "main a.button.primary" matched nothing' }] };
+  const f = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stubProbe('probe-button-nothing', { exit: 1, json: button }).file });
+  assert.equal(f.verdict, 'FAIL');
+  assert.deepEqual(f.failures, ['primary button bg: selector "main a.button.primary" matched nothing']);
 });
 
 await check('runTokens: donor-probe exit 1 with its JSON is the FAIL verdict with one line per failing assertion; the record says so', async () => {
@@ -473,6 +529,29 @@ if (playwrightOk) {
       assert.ok(!/^PASS/m.test(r.stdout));
       assert.equal(recordOf(root).verdict, 'FAIL');
       assert.equal(recordOf(root).exit, 1);
+    } finally { await server.close(); }
+  });
+
+  await check('heading probes find an explicitly levelled heading; a heading level the preview does not deliver is a SKIP line, not a failure (the content and inherited gates judge heading levels)', async () => {
+    const aria = variant('page-heading-role', ['.cards h2 {', '.cards [role="heading"] {'],
+      ['<h2 id="everything-in-one-place">Everything in one place</h2>', '<div role="heading" aria-level="2">Everything in one place</div>']);
+    const missing = variant('page-heading-missing', ['<h2 id="everything-in-one-place">Everything in one place</h2>', '<div>Everything in one place</div>']);
+    const server = await startPreviewServer({ pages: { '/ns/home': aria, '/ns/missing': missing } });
+    try {
+      const root = project('cli-heading-role', { origin: server.origin });
+      const pass = await tokens(root);
+      assert.equal(pass.status, 0, pass.all);
+      const record = readJson(join(outOf(root), 'preview.json'));
+      writeFileSync(join(outOf(root), 'preview.json'), JSON.stringify({ ...record, url: `${server.origin}/ns/missing` }));
+      const unmatched = await tokens(root);
+      assert.equal(unmatched.status, 0, unmatched.all);
+      assert.ok(recordOf(root).skipped.some((x) => /^heading color: selector .* matched nothing on the preview$/.test(x)), JSON.stringify(recordOf(root).skipped));
+      const model = join(root, 'stardust', 'reskin', 'content-model', 'home');
+      mkdirSync(model, { recursive: true });
+      writeFileSync(join(model, 'content-model.json'), JSON.stringify({ sections: [{ headings: [{ level: 'h1', text: 'Home' }, { level: 'h3', text: 'Everything in one place' }] }] }));
+      const skipped = await tokens(root);
+      assert.equal(skipped.status, 0, skipped.all);
+      assert.ok(recordOf(root).skipped.some((x) => /^heading color: the content model has no h2/.test(x)), JSON.stringify(recordOf(root).skipped));
     } finally { await server.close(); }
   });
 

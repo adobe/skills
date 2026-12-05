@@ -80,6 +80,30 @@ check('absent with a why: listed in coverage, not asserted; absent without a why
   assert.equal(get(t2, 'layout.sectionPaddingY'), undefined);
   rulesError(() => curate(inputs(rules((r) => { r.roles['layout.sectionPaddingY'] = { absent: '' }; return r; }))), /layout\.sectionPaddingY/);
 });
+check('kit heading styles: type.h2–h4 map the desktop style, type.mobile.h2–h4 the mobile one', () => {
+  const f = structuredClone(foundation);
+  f.typography['inter-display-40-700'].styles = ['Desktop/H2'];
+  f.typography['inter-16-600'].styles = ['Mobile/H2'];
+  const valid = (patch) => () => validateRules(rules(patch), { foundation: f, moduleCandidates, screenshotIndex });
+  const mobile = (r) => { r.roles['type.mobile.h2'] = { from: 'typography/inter-16-600' }; return r; };
+  rulesError(valid((r) => r), /roles\["type\.mobile\.h2"\]: the kit names text style "Mobile\/H2" \(typography\/inter-16-600\); map it/);
+  rulesError(valid((r) => { mobile(r); r.roles['type.h2'] = { from: 'typography/inter-14-600' }; return r; }), /roles\["type\.h2"\]: the kit names text style "Desktop\/H2" \(typography\/inter-display-40-700\), not typography\/inter-14-600/);
+  valid((r) => { r.roles['type.mobile.h2'] = { absent: 'mobile keeps the desktop sizes' }; return r; })();
+  assert.equal(curate({ ...inputs(rules(mobile)), foundation: f }).donorTokens.type.mobile.h2.fontSize, '16px');
+});
+check('a kit table component: palette.tableHeaderBg and tableStripeBg are mapped or absent with a why', () => {
+  const mc = structuredClone(moduleCandidates);
+  mc.componentSets.push({ node: '9:1', name: 'Data Table', variantOptions: {} });
+  const valid = (patch) => () => validateRules(rules(patch), { foundation, moduleCandidates: mc, screenshotIndex });
+  rulesError(valid((r) => r), /roles\["palette\.tableStripeBg"\]: the kit has a table component "Data Table"/);
+  rulesError(valid((r) => r), /roles\["palette\.tableHeaderBg"\]/);
+  valid((r) => {
+    r.roles['palette.tableHeaderBg'] = { absent: 'the kit table has no header fill' };
+    r.roles['palette.tableStripeBg'] = { from: 'colors/rgb-247-247-245', evidence: '9:1' };
+    return r;
+  })();
+  validateRules(rules(), { foundation, moduleCandidates: { ...mc, componentSets: [{ node: '9:2', name: 'Timetable', variantOptions: {} }] }, screenshotIndex });
+});
 check('explicit absent wins over an ancestor object', () => {
   const t2 = curate(inputs(rules((r) => { r.roles['buttons.primary.padding'] = { absent: 'padding differs per breakpoint' }; return r; }))).donorTokens;
   assert.equal(t2.buttons.primary.padding, undefined);
@@ -238,7 +262,7 @@ check('donor-modules.md: provenance first, table, excluded row and Notes line; e
   assert.equal(lines[0], '<!-- stardust:provenance');
   assert.ok(md.includes('| # | Module | EDS block | Disposition | Where seen | Description |\n|---|--------|-----------|-------------|-----------|-------------|'));
   assert.ok(md.includes('| M1 | Gradient hero | hero (gradient) | variant | canon-source/assets/screenshots/home.png · node 1:3 | anatomy: display headline + lede + primary and secondary CTA; components: Button |'));
-  assert.ok(md.includes('| M2 | Feature grid | feature-grid | block | canon-source/assets/screenshots/home.png · node 1:7 | anatomy: section title + feature copy + card (label, CTA); variants: Show heading; components: Feature Grid, Button |'));
+  assert.ok(md.includes('| M2 | Feature grid | cards | block | canon-source/assets/screenshots/home.png · node 1:7 | anatomy: section title + feature copy + card (label, CTA); variants: Show heading; components: Feature Grid, Button |'));
   assert.ok(md.includes('| — | Related | — | — | canon-source/assets/screenshots/article.png · node 2:8 | excluded — do not develop: a second instance of the feature grid; M2 covers it |'));
   for (const row of lines.filter((l) => /^\| (M\d+[a-z]?|—) \|/.test(l))) assert.match(row, /screenshots\/[a-z0-9-]+\.png · node I?\d+:\d+/);
   assert.equal(lines.at(-1), '**Notes for reskin:** sentence-case headings; navy and off-white bands alternate; buttons are 8px rounded with semibold labels');
@@ -280,7 +304,7 @@ check('a module whose frame holds only childless instances is recorded hollow in
 });
 check('module ids: M1 and composition variants such as M1b; anything else is a RulesError', () => {
   const md = curate(inputs(rules((r) => { r.modules[1].id = 'M1b'; r.modules[1].variantOf = 'M1'; return r; }))).donorModulesMd;
-  assert.ok(md.includes('| M1b | Feature grid | feature-grid | block | canon-source'), md);
+  assert.ok(md.includes('| M1b | Feature grid | cards | block | canon-source'), md);
   for (const bad of ['m1', 'M', 'M1B', 'M1bc', 'M1-b', 'Mb']) rulesError(() => curate(inputs(rules((r) => { r.modules[1].id = bad; return r; }))), /needs an id like M1 \(or M1b/);
   rulesError(() => curate(inputs(rules((r) => { r.modules[1].id = 'M1b'; r.modules[2].id = 'M1b'; return r; }))), /duplicate module id M1b/);
 });

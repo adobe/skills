@@ -40,6 +40,15 @@ await check('judge: within tolerancePx passes, beyond fails with "got vs want (�
   assert.equal(judge({ tolerancePx: 1 }, 80, null, 'x').status, 'FAIL');
 });
 
+await check('judge, fixedHeight: the Figma height, or the content\'s natural height when that is taller; a box shorter or padded out past both fails', () => {
+  const fixed = { tolerancePx: 4, fixedHeight: true };
+  assert.equal(judge(fixed, 480, 482, undefined, 300).status, 'PASS', 'held at the design height');
+  assert.deepEqual(judge(fixed, 480, 320, undefined, 300), { status: 'FAIL', detail: '320 vs 480 (±4; fixed in Figma, natural 300)' }, 'collapsed to its content');
+  assert.deepEqual(judge(fixed, 480, 700, undefined, 300), { status: 'FAIL', detail: '700 vs 480 (±4; fixed in Figma, natural 300)' }, 'a height the content does not need');
+  assert.deepEqual(judge(fixed, 480, 560, undefined, 558), { status: 'PASS', detail: '560 vs 558 (±4; fixed in Figma, natural 558)' }, 'longer copy grows it');
+  assert.deepEqual(judge(fixed, 480, 560, undefined, null), { status: 'FAIL', detail: '560 vs 480 (±4; fixed in Figma, natural not measured)' });
+});
+
 const S = 'main section[data-slot="s02"]';
 const items = [
   { sel: S, x: 0, y: 640, w: 1440, h: 800, pad: '80 120 80 120' },

@@ -6,7 +6,7 @@
 //            nav and footer metas of its head). Writes preview.json.
 //   content  A1: the preview's text and images against the live source (dom-equality), the content model slot by
 //            slot (slot-coverage), with the page's declared deltas, and its structure (page-sanity: tables, footnotes,
-//            split sentences, accordions). Blocking unless the delta file says otherwise; page-sanity always blocks.
+//            split sentences, text beside an image, accordions). Blocking unless the delta file says otherwise; page-sanity always blocks.
 //   tokens   A2: the donor tokens asserted on the EDS DOM of the preview, through donor-probe.mjs. Blocking.
 //   parity   A3: the preview held to the local reskin page with replica's instruments (stitch-shot, pixel-compare,
 //            crop-compare, chrome-parity, cap-probe) at 1440 and 360, and the source header's nav groups held to the
@@ -15,8 +15,10 @@
 //            clip-probe, content-presence). Blocking and never waivable.
 //   inherited  A5: deploy's delivered-page gates on the preview: the .plain.html asserts, ai-readability, qa-gate; the
 //            pre-delivery gates are recorded as run by deploy. Blocking.
-//   all      The whole leg in one run: content, tokens, parity, sanity, inherited in this process, then figma-gate
-//            all --target preview as a child process when the page has a figma-checks file. One verdict line per
+//   all      The whole leg in one run: content, tokens, parity, sanity in this process, then figma-gate all --target
+//            preview as a child process when the page has a figma-checks file, then inherited (its qa-gate reads the
+//            join figma-gate just wrote, so a section added or dropped since the last run is not paired by an old
+//            join). One verdict line per
 //            step, and summary.json with the ledger fragment for pages.<slug>.gates.deployed.
 //   stamp    Whether summary.json's codeStamp still matches the project's code: current, or stale (re-run the leg).
 // Writes go only under <dir>/.work/reskin/gates/<slug>/deployed/ (and, for the figma-gate child, its own figma-preview/).
@@ -70,9 +72,9 @@ content  A1. Checks the preview's content against the live source, through three
          decoration settled first (--wait-eds): dom-equality (the text and images of the preview's main against the
          source page, <_provenance.url> and <_provenance.scope> of the content model, normalized by
          <dir>/reskin/normalize/<slug>.mjs when that file exists), slot-coverage (the content model slot by slot,
-         with the metadata) and page-sanity at 1440 (--checks tables,footnotes,split,accordion: no fewer tables or
-         accordion items than the source, footnote markers kept raised and inline, no source sentence split into
-         blocks). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
+         with the metadata) and page-sanity at 1440 (--checks tables,footnotes,split,beside,accordion,tabs: no fewer
+         tables or accordion items than the source, each source tab's label clicked shows its panel, footnote markers
+         kept raised and inline, no source sentence split into blocks, no full-width source text set beside an image). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
          "not run: skipped", exit 0), <dir>/reskin/content-model/<slug>/content-model.json (missing is exit 2) and,
          when it exists, the page's declared differences <dir>/reskin/deltas/<slug>.json, handed to dom-equality and
          slot-coverage as --deltas. Without that file nothing is allowed for and a failed check blocks; with it,
@@ -100,10 +102,12 @@ tokens   A2. Asserts the donor tokens on the EDS DOM of the preview, through don
          (<dir>/reskin/figma-checks/<slug>.json): a Figma kit pads per module, so the section rows are left to the
          figma step's geometry and a SKIP line says how many sections its checks hold to their module's padding.
          layout.containerMaxWidth (measured by parity's
-         cap-probe) is not asserted: it prints a SKIP line. The font family is compared on its first family and must
+         cap-probe) is not asserted: it prints a SKIP line. With the page's content model
+         (<dir>/reskin/content-model/<slug>/content-model.json), the main h2 row is a SKIP line when the model has no
+         h2 heading; without a model, or with one, a page lacking it fails. The font family is compared on its first family and must
          be served: one the preview declares but renders from a fallback (no loaded @font-face of it for the body's
          weight and style, not installed) prints "ADVISORY tokens font.unserved: font-family token string: declared
-         X, served fallback", is left out of n and never fails (a font.unserved residual).
+         X, served fallback" for a site donor. For a Figma checks file it fails and is counted in n.
          Prints "PASS tokens n/n" or "FAIL tokens k/n" (k of the n assertions failing) plus one
          indented line per failing assertion (exit 1). Writes tokens-spec.json, tokens-probe.md,
          tokens-probe.json and tokens.json ({ verdict, exit, report, json, skipped }) beside preview.json. A probe that
@@ -135,7 +139,9 @@ parity   A3. Holds the preview to the local reskin page with replica's instrumen
            cap-probe      the reskin page's content caps, captured to sizing.json, against the preview's: a
                           cap outside ±20px, or missing, is a FAIL
            nav-depth      the live source's header (<_provenance.url> of the content model, after networkidle) against
-                          the preview's (decoration settled). A source nav group is a top-level header item that owns a
+                          the preview's (decoration settled). With no <header> or [role=banner], the source header is
+                          its site menu: the outermost <nav> outside main/footer/aside, not a breadcrumb, with the most
+                          links. A source nav group is a top-level header item that owns a
                           submenu: a <li> holding a nested list of links (or a panel of 3+ links), or a shown, labeled
                           disclosure (aria-controls / aria-haspopup / <details>) whose panel holds 2+ links; the same
                           label counts once. The preview's groups are its .nav-sections li holding a list (nav-drop).
@@ -163,6 +169,8 @@ sanity   A4. The hard asserts on the preview, at 1440 and 360. Never waivable: n
            broken images  no <img> that is complete with no natural width, counted after one scroll pass
                           (lazy images load), among those with a box or in the viewport; none at all
            page errors    no uncaught error (pageerror) from the navigation until after the settle
+           table stripes  at 1440, when donor-tokens.json has palette.tableStripeBg: in every main table,
+                          body rows 2, 4, … have that background and the others do not; "N rows off"
          then, once, at 1440, as shipped (bundled Chromium):
            clip-probe         text or a control cut or hidden by an overflow ancestor of the preview: count 0
            content-presence   the reskin page (--reskin, default <dir>/reskin/pages/<slug>.html, served by a
@@ -191,7 +199,13 @@ inherited  A5. Deploy's own delivered-page gates, run on the preview. Reads prev
                            Step 2b) and --sizing <deployed>/sizing.json (parity's cap-probe capture; --no-cap without it): its exit is
                            the verdict, its ✗ lines the findings. It runs on the inputs there are; one missing is a FAIL
                            ("incomplete: no eds-schema/<slug>.json (run deploy Step 2b)", "incomplete: no sizing.json
-                           (run deployed-gate parity first)"), never a pass, with what qa-gate measured below it
+                           (run deployed-gate parity first)"), never a pass, with what qa-gate measured below it.
+                           With figma-preview/join.json there, --join holds each repeat group to the block in
+                           its joined section, not to the block at its order
+            block css       the project's blocks/<name>/<name>.css (header and footer are the foundation's): a literal
+                           font-weight (or a weight in font:) or a selector whose top level names neither .<name> nor
+                           .<name>-wrapper, nor ends on .<name>-container (body:has(main .links) h3), is a FAIL line
+                           "blocks/<name>/<name>.css:<line>: <what>"
            by deploy       localize-links --check, davids-model-lint and block-roundtrip --ew run in deploy's own
                            loop before the push and are not re-run: recorded as "by deploy", never PASS or FAIL,
                            and no part of the verdict
@@ -204,9 +218,10 @@ inherited  A5. Deploy's own delivered-page gates, run on the preview. Reads prev
          ({ verdict, rows: [{ check, value, bar, status, detail? }] }) and inherited/ (ai-readability.json,
          qa-gate.txt) beside preview.json. Exit 1 on a FAIL row, 3 on a bot challenge, 124 on a row in error (the
          rows measured stay in inherited.json).
-all      The whole leg: content, tokens, parity, sanity and inherited in turn, each as above and in this process,
-         then figma-gate.mjs all --target preview as a child process (the one beside this script) when
-         <dir>/reskin/figma-checks/<slug>.json exists, else "ADVISORY figma not run: no figma checks". Reads
+all      The whole leg: content, tokens, parity and sanity in turn, each as above and in this process, then
+         figma-gate.mjs all --target preview as a child process (the one beside this script) when
+         <dir>/reskin/figma-checks/<slug>.json exists, else "ADVISORY figma not run: no figma checks", then
+         inherited, whose qa-gate reads the join.json that figma-gate wrote on this deploy. Reads
          preview.json once: no record, or one with problems, is exit 2, before any step starts; a skipped leg is one "ADVISORY <step> not
          run: skipped" line per step (figma included) and exit 0. First it deletes the previous content.json,
          tokens.json, parity.json, nav-depth.json, sanity.json, inherited.json and summary.json, so a stale file never feeds the
@@ -221,7 +236,7 @@ all      The whole leg: content, tokens, parity, sanity and inherited in turn, e
          line is a stalled decoration ("<step> CRASH: stalled decoration: <what>", how figma-gate says a preview
          never decorated), which is FAIL figma as it is for the other steps, 1 FAIL, 0 PASS; an exit 0 or 1 that
          left no summary.json of the preview regime, or any other exit, is ERROR (exit 124).
-         Prints one verdict line per step, in the order content, tokens, parity, sanity, inherited, figma, each
+         Prints one verdict line per step, in the order content, tokens, parity, sanity, figma, inherited, each
          matching run-bg's default verdict filter, with the step's findings indented below it:
            PASS <step>            FAIL <step> <k/n, or the failing gates or steps>      ERROR (exit N) <step>: <why>
            FAIL <step>: stalled decoration: <what>      a gate that stalled on the preview's decoration
@@ -236,7 +251,7 @@ all      The whole leg: content, tokens, parity, sanity and inherited in turn, e
          chrome.navDepth is parity's nav-depth row: "PASS", "FAIL source N nav groups, delivered M[, k open at load]",
          "n/a: <why>", "ERROR (exit 124): <why>" or "not run: <why>"; a FAIL there is also a FAIL row of parity.
          codeStamp is sha256 (hex, first 16 characters) over the sorted relative paths and contents of the project
-         root's blocks/, styles/, scripts/ (node_modules and .DS_Store ignored) and head.html, taken as the run starts.
+         root's blocks/, styles/, scripts/, fonts/ (node_modules and .DS_Store ignored) and head.html, taken as the run starts.
          originOverride is preview.json's, { env: "DEPLOY_VERIFY_ORIGIN", origin }, and only when the measured origin
          was not the branch preview's.
          Each of content, tokens, parity, inherited and sanity's verdict is "PASS", "PASS (n/a: <checks>)" (it passed, but
@@ -259,8 +274,7 @@ stamp    Recomputes the code stamp of the project root (the parent of --dir) and
 --path         the page's delivered path, without .html (/ns/home)
 --reskin <f>   the local reskin page parity holds the preview to, sanity's content-presence compares it with and
                all's figma-gate child measures against (default <dir>/reskin/pages/<slug>.html).
---waiver-budget <pct>  all only: passed to the figma-gate child, so the preview run allows the waiver budget the
-               local figma-gate run used (figma-gate validates it).
+--waiver-budget 0  all only: no required Figma coverage may be waived (figma-gate validates it).
 --unit <name>  all only: the C-deliver unit a foundation request names (default the slug).
 --templates <t>  all only: the templates a foundation request names (default the slug).
 --dir <d>      the stardust directory (default stardust).
@@ -487,11 +501,19 @@ const NAV_TIMEOUT_MS = 60000;
 // A disclosure that opens the whole menu, a search, a language or account panel: never a nav group of its own.
 const NOT_A_GROUP = /\b(menu|navigation|nav|search|languages?|locale|country|region|account|log ?in|sign ?in|cart|basket)\b/i;
 
-// In the page, self-contained: the outermost <header> (else [role=banner], else the first <nav>) as a tree of
+// In the page, self-contained: the outermost <header> (else [role=banner], else the site menu: of the outermost <nav>s
+// outside main, footer and aside and not a breadcrumb, the one with the most links — never just the first, which on an
+// AEM page is often the language switcher above the mega menu) as a tree of
 // { t, cls, role, label, shown, expanded, links, trig, kids }; trig is a disclosure's panel (aria-controls,
 // aria-haspopup's next sibling, or a <details>): { links, nested, shown }.
 export const navTree = () => {
-  const root = [...document.querySelectorAll('header')].find((h) => !h.parentElement?.closest('header')) || document.querySelector('[role=banner]') || document.querySelector('nav');
+  const siteMenu = () => {
+    const navs = [...document.querySelectorAll('nav')].filter((n) => !n.parentElement?.closest('nav, main, footer, aside, [role=main], [role=contentinfo]')
+      && !/breadcrumb/i.test(`${n.getAttribute('aria-label') ?? ''} ${typeof n.className === 'string' ? n.className : ''}`));
+    const count = (n) => n.querySelectorAll('a[href]').length;
+    return navs.reduce((best, n) => (!best || count(n) > count(best) ? n : best), null);
+  };
+  const root = [...document.querySelectorAll('header')].find((h) => !h.parentElement?.closest('header')) || document.querySelector('[role=banner]') || siteMenu() || document.querySelector('nav');
   if (!root) return null;
   const LISTS = 'ul, ol, [role=menu], [role=menubar]';
   const SKIP = new Set(['svg', 'script', 'style', 'template', 'noscript']);
@@ -675,7 +697,8 @@ export async function runNavDepth({ dir, slug, preview, measure = measureNav }) 
 
 // ---- all: the whole leg in one run ---------------------------------------------------------------------------------------
 
-const ALL_STEPS = ['content', 'tokens', 'parity', 'sanity', 'inherited', 'figma'];
+// figma before inherited: qa-gate --join reads the join.json figma-gate writes, which must be this deploy's.
+const ALL_STEPS = ['content', 'tokens', 'parity', 'sanity', 'figma', 'inherited'];
 // Parity rows a frozen foundation owns (styles/, blocks/header/, blocks/footer/): their FAIL is a request, not a fix.
 const FOUNDATION_ROWS = new Set(['header crop', 'footer crop', 'nav-depth']);
 const FREEZE_FILE = join('stardust', 'rollout', 'foundation-freeze.json');

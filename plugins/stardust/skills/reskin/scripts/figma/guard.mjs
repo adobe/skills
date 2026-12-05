@@ -18,7 +18,6 @@ export const CAPTURE_OUTPUTS = [
   ['canon-source/role-candidates.json', 'canon-source/role-candidates.json'],
   ['canon-source/module-candidates.json', 'canon-source/module-candidates.json'],
   ['canon-source/spec-tables.json', 'canon-source/spec-tables.json'],
-  ['canon-source/templates.json', 'canon-source/templates.json'],
   ['canon-source/assets/screenshots/index.json', 'canon-source/assets/screenshots/'],
   ['canon-source/_crawl-log.json', 'canon-source/_crawl-log.json'],
   ['.work/reskin/figma/current.json', '.work/'],
@@ -37,11 +36,6 @@ export const CURATE_OUTPUTS = [
   ['canon-source/design/tokens/tokens.json', 'canon-source/design/tokens/tokens.json'],
   ['canon-source/design/context.json', 'canon-source/design/context.json'],
   ['canon-source/_brand-extraction.json', 'canon-source/_brand-extraction.json'],
-];
-
-// figma-donor.mjs templates.
-export const TEMPLATES_OUTPUTS = [
-  ['reskin/template-binding.json', 'reskin/template-binding.json'],
 ];
 
 const CHUNK = 200;

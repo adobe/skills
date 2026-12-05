@@ -15,7 +15,9 @@
  * Checks per page: reachable (HTTP 200 / file exists), body has no `about:error`
  * (#75 broken-image ingestion), every internal href="/…" resolves to a page
  * in coverage, and `delivery.gate.pass` is not false (the pixel table's verdict,
- * written by `update-coverage.mjs --gate` — #125).
+ * written by `update-coverage.mjs --gate` — #125). A reskin project (<out>/../reskin/donor-modules.md)
+ * verifies no page while a donor module is not built (reskin vocabulary-check.mjs over the project root,
+ * the parent of the stardust dir).
  *
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
  *   --out defaults to stardust/rollout
@@ -25,7 +27,7 @@
  * result lines go to stdout.
  */
 import { readFileSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -122,6 +124,24 @@ function renderCheck(type, body) {
   return null;
 }
 
+// Reskin: the whole donor vocabulary is built before any page counts as verified (skills/reskin/reference/vocabulary.md).
+async function vocabularyGap() {
+  const stardust = dirname(resolve(OUT));
+  const modules = join(stardust, 'reskin', 'donor-modules.md');
+  if (!existsSync(modules)) return null;
+  const script = ['../../reskin/scripts/vocabulary-check.mjs', '../reskin/vocabulary-check.mjs']
+    .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+  if (!script) return 'vocabulary-check.mjs not found (looked in ../../reskin/scripts/ and ../reskin/): copy the reskin scripts to stardust/scripts/reskin/';
+  const v = await import(script.href);
+  const project = dirname(stardust);
+  const read = (p) => { const f = join(project, p); return existsSync(f) ? readFileSync(f, 'utf8') : null; };
+  const rows = v.checkVocabulary(v.parseModulesMd(readFileSync(modules, 'utf8')), read, { blocks: v.projectBlocks(project), files: v.projectFiles(project) });
+  const bad = rows.filter((r) => r.verdict === 'FAIL');
+  if (!rows.length) return `${modules} has no module table`;
+  return bad.length ? `${bad.length} donor module(s) not built: ${bad.map((r) => r.id).join(', ')} — vocabulary-check.mjs names why` : null;
+}
+const vocabGap = await vocabularyGap();
+
 const target = pages.filter((p) => {
   if (onlySlug) return p.slug === onlySlug;
   if (ALL) return true;
@@ -138,6 +158,7 @@ for (const p of target) {
   else { reason = renderCheck(type, r.body); if (reason) status = 'failed'; }
   // #125: a page the pixel table failed is not verified (update-coverage.mjs --gate wrote delivery.gate)
   if (status === 'verified' && p.delivery && p.delivery.gate && p.delivery.gate.pass === false) { status = 'failed'; reason = `gate: ${(p.delivery.gate.reasons || []).join('; ') || 'FAIL'}`; }
+  if (status === 'verified' && vocabGap) { status = 'failed'; reason = `vocabulary: ${vocabGap}`; }
   p.delivery = p.delivery || {};
   p.delivery.status = status;
   if (status === 'verified') { p.delivery.verifiedAt = now; p.delivery.error = null; }
@@ -159,6 +180,7 @@ const byType = results.reduce((a, r) => { a[r.type] = (a[r.type] || 0) + 1; retu
 console.log(`rollout verify (${ROOT ? `root:${ROOT}` : BASE})`);
 console.log('='.repeat(60));
 console.log(`Checked ${results.length} · ${ok} verified · ${bad.length} failed · types: ${Object.entries(byType).map(([k, v]) => `${k}:${v}`).join(' ')}`);
+if (vocabGap) console.log(`Vocabulary not built, no page verified: ${vocabGap}`);
 for (const r of bad) console.log(`  ✗ ${r.slug} (${r.type}): ${r.reason}`);
 if (!target.length) console.log('Nothing to verify (no deployed pages). Deliver pages first, or pass --all.');
 process.exit(bad.length ? 1 : 0);

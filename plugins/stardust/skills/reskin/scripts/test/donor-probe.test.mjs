@@ -151,6 +151,26 @@ h1 { font-size: 56px } @media (max-width: 600px) { h1 { font-size: 32px } }
       assert.equal(got.status, 'SKIP'); assert.match(got.detail, /all 1 match\(es\) declare an override/);
     });
 
+    await check('onPageBg: a heading over a sibling hero image and scrim (no painted ancestor) is not on the page: SKIP; a heading on the plain page is still asserted', () => {
+      const pg = join(dir, 'banner.html');
+      writeFileSync(pg, `<!doctype html><html><head><style>body{margin:0;background:#fff}.hero{position:relative;height:400px}
+        .hero img{position:absolute;inset:0;width:100%;height:100%}.hero::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.45)}
+        .banner{position:absolute;inset:auto 0 40px;z-index:1}.banner h2{color:#fff;margin:0}</style></head>
+        <body><main><div class="hero"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""><div class="banner"><h2>Onkologie</h2></div></div></main></body></html>`);
+      const sp = join(dir, 'banner-spec.json');
+      writeFileSync(sp, JSON.stringify([{ label: 'heading color', selector: 'main h2', property: 'color', value: 'rgb(131, 0, 81)', onPageBg: true }]));
+      const jp = join(dir, 'banner.json');
+      const r = run('--tokens', tokens, '--rendered', pg, '--spec', sp, '--no-sanity', '--json', jp);
+      assert.equal(r.status, 0, r.stdout);
+      const got = JSON.parse(readFileSync(jp, 'utf8')).results.find((x) => x.label === 'heading color');
+      assert.equal(got.status, 'SKIP'); assert.match(got.detail, /sit on an image/);
+      const plain = join(dir, 'plain-h2.html');
+      writeFileSync(plain, '<!doctype html><html><body style="background:#fff"><main><div class="hero" style="position:relative"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="width:100px;height:100px"></div><h2 style="color:#fff">Onkologie</h2></main></body></html>');
+      const r2 = run('--tokens', tokens, '--rendered', plain, '--spec', sp, '--no-sanity');
+      assert.equal(r2.status, 1, r2.stdout);
+      assert.match(r2.stdout, /FAIL heading color/);
+    });
+
     await check('firstFamily compares only the first family, quote-stripped and case-folded', () => {
       const s3 = join(dir, 'spec3.json');
       writeFileSync(s3, JSON.stringify([

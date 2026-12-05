@@ -695,5 +695,73 @@ check('a quoted ( or ) before a sibling combinator no longer hides it: the entry
   assert.equal(scopeSelector(S, ':scope[data-note="("] + section h2'), `${S}[data-note="("] + section h2`, 'what the rejected selector would have measured: the section that follows');
 });
 
+check('fixed-height floor: a root FIXED in height in Figma needs a height entry on it at the base width; the entry is marked fixedHeight; its tolerance stays at 8 or under; a HUG root or a skip needs none', () => {
+  const hero = (sizing) => ({ nodes: { 'Q:0': { document: shape('Q:0', 'Page', 'FRAME', 1440, 1200, [
+    shape('Q:1', 'Hero module', 'FRAME', 1440, 600, [
+      { ...shape('Q:2', 'Hero', 'INSTANCE', 1440, 480, [words('Q:3', 'Hero title', 'Inter Display', 48, 700, 56, WHITE)]), layoutMode: 'VERTICAL', primaryAxisSizingMode: sizing },
+    ]),
+  ]) } } });
+  const run = (sizing, section) => validateChecks({ version: 1, page: 'home', sections: { s06: section } }, { join: { sections: [{ slot: 's06', module: 'M6', node: 'Q:1' }] }, boxes: buildBoxes({ nodes: hero(sizing), roots: ['Q:1', 'Q:2'] }), tokens: {}, waiverBudget: 100 });
+  const type = [{ id: 't1', selector: 'h1', node: 'Q:3' }];
+  const width = { id: 'g1', selector: 'h1', node: 'Q:3', measure: 'width' };
+  const height = { id: 'g2', selector: ':scope', node: 'Q:2', measure: 'height', tolerancePx: 4, why: 'grows only for longer copy' };
+  const LINE = 's06 @1440: root Q:2 (Hero) is fixed at 480px high in Figma and has no height entry: add { "measure": "height", "node": "Q:2", "tolerancePx", "why" } on the element that holds the module (the gate lets it grow only to its content\'s natural height)';
+  assert.deepEqual(run('FIXED', { node: 'Q:2', geometry: [width], type }).problems, [LINE]);
+  const ok = run('FIXED', { node: 'Q:2', geometry: [width, height], type });
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.sections.s06.geometry.find((g) => g.id === 'g2').fixedHeight, true);
+  assert.equal(ok.sections.s06.geometry.find((g) => g.id === 'g1').fixedHeight, undefined);
+  assert.deepEqual(run('FIXED', { node: 'Q:2', geometry: [width, { ...height, tolerancePx: 40 }], type }).problems, ['g2: Q:2 is fixed at 480px high in Figma: tolerancePx 40 is over 8 (the gate already lets it grow to its content\'s natural height)']);
+  assert.deepEqual(run('AUTO', { node: 'Q:2', geometry: [width], type }).problems, [], 'a HUG root grows with its content: no floor');
+  assert.deepEqual(run('FIXED', { node: 'Q:2', skip: 'not on this page', geometry: [], type: [] }).problems, []);
+});
+
+check('row floor: a HORIZONTAL auto-layout row of 2+ items that hold text needs a gapX entry between two of its items at that width; a button\'s icon and label, a waived row or a skip need none', () => {
+  const link = (id, label) => shape(id, label, 'FRAME', 120, 24, [words(`${id}t`, label, 'Inter', 16, 400, 24, INK)]);
+  const row = (kids) => ({ ...shape('R:3', 'Links', 'FRAME', 600, 24, kids), layoutMode: 'HORIZONTAL', itemSpacing: 24 });
+  const icon = { ...shape('R:9', 'Button', 'FRAME', 140, 40, [shape('R:9i', 'Icon', 'VECTOR', 16, 16), words('R:9t', 'Go', 'Inter', 16, 700, 24, INK)]), layoutMode: 'HORIZONTAL' };
+  const nodesOf = (kids) => ({ nodes: { 'R:0': { document: shape('R:0', 'Page', 'FRAME', 1440, 800, [
+    shape('R:1', 'Link list module', 'FRAME', 1440, 200, [
+      { ...shape('R:2', 'Link list', 'INSTANCE', 1440, 160, [words('R:2t', 'Title', 'Inter', 32, 700, 40, INK), row(kids), icon]), layoutMode: 'VERTICAL' },
+    ]),
+  ]) } } });
+  const run = (section, kids = [link('R:4', 'One'), link('R:5', 'Two'), link('R:6', 'Three')]) => validateChecks({ version: 1, page: 'home', sections: { s07: section } }, { join: { sections: [{ slot: 's07', module: 'M7', node: 'R:1' }] }, boxes: buildBoxes({ nodes: nodesOf(kids), roots: ['R:1', 'R:2'] }), tokens: {}, waiverBudget: 100 });
+  const type = [{ id: 't1', selector: 'h2', node: 'R:2t' }, { id: 't2', selector: 'a', node: 'R:4t' }, { id: 't3', selector: '.button', node: 'R:9t' }];
+  const width = { id: 'g1', selector: 'h2', node: 'R:2t', measure: 'width' };
+  const LINE = 's07 @1440: row R:3 (Links) sets 3 items side by side in Figma and has no gapX entry between two of them: add { "measure": "gapX", "nodes": [a, b] } on two of R:4, R:5, R:6 (a page that stacks them fails), or, when the source has fewer items than Figma, list each item it does not fill in absent (one item left: no gap to measure)';
+  assert.deepEqual(run({ node: 'R:2', geometry: [width], type }).problems, [LINE]);
+  for (const nodes of [['R:4', 'R:5'], ['R:4t', 'R:6t']]) {
+    assert.deepEqual(run({ node: 'R:2', geometry: [width, { id: 'g2', selector: 'a', nodes, measure: 'gapX' }], type }).problems, [], nodes.join());
+  }
+  assert.deepEqual(run({ node: 'R:2', geometry: [width, { id: 'g2', selector: 'a', nodes: ['R:4', 'R:4t'], measure: 'gapX' }], type }).problems.filter((p) => p.startsWith('s07 @')), [LINE], 'two nodes in one item measure no gap between items');
+  assert.deepEqual(run({ node: 'R:2', geometry: [width], type: type.filter((t) => t.id !== 't2'), waive: [{ node: 'R:3', why: 'decorative' }] }).problems, []);
+  assert.deepEqual(run({ node: 'R:2', geometry: [width], type }, [link('R:4', 'One')]).problems, [], 'a row of one item is no row');
+  const one = run({ node: 'R:2', geometry: [width], type, absent: [{ node: 'R:5', why: 'the source has one card' }, { node: 'R:6', why: 'the source has one card' }] });
+  assert.deepEqual(one.problems, [], 'a source with one item: the unfilled items are absent, no gap to measure');
+  assert.equal(one.coverage.s07.absent, 2);
+  assert.deepEqual(run({ node: 'R:2', geometry: [width], type, absent: [{ node: 'R:6', why: 'the source has two cards' }] }).problems, [LINE.replace('3 items', '2 items').replace('R:4, R:5, R:6', 'R:4, R:5')], 'two items left still need their gap');
+  assert.deepEqual(run({ node: 'R:2', skip: 'not on this page', geometry: [], type: [] }).problems, []);
+});
+
+check('capacity: a slot with more same-level headings than a one-title Figma root holds is a problem, even skipped; one heading, a section heading over it, a root with several titles or no model entry pass', () => {
+  const teaser = (extra = []) => ({ nodes: { 'T:0': { document: shape('T:0', 'Page', 'FRAME', 1440, 800, [
+    shape('T:1', 'Teaser module', 'FRAME', 1440, 500, [
+      shape('T:2', 'Teaser', 'INSTANCE', 1440, 400, [shape('T:3', 'Image', 'FRAME', 600, 400), words('T:4', 'Teaser title', 'Inter', 24, 700, 32, INK), words('T:5', 'Teaser text', 'Inter', 16, 400, 24, INK), ...extra]),
+    ]),
+  ]) } } });
+  const heads = (...hs) => ({ sections: [{ slot: 's08', headings: hs.map(([level, text]) => ({ level, text })) }] });
+  const four = heads(['h3', 'Risk factors'], ['h3', 'Genetic component'], ['h3', 'Symptoms'], ['h3', 'Early detection']);
+  const section = { node: 'T:2', geometry: [{ id: 'g1', selector: 'h3', node: 'T:4', measure: 'width' }], type: [{ id: 't1', selector: 'h3', node: 'T:4' }, { id: 't2', selector: 'p', node: 'T:5' }] };
+  const run = (model, sec = section, extra = []) => validateChecks({ version: 1, page: 'home', sections: { s08: sec } }, { join: { sections: [{ slot: 's08', module: 'M5', node: 'T:1' }] }, boxes: buildBoxes({ nodes: teaser(extra), roots: ['T:1', 'T:2'] }), tokens: {}, waiverBudget: 100, model }).problems;
+  const LINE = 's08: holds 4 h3 headings ("Risk factors", "Genetic component", "Symptoms", "Early detection") but its Figma root T:2 (Teaser) has one title: split the slot into atomic slots, one module each (mapping-brief.md § Slot splitting), or map it to a module that repeats';
+  assert.deepEqual(run(four), [LINE]);
+  assert.deepEqual(run(four, { node: 'T:2', skip: 'not measured', geometry: [], type: [] }), [LINE], 'a skip measures nothing but the slot still over-fills the module');
+  assert.deepEqual(run(heads(['h3', 'Symptoms'])), []);
+  assert.deepEqual(run(heads(['h2', 'Overview'], ['h3', 'Symptoms'])), [], 'a section heading over the one title');
+  assert.deepEqual(run({ sections: [] }), [], 'a split sub-slot has no model entry');
+  assert.deepEqual(run(undefined), []);
+  assert.deepEqual(run(four, { ...section, type: [...section.type, { id: 't3', selector: 'h3', node: 'T:6' }] }, [words('T:6', 'Second title', 'Inter', 24, 700, 32, INK)]), [], 'a root with two titles repeats: no capacity check');
+});
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

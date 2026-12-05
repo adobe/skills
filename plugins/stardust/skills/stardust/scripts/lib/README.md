@@ -1,7 +1,7 @@
 # Shared script library
 
 One copy of every rule more than one stardust skill's scripts apply: EDS paths, names and the widget contract, kinds,
-the dynamics taxonomy, the DA token source, the measured sizing model, the design tokens, the design files' readers, and the resolver that finds a sibling skill's script in either layout. Pure ESM, no I/O at import.
+the dynamics taxonomy, the DA token source, the measured sizing model, the design tokens, the design files' readers, the reskin publish rule, and the resolver that finds a sibling skill's script in either layout. Pure ESM, no I/O at import.
 Consumers import it through `../contracts.mjs`, which re-exports every file here.
 Each file's header says what it owns and which consumers it replaced; the characterization test
 (`../test/contracts-characterize.test.mjs`) pins every variant's output and the golden chain (`evals/golden/`) pins the
@@ -18,6 +18,7 @@ pipeline's bytes, so a change here is visible before it ships.
 | `tokens.mjs` | the design tokens (`design/tokens/`, DTCG 2025.10): `flatten`, CSS names and values, `tokensCss` (the generated `styles/tokens.css`), `frontMatterTokens` (the Stitch front matter of the default mode), `impeccableSidecar`, the reverse reader `tokensFromCss`; used by `design-tokens.mjs` and `design-validate.mjs` |
 | `design-files.mjs` | the optional Stitch linter (`loadLinter`: `@google/design.md` 0.4.0 when the project has it, else the lint is skipped with a note), `loadYaml` (with a built-in front-matter reader as the last fallback), `splitFrontMatter`, `toYaml`; used by `design-validate.mjs` and `design-tokens.mjs` |
 | `da-token.mjs` | where a DA/admin script finds its IMS token (`daTokenSource` — the order is stated in its header), `readDaToken`, `jwtExpiry`; used by deploy's `da-media-upload`/`deploy-batch`, rollout's `da-library`, dynamics' `sync-sheets` |
+| `publish.mjs` | `reskinPublishable(ledger, state, slug, {codeStamp, previewPending})`: under `flow: reskin` a page publishes only when its own sibling gate (`migratedStatus`) and its type's archetype (`status`) are `gated`; under a Figma donor also its own preview evidence (`migratedPreview` PASS for the current `codeStamp`; `previewPending` defers that to deploy-batch, which measures it on upload); used by reskin's `reskin-preflight --publish`, rollout's `update-coverage`/`done-check`, deploy's `deploy-batch` (live) |
 
 Centralise first, converge later: a variant keeps its consumer's current output until a deliberate commit removes its
 `KNOWN_DIVERGENCE` rows from the characterization test and says why.

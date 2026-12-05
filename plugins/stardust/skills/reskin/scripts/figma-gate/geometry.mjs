@@ -77,11 +77,34 @@ export function observed(entries, items, sectionSel) {
   });
 }
 
-export function judge(entry, want, got, why) {
+// A fixedHeight entry (checks.mjs: a root FIXED in height in Figma) is held to the Figma height, or to natural (the
+// element's height with height: auto and min-height: 0, its content's own) when that is taller: a box that collapses
+// to its content or is stretched past what the content needs fails.
+export function judge(entry, want, got, why, natural) {
   const tol = entry.tolerancePx ?? 1;
   if (got === null || got === undefined) return { status: 'FAIL', detail: `unmeasurable: ${why}` };
-  const detail = `${fmt(got)} vs ${fmt(want)} (±${tol})`;
-  return { status: Math.abs(got - want) <= tol + 1e-9 ? 'PASS' : 'FAIL', detail };
+  const measured = Number.isFinite(natural);
+  const target = entry.fixedHeight && measured ? Math.max(want, natural) : want;
+  const note = entry.fixedHeight ? `; fixed in Figma, natural ${measured ? fmt(natural) : 'not measured'}` : '';
+  const detail = `${fmt(got)} vs ${fmt(target)} (±${tol}${note})`;
+  const ok = Math.abs(got - target) <= tol + 1e-9 && (!entry.fixedHeight || measured);
+  return { status: ok ? 'PASS' : 'FAIL', detail };
+}
+
+// In the page: the natural height of each { sel, index } (the match's height with height: auto and min-height: 0, its
+// inline styles put back after), or null when it matches nothing.
+export function naturalHeights(list) {
+  return list.map(({ sel, index }) => {
+    const el = document.querySelectorAll(sel)[index];
+    if (!el) return null;
+    const { height, minHeight } = el.style;
+    el.style.height = 'auto';
+    el.style.minHeight = '0';
+    const h = Math.round(el.getBoundingClientRect().height);
+    el.style.height = height;
+    el.style.minHeight = minHeight;
+    return h;
+  });
 }
 
 // checks is validateChecks(...).sections; join is runJoin's result (its sections hold the selectors). On a preview an
@@ -125,6 +148,11 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
             const own = at.filter((p) => p.sectionSel === sectionSel);
             observed(own.map((p) => ({ ...p.entry, selector: p.selector, image: p.image })), items, sectionSel).forEach((o, i) => measured.set(own[i], o));
           }
+          const fixed = at.filter((p) => p.entry.fixedHeight);
+          if (fixed.length) {
+            const heights = await page.evaluate(naturalHeights, fixed.map((p) => ({ sel: scopeSelector(p.sectionSel, p.selector), index: p.entry.index ?? 0 })));
+            fixed.forEach((p, i) => { measured.get(p).natural = heights[i]; });
+          }
         } finally { await page.context().close(); }
       }
     } finally { await browser.close(); }
@@ -133,7 +161,7 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
   const results = planned.map((p) => {
     if (p.error) return { ...p.base, want: null, got: null, status: 'FAIL', detail: p.error };
     const o = measured.get(p);
-    return { ...p.base, want: p.want, got: o.value, ...judge(p.entry, p.want, o.value, o.why) };
+    return { ...p.base, want: p.want, got: o.value, ...(p.entry.fixedHeight ? { natural: o.natural ?? null } : {}), ...judge(p.entry, p.want, o.value, o.why, o.natural) };
   });
   const result = { pass: results.every((r) => r.status === 'PASS'), results };
   mkdirSync(out, { recursive: true });

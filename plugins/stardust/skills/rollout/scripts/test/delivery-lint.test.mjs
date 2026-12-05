@@ -45,6 +45,46 @@ check('no widgets/ in the code tree: the existence check is skipped, the stem ru
   assert.deepEqual(fs, { '/widgets/search/widget.html': 'P1 widget-name', '/widgets/search/results-wrapper.html': 'P1 widget-name' });
   rmSync(other, { recursive: true });
 });
+const blockRoot = mkdtempSync(join(tmpdir(), 'delivery-lint-blocks-'));
+mkdirSync(join(blockRoot, 'content'));
+for (const b of ['hero', 'table']) { mkdirSync(join(blockRoot, 'blocks', b), { recursive: true }); writeFileSync(join(blockRoot, 'blocks', b, `${b}.js`), ''); }
+mkdirSync(join(blockRoot, 'blocks', 'quote')); writeFileSync(join(blockRoot, 'blocks', 'quote', 'quote.css'), '');
+const blockPage = join(blockRoot, 'content', 'page.html');
+writeFileSync(blockPage, '<body><header></header><main><div><div class="hero"><div><div class="hero-copy"><h1>T</h1></div></div></div>'
+  + '<div class="quote"><div><div><div class="attribution">A. Author</div></div></div></div>'
+  + '<table><tbody><tr><th><p>GOLD stage</p></th><th><p>FEV₁</p></th></tr><tr><td><p>GOLD 1</p></td><td><p>≥ 80 %</p></td></tr></tbody></table>'
+  + '<table><tr><td colspan="2">Cards (horizontal)</td></tr><tr><td>a</td><td>b</td></tr></table>'
+  + '<div class="teaser dark"><div><div>x</div></div></div><div class="table"><div><div>a</div><div>b</div></div></div>'
+  + '<div class="section-metadata"><div><div>style</div><div>dark</div></div></div></div><div class="metadata"></div></main><footer></footer></body>');
+const blockLint = (cwd, ...extra) => JSON.parse(spawnSync(process.execPath, [join(HERE, '..', 'delivery-lint.mjs'), '--file', blockPage, '--json', ...extra], { cwd, encoding: 'utf8' }).stdout).findings;
+const rule = (fs, r) => fs.filter((f) => f.rule === r).map((f) => `${f.sev} ${f.msg}`);
+check('raw-table: a <table> whose first row has several cells is P0 — DA reads its first cell as a block name', () => {
+  const fs = rule(blockLint(blockRoot), 'raw-table');
+  assert.equal(fs.length, 1, fs.join('\n'));
+  assert.match(fs[0], /^P0 /); assert.match(fs[0], /gold-stage/); assert.match(fs[0], /table block/);
+});
+check('block-code: an authored block with no blocks/<name>/<name>.js is P0; metadata blocks are exempt', () => {
+  const fs = rule(blockLint(blockRoot), 'block-code');
+  assert.deepEqual(fs.map((f) => f.match(/blocks\/([\w-]+)\//)[1]).sort(), ['cards', 'gold-stage', 'teaser'], fs.join('\n'));
+  assert.ok(fs.every((f) => f.startsWith('P0 ')), fs.join('\n'));
+});
+check('block-code: a CSS-only block has code, and a class inside a block is not a block', () => {
+  const fs = rule(blockLint(blockRoot), 'block-code').join('\n');
+  for (const name of ['quote', 'hero-copy', 'attribution']) assert.doesNotMatch(fs, new RegExp(`"${name}"`), fs);
+});
+check('block-code: skipped when the code tree has no blocks/', () => {
+  const other = mkdtempSync(join(tmpdir(), 'delivery-lint-noblocks-')); mkdirSync(join(other, 'content'));
+  assert.deepEqual(rule(blockLint(other, '--content', join(other, 'content')), 'block-code'), []);
+  rmSync(other, { recursive: true });
+});
+check('h1: a page is held to --h1 (the source\'s count), one by default', () => {
+  const h1 = (...extra) => rule(blockLint(blockRoot, ...extra), 'h1');
+  assert.deepEqual(h1(), []);
+  assert.deepEqual(h1('--h1', '1'), []);
+  assert.match(h1('--h1', '2')[0], /^P1 expected 2 <h1>, found 1/);
+  assert.match(h1('--h1', '0')[0], /^P1 expected 0 <h1>, found 1/);
+});
+rmSync(blockRoot, { recursive: true });
 check('--help prints usage before any I/O', () => { const r = spawnSync(process.execPath, [join(HERE, '..', 'delivery-lint.mjs'), '--help'], { encoding: 'utf8' }); assert.equal(r.status, 0); assert.match(r.stdout, /delivery-lint/); });
 rmSync(root, { recursive: true });
 process.exit(failed ? 1 : 0);
