@@ -12,11 +12,16 @@
 //   once; a maintainer who reopens it has decided otherwise. One that its code owners
 //   opened is not closed for the AI review: it brings what was decided elsewhere, and a
 //   maintainer merges it (scripts/check-imported.mjs).
+// - A pull request from a fork, a draft too, is closed once, with a comment that says how to
+//   open it from a branch here: GitHub no longer runs pull_request_target in public
+//   repositories, so the AI review can't run on a fork, and the policy needs that review.
+//   A maintainer who reopens it has decided to keep it.
 // - An issue whose form names a plugin brought in from another repository is closed the
 //   same way, once, with its code owners mentioned, unless one of them opened it.
 //
 // Nothing that was opened before the policy started is closed for being brought in.
-// Pull requests opened by a bot (Renovate, the release) are left alone.
+// Pull requests opened by a bot (Renovate, the release) are left alone: they come from
+// branches here.
 //   node scripts/pr-policy.mjs [--apply] [--repo owner/name] [--pr <number>] [--now <date>]
 // Without --apply it only says what it would do; --now says what it would do then.
 // GH_TOKEN or GITHUB_TOKEN is the token.
@@ -38,6 +43,7 @@ const MARKER = {
   review: '<!-- pr-policy:review-overdue -->',
   takeover: '<!-- pr-policy:takeover -->',
   imported: '<!-- pr-policy:imported -->',
+  fork: '<!-- pr-policy:fork -->',
 };
 
 // CODEOWNERS: the last rule that matches a path names its owners. Patterns follow
@@ -152,8 +158,18 @@ const marked = (comments, marker) => comments.some(({ body }) => body?.includes(
 export function decide(pr, { now, owners, anyone = false, start = POLICY_START, imported = null }) {
   const labels = pr.labels.nodes.map(({ name }) => name);
   const actions = [];
-  if (pr.isDraft || isBot(pr.author)) return { actions, notes: [pr.isDraft ? 'draft' : 'opened by a bot'] };
+  if (isBot(pr.author)) return { actions, notes: ['opened by a bot'] };
   const notes = [];
+  if (pr.isCrossRepository) {
+    const fork = pr.headRepository?.nameWithOwner ?? 'a fork';
+    const comments = pr.timelineItems.nodes.filter(({ __typename }) => __typename === 'IssueComment');
+    if (!marked(comments, MARKER.fork)) {
+      actions.push({ type: 'close-fork' });
+      return { actions, notes: [`${pr.isDraft ? 'draft ' : ''}from ${fork}: the AI review can't run on a fork`] };
+    }
+    notes.push(`from ${fork}: reopened by a maintainer, so kept`);
+  }
+  if (pr.isDraft) return { actions, notes: [...notes, 'draft'] };
   if (imported?.unknown) {
     notes.push(`changes ${imported.entries.map(({ name }) => name).join(', ')}: its code owners could not be read, so it is not closed for that`);
   } else if (imported && !imported.own) {
@@ -223,6 +239,16 @@ export function formPlugin(body) {
 // The import an issue is about, from its form, or null.
 export const importOfPlugin = (plugin) => IMPORTED.find((entry) => Object.hasOwn(entry.plugins, plugin ?? '')) ?? null;
 
+export function forkComment(repo) {
+  const server = process.env.GITHUB_SERVER_URL || 'https://github.com';
+  return [
+    MARKER.fork,
+    `Thank you for the pull request! It comes from a fork, and the AI review that [the merge policy](${policy(repo)}) needs can't run on a fork: GitHub no longer runs \`pull_request_target\` workflows in public repositories. So pull requests here come from branches of ${repo}, and this one is closed.`,
+    '',
+    `Push your branch to ${repo} and open the pull request from there: the review runs on it. If you can't push there, ask a maintainer for write access in [an issue](${server}/${repo}/issues/new/choose), as [CONTRIBUTING.md](${server}/${repo}/blob/main/CONTRIBUTING.md#how-to-contribute) says, or open one that describes the change.`,
+  ].join('\n');
+}
+
 export function takeoverComment(owners, repo) {
   const mention = owners.length ? `${owners.map((owner) => `@${owner}`).join(' ')}: this` : 'This';
   return [
@@ -236,7 +262,8 @@ export function takeoverComment(owners, repo) {
 export const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      id number title url isDraft createdAt headRefOid
+      id number title url isDraft createdAt headRefOid isCrossRepository
+      headRepository { nameWithOwner }
       author { __typename login }
       labels(first: 50) { nodes { name } }
       commits(last: 1) { nodes { commit { status { contexts { context state createdAt } } } } }
@@ -378,6 +405,12 @@ async function main() {
       const { actions, notes } = decide(pr, { now, owners, anyone, imported });
       const did = [];
       for (const action of actions) {
+        if (action.type === 'close-fork') {
+          did.push('closed');
+          if (!apply) continue;
+          await gh.call('POST', `repos/${repo}/issues/${number}/comments`, { body: forkComment(repo) });
+          await gh.call('PATCH', `repos/${repo}/pulls/${number}`, { state: 'closed' });
+        }
         if (action.type === 'close-imported') {
           did.push('closed');
           if (!apply) continue;
