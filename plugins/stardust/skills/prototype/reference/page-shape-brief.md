@@ -59,8 +59,7 @@ impeccable invocations.
   consumedBy:       impeccable:craft
   readArtifacts:
     - stardust/current/pages/home.json
-    - DESIGN.md
-    - DESIGN.json
+    - design/
     - stardust/direction.md
   stardustVersion:  0.10.0
 -->
@@ -288,7 +287,7 @@ Single-variant runs (`N = 1`) skip rule #6.
 1. Read `current/pages/<slug>.json` for the captured page.
 2. Read `_brand-extraction.json` for system components and
    cross-promo data.
-3. Read `DESIGN.md` and `DESIGN.json` for the site system.
+3. Read `<design>` and its direction file for the site system.
 4. Read `direction.md` for the resolved direction.
 5. Author `<slug>-shape.md` directly — the agent composes the
    brief from these inputs following the format above. No
@@ -303,7 +302,7 @@ Single-variant runs (`N = 1`) skip rule #6.
 
 The agent does NOT use `$impeccable shape` for brief authoring in
 v0.2 — direct authoring matches the pattern stardust already uses
-for PRODUCT.md / DESIGN.md / DESIGN.json / direction.md, and
+for `PRODUCT.md` / `DESIGN.md` / direction.md, and
 running impeccable:shape per-page would re-introduce an interview
 at every page. When per-page hand
 authoring proves insufficient (the agent skips Layout Strategy or

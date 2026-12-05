@@ -268,7 +268,7 @@ naturally append.
 After injection, the agent runs this one-shot check to confirm
 ordering. It takes the first `min-width` / `width >=` `@media` that
 holds a `.ds-nav-burger` rule, so the step can be 641px or the
-`DESIGN.json` target step deploy Step 3 moves it to. Exit 0 =
+`stardust/replica/sizing.json` target step deploy Step 3 moves it to. Exit 0 =
 correct, exit 1 = base appears after the media query (regression):
 
 ```bash

@@ -1,5 +1,25 @@
 # @adobe/aio-commerce-plugin-app-management
 
+## 1.7.0
+
+### Minor Changes
+
+- [#817](https://github.com/adobe/aio-commerce-sdk/pull/817) [`7c4c04c`](https://github.com/adobe/aio-commerce-sdk/commit/7c4c04c8bcb5046895031d621789d6b89817498f) Thanks [@iivvaannxx](https://github.com/iivvaannxx)! - Guide you to set `timeout`, `soft_timeout`, `required`, `fallback_error_message`, `requireAdobeAuth` and `category` on each webhook in the `commerce-app-webhooks` skill.
+
+- [#807](https://github.com/adobe/aio-commerce-sdk/pull/807) [`39206c7`](https://github.com/adobe/aio-commerce-sdk/commit/39206c7ad2c33eec537d4cfa54e7d45b4a73a1c7) Thanks [@asalloum5](https://github.com/asalloum5)! - Document `requiredFor` save validation and installation or upgrade prerequisites in the business configuration skill.
+
+### Patch Changes
+
+- [#816](https://github.com/adobe/aio-commerce-sdk/pull/816) [`6107acf`](https://github.com/adobe/aio-commerce-sdk/commit/6107acf0c03de862ebf9021bb8460b5c29eae49e) Thanks [@obarcelonap](https://github.com/obarcelonap)! - Ship the plugin manifest as a root `plugin.json`, so the plugin is built for every supported client.
+
+- [#823](https://github.com/adobe/aio-commerce-sdk/pull/823) [`2bd9bd3`](https://github.com/adobe/aio-commerce-sdk/commit/2bd9bd32d618df35640d19bb3c645e9f9fc5a242) Thanks [@rojoangel](https://github.com/rojoangel)! - Clarify that newsletter grids support columns only.
+
+- [#819](https://github.com/adobe/aio-commerce-sdk/pull/819) [`7e9043f`](https://github.com/adobe/aio-commerce-sdk/commit/7e9043fc004f902c940ffe6d87e80cf10c2756c3) Thanks [@obarcelonap](https://github.com/obarcelonap)! - Guide event and webhook handlers to be declared in `src/commerce-extensibility-1/ext.config.yaml`, so they pass the build-time runtime action checks.
+
+- [#811](https://github.com/adobe/aio-commerce-sdk/pull/811) [`97919e0`](https://github.com/adobe/aio-commerce-sdk/commit/97919e0f2fa652781ead6f8ff92cc9ee707f98d5) Thanks [@jcuerdo](https://github.com/jcuerdo)! - Document Credit Memo custom-attribute grid columns and optional section display metadata in the Admin UI skill.
+
+- [#798](https://github.com/adobe/aio-commerce-sdk/pull/798) [`9b2bae1`](https://github.com/adobe/aio-commerce-sdk/commit/9b2bae1b6a20e6830a697c1fe65ea4617dcd719c) Thanks [@asalloum5](https://github.com/asalloum5)! - Update business configuration guidance with read-only change auditing, sensitive-value redaction, and actor attribution.
+
 ## 1.6.0
 
 ### Minor Changes
@@ -57,7 +77,6 @@
 - [#680](https://github.com/adobe/aio-commerce-sdk/pull/680) [`1612b38`](https://github.com/adobe/aio-commerce-sdk/commit/1612b38516e734155c50f545b8f41120f55d5351) Thanks [@iivvaannxx](https://github.com/iivvaannxx)! - Document required Admin UI web source support files and their environment-aware Babel behavior.
 
 - [#649](https://github.com/adobe/aio-commerce-sdk/pull/649) [`2580eaf`](https://github.com/adobe/aio-commerce-sdk/commit/2580eafd23c123a469206d9d2ada0f87679b347c) Thanks [@oshmyheliuk](https://github.com/oshmyheliuk)! - Corrected how the eventing and storage skills document reading an action's incoming payload, so generated handlers read the right fields:
-
   - Event handlers now read the event data from `params.data.value` (previously the skills pointed at `params.data`, which also holds delivery metadata and would leave every field undefined).
   - Webhook handlers are now documented separately from events, since their payloads differ: the Commerce operation data arrives directly on `params` (for example `params.order`), and responses use the helpers from `@adobe/aio-commerce-lib-webhooks/responses`.
 

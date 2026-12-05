@@ -1,10 +1,18 @@
-// skills/reskin/scripts/figma/design.mjs — the descriptive design files direct reads when designSource
-// is stamped: canon-source/DESIGN.json, DESIGN.md and _brand-extraction.json, in the shapes extract
-// writes (the direct-from-phrase fixture is the reference). Mechanical parts come from the foundation
-// and the curated donor tokens; prose comes only from curation-rules.json#design, and is left as a
-// visible placeholder when absent, never invented. Figma has no breakpoints model (cap-probe measures
-// the rendered page later), so extensions.breakpoints is null. Pure and deterministic.
+// skills/reskin/scripts/figma/design.mjs — the descriptive design context direct reads when designSource
+// is stamped: canon-source/design/ (DESIGN.md, tokens/tokens.json, context.json) and
+// canon-source/_brand-extraction.json, in the shapes extract writes. Mechanical parts come from the
+// foundation and the curated donor tokens: the tokens are the origin and the DESIGN.md front matter is
+// generated from them (the master skill's lib/tokens.mjs, as design-tokens.mjs does); prose comes only
+// from curation-rules.json#design, and is left as a visible placeholder when absent, never invented.
+// Figma has no breakpoints model (cap-probe measures the rendered page later). Pure and deterministic.
+import { existsSync } from 'node:fs';
 import { mdProvenance, provenance } from './io.mjs';
+
+// The master skill's tokens library and YAML writer, in the plugin tree or the project copy.
+const LIB = ['../../../stardust/scripts/lib/', '../../stardust/lib/'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(new URL('tokens.mjs', u)));
+if (!LIB) throw new Error('reskin figma: the master skill\'s scripts/lib/ not found (looked in ../../../stardust/scripts/lib/ and ../../stardust/lib/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+const { EXT, flatten, frontMatterTokens, tokenOf } = await import(new URL('tokens.mjs', LIB).href);
+const { toYaml } = await import(new URL('design-files.mjs', LIB).href);
 
 const NOTE = 'DESCRIPTIVE capture of a Figma design system (REST), not browser-rendered';
 const PLACEHOLDER = '_(not authored: add design.narrative to curation-rules.json)_';
@@ -36,13 +44,6 @@ function gradients(moduleCandidates) {
     .map((s) => ({ value: s.backgroundKind, uses: `${s.name} (${f.slug}, node ${s.node})` })));
 }
 
-const componentKey = (rules, path) => {
-  const role = rules.roles?.[path];
-  if (!role) return null;
-  if (role.component) return role.component;
-  return typeof role.from === 'string' && role.from.startsWith('components/') ? role.from.slice('components/'.length) : null;
-};
-
 function narrativeOf(rules) {
   const n = rules.design?.narrative || {};
   const list = (x) => (Array.isArray(x) ? x.filter((s) => typeof s === 'string') : []);
@@ -63,91 +64,52 @@ export function buildDesign({ foundation, moduleCandidates, rules, manifest, don
   const displayName = design.displayName || 'Figma donor';
   const roles = paletteRoles(donorTokens);
   const colorNames = design.colorNames || {};
-  const colorMeta = {};
-  for (const [key, c] of Object.entries(foundation.colors || {})) {
-    colorMeta[key] = { role: (roles.get(c.value) || ['unassigned']).join(', '), displayName: colorNames[key] || c.styles?.[0] || key, canonical: c.hex, tonalRamp: [] };
-  }
   const typo = donorTokens.type || {};
   const purposes = design.typography || {};
   const buttons = donorTokens.buttons || {};
-  const components = [];
-  for (const [path, name] of [['buttons.primary', 'Primary Button'], ['buttons.secondary', 'Secondary Button']]) {
-    const key = componentKey(rules, path);
-    const css = buttons[path.split('.')[1]];
-    if (!key || !css || !foundation.components?.[key]) continue;
-    const rec = foundation.components[key];
-    const variant = Object.entries(rec.variant || {}).map(([k, v]) => `${k}=${v}`).join(', ');
-    components.push({
-      name, kind: 'button', refersTo: `button-${path.split('.')[1]}`,
-      description: `${rec.set || key}${variant ? ` (${variant})` : ''}: foundation components/${key}, node ${rec.node}`,
-      html: null,
-      css: BUTTON_CSS.filter(([k]) => typeof css[k] === 'string').map(([k, prop]) => `${prop}: ${css[k]};`).join(' '),
-    });
-  }
-  const motifs = { borderRadius: radiusMotifs(foundation), shadows: Object.entries(donorTokens.shadows || {}).map(([name, value]) => ({ value, uses: name })), gradients: gradients(moduleCandidates), patterns: [] };
   const narrative = narrativeOf(rules);
   const readArtifacts = [`${dir}/reskin/curation-rules.json`, `${dir}/reskin/donor-tokens.json`, `${dir}/canon-source/foundation/`];
 
-  const designJson = {
-    _provenance: provenance({ at: manifest.capturedAt, readArtifacts, note: NOTE }),
-    schemaVersion: 2,
-    generatedAt: manifest.capturedAt,
-    title: `Design System: ${displayName}`,
-    extensions: {
-      colorMeta,
-      typographyMeta: {
-        display: { displayName: typo.display?.fontFamily || typo.family || '', purpose: purposes.display || '' },
-        body: { displayName: typo.body?.fontFamily || typo.family || '', purpose: purposes.body || '' },
-      },
-      shadows: Object.entries(donorTokens.shadows || {}).map(([name, value]) => ({ name, value, purpose: '' })),
-      motion: [],
-      breakpoints: null,
-      componentStyle: { buttons: { primary: buttons.primary ?? null, secondary: buttons.secondary ?? null, ghost: null } },
-      motifs,
-      voice: null,
-    },
-    components,
-    narrative,
-  };
-
-  // ---- DESIGN.md --------------------------------------------------------------------------------
-  const colorKeyOf = new Map(Object.entries(foundation.colors || {}).map(([k, c]) => [c.value, k]));
-  const ref = (value) => (colorKeyOf.has(value) ? q(`{colors.${colorKeyOf.get(value)}}`) : q(value));
-  const fm = ['---', `name: ${q(displayName)}`, `description: ${q(design.description || `Design system captured from Figma (file version ${manifest.version})`)}`, 'colors:'];
-  for (const [key, c] of Object.entries(foundation.colors || {})) fm.push(`  ${key}: ${q(c.hex)}`);
-  fm.push('typography:');
+  // ---- tokens (the origin) ---------------------------------------------------------------------
+  const ext = (extra) => ({ $extensions: { [EXT]: extra } });
+  const value = (v, type) => { const t = tokenOf(String(v), () => null); return t.$type === type ? t : { $type: type, $value: String(v), ...ext({ raw: true }) }; };
+  const tokens = { color: {} };
+  const colorKeyOf = new Map();
+  for (const [key, c] of Object.entries(foundation.colors || {})) {
+    const role = (roles.get(c.value) || ['unassigned']).join(', ');
+    tokens.color[key] = { ...value(c.hex, 'color'), $description: colorNames[key] || c.styles?.[0] || key };
+    tokens.color[key].$extensions = { [EXT]: { ...(tokens.color[key].$extensions?.[EXT] ?? {}), role } };
+    colorKeyOf.set(c.value, key);
+  }
   for (const [name, t] of [['display', typo.display], ['headline', typo.h2], ['title', typo.h3], ['body', typo.body]]) {
     if (!t) continue;
-    fm.push(`  ${name}:`);
-    if (t.fontFamily) fm.push(`    fontFamily: ${q(t.fontFamily)}`);
-    if (t.fontSize) fm.push(`    fontSize: ${q(t.fontSize)}`);
-    if (t.fontWeight) fm.push(`    fontWeight: ${num(t.fontWeight)}`);
-    if (t.lineHeight) fm.push(`    lineHeight: ${num(t.lineHeight)}`);
+    const v = {};
+    if (t.fontFamily) v.fontFamily = t.fontFamily;
+    if (t.fontSize) v.fontSize = value(t.fontSize, 'dimension').$value;
+    if (t.fontWeight) v.fontWeight = /^\d+$/.test(String(t.fontWeight)) ? Number(t.fontWeight) : t.fontWeight;
+    if (t.lineHeight) v.lineHeight = /^-?\d+(\.\d+)?$/.test(String(t.lineHeight)) ? Number(t.lineHeight) : value(t.lineHeight, 'dimension').$value;
+    (tokens.typography ??= {})[name] = { $type: 'typography', $value: v, ...(purposes[name === 'display' ? 'display' : name] ? { $description: purposes[name === 'display' ? 'display' : name] } : {}) };
   }
-  fm.push('rounded:');
-  for (const [k, v] of Object.entries(donorTokens.radii || {})) fm.push(`  ${k}: ${q(v)}`);
-  fm.push('spacing:');
-  if (donorTokens.layout?.sectionPaddingY) fm.push(`  section: ${q(donorTokens.layout.sectionPaddingY)}`);
-  if (donorTokens.layout?.containerMaxWidth) fm.push(`  container: ${q(donorTokens.layout.containerMaxWidth)}`);
-  fm.push('components:');
-  for (const [k, b] of Object.entries(buttons)) {
-    if (!b || typeof b !== 'object') continue;
-    fm.push(`  button-${k}:`);
-    if (b.background) fm.push(`    backgroundColor: ${ref(b.background)}`);
-    if (b.color) fm.push(`    textColor: ${ref(b.color)}`);
-    if (b.borderRadius) fm.push(`    rounded: ${q(b.borderRadius)}`);
-    if (b.padding) fm.push(`    padding: ${q(b.padding)}`);
-    if (b.height) fm.push(`    height: ${q(b.height)}`);
-  }
-  for (const [k, c] of Object.entries(donorTokens.cards || {})) {
-    if (!c || typeof c !== 'object') continue;
-    fm.push(`  card-${k}:`);
-    if (c.background) fm.push(`    backgroundColor: ${ref(c.background)}`);
-    if (c.titleColor) fm.push(`    textColor: ${ref(c.titleColor)}`);
-    if (c.borderRadius) fm.push(`    rounded: ${q(c.borderRadius)}`);
-    if (c.padding) fm.push(`    padding: ${q(c.padding)}`);
-  }
-  fm.push('---');
+  for (const [k, v] of Object.entries(donorTokens.radii || {})) (tokens.radius ??= {})[k] = value(v, 'dimension');
+  if (donorTokens.layout?.sectionPaddingY) (tokens.spacing ??= {}).section = value(donorTokens.layout.sectionPaddingY, 'dimension');
+  if (donorTokens.layout?.containerMaxWidth) (tokens.spacing ??= {}).container = value(donorTokens.layout.containerMaxWidth, 'dimension');
+  for (const [name, v] of Object.entries(donorTokens.shadows || {})) (tokens.shadow ??= {})[name] = { $type: 'shadow', $value: String(v), ...ext({ raw: true }) };
+  const ref = (v) => (colorKeyOf.has(v) ? { $value: `{color.${colorKeyOf.get(v)}}` } : value(v, 'color'));
+  const comp = (name, src, map) => {
+    const c = {};
+    for (const [from, to, type] of map) if (src[from]) c[to] = type === 'color' ? ref(src[from]) : value(src[from], 'dimension');
+    if (Object.keys(c).length) (tokens.components ??= {})[name] = c;
+  };
+  for (const [k, b] of Object.entries(buttons)) if (b && typeof b === 'object') comp(`button-${k}`, b, [['background', 'backgroundColor', 'color'], ['color', 'textColor', 'color'], ['borderRadius', 'rounded'], ['padding', 'padding'], ['height', 'height']]);
+  for (const [k, c] of Object.entries(donorTokens.cards || {})) if (c && typeof c === 'object') comp(`card-${k}`, c, [['background', 'backgroundColor', 'color'], ['titleColor', 'textColor', 'color'], ['borderRadius', 'rounded'], ['padding', 'padding']]);
+  if (!Object.keys(tokens.color).length) delete tokens.color;
+  const context = { $schema: 'https://stardust/schema/context/1', schemaVersion: 1, pageTypes: [] };
+
+  // ---- DESIGN.md: the front matter generated from the tokens, then the prose ----------------------
+  const { data } = frontMatterTokens(flatten(tokens), null);
+  const fm = ['---', toYaml({ name: displayName, description: design.description || `Design system captured from Figma (file version ${manifest.version})`, ...data }), '---'];
+  const shadows = Object.entries(donorTokens.shadows || {}).map(([name, v]) => ({ name, value: v }));
+  const colorMeta = Object.fromEntries(Object.entries(foundation.colors || {}).map(([key, c]) => [key, { displayName: colorNames[key] || c.styles?.[0] || key, canonical: c.hex, role: (roles.get(c.value) || ['unassigned']).join(', ') }]));
 
   const bullets = (xs, fmt = (x) => x) => (xs.length ? xs.map((x) => `- ${fmt(x)}`) : [PLACEHOLDER]);
   const hierarchy = [['Display', typo.display, purposes.display], ['Headline', typo.h2, ''], ['Title', typo.h3, ''], ['Body', typo.body, purposes.body]]
@@ -155,8 +117,9 @@ export function buildDesign({ foundation, moduleCandidates, rules, manifest, don
     .map(([n, t, p]) => `- **${n}** (${[t.fontWeight, t.fontSize, t.lineHeight].filter(Boolean).join(', ')})${p ? `: ${p}` : ''}.`);
   const buttonLine = (label, b) => (b ? `- **${label}:** ${BUTTON_CSS.filter(([k]) => typeof b[k] === 'string').map(([k, prop]) => `${prop} ${b[k]}`).join(', ')}.` : null);
   const md = [
-    mdProvenance(provenance({ at: manifest.capturedAt, readArtifacts, note: NOTE })),
     ...fm,
+    '',
+    mdProvenance(provenance({ at: manifest.capturedAt, readArtifacts, note: NOTE })),
     '',
     `# Design System: ${displayName}`,
     '',
@@ -186,7 +149,7 @@ export function buildDesign({ foundation, moduleCandidates, rules, manifest, don
     '',
     '## 4. Elevation',
     '',
-    ...(designJson.extensions.shadows.length ? designJson.extensions.shadows.map((s) => `- **${s.name}:** \`box-shadow: ${s.value}\``) : ['Flat: no shadows captured.']),
+    ...(shadows.length ? shadows.map((s) => `- **${s.name}:** \`box-shadow: ${s.value}\``) : ['Flat: no shadows captured.']),
     '',
     '## 5. Components',
     '',
@@ -203,7 +166,7 @@ export function buildDesign({ foundation, moduleCandidates, rules, manifest, don
     '',
   ].join('\n');
 
-  return { designJson, designMd: md };
+  return { tokens, context, designMd: md };
 }
 
 export function buildBrandExtraction({ foundation, moduleCandidates, rules, resolvedModules = [], manifest, donorTokens, donorUrl, dir = 'stardust' }) {

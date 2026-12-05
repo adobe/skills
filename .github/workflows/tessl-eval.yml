@@ -108,7 +108,7 @@ jobs:
         if: steps.detect.outputs.skip != 'true'
         with:
           # renovate: datasource=npm depName=@tessl/cli
-          version: '0.122.0'
+          version: '0.126.0'
           token: ${{ secrets.TESSL_TOKEN }}
 
       # tessl eval run reads a plugin from its .tessl-plugin/plugin.json, which x927 generates

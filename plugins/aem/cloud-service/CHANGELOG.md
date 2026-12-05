@@ -1,5 +1,27 @@
 # Changelog
 
+# [1.6.0](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.5.0...plugin/aem-cloud-service/v1.6.0) (2026-12-04)
+
+
+### Features
+
+* **aem-cloud-service:** migration runbook reports ACS AEM Commons as a customer-owned third-party integration ([#838](https://github.com/adobe/skills/issues/838)) ([563b397](https://github.com/adobe/skills/commit/563b397b245e6efe4b3c0207956219417a1cb18b))
+
+# [1.5.0](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.4.6...plugin/aem-cloud-service/v1.5.0) (2026-12-04)
+
+
+### Features
+
+* **aem-cloud-service:** add admin-resource-resolver migration pattern ([#758](https://github.com/adobe/skills/issues/758)) ([89d4324](https://github.com/adobe/skills/commit/89d43240e41e3a551e01431e7ac7e108dca06b15))
+
+## [1.4.6](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.4.5...plugin/aem-cloud-service/v1.4.6) (2026-12-03)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** correct replication contracts ([#520](https://github.com/adobe/skills/issues/520)) ([c69867f](https://github.com/adobe/skills/commit/c69867f49a4b094c94299e6da3c0ab299ebd574f)), closes [#518](https://github.com/adobe/skills/issues/518)
+* **aem-cloud-service:** rename Dispatcher entry skill and scope MCP to publish ([#521](https://github.com/adobe/skills/issues/521)) ([3d3f1d2](https://github.com/adobe/skills/commit/3d3f1d2c00d118646331544aef8b2581ed52f1d9)), closes [#519](https://github.com/adobe/skills/issues/519)
+
 ## [1.4.5](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.4.4...plugin/aem-cloud-service/v1.4.5) (2026-11-26)
 
 ## [1.4.4](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.4.3...plugin/aem-cloud-service/v1.4.4) (2026-11-17)

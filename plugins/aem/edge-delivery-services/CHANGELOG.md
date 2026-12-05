@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.3.10](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.9...plugin/aem-edge-delivery-services/v1.3.10) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.24.0 ([#877](https://github.com/adobe/skills/issues/877)) ([6110cae](https://github.com/adobe/skills/commit/6110cae540e667559ff431a529b53e172897b122))
+
+## [1.3.9](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.8...plugin/aem-edge-delivery-services/v1.3.9) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lenis to v1.3.29 ([#875](https://github.com/adobe/skills/issues/875)) ([9532ba4](https://github.com/adobe/skills/commit/9532ba437b541aa99b2ad56f1bec0128dd05de44))
+
 ## [1.3.8](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.7...plugin/aem-edge-delivery-services/v1.3.8) (2026-12-01)
 
 

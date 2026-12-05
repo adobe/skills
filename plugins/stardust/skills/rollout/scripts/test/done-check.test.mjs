@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { doneGaps, deliveredPaths, headerGap, openP1, probeLive, probeSourceForms, readGateTables, readWideTables, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
+import { doneGaps, deliveredPaths, siteIndexGap, headerGap, openP1, probeLive, probeSourceForms, readGateTables, readWideTables, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
 import { SOURCE_PARITY_PREFIX, libraryGap, publicUrl } from '../lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -82,6 +82,17 @@ check('the rollout is ended only when its LAST I-dashboard line is an end', () =
   assert.equal(rolloutEnded([...ENDED, { skill: 'stardust:rollout', phase: 'I-dashboard', event: 'start' }]), false);
   assert.equal(rolloutEnded([{ skill: 'stardust:replica', phase: 'I-dashboard', event: 'end' }]), false);
   assert.ok(doneGaps({ pages: CLEAN_PAGES, ledgerLines: [], notLive: [] }).gaps.includes('rollout_incomplete'));
+});
+check('--track: an earlier pass\'s I-dashboard end never completes this pass; only its own track\'s last line counts', () => {
+  const dash = (event, track) => ({ skill: 'stardust:rollout', phase: 'I-dashboard', event, ...(track ? { track } : {}) });
+  const opened = [dash('start'), dash('end'), { skill: 'stardust:replica', phase: 'extend', event: 'start', track: 'x1' }];
+  assert.equal(rolloutEnded(opened), true, 'untracked: the first pass\'s end');
+  assert.equal(rolloutEnded(opened, 'x1'), false, 'x1 has no I-dashboard line yet');
+  assert.ok(doneGaps({ pages: CLEAN_PAGES, ledgerLines: opened, notLive: [], track: 'x1' }).gaps.includes('rollout_incomplete'));
+  const done = [...opened, dash('start', 'x1'), dash('end', 'x1')];
+  assert.equal(rolloutEnded(done, 'x1'), true);
+  assert.equal(rolloutEnded([...done, dash('start', 'x2')], 'x1'), true, 'another track re-opening does not touch x1');
+  assert.equal(rolloutEnded([...done, dash('start', 'x2')], 'x2'), false);
 });
 
 check('library_missing fires only when a page was delivered and the library is not published', () => {
@@ -184,12 +195,13 @@ check('source_url_404: /a 404 while /a/ answers 200 is a gap; a 301 is ok; only 
 });
 
 // --- CLI ------------------------------------------------------------------------------------------
-function project({ pages = CLEAN_PAGES, ledger = ENDED, liveHost, library = true, libraryAt } = {}) {
+function project({ pages = CLEAN_PAGES, ledger = ENDED, liveHost, library = true, libraryAt, siteIndex = true } = {}) {
   const proj = mkdtempSync(join(tmpdir(), 'done-check-'));
   const out = join(proj, 'stardust', 'rollout');
   mkdirSync(join(out, 'coverage'), { recursive: true });
   if (library) { mkdirSync(join(out, 'library'), { recursive: true }); writeFileSync(join(out, 'library', 'published.json'), JSON.stringify({ pages: (pages || []).map((p) => p.path), at: libraryAt })); }
   if (pages) writeFileSync(join(out, 'coverage', 'pages.json'), JSON.stringify({ pages }));
+  if (siteIndex) writeFileSync(join(proj, 'stardust', 'site-index.json'), JSON.stringify({ _provenance: { writtenAt: new Date().toISOString() } }));
   writeFileSync(join(out, 'rollout.json'), JSON.stringify(liveHost ? { site: { liveHost } } : {}));
   writeFileSync(join(proj, 'stardust', 'status.jsonl'), ledger.map((l) => JSON.stringify(l)).join('\n'));
   return proj;
@@ -211,6 +223,40 @@ check('CLI: a clean offline run exits 0 and the JSON says the probe was skipped'
   const r = run(proj, ['--offline', '--json']);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), { complete: true, gaps: [], liveChecked: false });
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('CLI --track: an earlier untracked I-dashboard end and none for the open pass — x1 is incomplete (exit 1); a missing, blank or flag-shaped name exits 2, never the untracked verdict', () => {
+  const proj = project({ ledger: [...ENDED, { skill: 'stardust:replica', phase: 'extend', event: 'start', track: 'x1' }] });
+  assert.equal(run(proj, ['--offline']).status, 0, 'untracked: the first pass is complete');
+  const r = run(proj, ['--offline', '--track', 'x1']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^rollout_incomplete$/m);
+  const done = project({ ledger: [...ENDED, { skill: 'stardust:rollout', phase: 'I-dashboard', event: 'start', track: 'x1' }, { skill: 'stardust:rollout', phase: 'I-dashboard', event: 'end', track: 'x1' }] });
+  assert.equal(run(done, ['--offline', '--track', 'X1']).status, 0, 'X1 is the ledger\'s x1 (lower-cased like the writer)');
+  rmSync(done, { recursive: true, force: true });
+  for (const tail of [['--track'], ['--track', ''], ['--track', '--offline'], ['--track', ' '], ['--track', 'x_1']]) {
+    const bad = run(proj, ['--offline', ...tail]);
+    assert.equal(bad.status, 2, `${JSON.stringify(tail)}: ${bad.stdout}${bad.stderr}`);
+    assert.match(bad.stderr, /--track needs a track name/);
+  }
+});
+
+check('siteIndexGap: none before a delivery; missing without site-index.json; stale when written before the last (re-)delivery', () => {
+  const d = (at) => ({ slug: 'a', path: '/a', delivery: { status: 'verified', deployedAt: at, verifiedAt: at } });
+  assert.equal(siteIndexGap(null, [row('a', '/a', 'pending')]), null);
+  assert.equal(siteIndexGap(null, [d('2026-01-02T00:00:00Z')]), 'site_index_missing');
+  assert.equal(siteIndexGap({ _provenance: { writtenAt: '2026-01-03T00:00:00Z' } }, [d('2026-01-02T00:00:00Z')]), null);
+  assert.match(siteIndexGap({ _provenance: { writtenAt: '2026-01-01T00:00:00Z' } }, [d('2026-01-02T00:00:00Z')]), /^site_index_missing:stale/);
+  assert.match(siteIndexGap({}, [d('2026-01-02T00:00:00Z')]), /^site_index_missing:stale/);
+  assert.deepEqual(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, siteIndex: 'site_index_missing' }).gaps, ['site_index_missing']);
+});
+
+check('CLI: delivered pages without stardust/site-index.json are not complete', () => {
+  const proj = project({ siteIndex: false });
+  const r = run(proj, ['--offline']);
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.stdout.trim().split('\n'), ['site_index_missing', '✗ 1 gap(s) (live probe skipped: --offline)']);
   rmSync(proj, { recursive: true, force: true });
 });
 

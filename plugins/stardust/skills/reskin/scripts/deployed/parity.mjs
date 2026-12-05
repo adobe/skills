@@ -24,7 +24,7 @@
 //                  ({ parts, reason }). A missing mapping.md ignores nothing.
 // and at 1440 also
 //   chrome-parity  computed-style parity of the regions the reskin page has: advisory, never a FAIL
-//   cap-probe      the reskin page's content caps captured to <deployed>/design.json, then compared with the
+//   cap-probe      the reskin page's content caps captured to <deployed>/sizing.json, then compared with the
 //                  preview's: ✗ is a FAIL, caps within ±20px
 // A protected preview (HTTP 401 or 403 to this step's browser) is a setup error: the leg measures a preview reachable
 // without auth.
@@ -46,7 +46,7 @@
 //        without mapping.md, else header / footer for each part no chrome row of mapping.md names
 //   parityLines(result) the lines the CLI prints
 // Evidence: <deployed>/parity/ (the two captures and the diffs per width, chrome-parity-1440.json,
-// cap-probe-1440.json), <deployed>/design.json and <deployed>/parity.json.
+// cap-probe-1440.json), <deployed>/sizing.json and <deployed>/parity.json.
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -273,13 +273,13 @@ async function chromeParityRow({ urls, out, chrome, tools, env, ignored = [] }) 
   return row('chrome-parity', WIDE, 'ADVISORY', `${findings.length} delta(s): ${j.regions.map((g) => `${g.name} ${g.findings.length}`).join(', ')}`, { artifact: file, detail: shown.join('\n') });
 }
 
-// cap-probe at 1440: the reskin page's caps captured into <deployed>/design.json, then the preview's compared with them.
+// cap-probe at 1440: the reskin page's caps captured into <deployed>/sizing.json, then the preview's compared with them.
 async function capProbeRow({ urls, out, deployed, tools, env }) {
-  const design = join(deployed, 'design.json');
-  const captured = await call('cap-probe', tools.cap, [urls.reskin, '--write-design', design], env);
+  const sizing = join(deployed, 'sizing.json');
+  const captured = await call('cap-probe', tools.cap, [urls.reskin, '--write-sizing', '--sizing', sizing], env);
   if (captured.status !== 0) return errorRow('cap-probe', WIDE, 'cap-probe', captured);
   const file = join(out, `cap-probe-${WIDE}.json`);
-  const r = await call('cap-probe', tools.cap, [urls.reskin, '--against', urls.preview, '--design', design, '--tolerance', String(BARS.cap), '--json', '--out', file], env);
+  const r = await call('cap-probe', tools.cap, [urls.reskin, '--against', urls.preview, '--sizing', sizing, '--tolerance', String(BARS.cap), '--json', '--out', file], env);
   const rows = r.status === 0 || r.status === 2 ? parseJson(r.stdout)?.compare?.rows : null;
   if (!Array.isArray(rows)) return errorRow('cap-probe', WIDE, 'cap-probe', r);
   const differing = rows.filter((x) => x.ok === false);
@@ -295,7 +295,7 @@ export async function runParity({ dir, slug, preview, reskinPage = join(dir, 're
   const deployed = deployedDir(dir, slug);
   const out = join(deployed, 'parity');
   const record = join(deployed, 'parity.json');
-  for (const stale of [record, out, join(deployed, 'design.json')]) rmSync(stale, { recursive: true, force: true });
+  for (const stale of [record, out, join(deployed, 'sizing.json')]) rmSync(stale, { recursive: true, force: true });
   let ignored = [];
   const seal = (rows) => {
     const verdict = verdictOf(rows);

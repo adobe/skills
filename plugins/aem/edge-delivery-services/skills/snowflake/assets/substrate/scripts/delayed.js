@@ -14,7 +14,7 @@ if (template) {
   const cdnDeps = [
     'https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js',
     'https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js',
-    'https://cdn.jsdelivr.net/npm/lenis@1.3.28/dist/lenis.min.js',
+    'https://cdn.jsdelivr.net/npm/lenis@1.3.29/dist/lenis.min.js',
   ];
 
   const loadScript = (src) => new Promise((resolve, reject) => {

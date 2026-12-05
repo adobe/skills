@@ -17,7 +17,7 @@ current register definitions.
 ## When to engage a register
 
 `direct` picks a register and writes it into
-`DESIGN.json.extensions.motion.register`. `prototype --cinematic`
+`stardust/direction.json#motion.register`. `prototype --cinematic`
 reads that value, applies the register's choreography templates to
 the rendered file, and runs the motion validation gate.
 
@@ -221,7 +221,7 @@ distracts from the grid as the protagonist.
 
 ## Selection heuristic (used by `direct`)
 
-`direct` writes one register into `DESIGN.json.extensions.motion.register`.
+`direct` writes one register into `stardust/direction.json#motion.register`.
 The selection follows the captured PRODUCT.md Brand Personality:
 
 | Personality traits (any match)                                                | Register         |
@@ -299,7 +299,7 @@ when none of them honor the captured surface.
 
 ## Where this register catalog is read
 
-- **`direct`** writes `extensions.motion.register` based on the
+- **`direct`** writes `stardust/direction.json#motion.register` based on the
   selection heuristic; the user may override at command time.
 - **`prototype --cinematic`** reads it, applies the register's
   signature moves to the rendered file, and consumes the token

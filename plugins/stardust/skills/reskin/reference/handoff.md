@@ -14,7 +14,8 @@ page type, a donor-sourced canon, and a ledger; `migrate`, `deploy` and
    (+ `eyeball`, `residual` for the two human judgments).
 2. Approve the archetype (§ Approval) → `reskin-ledger.mjs record <archetype>`
    again, so `handoff.<type>` names it.
-3. `canon-from-reskin.mjs <archetype>` — canon, donor-sourced `DESIGN.*`,
+3. `canon-from-reskin.mjs <archetype>` — canon and modules in `stardust/migration.json`,
+   the donor's `design/` (a copy of `stardust/canon-source/design/`),
    `direction.md`, `dynamic-features.md` — and, per type with an approved
    archetype, its `extracted` pages advanced to `directed` (the status `migrate`
    renders at the sibling tier; `direct` refuses under reskin). It names the
@@ -29,7 +30,7 @@ page type, a donor-sourced canon, and a ledger; `migrate`, `deploy` and
    and pixel-compared with the previous approval (warn above
    `--visual-threshold`, default 10 %, recorded in the canon history). Never
    run `prepare-migration` or `direct` under `flow: reskin`: they rewrite the
-   donor-sourced `DESIGN.*`.
+   donor's `design/`.
 4. Render each sibling: `stream-render.mjs <slug> --register --type <type>`
    (the archetype's type; it stays `directed`, with the `prototypePath` migrate reads as its source).
 5. `reskin-preflight.mjs` exit 0 (§ The predicate).
@@ -76,7 +77,7 @@ like fragment values;
 a `deployed.sanity` residual can never be `accepted` (M2a D7) — `reskin-ledger
 residual` refuses it.
 
-Plus the project-level checks (flow, canon `:root`, donor `DESIGN.json`, canon
+Plus the project-level checks (flow, canon `:root`, donor `design/`, canon
 record drift, active direction, dynamics dispositions, canon skeleton per
 mapped module, approval honesty). A failing predicate blocks the type in
 `migrate` (sibling tier) and `rollout`; hands-off is not a bypass.

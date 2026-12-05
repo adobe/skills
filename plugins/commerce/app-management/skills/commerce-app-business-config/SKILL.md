@@ -16,9 +16,7 @@ metadata:
 
 # Configure Commerce App Business Config
 
-Adds or modifies the `businessConfig.schema` array in an existing `app.commerce.config.ts`.
-Each entry in the schema defines one merchant-configurable setting that Commerce Admin will render as a UI field.
-Other extensibility domains (webhooks, events) are added separately via their own skills.
+Adds or modifies the `businessConfig.schema` array in an existing `app.commerce.config.ts`. Each entry in the schema defines one merchant-configurable setting that Commerce Admin will render as a UI field. Other extensibility domains (webhooks, events) are added separately via their own skills.
 
 ## Prerequisites
 
@@ -36,6 +34,7 @@ For each setting the user wants to expose, gather:
 - **Type** — one of: `list`, `text`, `password`, `email`, `url`, `tel`, `boolean`
 - **Label** (optional) — human-readable label shown in Admin
 - **Description** (optional) — help text shown alongside the field in Admin
+- **Required for** (optional array of `"save"`, `"installation"`, and/or `"upgrade"`) — require a value when the field is saved, or a global value before install or upgrade starts
 - **Default value** (optional, type-dependent — see constraints in Step 2)
 - For `list` fields additionally: **`selectionMode`** (`"single"` or `"multiple"`) and **`options`** (each with a `label` and `value` string)
 
@@ -43,24 +42,30 @@ For each setting the user wants to expose, gather:
 
 Apply the following per-type validation rules before writing. Surface any issues to the user before proceeding.
 
-| Field                   | Constraint                                                                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------------- |
-| `name`                  | Required, non-empty string                                                                      |
-| `type`                  | Required; one of `list`, `text`, `password`, `email`, `url`, `tel`, `boolean`                   |
-| `label`                 | Optional string                                                                                 |
-| `description`           | Optional string                                                                                 |
-| `list.selectionMode`    | Required for list fields: `"single"` or `"multiple"`                                            |
-| `list.options`          | Required for list fields; each option needs both `label` and `value` strings                    |
-| `list/single` default   | Required; must match one of the option `value` strings (non-empty)                              |
-| `list/multiple` default | Optional array of strings (defaults to `[]`); each element must match an option value           |
-| `text` default          | Optional string (defaults to `""`)                                                              |
-| `password` default      | Must be `""` — any non-empty default is rejected to prevent secrets in config                   |
-| `email` default         | Optional; `""` or a fully valid email address                                                   |
-| `url` default           | Optional; `""` or a fully valid absolute URL                                                    |
-| `tel` default           | Optional; `""` or matches `/^\+?[0-9\s\-()]+$/` (digits, spaces, hyphens, parens, optional `+`) |
-| `boolean` default       | Optional boolean (defaults to `false`)                                                          |
+| Field | Constraint |
+| --- | --- |
+| `name` | Required, non-empty string |
+| `type` | Required; one of `list`, `text`, `password`, `email`, `url`, `tel`, `boolean` |
+| `label` | Optional string |
+| `description` | Optional string |
+| `requiredFor` | Optional array of `"save"`, `"installation"`, and/or `"upgrade"`; checks saved values or lifecycle prerequisites |
+| `list.selectionMode` | Required for list fields: `"single"` or `"multiple"` |
+| `list.options` | Required for list fields; each option needs both `label` and `value` strings |
+| `list/single` default | Required; must match one of the option `value` strings (non-empty) |
+| `list/multiple` default | Optional array of strings (defaults to `[]`); each element must match an option value |
+| `text` default | Optional string (defaults to `""`) |
+| `password` default | Must be `""` — any non-empty default is rejected to prevent secrets in config |
+| `email` default | Optional; `""` or a fully valid email address |
+| `url` default | Optional; `""` or a fully valid absolute URL |
+| `tel` default | Optional; `""` or matches `/^\+?[0-9\s\-()]+$/` (digits, spaces, hyphens, parens, optional `+`) |
+| `boolean` default | Optional boolean (defaults to `false`) |
 
 `businessConfig.schema` must contain at least one field — an empty array is rejected at build time.
+
+Omit `requiredFor` for optional fields. A required field must have a value: `""` and `[]` count as no value, while boolean `true` and `false` both count as values.
+
+- `"save"`: the field cannot be saved without a value. Only fields included in the update are checked. `null` clears the value at that scope and is allowed only if a parent scope or the default still provides a value.
+- `"installation"` / `"upgrade"`: install or upgrade cannot start until the field has a global value (the default counts; values on other scopes do not). If start returns `missing-required-configuration`, set the listed fields in global configuration and retry the pending plan.
 
 ## Step 3 — Update `app.commerce.config.ts`
 
@@ -72,7 +77,7 @@ Minimal examples:
 businessConfig: {
   schema: [
     // Password (masked input — API keys, secrets)
-    { name: "api_key", type: "password", label: "API Key", default: "" },
+    { name: "api_key", type: "password", label: "API Key", default: "", requiredFor: ["save", "installation"] },
 
     // Single-select list
     {
@@ -122,8 +127,7 @@ A build failure with a validation error points directly to the offending field.
 
 ## Reading config in runtime actions
 
-Use `@adobe/aio-commerce-lib-config` to read the values merchants set in Commerce Admin.
-The library must be initialized with the generated schema on every action invocation before any config call.
+Use `@adobe/aio-commerce-lib-config` to read the values merchants set in Commerce Admin. The library must be initialized with the generated schema on every action invocation before any config call.
 
 ### Basic pattern
 
@@ -165,12 +169,12 @@ export async function main(params) {
 
 ### Scope selectors
 
-| Selector                                  | When to use                                        |
-| ----------------------------------------- | -------------------------------------------------- |
-| `byCodeAndLevel("global", "global")`      | App-wide settings — applies to all stores          |
-| `byCodeAndLevel(storeCode, "store_view")` | Per store view (most specific)                     |
-| `byCode(storeCode)`                       | Resolves using the default level for the scope     |
-| `byScopeId(scopeId)`                      | When you have the scope's numeric ID from Commerce |
+| Selector | When to use |
+| --- | --- |
+| `byCodeAndLevel("global", "global")` | App-wide settings — applies to all stores |
+| `byCodeAndLevel(storeCode, "store_view")` | Per store view (most specific) |
+| `byCode(storeCode)` | Resolves using the default level for the scope |
+| `byScopeId(scopeId)` | When you have the scope's numeric ID from Commerce |
 
 Values inherit from parent scopes — a field not set on `store_view` falls back to `store`, `website`, then `global`.
 
@@ -188,6 +192,24 @@ inputs:
 ```
 
 With the option and the input in place, password values are returned as plaintext.
+
+## Business configuration audit
+
+`setConfiguration` records changed business configuration fields in Adobe Files. Use `getAuditLog` to inspect non-sensitive before/after values and the supplied actor. No snapshots, rollback, archives, integrity chains, or additional HTTP routes/UI are provided.
+
+```typescript
+import { byCodeAndLevel, getAuditLog } from "@adobe/aio-commerce-lib-config";
+
+const audit = await getAuditLog(byCodeAndLevel("global", "global"), {
+  userId: "operator-123",
+});
+```
+
+Queries accept the same `by` scope selectors as other configuration helpers; omit the selector to query all scopes. Initialize with the current schema on each invocation. Schema password fields and unknown-schema values are redacted; field names are not used to infer sensitivity. Declare all confidential fields as `password`; arbitrary sensitive content in text fields cannot be identified automatically. Pass only a stable `metadata.actor.userId` and optional `source` derived from authenticated context, never tokens or credentials. The generated PATCH action does not add actor identity automatically.
+
+Audit records are not automatically pruned. Queries scan records and writes to each scope must be serialized for accurate before/after values. `CONFIGURATION_SAVED_WITHOUT_AUDIT` means live values were saved but audit persistence failed; inspect them rather than blindly retrying.
+
+See the [business configuration audit guide](https://github.com/adobe/aio-commerce-sdk/blob/main/packages/aio-commerce-lib-config/docs/audit.md) before exposing these APIs through custom authenticated runtime actions.
 
 ## Common Issues
 

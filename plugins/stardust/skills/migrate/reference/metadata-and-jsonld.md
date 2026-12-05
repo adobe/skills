@@ -9,7 +9,7 @@ JSON-LD emission per page-type. Canonical strategy.
 | Category                     | Source                                          | Treatment                          |
 |------------------------------|-------------------------------------------------|------------------------------------|
 | **System-fixed**             | Migrate emits identically                       | Stamped on every page              |
-| **Brand-level**              | `DESIGN.json.extensions.metadata`               | Composed once; reused              |
+| **Brand-level**              | `stardust/migration.json#metadata`               | Composed once; reused              |
 | **Page-specific, preserved** | `current/pages/<slug>.json § metadata`          | Preserved verbatim                 |
 | **Page-specific, derived**   | Computed from page type + slot content          | Generated at migrate time          |
 | **Stripped**                 | Drop list                                       | Removed regardless of source       |
@@ -28,7 +28,7 @@ The viewport and charset are baseline. The manifest link assumes a
 manifest file exists; if `prepare-migration` Phase 4 didn't
 generate one, omit the manifest link.
 
-## Brand-level (from DESIGN.json.extensions.metadata)
+## Brand-level (from stardust/migration.json#metadata)
 
 Captured during `direct --prep`:
 
@@ -115,7 +115,7 @@ Always emit when page-type is known. Composition rules:
 
 | Page type | JSON-LD `@type`        | Source of properties                                                         |
 |-----------|------------------------|------------------------------------------------------------------------------|
-| `landing` | `WebSite` (optional)   | DESIGN.json.extensions.metadata + page slots                                 |
+| `landing` | `WebSite` (optional)   | stardust/migration.json#metadata + page slots                                 |
 | `article` | `Article`              | Page slots: headline, byline (author), datePublished, image, articleBody     |
 | `listing` | `ItemList`             | Card-grid slot content                                                       |
 | `program` | `Service` or custom    | Program-specific slots                                                       |
@@ -205,7 +205,7 @@ at deploy time as a separate concern.
 
 Same rule as microcopy: **default preserve**. A description tag is
 content; the redesign restyles, doesn't rewrite. Only refine if
-`DESIGN.json.narrative.dos` explicitly authorises tone-driven
+`design/DESIGN.md` § Do's and Don'ts explicitly authorises tone-driven
 metadata refinement, and log every refinement in
 `migrationDecisions[]` as a `metadata-override` entry.
 

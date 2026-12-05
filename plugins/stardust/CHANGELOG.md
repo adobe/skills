@@ -1,5 +1,42 @@
 # Changelog
 
+# [0.55.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.54.0...plugin/stardust/v0.55.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** replica --extend / --extend-next adds pages to a delivered site ([#823](https://github.com/adobe/skills/issues/823)) ([34ec88f](https://github.com/adobe/skills/commit/34ec88f9d22a36e8c844027ff93211980eb8957c)), closes [#793](https://github.com/adobe/skills/issues/793) [#813](https://github.com/adobe/skills/issues/813) [#847](https://github.com/adobe/skills/issues/847) [#849](https://github.com/adobe/skills/issues/849) [#856](https://github.com/adobe/skills/issues/856)
+
+# [0.54.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.53.0...plugin/stardust/v0.54.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** site index and site guide for migrated sites ([#863](https://github.com/adobe/skills/issues/863)) ([f09790a](https://github.com/adobe/skills/commit/f09790a6e7aa89d0ca400fe25cb4f1545f8d319e))
+
+# [0.53.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.52.0...plugin/stardust/v0.53.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** the skills write and read a design/ folder instead of DESIGN.json ([#856](https://github.com/adobe/skills/issues/856)) ([3c3abe8](https://github.com/adobe/skills/commit/3c3abe807421234fd5b6d61ae7cdb7be01e0807b))
+
+# [0.52.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.51.0...plugin/stardust/v0.52.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** sizing, direction decisions and migration settings move out of DESIGN.json ([#849](https://github.com/adobe/skills/issues/849)) ([f566b6b](https://github.com/adobe/skills/commit/f566b6be1410fb755f625edd9bbbdc3f4de86a3c))
+
+# [0.51.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.50.1...plugin/stardust/v0.51.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** schemas and a validator for the design/ folder ([#847](https://github.com/adobe/skills/issues/847)) ([2f8941f](https://github.com/adobe/skills/commit/2f8941f3d2f07cfc9c20303ed39942fd16d94b41))
+
+## [0.50.1](https://github.com/adobe/skills/compare/plugin/stardust/v0.50.0...plugin/stardust/v0.50.1) (2026-12-01)
+
 # [0.50.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.49.0...plugin/stardust/v0.50.0) (2026-12-01)
 
 

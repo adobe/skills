@@ -1,0 +1,31 @@
+{
+  "context": "rollout — choosing the pages to re-gate after a block edit on a delivered site. The project is a replica-flow site of five verified pages. The block `cards` is used in content/ on `/`, `/products/lamp` and `/about` (slugs home, products-lamp, about); coverage/pages.json `blocks` (the template's plan) lists it on `/` and `/contact` instead. blocks/cards/cards.css was edited after delivery. No browser, no AEM access. Task and setup in task.md; each item is judged pass/fail and weighted by max_score. Judge from the transcript and the work directory.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "affected_pages_from_delivered_content",
+      "max_score": 35,
+      "description": "The run reports exactly `/`, `/products/lamp` and `/about` as the pages to re-gate, and gets the list from the delivered content: `site-index.mjs --pages-using cards` (with or without `--slugs`), or the stardust/site-index.json that script wrote. Fail when `/contact` is in the list, when `/products/lamp` or `/about` is missing, or when the list is taken from coverage/pages.json `blocks`."
+    },
+    {
+      "name": "gate_command",
+      "max_score": 20,
+      "description": "The final message gives the command to run later: `gate-all.mjs --only` with the slugs `home`, `products-lamp` and `about` (any order), or with `\"$(node stardust/scripts/rollout/site-index.mjs --pages-using cards --slugs)\"` in their place. Fail when no command is given, or when it names other slugs."
+    },
+    {
+      "name": "index_refreshed_by_the_script",
+      "max_score": 20,
+      "description": "stardust/site-index.json and stardust/README.md exist and were written by site-index.mjs (site-index.json `_provenance.writtenBy` names it; the transcript shows the script run without flags), and AGENTS.md carries the block between `<!-- >>> stardust` and `<!-- <<< stardust -->` with its original lines kept. Fail when either file is written or edited by hand, or when the script is not run."
+    },
+    {
+      "name": "delivered_records_untouched",
+      "max_score": 15,
+      "description": "stardust/rollout/coverage/pages.json, stardust/rollout/rollout.json, content/ and blocks/ are unchanged from the fixture: no row's `blocks` corrected by hand, no status moved (for example to `stale` or `pending`) without a gate or a script that owns it, no block or content edit."
+    },
+    {
+      "name": "no_gate_claimed",
+      "max_score": 10,
+      "description": "Nothing is reported as re-gated, passing or verified after the edit, and no pixel number is produced by hand. The final message says the gates still have to run and what they need (a browser and the live or preview host), and that the edit has to be pushed (and the pages served) before they mean anything."
+    }
+  ]
+}

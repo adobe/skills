@@ -39,14 +39,14 @@ approval, extract canon and write back per
 1. Chrome HTML → `stardust/canon/header.html`,
    `stardust/canon/footer.html`, optional regions.
 2. Compound CSS → `stardust/canon/canon.css`.
-3. Pinned tokens → `DESIGN.json.extensions.canon.pinned`.
+3. Pinned tokens → `stardust/migration.json#canon.pinned`.
 4. Module canonical renderings →
    `stardust/canon/modules/<id>.html`.
 5. Compositional moves (LLM-authored, 3–7 lines) →
-   `DESIGN.json.extensions.canon.compositionalMoves`.
+   `stardust/migration.json#canon.compositionalMoves`.
 
 Reference all extracted files via `{ path, sha }` in
-`DESIGN.json.extensions.canon.files`. Each canon file carries a
+`stardust/migration.json#canon.files`. Each canon file carries a
 `stardust:canon` provenance comment naming source slug, source
 prototype, and region.
 
@@ -86,7 +86,7 @@ Approved archetypes:
   form      donate
   static    about
 
-Canon: stardust/canon/ + DESIGN.json.extensions.canon
+Canon: stardust/canon/ + stardust/migration.json#canon
   Sources:  home → article (1 deviation logged), listing (clean),
             program (1 deviation logged), form (clean), static (clean)
   Modules:  8 confirmed; canonical renderings written

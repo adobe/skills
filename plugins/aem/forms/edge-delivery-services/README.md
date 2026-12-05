@@ -11,6 +11,7 @@ Skills for building forms with **AEM Forms on Edge Delivery Services** — the F
 | Skill | Description |
 |-------|-------------|
 | [`create-custom-component`](skills/create-custom-component/SKILL.md) | Step-by-step playbook for creating custom AEM Forms Edge Delivery Services (Form block) components that extend OOTB field types, with scaffolding, subscribe wiring, registration, and validation. Use when asked to create, scaffold, build, style, or fix a custom form component, field widget, or viewType in an aem-boilerplate-forms project. |
+| [`style-form`](skills/style-form/SKILL.md) | Style and theme forms built with the Form block: form CSS variables for the overall look, component selectors for every field of a type, and named-field or named-form rules for one-off changes, packaged as themes authors can pick per form. |
 
 ## Validating generated components
 
@@ -43,3 +44,4 @@ Tessl eval scenarios live in [`evals/`](evals) (`task.md` + `criteria.json` weig
 | `commit-value-per-keystroke` | OOTB commits on blur; the component commits on each keystroke (formatted display, raw value) and documents the contract |
 | `repair-unregistered-star-rating` | Diagnose and fix a broken component (naming, viewType, registration, includes, legacy patterns) and report verification |
 | `searchable-dropdown-authoring-schema` | Universal Editor widget choice, shared-field reuse, runtime `enum` updates |
+| `style-form-brand-theme` | `style-form`: a theme using the three controls (form variables, a component selector, a named field) scoped to `.form.theme-<name>`, derived `--form-*` variables set directly, the card outside the block, registration in the `theme` select |

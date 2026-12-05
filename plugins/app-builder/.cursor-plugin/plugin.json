@@ -1,6 +1,6 @@
 {
   "name": "app-builder",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Development, customization, testing, and deployment skills for Adobe App Builder projects. Covers project initialization, action scaffolding, React Spectrum UI scaffolding, Jest unit and integration testing, Playwright E2E testing, and GitHub Actions / Azure DevOps / GitLab CI deployment pipelines. Also includes the Workfront UI-extension suite (skills/appbuilder-workfront): extension points, Runtime actions, the Workfront Public API v21, aio CLI setup, local testing, and publishing.",
   "author": {
     "name": "Adobe"
