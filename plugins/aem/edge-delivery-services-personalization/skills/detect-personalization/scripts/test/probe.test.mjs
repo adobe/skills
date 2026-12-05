@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  challenge, parseArgs, probe, refused, SCROLL, stripIdentity, visitorSpec,
+  challenge, PAGE_MS, parseArgs, probe, refused, SCROLL, stripIdentity, visitorSpec,
 } from '../probe.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -61,13 +61,32 @@ describe('probe.mjs', () => {
       choices: [{ name: 'Hero test', variations: [{ id: 1, payload: { data: { html: '<p>A</p>' } } }] }],
       cookies: [{ name: '_dyid_server', value: '-123456', maxAge: '31556951' }, { name: '_dyjsession', value: 'abc', maxAge: '1800' }],
       user: { dyid: '-123456', dyid_server: '-123456' },
-      session: { dy: 'abc' },
     });
     assert.deepEqual(out.cookies, [{ name: '_dyid_server' }, { name: '_dyjsession' }]);
     assert.deepEqual(out.user, {});
+    assert.doesNotMatch(JSON.stringify(out), /-123456|"abc"/);
     assert.equal(out.choices[0].name, 'Hero test');
     assert.deepEqual(stripIdentity({ setCookie: 'a=1; b=2' }).setCookie, ['a', 'b']);
     assert.deepEqual(stripIdentity({ cookies: { a: '1' } }).cookies, ['a']);
+  });
+
+  it('removes the visitor ids in Target response tokens', () => {
+    // https://experienceleague.adobe.com/en/docs/target/using/administer/response-tokens
+    const ids = ['TNT-1.34_0', 'MCID-55501', 'TP-77701'];
+    const responseTokens = {
+      'activity.name': 'Hero test',
+      'experience.name': 'B',
+      'profile.tntId': ids[0],
+      'profile.marketingCloudVisitorId': ids[1],
+      'profile.thirdPartyId': ids[2],
+    };
+    const out = JSON.stringify(stripIdentity({
+      execute: { pageLoad: { options: [{ content: '<p>B</p>', responseTokens }] } },
+      handle: [{ type: 'personalization:decisions', payload: [{ items: [{ meta: { ...responseTokens } }] }] }],
+    }));
+    ids.forEach((id) => assert.ok(!out.includes(id), `${id} removed`));
+    assert.match(out, /"experience\.name":"B"/);
+    assert.match(out, /"activity\.name":"Hero test"/);
   });
 
   it('recognizes documented challenge headers', () => {
@@ -119,6 +138,24 @@ describe('probe.mjs', () => {
       assert.deepEqual([r.blocked, r.visitors], [false, ['base']]);
       const meta = JSON.parse(readFileSync(join(r.dir, 'base-meta.json'), 'utf8'));
       assert.deepEqual(meta.incomplete, [`scroll stopped at ${SCROLL.step * SCROLL.steps} px`]);
+    } finally {
+      stop();
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it('bounds a visitor whose page stops responding', { skip: !playwright && 'Playwright not installed', timeout: 120000 }, async () => {
+    const { origin, stop } = await serve(110);
+    const out = mkdtempSync(join(tmpdir(), 'pznd-busy-'));
+    try {
+      const started = Date.now();
+      const r = await probe({
+        url: `${origin}busy`, out, delay: 600, wait: 2000, visitors: 'consent,returning', log: () => {},
+      });
+      assert.deepEqual([r.blocked, r.visitors], [false, ['consent', 'returning']], 'the run goes on and closes');
+      const meta = JSON.parse(readFileSync(join(r.dir, 'consent-meta.json'), 'utf8'));
+      assert.match(meta.incomplete.join(), /stopped responding/);
+      assert.ok(Date.now() - started < 2 * (PAGE_MS + 20000), 'each visitor waits on the page once');
     } finally {
       stop();
       rmSync(out, { recursive: true, force: true });

@@ -66,7 +66,9 @@ const EXTRACT = `(() => {
   }));
 })()`;
 
-const ID_KEY = /^_?(ecid|mcid|tntid|tnt_?id|visitorid|marketingcloudvisitorid|identitymap|id5|uuid|sessionid|dyid(_server)?|dyjsession)$/i;
+// Matched on a key's last dotted segment too: Target's response tokens are `profile.tntId`,
+// `profile.marketingCloudVisitorId`, `profile.thirdPartyId`.
+const ID_KEY = /^_?(ecid|mcid|tntid|tnt_?id|visitorid|marketingcloudvisitorid|thirdpartyid|customerids|identitymap|id5|uuid|sessionid|dyid(_server)?|dyjsession)$/i;
 
 /** A decision's cookies, names only: [{name, value}], {name: value} or "a=1; b=2". */
 const cookieNames = (c) => {
@@ -88,7 +90,7 @@ export function stripIdentity(json) {
       }
     } else if (v && typeof v === 'object') {
       Object.keys(v).forEach((k) => {
-        if (ID_KEY.test(k)) delete v[k];
+        if (ID_KEY.test(k.split('.').pop())) delete v[k];
         else if (/^(set-?)?cookies?$/i.test(k)) v[k] = cookieNames(v[k]);
         else walk(v[k]);
       });
@@ -184,12 +186,23 @@ async function navigate(run) {
 // The scroll pass that wakes lazy content stops at 40 steps of 800 px (32,000 px) or 10 s, so a
 // page that keeps growing (infinite scroll) can't hold the run.
 export const SCROLL = { step: 800, steps: 40, pause: 120, ms: 10000 };
+// Every call into the page gets this long. A page whose script holds its main thread answers
+// none: its visitor skips the rest of the capture, is marked incomplete, and the run goes on.
+export const PAGE_MS = SCROLL.ms + 5000;
+const HUNG = Symbol('hung');
+
+/** The promise's value, or HUNG when it takes longer than ms. */
+function within(ms, promise) {
+  let timer;
+  const late = new Promise((r) => { timer = setTimeout(() => r(HUNG), ms); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
 
 /** Waits for the page to settle and scrolls it once; returns why the scroll stopped early, or null. */
-async function settle(page, wait) {
+async function settle(page, wait, inPage) {
   await page.waitForLoadState('networkidle', { timeout: wait }).catch(() => {});
   await sleep(1500);
-  const scroll = page.evaluate(async ({ step, steps, pause, ms }) => {
+  const capped = await inPage(async ({ step, steps, pause, ms }) => {
     const end = Date.now() + ms;
     let y = 0;
     for (let i = 0; y < document.body.scrollHeight; i += 1, y += step) {
@@ -199,11 +212,7 @@ async function settle(page, wait) {
     }
     window.scrollTo(0, 0);
     return null;
-  }, SCROLL).catch(() => null);
-  let timer;
-  const deadline = new Promise((r) => { timer = setTimeout(() => r(`scroll stopped after ${SCROLL.ms / 1000} s`), SCROLL.ms + 5000); });
-  const capped = await Promise.race([scroll, deadline]);
-  clearTimeout(timer);
+  }, SCROLL, null);
   await sleep(500);
   return capped;
 }
@@ -285,15 +294,27 @@ export async function probe(options) {
       meta.status = first.status;
       if (refused(first)) return await stop(first, 'load'); // await: the finally below closes the browser
       const incomplete = new Set();
-      const settled = async () => { const capped = await settle(page, wait); if (capped) incomplete.add(capped); };
+      let hung = false;
+      /** Bounds a step that runs in the page; after the first that times out, skips the rest. */
+      const bounded = async (step, fallback) => {
+        if (hung) return fallback;
+        const r = await within(PAGE_MS, step().catch(() => fallback));
+        if (r !== HUNG) return r;
+        hung = true;
+        incomplete.add(`the page stopped responding for ${PAGE_MS / 1000} s: the rest of the capture was skipped`);
+        return fallback;
+      };
+      const inPage = (fn, arg, fallback) => bounded(() => page.evaluate(fn, arg), fallback);
+      const settled = async () => { const capped = await settle(page, wait, inPage); if (capped) incomplete.add(capped); };
       await settled();
-      if (spec.consent || (spec.off && options.secondView)) {
-        if (spec.consent) meta.consentClicked = await acceptConsent(page);
+      const reload = spec.consent || (spec.off && options.secondView);
+      if (reload && spec.consent) meta.consentClicked = await bounded(() => acceptConsent(page), null);
+      if (reload && !hung) { // a page that stopped responding isn't reloaded: the capture is incomplete
         const again = await navigate(() => page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }));
         if (refused(again)) return await stop(again, 'reload');
         await settled();
       }
-      const regions = await page.evaluate(EXTRACT).catch(() => []);
+      const regions = await inPage(EXTRACT, undefined, []);
       const htmlDir = join(dir, `${name}-html`);
       mkdirSync(htmlDir, { recursive: true });
       const index = {};
@@ -305,20 +326,21 @@ export async function probe(options) {
       });
       writeFileSync(join(htmlDir, 'index.json'), `${JSON.stringify(index, null, 2)}\n`);
       writeFileSync(join(dir, `${name}.json`), `${JSON.stringify(regions, null, 2)}\n`);
-      await page.screenshot({ path: join(dir, `${name}.jpg`), type: 'jpeg', quality: 60 }).catch(() => {});
+      if (!hung) await page.screenshot({ path: join(dir, `${name}.jpg`), type: 'jpeg', quality: 60, timeout: PAGE_MS }).catch(() => {});
       decisions.forEach((d, i) => writeFileSync(join(dir, `${name}-decision-${i + 1}.json`), `${JSON.stringify(d, null, 2)}\n`));
       meta.cookieNames = (await context.cookies()).map((c) => c.name).sort();
-      meta.localStorageKeys = await page.evaluate(() => Object.keys(localStorage)).catch(() => []);
-      meta.globals = await page.evaluate((list) => list.filter(([, g]) => {
+      meta.localStorageKeys = await inPage(() => Object.keys(localStorage), undefined, []);
+      meta.globals = await inPage((list) => list.filter(([, g]) => {
         try { return g.split('.').reduce((o, k) => (o == null ? undefined : o[k]), window) !== undefined; } catch { return false; }
-      }).map(([id, g]) => `${id}:${g}`), globals).catch(() => []);
+      }).map(([id, g]) => `${id}:${g}`), globals, []);
       meta.hosts = hosts;
       meta.decisions = decisions.length;
       if (spec.off) meta.blockedRequests = blocked;
-      // A capped scroll: regions below the stop, or loaded only by scrolling further, are missing.
+      // A capped scroll or a page that stopped responding: some regions or keys are missing.
       if (incomplete.size) meta.incomplete = [...incomplete];
       writeFileSync(join(dir, `${name}-meta.json`), `${JSON.stringify(meta, null, 2)}\n`);
-      if (spec.consent) consentState = await context.storageState();
+      // storageState reads localStorage in the page; without it, returning keeps the cookies.
+      if (spec.consent) consentState = await bounded(() => context.storageState(), null) ?? { cookies: await context.cookies(), origins: [] };
       await context.close();
       done.push(name);
       log(`${name}: ${regions.length} regions, ${decisions.length} decision(s)${spec.off ? `, ${blocked} request(s) blocked` : ''}${spec.consent ? `, consent ${meta.consentClicked || 'no banner'}` : ''}${meta.incomplete ? `, INCOMPLETE: ${meta.incomplete.join('; ')}` : ''}`);

@@ -145,8 +145,9 @@ Choose the options for the site:
 
 The script stops with exit 3 on a refusal (403, 429, 503, a challenge header, a reset
 connection). Don't retry with another client or user agent. `incomplete` in a visitor's meta
-means the scroll stopped at its cap (an infinite-scroll page): regions below it weren't
-captured, so say so in the report rather than reading their absence as a difference. On a heavy site, expect about 20 to 60 s per visitor, and tell the
+means the scroll stopped at its cap (an infinite-scroll page), or the page stopped responding
+and the rest of its capture was skipped. Regions missing from it weren't captured: say so in the
+report rather than reading their absence as a difference. On a heavy site, expect about 20 to 60 s per visitor, and tell the
 user how long it will take. Copy the markup of the regions that differ from `<visitor>-html/`
 to `variants/<sectionId>/<variant>.html` and `default.html`.
 

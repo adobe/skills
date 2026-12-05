@@ -11,6 +11,7 @@
  *   /robots.txt, /sitemap.xml
  *   /stall            sends Set-Cookie with a value, then never finishes the body
  *   /infinite         a page that appends content whenever it is scrolled near its end
+ *   /busy             a page whose script holds the main thread from shortly after load
  * Usage: node serve.mjs [--port 0] [--ttl <seconds>] [--refuse-after <n>] [--refuse-with <kind>]
  *   --ttl: stop after that long; --refuse-after: refuse page requests after the first n (a bot
  *   wall, for the probe's refusal tests), with --refuse-with 429 (default), aws-challenge (202,
@@ -42,6 +43,9 @@ const more = () => { for (let i = 0; i < 3; i += 1) { const d = document.createE
 more();
 addEventListener('scroll', () => { if (scrollY + innerHeight > document.body.scrollHeight - 1200) more(); });
 </script></body></html>`;
+const BUSY = `<!doctype html><html><body><main><h1>Busy</h1></main><script>
+addEventListener('load', () => setTimeout(() => { for (;;) { /* holds the main thread */ } }, 200));
+</script></body></html>`;
 
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url, 'http://x');
@@ -60,6 +64,7 @@ const server = createServer((req, res) => {
     return res.write('<!doctype html><html><body>');
   }
   if (pathname === '/infinite') return send(200, 'text/html', INFINITE);
+  if (pathname === '/busy') return send(200, 'text/html', BUSY);
   if ((pathname === '/' || pathname === '/about') && ++pages > refuseAfter) return send(wallStatus, 'text/plain', 'Checking your browser', wallHeaders);
   if (pathname === '/') {
     const member = /(?:^|;\s*)fx-member=1/.test(req.headers.cookie || '');
