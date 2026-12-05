@@ -120,7 +120,7 @@ first). For each page:
    **A P0/P1 blocks the PUT.** A reskin page passes `--h1 <n>`, its source's `<h1>` count: never add or drop an h1 to
    satisfy the lint. Then the image resolver:
    ```bash
-   node skills/rollout/scripts/delivery-lint.mjs --file <html> --path </da/path>
+   node skills/rollout/scripts/delivery-lint.mjs --file <html> --path </da/path> [--h1 <n>]
    node skills/rollout/scripts/media-reconcile.mjs --file <html> --deploy-host <branch>--<repo>--<owner>.aem.live [--media-ledger <file>] [--apply]
    ```
 3. **Run the delivery gates** before flipping a page to `deployed`

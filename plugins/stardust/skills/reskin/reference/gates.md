@@ -362,9 +362,7 @@ link or image the source doesn't have; the page's language is the
 source's; tables stay tables; footnote markers stay inline and raised;
 a source sentence stays in one block; items that open and close stay
 so; each source tab's label, clicked, shows its own panel; headings
-are not hyphenated or broken, except a single word wider than the
-heading's box (a long compound at 360px), which breaks rather than
-overflows; no empty grid cells; no clipped or broken
+are not hyphenated or broken; no empty grid cells; no clipped or broken
 media. `text over image` lines are advisory: confirm the image holds no
 baked-in text. A failure left after the fix iterations is a residual,
 `--gate sanity.page`, which only the owner accepts. Exit 3 (bot

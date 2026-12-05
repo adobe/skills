@@ -11,7 +11,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative: `--source-host <h> [--content <d> --check]`
 - `deploy/martech-scaffold.mjs` — contract → martech.js + hooks: `[--contract <json> --dry-run --force]`; exit 1 = invalid/conflict/no hook
-- `deploy/qa-gate.mjs` — decoration asserts + width cap: `<harnessURL> --schema eds-schema/<p>.json [--join <f> --sizing <f>|--no-cap]`
+- `deploy/qa-gate.mjs` — decoration + width cap: `<harnessURL> --schema eds-schema/<p>.json [--join <f> --sizing <f>|--no-cap]`
 - `deploy/render-harness.mjs` — screenshot decoration: `content/<p>.html <out.png> [<block>… --ew]`
 - `deploy/sanitise.js` — non-ASCII → entities, in place: `content/<p>.html`
 - `deploy/section-schema.mjs` — section role inventory: `<protoURL> [--out <f> --profile eds|generic]`
@@ -79,7 +79,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `reskin/slot-coverage.mjs` — slot gate — `--model <f> --rendered <u|f>`
 - `reskin/source-normalize.mjs` — normalize — no flags
 - `reskin/stream-render.mjs` — renderer — `<s> | --check | --deploy-map`
-- `reskin/vocabulary-check.mjs` — vocabulary — `[--modules <f> --render <url>]`
+- `reskin/vocabulary-check.mjs` — vocabulary — `[--modules <f> --render <u>... --json <o>]`
 - `rollout/assemble.mjs` — sitemap, robots, manifest; served-sitemap check: `[--canon <dir> --verify-origin <origin>]`
 - `rollout/autofix-aem.mjs` — fix findings in the project: `--project <root> [--dry-run]`
 - `rollout/blocks.mjs` — block dedup ledger: `[--out <dir>]`
