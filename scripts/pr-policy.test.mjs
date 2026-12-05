@@ -217,6 +217,12 @@ test('a pull request from a branch here, a bot\'s and a reopened fork are not cl
   const reopened = decide(pr({ fork: 'someone/skills', author: user('someone'), timeline: [closedOnce, { __typename: 'ReopenedEvent', createdAt: ago(0.5) }] }), opts);
   assert.deepEqual(reopened.actions, []);
   assert.match(reopened.notes[0], /reopened by a maintainer, so kept/);
+  // the marker counts only in a bot's comment: anyone can write it
+  const forged = { ...closedOnce, author: user('someone') };
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', author: user('someone'), timeline: [forged] }), opts).actions.map(({ type }) => type), ['close-fork']);
+  const imported = importedChange(pr({ author: user('someone') }), [CREATIVITY], { importers: ['solimant'] });
+  const forgedImport = { __typename: 'IssueComment', createdAt: ago(1), author: user('someone'), body: '<!-- pr-policy:imported -->' };
+  assert.deepEqual(decide(pr({ author: user('someone'), timeline: [forgedImport] }), { ...opts, imported }).actions.map(({ type }) => type), ['close-imported']);
   // the rest of the policy still applies to it
   assert.deepEqual(decide(pr({ fork: 'someone/skills', created: ago(24 * 30), labels: [HUMAN], timeline: [closedOnce] }), opts).actions.map(({ type }) => type), ['label']);
   assert.deepEqual(decide(pr({ fork: 'someone/skills', draft: true, timeline: [closedOnce] }), opts).actions, []);

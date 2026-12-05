@@ -151,8 +151,10 @@ export function importedChange(pr, files, { importers = [], anyone = false }) {
   return { entries, own, unknown: !own && anyone };
 }
 
-// Whether the policy already said something on a pull request or an issue, by its marker.
-const marked = (comments, marker) => comments.some(({ body }) => body?.includes(marker));
+// Whether the policy already said something on a pull request or an issue, by its marker
+// in a comment of a bot: anyone can write the marker, so a person's comment doesn't count.
+// GraphQL names the writer `author`, REST `user`.
+const marked = (comments, marker) => comments.some(({ body, author, user }) => (author ?? user) && isBot(author ?? user) && body?.includes(marker));
 
 // What the policy does with one pull request. `imported` is what importedChange says.
 export function decide(pr, { now, owners, anyone = false, start = POLICY_START, imported = null }) {
