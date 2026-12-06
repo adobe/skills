@@ -140,6 +140,11 @@ check('the reskin predicate: missing ledger, failing gate, open residual, no eye
   const still = gated({ status: 'failing', gates: { ...gated().gates, 'reskin-donor-probe': { verdict: 'FAIL' } }, residuals: stale });
   assert.match(ag(L(still)).detail, /reskin-donor-probe needs-owner/, 'open while its gate still fails');
   assert.doesNotMatch(ag(L(still)).detail, /reskin-slot-coverage blocked/);
+  const sanity = [{ gate: 'sanity.page', verdict: 'needs-owner' }];
+  assert.equal(ag(L(gated({ residuals: sanity, migratedGates: { 'sanity.page': { verdict: 'PASS' } } }))).level, 'ok', 'retired by the migrated sibling gate');
+  assert.match(ag(L(gated({ residuals: sanity, migratedGates: { 'sanity.page': { verdict: 'FAIL' } } }))).detail, /sanity\.page needs-owner/);
+  const protoFail = gated({ status: 'failing', gates: { ...gated().gates, 'reskin-donor-probe': { verdict: 'FAIL' } }, residuals: stale.slice(0, 1), migratedGates: { 'reskin-donor-probe': { verdict: 'PASS' } } });
+  assert.match(ag(L(protoFail)).detail, /reskin-donor-probe FAIL/, 'a migrated PASS never hides a failing prototype gate');
   assert.match(ag(L(gated({ eyeball: undefined }))).detail, /no eyeball/);
   assert.match(ag(L(gated({ eyeball: { verdict: 'fail' } }))).detail, /eyeball fail/);
   const st = JSON.stringify({ flow: 'reskin', pages: [{ slug: 'login', type: 'form', status: 'approved', prototypePath: 'stardust/prototypes/login-proposed.html' }] });
