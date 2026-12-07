@@ -125,8 +125,6 @@ public class ContentReplicationService {
 
 ### After — Cloud Service compatible
 
-Keep `replicator.replicate(...)` and pass it `resolver.adaptTo(Session.class)` from a P3 service resolver.
-
 **Required Repoinit** (goes in your `ui.config` Repoinit OSGi config):
 
 ```
