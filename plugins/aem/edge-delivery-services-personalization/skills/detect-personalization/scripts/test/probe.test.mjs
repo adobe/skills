@@ -226,7 +226,7 @@ describe('probing.md curl recipe', () => {
   it('sends one Accept-Language, the language visitor\'s', { skip: !tools && 'bash, curl or perl missing', timeout: 60000 }, async () => {
     // A child process: run() blocks this one. It echoes the Accept-Language headers it got.
     const echo = `require('http').createServer((q, r) => r.end(JSON.stringify(q.rawHeaders.filter((v, i) => i % 2 && /^accept-language$/i.test(q.rawHeaders[i - 1])))))
-      .listen(0, '127.0.0.1', function () { console.log(this.address().port); });`;
+      .listen(0, '127.0.0.1', function () { console.log(String(this.address().port)); });`;
     const server = spawn(process.execPath, ['-e', echo]);
     const port = await new Promise((res) => { server.stdout.once('data', (d) => res(String(d).trim())); });
     const r = run('fetch base "${URL}base" && AL=\'de-DE,de;q=0.9\' fetch language "${URL}language"', `http://127.0.0.1:${port}/`);
