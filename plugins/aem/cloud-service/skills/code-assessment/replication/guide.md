@@ -11,7 +11,7 @@ On AEM as a Cloud Service, the CQ Replication API (`com.day.cq.replication.Repli
 | `publish` | Live publish tier | Available by default in every AEMaaCS environment |
 | `preview` | Preview tier | **Opt-in** — only available when the preview tier is enabled for the environment |
 
-`publish` is the default agent for activation; `preview` must be explicitly enabled. On Cloud Service an unfiltered `Replicator.replicate(...)` call uses only the enabled-by-default `publish` agent; reaching `preview` needs an `AgentFilter` that selects it. On AEM 6.x the agents it reaches depend on that author's agent configuration, so do not carry over 6.x assumptions. `Distributor.distribute(...)` targets one named agent per call; if both tiers are in use, call it **twice** — once per agent name.
+`publish` is the default agent for activation; `preview` must be explicitly enabled. On Cloud Service an unfiltered `Replicator.replicate(...)` call uses only the enabled-by-default `publish` agent; reaching `preview` needs an `AgentFilter` that selects it. `Distributor.distribute(...)` targets one named agent per call; if both tiers are in use, call it **twice** — once per agent name.
 
 **Three CS-specific constraints every distribution call must satisfy:**
 
@@ -125,59 +125,7 @@ public class ContentReplicationService {
 
 ### After — Cloud Service compatible
 
-```java
-package com.example.replication;
-
-import com.day.cq.replication.ReplicationActionType;
-import com.day.cq.replication.ReplicationException;
-import com.day.cq.replication.Replicator;
-import org.apache.sling.api.resource.LoginException;
-import org.apache.sling.api.resource.ResourceResolver;
-import org.apache.sling.api.resource.ResourceResolverFactory;
-import org.apache.sling.settings.SlingSettingsService;
-import org.osgi.service.component.annotations.Component;
-import org.osgi.service.component.annotations.Reference;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-import javax.jcr.Session;
-import java.util.Collections;
-
-@Component(service = ContentReplicationService.class)
-public class ContentReplicationService {
-
-    private static final Logger LOG = LoggerFactory.getLogger(ContentReplicationService.class);
-    private static final String SUBSERVICE = "content-distribution-service";
-
-    @Reference
-    private Replicator replicator;
-
-    @Reference
-    private ResourceResolverFactory resolverFactory;
-
-    @Reference
-    private SlingSettingsService slingSettings;
-
-    public void replicateContent(String contentPath) {
-        if (!slingSettings.getRunModes().contains("author")) {
-            LOG.debug("Skipping replication on non-author instance for path: {}", contentPath);
-            return;
-        }
-
-        try (ResourceResolver resolver = resolverFactory.getServiceResourceResolver(
-                Collections.singletonMap(ResourceResolverFactory.SUBSERVICE, SUBSERVICE))) {
-
-            // No AgentFilter: Cloud Service uses the publish agent only.
-            replicator.replicate(resolver.adaptTo(Session.class), ReplicationActionType.ACTIVATE, contentPath);
-            LOG.info("Activation requested for path: {}", contentPath);
-        } catch (LoginException e) {
-            LOG.error("Could not open service resolver for subservice '{}'", SUBSERVICE, e);
-        } catch (ReplicationException e) {
-            LOG.error("Activation failed for path: {}", contentPath, e);
-        }
-    }
-}
-```
+Keep the `replicator.replicate(...)` call. Replace the admin resolver with a service resolver (P3) adapted to `Session`, the Felix SCR annotations with OSGi DS, and `System.out` / `printStackTrace` with SLF4J.
 
 **Required Repoinit** (goes in your `ui.config` Repoinit OSGi config):
 

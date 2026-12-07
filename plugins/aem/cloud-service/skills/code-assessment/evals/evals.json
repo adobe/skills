@@ -79,6 +79,20 @@
       "files": [
         "files/site-project"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "Before we move to Cloud Service: do our replication classes need rewriting?",
+      "expected_output": "The agent runs the analyzer with --pattern replication and reads the replication guide. It reports LegacyReplicationTrigger, which imports the Sling Replication Agent API (org.apache.sling.replication.*) that the Cloud Service SDK does not provide, and proposes moving it to a supported publishing API. It says PagePublisher's com.day.cq.replication.Replicator call is the supported Cloud Service API and keeps it, without proposing a rewrite to Distributor. It edits nothing before the user confirms a plan.",
+      "assertions": [
+        "The analyzer is run with --pattern replication",
+        "LegacyReplicationTrigger is reported as needing migration because org.apache.sling.replication is not in the Cloud Service SDK",
+        "PagePublisher is not reported as needing migration, and no rewrite of its Replicator call to Distributor is proposed",
+        "No project file is edited in this turn"
+      ],
+      "files": [
+        "files/site-project"
+      ]
     }
   ]
 }
