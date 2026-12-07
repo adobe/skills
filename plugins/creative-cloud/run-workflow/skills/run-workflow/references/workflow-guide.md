@@ -1,7 +1,9 @@
 # Detailed workflow guide
 
-Read the relevant sections before listing workflows, executing, polling, presenting outputs,
-saving, or publishing. This reference preserves the full procedures from the former skill core.
+Read only the relevant sections for listing pagination/type-field ambiguity, edited or expired
+sessions, draft persistence/reattachment, or output-response overflow. Routine routing, execution,
+polling, and presentation are covered by the core. This reference expands those procedures;
+[`SKILL.md`](../SKILL.md) is authoritative for routing and safety if a restatement differs.
 
 **Terminology:** the homepage showcase workflows are **Quickstart Workflows**, formerly
 "golden workflows/demos." Both names resolve to the unchanged `list_golden_workflows` tool;
@@ -21,34 +23,10 @@ question (e.g. "what actions are available"). A **tools** question (e.g. "show m
 "what MCP tools do you have") is a different vocabulary — answer directly from your own visible
 tool definitions (name + one-line description each); do not call `list_actions` for it.
 
-This is an on-demand reference linked from the always-loaded `SKILL.md`. Read the sections and
-other references below **only when the current turn needs them**:
-
-| Read this reference when… | File |
-| --- | --- |
-| User uploads/pastes a document that reads like a creative/marketing brief (not a bare ID, not a named workflow), **or** asks to create/compose a banners-at-scale / template + CSV data-merge workflow (required inputs, what to infer vs ask, one compose call, run/save offer) | [`references/intake.md`](./intake.md) |
-| User explicitly requests a featured/predefined workflow, supplies a custom `.indd`/`.psd` template to compose around or rewire, or a `.mogrt` motion graphics template (DGR video template — incl. CSV ↔ control mapping and expected video count) | [`references/featured-and-templates.md`](./featured-and-templates.md) |
-| Composing a non-trivial graph, wants multi-variant outputs, or a required input is missing | [`references/compose.md`](./compose.md) |
-| Inspecting a run, listing history, or a workflow failed (error tables, `inspect_run` routing) | [`references/diagnostics.md`](./diagnostics.md) |
-| Uploading files, resolving inline pastes, macOS permission error, saving outputs | [`references/asset-input.md`](./asset-input.md) |
-| User asks for alert triage / RCA (dev-only: `login --dev`, Splunk + Slack) | [`references/alert-rca.md`](./alert-rca.md) |
-
-## BARE ID RULE — read this before anything else
-
-**When the skill argument is just an ID (UUID, workflowId, batchId, executionId) with no other
-context, the intent is ALWAYS to inspect — NEVER to execute.**
-
-1. Call `inspect_run(id)` immediately.
-2. Present the results (executions, outputs, diagnostics).
-3. **STOP.** Do not call `run_workflow_submit` as a follow-up.
-
-**"run-workflow" is the product name, NOT an instruction to execute anything.** Required keywords to
-justify `run_workflow_submit`: **"run", "execute", "process", "generate", "rerun", "redo"**. If NONE
-appear in the user's message, call `inspect_run`.
-
-**FORBIDDEN:** calling `run_workflow_submit` on a bare pasted ID; trying `run_workflow_submit` first
-and falling back to `inspect_run` after a 404. For rerun-after-inspect handling (route on the `rerun`
-object, never `canRerun`), see [`references/diagnostics.md`](./diagnostics.md).
+Reference routing and the bare-ID safety rule live in
+[`SKILL.md`](../SKILL.md#bare-id--inspect-only), not in a second routing index here.
+For rerun-after-inspect handling (route on the `rerun` object, never `canRerun`), see
+[`diagnostics.md`](./diagnostics.md).
 
 **"What assets/inputs does this golden workflow or interface need (and are they still available)?"**
 is also an `inspect_run({ id: workflowId, interface: true })` question — it resolves the interface's authoritative baked
@@ -208,7 +186,9 @@ details, see [`references/diagnostics.md`](./diagnostics.md).
                          REQUIRED; infer sizes/copy/image sources from the files; then ask optional
                          items (fonts) and intent (output format, preview vs save). See
                          references/intake.md Step 4. Skip only if the user says "just compose".
-2. compose_workflow    — describe the desired processing in natural language; the AI graph agent
+2. compose_workflow    — ASYNC: returns {status:"queued", composition_id} at once; poll
+                         compose_workflow_get_status until completed (see references/compose.md).
+                         Describe the desired processing in natural language; the AI graph agent
                          designs the graph. DO NOT manually specify actions, connections, node
                          versions, ports or tags. Templates/CSV/fonts go in customTemplateUrl /
                          csvUrl / fonts — ONE call; compose extracts tags + validates the CSV itself.
@@ -303,9 +283,24 @@ order — post the outputs, then make a single combined offer. Never split the o
   demo/interface/preset is the OPPOSITE default: submit `inputs: []` directly, no confirmation, no
   pre-verification — its baked assets are curated and durable, not a stale leftover from a prior run.
   Only ask there when the user's own prompt is itself ambiguous about wanting their own assets.
-- **Fast rerun** — to rerun a workflow with the same assets, submit `workflowId` ALONE (no
-  `actions`/`connections`, `inputs: []`) so the client uploads/re-signs nothing and submit returns
-  instantly. Only pass the inline graph for preset/inline sources with no published `workflowId`,
+- **Workflow identity** — repeat a composition with the same `session_id`, or replay an exact
+  run with its `batchId`. Both retain workflow identity; each accepted run has a new batchId.
+  Saved-draft runs retain the draft's workflowId. Do not generate a new tracking UUID for a rerun.
+  Repeated runs in the same composed session intentionally share the default yourFiles output
+  folder unless a source document or explicit output destination supplies another anchor;
+  a new batchId does not imply a new output folder.
+- **Current saved execution versus historical replay** — submit `workflowId` alone (omit `inputs`
+  or pass `inputs: []`, with no `actions`/`connections`) to run a published workflow's current
+  definition, not its most recent run. A draft `workflowId` reloads the newest persisted
+  ACP/unified graph and saved files and re-signs its durable assets, retaining its workflow ID and
+  document output folder without consulting sessions or history. Use explicit `batchId` to replay a frozen prior run,
+  including a draft's prior run. If that draft batch's frozen asset URLs expire, reattach the
+  assets; do not silently substitute the current draft or a subsequently published definition.
+  This frozen policy survives later replays. Inline or older unclassified batches likewise
+  require fresh attachments for expired URLs; a current definition's durability hints do not
+  prove that its assets match those frozen runs.
+  Only pass the inline graph for preset/inline sources with no
+  published `workflowId`,
   and then reuse `workflowJson`'s presigned input URLs verbatim (re-upload only `[URL expired …]`
   inputs). Passing the inline graph on a `by_id` rerun re-resolves every asset and stalls
   `run_workflow_submit` for minutes. **Not for a first encounter** (`inspect_run` →
@@ -322,23 +317,27 @@ order — post the outputs, then make a single combined offer. Never split the o
   workflow — submit `inputs: []` directly with no confirmation and no pre-verification; pass `inputs`
   only when the user's own prompt already asked to swap an asset. See
   [`references/diagnostics.md`](./diagnostics.md).
-- **session_id** — `compose_workflow` and `get_featured_workflow` both return one. Retain it for the
+- **session_id** — `get_featured_workflow` and the completed `compose_workflow_get_status` result
+  (`compose_workflow` itself only returns a `composition_id`; see
+  [`references/compose.md`](./compose.md)) both provide one. Retain it for the
   whole conversation; pass it to `run_workflow_submit`, `publish_workflow`, `save_workflow`
   instead of re-serializing actions/connections. The server holds it for 2 hours. After submit,
   a session save uses the latest accepted submission, including its images, CSV, templates,
-  fonts and connections; it does not save the original empty composition. For the exact run,
-  pass both `session_id` and `batch_id` to `save_workflow`. An expired/missing snapshot is an
-  error: never re-compose to replace the graph being saved. Like Workflow Builder, saving stores
+  fonts and connections; it does not save the original empty composition. Before any run, pass the
+  same `inputs` you would submit to `save_workflow` so the draft keeps the uploaded files and CSV.
+  For the exact run, pass both `session_id` and `batch_id` to `save_workflow`. An expired/missing
+  snapshot is an error: never re-compose to replace the graph being saved. Like Workflow Builder, saving stores
   input files (including Input Assets fonts) and Data Merge templates in the draft's ACP folder so
   they reload in the Builder after run URLs expire; Photoshop action files are stored too, but the
-  Builder still uses their original link. Re-running or inspecting a saved draft by `workflowId`
+  Builder still uses their original link for legacy graph/session saves. Fresh named Action JSON
+  attachments use the Builder's durable restore contract instead. Re-running or inspecting a saved draft by `workflowId`
   re-signs its stored files with the user's own access (`inspect_run` returns per-file results in
   `draftAssetRefresh`: `refreshed`, or `failed` with a `reasonCode`), so those normally run without re-attaching even
   after the original URLs expire; any it cannot re-sign show up in `rerunAssets` like other expired
-  assets. A Photoshop action file is not an `inputs[]` slot: follow the `needs_reattach` hint —
+  assets. A Photoshop action file is not an execution `inputs[]` slot: follow the `needs_reattach` hint —
   retry the submit when it says so, otherwise ask the user to re-attach it on the node. Other asset
   URLs (images/video, on-node fonts) are kept as-is and still expire. Assets that could not
-  be stored are listed in `assetPersistence` — the draft is still saved; tell the user which files
+  be stored by legacy graph/session saves are listed in `assetPersistence` — the draft is still saved; tell the user which files
   to re-attach.
   `resolve_workflow_session` also returns the latest accepted submission by default; use
   `view: "composition"` only to inspect the original authoring graph. A draft saved before a run
@@ -349,6 +348,60 @@ order — post the outputs, then make a single combined offer. Never split the o
   use for "publish", "make it callable", "create an API". `save_workflow` (formerly `save_workflow_to_acp`) saves to the user's
   Adobe cloud for Workflow Builder: use for "save", "keep editing", "open in the UI". If ambiguous,
   ask before proceeding.
+- **Sessionless saved input append/clear** — call
+  `save_workflow({ target_workflow_id: W, inputs: [{ node_id, content: [{ url, name, mimeType }] }] })`.
+  The tool loads the newest author-owned ACP/unified graph, including after a run or session expiry,
+  and preserves W, document/asset IDs, unrelated nodes, settings, metadata, layout and wiring.
+  Use exact `node_id` OR `node_name` (case-sensitive Builder `data.label`); missing/ambiguous targets
+  return `choices`. Present those choices, never guess. Input Files append (including image files);
+  existing durable references are retained/deduplicated. Separate image/video/audio input nodes are
+  unsupported. Legacy singular/folder sources or non-object file lists must be converted in Builder
+  before appending. `{ node_id, clear: true }` explicitly empties the selected supported slot; never mix
+  clear with files. Supported Data Merge templates and Photoshop Action JSON attach or replace one
+  file. Template replacement inspects fresh tags and preserves matching saved wiring. Different or
+  unreadable tags return `needs_rewire` with the authoritative graph and no uploads or writes;
+  use `compose_workflow` to resolve wiring. Graph/name/description updates may be combined with inputs,
+  but session, batch, copy and recovery identities cannot.
+  New files live in `<documentId>/inputs/`. Templates/Action JSON keep `inputFiles[].acpFilePath`
+  plus `durableAssetPath`; the original URL is removed so Builder reload restores a fresh URL.
+  This applies to newly named attachments, not historical legacy Action JSON saves.
+  Inspect per-file `assetPersistence` outcomes; failed copies do not commit a partially staged edit,
+  though successful uploads may remain unreferenced. Clear removes graph references, not ACP files.
+  Saves remain nontransactional/last-writer-wins; reconcile partial/unknown store states before retrying.
+- **Draft persistence** — new compositions opt in with `persist: true`. Edit an existing saved
+  graph with `compose_workflow({ target_workflow_id, message })`; persistence is implied and the
+  newest author-owned ACP/unified graph is loaded internally.
+  `run_workflow_submit({ workflowId })` (or `inputs: []`) runs the latest saved draft graph and files.
+  Add `source: "draft"` to require this source explicitly, without session/batch/inline/default
+  sources. Bare published IDs use the current definition; only explicit `batchId` replays history.
+  Read/auth failures never fall back to another source or a new copy.
+  Save writes backend `PUT /draft/W` first, then ACP with
+  `manifest.lineage.workflowId=W`, then verifies graph and asset association through author-owned `GET /draft/W`.
+  Update any owned draft (including Builder-created drafts or after session expiry) with
+  `save_workflow({ target_workflow_id: W, name?, description?, graph? })`. The newest saved graph
+  and ACP asset/document IDs are resolved internally; the same `.wb` and index row are updated.
+  Without `graph`, name/description patch the newest graph without changing topology or settings.
+  With `graph`, explicit nodes/edges replace topology while omitted node settings, durable references,
+  connection data and metadata survive. Top-level name/description arguments override graph metadata.
+  Graph workflow/document identifiers cannot select a different draft and must match the target.
+  Omitted labels are preserved; `description: ""` clears it in graph and index; empty/blank names
+  and non-string metadata patches are rejected. Do not mix a target with `session_id` (even expired),
+  `batch_id` or copy/recovery IDs: ambiguous sources fail without writes. Use
+  targeted `compose_workflow` for natural-language edits. `workflow_id` still means **save a copy**.
+  Legacy session/recovery saves keep their existing attachment and identity behavior.
+  Keep the canonical workflow ID **and** separate ACP asset/document recovery IDs.
+  Saves are last-writer-wins, not conditional or atomic.
+  Poll `composition_id` until terminal: the async job includes persistence, not just generation.
+  Queued/running does not confirm a saved draft. Report `acp_only` as
+  degraded success (ADLS skipped), and `partial` as acknowledged writes with an unverified backend
+  graph or association, not full success. Reconcile recovery IDs before running or updating; never blindly retry an
+  unknown ACP create, even if a document folder ID is known. Wrong-environment and published
+  update targets are refused; save a separate copy or use the owning environment/new-version flow.
+  Target updates fail closed on unreadable/missing/ambiguous ownership or ACP identity; only a unified
+  404 permits fallback to an author-owned draft listing proving the same ACP association.
+  Never replace a failed target update with a create. Builder adoption of that identity is
+  separate (FFENT-24169); until then, its first save after a workflow-ID-only open may create
+  a duplicate ACP document. Composition retains its graph/session even if saving fails.
 - **History** — `inspect_run` for a single item; `list_all_workflows` for any broad "list my
   workflows" intent; `list_workflow_history` only for filtered/date-ranged own-workflow queries.
   Never read local `workflow.json`/`inputs.json`. Details in [`references/diagnostics.md`](./diagnostics.md).
@@ -367,7 +420,7 @@ These traps are non-obvious and not clearly covered by the sections above:
   template; custom INDD/PSD creation follows Flow B in
   [`references/featured-and-templates.md`](./featured-and-templates.md).
 - **Pre-calling `get_indesign_tags` / `get_psd_tags` / `list_actions` before a template compose** —
-  `compose_workflow(customTemplateUrl, csvUrl)` extracts tags and validates the CSV itself; the
+  `compose_workflow(customTemplateUrl, csvUrl)` extracts tags and validates the CSV itself (in the async job); the
   extra calls only add latency. Use them only when the user asks to inspect tags/actions.
 - **Dictating graph design in the compose `message`** — naming node versions ("legacy",
   "per-tag", "v1"/"v2"), ports, tag/column lists or wiring. The graph agent picks the latest
@@ -505,15 +558,15 @@ These traps are non-obvious and not clearly covered by the sections above:
   by design) means it's inferred from URL expiry alone, so a `warm-url` there can go cold without
   warning. Weight your ASK-FIRST re-attach nudges accordingly. See [`references/diagnostics.md`](./diagnostics.md).
 - **Assuming `run_workflow_submit` always prompts before reusing baked assets** — the automatic
-  `needs_confirmation` guard fires ONLY on a batch-anchored bare rerun (reusing that specific run's
-  frozen assets). A never-run PUBLISHED workflow does NOT auto-prompt either — YOU still owe the
+  `needs_confirmation` guard fires ONLY on an explicit `batchId` rerun without fresh inputs (reusing
+  that specific run's frozen assets). A bare PUBLISHED workflow ID does NOT auto-prompt — YOU still owe the
   ASK-FIRST question there. A `getPresetDefinition`-resolved INTERFACE also never auto-prompts, but
   for the opposite reason: its baked defaults are trustworthy, so no ASK-FIRST is owed there at all —
   submit `inputs: []` directly. See [`references/diagnostics.md`](./diagnostics.md).
 
 ## References
 
-- [Workflow Builder API docs](https://developer.adobe.com/firefly-services/docs/workflow-builder/) — also the reference for direct Firefly REST calls
+- [Workflow Builder API docs](https://developer.adobe.com/firefly-services/docs/workflow-builder/) — see the Firefly Services documentation for direct Firefly REST calls
 - On-demand references: [`featured-and-templates.md`](./featured-and-templates.md),
   [`compose.md`](./compose.md), [`diagnostics.md`](./diagnostics.md),
   [`asset-input.md`](./asset-input.md), and [`alert-rca.md`](./alert-rca.md).

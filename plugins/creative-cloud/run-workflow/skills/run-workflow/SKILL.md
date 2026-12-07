@@ -29,18 +29,22 @@ entitlement assigned via the Adobe Admin Console; individual/personal accounts a
 
 This core routes requests and keeps safety rules always loaded. `packages/mcp-server/` is the
 source of truth for `SKILL.md` and `references/`; bump `skill-version.json` with every change.
-Read the relevant reference **before** acting; do not load unrelated references or re-read them
+The core is authoritative for routing and safety; references expand it without overriding it.
+Read a reference **before** handling the specific edge case below, not for every routine
+list/submit/poll/present/save/publish turn. Do not load unrelated references or re-read them
 just to present completed outputs.
 
 | Read before... | Reference |
 | --- | --- |
-| Listing workflows/runs, executing, polling, presenting outputs, saving, or publishing | [Workflow guide](references/workflow-guide.md) — full routing, taxonomy, lifecycle, key rules, and anti-patterns |
+| Listing pagination/type-field ambiguity, edited or expired sessions, draft persistence/reattachment, or output-response overflow | [Workflow guide](references/workflow-guide.md) — expanded listing and lifecycle edge cases |
 | Processing a creative/marketing brief or composing template + CSV data merges | [Intake](references/intake.md) — required inputs, inference vs. questions, one compose call, run/save offer |
 | Using an explicitly requested featured template, custom INDD/PSD, or MOGRT motion graphics template | [Featured and templates](references/featured-and-templates.md) — compose/rewire, CSV mappings, DGR controls and video counts |
 | Composing a graph, handling missing inputs, multi-variant outputs, or a 3D scene | [Compose](references/compose.md) |
 | Inspecting IDs, rerunning, handling errors, reattachment, or filtered history | [Diagnostics](references/diagnostics.md) |
-| Uploading files, resolving inline pastes, macOS permission errors, or downloading outputs | [Asset input](references/asset-input.md) |
+| Uploading files, resolving inline pastes, macOS file-access (EPERM) errors, or upload access errors, or downloading outputs | [Asset input](references/asset-input.md) |
 | Alert triage/RCA (stdio CLI only, `login --dev`, Splunk + Slack) | [Alert RCA](references/alert-rca.md) |
+
+A tool error with HTTP 403 "permission to run workflows" or 503 `CAPABILITY_UNAVAILABLE` is an access/permission-service answer, not a file problem — follow [Asset input § local file-access error](references/asset-input.md) ("Not a file-access error"); never call `request_folder_access` for it.
 
 ## Bare ID = inspect only
 
@@ -51,7 +55,7 @@ When the user's entire input is an ID (UUID, workflowId, batchId, executionId) w
 3. **STOP. Never call `run_workflow_submit` as a follow-up.**
 
 "run-workflow" is the product name, not an execution instruction. Submission requires explicit
-intent such as "run", "execute", "process", "generate", "rerun", or "redo". Never try submission
+intent: "run", "execute", "process", "generate", "rerun", or "redo". Never try submission
 first and fall back to inspection after a 404. Questions about required assets for a
 Quickstart workflow/interface use `inspect_run({ id: workflowId, interface: true })`,
 not `get_featured_workflow`.
@@ -60,8 +64,20 @@ not `get_featured_workflow`.
 
 Ground capability answers in live tools, not training knowledge. **Tools** and **actions/nodes**
 are different vocabularies: answer "what MCP tools do you have?" directly from visible tool
-definitions without calling a tool; call `list_actions` first for action/node catalog discovery.
+definitions without calling a tool; call `list_actions` first for action/node catalog discovery,
+including "what can you do?" as a workflow-capability question.
 Use `get_action_schema` for uncertain action parameters.
+
+`compose_workflow` returns a `composition_id` immediately. Tell the user the workflow is being
+composed and may take a few minutes, then poll `compose_workflow_get_status({ composition_id })`
+until `completed` or `failed`; each status call waits up to 40 seconds server-side, so no client
+sleep is needed. Never start duplicate compositions while waiting, and stop after
+`expiresInSeconds`, telling the user it did not finish. Read the
+original compose response from `result.content`. Only its completed workflow `session_id` is
+valid for submit/save/publish; the job's `composition_id` is not a workflow session.
+If run, validate, publish or create-preset returns a recovery `composition_id`, poll it to
+completion and retry that original tool with the same arguments and session ID. Recovery alone
+has not performed the requested operation.
 
 Homepage showcase workflows are **Quickstart Workflows**, formerly "golden workflows/demos".
 Both names resolve to `list_golden_workflows`, not featured templates or internal golden fixtures.
@@ -71,6 +87,9 @@ Preserve configured headings in `renderedTable` verbatim, including
 | Intent | Route |
 | --- | --- |
 | Create/compose, including named use cases, banners at scale, templates, or briefs | `compose_workflow` from scratch; no featured lookup/base unless explicitly requested |
+| Edit a saved draft | `compose_workflow({ target_workflow_id, message })`; newest saved graph is loaded internally; no graph/session |
+| Append/clear saved input files | `save_workflow({ target_workflow_id, inputs })`; exact node ID/name, no session or graph; read workflow guide for limits |
+| Rename/update a saved draft without composing | `save_workflow({ target_workflow_id, name?, description?, graph? })`; no session or ACP ids; `workflow_id` still saves a copy |
 | Explicitly use a featured/predefined workflow/template | `get_featured_workflow`, then follow the featured/template reference |
 | List Quickstart/golden workflows | `list_golden_workflows`; render `renderedTable` verbatim |
 | Run a Quickstart workflow (e.g. "run banners at scale") | `list_golden_workflows` to resolve its workflowId; ask which if multiple matches, then submit `workflowId`, `inputs: []`, `interfaceRerun: true` unless the user requested their own assets |
@@ -89,7 +108,7 @@ Preserve configured headings in `renderedTable` verbatim, including
 | Catalog stale | `refresh_catalog` |
 | Display/download outputs | `display_asset` only outside Claude Desktop; `download_output` only after the user asks |
 
-Read the workflow guide for complete listing semantics. Render each listing tool's `renderedTable`
+Render each listing tool's `renderedTable`
 verbatim. For `list_all_workflows`, it already contains Quickstart rows, `typeSummary`, then the
 own-workflows table in that order; never split, summarize, reconstruct, or separately paste
 `typeSummary`. Mention `goldenUnavailable` when true. Each new listing intent requires a fresh
@@ -129,15 +148,16 @@ after execution. Never offer to edit/republish a Shared workflow or claim anothe
   Preserve an explicitly selected interface definition with `interfaceRerun: true` (interfaces
   share their source workflow's ID). Only collect overrides when the user's prompt asks for them.
   Do not reuse a prior run's custom assets silently.
-- For same-assets reruns, use `workflowId` alone with `inputs: []` when available, not an inline
-  graph. Read diagnostics first for `rerun` object routing, first-run cases, `inline_exact`,
+- To replay a historical run with its saved assets, pass its explicit `batchId`, not `workflowId`
+  alone or an inline graph. Bare published IDs use the current definition; bare draft IDs use the
+  newest persisted ACP/unified graph and saved files under the same ID. Read diagnostics first for
+  `rerun` object routing, first-run cases, `inline_exact`,
   `interfaceRerun`, `needs_reattach`, `needs_rewire`, and `no_editable_graph`.
 - Never force past `invalid_workflow`, `needs_rewire`, or `no_editable_graph`. A corrupt published
   definition needs correct republication; do not compose a replacement for a user who asked to run it.
 
 ## Poll, present, and persist
 
-Read the workflow guide before submission for the detailed lifecycle and output protocol.
 Always poll with `includeOutputs: true` to a terminal state; use returned `elapsedSeconds`
 and `percentage` for progress, not estimates. Wait 15s below 60s elapsed, 30s from 60–180s,
 60s above 180s. Only preset/interface runs offer completion email instead of continued polling.
@@ -153,11 +173,30 @@ workflow). In stdio, download to the user's chosen `saveTo` folder; hosted downl
 Do not call `display_asset` in Claude Desktop (1MB response cap).
 
 Save is for editable Workflow Builder drafts; publish is for API reuse. Ask if ambiguous.
+For a new graph, `compose_workflow({ message, persist: true })` also saves to both stores;
+edit saved drafts with `target_workflow_id`. `run_workflow_submit({ workflowId })` (or `inputs: []`)
+runs the newest saved ACP/unified draft graph and files, bypassing cached sessions and history
+without creating a copy. Add `source: "draft"` to require this source explicitly; do not combine
+that strict selector with a session, batch, inline graph or defaults. Session submissions remain
+available for compositions; only explicit `batchId` replays history. Poll `composition_id` until terminal:
+the async job includes saving; queued/running does not confirm persistence.
+Persistence is not validation: check `partial` and `user_notice` even when `status` is `persisted`.
+An incomplete graph can be saved for editing; tell the user and assess it before running.
+Append saved files without recomposing via `save_workflow({ target_workflow_id, inputs })`.
+Input Files (including images) append; `clear:true` explicitly empties a supported slot. Use exact
+`node_id` or `node_name`; present ambiguity choices, never guess. Graph/name/description edits may be
+combined with inputs; do not mix other source/recovery identities. Separate media nodes are unsupported.
+Replace an occupied template/action in one call, not clear-then-attach. Template tags must preserve
+saved ports; on `needs_rewire`, no writes occurred: review `currentGraph` in Builder/compose before saving.
+Save writes the backend draft first, then ACP and its association. Keep all returned workflow,
+asset and document IDs. Report `acp_only` as degraded (ADLS skipped), and `partial` as acknowledged
+writes with an unverified backend graph or association, not full success. Reconcile recovery IDs before running or updating;
+never blindly repeat an unknown ACP create. Updates are last-writer-wins.
 Session saves use the latest accepted submission; pass both `session_id` and `batch_id` for
 the exact run. Expired/missing snapshots are errors, never a reason to re-compose a replacement.
 Draft inspection/reruns re-sign stored files with the user's access; report `draftAssetRefresh`
 failures and `assetPersistence` reattachments. Photoshop action files are stored too but remain
-original links in Builder and are not `inputs[]` slots; follow `needs_reattach` hints. Save a
+original links in Builder and are not execution `inputs[]` slots; follow `needs_reattach` hints. Save a
 corrected submission again after running, since earlier drafts are not updated automatically.
 A rewired run's `postRun` requires offering save/publish/create_preset after completion;
 ordinary input swaps do not.
@@ -165,4 +204,4 @@ ordinary input swaps do not.
 ## Further reading
 
 - [Workflow Builder API docs](https://developer.adobe.com/firefly-services/docs/workflow-builder/)
-- For direct Firefly REST calls without MCP, use the [Firefly Services documentation](https://developer.adobe.com/firefly-services/docs/); no skill in this plugin covers them.
+- For direct Firefly REST calls without MCP, see the Firefly Services documentation.

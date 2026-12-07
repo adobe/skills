@@ -5,6 +5,10 @@ INDD/PSD/MOGRT template to compose around or rewire. A use-case name alone does 
 featured workflow. For creative-brief intake with a narrower scope, see [`intake.md`](intake.md) — it covers product
 banners at scale only.
 
+Every `compose_workflow` call below is asynchronous: poll its `composition_id` with
+`compose_workflow_get_status` until completed, then read the described graph and `session_id`
+from `result.content`. A returned `composition_id` is not a session ID.
+
 > **Featured ≠ golden.** Featured workflows are agent-facing cookie-cutter TEMPLATES to build upon
 > (via `get_featured_workflow` → `compose_workflow`/rewire). They are NOT the path for a bare
 > user-facing "run `<use case>`" request ("run banners at scale", "run product assets", "run social
@@ -259,7 +263,8 @@ local backstop so you don't burn a long merge to discover a missing column or a 
 > source has a Matrix graph (a Workflow Builder draft or a Builder-published `ui.json` sidecar,
 > surfaced as `uiGraph`), `run_workflow_submit` → `status: "needs_rewire"` carries that **Matrix** graph
 > as `currentGraph`; recompose it: `compose_workflow({ current_graph, customTemplateUrl, csvData })` →
-> submit with the returned `session_id` (a `csv_validation_failed` there means the CSV doesn't cover the
+> poll `compose_workflow_get_status` and submit with the completed result's `session_id`
+> (a `csv_validation_failed` there means the CSV doesn't cover the
 > new template's tags — surface it and stop). If the source has **no** Matrix graph (a native no-matrix
 > publish, a preset/interface, or a raw batch run), `run_workflow_submit` → `status:
 > "no_editable_graph"`: a template change isn't rewireable there — tell the user to change the template
@@ -426,9 +431,9 @@ auto-detected). What `compose_workflow` does depends on whether a base graph or 
 
 | Request | Call | Result |
 | --- | --- | --- |
-| Render the template on its own ("render this mogrt with my headline") | `compose_workflow(mogrtTemplateUrl)` | Template controls + output presets; `next_step` → `run_dgr_render` |
-| Swap a new `.mogrt` into an existing DGR workflow (Flow A) | `compose_workflow(mogrtTemplateUrl, current_graph \| featuredWorkflowName)` | Deterministic re-wire of the DGR node + a `session_id` |
-| Build a new workflow around a `.mogrt` (reframe/translate first, CSV variants, social video adaptation — Flow B) | `compose_workflow(message, mogrtTemplateUrl)` | A composed workflow + a `session_id`, `.mogrt` pre-filled |
+| Render the template on its own ("render this mogrt with my headline") | `compose_workflow(mogrtTemplateUrl)` | Completed result: template controls + output presets; `next_step` → `run_dgr_render` |
+| Swap a new `.mogrt` into an existing DGR workflow (Flow A) | `compose_workflow(mogrtTemplateUrl, current_graph \| featuredWorkflowName)` | Completed result: deterministic re-wire of the DGR node + a `session_id` |
+| Build a new workflow around a `.mogrt` (reframe/translate first, CSV variants, social video adaptation — Flow B) | `compose_workflow(message, mogrtTemplateUrl)` | Completed result: a composed workflow + a `session_id`, `.mogrt` pre-filled |
 
 **Flow B — new workflow around a `.mogrt`.** Pass the user's request as `message` with the `.mogrt`
 as `mogrtTemplateUrl` — one call; do not describe the template and hand-write a second prompt.
@@ -460,7 +465,7 @@ template's controls (e.g. the graph agent built it without the `.mogrt`), nothin
 `rewireWarnings` says so — use Flow B (`compose_workflow(message, mogrtTemplateUrl)`) instead.
 
 The `.mogrt` is pre-filled on its input-files node (`next_step.required_inputs`); a
-`run_workflow_submit` with the returned `session_id` applies it automatically. `workflow.actions` shows
+`run_workflow_submit` with the completed result's `session_id` applies it automatically. `workflow.actions` shows
 `dgr-merge-template` when a CSV is wired to `data` — the execution-time form of `dgr-render-template`,
 expected. The server does not check CSV headers against the controls — run the coverage check below.
 
