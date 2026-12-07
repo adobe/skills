@@ -125,7 +125,7 @@ public class ContentReplicationService {
 
 ### After — Cloud Service compatible
 
-Keep the `replicator.replicate(...)` call. Replace the admin resolver with a service resolver (P3) adapted to `Session`, the Felix SCR annotations with OSGi DS, and `System.out` / `printStackTrace` with SLF4J.
+Keep `replicator.replicate(...)` and pass it `resolver.adaptTo(Session.class)` from a P3 service resolver.
 
 **Required Repoinit** (goes in your `ui.config` Repoinit OSGi config):
 
