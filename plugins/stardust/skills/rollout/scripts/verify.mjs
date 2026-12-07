@@ -17,7 +17,10 @@
  * in coverage, and `delivery.gate.pass` is not false (the pixel table's verdict,
  * written by `update-coverage.mjs --gate` — #125). A reskin project (<out>/../reskin/donor-modules.md)
  * verifies no page while a donor module is not built (reskin vocabulary-check.mjs over the project root,
- * the parent of the stardust dir).
+ * the parent of the stardust dir), and no page whose saved source page (source.currentStatePath, as .html) has a
+ * link or heading — hidden menus and the breadcrumb included — that is missing from the delivered page, nav and
+ * footer and not waived with a reason in <out>/completeness-waivers.json ([{text, reason, slug?}]). The misses
+ * go to <out>/completeness/<slug>.json. --base renders the page in a browser; --root reads the files.
  *
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
  *   --out defaults to stardust/rollout
@@ -28,7 +31,7 @@
  */
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl } from './lib.mjs';
+import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl, sourceItems, missingItems, htmlText } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -142,6 +145,55 @@ async function vocabularyGap() {
 }
 const vocabGap = await vocabularyGap();
 
+// Reskin: every link and heading of the saved source page (hidden menus and the breadcrumb included) reaches the
+// delivered page, nav and footer, or is waived with a reason in <out>/completeness-waivers.json. Misses go to
+// <out>/completeness/<slug>.json. --base renders the page (the nav, footer and breadcrumb arrive by script).
+const STARDUST = dirname(resolve(OUT));
+const RESKIN = existsSync(join(STARDUST, 'reskin', 'donor-modules.md'));
+const waiverFile = join(OUT, 'completeness-waivers.json');
+const waivers = readJSON(waiverFile, []);
+let browser = null;
+async function deliveredText(p, body) {
+  if (ROOT) {
+    const seg = (p.path || '/').split('/').filter(Boolean)[0];
+    const chrome = ['nav', 'footer'].flatMap((n) => [seg ? `/${seg}/${n}` : null, `/${n}`]).filter(Boolean)
+      .map(resolveLocal).filter(Boolean).map((f) => readFileSync(f, 'utf8'));
+    return htmlText([body, ...chrome].join(' '));
+  }
+  if (!browser) {
+    const front = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((u) => new URL(u, import.meta.url)).find((u) => existsSync(u));
+    if (!front) throw new Error('browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/)');
+    const { openBrowser, newPage, goto } = await import(front.href);
+    browser = { newPage, goto, open: await openBrowser({ mode: 'plain' }) };
+  }
+  const { newPage, goto } = browser;
+  const page = await newPage(browser.open);
+  try {
+    await goto(page, `${BASE}${publicUrl(p)}`, { waitUntil: 'load', timeout: 60000 });
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(3000);
+    return await page.evaluate(() => {
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const parts = [];
+      while (w.nextNode()) if (!w.currentNode.parentElement.closest('script,style,noscript,template')) parts.push(w.currentNode.nodeValue);
+      return parts.join(' ');
+    });
+  } finally { await page.close(); }
+}
+async function completenessGap(p, body) {
+  if (!RESKIN || artifactType(p) !== 'page') return null;
+  const state = (p.source && p.source.currentStatePath) || `stardust/current/pages/${p.slug}.json`;
+  const snap = join(dirname(STARDUST), state.replace(/\.json$/, '.html'));
+  if (!existsSync(snap)) return null;
+  let text;
+  try { text = await deliveredText(p, body); } catch (e) { return `completeness: could not read the delivered page (${e.message})`; }
+  const { missing, waived } = missingItems(sourceItems(readFileSync(snap, 'utf8')), text, waivers, p.slug);
+  const out = join(OUT, 'completeness', `${p.slug}.json`);
+  writeJSON(out, { slug: p.slug, source: state, missing, waived });
+  if (!missing.length) return null;
+  const eg = missing.slice(0, 4).map((m) => `"${m.text.slice(0, 40)}"`).join(', ');
+  return `completeness: ${missing.length} source link(s)/heading(s) missing (${eg}…): add each to the page, nav or footer document as the source places it (${out}), redeploy, re-run verify; waive one only with a reason in ${waiverFile}`;
+}
+
 const target = pages.filter((p) => {
   if (onlySlug) return p.slug === onlySlug;
   if (ALL) return true;
@@ -159,12 +211,15 @@ for (const p of target) {
   // #125: a page the pixel table failed is not verified (update-coverage.mjs --gate wrote delivery.gate)
   if (status === 'verified' && p.delivery && p.delivery.gate && p.delivery.gate.pass === false) { status = 'failed'; reason = `gate: ${(p.delivery.gate.reasons || []).join('; ') || 'FAIL'}`; }
   if (status === 'verified' && vocabGap) { status = 'failed'; reason = `vocabulary: ${vocabGap}`; }
+  if (r.ok) { const gap = await completenessGap(p, r.body); if (gap) { reason = status === 'failed' ? `${reason}; ${gap}` : gap; status = 'failed'; } }
   p.delivery = p.delivery || {};
   p.delivery.status = status;
   if (status === 'verified') { p.delivery.verifiedAt = now; p.delivery.error = null; }
   else p.delivery.error = reason;
   results.push({ slug: p.slug, type, status, reason });
 }
+
+if (browser) await browser.open.close();
 
 // persist + re-roll
 pagesDoc.generatedAt = now;

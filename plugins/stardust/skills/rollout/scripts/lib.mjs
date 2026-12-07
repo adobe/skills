@@ -206,6 +206,53 @@ export async function loadPageHTML(page, { root, base }) {
   } catch (e) { return { ok: false, reason: `fetch error: ${e.message}` }; }
 }
 
+// --- source completeness: every source link and heading reaches the delivered page --------------
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', reg: '®', trade: '™', copy: '©' };
+const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+  if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) ? String.fromCodePoint(n) : m; }
+  return ENTITIES[e.toLowerCase()] ?? m;
+});
+/** Letters and digits only, lower-cased: markup, punctuation and ® never decide a match. Pure. */
+export const contentKey = (s) => decode(String(s)).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** The text of an HTML string: script/style/noscript/template/svg dropped, tags removed. Pure. */
+export const htmlText = (html) => decode(String(html).replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' '));
+
+/**
+ * sourceItems(html) → [{kind:'link'|'heading', text, href?}]: every link and heading in a saved source page,
+ * hidden ones too (closed menus, tabs, the breadcrumb outside the captured scope), de-duplicated by text. Pure.
+ */
+export function sourceItems(html) {
+  const body = String(html).replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1>/gi, ' ');
+  const seen = new Set(); const out = [];
+  const add = (kind, inner, href) => {
+    const text = htmlText(inner).replace(/\s+/g, ' ').trim(); const key = contentKey(text);
+    if (key.length < 2 || seen.has(key)) return;
+    seen.add(key); out.push(href === undefined ? { kind, text } : { kind, text, href });
+  };
+  for (const m of body.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const href = (m[1].match(/\bhref\s*=\s*["']([^"']*)["']/i) || [])[1];
+    if (href !== undefined && !/^(#|javascript:)/i.test(href)) add('link', m[2], href);
+  }
+  for (const m of body.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi)) add('heading', m[2]);
+  return out;
+}
+
+/**
+ * missingItems(items, deliveredText, waivers, slug) → {missing, waived}: the source items whose text is not in
+ * the delivered page's text. A waiver {text, reason, slug?} clears an item only with a non-empty reason. Pure.
+ */
+export function missingItems(items, deliveredText, waivers = [], slug = null) {
+  const hay = ` ${contentKey(deliveredText)} `;
+  const ok = (waivers || []).filter((w) => w && typeof w.reason === 'string' && w.reason.trim() && (!w.slug || w.slug === slug));
+  const missing = []; const waived = [];
+  for (const it of items) {
+    if (hay.includes(` ${contentKey(it.text)} `)) continue;
+    const w = ok.find((x) => contentKey(x.text) === contentKey(it.text));
+    (w ? waived : missing).push(w ? { ...it, reason: w.reason } : it);
+  }
+  return { missing, waived };
+}
+
 // --- optimize: layers, scoring, and the AEM autofix registry --------------------
 export const ALL_LAYERS = ['brand-tensions', 'design-ux', 'accessibility', 'seo', 'content-conversion', 'ai-search', 'cross-page'];
 export const ASSESSED_BY_BASELINE = ['accessibility', 'seo', 'ai-search', 'cross-page'];
