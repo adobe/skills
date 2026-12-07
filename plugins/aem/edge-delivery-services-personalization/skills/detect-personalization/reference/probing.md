@@ -43,7 +43,7 @@ not every country's.
 E=personalization-detect/evidence/home; mkdir -p "$E"
 fetch() { # fetch <visitor> <url> [curl options…]; fails on a refusal, so the && chain stops
   local v=$1 u=$2 code rc=0 why=; shift 2
-  code=$(curl -sS -L --compressed --max-time 30 -A "$UA" -H 'Accept-Language: en-US,en;q=0.9' \
+  code=$(curl -sS -L --compressed --max-time 30 -A "$UA" -H "Accept-Language: ${AL:-en-US,en;q=0.9}" \
     -D "$E/$v.headers" -o "$E/$v.html" -w '%{http_code}' "$@" "$u") || rc=$?
   # cookie names, never values: also when curl failed after the headers arrived
   [ -f "$E/$v.headers" ] && perl -pi -e 's/^(set-cookie:\s*[^=]+)=.*/$1=…/i' "$E/$v.headers"
@@ -63,7 +63,7 @@ fetch returning "$URL" -b "$E/jar.txt" &&   # second visit: replays those cookie
 fetch mobile "$URL" -A "$UA_MOBILE" &&
 fetch campaign "$URL?utm_source=newsletter&utm_medium=email&utm_campaign=spring-sale" &&
 fetch search-referrer "$URL" -e https://www.google.com/ &&
-fetch language "$URL" -H 'Accept-Language: de-DE,de;q=0.9'
+AL='de-DE,de;q=0.9' fetch language "$URL"   # one header: -H would add a second
 # per country, only with the user's proxy:  fetch geo-IN "$URL" -x "$PROXY_IN"
 ```
 
@@ -134,7 +134,7 @@ Choose the options for the site:
 
 - `-off` visitors (`vendor-off` is `base-off`) block the decision sources. By default those are
   the vendors' hosts and decision URLs from `assets/signatures.json`. Add a site's own
-  rule-engine files with `--block <URL regex>`, matched by path: sites often fetch them from
+  rule-engine files with `--block <URL regex>`, matched against the whole URL: sites often fetch them from
   their own origin, even when their metas name another host.
 - `--second-view` loads the `-off` visitors twice, for vendors that load only from the second
   page view.
@@ -183,7 +183,6 @@ layout, not personalization.
 | The raw HTML is the same and the rendered region differs, usually with `late: true` | `client` |
 | Both: the HTML differs and a script rewrites it again | report both, with the server side first |
 
-A server-side difference with `Cache-Control: public` and no `Vary` on what changed would be
-served to the wrong visitors by a cache. Note it as a finding (`cache-unsafe`). It doesn't
-apply when the server or edge rewrites to a distinct path per variant, since each path has its
+A server-side difference with `Cache-Control: public` and no `Vary` on what changed is a
+`cache-unsafe` finding. It doesn't apply when the server or edge rewrites to a distinct path per variant, since each path has its
 own cache key.

@@ -9,10 +9,7 @@ compatibility: Needs Node 22+, network access to the source site and curl. Clien
 
 Personalization is invisible in one page load. You find it by loading the same page as
 **different visitors**, diffing what each one got, and explaining every difference: which
-visitor attribute caused it, and **where** it was decided:
-
-- **server or edge**: the difference is already in the raw HTML `curl` receives;
-- **client**: the raw HTML is the same, and the rendered DOM differs.
+visitor attribute caused it, and **where** it was decided (server, edge or client: Step 4.2).
 
 You drive the whole workflow. `scripts/probe.mjs` only collects the browser captures; no
 script compares or explains the differences: you do. `reference/probing.md` has the
@@ -47,9 +44,6 @@ a page-level test), auditing analytics tags, or scraping content.
   Extract region text with `scripts/probe.mjs` and the commands in `reference/probing.md`, save the captures under
   `personalization-detect/evidence/`, and compare them with `diff`. Open a capture or a
   screenshot only to explain one difference.
-- **Noise first.** Load each page twice as the same visitor. What differs between those two
-  loads (carousels, timestamps, nonces, ads, random tips) is not personalization; subtract it
-  before you compare visitors.
 - **Never guess geo** from language, timezone or currency. Geo is observed only through a proxy
   or VPN the user gives you per country, or for the one country your own egress is (named by
   the site, for example `server-timing: geo; desc=IN`). Every other country is an owner
@@ -81,9 +75,9 @@ For every sampled page, fetch the raw HTML once per visitor in the server matrix
 first response set. Record the response headers. Normalize away nonces and timestamps, extract
 the main content's text per section, then diff each visitor against the base visitor.
 
-Note the server signals, even when no region differs from here: `Vary` on `Cookie`,
-`User-Agent` or a geo header, `Cache-Control: private` on HTML, segment-like `Set-Cookie`
-names, edge-function or ESI/SSI markers, and data-layer segment keys in the HTML.
+Note the server signals, even when no region differs from here, besides the usual `Vary` and
+`Cache-Control` ones: edge-function or ESI/SSI markers (`reference/vendors.md` § Server and edge
+markers) and data-layer segment keys in the HTML.
 
 ## Step 3: Client-side pass (browser)
 
@@ -110,8 +104,7 @@ Record those regions as `inferred`.
 For each region that differs after you subtract the noise, decide each of these:
 
 1. **Axis.** Which visitor comparison changed it? Accept-Language only means `locale`, not
-   personalization. Content that is in the DOM for both visitors and only shown or hidden by
-   CSS is responsive layout, not personalization.
+   personalization.
 2. **Side.** Is the difference in the raw HTML of the same visitor? Then it's `server` (or
    `edge`, when edge markers are present). If it appears only in the DOM, it's `client`.
 3. **Mechanism.** Does a vendor decision name the region's selector? Then it's that vendor. If
@@ -165,7 +158,6 @@ consent tool. `keep-vendor` regions are the ones personalize must leave alone.
 | Symptom | Likely cause |
 |---|---|
 | Nothing differs on a site known to personalize | The criterion isn't in the matrix: geo (needs a proxy), a specific campaign code, signed-in, a segment (`reference/limits.md`). Or the site's own rule engine decides it: block its decision files |
-| The raw HTML is the same for every visitor | Normal for EDS (and Milo) sources, where all personalization runs in the browser |
 | Every region is `late: true` | The page renders or hydrates after `DOMContentLoaded` (EDS, React, Next.js): the flag doesn't separate personalization there |
 | Everything differs | Nonces, timestamps or a rotator not normalized: compare the two identical loads first |
 | 403/429, a challenge page, a reset connection or an HTTP/2 error | A bot wall: report the pages as blocked and suggest running from an allowed network. Don't retry with another client or user agent |

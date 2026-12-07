@@ -35,9 +35,6 @@ The inventory's `page` is the source site's path: build on `content/<same path>.
 
 ## Finding the section
 
-The inventory's `selector` belongs to the source site's markup, and it doesn't exist in the
-migrated page. Match by content instead:
-
 - `placement: existing-section`: the section of the migrated page whose text best matches the
   region's `default.text` (same heading, same first sentences). If the region's content is only
   part of a section, split the section (Step 4).
@@ -68,10 +65,8 @@ Take `proposedSection.rows` as written, with these changes:
   left: it shows its default until the engine route is set, and the summary says so. The
   alternative `target` applies only when `detect-project.mjs` reports Target or the Web SDK in
   this project.
-- `side: server` or `edge` regions: the old site decided them before the HTML left the server.
-  Rebuilt as rules, the browser decides them, unless the section is decided at the edge (Step 7).
-  So a first section is held in the browser, and crawlers see only the default. Say so in the
-  summary.
+- `side: server` or `edge` regions: rebuilt as rules, the browser decides them unless the
+  section is decided at the edge (Step 7). Say so in the summary.
 - Before Step 6, check that no `<…>` value slipped into content:
   `grep -rn -i -E '&lt;[^&]{1,60}&gt;|: *<[a-z][a-z0-9 _|,-]*>' content | grep -i personalization`.
   It must print nothing.

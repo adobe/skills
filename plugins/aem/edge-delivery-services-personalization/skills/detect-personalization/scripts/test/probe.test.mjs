@@ -1,6 +1,6 @@
 /*
  * probe.mjs: the pure parts always, the browser run against the eval fixture site when
- * Playwright resolves (this skill's folder or ~/.cache/aem-eds-personalization/playwright).
+ * Playwright resolves (this skill's folder or personalize's PLAYWRIGHT_CACHE).
  */
 
 import assert from 'node:assert/strict';
@@ -8,19 +8,20 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   challenge, PAGE_MS, parseArgs, probe, refused, SCROLL, stripIdentity, visitorSpec,
 } from '../probe.mjs';
+import { PLAYWRIGHT_CACHE } from '../../../personalize/scripts/lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SERVE = join(HERE, '../../../../evals/detect-personalization/fixtures/serve.mjs');
 const devices = { 'iPhone 13': { viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true } };
 const PROBING = join(HERE, '../../reference/probing.md');
-const playwright = [join(HERE, '../../node_modules'), join(homedir(), '.cache/aem-eds-personalization/playwright/node_modules')]
+const playwright = [join(HERE, '../../node_modules'), join(PLAYWRIGHT_CACHE, 'node_modules')]
   .some((d) => existsSync(join(d, 'playwright', 'index.mjs')));
 
 /** Starts the fixture server with extra arguments; resolves to its origin and a stop function. */
@@ -218,6 +219,23 @@ describe('probing.md curl recipe', () => {
       assert.equal(existsSync(join(r.E, 'base-2.html')), false, 'nothing after a refusal');
     } finally {
       stop();
+      rmSync(r.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('sends one Accept-Language, the language visitor\'s', { skip: !tools && 'bash, curl or perl missing', timeout: 60000 }, async () => {
+    // A child process: run() blocks this one. It echoes the Accept-Language headers it got.
+    const echo = `require('http').createServer((q, r) => r.end(JSON.stringify(q.rawHeaders.filter((v, i) => i % 2 && /^accept-language$/i.test(q.rawHeaders[i - 1])))))
+      .listen(0, '127.0.0.1', function () { console.log(this.address().port); });`;
+    const server = spawn(process.execPath, ['-e', echo]);
+    const port = await new Promise((res) => { server.stdout.once('data', (d) => res(String(d).trim())); });
+    const r = run('fetch base "${URL}base" && AL=\'de-DE,de;q=0.9\' fetch language "${URL}language"', `http://127.0.0.1:${port}/`);
+    try {
+      assert.equal(r.status, 0, r.stderr);
+      const got = (v) => JSON.parse(readFileSync(join(r.E, `${v}.html`), 'utf8'));
+      assert.deepEqual([got('base'), got('language')], [['en-US,en;q=0.9'], ['de-DE,de;q=0.9']]);
+    } finally {
+      server.kill();
       rmSync(r.dir, { recursive: true, force: true });
     }
   });
