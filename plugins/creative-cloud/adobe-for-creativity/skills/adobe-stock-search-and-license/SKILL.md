@@ -17,7 +17,7 @@ allowed-tools: >-
 metadata:
   version: 1.0.0
   visibility: public
-  surface: [claude, codex]
+  surface: [claude, codex, copilot]
 ---
 
 # Adobe Stock Search and License
