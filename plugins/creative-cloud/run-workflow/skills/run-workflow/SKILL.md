@@ -204,4 +204,4 @@ ordinary input swaps do not.
 ## Further reading
 
 - [Workflow Builder API docs](https://developer.adobe.com/firefly-services/docs/workflow-builder/)
-- For direct Firefly REST calls without MCP, see the Firefly Services documentation.
+- For direct Firefly REST calls without MCP, see the [Firefly Services documentation](https://developer.adobe.com/firefly-services/docs/).

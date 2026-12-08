@@ -595,7 +595,7 @@ These traps are non-obvious and not clearly covered by the sections above:
 
 ## References
 
-- [Workflow Builder API docs](https://developer.adobe.com/firefly-services/docs/workflow-builder/) — see the Firefly Services documentation for direct Firefly REST calls
+- [Workflow Builder API docs](https://developer.adobe.com/firefly-services/docs/workflow-builder/) — see the [Firefly Services documentation](https://developer.adobe.com/firefly-services/docs/) for direct Firefly REST calls
 - On-demand references: [`featured-and-templates.md`](./featured-and-templates.md),
   [`compose.md`](./compose.md), [`diagnostics.md`](./diagnostics.md),
   [`asset-input.md`](./asset-input.md), and [`alert-rca.md`](./alert-rca.md).
