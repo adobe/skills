@@ -1174,6 +1174,19 @@ test('runbook keeps the code-migration text when the analyzer also found Sling R
   assert.match(section, /Use the migration skill: \*\*replication\*\*/);
 });
 
+test('runbook keeps the code-migration text for Sling Replication imports found by an LLM scan', async () => {
+  const root = mkworkspace();
+  await generateRunbook({
+    workspaceRoot: root, outputPath: path.join(root, 'rb.md'), cachePath: path.join(root, 'rb.json'),
+    analyzeScript: path.join(root, 'missing-analyze.sh'),
+    llmByPattern: { replication: [{ file: 'core/Legacy.java', line: 3, snippet: 'import org.apache.sling.replication.agent.ReplicationAgent;' }] },
+  });
+  const section = replicationSection(fs.readFileSync(path.join(root, 'rb.md'), 'utf8'));
+  assert.match(section, /Sling Replication Agent API/);
+  assert.doesNotMatch(section, /reported by BPA/);
+  assert.match(section, /Use the migration skill: \*\*replication\*\*/);
+});
+
 // ── URC: BPA report mapping ─────────────────────────────────────────────────
 
 test('getBpaFindings resolves the urc pattern from a BPA CSV, excluding count rows', async () => {

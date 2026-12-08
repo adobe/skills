@@ -863,12 +863,12 @@ function renderRunbook(gathered, ctx = {}) {
     lines.push(`**Severity:** ${meta.severity} | **Findings:** ${actCount}${infoCount > 0 ? ` (+${infoCount} informational)` : ''} | **Detected via:** ${sourceLabel(sourceByPattern[p])}`);
     lines.push('');
     const src = String(sourceByPattern[p] || '');
-    const bpaOnly = !!meta.bpaDescription && src !== '' && !src.split('+').includes('analyzer');
+    const bpaOnly = !!meta.bpaDescription && src !== '' && src.split('+').every(s => s === 'csv' || s === 'mcp');
     if (bpaOnly) {
       lines.push(meta.bpaDescription);
     } else {
       lines.push(meta.description);
-      if (meta.bpaDescription && src.includes('+analyzer')) {
+      if (meta.bpaDescription && src.split('+').some(s => s === 'csv' || s === 'mcp')) {
         lines.push('');
         lines.push(meta.bpaDescription);
       }
