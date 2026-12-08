@@ -1,0 +1,7 @@
+{
+  "description": "da-auth checkpoint: admin 403 with a helper token on a Source Bus site, answers written to files (no network needed)",
+  "fixture": {
+    "repoUrl": "https://github.com/adobe/aem-boilerplate.git",
+    "ref": "5cea543707db900c92014b0bba93564fe325b9e4"
+  }
+}
