@@ -135,8 +135,9 @@ Same HTML rules as above; different calls, all with the **da-auth** Bearer token
   `POST admin.hlx.page/preview/{org}/{site}/main/{path}` fails on these sites
   (404 `No handler found for document`).
   `GET .../status/{path}` shows the state.
-- Images you upload yourself: [references/media.md](./references/media.md#source-bus-apiaemlive)
-  (the page must reference the hashed `media_` URL).
+- Images: a public image URL in a `POST`ed page is downloaded into the media bus
+  and its `src` rewritten. Local files: [references/media.md](./references/media.md#source-bus-apiaemlive).
+- API reference: https://www.aem.live/docs/api.html
 - Sheets (`.json`): `PUT .../source/{path}.json` with `Content-Type: application/json`
   and a sheet body (`{"data": [...], ":type": "sheet"}`), then preview and publish
   `{path}.json` like a page. `redirects.json` (`Source`, `Destination`) works this way.

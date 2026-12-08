@@ -56,7 +56,14 @@ Sources are never upscaled; upload at the largest size you need (about
 ## Source Bus (api.aem.live)
 
 **Checked** 2026-12-07 on a Source Bus site. Calls use the **da-auth** Bearer
-token; `{base}` is `https://api.aem.live/{org}/sites/{site}`.
+token; `{base}` is `https://api.aem.live/{org}/sites/{site}`. API reference:
+https://www.aem.live/docs/api.html.
+
+**Image already on a public URL**: no upload. Reference it in the page and
+`POST {base}/source/{path}.html`: the API downloads it, stores it in the media
+bus and rewrites the `src` to the hashed `media_` URL.
+
+**Local image** (not reachable by URL):
 
 1. Upload: `PUT {base}/source/media/<path>.jpg` with `Content-Type: image/jpeg`
    and the raw bytes (not a multipart form).
@@ -70,5 +77,3 @@ token; `{base}` is `https://api.aem.live/{org}/sites/{site}`.
    `/media/<path>.jpg` delivers a plain `<img>` without variants.
 
 A file name starting with `_` is refused (`PUT` returns 400, empty body).
-An image already on a public URL needs no upload: `POST` the page and it is
-interned (see `../SKILL.md`).
