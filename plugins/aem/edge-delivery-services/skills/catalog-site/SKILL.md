@@ -2,6 +2,8 @@
 name: catalog-site
 description: "Use when someone wants an AEM Edge Delivery site that showcases a collection or catalog of items (bottles, books, records, products, recipes, places) from a list or a spreadsheet export, with one page per item, a few highlighted items on the home page, and search and filters. Covers the content model, generating the item pages and their images into Source Bus, the query index that feeds the search, the catalog, featured and details blocks in assets/, and keeping the catalog working before anything is published. Run create-site first for a new site; for one block on an existing site use content-driven-development."
 license: Apache-2.0
+metadata:
+  version: "1.0.0"
 ---
 
 # Catalog site
