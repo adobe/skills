@@ -124,7 +124,10 @@ position. Style with classes on the block, not on inline tags.
 
 ## Source Bus (api.aem.live)
 
-Same HTML rules as above; different calls, all with the **da-auth** Bearer token:
+Same HTML rules as above. If the hosted DA MCP is connected, its tools make these
+calls for you (`da_create_source` / `da_update_source` with a `contentType` for
+sheets, `da_upload_media` with bytes or a `sourceUrl`, `da_preview_content`,
+`da_publish_content`). Otherwise, all with the **da-auth** Bearer token:
 
 - Write: `PUT https://api.aem.live/{org}/sites/{site}/source/{path}.html` with
   the raw body and `Content-Type: text/html` (`--data-binary @file`), not DA's
