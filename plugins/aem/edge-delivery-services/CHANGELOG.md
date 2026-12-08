@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.1](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.0...plugin/aem-edge-delivery-services/v1.5.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lenis to v1.3.30 ([#909](https://github.com/adobe/skills/issues/909)) ([22acac1](https://github.com/adobe/skills/commit/22acac1aec803d8d96c325b7c5bb5eb733cac273))
+* **deps:** update dependency playwright to v1.65.2 ([#910](https://github.com/adobe/skills/issues/910)) ([c40fcb7](https://github.com/adobe/skills/commit/c40fcb7188cec867ecb6d8eba259a6903fad4222))
+
 # [1.5.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.4.0...plugin/aem-edge-delivery-services/v1.5.0) (2026-12-08)
 
 
