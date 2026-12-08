@@ -17,6 +17,9 @@ indices:
       maker:
         select: head > meta[name="maker"]
         value: attribute(el, "content")
+      country:
+        select: head > meta[name="country"]
+        value: attribute(el, "content")
       type:
         select: head > meta[name="type"]
         value: attribute(el, "content")

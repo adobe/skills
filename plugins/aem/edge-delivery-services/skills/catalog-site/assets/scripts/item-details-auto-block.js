@@ -9,7 +9,9 @@ import { buildBlock, getMetadata } from './aem.js';
  */
 export default function buildItemDetails(main) {
   if (getMetadata('template') !== 'item' || main !== document.querySelector('main')) return;
-  const keys = getMetadata('details').split(',').map((k) => k.trim()).filter(Boolean);
+  // metadata names are delivered lower-case with hyphens ("Year Released" -> year-released)
+  const keys = getMetadata('details').split(',')
+    .map((k) => k.trim().toLowerCase().replace(/\s+/g, '-')).filter(Boolean);
   const rows = keys.map((k) => [k, getMetadata(k)]).filter(([, v]) => v);
   ['labels', 'tags', 'meters'].forEach((k) => {
     const v = getMetadata(`details-${k}`);

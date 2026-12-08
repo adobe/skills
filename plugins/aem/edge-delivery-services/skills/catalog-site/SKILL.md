@@ -11,24 +11,23 @@ A recipe that was built end to end (a bilingual collection of 65 items on Source
 ## Content model
 
 - **One page per item** at `/{lang}/{folder}/{slug}`: `h1`, image, description, then sections of default content. No data tables in the body.
-- **Item data is page metadata**: one row per field (`Maker`, `Country`, `Type`, comma lists such as `Features`), `Template: item`, and `Details` listing the fields to show. Don't author a `tags` row for your own data: the pipeline turns it into `article:tag`, not `<meta name="tags">`, so the index can't select it.
+- **Item data is page metadata**: one row per field (`Maker`, `Country`, `Type`, comma lists such as `Features`), `Template: item`, and `Details` listing the fields to show (`maker, country, type`). Don't author a `tags` row for your own data: the pipeline turns it into `article:tag`, not `<meta name="tags">`, so the index can't select it.
 - **The details card is not authored**: `assets/scripts/item-details-auto-block.js` builds the `item-details` block from the metadata. Call it from `buildAutoBlocks`; it checks `main === document.querySelector('main')` because `buildAutoBlocks` also runs on header and footer fragments.
 - **The query index is the data source** of the catalog: one index per language folder, defined in the config service (`assets/query.yaml`; `helix-query.yaml` is retired).
 - **Home**: a `featured-items` block (rows: image, link, reason) and the `item-catalog` block (key/value rows: `Source`, `Search`, `Filters`, `Tags`, `Labels`). Labels live in the content, so each language translates its own.
 
 ## Steps
 
-1. Turn the list into one JSON record per item with fixed vocabularies for filter and tag values, and validate it (allowed values, required fields, text lengths). Researched texts: keep only facts read on fetched pages and list those pages.
-2. Prepare one image per item and upload it as in **da-content** (`references/media.md`, Source Bus section). Pages must reference the hashed `media_` URL.
-3. Generate every page with a script from the records (HTML rules in **da-content**), never by hand. Also generate `/{lang}/{folder}-data.json`, a sheet with the same columns as the index.
-4. Create the index: `PUT` `assets/query.yaml` (adapted) to `https://admin.hlx.page/config/{org}/sites/{site}/content/query.yaml` with `Content-Type: text/yaml`.
-5. Code on a branch: copy `assets/blocks/*` and `assets/scripts/*`, wire the auto block, lint, and check `https://{branch}--{site}--{org}.aem.page`.
-6. Push and preview the pages. Ask before publishing: publishing makes every item public.
-7. After the owner's go-ahead, merge to `main` and publish. Wait about a minute, then check the total in `/{lang}/{folder}-index.json`.
+1. Images: get them into the media bus as in **da-content** (Source Bus section). Pages reference the resulting `media_` URL.
+2. Generate the pages from the list with a script (HTML rules in **da-content**), and also `/{lang}/{folder}-data.json`, a sheet with the same columns as the index.
+3. Create the index: `PUT` `assets/query.yaml` (adapted) to `https://admin.hlx.page/config/{org}/sites/{site}/content/query.yaml` with `Content-Type: text/yaml`.
+4. Code: copy `assets/blocks/*` and `assets/scripts/*`, and call `item-details-auto-block.js` from `buildAutoBlocks`.
+5. Push and preview the pages. Ask before publishing: publishing makes every item public.
+6. After the owner's go-ahead, merge to `main` and publish. Wait about a minute, then check the total in `/{lang}/{folder}-index.json`.
 
 ## Traps
 
 - **The index is built from published pages only.** In preview it is empty and the catalog looks broken. `assets/scripts/load-items.js` reads the index, then falls back to the `-data.json` sheet next to it.
 - **Index updates are asynchronous** (30–60 s after publish or unpublish). Check after that, not before. Unpublishing removes the page from the index.
-- In `query.yaml`, write properties in block style. In flow style the comma in `attribute(el, "content")` splits the mapping, and the error is a raw schema dump.
+- A flow-style `query.yaml` fails with a raw JSON-schema dump (400 `AEM_BACKEND_CONFIG_TYPE_INVALID`): use block style.
 - Removing an item: unpublish, un-preview and delete its pages, then regenerate the data sheet and any page that shows a count or features it.
