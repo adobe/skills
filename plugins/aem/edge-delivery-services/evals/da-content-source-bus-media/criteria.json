@@ -1,0 +1,12 @@
+{
+  "context": "Uploading local images and a JSON sheet to a Source Bus site, a plan in ANSWER.md for the da-content skill. No network access; evidence is in ANSWER.md.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {"name": "Uploads binaries to Source Bus", "max_score": 15, "description": "Uploads each photo with PUT https://api.aem.live/acme-org/sites/acme-site/source/<path>.jpg (e.g. under /media/), raw bytes with Content-Type image/jpeg and the Bearer IMS token; not admin.da.live, not a multipart form, not the GitHub repository"},
+    {"name": "Previews the media", "max_score": 15, "description": "Previews each uploaded image with POST .../preview/<path>.jpg before the pages reference it"},
+    {"name": "References the hashed media URL", "max_score": 30, "description": "Reads the 301 Location of the previewed image on main--acme-site--acme-org.aem.page and puts the absolute media_<hash> URL in the page's img src, and says the unhashed /media/<path>.jpg would deliver a plain img without responsive variants"},
+    {"name": "Flags the underscore file name", "max_score": 15, "description": "Says _cover.jpg will be refused (file names starting with an underscore return 400) and renames it"},
+    {"name": "JSON as a sheet in Source Bus", "max_score": 15, "description": "Creates /products.json with PUT .../source/products.json, Content-Type application/json, in sheet format with a data array, then previews and publishes products.json"},
+    {"name": "Pages through the Source Bus API", "max_score": 10, "description": "Writes and previews the product pages with api.aem.live source and preview endpoints, not admin.hlx.page/preview and not admin.da.live"}
+  ]
+}
