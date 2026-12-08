@@ -87,7 +87,7 @@ Translate to these labels when listing — full field mapping in [`references/di
 | Per-action outputs/logs/errors for a run; "why did it fail?"; any pasted ID | `inspect_run` |
 | Look up known-good examples to debug a failed compose | `get_workflow_examples` |
 | Reload examples after editing JSON files on disk | `reload_examples` |
-| Publish workflow as a reusable API endpoint with curl | `publish_workflow` |
+| Publish API only, or Capsule and API with `as_capsule: true` (no execution) | `publish_workflow` |
 | Save workflow as an editable DRAFT in Workflow Builder (dual-writes ACP + the unified store the backend reads) | `save_workflow` |
 | Generate a curl command for a published workflowId | `generate_curl` |
 | Display output images inline in chat (not in Claude Desktop — 1MB cap; only after presenting URLs per the Presenting outputs sequence) | `display_asset` |
@@ -348,6 +348,35 @@ order — post the outputs, then make a single combined offer. Never split the o
   use for "publish", "make it callable", "create an API". `save_workflow` (formerly `save_workflow_to_acp`) saves to the user's
   Adobe cloud for Workflow Builder: use for "save", "keep editing", "open in the UI". If ambiguous,
   ask before proceeding.
+- **Publish an already-saved workflow** — use `publish_workflow({ workflow_id: W })`,
+  especially after workflow-ID-only edits. This reads the latest author-owned ACP/unified saved
+  draft, refreshes durable assets and publishes under the same canonical workflowId W, preserving
+  its editable graph. No session is needed, even after restart. W is not an ACP assetId or
+  documentId. Do not combine `workflow_id` with `session_id` or `actions`/`connections`;
+  use `session_id` for unsaved compositions as before. Existing `name`, `description` and
+  `output_folder_id` overrides still apply. Read/asset/validation/publish failures stop publication;
+  never fall back to a cached session or published snapshot. Show both returned curl commands.
+- **Publish target semantics (R8)** — default/`as_capsule: false` publishes **API only**.
+  `publish_workflow({ workflow_id: W, as_capsule: true })` publishes **Capsule and API**:
+  the unified preset path sets `sourceWorkflowId=W`, publishes the latest source API version
+  even if an older API already exists, then attaches the capsule to that same W/version.
+  Preserve an existing authored capsule view; otherwise use the full saved canvas. Neither
+  option executes a job. Save an unsaved graph first for capsules; do not substitute the
+  legacy/global `create_preset` tool. W is the canonical workflow ID, not a tracking/run/ACP ID;
+  the ticket's `target_workflow_id` pseudocode means this tool's `workflow_id`.
+  Success requires a unified `version` and exact `publishTargets` (`api`, or `api` + `interface`).
+  Show both complete API curl commands in either mode. A partial failure may leave a legacy
+  copy/API; reconcile the same W, never retry as a new identity. Storage accounts, containers
+  and dual-write flags are deployment configuration, not client selectors.
+  Session publishing preserves the accepted Matrix snapshot or unsubmitted template/font
+  defaults, and fails if a submitted snapshot was lost. For unsaved inline publishing,
+  `matrix_graph` alone preserves editability; native executable arrays remain supported with
+  `editable: false` rather than a fabricated canvas. Do not mix session and inline selectors.
+  Discover capsules with `list_interfaces` (unified plus legacy/global entries); read the capsule
+  with `inspect_run({id:W, interface:true})`, which selects the unified definition rather than
+  its same-ID API. Keep that explicit facet selection; ordinary API reads remain unchanged.
+  MCP publication does not convert an ACP `.wb` into a newly minted `.wbp`, so no post-conversion
+  ACP asset-ID PATCH is needed or performed.
 - **Sessionless saved input append/clear** — call
   `save_workflow({ target_workflow_id: W, inputs: [{ node_id, content: [{ url, name, mimeType }] }] })`.
   The tool loads the newest author-owned ACP/unified graph, including after a run or session expiry,
