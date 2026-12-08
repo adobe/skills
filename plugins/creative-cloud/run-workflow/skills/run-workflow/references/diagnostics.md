@@ -1044,8 +1044,8 @@ disambiguate before acting:
 3. **Renamed asset.** An upstream processing node (crop, lightroom, remove-background) renamed the
    asset (e.g. `jacket.png` → `jacket_1678_1679.png`) while the CSV still references the original name.
    **Fix:** check whether `csvFanout`'s `sourceName` fallback is wired. If the workflow
-   predates that fix, add a `modify-file-attributes` node to rename processed assets back to their
-   original basename, or update the CSV to match the processed filenames. (Also confirm each
+   predates the `sourceName` fallback, add a `modify-file-attributes` node to rename processed assets
+   back to their original basename, or update the CSV to match the processed filenames. (Also confirm each
    `input-images` entry carries `name` = the clean CSV filename — a missing `name` produces a
    UUID-suffixed basename that reproduces this mismatch.)
 
