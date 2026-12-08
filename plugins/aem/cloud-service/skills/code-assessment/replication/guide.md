@@ -32,7 +32,7 @@ Identify the source pattern in the file:
 **Uses `com.day.cq.replication.Replicator`** with `ReplicationAction` and `ReplicationActionType` (`ACTIVATE`, `DEACTIVATE`)
 → Supported — keep the API. Fix only what is wrong on CS: an admin or `USER`/`PASSWORD` resolver (P3), a 6.x agent ID or a missing preview `AgentFilter`, or more than about 100 paths per call. The [content-distribution Replication API guide](../../content-distribution/references/replication.md) covers agents, status and batch limits.
 
-**Uses `org.apache.sling.replication.agent.api.ReplicationAgent`** with `ReplicationResult` and `agent.replicate(resolver, type, path)`
+**Uses `org.apache.sling.replication.agent.ReplicationAgent`** with `ReplicationRequest` and `agent.execute(resolver, request)` (the pre-rename Sling Replication API, artifact `org.apache.sling.replication.core`; [source](https://github.com/apache/sling-org-apache-sling-distribution-core/blob/2d588b14683c921579e50940cea323d815da6178/src/main/java/org/apache/sling/replication/agent/ReplicationAgent.java))
 → Apply **P1–P4**.
 
 **Uses `Distributor` + `SimpleDistributionRequest` already**
@@ -83,10 +83,10 @@ import org.apache.felix.scr.annotations.Reference;
 import org.apache.felix.scr.annotations.Service;
 import org.apache.sling.api.resource.ResourceResolver;
 import org.apache.sling.api.resource.ResourceResolverFactory;
-import com.day.cq.replication.ReplicationAction;
 import com.day.cq.replication.ReplicationActionType;
 import com.day.cq.replication.Replicator;
 
+import javax.jcr.Session;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -108,8 +108,7 @@ public class ContentReplicationService {
             authInfo.put(ResourceResolverFactory.PASSWORD, "password");
             resolver = resolverFactory.getAdministrativeResourceResolver(authInfo);
 
-            ReplicationAction action = new ReplicationAction(ReplicationActionType.ACTIVATE, contentPath);
-            replicator.replicate(resolver, action);
+            replicator.replicate(resolver.adaptTo(Session.class), ReplicationActionType.ACTIVATE, contentPath);
             System.out.println("Replicated: " + contentPath);
         } catch (Exception e) {
             System.err.println("Replication failed: " + e.getMessage());
@@ -153,14 +152,15 @@ The **`crx:replicate`** privilege is required for the service user to replicate 
 
 CQ `Replicator` code is supported and stays as it is. Move it to `Distributor` only when the user asks for that; the action-type mapping below covers that case.
 
-**For `org.apache.sling.replication.agent.api.ReplicationAgent`:**
+**For `org.apache.sling.replication.agent.ReplicationAgent`:**
 
 ```java
 // BEFORE
 @Reference
 private ReplicationAgent agent;
 
-ReplicationResult result = agent.replicate(resolver, ReplicationActionType.ADD, path);
+ReplicationResponse result = agent.execute(resolver,
+        new ReplicationRequest(ReplicationActionType.ADD, new String[] { path }));
 if (result.isSuccessful()) { /* ... */ }
 
 // AFTER
@@ -175,14 +175,11 @@ if (response.isSuccessful()) { /* ... */ }
 
 **`ReplicationActionType` → `DistributionRequestType` mapping:**
 
-| Legacy `ReplicationActionType` | `DistributionRequestType` |
-|--------------------------------|---------------------------|
-| `ACTIVATE` | `ADD` |
-| `DEACTIVATE` | `DELETE` |
-| `ADD` | `ADD` |
-| `DELETE` | `DELETE` |
-| `INTERNAL_POLL` | No equivalent — drop (CS does not expose poll-style replication) |
-| `TEST` | No equivalent — drop |
+| Sling `ReplicationActionType` | CQ `ReplicationActionType` | `DistributionRequestType` |
+|-------------------------------|----------------------------|---------------------------|
+| `ADD` | `ACTIVATE` | `ADD` |
+| `DELETE` | `DEACTIVATE`, `DELETE` | `DELETE` |
+| `POLL` | `INTERNAL_POLL`, `REVERSE`, `TEST` | No equivalent — drop (CS does not expose poll-style or reverse replication) |
 
 **`SimpleDistributionRequest` constructor:**
 
@@ -230,12 +227,11 @@ Treating "no matching agent" as a warning rather than an info-level log in a pub
 
 **Remove (Sling Replication Agent):**
 ```java
-import org.apache.sling.replication.agent.api.ReplicationAgent;
-import org.apache.sling.replication.agent.api.ReplicationAgentConfiguration;
-import org.apache.sling.replication.agent.api.ReplicationAgentException;
-import org.apache.sling.replication.agent.api.ReplicationResult;
-import org.apache.sling.replication.agent.api.ReplicationActionType;
-import org.apache.sling.replication.agent.impl.SimpleReplicationAgent;
+import org.apache.sling.replication.agent.ReplicationAgent;
+import org.apache.sling.replication.agent.ReplicationAgentException;
+import org.apache.sling.replication.communication.ReplicationActionType;
+import org.apache.sling.replication.communication.ReplicationRequest;
+import org.apache.sling.replication.communication.ReplicationResponse;
 ```
 
 **Remove (SCR → DS):**
@@ -582,7 +578,7 @@ public void replicate(String path) {
 | `LoginException: Unable to retrieve the service resource resolver` | the exception name verbatim | Service user not provisioned via Repoinit, OR `ServiceUserMapperImpl.amended-*.cfg.json` missing/misnamed, OR bundle symbolic name in the mapping doesn't match the bundle owning the distribution caller |
 | `DistributionResponse.getState() == DROPPED` with "not authorized" message | `state=DROPPED` and `not authorized` in `getMessage()` | Service user lacks `crx:replicate` — extend Repoinit ACL to add `crx:replicate` on the distributed paths |
 | `DistributionResponse.getState() == DROPPED` with "no matching agent" | `agent not found` or `no matching agent` | First argument to `distribute(...)` is a legacy/custom agent name not present on AEMaaCS — use `"publish"` or `"preview"` |
-| Distribution call returns successful but content never appears on publish | none synchronously — in the Distribution UI (`Tools > Deployment > Distribution`), open the specific agent (`publish` or `preview`), then check its two queues on the **Status** tab and per-item delivery errors on **Logs** | Distribution is asynchronous; the response means **queued**, not delivered. The agent has two queues with different guarantees: `persisted` (the change is durably stored on the publish tier) and `fully published` (the change is live on all publish pods and the Dispatcher cache is cleared). Pending items in either queue mean that guarantee is not met yet — open the queue to see the failure reason. If the agent's overall status shows `blocked` or `paused`, distribution is halted for that agent regardless of individual item state |
+| Distribution call returns successful but content never appears on publish | none synchronously — in the Distribution UI (`Tools > Deployment > Distribution`), open the specific agent (`publish` or `preview`), then check its two queues on the **Status** tab and per-item delivery errors on **Logs** | Distribution is asynchronous; the response means **queued**, not delivered. For the `publish` agent, the two queues carry different guarantees: `persisted` (the change is durably stored on the publish tier) and `fully published` (the change is live on all publish pods and the Dispatcher cache is cleared); pending items in either queue mean that guarantee is not met yet — open the queue to see the failure reason. The `preview` agent routes only to the Preview tier: for a preview-only request, read that agent's logs and verify the content on Preview. If the agent's overall status shows `blocked` or `paused`, distribution is halted for that agent regardless of individual item state |
 | Same path queued N times in quick succession | repeating `Distribution queued for path: …` entries | Trigger fires on every author cluster pod — add idempotency check or leader-only guard. The log noise indicates a real coordination bug even if the final delivered outcome looks correct |
 | `ClassNotFoundException: org.apache.sling.replication.agent.*` at runtime | the exception name verbatim | The Sling Replication Agent API is not in the CS SDK — code wasn't fully migrated; complete the P1 + P2 steps |
 

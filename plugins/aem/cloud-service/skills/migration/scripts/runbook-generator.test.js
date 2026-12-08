@@ -1136,6 +1136,44 @@ test('runbook lui is filtered to dialog sub-types when sourced from BPA', async 
   assert.strictEqual(result.gathered.sourceByPattern.lui, 'csv');
 });
 
+function replicationSection(markdown) {
+  return markdown.split('## Replication (`replication`)')[1].split('\n---')[0];
+}
+
+test('runbook treats BPA-only replication agent rows as a configuration review, not a code migration', async () => {
+  const root = mkworkspace();
+  const csv = path.join(root, 'bpa.csv');
+  fs.writeFileSync(csv, 'code,type,subtype,importance,identifier,message,context\n' +
+    'REP,replication.agent,reverse.replication,MAJOR,agent-1,Reverse replication agent,ctx\n', 'utf8');
+  const stub = writeAnalyzeStub(root, `#!/usr/bin/env bash\necho '{"findings":[],"warnings":[]}'\n`);
+  await generateRunbook({
+    workspaceRoot: root, bpaFilePath: csv, collectionsDir: path.join(root, 'uc'), analyzeScript: stub,
+    outputPath: path.join(root, 'rb.md'), cachePath: path.join(root, 'rb.json'),
+  });
+  const section = replicationSection(fs.readFileSync(path.join(root, 'rb.md'), 'utf8'));
+  assert.match(section, /Enabled replication agent configurations reported by BPA/);
+  assert.match(section, /Do not apply a code pattern/);
+  assert.doesNotMatch(section, /Sling Replication Agent API/);
+  assert.doesNotMatch(section, /Use the migration skill: \*\*replication\*\*/);
+});
+
+test('runbook keeps the code-migration text when the analyzer also found Sling Replication imports', async () => {
+  const root = mkworkspace();
+  const csv = path.join(root, 'bpa.csv');
+  fs.writeFileSync(csv, 'code,type,subtype,importance,identifier,message,context\n' +
+    'REP,replication.agent,forward.replication,MAJOR,agent-1,Forward replication agent,ctx\n', 'utf8');
+  const payload = { findings: [{ pattern: 'replication', file: 'core/LegacyTrigger.java', line: 3, snippet: 'public class LegacyTrigger' }], warnings: [] };
+  const stub = writeAnalyzeStub(root, `#!/usr/bin/env bash\ncat <<'JSON'\n${JSON.stringify(payload)}\nJSON\n`);
+  await generateRunbook({
+    workspaceRoot: root, bpaFilePath: csv, collectionsDir: path.join(root, 'uc'), analyzeScript: stub,
+    outputPath: path.join(root, 'rb.md'), cachePath: path.join(root, 'rb.json'),
+  });
+  const section = replicationSection(fs.readFileSync(path.join(root, 'rb.md'), 'utf8'));
+  assert.match(section, /Sling Replication Agent API/);
+  assert.match(section, /Enabled replication agent configurations reported by BPA/);
+  assert.match(section, /Use the migration skill: \*\*replication\*\*/);
+});
+
 // ── URC: BPA report mapping ─────────────────────────────────────────────────
 
 test('getBpaFindings resolves the urc pattern from a BPA CSV, excluding count rows', async () => {

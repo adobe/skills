@@ -169,6 +169,9 @@ const PATTERN_META = {
     // When no CSV is present, the analyzer detects Sling Replication Agent usage from source.
     bpaSlugs: ['replication'],
     description: 'Usage of the Sling Replication Agent API (`org.apache.sling.replication.*`), which the Cloud Service SDK does not provide. Migrate to the CQ `Replicator` or the Sling Distribution API (`Distributor`); CQ `Replicator` code is supported and stays.',
+    // BPA REP rows report enabled replication agent configurations, not Java imports.
+    bpaDescription: 'Enabled replication agent configurations reported by BPA (`REP`). Cloud Service distributes content through its predefined `publish` and `preview` agents and configures Dispatcher flush automatically; reverse replication is not supported. Review each agent: drop what the standard agents replace and move code or workflows that depend on a custom agent to the supported agents. This is a configuration review, not a code pattern.',
+    bpaSamplePrompt: 'Review the replication agent configurations BPA reported (REP) against the Cloud Service predefined `publish` and `preview` agents. Do not apply a code pattern.',
     promptPattern: 'replication',
   },
   'admin-resource-resolver': {
@@ -859,7 +862,17 @@ function renderRunbook(gathered, ctx = {}) {
     lines.push('');
     lines.push(`**Severity:** ${meta.severity} | **Findings:** ${actCount}${infoCount > 0 ? ` (+${infoCount} informational)` : ''} | **Detected via:** ${sourceLabel(sourceByPattern[p])}`);
     lines.push('');
-    lines.push(meta.description);
+    const src = String(sourceByPattern[p] || '');
+    const bpaOnly = !!meta.bpaDescription && src !== '' && !src.split('+').includes('analyzer');
+    if (bpaOnly) {
+      lines.push(meta.bpaDescription);
+    } else {
+      lines.push(meta.description);
+      if (meta.bpaDescription && src.includes('+analyzer')) {
+        lines.push('');
+        lines.push(meta.bpaDescription);
+      }
+    }
     lines.push('');
     if (meta.reportOnly) {
       lines.push(`> 🧾 **Report only — third-party, customer-owned.** The migration skill never upgrades or changes it. Share this list with the customer and plan the upgrade and any rework as custom development; see \`${meta.reference}\`.`);
@@ -885,7 +898,7 @@ function renderRunbook(gathered, ctx = {}) {
     lines.push('### Sample prompt');
     lines.push('');
     lines.push('```');
-    lines.push(samplePrompt(p, ctx));
+    lines.push(bpaOnly && meta.bpaSamplePrompt ? meta.bpaSamplePrompt : samplePrompt(p, ctx));
     lines.push('```');
     lines.push('');
     lines.push('---');

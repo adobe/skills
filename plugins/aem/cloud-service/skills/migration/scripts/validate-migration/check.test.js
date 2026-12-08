@@ -113,7 +113,7 @@ test('replication contract accepts a bundle that keeps the supported CQ Replicat
 });
 
 for (const [manifest, evidence] of [
-  ['Import-Package: com.day.cq.replication,org.apache.sling.replication.agent.api\n', /org\.apache\.sling\.replication/],
+  ['Import-Package: com.day.cq.replication,org.apache.sling.replication.agent\n', /org\.apache\.sling\.replication/],
   ['Import-Package: org.osgi.framework\n', /no supported publishing API/],
 ]) {
   test(`replication contract rejects ${manifest.trim()}`, (context) => {
