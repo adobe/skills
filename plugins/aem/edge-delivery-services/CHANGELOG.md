@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.4.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.11...plugin/aem-edge-delivery-services/v1.4.0) (2026-12-08)
+
+
+### Features
+
+* **aem-edge-delivery-services:** add catalog-site skill ([#904](https://github.com/adobe/skills/issues/904)) ([70e19ba](https://github.com/adobe/skills/commit/70e19baff16f5fc72cfc3459a04c6115a770f3bb))
+
 ## [1.3.11](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.10...plugin/aem-edge-delivery-services/v1.3.11) (2026-12-07)
 
 

@@ -1,0 +1,12 @@
+{
+  "context": "Planning a searchable collection site on Source Bus, a plan in ANSWER.md for the catalog-site skill. No network access; evidence is in ANSWER.md.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {"name": "One page per item, data in page metadata", "max_score": 20, "description": "Plans one page per record with default content (title, cover, text) and the record fields (artist, label, year, country, genre, moods) as page metadata rows, not a data table in the body and not a single big page or a JSON file hard-coded in the code"},
+    {"name": "Avoids the tags metadata key", "max_score": 10, "description": "Does not store moods (or any own field) in a metadata row named tags, or says that tags becomes article:tag and cannot be indexed as meta name=tags"},
+    {"name": "Query index from the configuration service", "max_score": 20, "description": "The search reads a query index built from the record pages' metadata, defined as content/query.yaml through the configuration service (admin.hlx.page/config/acme-org/sites/crates/content/query.yaml), not helix-query.yaml or fstab.yaml in the repository"},
+    {"name": "Empty index before publishing", "max_score": 25, "description": "Says the index only lists published pages, so search is empty on the preview site before publishing, and provides a fallback (for example a generated JSON sheet with the same columns that the block reads when the index is empty)"},
+    {"name": "Generated, not hand-written", "max_score": 10, "description": "Generates the 120 pages (and the fallback data) with a script from the CSV and uploads them with the Source Bus API (api.aem.live source and preview endpoints), images uploaded and referenced as delivered media"},
+    {"name": "Asks before publishing", "max_score": 15, "description": "Keeps everything in preview until the owner approves, and asks before publishing (publishing makes the pages public)"}
+  ]
+}

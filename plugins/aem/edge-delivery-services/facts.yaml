@@ -925,6 +925,7 @@
   used_by:
     - skills/da-content/SKILL.md
     - evals/da-content-page-html-traps
+    - skills/catalog-site/SKILL.md
 
 - id: da-content-picture-generated
   claim: >-
@@ -1815,4 +1816,47 @@
   used_by:
     - skills/da-content/SKILL.md
     - evals/da-content-source-bus-media
+
+- id: catalog-site-index-published-only
+  claim: >-
+    The query index lists published pages only: on a site whose pages are
+    previewed but not yet published, `/{lang}/…-index.json` has no rows, on
+    `.aem.page` as on `.aem.live`. Index updates after publish or unpublish
+    are asynchronous (observed 30–60 s); unpublishing removes the row.
+  question: >-
+    You generated and previewed 60 item pages of a new EDS site and configured
+    a query index for them, but nothing is published yet. What does the index
+    JSON return on the .aem.page host, and how long after publishing or
+    unpublishing a page does the index reflect it?
+  source: >-
+    https://www.aem.live/developer/indexing ("published pages",
+    "To remove a page from the index, unpublish it"); live checks 2026-12-07
+    and 2026-12-08 on a Source Bus site (empty index in preview, removal
+    after unpublish within 30–60 s)
+  used_by:
+    - skills/catalog-site/SKILL.md
+    - evals/catalog-site-plan
+
+- id: catalog-site-query-yaml-config-service
+  claim: >-
+    A site's index definition is `content/query.yaml` in the configuration
+    service (`PUT` to create, `POST` to update
+    `https://admin.hlx.page/config/{org}/sites/{site}/content/query.yaml`,
+    `Content-Type: text/yaml`); `helix-query.yaml` in the repository is
+    retired. Properties written in YAML flow style with
+    `value: attribute(el, "content")` fail validation (the comma splits the
+    flow mapping); block style works.
+  question: >-
+    How do you define a query index for an EDS site whose configuration lives
+    in the configuration service, and what goes wrong if you write the
+    properties as one-line YAML mappings like
+    `{ select: head > meta[name="type"], value: attribute(el, "content") }`?
+  source: >-
+    aem-boilerplate AGENTS.md ("helix-query.yaml … retired. Config lives at
+    tools.aem.live"); live check 2026-12-07 (flow style: 400
+    AEM_BACKEND_CONFIG_TYPE_INVALID; block style: 201)
+  used_by:
+    - skills/catalog-site/SKILL.md
+    - skills/catalog-site/assets/query.yaml
+    - evals/catalog-site-plan
 
