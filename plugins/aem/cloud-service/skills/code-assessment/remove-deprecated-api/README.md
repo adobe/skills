@@ -23,7 +23,7 @@ on subsequent runs after their removal date passes.
 
 ```
 remove-deprecated-api/
-├── SKILL.md             ← skill entry point and description
+├── guide.md             ← pattern guide (linked from ../SKILL.md)
 ├── README.md            ← this file
 ├── recipe.md            ← step-by-step execution procedure
 └── scripts/

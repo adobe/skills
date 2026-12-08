@@ -111,8 +111,7 @@ assert_absent  "clean file not flagged"    "$OUT" 'Clean.java'
 
 Name the guide `guide.md`, not `SKILL.md`: clients load only the folders directly under
 `skills/`, so a `SKILL.md` one level deeper is never loaded as a skill, and CI fails a pull request
-that adds one (orphaned skill). The parent skill links the guide from Manual Pattern Hints. Patterns
-added before this rule keep `<slug>/SKILL.md`; rename one to `guide.md` when you change it.
+that adds one (orphaned skill). The parent skill links the guide from Manual Pattern Hints.
 
 Author from [`_template.md`](_template.md):
 
@@ -130,7 +129,7 @@ bash plugins/aem/cloud-service/test/code-assessment/run-tests.sh   # your block 
 npm run validate                         # exit 0
 ```
 
-`[wiring]` confirms detector ↔ `<slug>/guide.md` (or a legacy `<slug>/SKILL.md`) ↔ `ready`+`analyzer` catalog row are all in sync.
+`[wiring]` confirms detector ↔ `<slug>/guide.md` ↔ `ready`+`analyzer` catalog row are all in sync.
 
 ## The wiring invariant
 
