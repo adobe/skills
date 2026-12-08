@@ -1860,3 +1860,24 @@
     - skills/catalog-site/assets/query.yaml
     - evals/catalog-site-plan
 
+- id: create-site-da-mcp-source-bus
+  claim: >-
+    The hosted DA MCP (https://mcp.adobeaemcloud.com/adobe/mcp/da, adobe-rnd/da-mcp)
+    detects whether a site's content is in DA (admin.da.live) or Source Bus
+    (api.aem.live) and serves both through the same tools
+    (da_create_source, da_update_source, da_preview_content,
+    da_publish_content, da_upload_media…). The MCP client signs in with OAuth;
+    the agent handles no token.
+  question: >-
+    You are creating a new Edge Delivery site whose content will be in Source Bus
+    (api.aem.live). Is there an MCP server that can write and preview its first
+    pages without you obtaining an IMS token, and does it support Source Bus or
+    only DA?
+  source: >-
+    https://docs.da.live/about/early-access/da-mcp (hosted URL, OAuth);
+    github.com/adobe-rnd/da-mcp src/admin/detect.ts and src/aem-admin/client.ts
+    (api.aem.live backend); live check 2026-12-08 on a Source Bus site
+    (list, get, create, preview, upload media, delete through the hosted MCP)
+  used_by:
+    - skills/create-site/SKILL.md
+

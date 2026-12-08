@@ -48,7 +48,7 @@ To change it (admin or site config permission needed): `POST https://admin.hlx.p
 
 ## Step 5: Seed the content
 
-Get a token with **da-auth** for the chosen API. Create `nav`, `footer` and `index` pages with **da-content**, which has the write call and HTML rules for each store (DA and Source Bus differ). The homepage needs an `<h1>`.
+If the hosted DA MCP (`https://mcp.adobeaemcloud.com/adobe/mcp/da`) is connected, use its tools (`da_create_source`, `da_preview_content`): they work for DA and Source Bus sites and need no token. Otherwise get a token with **da-auth**. Either way, create `nav`, `footer` and `index` pages following **da-content**, which has the write call and HTML rules for each store (DA and Source Bus differ). The homepage needs an `<h1>`.
 
 `aem content` only talks to DA: for a Source Bus site write pages through the API.
 
