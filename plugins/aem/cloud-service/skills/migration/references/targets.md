@@ -1,6 +1,6 @@
 # Step 3: the targets of a pattern session
 
-Paths that start with `scripts/` are relative to the migration skill directory, the folder of `SKILL.md`. `{code-assessment}` is `skills/aem/cloud-service/skills/code-assessment/`.
+Paths that start with `scripts/` are relative to the migration skill directory, the folder of `SKILL.md`. `{code-assessment}` is `../code-assessment/`, from the same directory.
 
 
 **Check for a cached runbook first.** If `./migration-runbook.json` (or the path passed to
