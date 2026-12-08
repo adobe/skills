@@ -142,8 +142,8 @@ the extraction, do not reconstruct the table from per-row fields. Two distinct t
 their rows into one table:
 
 - **`list_interfaces`** (definitions): columns **Name / Description / Author / Published date /
-  Workflow ID**, matching bulk-creation's "Interfaces" card exactly (FFENT-17750 added author +
-  publish date to that card). `Published date` is an absolute ordinal date ("20th August 2026"),
+  Workflow ID**, matching bulk-creation's "Interfaces" card exactly.
+  `Published date` is an absolute ordinal date ("20th August 2026"),
   not relative time. No own/org split like `list_all_workflows` — every org member's interfaces
   are visible in one flat list (the backend has no such scope concept for this endpoint).
   `descriptionDisplay`/`authorDisplay` are "—" only when that field is genuinely unavailable (no
@@ -895,7 +895,7 @@ auto-corrected; the graph is rejected as-is.
   it would regress runnable submits.
 - **Fan-in ports take several connections — but never the same one twice.** A port whose catalog
   entry declares `allowMultiple` (`write-files.inputs`, `workfront-push-assets.media`, and
-  `collect.items` as of FFENT-16998) is exempt from `MULTIPLE_CONNECTIONS_TO_PORT` — joining
+  `collect.items`) is exempt from `MULTIPLE_CONNECTIONS_TO_PORT` — joining
   separate branches into it is the intended shape. What stays blocked is the *same* upstream
   `(source, sourcePort)` pair connected to that port more than once: `DUPLICATE_CONNECTIONS_TO_PORT`.
   The runtime clones one output **per connection**, so a duplicate silently doubles every item
@@ -1043,7 +1043,7 @@ disambiguate before acting:
    coverage check in [`featured-and-templates.md`](featured-and-templates.md).)
 3. **Renamed asset.** An upstream processing node (crop, lightroom, remove-background) renamed the
    asset (e.g. `jacket.png` → `jacket_1678_1679.png`) while the CSV still references the original name.
-   **Fix:** check whether `csvFanout`'s `sourceName` fallback is wired (FFENT-17217). If the workflow
+   **Fix:** check whether `csvFanout`'s `sourceName` fallback is wired. If the workflow
    predates that fix, add a `modify-file-attributes` node to rename processed assets back to their
    original basename, or update the CSV to match the processed filenames. (Also confirm each
    `input-images` entry carries `name` = the clean CSV filename — a missing `name` produces a

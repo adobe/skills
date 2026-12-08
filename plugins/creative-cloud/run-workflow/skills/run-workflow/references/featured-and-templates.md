@@ -123,7 +123,7 @@ image column (some rows name a file, some are blank) is valid: compose returns a
 render without that image (InDesign: empty field; Photoshop: the template's placeholder smart
 object stays; MOGRT: the `.mogrt` default). An image node between parse-data and the merge (e.g.
 `remove-background`, crop, upscale) is skipped for the blank rows rather than failing.
-For a multi-template CSV with a `Template` (Template Match) column (FFENT-20222), column fill is
+For a multi-template CSV with a `Template` (Template Match) column, column fill is
 evaluated **per template**: an image column may be filled only for the rows routed to templates that
 bind that tag and left blank for the others — fill is read within each template's routed rows,
 not across the whole CSV (a blank `Template` cell routes to every template).

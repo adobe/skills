@@ -356,14 +356,13 @@ order — post the outputs, then make a single combined offer. Never split the o
   use `session_id` for unsaved compositions as before. Existing `name`, `description` and
   `output_folder_id` overrides still apply. Read/asset/validation/publish failures stop publication;
   never fall back to a cached session or published snapshot. Show both returned curl commands.
-- **Publish target semantics (R8)** — default/`as_capsule: false` publishes **API only**.
+- **Publish target semantics** — default/`as_capsule: false` publishes **API only**.
   `publish_workflow({ workflow_id: W, as_capsule: true })` publishes **Capsule and API**:
   the unified preset path sets `sourceWorkflowId=W`, publishes the latest source API version
   even if an older API already exists, then attaches the capsule to that same W/version.
   Preserve an existing authored capsule view; otherwise use the full saved canvas. Neither
   option executes a job. Save an unsaved graph first for capsules; do not substitute the
-  legacy/global `create_preset` tool. W is the canonical workflow ID, not a tracking/run/ACP ID;
-  the ticket's `target_workflow_id` pseudocode means this tool's `workflow_id`.
+  legacy/global `create_preset` tool. W is the canonical workflow ID, not a tracking/run/ACP ID.
   Success requires a unified `version` and exact `publishTargets` (`api`, or `api` + `interface`).
   Show both complete API curl commands in either mode. A partial failure may leave a legacy
   copy/API; reconcile the same W, never retry as a new identity. Storage accounts, containers
@@ -429,7 +428,7 @@ order — post the outputs, then make a single combined offer. Never split the o
   Target updates fail closed on unreadable/missing/ambiguous ownership or ACP identity; only a unified
   404 permits fallback to an author-owned draft listing proving the same ACP association.
   Never replace a failed target update with a create. Builder adoption of that identity is
-  separate (FFENT-24169); until then, its first save after a workflow-ID-only open may create
+  separate; until then, its first save after a workflow-ID-only open may create
   a duplicate ACP document. Composition retains its graph/session even if saving fails.
 - **History** — `inspect_run` for a single item; `list_all_workflows` for any broad "list my
   workflows" intent; `list_workflow_history` only for filtered/date-ranged own-workflow queries.
