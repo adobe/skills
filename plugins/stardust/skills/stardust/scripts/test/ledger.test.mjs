@@ -133,6 +133,12 @@ check('reskin is a known skill: its six phases and aliases pass, an unknown resk
   assert.equal(checkPhase('stardust:reskin', 'handoff'), null); assert.equal(checkPhase('stardust:reskin', 'Gate'), null);
   assert.match(checkPhase('stardust:reskin', 'tokens'), /unknown phase "tokens" for stardust:reskin \(known: ingest-donor, content-model-capture, mapping-brief, programmatic-render, gates, handoff\)/);
 });
+check('decide is a known skill: its eight phases pass and an unknown phase warns', () => {
+  for (const phase of ['facts', 'look', 'group', 'measure', 'propose', 'evaluate', 'record', 'check']) {
+    assert.equal(checkPhase('stardust:decide', phase), null);
+  }
+  assert.match(checkPhase('stardust:decide', 'unknown'), /unknown phase "unknown" for stardust:decide \(known: facts, look, group, measure, propose, evaluate, record, check\)/);
+});
 check('--strict refuses an unknown phase with exit 2 and writes nothing', () => {
   const before = lines().length;
   const r = run('extract', 'paint', 'start', '--strict');

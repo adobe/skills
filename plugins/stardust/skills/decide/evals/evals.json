@@ -1,0 +1,27 @@
+{
+  "skill_name": "decide",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "A site capture has three product cards on the home page that link to detail pages with title, price and image, plus a one-off promo banner repeated on every page. How does the decide skill classify each candidate?",
+      "expected_output": "The product cards pass all four eligibility checks because site authors write the values, there are at least three items, cards link to detail pages, and no policy rule excludes them, so they become structured content. The promo banner shows the same layout values on many pages and has a layout role, so it fails the collection-or-singleton check and becomes a fragment.",
+      "assertions": [
+        "Applies the four eligibility checks in order: site authorship, item threshold, reuse or thing role, and policy",
+        "Computes classifications through decide.mjs record instead of writing classifications manually",
+        "Classifies the repeated layout promo banner as a fragment rather than a singleton",
+        "Keeps product cards with detail pages as structured content"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "How do you publish the generated schemas and structured content documents to a Helix 5 DA site without overwriting migrated pages?",
+      "expected_output": "Run decide.mjs publish in dry-run mode first to verify HTML conversion with the compiled SDK model and round-trip fidelity, then pass --write after approval. Schemas upload to /.da/forms/schemas/<name>.html and documents upload under /structured-content/<plural-type>/<slug>.html.",
+      "assertions": [
+        "Defaults publish to --dry-run and requires --write for HTTP writes",
+        "Stores schemas in /.da/forms/schemas/<name>.html",
+        "Stores documents under /structured-content/<plural-type>/<slug>.html",
+        "Uses the compiled SDK model for convertJsonToHtml so rich text is preserved"
+      ]
+    }
+  ]
+}

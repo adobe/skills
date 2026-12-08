@@ -1,0 +1,124 @@
+# Stage 5: Propose
+
+Review all measured candidates side by side and answer five structured questions for each candidate. Write the result to `stardust/decide/proposal.json`. Do not write a classification.
+
+## Inputs
+
+- `stardust/decide/facts.json`
+- `stardust/decide/looks.json`
+- `stardust/decide/measures.json` (counts, fill rates, variance, reuse flags and three samples per slot)
+
+On sites with more than 12 candidates, process batches of up to 12. Then run one merge pass to remove duplicate type names.
+
+## Required structure for every answer
+
+Every answer MUST include:
+
+- The chosen value from the allowed set
+- `evidenceIds`: Exact IDs from `facts.json` `evidence[]`
+- `alternatives`: One or more rejected options, each with `{ choice, reasonAgainst }`
+
+## Question rubrics
+
+### 1. Site authorship (`authoredOnSite`)
+
+Allowed values: `yes`, `no`, `unsure` (default: `unsure`).
+
+- Choose `yes` when site authors write the content in the CMS, even if a headless CMS loads it at runtime.
+- Choose `no` when another system supplies the values (live inventory, third-party reviews, embedded widgets, text that changes between reads).
+- Choose `unsure` when runtime evidence is absent and the origin is unclear.
+- Record field-level exceptions in `fieldChecks[]` when one field of an authored type comes from an external system.
+
+### 2. Content role (`contentRole`)
+
+Allowed values: `thing`, `layout`, `navigation`, `unsure` (default: `unsure`).
+
+- Choose `thing` when each item describes a concrete domain record (article, event, product, publication, recipe, office location, business hours).
+- Choose `layout` when units are visual page composition (hero banner, call-to-action strip, feature grid with headline, text, image and button).
+- Choose `navigation` when units only route visitors to other pages.
+- Choose `unsure` when evidence is mixed.
+
+### 3. Policy exclusion (`policyExclusion`)
+
+Allowed values: `none`, `personal-profile`, `user-comments-or-reviews`, `legal-text`, `site-rule`, `unsure` (default: `unsure`).
+
+- Built-in policy always excludes staff or personal profiles (`personal-profile`), user comments or reviews (`user-comments-or-reviews`) and legal notices (`legal-text`).
+- Choose `none` when no built-in policy or site rule applies.
+- Record field-level exclusions in `fieldChecks[]` when one field contains personal contact details on an otherwise allowed type.
+
+### 4. Type naming (`typeNaming`)
+
+Provide `singular`, `plural`, `title` and `schemaOrgType` (for example `Event`, `Article`, `Product`).
+
+- Use the vocabulary of the site from `looks.json` `domainTerms`.
+- Use singular kebab-case that matches `/^[A-Za-z][A-Za-z0-9-]*$/`.
+- Do not use generic names such as `item`, `card`, `section`, `block`, `entry` or `main7`.
+- Do not reuse a type name across two candidates.
+
+### 5. Field mapping (`fields[]`)
+
+For each slot of a candidate that can become structured content, specify `slotId`, `key`, `title`, `kind`, `required`, `evidenceIds` and `alternatives`.
+
+- Promote only slots whose values change across items. Skip static labels such as a repeated "Read more" button.
+- Set `required: true` only when measured `fillRate` is `1`.
+- Use `kind: "enum"` only when a site filter or page shows the full closed list, and include `enumValues` plus `enumEvidence: { source, evidenceId }`. Otherwise keep `kind: "string"`.
+- Use `kind: "body-sections"` when media appear between paragraphs.
+- Use `kind: "relation-name"` with `relationTarget` for values that name another item (for example an author). Do not create cross-document references.
+- Use `kind: "string-list"` for multi-value tag, topic or author slots. Add `enumValues` and `enumEvidence` only when a page or filter shows the full closed list.
+- Use `kind: "object-list"` with `itemFields` for repeated nested groups. `decide.mjs record` splits lists with more than 8 multi-field entries into their own type.
+
+## Output schema (`stardust/decide/proposal.json`)
+
+```json
+{
+  "_provenance": {
+    "writtenBy": "stardust:decide",
+    "writtenAt": "2026-12-08T10:15:00Z",
+    "stage": "propose",
+    "readArtifacts": ["stardust/decide/facts.json", "stardust/decide/measures.json"],
+    "synthesizedInputs": []
+  },
+  "candidates": [
+    {
+      "candidateId": "cand-events",
+      "answers": {
+        "authoredOnSite": {
+          "value": "yes",
+          "evidenceIds": ["ev-run-1", "ev-str-1"],
+          "alternatives": [{ "choice": "no", "reasonAgainst": "All values appear in server HTML." }]
+        },
+        "contentRole": {
+          "value": "thing",
+          "evidenceIds": ["ev-str-1", "ev-sem-2"],
+          "alternatives": [{ "choice": "layout", "reasonAgainst": "Items carry dates, descriptions and detail pages." }]
+        },
+        "policyExclusion": {
+          "value": "none",
+          "evidenceIds": ["ev-sem-2"],
+          "alternatives": [{ "choice": "personal-profile", "reasonAgainst": "Items describe public workshops." }]
+        },
+        "typeNaming": {
+          "singular": "event",
+          "plural": "events",
+          "title": "Event",
+          "schemaOrgType": "Event",
+          "evidenceIds": ["ev-sem-2"],
+          "alternatives": [{ "choice": "workshop", "reasonAgainst": "Site navigation labels the section Events." }]
+        }
+      },
+      "fieldChecks": [],
+      "fields": [
+        {
+          "slotId": "heading",
+          "key": "title",
+          "title": "Title",
+          "kind": "string",
+          "required": true,
+          "evidenceIds": ["ev-str-1"],
+          "alternatives": [{ "choice": "long-text", "reasonAgainst": "Single short heading line." }]
+        }
+      ]
+    }
+  ]
+}
+```
