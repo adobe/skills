@@ -1781,3 +1781,38 @@
   source: https://www.aem.live/docs/sidekick-library
   used_by:
     - skills/aem-block-library/SKILL.md
+
+- id: da-content-source-bus-media-upload
+  claim: >-
+    On a Source Bus site, an image uploaded with PUT
+    api.aem.live/{org}/sites/{site}/source/media/<path>.jpg (raw bytes,
+    Content-Type image/jpeg) and previewed is served at
+    /media/<path>.jpg as a 301 to /media/<dir>/media_<hash>.jpg. A page
+    whose <img> uses the absolute hashed URL delivers a responsive <picture>;
+    the unhashed /media/<path>.jpg delivers a plain <img>. File names
+    starting with "_" are refused with 400.
+  question: >-
+    On an Edge Delivery site whose content is in Source Bus (api.aem.live),
+    how do you upload a local JPG and reference it from a page so it is
+    delivered as a responsive image? Which file names are refused?
+  source: "Live check 2026-12-07 on a Source Bus site (upload, preview, 301 Location, delivered markup)"
+  used_by:
+    - skills/da-content/references/media.md
+    - evals/da-content-source-bus-media
+
+- id: da-content-source-bus-sheets
+  claim: >-
+    Source Bus stores JSON sheets: PUT api.aem.live/{org}/sites/{site}/source/{path}.json
+    with Content-Type application/json and a sheet body ({"data": [...],
+    ":type": "sheet"}), then preview and publish {path}.json, serves it at
+    /{path}.json. redirects.json with Source and Destination columns
+    works this way.
+  question: >-
+    How do you create a spreadsheet-style JSON file (data or redirects) on an
+    Edge Delivery site whose content is in Source Bus, without a spreadsheet
+    editor?
+  source: "Live check 2026-12-07 on a Source Bus site (data sheet and redirects.json, preview and live)"
+  used_by:
+    - skills/da-content/SKILL.md
+    - evals/da-content-source-bus-media
+

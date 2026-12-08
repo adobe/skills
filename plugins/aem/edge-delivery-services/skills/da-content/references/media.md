@@ -52,3 +52,23 @@ every referenced SVG before previewing.
 
 Sources are never upscaled; upload at the largest size you need (about
 2000 px wide, 2400 for a retina 1200 px hero).
+
+## Source Bus (api.aem.live)
+
+**Checked** 2026-12-07 on a Source Bus site. Calls use the **da-auth** Bearer
+token; `{base}` is `https://api.aem.live/{org}/sites/{site}`.
+
+1. Upload: `PUT {base}/source/media/<path>.jpg` with `Content-Type: image/jpeg`
+   and the raw bytes (not a multipart form).
+2. Preview it: `POST {base}/preview/media/<path>.jpg`.
+3. `https://main--{site}--{org}.aem.page/media/<path>.jpg` now answers `301`
+   to `/media/<dir>/media_<hash>.jpg`. Read that `Location` without following
+   it.
+4. Reference the absolute hashed URL in the page:
+   `https://main--{site}--{org}.aem.page/media/<dir>/media_<hash>.jpg`.
+   It delivers as a responsive `<picture>`. Referencing the unhashed
+   `/media/<path>.jpg` delivers a plain `<img>` without variants.
+
+A file name starting with `_` is refused (`PUT` returns 400, empty body).
+An image already on a public URL needs no upload: `POST` the page and it is
+interned (see `../SKILL.md`).
