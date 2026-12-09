@@ -1,13 +1,13 @@
 ---
 name: decide
-description: Detect structured content on a captured website through an eight-stage workflow, write SDK-valid native JSON schemas and documents, record each decision with evidence, and verify outputs with self-checks. Use when migrating a Stardust capture to DA structured content or when the user invokes decide.
+description: Detect structured content on a captured website, write SDK-valid native JSON schemas and documents, record each decision with evidence, and verify outputs and site-view integration. Use when migrating a Stardust capture to DA structured content or when the user invokes decide.
 license: Apache-2.0
 compatibility: Requires Node 22+. Optional live probing requires Playwright via browser.mjs. Schema validation and Helix 5 publishing require @adobe/da-sc-sdk in the target project.
 ---
 
 # decide
 
-Classify captured website content through an eight-stage workflow driven by a pluggable `DecisionProfile` (default `structured-content`). Write one native JSON schema for each content type and one JSON document for each item.
+Classify captured website content through a staged workflow driven by a pluggable `DecisionProfile` (default `structured-content`). Write one native JSON schema for each content type and one JSON document for each item.
 
 ## Boundaries and rules
 
@@ -28,6 +28,7 @@ Classify captured website content through an eight-stage workflow driven by a pl
 6. `evaluate`: Read `reference/stage-evaluate.md`. Run an evaluator in a fresh context without the lead rationale and write round-by-round results to `stardust/decide/evaluation.json`. Allow at most two rework rounds for each rejected answer.
 7. `record`: Run `node stardust/scripts/decide/decide.mjs record [--profile structured-content]` to validate answers, run rules and write `decisions.json`, `schemas/`, `content/` and `manifest.json`. Allow at most three tries.
 8. `check`: Run `node stardust/scripts/decide/decide.mjs check` to compute self-checks and write the decision ledger in `stardust/decide/report.md`.
+9. `integrate` (when the user wants site views): After approved publication, read `reference/stage-integrate.md`, wire listing and detail routes to the published documents, write `views.json`, then run `decide.mjs check-views`. A publish alone is not a completed site migration.
 
 ## Publishing
 

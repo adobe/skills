@@ -28,6 +28,7 @@ describe('decide.mjs CLI router', () => {
       assert.match(result.stdout, /measure/);
       assert.match(result.stdout, /record/);
       assert.match(result.stdout, /check/);
+      assert.match(result.stdout, /check-views/);
       assert.match(result.stdout, /publish/);
       assert.match(result.stdout, /--profile/);
       assert.match(result.stdout, /--store-url/);
@@ -50,6 +51,66 @@ describe('decide.mjs CLI router', () => {
       assert.match(result.stdout, /--site/);
       assert.match(result.stdout, /--repo/);
       assert.match(result.stdout, /--host-rewrite/);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('prints check-views help without reading or writing artifacts', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'decide-views-help-'));
+    try {
+      const result = runCli(['check-views', '--help'], cwd);
+
+      assert.equal(result.status, 0);
+      assert.match(result.stdout, /Usage:.*check-views/);
+      assert.match(result.stdout, /views\.json/);
+      assert.match(result.stdout, /does not independently verify/);
+      assert.deepEqual(readdirSync(cwd), []);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('checks published view bindings and rejects a route that changes the source path', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'decide-check-views-'));
+    const decideDir = join(cwd, 'stardust', 'decide');
+    const documentDir = join(decideDir, 'content', 'event');
+    mkdirSync(documentDir, { recursive: true });
+    const writeJson = (path, value) => writeFileSync(path, JSON.stringify(value));
+    try {
+      writeJson(join(decideDir, 'facts.json'), {
+        pages: [{ slug: 'events', url: 'https://source.example/events' }],
+        units: [{ unitId: 'events:item1', pageSlug: 'events', pageUrl: 'https://source.example/events', kind: 'repeated-item' }],
+        hints: { listingSignals: [{ pageSlug: 'events' }] },
+      });
+      writeJson(join(decideDir, 'manifest.json'), {
+        schemas: [{ typeName: 'event', valid: true }],
+        documents: [{ typeName: 'event', pluralName: 'events', slug: 'spring-workshop', valid: true }],
+      });
+      writeJson(join(documentDir, 'spring-workshop.json'), { data: {} });
+      writeJson(join(documentDir, 'spring-workshop.meta.json'), { unitIds: ['events:item1'] });
+      const viewsPath = join(decideDir, 'views.json');
+      writeJson(viewsPath, {
+        _provenance: { stage: 'integrate' },
+        listings: [{
+          sourcePageSlug: 'events', sourcePageUrl: 'https://source.example/events',
+          outputUrl: 'https://preview.example/events', implementationRefs: ['scripts/events.js'],
+          items: [{ typeName: 'event', slug: 'spring-workshop', documentPath: '/structured-content/events/spring-workshop.html' }],
+          checks: { pageRendered: true, renderedItemCount: 1, linksResolve: true, evidence: ['browser check'] },
+        }],
+        details: [],
+      });
+
+      const valid = runCli(['check-views'], cwd);
+      assert.equal(valid.status, 0, valid.stderr);
+      assert.match(valid.stdout, /valid documents=1 listings=1/);
+
+      const views = JSON.parse(readFileSync(viewsPath, 'utf8'));
+      views.listings[0].outputUrl = 'https://preview.example/new-path';
+      writeJson(viewsPath, views);
+      const invalid = runCli(['check-views'], cwd);
+      assert.equal(invalid.status, 1);
+      assert.match(invalid.stderr, /preserve the source path/);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }

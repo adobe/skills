@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { SelfChecker, UsageAggregator } from '../core/self-checker.mjs';
+import { SelfChecker, UsageAggregator, ViewIntegrationChecker } from '../core/self-checker.mjs';
 
 describe('SelfChecker and UsageAggregator', () => {
   it('computes all seven answer-key-free self-checks on clean artifacts', () => {
@@ -112,5 +112,88 @@ describe('SelfChecker and UsageAggregator', () => {
     assert.equal(summary.totals.durationMs, 3600);
     assert.equal(summary.byAnswerer.lead.calls, 2);
     assert.equal(summary.byAnswerer.evaluator.costUsd, 0.03);
+  });
+});
+
+describe('ViewIntegrationChecker', () => {
+  function fixture() {
+    const facts = {
+      pages: [
+        { slug: 'events', url: 'https://source.example/events' },
+        { slug: 'spring-workshop', url: 'https://source.example/events/spring-workshop' },
+      ],
+      units: [
+        { unitId: 'events:item1', pageSlug: 'events', pageUrl: 'https://source.example/events', kind: 'repeated-item' },
+        { unitId: 'spring-workshop:detail', pageSlug: 'spring-workshop', pageUrl: 'https://source.example/events/spring-workshop', kind: 'page-detail' },
+      ],
+      hints: { listingSignals: [{ pageSlug: 'events' }] },
+    };
+    const manifest = {
+      schemas: [{ typeName: 'event', valid: true }],
+      documents: [{ typeName: 'event', pluralName: 'events', slug: 'spring-workshop', valid: true }],
+    };
+    const documentsByKey = new Map([
+      ['event/spring-workshop', { document: {}, meta: { unitIds: ['events:item1', 'spring-workshop:detail'] } }],
+    ]);
+    const views = {
+      _provenance: { stage: 'integrate' },
+      listings: [{
+        sourcePageSlug: 'events',
+        sourcePageUrl: 'https://source.example/events',
+        outputUrl: 'https://preview.example/events',
+        implementationRefs: ['scripts/events.js'],
+        items: [{
+          typeName: 'event',
+          slug: 'spring-workshop',
+          documentPath: '/structured-content/events/spring-workshop.html',
+          detailUrl: 'https://preview.example/events/spring-workshop',
+        }],
+        checks: { pageRendered: true, renderedItemCount: 1, linksResolve: true, evidence: ['browser check: listing'] },
+      }],
+      details: [{
+        typeName: 'event',
+        slug: 'spring-workshop',
+        sourcePageUrl: 'https://source.example/events/spring-workshop',
+        outputUrl: 'https://preview.example/events/spring-workshop',
+        documentPath: '/structured-content/events/spring-workshop.html',
+        implementationRefs: ['scripts/events.js'],
+        checks: { pageRendered: true, contentMatches: true, canonicalMatches: true, evidence: ['browser check: detail'] },
+      }],
+    };
+    return { facts, manifest, documentsByKey, views };
+  }
+
+  it('accepts complete listing and detail bindings for published documents', () => {
+    const result = new ViewIntegrationChecker().check(fixture());
+
+    assert.equal(result.valid, true, result.errors.join('\n'));
+    assert.equal(result.expectedListingCount, 1);
+    assert.equal(result.expectedDetailCount, 1);
+    assert.equal(result.coveredDocumentCount, 1);
+  });
+
+  it('rejects missing routes, changed paths and absent evidence', () => {
+    const input = fixture();
+    input.views.listings = [];
+    input.views.details[0].outputUrl = 'https://preview.example/new-path';
+    input.views.details[0].checks.evidence = [];
+
+    const result = new ViewIntegrationChecker().check(input);
+
+    assert.equal(result.valid, false);
+    assert.match(result.errors.join('\n'), /missing listing integration/);
+    assert.match(result.errors.join('\n'), /preserve the source path/);
+    assert.match(result.errors.join('\n'), /verification evidence/);
+  });
+
+  it('requires source listing items to be present in their bound listing', () => {
+    const input = fixture();
+    input.views.listings[0].items = [];
+    input.views.listings[0].checks.renderedItemCount = 0;
+
+    const result = new ViewIntegrationChecker().check(input);
+
+    assert.equal(result.valid, false);
+    assert.match(result.errors.join('\n'), /omits published item event\/spring-workshop/);
   });
 });

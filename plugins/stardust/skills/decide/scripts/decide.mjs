@@ -10,6 +10,7 @@ Commands:
   measure  Verify groups.json against facts.json and compute slot metrics into measures.json
   record   Validate proposals, run profile rules, build artifacts and write decisions.json
   check    Run answer-key-free self-checks and render the transparent decision ledger report.md
+  check-views Validate views.json bindings and verification evidence for published list/detail views
   publish  Serialize and upload valid profile artifacts (--dry-run default, --write to upload)
 
 Shared options:
@@ -38,6 +39,11 @@ const SUBCOMMAND_HELP = {
 `,
   check: `Usage: node decide.mjs check [--dir <stardust>] [--store-url <url> --run-id <id>]
   --dir <path>      Stardust directory (default: stardust)
+`,
+  'check-views': `Usage: node decide.mjs check-views [--dir <stardust>] [--store-url <url> --run-id <id>]
+  --dir <path>      Stardust directory (default: stardust)
+  Validate stardust/decide/views.json against facts.json, manifest.json and generated document metadata.
+  Checks binding completeness and declared evidence; it does not independently verify the live pages.
 `,
   publish: `Usage: node decide.mjs publish [--profile <name>] [--dir <stardust>] [--org <org> --repo <repo> | --site <site>] [--dry-run | --write] [--host-rewrite <from=to>]... [--token-env <NAME> | --token-file <path>]
   --profile <name>          Decision profile name (default: structured-content)
@@ -347,6 +353,32 @@ async function handleCheck(flags, io) {
   return 0;
 }
 
+async function handleCheckViews(flags, io) {
+  const [store, { ViewIntegrationChecker }] = await Promise.all([
+    buildStoreFromFlags(flags),
+    import('./core/self-checker.mjs'),
+  ]);
+  const [facts, manifest, views] = await Promise.all([
+    store.readJson('facts.json'),
+    store.readJson('manifest.json'),
+    store.readJson('views.json'),
+  ]);
+  if (!facts || !manifest || !views) {
+    throw new CliUsageError('decide check-views: requires facts.json, manifest.json and views.json');
+  }
+  const { documentsByKey } = await store.loadGeneratedArtifacts(manifest);
+  const result = new ViewIntegrationChecker().check({ facts, manifest, documentsByKey, views });
+  if (!result.valid) {
+    io.stderr.write(`check-views: invalid (${result.errors.length} issue(s))\n`);
+    for (const error of result.errors) io.stderr.write(`- ${error}\n`);
+    return 1;
+  }
+  io.stdout.write(
+    `check-views: valid documents=${result.validDocumentCount} listings=${result.listingCount} details=${result.detailCount}; declared evidence is present (live behavior not independently verified)\n`,
+  );
+  return 0;
+}
+
 async function handlePublish(flags, io) {
   if (flags['dry-run'] && flags.write) {
     throw new CliUsageError('decide publish: pass either --dry-run or --write, not both');
@@ -439,6 +471,7 @@ const COMMAND_HANDLERS = {
   measure: handleMeasure,
   record: handleRecord,
   check: handleCheck,
+  'check-views': handleCheckViews,
   publish: handlePublish,
 };
 

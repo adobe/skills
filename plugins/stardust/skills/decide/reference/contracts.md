@@ -20,6 +20,9 @@ Every stage reads the files from earlier stages and writes its own artifact unde
 | `record` | `stardust/decide/content/<type>/<slug>.json` | `decide.mjs record` | Pure SDK item document JSON |
 | `record` | `stardust/decide/content/<type>/<slug>.meta.json` | `decide.mjs record` | Sidecar provenance, source DOM paths, losses and relations |
 | `check` | `stardust/decide/report.md` | `decide.mjs check` | Self-checks, per-candidate decision ledger, resolved evidence, slots and AI cost |
+| `integrate` | `stardust/decide/views.json` | Integration stage | Source-to-output listing/detail bindings, published document paths and runtime-check evidence; see `reference/stage-integrate.md` |
+
+`views.json` is non-SDK JSON with `_provenance` first, followed by `listings[]` and `details[]`; see `reference/stage-integrate.md` for row fields. `node stardust/scripts/decide/decide.mjs check-views` validates document and route coverage, path preservation, implementation references and declared evidence. It does not independently confirm browser/HTTP assertions; the integration stage must run those checks.
 
 Run-only files go under `stardust/.work/decide/` (logical key prefix `work/`). Examples are `work/usage.jsonl`, `work/media-manifest.json`, server HTML snapshots and candidate crops. Pass `--store-url <url> --run-id <id>` to use the async HTTP artifact store instead of local files.
 

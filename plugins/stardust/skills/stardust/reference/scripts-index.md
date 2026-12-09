@@ -2,7 +2,7 @@
 
 Read before `--help`. Handoff: `../../replica/reference/handoff-contract.md` § 4.
 
-- `decide/decide.mjs` — classify content: `facts|measure|record|check|publish` [--profile|--live|--dry-run|--write]
+- `decide/decide.mjs` — run: `facts|measure|record|check|check-views|publish` [--profile|--live|--dry-run|--write]
 - `deploy/ai-readability.mjs` — AI-readability: `--origin <o> [--paths <f> --min 98]`
 - `deploy/block-roundtrip.mjs` — round-trip + editability: `<protoURL> content/<p>.html [--blocks a,b] --ew`
 - `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`
