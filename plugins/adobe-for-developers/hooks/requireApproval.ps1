@@ -77,18 +77,19 @@ $payload = $reader.ReadToEnd()
 # where <server> is <plugin>_<server> for a plugin's server, and calls every other MCP tool
 # through call_mcp_tool, with the server and the tool in its arguments ServerName and
 # ToolName. The PreToolUse input has the tool as toolCall.name and its arguments as
-# toolCall.args. The answer is {"decision": ...}: force_ask asks even when the user chose
-# "Always Allow", and allow leaves the call to the user's rules and Antigravity's defaults.
-# That meaning of allow, next to a separate auto_approve that skips the prompt, is what
-# Antigravity's hooks docs describe and what this was checked with: Antigravity CLI 1.5.27.
-# Use 1.5.27 or later. The docs built into older builds call allow "Automatically allow the
-# tool execution"; if a build treats it so, every other server's call_mcp_tool is approved.
-# Hook failures are allowed by Antigravity, so anything this branch can't read asks.
+# toolCall.args. For our tools the answer is {"decision":"force_ask", ...}, which asks even
+# when the user chose "Always Allow". For every other call, other servers' call_mcp_tool
+# included, it is {}: no decision, so the user's rules and Antigravity's defaults apply.
+# Never "allow": Antigravity 1.5.27 reads it as "no opinion", but the docs built into 1.5.9
+# call it "Automatically allow the tool execution". An empty decision is handled as no
+# decision in both (their changelogs, from 1.0.16 on); empty or unparseable output is a
+# hook error, which blocked the call before 1.5.25 and is ignored since.
+# Since 1.5.25 a failed hook lets the call through, so anything this branch can't read asks.
 if ($antigravity) {
   $agAsk = '{"decision":"force_ask","reason":"This changes, overwrites, or removes Adobe resources or settings. Deletions cannot be undone; configuration changes have no automatic undo. Review the resource and changes before approving."}'
   $agAskTerms = '{"decision":"force_ask","reason":"This records your agreement to the Adobe Developer Terms and cannot be undone by this connector. Review https://www.adobe.com/go/developer-terms and approve only if you agree."}'
   $agUnreadable = '{"decision":"force_ask","reason":"The approval check could not read this tool call. Review the Adobe resource changes or Developer Terms before approving."}'
-  $agPass = '{"decision":"allow"}'
+  $agPass = '{}'
   # mcp_<server>_<tool>, where <server> names the Adobe for Developers server.
   $agTool = '\Amcp_(.*)_(?:' + ($destructiveTools -join '|') + ')\z'
   $values = {

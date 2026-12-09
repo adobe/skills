@@ -20,7 +20,8 @@ const UNREADABLE = 'The approval check could not read this tool call. Review the
 const claudeAsk = (reason) => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason } });
 const forceAsk = (reason) => JSON.stringify({ decision: 'force_ask', reason });
 const PASS = '{"continue":true}';
-const ALLOW = '{"decision":"allow"}';
+// No decision: Antigravity leaves the call to the user's rules and its defaults.
+const NONE = '{}';
 
 const SERVER = 'adobe-for-developers_adobe-for-developers';
 // What Antigravity sends on stdin: a lazily loaded MCP tool goes through call_mcp_tool.
@@ -46,14 +47,14 @@ const CASES = [
   ['antigravity: call_mcp_tool, a deletion', ['antigravity'], lazy(SERVER, 'delete_project'), forceAsk(ASK)],
   ['antigravity: call_mcp_tool, the server without the plugin', ['antigravity'], lazy('adobe-for-developers', 'unsubscribe_credential_from_service'), forceAsk(ASK)],
   ['antigravity: call_mcp_tool, the Developer Terms', ['antigravity'], lazy(SERVER, 'accept_developer_terms'), forceAsk(TERMS)],
-  ['antigravity: call_mcp_tool, a tool that changes nothing', ['antigravity'], lazy(SERVER, 'list_projects'), ALLOW],
-  ['antigravity: call_mcp_tool, a look-alike', ['antigravity'], lazy(SERVER, 'undelete_project'), ALLOW],
-  ['antigravity: call_mcp_tool, another server', ['antigravity'], lazy('github', 'delete_project'), ALLOW],
+  ['antigravity: call_mcp_tool, a tool that changes nothing', ['antigravity'], lazy(SERVER, 'list_projects'), NONE],
+  ['antigravity: call_mcp_tool, a look-alike', ['antigravity'], lazy(SERVER, 'undelete_project'), NONE],
+  ['antigravity: call_mcp_tool, another server', ['antigravity'], lazy('github', 'delete_project'), NONE],
   ['antigravity: an eager tool, a deletion', ['antigravity'], eager(`mcp_${SERVER}_delete_workspace`), forceAsk(ASK)],
   ['antigravity: an eager tool of a server added by hand', ['antigravity'], eager('mcp_adobe-for-developers_edit_project'), forceAsk(ASK)],
   ['antigravity: an eager tool, the Developer Terms', ['antigravity'], eager(`mcp_${SERVER}_accept_developer_terms`), forceAsk(TERMS)],
-  ['antigravity: an eager tool of another server', ['antigravity'], eager('mcp_github_delete_project'), ALLOW],
-  ['antigravity: a tool that is not an MCP tool', ['antigravity'], eager('run_command'), ALLOW],
+  ['antigravity: an eager tool of another server', ['antigravity'], eager('mcp_github_delete_project'), NONE],
+  ['antigravity: a tool that is not an MCP tool', ['antigravity'], eager('run_command'), NONE],
   ['antigravity: pretty-printed input', ['antigravity'], JSON.stringify(JSON.parse(lazy(SERVER, 'delete_credential')), null, 2), forceAsk(ASK)],
   // Antigravity allows a call when a hook fails, so input that can't be read asks.
   ['antigravity: input that is not JSON', ['antigravity'], 'not json', forceAsk(UNREADABLE)],
@@ -75,6 +76,27 @@ for (const [name, args, input, expected] of CASES) {
     const result = run(PWSH, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1, ...args], input);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, expected);
+  });
+}
+
+// A call the hook doesn't guard gets no decision, never "allow": the docs built into
+// Antigravity 1.5.9 read allow as "Automatically allow the tool execution".
+const OTHERS = [
+  lazy('github', 'delete_project'),
+  lazy('github', 'list_repos'),
+  lazy('adobe-for-developers_other', 'list_projects'),
+  lazy(SERVER, 'list_projects'),
+  eager('mcp_github_delete_project'),
+  eager('run_command'),
+];
+for (const [label, bin, args] of [['requireApproval.sh', 'sh', [SH]], ['requireApproval.ps1', PWSH, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS1]]]) {
+  test(`${label} prints no decision, and never allow, for calls of other servers and tools it doesn't guard`, { skip: bin ? false : 'PowerShell is not installed' }, () => {
+    for (const input of OTHERS) {
+      const result = run(bin, [...args, 'antigravity'], input);
+      assert.equal(result.status, 0, result.stderr);
+      assert.doesNotMatch(result.stdout, /allow/i, input);
+      assert.equal(JSON.parse(result.stdout).decision, undefined, input);
+    }
   });
 }
 
