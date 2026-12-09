@@ -79,6 +79,10 @@ $payload = $reader.ReadToEnd()
 # ToolName. The PreToolUse input has the tool as toolCall.name and its arguments as
 # toolCall.args. The answer is {"decision": ...}: force_ask asks even when the user chose
 # "Always Allow", and allow leaves the call to the user's rules and Antigravity's defaults.
+# That meaning of allow, next to a separate auto_approve that skips the prompt, is what
+# Antigravity's hooks docs describe and what this was checked with: Antigravity CLI 1.5.27.
+# Use 1.5.27 or later. The docs built into older builds call allow "Automatically allow the
+# tool execution"; if a build treats it so, every other server's call_mcp_tool is approved.
 # Hook failures are allowed by Antigravity, so anything this branch can't read asks.
 if ($antigravity) {
   $agAsk = '{"decision":"force_ask","reason":"This changes, overwrites, or removes Adobe resources or settings. Deletions cannot be undone; configuration changes have no automatic undo. Review the resource and changes before approving."}'

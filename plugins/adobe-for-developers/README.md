@@ -51,7 +51,7 @@ agy plugin install https://github.com/adobe/skills/tree/main/plugins/adobe-for-d
 ## Destructive-tool approvals
 
 Tools that delete resources, edit projects, update credentials or event configuration, or change API subscriptions ask for your approval before they run. Deletions cannot be undone; configuration changes have no automatic undo. Accepting the Adobe Developer Terms also requires explicit agreement.
-In Claude Code, GitHub Copilot CLI and Google Antigravity, the plugin's `PreToolUse` hook asks even when a tool is on an allow list. In Antigravity, a tool whose name is longer than 18 characters does not load: Antigravity names it `mcp_adobe-for-developers_adobe-for-developers_<tool>`, and a tool name can have at most 64 characters.
+In Claude Code, GitHub Copilot CLI and Google Antigravity, the plugin's `PreToolUse` hook asks even when a tool is on an allow list. In Antigravity, use CLI 1.5.27 or later, the version the hook was checked with. In Antigravity, a tool whose name is longer than 18 characters does not load: Antigravity names it `mcp_adobe-for-developers_adobe-for-developers_<tool>`, and a tool name can have at most 64 characters.
 
 ## App Builder requirements
 
