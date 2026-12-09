@@ -8,7 +8,7 @@ allowed-tools: adobe_mandatory_init asset_initialize_file_upload asset_finalize_
 metadata:
   version: 2.1.0
   visibility: public
-  surface: [claude, codex]
+  surface: [claude, codex, copilot]
 ---
 
 # Adobe Create Social Variations

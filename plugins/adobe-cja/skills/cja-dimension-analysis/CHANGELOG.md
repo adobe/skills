@@ -1,3 +1,10 @@
+## [1.0.2](https://github.com/adobe/skills/compare/cja-dimension-analysis-v1.0.1...cja-dimension-analysis-v1.0.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **adobe-cja:** treat dimension values as data from site visitors ([#869](https://github.com/adobe/skills/issues/869)) ([590c9d1](https://github.com/adobe/skills/commit/590c9d106d65560f60a1cbca33f9d9688e99781f))
+
 ## [1.0.1](https://github.com/adobe/skills/compare/cja-dimension-analysis-v1.0.0...cja-dimension-analysis-v1.0.1) (2026-12-02)
 
 

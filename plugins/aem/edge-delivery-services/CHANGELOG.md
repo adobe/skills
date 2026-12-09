@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.5.3](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.2...plugin/aem-edge-delivery-services/v1.5.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **aem-edge-delivery-services:** da-auth explains admin 403 with a helper token and points to the hosted DA MCP ([#905](https://github.com/adobe/skills/issues/905)) ([4cce118](https://github.com/adobe/skills/commit/4cce11895ec211ee7e263c24000e723cfedfbdcf))
+
+## [1.5.2](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.1...plugin/aem-edge-delivery-services/v1.5.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.26.0 ([#919](https://github.com/adobe/skills/issues/919)) ([8a53145](https://github.com/adobe/skills/commit/8a53145dd91c6a5c66ec761ac2c9a36b4b3397ff))
+
+## [1.5.1](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.0...plugin/aem-edge-delivery-services/v1.5.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lenis to v1.3.30 ([#909](https://github.com/adobe/skills/issues/909)) ([22acac1](https://github.com/adobe/skills/commit/22acac1aec803d8d96c325b7c5bb5eb733cac273))
+* **deps:** update dependency playwright to v1.65.2 ([#910](https://github.com/adobe/skills/issues/910)) ([c40fcb7](https://github.com/adobe/skills/commit/c40fcb7188cec867ecb6d8eba259a6903fad4222))
+
 # [1.5.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.4.0...plugin/aem-edge-delivery-services/v1.5.0) (2026-12-08)
 
 

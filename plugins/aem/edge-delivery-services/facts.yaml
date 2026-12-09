@@ -1875,3 +1875,23 @@
   used_by:
     - skills/da-content/SKILL.md
 
+- id: da-auth-helper-no-email-admin-403
+  claim: >-
+    A token from adobe-rnd/da-auth-helper (client darkalley, scope
+    aem.frontend.all) has no email in `GET https://api.aem.live/profile`.
+    On a Source Bus site whose admins are listed by email, it gets 403
+    `[admin] not authorized` on the site config (admin.hlx.page/config/… and
+    api.aem.live/{org}/sites/{site}/config…) and on `POST …/media/`, while
+    source, status and preview calls succeed. The hosted DA MCP
+    (https://mcp.adobeaemcloud.com/adobe/mcp/da, OAuth sign-in by the MCP
+    client) uploads media for the same user.
+  question: >-
+    With a da-auth-helper token, reading pages and previewing work on a Source
+    Bus site, but reading the site config and uploading media return 403
+    "[admin] not authorized" for the site owner. Why, will logging in again
+    help, and what can the agent use instead?
+  source: "Live check 2026-12-08 on a Source Bus site (helper token: /profile without email, 403 on config and POST /media/, 200 on source/status/preview; hosted DA MCP: da_upload_media 200)"
+  used_by:
+    - skills/da-auth/SKILL.md
+    - evals/da-auth-admin-403
+

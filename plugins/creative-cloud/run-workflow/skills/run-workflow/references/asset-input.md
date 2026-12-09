@@ -1,7 +1,7 @@
 # Asset input & output handling
 
-Load this when uploading files, resolving inline-paste images, hitting a macOS permission error, or
-saving outputs locally.
+Load this when uploading files, resolving inline-paste images, hitting a macOS file-access (EPERM)
+error or an upload access error, or saving outputs locally.
 
 ## Uploading assets — 3-rule decision (apply in order, stop at first match)
 
@@ -73,12 +73,22 @@ blindly. Instead:
 `upload_asset`'s own folder-expansion behavior (extension-whitelist only, no curation) is a fallback for
 already-confirmed asset folders, not the default path for a folder the user just handed over.
 
-## On a permission error — MANDATORY, no exceptions
+## On a local file-access error — MANDATORY, no exceptions
 
-**CRITICAL: If `upload_asset` fails with ANY of these signals — `EPERM`, `permission`,
-`access denied`, `operation not permitted` — you MUST call `request_folder_access`
-immediately. Do NOT ask the user to re-upload, do NOT attempt base64 encoding,
+**CRITICAL: If `upload_asset` fails with a local file-access error — the message contains `EPERM`,
+`EACCES`, `operation not permitted`, or `the MCP server cannot read` — you MUST call
+`request_folder_access` immediately. Do NOT ask the user to re-upload, do NOT attempt base64 encoding,
 do NOT suggest alternative paths. `request_folder_access` is the ONLY correct response.**
+
+**Not a file-access error:** an error that carries an HTTP status (`failed (403)`, `HTTP 403`, `(401)`,
+`(503)`) came from the run-workflow service, not the filesystem. Never call `request_folder_access`
+for it, and never retry it in a loop:
+- **403 "You do not have permission to run workflows in this organization."** — this account has no
+  run access in this org, and uploading needs it. Tell the user to ask their Adobe Admin Console
+  administrator for access. Do not retry, re-upload, or open the folder picker.
+- **503 with `CAPABILITY_UNAVAILABLE`** — permissions could not be checked right now. Wait the
+  `Retry-After` seconds (5 if absent), retry the same call at most twice, then ask the user to try later.
+- **401** — the sign-in expired or was revoked. Ask the user to sign in again (stdio: `run-workflow login`).
 
 1. Call `request_folder_access` with `path` set to the exact file path that failed. This opens a
    **native folder picker**; the user selects the folder their asset is in, which grants access
@@ -103,7 +113,7 @@ The server organizes outputs internally under
 the user granted a folder via `request_folder_access`, that path becomes the root instead.
 
 **When downloading outputs** (only after the user confirms in the 3-step sequence in
-[`SKILL.md`](../SKILL.md) — do not download automatically):
+[`workflow-guide.md` § Presenting outputs](./workflow-guide.md#presenting-outputs--post-outputs-then-one-combined-offer) — do not download automatically):
 → Pass `saveTo` set to an `outputs/` subfolder next to the user's input files. Example: if images
   came from `/Users/alice/photos/`, use `saveTo: "/Users/alice/photos/outputs/"`.
 → Always tell the user the exact folder path where files were saved. In Claude Desktop, files are
@@ -111,6 +121,13 @@ the user granted a folder via `request_folder_access`, that path becomes the roo
 
 `saveTo` is the user-facing destination you pass to `download_output`; the server's internal
 session path above is separate — they compose, not compete.
+
+### Hosted downloads
+
+In hosted mode, `download_output` returns `downloadUrl` and `downloadToken`, not a local
+`saveTo` path. After the user asks to download, GET the returned `downloadUrl` with the
+token in the `x-download-token` header. Copy the URL verbatim; do not put the token in
+the URL or present it as an output link. Never automatically download after completion.
 
 ## Retrieving outputs after completion
 
@@ -133,4 +150,5 @@ for `OUTPUT URLS:` (take the contiguous `- … — …` lines that follow). Do *
 
 Only check `downloadedOutputs[]` if the `OUTPUT URLS:` block is absent or empty. Only call
 `inspect_run` as a last resort if both are absent. Do not call `display_asset` here — follow the
-Presenting outputs sequence in [`SKILL.md`](../SKILL.md).
+Presenting outputs sequence in
+[`workflow-guide.md` § Presenting outputs](./workflow-guide.md#presenting-outputs--post-outputs-then-one-combined-offer).
