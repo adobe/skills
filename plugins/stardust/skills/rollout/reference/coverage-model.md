@@ -162,8 +162,12 @@ adds no block and is always `convert: []`.
 ## Verify
 
 `verify.mjs` flips delivered pages to `verified` or `failed` based on: reachable
-(HTTP 200 / file present), no `about:error` in the body, and every internal
-`href="/…"` resolving to a known delivered path. Offline `--root <dir>` mode maps
+(HTTP 200 / file present), no `about:error` in the body, the page's `<h1>` count,
+and every internal
+`href="/…"` resolving to a known delivered path. A page renders exactly one `<h1>`;
+a reskin page renders its source's count (the h1 headings in
+`reskin/content-model/<slug>/content-model.json`), as delivery-lint `--h1` holds it,
+so a source with none or two keeps it. Offline `--root <dir>` mode maps
 each delivered path back to a file for testing against a local export.
 
 ## Optimize gate (findings lifecycle)

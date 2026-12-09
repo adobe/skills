@@ -16,13 +16,14 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 const MODULES = '| # | Module | EDS block | Disposition | Where seen | Description |\n|---|---|---|---|---|---|\n| M1 | Breadcrumb | default content | feature: trail from the page path (scripts/) | s.png | a |\n';
 const CRUMBS = '// stardust-module: M1 nav.breadcrumbs\nexport function crumbs() {}\n';
 const SOURCE = '<nav class="crumbs"><a href="/">Home</a></nav><div class="menu" hidden><a href="/x">Medicine&reg; A</a></div><script>var a = "<a href=/y>Ghost</a>";</script><main><h1>About</h1></main>';
-function project({ modules = MODULES, crumbs = null, source = null, nav = null, waivers = null } = {}) {
+function project({ modules = MODULES, crumbs = null, source = null, nav = null, waivers = null, model = null, body = '<main><h1>About</h1></main>' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rv-'));
   const put = (rel, text) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), text); };
   const page = { slug: 'about', path: '/about', delivery: { status: 'deployed' } };
   if (source) { page.source = { currentStatePath: 'stardust/current/pages/about.json' }; put('stardust/current/pages/about.html', source); }
   put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: [page] }));
-  put('site/about.html', '<main><h1>About</h1></main>');
+  put('site/about.html', body);
+  if (model) put('stardust/reskin/content-model/about/content-model.json', JSON.stringify(model));
   put('blocks/header/header.js', 'export default function decorate() {}');
   if (modules) put('stardust/reskin/donor-modules.md', modules);
   if (crumbs) put('scripts/crumbs.js', crumbs);
@@ -68,6 +69,20 @@ check('a waiver clears an item only with a reason', () => {
   const nav = '<a href="/">Home</a>';
   assert.equal(verify(project({ crumbs: CRUMBS, source: SOURCE, nav, waivers: [{ text: 'Medicine® A', reason: 'retired product' }] })).status, 0);
   assert.equal(verify(project({ crumbs: CRUMBS, source: SOURCE, nav, waivers: [{ text: 'Medicine® A' }] })).status, 1);
+});
+
+check('a reskin page keeps its source\'s <h1> count: two in the content model, two on the page, verified', () => {
+  const model = { sections: [{ headings: [{ level: 'h1' }, { level: 'h2' }] }, { headings: [{ level: 'h1' }] }] };
+  const r = verify(project({ crumbs: CRUMBS, model, body: '<main><h1>A</h1><h1>B</h1></main>' }));
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.page.delivery.status, 'verified');
+});
+check('a reskin page whose <h1> count differs from its source fails by name; no model means exactly one', () => {
+  const none = verify(project({ crumbs: CRUMBS, model: { sections: [{ headings: [{ level: 'h2' }] }] } }));
+  assert.equal(none.status, 1, none.stdout);
+  assert.match(none.page.delivery.error, /^page should render 0 <h1> \(the source's count\), found 1/);
+  const two = verify(project({ crumbs: CRUMBS, body: '<main><h1>A</h1><h1>B</h1></main>' }));
+  assert.match(two.page.delivery.error, /^page should render exactly one <h1>, found 2/);
 });
 
 if (failed) { console.log(`\n${failed} check(s) failed`); process.exit(1); }

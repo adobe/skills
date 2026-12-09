@@ -12,7 +12,8 @@
  *   --root <dir>     offline: resolve <path> to a file under <dir> (for the migrated
  *                    tree or a local export) — checks existence + content
  *
- * Checks per page: reachable (HTTP 200 / file exists), body has no `about:error`
+ * Checks per page: reachable (HTTP 200 / file exists), exactly one <h1> (a reskin page: its source's count, from
+ * <stardust>/reskin/content-model/<slug>/content-model.json), body has no `about:error`
  * (#75 broken-image ingestion), every internal href="/…" resolves to a page
  * in coverage, and `delivery.gate.pass` is not false (the pixel table's verdict,
  * written by `update-coverage.mjs --gate` — #125). A reskin project (<out>/../reskin/donor-modules.md)
@@ -106,10 +107,21 @@ function artifactType(p) {
   return 'page';
 }
 
-// Typed render-truth: returns a failure reason or null. Pages must render one
-// <h1> and carry no about:error; fragments skip the <h1> rule; indexes must be
+// A reskin page keeps its source's <h1> count (its content model's h1 headings, as delivery-lint --h1 and reskin
+// inherited.mjs read it); any other page, or one without a readable model, must render exactly one.
+function h1Want(p) {
+  const model = join(STARDUST, 'reskin', 'content-model', p.slug || '', 'content-model.json');
+  if (!RESKIN || !existsSync(model)) return 1;
+  try {
+    const m = JSON.parse(readFileSync(model, 'utf8'));
+    return (m.sections || []).flatMap((s) => s.headings || []).filter((h) => String(h?.level).toLowerCase() === 'h1').length;
+  } catch { return 1; }
+}
+
+// Typed render-truth: returns a failure reason or null. Pages must render h1Want <h1>s
+// and carry no about:error; fragments skip the <h1> rule; indexes must be
 // valid JSON with rows. Link integrity applies to pages and fragments.
-function renderCheck(type, body) {
+function renderCheck(type, body, want = 1) {
   if (type === 'index') {
     // a valid index with zero rows is a legitimate state (nothing published yet),
     // not a failure — only malformed JSON or a missing data[] array fails.
@@ -120,7 +132,7 @@ function renderCheck(type, body) {
   if (/about:error/.test(body)) return 'about:error in body (#75 broken image)';
   if (type === 'page') {
     const h1 = (body.match(/<h1[\s>]/gi) || []).length;
-    if (h1 !== 1) return `page should render exactly one <h1>, found ${h1}`;
+    if (h1 !== want) return want === 1 ? `page should render exactly one <h1>, found ${h1}` : `page should render ${want} <h1> (the source's count), found ${h1}`;
   }
   const broken = checkLinks(body);
   if (broken.length) return `broken internal links: ${broken.slice(0, 5).join(', ')}`;
@@ -207,7 +219,7 @@ for (const p of target) {
   const type = artifactType(p);
   let status = 'verified'; let reason = null;
   if (!r.ok) { status = 'failed'; reason = r.reason; }
-  else { reason = renderCheck(type, r.body); if (reason) status = 'failed'; }
+  else { reason = renderCheck(type, r.body, h1Want(p)); if (reason) status = 'failed'; }
   // #125: a page the pixel table failed is not verified (update-coverage.mjs --gate wrote delivery.gate)
   if (status === 'verified' && p.delivery && p.delivery.gate && p.delivery.gate.pass === false) { status = 'failed'; reason = `gate: ${(p.delivery.gate.reasons || []).join('; ') || 'FAIL'}`; }
   if (status === 'verified' && vocabGap) { status = 'failed'; reason = `vocabulary: ${vocabGap}`; }
