@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { PROFILE_NAME } from '../scripts/profiles/structured/constants.mjs';
-import { AnswerScorer } from './answer-scorer.mjs';
+import { DecisionScorer } from './scorer.mjs';
 
-describe('AnswerScorer (evals)', () => {
+describe('DecisionScorer (evals)', () => {
   it('matches expected types by item values rather than names and scores field overlap >= 60%', () => {
     const answerKey = {
       candidates: [
@@ -59,7 +59,7 @@ describe('AnswerScorer (evals)', () => {
         },
       ],
     };
-    const scorer = new AnswerScorer();
+    const scorer = new DecisionScorer();
 
     const score = scorer.scoreRun({ answerKey, actualRun });
 
@@ -81,7 +81,7 @@ describe('AnswerScorer (evals)', () => {
       { candidates: [{ candidateId: 'cand-a', classification: PROFILE_NAME }, { candidateId: 'cand-b', classification: 'fragment' }] },
       { candidates: [{ candidateId: 'cand-a', classification: PROFILE_NAME }, { candidateId: 'cand-b', classification: 'page' }] },
     ];
-    const scorer = new AnswerScorer();
+    const scorer = new DecisionScorer();
 
     const stability = scorer.computePassAtKStability(runs);
 

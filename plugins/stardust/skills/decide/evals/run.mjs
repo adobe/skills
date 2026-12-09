@@ -2,10 +2,10 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AnswerScorer } from './answer-scorer.mjs';
+import { DecisionScorer } from './scorer.mjs';
 import { createArtifactStore } from '../scripts/adapters/artifact-store.mjs';
 
-const USAGE = `Usage: node score-decide.mjs --key <answer-key.json> [--dir <stardust>] [--runs <dir1,dir2,dir3>]
+const USAGE = `Usage: node run.mjs --key <answer-key.json> [--dir <stardust>] [--runs <dir1,dir2,dir3>]
   --key <path>    Path to blind answer key JSON
   --dir <path>    Stardust directory (default: stardust)
   --runs <paths>  Comma-separated stardust/decide directories for pass^3 stability
@@ -22,18 +22,18 @@ export async function runScoreCli(argv, io = { stdout: process.stdout, stderr: p
     if (['--key', '--dir', '--runs'].includes(token)) {
       const value = argv[index + 1];
       if (!value || value.startsWith('-')) {
-        io.stderr.write(`score-decide: ${token} needs a value\n`);
+        io.stderr.write(`evals/run: ${token} needs a value\n`);
         return 2;
       }
       flags[token.slice(2)] = value;
       index += 1;
     } else {
-      io.stderr.write(`score-decide: unknown option "${token}"\n`);
+      io.stderr.write(`evals/run: unknown option "${token}"\n`);
       return 2;
     }
   }
   if (!flags.key) {
-    io.stderr.write(`score-decide: --key <answer-key.json> is required\n${USAGE}`);
+    io.stderr.write(`evals/run: --key <answer-key.json> is required\n${USAGE}`);
     return 2;
   }
 
@@ -45,12 +45,12 @@ export async function runScoreCli(argv, io = { stdout: process.stdout, stderr: p
   const decisions = await store.readJson('decisions.json');
   const manifest = (await store.readJson('manifest.json')) || { schemas: [], documents: [] };
   if (!decisions) {
-    io.stderr.write('score-decide: missing stardust/decide/decisions.json\n');
+    io.stderr.write('evals/run: missing stardust/decide/decisions.json\n');
     return 2;
   }
 
   const { schemasByType, documentsByKey } = await store.loadGeneratedArtifacts(manifest);
-  const scorer = new AnswerScorer();
+  const scorer = new DecisionScorer();
   const types = scorer.extractScoreableTypes(schemasByType, documentsByKey);
   const result = scorer.scoreRun({ answerKey, actualRun: { decisions, types } });
   if (flags.runs) {

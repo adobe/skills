@@ -39,7 +39,7 @@ function overlapRatio(expectedSet, actualSet) {
   return hits / expectedSet.size;
 }
 
-export class AnswerScorer {
+export class DecisionScorer {
   constructor({
     fieldOverlapThreshold = FIELD_VALUE_OVERLAP_THRESHOLD,
     typeOverlapThreshold = TYPE_VALUE_OVERLAP_THRESHOLD,
@@ -309,5 +309,5 @@ export class AnswerScorer {
 }
 
 export function scoreAgainstAnswerKey(input) {
-  return new AnswerScorer().scoreRun(input);
+  return new DecisionScorer().scoreRun(input);
 }
