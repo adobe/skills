@@ -12,7 +12,7 @@ Classify captured website content through a staged workflow driven by a pluggabl
 ## Boundaries and rules
 
 - Read the Stardust capture from `stardust/current/` or a remote store via `--store-url` and `--run-id`.
-- Write only to `stardust/decide/`, `stardust/.work/decide/`, `stardust/status.jsonl` and `stardust/journal.md`.
+- By default, write only to `stardust/decide/`, `stardust/.work/decide/`, `stardust/status.jsonl` and `stardust/journal.md`. During `integrate`, edit target-project implementation files only after the user explicitly approves the exact paths; otherwise prepare a handoff and mark the stage blocked.
 - Do not read an answer key or scores from earlier runs.
 - Do not write a classification directly. Run `decide.mjs record` to compute classifications and confidence from answers and evidence.
 - Log every stage start and end with `node stardust/scripts/stardust/ledger.mjs decide <stage> <start|end|blocked>`.
@@ -28,7 +28,7 @@ Classify captured website content through a staged workflow driven by a pluggabl
 6. `evaluate`: Read `reference/stage-evaluate.md`. Run an evaluator in a fresh context without the lead rationale and write round-by-round results to `stardust/decide/evaluation.json`. Allow at most two rework rounds for each rejected answer.
 7. `record`: Run `node stardust/scripts/decide/decide.mjs record [--profile structured-content]` to validate answers, run rules and write `decisions.json`, `schemas/`, `content/` and `manifest.json`. Allow at most three tries.
 8. `check`: Run `node stardust/scripts/decide/decide.mjs check` to compute self-checks and write the decision ledger in `stardust/decide/report.md`.
-9. `integrate` (when the user wants site views): After approved publication, read `reference/stage-integrate.md`, wire listing and detail routes to the published documents, write `views.json`, then run `decide.mjs check-views`. A publish alone is not a completed site migration.
+9. `integrate` (when the user wants site views): After approved publication, read `reference/stage-integrate.md`. Use the successful publish report for document paths. Wire listing and detail routes only in user-approved target-project paths, verify both views in a preview, write `views.json`, then run `decide.mjs check-views`. A publish alone is not a completed site migration.
 
 ## Publishing
 

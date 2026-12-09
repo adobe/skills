@@ -1,4 +1,5 @@
 import { buildPageCorpus, isGenericName, normalizeCorpusText } from './value-patterns.mjs';
+import { buildDocumentDaPath } from './da-paths.mjs';
 
 function collectLeafValues(value, output = []) {
   if (value === undefined || value === null) {
@@ -293,7 +294,7 @@ function validDocumentKey(typeName, slug) {
 
 function expectedDocumentPath(documentEntry) {
   const pluralName = documentEntry.pluralName || `${documentEntry.typeName}s`;
-  return `/structured-content/${pluralName}/${documentEntry.slug}.html`;
+  return buildDocumentDaPath(pluralName, documentEntry.slug);
 }
 
 export class ViewIntegrationChecker {
@@ -410,7 +411,7 @@ export class ViewIntegrationChecker {
         coveredDocuments.add(key);
         listedDocumentKeys.add(key);
         if (item.documentPath !== expectedDocumentPath(documentEntry)) {
-          errors.push(`${itemLabel}.documentPath does not match the published document path`);
+          errors.push(`${itemLabel}.documentPath must match published DA path ${expectedDocumentPath(documentEntry)}`);
         }
         const detail = details.find((entry) => entry?.typeName === item.typeName && entry?.slug === item.slug);
         if (detail && item.detailUrl !== detail.outputUrl) {
@@ -439,7 +440,7 @@ export class ViewIntegrationChecker {
       } else {
         coveredDocuments.add(key);
         if (detail.documentPath !== expectedDocumentPath(documentEntry)) {
-          errors.push(`${label}.documentPath does not match the published document path`);
+          errors.push(`${label}.documentPath must match published DA path ${expectedDocumentPath(documentEntry)}`);
         }
       }
       requireString(detail?.sourcePageUrl, `${label}.sourcePageUrl`);

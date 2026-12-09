@@ -66,6 +66,15 @@ describe('Helix5Serializer', () => {
     assert.equal(plan.skipped.length, 2);
   });
 
+  it('normalizes published document path segments', () => {
+    const serializer = new Helix5Serializer();
+
+    assert.equal(
+      serializer.buildDocumentDaPath('News Items', 'Spring Workshop'),
+      '/structured-content/news-items/spring-workshop.html',
+    );
+  });
+
   it('excludes a document from upload when HTML round-trip loses data parity', async () => {
     const serializer = new Helix5Serializer();
     const document = {

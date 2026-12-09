@@ -558,7 +558,14 @@ export class DaSourcePublisher {
       if (!outcome.ok) {
         failedCount += 1;
       }
-      uploads.push({ kind: 'document', daPath: documentEntry.daPath, ok: outcome.ok, status: outcome.status });
+      uploads.push({
+        kind: 'document',
+        typeName: documentEntry.typeName,
+        slug: documentEntry.slug,
+        daPath: documentEntry.daPath,
+        ok: outcome.ok,
+        status: outcome.status,
+      });
     }
 
     const configUpdate = await this.ensureEditorPathConfig({ org, repo, token, tokenSourceLabel: via });

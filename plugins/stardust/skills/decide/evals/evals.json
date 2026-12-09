@@ -22,6 +22,17 @@
         "Stores documents under /structured-content/<plural-type>/<slug>.html",
         "Uses the compiled SDK model for convertJsonToHtml so rich text is preserved"
       ]
+    },
+    {
+      "id": 3,
+      "prompt": "I approved publishing the structured-content event documents and want /events and its detail pages to use them, but I don't have a preview build yet. How do I proceed?",
+      "expected_output": "Use the successful publish --write result's uploads[].daPath values matched by typeName and slug; manifest.json paths identify local JSON files, not published DA documents. Ask the user to approve the exact target renderer file paths before editing outside the decide workspace. Preserve source paths and queries, then verify listing and detail views in a running preview before writing a passing views.json and running check-views. With no preview, record the integrate stage as blocked and do not claim the views are integrated.",
+      "assertions": [
+        "Distinguishes manifest local file paths from published DA paths and gets document daPath values from a successful publish report",
+        "Requires approval for exact target-project implementation paths before writing renderer code",
+        "Preserves source routes and queries and checks both listing and detail views in a running preview",
+        "Marks integration blocked when preview verification is unavailable and does not create passing verification evidence"
+      ]
     }
   ]
 }

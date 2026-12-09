@@ -76,6 +76,17 @@ describe('DaSourcePublisher', () => {
 
     assert.equal(result.mode, 'write');
     assert.equal(result.failedCount, 0);
+    assert.deepEqual(
+      result.uploads.find((entry) => entry.kind === 'document'),
+      {
+        kind: 'document',
+        typeName: 'event',
+        slug: 'spring-workshop',
+        daPath: '/structured-content/events/spring-workshop.html',
+        ok: true,
+        status: 201,
+      },
+    );
     assert.equal(requests.length, 4);
     assert.equal(requests[0].url, 'https://admin.da.live/source/example-org/example-repo/.da/forms/schemas/event.html');
     assert.equal(requests[1].url, 'https://admin.da.live/source/example-org/example-repo/structured-content/events/spring-workshop.html');

@@ -6,6 +6,7 @@
 // and has no argv handling of its own; a script that grows a CLI leaves this list and gets an
 // index row.
 export const LIBRARIES = {
+  'decide/scripts/core/da-paths.mjs': 'library: shared normalized Helix 5 document paths, imported by the serializer and view checker; no CLI',
   'deploy/scripts/content-inventory.mjs': 'library: role-classified inventory + diff, imported by block-roundtrip and section-schema; no CLI',
   'deploy/scripts/css-as-text.mjs': 'library: is this authored text CSS? (D15 / #134), imported by davids-model-lint and ew-editability-probe; no CLI',
   'deploy/scripts/eds-path.mjs': 'library: the delivered-path contract (deliveredUrl, daPath, pathKey) imported by spec, rollout and deploy; no CLI',

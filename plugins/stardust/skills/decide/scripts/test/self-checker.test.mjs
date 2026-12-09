@@ -196,4 +196,18 @@ describe('ViewIntegrationChecker', () => {
     assert.equal(result.valid, false);
     assert.match(result.errors.join('\n'), /omits published item event\/spring-workshop/);
   });
+
+  it('matches the publisher-normalized document path and reports the expected path', () => {
+    const input = fixture();
+    input.manifest.documents[0].pluralName = 'News Items';
+    input.views.listings[0].items[0].documentPath = '/structured-content/news-items/spring-workshop.html';
+    input.views.details[0].documentPath = '/structured-content/news-items/spring-workshop.html';
+
+    assert.equal(new ViewIntegrationChecker().check(input).valid, true);
+
+    input.views.details[0].documentPath = '/structured-content/News Items/spring-workshop.html';
+    const result = new ViewIntegrationChecker().check(input);
+    assert.equal(result.valid, false);
+    assert.match(result.errors.join('\n'), /must match published DA path \/structured-content\/news-items\/spring-workshop\.html/);
+  });
 });

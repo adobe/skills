@@ -1,22 +1,15 @@
 import { basename, extname } from 'node:path';
+import { buildDocumentDaPath, normalizeDaPathSegment } from '../../../core/da-paths.mjs';
 import { escapeHtmlText, findAll, getAttr, parseHtml } from '../../../core/html-parser.mjs';
 import { formatSdkError, loadDaScSdk } from './da-schema-validator.mjs';
 
 const SCHEMA_DA_PREFIX = '/.da/forms/schemas';
-const CONTENT_DA_PREFIX = '/structured-content';
 const MEDIA_DA_PREFIX = '/media/structured-content';
 const CONTENT_DA_LIVE_ORIGIN = 'https://content.da.live/';
 const HTML_TAG_PATTERN = /<\/?[a-z][^>]*>/i;
 const BLOCK_CONTAINER_TAGS = new Set(['div', 'section', 'article', 'ul', 'ol', 'dl', 'main', 'body']);
 const LEAF_BLOCK_TAGS = new Set(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote', 'dt', 'dd']);
 const SKIPPED_TEXT_TAGS = new Set(['script', 'style', 'noscript']);
-
-function normalizeSegment(raw) {
-  return String(raw || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
 
 export function sanitizeSingleDotFilename(sourceSrc) {
   const cleanPath = String(sourceSrc || '').split(/[?#]/)[0];
@@ -326,11 +319,11 @@ export class Helix5Serializer {
   }
 
   buildSchemaDaPath(typeName) {
-    return `${SCHEMA_DA_PREFIX}/${normalizeSegment(typeName)}.html`;
+    return `${SCHEMA_DA_PREFIX}/${normalizeDaPathSegment(typeName)}.html`;
   }
 
   buildDocumentDaPath(pluralTypeName, slug) {
-    return `${CONTENT_DA_PREFIX}/${normalizeSegment(pluralTypeName)}/${normalizeSegment(slug)}.html`;
+    return buildDocumentDaPath(pluralTypeName, slug);
   }
 
   buildAssetDaPath(sourceSrc) {
