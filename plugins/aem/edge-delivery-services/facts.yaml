@@ -1881,6 +1881,21 @@
   used_by:
     - skills/create-site/SKILL.md
 
+- id: da-content-da-mcp-source-bus-tools
+  claim: >-
+    On a Source Bus site the hosted DA MCP's tools do the Source Bus calls:
+    da_create_source interns external images in a page (src becomes
+    ./media_<hash>), da_upload_media accepts base64 bytes or a sourceUrl and
+    returns the media_<hash> URL, da_preview_content previews, and
+    da_create_source / da_update_source take a contentType.
+  question: >-
+    A DA MCP server is connected for a Source Bus (api.aem.live) site. Which of
+    its tools create a page with images, upload a local image and give you the
+    URL to reference, and create a JSON sheet?
+  source: "Live check 2026-12-08 through the hosted DA MCP on a Source Bus site; github.com/adobe-rnd/da-mcp src/mcp/server.ts"
+  used_by:
+    - skills/da-content/SKILL.md
+
 - id: da-auth-helper-no-email-admin-403
   claim: >-
     A token from adobe-rnd/da-auth-helper (client darkalley, scope

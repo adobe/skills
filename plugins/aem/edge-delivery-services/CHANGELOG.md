@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.6.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.3...plugin/aem-edge-delivery-services/v1.6.0) (2026-12-09)
+
+
+### Features
+
+* **aem-edge-delivery-services:** da-content routes Source Bus calls through the hosted DA MCP when connected ([#907](https://github.com/adobe/skills/issues/907)) ([ab25bf0](https://github.com/adobe/skills/commit/ab25bf0cc149c22647d2c294586b7b39b40c2024))
+
 ## [1.5.3](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.2...plugin/aem-edge-delivery-services/v1.5.3) (2026-12-09)
 
 

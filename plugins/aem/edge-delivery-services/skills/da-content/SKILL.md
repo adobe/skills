@@ -3,7 +3,7 @@ name: da-content
 description: "Use before writing, fixing or answering questions about the HTML of pages that authors edit in Experience Workspace / DA (da.live), including hand-written sample pages for local testing. The pipeline silently drops or rewrites markup in ways that are not guessable, so check here first when a generated page previews empty, loses its metadata, icons, Section Metadata style or block, shows about:error images, turns a table into a block, loses span classes or bold in block cells, or has its links rewritten; when uploading pages or media to the DA source API or the Source Bus API at api.aem.live (200 but nothing written, SVG over 40 KB returns 409); or when you need to see how the pipeline read a page. Not for block JS/CSS (building-blocks), tokens (da-auth) or the aem CLI (aem-cli)."
 license: Apache-2.0
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # Authored content HTML (Experience Workspace / DA)
@@ -124,7 +124,10 @@ position. Style with classes on the block, not on inline tags.
 
 ## Source Bus (api.aem.live)
 
-Same HTML rules as above; different calls, all with the **da-auth** Bearer token:
+Same HTML rules as above. If the hosted DA MCP is connected, its tools make these
+calls for you (`da_create_source` / `da_update_source` with a `contentType` for
+sheets, `da_upload_media` with bytes or a `sourceUrl`, `da_preview_content`,
+`da_publish_content`). Otherwise, all with the **da-auth** Bearer token:
 
 - Write: `PUT https://api.aem.live/{org}/sites/{site}/source/{path}.html` with
   the raw body and `Content-Type: text/html` (`--data-binary @file`), not DA's
