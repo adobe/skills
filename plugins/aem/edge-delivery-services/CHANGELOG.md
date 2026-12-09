@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.3](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.2...plugin/aem-edge-delivery-services/v1.5.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **aem-edge-delivery-services:** da-auth explains admin 403 with a helper token and points to the hosted DA MCP ([#905](https://github.com/adobe/skills/issues/905)) ([4cce118](https://github.com/adobe/skills/commit/4cce11895ec211ee7e263c24000e723cfedfbdcf))
+
 ## [1.5.2](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.1...plugin/aem-edge-delivery-services/v1.5.2) (2026-12-09)
 
 
