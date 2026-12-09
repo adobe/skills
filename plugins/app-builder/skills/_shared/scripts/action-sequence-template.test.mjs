@@ -1,5 +1,5 @@
 // Tests for ../../appbuilder-action-scaffolder/assets/action-sequence-template.js.
-// Run: node --test plugins/app-builder/skills/_shared/scripts/
+// Run: node --test plugins/app-builder/skills/_shared/scripts/*.test.mjs
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

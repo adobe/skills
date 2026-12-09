@@ -69,7 +69,7 @@ If you haven't already, open `https://localhost:<port>` directly → *Advanced �
 
 ## 3. Chrome 142+ Local Network Access
 
-Chrome 142+ blocks a public origin from reaching localhost and will **silently** break the override. Both fixes are the user's, not yours. First the narrow one: in the Workfront tab's *Site settings*, set **Local network access** (in newer Chrome, **Loopback network**) to **Allow**. Only if the override still doesn't load: the flag turns off the protection for every site, so the user sets it back to **Default** when done testing:
+Chrome 142+ blocks a public origin from reaching localhost and will **silently** break the override. Both fixes are the user's, not yours. First, in the Workfront tab's *Site settings*, set **Local network access** (in newer Chrome, **Loopback network**) to **Allow**. Only if the override still doesn't load: the flag turns off the protection for every site, so the user sets it back to **Default** when done testing:
 `chrome://flags/#local-network-access-check` → **Disabled** → Relaunch.
 
 ## 4. Make the app visible
