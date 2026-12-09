@@ -1,4 +1,12 @@
 export const MAX_EVALUATOR_REWORK_ROUNDS = 2;
+export const HIGH_CONFIDENCE_LAYER_COUNT = 3;
+export const MEDIUM_CONFIDENCE_LAYER_COUNT = 2;
+
+export const DECISION_FLAGS = Object.freeze({
+  UNSURE_CHECK: 'unsure-check',
+  CONFLICT: 'conflict',
+  REJECTED_DEFAULT_APPLIED: 'rejected-default-applied',
+});
 
 export class FallbackAnswerResolver {
   constructor({
@@ -58,9 +66,9 @@ export class FallbackAnswerResolver {
           };
           usedFallback = true;
           fallbackFlags.push({
-            kind: 'rejected-default-applied',
+            kind: DECISION_FLAGS.REJECTED_DEFAULT_APPLIED,
             question,
-            detail: `Evaluator rejected "${question}" after ${reworkRounds} rework round(s); default applied`,
+            detail: `Evaluator rejected "${question}" after ${reworkRounds} rework round(s). The engine applied the default.`,
           });
         }
       }
@@ -87,10 +95,10 @@ export class ConfidenceCalculator {
     if (!evaluatorAccepted || usedFallback || hasUnsureOrConflict) {
       return { level: 'low', signalLayers };
     }
-    if (signalLayers.length >= 3) {
+    if (signalLayers.length >= HIGH_CONFIDENCE_LAYER_COUNT) {
       return { level: 'high', signalLayers };
     }
-    if (signalLayers.length === 2) {
+    if (signalLayers.length === MEDIUM_CONFIDENCE_LAYER_COUNT) {
       return { level: 'medium', signalLayers };
     }
     return { level: 'low', signalLayers };
@@ -177,7 +185,9 @@ export class RuleEngine {
       ? failedResult.evidenceIds
       : combinedEvidenceIds;
     const hasUnsureOrConflict = allFlags.some(
-      (flag) => flag.kind === 'unsure-check' || flag.kind === 'conflict' || flag.kind === 'rejected-default-applied',
+      (flag) => flag.kind === DECISION_FLAGS.UNSURE_CHECK
+        || flag.kind === DECISION_FLAGS.CONFLICT
+        || flag.kind === DECISION_FLAGS.REJECTED_DEFAULT_APPLIED,
     );
 
     const classificationScore = this.confidenceCalculator.calculate({

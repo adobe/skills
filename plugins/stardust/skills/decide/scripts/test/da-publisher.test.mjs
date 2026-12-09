@@ -1,21 +1,24 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DaConfigMerger, DaSourcePublisher } from '../profiles/structured-content/adapters/da-publisher.mjs';
+import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
+import { DaConfigMerger, DaSourcePublisher } from '../profiles/structured/adapters/da-publisher.mjs';
+import { NativeDaLayout, PrefixedDaLayout } from '../profiles/structured/adapters/storage-layout.mjs';
 
-function buildSamplePlan() {
+function buildSamplePlan(layout = new PrefixedDaLayout()) {
   return {
     schemas: [
       {
-        typeName: 'event',
-        daPath: '/.da/forms/schemas/event.html',
+        schemaName: 'event',
+        sourcePath: 'stardust/decide/schemas/event.json',
+        targetPath: layout.buildSchemaPath('event'),
         html: '<main><div><pre><code>{}</code></pre></div></main>',
       },
     ],
     documents: [
       {
-        typeName: 'event',
-        slug: 'spring-workshop',
-        daPath: '/structured-content/events/spring-workshop.html',
+        schemaName: 'event',
+        sourcePath: 'stardust/decide/content/event/spring-workshop.json',
+        targetPath: layout.buildDocumentPath('events', 'spring-workshop'),
         html: '<main><div>Spring Workshop</div></main>',
         roundTripOk: true,
       },
@@ -26,7 +29,7 @@ function buildSamplePlan() {
 }
 
 describe('DaSourcePublisher', () => {
-  it('makes zero HTTP requests when publishing in default dry-run mode', async () => {
+  it('makes zero HTTP requests when publishing in default dry-run mode and omits ok/status and slug', async () => {
     let fetchCalled = false;
     const publisher = new DaSourcePublisher({
       fetch: async () => {
@@ -49,8 +52,18 @@ describe('DaSourcePublisher', () => {
     assert.equal(fetchCalled, false);
     assert.equal(result.mode, 'dry-run');
     assert.equal(result.uploads.length, 2);
-    assert.equal(result.uploads[0].daPath, '/.da/forms/schemas/event.html');
-    assert.equal(result.uploads[1].daPath, '/structured-content/events/spring-workshop.html');
+    assert.deepEqual(result.uploads[0], {
+      kind: 'schema',
+      schemaName: 'event',
+      sourcePath: 'stardust/decide/schemas/event.json',
+      targetPath: '/.da/forms/schemas/event.html',
+    });
+    assert.deepEqual(result.uploads[1], {
+      kind: 'document',
+      schemaName: 'event',
+      sourcePath: 'stardust/decide/content/event/spring-workshop.json',
+      targetPath: `/${PROFILE_NAME}/events/spring-workshop.html`,
+    });
   });
 
   it('sends PUT requests with Authorization Bearer header when write mode is enabled', async () => {
@@ -76,15 +89,61 @@ describe('DaSourcePublisher', () => {
 
     assert.equal(result.mode, 'write');
     assert.equal(result.failedCount, 0);
+    assert.deepEqual(result.uploads[0], {
+      kind: 'schema',
+      schemaName: 'event',
+      sourcePath: 'stardust/decide/schemas/event.json',
+      targetPath: '/.da/forms/schemas/event.html',
+      ok: true,
+      status: 201,
+    });
+    assert.deepEqual(result.uploads[1], {
+      kind: 'document',
+      schemaName: 'event',
+      sourcePath: 'stardust/decide/content/event/spring-workshop.json',
+      targetPath: `/${PROFILE_NAME}/events/spring-workshop.html`,
+      ok: true,
+      status: 201,
+    });
     assert.equal(requests.length, 4);
     assert.equal(requests[0].url, 'https://admin.da.live/source/example-org/example-repo/.da/forms/schemas/event.html');
-    assert.equal(requests[1].url, 'https://admin.da.live/source/example-org/example-repo/structured-content/events/spring-workshop.html');
+    assert.equal(requests[1].url, `https://admin.da.live/source/example-org/example-repo/${PROFILE_NAME}/events/spring-workshop.html`);
     assert.equal(requests[2].url, 'https://admin.da.live/config/example-org/example-repo/');
     assert.equal(requests[2].method, 'GET');
     assert.equal(requests[3].url, 'https://admin.da.live/config/example-org/example-repo/');
     assert.equal(requests[3].method, 'POST');
     assert.equal(requests[0].method, 'PUT');
     assert.equal(requests[0].auth, 'Bearer test-bearer-token');
+  });
+
+  it('skips editor.path config mutation when using NativeDaLayout', async () => {
+    const requests = [];
+    const layout = new NativeDaLayout();
+    const publisher = new DaSourcePublisher({
+      adminBaseUrl: 'https://admin.da.live',
+      storageLayout: layout,
+      fetch: async (url, init) => {
+        requests.push({ url, method: init.method });
+        return { ok: true, status: 201, arrayBuffer: async () => new ArrayBuffer(0) };
+      },
+      loadTokenHelpers: async () => ({
+        daTokenSource: () => ({ tokenEnv: 'DA_TOKEN', via: 'DA_TOKEN' }),
+        readDaToken: () => 'test-bearer-token',
+        jwtExpiry: () => Math.floor(Date.now() / 1000) + 3600,
+      }),
+    });
+
+    const result = await publisher.publish(buildSamplePlan(layout), {
+      org: 'example-org',
+      repo: 'example-repo',
+      write: true,
+    });
+
+    assert.equal(result.failedCount, 0);
+    assert.equal(result.configUpdate, undefined);
+    assert.equal(requests.length, 2);
+    assert.equal(requests.some((req) => req.url.includes('/config/')), false);
+    assert.equal(requests[1].url, 'https://admin.da.live/source/example-org/example-repo/events/spring-workshop.json');
   });
 
   it('rejects write mode before any HTTP call when the JWT token is expired', async () => {
@@ -114,8 +173,8 @@ describe('DaSourcePublisher', () => {
     const plan = {
       ...buildSamplePlan(),
       assets: [
-        { sourceSrc: 'https://broken.example.org/img/unreachable.jpg', daPath: '/media/structured-content/unreachable.jpg', sanitizedName: 'unreachable.jpg' },
-        { sourceSrc: 'https://assets.example.org/img/working.jpg', daPath: '/media/structured-content/working.jpg', sanitizedName: 'working.jpg' },
+        { sourceUrl: 'https://broken.example.org/img/unreachable.jpg', targetPath: `/media/${PROFILE_NAME}/unreachable.jpg`, sanitizedName: 'unreachable.jpg' },
+        { sourceUrl: 'https://assets.example.org/img/working.jpg', targetPath: `/media/${PROFILE_NAME}/working.jpg`, sanitizedName: 'working.jpg' },
       ],
     };
     const publisher = new DaSourcePublisher({
@@ -131,14 +190,14 @@ describe('DaSourcePublisher', () => {
         uploaderCalls.push(options);
         return {
           uploadedUrlBySource: new Map([
-            ['https://assets.example.org/img/working.jpg', 'https://content.da.live/example-org/example-repo/media/structured-content/working.jpg'],
+            ['https://assets.example.org/img/working.jpg', `https://content.da.live/example-org/example-repo/media/${PROFILE_NAME}/working.jpg`],
           ]),
           failedBySource: new Map([
             ['https://broken.example.org/img/unreachable.jpg', 'fetch failed'],
           ]),
           entries: [
-            { kind: 'asset', daPath: '/media/structured-content/unreachable.jpg', sourceSrc: 'https://broken.example.org/img/unreachable.jpg', ok: false, status: 'skipped-fetch-error', error: 'fetch failed' },
-            { kind: 'asset', daPath: '/media/structured-content/working.jpg', sourceSrc: 'https://assets.example.org/img/working.jpg', contentUrl: 'https://content.da.live/example-org/example-repo/media/structured-content/working.jpg', ok: true, status: 200 },
+            { kind: 'asset', sourceUrl: 'https://broken.example.org/img/unreachable.jpg', targetPath: `/media/${PROFILE_NAME}/unreachable.jpg`, ok: false, status: 'skipped-fetch-error', error: 'fetch failed' },
+            { kind: 'asset', sourceUrl: 'https://assets.example.org/img/working.jpg', targetPath: `/media/${PROFILE_NAME}/working.jpg`, contentUrl: `https://content.da.live/example-org/example-repo/media/${PROFILE_NAME}/working.jpg`, ok: true, status: 200 },
           ],
         };
       },
@@ -162,13 +221,13 @@ describe('DaSourcePublisher', () => {
     });
 
     assert.equal(uploaderCalls.length, 1);
-    assert.equal(uploaderCalls[0].scope, 'structured-content');
+    assert.equal(uploaderCalls[0].scope, PROFILE_NAME);
     assert.equal(uploadOutcome.uploadedUrlBySource.size, 1);
     assert.equal(uploadOutcome.failedBySource.get('https://broken.example.org/img/unreachable.jpg'), 'fetch failed');
     assert.equal(result.mode, 'write');
     assert.equal(result.failedCount, 0);
     assert.equal(uploadedRequests.some((req) => req.url.endsWith('/.da/forms/schemas/event.html')), true);
-    assert.equal(uploadedRequests.some((req) => req.url.endsWith('/structured-content/events/spring-workshop.html')), true);
+    assert.equal(uploadedRequests.some((req) => req.url.endsWith(`/${PROFILE_NAME}/events/spring-workshop.html`)), true);
     assert.equal(uploadedRequests.some((req) => req.method === 'POST' && req.url.endsWith('/config/example-org/example-repo/')), true);
   });
 
@@ -198,7 +257,7 @@ describe('DaSourcePublisher', () => {
     assert.equal(merged.data.data.length, 2);
     assert.equal(
       merged.data.data[1].value,
-      '/example-org/example-repo/structured-content=https://da.live/form#',
+      `/example-org/example-repo/${PROFILE_NAME}=https://da.live/form#`,
     );
     assert.equal(merged.library.data.length, 1);
     assert.equal(mergedAgain.data.data.length, 2);

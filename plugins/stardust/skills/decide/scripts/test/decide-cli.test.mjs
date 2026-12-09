@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { runCli as runCliInProcess } from '../decide.mjs';
+import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'decide.mjs');
 
-function runCli(args, cwd) {
+function runCli(args, cwd, env = process.env) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd,
+    env,
     encoding: 'utf8',
   });
 }
@@ -49,6 +53,7 @@ describe('decide.mjs CLI router', () => {
       assert.match(result.stdout, /--write/);
       assert.match(result.stdout, /--site/);
       assert.match(result.stdout, /--repo/);
+      assert.match(result.stdout, /--content-root/);
       assert.match(result.stdout, /--host-rewrite/);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
@@ -67,7 +72,7 @@ describe('decide.mjs CLI router', () => {
     }
   });
 
-  it('accepts --site as an alias for --repo on publish dry-run', () => {
+  it('accepts --site as an alias for --repo and --content-root on publish dry-run without writing published.json', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'decide-site-dryrun-'));
     try {
       const decideDir = join(cwd, 'stardust', 'decide');
@@ -77,12 +82,95 @@ describe('decide.mjs CLI router', () => {
         JSON.stringify({ schemas: [], documents: [] }),
       );
 
-      const result = runCli(['publish', '--org', 'example-org', '--site', 'example-site', '--dry-run'], cwd);
+      const result = runCli(
+        ['publish', '--org', 'example-org', '--site', 'example-site', '--content-root', 'records', '--dry-run'],
+        cwd,
+      );
 
       assert.equal(result.status, 0, result.stderr);
       const output = JSON.parse(result.stdout);
       assert.equal(output.mode, 'dry-run');
+      assert.equal(output.configUpdate.value, '/example-org/example-site/records=https://da.live/form#');
+      assert.equal(existsSync(join(decideDir, 'published.json')), false);
     } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('persists stardust/decide/published.json with provenance on publish --write', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'decide-publish-write-'));
+    const server = createServer((req, res) => {
+      if (req.method === 'GET' && req.url.includes('/config/')) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(201, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    await new Promise((resolvePromise) => server.listen(0, '127.0.0.1', resolvePromise));
+    const { port } = server.address();
+    try {
+      const decideDir = join(cwd, 'stardust', 'decide');
+      const schemasDir = join(decideDir, 'schemas');
+      mkdirSync(schemasDir, { recursive: true });
+      writeFileSync(
+        join(schemasDir, 'event.json'),
+        JSON.stringify({ type: 'object', title: 'Event' }),
+      );
+      writeFileSync(
+        join(decideDir, 'manifest.json'),
+        JSON.stringify({
+          schemas: [{ schemaName: 'event', pluralName: 'events', path: 'stardust/decide/schemas/event.json', valid: true }],
+          documents: [],
+        }),
+      );
+
+      const previousToken = process.env.TEST_DA_TOKEN;
+      process.env.TEST_DA_TOKEN = 'test-token';
+      let stdout = '';
+      let stderr = '';
+      let exitCode;
+      try {
+        exitCode = await runCliInProcess(
+          [
+            'publish',
+            '--dir', join(cwd, 'stardust'),
+            '--org', 'example-org',
+            '--repo', 'example-repo',
+            '--write',
+            '--admin-url', `http://127.0.0.1:${port}`,
+            '--token-env', 'TEST_DA_TOKEN',
+          ],
+          {
+            stdout: { write: (chunk) => { stdout += chunk; } },
+            stderr: { write: (chunk) => { stderr += chunk; } },
+          },
+        );
+      } finally {
+        if (previousToken === undefined) {
+          delete process.env.TEST_DA_TOKEN;
+        } else {
+          process.env.TEST_DA_TOKEN = previousToken;
+        }
+      }
+
+      assert.equal(exitCode, 0, stderr);
+      assert.equal(JSON.parse(stdout).mode, 'write');
+      const published = JSON.parse(readFileSync(join(decideDir, 'published.json'), 'utf8'));
+      assert.equal(published._provenance.stage, 'publish');
+      assert.equal(published.mode, 'write');
+      assert.equal(published.failedCount, 0);
+      assert.deepEqual(published.uploads[0], {
+        kind: 'schema',
+        schemaName: 'event',
+        sourcePath: 'stardust/decide/schemas/event.json',
+        targetPath: '/.da/forms/schemas/event.html',
+        ok: true,
+        status: 201,
+      });
+    } finally {
+      server.close();
       rmSync(cwd, { recursive: true, force: true });
     }
   });
@@ -137,7 +225,7 @@ describe('decide.mjs CLI router', () => {
     }
   });
 
-  it('runs facts -> measure -> record -> check end-to-end on synthetic fixtures with transparent report ledger', () => {
+  it('runs facts -> measure -> record -> check end-to-end on synthetic fixtures with decision report', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'decide-e2e-cli-'));
     try {
       const pagesDir = join(cwd, 'stardust', 'current', 'pages');
@@ -224,12 +312,13 @@ describe('decide.mjs CLI router', () => {
           ],
         }),
       );
-      const recordResult = runCli(['record', '--profile', 'structured-content'], cwd);
+      const recordResult = runCli(['record', '--profile', PROFILE_NAME], cwd);
       assert.equal(recordResult.status, 0, recordResult.stderr);
       const decisions = JSON.parse(readFileSync(join(cwd, 'stardust', 'decide', 'decisions.json'), 'utf8'));
       const manifest = JSON.parse(readFileSync(join(cwd, 'stardust', 'decide', 'manifest.json'), 'utf8'));
-      assert.equal(decisions.candidates[0].classification, 'structured-content');
+      assert.equal(decisions.candidates[0].classification, PROFILE_NAME);
       assert.equal(decisions.candidates[0].ruleTrace.length, 4);
+      assert.equal(manifest.schemas[0].schemaName, 'event');
       assert.equal(manifest.schemas[0].validationSource, 'unavailable');
 
       const checkResult = runCli(['check'], cwd);

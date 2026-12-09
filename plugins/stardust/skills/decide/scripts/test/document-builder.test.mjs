@@ -5,7 +5,7 @@ import {
   SHARED_FILE_REF,
   SHARED_IMAGE_REF,
   SHARED_METADATA_REF,
-} from '../profiles/structured-content/document-builder.mjs';
+} from '../profiles/structured/document-builder.mjs';
 
 function buildSampleCandidateInput() {
   return {
@@ -32,7 +32,7 @@ function buildSampleCandidateInput() {
     ],
     items: [
       {
-        slug: 'spring-workshop',
+        documentName: 'spring-workshop',
         sourcePageSlug: 'events__spring',
         sourcePageUrl: 'https://example.org/events/spring',
         unitIds: ['events:u1', 'events__spring:u1'],
@@ -91,7 +91,7 @@ describe('DocumentBuilder', () => {
     assert.equal(entry.meta.relations[0].targetType, 'organization');
   });
 
-  it('splits a nested multi-field list with more than 8 entries into a standalone structured-content type', () => {
+  it('splits a nested multi-field list with more than 8 entries into a standalone structured type', () => {
     const builder = new DocumentBuilder();
     const nineSessions = Array.from({ length: 9 }, (_, index) => ({
       title: `Session ${index + 1}`,
@@ -119,7 +119,7 @@ describe('DocumentBuilder', () => {
       ],
       items: [
         {
-          slug: 'annual-summit',
+          documentName: 'annual-summit',
           sourcePageSlug: 'summit',
           sourcePageUrl: 'https://example.org/summit',
           unitIds: ['summit:u1'],
@@ -134,7 +134,7 @@ describe('DocumentBuilder', () => {
     const built = builder.buildTypeBundle(input);
 
     assert.equal(built.splitTypes.length, 1);
-    assert.equal(built.splitTypes[0].typeName, 'session');
+    assert.equal(built.splitTypes[0].schemaName, 'session');
     assert.equal(built.splitTypes[0].documents.length, 9);
     assert.equal('sessions' in built.primaryType.schema.properties.data.properties, false);
     assert.equal(built.relations.some((relation) => relation.targetType === 'session'), true);
@@ -152,7 +152,7 @@ describe('DocumentBuilder', () => {
     assert.deepEqual(entry.meta.missingRequiredFields, ['event-date']);
   });
 
-  it('derives slug, sourcePageSlug and sourcePageUrl from the page-detail unit rather than a listing card', () => {
+  it('derives documentName, sourcePageSlug and sourcePageUrl from the page-detail unit rather than a listing card', () => {
     const builder = new DocumentBuilder();
     const candidateMeasures = {
       items: [
@@ -188,7 +188,7 @@ describe('DocumentBuilder', () => {
     const items = builder.extractCandidateItems(candidateMeasures, unitById);
 
     assert.equal(items.length, 1);
-    assert.equal(items[0].slug, 'spring-workshop');
+    assert.equal(items[0].documentName, 'spring-workshop');
     assert.equal(items[0].sourcePageSlug, 'events__spring-workshop');
     assert.equal(items[0].sourcePageUrl, 'https://example.org/events/spring-workshop/');
     assert.equal(items[0].slotValues.heading.value, 'Spring Workshop Full Title');
@@ -214,7 +214,7 @@ describe('DocumentBuilder', () => {
       ],
       items: [
         {
-          slug: 'clean-models',
+          documentName: 'clean-models',
           sourcePageSlug: 'articles__clean-models',
           sourcePageUrl: 'https://example.org/articles/clean-models',
           unitIds: ['articles__clean-models:u1'],
@@ -251,7 +251,7 @@ describe('DocumentBuilder', () => {
       ],
       items: [
         {
-          slug: 'schema-deep-dive',
+          documentName: 'schema-deep-dive',
           sourcePageSlug: 'webinars__schema-deep-dive',
           sourcePageUrl: 'https://example.org/webinars/schema-deep-dive',
           unitIds: ['webinars__schema-deep-dive:u1'],
@@ -274,5 +274,32 @@ describe('DocumentBuilder', () => {
     assert.deepEqual(data['cover-image'], { src: '/media/webinar.jpg' });
     assert.equal('alt' in data['cover-image'], false);
     assert.equal(data['watch-url'], 'https://example.org/watch/schema-deep-dive');
+  });
+
+  it('uses injected sharedRefs across metadata, image, file and BodySection $defs', () => {
+    const customRefs = {
+      metadata: 'https://headless.adobe.net/schemas/shared/metadata/versions/2.0.0',
+      image: 'https://headless.adobe.net/schemas/shared/image/versions/2.0.0',
+      file: 'https://headless.adobe.net/schemas/shared/file/versions/2.0.0',
+    };
+    const builder = new DocumentBuilder({ sharedRefs: customRefs });
+
+    const built = builder.buildTypeBundle({
+      candidateId: 'cand-guides',
+      naming: { singular: 'guide', plural: 'guides', title: 'Guide' },
+      fields: [
+        { slotId: 'cover', key: 'cover', title: 'Cover', kind: 'image', required: false },
+        { slotId: 'attachment', key: 'attachment', title: 'Attachment', kind: 'file', required: false },
+        { slotId: 'body', key: 'body', title: 'Body', kind: 'body-sections', required: false },
+      ],
+      items: [],
+    });
+
+    const schema = built.primaryType.schema;
+    assert.equal(schema.properties.metadata.$ref, customRefs.metadata);
+    assert.equal(schema.properties.data.properties.cover.$ref, customRefs.image);
+    assert.equal(schema.properties.data.properties.attachment.$ref, customRefs.file);
+    assert.equal(schema.$defs.BodySection.properties.image.$ref, customRefs.image);
+    assert.equal(schema.$defs.BodySection.properties.file.$ref, customRefs.file);
   });
 });

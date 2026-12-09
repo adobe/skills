@@ -3,18 +3,18 @@ import { describe, it } from 'node:test';
 import { ProfileRegistry } from '../core/profile-registry.mjs';
 import { DecisionRecorder } from '../core/record-orchestrator.mjs';
 import {
-  STRUCTURED_CONTENT_PROFILE_NAME,
+  PROFILE_NAME,
   createDefaultProfileRegistry,
-} from '../profiles/structured-content/index.mjs';
+} from '../profiles/structured/index.mjs';
 
 describe('ProfileRegistry and Open/Closed DecisionProfile extension', () => {
-  it('registers structured-content by default and rejects unknown profile names', () => {
+  it('registers structured profile by default and rejects unknown profile names', () => {
     const registry = createDefaultProfileRegistry();
 
-    const profile = registry.get(STRUCTURED_CONTENT_PROFILE_NAME);
+    const profile = registry.get(PROFILE_NAME);
 
-    assert.equal(profile.name, 'structured-content');
-    assert.equal(profile.positiveClassification, 'structured-content');
+    assert.equal(profile.name, PROFILE_NAME);
+    assert.equal(profile.positiveClassification, PROFILE_NAME);
     assert.throws(() => registry.get('nonexistent'), /Unknown decision profile/);
   });
 

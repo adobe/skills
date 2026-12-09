@@ -7,7 +7,7 @@ compatibility: Requires Node 22+. Optional live probing requires Playwright via 
 
 # decide
 
-Classify captured website content through an eight-stage workflow driven by a pluggable `DecisionProfile` (default `structured-content`). Write one native JSON schema for each content type and one JSON document for each item.
+Classify captured website content through an eight-stage workflow driven by a pluggable `DecisionProfile` (default `structured`). Write one native JSON schema for each content type and one JSON document for each item.
 
 ## Boundaries and rules
 
@@ -16,7 +16,7 @@ Classify captured website content through an eight-stage workflow driven by a pl
 - Do not read an answer key or scores from earlier runs.
 - Do not write a classification directly. Run `decide.mjs record` to compute classifications and confidence from answers and evidence.
 - Log every stage start and end with `node stardust/scripts/stardust/ledger.mjs decide <stage> <start|end|blocked>`.
-- Load each stage reference file only when you start that stage. Read `reference/contracts.md` for shared JSON shapes and SDK rules.
+- Load each stage reference file only when you start that stage. Read `reference/contracts.md` for handoff shapes and `reference/profiles/structured.md` for SDK and storage rules.
 
 ## Workflow stages
 
@@ -26,9 +26,9 @@ Classify captured website content through an eight-stage workflow driven by a pl
 4. `measure`: Run `node stardust/scripts/decide/decide.mjs measure` to verify claims and write `stardust/decide/measures.json`.
 5. `propose`: Read `reference/stage-propose.md`. Review candidates side by side and write authorship, content role, policy, type names and fields into `stardust/decide/proposal.json`.
 6. `evaluate`: Read `reference/stage-evaluate.md`. Run an evaluator in a fresh context without the lead rationale and write round-by-round results to `stardust/decide/evaluation.json`. Allow at most two rework rounds for each rejected answer.
-7. `record`: Run `node stardust/scripts/decide/decide.mjs record [--profile structured-content]` to validate answers, run rules and write `decisions.json`, `schemas/`, `content/` and `manifest.json`. Allow at most three tries.
-8. `check`: Run `node stardust/scripts/decide/decide.mjs check` to compute self-checks and write the decision ledger in `stardust/decide/report.md`.
+7. `record`: Run `node stardust/scripts/decide/decide.mjs record [--profile structured]` to validate answers, run rules and write `decisions.json`, `schemas/`, `content/` and `manifest.json`. Allow at most three tries.
+8. `check`: Run `node stardust/scripts/decide/decide.mjs check` to compute self-checks and write the decision report in `stardust/decide/report.md`.
 
 ## Publishing
 
-Run `node stardust/scripts/decide/decide.mjs publish --dry-run` first to verify asset rewrites, compiled-model HTML conversion, round-trip parity and `editor.path` config. Show the dry-run output to the user and get approval before you run `--write`.
+Run `node stardust/scripts/decide/decide.mjs publish --dry-run` first to verify asset rewrites, compiled-model HTML conversion, round-trip parity and `editor.path` config. Show the dry-run output to the user and get approval before you run `--write`, which also saves `stardust/decide/published.json`.

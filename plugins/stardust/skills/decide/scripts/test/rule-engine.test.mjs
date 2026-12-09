@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { RuleEngine } from '../core/rule-engine.mjs';
+import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
 import {
   DEFAULT_STRUCTURED_CONTENT_RULES,
   STRUCTURED_CONTENT_FALLBACK_DEFAULTS,
-} from '../profiles/structured-content/rules.mjs';
+} from '../profiles/structured/rules.mjs';
 
 function buildStructuredContentEngine(rules = DEFAULT_STRUCTURED_CONTENT_RULES) {
   return new RuleEngine({
     rules,
-    positiveClassification: 'structured-content',
+    positiveClassification: PROFILE_NAME,
     fallbackDefaults: STRUCTURED_CONTENT_FALLBACK_DEFAULTS,
   });
 }
@@ -45,13 +46,13 @@ function buildBaseContext(overrides = {}) {
 }
 
 describe('RuleEngine', () => {
-  it('classifies a candidate as structured-content with high confidence, ruleTrace and signalLayers when all rules pass', () => {
+  it('classifies a candidate as structured with high confidence, ruleTrace and signalLayers when all rules pass', () => {
     const engine = buildStructuredContentEngine();
     const context = buildBaseContext();
 
     const decision = engine.evaluateCandidate(context);
 
-    assert.equal(decision.classification, 'structured-content');
+    assert.equal(decision.classification, PROFILE_NAME);
     assert.equal(decision.decidingRule, 'all-passed');
     assert.equal(decision.confidence.classification, 'high');
     assert.equal(decision.ruleTrace.length, 4);
@@ -114,7 +115,7 @@ describe('RuleEngine', () => {
     assert.equal(decision.decidingRule, 'collection-or-singleton');
   });
 
-  it('accepts a single thing shown across multiple pages as a structured-content singleton', () => {
+  it('accepts a single thing shown across multiple pages as a structured singleton', () => {
     const engine = buildStructuredContentEngine();
     const context = buildBaseContext({
       measures: { totalItemCount: 1, distinctPageCount: 4, shownOutsidePage: true },
@@ -122,7 +123,7 @@ describe('RuleEngine', () => {
 
     const decision = engine.evaluateCandidate(context);
 
-    assert.equal(decision.classification, 'structured-content');
+    assert.equal(decision.classification, PROFILE_NAME);
     assert.equal(decision.isSingleton, true);
   });
 
@@ -171,7 +172,7 @@ describe('RuleEngine', () => {
 
     const decision = engine.evaluateCandidate(context);
 
-    assert.equal(decision.classification, 'structured-content');
+    assert.equal(decision.classification, PROFILE_NAME);
   });
 
   it('excludes candidates matched by the built-in policy such as personal profiles', () => {
@@ -260,7 +261,7 @@ describe('RuleEngine', () => {
 
     const decision = engine.evaluateCandidate(context);
 
-    assert.equal(decision.classification, 'structured-content');
+    assert.equal(decision.classification, PROFILE_NAME);
     assert.equal(decision.excludedFields.length, 2);
     assert.deepEqual(
       decision.excludedFields.map((entry) => entry.fieldName),

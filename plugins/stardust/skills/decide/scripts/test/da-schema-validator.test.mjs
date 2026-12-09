@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DaSchemaValidator } from '../profiles/structured-content/adapters/da-schema-validator.mjs';
+import { DaSchemaValidator } from '../profiles/structured/adapters/da-schema-validator.mjs';
 
 function buildValidSchema() {
   return {

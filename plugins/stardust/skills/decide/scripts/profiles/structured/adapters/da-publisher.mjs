@@ -2,17 +2,21 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { loadStardustContracts } from '../../../adapters/artifact-store.mjs';
+import { DaTokenProvider, TOKEN_EXIT_CODE, TokenExpiredError } from './da-auth.mjs';
 import { sanitizeSingleDotFilename } from './da-serializer.mjs';
+import { PrefixedDaLayout } from './storage-layout.mjs';
+
+export { TokenExpiredError };
 
 const DEFAULT_ADMIN_BASE = 'https://admin.da.live';
 const DEFAULT_CONTENT_BASE = 'https://content.da.live';
-const DEFAULT_MEDIA_SCOPE = 'structured-content';
-const FORM_EDITOR_URL = 'https://da.live/form#';
-const TOKEN_EXIT_CODE = 3;
+const HTTP_OK = 200;
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_NOT_FOUND = 404;
 const DEFAULT_RETRIES = 3;
 const DEFAULT_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 15000;
-const RETRYABLE_ADMIN_STATUSES = new Set([0, 401, 408, 425, 429, 500, 502, 503, 504]);
+const RETRYABLE_ADMIN_STATUSES = new Set([0, HTTP_UNAUTHORIZED, 408, 425, 429, 500, 502, 503, 504]);
 
 function delay(milliseconds) {
   if (milliseconds <= 0) {
@@ -29,30 +33,21 @@ async function drainResponseBody(response) {
   }
 }
 
-async function defaultLoadTokenHelpers() {
-  const contracts = await loadStardustContracts();
-  return {
-    daTokenSource: contracts.daTokenSource,
-    readDaToken: contracts.readDaToken,
-    jwtExpiry: contracts.jwtExpiry,
-  };
-}
-
-export class TokenExpiredError extends Error {
-  constructor(message) {
-    super(message);
-    this.exitCode = TOKEN_EXIT_CODE;
-  }
-}
-
 export class DaConfigMerger {
+  constructor({ storageLayout = new PrefixedDaLayout() } = {}) {
+    this.storageLayout = storageLayout;
+  }
+
   buildEditorPathEntry(org, repo) {
-    return `/${org}/${repo}/structured-content=${FORM_EDITOR_URL}`;
+    return this.storageLayout.buildEditorPathEntry(org, repo);
   }
 
   mergeEditorPathConfig(existingConfig, { org, repo }) {
-    const targetEntry = this.buildEditorPathEntry(org, repo);
-    const targetPrefix = `/${org}/${repo}/structured-content=`;
+    const targetEntry = this.storageLayout.buildEditorPathEntry(org, repo);
+    const targetPrefix = this.storageLayout.buildEditorPathPrefix(org, repo);
+    if (targetEntry === undefined || targetPrefix === undefined) {
+      return existingConfig;
+    }
 
     const hasExisting = existingConfig
       && typeof existingConfig === 'object'
@@ -115,11 +110,13 @@ export class DaMediaUploadAdapter {
   constructor({
     adminBaseUrl = DEFAULT_ADMIN_BASE,
     contentBaseUrl = DEFAULT_CONTENT_BASE,
+    storageLayout = new PrefixedDaLayout(),
     resolveSiblingScript,
     runProcess = spawnSync,
   } = {}) {
     this.adminBaseUrl = adminBaseUrl.replace(/\/+$/, '');
     this.contentBaseUrl = contentBaseUrl.replace(/\/+$/, '');
+    this.storageLayout = storageLayout;
     this.resolveSiblingScript = resolveSiblingScript || (async () => {
       const contracts = await loadStardustContracts();
       return contracts.siblingPath('deploy', 'da-media-upload.mjs') || undefined;
@@ -130,8 +127,8 @@ export class DaMediaUploadAdapter {
   buildManifestEntries(assets, { mediaDirectory, workDirectory }) {
     const cacheDirectory = workDirectory ? join(workDirectory, 'media-cache') : 'stardust/.work/decide/media-cache';
     return assets.map((asset) => {
-      const sanitizedName = asset.sanitizedName || sanitizeSingleDotFilename(asset.effectiveSourceUrl || asset.sourceSrc);
-      const sourceUrl = asset.effectiveSourceUrl || asset.sourceSrc;
+      const sanitizedName = asset.sanitizedName || sanitizeSingleDotFilename(asset.effectiveSourceUrl || asset.sourceUrl);
+      const sourceUrl = asset.effectiveSourceUrl || asset.sourceUrl;
       let localFile = join(cacheDirectory, sanitizedName);
       if (mediaDirectory) {
         const cleanBase = basename(String(sourceUrl).split(/[?#]/)[0]);
@@ -141,7 +138,7 @@ export class DaMediaUploadAdapter {
         }
       }
       return {
-        sourceSrc: asset.sourceSrc,
+        sourceUrl: asset.sourceUrl,
         manifestEntry: {
           file: localFile,
           source: /^https?:\/\//i.test(sourceUrl) ? sourceUrl : undefined,
@@ -155,9 +152,9 @@ export class DaMediaUploadAdapter {
     assets,
     org,
     repo,
-    scope = DEFAULT_MEDIA_SCOPE,
+    scope = this.storageLayout.mediaScope,
     manifestPath,
-    ledgerPath,
+    uploadCachePath,
     mediaDirectory,
     workDirectory,
     tokenEnv,
@@ -174,11 +171,11 @@ export class DaMediaUploadAdapter {
     const scriptPath = await this.resolveSiblingScript();
     if (!scriptPath) {
       for (const asset of assets) {
-        failedBySource.set(asset.sourceSrc, 'deploy/scripts/da-media-upload.mjs not found');
+        failedBySource.set(asset.sourceUrl, 'deploy/scripts/da-media-upload.mjs not found');
         entries.push({
           kind: 'asset',
-          daPath: asset.daPath,
-          sourceSrc: asset.sourceSrc,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
           ok: false,
           status: 'skipped-uploader-missing',
           error: 'deploy/scripts/da-media-upload.mjs not found',
@@ -198,7 +195,7 @@ export class DaMediaUploadAdapter {
       '--repo', repo,
       '--scope', scope,
       '--manifest', manifestPath,
-      '--ledger', ledgerPath,
+      '--ledger', uploadCachePath,
       '--admin-url', this.adminBaseUrl,
       '--content-url', this.contentBaseUrl,
     ];
@@ -214,45 +211,45 @@ export class DaMediaUploadAdapter {
       throw new TokenExpiredError((result.stderr || 'IMS token halted during media upload').trim());
     }
 
-    const ledger = existsSync(ledgerPath)
-      ? JSON.parse(readFileSync(ledgerPath, 'utf8'))
+    const uploadCache = existsSync(uploadCachePath)
+      ? JSON.parse(readFileSync(uploadCachePath, 'utf8'))
       : {};
     const statusByFile = this.parseUploaderOutput(result.stdout || '');
 
     for (let index = 0; index < assets.length; index += 1) {
       const asset = assets[index];
       const entry = prepared[index].manifestEntry;
-      const ledgerKey = `media/${scope}/${entry.name}`;
+      const cacheKey = `media/${scope}/${entry.name}`;
       const lineOutcome = statusByFile.get(entry.file);
-      const ledgerEntry = ledger[ledgerKey];
+      const cachedEntry = uploadCache[cacheKey];
 
       if (lineOutcome?.kind === 'OK' && lineOutcome.url) {
-        uploadedUrlBySource.set(asset.sourceSrc, lineOutcome.url);
+        uploadedUrlBySource.set(asset.sourceUrl, lineOutcome.url);
         entries.push({
           kind: 'asset',
-          daPath: asset.daPath,
-          sourceSrc: asset.sourceSrc,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
           contentUrl: lineOutcome.url,
           ok: true,
-          status: 200,
+          status: HTTP_OK,
         });
-      } else if (ledgerEntry?.url) {
-        uploadedUrlBySource.set(asset.sourceSrc, ledgerEntry.url);
+      } else if (cachedEntry?.url) {
+        uploadedUrlBySource.set(asset.sourceUrl, cachedEntry.url);
         entries.push({
           kind: 'asset',
-          daPath: asset.daPath,
-          sourceSrc: asset.sourceSrc,
-          contentUrl: ledgerEntry.url,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
+          contentUrl: cachedEntry.url,
           ok: true,
-          status: 'ledger-cached',
+          status: 'cached',
         });
       } else {
         const reason = lineOutcome?.detail || `media upload failed (exit ${result.status ?? 1})`;
-        failedBySource.set(asset.sourceSrc, reason);
+        failedBySource.set(asset.sourceUrl, reason);
         entries.push({
           kind: 'asset',
-          daPath: asset.daPath,
-          sourceSrc: asset.sourceSrc,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
           ok: false,
           status: lineOutcome?.kind === 'SKIP' ? 'skipped-unsupported' : 'skipped-upload-error',
           error: reason,
@@ -288,23 +285,29 @@ export class DaSourcePublisher {
   constructor({
     adminBaseUrl = DEFAULT_ADMIN_BASE,
     contentBaseUrl = DEFAULT_CONTENT_BASE,
+    storageLayout = new PrefixedDaLayout(),
     fetch = globalThis.fetch,
-    loadTokenHelpers = defaultLoadTokenHelpers,
-    nowSeconds = () => Math.floor(Date.now() / 1000),
+    tokenProvider,
+    loadTokenHelpers,
+    nowSeconds,
     uploadMedia,
-    configMerger = new DaConfigMerger(),
+    configMerger,
     retries = DEFAULT_RETRIES,
     backoffMs = DEFAULT_BACKOFF_MS,
   } = {}) {
     this.adminBaseUrl = adminBaseUrl.replace(/\/+$/, '');
     this.contentBaseUrl = contentBaseUrl.replace(/\/+$/, '');
+    this.storageLayout = storageLayout;
     this.fetch = fetch;
-    this.loadTokenHelpers = loadTokenHelpers;
-    this.nowSeconds = nowSeconds;
-    this.configMerger = configMerger;
+    this.tokenProvider = tokenProvider || new DaTokenProvider({ loadTokenHelpers, nowSeconds });
+    this.configMerger = configMerger || new DaConfigMerger({ storageLayout });
     this.retries = retries;
     this.backoffMs = backoffMs;
-    this.mediaUploader = new DaMediaUploadAdapter({ adminBaseUrl: this.adminBaseUrl, contentBaseUrl: this.contentBaseUrl });
+    this.mediaUploader = new DaMediaUploadAdapter({
+      adminBaseUrl: this.adminBaseUrl,
+      contentBaseUrl: this.contentBaseUrl,
+      storageLayout,
+    });
     this.uploadMediaPort = uploadMedia;
   }
 
@@ -326,10 +329,10 @@ export class DaSourcePublisher {
         continue;
       }
 
-      if (status === 401) {
+      if (status === HTTP_UNAUTHORIZED) {
         await drainResponseBody(response);
         throw new TokenExpiredError(
-          `DA admin returned 401 after ${attempt + 1} attempt(s); refresh ${tokenSourceLabel} and retry`,
+          `DA admin returned ${HTTP_UNAUTHORIZED} after ${attempt + 1} attempt(s). Refresh ${tokenSourceLabel} and retry.`,
         );
       }
 
@@ -337,22 +340,12 @@ export class DaSourcePublisher {
     }
   }
 
-  async resolveBearerToken({ tokenEnv, tokenFile } = {}) {
-    const helpers = await this.loadTokenHelpers();
-    const source = helpers.daTokenSource({ tokenEnv, tokenFile });
-    const token = helpers.readDaToken(source);
-    if (!token) {
-      throw new Error(`IMS token not set in ${source.via}`);
-    }
-    const expiry = helpers.jwtExpiry(token);
-    if (expiry !== null && expiry !== undefined && expiry <= this.nowSeconds()) {
-      throw new TokenExpiredError(`IMS token from ${source.via} is expired; refresh it and retry`);
-    }
-    return { token, via: source.via };
+  async resolveBearerToken(options = {}) {
+    return this.tokenProvider.resolveBearerToken(options);
   }
 
-  buildUploadUrl(org, repo, daPath) {
-    const cleanPath = daPath.startsWith('/') ? daPath : `/${daPath}`;
+  buildUploadUrl(org, repo, targetPath) {
+    const cleanPath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
     return `${this.adminBaseUrl}/source/${org}/${repo}${cleanPath}`;
   }
 
@@ -360,8 +353,8 @@ export class DaSourcePublisher {
     return `${this.adminBaseUrl}/config/${org}/${repo}/`;
   }
 
-  buildContentUrl(org, repo, daPath) {
-    const cleanPath = daPath.startsWith('/') ? daPath : `/${daPath}`;
+  buildContentUrl(org, repo, targetPath) {
+    const cleanPath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
     return `${this.contentBaseUrl}/${org}/${repo}${cleanPath}`;
   }
 
@@ -392,7 +385,7 @@ export class DaSourcePublisher {
     repo,
     write = false,
     manifestPath,
-    ledgerPath,
+    uploadCachePath,
     mediaDirectory,
     workDirectory,
     tokenEnv,
@@ -401,18 +394,17 @@ export class DaSourcePublisher {
     if (!write) {
       const uploadedUrlBySource = new Map();
       const entries = (assets || []).map((asset) => {
-        const plannedUrl = org && repo
-          ? this.buildContentUrl(org, repo, asset.daPath)
+        const contentUrl = org && repo
+          ? this.buildContentUrl(org, repo, asset.targetPath)
           : undefined;
-        if (plannedUrl) {
-          uploadedUrlBySource.set(asset.sourceSrc, plannedUrl);
+        if (contentUrl) {
+          uploadedUrlBySource.set(asset.sourceUrl, contentUrl);
         }
         return {
           kind: 'asset',
-          daPath: asset.daPath,
-          sourceSrc: asset.sourceSrc,
-          effectiveSourceUrl: asset.effectiveSourceUrl || asset.sourceSrc,
-          plannedContentUrl: plannedUrl,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
+          ...(contentUrl !== undefined ? { contentUrl } : {}),
         };
       });
       return {
@@ -430,9 +422,9 @@ export class DaSourcePublisher {
       assets,
       org,
       repo,
-      scope: DEFAULT_MEDIA_SCOPE,
+      scope: this.storageLayout.mediaScope,
       manifestPath,
-      ledgerPath,
+      uploadCachePath,
       mediaDirectory,
       workDirectory,
       tokenEnv,
@@ -446,6 +438,11 @@ export class DaSourcePublisher {
   }
 
   async ensureEditorPathConfig({ org, repo, token, tokenSourceLabel }) {
+    const targetEntry = this.configMerger.buildEditorPathEntry(org, repo);
+    if (targetEntry === undefined) {
+      return undefined;
+    }
+
     const configUrl = this.buildConfigUrl(org, repo);
     const getResponse = await this.fetchWithRetry(
       configUrl,
@@ -456,16 +453,16 @@ export class DaSourcePublisher {
       tokenSourceLabel,
     );
     let existingConfig;
-    if (getResponse && getResponse.status === 200 && typeof getResponse.json === 'function') {
+    if (getResponse && getResponse.status === HTTP_OK && typeof getResponse.json === 'function') {
       existingConfig = await getResponse.json();
-    } else if (getResponse && getResponse.status !== 404 && !getResponse.ok) {
+    } else if (getResponse && getResponse.status !== HTTP_NOT_FOUND && !getResponse.ok) {
       await drainResponseBody(getResponse);
       return {
         ok: false,
         status: getResponse.status,
         url: configUrl,
         key: 'editor.path',
-        value: this.configMerger.buildEditorPathEntry(org, repo),
+        value: targetEntry,
       };
     } else {
       await drainResponseBody(getResponse);
@@ -491,7 +488,7 @@ export class DaSourcePublisher {
       status: postResponse?.status ?? 0,
       url: configUrl,
       key: 'editor.path',
-      value: this.configMerger.buildEditorPathEntry(org, repo),
+      value: targetEntry,
     };
   }
 
@@ -503,24 +500,40 @@ export class DaSourcePublisher {
     tokenFile,
     assetUploadEntries = [],
   } = {}) {
-    const configPlan = org && repo
+    const editorPathEntry = org && repo ? this.configMerger.buildEditorPathEntry(org, repo) : undefined;
+    const configPlan = editorPathEntry !== undefined
       ? {
         url: this.buildConfigUrl(org, repo),
         key: 'editor.path',
-        value: this.configMerger.buildEditorPathEntry(org, repo),
+        value: editorPathEntry,
       }
       : undefined;
 
     const plannedUploads = [
       ...(assetUploadEntries.length > 0
         ? assetUploadEntries
-        : (plan.assets || []).map((asset) => ({ kind: 'asset', daPath: asset.daPath, sourceSrc: asset.sourceSrc }))),
-      ...(plan.schemas || []).map((schema) => ({ kind: 'schema', daPath: schema.daPath, typeName: schema.typeName })),
+        : (plan.assets || []).map((asset) => {
+          const contentUrl = org && repo
+            ? this.buildContentUrl(org, repo, asset.targetPath)
+            : undefined;
+          return {
+            kind: 'asset',
+            sourceUrl: asset.sourceUrl,
+            targetPath: asset.targetPath,
+            ...(contentUrl !== undefined ? { contentUrl } : {}),
+          };
+        })),
+      ...(plan.schemas || []).map((schema) => ({
+        kind: 'schema',
+        schemaName: schema.schemaName,
+        sourcePath: schema.sourcePath,
+        targetPath: schema.targetPath,
+      })),
       ...(plan.documents || []).map((documentEntry) => ({
         kind: 'document',
-        daPath: documentEntry.daPath,
-        typeName: documentEntry.typeName,
-        slug: documentEntry.slug,
+        schemaName: documentEntry.schemaName,
+        sourcePath: documentEntry.sourcePath,
+        targetPath: documentEntry.targetPath,
       })),
     ];
 
@@ -541,28 +554,50 @@ export class DaSourcePublisher {
 
     const { token, via } = await this.resolveBearerToken({ tokenEnv, tokenFile });
     const uploads = [...assetUploadEntries];
+    const contentType = this.storageLayout.contentType || 'text/html';
     let failedCount = 0;
 
     for (const schema of plan.schemas || []) {
-      const url = this.buildUploadUrl(org, repo, schema.daPath);
-      const outcome = await this.putFormData(url, token, schema.html, 'text/html', basename(schema.daPath), via);
+      const url = this.buildUploadUrl(org, repo, schema.targetPath);
+      const outcome = await this.putFormData(url, token, schema.html, contentType, basename(schema.targetPath), via);
       if (!outcome.ok) {
         failedCount += 1;
       }
-      uploads.push({ kind: 'schema', daPath: schema.daPath, ok: outcome.ok, status: outcome.status });
+      uploads.push({
+        kind: 'schema',
+        schemaName: schema.schemaName,
+        sourcePath: schema.sourcePath,
+        targetPath: schema.targetPath,
+        ok: outcome.ok,
+        status: outcome.status,
+      });
     }
 
     for (const documentEntry of plan.documents || []) {
-      const url = this.buildUploadUrl(org, repo, documentEntry.daPath);
-      const outcome = await this.putFormData(url, token, documentEntry.html, 'text/html', basename(documentEntry.daPath), via);
+      const url = this.buildUploadUrl(org, repo, documentEntry.targetPath);
+      const outcome = await this.putFormData(
+        url,
+        token,
+        documentEntry.html,
+        contentType,
+        basename(documentEntry.targetPath),
+        via,
+      );
       if (!outcome.ok) {
         failedCount += 1;
       }
-      uploads.push({ kind: 'document', daPath: documentEntry.daPath, ok: outcome.ok, status: outcome.status });
+      uploads.push({
+        kind: 'document',
+        schemaName: documentEntry.schemaName,
+        sourcePath: documentEntry.sourcePath,
+        targetPath: documentEntry.targetPath,
+        ok: outcome.ok,
+        status: outcome.status,
+      });
     }
 
     const configUpdate = await this.ensureEditorPathConfig({ org, repo, token, tokenSourceLabel: via });
-    if (!configUpdate.ok) {
+    if (configUpdate !== undefined && !configUpdate.ok) {
       failedCount += 1;
     }
 

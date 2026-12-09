@@ -33,7 +33,7 @@ export class ReportWriter {
     ];
 
     lines.push(...this.renderClassificationsSummary(decisions));
-    lines.push(...this.renderCandidateDecisionLedger(decisions, evidenceById, measuresById));
+    lines.push(...this.renderCandidateDecisions(decisions, evidenceById, measuresById));
     lines.push(...this.renderFlagsSection(selfChecks.flags.items));
     lines.push(...this.renderLossesSection(selfChecks.losses));
     lines.push(...this.renderExcludedFieldsSection(selfChecks.excludedFields));
@@ -64,7 +64,7 @@ export class ReportWriter {
     return lines;
   }
 
-  renderCandidateDecisionLedger(decisions, evidenceById, measuresById) {
+  renderCandidateDecisions(decisions, evidenceById, measuresById) {
     const candidates = decisions?.candidates || [];
     if (candidates.length === 0) {
       return [];
@@ -241,7 +241,7 @@ export class ReportWriter {
     for (const entry of rounds) {
       const rejections = (entry.rejectedAnswers || [])
         .map((item) => `${item.question}: ${item.reason}`)
-        .join('; ');
+        .join(', ');
       const notes = [entry.reworkChanges, rejections].filter(Boolean).join(' | ') || 'Accepted without rework';
       lines.push(`| ${entry.round} | ${entry.accepted ? 'Yes' : 'No'} | ${escapeCell(notes)} |`);
     }
@@ -269,9 +269,9 @@ export class ReportWriter {
       lines.push('No content losses recorded.', '');
       return lines;
     }
-    lines.push('| Type | Item | Kind | Summary |', '|---|---|---|---|');
+    lines.push('| Schema | Document | Kind | Summary |', '|---|---|---|---|');
     for (const loss of losses) {
-      lines.push(`| ${escapeCell(loss.typeName)} | ${escapeCell(loss.slug)} | ${escapeCell(loss.kind)} | ${escapeCell(loss.summary || '')} |`);
+      lines.push(`| ${escapeCell(loss.schemaName)} | ${escapeCell(loss.documentName)} | ${escapeCell(loss.kind)} | ${escapeCell(loss.summary || '')} |`);
     }
     lines.push('');
     return lines;

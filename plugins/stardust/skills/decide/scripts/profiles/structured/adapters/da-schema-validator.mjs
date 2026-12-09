@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const SDK_INSTALL_GUIDANCE = '@adobe/da-sc-sdk is not installed in this project; run `npm i -D @adobe/da-sc-sdk`';
+export const SDK_INSTALL_GUIDANCE = '@adobe/da-sc-sdk is not installed in this project. Run `npm i -D @adobe/da-sc-sdk`.';
 
 export async function loadDaScSdk(projectRoot = process.cwd()) {
   try {

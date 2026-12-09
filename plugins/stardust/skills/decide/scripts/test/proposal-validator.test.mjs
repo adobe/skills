@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ProposalValidator } from '../profiles/structured-content/proposal-validator.mjs';
+import { ProposalValidator } from '../profiles/structured/proposal-validator.mjs';
 
 function buildValidFixtures() {
   const facts = {

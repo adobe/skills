@@ -151,6 +151,30 @@ async function readTextFileIfPresent(filePath) {
   return readFile(filePath, 'utf8');
 }
 
+async function loadGeneratedArtifactsFromStore(store, manifest) {
+  const schemasByType = new Map();
+  const documentsByKey = new Map();
+
+  for (const schemaEntry of manifest?.schemas || []) {
+    const schema = await store.readJson(`schemas/${schemaEntry.schemaName}.json`);
+    if (schema !== undefined) {
+      schemasByType.set(schemaEntry.schemaName, schema);
+    }
+  }
+  for (const documentEntry of manifest?.documents || []) {
+    const document = await store.readJson(`content/${documentEntry.schemaName}/${documentEntry.documentName}.json`);
+    const meta = await store.readJson(`content/${documentEntry.schemaName}/${documentEntry.documentName}.meta.json`);
+    if (document !== undefined) {
+      documentsByKey.set(`${documentEntry.schemaName}/${documentEntry.documentName}`, {
+        document,
+        meta: meta || {},
+      });
+    }
+  }
+
+  return { schemasByType, documentsByKey };
+}
+
 export async function loadStardustContracts(fromUrl = import.meta.url) {
   const candidates = [
     '../../../stardust/scripts/contracts.mjs',
@@ -299,27 +323,7 @@ export class LocalFsArtifactStore {
   }
 
   async loadGeneratedArtifacts(manifest) {
-    const schemasByType = new Map();
-    const documentsByKey = new Map();
-
-    for (const schemaEntry of manifest?.schemas || []) {
-      const schema = await this.readJson(`schemas/${schemaEntry.typeName}.json`);
-      if (schema !== undefined) {
-        schemasByType.set(schemaEntry.typeName, schema);
-      }
-    }
-    for (const documentEntry of manifest?.documents || []) {
-      const document = await this.readJson(`content/${documentEntry.typeName}/${documentEntry.slug}.json`);
-      const meta = await this.readJson(`content/${documentEntry.typeName}/${documentEntry.slug}.meta.json`);
-      if (document !== undefined) {
-        documentsByKey.set(`${documentEntry.typeName}/${documentEntry.slug}`, {
-          document,
-          meta: meta || {},
-        });
-      }
-    }
-
-    return { schemasByType, documentsByKey };
+    return loadGeneratedArtifactsFromStore(this, manifest);
   }
 
   async readCapture() {
@@ -570,27 +574,7 @@ export class HttpArtifactStore {
   }
 
   async loadGeneratedArtifacts(manifest) {
-    const schemasByType = new Map();
-    const documentsByKey = new Map();
-
-    for (const schemaEntry of manifest?.schemas || []) {
-      const schema = await this.readJson(`schemas/${schemaEntry.typeName}.json`);
-      if (schema !== undefined) {
-        schemasByType.set(schemaEntry.typeName, schema);
-      }
-    }
-    for (const documentEntry of manifest?.documents || []) {
-      const document = await this.readJson(`content/${documentEntry.typeName}/${documentEntry.slug}.json`);
-      const meta = await this.readJson(`content/${documentEntry.typeName}/${documentEntry.slug}.meta.json`);
-      if (document !== undefined) {
-        documentsByKey.set(`${documentEntry.typeName}/${documentEntry.slug}`, {
-          document,
-          meta: meta || {},
-        });
-      }
-    }
-
-    return { schemasByType, documentsByKey };
+    return loadGeneratedArtifactsFromStore(this, manifest);
   }
 
   async readCapture() {

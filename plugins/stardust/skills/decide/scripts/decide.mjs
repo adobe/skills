@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { PROFILE_NAME } from './profiles/structured/constants.mjs';
 
 const USAGE = `Usage:
   node decide.mjs <command> [options]
@@ -9,12 +10,12 @@ Commands:
   facts    Extract units, slots, signatures, hints and optional live probes into facts.json
   measure  Verify groups.json against facts.json and compute slot metrics into measures.json
   record   Validate proposals, run profile rules, build artifacts and write decisions.json
-  check    Run answer-key-free self-checks and render the transparent decision ledger report.md
+  check    Run answer-key-free self-checks and render the transparent decision report in report.md
   publish  Serialize and upload valid profile artifacts (--dry-run default, --write to upload)
 
 Shared options:
   --dir <path>           Local Stardust directory (default: stardust)
-  --profile <name>       Decision profile name (default: structured-content)
+  --profile <name>       Decision profile name (default: ${PROFILE_NAME})
   --store-url <url>      Remote REST artifact store base URL (requires --run-id)
   --run-id <id>          Run identifier for remote artifact store
   --store-token-env <V>  Environment variable with bearer token for remote store
@@ -32,21 +33,22 @@ const SUBCOMMAND_HELP = {
   --dir <path>      Stardust directory (default: stardust)
 `,
   record: `Usage: node decide.mjs record [--profile <name>] [--dir <stardust>] [--store-url <url> --run-id <id>] [--attempt <n>]
-  --profile <name>  Decision profile name (default: structured-content)
+  --profile <name>  Decision profile name (default: ${PROFILE_NAME})
   --dir <path>      Stardust directory (default: stardust)
   --attempt <n>     Record attempt counter for max-3-tries guard (default: 1)
 `,
   check: `Usage: node decide.mjs check [--dir <stardust>] [--store-url <url> --run-id <id>]
   --dir <path>      Stardust directory (default: stardust)
 `,
-  publish: `Usage: node decide.mjs publish [--profile <name>] [--dir <stardust>] [--org <org> --repo <repo> | --site <site>] [--dry-run | --write] [--host-rewrite <from=to>]... [--token-env <NAME> | --token-file <path>]
-  --profile <name>          Decision profile name (default: structured-content)
+  publish: `Usage: node decide.mjs publish [--profile <name>] [--dir <stardust>] [--org <org> --repo <repo> | --site <site>] [--content-root <folder>] [--dry-run | --write] [--host-rewrite <from=to>]... [--token-env <NAME> | --token-file <path>]
+  --profile <name>          Decision profile name (default: ${PROFILE_NAME})
   --dir <path>              Stardust directory (default: stardust)
   --org <org>               Target DA organization
   --repo <repo>             Target DA repository (alias: --site)
   --site <site>             Target DA site (alias for --repo)
+  --content-root <folder>   Target DA folder prefix for Helix 5 layout (default: ${PROFILE_NAME})
   --dry-run                 Plan and round-trip verify without HTTP writes (default)
-  --write                   Upload media via da-media-upload, publish schemas/docs and merge editor.path config
+  --write                   Upload media via da-media-upload, publish schemas/docs, merge editor.path and write published.json
   --host-rewrite <from=to>  Rewrite broken or staging asset hosts before upload (repeatable)
   --token-env <NAME>        Environment variable with IMS token
   --token-file <path>       File holding IMS token
@@ -66,6 +68,7 @@ const VALUE_FLAGS = new Set([
   '--org',
   '--repo',
   '--site',
+  '--content-root',
   '--token-env',
   '--token-file',
   '--admin-url',
@@ -158,11 +161,11 @@ async function buildStoreFromFlags(flags) {
 }
 
 async function resolveProfile(flags) {
-  const { createDefaultProfileRegistry, STRUCTURED_CONTENT_PROFILE_NAME } = await import(
-    './profiles/structured-content/index.mjs'
+  const { createDefaultProfileRegistry } = await import(
+    './profiles/structured/index.mjs'
   );
   const registry = createDefaultProfileRegistry();
-  const profileName = flags.profile || STRUCTURED_CONTENT_PROFILE_NAME;
+  const profileName = flags.profile || PROFILE_NAME;
   try {
     return registry.get(profileName);
   } catch (error) {
@@ -352,7 +355,7 @@ async function handlePublish(flags, io) {
     throw new CliUsageError('decide publish: pass either --dry-run or --write, not both');
   }
   if (flags.repo && flags.site && flags.repo !== flags.site) {
-    throw new CliUsageError('decide publish: --repo and --site disagree; pass only one or the same value');
+    throw new CliUsageError('decide publish: --repo and --site disagree. Pass only one or pass the same value.');
   }
   const targetRepository = flags.repo || flags.site;
   const writeMode = Boolean(flags.write);
@@ -380,6 +383,7 @@ async function handlePublish(flags, io) {
       projectRoot: process.cwd(),
       adminBaseUrl: flags['admin-url'],
       contentBaseUrl: flags['content-url'],
+      contentRoot: flags['content-root'],
     }),
     store.readCapture(),
   ]);
@@ -389,8 +393,8 @@ async function handlePublish(flags, io) {
     const manifestPath = typeof store.materializePath === 'function'
       ? store.materializePath('work/media-manifest.json')
       : undefined;
-    const ledgerPath = typeof store.materializePath === 'function'
-      ? store.materializePath('media-ledger.json')
+    const uploadCachePath = typeof store.materializePath === 'function'
+      ? store.materializePath('media-uploads.json')
       : undefined;
     const workDirectory = typeof store.materializePath === 'function'
       ? store.workRoot
@@ -401,7 +405,7 @@ async function handlePublish(flags, io) {
       repo: targetRepository,
       write: writeMode,
       manifestPath,
-      ledgerPath,
+      uploadCachePath,
       mediaDirectory: capture.mediaDirectory,
       workDirectory,
       tokenEnv: flags['token-env'],
@@ -423,6 +427,12 @@ async function handlePublish(flags, io) {
       tokenFile: flags['token-file'],
       assetUploadEntries: assetOutcome.entries,
     });
+    if (writeMode) {
+      await store.writeJson('published.json', result, {
+        stage: 'publish',
+        readArtifacts: ['stardust/decide/manifest.json'],
+      });
+    }
     io.stdout.write(`${JSON.stringify(result, undefined, 2)}\n`);
     return result.failedCount > 0 ? 1 : 0;
   } catch (error) {

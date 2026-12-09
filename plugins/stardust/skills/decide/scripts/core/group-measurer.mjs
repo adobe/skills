@@ -10,6 +10,7 @@ import {
 
 const SAMPLE_LIMIT = 3;
 const LONG_TEXT_THRESHOLD = 160;
+const MIN_REPEATED_PAGES = 2;
 const VALID_MATCH_RELATIONSHIPS = new Set(['same-item', 'different-item', 'unsure']);
 
 class DisjointSet {
@@ -315,7 +316,7 @@ export class ReuseSignalEvaluator {
       reasons.push('same-item-across-pages');
     }
 
-    const hasRepeatedItemAcrossPages = canonicalItems.some((item) => item.pageSlugs.length >= 2);
+    const hasRepeatedItemAcrossPages = canonicalItems.some((item) => item.pageSlugs.length >= MIN_REPEATED_PAGES);
     if (hasRepeatedItemAcrossPages && !reasons.includes('same-item-across-pages')) {
       reasons.push('repeated-across-pages');
     }

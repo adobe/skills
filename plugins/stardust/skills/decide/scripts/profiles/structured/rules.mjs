@@ -1,4 +1,39 @@
+import { DECISION_FLAGS } from '../../core/rule-engine.mjs';
+import { PROFILE_NAME } from './constants.mjs';
+
+const CLASSIFICATIONS = Object.freeze({
+  STRUCTURED: PROFILE_NAME,
+  DYNAMIC: 'dynamic',
+  FRAGMENT: 'fragment',
+  PAGE: 'page',
+  EXCLUDED: 'excluded',
+});
+
+const HINTS = Object.freeze({
+  STRUCTURED: PROFILE_NAME,
+  DYNAMIC: 'dynamic',
+  FRAGMENT: 'fragment',
+  PAGE: 'page',
+  BLOCK: 'block',
+  EXCLUDED: 'excluded',
+});
+
+const ANSWER_VALUES = Object.freeze({
+  YES: 'yes',
+  NO: 'no',
+  NONE: 'none',
+  UNSURE: 'unsure',
+});
+
+const CONTENT_ROLES = Object.freeze({
+  THING: 'thing',
+  LAYOUT: 'layout',
+  NAVIGATION: 'navigation',
+  UNSURE: 'unsure',
+});
+
 export const MINIMUM_COLLECTION_ITEMS = 3;
+export const SINGLETON_ITEM_COUNT = 1;
 export const MINIMUM_SINGLETON_PAGES = 2;
 export const BUILT_IN_POLICY_RULES = new Set([
   'personal-profile',
@@ -7,9 +42,9 @@ export const BUILT_IN_POLICY_RULES = new Set([
 ]);
 
 export const STRUCTURED_CONTENT_FALLBACK_DEFAULTS = Object.freeze({
-  authoredOnSite: 'unsure',
-  contentRole: 'unsure',
-  policyExclusion: 'unsure',
+  authoredOnSite: ANSWER_VALUES.UNSURE,
+  contentRole: CONTENT_ROLES.UNSURE,
+  policyExclusion: ANSWER_VALUES.UNSURE,
 });
 
 export class SiteAuthorshipRule {
@@ -18,10 +53,10 @@ export class SiteAuthorshipRule {
   }
 
   evaluate(context) {
-    const answer = context.effectiveAnswers.authoredOnSite?.value ?? 'unsure';
+    const answer = context.effectiveAnswers.authoredOnSite?.value ?? ANSWER_VALUES.UNSURE;
     const evidenceIds = context.effectiveAnswers.authoredOnSite?.evidenceIds || [];
     const excludedFields = this.collectDynamicFields(context.fieldChecks || []);
-    if (answer === 'yes') {
+    if (answer === ANSWER_VALUES.YES) {
       return {
         passed: true,
         reason: 'Site authors write these values',
@@ -30,11 +65,11 @@ export class SiteAuthorshipRule {
         excludedFields,
       };
     }
-    if (answer === 'no') {
+    if (answer === ANSWER_VALUES.NO) {
       return {
         passed: false,
-        classification: 'dynamic',
-        hint: 'dynamic',
+        classification: CLASSIFICATIONS.DYNAMIC,
+        hint: HINTS.DYNAMIC,
         reason: 'Another system supplies these values at runtime',
         evidenceIds,
         flags: [],
@@ -43,11 +78,11 @@ export class SiteAuthorshipRule {
     }
     return {
       passed: false,
-      classification: 'dynamic',
-      hint: 'dynamic',
-      reason: 'Authorship is unsure; default keeps candidate out of structured content',
+      classification: CLASSIFICATIONS.DYNAMIC,
+      hint: HINTS.DYNAMIC,
+      reason: 'Authorship is unsure. The default keeps the candidate out of structured content.',
       evidenceIds,
-      flags: [{ kind: 'unsure-check', checkName: this.name, detail: 'Authorship answer is unsure' }],
+      flags: [{ kind: DECISION_FLAGS.UNSURE_CHECK, checkName: this.name, detail: 'Authorship answer is unsure' }],
       excludedFields,
     };
   }
@@ -55,7 +90,7 @@ export class SiteAuthorshipRule {
   collectDynamicFields(fieldChecks) {
     const excluded = [];
     for (const fieldCheck of fieldChecks) {
-      if (fieldCheck.authoredOnSite === 'no' || fieldCheck.authoredOnSite === 'unsure') {
+      if (fieldCheck.authoredOnSite === ANSWER_VALUES.NO || fieldCheck.authoredOnSite === ANSWER_VALUES.UNSURE) {
         excluded.push({
           fieldName: fieldCheck.fieldName,
           checkName: this.name,
@@ -80,7 +115,7 @@ export class CollectionOrSingletonRule {
   evaluate(context) {
     const totalItemCount = context.measures?.totalItemCount ?? 0;
     const distinctPageCount = context.measures?.distinctPageCount ?? 0;
-    const contentRole = context.effectiveAnswers.contentRole?.value ?? 'unsure';
+    const contentRole = context.effectiveAnswers.contentRole?.value ?? CONTENT_ROLES.UNSURE;
     const evidenceIds = context.measures?.evidenceIds || [];
 
     if (totalItemCount >= this.minimumCollectionItems) {
@@ -93,8 +128,8 @@ export class CollectionOrSingletonRule {
       };
     }
 
-    if (totalItemCount === 1 && distinctPageCount >= this.minimumSingletonPages) {
-      if (contentRole === 'thing') {
+    if (totalItemCount === SINGLETON_ITEM_COUNT && distinctPageCount >= this.minimumSingletonPages) {
+      if (contentRole === CONTENT_ROLES.THING) {
         return {
           passed: true,
           isSingleton: true,
@@ -105,20 +140,20 @@ export class CollectionOrSingletonRule {
       }
       return {
         passed: false,
-        classification: 'fragment',
-        hint: 'fragment',
+        classification: CLASSIFICATIONS.FRAGMENT,
+        hint: HINTS.FRAGMENT,
         reason: `Identical non-thing layout appears across ${distinctPageCount} pages and stays a fragment`,
         evidenceIds,
-        flags: contentRole === 'unsure'
-          ? [{ kind: 'unsure-check', checkName: this.name, detail: 'Repeated single item has unsure content role' }]
+        flags: contentRole === CONTENT_ROLES.UNSURE
+          ? [{ kind: DECISION_FLAGS.UNSURE_CHECK, checkName: this.name, detail: 'Repeated single item has unsure content role' }]
           : [],
       };
     }
 
     return {
       passed: false,
-      classification: 'page',
-      hint: 'page',
+      classification: CLASSIFICATIONS.PAGE,
+      hint: HINTS.PAGE,
       reason: `Candidate has ${totalItemCount} item(s), below the collection threshold of ${this.minimumCollectionItems}`,
       evidenceIds,
       flags: [],
@@ -133,10 +168,10 @@ export class ReuseOrThingRule {
 
   evaluate(context) {
     const shownOutsidePage = Boolean(context.measures?.shownOutsidePage);
-    const contentRole = context.effectiveAnswers.contentRole?.value ?? 'unsure';
+    const contentRole = context.effectiveAnswers.contentRole?.value ?? CONTENT_ROLES.UNSURE;
     const evidenceIds = context.effectiveAnswers.contentRole?.evidenceIds || [];
 
-    if (contentRole === 'thing') {
+    if (contentRole === CONTENT_ROLES.THING) {
       return {
         passed: true,
         reason: 'Candidate describes a domain thing',
@@ -145,7 +180,7 @@ export class ReuseOrThingRule {
       };
     }
 
-    if (shownOutsidePage && contentRole === 'unsure') {
+    if (shownOutsidePage && contentRole === CONTENT_ROLES.UNSURE) {
       return {
         passed: true,
         reason: 'Candidate is shown outside its page',
@@ -154,26 +189,26 @@ export class ReuseOrThingRule {
       };
     }
 
-    if (!shownOutsidePage && contentRole === 'unsure') {
+    if (!shownOutsidePage && contentRole === CONTENT_ROLES.UNSURE) {
       return {
         passed: false,
-        classification: 'page',
-        hint: 'block',
+        classification: CLASSIFICATIONS.PAGE,
+        hint: HINTS.BLOCK,
         reason: 'Candidate is not shown outside its page and content role is unsure',
         evidenceIds,
-        flags: [{ kind: 'unsure-check', checkName: this.name, detail: 'Not shown outside page and role is unsure' }],
+        flags: [{ kind: DECISION_FLAGS.UNSURE_CHECK, checkName: this.name, detail: 'Not shown outside page and role is unsure' }],
       };
     }
 
-    if (shownOutsidePage && (contentRole === 'layout' || contentRole === 'navigation')) {
+    if (shownOutsidePage && (contentRole === CONTENT_ROLES.LAYOUT || contentRole === CONTENT_ROLES.NAVIGATION)) {
       return {
         passed: false,
-        classification: 'page',
-        hint: 'block',
+        classification: CLASSIFICATIONS.PAGE,
+        hint: HINTS.BLOCK,
         reason: `Conflict: candidate is shown outside its page but classified as ${contentRole}`,
         evidenceIds,
         flags: [{
-          kind: 'conflict',
+          kind: DECISION_FLAGS.CONFLICT,
           checkName: this.name,
           detail: `Shown outside page conflicts with content role "${contentRole}"`,
         }],
@@ -182,8 +217,8 @@ export class ReuseOrThingRule {
 
     return {
       passed: false,
-      classification: 'page',
-      hint: 'block',
+      classification: CLASSIFICATIONS.PAGE,
+      hint: HINTS.BLOCK,
       reason: `Candidate is ${contentRole} and is not shown outside its page`,
       evidenceIds,
       flags: [],
@@ -197,11 +232,11 @@ export class PolicyAllowedRule {
   }
 
   evaluate(context) {
-    const exclusion = context.effectiveAnswers.policyExclusion?.value ?? 'unsure';
+    const exclusion = context.effectiveAnswers.policyExclusion?.value ?? ANSWER_VALUES.UNSURE;
     const evidenceIds = context.effectiveAnswers.policyExclusion?.evidenceIds || [];
     const excludedFields = this.collectPolicyExcludedFields(context.fieldChecks || []);
 
-    if (exclusion === 'none') {
+    if (exclusion === ANSWER_VALUES.NONE) {
       return {
         passed: true,
         reason: 'Allowed by built-in policy and site rules',
@@ -211,15 +246,15 @@ export class PolicyAllowedRule {
       };
     }
 
-    if (exclusion === 'unsure') {
+    if (exclusion === ANSWER_VALUES.UNSURE) {
       return {
         passed: false,
-        classification: 'excluded',
-        hint: 'excluded',
-        policyRule: 'unsure',
-        reason: 'Policy status is unsure; default keeps candidate out of structured content',
+        classification: CLASSIFICATIONS.EXCLUDED,
+        hint: HINTS.EXCLUDED,
+        policyRule: ANSWER_VALUES.UNSURE,
+        reason: 'Policy status is unsure. The default keeps the candidate out of structured content.',
         evidenceIds,
-        flags: [{ kind: 'unsure-check', checkName: this.name, detail: 'Policy check answer is unsure' }],
+        flags: [{ kind: DECISION_FLAGS.UNSURE_CHECK, checkName: this.name, detail: 'Policy check answer is unsure' }],
         excludedFields,
       };
     }
@@ -227,8 +262,8 @@ export class PolicyAllowedRule {
     const ruleKind = BUILT_IN_POLICY_RULES.has(exclusion) ? 'built-in policy' : 'site rule';
     return {
       passed: false,
-      classification: 'excluded',
-      hint: 'excluded',
+      classification: CLASSIFICATIONS.EXCLUDED,
+      hint: HINTS.EXCLUDED,
       policyRule: exclusion,
       reason: `Excluded by ${ruleKind}: ${exclusion}`,
       evidenceIds,
@@ -240,7 +275,7 @@ export class PolicyAllowedRule {
   collectPolicyExcludedFields(fieldChecks) {
     const excluded = [];
     for (const fieldCheck of fieldChecks) {
-      if (fieldCheck.policyExclusion && fieldCheck.policyExclusion !== 'none') {
+      if (fieldCheck.policyExclusion && fieldCheck.policyExclusion !== ANSWER_VALUES.NONE) {
         excluded.push({
           fieldName: fieldCheck.fieldName,
           checkName: this.name,

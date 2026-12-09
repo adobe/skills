@@ -7,7 +7,7 @@ import {
   parseHtml,
   textContent,
 } from '../../core/html-parser.mjs';
-import { FILE_EXTENSION_PATTERN } from '../../core/value-patterns.mjs';
+import { FILE_EXTENSION_PATTERN, normalizeIsoDate } from '../../core/value-patterns.mjs';
 
 const INTERACTIVE_WIDGET_TAGS = new Set(['iframe', 'canvas', 'form', 'embed', 'object']);
 const RICH_TEXT_BLOCK_TAGS = new Set(['p', 'ul', 'ol', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre']);
@@ -63,7 +63,7 @@ export class RichTextSanitizer {
   }
 }
 
-export class BodySectionConverter {
+export class HtmlBodyConverter {
   constructor({ sanitizer = new RichTextSanitizer() } = {}) {
     this.sanitizer = sanitizer;
   }
@@ -277,6 +277,141 @@ export class BodySectionConverter {
   }
 }
 
-export function convertBodyToSections(bodyHtml) {
-  return new BodySectionConverter().convert(bodyHtml);
+function convertDefaultString(slot) {
+  const text = slot.value !== undefined ? String(slot.value).trim() : '';
+  return { value: text !== '' ? text : undefined, losses: [] };
+}
+
+function convertImage(slot) {
+  const src = String(slot.src || slot.value || '').trim();
+  if (src === '') {
+    return { value: undefined, losses: [] };
+  }
+  const alt = String(slot.alt || '').trim();
+  const imageValue = { src };
+  if (alt !== '') {
+    imageValue.alt = alt;
+  }
+  return { value: imageValue, losses: [] };
+}
+
+function convertFile(slot) {
+  const src = String(slot.src || slot.value || '').trim();
+  if (src === '') {
+    return { value: undefined, losses: [] };
+  }
+  return { value: { src }, losses: [] };
+}
+
+function convertDate(slot) {
+  const normalized = normalizeIsoDate(slot.datetime) || normalizeIsoDate(slot.value);
+  return { value: normalized, losses: [] };
+}
+
+function convertUrl(slot) {
+  const rawUrl = String(slot.href || slot.value || '').trim();
+  return { value: rawUrl !== '' ? rawUrl : undefined, losses: [] };
+}
+
+function convertInteger(slot) {
+  const parsed = Number.parseInt(String(slot.value), 10);
+  return { value: Number.isFinite(parsed) ? parsed : undefined, losses: [] };
+}
+
+function convertNumber(slot) {
+  const parsed = Number.parseFloat(String(slot.value));
+  return { value: Number.isFinite(parsed) ? parsed : undefined, losses: [] };
+}
+
+function convertBoolean(slot) {
+  const lowered = String(slot.value || '').trim().toLowerCase();
+  if (lowered === 'true' || lowered === 'yes') {
+    return { value: true, losses: [] };
+  }
+  if (lowered === 'false' || lowered === 'no') {
+    return { value: false, losses: [] };
+  }
+  return { value: undefined, losses: [] };
+}
+
+function convertStringList(slot) {
+  if (Array.isArray(slot.values)) {
+    const cleaned = slot.values.map((entry) => String(entry || '').trim()).filter(Boolean);
+    return { value: cleaned.length > 0 ? cleaned : undefined, losses: [] };
+  }
+  if (Array.isArray(slot.value)) {
+    const cleaned = slot.value.map((entry) => String(entry || '').trim()).filter(Boolean);
+    return { value: cleaned.length > 0 ? cleaned : undefined, losses: [] };
+  }
+  if (typeof slot.value === 'string') {
+    const cleaned = slot.value
+      .split(/[,|\n]/)
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    return { value: cleaned.length > 0 ? cleaned : undefined, losses: [] };
+  }
+  return { value: undefined, losses: [] };
+}
+
+function convertObjectList(slot) {
+  if (!Array.isArray(slot.value)) {
+    return { value: undefined, losses: [] };
+  }
+  return { value: slot.value, losses: [] };
+}
+
+export class FieldConverterRegistry {
+  constructor({ fallbackConverter = convertDefaultString } = {}) {
+    this.converters = new Map();
+    this.fallbackConverter = fallbackConverter;
+  }
+
+  register(kind, converter) {
+    if (typeof kind !== 'string' || kind.trim() === '' || typeof converter !== 'function') {
+      throw new Error('FieldConverterRegistry.register requires a non-empty kind and converter function');
+    }
+    this.converters.set(kind, converter);
+    return this;
+  }
+
+  convert(field, slot) {
+    if (slot === undefined) {
+      return { value: undefined, losses: [] };
+    }
+    const converter = this.converters.get(field.kind) || this.fallbackConverter;
+    return converter(slot, field);
+  }
+}
+
+export function createDefaultFieldConverterRegistry({ bodyConverter = new HtmlBodyConverter() } = {}) {
+  return new FieldConverterRegistry()
+    .register('image', convertImage)
+    .register('file', convertFile)
+    .register('date', convertDate)
+    .register('url', convertUrl)
+    .register('video-link', convertUrl)
+    .register('integer', convertInteger)
+    .register('number', convertNumber)
+    .register('boolean', convertBoolean)
+    .register('rich-text', (slot) => {
+      const htmlInput = slot.rawHtml || slot.value || '';
+      const converted = bodyConverter.convert(htmlInput);
+      const value = converted.mode === 'rich-text'
+        ? converted.value
+        : converted.sections.map((section) => section.text || '').join('');
+      return { value: value || undefined, losses: converted.losses };
+    })
+    .register('body-sections', (slot) => {
+      const htmlInput = slot.rawHtml || slot.value || '';
+      const converted = bodyConverter.convert(htmlInput);
+      if (converted.mode === 'sections') {
+        return { value: converted.sections, losses: converted.losses };
+      }
+      if (converted.value) {
+        return { value: [{ text: converted.value }], losses: converted.losses };
+      }
+      return { value: undefined, losses: converted.losses };
+    })
+    .register('string-list', convertStringList)
+    .register('object-list', convertObjectList);
 }

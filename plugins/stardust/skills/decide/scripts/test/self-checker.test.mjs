@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { SelfChecker, UsageAggregator } from '../core/self-checker.mjs';
+import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
 
 describe('SelfChecker and UsageAggregator', () => {
   it('computes all seven answer-key-free self-checks on clean artifacts', () => {
@@ -26,7 +27,7 @@ describe('SelfChecker and UsageAggregator', () => {
       candidates: [
         {
           candidateId: 'cand-events',
-          classification: 'structured-content',
+          classification: PROFILE_NAME,
           evaluation: { accepted: true, reworkRounds: 0, rounds: [{ round: 0, accepted: true, rejectedAnswers: [] }] },
           flags: [],
           excludedFields: [],
@@ -34,8 +35,8 @@ describe('SelfChecker and UsageAggregator', () => {
       ],
     };
     const manifest = {
-      schemas: [{ typeName: 'event', valid: true, errors: [] }],
-      documents: [{ typeName: 'event', slug: 'spring-workshop', valid: true, errors: [], missingRequiredFields: [], losses: [] }],
+      schemas: [{ schemaName: 'event', valid: true, errors: [] }],
+      documents: [{ schemaName: 'event', documentName: 'spring-workshop', valid: true, errors: [], missingRequiredFields: [], losses: [] }],
     };
     const schemasByType = new Map([
       ['event', { properties: { data: { properties: { title: { type: 'string', title: 'Title' } }, required: ['title'] } } }],
@@ -81,8 +82,8 @@ describe('SelfChecker and UsageAggregator', () => {
     const report = checker.check({
       facts,
       groups: { candidates: [{ candidateId: 'cand-events', unitIds: ['events:u1'] }] },
-      decisions: { candidates: [{ candidateId: 'cand-events', classification: 'structured-content', evaluation: { accepted: true, reworkRounds: 0 }, flags: [] }] },
-      manifest: { schemas: [{ typeName: 'event', valid: true }], documents: [{ typeName: 'event', slug: 'spring', valid: true }] },
+      decisions: { candidates: [{ candidateId: 'cand-events', classification: PROFILE_NAME, evaluation: { accepted: true, reworkRounds: 0 }, flags: [] }] },
+      manifest: { schemas: [{ schemaName: 'event', valid: true }], documents: [{ schemaName: 'event', documentName: 'spring', valid: true }] },
       schemasByType: new Map([['event', { properties: { data: { properties: { title: { type: 'string' } } } } }]]),
       documentsByKey: new Map([
         ['event/spring', {

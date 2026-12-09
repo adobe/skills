@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
 import {
   Helix5HtmlConverter,
   Helix5Serializer,
-} from '../profiles/structured-content/adapters/da-serializer.mjs';
+} from '../profiles/structured/adapters/da-serializer.mjs';
+import { NativeDaLayout, PrefixedDaLayout } from '../profiles/structured/adapters/storage-layout.mjs';
 
 describe('Helix5Serializer', () => {
   it('wraps schema JSON safely in a <pre><code> HTML block at /.da/forms/schemas/<name>.html', () => {
@@ -14,7 +16,7 @@ describe('Helix5Serializer', () => {
     };
 
     const html = serializer.wrapSchemaAsHtml(schema);
-    const path = serializer.buildSchemaDaPath('event');
+    const path = serializer.buildSchemaPath('event');
 
     assert.equal(path, '/.da/forms/schemas/event.html');
     assert.match(html, /^<main><div><pre><code>/);
@@ -22,7 +24,7 @@ describe('Helix5Serializer', () => {
     assert.match(html, /<\/code><\/pre><\/div><\/main>$/);
   });
 
-  it('builds document paths under /structured-content/<plural-type>/<slug>.html and verifies round-trip', async () => {
+  it('builds document paths via StorageLayout with schemaName and sourcePath and verifies round-trip', async () => {
     const serializer = new Helix5Serializer();
     const schema = { type: 'object', title: 'Event' };
     const document = {
@@ -38,12 +40,12 @@ describe('Helix5Serializer', () => {
     };
     const manifest = {
       schemas: [
-        { typeName: 'event', pluralName: 'events', valid: true },
-        { typeName: 'broken', pluralName: 'brokens', valid: false, errors: ['invalid schema'] },
+        { schemaName: 'event', pluralName: 'events', path: 'stardust/decide/schemas/event.json', valid: true },
+        { schemaName: 'broken', pluralName: 'brokens', path: 'stardust/decide/schemas/broken.json', valid: false, errors: ['invalid schema'] },
       ],
       documents: [
-        { typeName: 'event', pluralName: 'events', slug: 'spring-workshop', valid: true },
-        { typeName: 'event', pluralName: 'events', slug: 'bad-item', valid: false, errors: ['missing title'] },
+        { schemaName: 'event', pluralName: 'events', documentName: 'spring-workshop', path: 'stardust/decide/content/event/spring-workshop.json', valid: true },
+        { schemaName: 'event', pluralName: 'events', documentName: 'bad-item', path: 'stardust/decide/content/event/bad-item.json', valid: false, errors: ['missing title'] },
       ],
     };
     const schemasByType = new Map([['event', schema]]);
@@ -57,13 +59,33 @@ describe('Helix5Serializer', () => {
     });
 
     assert.equal(plan.schemas.length, 1);
-    assert.equal(plan.schemas[0].daPath, '/.da/forms/schemas/event.html');
+    assert.equal(plan.schemas[0].schemaName, 'event');
+    assert.equal(plan.schemas[0].sourcePath, 'stardust/decide/schemas/event.json');
+    assert.equal(plan.schemas[0].targetPath, '/.da/forms/schemas/event.html');
     assert.equal(plan.documents.length, 1);
-    assert.equal(plan.documents[0].daPath, '/structured-content/events/spring-workshop.html');
+    assert.equal(plan.documents[0].schemaName, 'event');
+    assert.equal(plan.documents[0].sourcePath, 'stardust/decide/content/event/spring-workshop.json');
+    assert.equal(plan.documents[0].targetPath, `/${PROFILE_NAME}/events/spring-workshop.html`);
+    assert.equal('slug' in plan.documents[0], false);
     assert.equal(plan.documents[0].roundTripOk, true);
     assert.equal(plan.assets.length, 1);
-    assert.equal(plan.assets[0].sourceSrc, '/media/ev1.jpg');
+    assert.equal(plan.assets[0].sourceUrl, '/media/ev1.jpg');
+    assert.equal(plan.assets[0].targetPath, `/media/${PROFILE_NAME}/ev1.jpg`);
     assert.equal(plan.skipped.length, 2);
+  });
+
+  it('uses an injected StorageLayout such as a custom contentRoot or NativeDaLayout', () => {
+    const customSerializer = new Helix5Serializer({
+      storageLayout: new PrefixedDaLayout({ contentRoot: 'records', mediaScope: 'records' }),
+    });
+    const nativeSerializer = new Helix5Serializer({
+      storageLayout: new NativeDaLayout(),
+    });
+
+    assert.equal(customSerializer.buildDocumentPath('events', 'launch'), '/records/events/launch.html');
+    assert.equal(customSerializer.buildAssetPath('/media/hero.png'), '/media/records/hero.png');
+    assert.equal(nativeSerializer.buildSchemaPath('event'), '/.da/forms/schemas/event.json');
+    assert.equal(nativeSerializer.buildDocumentPath('events', 'launch'), '/events/launch.json');
   });
 
   it('excludes a document from upload when HTML round-trip loses data parity', async () => {
@@ -78,8 +100,8 @@ describe('Helix5Serializer', () => {
     };
     const plan = await serializer.planPublish({
       manifest: {
-        schemas: [{ typeName: 'event', pluralName: 'events', valid: true }],
-        documents: [{ typeName: 'event', pluralName: 'events', slug: 'spring-workshop', valid: true }],
+        schemas: [{ schemaName: 'event', pluralName: 'events', valid: true }],
+        documents: [{ schemaName: 'event', pluralName: 'events', documentName: 'spring-workshop', valid: true }],
       },
       schemasByType: new Map([['event', { type: 'object', title: 'Event' }]]),
       documentsByKey: new Map([['event/spring-workshop', { document, meta: {} }]]),
@@ -176,13 +198,13 @@ describe('Helix5Serializer', () => {
   it('sanitizes asset stems to remove internal dots while preserving the single file extension and applies host rewrites', () => {
     const serializer = new Helix5Serializer();
 
-    const daPath = serializer.buildAssetDaPath('https://staging.example.org/media/Photo 2026.9.50.41.PNG?width=800');
+    const targetPath = serializer.buildAssetPath('https://staging.example.org/media/Photo 2026.9.50.41.PNG?width=800');
     const rewritten = serializer.applyHostRewrites(
       'https://staging.example.org/media/hero.jpg',
       [{ from: 'staging.example.org', to: 'assets.example.org' }],
     );
 
-    assert.equal(daPath, '/media/structured-content/photo-2026-9-50-41.png');
+    assert.equal(targetPath, `/media/${PROFILE_NAME}/photo-2026-9-50-41.png`);
     assert.equal(rewritten, 'https://assets.example.org/media/hero.jpg');
   });
 
@@ -212,8 +234,8 @@ describe('Helix5Serializer', () => {
 
     const plan = await serializer.planPublish({
       manifest: {
-        schemas: [{ typeName: 'article', pluralName: 'articles', valid: true }],
-        documents: [{ typeName: 'article', pluralName: 'articles', slug: 'launch', valid: true }],
+        schemas: [{ schemaName: 'article', pluralName: 'articles', valid: true }],
+        documents: [{ schemaName: 'article', pluralName: 'articles', documentName: 'launch', valid: true }],
       },
       schemasByType: new Map([['article', schema]]),
       documentsByKey: new Map([['article/launch', { document, meta: {} }]]),
@@ -221,7 +243,7 @@ describe('Helix5Serializer', () => {
       uploadedUrlBySource: new Map([
         [
           'https://assets.example.org/cover.9.50.jpg',
-          'https://content.da.live/example-org/example-repo/media/structured-content/cover-9-50.jpg',
+          `https://content.da.live/example-org/example-repo/media/${PROFILE_NAME}/cover-9-50.jpg`,
         ],
       ]),
       unresolvedReasonBySource: new Map([
@@ -234,16 +256,16 @@ describe('Helix5Serializer', () => {
     const serializedData = receivedDocuments[0].data;
     assert.equal(
       serializedData.cover.src,
-      'https://content.da.live/example-org/example-repo/media/structured-content/cover-9-50.jpg',
+      `https://content.da.live/example-org/example-repo/media/${PROFILE_NAME}/cover-9-50.jpg`,
     );
     assert.equal('broken' in serializedData, false);
     assert.equal(serializedData.sections.length, 1);
     assert.equal(
       serializedData.sections[0].image.src,
-      'https://content.da.live/example-org/example-repo/media/structured-content/cover-9-50.jpg',
+      `https://content.da.live/example-org/example-repo/media/${PROFILE_NAME}/cover-9-50.jpg`,
     );
     assert.equal(plan.unresolvedAssets.length, 2);
-    assert.equal(plan.unresolvedAssets[0].sourceSrc, 'https://broken.example.org/missing.jpg');
+    assert.equal(plan.unresolvedAssets[0].sourceUrl, 'https://broken.example.org/missing.jpg');
     assert.equal(plan.unresolvedAssets[0].reason, 'HTTP 404');
   });
 });

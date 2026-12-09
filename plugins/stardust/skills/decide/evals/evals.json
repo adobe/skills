@@ -15,11 +15,11 @@
     {
       "id": 2,
       "prompt": "How do you publish the generated schemas and structured content documents to a Helix 5 DA site without overwriting migrated pages?",
-      "expected_output": "Run decide.mjs publish in dry-run mode first to verify HTML conversion with the compiled SDK model and round-trip fidelity, then pass --write after approval. Schemas upload to /.da/forms/schemas/<name>.html and documents upload under /structured-content/<plural-type>/<slug>.html.",
+      "expected_output": "Run decide.mjs publish in dry-run mode first to verify HTML conversion with the compiled SDK model and round-trip fidelity, then pass --write after approval. Schemas upload to /.da/forms/schemas/<name>.html and documents upload under /structured/<plural-type>/<document-name>.html (or a custom --content-root folder).",
       "assertions": [
         "Defaults publish to --dry-run and requires --write for HTTP writes",
         "Stores schemas in /.da/forms/schemas/<name>.html",
-        "Stores documents under /structured-content/<plural-type>/<slug>.html",
+        "Stores documents under /structured/<plural-type>/<document-name>.html by default",
         "Uses the compiled SDK model for convertJsonToHtml so rich text is preserved"
       ]
     }

@@ -1,16 +1,20 @@
-import { BodySectionConverter } from './body-sections.mjs';
-import { normalizeIsoDate } from '../../core/value-patterns.mjs';
+import { createDefaultFieldConverterRegistry } from './field-converters.mjs';
 
 export const JSON_SCHEMA_DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema';
 export const SHARED_METADATA_REF = 'https://headless.adobe.net/schemas/shared/metadata/versions/1.0.0';
 export const SHARED_IMAGE_REF = 'https://headless.adobe.net/schemas/shared/image/versions/1.1.0';
 export const SHARED_FILE_REF = 'https://headless.adobe.net/schemas/shared/file/versions/1.1.0';
+export const DEFAULT_SHARED_SCHEMA_REFS = Object.freeze({
+  metadata: SHARED_METADATA_REF,
+  image: SHARED_IMAGE_REF,
+  file: SHARED_FILE_REF,
+});
 export const MAX_INLINE_NESTED_ENTRIES = 8;
 export const MIN_SPLIT_OBJECT_FIELDS = 2;
 
 const URL_PATTERN = '^https?://.+';
 
-function toSlug(raw, fallback) {
+function toDocumentName(raw, fallback) {
   const cleaned = String(raw || '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -36,7 +40,7 @@ function singularizeTitle(title) {
   return `${trimmed} Item`;
 }
 
-function extractSlugFromDetailUnit(detailUnit) {
+function extractDocumentNameFromDetailUnit(detailUnit) {
   if (!detailUnit) {
     return undefined;
   }
@@ -45,7 +49,7 @@ function extractSlugFromDetailUnit(detailUnit) {
       const pathname = new URL(detailUnit.pageUrl).pathname;
       const segments = pathname.split('/').filter(Boolean);
       if (segments.length > 0) {
-        return toSlug(segments[segments.length - 1], undefined);
+        return toDocumentName(segments[segments.length - 1], undefined);
       }
     } catch {
       // Fall back to pageSlug below when URL is relative or malformed.
@@ -53,7 +57,7 @@ function extractSlugFromDetailUnit(detailUnit) {
   }
   if (typeof detailUnit.pageSlug === 'string' && detailUnit.pageSlug.trim() !== '') {
     const parts = detailUnit.pageSlug.split('__').filter(Boolean);
-    return toSlug(parts[parts.length - 1], undefined);
+    return toDocumentName(parts[parts.length - 1], undefined);
   }
   return undefined;
 }
@@ -98,6 +102,13 @@ export class NestedListSplitter {
 }
 
 export class SchemaBuilder {
+  constructor({ sharedRefs = DEFAULT_SHARED_SCHEMA_REFS } = {}) {
+    this.sharedRefs = {
+      ...DEFAULT_SHARED_SCHEMA_REFS,
+      ...sharedRefs,
+    };
+  }
+
   buildDocumentSchema({ title, fields }) {
     const dataProperties = {};
     const requiredKeys = [];
@@ -127,7 +138,7 @@ export class SchemaBuilder {
       properties: {
         metadata: {
           title: 'Metadata',
-          $ref: SHARED_METADATA_REF,
+          $ref: this.sharedRefs.metadata,
         },
         data: dataSchema,
       },
@@ -151,9 +162,9 @@ export class SchemaBuilder {
 
     switch (field.kind) {
       case 'image':
-        return { ...baseMeta, $ref: SHARED_IMAGE_REF };
+        return { ...baseMeta, $ref: this.sharedRefs.image };
       case 'file':
-        return { ...baseMeta, $ref: SHARED_FILE_REF };
+        return { ...baseMeta, $ref: this.sharedRefs.file };
       case 'long-text':
         return { type: 'string', ...baseMeta, 'x-semantic-type': 'long-text' };
       case 'rich-text':
@@ -164,8 +175,8 @@ export class SchemaBuilder {
           title: 'Body Section',
           properties: {
             text: { type: 'string', title: 'Text', 'x-semantic-type': 'rich-text' },
-            image: { title: 'Image', $ref: SHARED_IMAGE_REF },
-            file: { title: 'File', $ref: SHARED_FILE_REF },
+            image: { title: 'Image', $ref: this.sharedRefs.image },
+            file: { title: 'File', $ref: this.sharedRefs.file },
           },
           additionalProperties: false,
         };
@@ -227,8 +238,8 @@ export class SchemaBuilder {
 }
 
 export class ItemDocumentAssembler {
-  constructor({ bodyConverter = new BodySectionConverter() } = {}) {
-    this.bodyConverter = bodyConverter;
+  constructor({ fieldConverters = createDefaultFieldConverterRegistry() } = {}) {
+    this.fieldConverters = fieldConverters;
   }
 
   assembleItem({ item, fields, typeName, itemIndex }) {
@@ -240,7 +251,7 @@ export class ItemDocumentAssembler {
 
     for (const field of fields) {
       const slot = item.slotValues?.[field.slotId || field.key];
-      const converted = this.convertFieldValue(field, slot);
+      const converted = this.fieldConverters.convert(field, slot);
 
       if (converted.losses.length > 0) {
         losses.push(...converted.losses.map((loss) => ({ ...loss, fieldKey: field.key })));
@@ -281,13 +292,13 @@ export class ItemDocumentAssembler {
       metadata.description = data.summary.trim();
     }
 
-    const slug = toSlug(item.slug || title, `${typeName}-${itemIndex}`);
+    const documentName = toDocumentName(item.documentName || title, `${typeName}-${itemIndex}`);
     return {
-      slug,
+      documentName,
       document: { metadata, data },
       meta: {
-        typeName,
-        slug,
+        schemaName: typeName,
+        documentName,
         sourcePageSlug: item.sourcePageSlug,
         sourcePageUrl: item.sourcePageUrl,
         unitIds: item.unitIds || [],
@@ -297,108 +308,6 @@ export class ItemDocumentAssembler {
         relations,
       },
     };
-  }
-
-  convertFieldValue(field, slot) {
-    if (slot === undefined) {
-      return { value: undefined, losses: [] };
-    }
-
-    switch (field.kind) {
-      case 'image': {
-        const src = String(slot.src || slot.value || '').trim();
-        if (src === '') {
-          return { value: undefined, losses: [] };
-        }
-        const alt = String(slot.alt || '').trim();
-        const imageValue = { src };
-        if (alt !== '') {
-          imageValue.alt = alt;
-        }
-        return { value: imageValue, losses: [] };
-      }
-      case 'file': {
-        const src = String(slot.src || slot.value || '').trim();
-        if (src === '') {
-          return { value: undefined, losses: [] };
-        }
-        return { value: { src }, losses: [] };
-      }
-      case 'date': {
-        const normalized = normalizeIsoDate(slot.datetime) || normalizeIsoDate(slot.value);
-        return { value: normalized, losses: [] };
-      }
-      case 'url':
-      case 'video-link': {
-        const rawUrl = String(slot.href || slot.value || '').trim();
-        return { value: rawUrl !== '' ? rawUrl : undefined, losses: [] };
-      }
-      case 'integer': {
-        const parsed = Number.parseInt(String(slot.value), 10);
-        return { value: Number.isFinite(parsed) ? parsed : undefined, losses: [] };
-      }
-      case 'number': {
-        const parsed = Number.parseFloat(String(slot.value));
-        return { value: Number.isFinite(parsed) ? parsed : undefined, losses: [] };
-      }
-      case 'boolean': {
-        const lowered = String(slot.value || '').trim().toLowerCase();
-        if (lowered === 'true' || lowered === 'yes') {
-          return { value: true, losses: [] };
-        }
-        if (lowered === 'false' || lowered === 'no') {
-          return { value: false, losses: [] };
-        }
-        return { value: undefined, losses: [] };
-      }
-      case 'rich-text': {
-        const htmlInput = slot.rawHtml || slot.value || '';
-        const converted = this.bodyConverter.convert(htmlInput);
-        const value = converted.mode === 'rich-text'
-          ? converted.value
-          : converted.sections.map((section) => section.text || '').join('');
-        return { value: value || undefined, losses: converted.losses };
-      }
-      case 'body-sections': {
-        const htmlInput = slot.rawHtml || slot.value || '';
-        const converted = this.bodyConverter.convert(htmlInput);
-        if (converted.mode === 'sections') {
-          return { value: converted.sections, losses: converted.losses };
-        }
-        if (converted.value) {
-          return { value: [{ text: converted.value }], losses: converted.losses };
-        }
-        return { value: undefined, losses: converted.losses };
-      }
-      case 'string-list': {
-        if (Array.isArray(slot.values)) {
-          const cleaned = slot.values.map((entry) => String(entry || '').trim()).filter(Boolean);
-          return { value: cleaned.length > 0 ? cleaned : undefined, losses: [] };
-        }
-        if (Array.isArray(slot.value)) {
-          const cleaned = slot.value.map((entry) => String(entry || '').trim()).filter(Boolean);
-          return { value: cleaned.length > 0 ? cleaned : undefined, losses: [] };
-        }
-        if (typeof slot.value === 'string') {
-          const cleaned = slot.value
-            .split(/[,|\n]/)
-            .map((entry) => entry.trim())
-            .filter(Boolean);
-          return { value: cleaned.length > 0 ? cleaned : undefined, losses: [] };
-        }
-        return { value: undefined, losses: [] };
-      }
-      case 'object-list': {
-        if (!Array.isArray(slot.value)) {
-          return { value: undefined, losses: [] };
-        }
-        return { value: slot.value, losses: [] };
-      }
-      default: {
-        const text = slot.value !== undefined ? String(slot.value).trim() : '';
-        return { value: text !== '' ? text : undefined, losses: [] };
-      }
-    }
   }
 
   deriveDocumentTitle(data, item, typeName, itemIndex) {
@@ -412,19 +321,21 @@ export class ItemDocumentAssembler {
     if (firstString) {
       return firstString.trim();
     }
-    return item.slug || `${typeName}-${itemIndex}`;
+    return item.documentName || `${typeName}-${itemIndex}`;
   }
 }
 
 export class DocumentBuilder {
   constructor({
     nestedListSplitter = new NestedListSplitter(),
-    schemaBuilder = new SchemaBuilder(),
-    itemAssembler = new ItemDocumentAssembler(),
+    sharedRefs,
+    schemaBuilder,
+    fieldConverters,
+    itemAssembler,
   } = {}) {
     this.nestedListSplitter = nestedListSplitter;
-    this.schemaBuilder = schemaBuilder;
-    this.itemAssembler = itemAssembler;
+    this.schemaBuilder = schemaBuilder || new SchemaBuilder({ sharedRefs });
+    this.itemAssembler = itemAssembler || new ItemDocumentAssembler({ fieldConverters });
   }
 
   buildTypeBundle({ candidateId, naming, fields, items }) {
@@ -454,7 +365,7 @@ export class DocumentBuilder {
       fields: inlineFields,
     });
     const documents = [];
-    const usedSlugs = new Set();
+    const usedDocumentNames = new Set();
     const relations = [];
 
     items.forEach((item, index) => {
@@ -464,18 +375,18 @@ export class DocumentBuilder {
         typeName: naming.singular,
         itemIndex: index + 1,
       });
-      assembled.slug = this.ensureUniqueSlug(assembled.slug, usedSlugs);
-      assembled.meta.slug = assembled.slug;
+      assembled.documentName = this.ensureUniqueDocumentName(assembled.documentName, usedDocumentNames);
+      assembled.meta.documentName = assembled.documentName;
       documents.push(assembled);
       for (const relation of assembled.meta.relations) {
-        relations.push({ ...relation, sourceType: naming.singular, sourceSlug: assembled.slug });
+        relations.push({ ...relation, sourceType: naming.singular, sourceDocumentName: assembled.documentName });
       }
     });
 
     return {
       primaryType: {
         candidateId,
-        typeName: naming.singular,
+        schemaName: naming.singular,
         pluralName: naming.plural || `${naming.singular}s`,
         title: naming.title || toTitleCase(naming.singular),
         schemaOrgType: naming.schemaOrgType,
@@ -525,7 +436,7 @@ export class DocumentBuilder {
 
       splitTypes.push({
         candidateId,
-        typeName: splitTypeName,
+        schemaName: splitTypeName,
         pluralName: splitPlural,
         title: splitTitle,
         schema: splitSchema,
@@ -538,11 +449,11 @@ export class DocumentBuilder {
 
   buildSplitTypeEntries({ splitField, splitFields, splitTypeName, parentNaming, items }) {
     const documents = [];
-    const usedSlugs = new Set();
+    const usedDocumentNames = new Set();
 
     for (const parentItem of items) {
       const parentSlot = parentItem.slotValues?.[splitField.slotId || splitField.key];
-      const parentTitle = parentItem.slotValues?.heading?.value || parentItem.slug || parentNaming.singular;
+      const parentTitle = parentItem.slotValues?.heading?.value || parentItem.documentName || parentNaming.singular;
       const entries = Array.isArray(parentSlot?.value) ? parentSlot.value : [];
       entries.forEach((entry, entryIndex) => {
         const entrySlotValues = {};
@@ -562,7 +473,7 @@ export class DocumentBuilder {
         };
         const assembled = this.itemAssembler.assembleItem({
           item: {
-            slug: entry.slug || entry.title || entry.name,
+            documentName: entry.documentName || entry.title || entry.name,
             sourcePageSlug: parentItem.sourcePageSlug,
             sourcePageUrl: parentItem.sourcePageUrl,
             unitIds: parentItem.unitIds || [],
@@ -572,8 +483,8 @@ export class DocumentBuilder {
           typeName: splitTypeName,
           itemIndex: documents.length + entryIndex + 1,
         });
-        assembled.slug = this.ensureUniqueSlug(assembled.slug, usedSlugs);
-        assembled.meta.slug = assembled.slug;
+        assembled.documentName = this.ensureUniqueDocumentName(assembled.documentName, usedDocumentNames);
+        assembled.meta.documentName = assembled.documentName;
         documents.push(assembled);
       });
     }
@@ -604,7 +515,7 @@ export class DocumentBuilder {
       const detailUnit = orderedUnits.find((unit) => unit.kind === 'page-detail');
       const sourceUnit = detailUnit || orderedUnits[0];
       return {
-        slug: extractSlugFromDetailUnit(detailUnit),
+        documentName: extractDocumentNameFromDetailUnit(detailUnit),
         sourcePageSlug: sourceUnit?.pageSlug || item.pageSlugs?.[0] || 'unknown',
         sourcePageUrl: sourceUnit?.pageUrl || '',
         unitIds: item.unitIds || [],
@@ -613,24 +524,24 @@ export class DocumentBuilder {
     });
   }
 
-  ensureUniqueSlug(slug, usedSlugs) {
-    if (!usedSlugs.has(slug)) {
-      usedSlugs.add(slug);
-      return slug;
+  ensureUniqueDocumentName(documentName, usedDocumentNames) {
+    if (!usedDocumentNames.has(documentName)) {
+      usedDocumentNames.add(documentName);
+      return documentName;
     }
     let suffix = 2;
-    while (usedSlugs.has(`${slug}-${suffix}`)) {
+    while (usedDocumentNames.has(`${documentName}-${suffix}`)) {
       suffix += 1;
     }
-    const unique = `${slug}-${suffix}`;
-    usedSlugs.add(unique);
+    const unique = `${documentName}-${suffix}`;
+    usedDocumentNames.add(unique);
     return unique;
   }
 }
 
 export class StructuredContentArtifactBuilder {
-  constructor({ documentBuilder = new DocumentBuilder() } = {}) {
-    this.documentBuilder = documentBuilder;
+  constructor({ documentBuilder, sharedRefs } = {}) {
+    this.documentBuilder = documentBuilder || new DocumentBuilder({ sharedRefs });
   }
 
   async buildForCandidate({ candidateId, decision, proposed, candidateMeasures, unitById, artifactValidator }) {
@@ -655,13 +566,13 @@ export class StructuredContentArtifactBuilder {
 
     const allTypes = [bundle.primaryType, ...bundle.splitTypes];
     for (const builtType of allTypes) {
-      const schemaRelativePath = `schemas/${builtType.typeName}.json`;
+      const schemaRelativePath = `schemas/${builtType.schemaName}.json`;
       schemaOutputs.push({ relativePath: schemaRelativePath, schema: builtType.schema });
       const schemaCheck = artifactValidator
         ? await artifactValidator.validateSchema(builtType.schema)
         : { valid: false, source: 'unavailable', errors: ['no artifact validator configured'], warnings: [] };
       manifestSchemas.push({
-        typeName: builtType.typeName,
+        schemaName: builtType.schemaName,
         pluralName: builtType.pluralName,
         title: builtType.title,
         path: `stardust/decide/${schemaRelativePath}`,
@@ -672,8 +583,8 @@ export class StructuredContentArtifactBuilder {
       });
 
       for (const entry of builtType.documents) {
-        const documentRelativePath = `content/${builtType.typeName}/${entry.slug}.json`;
-        const metadataRelativePath = `content/${builtType.typeName}/${entry.slug}.meta.json`;
+        const documentRelativePath = `content/${builtType.schemaName}/${entry.documentName}.json`;
+        const metadataRelativePath = `content/${builtType.schemaName}/${entry.documentName}.meta.json`;
         documentOutputs.push({
           documentRelativePath,
           metadataRelativePath,
@@ -684,9 +595,9 @@ export class StructuredContentArtifactBuilder {
           ? await artifactValidator.validateData(builtType.schema, entry.document)
           : { valid: false, source: 'unavailable', errors: ['no artifact validator configured'], warnings: [] };
         manifestDocuments.push({
-          typeName: builtType.typeName,
+          schemaName: builtType.schemaName,
           pluralName: builtType.pluralName,
-          slug: entry.slug,
+          documentName: entry.documentName,
           path: `stardust/decide/${documentRelativePath}`,
           metaPath: `stardust/decide/${metadataRelativePath}`,
           valid: schemaCheck.valid && dataCheck.valid,

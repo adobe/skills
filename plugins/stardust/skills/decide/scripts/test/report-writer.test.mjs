@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { ReportWriter } from '../core/report-writer.mjs';
+import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
 
 describe('ReportWriter', () => {
-  it('renders self-check metrics, per-candidate transparent decision ledger, resolved evidence, slots and evaluator rounds', () => {
+  it('renders self-check metrics, per-candidate decision report, resolved evidence, slots and evaluator rounds', () => {
     const writer = new ReportWriter();
     const selfChecks = {
       validation: { validSchemas: 1, totalSchemas: 1, validDocuments: 3, totalDocuments: 3, allValid: true },
@@ -19,7 +20,7 @@ describe('ReportWriter', () => {
         rejectedFallbackCount: 0,
         items: [{ candidateId: 'cand-banner', kind: 'unsure-check', detail: 'Authorship unsure' }],
       },
-      losses: [{ typeName: 'event', slug: 'spring', kind: 'table', summary: 'Schedule table' }],
+      losses: [{ schemaName: 'event', documentName: 'spring', kind: 'table', summary: 'Schedule table' }],
       excludedFields: [{ candidateId: 'cand-events', fieldName: 'liveStock', reason: 'Inventory API' }],
     };
     const usage = {
@@ -50,7 +51,7 @@ describe('ReportWriter', () => {
       candidates: [
         {
           candidateId: 'cand-events',
-          classification: 'structured-content',
+          classification: PROFILE_NAME,
           decidingRule: 'all-passed',
           reason: 'Passed all eligibility checks',
           confidence: { classification: 'high' },

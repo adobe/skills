@@ -1,25 +1,16 @@
 import { basename, extname } from 'node:path';
 import { escapeHtmlText, findAll, getAttr, parseHtml } from '../../../core/html-parser.mjs';
 import { formatSdkError, loadDaScSdk } from './da-schema-validator.mjs';
+import { PrefixedDaLayout } from './storage-layout.mjs';
 
-const SCHEMA_DA_PREFIX = '/.da/forms/schemas';
-const CONTENT_DA_PREFIX = '/structured-content';
-const MEDIA_DA_PREFIX = '/media/structured-content';
 const CONTENT_DA_LIVE_ORIGIN = 'https://content.da.live/';
 const HTML_TAG_PATTERN = /<\/?[a-z][^>]*>/i;
 const BLOCK_CONTAINER_TAGS = new Set(['div', 'section', 'article', 'ul', 'ol', 'dl', 'main', 'body']);
 const LEAF_BLOCK_TAGS = new Set(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote', 'dt', 'dd']);
 const SKIPPED_TEXT_TAGS = new Set(['script', 'style', 'noscript']);
 
-function normalizeSegment(raw) {
-  return String(raw || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-export function sanitizeSingleDotFilename(sourceSrc) {
-  const cleanPath = String(sourceSrc || '').split(/[?#]/)[0];
+export function sanitizeSingleDotFilename(sourceUrl) {
+  const cleanPath = String(sourceUrl || '').split(/[?#]/)[0];
   const rawBaseName = basename(cleanPath) || 'asset.bin';
   const rawExtension = extname(rawBaseName).toLowerCase();
   const rawStem = rawExtension ? rawBaseName.slice(0, -rawExtension.length) : rawBaseName;
@@ -50,7 +41,7 @@ export class Helix5HtmlConverter {
   async toHtml(schema, document) {
     const sdk = await this.resolveSdk();
     if (!sdk || typeof sdk.createEngine !== 'function' || typeof sdk.convertJsonToHtml !== 'function') {
-      throw new Error('@adobe/da-sc-sdk is required for model-aware HTML conversion; run `npm i -D @adobe/da-sc-sdk`');
+      throw new Error('@adobe/da-sc-sdk is required for model-aware HTML conversion. Run `npm i -D @adobe/da-sc-sdk`.');
     }
     const engine = sdk.createEngine({ schema, document });
     const { model } = engine.getState();
@@ -72,7 +63,7 @@ export class Helix5HtmlConverter {
   async fromHtml(html) {
     const sdk = await this.resolveSdk();
     if (!sdk || typeof sdk.convertHtmlToJson !== 'function') {
-      throw new Error('@adobe/da-sc-sdk is required for HTML round-trip conversion; run `npm i -D @adobe/da-sc-sdk`');
+      throw new Error('@adobe/da-sc-sdk is required for HTML round-trip conversion. Run `npm i -D @adobe/da-sc-sdk`.');
     }
     const rawResult = sdk.convertHtmlToJson({ html });
     if (rawResult && typeof rawResult === 'object') {
@@ -93,8 +84,8 @@ export class Helix5HtmlConverter {
 export class DocumentAssetRewriter {
   rewriteDocument({
     document,
-    typeName,
-    slug,
+    schemaName,
+    sourcePath,
     uploadedUrlBySource,
     unresolvedReasonBySource = new Map(),
   }) {
@@ -105,7 +96,7 @@ export class DocumentAssetRewriter {
     const rewrittenData = this.rewriteValue(
       document?.data || {},
       'data',
-      { typeName, slug, uploadedUrlBySource, unresolvedReasonBySource, unresolvedAssets },
+      { schemaName, sourcePath, uploadedUrlBySource, unresolvedReasonBySource, unresolvedAssets },
     ) || {};
     return {
       document: {
@@ -133,8 +124,8 @@ export class DocumentAssetRewriter {
     }
 
     if (typeof value.src === 'string' && value.src.trim() !== '') {
-      const sourceSrc = value.src.trim();
-      const uploadedUrl = context.uploadedUrlBySource.get(sourceSrc);
+      const sourceUrl = value.src.trim();
+      const uploadedUrl = context.uploadedUrlBySource.get(sourceUrl);
       if (uploadedUrl !== undefined) {
         const rewrittenMedia = { src: uploadedUrl };
         if (typeof value.alt === 'string' && value.alt.trim() !== '') {
@@ -142,15 +133,15 @@ export class DocumentAssetRewriter {
         }
         return rewrittenMedia;
       }
-      if (sourceSrc.startsWith(CONTENT_DA_LIVE_ORIGIN)) {
+      if (sourceUrl.startsWith(CONTENT_DA_LIVE_ORIGIN)) {
         return structuredClone(value);
       }
       context.unresolvedAssets.push({
-        typeName: context.typeName,
-        slug: context.slug,
+        schemaName: context.schemaName,
+        sourcePath: context.sourcePath,
         fieldPath,
-        sourceSrc,
-        reason: context.unresolvedReasonBySource.get(sourceSrc) || 'asset upload unavailable',
+        sourceUrl,
+        reason: context.unresolvedReasonBySource.get(sourceUrl) || 'asset upload unavailable',
       });
       return undefined;
     }
@@ -316,25 +307,27 @@ class RoundTripComparator {
 export class Helix5Serializer {
   constructor({
     projectRoot = process.cwd(),
+    storageLayout = new PrefixedDaLayout(),
     htmlConverter,
     roundTripComparator = new RoundTripComparator(),
     assetRewriter = new DocumentAssetRewriter(),
   } = {}) {
+    this.storageLayout = storageLayout;
     this.htmlConverter = htmlConverter || new Helix5HtmlConverter({ projectRoot });
     this.roundTripComparator = roundTripComparator;
     this.assetRewriter = assetRewriter;
   }
 
-  buildSchemaDaPath(typeName) {
-    return `${SCHEMA_DA_PREFIX}/${normalizeSegment(typeName)}.html`;
+  buildSchemaPath(schemaName) {
+    return this.storageLayout.buildSchemaPath(schemaName);
   }
 
-  buildDocumentDaPath(pluralTypeName, slug) {
-    return `${CONTENT_DA_PREFIX}/${normalizeSegment(pluralTypeName)}/${normalizeSegment(slug)}.html`;
+  buildDocumentPath(pluralName, documentName) {
+    return this.storageLayout.buildDocumentPath(pluralName, documentName);
   }
 
-  buildAssetDaPath(sourceSrc) {
-    return `${MEDIA_DA_PREFIX}/${sanitizeSingleDotFilename(sourceSrc)}`;
+  buildAssetPath(sourceUrl) {
+    return this.storageLayout.buildAssetPath(sanitizeSingleDotFilename(sourceUrl));
   }
 
   applyHostRewrites(sourceUrl, hostRewrites = []) {
@@ -367,17 +360,17 @@ export class Helix5Serializer {
         return;
       }
       if (typeof value.src === 'string' && value.src.trim() !== '') {
-        const sourceSrc = value.src.trim();
-        if (!seen.has(sourceSrc)) {
-          seen.add(sourceSrc);
-          const effectiveSourceUrl = this.applyHostRewrites(sourceSrc, hostRewrites);
+        const sourceUrl = value.src.trim();
+        if (!seen.has(sourceUrl)) {
+          seen.add(sourceUrl);
+          const effectiveSourceUrl = this.applyHostRewrites(sourceUrl, hostRewrites);
           const sanitizedName = sanitizeSingleDotFilename(effectiveSourceUrl);
           found.push({
-            sourceSrc,
+            sourceUrl,
             effectiveSourceUrl,
             sanitizedName,
             alt: typeof value.alt === 'string' ? value.alt : undefined,
-            daPath: `${MEDIA_DA_PREFIX}/${sanitizedName}`,
+            targetPath: this.storageLayout.buildAssetPath(sanitizedName),
           });
         }
         return;
@@ -392,23 +385,23 @@ export class Helix5Serializer {
   }
 
   collectPublishAssets({ manifest, schemasByType, documentsByKey, hostRewrites = [] }) {
-    const validSchemaTypes = new Set(
+    const validSchemaNames = new Set(
       (manifest?.schemas || [])
-        .filter((schemaEntry) => schemaEntry.valid === true && schemasByType.has(schemaEntry.typeName))
-        .map((schemaEntry) => schemaEntry.typeName),
+        .filter((schemaEntry) => schemaEntry.valid === true && schemasByType.has(schemaEntry.schemaName))
+        .map((schemaEntry) => schemaEntry.schemaName),
     );
     const assetMap = new Map();
     for (const documentEntry of manifest?.documents || []) {
-      if (documentEntry.valid !== true || !validSchemaTypes.has(documentEntry.typeName)) {
+      if (documentEntry.valid !== true || !validSchemaNames.has(documentEntry.schemaName)) {
         continue;
       }
-      const record = documentsByKey.get(`${documentEntry.typeName}/${documentEntry.slug}`);
+      const record = documentsByKey.get(`${documentEntry.schemaName}/${documentEntry.documentName}`);
       if (record === undefined) {
         continue;
       }
       for (const asset of this.collectAssetReferences(record.document, hostRewrites)) {
-        if (!assetMap.has(asset.sourceSrc)) {
-          assetMap.set(asset.sourceSrc, asset);
+        if (!assetMap.has(asset.sourceUrl)) {
+          assetMap.set(asset.sourceUrl, asset);
         }
       }
     }
@@ -440,67 +433,73 @@ export class Helix5Serializer {
     const unresolvedAssets = [];
     const assetMap = new Map();
 
-    const validSchemaTypes = new Set();
+    const validSchemaNames = new Set();
     for (const schemaEntry of manifest?.schemas || []) {
+      const sourcePath = schemaEntry.path || `stardust/decide/schemas/${schemaEntry.schemaName}.json`;
       if (schemaEntry.valid !== true) {
         skipped.push({
           kind: 'schema',
-          typeName: schemaEntry.typeName,
-          reason: `schema invalid: ${(schemaEntry.errors || []).join('; ') || 'failed validation'}`,
+          schemaName: schemaEntry.schemaName,
+          sourcePath,
+          reason: `schema invalid: ${(schemaEntry.errors || []).join(', ') || 'failed validation'}`,
         });
         continue;
       }
-      const schema = schemasByType.get(schemaEntry.typeName);
+      const schema = schemasByType.get(schemaEntry.schemaName);
       if (schema === undefined) {
         skipped.push({
           kind: 'schema',
-          typeName: schemaEntry.typeName,
+          schemaName: schemaEntry.schemaName,
+          sourcePath,
           reason: 'schema JSON file missing',
         });
         continue;
       }
-      validSchemaTypes.add(schemaEntry.typeName);
+      validSchemaNames.add(schemaEntry.schemaName);
       schemas.push({
-        typeName: schemaEntry.typeName,
-        pluralName: schemaEntry.pluralName || `${schemaEntry.typeName}s`,
-        daPath: this.buildSchemaDaPath(schemaEntry.typeName),
+        schemaName: schemaEntry.schemaName,
+        pluralName: schemaEntry.pluralName || `${schemaEntry.schemaName}s`,
+        sourcePath,
+        targetPath: this.buildSchemaPath(schemaEntry.schemaName),
         html: this.wrapSchemaAsHtml(schema),
       });
     }
 
     for (const documentEntry of manifest?.documents || []) {
-      if (documentEntry.valid !== true || !validSchemaTypes.has(documentEntry.typeName)) {
+      const sourcePath = documentEntry.path
+        || `stardust/decide/content/${documentEntry.schemaName}/${documentEntry.documentName}.json`;
+      if (documentEntry.valid !== true || !validSchemaNames.has(documentEntry.schemaName)) {
         skipped.push({
           kind: 'document',
-          typeName: documentEntry.typeName,
-          slug: documentEntry.slug,
-          reason: `document invalid: ${(documentEntry.errors || []).join('; ') || 'failed validation'}`,
+          schemaName: documentEntry.schemaName,
+          sourcePath,
+          reason: `document invalid: ${(documentEntry.errors || []).join(', ') || 'failed validation'}`,
         });
         continue;
       }
-      const key = `${documentEntry.typeName}/${documentEntry.slug}`;
-      const schema = schemasByType.get(documentEntry.typeName);
+      const key = `${documentEntry.schemaName}/${documentEntry.documentName}`;
+      const schema = schemasByType.get(documentEntry.schemaName);
       const record = documentsByKey.get(key);
       if (schema === undefined || record === undefined) {
         skipped.push({
           kind: 'document',
-          typeName: documentEntry.typeName,
-          slug: documentEntry.slug,
+          schemaName: documentEntry.schemaName,
+          sourcePath,
           reason: 'document or schema file missing',
         });
         continue;
       }
 
       for (const asset of this.collectAssetReferences(record.document, hostRewrites)) {
-        if (!assetMap.has(asset.sourceSrc)) {
-          assetMap.set(asset.sourceSrc, asset);
+        if (!assetMap.has(asset.sourceUrl)) {
+          assetMap.set(asset.sourceUrl, asset);
         }
       }
 
       const rewritten = this.assetRewriter.rewriteDocument({
         document: record.document,
-        typeName: documentEntry.typeName,
-        slug: documentEntry.slug,
+        schemaName: documentEntry.schemaName,
+        sourcePath,
         uploadedUrlBySource,
         unresolvedReasonBySource,
       });
@@ -513,19 +512,19 @@ export class Helix5Serializer {
       if (!roundTripOk) {
         skipped.push({
           kind: 'document',
-          typeName: documentEntry.typeName,
-          slug: documentEntry.slug,
+          schemaName: documentEntry.schemaName,
+          sourcePath,
           reason: 'round-trip HTML conversion did not preserve document data',
         });
         continue;
       }
 
-      const pluralName = documentEntry.pluralName || `${documentEntry.typeName}s`;
+      const pluralName = documentEntry.pluralName || `${documentEntry.schemaName}s`;
       documents.push({
-        typeName: documentEntry.typeName,
+        schemaName: documentEntry.schemaName,
         pluralName,
-        slug: documentEntry.slug,
-        daPath: this.buildDocumentDaPath(pluralName, documentEntry.slug),
+        sourcePath,
+        targetPath: this.buildDocumentPath(pluralName, documentEntry.documentName),
         html,
         roundTripOk,
       });

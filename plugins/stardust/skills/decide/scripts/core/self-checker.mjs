@@ -1,3 +1,4 @@
+import { DECISION_FLAGS } from './rule-engine.mjs';
 import { buildPageCorpus, isGenericName, normalizeCorpusText } from './value-patterns.mjs';
 
 function collectLeafValues(value, output = []) {
@@ -237,11 +238,11 @@ export class SelfChecker {
     for (const candidate of decisions?.candidates || []) {
       for (const flag of candidate.flags || []) {
         items.push({ candidateId: candidate.candidateId, ...flag });
-        if (flag.kind === 'unsure-check') {
+        if (flag.kind === DECISION_FLAGS.UNSURE_CHECK) {
           unsureCount += 1;
-        } else if (flag.kind === 'conflict') {
+        } else if (flag.kind === DECISION_FLAGS.CONFLICT) {
           conflictCount += 1;
-        } else if (flag.kind === 'rejected-default-applied') {
+        } else if (flag.kind === DECISION_FLAGS.REJECTED_DEFAULT_APPLIED) {
           rejectedFallbackCount += 1;
         }
       }
@@ -259,9 +260,9 @@ export class SelfChecker {
   collectLosses(documentsByKey) {
     const losses = [];
     for (const [docKey, entry] of documentsByKey.entries()) {
-      const [typeName, slug] = docKey.split('/');
+      const [schemaName, documentName] = docKey.split('/');
       for (const loss of entry.meta?.losses || []) {
-        losses.push({ typeName, slug, ...loss });
+        losses.push({ schemaName, documentName, ...loss });
       }
     }
     return losses;
