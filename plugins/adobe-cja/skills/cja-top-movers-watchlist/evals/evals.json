@@ -4,13 +4,13 @@
     {
       "id": 1,
       "prompt": "show me top movers by marketing channel this week vs last week — use sessions as the metric",
-      "expected_output": "An HTML report at /tmp/cja_top_movers_report_<timestamp>.html with: (1) summary KPI cards showing total items compared, biggest gainer, biggest decliner, new entries count, and disappeared count; (2) a Gainers table sorted by absolute delta descending; (3) a Decliners table sorted by absolute delta ascending; (4) a New Entries & Disappeared section; (5) a Full Comparison Table. A 3-line inline text summary is also delivered (e.g., 'Top gainer: Direct +46 sessions (+3.8%). Top decliner: Affiliate −24 (−22.6%). Natural Social disappeared from the rankings.').",
+      "expected_output": "An HTML report at <report_dir>/cja_top_movers_report_<timestamp>.html with: (1) summary KPI cards showing total items compared, biggest gainer, biggest decliner, new entries count, and disappeared count; (2) a Gainers table sorted by absolute delta descending; (3) a Decliners table sorted by absolute delta ascending; (4) a New Entries & Disappeared section; (5) a Full Comparison Table. A 3-line inline text summary is also delivered (e.g., 'Top gainer: Direct +46 sessions (+3.8%). Top decliner: Affiliate −24 (−22.6%). Natural Social disappeared from the rankings.').",
       "files": []
     },
     {
       "id": 2,
       "prompt": "what pages gained or lost traffic vs last week? use page views",
-      "expected_output": "The skill uses findDimensions to resolve PageName (variables/web.webPageDetails.name), runs two runReport calls with limit 50 for this week and last week, joins the results, computes delta and pctChange for each page, identifies New Entry pages (in Period A but not B), Disappeared pages (in B but not A), and generates the HTML watchlist report at /tmp/cja_top_movers_report_<timestamp>.html with top 10 gainers and top 10 decliners.",
+      "expected_output": "The skill uses findDimensions to resolve PageName (variables/web.webPageDetails.name), runs two runReport calls with limit 50 for this week and last week, joins the results, computes delta and pctChange for each page, identifies New Entry pages (in Period A but not B), Disappeared pages (in B but not A), and generates the HTML watchlist report at <report_dir>/cja_top_movers_report_<timestamp>.html with top 10 gainers and top 10 decliners.",
       "files": []
     },
     {
