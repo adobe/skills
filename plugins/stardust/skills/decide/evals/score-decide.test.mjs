@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { PROFILE_NAME } from '../scripts/profiles/structured/constants.mjs';
 import { AnswerScorer } from './answer-scorer.mjs';
 
 describe('AnswerScorer (evals)', () => {
   it('matches expected types by item values rather than names and scores field overlap >= 60%', () => {
     const answerKey = {
       candidates: [
-        { candidateId: 'cand-events', expectedClassification: 'structured-content' },
+        { candidateId: 'cand-events', expectedClassification: PROFILE_NAME },
         { candidateId: 'cand-hero', expectedClassification: 'page' },
       ],
       types: [
@@ -27,7 +28,7 @@ describe('AnswerScorer (evals)', () => {
     const actualRun = {
       decisions: {
         candidates: [
-          { candidateId: 'cand-events', classification: 'structured-content' },
+          { candidateId: 'cand-events', classification: PROFILE_NAME },
           { candidateId: 'cand-hero', classification: 'page' },
         ],
       },
@@ -40,17 +41,17 @@ describe('AnswerScorer (evals)', () => {
           ],
           documents: [
             {
-              slug: 'spring',
+              documentName: 'spring',
               document: { data: { title: 'Spring Workshop', 'event-date': '2026-04-10' } },
               meta: { unitIds: ['events:u1', 'events__spring:u1'] },
             },
             {
-              slug: 'summer',
+              documentName: 'summer',
               document: { data: { title: 'Summer Summit', 'event-date': '2026-07-15' } },
               meta: { unitIds: ['events:u2', 'events__summer:u1'] },
             },
             {
-              slug: 'autumn',
+              documentName: 'autumn',
               document: { data: { title: 'Autumn Clinic', 'event-date': '2026-10-05' } },
               meta: { unitIds: ['events:u3'] },
             },
@@ -76,9 +77,9 @@ describe('AnswerScorer (evals)', () => {
 
   it('computes pass^3 stability across three independent runs', () => {
     const runs = [
-      { candidates: [{ candidateId: 'cand-a', classification: 'structured-content' }, { candidateId: 'cand-b', classification: 'page' }] },
-      { candidates: [{ candidateId: 'cand-a', classification: 'structured-content' }, { candidateId: 'cand-b', classification: 'fragment' }] },
-      { candidates: [{ candidateId: 'cand-a', classification: 'structured-content' }, { candidateId: 'cand-b', classification: 'page' }] },
+      { candidates: [{ candidateId: 'cand-a', classification: PROFILE_NAME }, { candidateId: 'cand-b', classification: 'page' }] },
+      { candidates: [{ candidateId: 'cand-a', classification: PROFILE_NAME }, { candidateId: 'cand-b', classification: 'fragment' }] },
+      { candidates: [{ candidateId: 'cand-a', classification: PROFILE_NAME }, { candidateId: 'cand-b', classification: 'page' }] },
     ];
     const scorer = new AnswerScorer();
 

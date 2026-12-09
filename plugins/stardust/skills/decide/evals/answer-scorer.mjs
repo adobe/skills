@@ -1,3 +1,5 @@
+import { PROFILE_NAME } from '../scripts/profiles/structured/constants.mjs';
+
 export const FIELD_VALUE_OVERLAP_THRESHOLD = 0.6;
 export const TYPE_VALUE_OVERLAP_THRESHOLD = 0.3;
 
@@ -41,9 +43,11 @@ export class AnswerScorer {
   constructor({
     fieldOverlapThreshold = FIELD_VALUE_OVERLAP_THRESHOLD,
     typeOverlapThreshold = TYPE_VALUE_OVERLAP_THRESHOLD,
+    positiveClassification = PROFILE_NAME,
   } = {}) {
     this.fieldOverlapThreshold = fieldOverlapThreshold;
     this.typeOverlapThreshold = typeOverlapThreshold;
+    this.positiveClassification = positiveClassification;
   }
 
   scoreRun({ answerKey, actualRun }) {
@@ -83,19 +87,18 @@ export class AnswerScorer {
     let falsePositives = 0;
     let falseNegatives = 0;
 
-    for (const expected of expectedCandidates) {
-      const expectedClass = expected.expectedClassification;
-      const actualClass = actualById.get(expected.candidateId);
-      if (actualClass === expectedClass) {
+    const isPositive = (value) => value === this.positiveClassification;
+
+    for (const { candidateId, expectedClassification } of expectedCandidates) {
+      const actual = actualById.get(candidateId);
+      if (actual === expectedClassification) {
         correct += 1;
       }
-      const expectedIsSc = expectedClass === 'structured-content';
-      const actualIsSc = actualClass === 'structured-content';
-      if (expectedIsSc && actualIsSc) {
+      if (isPositive(expectedClassification) && isPositive(actual)) {
         truePositives += 1;
-      } else if (!expectedIsSc && actualIsSc) {
+      } else if (isPositive(actual)) {
         falsePositives += 1;
-      } else if (expectedIsSc && !actualIsSc) {
+      } else if (isPositive(expectedClassification)) {
         falseNegatives += 1;
       }
     }
@@ -258,7 +261,7 @@ export class AnswerScorer {
       const documents = [];
       for (const [documentKey, entry] of documentsByKey.entries()) {
         if (documentKey.startsWith(`${typeName}/`)) {
-          documents.push({ slug: documentKey.slice(typeName.length + 1), ...entry });
+          documents.push({ documentName: documentKey.slice(typeName.length + 1), ...entry });
         }
       }
       types.push({ typeName, fields, documents });
