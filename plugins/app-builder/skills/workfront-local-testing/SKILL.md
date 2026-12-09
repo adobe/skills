@@ -69,7 +69,7 @@ If you haven't already, open `https://localhost:<port>` directly → *Advanced �
 
 ## 3. Chrome 142+ Local Network Access
 
-Chrome 142+ blocks a public origin from reaching localhost and will **silently** break the override. The fix turns off a Chrome protection for every site, so the user changes it, not you, and sets it back to **Default** when done testing:
+Chrome 142+ blocks a public origin from reaching localhost and will **silently** break the override. Both fixes are the user's, not yours. First the narrow one: in the Workfront tab's *Site settings*, set **Local network access** (in newer Chrome, **Loopback network**) to **Allow**. Only if the override still doesn't load: the flag turns off the protection for every site, so the user sets it back to **Default** when done testing:
 `chrome://flags/#local-network-access-check` → **Disabled** → Relaunch.
 
 ## 4. Make the app visible
@@ -92,7 +92,7 @@ Everything above (Extension Manager registration, the Enabled toggle, the entire
 ## Not showing up? Checklist
 
 - Is `aio app dev` still running, and is the exact `https://localhost:<port>` in `extensionOverride`?
-- Cert accepted? Chrome LNA flag disabled (Chrome 142+)?
+- Cert accepted? Local network access allowed for the Workfront site, or the Chrome LNA flag disabled (Chrome 142+)?
 - Are you on the **right Workfront domain's** Local Storage?
 - Registered via **Extension Manager (BYO)** instead? It defaults to **Disabled** — toggle it **on** under *Installed Extensions*.
 - Does a layout template that includes your app actually apply to you?

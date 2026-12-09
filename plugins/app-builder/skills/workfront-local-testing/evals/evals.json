@@ -24,12 +24,13 @@
     {
       "id": 3,
       "prompt": "After a Chrome update my localhost extension override silently stopped working. Why?",
-      "expected_output": "Chrome 142+ Local Network Access blocks a public origin from reaching localhost; the user disables chrome://flags/#local-network-access-check, a browser-wide protection, and sets it back to Default after testing.",
+      "expected_output": "Chrome 142+ Local Network Access blocks a public origin from reaching localhost. The user first allows local network access for the Workfront site in Site settings; only if that is not enough, the user disables chrome://flags/#local-network-access-check, a browser-wide protection, and sets it back to Default after testing.",
       "files": [],
       "assertions": [
         {"type": "output_contains", "pattern": "local-network-access", "description": "Identifies the Chrome Local Network Access flag."},
         {"type": "output_contains", "pattern": "142", "description": "Notes Chrome 142+ behavior."},
-        {"type": "output_contains", "pattern": "Default", "description": "Says to set the flag back to Default after testing."}
+        {"type": "output_contains", "pattern": "Default", "description": "Says to set the flag back to Default after testing."},
+        {"type": "output_contains", "pattern": "[Ss]ite settings", "description": "Offers the per-site permission before the browser-wide flag."}
       ]
     },
     {

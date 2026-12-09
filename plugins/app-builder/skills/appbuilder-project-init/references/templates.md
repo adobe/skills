@@ -136,14 +136,17 @@ runtimeManifest:
 aio app init --repo adobe/aem-uix-examples/aem-assets-contenthub-sample
 ```
 
-> **`--repo` almost always needs a GitHub token.** `aio app init --repo` fetches the sample through the GitHub API, which is rate-limited to ~60 requests/hour for **unauthenticated** calls (shared per IP), so the command above usually fails with `Error: too many requests, please try again later`. When it does, **ask the user for a GitHub personal access token** (a classic token with **no scopes** is enough for public-repo read) and retry:
+> **`--repo` almost always needs a GitHub token.** `aio app init --repo` fetches the sample through the GitHub API, which is rate-limited to ~60 requests/hour for **unauthenticated** calls (shared per IP), so the command above usually fails with `Error: too many requests, please try again later`. When it does, hand the retry to the user, with a GitHub personal access token (a classic token with **no scopes** is enough for public-repo read). Don't ask for the token in chat or run this command yourself: the transcript would keep the token. `aio app init` takes it only as a flag, so the user reads it into a variable first, which keeps it out of the shell history too:
 > ```bash
-> aio app init --repo adobe/aem-uix-examples/aem-assets-contenthub-sample --github-pat <your-github-pat>
+> printf "GitHub token: "; read -rs GITHUB_PAT; echo
+> aio app init --repo adobe/aem-uix-examples/aem-assets-contenthub-sample --github-pat "$GITHUB_PAT"; unset GITHUB_PAT
 > ```
 > Prefer the token + `aio app init` path. If a token isn't available and you fall back to fetching the sample another way (e.g., `git clone` the folder + copy into place), you **must** replicate the wiring `aio app init` does — a raw copy leaves an unwired project and the next `aio app use` fails with *"Incomplete .aio configuration."* After selecting the org/project/workspace, download the workspace config and import it:
 > ```bash
-> aio console workspace download /tmp/console.json   # config for the selected workspace
-> aio app use /tmp/console.json                       # populates .aio/.env (treat console.json as a secret — gitignore it)
+> cfg=$(mktemp -d)                                    # not a fixed /tmp path: console.json holds credentials
+> aio console workspace download "$cfg/console.json"  # config for the selected workspace
+> aio app use "$cfg/console.json"                     # populates .aio/.env
+> rm -rf "$cfg"
 > ```
 
 **Before scaffolding, ask the user (`AskUserQuestion`):**
