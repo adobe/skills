@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.0...plugin/aem-cloud-service/v1.6.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** resolve {code-assessment} relative to the migration skill ([#893](https://github.com/adobe/skills/issues/893)) ([18d2846](https://github.com/adobe/skills/commit/18d2846533ac71ab22e1de6d3372d6700ed1abdd)), closes [#497](https://github.com/adobe/skills/issues/497)
+
 # [1.6.0](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.5.0...plugin/aem-cloud-service/v1.6.0) (2026-12-04)
 
 

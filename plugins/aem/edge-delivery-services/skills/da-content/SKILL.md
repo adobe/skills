@@ -3,7 +3,7 @@ name: da-content
 description: "Use before writing, fixing or answering questions about the HTML of pages that authors edit in Experience Workspace / DA (da.live), including hand-written sample pages for local testing. The pipeline silently drops or rewrites markup in ways that are not guessable, so check here first when a generated page previews empty, loses its metadata, icons, Section Metadata style or block, shows about:error images, turns a table into a block, loses span classes or bold in block cells, or has its links rewritten; when uploading pages or media to the DA source API or the Source Bus API at api.aem.live (200 but nothing written, SVG over 40 KB returns 409); or when you need to see how the pipeline read a page. Not for block JS/CSS (building-blocks), tokens (da-auth) or the aem CLI (aem-cli)."
 license: Apache-2.0
 metadata:
-  version: "1.1.0"
+  version: "1.2.0"
 ---
 
 # Authored content HTML (Experience Workspace / DA)
@@ -135,6 +135,12 @@ Same HTML rules as above; different calls, all with the **da-auth** Bearer token
   `POST admin.hlx.page/preview/{org}/{site}/main/{path}` fails on these sites
   (404 `No handler found for document`).
   `GET .../status/{path}` shows the state.
+- Images: a public image URL in a `POST`ed page is downloaded into the media bus
+  and its `src` rewritten. Local files: [references/media.md](./references/media.md#source-bus-apiaemlive).
+- API reference: https://www.aem.live/docs/api.html
+- Sheets (`.json`): `PUT .../source/{path}.json` with `Content-Type: application/json`
+  and a sheet body (`{"data": [...], ":type": "sheet"}`), then preview and publish
+  `{path}.json` like a page. `redirects.json` (`Source`, `Destination`) works this way.
 - A DA site answers a Source Bus listing with 200 and `[]`, and a Source Bus
   site can keep stale pages in `admin.da.live`: an empty or populated listing
   does not identify the store; the site config does.

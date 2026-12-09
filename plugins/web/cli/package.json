@@ -28,7 +28,7 @@
   "devDependencies": {
     "@playwright/cli": "0.1.25",
     "esbuild": "0.28.2",
-    "oxfmt": "^0.80.0",
+    "oxfmt": "^0.81.0",
     "oxlint": "^1.88.0"
   },
   "imports": {
@@ -38,6 +38,6 @@
     "cld3-asm": "4.0.0",
     "pixelmatch": "8.0.0",
     "pngjs": "7.0.0",
-    "sharp": "0.35.5"
+    "sharp": "0.35.6"
   }
 }

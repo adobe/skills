@@ -1,3 +1,10 @@
+# [1.2.0](https://github.com/adobe/skills/compare/da-content-v1.1.0...da-content-v1.2.0) (2026-12-08)
+
+
+### Features
+
+* **aem-edge-delivery-services:** da-content uploads media and sheets to Source Bus ([#903](https://github.com/adobe/skills/issues/903)) ([167e6ea](https://github.com/adobe/skills/commit/167e6eadf5ed8c4153a79fb5ed54b8eb6df3dd78))
+
 # [1.1.0](https://github.com/adobe/skills/compare/da-content-v1.0.2...da-content-v1.1.0) (2026-11-16)
 
 

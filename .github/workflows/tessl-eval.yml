@@ -9,9 +9,10 @@ permissions:
   pull-requests: write
 
 jobs:
-  # Whether the last commit asks for evals, and whether they can run. The request is the
-  # commit message; nobody has to approve it. A pull request from a fork gets no
-  # TESSL_TOKEN on pull_request, so it can ask but not run.
+  # Whether the last commit asks for evals. The request is the commit message; nobody has
+  # to approve it. A branch of this repository gets TESSL_TOKEN on pull_request. A fork
+  # from someone who can't push here stays open but gets no secrets, so its evals are
+  # skipped with a note.
   eval-requested:
     runs-on: ubuntu-latest
     outputs:

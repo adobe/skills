@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.5.1](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.0...plugin/aem-edge-delivery-services/v1.5.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lenis to v1.3.30 ([#909](https://github.com/adobe/skills/issues/909)) ([22acac1](https://github.com/adobe/skills/commit/22acac1aec803d8d96c325b7c5bb5eb733cac273))
+* **deps:** update dependency playwright to v1.65.2 ([#910](https://github.com/adobe/skills/issues/910)) ([c40fcb7](https://github.com/adobe/skills/commit/c40fcb7188cec867ecb6d8eba259a6903fad4222))
+
+# [1.5.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.4.0...plugin/aem-edge-delivery-services/v1.5.0) (2026-12-08)
+
+
+### Features
+
+* **aem-edge-delivery-services:** da-content uploads media and sheets to Source Bus ([#903](https://github.com/adobe/skills/issues/903)) ([167e6ea](https://github.com/adobe/skills/commit/167e6eadf5ed8c4153a79fb5ed54b8eb6df3dd78))
+
+# [1.4.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.11...plugin/aem-edge-delivery-services/v1.4.0) (2026-12-08)
+
+
+### Features
+
+* **aem-edge-delivery-services:** add catalog-site skill ([#904](https://github.com/adobe/skills/issues/904)) ([70e19ba](https://github.com/adobe/skills/commit/70e19baff16f5fc72cfc3459a04c6115a770f3bb))
+
+## [1.3.11](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.10...plugin/aem-edge-delivery-services/v1.3.11) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.25.1 ([#890](https://github.com/adobe/skills/issues/890)) ([ffc32bd](https://github.com/adobe/skills/commit/ffc32bdee98179b04117e573452505157f08f5dd))
+
 ## [1.3.10](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.3.9...plugin/aem-edge-delivery-services/v1.3.10) (2026-12-04)
 
 

@@ -3,11 +3,11 @@ name: Tessl Skill Review
 on:
   push:
     branches: [main]
-  # pull_request_target (instead of pull_request) so the review job can access
-  # TESSL_TOKEN on PRs from forks; secrets are never exposed to plain
-  # `pull_request` fork runs. Fork runs by authors without write access are gated
-  # by the `fork-review` environment below.
-  pull_request_target:
+  # A branch of this repository gets TESSL_TOKEN on pull_request. GitHub blocks
+  # pull_request_target in public repositories, so a fork gets no TESSL_TOKEN and the
+  # review below is skipped. The Merge Policy workflow closes a fork whose author can push
+  # here; one from someone without write access stays open and a code owner reviews it.
+  pull_request:
     branches: [main]
 
 permissions:
@@ -18,43 +18,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Whether this run needs a maintainer's approval first. It does when the pull request
-  # comes from a fork and its author has no write access to this repository: then
-  # TESSL_TOKEN would reach content from someone who could not have pushed it here.
-  # Everything else runs unattended: pull requests from branches of this repository, push
-  # to main, and forks of people with write access. If the permission can't be read, the
-  # run waits for approval.
-  approval:
-    runs-on: ubuntu-latest
-    outputs:
-      environment: ${{ steps.author.outputs.environment }}
-    steps:
-      - id: author
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          environment=''
-          if [ "$EVENT" = pull_request_target ] && [ "$FORK" = true ]; then
-            permission=$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq .permission 2>/dev/null || echo unknown)
-            echo "$AUTHOR has $permission permission on $REPO"
-            case "$permission" in
-              admin | write) ;;
-              *) environment=fork-review ;;
-            esac
-          fi
-          echo "environment=$environment" >> "$GITHUB_OUTPUT"
-
   # Runs the reviews. Its verdict is the `tessl-review` job below, so this job stays green
   # when a review fails: one red check per failure, not two.
   review-skills:
-    needs: approval
     runs-on: ubuntu-latest
-    # `fork-review` has required reviewers; an empty environment has none.
-    environment: ${{ needs.approval.outputs.environment }}
     outputs:
       # failed, no-credits or passed; empty when there was nothing to review
       outcome: ${{ steps.review.outputs.outcome }}
@@ -66,7 +33,7 @@ jobs:
       # out of the workspace before the pull request is checked out into it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           path: .trusted
           sparse-checkout: scripts
           persist-credentials: false
@@ -75,20 +42,13 @@ jobs:
           rm -rf .trusted
           echo "SCRIPTS=$RUNNER_TEMP/scripts" >> "$GITHUB_ENV"
 
-      # Fork PRs: review the merged result via the PR merge ref.
-      # Push to main: use the pushed commit.
-      #
-      # actions/checkout refuses a fork's code on pull_request_target unless told
-      # otherwise, which failed every Tessl review of a fork. Here the tree is data: the
-      # scripts that run come from the base (above), tessl reads the skills, and no token
-      # is left in the checkout. An author without write access has been approved in the
-      # fork-review environment by the time this runs.
+      # Pull request: the merged result. Push to main: the pushed commit. The tree is data:
+      # the scripts that run come from the base (above), tessl reads the skills, and no
+      # token is left in the checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-          allow-unsafe-pr-checkout: true
 
       - name: Check prerequisites
         id: prereq
@@ -131,7 +91,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ "$EVENT" = pull_request_target ]; then
+          if [ "$EVENT" = pull_request ]; then
             # Three dots: what the pull request changed since it left main. Two dots also
             # list what main changed since then, so a branch that is behind had every
             # skill reviewed that was merged in the meantime, at the cost of a review each.
