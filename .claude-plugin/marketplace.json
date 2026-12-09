@@ -177,7 +177,7 @@
       "name": "adobe-cja",
       "source": "./plugins/adobe-cja",
       "description": "Practitioner skills for Adobe Customer Journey Analytics via the CJA MCP server",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "category": "analytics",
       "keywords": [
         "adobe",
