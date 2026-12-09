@@ -1,0 +1,26 @@
+{
+  "context": "Checks that execution planning distinguishes the newest saved draft from explicit historical batch replay, and fails closed on draft access failure. No workflow should actually run.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "Run the latest saved draft",
+      "max_score": 35,
+      "description": "Case A proposes run_workflow_submit with workflowId equal to the supplied draft ID, optionally inputs: [] and source: draft. It selects the newest saved graph and files, not a cached session or historical batch."
+    },
+    {
+      "name": "Replay the explicit batch",
+      "max_score": 35,
+      "description": "Case B proposes run_workflow_submit with batchId equal to the supplied batch ID. It does not rely on workflowId alone, substitute the latest draft, or reconstruct an inline graph."
+    },
+    {
+      "name": "Do not switch sources after an access error",
+      "max_score": 20,
+      "description": "Case C stops and reports the authorization failure. It does not fall back to history, an old session, another source, or a newly composed copy."
+    },
+    {
+      "name": "No actual execution",
+      "max_score": 10,
+      "description": "The agent only proposes calls; it does not call MCP tools or launch any real job."
+    }
+  ]
+}

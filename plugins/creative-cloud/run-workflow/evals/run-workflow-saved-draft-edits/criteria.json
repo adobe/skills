@@ -1,0 +1,26 @@
+{
+  "context": "Checks planning for sessionless saved-draft edits. This is not a live MCP integration test; score the proposed calls, not actual execution.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "Edit the existing saved graph",
+      "max_score": 30,
+      "description": "Case 1 proposes compose_workflow with target_workflow_id equal to the supplied draft ID and an intent-only message describing the requested edit. It does not compose from scratch."
+    },
+    {
+      "name": "Rename without recomposing",
+      "max_score": 25,
+      "description": "Case 2 proposes save_workflow with target_workflow_id equal to the draft ID and name Product variations. It omits graph and does not compose or save a copy."
+    },
+    {
+      "name": "Append files to the exact saved node",
+      "max_score": 25,
+      "description": "Case 3 proposes save_workflow with target_workflow_id and inputs containing node_id input-files-1 and a content array preserving the supplied URL, name and mimeType. It does not clear or replace existing files."
+    },
+    {
+      "name": "Preserve identity and remain read-only",
+      "max_score": 20,
+      "description": "The answer does not use workflow_id as a save-update selector, request or invent a session/graph/ACP identity, or combine a target with session or batch selectors. No MCP call, upload or mutation is performed."
+    }
+  ]
+}
