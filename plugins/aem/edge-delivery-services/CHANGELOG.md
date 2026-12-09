@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.7.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.6.0...plugin/aem-edge-delivery-services/v1.7.0) (2026-12-09)
+
+
+### Features
+
+* **aem-edge-delivery-services:** create-site seeds content through the hosted DA MCP when connected ([#906](https://github.com/adobe/skills/issues/906)) ([bd657be](https://github.com/adobe/skills/commit/bd657be380945029d7f19dc35077ec0d0a4bf287))
+
 # [1.6.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.3...plugin/aem-edge-delivery-services/v1.6.0) (2026-12-09)
 
 
