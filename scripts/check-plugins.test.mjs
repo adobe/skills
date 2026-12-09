@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasLicense, hookProblems, licenses, uncoveredPlugins, withoutSource, withoutTessl } from './check-plugins.mjs';
-import { run, tree } from './lib/testing.mjs';
+import { join } from 'node:path';
+import { hasLicense, hookProblems, licenses, matcherTools, uncoveredPlugins, withoutSource, withoutTessl } from './check-plugins.mjs';
+import { SCRIPTS, run, tree } from './lib/testing.mjs';
 
 const TREE = {
   'plugins/a/.claude-plugin/plugin.json': '{}',
@@ -117,4 +118,50 @@ test('a plugin whose plugin.json has no Tessl target is found: every plugin is p
   assert.match(result.stdout, /::error file=plugins\/product\/claude-only\/plugin\.json::plugins\/product\/claude-only has no Tessl target/);
   assert.match(result.stdout, /Every plugin has a root plugin\.json\./);
   assert.match(result.stdout, /2 plugin\(s\) have no Tessl target\./);
+});
+
+test('the tools a matcher names are its alternatives, or those of its groups of plain names', () => {
+  assert.deepEqual(matcherTools('Write|Edit'), ['Write', 'Edit']);
+  assert.deepEqual(matcherTools('^(?:mcp__.*[Aa]dobe.*__|adobe-)(delete_project|edit_project)$'), ['delete_project', 'edit_project']);
+  assert.deepEqual(matcherTools('^(?:call_mcp_tool|mcp_.*[Aa]dobe.*_(?:delete_project|edit_project))$'), ['delete_project', 'edit_project']);
+  assert.deepEqual(matcherTools('.*'), []);
+});
+
+test('the tools that PreToolUse hooks guard are guarded in the root hooks.json for Google Antigravity too, under both of its names', (t) => {
+  const SCHEMA = '"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"';
+  const claude = (tools) => JSON.stringify({ hooks: { PreToolUse: [{ matcher: `^(?:mcp__.*__)(${tools})$`, hooks: [{ type: 'command', command: 'sh x' }] }] } });
+  const antigravity = (matcher, command = 'sh ./hooks/guard.sh antigravity') => JSON.stringify({ guard: { PreToolUse: [{ matcher, hooks: [{ command }] }] } });
+  const plugin = (name, files) => Object.fromEntries(Object.entries({
+    'plugin.json': `{${SCHEMA},"name":"${name}"}`,
+    'mcp.json': '{"mcpServers":{"srv":{"url":"https://example.com/mcp"}}}',
+    'hooks/guard.sh': '',
+    ...files,
+  }).map(([path, content]) => [`plugins/${name}/${path}`, content]));
+  const both = (name, tools, root) => plugin(name, { 'hooks/hooks.json': claude(tools), 'com.github.copilot/hooks/hooks.json': claude(tools), ...(root === undefined ? {} : { 'hooks.json': root }) });
+  const root = tree(t, {
+    ...both('good', 'del|edit', antigravity('^(?:call_mcp_tool|mcp_good_.*_(?:del|edit))$')),
+    ...both('absent', 'del'),
+    ...both('fewer', 'del|edit', antigravity('^(?:call_mcp_tool|mcp_fewer_.*_(?:del))$')),
+    ...both('more', 'del', antigravity('^(?:call_mcp_tool|mcp_more_.*_(?:del|drop))$')),
+    ...both('lazy', 'del', antigravity('^(?:mcp_lazy_.*_(?:del))$')),
+    ...both('claude-format', 'del', claude('del')),
+    ...both('no-script', 'del', antigravity('^(?:call_mcp_tool|mcp_no-script_.*_(?:del))$', 'sh ./hooks/missing.sh antigravity')),
+    // hooks without PreToolUse, as aem-project-management has, need no root hooks.json
+    ...plugin('lifecycle', { 'hooks/hooks.json': '{"hooks":{"Stop":[{"hooks":[{"command":"node x"}]}]}}', 'com.github.copilot/hooks/hooks.json': '{"hooks":{"Stop":[{"hooks":[{"command":"node x"}]}]}}' }),
+  });
+  assert.deepEqual(hookProblems(root).map(({ file, problem }) => `${file}: ${problem.slice(0, 60)}`), [
+    'plugins/absent/hooks/hooks.json: has PreToolUse hooks for del, and Google Antigravity does no',
+    'plugins/claude-format/hooks.json: is not in the format of Google Antigravity, which maps a hoo',
+    'plugins/fewer/hooks.json: does not guard edit, which plugins/fewer/hooks/hooks.json gu',
+    'plugins/lazy/hooks.json: has no PreToolUse matcher for call_mcp_tool, the name Google',
+    'plugins/more/hooks.json: guards drop, which plugins/more/hooks/hooks.json does not; t',
+    'plugins/no-script/hooks.json: runs ./hooks/missing.sh, which is not in the plugin; Google ',
+  ]);
+  const result = run(t, 'check-plugins.mjs', ['hooks'], { cwd: root });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /::error file=plugins\/absent\/hooks\/hooks\.json::/);
+});
+
+test('the root hooks.json of adobe-for-developers guards what its hooks/hooks.json guards', () => {
+  assert.deepEqual(hookProblems(join(SCRIPTS, '..')).filter(({ file }) => file.startsWith('plugins/adobe-for-developers/')), []);
 });

@@ -5,12 +5,22 @@
 #
 # Needs only the Windows PowerShell 5.1 that ships with Windows. requireApproval.sh is
 # the macOS/Linux twin; keep both in sync with the tools the server marks
-# destructiveHint: true and with the matcher in hooks.json
-# (tests/mcp_server/destructiveTools.test.ts enforces both).
+# destructiveHint: true and with the matchers in hooks/hooks.json and hooks.json at the
+# plugin root (tests/mcp_server/destructiveTools.test.ts enforces both).
+#
+# Google Antigravity reads its own hooks.json at the plugin root, which runs this script
+# with the argument antigravity. Antigravity sends a different input and expects a
+# different answer; see the end of this file. Without that argument the script reads the
+# input of Claude Code and GitHub Copilot CLI.
+$antigravity = $args.Count -gt 0 -and $args[0] -eq 'antigravity'
 $ErrorActionPreference = 'Stop'
 # A failed approval check must not let a guarded operation proceed silently.
 trap {
-  [Console]::Out.Write('{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"The approval check could not run. Review the Adobe resource changes or Developer Terms before approving."}}')
+  if ($antigravity) {
+    [Console]::Out.Write('{"decision":"force_ask","reason":"The approval check could not run. Review the Adobe resource changes or Developer Terms before approving."}')
+  } else {
+    [Console]::Out.Write('{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"The approval check could not run. Review the Adobe resource changes or Developer Terms before approving."}}')
+  }
   exit 0
 }
 
@@ -62,6 +72,57 @@ function Test-DestructiveConnectorTool([string] $Name) {
 # suppress one.
 $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), (New-Object System.Text.UTF8Encoding($false)))
 $payload = $reader.ReadToEnd()
+
+# Google Antigravity names an MCP tool mcp_<server>_<tool> when it loads the tool up front,
+# where <server> is <plugin>_<server> for a plugin's server, and calls every other MCP tool
+# through call_mcp_tool, with the server and the tool in its arguments ServerName and
+# ToolName. The PreToolUse input has the tool as toolCall.name and its arguments as
+# toolCall.args. The answer is {"decision": ...}: force_ask asks even when the user chose
+# "Always Allow", and allow leaves the call to the user's rules and Antigravity's defaults.
+# Hook failures are allowed by Antigravity, so anything this branch can't read asks.
+if ($antigravity) {
+  $agAsk = '{"decision":"force_ask","reason":"This changes, overwrites, or removes Adobe resources or settings. Deletions cannot be undone; configuration changes have no automatic undo. Review the resource and changes before approving."}'
+  $agAskTerms = '{"decision":"force_ask","reason":"This records your agreement to the Adobe Developer Terms and cannot be undone by this connector. Review https://www.adobe.com/go/developer-terms and approve only if you agree."}'
+  $agUnreadable = '{"decision":"force_ask","reason":"The approval check could not read this tool call. Review the Adobe resource changes or Developer Terms before approving."}'
+  $agPass = '{"decision":"allow"}'
+  # mcp_<server>_<tool>, where <server> names the Adobe for Developers server.
+  $agTool = '\Amcp_(.*)_(?:' + ($destructiveTools -join '|') + ')\z'
+  $values = {
+    param([string] $Key)
+    # Every string value of the key. As above, a stray nested key can only add a prompt.
+    @([regex]::Matches($payload, '"' + $Key + '"\s*:\s*"([^"\\]*)"') | ForEach-Object { $_.Groups[1].Value })
+  }
+  $names = if ($payload -match '"toolCall"') { & $values 'name' } else { @() }
+  if ($names.Count -eq 0) {
+    [Console]::Out.Write($agUnreadable)
+    exit 0
+  }
+  $candidates = @($names)
+  if ($names -ccontains 'call_mcp_tool') {
+    $servers = & $values 'ServerName'
+    $tools = & $values 'ToolName'
+    if ($servers.Count -eq 0 -or $tools.Count -eq 0) {
+      [Console]::Out.Write($agUnreadable)
+      exit 0
+    }
+    foreach ($server in $servers) {
+      foreach ($tool in $tools) { $candidates += "mcp_${server}_${tool}" }
+    }
+  }
+  foreach ($name in $candidates) {
+    $toolMatch = [regex]::Match($name, $agTool)
+    if ($toolMatch.Success -and $toolMatch.Groups[1].Value -match 'adobe.*for.*developers') {
+      if ($name.EndsWith('accept_developer_terms', [System.StringComparison]::Ordinal)) {
+        [Console]::Out.Write($agAskTerms)
+      } else {
+        [Console]::Out.Write($agAsk)
+      }
+      exit 0
+    }
+  }
+  [Console]::Out.Write($agPass)
+  exit 0
+}
 
 foreach ($match in [regex]::Matches($payload, '"tool_name"\s*:\s*"([^"\\]*)"')) {
   if (Test-DestructiveConnectorTool $match.Groups[1].Value) {

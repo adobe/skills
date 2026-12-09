@@ -37,11 +37,11 @@ agy plugin list
 
 What you get this way is the skills:
 
-- Antigravity does not register a plugin's MCP server and does not run its hooks. See [what each plugin needs](#plugins).
+- Antigravity does not register a plugin's MCP server and does not run its hooks, unless the plugin ships them in Antigravity's own `mcp_config.json` and `hooks.json`. Of the plugins here, `adobe-for-developers` does. See [what each plugin needs](#plugins).
 - It does not install the plugins a plugin depends on.
 - It loads the first 24,000 bytes of a `SKILL.md`, which cuts the longest skills short ([#665](https://github.com/adobe/skills/issues/665)).
 
-`agy plugin import claude` copies the plugins you have installed in Claude Code. That does bring their MCP servers, but not every hook. For `adobe-for-developers` it brings the tools that delete Developer Console resources without the hook that asks before they run ([#666](https://github.com/adobe/skills/issues/666)).
+`agy plugin import claude` copies the plugins you have installed in Claude Code. That does bring their MCP servers, but not every hook. For `adobe-for-developers` it skips the hook of Claude Code, and brings the plugin's own `hooks.json` for Antigravity, which asks before the tools that delete Developer Console resources run ([#666](https://github.com/adobe/skills/issues/666)).
 
 ### Any agent that reads skills
 
@@ -99,7 +99,7 @@ Some plugins are skills on top of an MCP server. Whether such a plugin works dep
 | `adobe-for-creativity` | `https://adobe-creativity.adobe.io/mcp`, registered by the plugin | Be the Claude desktop app or Claude Cowork | Every other client, Claude Code CLI included, gets a bare `403`, also for the OAuth discovery documents, so sign-in cannot start. There are no plans to support the CLI ([#184](https://github.com/adobe/skills/issues/184), [#225](https://github.com/adobe/skills/issues/225), [#391](https://github.com/adobe/skills/issues/391)) |
 | `run-workflow` | `https://run-workflow.adobe.io/mcp`, registered by the plugin | Standard OAuth: discovery and the `401` challenge work | Sign-in succeeds only for an enterprise account with a Firefly Services or Firefly Creative Production entitlement. A personal Adobe account signs in and is then refused ([#365](https://github.com/adobe/skills/issues/365)) |
 | `adobe-analytics`, `adobe-cja` | `https://aa-mcp.adobe.io/mcp`, `https://cja-mcp.adobe.io/mcp` | Send Adobe IMS headers with every request: `Authorization`, `x-gw-ims-org-id`, `x-gw-ims-user-id` | The plugin's `.mcp.json` is a template without those headers. Use a client that can add headers to an MCP server, or an OAuth proxy that injects them |
-| `adobe-for-developers` | `https://adp-connector.adobe.io/mcp`, registered by the plugin | Open the Adobe IMS sign-in on first use | Deletions, project edits, credential and event updates, API subscription changes and Developer Terms acceptance ask for approval before they run. The hook that asks even when a tool is on an allow list runs in Claude Code and Copilot CLI only. It does not run in Antigravity, also not after `agy plugin import claude` has brought the server there ([#666](https://github.com/adobe/skills/issues/666)) |
+| `adobe-for-developers` | `https://adp-connector.adobe.io/mcp`, registered by the plugin | Open the Adobe IMS sign-in on first use | Deletions, project edits, credential and event updates, API subscription changes and Developer Terms acceptance ask for approval before they run. The hook that asks even when a tool is on an allow list runs in Claude Code, Copilot CLI and Antigravity, there after `agy plugin install` and after `agy plugin import claude` (loaded with Antigravity CLI 1.5.27; [#666](https://github.com/adobe/skills/issues/666)). In Antigravity, a tool whose name is longer than 18 characters does not load: Antigravity names it `mcp_adobe-for-developers_adobe-for-developers_<tool>`, and a tool name can have at most 64 characters |
 | `semrush` | `https://mcp.semrush.com/v2/mcp`, which you add to your agent yourself | OAuth with a redirect URI that Semrush allows. `http://localhost:<port>` and Claude's own callback were accepted | A client whose OAuth callback is on its vendor's domain is refused at registration. The `401` carries no `WWW-Authenticate` header, so the client has to find the metadata at the well-known paths ([details](plugins/semrush/skills/semrush/references/protocol.md)) |
 | `aem-cloud-service` | [Dispatcher MCP](https://github.com/AdobeDocs/aem-dispatcher-mcp), run locally with `AEM_DEPLOYMENT_MODE=cloud`; the AEM MCP Server for migration findings from Cloud Acceleration Manager | Run a local MCP server; connect the AEM MCP Server | Migration works without the AEM MCP Server, from a Best Practices Analyzer CSV |
 | `aem-6-5-lts` | Dispatcher MCP with `AEM_DEPLOYMENT_MODE=ams` | Run a local MCP server | [#519](https://github.com/adobe/skills/issues/519) reports that no Dispatcher MCP for AMS is available today. Without it the Dispatcher skills can advise but not verify |
@@ -109,7 +109,7 @@ The other plugins use no MCP server.
 
 Two things hold for every plugin with an MCP server:
 
-- A plugin registers its server only in a client that installs plugins: Claude Code, Copilot CLI, the Claude desktop app. With `npx skills` or `gh upskill` you get the skills and have to add the server to your agent yourself. The same goes for `agy plugin install` in Antigravity.
+- A plugin registers its server only in a client that installs plugins: Claude Code, Copilot CLI, the Claude desktop app. With `npx skills` or `gh upskill` you get the skills and have to add the server to your agent yourself. The same goes for `agy plugin install` in Antigravity, except for a plugin that ships an `mcp_config.json`: `adobe-for-developers`.
 - These servers sign you in with Adobe IMS or the vendor's OAuth. A client without a browser at hand, such as a headless or cloud agent, cannot complete that sign-in.
 
 ## What each client loads

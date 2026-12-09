@@ -3,7 +3,9 @@
 //                .github/CODEOWNERS that starts with its path
 //   license      every SKILL.md has a license field in its frontmatter
 //   hooks        a plugin with a root plugin.json keeps its hooks in hooks/hooks.json and
-//                in com.github.copilot/hooks/hooks.json, the same in both
+//                in com.github.copilot/hooks/hooks.json, the same in both, and the tools
+//                their PreToolUse hooks guard are guarded in Google Antigravity's
+//                hooks.json at the plugin root too
 //   source       every plugin has a root plugin.json, from which its manifests are built,
 //                and that file has a Tessl target, so that the plugin is published to the
 //                Tessl registry
@@ -98,6 +100,77 @@ export function hookProblems(root, only = ours) {
     } else if (forClaude !== null && forClaude !== forCopilot) {
       problems.push({ file: copilot, problem: `differs from ${claude}; the two have to be the same file, so that each client runs the same hooks` });
     }
+    problems.push(...antigravityProblems(dir, source.name, claude, forClaude, read));
+  }
+  return problems;
+}
+
+// The tools a PreToolUse matcher names: its alternatives, when it is nothing but tool names,
+// or else those of each group in it that is.
+export function matcherTools(matcher) {
+  const names = /^\^?\(?(?:\?:)?([A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*)\)?\$?$/;
+  const whole = matcher.match(names);
+  if (whole) return whole[1].split('|');
+  return [...matcher.matchAll(/\((?:\?:)?([A-Za-z0-9_]+(?:\|[A-Za-z0-9_]+)*)\)/g)].flatMap((group) => group[1].split('|'));
+}
+
+const parseJson = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+const sorted = (set) => [...set].sort().join(', ');
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Google Antigravity reads a plugin's hooks only from hooks.json at the plugin root, in a
+// format of its own: { "<hook name>": { "PreToolUse": [{ "matcher", "hooks": [{ "command" }] }] } }
+// (checked with its CLI 1.5.27). It names an MCP tool mcp_<plugin>_<server>_<tool> when
+// it loads the tool up front, and calls every other one through call_mcp_tool. So the
+// tools that the PreToolUse hooks of hooks/hooks.json guard have to be guarded there as
+// well, under both names, and the scripts its commands run have to be in the plugin.
+function antigravityProblems(dir, plugin, claude, forClaude, read) {
+  const problems = [];
+  const file = `${dir}/hooks.json`;
+  const preToolUse = parseJson(forClaude ?? '{}')?.hooks?.PreToolUse;
+  const guarded = new Set((Array.isArray(preToolUse) ? preToolUse : []).flatMap((group) => matcherTools(group?.matcher ?? '')));
+  const text = read(file);
+  if (text === null) {
+    if (guarded.size > 0) problems.push({ file: claude, problem: `has PreToolUse hooks for ${sorted(guarded)}, and Google Antigravity does not run them: it reads plugin hooks only from ${file}, in its own format. Add that file, with a PreToolUse hook for the same tools` });
+    return problems;
+  }
+  const hooks = parseJson(text);
+  if (!isObject(hooks) || !Object.values(hooks).every(isObject) || (Object.keys(hooks).length === 1 && 'hooks' in hooks)) {
+    problems.push({ file, problem: 'is not in the format of Google Antigravity, which maps a hook name to its events: { "<name>": { "PreToolUse": [{ "matcher": …, "hooks": [{ "command": … }] }] } }' });
+    return problems;
+  }
+  const groups = Object.values(hooks).flatMap((hook) => (Array.isArray(hook.PreToolUse) ? hook.PreToolUse : []));
+  const antigravity = new Set(groups.flatMap((group) => matcherTools(group?.matcher ?? '')));
+  const missing = [...guarded].filter((tool) => !antigravity.has(tool));
+  const extra = [...antigravity].filter((tool) => !guarded.has(tool));
+  if (missing.length > 0) problems.push({ file, problem: `does not guard ${sorted(missing)}, which ${claude} guards; Google Antigravity would run these tools without the hook` });
+  if (extra.length > 0) problems.push({ file, problem: `guards ${sorted(extra)}, which ${claude} does not; the clients have to run the same hooks` });
+  const matchers = groups.map((group) => group?.matcher ?? '').map((matcher) => {
+    if (matcher === '' || matcher === '*') return /^/;
+    try {
+      return new RegExp(`^(?:${matcher})$`);
+    } catch {
+      problems.push({ file, problem: `has the matcher ${JSON.stringify(matcher)}, which is not a regular expression, so it never matches` });
+      return null;
+    }
+  }).filter(Boolean);
+  const config = parseJson(read(`${dir}/mcp_config.json`) ?? read(`${dir}/mcp.json`) ?? '{}');
+  const servers = Object.keys(isObject(config?.mcpServers) ? config.mcpServers : {});
+  for (const tool of [...guarded].filter((tool) => antigravity.has(tool))) {
+    const names = ['call_mcp_tool', ...servers.map((server) => `mcp_${plugin}_${server}_${tool}`)];
+    const unmatched = names.filter((name) => !matchers.some((matcher) => matcher.test(name)));
+    if (unmatched.length > 0) problems.push({ file, problem: `has no PreToolUse matcher for ${unmatched.join(' or ')}, the name${unmatched.length > 1 ? 's' : ''} Google Antigravity gives ${tool}` });
+  }
+  for (const command of groups.flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : [])).map((handler) => handler?.command ?? '')) {
+    for (const [, path] of command.matchAll(/(?:^|\s)\.\/(\S+)/g)) {
+      if (read(`${dir}/${path}`) === null) problems.push({ file, problem: `runs ./${path}, which is not in the plugin; Google Antigravity runs a plugin's hooks in its folder` });
+    }
   }
   return problems;
 }
@@ -156,7 +229,7 @@ function main() {
   if (rule === 'hooks') {
     const problems = hookProblems(root);
     for (const { file, problem } of problems) console.log(`::error file=${file}::${file} ${problem}`);
-    console.log(problems.length === 0 ? 'Every plugin has its hooks where Claude Code and GitHub Copilot CLI look for them.' : `${problems.length} problem(s) with where plugins keep their hooks.`);
+    console.log(problems.length === 0 ? 'Every plugin has its hooks where Claude Code, GitHub Copilot CLI and Google Antigravity look for them.' : `${problems.length} problem(s) with where plugins keep their hooks.`);
     process.exit(problems.length === 0 ? 0 : 1);
   }
   if (rule === 'source') {

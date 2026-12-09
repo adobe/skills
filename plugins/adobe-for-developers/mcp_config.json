@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "adobe-for-developers": {
+      "serverUrl": "https://adp-connector.adobe.io/mcp"
+    }
+  }
+}

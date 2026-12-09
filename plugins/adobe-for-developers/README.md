@@ -20,13 +20,19 @@ copilot plugin marketplace add adobe/skills
 copilot plugin install adobe-for-developers@adobe-skills
 ```
 
+### Google Antigravity
+
+```bash
+agy plugin install https://github.com/adobe/skills/tree/main/plugins/adobe-for-developers
+```
+
 ## What it includes
 
 | Component | Path | Purpose |
 | --------- | ---- | ------- |
-| MCP server | [`.mcp.json`](.mcp.json) | Registers the hosted `adobe-for-developers` MCP server |
+| MCP server | [`.mcp.json`](.mcp.json), [`mcp_config.json`](mcp_config.json) for Antigravity | Registers the hosted `adobe-for-developers` MCP server |
 | Skills | [`skills/`](skills/) | Guided App Builder, Developer Console, I/O Events, and documentation flows |
-| Approval hook | [`hooks/`](hooks/) | Asks before destructive tools or Developer Terms acceptance run (Claude Code, Copilot CLI) |
+| Approval hook | [`hooks/`](hooks/), [`hooks.json`](hooks.json) for Antigravity | Asks before destructive tools or Developer Terms acceptance run (Claude Code, Copilot CLI, Antigravity) |
 
 | Skill | Use it to |
 | ----- | --------- |
@@ -45,7 +51,7 @@ copilot plugin install adobe-for-developers@adobe-skills
 ## Destructive-tool approvals
 
 Tools that delete resources, edit projects, update credentials or event configuration, or change API subscriptions ask for your approval before they run. Deletions cannot be undone; configuration changes have no automatic undo. Accepting the Adobe Developer Terms also requires explicit agreement.
-In Claude Code and GitHub Copilot CLI, the plugin's `PreToolUse` hook asks even when a tool is on an allow list.
+In Claude Code, GitHub Copilot CLI and Google Antigravity, the plugin's `PreToolUse` hook asks even when a tool is on an allow list. In Antigravity, a tool whose name is longer than 18 characters does not load: Antigravity names it `mcp_adobe-for-developers_adobe-for-developers_<tool>`, and a tool name can have at most 64 characters.
 
 ## App Builder requirements
 

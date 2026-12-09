@@ -6,8 +6,13 @@
 #
 # Needs only a POSIX shell, grep and sed, which ship with every macOS and Linux install.
 # requireApproval.ps1 is the Windows PowerShell twin; keep both in sync with the tools
-# the server marks destructiveHint: true and with the matcher in hooks.json
-# (tests/mcp_server/destructiveTools.test.ts enforces both).
+# the server marks destructiveHint: true and with the matchers in hooks/hooks.json and
+# hooks.json at the plugin root (tests/mcp_server/destructiveTools.test.ts enforces both).
+#
+# Google Antigravity reads its own hooks.json at the plugin root, which runs this script
+# as `requireApproval.sh antigravity`. Antigravity sends a different input and expects a
+# different answer; see the end of this file. Without that argument the script reads the
+# input of Claude Code and GitHub Copilot CLI.
 
 # Byte-wise matching: tool_input can hold text that is not valid in the user's locale.
 LC_ALL=C
@@ -51,6 +56,91 @@ is_destructive_connector_tool() {
   done
   return 1
 }
+
+# Google Antigravity names an MCP tool mcp_<server>_<tool> when it loads the tool up front,
+# where <server> is <plugin>_<server> for a plugin's server, and calls every other MCP tool
+# through call_mcp_tool, with the server and the tool in its arguments ServerName and
+# ToolName. The PreToolUse input has the tool as toolCall.name and its arguments as
+# toolCall.args. The answer is {"decision": …}: force_ask asks even when the user chose
+# "Always Allow", and allow leaves the call to the user's rules and Antigravity's defaults.
+# Hook failures are allowed by Antigravity, so anything this branch can't read asks.
+if [ "${1-}" = antigravity ]; then
+  AG_ASK='{"decision":"force_ask","reason":"This changes, overwrites, or removes Adobe resources or settings. Deletions cannot be undone; configuration changes have no automatic undo. Review the resource and changes before approving."}'
+  AG_ASK_TERMS='{"decision":"force_ask","reason":"This records your agreement to the Adobe Developer Terms and cannot be undone by this connector. Review https://www.adobe.com/go/developer-terms and approve only if you agree."}'
+  AG_UNREADABLE='{"decision":"force_ask","reason":"The approval check could not read this tool call. Review the Adobe resource changes or Developer Terms before approving."}'
+  AG_PASS='{"decision":"allow"}'
+
+  # mcp_<server>_<tool>, where <server> names the Adobe for Developers server.
+  is_antigravity_connector_tool() {
+    name=$1
+    for tool in $DESTRUCTIVE_TOOLS; do
+      case $name in
+        mcp_*_"$tool")
+          server=${name#mcp_}
+          server=${server%_"$tool"}
+          case $server in
+            *[Aa][Dd][Oo][Bb][Ee]*[Ff][Oo][Rr]*[Dd][Ee][Vv][Ee][Ll][Oo][Pp][Ee][Rr][Ss]*) return 0 ;;
+          esac
+          ;;
+      esac
+    done
+    return 1
+  }
+
+  payload=$(cat | tr '\r\n' '  ')
+  # Every string value of a key, one per line. As above, a stray nested key can only add a
+  # prompt: each value is checked.
+  names=$(printf '%s' "$payload" | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"\\]*"' | sed -e 's/^"name"[[:space:]]*:[[:space:]]*"//' -e 's/"$//')
+  case $payload in
+    *'"toolCall"'*) ;;
+    *) names= ;;
+  esac
+  if [ -z "$names" ]; then
+    printf '%s' "$AG_UNREADABLE"
+    exit 0
+  fi
+
+  candidates=$names
+  case "
+$names
+" in
+    *'
+call_mcp_tool
+'*)
+      servers=$(printf '%s' "$payload" | grep -oE '"ServerName"[[:space:]]*:[[:space:]]*"[^"\\]*"' | sed -e 's/^"ServerName"[[:space:]]*:[[:space:]]*"//' -e 's/"$//')
+      tools=$(printf '%s' "$payload" | grep -oE '"ToolName"[[:space:]]*:[[:space:]]*"[^"\\]*"' | sed -e 's/^"ToolName"[[:space:]]*:[[:space:]]*"//' -e 's/"$//')
+      if [ -z "$servers" ] || [ -z "$tools" ]; then
+        printf '%s' "$AG_UNREADABLE"
+        exit 0
+      fi
+      while IFS= read -r server; do
+        while IFS= read -r tool; do
+          candidates="$candidates
+mcp_${server}_${tool}"
+        done <<TOOLS
+$tools
+TOOLS
+      done <<SERVERS
+$servers
+SERVERS
+      ;;
+  esac
+
+  while IFS= read -r name; do
+    if is_antigravity_connector_tool "$name"; then
+      case $name in
+        *accept_developer_terms) printf '%s' "$AG_ASK_TERMS" ;;
+        *) printf '%s' "$AG_ASK" ;;
+      esac
+      exit 0
+    fi
+  done <<EOF
+$candidates
+EOF
+
+  printf '%s' "$AG_PASS"
+  exit 0
+fi
 
 # Read all of stdin first so the client never sees a broken pipe. Newlines are flattened
 # because grep works line by line and JSON may put a key and its value on different lines.
