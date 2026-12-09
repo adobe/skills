@@ -5,6 +5,22 @@ a required input can't be satisfied by upstream outputs.
 
 ## Composition is the default
 
+Composition is asynchronous in both stdio and hosted modes. `compose_workflow` returns
+`composition_id`, not the completed graph. Poll `compose_workflow_get_status({ composition_id })`
+after telling the user it may take a few minutes. Status calls wait server-side for up to 40 seconds
+and return sooner when terminal; immediately call again while active, without a client sleep.
+`queued`/`running` means keep polling the same job, not recomposing; stop after
+`expiresInSeconds` and report that it did not finish. On `completed`, read the original response
+in `result.content` and retain its workflow `session_id` for submit/save/publish. On `failed`,
+inspect `result.content`: a validation or refusal error means fix the request first (follow the
+rules below), while a generic "Composition failed" may be retried once. A missing/expired job
+must be reported, not treated as success. Jobs have a four-minute deadline including queue time;
+local jobs do not survive a server restart.
+
+Session-dependent tools can queue recovery when neither a cached composition nor a usable snapshot
+remains and the saved compose request is within its 24-hour window. Follow the skill core's
+poll/retry flow; recovery never performs the original operation, and failures must be reported.
+
 For "create", "build", or "compose", call `compose_workflow` with a natural-language `message`
 describing the requested processing and supplied assets. This includes banners at scale,
 retargeting, localization, packaging, and creative briefs. Do not first search the featured catalog
@@ -90,6 +106,44 @@ If no scene file is available, ask for the `.usdz`/`.glb` — not a photo, and n
 
 ## Fonts and saving the executed graph
 
+For a **new graph**, opt in to persistence with `compose_workflow({ message, persist: true })`.
+It writes the backend draft, then an ACP `.wb` whose `manifest.lineage.workflowId` is the same
+canonical `workflow_id`, then verifies the draft asset association. Workflow, document and asset
+IDs are distinct: keep all of them. Run the saved result with
+`run_workflow_submit({ workflowId: workflow_id })` (or `inputs: []`); add `source: "draft"`
+to require the saved-draft source explicitly.
+For an existing saved draft, use `compose_workflow({ target_workflow_id: workflow_id, message })`.
+It implies persistence, defaults to a light response, and loads the newest author-owned ACP/unified
+graph internally into the graph agent's `current_graph`. Do not send a cached session, inline graph,
+featured base, or another workflow ID. Legacy `persist: true` + `workflow_id` remains accepted.
+Durable file/template references, layout, connections and unknown Builder fields survive omitted
+agent fields; explicit values and topology edits still win. Reads/auth errors stop the operation:
+there is no fallback to cached sessions, published assets, history, or a new copy. Only a unified
+404 with proven author-owned draft association allows an ACP-only registered draft.
+Nonpersisted composition and inline `current_graph` edits are unchanged. Existing session routes
+remain compatible. A bare draft ID resolves the newest persisted ACP/unified graph and saved files
+on every run (omit `inputs` or pass `[]`), retaining its workflow ID and document output folder; it does not select a cached
+session or prior batch or create a copy. Published IDs use the current definition; only an explicit
+`batchId` selects a frozen prior run. Add `source: "draft"` to require the saved-draft source and
+reject session/batch/inline/default conflicts. Interface/preset defaults are unchanged. Poll
+`composition_id` until terminal; the async job includes saving. `acp_only` means
+disabled/oversized unified storage was skipped, not a backend save: saved-ID execution requires a
+registered, author-owned ACP association; otherwise reconcile the recovery IDs first. Session
+execution remains available but is not a fallback for failed saved-ID reads. `partial` success means
+both stores acknowledged but the backend graph or association is unverified: report the warning,
+reconcile before running, and do not present a confirmed backend workflow card.
+Graph-agent `partial_failure` can still save a useful incomplete editable draft. Callers must
+check `partial:true` and `user_notice` even with `status:"persisted"`: persistence is not graph
+validation or readiness to run. The graph and session remain available for inspection/editing.
+Reconcile the returned recovery IDs before updating, especially an ACP create whose result is unknown. There is no
+cross-store transaction, revision/CAS check, or automatic recovery; updates are last-writer-wins.
+
+For file-only changes to a saved graph, use `save_workflow({ target_workflow_id, inputs })` without
+composing or sending a session/graph. Input Files (including images) append by exact `node_id` or
+Builder `node_name`; `clear:true` empties a supported slot. Graph/name/description patches may be
+combined with inputs. Single-file template/action replacements are supported; incompatible template
+tags return `needs_rewire` without writes. Separate media nodes are unsupported; see the workflow guide.
+
 Supply fonts once to `compose_workflow` as `fonts: [{ presignedUrl, name, storageType }]`.
 Submit broadcasts them to V1 merge and InDesign/Photoshop rendition nodes unless those nodes
 already have explicit fonts. `defaults.fonts` overrides the session fonts; `useSessionDefaults: false`
@@ -97,8 +151,10 @@ opts out. V2 rendition nodes use wired `fonts` ports, not `fontDirectories`.
 
 After submit, `save_workflow({ session_id, batch_id })` saves that accepted execution's editable
 graph with the submitted assets, templates, fonts, output destination and connections. Omitting
-`batch_id` selects the latest accepted run for the session. Before any run, a session save still
-saves the composition. A failed submit does not replace the last accepted snapshot.
+`batch_id` selects the latest accepted run for the session. Before any run, a session save saves the
+composition, whose input nodes are empty: pass the same `inputs` you would submit so the uploaded
+files and CSV are included (the session's template/`.mogrt` is added automatically); nodes still
+empty are listed in `emptyInputs`. A failed submit does not replace the last accepted snapshot.
 Snapshot retention is two hours; a missing/expired exact snapshot must not be replaced by a
 new composition. Saving stores input files and Data Merge templates in the draft's ACP folder
 (as Workflow Builder does), so they reload after run URLs expire; other asset URLs are kept
