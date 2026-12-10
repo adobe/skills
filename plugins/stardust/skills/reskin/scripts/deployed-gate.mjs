@@ -6,7 +6,8 @@
 //            nav and footer metas of its head). Writes preview.json.
 //   content  A1: the preview's text and images against the live source (dom-equality), the content model slot by
 //            slot (slot-coverage), with the page's declared deltas, and its structure (page-sanity: tables, footnotes,
-//            split sentences, text beside an image, accordions). Blocking unless the delta file says otherwise; page-sanity always blocks.
+//            split sentences, text beside an image, accordions), then every link and heading of the saved source page on
+//            the preview (completeness). Blocking unless the delta file says otherwise; page-sanity and completeness always block.
 //   tokens   A2: the donor tokens asserted on the EDS DOM of the preview, through donor-probe.mjs. Blocking.
 //   parity   A3: the preview held to the local reskin page with replica's instruments (stitch-shot, pixel-compare,
 //            crop-compare, chrome-parity, cap-probe) at 1440 and 360, and the source header's nav groups held to the
@@ -68,23 +69,26 @@ preview  A0. Finds the preview and refuses a page that touches shared documents.
          Prints "PASS preview <url>" (with DEPLOY_VERIFY_ORIGIN set, "… (origin override: DEPLOY_VERIFY_ORIGIN, not the
          branch preview)"). Writes <dir>/.work/reskin/gates/<slug>/deployed/preview.json:
            { skipped?, reason?, url, origin, path, plain, namespace, sandbox, originOverride?, checkedAt, problems? }
-content  A1. Checks the preview's content against the live source, through three gates run one after the other, each with the
+content  A1. Checks the preview's content against the live source, through four gates run one after the other, each with the
          decoration settled first (--wait-eds): dom-equality (the text and images of the preview's main against the
          source page, <_provenance.url> and <_provenance.scope> of the content model, normalized by
          <dir>/reskin/normalize/<slug>.mjs when that file exists), slot-coverage (the content model slot by slot,
          with the metadata) and page-sanity at 1440 (--checks tables,footnotes,split,beside,accordion,tabs: no fewer
          tables or accordion items than the source, each source tab's label clicked shows its panel, footnote markers
-         kept raised and inline, no source sentence split into blocks, no full-width source text set beside an image). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
+         kept raised and inline, no source sentence split into blocks, no full-width source text set beside an image) and
+         completeness (every link and heading of <dir>/current/pages/<slug>.html, hidden ones too, in the preview's text,
+         nav and footer included, read in the browser; inline tags joined without a space; n/a without that file; an
+         item is cleared by adding it or by { text, reason, slug? } in <dir>/reskin/completeness-waivers.json). Reads preview.json (no record, or one with problems, is exit 2; a skipped leg prints
          "not run: skipped", exit 0), <dir>/reskin/content-model/<slug>/content-model.json (missing is exit 2) and,
          when it exists, the page's declared differences <dir>/reskin/deltas/<slug>.json, handed to dom-equality and
          slot-coverage as --deltas. Without that file nothing is allowed for and a failed check blocks; with it,
          "blocking": false makes a failed check of those two advisory and the key left out means true; a page-sanity
-         failure always blocks. Prints "PASS content", "ADVISORY content:
+         or completeness failure always blocks. Prints "PASS content", "ADVISORY content:
          <gate> …" (exit 0: a check failed, deltas.blocking is false) or "FAIL content: <gate> …" (exit 1) for each
          gate that failed, with the report and its findings, then one "WARNING unused delta <id>" per declared
          entry that matched nothing in either gate. Writes content-dom-equality.md, content-slot-coverage.md,
-         content-page-sanity.md and content.json ({ verdict, domEquality: { exit, report }, slotCoverage: { exit,
-         report }, pageSanity: { exit, report }, unusedDeltas })
+         content-page-sanity.md, content-completeness.md and content.json ({ verdict, domEquality: { exit, report },
+         slotCoverage: { exit, report }, pageSanity: { exit, report }, completeness: { exit, report }, unusedDeltas })
          beside preview.json. A gate that cannot run is exit 2 (a stalled decoration, an unreachable or protected
          page, an invalid delta file), 3 (a bot challenge) or 124 (no verdict).
 tokens   A2. Asserts the donor tokens on the EDS DOM of the preview, through donor-probe.mjs (the decoration
@@ -283,10 +287,10 @@ DEPLOY_VERIFY_ORIGIN (environment) replaces the preview origin: a test hook, nev
                and the ledger fragment of all.
 
 Evidence, all under <dir>/.work/reskin/gates/<slug>/deployed/: preview.json (preview); content.json,
-content-dom-equality.md, content-slot-coverage.md, content-page-sanity.md; tokens.json, tokens-spec.json, tokens-probe.md,
+content-dom-equality.md, content-slot-coverage.md, content-page-sanity.md, content-completeness.md; tokens.json, tokens-spec.json, tokens-probe.md,
 tokens-probe.json; parity.json, parity/, sizing.json, nav-depth.json; sanity.json, sanity/; inherited.json, inherited/;
 summary.json (all). The figma-gate child writes its own files under <dir>/.work/reskin/gates/<slug>/figma-preview/.
-The tracked input is <dir>/reskin/deltas/<slug>.json.
+The tracked inputs are <dir>/reskin/deltas/<slug>.json and <dir>/reskin/completeness-waivers.json.
 
 Exit codes: 0 pass, advisory or skipped · 1 a blocking check failed · 2 usage or setup · 3 bot challenge
             · 124 no verdict: the preview never answered; re-run once, the same 124 twice is a

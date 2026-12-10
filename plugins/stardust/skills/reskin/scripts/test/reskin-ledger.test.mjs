@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyPreview, applyRecord, applyStep10, lockLedger, updateLedger, chromeVerdict, fragmentVerdict, gateVerdicts, gatesOk, MIGRATED_FIX_ROUNDS, mobileStatic, overall, ownerOnly, step10Verdict, WAIVED } from '../reskin-ledger.mjs';
+import { applyPreview, applyRecord, applyStep10, lockLedger, updateLedger, chromeVerdict, fragmentVerdict, gateVerdicts, gatesOk, MIGRATED_FIX_ROUNDS, mobileStatic, overall, ownerOnly, residualRetired, step10Verdict, WAIVED } from '../reskin-ledger.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'reskin-ledger.mjs');
 let failed = 0;
@@ -181,6 +181,17 @@ check('step10: verdicts (FAIL beats NOT-RUN beats PASS), unresolved adds a needs
   assert.equal(re.pages.login.status, 'gated');
   assert.equal(applyRecord(applyStep10(L, { slug: 'login', eyeball: 'pass', cls: '0.3', header: 'pass', at: 't5' }), base).pages.login.status, 'failing');
   assert.deepEqual(gateVerdicts({ step10: { eyeball: 'pass', cls: '0.04', header: 'n/a: none' } }).map((v) => v.verdict), ['PASS'], 'a hand-written step10 without a verdict is computed');
+});
+check('a needs-owner or blocked residual retires on a literal PASS only, never on n/a, ADVISORY or NOT CHECKED', () => {
+  const r = { gate: 'deployed.parity', verdict: 'needs-owner' };
+  const dep = (parity) => ({ deployed: { content: 'PASS', tokens: 'PASS', parity, sanity: 'PASS', inherited: 'PASS' } });
+  assert.equal(residualRetired(dep('PASS'), r), true);
+  assert.equal(residualRetired(dep('PASS 9/9'), r), true);
+  for (const v of ['n/a: no source', 'PASS (n/a: hero)', 'ADVISORY 2%', 'NOT CHECKED 0/0', 'FAIL 1/9']) assert.equal(residualRetired(dep(v), r), false, v);
+  assert.equal(residualRetired({ x: 'n/a: skipped' }, { gate: 'x', verdict: 'blocked' }), false, 'a string gate');
+  assert.equal(residualRetired({ x: { verdict: 'PASS' } }, { gate: 'x', verdict: 'blocked' }), true, 'an object gate');
+  assert.equal(residualRetired({ x: { verdict: 'ADVISORY' } }, { gate: 'x', verdict: 'blocked' }), false);
+  assert.equal(residualRetired({ x: 'PASS' }, { gate: 'x', verdict: 'accepted' }), false, 'only needs-owner and blocked retire');
 });
 const run = (args, cwd) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8' });
 check('--help exits 0; usage errors exit 2', () => {

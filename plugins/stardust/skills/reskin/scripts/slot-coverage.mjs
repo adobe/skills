@@ -326,9 +326,11 @@ for (const s of model.sections) {
   R('slot-coverage', `${s.slot} text present`, shownText.includes(text) || rendered.text.includes(text), text.slice(0, 50));
   for (const [ci, c] of s.ctas.entries()) {
     const hrefs = localize ? [c.absHref, deltasLib.normalizeHref(c.absHref, localize)] : [c.absHref];
-    // An in-page link (#id) renders as written, so it resolves on the rendered page, not the source's.
-    if (/^#/.test(c.href || '')) hrefs.push(new URL(c.href, renderedUrl).href);
-    const hit = rendered.hrefs.find((h) => hrefs.includes(h.href) && h.text.includes(ctaTexts[ci]));
+    // An in-page link (#id) stays on the rendered page, pointed at the heading id EDS generates (stream-render), so
+    // any same-page #href with its text is the CTA.
+    const inPage = /^#/.test(c.href || '') ? new URL(renderedUrl) : null;
+    const here = (h) => { try { const u = new URL(h); return !!u.hash && u.origin === inPage.origin && u.pathname === inPage.pathname; } catch { return false; } };
+    const hit = rendered.hrefs.find((h) => (hrefs.includes(h.href) || (inPage && here(h.href))) && h.text.includes(ctaTexts[ci]));
     R('slot-coverage', `${s.slot} CTA "${c.text.slice(0, 30)}" -> ${c.absHref.slice(0, 60)}`, !!hit);
   }
   if (deltas?.images) {

@@ -10,7 +10,8 @@
 //                                         Figma donor) the section padding rows are left out: a Figma kit pads per
 //                                         module and figma-gate's geometry holds each section to its own module
 //                                         (figmaPaddingSkip names the SKIP line and how many sections it covers). When
-//                                         those checks carry type entries the display weight row is left out too: a
+//                                         every content-model section holding the h1 has type entries in those checks
+//                                         the display weight row is left out too (model, the page's content model): a
 //                                         kit sets heading weight per module and figma-gate's ramp holds each heading
 //                                         to its own module's text style (figmaWeightSkip). A token the sheet does not carry has no entry. The probe loads the
 //                                         preview at 1440px only, so layout.mobile.sectionPaddingY is asserted as
@@ -83,13 +84,16 @@ export function figmaPaddingSkip(figmaChecks) {
 }
 
 // A Figma donor's modules set heading weight per module (a Text Container heading at 48/700 beside a hero display at
-// 400), so the sheet's one display weight fails a page whose h1 is not a display heading: with type entries in the
-// page's Figma checks the row is left to figma-gate's ramp. → the SKIP line, or null.
-export function figmaWeightSkip(figmaChecks) {
-  if (!isObject(figmaChecks)) return null;
-  const sections = Object.values(isObject(figmaChecks.sections) ? figmaChecks.sections : {}).filter((x) => isObject(x) && !x.skip);
-  const typed = sections.filter((x) => Array.isArray(x.type) && x.type.length).length;
-  return typed ? `type.display.fontWeight: a Figma donor sets heading weight per module; figma checks hold the type of ${typed} of ${sections.length} section(s) to their module (deployed-gate figma ramp)` : null;
+// 400), so the sheet's one display weight fails a page whose h1 is not a display heading: when every content-model
+// section holding an h1 has type entries in the page's Figma checks the row is left to figma-gate's ramp. Without a
+// model the h1's section is unknown and the row stays. → the SKIP line, or null.
+export function figmaWeightSkip(figmaChecks, model = null) {
+  if (!isObject(figmaChecks) || !isObject(model) || !Array.isArray(model.sections)) return null;
+  const checks = isObject(figmaChecks.sections) ? figmaChecks.sections : {};
+  const slots = model.sections.filter((x) => (Array.isArray(x?.headings) ? x.headings : []).some((h) => String(h?.level ?? '').toLowerCase() === 'h1')).map((x) => x.slot);
+  const typed = (slot) => isObject(checks[slot]) && !checks[slot].skip && Array.isArray(checks[slot].type) && checks[slot].type.length > 0;
+  if (!slots.length || !slots.every(typed)) return null;
+  return `type.display.fontWeight: a Figma donor sets heading weight per module; figma checks hold the type of the h1's section${slots.length > 1 ? 's' : ''} ${slots.join(', ')} to ${slots.length > 1 ? 'their' : 'its'} module (deployed-gate figma ramp)`;
 }
 
 // The heading levels the page's content model carries (sections[].headings[].level), or null without a model.
@@ -118,9 +122,9 @@ export function headingSkips(tokens, headingLevels, linkButton = null) {
   return out;
 }
 
-export function edsSpec({ tokens, runtimeContract, figmaChecks = null, headingLevels = null, linkButton = null }) {
+export function edsSpec({ tokens, runtimeContract, figmaChecks = null, headingLevels = null, linkButton = null, model = null }) {
   const rows = [];
-  const weightSkip = figmaWeightSkip(figmaChecks);
+  const weightSkip = figmaWeightSkip(figmaChecks, model);
   for (const { token, level, needs, ...row } of ROWS) {
     const value = lookup(tokens, token);
     if (!present(value)) continue;
@@ -166,17 +170,17 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
     try { figmaChecks = readJson(checksPath); } catch (e) { throw new UsageError(`${checksPath} is not valid JSON: ${e.message}`); }
   }
   const paddingSkip = present(lookup(tokens, 'layout.sectionPaddingY')) ? figmaPaddingSkip(figmaChecks) : null;
-  const weightSkip = present(lookup(tokens, 'type.display.fontWeight')) ? figmaWeightSkip(figmaChecks) : null;
   const modelPath = join(dir, 'reskin', 'content-model', slug, 'content-model.json');
   let headingLevels = null;
   let linkButton = null;
+  let model = null;
   if (existsSync(modelPath)) {
-    let model;
     try { model = readJson(modelPath); } catch (e) { throw new UsageError(`${modelPath} is not valid JSON: ${e.message}`); }
     headingLevels = modelHeadingLevels(model);
     linkButton = modelHasLinkButton(model);
   }
-  const spec = edsSpec({ tokens, runtimeContract, figmaChecks, headingLevels, linkButton });
+  const weightSkip = present(lookup(tokens, 'type.display.fontWeight')) ? figmaWeightSkip(figmaChecks, model) : null;
+  const spec = edsSpec({ tokens, runtimeContract, figmaChecks, headingLevels, linkButton, model });
   if (!spec.length) throw new UsageError(`${sheetPath} holds no token to assert: nothing to assert is no pass`);
   const want = new Map(spec.map((e) => [e.label, e.value]));
   writeJson(files.spec, spec);

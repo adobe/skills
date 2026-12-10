@@ -355,6 +355,11 @@ for (const entry of spec) {
     };
     const tone = (el) => toneOf(getComputedStyle(el));
     const pageTone = tone(document.body) ?? tone(document.documentElement) ?? 'light';
+    // The tones of the element's positioned ::before / ::after (an image or scrim drawn as a layer), at least
+    // minW × minH when given: a small decorative pseudo is no surface.
+    const layers = (c, minW = 0, minH = 0) => ['::before', '::after'].map((p) => getComputedStyle(c, p))
+      .filter((ps) => /^(absolute|fixed)$/.test(ps.position) && (!minW || (parseFloat(ps.width) >= minW && parseFloat(ps.height) >= minH)))
+      .map(toneOf).filter(Boolean);
     // A surface under the element's centre that is no ancestor: a positioned image or scrim layered behind it.
     const under = (el) => {
       const r = el.getBoundingClientRect();
@@ -367,16 +372,16 @@ for (const entry of spec) {
         const cs = getComputedStyle(c);
         if (cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
         if (/^(IMG|VIDEO|CANVAS|PICTURE)$/.test(c.tagName)) return 'image';
-        for (const p of [null, '::before', '::after']) {
-          const ps = p ? getComputedStyle(c, p) : cs;
-          if (p && !/^(absolute|fixed)$/.test(ps.position)) continue;
-          const t = toneOf(ps);
-          if (t && t !== pageTone) return t;
-        }
+        for (const t of [toneOf(cs), ...layers(c)]) if (t && t !== pageTone) return t;
       }
       return null;
     };
-    const onPage = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) { const t = tone(a); if (t) return t === pageTone; } return !under(el); };
+    // An ancestor's positioned pseudo layer (the usual EDS hero's image and scrim) is painted over its own background.
+    const onPage = (el) => {
+      const r = el.getBoundingClientRect();
+      for (let a = el; a && a !== document.body; a = a.parentElement) { const t = layers(a, r.width, r.height).at(-1) ?? tone(a); if (t) return t === pageTone; }
+      return !under(el);
+    };
     const found = [...document.querySelectorAll(sel)];
     const kept = (exclude ? found.filter((e) => !e.matches(exclude)) : found).filter((e) => !onPageBg || onPage(e));
     if (!kept.length && onPageBg && found.length) return { onBand: found.length };

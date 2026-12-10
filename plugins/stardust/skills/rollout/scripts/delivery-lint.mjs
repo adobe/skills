@@ -127,39 +127,6 @@ for (const m of html.matchAll(/href="(\/[^"]*)"/gi)) {
   if (/\.html(\?|#|$)/i.test(href)) add('P1', 'html-extension', `internal link ends in .html (EDS serves extensionless): ${href}`);
 }
 
-/* ---- blocks: a data table is a table block, and every authored block has code. The pipeline names a <table>
-   block by its first row's first cell ("Cards (horizontal)" → cards) and a <div class> block by its first class ---- */
-const mainHtml = (html.match(/<main[\s>][\s\S]*<\/main>/i) || [html])[0];
-const cellText = (s) => s.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-const className = (s) => s.toLowerCase().replace(/[^0-9a-z]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-const authored = new Set();
-for (const m of mainHtml.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/gi)) {
-  const row = (m[1].match(/<tr\b[^>]*>([\s\S]*?)<\/tr>/i) || [])[1];
-  const cells = row ? [...row.matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)].map((c) => cellText(c[1])) : [];
-  const name = className((cells[0] || '').replace(/\(.*$/, ''));
-  if (!name) continue;
-  if (cells.length > 1) add('P0', 'raw-table', `a <table> whose first row has ${cells.length} cells: DA reads its first cell "${cells[0]}" as the block name ${name} — author a data table as a table block, one row per source row (deploy encode contract D3)`);
-  authored.add(name);
-}
-// A block is a div directly in a section (main > div > div.name); a class deeper down is the block's own markup.
-let depth = 0;
-for (const m of mainHtml.matchAll(/<(\/?)div\b([^>]*)>/gi)) {
-  if (m[1]) { depth = Math.max(0, depth - 1); continue; }
-  depth += 1;
-  const cls = depth !== 2 ? '' : (m[2].match(/\bclass="([^"]+)"/i) || [])[1] || '';
-  if (cls && cls.trim()) authored.add(cls.trim().split(/\s+/)[0]);
-}
-// the code tree is the content tree's parent, as for widgets/; checked only when it has blocks/
-const BLOCKS_DIR = CONTENT ? resolve(CONTENT, '..', 'blocks') : (existsSync('blocks') ? resolve('blocks') : null);
-const NO_CODE = new Set(['metadata', 'section-metadata']);
-if (BLOCKS_DIR && existsSync(BLOCKS_DIR)) {
-  for (const name of authored) {
-    // EDS loads a block's CSS and JS each on its own: a CSS-only block is styled, not undecorated
-    const has = (ext) => existsSync(join(BLOCKS_DIR, name, `${name}.${ext}`));
-    if (!NO_CODE.has(name) && !has('js') && !has('css')) add('P0', 'block-code', `block "${name}" has no code (blocks/${name}/${name}.js and .css missing): it ships undecorated and its JS and CSS 404`);
-  }
-}
-
 /* ---- path-safety of the target DA path ---- */
 if (DAPATH) {
   const norm = safePath(DAPATH); // lib/paths.mjs

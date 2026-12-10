@@ -117,8 +117,7 @@ first). For each page:
    - **`content-pending` pages** (archetypes-only): no document push, no shell
      or placeholder; record `content-pending`, report "awaiting content track".
 2. **Static contract lint, before the PUT** (`reference/delivery-lint.md`).
-   **A P0/P1 blocks the PUT.** A reskin page passes `--h1 <n>`, its source's `<h1>` count: never add or drop an h1 to
-   satisfy the lint. Then the image resolver:
+   **A P0/P1 blocks the PUT.** Then the image resolver:
    ```bash
    node skills/rollout/scripts/delivery-lint.mjs --file <html> --path </da/path> [--h1 <n>]
    node skills/rollout/scripts/media-reconcile.mjs --file <html> --deploy-host <branch>--<repo>--<owner>.aem.live [--media-ledger <file>] [--apply]
@@ -237,10 +236,6 @@ node skills/rollout/scripts/verify.mjs   # rollout.json site.liveHost; or --base
 
 Flips each delivered page to `verified` or `failed`
 (`reference/coverage-model.md` § Verify); exits non-zero if any page failed.
-A reskin project verifies no page while a donor module is unbuilt or a source link or heading
-(hidden menu, breadcrumb) is missing: build each module the FAIL names
-(`../reskin/reference/vocabulary.md`), add each item `completeness/<slug>.json` lists where the
-source places it, re-deploy, then re-run `verify`.
 
 **Headless render check (per template).** A 200 `.plain.html` can still
 render blank. On the FIRST delivered page of each template (home included),

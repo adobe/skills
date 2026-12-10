@@ -1,7 +1,7 @@
 // skills/reskin/scripts/deployed/inherited.mjs — A5 of the deployed leg, `inherited`: the gates deploy runs on a delivered
 // page, run on the preview. The rows, in order:
 //   .plain.html         the authored form (preview.json's `plain`) fetched directly: 200, as many <h1> as the source page
-//                       (the content model's h1 headings; one without a model), no about:error,
+//                       (the <h1> tags in stardust/current/pages/<slug>.html; one without it), no about:error,
 //                       no src, srcset candidate or poster that starts with /img/ (a repo-relative image the ingester could
 //                       not take) and a top-level <div> (the sections EDS delivers). Tags and attribute values are read,
 //                       never text that looks like them; a 5xx or 429 answer is no verdict, a 404 or other answer a FAIL
@@ -154,12 +154,13 @@ export function plainAsserts(html, { h1Want = 1 } = {}) {
   return problems;
 }
 
-// The source page's <h1> count, from its content model's headings: 1 without a readable model.
-export function sourceH1Count(modelPath) {
-  if (!existsSync(modelPath)) return 1;
+// The source page's <h1> count: the real <h1> tags in its saved page (stardust/current/pages/<slug>.html), one in
+// <header> or visually hidden included; comments, scripts, styles, noscript and template left out. 1 without a saved page.
+export function sourceH1Count(sourcePath) {
+  if (!existsSync(sourcePath)) return 1;
   try {
-    const model = JSON.parse(readFileSync(modelPath, 'utf8'));
-    return (model.sections || []).flatMap((s) => s.headings || []).filter((h) => String(h?.level).toLowerCase() === 'h1').length;
+    const html = readFileSync(sourcePath, 'utf8').replace(INERT, '').replace(/<(noscript|template)(?=[\s/>])[\s\S]*?<\/\1\s*>/gi, '');
+    return scanTags(html).h1;
   } catch { return 1; }
 }
 
@@ -256,7 +257,7 @@ export async function runInherited({ dir, slug, preview, tools = null, env = pro
     sizing: join(deployed, 'sizing.json'),
     join: join(workDir(dir, slug, 'preview'), 'join.json'),
     root: dirname(resolve(dir)),
-    h1Want: sourceH1Count(join(dir, 'reskin', 'content-model', slug, 'content-model.json')),
+    h1Want: sourceH1Count(join(dir, 'current', 'pages', `${slug}.html`)),
   };
   const rows = [await plainRow(run), await readabilityRow(run), await qaRow(run), blockCssRow(run), ...BY_DEPLOY.map((check) => row(check, 'by deploy', 'by deploy'))];
   const verdict = verdictOf(rows);

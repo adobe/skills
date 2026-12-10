@@ -299,7 +299,9 @@ delivery is an opt-out the user asks for in words, recorded in
   `../migrate/reference/content-preservation.md`, inherited wholesale.
 - **Ship via the stardust `deploy` and `rollout` skills** — `rollout`
   over the full migrated tree. An archetype's first deploy is (e),
-  preview-only; publishing is theirs. Donor-module blocks pass the EW
+  preview-only. Publish only with `reskin-publish.mjs`; preflight
+  `--publish` exits 0 before `update-coverage --status deployed|verified`
+  and `done-check` (`reference/handoff.md` § Publish). Donor-module blocks pass the EW
   gate (`block-roundtrip --ew`, deploy Step 8).
 - **Hand off the whole vocabulary**: every included `donor-modules.md`
   row gets built (`reference/vocabulary.md`);

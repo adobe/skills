@@ -16,7 +16,7 @@ import { UsageError } from '../figma/errors.mjs';
 import { readJson } from '../figma/io.mjs';
 import { main } from '../deployed-gate.mjs';
 import { deployedDir } from '../deployed/io.mjs';
-import { deployTools, inheritedLines, plainAsserts, runInherited } from '../deployed/inherited.mjs';
+import { deployTools, inheritedLines, plainAsserts, runInherited, sourceH1Count } from '../deployed/inherited.mjs';
 import { fixturePath, startPreviewServer } from './fixtures/deployed/servers.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -652,6 +652,15 @@ await check('plainAsserts: the <h1> count is the source\'s, so a page whose sour
   assert.deepEqual(plainAsserts(PLAIN.replace(/<h1[^>]*>.*?<\/h1>/, ''), { h1Want: 0 }), []);
   assert.deepEqual(plainAsserts(PLAIN.replace('<p>A calm', '<h1 class="b">Again</h1><p>A calm'), { h1Want: 2 }), []);
   assert.deepEqual(plainAsserts(PLAIN, { h1Want: 0 }), ['1 <h1> (the source has 0)']);
+});
+
+await check('sourceH1Count counts the saved source page\'s <h1> tags: one in <header> or visually hidden counts, inert ones do not, no page is 1', () => {
+  const file = join(scratch, 'h1-source.html');
+  const count = (html) => { writeFileSync(file, html); return sourceH1Count(file); };
+  assert.equal(count('<header><h1 class="logo">Brand</h1></header><main><h2>x</h2></main>'), 1);
+  assert.equal(count('<main><h1 class="sr-only">Title</h1><h1>Again</h1></main>'), 2);
+  assert.equal(count('<main><h2>x</h2></main><!-- <h1>c</h1> --><script>"<h1>"</script><noscript><h1>n</h1></noscript><template><h1>t</h1></template>'), 0);
+  assert.equal(sourceH1Count(join(scratch, 'no-such-page.html')), 1);
 });
 
 rmSync(scratch, { recursive: true, force: true });

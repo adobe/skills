@@ -36,26 +36,9 @@
  *       marked put-fail / preview-fail / live-fail because of a 401 (it prints
  *       HALT, not FAIL). The same command resumes from the ledger.
  *
- * Reskin publish rule — when <--stardust>/state.json has flow "reskin" and the
- * batch publishes, a page whose coverage row (rollout/coverage/pages.json, matched
- * by web path) the rule refuses (reskinPublishable, skills/stardust/scripts/lib/
- * publish.mjs: its own sibling gate not gated, held, or its type's archetype not
- * gated) is previewed only, never published: ledger `previewed` with `held: "<slug>:
- * <reason>"`, a `HELD <path> — <slug>: <reason>` line, and exit 1. Pages that are
- * not state pages (nav, footer, a coverage --new row) publish as before. Fails
- * closed: an unreadable state.json, or a reskin run whose coverage pages.json or
- * ledger can't be read, exits 2 before any request. Under a Figma donor each page
- * the rule admits is measured on its own fresh preview (reskin deployed/sanity.mjs)
- * before live, and the result is recorded as the page's own preview evidence in
- * the reskin ledger (reskin-ledger.mjs applyPreview): a FAIL is a repair round and
- * holds the page; an unmeasurable preview holds it without a round. --no-publish
- * skips the hold but still measures and records Figma pages (rollout marks them
- * deployed after preview), printing `PREVIEW SANITY <path> — …` for a failure.
- *
  * Exit codes: 0 every page live (previewed with --no-publish); 1 some pages
- *   failed for a reason other than a 401, or were held by the reskin publish rule
- *   (re-run the same command to re-drive them — succeeded pages are skipped);
- *   2 usage error or fatal; 3 token halt
+ *   failed for a reason other than a 401 (re-run the same command to re-drive
+ *   them — succeeded pages are skipped); 2 usage error or fatal; 3 token halt
  *   (expired JWT before any request, or a 401 that persisted through its
  *   retries — refresh the token and re-run the same command).
  *
@@ -69,14 +52,12 @@
  *
  * Usage:
  *   DA_TOKEN=… node deploy-batch.mjs --org <org> --repo <repo> --branch <branch> \
- *     --content content [--stardust stardust] [--paths list.txt] [--concurrency 4] [--no-publish] \
+ *     --content content [--paths list.txt] [--concurrency 4] [--no-publish] \
  *     [--force] [--ledger path] [--log path] [--retries 4] [--backoff-ms 500] \
  *     [--token-env DA_TOKEN | --token-file <path>]
  *
  * --content   dir of *.html body-fragment files (default: content). Each file's
  *             path relative to this dir, minus .html, is its DA/web path.
- * --stardust  the project's stardust dir (default: stardust), read for the reskin
- *             publish rule only.
  * --paths     optional newline-delimited file of web paths (no extension) to
  *             restrict the run to a subset (re-drive only these).
  * --no-publish  preview only; do not POST /live/ (query-index won't build — see #2).
@@ -107,7 +88,6 @@
  */
 import { readFile, appendFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { mergeLedger } from './file-lock.mjs';
@@ -120,7 +100,7 @@ if (!CONTRACTS) {
   console.error('deploy-batch: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { documentPath, daTokenSource, readDaToken, jwtExpiry, pathKey, reskinPublishable, isFigmaReskin, loadSibling } = await import(CONTRACTS.href);
+const { documentPath, daTokenSource, readDaToken, jwtExpiry } = await import(CONTRACTS.href);
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -136,7 +116,7 @@ const VERIFY_ORIGIN = process.env.DEPLOY_VERIFY_ORIGIN || '';
 const TOKEN_EXIT = 3;
 
 function parseArgs(argv) {
-  const a = { content: 'content', stardust: 'stardust', concurrency: 4, publish: true, force: false, retries: 4, backoffMs: 500 };
+  const a = { content: 'content', concurrency: 4, publish: true, force: false, retries: 4, backoffMs: 500 };
   for (let i = 2; i < argv.length; i += 1) {
     const k = argv[i];
     const next = () => argv[(i += 1)];
@@ -144,7 +124,6 @@ function parseArgs(argv) {
     else if (k === '--repo') a.repo = next();
     else if (k === '--branch') a.branch = next();
     else if (k === '--content') a.content = next();
-    else if (k === '--stardust') a.stardust = next();
     else if (k === '--paths') a.paths = next();
     else if (k === '--ledger') a.ledger = next();
     else if (k === '--log') a.log = next();
@@ -180,42 +159,6 @@ const shellQuote = (s) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(s) ? s : `'${s.replac
 const rerunCommand = (a) => (a.tokenFile
   ? `node ${process.argv.slice(1).map(shellQuote).join(' ')}   (after writing the fresh token to ${a.tokenFile})`
   : `${a.tokenEnv}=<fresh token> node ${process.argv.slice(1).map(shellQuote).join(' ')}`);
-
-// The reskin publish rule (reskinPublishable): web path key → "slug: reason" for each coverage row the rule
-// refuses. Not a reskin run (no state.json, another flow) → empty. Fails closed: an unreadable state.json,
-// coverage pages.json or ledger throws, and main exits 2 before any request.
-async function reskinHolds(dir) {
-  const holds = new Map();
-  const read = (f, what) => {
-    try { return JSON.parse(readFileSync(f, 'utf8')); } catch (e) {
-      throw new Error(`${f} ${existsSync(f) ? 'is unreadable' : 'is missing'} (${e.message.split('\n')[0]}) — the reskin publish rule can't be checked (${what}); nothing was sent`);
-    }
-  };
-  const stateFile = path.join(dir, 'state.json');
-  if (!existsSync(stateFile)) return holds;
-  const state = read(stateFile, 'state');
-  if (state?.flow !== 'reskin') return holds;
-  const rows = read(path.join(dir, 'rollout', 'coverage', 'pages.json'), 'web path → slug').pages || [];
-  const ledgerFile = path.join(dir, 'reskin', 'ledger.json');
-  const ledger = existsSync(ledgerFile) ? read(ledgerFile, 'sibling gates') : null;
-  const figma = isFigmaReskin(state);
-  const statePages = new Set(state.pages.map((p) => p.slug));
-  if (figma) {
-    const listed = new Set(rows.filter((r) => r?.slug && r.path).map((r) => r.slug));
-    const missing = state.pages.filter((p) => p.status === 'migrated' && !listed.has(p.slug)).map((p) => p.slug);
-    if (missing.length) throw new Error(`reskin coverage has no delivery path for ${missing.join(', ')} — regenerate coverage before publishing`);
-  }
-  const stamp = figma ? (await loadSibling('reskin', 'deployed/stamp.mjs')).codeStamp : null;
-  const revision = stamp?.(path.dirname(path.resolve(dir)));
-  for (const row of rows) {
-    if (!row?.slug || !row.path) continue;
-    // Under Figma the page's own preview is measured by deployOne on this upload, so it is not required yet here.
-    const r = reskinPublishable(ledger, state, row.slug, { codeStamp: revision, previewPending: true });
-    if (!r.ok) holds.set(pathKey(row.path), { held: `${row.slug}: ${r.reason}` });
-    else if (figma && statePages.has(row.slug)) holds.set(pathKey(row.path), { checkPreview: { slug: row.slug, revision, stamp, ledgerFile, state } });
-  }
-  return holds;
-}
 
 async function walkHtml(dir, base = dir) {
   const out = [];
@@ -282,12 +225,9 @@ async function deliveredOk({ org, repo, branch, webPath, tld = 'aem.live' }) {
 // Returns { rec, halt }: `halt` is null on a normal outcome (rec.status is live / previewed / *-fail) and
 // { step, attempts } when a 401 persisted through its retries — then rec.status is left as it was.
 async function deployOne(page, args, ledger, logLine) {
-  const { org, repo, branch, token } = args;
-  // A page the reskin publish rule refuses is previewed only — never published — and keeps the reason.
-  let publish = args.publish && !page.held;
+  const { org, repo, branch, token, publish } = args;
   const enc = encodeURI(page.webPath);
   const rec = ledger[page.webPath] || (ledger[page.webPath] = { status: 'pending', attempts: 0 });
-  const wasLive = rec.status === 'live';
   rec.attempts += 1;
   rec.ts = new Date().toISOString();
   const tokenHalt = async (step, r) => {
@@ -322,39 +262,6 @@ async function deployOne(page, args, ledger, logLine) {
     return { rec, halt: null };
   }
 
-  // Measure the exact preview produced by this upload, not an archetype's or a previous preview, and record it as the
-  // page's own preview evidence (reskin-ledger.mjs applyPreview): a FAIL is a repair round, and may hold the page.
-  if (page.checkPreview) {
-    const { slug, revision, stamp, ledgerFile, state } = page.checkPreview;
-    const origin = VERIFY_ORIGIN || `https://${branch}--${repo}--${org}.aem.page`;
-    const url = `${origin}${enc}`;
-    let problem = null;
-    try {
-      const { runSanity, sanityLines } = await loadSibling('reskin', 'deployed/sanity.mjs');
-      const result = await runSanity({ dir: args.stardust, slug, preview: { url }, reskinPage: page.file, publishCheck: true });
-      const detail = () => sanityLines(result).join(' ').replace(/\s+/g, ' ').slice(0, 360);
-      if (stamp(path.dirname(path.resolve(args.stardust))) !== revision || !buf.equals(await readFile(page.file))) {
-        problem = `${slug}: content or EDS code changed during preview sanity; re-run the gates`;
-      } else if (result.verdict === 'PASS' || result.verdict === 'FAIL') {
-        const verdict = result.verdict === 'PASS' && result.exit === 0 ? 'PASS' : 'FAIL';
-        const sig = (result.rows || []).filter((r) => r.status !== 'PASS').map((r) => `${r.check}@${r.width}:${r.status}:${r.value}`).sort().join('\n');
-        const { applyPreview, updateLedger } = await loadSibling('reskin', 'reskin-ledger.mjs');
-        const contentSha = createHash('sha256').update(buf).digest('hex').slice(0, 16);
-        const at = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-        const next = updateLedger(ledgerFile, (l) => applyPreview(l, { state, slug, verdict, sig, detail: verdict === 'PASS' ? null : detail(), codeStamp: revision, contentSha, url, at }));
-        const entry = next.pages[slug];
-        if (verdict !== 'PASS') problem = `${slug}: preview sanity ${detail()}${entry.migratedStatus === 'held' ? ` — held: ${entry.migratedHeld.reason}` : ' — fix it and re-gate (reskin-ledger.mjs record --stage migrated)'}`;
-      } else {
-        problem = `${slug}: preview sanity ${detail()}`;
-      }
-    } catch (e) {
-      problem = `${slug}: preview sanity did not complete or was not recorded (${String(e.message).split('\n')[0]})`;
-    }
-    if (args.publish && problem) page.held = problem;
-    if (problem && !args.publish) rec.previewSanity = problem; else delete rec.previewSanity;
-    publish = args.publish && !page.held;
-  }
-
   // 3. publish to live (query-index builds against the LIVE tree — #2)
   if (publish) {
     const live = await call('POST', `${ADMIN}/live/${org}/${repo}/${branch}${enc}`, { token }, args);
@@ -373,11 +280,7 @@ async function deployOne(page, args, ledger, logLine) {
   rec.verify = v.ok ? 'ok' : v.why;
   rec.status = v.ok ? (publish ? 'live' : 'previewed') : 'verify-fail';
   if (!v.ok) rec.lastError = v.why;
-  if (page.held) rec.held = page.held; else delete rec.held;
-  // Holding never unpublishes: an earlier live copy keeps serving until the owner decides to unpublish it.
-  delete rec.staleLive;
-  if (page.held && args.publish && (wasLive || (!VERIFY_ORIGIN && (await deliveredOk({ org, repo, branch, webPath: page.webPath })).ok))) rec.staleLive = true;
-  await logLine({ path: page.webPath, step: 'verify', ok: v.ok, why: v.why, ...(page.held ? { held: page.held } : {}), ...(rec.staleLive ? { staleLive: true } : {}) });
+  await logLine({ path: page.webPath, step: 'verify', ok: v.ok, why: v.why });
   return { rec, halt: null };
 }
 
@@ -414,28 +317,15 @@ async function main() {
     if (held.length) console.error(`[deploy-batch] ${guard.file}: ${held.length} document(s) it does not list are held — not sent`);
     pages = pages.filter((p) => guard.allow.has(p.webPath));
   }
-  // Publish: the reskin rule holds pages, failing closed. Preview only: nothing is held, but a Figma page's own
-  // preview is still measured and recorded, since rollout marks it deployed after preview.
-  let holds = new Map();
-  try { holds = await reskinHolds(args.stardust); } catch (e) {
-    console.error(`[deploy-batch] ${e.message}`);
-    if (args.publish) process.exit(2);
-    console.error('[deploy-batch] preview only: continuing without recording preview evidence');
-  }
-  for (const p of pages) {
-    const gate = holds.get(pathKey(p.webPath));
-    if (gate && (args.publish || gate.checkPreview)) Object.assign(p, gate);
-  }
   const ledger = (!args.force && existsSync(args.ledger))
     ? JSON.parse(await readFile(args.ledger, 'utf8')) : {};
 
-  // Skip pages already live AND still delivering 200. A Figma page is rechecked rather than trusting a
-  // previous run's unversioned delivery record.
+  // Skip pages already live AND still delivering 200 (verify, don't trust the ledger blindly).
   const todo = [];
   let skipped = 0;
   for (const p of pages) {
     const rec = ledger[p.webPath];
-    if (!args.force && !p.held && !p.checkPreview && rec?.status === 'live') {
+    if (!args.force && rec && rec.status === 'live') {
       const v = await deliveredOk({ ...args, webPath: p.webPath });
       if (v.ok) { skipped += 1; continue; }
     }
@@ -464,8 +354,7 @@ async function main() {
       return;
     }
     const ok = rec.status === 'live' || rec.status === 'previewed';
-    const tag = ok && rec.held ? 'HELD' : ok ? 'OK  ' : 'FAIL';
-    console.error(`[${done}/${todo.length}] ${tag} ${p.webPath} (${rec.status}${ok && rec.held ? ' — not published' : ''})`);
+    console.error(`[${done}/${todo.length}] ${ok ? 'OK  ' : 'FAIL'} ${p.webPath} (${rec.status})`);
     if (done % 5 === 0) await persist();
   }, () => halted !== null);
   await persist();
@@ -487,18 +376,12 @@ async function main() {
   }
 
   const fails = Object.entries(ledger).filter(([, r]) => !['live', 'previewed'].includes(r.status));
-  const held = results.filter((r) => r.rec.held && r.rec.status === 'previewed');
-  const heldNote = held.length ? `, ${held.length} held (previewed, not published — the reskin publish rule)` : '';
-  console.error(`[deploy-batch] done. ${todo.length - fails.length - held.length} ok, ${fails.length} failed${heldNote}.`);
-  for (const r of held) console.error(`HELD ${r.path} — ${r.rec.held}${r.rec.staleLive ? ' — an earlier version is still live on aem.live; unpublishing it is the owner\'s decision' : ''}`);
-  // Preview only: the pages are previewed; a failing own preview is recorded in the reskin ledger and blocks publish.
-  for (const r of results) if (r.rec.previewSanity) console.error(`PREVIEW SANITY ${r.path} — ${r.rec.previewSanity}`);
+  console.error(`[deploy-batch] done. ${todo.length - fails.length} ok, ${fails.length} failed.`);
   if (fails.length) {
     console.error('FAILS (re-run the same command to re-drive — succeeded pages are skipped):');
     for (const [p, r] of fails) console.error(`  ${p}  ${r.status}  ${r.lastError || ''}`);
     process.exit(1);
   }
-  if (held.length) process.exit(1);
 }
 
 main().catch((e) => { console.error(`[deploy-batch] fatal: ${e.message}`); process.exit(2); });

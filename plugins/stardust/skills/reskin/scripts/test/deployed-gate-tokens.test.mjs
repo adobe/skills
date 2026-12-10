@@ -156,13 +156,18 @@ await check('edsSpec with the page\'s Figma checks file leaves the section paddi
   assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: null }).some((e) => e.selector === SECTIONS), 'without a checks file: every section, as before');
 });
 
-await check('edsSpec with Figma type checks leaves the display weight row to figma-gate\'s ramp (a kit sets heading weight per module); without type checks the row stays', () => {
+await check('edsSpec leaves the display weight row to figma-gate\'s ramp only when the section holding the h1 has Figma type checks (a kit sets heading weight per module)', () => {
   const typed = { version: 1, page: 'home', sections: { s01: { geometry: [], type: [{ id: 't1', selector: 'h1', node: '768:12441' }] }, s02: { geometry: [], type: [] }, s03: { skip: 'not drawn' } } };
-  assert.ok(!edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: typed }).some((e) => e.label === 'display weight'));
-  assert.equal(figmaWeightSkip(typed), 'type.display.fontWeight: a Figma donor sets heading weight per module; figma checks hold the type of 1 of 2 section(s) to their module (deployed-gate figma ramp)');
+  const model = (slot) => ({ sections: [{ slot: 's01', headings: [] }, { slot: 's02', headings: [] }].map((x) => (x.slot === slot ? { ...x, headings: [{ level: 'h1', text: 'Home' }] } : x)) });
+  const weight = (figmaChecks, m) => edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks, model: m }).some((e) => e.label === 'display weight');
+  assert.ok(!weight(typed, model('s01')));
+  assert.equal(figmaWeightSkip(typed, model('s01')), 'type.display.fontWeight: a Figma donor sets heading weight per module; figma checks hold the type of the h1\'s section s01 to its module (deployed-gate figma ramp)');
+  assert.ok(weight(typed, model('s02')), 'the h1 sits in an untyped section: the row stays though another section is typed');
+  assert.equal(figmaWeightSkip(typed, model('s02')), null);
+  assert.equal(figmaWeightSkip(typed), null, 'without a content model the h1\'s section is unknown: the row stays');
   const untyped = { version: 1, page: 'home', sections: { s01: { geometry: [], type: [] } } };
-  assert.equal(figmaWeightSkip(untyped), null);
-  assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: untyped }).some((e) => e.label === 'display weight'));
+  assert.equal(figmaWeightSkip(untyped, model('s01')), null);
+  assert.ok(weight(untyped, model('s01')));
   assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract() }).some((e) => e.label === 'display weight'));
 });
 

@@ -171,6 +171,24 @@ h1 { font-size: 56px } @media (max-width: 600px) { h1 { font-size: 32px } }
       assert.match(r2.stdout, /FAIL heading color/);
     });
 
+    await check('onPageBg: an ancestor\'s positioned ::before or ::after with a background is the surface under the heading (the usual EDS hero): SKIP; a small decorative pseudo is not', () => {
+      const sp = join(dir, 'pseudo-spec.json');
+      writeFileSync(sp, JSON.stringify([{ label: 'heading color', selector: 'main h1', property: 'color', value: 'rgb(131, 0, 81)', onPageBg: true }]));
+      const hero = (css) => `<!doctype html><html><head><style>body{margin:0;background:#fff}.hero{position:relative;height:400px}${css}
+        .hero h1{position:relative;color:#fff;margin:0}</style></head><body><main><div class="hero"><div><h1>Welcome</h1></div></div></main></body></html>`;
+      for (const [name, css] of [['image', '.hero::before{content:"";position:absolute;inset:0;background-image:linear-gradient(#000,#333)}'], ['scrim', '.hero::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.45)}']]) {
+        const pg = join(dir, `pseudo-${name}.html`); writeFileSync(pg, hero(css));
+        const jp = join(dir, `pseudo-${name}.json`);
+        const r = run('--tokens', tokens, '--rendered', pg, '--spec', sp, '--no-sanity', '--json', jp);
+        assert.equal(r.status, 0, `${name}: ${r.stdout}`);
+        assert.equal(JSON.parse(readFileSync(jp, 'utf8')).results[0].status, 'SKIP', name);
+      }
+      const dot = join(dir, 'pseudo-dot.html');
+      writeFileSync(dot, hero('.hero::before{content:"";position:absolute;top:0;left:0;width:8px;height:8px;background:#000}'));
+      const r = run('--tokens', tokens, '--rendered', dot, '--spec', sp, '--no-sanity');
+      assert.equal(r.status, 1, r.stdout); assert.match(r.stdout, /FAIL heading color/);
+    });
+
     await check('firstFamily compares only the first family, quote-stripped and case-folded', () => {
       const s3 = join(dir, 'spec3.json');
       writeFileSync(s3, JSON.stringify([

@@ -12,27 +12,24 @@
  *   --root <dir>     offline: resolve <path> to a file under <dir> (for the migrated
  *                    tree or a local export) — checks existence + content
  *
- * Checks per page: reachable (HTTP 200 / file exists), exactly one <h1> (a reskin page: its source's count, from
- * <stardust>/reskin/content-model/<slug>/content-model.json), body has no `about:error`
+ * Checks per page: reachable (HTTP 200 / file exists), body has no `about:error`
  * (#75 broken-image ingestion), every internal href="/…" resolves to a page
  * in coverage, and `delivery.gate.pass` is not false (the pixel table's verdict,
- * written by `update-coverage.mjs --gate` — #125). A reskin project (<out>/../reskin/donor-modules.md)
- * verifies no page while a donor module is not built (reskin vocabulary-check.mjs over the project root,
- * the parent of the stardust dir), and no page whose saved source page (source.currentStatePath, as .html) has a
- * link or heading — hidden menus and the breadcrumb included — that is missing from the delivered page, nav and
- * footer and not waived with a reason in <out>/completeness-waivers.json ([{text, reason, slug?}]). The misses
- * go to <out>/completeness/<slug>.json. --base renders the page in a browser; --root reads the files.
+ * written by `update-coverage.mjs --gate` — #125).
  *
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
+ *        [--h1-counts <json>]
  *   --out defaults to stardust/rollout
+ *   --h1-counts  a JSON file mapping slug to the <h1> count that page must render (a page it does not list: 1), for a
+ *                site whose source pages carry none or several (reskin writes it). Without it every page renders one.
  *
  * Writes (under <out>/): coverage/pages.json (each checked page flipped to verified | failed),
  * coverage/templates.json (roll-up) and rollout.json (lastRun) when they exist. The per-page
  * result lines go to stdout.
  */
 import { readFileSync, existsSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl, sourceItems, missingItems, htmlText } from './lib.mjs';
+import { join } from 'node:path';
+import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -47,6 +44,14 @@ const OUT = arg('out', 'stardust/rollout');
 const ROOT = arg('root', null);
 const onlySlug = arg('slug', null);
 const ALL = process.argv.includes('--all');
+const H1_COUNTS_FILE = arg('h1-counts', null);
+let h1Counts = {};
+if (H1_COUNTS_FILE) {
+  try { h1Counts = JSON.parse(readFileSync(H1_COUNTS_FILE, 'utf8')); } catch (e) { console.error(`rollout verify: cannot read --h1-counts ${H1_COUNTS_FILE}: ${e.message}`); process.exit(2); }
+  const bad = Object.entries(h1Counts || {}).find(([, n]) => !Number.isInteger(n) || n < 0);
+  if (!h1Counts || typeof h1Counts !== 'object' || Array.isArray(h1Counts) || bad) { console.error(`rollout verify: --h1-counts ${H1_COUNTS_FILE} must map slug to a whole number ≥ 0${bad ? ` (${bad[0]}: ${bad[1]})` : ''}`); process.exit(2); }
+}
+const h1Want = (p) => (Object.hasOwn(h1Counts, p.slug) ? h1Counts[p.slug] : 1);
 
 const pagesPath = join(OUT, 'coverage', 'pages.json');
 const config = readJSON(join(OUT, 'rollout.json'), {});
@@ -107,19 +112,8 @@ function artifactType(p) {
   return 'page';
 }
 
-// A reskin page keeps its source's <h1> count (its content model's h1 headings, as delivery-lint --h1 and reskin
-// inherited.mjs read it); any other page, or one without a readable model, must render exactly one.
-function h1Want(p) {
-  const model = join(STARDUST, 'reskin', 'content-model', p.slug || '', 'content-model.json');
-  if (!RESKIN || !existsSync(model)) return 1;
-  try {
-    const m = JSON.parse(readFileSync(model, 'utf8'));
-    return (m.sections || []).flatMap((s) => s.headings || []).filter((h) => String(h?.level).toLowerCase() === 'h1').length;
-  } catch { return 1; }
-}
-
-// Typed render-truth: returns a failure reason or null. Pages must render h1Want <h1>s
-// and carry no about:error; fragments skip the <h1> rule; indexes must be
+// Typed render-truth: returns a failure reason or null. Pages must render one
+// <h1> (--h1-counts: the count listed for the page) and carry no about:error; fragments skip the <h1> rule; indexes must be
 // valid JSON with rows. Link integrity applies to pages and fragments.
 function renderCheck(type, body, want = 1) {
   if (type === 'index') {
@@ -132,78 +126,11 @@ function renderCheck(type, body, want = 1) {
   if (/about:error/.test(body)) return 'about:error in body (#75 broken image)';
   if (type === 'page') {
     const h1 = (body.match(/<h1[\s>]/gi) || []).length;
-    if (h1 !== want) return want === 1 ? `page should render exactly one <h1>, found ${h1}` : `page should render ${want} <h1> (the source's count), found ${h1}`;
+    if (h1 !== want) return want === 1 ? `page should render exactly one <h1>, found ${h1}` : `page should render ${want} <h1> (--h1-counts), found ${h1}`;
   }
   const broken = checkLinks(body);
   if (broken.length) return `broken internal links: ${broken.slice(0, 5).join(', ')}`;
   return null;
-}
-
-// Reskin: the whole donor vocabulary is built before any page counts as verified (skills/reskin/reference/vocabulary.md).
-async function vocabularyGap() {
-  const stardust = dirname(resolve(OUT));
-  const modules = join(stardust, 'reskin', 'donor-modules.md');
-  if (!existsSync(modules)) return null;
-  const script = ['../../reskin/scripts/vocabulary-check.mjs', '../reskin/vocabulary-check.mjs']
-    .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
-  if (!script) return 'vocabulary-check.mjs not found (looked in ../../reskin/scripts/ and ../reskin/): copy the reskin scripts to stardust/scripts/reskin/';
-  const v = await import(script.href);
-  const project = dirname(stardust);
-  const read = (p) => { const f = join(project, p); return existsSync(f) ? readFileSync(f, 'utf8') : null; };
-  const rows = v.checkVocabulary(v.parseModulesMd(readFileSync(modules, 'utf8')), read, { blocks: v.projectBlocks(project), files: v.projectFiles(project) });
-  const bad = rows.filter((r) => r.verdict === 'FAIL');
-  if (!rows.length) return `${modules} has no module table`;
-  return bad.length ? `${bad.length} donor module(s) not built: ${bad.map((r) => r.id).join(', ')} — vocabulary-check.mjs names why` : null;
-}
-const vocabGap = await vocabularyGap();
-
-// Reskin: every link and heading of the saved source page (hidden menus and the breadcrumb included) reaches the
-// delivered page, nav and footer, or is waived with a reason in <out>/completeness-waivers.json. Misses go to
-// <out>/completeness/<slug>.json. --base renders the page (the nav, footer and breadcrumb arrive by script).
-const STARDUST = dirname(resolve(OUT));
-const RESKIN = existsSync(join(STARDUST, 'reskin', 'donor-modules.md'));
-const waiverFile = join(OUT, 'completeness-waivers.json');
-const waivers = readJSON(waiverFile, []);
-let browser = null;
-async function deliveredText(p, body) {
-  if (ROOT) {
-    const seg = (p.path || '/').split('/').filter(Boolean)[0];
-    const chrome = ['nav', 'footer'].flatMap((n) => [seg ? `/${seg}/${n}` : null, `/${n}`]).filter(Boolean)
-      .map(resolveLocal).filter(Boolean).map((f) => readFileSync(f, 'utf8'));
-    return htmlText([body, ...chrome].join(' '));
-  }
-  if (!browser) {
-    const front = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((u) => new URL(u, import.meta.url)).find((u) => existsSync(u));
-    if (!front) throw new Error('browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/)');
-    const { openBrowser, newPage, goto } = await import(front.href);
-    browser = { newPage, goto, open: await openBrowser({ mode: 'plain' }) };
-  }
-  const { newPage, goto } = browser;
-  const page = await newPage(browser.open);
-  try {
-    await goto(page, `${BASE}${publicUrl(p)}`, { waitUntil: 'load', timeout: 60000 });
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-    await page.waitForTimeout(3000);
-    return await page.evaluate(() => {
-      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const parts = [];
-      while (w.nextNode()) if (!w.currentNode.parentElement.closest('script,style,noscript,template')) parts.push(w.currentNode.nodeValue);
-      return parts.join(' ');
-    });
-  } finally { await page.close(); }
-}
-async function completenessGap(p, body) {
-  if (!RESKIN || artifactType(p) !== 'page') return null;
-  const state = (p.source && p.source.currentStatePath) || `stardust/current/pages/${p.slug}.json`;
-  const snap = join(dirname(STARDUST), state.replace(/\.json$/, '.html'));
-  if (!existsSync(snap)) return null;
-  let text;
-  try { text = await deliveredText(p, body); } catch (e) { return `completeness: could not read the delivered page (${e.message})`; }
-  const { missing, waived } = missingItems(sourceItems(readFileSync(snap, 'utf8')), text, waivers, p.slug);
-  const out = join(OUT, 'completeness', `${p.slug}.json`);
-  writeJSON(out, { slug: p.slug, source: state, missing, waived });
-  if (!missing.length) return null;
-  const eg = missing.slice(0, 4).map((m) => `"${m.text.slice(0, 40)}"`).join(', ');
-  return `completeness: ${missing.length} source link(s)/heading(s) missing (${eg}…): add each to the page, nav or footer document as the source places it (${out}), redeploy, re-run verify; waive one only with a reason in ${waiverFile}`;
 }
 
 const target = pages.filter((p) => {
@@ -222,16 +149,12 @@ for (const p of target) {
   else { reason = renderCheck(type, r.body, h1Want(p)); if (reason) status = 'failed'; }
   // #125: a page the pixel table failed is not verified (update-coverage.mjs --gate wrote delivery.gate)
   if (status === 'verified' && p.delivery && p.delivery.gate && p.delivery.gate.pass === false) { status = 'failed'; reason = `gate: ${(p.delivery.gate.reasons || []).join('; ') || 'FAIL'}`; }
-  if (status === 'verified' && vocabGap) { status = 'failed'; reason = `vocabulary: ${vocabGap}`; }
-  if (r.ok) { const gap = await completenessGap(p, r.body); if (gap) { reason = status === 'failed' ? `${reason}; ${gap}` : gap; status = 'failed'; } }
   p.delivery = p.delivery || {};
   p.delivery.status = status;
   if (status === 'verified') { p.delivery.verifiedAt = now; p.delivery.error = null; }
   else p.delivery.error = reason;
   results.push({ slug: p.slug, type, status, reason });
 }
-
-if (browser) await browser.open.close();
 
 // persist + re-roll
 pagesDoc.generatedAt = now;
@@ -247,7 +170,6 @@ const byType = results.reduce((a, r) => { a[r.type] = (a[r.type] || 0) + 1; retu
 console.log(`rollout verify (${ROOT ? `root:${ROOT}` : BASE})`);
 console.log('='.repeat(60));
 console.log(`Checked ${results.length} · ${ok} verified · ${bad.length} failed · types: ${Object.entries(byType).map(([k, v]) => `${k}:${v}`).join(' ')}`);
-if (vocabGap) console.log(`Vocabulary not built, no page verified: ${vocabGap}`);
 for (const r of bad) console.log(`  ✗ ${r.slug} (${r.type}): ${r.reason}`);
 if (!target.length) console.log('Nothing to verify (no deployed pages). Deliver pages first, or pass --all.');
 process.exit(bad.length ? 1 : 0);

@@ -44,6 +44,7 @@ page type, a donor-sourced canon, and a ledger; `migrate`, `deploy` and
    `reskin-ledger.mjs record <slug> --stage migrated`.
 8. Run `reskin-preflight.mjs --publish` to identify holds. Deploy/rollout
    only eligible pages (§ Sibling gate); keep held pages in the full inventory.
+   Publish only with `reskin-publish.mjs` (§ Publish).
 
 ## The predicate (`flow: reskin`)
 
@@ -173,21 +174,32 @@ the owner's. No residual waives a sibling check. Figma reskins require passing
 local and deployed archetype evidence for the same design version, and each
 page (archetype or sibling) needs its own preview evidence:
 `pages.<slug>.migratedPreview` with verdict `PASS` and the current EDS
-`codeStamp`. After each upload, `deploy-batch` runs deployed sanity on that
-page's own preview and records the result in the ledger, under the ledger lock,
-with or without `--no-publish`. That way a preview-only run produces the evidence
-that rollout's later `deployed` row needs. A `FAIL` counts as a fix round, like
+`codeStamp`. After each upload, `reskin-publish` runs deployed sanity on that
+page's own preview and records the result in the ledger, under the ledger lock. A `FAIL` counts as a fix round, like
 `record --stage migrated`; the same failure twice holds the page. A check that
 cannot finish, or whose code or content changes during the check, records
 nothing and keeps the page unpublished. A code change makes the evidence stale:
 deploy the page again. Repair loop: fix the page → `record --stage migrated`
-(clears the old preview evidence) → deploy again, which measures it again. Enforced by `reskin-preflight.mjs --publish` (FAIL `sibling-gates`;
-held pages WARN), `update-coverage.mjs` (refuses `--status deployed|verified`;
-`--gate` does not move such pages to deployed), `done-check.mjs`
-(`sibling_gates_failing`) and `deploy-batch.mjs` (previews, never publishes;
-`HELD`, exit 1). Holding never unpublishes: when an earlier run published the
-page, `HELD` says that copy is still live, and unpublishing it is the owner's
-decision, asked every time.
+(clears the old preview evidence) → `reskin-publish` again, which measures it again. Enforced by
+`reskin-preflight.mjs --publish` (FAIL `sibling-gates`; held pages WARN) and `reskin-publish.mjs`
+(previews, never publishes; `HELD`, exit 1). Rollout's `update-coverage` and `done-check` don't
+read the reskin ledger: run `reskin-preflight.mjs --publish` and get exit 0 before
+`update-coverage.mjs --status deployed|verified` and before `done-check.mjs`. Holding never
+unpublishes: when an earlier run published the page, `HELD` says that copy is still live, and
+unpublishing it is the owner's decision, asked every time.
+
+## Publish
+
+`reskin-publish.mjs` (deploy-batch's flags, without `--no-publish` and `--force`) is the only way
+a reskin page goes live — never `deploy-batch` with publish on, never the admin API. It previews
+every document, measures each Figma page on its own preview, then publishes the pages the publish
+rule admits and the documents that are not state pages (nav, footer); held pages stay on preview.
+`reskin-publish.mjs --h1-counts-only`, run before the first `delivery-lint`, writes
+`stardust/reskin/h1-counts.json` (slug → the source page's `<h1>` count); every publish run
+rewrites it. Pass a
+page's count to `delivery-lint.mjs --h1 <n>` and `qa-gate.mjs --h1 <n>`, and the file to
+`verify.mjs --h1-counts stardust/reskin/h1-counts.json`: without them rollout holds every page to
+one `<h1>`.
 
 When `state.json` `site.deployUrl` is set, `migrate` rewrites the page's
 `canonical` and `og:url` to the deploy host, so the source's values no longer

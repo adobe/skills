@@ -6,7 +6,7 @@
  * re-exported, so the rollout scripts keep importing them from ./lib.mjs.
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 
 // The shared rules live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
@@ -16,18 +16,6 @@ const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
 export const { pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey, servedPath, isFolderIndexFile } = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
-export const { reskinPublishable, isFigmaReskin, loadSibling } = C;
-
-/**
- * The code stamp the reskin publish rule compares Figma preview evidence against (reskin deployed/stamp.mjs), for the
- * project whose stardust dir is `stardustDir`; undefined when the run is not a Figma reskin. Throws when the stamp
- * cannot be computed, so a caller fails closed.
- */
-export async function reskinCodeStamp(state, stardustDir) {
-  if (!isFigmaReskin(state)) return undefined;
-  const { codeStamp } = await loadSibling('reskin', 'deployed/stamp.mjs');
-  return codeStamp(dirname(resolve(stardustDir)));
-}
 
 /**
  * The block library's proof of publication (#160): da-library.mjs writes it once every DA write of a run succeeded and
@@ -204,53 +192,6 @@ export async function loadPageHTML(page, { root, base }) {
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
     return { ok: true, body };
   } catch (e) { return { ok: false, reason: `fetch error: ${e.message}` }; }
-}
-
-// --- source completeness: every source link and heading reaches the delivered page --------------
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', reg: '®', trade: '™', copy: '©' };
-const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
-  if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) ? String.fromCodePoint(n) : m; }
-  return ENTITIES[e.toLowerCase()] ?? m;
-});
-/** Letters and digits only, lower-cased: markup, punctuation and ® never decide a match. Pure. */
-export const contentKey = (s) => decode(String(s)).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-/** The text of an HTML string: script/style/noscript/template/svg dropped, tags removed. Pure. */
-export const htmlText = (html) => decode(String(html).replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' '));
-
-/**
- * sourceItems(html) → [{kind:'link'|'heading', text, href?}]: every link and heading in a saved source page,
- * hidden ones too (closed menus, tabs, the breadcrumb outside the captured scope), de-duplicated by text. Pure.
- */
-export function sourceItems(html) {
-  const body = String(html).replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1>/gi, ' ');
-  const seen = new Set(); const out = [];
-  const add = (kind, inner, href) => {
-    const text = htmlText(inner).replace(/\s+/g, ' ').trim(); const key = contentKey(text);
-    if (key.length < 2 || seen.has(key)) return;
-    seen.add(key); out.push(href === undefined ? { kind, text } : { kind, text, href });
-  };
-  for (const m of body.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-    const href = (m[1].match(/\bhref\s*=\s*["']([^"']*)["']/i) || [])[1];
-    if (href !== undefined && !/^(#|javascript:)/i.test(href)) add('link', m[2], href);
-  }
-  for (const m of body.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi)) add('heading', m[2]);
-  return out;
-}
-
-/**
- * missingItems(items, deliveredText, waivers, slug) → {missing, waived}: the source items whose text is not in
- * the delivered page's text. A waiver {text, reason, slug?} clears an item only with a non-empty reason. Pure.
- */
-export function missingItems(items, deliveredText, waivers = [], slug = null) {
-  const hay = ` ${contentKey(deliveredText)} `;
-  const ok = (waivers || []).filter((w) => w && typeof w.reason === 'string' && w.reason.trim() && (!w.slug || w.slug === slug));
-  const missing = []; const waived = [];
-  for (const it of items) {
-    if (hay.includes(` ${contentKey(it.text)} `)) continue;
-    const w = ok.find((x) => contentKey(x.text) === contentKey(it.text));
-    (w ? waived : missing).push(w ? { ...it, reason: w.reason } : it);
-  }
-  return { missing, waived };
 }
 
 // --- optimize: layers, scoring, and the AEM autofix registry --------------------

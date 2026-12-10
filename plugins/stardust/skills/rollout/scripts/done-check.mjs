@@ -17,9 +17,6 @@
  * Gaps, one per line in this order; complete = none:
  *   pages_unfinished:N             coverage rows not yet verified (pending, content-pending, converting, deployed, stale)
  *   pages_failed:N: <paths>        rows failed, or whose published-origin gate (delivery.gate.pass) is false
- *   sibling_gates_failing:N: <slug> (<reason>), …   reskin flow (state.json `flow`) only: migrated pages the publish
- *                                  rule refuses (contracts.mjs reskinPublishable: own sibling gate and the type's
- *                                  archetype gated; ledger <state dir>/reskin/ledger.json), held pages included
  *   pages_not_live:N: <paths>      deployed or verified rows that do not answer 200 on the live host
  *   source_url_404:N: <paths>      reskin flow (state.json `flow`) only: the source's URL forms of a deployed or verified
  *                                  row (source.sourceUrl's path as the source wrote it, plus its `.html`-dropped form
@@ -58,9 +55,9 @@
  * Exit: 0 complete · 1 gaps · 2 usage (no coverage/pages.json; no live host and no --offline).
  */
 import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap, reskinPublishable, reskinCodeStamp } from './lib.mjs';
+import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
 const DELIVERED = new Set(['deployed', 'verified']);
@@ -118,18 +115,6 @@ export function headerGap({ flow = null, contract = null, parity = null, liveHos
   return `header_parity:${open.length} — ${[...counts, ...(none ? [`${none} no class`] : [])].join(', ')}: ${listed(open.map((f) => (cls(f) ? `${f.key} (${cls(f)})` : f.key)))}`;
 }
 
-/**
- * The reskin publish gap, or null: under state.json flow "reskin", every migrated state page the publish rule
- * (contracts.mjs reskinPublishable — its own sibling gate and its type's archetype gated) refuses, a held page
- * included: a held page stays unpublished, so the delivery is not complete until its owner settles it.
- */
-export function siblingGateGap(state, ledger, { codeStamp } = {}) {
-  if (state?.flow !== 'reskin') return null;
-  const blocked = (state.pages || []).filter((p) => p && p.status === 'migrated')
-    .map((p) => ({ slug: p.slug, ...reskinPublishable(ledger, state, p.slug, { codeStamp }) })).filter((r) => !r.ok);
-  return blocked.length ? `sibling_gates_failing:${blocked.length}: ${listed(blocked.map((r) => `${r.slug} (${r.reason})`))}` : null;
-}
-
 /** `library` is the library gap (lib.mjs libraryGap) or null; it counts only once a page is delivered. */
 /**
  * The site index's gap: null when nothing was delivered or site-index.json was written after the last delivery.
@@ -145,14 +130,12 @@ export function siteIndexGap(index, pages = []) {
 }
 
 /** `sourceUrl404` is the list of source URL forms the live host does not answer (probeSourceForms), or null when not probed. */
-/** `siblingGates` is the reskin publish gap (siblingGateGap) or null. */
-export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, header = null, library = null, siblingGates = null, siteIndex = null, track = null }) {
+export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, header = null, library = null, siteIndex = null, track = null }) {
   const gaps = [];
   const unfinished = pages.filter((p) => UNFINISHED.has(statusOf(p)));
   if (unfinished.length) gaps.push(`pages_unfinished:${unfinished.length}`);
   const failed = pages.filter((p) => statusOf(p) === 'failed' || (p.delivery && p.delivery.gate && p.delivery.gate.pass === false));
   if (failed.length) gaps.push(`pages_failed:${failed.length}: ${listed(failed.map(pathOf))}`);
-  if (siblingGates) gaps.push(siblingGates);
   if (notLive && notLive.length) gaps.push(`pages_not_live:${notLive.length}: ${listed(notLive)}`);
   if (sourceUrl404 && sourceUrl404.length) gaps.push(`source_url_404:${sourceUrl404.length}: ${listed(sourceUrl404)}`);
   const p1 = openP1(findings);
@@ -294,9 +277,7 @@ async function main() {
 
   const pages = pagesDoc.pages || [];
   const findings = (readJSON(join(OUT, 'optimize', 'findings.json'), {}) || {}).findings || [];
-  const STATE = arg('state', 'stardust/state.json');
-  const stateDoc = readJSON(STATE, {}) || {};
-  const flow = stateDoc.flow || null;
+  const flow = (readJSON(arg('state', 'stardust/state.json'), {}) || {}).flow || null;
   const notLive = OFFLINE ? null : await probeLive(host, deliveredPaths(pages));
   const sourceUrl404 = OFFLINE ? null : await probeSourceForms(host, pages, { flow });
   const chrome = arg('chrome', 'stardust/chrome');
@@ -304,14 +285,8 @@ async function main() {
   // the coverage `path`s da-library recorded (it reads the same rows), not the probed public URLs, with when each was delivered
   const delivered = pages.filter((p) => DELIVERED.has(statusOf(p)) && p.path).map((p) => ({ path: p.path, deployedAt: p.delivery && p.delivery.deployedAt }));
   const library = libraryGap(readJSON(libraryMarkerPath(OUT)), { da: (config.site && config.site.da) || {}, delivered });
-  let codeStamp;
-  try { codeStamp = await reskinCodeStamp(stateDoc, dirname(STATE)); } catch (e) {
-    console.error(`rollout done-check: the EDS code stamp can't be computed (${String(e.message).split('\n')[0]}) — the reskin publish rule can't be checked.`);
-    process.exit(2);
-  }
-  const siblingGates = siblingGateGap(stateDoc, readJSON(join(dirname(STATE), 'reskin', 'ledger.json')), { codeStamp });
   const siteIndex = siteIndexGap(readJSON(arg('site-index', 'stardust/site-index.json')), pages);
-  const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, header, library, siblingGates, siteIndex, track: TRACK });
+  const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, header, library, siteIndex, track: TRACK });
   const GATES = arg('gates', 'stardust/replica/gates');
   const advisories = [...wideAdvisories(readWideTables(GATES)), ...unitsAdvisories(readGateTables(GATES))];
 

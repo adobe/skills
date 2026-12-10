@@ -203,8 +203,10 @@ Node shape:
   only its painting is clamped, as in the source.
 - `anchor` — the id of an in-page link target (some `a[href="#id"]`
   on the page points at it) at or before this node. The renderer puts
-  it on the node's element, so a `#id` link, emitted as written,
-  lands on the rendered page and not the source.
+  it on the node's element, so a `#id` link lands on the rendered
+  page and not the source. DA drops authored ids, so the link is
+  pointed at the id EDS gives the heading holding the target (that
+  heading, else the one before it), which the heading takes here too.
 - `children` — present when the node contains structure of its own:
   a hero `<a>` wrapping its `<h2>` is a `cta` node with a `heading`
   child; a news `<h3>` wrapping its link is the reverse. Pure-text

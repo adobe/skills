@@ -176,11 +176,11 @@ export function gateVerdicts(gates = {}) {
   const out = [];
   for (const [g, v] of Object.entries(gates || {})) {
     if (M2_FAMILIES[g]) {
-      for (const f of M2_FAMILIES[g]) out.push({ gate: `${g}.${f}`, verdict: fragmentVerdict(v?.[f]), detail: v?.missing || (typeof v?.[f] === 'string' ? v[f] : undefined) });
-      if (g === 'deployed' && v?.figma) for (const f of M2_FAMILIES.figma) out.push({ gate: `deployed.figma.${f}`, verdict: fragmentVerdict(v.figma[f]), detail: typeof v.figma[f] === 'string' ? v.figma[f] : undefined });
-    } else if (g === 'step10' && v && typeof v === 'object') out.push({ gate: g, verdict: v.verdict ?? step10Verdict(v), detail: step10Detail(v) });
-    else if (typeof v === 'string') out.push({ gate: g, verdict: fragmentVerdict(v), detail: v });
-    else out.push({ gate: g, verdict: v?.verdict ?? 'UNKNOWN', detail: v?.detail });
+      for (const f of M2_FAMILIES[g]) out.push({ gate: `${g}.${f}`, verdict: fragmentVerdict(v?.[f]), detail: v?.missing || (typeof v?.[f] === 'string' ? v[f] : undefined), raw: v?.[f] });
+      if (g === 'deployed' && v?.figma) for (const f of M2_FAMILIES.figma) out.push({ gate: `deployed.figma.${f}`, verdict: fragmentVerdict(v.figma[f]), detail: typeof v.figma[f] === 'string' ? v.figma[f] : undefined, raw: v.figma[f] });
+    } else if (g === 'step10' && v && typeof v === 'object') { const verdict = v.verdict ?? step10Verdict(v); out.push({ gate: g, verdict, detail: step10Detail(v), raw: verdict }); }
+    else if (typeof v === 'string') out.push({ gate: g, verdict: fragmentVerdict(v), detail: v, raw: v });
+    else out.push({ gate: g, verdict: v?.verdict ?? 'UNKNOWN', detail: v?.detail, raw: v });
   }
   return out;
 }
@@ -224,13 +224,14 @@ export const residualAccepted = (residuals, g) => !strictGate(g)
   && (residuals || []).some((r) => residualCovers(r, g) && ((r.verdict === 'accepted' && (!ownerOnly(g) || r.by === 'user')) || (r.verdict === 'fallback' && fallbackGate(g))));
 // NOT-CHECKED (figma-gate over no checks: every section out-of-kit) is reported, never blocking: nothing failed.
 export const passing = (verdict) => verdict === 'PASS' || verdict === 'NOT-CHECKED';
-// A needs-owner or blocked residual is retired once the recorded evidence of every gate it covers passes: the failure
-// it waited on is gone, so there is nothing left for the owner to decide. A residual on a gate with no recorded
-// verdict (step10 receipts, a free-form gate name) stays open.
+// A needs-owner or blocked residual is retired once the recorded evidence of every gate it covers is a literal PASS:
+// the failure it waited on is gone, so there is nothing left for the owner to decide. n/a, ADVISORY, NOT CHECKED or
+// "PASS (n/a: …)" measured nothing, so the owner still decides. A residual on a gate with no recorded verdict stays open.
+const literalPass = (raw) => { const s = String(typeof raw === 'string' ? raw : raw?.verdict ?? ''); return /^PASS\b/i.test(s) && !/n\/a|ADVISORY|NOT CHECKED/i.test(s); };
 export const residualRetired = (gates, r) => {
   if (!['needs-owner', 'blocked'].includes(r?.verdict)) return false;
   const covered = gateVerdicts(gates).filter((v) => residualCovers(r, v.gate));
-  return covered.length > 0 && covered.every((v) => passing(v.verdict));
+  return covered.length > 0 && covered.every((v) => v.verdict === 'PASS' && literalPass(v.raw));
 };
 // The gates neither passing nor covered by an accepted residual.
 export const openGates = (gates, residuals = []) => gateVerdicts(gates).filter(({ gate, verdict }) => !passing(verdict) && !residualAccepted(residuals, gate));
