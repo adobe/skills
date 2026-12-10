@@ -10,7 +10,9 @@
  * Captures, per section slot (children of the declared content-root scope):
  *   headings (level + rendered text), body paragraphs, list items,
  *   CTAs (text + href + ABSOLUTE href + classes), ordered VISIBLE images
- *   (currentSrc + alt + intrinsic size), form controls (select with ordered
+ *   (currentSrc + alt + intrinsic size; a photo the source paints as a CSS
+ *   background is one too, `background: true`, sized by its box —
+ *   source-normalize.mjs CONTENT_IMAGES), form controls (select with ordered
  *   option texts, input value/placeholder, textarea — their text is part of
  *   innerText and therefore of the byte-gate reference, F-R3), "leftovers"
  *   — text nodes not inside h1..h6, p, li, or a (eyebrows, spans,
@@ -86,7 +88,7 @@
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadNormalize, IMG_VISIBLE, EMBED_SOURCES, embedIdentity, altFlags } from './source-normalize.mjs';
+import { loadNormalize, IMG_VISIBLE, CONTENT_IMAGES, EMBED_SOURCES, embedIdentity, altFlags } from './source-normalize.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
 // the plugin tree (skills/reskin/scripts ↔ skills/stardust/scripts) and the
@@ -211,7 +213,7 @@ const metadata = await page.evaluate(() => {
   };
 });
 
-const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) => {
+const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesSrc, embedSrc }) => {
   // A trailing "!" on a selector means: keep this scope whole as ONE slot
   // (don't descend into children). Without it, children become slots.
   const scopeDefs = scopeSelList.split(',').map((s) => s.trim()).map((s) => ({
@@ -294,6 +296,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
   // time (source-normalize.mjs IMG_VISIBLE), so capture and gate can never
   // drift on which images count as content.
   const imgVisible = (0, eval)(imgVisibleSrc);
+  // The same collector, with CSS background photos: dom-equality counts them on the source too.
+  const contentImages = (0, eval)(contentImagesSrc);
   const kindOf = (el) => {
     const t = el.tagName.toLowerCase();
     if (/^h[1-6]$/.test(t)) return 'heading';
@@ -433,13 +437,17 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       .filter(isVisible)
       .map((li) => norm(li.innerText))
       .filter(Boolean);
-    const images = q('img')
-      .filter(imgVisible)
-      .map((img) => ({
-        currentSrc: img.currentSrc || img.src || '',
-        alt: img.getAttribute('alt') || '',
-        w: img.naturalWidth, h: img.naturalHeight,
-      }));
+    // A background photo is an image node like an <img>: its alt is the aria-label of a role="img" host, its
+    // size the host box (content-model.md § images).
+    const secImages = contentImages([sec], { backgrounds: true });
+    const bgNodes = new Map(secImages.filter((e) => e.background).map((e) => [e.el, {
+      kind: 'image', currentSrc: e.src, alt: e.el.getAttribute('role') === 'img' ? (e.el.getAttribute('aria-label') || '') : '', background: true,
+    }]));
+    const images = secImages.map(({ el, src, background }) => {
+      if (!background) return { currentSrc: src, alt: el.getAttribute('alt') || '', w: el.naturalWidth, h: el.naturalHeight };
+      const r = el.getBoundingClientRect();
+      return { currentSrc: src, alt: bgNodes.get(el).alt, w: Math.round(r.width), h: Math.round(r.height), background: true };
+    });
     // Form controls (F-R3) — visibility is tested on the CONTROL, not its
     // options (options compute display:none); input[type=hidden] is excluded
     // by the same predicate.
@@ -612,6 +620,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
           if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(node.tagName)) continue;
           if (node.tagName === 'BR') { if (out.length) br = true; continue; }
+          if (bgNodes.has(node)) push({ ...bgNodes.get(node) }, node, cell);
           if (kindOf(node)) {
             const n = nodeFor(node, clamp, marks);
             if (n) push(n, node, cell);
@@ -714,6 +723,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     }
     const visibleText = norm(sec.innerText);
     const ordered = kindOf(sec) ? [nodeFor(sec)].filter(Boolean) : streamOf(sec, clampOf(sec));
+    if (bgNodes.has(sec)) { const n = { ...bgNodes.get(sec) }; ordered.unshift(n); nodeEl.set(n, sec); }
     const orderedVerified = assignSeps(visibleText, ordered);
     assignSides(ordered);
     for (const id of linkedIds) {
@@ -818,7 +828,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     sections,
     embeds,
   };
-}, { scopeSelList: opts.scope, imgVisibleSrc: IMG_VISIBLE, embedSrc: EMBED_SOURCES });
+}, { scopeSelList: opts.scope, imgVisibleSrc: IMG_VISIBLE, contentImagesSrc: CONTENT_IMAGES, embedSrc: EMBED_SOURCES });
 
 if (model.error) {
   console.error(`[capture-content] ${model.error}`);

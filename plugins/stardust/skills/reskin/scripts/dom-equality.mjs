@@ -20,8 +20,10 @@
  *     content-model capture used, so both ends measure identically.
  *   - Visible-only image comparison on both sides (hidden carousel clones /
  *     responsive duplicate menus poison raw img lists), using the SHARED
- *     predicate capture-content.mjs uses (source-normalize.mjs IMG_VISIBLE)
- *     so capture and gate can never drift on image counts.
+ *     collector capture-content.mjs uses (source-normalize.mjs CONTENT_IMAGES)
+ *     so capture and gate can never drift on image counts. The source also
+ *     counts a photo painted as a CSS background (a hero, a feature tile):
+ *     the render must show it as an <img>.
  *   - Image crop (gating): each visible image's shown REGION of its own pixels
  *     (object-fit, object-position and clipping ancestors, source-normalize.mjs
  *     IMG_CROP) on both sides. The rendered frame keeps its size; it must
@@ -155,7 +157,7 @@ try {
 }
 const { edsSettle, isEdsHost } = eds;
 const { goto, isLiveHttpUrl, loadPlaywright, newLiveContext, openBrowser, gotoLive } = live;
-const { loadNormalize, IMG_VISIBLE, IMG_CROP, compareCrops, compareRegions } = normalizeLib;
+const { loadNormalize, CONTENT_IMAGES, IMG_CROP, compareCrops, compareRegions } = normalizeLib;
 const { measurePrep, measureRestore, IMG_GROUP, parseMarked, flattenSegments, groupRanges, alignOptional, keptItems } = normalizeLib;
 
 try { await loadPlaywright(); } catch (e) {
@@ -225,28 +227,32 @@ async function capture(url, scopeList, normalize, rendered = false) {
   await page.waitForFunction(() => [...document.images].every((i) => i.complete), null, { timeout: 8000 }).catch(() => {});
   if (normalize) { await page.evaluate(NORMALIZE); await page.waitForTimeout(300); }
   const prep = await page.evaluate(measurePrep, { scopes: scopeList, resolve: rendered });
-  const data = await page.evaluate(({ sl, imgVisibleSrc, imgCropSrc, imgGroupSrc }) => {
+  const data = await page.evaluate(({ sl, contentImagesSrc, imgCropSrc, imgGroupSrc, backgrounds }) => {
     const sels = sl.split(',').map((s) => s.trim().replace(/!$/, ''));
     const scopes = sels.map((s) => document.querySelector(s));
     if (scopes.some((s) => !s)) return { error: `scope missing among: ${sl}` };
-    // Shared image predicate — the SAME code capture-content.mjs ran at
-    // capture time (source-normalize.mjs IMG_VISIBLE): no capture↔gate drift.
-    const imgVisible = (0, eval)(imgVisibleSrc);
+    // Shared image collector — the SAME code capture-content.mjs ran at capture time (source-normalize.mjs
+    // CONTENT_IMAGES): no capture↔gate drift. The source counts its CSS background photos too; the rendered page
+    // authors every content image as <img>, so its CSS backgrounds are design.
+    const contentImages = (0, eval)(contentImagesSrc);
     const imgCrop = (0, eval)(imgCropSrc);
     const imgGroup = (0, eval)(imgGroupSrc);
     const fileOf = (u) => { try { return new URL(u, location.href).pathname.split('/').pop(); } catch { return u; } };
     const all = scopes.flatMap((sc) => Array.from(sc.querySelectorAll('*'))).filter((e) => !e.closest('[data-stardust-mark], [data-stardust-splice]'));
-    const imgs = scopes.flatMap((sc) => Array.from(sc.querySelectorAll('img')).filter(imgVisible));
+    const entries = contentImages(scopes, { backgrounds });
+    const imgs = entries.map((e) => e.el);
+    const box = (el) => el.getBoundingClientRect();
     return {
       elementCount: all.length,
       tagSequence: all.map((e) => e.tagName.toLowerCase() + ((typeof e.className === 'string' && e.className.trim()) ? '.' + e.className.trim().split(/\s+/)[0] : '')),
       markedText: scopes.map((sc) => sc.innerText || '').join(' '),
-      imageSrcs: imgs.map((i) => i.dataset.sourceSrc || i.currentSrc || i.src || ''),
+      imageSrcs: entries.map((e) => (e.background ? e.src : e.el.dataset.sourceSrc || e.src)),
       imageGroups: imgs.map(imgGroup),
-      images: imgs.map((i) => ({ alt: i.getAttribute('alt') ?? '', width: Math.round(i.getBoundingClientRect().width) })),
-      crops: imgs.map((i) => ({ ...imgCrop(i), label: i.getAttribute('alt') || fileOf(i.currentSrc || i.src || '') })),
+      // A background's alt is the aria-label of a role="img" host, as capture-content records it; its crop is unmeasured.
+      images: entries.map(({ el, background }) => ({ alt: (background ? (el.getAttribute('role') === 'img' ? el.getAttribute('aria-label') : '') : el.getAttribute('alt')) ?? '', width: Math.round(box(el).width) })),
+      crops: entries.map(({ el, src, background }) => (background ? { region: null, fraction: null, label: fileOf(src) } : { ...imgCrop(el), label: el.getAttribute('alt') || fileOf(src) })),
     };
-  }, { sl: scopeList, imgVisibleSrc: IMG_VISIBLE, imgCropSrc: IMG_CROP, imgGroupSrc: IMG_GROUP });
+  }, { sl: scopeList, contentImagesSrc: CONTENT_IMAGES, imgCropSrc: IMG_CROP, imgGroupSrc: IMG_GROUP, backgrounds: !rendered });
   await page.evaluate(measureRestore);
   await page.close();
   if (data.error) die(`${data.error} (page: ${url}${navErr ? ` — navigation failed: ${navErr.message.split('\n')[0]}` : ''})`);

@@ -280,6 +280,43 @@ if (playwrightOk) {
     const facts = r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image')).map((n) => [n.backdrop ?? null, n.bleed ?? null, n.height ?? null]);
     assert.deepEqual(facts, [['bare', false, 300], ['panel', false, 300], ['bare', true, 200], [null, null, null]]);
   });
+
+  // A hero painted as a CSS background (role="img" names it), a band painted by a positioned ::before, a tile whose
+  // background repeats an <img> inside it, a small icon, a repeating texture, an SVG wash and an <img> card.
+  const BG_STYLE = '<style>body{margin:0} .band{position:relative;width:600px;height:200px} .band::before{content:"";position:absolute;inset:0;background:url(band.jpg) center/cover}</style>';
+  const BG_MAIN = '<main><section><div role="img" aria-label="Lab team" style="width:800px;height:300px;background:url(hero.jpg) center/cover"><h1>Hero</h1></div>'
+    + '<div style="width:40px;height:40px;background:url(icon.jpg) center/cover"></div><div style="width:800px;height:200px;background:url(texture.png)"></div></section>'
+    + '<section><div style="width:400px;height:300px;background:url(card.jpg) center/cover"><img alt="Card" src="card.jpg" width="400" height="300"></div><h2>Tile</h2></section>'
+    + '<section><div class="band"><h2>Band</h2></div><div style="width:800px;height:200px;background:url(wave.svg) center/cover"></div></section>'
+    + '<section><h2>Photo</h2><img alt="Photo" src="photo.jpg" width="300" height="200"></section></main>';
+  const bgPage = (main) => page(`${BG_STYLE}${main}`);
+  const fileOf = (u) => u.split('/').pop();
+
+  await check('a photo painted as a CSS background is an image: in images and first in the stream, with its backdrop; icons, textures, SVG washes and a background an <img> repeats are not', () => {
+    const r = capture('bg-images', bgPage(BG_MAIN));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.images.map((im) => [fileOf(im.currentSrc), im.alt, im.background ?? false])),
+      [[['hero.jpg', 'Lab team', true]], [['card.jpg', 'Card', false]], [['band.jpg', '', true]], [['photo.jpg', 'Photo', false]]]);
+    const [hero] = r.model.sections[0].ordered;
+    assert.deepEqual([hero.kind, fileOf(hero.currentSrc), hero.background, hero.backdrop], ['image', 'hero.jpg', true, 'bare']);
+    assert.equal(r.model.sections[0].ordered[1].kind, 'heading');
+    assert.deepEqual(r.model.sections[0].images.map((im) => [im.w, im.h]), [[800, 300]], 'a background is sized by its box');
+  });
+
+  await check('dom-equality counts the source\'s background photos: a render showing them as <img> passes the image check, one that drops them fails', () => {
+    const write = (name, html) => { const f = join(scratch, `${name}.html`); writeFileSync(f, html); return f; };
+    const src = write('bg-src', bgPage(BG_MAIN));
+    const asImg = BG_MAIN.replace('<div role="img" aria-label="Lab team" style="width:800px;height:300px;background:url(hero.jpg) center/cover">', '<div><img alt="Lab team" src="hero.jpg" width="800" height="300">')
+      .replace('<div class="band">', '<div><img alt="" src="band.jpg" width="600" height="200">');
+    const dropped = BG_MAIN.replace(/background:url\((hero|band)\.jpg\)[^"]*/g, '').replace('class="band"', '');
+    const gate = (rendered, name) => spawnSync(process.execPath, [join(HERE, '..', 'dom-equality.mjs'), '--source', src, '--rendered', write(name, page(`<style>body{margin:0}</style>${rendered}`)), '--report', join(scratch, `${name}.md`)], { encoding: 'utf8', cwd: scratch });
+    const row = (name) => readFileSync(join(scratch, `${name}.md`), 'utf8').split('\n').find((l) => /^\| Visible image srcs/.test(l));
+    gate(asImg, 'bg-as-img');
+    assert.match(row('bg-as-img'), /\| 4 \| 4 \| PASS/);
+    const r = gate(dropped, 'bg-dropped');
+    assert.match(row('bg-dropped'), /\| 4 \| 2 \| FAIL/);
+    assert.notEqual(r.status, 0);
+  });
 }
 
 rmSync(scratch, { recursive: true, force: true });

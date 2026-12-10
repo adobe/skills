@@ -83,7 +83,10 @@ on both sides). "Visible" for images is the **single shared
 predicate** exported by `source-normalize.mjs` (`IMG_VISIBLE`) and
 executed identically by `capture-content.mjs` and this gate: hidden
 by style → out; rendered above 1×1px → in (tracking pixels are not
-content); `loading="lazy"` and still zero-size → in. One definition,
+content); `loading="lazy"` and still zero-size → in. The source side also
+counts each photo it paints as a CSS background (`CONTENT_IMAGES`;
+content-model.md § images); the rendered side counts `<img>` only,
+so a hero the render draws as block CSS fails. One definition,
 two callers — capture and gate cannot drift on image counts.
 (3) **image crop** (§ Image crop below): every rendered image shows
 the area of it the source shows: at most `--crop-tolerance` (default

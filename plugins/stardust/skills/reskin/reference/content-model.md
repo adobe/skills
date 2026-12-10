@@ -102,7 +102,13 @@ Within a slot:
 - **images** — **ordered, visible** `img` elements (`loading="lazy"`
   admitted even when not yet intersected). `currentSrc` is the
   responsive-resolved URL; the gate compares URL-normalized
-  host+path, order-sensitive.
+  host+path, order-sensitive. A photo the source paints as a CSS
+  background (a hero, a feature band, a tile: a raster `url()` on an
+  element or its positioned `::before`/`::after`, 200×100 or larger)
+  is content too: `background: true`, `w`/`h` its box, `alt` the
+  `aria-label` of a `role="img"` host. Render it as an `<img>`, never
+  as block CSS. Icons, repeating textures, SVG and `data:` washes are
+  design.
 - **formControls** — visible `select` / `input` / `textarea`
   controls. A `<select>`'s option text is part of `innerText` — and
   therefore of the byte-gate reference — but `getComputedStyle` on
@@ -165,7 +171,8 @@ Node shape:
   (text-transform included), by construction.
 - `level` (headings), `href`/`absHref`/`classes` (ctas),
   `currentSrc`/`alt` (images — admitted by the same shared
-  visibility predicate as the `images` array and the gate).
+  collector as the `images` array and the gate; a background photo
+  carries `background: true` and comes before its host's content).
 - `control`/`name` + `options`/`selectedIndex` (selects) or
   `inputType`/`value`/`placeholder` (inputs, textareas) on
   `formControl` nodes. The node's `text` is the control's

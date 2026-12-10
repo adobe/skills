@@ -119,6 +119,55 @@ export const IMG_VISIBLE = `((img) => {
 })`;
 
 /**
+ * Shared content-image collector — runs inside page.evaluate on both ends, like IMG_VISIBLE, which it embeds.
+ * (roots, { backgrounds }) → [{ el, src, background }] in document order. Every visible <img> is an entry. With
+ * backgrounds, so is a photo drawn as a CSS background (a hero, a feature band, a tile): an element, or its
+ * absolutely positioned ::before/::after, painting a raster url() at 200×100 or larger. A repeating natural-size
+ * texture, an SVG or data: url, an image a visible <img> inside it already shows, and a url its ancestor already
+ * paints are no entries. The capture collects backgrounds on the source; the gate collects them on the source only,
+ * since a rendered EDS page authors every content image as <img> (reference/gates.md § dom-equality).
+ */
+export const CONTENT_IMAGES = `((roots, { backgrounds = false } = {}) => {
+  const imgVisible = ${IMG_VISIBLE};
+  const abs = (u) => { try { return new URL(u, location.href).href; } catch { return u; } };
+  const bgOf = (el) => {
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden') return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 200 || r.height < 100) return null;
+    const layers = [st];
+    for (const p of ['::before', '::after']) {
+      const ps = getComputedStyle(el, p);
+      if (ps.content !== 'none' && /^(absolute|fixed)$/.test(ps.position)) layers.push(ps);
+    }
+    for (const s of layers) {
+      const m = /url\\(\\s*["']?([^"')]+)["']?\\s*\\)/.exec(s.backgroundImage || '');
+      if (!m || /^data:/i.test(m[1])) continue;
+      const src = abs(m[1]);
+      if (/\\.svg(\\?|#|$)/i.test(src)) continue;
+      if (/^auto( auto)?$/.test(s.backgroundSize) && !/no-repeat/.test(s.backgroundRepeat)) continue;
+      return src;
+    }
+    return null;
+  };
+  const out = []; const bgSrc = new Map();
+  for (const root of roots) {
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      if (el.tagName === 'IMG') { if (imgVisible(el)) out.push({ el, src: el.currentSrc || el.src || '', background: false }); continue; }
+      if (!backgrounds || el.closest('svg')) continue;
+      const src = bgOf(el);
+      if (!src) continue;
+      let dup = false;
+      for (let a = el.parentElement; a && !dup; a = a.parentElement) dup = bgSrc.get(a) === src;
+      if (dup || [...el.querySelectorAll('img')].some((i) => imgVisible(i) && abs(i.currentSrc || i.src) === src)) continue;
+      bgSrc.set(el, src);
+      out.push({ el, src, background: true });
+    }
+  }
+  return out;
+})`;
+
+/**
  * The fraction (0–1) of an image's own pixels that its box shows: the crop measure dom-equality.mjs compares
  * between source and rendered (reference/gates.md § Image crop). object-fit `cover` scales the image to fill the
  * box and trims the overflow; `none` draws it at natural size; `fill`, `contain` and `scale-down` draw every pixel.
@@ -613,7 +662,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (arg === '--help' || arg === '-h') {
     console.log('source-normalize.mjs — shared executable normalization ledger (reskin).');
     console.log('Usage: node source-normalize.mjs        # print default ledger entries + script');
-    console.log('As a module: import { DEFAULT_NORMALIZE, DEFAULT_LEDGER, loadNormalize, IMG_VISIBLE, IMG_CROP, visibleFraction, visibleRegion, compareCrops, compareRegions,');
+    console.log('As a module: import { DEFAULT_NORMALIZE, DEFAULT_LEDGER, loadNormalize, IMG_VISIBLE, CONTENT_IMAGES, IMG_CROP, visibleFraction, visibleRegion, compareCrops, compareRegions,');
     console.log('  measurePrep, measureRestore, IMG_GROUP, parseMarked, flattenSegments, groupRanges, alignOptional, keptItems, EMBED_SOURCES, embedIdentity, altFlags } from it.');
     console.log('Page ledgers: export NORMALIZE (string) and LEDGER; pass via --normalize to');
     console.log('capture-content.mjs and dom-equality.mjs — the SAME file to both.');
