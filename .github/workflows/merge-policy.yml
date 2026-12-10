@@ -8,7 +8,9 @@ name: Merge Policy
 # - a pull request or an issue about a plugin brought in from another repository, opened by
 #   anyone but its code owners, is closed once, with a pointer to where it comes from;
 # - a pull request from a fork, a draft too, by someone who can push here, is closed once:
-#   the AI review can't run on it.
+#   the AI review can't run on it;
+# - a draft without activity for two weeks is asked whether it is still planned, and is
+#   closed once after a month, at least 16 days after it was asked.
 # It reads the pull requests and runs nothing from them: the script comes from main.
 #
 # A fork is closed within minutes, not at the next hour: when a pull request from a fork
