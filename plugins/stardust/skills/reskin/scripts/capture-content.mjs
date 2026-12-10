@@ -342,13 +342,19 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
   // children as content blocks — unless the scope is marked whole ("!").
   // Never content: a JSON-LD <script> (its text is its innerText) in the scope would be a slot of its own.
   const contentKids = (el) => Array.from(el.children).filter((k) => !['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(k.tagName));
+  // A background photo counts as content: a band that holds only one is a slot, and a wrapper that paints one is
+  // kept whole rather than descended through (its photo would be lost with it).
+  const bgPhotos = (el) => contentImages([el], { backgrounds: true }).filter((e) => e.background);
   const sectionEls = [];
   scopes.forEach((scope, si) => {
     if (scopeDefs[si].whole) { sectionEls.push(scope); return; }
     let root = scope;
-    while (contentKids(root).length === 1) [root] = contentKids(root);
+    while (contentKids(root).length === 1) {
+      [root] = contentKids(root);
+      if (bgPhotos(root).some((e) => e.el === root)) { sectionEls.push(root); return; }
+    }
     contentKids(root)
-      .filter((el) => norm(el.innerText).length > 0 || el.querySelector('img'))
+      .filter((el) => norm(el.innerText).length > 0 || el.querySelector('img') || bgPhotos(el).length > 0)
       .forEach((el) => sectionEls.push(el));
   });
 

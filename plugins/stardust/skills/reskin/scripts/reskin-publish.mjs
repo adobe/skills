@@ -149,6 +149,8 @@ export async function publish(argv, deps = {}) {
   // replica's extend-pass guard, as deploy-batch applies it: send only what it lists (it throws when it fails closed)
   const guardLib = deployScript('publish-guard.mjs');
   if (!guardLib) throw new Fail(2, 'deploy/publish-guard.mjs not found: copy the deploy skill\'s scripts dir next to these');
+  const lockLib = deployScript('file-lock.mjs');
+  if (!lockLib) throw new Fail(2, 'deploy/file-lock.mjs not found: copy the deploy skill\'s scripts dir next to these');
   let guard;
   try { guard = (await import(pathToFileURL(guardLib).href)).publishGuard(a.content); } catch (e) { throw new Fail(2, e.message); }
   if (guard) docs = docs.filter((d) => guard.allow.has(d.webPath));
@@ -219,7 +221,7 @@ export async function publish(argv, deps = {}) {
   }
   const stale = held.filter((h) => wasLive.has(h.webPath));
   if (stale.length) {
-    const { mergeLedger } = await import(pathToFileURL(deployScript('file-lock.mjs')).href);
+    const { mergeLedger } = await import(pathToFileURL(lockLib).href);
     const now = deployLedger();
     mergeLedger(a.ledger, Object.fromEntries(stale.filter((h) => now[h.webPath]).map((h) => [h.webPath, { ...now[h.webPath], staleLive: true }])));
   }

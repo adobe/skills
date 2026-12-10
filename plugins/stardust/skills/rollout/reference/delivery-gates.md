@@ -109,9 +109,9 @@ that **404 on the source** (stale entries) and pages with **no HTML body**
   capture's `finalUrl` is that page, or the live source answers 3xx to it) is
   that page twice. Add a `stardust/redirects.tsv` row (the source path as
   written → the target's delivered path) and deliver no document at the old
-  path: the redirects sheet answers it with a 3xx. Its coverage row stays
-  undelivered, so `done-check.mjs` still counts it in `pages_unfinished`; the
-  report names it "redirected to `<target>`". It is handled, not held: never
+  path: the redirects sheet answers it with a 3xx. A redirect to a delivered
+  page is reported as `redirected: <path> → <target>` and left out of
+  `pages_unfinished` in `done-check.mjs`. It is handled, not held: never
   an owner question, never a reason to stop the run. `page-sanity.mjs` reads the same pairs, so a link
   to either path matches.
 
@@ -122,9 +122,6 @@ A run that converts many pages often writes its own converter
 (`../../deploy/reference/encode-contract.md`) and these rules, each one
 recorded losing content in a hands-off run:
 
-- **Button text is text.** A `<button>`'s visible text (a numbered
-  switcher's "1", "2", a toggle's label) is carried as text, never dropped
-  with the control.
 - **Panels go through the same dispatch.** Content inside a tab panel or an
   accordion item is converted by the rules for top-level content: a table in
   a panel becomes a table block, a list stays a list.

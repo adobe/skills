@@ -107,8 +107,7 @@ Within a slot:
   background (a hero, a feature band, a tile: a raster `url()` on an
   element or its positioned `::before`/`::after`, 200×100 or larger)
   is content too: `background: true`, `w`/`h` its box, `alt` the
-  `aria-label` of a `role="img"` host. Render it as an `<img>`, never
-  as block CSS. Icons, repeating textures, SVG and `data:` washes are
+  `aria-label` of a `role="img"` host. Icons, repeating textures, SVG and `data:` washes are
   design.
 - **formControls** — visible `select` / `input` / `textarea`
   controls. A `<select>`'s option text is part of `innerText` — and

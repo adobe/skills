@@ -365,6 +365,21 @@ if (playwrightOk) {
     assert.match(row('bg-dropped'), /\| 4 \| 2 \| FAIL/);
     assert.notEqual(r.status, 0);
   });
+
+  await check('a band that holds only a background photo is a slot, and a wrapper that paints one is kept whole: capture and dom-equality agree', () => {
+    const write = (name, html) => { const f = join(scratch, `${name}.html`); writeFileSync(f, html); return f; };
+    const lone = '<main><section style="width:800px;height:300px;background:url(hero.jpg) center/cover"></section><section><h2>After</h2><p>Text</p></section></main>';
+    const r = capture('bg-only', page(`<style>body{margin:0}</style>${lone}`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.images.map((im) => fileOf(im.currentSrc))), [['hero.jpg'], []]);
+    const wrapped = '<main><div style="width:800px;height:300px;background:url(wrap.jpg) center/cover"><div><h2>One</h2><p>A</p><h2>Two</h2></div></div></main>';
+    const w = capture('bg-wrap', page(`<style>body{margin:0}</style>${wrapped}`));
+    assert.deepEqual(w.model.sections.flatMap((s) => s.images.map((im) => fileOf(im.currentSrc))), ['wrap.jpg']);
+    const src = write('bg-only-src', page(`<style>body{margin:0}</style>${lone}`));
+    const rendered = write('bg-only-out', page(`<style>body{margin:0}</style><main><section><img alt="" src="hero.jpg" width="800" height="300"></section><section><h2>After</h2><p>Text</p></section></main>`));
+    spawnSync(process.execPath, [join(HERE, '..', 'dom-equality.mjs'), '--source', src, '--rendered', rendered, '--report', join(scratch, 'bg-only.md')], { encoding: 'utf8', cwd: scratch });
+    assert.match(readFileSync(join(scratch, 'bg-only.md'), 'utf8').split('\n').find((l) => /^\| Visible image srcs/.test(l)), /\| 1 \| 1 \| PASS/);
+  });
 }
 
 rmSync(scratch, { recursive: true, force: true });
