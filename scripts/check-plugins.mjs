@@ -5,7 +5,9 @@
 //   hooks        a plugin with a root plugin.json keeps its hooks in hooks/hooks.json and
 //                in com.github.copilot/hooks/hooks.json, the same in both, and the tools
 //                their PreToolUse hooks guard are guarded in Google Antigravity's
-//                hooks.json at the plugin root too
+//                hooks.json at the plugin root too, and are the tools that the lists of
+//                its hook scripts name (DESTRUCTIVE_TOOLS in a .sh, $destructiveTools in a
+//                .ps1)
 //   source       every plugin has a root plugin.json, from which its manifests are built,
 //                and that file has a Tessl target, so that the plugin is published to the
 //                Tessl registry
@@ -100,7 +102,34 @@ export function hookProblems(root, only = ours) {
     } else if (forClaude !== null && forClaude !== forCopilot) {
       problems.push({ file: copilot, problem: `differs from ${claude}; the two have to be the same file, so that each client runs the same hooks` });
     }
-    problems.push(...antigravityProblems(dir, source.name, claude, forClaude, read));
+    const preToolUse = parseJson(forClaude ?? '{}')?.hooks?.PreToolUse;
+    const guarded = new Set((Array.isArray(preToolUse) ? preToolUse : []).flatMap((group) => matcherTools(group?.matcher ?? '')));
+    problems.push(...antigravityProblems(dir, source.name, claude, guarded, read));
+    const scripts = all.filter((file) => file.startsWith(`${dir}/hooks/`) && /\.(?:sh|ps1)$/.test(file));
+    problems.push(...scriptListProblems(scripts, claude, guarded, read));
+  }
+  return problems;
+}
+
+// A hook script that keeps its own list of the tools it guards, because some clients
+// ignore matchers, has to list the tools that the PreToolUse matchers of hooks/hooks.json
+// name: DESTRUCTIVE_TOOLS="a b" in a .sh, $destructiveTools = @('a', 'b') in a .ps1.
+const SCRIPT_LISTS = [
+  [/\.sh$/, /^DESTRUCTIVE_TOOLS="([^"]*)"/m, (list) => list.split(/\s+/)],
+  [/\.ps1$/, /^\$destructiveTools\s*=\s*@\(([^)]*)\)/m, (list) => [...list.matchAll(/'([^']*)'|"([^"]*)"/g)].map((match) => match[1] ?? match[2])],
+];
+function scriptListProblems(scripts, claude, guarded, read) {
+  const problems = [];
+  for (const file of scripts) {
+    for (const [kind, pattern, split] of SCRIPT_LISTS) {
+      const list = kind.test(file) ? read(file)?.match(pattern) : null;
+      if (!list) continue;
+      const named = new Set(split(list[1]).filter(Boolean));
+      const missing = [...guarded].filter((tool) => !named.has(tool));
+      const extra = [...named].filter((tool) => !guarded.has(tool));
+      if (missing.length > 0) problems.push({ file, problem: `does not list ${sorted(missing)}, which ${claude} guards; in a client that ignores matchers the script would let these tools run without asking` });
+      if (extra.length > 0) problems.push({ file, problem: `lists ${sorted(extra)}, which ${claude} does not guard; the script and the matchers have to name the same tools` });
+    }
   }
   return problems;
 }
@@ -130,11 +159,14 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 // it loads the tool up front, and calls every other one through call_mcp_tool. So the
 // tools that the PreToolUse hooks of hooks/hooks.json guard have to be guarded there as
 // well, under both names, and the scripts its commands run have to be in the plugin.
-function antigravityProblems(dir, plugin, claude, forClaude, read) {
+// Known follow-up: the format check below takes a root hooks.json whose only key is
+// "hooks" for a Claude Code file. The portable hooks.json of Agent Plugins 1.1.0
+// ($schema + hooks), which Antigravity reads while its enable-agent-plugins-spec flag is
+// on, has that shape too. When that flag is on by default, accept the portable format
+// here, and check its matchers the same way.
+function antigravityProblems(dir, plugin, claude, guarded, read) {
   const problems = [];
   const file = `${dir}/hooks.json`;
-  const preToolUse = parseJson(forClaude ?? '{}')?.hooks?.PreToolUse;
-  const guarded = new Set((Array.isArray(preToolUse) ? preToolUse : []).flatMap((group) => matcherTools(group?.matcher ?? '')));
   const text = read(file);
   if (text === null) {
     if (guarded.size > 0) problems.push({ file: claude, problem: `has PreToolUse hooks for ${sorted(guarded)}, and Google Antigravity does not run them: it reads plugin hooks only from ${file}, in its own format. Add that file, with a PreToolUse hook for the same tools` });
@@ -162,13 +194,18 @@ function antigravityProblems(dir, plugin, claude, forClaude, read) {
   }).filter(Boolean);
   const config = parseJson(read(`${dir}/mcp_config.json`) ?? read(`${dir}/mcp.json`) ?? '{}');
   const servers = Object.keys(isObject(config?.mcpServers) ? config.mcpServers : {});
+  // Antigravity calls every lazily loaded MCP tool, whichever the server, as call_mcp_tool.
+  if (guarded.size > 0 && !matchers.some((matcher) => matcher.test('call_mcp_tool'))) {
+    problems.push({ file, problem: `has no PreToolUse matcher for call_mcp_tool, the name under which Google Antigravity calls ${sorted(guarded)} when it loads them lazily, as it does by default` });
+  }
   for (const tool of [...guarded].filter((tool) => antigravity.has(tool))) {
-    const names = ['call_mcp_tool', ...servers.map((server) => `mcp_${plugin}_${server}_${tool}`)];
-    const unmatched = names.filter((name) => !matchers.some((matcher) => matcher.test(name)));
+    const unmatched = servers.map((server) => `mcp_${plugin}_${server}_${tool}`).filter((name) => !matchers.some((matcher) => matcher.test(name)));
     if (unmatched.length > 0) problems.push({ file, problem: `has no PreToolUse matcher for ${unmatched.join(' or ')}, the name${unmatched.length > 1 ? 's' : ''} Google Antigravity gives ${tool}` });
   }
+  // A path from the plugin folder: ./x, or "${PLUGIN_ROOT:-.}/x" ($PLUGIN_ROOT is set for a
+  // plugin's hook commands since Antigravity CLI 1.5.3).
   for (const command of groups.flatMap((group) => (Array.isArray(group?.hooks) ? group.hooks : [])).map((handler) => handler?.command ?? '')) {
-    for (const [, path] of command.matchAll(/(?:^|\s)\.\/(\S+)/g)) {
+    for (const [, path] of command.matchAll(/(?:^|\s)"?(?:\.|\$PLUGIN_ROOT|\$\{PLUGIN_ROOT(?::-\.)?\})\/([^\s"]+)/g)) {
       if (read(`${dir}/${path}`) === null) problems.push({ file, problem: `runs ./${path}, which is not in the plugin; Google Antigravity runs a plugin's hooks in its folder` });
     }
   }
