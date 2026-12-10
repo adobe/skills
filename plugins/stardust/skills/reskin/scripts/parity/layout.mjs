@@ -58,6 +58,11 @@ export function bodySize(nodes) {
 }
 
 const key = (t) => clip(t, 24).toLowerCase();
+/** One image asset across renditions: the path up to an AEM /jcr:content rendition, query and hash dropped. */
+export function assetKey(src) {
+  const u = String(src || '').split(/[?#]/)[0];
+  return (u.split('/jcr:content/')[0] || u).toLowerCase();
+}
 function behaviourOf(behaviours, ...texts) {
   if (!behaviours) return [];
   for (const t of texts) {
@@ -82,6 +87,8 @@ export function judgeLayout(cmp, { width = cmp.width, behaviours } = {}) {
   const buildAll = [...pairs.map((p) => p.build), ...(cmp.extra || [])];
   const inMain = (n) => !n.region || n.region === 'main';
   const liveBody = bodySize(liveAll.filter(inMain)); const buildBody = bodySize(buildAll.filter(inMain));
+  const empty = (band, nodes) => !String(band.firstText || '').trim() && !nodes.some((n) => n?.section === band.i);
+  const renderedAssets = new Set(buildAll.filter((n) => n?.kind === 'image' && n.src).map((n) => assetKey(n.src)));
   let naDh = 0; let lastB = -1;
 
   for (const r of rows) {
@@ -90,6 +97,8 @@ export function judgeLayout(cmp, { width = cmp.width, behaviours } = {}) {
       add(s.i, s.firstText, 'header-height', `${r.live.h}px`, `${r.build.h}px`, 'header is taller than the source: the nav wraps or a row was added — tighten the nav at this width');
     }
     if (s.region !== 'main') continue;
+    if (!r.build && empty(r.live, liveAll)) continue;
+    if (!r.live && empty(r.build, buildAll)) continue;
     if (!r.build) { add(r.live.i, r.live.firstText, 'missing-section', `band ${r.live.i} (${r.live.h}px)`, 'none', 'source band not rendered: check the content-model scope and mapping.json'); continue; }
     if (!r.live) { add(r.build.i, r.build.firstText, 'extra-section', 'none', `band ${r.build.i} (${r.build.h}px)`, 'the render adds a band the source does not have'); continue; }
     const { live: l, build: b } = r;
@@ -120,7 +129,7 @@ export function judgeLayout(cmp, { width = cmp.width, behaviours } = {}) {
       const ls = sideOf(li, lt); const bs = sideOf(bi, bt);
       if (ls && bs && ls !== bs) add(l.i, name, 'image-side', ls, bs, 'image moved to the other side of its text: mirror the split');
     }
-    for (const m of (cmp.missing || []).filter((n) => n.section === l.i && n.kind === 'image')) {
+    for (const m of (cmp.missing || []).filter((n) => n.section === l.i && n.kind === 'image' && !renderedAssets.has(assetKey(n.src)) && !(!n.src && bn.some((x) => x?.kind === 'image' && (x.w * x.h) / Math.max(1, n.w * n.h) >= RULES.imgAreaRatio[0])))) {
       add(l.i, m.text || String(m.src || '').split('/').pop() || 'image', 'missing-image', `${m.w}×${m.h}`, 'none', 'source image not rendered');
     }
     if (liveBody && buildBody) {

@@ -54,6 +54,21 @@ await check('layout: missing-section fails', () => {
   assert.equal(r.pass, false); assert.equal(only(r, 'missing-section').length, 1);
   assert.equal(only(r, 'missing-section')[0].firstText, 'Band 1');
 });
+await check('layout: an unnamed source background image (empty src) counts as rendered when the band renders an image of similar size', () => {
+  const hero = img(0, { tag: 'section', bg: true, src: '', w: 1440, h: 410 });
+  const ok = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0))], missing: [hero], extra: [img(0, { w: 1440, h: 500, src: 'https://x/hero.jpg' })] }), { width: 1440 });
+  assert.equal(only(ok, 'missing-image').length, 0);
+  const tiny = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0))], missing: [hero], extra: [img(0, { w: 40, h: 40, src: 'https://x/logo.png' })] }), { width: 1440 });
+  assert.equal(only(tiny, 'missing-image').length, 1);
+});
+await check('layout: an empty source band (spacer, anchor: no text, no node) is not a missing-section; one with an image is', () => {
+  const r = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0)), row(sec(1, { h: 70, firstText: '' }), null), row(sec(2), sec(1))] }), { width: 1440 });
+  assert.equal(only(r, 'missing-section').length, 0);
+  const withImg = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0)), row(sec(1, { h: 300, firstText: '' }), null)], missing: [img(1)] }), { width: 1440 });
+  assert.equal(only(withImg, 'missing-section').length, 1);
+  const spacerOut = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0)), row(null, sec(1, { h: 40, firstText: '' }))] }), { width: 1440 });
+  assert.equal(only(spacerOut, 'extra-section').length, 0);
+});
 await check('layout: extra-section fails', () => {
   const r = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0)), row(null, sec(1, { firstText: 'Added' }))] }), { width: 1440 });
   assert.equal(only(r, 'extra-section').length, 1);
@@ -138,6 +153,15 @@ await check('layout: image-only band pairs by order and is judged', () => {
 await check('layout: missing-image fails for a source image in a rendered band', () => {
   const r = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0))], missing: [img(0)] }), { width: 1440 });
   assert.equal(only(r, 'missing-image').length, 1);
+});
+await check('layout: a missing image rendered as another rendition of the same asset is not missing (cq5dam.web.480 vs web.1200)', () => {
+  const asset = 'https://x/content/dam/az/CEOs-Review-1280x528.jpg/jcr:content/renditions/cq5dam.web.';
+  const r = judgeLayout(cmpOf({ width: 360, rows: [row(sec(0), sec(1))], missing: [img(0, { src: `${asset}480.CEOs-Review-1280x528.jpg`, bg: true })], extra: [img(1, { src: `${asset}1200.CEOs-Review-1280x528.jpg` })] }), { width: 360 });
+  assert.equal(only(r, 'missing-image').length, 0);
+  const other = judgeLayout(cmpOf({ width: 360, rows: [row(sec(0), sec(1))], missing: [img(0, { src: 'https://x/a/one.jpg' })], extra: [img(1, { src: 'https://x/b/two.jpg' })] }), { width: 360 });
+  assert.equal(only(other, 'missing-image').length, 1);
+  const sameName = judgeLayout(cmpOf({ width: 360, rows: [row(sec(0), sec(1))], missing: [img(0, { src: 'https://x/a/hero.jpg?w=480' })], extra: [img(1, { src: 'https://x/a/hero.jpg?w=1200' })] }), { width: 360 });
+  assert.equal(only(sameName, 'missing-image').length, 0);
 });
 
 // ---- emphasis, tone, page ------------------------------------------------------------------------------------
