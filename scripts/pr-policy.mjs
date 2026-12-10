@@ -20,6 +20,13 @@
 //   reopens it has decided to keep it.
 // - An issue whose form names a plugin brought in from another repository is closed the
 //   same way, once, with its code owners mentioned, unless one of them opened it.
+// - A draft without activity for two weeks gets one comment that asks its author whether
+//   they still plan to submit it for review. Activity is a person acting on it: a commit
+//   pushed to it, a comment or review by anyone but a bot, its opening, reopening, marking
+//   ready or converting to a draft. Bots' comments and labels are not. When it has gone a
+//   month without activity, and at least 16 days after that comment, it is closed, with a
+//   comment that says why. Activity after the question starts the clock again. It is
+//   closed once: a maintainer who reopens it has decided to keep it.
 //
 // Nothing that was opened before the policy started is closed for being brought in.
 // Pull requests opened by a bot (Renovate, the release) are left alone: they come from
@@ -35,6 +42,13 @@ import { IMPORTED, origin } from './lib/imported.mjs';
 export const HOUR = 60 * 60 * 1000;
 export const REVIEW_DEADLINE = 24 * HOUR;
 export const OWNER_DEADLINE = 7 * 24 * HOUR;
+export const DAY = 24 * HOUR;
+// A draft is asked after two weeks without activity and closed after a month, and never
+// sooner than 16 days after it was asked: a draft that was idle long before this rule
+// started is asked first and closed 16 days later.
+export const DRAFT_ASK = 14 * DAY;
+export const DRAFT_CLOSE = 30 * DAY;
+export const DRAFT_NOTICE = DRAFT_CLOSE - DRAFT_ASK;
 export const HUMAN = 'human';
 export const TAKEOVER = 'takeover';
 export const REVIEWERS = ['claude', 'codex'];
@@ -46,6 +60,8 @@ const MARKER = {
   takeover: '<!-- pr-policy:takeover -->',
   imported: '<!-- pr-policy:imported -->',
   fork: '<!-- pr-policy:fork -->',
+  staleDraft: '<!-- pr-policy:stale-draft -->',
+  staleDraftClosed: '<!-- pr-policy:stale-draft-closed -->',
 };
 
 // CODEOWNERS: the last rule that matches a path names its owners. Patterns follow
@@ -158,6 +174,46 @@ export function importedChange(pr, files, { importers = [], anyone = false }) {
 // GraphQL names the writer `author`, REST `user`.
 const marked = (comments, marker) => comments.some(({ body, author, user }) => (author ?? user) && isBot(author ?? user) && body?.includes(marker));
 
+// When a person last acted on a draft: pushed a commit to it, commented on it or reviewed
+// it, opened, reopened, marked it ready or converted it to a draft. Bots don't count, so
+// neither the AI review nor the policy's own question keeps a draft alive. A commit carries
+// the date its committer gave it, so one from the future counts as now; a force push counts
+// when GitHub saw it. A commit whose author has no GitHub account counts.
+const DRAFT_EVENTS = ['ReopenedEvent', 'ReadyForReviewEvent', 'ConvertToDraftEvent'];
+export function draftActivity(pr, { now = Date.now() } = {}) {
+  const person = (actor) => !isBot(actor);
+  const times = [pr.createdAt];
+  for (const item of pr.timelineItems.nodes) {
+    if (DRAFT_EVENTS.includes(item.__typename)) times.push(item.createdAt);
+    if (item.__typename === 'HeadRefForcePushedEvent' && person(item.actor)) times.push(item.createdAt);
+    if (item.__typename === 'IssueComment' && person(item.author)) times.push(item.createdAt);
+    if (item.__typename === 'PullRequestReview' && person(item.author)) times.push(item.submittedAt);
+    if (item.__typename === 'PullRequestCommit' && !(item.commit.author?.user && isBot(item.commit.author.user))) times.push(Math.min(new Date(item.commit.committedDate).getTime(), now));
+  }
+  for (const thread of pr.reviewThreads.nodes) {
+    for (const comment of thread.comments.nodes) if (person(comment.author)) times.push(comment.createdAt);
+  }
+  return latest(times);
+}
+
+// What the policy does with a draft: { action, note }. It asks once per stretch without
+// activity, and closes only a draft it asked in that stretch, at least 16 days before.
+export function staleDraft(pr, { now }) {
+  const comments = pr.timelineItems.nodes.filter(({ __typename }) => __typename === 'IssueComment');
+  if (marked(comments, MARKER.staleDraftClosed)) return { note: 'draft, reopened after it was closed for no activity, so kept' };
+  const since = draftActivity(pr, { now });
+  const idle = now - since;
+  const days = (time) => `${Math.floor((now - time) / DAY)} day(s)`;
+  const asked = latest(comments.filter(({ author, body }) => isBot(author) && body?.includes(MARKER.staleDraft)).map(({ createdAt }) => createdAt));
+  if (asked > since) {
+    const note = `draft without activity for ${days(since)}, asked ${days(asked)} ago`;
+    if (idle > DRAFT_CLOSE && now - asked >= DRAFT_NOTICE) return { action: { type: 'close-draft', since }, note };
+    return { note };
+  }
+  if (idle > DRAFT_ASK) return { action: { type: 'ask-draft', since }, note: `draft without activity for ${days(since)}` };
+  return { note: `draft, last activity ${days(since)} ago` };
+}
+
 // What the policy does with one pull request. `imported` is what importedChange says.
 export function decide(pr, { now, owners, anyone = false, start = POLICY_START, imported = null, canPush = false }) {
   const labels = pr.labels.nodes.map(({ name }) => name);
@@ -175,7 +231,10 @@ export function decide(pr, { now, owners, anyone = false, start = POLICY_START, 
     }
     notes.push(`from ${fork}: reopened by a maintainer, so kept`);
   }
-  if (pr.isDraft) return { actions, notes: [...notes, 'draft'] };
+  if (pr.isDraft) {
+    const { action, note } = staleDraft(pr, { now });
+    return { actions: action ? [action] : [], notes: [...notes, note] };
+  }
   if (imported?.unknown) {
     notes.push(`changes ${imported.entries.map(({ name }) => name).join(', ')}: its code owners could not be read, so it is not closed for that`);
   } else if (imported && !imported.own) {
@@ -255,6 +314,22 @@ export function forkComment(repo) {
   ].join('\n');
 }
 
+export function staleDraftComment(author, since, now, repo) {
+  return [
+    MARKER.staleDraft,
+    `@${author}: this draft has had no activity for ${Math.floor((now - since) / DAY)} days. Do you still plan to submit it for review? Then mark it ready for review, push to it or reply here. Otherwise it is closed in ${DRAFT_NOTICE / DAY} days. See [the merge policy](${policy(repo)}).`,
+  ].join('\n');
+}
+
+export function staleDraftClosedComment(author, since, now, repo) {
+  return [
+    MARKER.staleDraftClosed,
+    `@${author}: closed, because this draft has had no activity for ${Math.floor((now - since) / DAY)} days, and nobody answered when the policy asked whether it is still planned.`,
+    '',
+    `You're welcome to pick it up again: push to its branch and reopen it, or open a new pull request. A reopened draft is not closed for this again. See [the merge policy](${policy(repo)}).`,
+  ].join('\n');
+}
+
 export function takeoverComment(owners, repo) {
   const mention = owners.length ? `${owners.map((owner) => `@${owner}`).join(' ')}: this` : 'This';
   return [
@@ -276,10 +351,11 @@ export const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       reviewThreads(first: 100) {
         nodes { isResolved isOutdated comments(first: 30) { nodes { author { __typename login } body path line originalLine createdAt } } }
       }
-      timelineItems(last: 100, itemTypes: [READY_FOR_REVIEW_EVENT, REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT]) {
+      timelineItems(last: 100, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, REOPENED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, ISSUE_COMMENT, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT]) {
         nodes {
           __typename
           ... on ReadyForReviewEvent { createdAt }
+          ... on ConvertToDraftEvent { createdAt }
           ... on ReopenedEvent { createdAt }
           ... on HeadRefForcePushedEvent { createdAt actor { __typename login } }
           ... on IssueComment { createdAt body author { __typename login } }
@@ -438,6 +514,16 @@ async function main() {
           did.push('closed');
           if (!apply) continue;
           await gh.call('POST', `repos/${repo}/issues/${number}/comments`, { body: closeComment(action.findings, repo) });
+          await gh.call('PATCH', `repos/${repo}/pulls/${number}`, { state: 'closed' });
+        }
+        if (action.type === 'ask-draft') {
+          did.push('asked whether it is still planned');
+          if (apply) await gh.call('POST', `repos/${repo}/issues/${number}/comments`, { body: staleDraftComment(pr.author.login, action.since, now, repo) });
+        }
+        if (action.type === 'close-draft') {
+          did.push('closed');
+          if (!apply) continue;
+          await gh.call('POST', `repos/${repo}/issues/${number}/comments`, { body: staleDraftClosedComment(pr.author.login, action.since, now, repo) });
           await gh.call('PATCH', `repos/${repo}/pulls/${number}`, { state: 'closed' });
         }
         if (action.type === 'label') {
