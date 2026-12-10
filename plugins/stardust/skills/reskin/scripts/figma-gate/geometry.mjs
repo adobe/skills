@@ -41,6 +41,45 @@ export function expected(entry, root, tokens) {
   return { want, source };
 }
 
+const pathTo = (box, id) => {
+  if (box.id === id) return [box];
+  for (const c of box.children ?? []) {
+    const p = pathTo(c, id);
+    if (p) return [box, ...p];
+  }
+  return null;
+};
+
+// Figma's row around a node: the node or its nearest ancestor whose parent sets 2+ same-size items side by side.
+// { n, itemW, gap, inner } (inner: the item's width the node does not fill, its padding), or null.
+export function kitRow(root, id) {
+  const path = root ? pathTo(root, id) : null;
+  if (!path) return null;
+  const node = path[path.length - 1];
+  for (let i = path.length - 1; i > 0; i -= 1) {
+    const item = path[i];
+    const row = (path[i - 1].children ?? []).filter((c) => Math.abs(c.y - item.y) <= 1 && Math.abs(c.w - item.w) <= 1).sort((a, b) => a.x - b.x);
+    if (row.length >= 2) return { n: row.length, itemW: item.w, gap: row[1].x - (row[0].x + row[0].w), inner: item.w - node.w };
+  }
+  return null;
+}
+
+// The page side of a row: how many matches of sel share the picked match's row.
+export function pageRow(items, sel, index = 0) {
+  const matches = items.filter((it) => it.sel === sel && !it.missing && !it.error && it.w);
+  const a = matches[index];
+  return a ? matches.filter((m) => Math.abs(m.y - a.y) <= 2).length : 0;
+}
+
+// A source that sets more items in a row than the kit draws (4 or 5 cards against a 3-up kit row) keeps the kit's
+// row width and gap: each item is the row width shared out, less the padding the node keeps inside its item.
+// Fewer items than the kit draws is not rescaled: a page that stacks a kit row still fails.
+export function rowWant(want, kit, pageN) {
+  if (!kit || !(pageN > kit.n)) return want;
+  const span = kit.n * kit.itemW + (kit.n - 1) * kit.gap;
+  return (span - (pageN - 1) * kit.gap) / pageN - kit.inner;
+}
+
 const padOf = (it, i) => Number(String(it.pad ?? '').split(' ')[i]);
 
 // The page side: one { id, value, why? } per entry, from measureInPage items (the section's own, then the
@@ -128,7 +167,8 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
       }
       const nodeBox = entry.node !== undefined ? findBox(rootBox, entry.node) : null;
       const image = Boolean(nodeBox && isImageBox(nodeBox));
-      planned.push({ entry, slot, base, want, source, image, sectionSel: selectorOf.get(slot), selector: derivedSelector(target, slot, 'geometry', entry) });
+      const row = entry.measure === 'width' && entry.node !== undefined ? kitRow(rootBox, entry.node) : null;
+      planned.push({ entry, slot, base, want, source, image, row, sectionSel: selectorOf.get(slot), selector: derivedSelector(target, slot, 'geometry', entry) });
     }
   }
 
@@ -146,7 +186,10 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
           const { items } = await page.evaluate(measureInPage, { sels, all: true });
           for (const sectionSel of new Set(at.map((p) => p.sectionSel))) {
             const own = at.filter((p) => p.sectionSel === sectionSel);
-            observed(own.map((p) => ({ ...p.entry, selector: p.selector, image: p.image })), items, sectionSel).forEach((o, i) => measured.set(own[i], o));
+            observed(own.map((p) => ({ ...p.entry, selector: p.selector, image: p.image })), items, sectionSel).forEach((o, i) => {
+              const p = own[i];
+              measured.set(p, p.row ? { ...o, pageN: pageRow(items, scopeSelector(sectionSel, p.selector), p.entry.index ?? 0) } : o);
+            });
           }
           const fixed = at.filter((p) => p.entry.fixedHeight);
           if (fixed.length) {
@@ -161,6 +204,11 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
   const results = planned.map((p) => {
     if (p.error) return { ...p.base, want: null, got: null, status: 'FAIL', detail: p.error };
     const o = measured.get(p);
+    const want = rowWant(p.want, p.row, o.pageN);
+    if (want !== p.want) {
+      const j = judge(p.entry, want, o.value, o.why, o.natural);
+      return { ...p.base, want: fmt(want), got: o.value, row: { figma: p.row.n, page: o.pageN }, ...j, detail: `${j.detail}; ${o.pageN} in a row, Figma draws ${p.row.n}` };
+    }
     return { ...p.base, want: p.want, got: o.value, ...(p.entry.fixedHeight ? { natural: o.natural ?? null } : {}), ...judge(p.entry, p.want, o.value, o.why, o.natural) };
   });
   const result = { pass: results.every((r) => r.status === 'PASS'), results };

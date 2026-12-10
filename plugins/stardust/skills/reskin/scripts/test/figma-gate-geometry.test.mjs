@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildBoxes, findBox } from '../figma-gate/boxes.mjs';
-import { expected, judge, observed, runGeometry } from '../figma-gate/geometry.mjs';
+import { expected, judge, kitRow, observed, pageRow, rowWant, runGeometry } from '../figma-gate/geometry.mjs';
 import { prepare } from '../figma-gate/prepare.mjs';
 import { stampsOf } from '../figma-gate/stamp.mjs';
 import { makeProject } from './fixtures/figma-gate/setup.mjs';
@@ -30,6 +30,22 @@ await check('expected: measures relative to the root box, from a node or a token
   assert.equal(expected({ measure: 'gapX', nodes: ['I1:7;5:3', 'I1:7;5:4'] }, root, {}).want, 80);
   assert.equal(expected({ measure: 'paddingTop', node: '1:7' }, root, {}).want, 80);
   assert.deepEqual(expected({ measure: 'paddingLeft', token: 'layout.containerPaddingMobile' }, root, { layout: { containerPaddingMobile: '24px' } }), { want: 24, source: 'token layout.containerPaddingMobile' });
+});
+
+await check('a source row of 4 or 5 cards shares out the kit row of 3; fewer or equal keeps the kit width', () => {
+  const card = (id, x) => ({ id, x, y: 100, w: 400, h: 300, children: [{ id: `${id}t`, x: x + 20, y: 120, w: 360, h: 40, children: [] }] });
+  const kit = { id: 'r', x: 0, y: 0, w: 1440, h: 600, children: [{ id: 'grid', x: 0, y: 100, w: 1280, h: 300, children: [card('a', 0), card('b', 440), card('c', 880)] }] };
+  assert.deepEqual(kitRow(kit, 'b'), { n: 3, itemW: 400, gap: 40, inner: 0 });
+  assert.deepEqual(kitRow(kit, 'bt'), { n: 3, itemW: 400, gap: 40, inner: 40 });
+  assert.equal(kitRow(kit, 'grid'), null);
+  assert.equal(rowWant(400, kitRow(kit, 'a'), 4), 290);
+  assert.equal(rowWant(360, kitRow(kit, 'at'), 5), 184);
+  assert.equal(rowWant(400, kitRow(kit, 'a'), 3), 400);
+  assert.equal(rowWant(400, kitRow(kit, 'a'), 1), 400, 'a page that stacks the row is not rescaled');
+  const S = '.cards';
+  const at = (y) => ({ sel: `${S} .card`, x: 0, y, w: 290, h: 300 });
+  assert.equal(pageRow([at(0), at(0), at(0), at(0), at(340), at(340)], `${S} .card`), 4);
+  assert.equal(pageRow([at(0), at(340)], `${S} .card`, 1), 1);
 });
 
 await check('judge: within tolerancePx passes, beyond fails with "got vs want (±tol)", null is unmeasurable', () => {
