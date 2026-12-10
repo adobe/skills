@@ -123,6 +123,8 @@ await check('all: a flat delivered nav fails parity (exit 1) and the ledger frag
       parity: () => ({ verdict: 'PASS', exit: 0, rows: [pass('pixel')] }),
       sanity: () => ({ verdict: 'PASS', exit: 0, hard: true, rows: [pass('overflow')] }),
       inherited: () => ({ verdict: 'PASS', exit: 0, rows: [pass('.plain.html')] }),
+      chrome: () => ({ verdict: 'PASS', exit: 0, hard: true, rows: [pass('header')] }),
+      coverage: () => ({ verdict: 'PASS', exit: 0, rows: [], lines: [] }),
       navDepth: () => nav,
     };
     const lines = [];
@@ -131,11 +133,11 @@ await check('all: a flat delivered nav fails parity (exit 1) and the ledger frag
   };
   const flat = await run('all-flat', navDepthRow({ source: sourceHeader(3), delivered: edsHeader([item('A')]) }));
   assert.equal(flat.code, 1);
-  assert.deepEqual([flat.s.ledgerFragment.parity, flat.s.ledgerFragment.chrome], ['FAIL 1/2', { navDepth: 'FAIL source 3 nav groups, delivered 0' }]);
+  assert.deepEqual([flat.s.ledgerFragment.parity, flat.s.ledgerFragment.chrome], ['FAIL 1/2', { verdict: 'PASS', hard: true, navDepth: 'FAIL source 3 nav groups, delivered 0' }]);
   assert.ok(flat.lines.some((l) => /^ {2}nav-depth @1440: source 3 nav groups, delivered 0 \(bar /.test(l)), flat.lines.join('\n'));
   const none = await run('all-none', navDepthRow({ source: sourceHeader(0) }));
   assert.equal(none.code, 0);
-  assert.deepEqual([none.s.ledgerFragment.parity, none.s.ledgerFragment.chrome], ['PASS', { navDepth: 'n/a: the source header has no nav groups' }]);
+  assert.deepEqual([none.s.ledgerFragment.parity, none.s.ledgerFragment.chrome], ['PASS', { verdict: 'PASS', hard: true, navDepth: 'n/a: the source header has no nav groups' }]);
 });
 
 rmSync(scratch, { recursive: true, force: true });
