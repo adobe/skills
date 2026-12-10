@@ -65,5 +65,3 @@ curl -u admin:admin -X POST \
 # Confirm it is running
 curl -u admin:admin "http://localhost:4502/var/workflow/instances.RUNNING.json"
 ```
-
-Monitor at: **Tools → Workflow → Instances** → filter by model or status.

@@ -68,7 +68,6 @@ This is limited — conditions support equality only, not comparisons. For thres
 The payload is the node that matches the launcher's `nodetype`. The `glob` is matched against that node's path, not the event path.
 
 - For property events (`eventType=16`), the event node is the parent of the property. If it isn't of `nodetype`, the launcher moves to the parent of the nearest `jcr:content` ancestor, repeating until a node matches `nodetype`; no match means no launch.
-- For `eventType=1` there is no walk-up: the added node itself must be of `nodetype`.
 
 | `nodetype` | Edit | Payload, and what `glob` must match |
 |---|---|---|
@@ -76,9 +75,7 @@ The payload is the node that matches the launcher's `nodetype`. The `glob` is ma
 | `cq:PageContent` | `<page>/jcr:content` | `<page>/jcr:content` |
 | `dam:Asset` | `<asset>/jcr:content/metadata` | `<asset>` |
 | `dam:AssetContent` | `<asset>/jcr:content` | `<asset>/jcr:content` |
-| `nt:file`, `eventType=1` | rendition `original` added | `<asset>/jcr:content/renditions/original` |
 
-- A `cq:Page` launcher whose glob ends in `/jcr:content` never fires.
 - A `dam:AssetContent` launcher doesn't fire on a `metadata` edit: the walk-up skips from `metadata` to the `dam:Asset`.
 - A `cq:PageContent` launcher does fire on a component edit, because AEM writes `cq:lastModified` on the page's `jcr:content`.
 
