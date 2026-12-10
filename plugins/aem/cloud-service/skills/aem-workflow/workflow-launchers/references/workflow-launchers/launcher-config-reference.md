@@ -8,23 +8,17 @@ A launcher node at `/conf/global/settings/workflow/launcher/config/<name>` must 
 
 ### `eventType` (Long, required)
 
-Bit-field combining one or more JCR event types:
+Exactly one of three values — the same ones the **Tools → Workflow → Launchers** wizard writes:
 
-| Value | Constant | Meaning |
+| Value | Launcher UI label | JCR events that fire it |
 |---|---|---|
-| `1` | `Event.NODE_ADDED` | A node was created |
-| `2` | `Event.NODE_MODIFIED` | Node properties or child nodes changed |
-| `4` | `Event.NODE_REMOVED` | A node was deleted |
-| `8` | `Event.PROPERTY_ADDED` | A property was added |
-| `16` | `Event.PROPERTY_CHANGED` | A property value changed |
-| `32` | `Event.PROPERTY_REMOVED` | A property was removed |
+| `1` | Created | `Event.NODE_ADDED` |
+| `16` | Modified | `Event.PROPERTY_ADDED`, `Event.PROPERTY_CHANGED`, `Event.PROPERTY_REMOVED` (the event node is the property's parent) |
+| `2` | Removed | `Event.NODE_REMOVED` |
 
-Combine with addition: `eventType="{Long}3"` listens for NODE_ADDED (1) + NODE_MODIFIED (2).
+The launcher matches the stored value exactly; it is **not** a bit field. `3`, `6`, `7`, `17` and the raw JCR constants `4` and `8` never fire.
 
-Most common values:
-- `1` — fire on creation only (upload)
-- `2` — fire on modification only (edit)
-- `3` — fire on both creation and modification
+To react to both creation and modification, deploy two launchers with the same `glob`, `nodetype` and `workflow` — one with `1`, one with `16`.
 
 ### `glob` (String, required)
 
@@ -137,7 +131,7 @@ Internal — do not set in custom launchers.
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
     jcr:primaryType="cq:WorkflowLauncher"
-    eventType="{Long}2"
+    eventType="{Long}16"
     glob="/content/my-site(/.*)?/jcr:content"
     nodetype="cq:PageContent"
     workflow="/var/workflow/models/my-review-workflow"

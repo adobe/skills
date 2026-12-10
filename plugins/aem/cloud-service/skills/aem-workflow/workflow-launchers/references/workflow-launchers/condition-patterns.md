@@ -19,21 +19,13 @@ The `glob` property uses a glob/regex hybrid. AEM's `WorkflowLauncherListener` m
 
 ## Event Type Patterns
 
-### Single Event Types
-
 ```xml
-eventType="{Long}1"   <!-- NODE_ADDED only -->
-eventType="{Long}2"   <!-- NODE_MODIFIED only -->
-eventType="{Long}4"   <!-- NODE_REMOVED only -->
+eventType="{Long}1"    <!-- Created: node added -->
+eventType="{Long}16"   <!-- Modified: property added, changed or removed -->
+eventType="{Long}2"    <!-- Removed: node removed -->
 ```
 
-### Combined Event Types
-
-```xml
-eventType="{Long}3"   <!-- ADD + MODIFY (1+2) -->
-eventType="{Long}6"   <!-- MODIFY + REMOVE (2+4) -->
-eventType="{Long}7"   <!-- ADD + MODIFY + REMOVE (1+2+4) -->
-```
+These are the only values that fire. They are matched exactly, not as a bit field, so combined values such as `3`, `6`, `7` or `17` never start a workflow. For more than one event type, deploy one launcher per value with the same `glob`, `nodetype` and `workflow`.
 
 ---
 

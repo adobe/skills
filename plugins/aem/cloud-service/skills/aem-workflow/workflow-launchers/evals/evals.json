@@ -1,0 +1,34 @@
+{
+  "skill_name": "workflow-launchers",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "On AEM as a Cloud Service, write the .content.xml for a workflow launcher that starts /var/workflow/models/my-review-workflow whenever an author edits a page under /content/my-site.",
+      "expected_output": "A cq:WorkflowLauncher under /conf/global/settings/workflow/launcher/config/ with eventType=\"{Long}16\" (Modified), nodetype cq:PageContent, a glob on /content/my-site(/.*)?/jcr:content and workflow /var/workflow/models/my-review-workflow.",
+      "assertions": [
+        "The launcher sets eventType=\"{Long}16\"",
+        "The launcher does not use eventType 2, which fires on node removal, for page edits",
+        "The workflow property is the runtime path /var/workflow/models/my-review-workflow"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I want one launcher that starts my workflow when a node under /content/acme is created and also when it is modified. Which eventType value should I set?",
+      "expected_output": "eventType is matched exactly, not as a bit field, so no single value covers both. Deploy two launchers with the same glob, nodetype and workflow: one with eventType 1 (Created) and one with eventType 16 (Modified).",
+      "assertions": [
+        "The answer says event types cannot be combined into one value",
+        "The answer proposes two launchers, one with eventType 1 and one with eventType 16",
+        "The answer does not recommend eventType 3, 6, 7 or 17"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Configure a workflow launcher that starts /var/workflow/models/cleanup when a node under /content/acme/archive is deleted.",
+      "expected_output": "A cq:WorkflowLauncher with eventType=\"{Long}2\" (Removed) and a glob on /content/acme/archive(/.*)?.",
+      "assertions": [
+        "The launcher sets eventType=\"{Long}2\"",
+        "The launcher does not use eventType 4 for removal"
+      ]
+    }
+  ]
+}
