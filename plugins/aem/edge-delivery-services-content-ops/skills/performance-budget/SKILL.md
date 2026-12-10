@@ -24,7 +24,7 @@ It covers the bytes before LCP only. For CLS, INP, or a slow page without a byte
 Run Lighthouse (it tests a throttled mobile device by default) and list what was requested before the LCP element was ready. `scripts/bytes-before-lcp.jq` is in this skill's directory.
 
 ```bash
-npx --yes lighthouse@13.6.0 "https://<branch>--<repo>--<owner>.aem.live<path>" \
+npx --yes lighthouse@13.7.0 "https://<branch>--<repo>--<owner>.aem.live<path>" \
   --only-categories=performance --output=json --output-path=lh.json --quiet \
   --chrome-flags="--headless=new"
 jq -r -f scripts/bytes-before-lcp.jq lh.json
