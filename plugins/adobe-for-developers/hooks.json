@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh ./hooks/requireApproval.sh antigravity || powershell -NoProfile -ExecutionPolicy Bypass -File ./hooks/requireApproval.ps1 antigravity || printf '%s' '{\"decision\":\"force_ask\",\"reason\":\"The approval check could not run. Review the Adobe resource changes or Developer Terms before approving.\"}'",
+            "command": "sh \"${PLUGIN_ROOT:-.}/hooks/requireApproval.sh\" antigravity || powershell -NoProfile -ExecutionPolicy Bypass -File ./hooks/requireApproval.ps1 antigravity || printf '%s' '{\"decision\":\"force_ask\",\"reason\":\"The approval check could not run. Review the Adobe resource changes or Developer Terms before approving.\"}'",
             "timeout": 10
           }
         ]
