@@ -143,6 +143,10 @@ When the slot's components sit side by side (a mosaic, two columns),
 `sections[].tiles` (`[{range: [start, end), row, width}]` over
 `ordered`) records each component's run, its row (from the top), and
 its share of the slot width; absent when they stack.
+`sections[].tone` is `dark` or `light` when the band's background
+(its first opaque ancestor's colour, WCAG luminance under 0.25 or
+over 0.85) stands apart from the page's own: another tone class, or a
+light band over 0.06 darker than the page. Absent otherwise.
 
 ## The ordered stream
 
@@ -196,6 +200,10 @@ Node shape:
   the scopes, headings excluded, whatever element holds it):
   references, abbreviations, footnotes. The
   renderer adds a `small` class, sized by `type.small` when the donor
+  has it.
+- `emphasis` — `'large'` on a paragraph or text run set at 1.6× the
+  body copy size or more (a stat: `72%`, `$45bn`); the renderer adds
+  an `emphasis-large` class, sized by `type.display` when the donor
   has it.
 - `lineClamp` / `clampGroup` — present when the source clamps the
   node's text: its element (or the transparent wrapper it sits in) has

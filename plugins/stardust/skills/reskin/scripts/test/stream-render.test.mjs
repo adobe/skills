@@ -425,6 +425,36 @@ check('tiles: each capture tile renders at its span in source order, a backdrop 
   assert.deepEqual(checkMapping({ pages: { t: { slots: { s01: { layout: 'tiles', width: 'wide' } } } } }, { models }), []);
   assert.match(checkMapping({ pages: { t: { slots: { s01: { layout: 'tiles cards' } } } } }).join('\n'), /tiles stands alone/);
 });
+check('defaults from the capture: tiles, then a side-by-side image as split, then stack; tone from the capture; mapping wins', () => {
+  const ordered = [
+    { kind: 'heading', level: 'h3', text: 'Results' }, { kind: 'paragraph', text: 'Q3' },
+    { kind: 'heading', level: 'h3', text: 'Pipeline' }, { kind: 'paragraph', text: '180' },
+  ];
+  const tiles = [{ range: [0, 2], row: 0, width: 0.5 }, { range: [2, 4], row: 0, width: 0.5 }];
+  const at = (sec, slot = {}) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered, ...sec }] }, tokens, mapping: { pages: { t: { slots: { s01: slot } } } }, now: 'x' });
+  assert.match(at({ tiles }).html, /<div class="tiles">/, 'capture tiles and no mapping layout → tiles');
+  assert.doesNotMatch(at({ tiles }, { layout: 'stack' }).html, /<div class="tiles">/, 'an explicit layout wins');
+  const img = { kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'left' };
+  const split = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: [img, { kind: 'paragraph', text: 'Copy' }], parts: [{ kind: 'media', range: [0, 2] }] }] }, tokens, mapping: { pages: { t: { slots: { s01: {} } } } }, now: 'x' }).html;
+  assert.match(split, /class="band layout-split/, 'an image beside its text → split');
+  assert.match(at({}).html, /class="band layout-stack/, 'otherwise stack');
+  assert.match(at({ tone: 'dark' }).html, /class="band [^"]*tone-dark/, 'captured tone with no mapping tone');
+  const light = at({ tone: 'dark' }, { tone: 'light' }).html;
+  assert.match(light, /class="band [^"]*tone-light/); assert.doesNotMatch(light, /class="band [^"]*tone-dark/);
+  const models = { t: { sections: [{ slot: 's01', ordered, tiles, tone: 'dark' }] } };
+  assert.ok(!checkMapping({ pages: { t: { slots: { s01: {} } } } }, { models }).some((e) => /use tiles/.test(e)), 'no layout is no contradiction: tiles is the default');
+  assert.match(checkMapping({ pages: { t: { slots: { s01: { layout: 'stack' } } } } }, { models }).join('\n'), /use tiles/);
+  assert.match(mappingWarnings({ pages: { t: { slots: { s01: { tone: 'light' } } } } }, { models }).join('\n'), /s01: tone "light", but the source's band is dark \(capture tone\)/);
+  assert.equal(mappingWarnings({ pages: { t: { slots: { s01: { tone: 'dark' } } } } }, { models }).length, 0);
+});
+check('a large stat (capture emphasis large) renders at display size', () => {
+  const { html } = one([{ kind: 'paragraph', text: '72%', emphasis: 'large' }, { kind: 'text', parentTag: 'span', text: '$45bn', emphasis: 'large' }, { kind: 'paragraph', text: 'body' }]);
+  assert.match(html, /<p class="lead emphasis-large">72%<\/p>/);
+  assert.match(html, /<p class="text emphasis-large">\$45bn<\/p>/);
+  assert.match(html, /<p class="lead">body<\/p>/);
+  assert.match(html, /\.site-main \.emphasis-large \{ font-size: 2\.5em; line-height: 1\.1; \}/);
+  assert.doesNotMatch(one([{ kind: 'paragraph', text: 'body' }]).html, /emphasis-large/, 'the rule only when used');
+});
 check('checkMapping: text set on an image must stay on it; the source measure and card row must fit', () => {
   const h = { kind: 'heading', level: 'h2', text: 'H' };
   const im = (backdrop) => ({ kind: 'image', currentSrc: 'https://x.test/b.jpg', alt: '', backdrop });
@@ -984,7 +1014,7 @@ check('--register CLI: state gets prototypePath + prototyped (written by stardus
   assert.equal(st.pages[0].status, 'prototyped');
   assert.equal(st._provenance.writtenBy, 'stardust:reskin');
   const rep = join(root, 'stardust', 'reskin', 'reports'); mkdirSync(rep, { recursive: true });
-  for (const f of ['content-gate', 'slot-coverage', 'donor-probe']) writeFileSync(join(rep, `login-${f}.md`), '**Overall: PASS**\n');
+  for (const f of ['content-gate', 'slot-coverage', 'donor-probe', 'parity-gate']) writeFileSync(join(rep, `login-${f}.md`), '**Overall: PASS**\n');
   const led = spawnSync(process.execPath, [LEDGER, 'record', 'login'], { cwd: root, encoding: 'utf8' });
   assert.equal(led.status, 0, led.stderr);
   const L = JSON.parse(readFileSync(join(root, 'stardust', 'reskin', 'ledger.json'), 'utf8'));

@@ -232,6 +232,14 @@ export function tileSpans(tiles) {
 export const tilesOk = (tiles, n) => Array.isArray(tiles) && tiles.length > 1
   && tiles.every((t, k) => Array.isArray(t.range) && t.range[0] < t.range[1] && t.range[1] <= n && (k === 0 || tiles[k - 1].range[1] <= t.range[0]));
 
+// A slot's layout when the mapping names none: the source's side-by-side components (capture tiles), else its image
+// beside its text (the first media part's image has a side), else a stack. The mapping always wins.
+export const defaultLayout = (s) => {
+  if (tilesOk(s?.tiles, s?.ordered?.length || 0)) return 'tiles';
+  const pair = (s?.parts || []).find((p) => p.kind === 'media')?.range;
+  return pair && s.ordered.slice(...pair).find((n) => n.kind === 'image')?.side ? 'split' : 'stack';
+};
+
 export function slotParts(childOf, media) {
   const spans = [];
   for (const [a, b] of [...media].filter(([x, y]) => x >= 0 && y >= x).sort((p, q) => p[0] - q[0])) {
@@ -416,7 +424,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   const aid = (n) => (n?.anchor ? ` id="${esc(n.anchor)}"` : '');
   const liHtml = (items, cls = 'list') => `<ul class="${cls}">${items.map((li) => `<li${aid(li)}>${li.children ? inlineHtml(li.children) : marked(li, esc(li.text))}</li>`).join('')}</ul>`;
   // A run of in-page anchor links (each item only a #id link) is the page's section nav.
-  let pageNav = false; let backTop = false; let smallPrint = false;
+  let pageNav = false; let backTop = false; let smallPrint = false; let emphasis = false;
   const anchorOnly = (li) => li.children?.length === 1 && li.children[0].kind === 'cta' && /^#./.test(li.children[0].href || '');
   // A "#top" link (bare, or the only content of its paragraph) is back to top.
   const topLink = (n) => (n.kind === 'cta' && n.href === '#top' ? n : n.kind === 'paragraph' && n.children?.length === 1 && n.children[0].kind === 'cta' && n.children[0].href === '#top' ? n.children[0] : null);
@@ -508,9 +516,11 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
         continue;
       }
       if (n.small) smallPrint = true;
+      if (n.emphasis === 'large' && (n.kind === 'paragraph' || n.kind === 'text')) emphasis = true;
+      const big = n.emphasis === 'large' ? ' emphasis-large' : '';
       switch (n.kind) {
         case 'heading': out.push(`<${n.level || 'h2'} class="heading">${esc(n.text)}</${n.level || 'h2'}>`); break;
-        case 'paragraph': out.push(`<p class="${n.children?.some((c) => c.kind === 'cta') ? 'aux' : 'lead'}${n.small ? ' small' : ''}">${n.children ? inlineHtml(n.children) : esc(n.text)}</p>`); break;
+        case 'paragraph': out.push(`<p class="${n.children?.some((c) => c.kind === 'cta') ? 'aux' : 'lead'}${n.small ? ' small' : ''}${big}">${n.children ? inlineHtml(n.children) : esc(n.text)}</p>`); break;
         case 'listItem': {
           const items = [n]; while (ordered[i + 1]?.kind === 'listItem') items.push(ordered[++i]);
           own(); const nav = items.length >= 2 && items.every(anchorOnly);
@@ -552,7 +562,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
             const id = `f${++uid}`; own(); out.push(`<div${aid(next)} class="field"><label${aid(n)} for="${id}">${labelHtml(n.text)}</label>${controlHtml(next, id)}</div>`); i++;
           } else if (n.parentTag === 'button' || n.inButton) out.push(`<div class="actions"><button class="${btnClass(ctx)}" type="submit">${esc(n.text)}</button></div>`);
           else if (isGlyphLeaf(n)) out.push(glyphHtml(n.text));
-          else out.push(`<p class="text">${marked(n, esc(n.text))}</p>`);
+          else out.push(`<p class="text${big}">${marked(n, esc(n.text))}</p>`);
           break;
         default: throw new Error(`unhandled stream node kind "${n.kind}" in ${slug} — extend stream-render, never drop content`);
       }
@@ -813,7 +823,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       if (b) warnings.push(`${sid}: behaviour "${b}" but the content model records none — ignored`);
       return false;
     }));
-    const layout = (m.layout || 'stack').split(/\s+/);
+    const layout = (m.layout || defaultLayout(s)).split(/\s+/);
     const ctx = { band: layout.includes('media-band'), split: layout.includes('split'), bandImage: null, buttons: 0 };
     // A split's data table and what follows it go full width below the image and its text (.split-below).
     const imgAt = s.ordered.findIndex((n) => n.kind === 'image');
@@ -866,7 +876,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     const head = s.ordered.find((n) => n.kind === 'heading');
     if (head && embedAfter.has(String(head.text || '').trim().toLowerCase())) inner += '\n        <div class="embed-placeholder" aria-hidden="true"></div>';
     if (layout.includes('overlay') && !has('--palette-overlay')) warnings.push(`${s.slot}: overlay but the donor has no palette.overlay — the scrim takes palette.darkBandBg`);
-    const tone = ['dark', 'light', 'accent'].includes(m.tone) ? m.tone : null;
+    const TONES = ['dark', 'light', 'accent'];
+    const tone = TONES.includes(m.tone) ? m.tone : m.tone === undefined && TONES.includes(s.tone) ? s.tone : null;
     if (m.tone && !tone) warnings.push(`${s.slot}: unknown tone "${m.tone}" (dark | light | accent) — ignored`);
     const role = ['display', 'h2', 'h3', 'h4'].includes(m.heading) ? m.heading : null;
     if (m.heading && !role) warnings.push(`${s.slot}: unknown heading "${m.heading}" (display | h2 | h3 | h4) — ignored`);
@@ -1037,7 +1048,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .back-to-top { text-align: right; }
   .site-main .back-to-top .link { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: ${v('--palette-link-hover-fg', accentText ? v('--palette-accent', 'inherit') : 'inherit')}; }
   .site-main .back-to-top .glyph { width: 20px; height: 20px; }` : ''}${smallPrint ? `
-  .site-main .small { font-size: ${v('--type-small-font-size', '0.75em')}; line-height: ${v('--type-small-line-height', '1.5')}; }` : ''}
+  .site-main .small { font-size: ${v('--type-small-font-size', '0.75em')}; line-height: ${v('--type-small-line-height', '1.5')}; }` : ''}${emphasis ? `
+  .site-main .emphasis-large { font-size: ${v('--type-display-font-size', '2.5em')}; line-height: 1.1; }` : ''}
   .site-main .media img { max-height: 360px; width: auto; }
   .site-main .icon { display: inline-block; height: 1.6em; width: auto; vertical-align: middle; margin-right: 0.5em; }
   .site-main .logos { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px 40px; margin: 0 0 16px; }
@@ -1298,8 +1310,8 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       }
       for (const k of ['width', 'tone', 'heading']) if (m[k] !== undefined && !one(m[k], S[k])) out.push(`${sat}.${k}: "${m[k]}" is not ${S[k].join(' | ')}`);
       // A split puts its image beside the text: only where the source does (capture's side; an older capture has none).
-      const parts = typeof m.layout === 'string' ? m.layout.split(/\s+/) : [];
       const sec = model?.sections?.find((x) => x.slot === id);
+      const parts = typeof m.layout === 'string' ? m.layout.split(/\s+/) : sec ? defaultLayout(sec).split(/\s+/) : [];
       const im = sec?.ordered?.find((n) => n.kind === 'image');
       const pair = sec?.parts?.find((p) => p.kind === 'media')?.range;
       const splitIm = pair ? sec.ordered.slice(...pair).find((n) => n.kind === 'image') : im;
@@ -1317,7 +1329,7 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       if (sec?.measure > 600 && m.width !== 'wide') out.push(`${sat}: the source's content spans ${sec.measure}px (capture measure), but width ${m.width ? `"${m.width}"` : '(default narrow)'} holds it to 550px — use width: wide`);
       // Components the source sets side by side (capture tiles): a stack piles them up; a card grid keeps them only when
       // its cards are those components.
-      if (tiles && !parts.includes('tiles') && (!m.layout || parts.every((l) => ['stack', 'grid-2'].includes(l)) || (parts.includes('cards') && findRepeat(sec.ordered)?.count !== tiles.length))) {
+      if (tiles && !parts.includes('tiles') && (parts.every((l) => ['stack', 'grid-2'].includes(l)) || (parts.includes('cards') && findRepeat(sec.ordered)?.count !== tiles.length))) {
         out.push(`${sat}: the source sets ${tiles.length} parts side by side in ${new Set(tiles.map((t) => t.row)).size} row(s) (capture tiles), but layout ${m.layout ? `"${m.layout}"` : '(none)'} ${parts.includes('cards') ? 'regroups them as other cards' : 'stacks them'} — use tiles`);
       }
       if (sec?.row > 1 && parts.includes('cards')) {
@@ -1379,6 +1391,8 @@ export function mappingWarnings(mapping, { models = {} } = {}) {
     }
     for (const sec of models[slug]?.sections || []) {
       const m = pm.slots[sec.slot];
+      const opposite = { dark: 'light', light: 'dark' };
+      if (isObj(m) && sec.tone && m.tone === opposite[sec.tone]) out.push(`pages.${slug}.slots.${sec.slot}: tone "${m.tone}", but the source's band is ${sec.tone} (capture tone) — the mapping wins; drop tone to follow the source`);
       if (!isObj(m) || (typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) continue;
       if (cardBelowCopy(sec.ordered)) out.push(`pages.${slug}.slots.${sec.slot}: a card? the source sets its last image above, not beside, a sub-heading and its text — a card, alone or in a set, is layout cards with the card set's module (the deployed block follows the module, not the layout)`);
     }

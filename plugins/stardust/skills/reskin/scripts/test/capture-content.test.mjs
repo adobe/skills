@@ -63,6 +63,31 @@ if (playwrightOk) {
     assert.equal(by('Near body size').small, undefined, 'a size within 10% of the body copy is body copy');
   });
 
+  await check('band tone: a dark band on a white page is dark, a pale band on a dark page is light, a band in the page colour has none', () => {
+    const body = (bg) => `<main><section style="background:${bg};color:#888"><h2>Dark band</h2><p>Copy in the dark band.</p></section><section style="background:#fafafa"><h2>Pale band</h2><p>Copy in the pale band.</p></section><section><h2>Page band</h2><p>Copy on the page colour.</p></section></main>`;
+    const r = capture('tone', page(body('#111')));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const tone = (m, h) => m.sections.find((s) => s.ordered.some((n) => n.text === h)).tone;
+    assert.equal(tone(r.model, 'Dark band'), 'dark');
+    assert.equal(tone(r.model, 'Pale band'), undefined, 'a near-white band on a white page is the page colour');
+    assert.equal(tone(r.model, 'Page band'), undefined);
+    const d = capture('tone-dark-page', page(body('#111')).replace('<body>', '<body style="background:#000">'));
+    assert.equal(tone(d.model, 'Pale band'), 'light');
+    assert.equal(tone(d.model, 'Page band'), undefined, 'a band in the page colour has no tone, even on a dark page');
+  });
+
+  await check('a large stat: copy at 1.6× the body size or more carries emphasis large; headings and body copy do not', () => {
+    const r = capture('emphasis', page('<main><section><h2>Results</h2><p>Body copy that runs long enough to be the page size.</p><p>More body copy here.</p><p style="font-size:64px">72%</p><div><span style="font-size:48px">$45bn</span></div><p style="font-size:20px">Near body</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered);
+    const by = (t) => nodes.find((n) => n.text === t);
+    assert.equal(by('72%').emphasis, 'large');
+    assert.equal(by('$45bn')?.emphasis, 'large');
+    assert.equal(by('More body copy here.').emphasis, undefined);
+    assert.equal(by('Near body').emphasis, undefined);
+    assert.equal(by('Results').emphasis, undefined, 'a heading is already large');
+  });
+
   await check('a script beside a single wrapper does not stop the descent into it: the wrapper\'s sections are the slots', () => {
     const r = capture('ld-beside-wrapper', page(`<main><div class="wrap">${SECTIONS}</div><script type="application/ld+json">${LD_PAGE}</script></main>`));
     assert.equal(r.status, 0, r.stdout + r.stderr);
