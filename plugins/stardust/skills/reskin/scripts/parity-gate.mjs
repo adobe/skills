@@ -127,7 +127,7 @@ export const compareArgs = (sourceSpec, spec, renderUrl, cmpFile) => [sourceSpec
 
 async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, sourceSpec, chromeParity }) {
   const spec = JSON.parse(readFileSync(specPath(o.dir, o.slug, w), 'utf8'));
-  if (spec.page?.rootFallback) return { verdict: 'NOT-RUN', detail: `content root "${o.main || spec._provenance?.main || 'main'}" not found on the source — measured ${spec.page.root}; pass --main` };
+  if (spec.page?.rootFallback) return { verdict: 'NOT-RUN', detail: `content root "${spec._provenance?.main || o.main || 'main'}" not found on the source — measured ${spec.page.root}; pass --main` };
   const cmpFile = join(work, `compare-${w}.json`);
   const cmpArgs = compareArgs(sourceSpec, specPath(o.dir, o.slug, w), renderUrl, cmpFile);
   const c = await run(cmpArgs);
@@ -149,6 +149,15 @@ async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, source
   return { verdict, findings, na: layout.na };
 }
 
+/** Why the cached source capture no longer matches the options (null when it does). A file source is served on a fresh port, so its URL is not compared. */
+export function staleCapture(o, prov, sourceUrl) {
+  if (!prov) return 'no capture';
+  if ((o.main || 'main') !== (prov.main || 'main')) return `content root changed (${prov.main || 'main'} → ${o.main || 'main'})`;
+  if ((o.locale || 'en-US') !== (prov.locale || 'en-US')) return `locale changed (${prov.locale || 'en-US'} → ${o.locale || 'en-US'})`;
+  if (isUrl(o.source) && prov.url !== sourceUrl) return `source changed (${prov.url} → ${sourceUrl})`;
+  return null;
+}
+
 export async function main(argv, { log = console.log, err = (m) => console.error(`[parity-gate] ${m}`) } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { log(HELP); return 0; }
   let o;
@@ -160,20 +169,24 @@ export async function main(argv, { log = console.log, err = (m) => console.error
   const renderTarget = o.rendered || join(o.dir, 'reskin', 'pages', `${o.slug}.html`);
   const work = reportDir(o.dir, o.slug, o.stage);
   mkdirSync(work, { recursive: true });
-  const report = (widths, verdict, sourceUrl, renderUrl) => {
+  const report = (widths, verdict, sourceUrl, renderUrl, quiet = false) => {
     const generated = new Date().toISOString();
     writeFileSync(join(work, 'parity-gate.md'), reportMd({ slug: o.slug, source: o.source, rendered: renderTarget, generated, widths, verdict }));
     writeFileSync(join(work, 'parity-gate.json'), `${JSON.stringify({ slug: o.slug, generated, source: o.source, sourceUrl, rendered: renderTarget, renderUrl, overall: verdict, widths }, null, 1)}\n`);
-    log(`parity-gate ${o.slug}: ${verdict} — ${join(work, 'parity-gate.md')}`);
+    if (!quiet) log(`parity-gate ${o.slug}: ${verdict} — ${join(work, 'parity-gate.md')}`);
   };
+  // Fail closed: a run that crashes or stops early never leaves an earlier PASS behind.
+  const notRun = (why, quiet = false) => report(Object.fromEntries(o.widths.map((w) => [w, { verdict: 'NOT-RUN', detail: why, findings: [], na: [] }])), 'NOT-RUN', null, null, quiet);
+  notRun('the gate did not finish', true);
 
   let src; let rnd;
   try {
     src = await serve(o.source, isUrl(o.source) ? null : dirname(resolve(o.source)));
     rnd = await serve(renderTarget, projectRoot);
-  } catch (e) { await src?.close(); err(e.message); return 1; }
+  } catch (e) { await src?.close(); notRun(String(e.message).split('\n')[0]); err(e.message); return 1; }
   try {
-    if (o.recapture || o.widths.some((w) => !existsSync(specPath(o.dir, o.slug, w)))) {
+    const provOf = (w) => { try { return JSON.parse(readFileSync(specPath(o.dir, o.slug, w), 'utf8'))._provenance || {}; } catch { return null; } };
+    if (o.recapture || o.widths.some((w) => staleCapture(o, provOf(w), src.url))) {
       const cap = await run([sourceSpec, ...captureArgs({ url: src.url, slug: o.slug, widths: o.widths, main: o.main, consent: o.consent, dismiss: o.dismiss, noDismiss: o.noDismiss, locale: o.locale, headed: o.headed, dir: o.dir })]);
       const v = exitToVerdict(cap.status);
       if (v) {
@@ -196,7 +209,7 @@ export async function main(argv, { log = console.log, err = (m) => console.error
     }
     if (verdict === 'PASS') return 0;
     return verdict === 'FAIL' ? 2 : 1;
-  } finally { await src.close(); await rnd.close(); }
+  } catch (e) { notRun(`error: ${String(e.message).split('\n')[0]}`); throw e; } finally { await src.close(); await rnd.close(); }
 }
 
 const invoked = (() => { try { return !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();

@@ -1,6 +1,6 @@
 // skills/reskin/scripts/parity/chrome.mjs — the parity gate's header/footer verdict over a chrome-parity --json
 // record. A reskin keeps the source's chrome items and its sticky/fixed behaviour; type, colour, size and icons are
-// the donor's, so only lost items (MISSING) and lost positioning block; invented items (EXTRA) are advisory —
+// the donor's, so only lost items (MISSING) and a lost fixed/sticky header block; invented items (EXTRA) are advisory —
 // icon-only links, collapsed mobile lists and donor aria labels read as EXTRA without being wrong. Pure.
 
 const CHECK = { MISSING: 'chrome-missing', EXTRA: 'chrome-extra' };
@@ -26,7 +26,9 @@ export function judgeChrome(record, { width } = {}) {
         out.push({ section, firstText: clip(f.text || f.msg), check: CHECK[f.kind], live: missing ? clip(f.text || f.msg) : '—', build: missing ? '—' : clip(f.text || f.msg), hint: HINT[f.kind], ...(missing ? { blocking: true } : { verdict: 'advisory', blocking: false }) });
       } else if (f.kind === 'REGION STYLE' && /^position\b/.test(f.msg)) {
         const m = f.msg.match(/^position\s+(\S+)\s+→\s+(\S+)/) || [];
-        out.push({ section, firstText: '', check: 'chrome-position', live: m[1] || '?', build: m[2] || '?', hint: `the source ${section} is ${m[1] || 'fixed/sticky'} — keep it ${m[1] || 'fixed/sticky'} in the build`, blocking: true });
+        const pinned = (v) => /^(fixed|sticky)$/.test(v || '');
+        const lost = pinned(m[1]) && !pinned(m[2]);
+        out.push({ section, firstText: '', check: 'chrome-position', live: m[1] || '?', build: m[2] || '?', hint: lost ? `the source ${section} is ${m[1]} — keep it ${m[1]} in the build` : `${section} positioning differs from the source — the donor's to choose`, ...(lost ? { blocking: true } : { verdict: 'advisory', blocking: false }) });
       }
     }
   }

@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { overallOf, reportMd, behavioursOf, parseArgs, reportDir, compareArgs } from '../parity-gate.mjs';
+import { overallOf, reportMd, behavioursOf, parseArgs, reportDir, compareArgs, staleCapture } from '../parity-gate.mjs';
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
@@ -25,6 +25,16 @@ await check('reportMd: an advisory finding is listed as advisory with its text a
 await check('compareArgs: --main names the source root; the render is always measured at its own main', () => {
   const args = compareArgs('ss.mjs', 'spec.json', 'http://x/p', 'cmp.json');
   assert.deepEqual(args, ['ss.mjs', 'compare', 'spec.json', 'http://x/p', '--json', 'cmp.json', '--main', 'main']);
+});
+
+await check('staleCapture: recapture when the content root, locale or source URL changed; a file source ignores its served URL', () => {
+  const prov = { url: 'https://example.com/a', main: 'main', locale: 'en-US' };
+  assert.equal(staleCapture({ source: 'https://example.com/a' }, prov, 'https://example.com/a'), null);
+  assert.match(staleCapture({ source: 'https://example.com/a' }, null, 'https://example.com/a'), /no capture/);
+  assert.match(staleCapture({ source: 'https://example.com/a', main: '#main' }, prov, 'https://example.com/a'), /content root/);
+  assert.match(staleCapture({ source: 'https://example.com/a', locale: 'de-DE' }, prov, 'https://example.com/a'), /locale/);
+  assert.match(staleCapture({ source: 'https://example.com/b' }, prov, 'https://example.com/b'), /source/);
+  assert.equal(staleCapture({ source: 'page.html' }, { ...prov, url: 'http://127.0.0.1:1/page.html' }, 'http://127.0.0.1:2/page.html'), null);
 });
 
 await check('overallOf: NOT-RUN beats PASS, FAIL beats NOT-RUN, nothing judged is NOT-RUN', () => {
@@ -91,6 +101,12 @@ if (playwrightOk) {
       const r = await gate(['home', '--source', join(FX, 'source.html'), '--rendered', join(FX, 'render-good.html'), '--widths', '1440']);
       assert.equal(r.code, 0, `${r.out}\n${md()}`);
       assert.match(md(), /\*\*Overall: PASS\*\*/);
+    });
+    await check('e2e: a rerun that cannot start leaves NOT-RUN, never the earlier PASS (exit 1)', async () => {
+      assert.match(md(), /\*\*Overall: PASS\*\*/, 'precondition: the previous run passed');
+      const r = await gate(['home', '--source', join(FX, 'source.html'), '--rendered', join(FX, 'no-such-render.html'), '--widths', '1440']);
+      assert.equal(r.code, 1, r.out);
+      assert.match(md(), /\*\*Overall: NOT-RUN\*\*/);
     });
     await check('e2e: a render with no <main> is NOT-RUN on the content root (exit 1)', async () => {
       const r = await gate(['home', '--source', join(FX, 'source.html'), '--rendered', join(FX, 'render-nomain.html'), '--widths', '1440']);

@@ -54,6 +54,18 @@ await check('layout: missing-section fails', () => {
   assert.equal(r.pass, false); assert.equal(only(r, 'missing-section').length, 1);
   assert.equal(only(r, 'missing-section')[0].firstText, 'Band 1');
 });
+await check('layout: images addressed by query (/_next/image?url=…) stay distinct; only width/format params are dropped', () => {
+  const r = judgeLayout(cmpOf({ width: 360, rows: [row(sec(0), sec(0))], missing: [img(0, { src: 'https://x/_next/image?url=%2Fa.jpg&w=640' })], extra: [img(0, { src: 'https://x/_next/image?url=%2Fb.jpg&w=640' })] }), { width: 360 });
+  assert.equal(only(r, 'missing-image').length, 1);
+  const ashx = judgeLayout(cmpOf({ width: 360, rows: [row(sec(0), sec(0))], missing: [img(0, { src: 'https://x/getimage.ashx?id=1' })], extra: [img(0, { src: 'https://x/getimage.ashx?id=2' })] }), { width: 360 });
+  assert.equal(only(ashx, 'missing-image').length, 1);
+});
+await check('layout: a text-less band painted by its own background image or gradient is not empty', () => {
+  for (const background of ['rgb(0, 0, 0) image(hero.jpg)', 'linear-gradient(red, blue)']) {
+    const r = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0)), row(sec(1, { h: 500, firstText: '', background }), null)] }), { width: 1440 });
+    assert.equal(only(r, 'missing-section').length, 1, background);
+  }
+});
 await check('layout: an unnamed source background image (empty src) counts as rendered when the band renders an image of similar size', () => {
   const hero = img(0, { tag: 'section', bg: true, src: '', w: 1440, h: 410 });
   const ok = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0))], missing: [hero], extra: [img(0, { w: 1440, h: 500, src: 'https://x/hero.jpg' })] }), { width: 1440 });

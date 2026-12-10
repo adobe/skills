@@ -604,7 +604,8 @@ fetches `.plain.html` without a browser.
 `parity-gate.mjs` holds the render to its **source page**: layout,
 readability and the header/footer items. Fonts, colours and spacing are
 the donor's and never judged. It captures the source once per width
-(replica `source-spec.mjs`, cached under `gates/<slug>/`) and compares the
+(replica `source-spec.mjs`, cached at `reskin/spec/<slug>-<w>.json`, captured
+again when `--source`, `--main` or `--locale` change) and compares the
 render locally, then runs `chrome-parity.mjs` on header and footer.
 
 ```bash
@@ -626,13 +627,13 @@ its own `<main>`. Writes `gates/<slug>/parity-gate.md`, which
 | `emphasis` | source text ≥ 1.6× body renders < 1.3× | display heading or `emphasis-large` |
 | `tone` | a band flips dark ↔ light | drop the mapping `tone` (the capture's applies) or set it |
 | `text-on-image` | text over an image below WCAG contrast | scrim, panel or move the text |
-| `chrome-missing`, `chrome-position` | a source header/footer item is lost; a fixed/sticky header is not | map the item; keep the positioning |
+| `chrome-missing`, `chrome-position` | a source header/footer item is lost; a fixed/sticky header is not (other position changes are advisory) | map the item; keep the positioning |
 
 `chrome-extra` (render text the source lacks) is **advisory**: listed,
 never blocking. Icon-only links and collapsed mobile lists read as extra
 without being wrong; drop a donor placeholder you find there anyway.
 
-- **n/a.** An empty band (spacer, anchor: no text, no node) is skipped on
+- **n/a.** An empty band (spacer, anchor: no text, no node, no background image) is skipped on
   either side; an image rendered from another rendition of the same asset
   is not missing, nor is an unnamed background image when the band renders
   an image at least a quarter of its area. A band shorter than 100px is not judged for height. A band
@@ -640,7 +641,8 @@ without being wrong; drop a donor placeholder you find there anyway.
   height `n/a`, and its height change is taken out of `page-height`.
 - **Fail closed.** A source root or render root not found, a failed
   compare, or an unreadable chrome record is NOT-RUN (exit 1), and the
-  ledger holds the page. Exit 3 is a bot wall: re-run with `--headed`.
+  ledger holds the page. A run that stops early leaves NOT-RUN, never an
+  earlier PASS. Exit 3 is a bot wall: re-run with `--headed`.
 - **Exits.** 0 PASS, 2 FAIL (fix the first row first), 1 NOT-RUN, 3 blocked.
 
 ## Five fix iterations per gate family, then residuals

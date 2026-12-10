@@ -58,10 +58,12 @@ export function bodySize(nodes) {
 }
 
 const key = (t) => clip(t, 24).toLowerCase();
-/** One image asset across renditions: the path up to an AEM /jcr:content rendition, query and hash dropped. */
+const SIZE_PARAMS = /^(w|h|width|height|wid|hei|q|quality|fmt|format|dpr|fit|crop|auto|scale|size|resize)$/i;
+/** One image asset across renditions: the path up to an AEM /jcr:content rendition; width/format params dropped, any other query kept. */
 export function assetKey(src) {
-  const u = String(src || '').split(/[?#]/)[0];
-  return (u.split('/jcr:content/')[0] || u).toLowerCase();
+  const [u, q = ''] = String(src || '').split('#')[0].split('?');
+  const keep = q.split('&').filter((kv) => kv && !SIZE_PARAMS.test(kv.split('=')[0])).sort().join('&');
+  return `${u.split('/jcr:content/')[0] || u}${keep ? `?${keep}` : ''}`.toLowerCase();
 }
 function behaviourOf(behaviours, ...texts) {
   if (!behaviours) return [];
@@ -87,7 +89,7 @@ export function judgeLayout(cmp, { width = cmp.width, behaviours } = {}) {
   const buildAll = [...pairs.map((p) => p.build), ...(cmp.extra || [])];
   const inMain = (n) => !n.region || n.region === 'main';
   const liveBody = bodySize(liveAll.filter(inMain)); const buildBody = bodySize(buildAll.filter(inMain));
-  const empty = (band, nodes) => !String(band.firstText || '').trim() && !nodes.some((n) => n?.section === band.i);
+  const empty = (band, nodes) => !String(band.firstText || '').trim() && !/image\(|gradient/i.test(band.background || '') && !nodes.some((n) => n?.section === band.i);
   const renderedAssets = new Set(buildAll.filter((n) => n?.kind === 'image' && n.src).map((n) => assetKey(n.src)));
   let naDh = 0; let lastB = -1;
 

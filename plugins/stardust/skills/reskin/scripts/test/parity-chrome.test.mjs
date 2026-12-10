@@ -9,6 +9,15 @@ let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
 const rec = (name, findings, extra = {}) => ({ regions: [{ name, findings, ...extra }] });
 
+await check('position blocks only when a fixed/sticky source header is not kept; any other change is advisory', () => {
+  const pos = (msg) => judgeChrome(rec('header', [{ kind: 'REGION STYLE', msg }]), { width: 1440 })[0];
+  assert.equal(pos('position sticky → static').blocking, true);
+  assert.equal(pos('position fixed → relative').blocking, true);
+  assert.equal(pos('position relative → static').blocking, false);
+  assert.equal(pos('position relative → static').verdict, 'advisory');
+  assert.equal(pos('position static → sticky').blocking, false);
+  assert.equal(pos('position sticky → fixed').blocking, false);
+});
 await check('EXTRA build text with no source is an advisory chrome-extra, not blocking (calibration: icon labels, collapsed mobile lists)', () => {
   const f = judgeChrome(rec('header', [{ kind: 'EXTRA', text: 'Search Search Close', msg: 'build <button> "Search Search Close" has no live source' }]), { width: 1440 });
   assert.equal(f.length, 1);
