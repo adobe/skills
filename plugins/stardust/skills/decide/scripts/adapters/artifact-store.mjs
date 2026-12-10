@@ -14,6 +14,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 const DEFAULT_STARDUST_DIRECTORY = 'stardust';
 const DEFAULT_WRITTEN_BY = 'stardust:decide';
 const WORK_KEY_PREFIX = 'work/';
+
+const HTTP_NOT_FOUND = 404;
 const DEFAULT_HTTP_TIMEOUT_MS = 15000;
 const DEFAULT_HTTP_RETRIES = 3;
 const DEFAULT_HTTP_BACKOFF_MS = 500;
@@ -432,7 +434,7 @@ export class HttpArtifactStore {
       headers: this.buildHeaders(),
     }));
     await drainResponse(response);
-    if (response && response.status === 404) {
+    if (response && response.status === HTTP_NOT_FOUND) {
       return false;
     }
     if (response && response.ok) {
@@ -446,7 +448,7 @@ export class HttpArtifactStore {
       method: 'GET',
       headers: this.buildHeaders(),
     }));
-    if (response && response.status === 404) {
+    if (response && response.status === HTTP_NOT_FOUND) {
       await drainResponse(response);
       return undefined;
     }
@@ -462,7 +464,7 @@ export class HttpArtifactStore {
       method: 'GET',
       headers: this.buildHeaders(),
     }));
-    if (response && response.status === 404) {
+    if (response && response.status === HTTP_NOT_FOUND) {
       await drainResponse(response);
       return undefined;
     }

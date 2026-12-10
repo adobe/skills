@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { probeRuntime } from '../adapters/runtime-probe.mjs';
+import { checkLivePages } from '../adapters/live-page-checker.mjs';
 
-describe('runtime-probe', () => {
+describe('LivePageChecker', () => {
   it('returns explicit unknown status with reason when live mode is disabled', async () => {
     const pages = [{ slug: 'home', url: 'https://example.com/', html: '<main><p>Hi</p></main>' }];
 
-    const result = await probeRuntime({ pages, live: false });
+    const result = await checkLivePages({ pages, live: false });
 
     assert.equal(result.status, 'unknown');
     assert.match(result.reason, /offline/i);
@@ -49,7 +49,7 @@ describe('runtime-probe', () => {
       gotoLive: async () => {},
     };
 
-    const result = await probeRuntime({
+    const result = await checkLivePages({
       pages,
       live: true,
       fetch: fakeFetch,
@@ -65,7 +65,7 @@ describe('runtime-probe', () => {
     assert.equal(saved.some((s) => s.relPath === 'server-html/shop.html'), true);
   });
 
-  it('records unknown with reason per failing probe without aborting the run', async () => {
+  it('records unknown with reason per failing check without aborting the run', async () => {
     const pages = [{ slug: 'events', url: 'https://example.com/events', html: '<main><h1>Events</h1></main>' }];
     const failingFetch = async () => {
       throw new Error('network unreachable');
@@ -74,7 +74,7 @@ describe('runtime-probe', () => {
       throw new Error('playwright missing');
     };
 
-    const result = await probeRuntime({
+    const result = await checkLivePages({
       pages,
       live: true,
       fetch: failingFetch,
@@ -92,7 +92,7 @@ describe('runtime-probe', () => {
     const capturedCalls = [];
     const pages = [{ slug: 'home', url: 'https://example.org/', html: '<main><p>Hi</p></main>' }];
 
-    await probeRuntime({
+    await checkLivePages({
       pages,
       live: true,
       fetch: async (url, init) => {

@@ -78,11 +78,16 @@ const VALUE_FLAGS = new Set([
 const REPEATABLE_VALUE_FLAGS = new Set(['--host-rewrite']);
 
 const BOOLEAN_FLAGS = new Set(['--live', '--dry-run', '--write', '--help', '-h']);
+const EXIT_CODES = Object.freeze({
+  OK: 0,
+  ERROR: 1,
+  USAGE: 2,
+});
 
 class CliUsageError extends Error {
   constructor(message) {
     super(message);
-    this.exitCode = 2;
+    this.exitCode = EXIT_CODES.USAGE;
   }
 }
 
@@ -174,16 +179,16 @@ async function resolveProfile(flags) {
 }
 
 async function handleFacts(flags, io) {
-  const [store, { UnitExtractor }, { RuntimeProbe }] = await Promise.all([
+  const [store, { UnitExtractor }, { LivePageChecker }] = await Promise.all([
     buildStoreFromFlags(flags),
     import('./core/unit-extractor.mjs'),
-    import('./adapters/runtime-probe.mjs'),
+    import('./adapters/live-page-checker.mjs'),
   ]);
   const capture = await store.readCapture();
   const extractor = new UnitExtractor();
   const baseFacts = extractor.extractSiteFacts(capture);
   const maxPages = flags['max-pages'] !== undefined ? Number.parseInt(flags['max-pages'], 10) : undefined;
-  const runtimeResult = await new RuntimeProbe().probe({
+  const runtimeResult = await new LivePageChecker().check({
     pages: capture.pages,
     units: baseFacts.units,
     live: Boolean(flags.live),
@@ -202,7 +207,7 @@ async function handleFacts(flags, io) {
   io.stdout.write(
     `facts: ${facts.pages.length} page(s), ${facts.units.length} unit(s), ${facts.relationalLinks.length} link(s), runtime=${facts.runtime.status} -> ${outputKey}\n`,
   );
-  return 0;
+  return EXIT_CODES.OK;
 }
 
 async function handleMeasure(flags, io) {
@@ -221,14 +226,14 @@ async function handleMeasure(flags, io) {
   const measured = new GroupMeasurer().measure(facts, groups);
   if (!measured.valid) {
     io.stderr.write(`decide measure: claim verification failed:\n- ${measured.errors.join('\n- ')}\n`);
-    return 1;
+    return EXIT_CODES.ERROR;
   }
   const outputKey = await store.writeJson('measures.json', { candidates: measured.candidates }, {
     stage: 'measure',
     readArtifacts: ['stardust/decide/facts.json', 'stardust/decide/groups.json'],
   });
   io.stdout.write(`measure: ${measured.candidates.length} candidate(s) measured -> ${outputKey}\n`);
-  return 0;
+  return EXIT_CODES.OK;
 }
 
 async function handleRecord(flags, io) {
@@ -266,7 +271,7 @@ async function handleRecord(flags, io) {
     for (const error of validation.errors) {
       io.stderr.write(`- [${error.code}] ${error.candidateId}: ${error.message} (${error.fixHint})\n`);
     }
-    return 1;
+    return EXIT_CODES.ERROR;
   }
 
   const recorded = await recorder.recordAll({
@@ -295,7 +300,7 @@ async function handleRecord(flags, io) {
   io.stdout.write(
     `record (${profile.name}): ${recorded.decisions.candidates.length} decision(s), ${recorded.manifest.schemas.length} schema(s), ${recorded.manifest.documents.length} document(s) -> ${outputKey}\n`,
   );
-  return 0;
+  return EXIT_CODES.OK;
 }
 
 async function handleCheck(flags, io) {
@@ -347,7 +352,7 @@ async function handleCheck(flags, io) {
   io.stdout.write(
     `check: valid=${selfChecks.validation.allValid} parity=${(selfChecks.valueParity.parityRate * 100).toFixed(1)}% flags=${selfChecks.flags.total} -> ${outputKey}\n`,
   );
-  return 0;
+  return EXIT_CODES.OK;
 }
 
 async function handlePublish(flags, io) {
@@ -434,7 +439,7 @@ async function handlePublish(flags, io) {
       });
     }
     io.stdout.write(`${JSON.stringify(result, undefined, 2)}\n`);
-    return result.failedCount > 0 ? 1 : 0;
+    return result.failedCount > 0 ? EXIT_CODES.ERROR : EXIT_CODES.OK;
   } catch (error) {
     if (error instanceof TokenExpiredError) {
       io.stderr.write(`decide publish: ${error.message}\n`);
@@ -457,7 +462,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     const parsed = parseCliArgs(argv);
     if (parsed.help) {
       io.stdout.write(parsed.command ? SUBCOMMAND_HELP[parsed.command] : USAGE);
-      return 0;
+      return EXIT_CODES.OK;
     }
     const handler = COMMAND_HANDLERS[parsed.command];
     if (!handler) {
@@ -470,7 +475,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
       return error.exitCode;
     }
     io.stderr.write(`decide: ${error.message}\n`);
-    return 1;
+    return EXIT_CODES.ERROR;
   }
 }
 

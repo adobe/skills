@@ -10,6 +10,24 @@ export { TokenExpiredError };
 
 const DEFAULT_ADMIN_BASE = 'https://admin.da.live';
 const DEFAULT_CONTENT_BASE = 'https://content.da.live';
+const EDITOR_PATH_KEY = 'editor.path';
+
+const PUBLISH_MODES = Object.freeze({
+  DRY_RUN: 'dry-run',
+  WRITE: 'write',
+});
+const UPLOAD_KINDS = Object.freeze({
+  ASSET: 'asset',
+  SCHEMA: 'schema',
+  DOCUMENT: 'document',
+});
+const ASSET_UPLOAD_STATUS = Object.freeze({
+  CACHED: 'cached',
+  SKIPPED_UPLOADER_MISSING: 'skipped-uploader-missing',
+  SKIPPED_UNSUPPORTED: 'skipped-unsupported',
+  SKIPPED_UPLOAD_ERROR: 'skipped-upload-error',
+});
+
 const HTTP_OK = 200;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_NOT_FOUND = 404;
@@ -60,7 +78,7 @@ export class DaConfigMerger {
         total: 1,
         offset: 0,
         limit: 1,
-        data: [{ key: 'editor.path', value: targetEntry }],
+        data: [{ key: EDITOR_PATH_KEY, value: targetEntry }],
       };
     }
 
@@ -69,11 +87,11 @@ export class DaConfigMerger {
       const targetSheet = cloned[sheetName] || { total: 0, offset: 0, limit: 0, data: [] };
       const rows = Array.isArray(targetSheet.data) ? [...targetSheet.data] : [];
       const alreadyPresent = rows.some(
-        (row) => String(row?.key || '').trim() === 'editor.path'
+        (row) => String(row?.key || '').trim() === EDITOR_PATH_KEY
           && String(row?.value || '').includes(targetPrefix),
       );
       if (!alreadyPresent) {
-        rows.push({ key: 'editor.path', value: targetEntry });
+        rows.push({ key: EDITOR_PATH_KEY, value: targetEntry });
       }
       cloned[sheetName] = {
         ...targetSheet,
@@ -90,11 +108,11 @@ export class DaConfigMerger {
 
     const rows = Array.isArray(cloned.data) ? [...cloned.data] : [];
     const alreadyPresent = rows.some(
-      (row) => String(row?.key || '').trim() === 'editor.path'
+      (row) => String(row?.key || '').trim() === EDITOR_PATH_KEY
         && String(row?.value || '').includes(targetPrefix),
     );
     if (!alreadyPresent) {
-      rows.push({ key: 'editor.path', value: targetEntry });
+      rows.push({ key: EDITOR_PATH_KEY, value: targetEntry });
     }
     return {
       ...cloned,
@@ -173,11 +191,11 @@ export class DaMediaUploadAdapter {
       for (const asset of assets) {
         failedBySource.set(asset.sourceUrl, 'deploy/scripts/da-media-upload.mjs not found');
         entries.push({
-          kind: 'asset',
+          kind: UPLOAD_KINDS.ASSET,
           sourceUrl: asset.sourceUrl,
           targetPath: asset.targetPath,
           ok: false,
-          status: 'skipped-uploader-missing',
+          status: ASSET_UPLOAD_STATUS.SKIPPED_UPLOADER_MISSING,
           error: 'deploy/scripts/da-media-upload.mjs not found',
         });
       }
@@ -226,7 +244,7 @@ export class DaMediaUploadAdapter {
       if (lineOutcome?.kind === 'OK' && lineOutcome.url) {
         uploadedUrlBySource.set(asset.sourceUrl, lineOutcome.url);
         entries.push({
-          kind: 'asset',
+          kind: UPLOAD_KINDS.ASSET,
           sourceUrl: asset.sourceUrl,
           targetPath: asset.targetPath,
           contentUrl: lineOutcome.url,
@@ -236,22 +254,24 @@ export class DaMediaUploadAdapter {
       } else if (cachedEntry?.url) {
         uploadedUrlBySource.set(asset.sourceUrl, cachedEntry.url);
         entries.push({
-          kind: 'asset',
+          kind: UPLOAD_KINDS.ASSET,
           sourceUrl: asset.sourceUrl,
           targetPath: asset.targetPath,
           contentUrl: cachedEntry.url,
           ok: true,
-          status: 'cached',
+          status: ASSET_UPLOAD_STATUS.CACHED,
         });
       } else {
         const reason = lineOutcome?.detail || `media upload failed (exit ${result.status ?? 1})`;
         failedBySource.set(asset.sourceUrl, reason);
         entries.push({
-          kind: 'asset',
+          kind: UPLOAD_KINDS.ASSET,
           sourceUrl: asset.sourceUrl,
           targetPath: asset.targetPath,
           ok: false,
-          status: lineOutcome?.kind === 'SKIP' ? 'skipped-unsupported' : 'skipped-upload-error',
+          status: lineOutcome?.kind === 'SKIP'
+            ? ASSET_UPLOAD_STATUS.SKIPPED_UNSUPPORTED
+            : ASSET_UPLOAD_STATUS.SKIPPED_UPLOAD_ERROR,
           error: reason,
         });
       }
@@ -401,7 +421,7 @@ export class DaSourcePublisher {
           uploadedUrlBySource.set(asset.sourceUrl, contentUrl);
         }
         return {
-          kind: 'asset',
+          kind: UPLOAD_KINDS.ASSET,
           sourceUrl: asset.sourceUrl,
           targetPath: asset.targetPath,
           ...(contentUrl !== undefined ? { contentUrl } : {}),
@@ -461,7 +481,7 @@ export class DaSourcePublisher {
         ok: false,
         status: getResponse.status,
         url: configUrl,
-        key: 'editor.path',
+        key: EDITOR_PATH_KEY,
         value: targetEntry,
       };
     } else {
@@ -487,7 +507,7 @@ export class DaSourcePublisher {
       ok: Boolean(postResponse?.ok),
       status: postResponse?.status ?? 0,
       url: configUrl,
-      key: 'editor.path',
+      key: EDITOR_PATH_KEY,
       value: targetEntry,
     };
   }
@@ -504,7 +524,7 @@ export class DaSourcePublisher {
     const configPlan = editorPathEntry !== undefined
       ? {
         url: this.buildConfigUrl(org, repo),
-        key: 'editor.path',
+        key: EDITOR_PATH_KEY,
         value: editorPathEntry,
       }
       : undefined;
@@ -517,20 +537,20 @@ export class DaSourcePublisher {
             ? this.buildContentUrl(org, repo, asset.targetPath)
             : undefined;
           return {
-            kind: 'asset',
+            kind: UPLOAD_KINDS.ASSET,
             sourceUrl: asset.sourceUrl,
             targetPath: asset.targetPath,
             ...(contentUrl !== undefined ? { contentUrl } : {}),
           };
         })),
       ...(plan.schemas || []).map((schema) => ({
-        kind: 'schema',
+        kind: UPLOAD_KINDS.SCHEMA,
         schemaName: schema.schemaName,
         sourcePath: schema.sourcePath,
         targetPath: schema.targetPath,
       })),
       ...(plan.documents || []).map((documentEntry) => ({
-        kind: 'document',
+        kind: UPLOAD_KINDS.DOCUMENT,
         schemaName: documentEntry.schemaName,
         sourcePath: documentEntry.sourcePath,
         targetPath: documentEntry.targetPath,
@@ -539,7 +559,7 @@ export class DaSourcePublisher {
 
     if (!write) {
       return {
-        mode: 'dry-run',
+        mode: PUBLISH_MODES.DRY_RUN,
         uploads: plannedUploads,
         unresolvedAssets: plan.unresolvedAssets || [],
         configUpdate: configPlan,
@@ -564,7 +584,7 @@ export class DaSourcePublisher {
         failedCount += 1;
       }
       uploads.push({
-        kind: 'schema',
+        kind: UPLOAD_KINDS.SCHEMA,
         schemaName: schema.schemaName,
         sourcePath: schema.sourcePath,
         targetPath: schema.targetPath,
@@ -587,7 +607,7 @@ export class DaSourcePublisher {
         failedCount += 1;
       }
       uploads.push({
-        kind: 'document',
+        kind: UPLOAD_KINDS.DOCUMENT,
         schemaName: documentEntry.schemaName,
         sourcePath: documentEntry.sourcePath,
         targetPath: documentEntry.targetPath,
@@ -602,7 +622,7 @@ export class DaSourcePublisher {
     }
 
     return {
-      mode: 'write',
+      mode: PUBLISH_MODES.WRITE,
       uploads,
       unresolvedAssets: plan.unresolvedAssets || [],
       configUpdate,

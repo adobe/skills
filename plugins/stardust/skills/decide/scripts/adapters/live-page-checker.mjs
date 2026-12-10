@@ -4,8 +4,15 @@ import { parseHtml, textContent } from '../core/html-parser.mjs';
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 const DEFAULT_FETCH_TIMEOUT_MS = 15000;
 const BROWSER_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
+
 const MIN_COMPARED_WORD_LENGTH = 4;
 const MAX_CLIENT_ONLY_SAMPLE = 20;
+
+const CHECK_STATUS = Object.freeze({
+  OK: 'ok',
+  PARTIAL: 'partial',
+  UNKNOWN: 'unknown',
+});
 
 async function defaultLoadBrowser() {
   const contracts = await loadStardustContracts(import.meta.url);
@@ -21,7 +28,7 @@ function tokenizeWords(text) {
   );
 }
 
-export class RuntimeProbe {
+export class LivePageChecker {
   constructor({
     fetch = globalThis.fetch,
     loadBrowser = defaultLoadBrowser,
@@ -57,7 +64,7 @@ export class RuntimeProbe {
     };
   }
 
-  async probeServerHtml(page, writeWorkFile) {
+  async checkServerHtml(page, writeWorkFile) {
     try {
       const response = await this.fetch(page.url, {
         headers: {
@@ -68,7 +75,7 @@ export class RuntimeProbe {
       });
       if (!response || !response.ok) {
         return {
-          status: 'unknown',
+          status: CHECK_STATUS.UNKNOWN,
           reason: `HTTP ${response?.status ?? 'error'} while fetching server HTML`,
         };
       }
@@ -79,14 +86,14 @@ export class RuntimeProbe {
       }
       const diff = this.compareServerAndCapturedHtml(html, page.html || '');
       return {
-        status: 'ok',
+        status: CHECK_STATUS.OK,
         httpStatus: response.status,
         workPath,
         ...diff,
       };
     } catch (error) {
       return {
-        status: 'unknown',
+        status: CHECK_STATUS.UNKNOWN,
         reason: `server HTML fetch failed: ${error.message}`,
       };
     }
@@ -141,10 +148,10 @@ export class RuntimeProbe {
     return crops;
   }
 
-  async probe({ pages = [], units = [], live = false, maxPages, writeWorkFile } = {}) {
+  async check({ pages = [], units = [], live = false, maxPages, writeWorkFile } = {}) {
     if (!live) {
       return {
-        status: 'unknown',
+        status: CHECK_STATUS.UNKNOWN,
         reason: 'offline mode (--live not set)',
         pages: {},
       };
@@ -171,14 +178,14 @@ export class RuntimeProbe {
 
     try {
       for (const page of targetPages) {
-        const serverHtml = await this.probeServerHtml(page, writeWorkFile);
+        const serverHtml = await this.checkServerHtml(page, writeWorkFile);
         let twoRead;
         let crops = {};
 
         if (!browser || !browserModule) {
           twoRead = {
-            status: 'unknown',
-            reason: `browser probe unavailable: ${browserLoadError || 'unknown error'}`,
+            status: CHECK_STATUS.UNKNOWN,
+            reason: `browser check unavailable: ${browserLoadError || 'unknown error'}`,
           };
         } else {
           let context;
@@ -193,15 +200,15 @@ export class RuntimeProbe {
             const pageUnits = units.filter((unit) => unit.pageSlug === page.slug);
             crops = await this.capturePageCrops(livePage, pageUnits, writeWorkFile);
             twoRead = {
-              status: 'ok',
+              status: CHECK_STATUS.OK,
               changedBetweenReads: firstRead.text !== secondRead.text,
               iframes: [...new Set([...firstRead.iframes, ...secondRead.iframes])],
               dataRequests: [...new Set([...firstRead.dataRequests, ...secondRead.dataRequests])],
             };
           } catch (error) {
             twoRead = {
-              status: 'unknown',
-              reason: `two-read probe failed: ${error.message}`,
+              status: CHECK_STATUS.UNKNOWN,
+              reason: `two-read check failed: ${error.message}`,
             };
           } finally {
             if (context) {
@@ -219,17 +226,17 @@ export class RuntimeProbe {
     }
 
     const allSucceeded = Object.values(pageResults).every(
-      (entry) => entry.serverHtml.status === 'ok' && entry.twoRead.status === 'ok',
+      (entry) => entry.serverHtml.status === CHECK_STATUS.OK && entry.twoRead.status === CHECK_STATUS.OK,
     );
     return {
-      status: allSucceeded ? 'ok' : 'partial',
-      reason: allSucceeded ? undefined : 'one or more probes returned unknown',
+      status: allSucceeded ? CHECK_STATUS.OK : CHECK_STATUS.PARTIAL,
+      reason: allSucceeded ? undefined : 'one or more checks returned unknown',
       pages: pageResults,
     };
   }
 }
 
-export async function probeRuntime({
+export async function checkLivePages({
   pages = [],
   units = [],
   live = false,
@@ -238,6 +245,6 @@ export async function probeRuntime({
   loadBrowser = defaultLoadBrowser,
   writeWorkFile,
 } = {}) {
-  const runtimeProbe = new RuntimeProbe({ fetch, loadBrowser });
-  return runtimeProbe.probe({ pages, units, live, maxPages, writeWorkFile });
+  const checker = new LivePageChecker({ fetch, loadBrowser });
+  return checker.check({ pages, units, live, maxPages, writeWorkFile });
 }

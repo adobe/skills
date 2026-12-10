@@ -4,6 +4,11 @@ import { formatSdkError, loadDaScSdk } from './da-schema-validator.mjs';
 import { PrefixedDaLayout } from './storage-layout.mjs';
 
 const CONTENT_DA_LIVE_ORIGIN = 'https://content.da.live/';
+const SKIP_KINDS = Object.freeze({
+  SCHEMA: 'schema',
+  DOCUMENT: 'document',
+});
+
 const HTML_TAG_PATTERN = /<\/?[a-z][^>]*>/i;
 const BLOCK_CONTAINER_TAGS = new Set(['div', 'section', 'article', 'ul', 'ol', 'dl', 'main', 'body']);
 const LEAF_BLOCK_TAGS = new Set(['p', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote', 'dt', 'dd']);
@@ -438,7 +443,7 @@ export class Helix5Serializer {
       const sourcePath = schemaEntry.path || `stardust/decide/schemas/${schemaEntry.schemaName}.json`;
       if (schemaEntry.valid !== true) {
         skipped.push({
-          kind: 'schema',
+          kind: SKIP_KINDS.SCHEMA,
           schemaName: schemaEntry.schemaName,
           sourcePath,
           reason: `schema invalid: ${(schemaEntry.errors || []).join(', ') || 'failed validation'}`,
@@ -448,7 +453,7 @@ export class Helix5Serializer {
       const schema = schemasByType.get(schemaEntry.schemaName);
       if (schema === undefined) {
         skipped.push({
-          kind: 'schema',
+          kind: SKIP_KINDS.SCHEMA,
           schemaName: schemaEntry.schemaName,
           sourcePath,
           reason: 'schema JSON file missing',
@@ -470,7 +475,7 @@ export class Helix5Serializer {
         || `stardust/decide/content/${documentEntry.schemaName}/${documentEntry.documentName}.json`;
       if (documentEntry.valid !== true || !validSchemaNames.has(documentEntry.schemaName)) {
         skipped.push({
-          kind: 'document',
+          kind: SKIP_KINDS.DOCUMENT,
           schemaName: documentEntry.schemaName,
           sourcePath,
           reason: `document invalid: ${(documentEntry.errors || []).join(', ') || 'failed validation'}`,
@@ -482,7 +487,7 @@ export class Helix5Serializer {
       const record = documentsByKey.get(key);
       if (schema === undefined || record === undefined) {
         skipped.push({
-          kind: 'document',
+          kind: SKIP_KINDS.DOCUMENT,
           schemaName: documentEntry.schemaName,
           sourcePath,
           reason: 'document or schema file missing',
@@ -511,7 +516,7 @@ export class Helix5Serializer {
 
       if (!roundTripOk) {
         skipped.push({
-          kind: 'document',
+          kind: SKIP_KINDS.DOCUMENT,
           schemaName: documentEntry.schemaName,
           sourcePath,
           reason: 'round-trip HTML conversion did not preserve document data',

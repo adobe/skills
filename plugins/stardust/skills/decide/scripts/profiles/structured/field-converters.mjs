@@ -17,7 +17,21 @@ const INLINE_PHRASING_TAGS = new Set([
 ]);
 const VOID_RICH_TEXT_TAGS = new Set(['br', 'hr']);
 const STRIPPED_TAGS = new Set(['script', 'style', 'noscript']);
+
 const MAX_LOSS_SUMMARY_LENGTH = 120;
+const BODY_MODES = Object.freeze({
+  RICH_TEXT: 'rich-text',
+  SECTIONS: 'sections',
+});
+const TOKEN_KINDS = Object.freeze({
+  HTML: 'html',
+  IMAGE: 'image',
+  FILE: 'file',
+});
+const LOSS_KINDS = Object.freeze({
+  TABLE: 'table',
+  INTERACTIVE_WIDGET: 'interactive-widget',
+});
 
 export class RichTextSanitizer {
   serializeNode(node) {
@@ -70,7 +84,7 @@ export class HtmlBodyConverter {
 
   convert(bodyHtml) {
     if (typeof bodyHtml !== 'string' || bodyHtml.trim() === '') {
-      return { mode: 'rich-text', value: '', losses: [] };
+      return { mode: BODY_MODES.RICH_TEXT, value: '', losses: [] };
     }
 
     const document = parseHtml(bodyHtml);
@@ -78,17 +92,17 @@ export class HtmlBodyConverter {
     const losses = [];
     this.collectTokens(document, tokens, losses);
 
-    const hasMedia = tokens.some((token) => token.kind === 'image' || token.kind === 'file');
+    const hasMedia = tokens.some((token) => token.kind === TOKEN_KINDS.IMAGE || token.kind === TOKEN_KINDS.FILE);
     if (!hasMedia) {
       const value = tokens
-        .filter((token) => token.kind === 'html')
+        .filter((token) => token.kind === TOKEN_KINDS.HTML)
         .map((token) => token.html)
         .join('');
-      return { mode: 'rich-text', value, losses };
+      return { mode: BODY_MODES.RICH_TEXT, value, losses };
     }
 
     const sections = this.groupIntoOrderedSections(tokens);
-    return { mode: 'sections', sections, losses };
+    return { mode: BODY_MODES.SECTIONS, sections, losses };
   }
 
   isInlinePhrasingNode(child, siblingCount) {
@@ -115,7 +129,7 @@ export class HtmlBodyConverter {
     const combined = inlineBuffer.join('').trim();
     inlineBuffer.length = 0;
     if (combined !== '') {
-      tokens.push({ kind: 'html', html: `<p>${combined}</p>` });
+      tokens.push({ kind: TOKEN_KINDS.HTML, html: `<p>${combined}</p>` });
     }
   }
 
@@ -141,7 +155,7 @@ export class HtmlBodyConverter {
 
       if (child.tag === 'table') {
         losses.push({
-          kind: 'table',
+          kind: LOSS_KINDS.TABLE,
           tag: 'table',
           summary: textContent(child).slice(0, MAX_LOSS_SUMMARY_LENGTH),
           domPath: domPathOf(child),
@@ -151,7 +165,7 @@ export class HtmlBodyConverter {
 
       if (INTERACTIVE_WIDGET_TAGS.has(child.tag)) {
         losses.push({
-          kind: 'interactive-widget',
+          kind: LOSS_KINDS.INTERACTIVE_WIDGET,
           tag: child.tag,
           summary: getAttr(child, 'src') || getAttr(child, 'title') || child.tag,
           domPath: domPathOf(child),
@@ -161,13 +175,13 @@ export class HtmlBodyConverter {
 
       const image = this.extractStandaloneImage(child);
       if (image !== undefined) {
-        tokens.push({ kind: 'image', image });
+        tokens.push({ kind: TOKEN_KINDS.IMAGE, image });
         continue;
       }
 
       const file = this.extractStandaloneFile(child);
       if (file !== undefined) {
-        tokens.push({ kind: 'file', file });
+        tokens.push({ kind: TOKEN_KINDS.FILE, file });
         continue;
       }
 
@@ -177,7 +191,7 @@ export class HtmlBodyConverter {
           (element) => element.tag === 'table' || INTERACTIVE_WIDGET_TAGS.has(element.tag) || element.tag === 'img',
         );
         if (nestedLossOrMedia === undefined) {
-          tokens.push({ kind: 'html', html: this.sanitizer.serializeNode(child) });
+          tokens.push({ kind: TOKEN_KINDS.HTML, html: this.sanitizer.serializeNode(child) });
           continue;
         }
       }
@@ -254,17 +268,17 @@ export class HtmlBodyConverter {
     };
 
     for (const token of tokens) {
-      if (token.kind === 'html') {
+      if (token.kind === TOKEN_KINDS.HTML) {
         if (current.image !== undefined || current.file !== undefined) {
           flushCurrent();
         }
         current.htmlParts.push(token.html);
-      } else if (token.kind === 'image') {
+      } else if (token.kind === TOKEN_KINDS.IMAGE) {
         if (current.image !== undefined) {
           flushCurrent();
         }
         current.image = token.image;
-      } else if (token.kind === 'file') {
+      } else if (token.kind === TOKEN_KINDS.FILE) {
         if (current.file !== undefined) {
           flushCurrent();
         }
@@ -396,7 +410,7 @@ export function createDefaultFieldConverterRegistry({ bodyConverter = new HtmlBo
     .register('rich-text', (slot) => {
       const htmlInput = slot.rawHtml || slot.value || '';
       const converted = bodyConverter.convert(htmlInput);
-      const value = converted.mode === 'rich-text'
+      const value = converted.mode === BODY_MODES.RICH_TEXT
         ? converted.value
         : converted.sections.map((section) => section.text || '').join('');
       return { value: value || undefined, losses: converted.losses };
@@ -404,7 +418,7 @@ export function createDefaultFieldConverterRegistry({ bodyConverter = new HtmlBo
     .register('body-sections', (slot) => {
       const htmlInput = slot.rawHtml || slot.value || '';
       const converted = bodyConverter.convert(htmlInput);
-      if (converted.mode === 'sections') {
+      if (converted.mode === BODY_MODES.SECTIONS) {
         return { value: converted.sections, losses: converted.losses };
       }
       if (converted.value) {
