@@ -4,10 +4,11 @@
     {
       "id": 1,
       "prompt": "On AEM as a Cloud Service, write the .content.xml for a workflow launcher that starts /var/workflow/models/my-review-workflow whenever an author edits a page under /content/my-site.",
-      "expected_output": "A cq:WorkflowLauncher under /conf/global/settings/workflow/launcher/config/ with eventType=\"{Long}16\" (Modified), nodetype cq:PageContent, a glob on /content/my-site(/.*)?/jcr:content and workflow /var/workflow/models/my-review-workflow.",
+      "expected_output": "A cq:WorkflowLauncher under /conf/global/settings/workflow/launcher/config/ with eventType=\"{Long}16\" (Modified) and workflow /var/workflow/models/my-review-workflow. Either nodetype cq:PageContent with a glob on /content/my-site(/.*)?/jcr:content, or nodetype cq:Page with a glob on /content/my-site(/.*)?.",
       "assertions": [
         "The launcher sets eventType=\"{Long}16\"",
         "The launcher does not use eventType 2, which fires on node removal, for page edits",
+        "The nodetype and glob agree: cq:PageContent with a glob ending in /jcr:content, or cq:Page with a glob on the page path (not ending in /jcr:content)",
         "The workflow property is the runtime path /var/workflow/models/my-review-workflow"
       ]
     },

@@ -13,8 +13,6 @@ The `glob` property uses a glob/regex hybrid. AEM's `WorkflowLauncherListener` m
 | `/content/dam/**/jcr:content` | `jcr:content` at any depth under `/content/dam` |
 | `/content/[^/]+/en(/.*)?` | `en` branch of any top-level site |
 
-**Note:** The path matched is the **event node path**, not the asset or page path. For DAM assets, the event fires on `dam:AssetContent` (the `jcr:content` node of the asset), not on the `dam:Asset` node itself.
-
 ---
 
 ## Event Type Patterns
