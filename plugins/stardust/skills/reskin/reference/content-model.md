@@ -139,6 +139,10 @@ sub-units of a slot explicitly (`reference/mapping-brief.md`
 beside its text, `sections[].parts` (`[{kind: flow | media,
 range: [start, end)}]` over `ordered`) marks the component pair as a
 `media` part and the full-width rest as `flow`; absent otherwise.
+When the slot's components sit side by side (a mosaic, two columns),
+`sections[].tiles` (`[{range: [start, end), row, width}]` over
+`ordered`) records each component's run, its row (from the top), and
+its share of the slot width; absent when they stack.
 
 ## The ordered stream
 

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { donorModulesEds } from '../figma/eds-map.mjs';
-import { blockName, captureSmells, checkMapping, chromeTextMissing, contrast, deployMap, findRepeat, localSubpath, MAPPING_SCHEMA, mappingWarnings, modelHasButton, registerRendered, render, rendersButton, slotParts, tokenVars } from '../stream-render.mjs';
+import { blockName, captureSmells, checkMapping, chromeTextMissing, contrast, deployMap, findRepeat, localSubpath, MAPPING_SCHEMA, mappingWarnings, modelHasButton, registerRendered, render, rendersButton, slotParts, tileSpans, tokenVars } from '../stream-render.mjs';
 import { advance } from '../../../stardust/scripts/state.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'stream-render.mjs');
@@ -396,6 +396,34 @@ check('cards overlay: a card whose image the source sets its text on takes it as
   assert.match(html, /\.site-main \.card-overlay > \.card-img \{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; \}/);
   assert.doesNotMatch(one(ordered, { layout: 'cards' }).html, /class="card card-overlay/);
   assert.deepEqual(checkMapping({ pages: { t: { slots: { s01: { layout: 'cards overlay' } } } } }), []);
+});
+check('a link whose only content is an image renders as the image, linked, at full size; a small one stays an icon', () => {
+  const linked = (rw) => ({ kind: 'cta', text: '', href: '/story', children: [{ kind: 'image', currentSrc: 'https://cdn.example.test/s.jpg', alt: 'S', ...(rw ? { rw } : {}) }] });
+  const { html } = one([linked(), { kind: 'paragraph', text: 'Story' }]);
+  assert.match(html, /<figure class="media"><a href="[^"]*story"><img [^>]*alt="S"><\/a><\/figure>/);
+  assert.doesNotMatch(html, /class="icon"/);
+  assert.match(one([linked(24)]).html, /<figure class="media media-icon" style="--icon-size: 24px"><a /);
+});
+check('tileSpans: each row of tiles fills 12 columns by width share', () => {
+  assert.deepEqual(tileSpans([{ row: 0, width: 0.64 }, { row: 0, width: 0.31 }, { row: 1, width: 0.23 }, { row: 1, width: 0.47 }, { row: 1, width: 0.23 }]), [8, 4, 3, 6, 3]);
+  assert.deepEqual(tileSpans([{ row: 0, width: 0.46 }, { row: 0, width: 0.5 }]), [6, 6]);
+});
+check('tiles: each capture tile renders at its span in source order, a backdrop image as its cover; checkMapping wants tiles over a stack', () => {
+  const ordered = [
+    { kind: 'image', currentSrc: 'https://cdn.example.test/q.jpg', alt: 'Q', backdrop: 'panel', place: { x: 'end', y: 'middle', width: 0.43 }, height: 566 },
+    { kind: 'paragraph', text: 'Quote' },
+    { kind: 'heading', level: 'h3', text: 'Results' }, { kind: 'paragraph', text: 'Q3' },
+    { kind: 'paragraph', text: 'We have 180' },
+  ];
+  const tiles = [{ range: [0, 2], row: 0, width: 0.64 }, { range: [2, 4], row: 0, width: 0.31 }, { range: [4, 5], row: 1, width: 1 }];
+  const model = { metadata: {}, sections: [{ slot: 's01', ordered, tiles }] };
+  const { html } = render({ slug: 't', model, tokens, mapping: { pages: { t: { slots: { s01: { layout: 'tiles', width: 'wide' } } } } }, now: 'x' });
+  assert.match(html, /<div class="tiles"><div class="tile card card-overlay place-x-end place-y-middle place-boxed" style="--tile-span: 8; --media-height: 566px; --place-width: 43%"><img class="card-img" [^>]*alt="Q"><div class="card-body">[\s\S]*Quote/);
+  assert.match(html, /<div class="tile" style="--tile-span: 4">[\s\S]*Results[\s\S]*<div class="tile" style="--tile-span: 12">[\s\S]*We have 180/);
+  const models = { t: model };
+  assert.match(checkMapping({ pages: { t: { slots: { s01: { layout: 'stack', width: 'wide' } } } } }, { models }).join('\n'), /s01: the source sets 3 parts side by side in 2 row\(s\) \(capture tiles\), but layout "stack" stacks them — use tiles/);
+  assert.deepEqual(checkMapping({ pages: { t: { slots: { s01: { layout: 'tiles', width: 'wide' } } } } }, { models }), []);
+  assert.match(checkMapping({ pages: { t: { slots: { s01: { layout: 'tiles cards' } } } } }).join('\n'), /tiles stands alone/);
 });
 check('checkMapping: text set on an image must stay on it; the source measure and card row must fit', () => {
   const h = { kind: 'heading', level: 'h2', text: 'H' };

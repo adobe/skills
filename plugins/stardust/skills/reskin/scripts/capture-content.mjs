@@ -810,6 +810,26 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
     const media = [...besideEls].map(([imgEl, els]) => [imgEl, ...els].map(kidOf).filter((k) => k >= 0))
       .filter((ks) => ks.length).map((ks) => [Math.min(...ks), Math.max(...ks)]);
     const partInfo = kids.length > 1 && media.length ? { childOf: ordered.map((n) => kidOf(nodeEl.get(n))), media } : null;
+    // Tiles: components set side by side, a row or more of them (a hero's columns, a mosaic). Per visible component in
+    // stream order, its run of top-level nodes, its row (by top) and its width as a share of the slot's. A node outside
+    // every component joins the one before it. Absent when the components stack, a run splits, or the stream opens outside one.
+    const tiles = (() => {
+      const W = croot.getBoundingClientRect().width;
+      const rs = kids.map((k) => k.getBoundingClientRect());
+      const runs = [];
+      for (const [k, n] of ordered.entries()) {
+        const c = kidOf(nodeEl.get(n));
+        if (c < 0 || c === runs.at(-1)?.kid) { if (!runs.length) return null; runs.at(-1).range[1] = k + 1; continue; }
+        if (runs.some((r) => r.kid === c)) return null;
+        runs.push({ kid: c, range: [k, k + 1] });
+      }
+      const box = runs.map((r) => rs[r.kid]);
+      if (runs.length < 2 || box.some((r) => r.width < 2 || r.height < 2) || !(W > 0)) return null;
+      const level = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.height, b.height) / 2 && (a.right <= b.left + 1 || b.right <= a.left + 1);
+      if (!box.some((a, x) => box.some((b, y) => x < y && level(a, b)))) return null;
+      const tops = [...new Set(box.map((r) => Math.round(r.top)))].sort((a, b) => a - b).reduce((acc, t) => (acc.length && t - acc.at(-1) < 4 ? acc : [...acc, t]), []);
+      return runs.map((r, x) => ({ range: r.range, row: tops.findLastIndex((t) => box[x].top >= t - 4), width: Math.round((box[x].width / W) * 100) / 100 }));
+    })();
     // Behaviour the source gives this slot (content-model.md § Behaviour): a tray pinned to the
     // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), an
     // accordion (each item's header and panel runs), a scroll box. The mapping keeps or drops each one
@@ -879,6 +899,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       headings, paragraphs, listItems, ctas, images, formControls, leftovers,
       ordered, orderedVerified,
       ...(partInfo ? { partInfo } : {}),
+      ...(tiles ? { tiles } : {}),
       ...(align ? { align } : {}),
       ...(measure ? { measure } : {}),
       ...(row > 1 ? { row } : {}),
