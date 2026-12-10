@@ -10,7 +10,7 @@ Run the copies under `stardust/scripts/<skill>/`; read before `--help`. Deploy/r
 - `deploy/deploy-batch.mjs` — PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; 3 = token halt
 - `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative: `--source-host <h> [--content <d> --check]`
-- `deploy/martech-scaffold.mjs` — contract → martech.js + hooks: `[--contract <json> --dry-run --force]`; 1 = invalid/conflict/no hook
+- `deploy/martech-scaffold.mjs` — martech.js + hooks: `[--contract <json> --dry-run --force]`; 1 = invalid/conflict/no hook
 - `deploy/qa-gate.mjs` — decoration + width cap: `<harnessURL> --schema eds-schema/<p>.json [--join <f> --sizing <f>|--no-cap]`
 - `deploy/render-harness.mjs` — screenshot decoration: `content/<p>.html <out.png> [<block>… --ew]`
 - `deploy/sanitise.js` — non-ASCII → entities, in place: `content/<p>.html`
@@ -19,8 +19,8 @@ Run the copies under `stardust/scripts/<skill>/`; read before `--help`. Deploy/r
 - `diff/chrome-compare.mjs` — header parity vs contract: `<contract> <build> [--profile replica|functional --json f]`; 2 errors, 6 capped
 - `diff/chrome-explore.mjs` — header states, motion, scroll: `<url> <out.json> [--width 1440,390 --max-requests 600]`
 - `diff/clip-probe.mjs` — clipped text/controls: `<url> [--width 1440 --json [f] --advisory]`; 2 = clipped > 0
-- `diff/content-diff.mjs` — structure + attribute/icon diff: `<protoURL> <edsURL> [--main <sel[,sel]> --no-chrome --profile generic --json]`
-- `diff/content-presence.mjs` — content per band + controls: `<originURL> <servedURL> [--variable <selO=selE,…>]`; 2 = MISSING/HIDDEN
+- `diff/content-diff.mjs` — structure diff: `<protoURL> <edsURL> [--main <sel[,sel]> --no-chrome --profile generic --json]`
+- `diff/content-presence.mjs` — content per band: `<originURL> <servedURL> [--variable <selO=selE,…>]`; 2 = MISSING/HIDDEN
 - `diff/unit-geometry.mjs` — repeated-unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`; 2 = unit off
 - `diff/visual-diff.mjs` — screenshot diff + flags: `<protoURL> <edsURL> [--out <dir> --width <px> --main <sel>]`
 - `dynamics/dynamics-check.mjs` — replay parity (query count, titles): `--origin <h> [--parity <json> --out stardust/qa]`
@@ -40,14 +40,14 @@ Run the copies under `stardust/scripts/<skill>/`; read before `--help`. Deploy/r
 - `replica/cap-probe.mjs` — content caps — `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; `[--sizing <f>]`; 2 = FAIL
 - `replica/anchor.mjs` — section anchors — `<url> [--width 1440 --main <sel> --cache <json>]`
 - `replica/chrome-parity.mjs` — header/footer style parity — `<liveURL> <buildURL> [--width --live-cache <json>]`
-- `replica/crop-compare.mjs` — pixel diff, one band — `<a.png> <b.png> --height <px> [--y --y-b --threshold 2 --strip <out.png> [--c <c.png>]]`
+- `replica/crop-compare.mjs` — band diff — `<a.png> <b.png> --height <px> [--y --y-b --threshold 2 --strip <out.png> [--c <c.png>]]`
 - `replica/css-rules.mjs` — rule blocks by selector regex — `<f.css> "<re>" [--media <re>|--no-media --decl <re>]`
 - `replica/diff-report.mjs` — diff % per block, HTML — `<gateDir> <buildURL> [--blocks <css> --top 4]`
 - `replica/extend-pass.mjs` — extend pass, opening + end: `open|close`
 - `replica/extend-roster.mjs` — extend pass: `select|output|publish`
 - `replica/foundation-freeze.mjs` — frozen foundation, sha256 manifest — `freeze [--paths a,b]`; `check`
 - `replica/gate-all.mjs` — pixel tables (`--stage prototype --proto-base <u>`) — `[--only <slug,…> --sample <n> --prune-captures --skip-existing --eds-host <h> --wide]`; 2 = FAIL, 4 = no disk
-- `replica/gate-evidence.mjs` — sidecar gates — `[--slug <s>]… [--check --dry-run]`; `--unit <slug,…|@file>` = unit close; 2 = no or stale gate row
+- `replica/gate-evidence.mjs` — sidecar gates — `[--slug <s>]… [--check --dry-run]`; `--unit <slug,…|@file>` = unit close; 2 = gate row stale
 - `replica/gate.sh` — gate round + overflow (`--full` + probes) — `<slug> <live> <build> <width> [iter --full --main <sel> --consent --[no-]dismiss --live-origin]`
 - `replica/html-slice.mjs` — one captured element — `<page.html> header|footer|main|.cls [--text --all]`
 - `replica/json-query.mjs` — bounded JSON view — `<f.json> [--path <p> --keys --match k=re --fields a,b]`
@@ -55,11 +55,11 @@ Run the copies under `stardust/scripts/<skill>/`; read before `--help`. Deploy/r
 - `replica/motion-compare.mjs` — live vs build motion, advisory — `<live.json> <build.json> [--tolerance-ms]`
 - `replica/motion-observe.mjs` — observe motion — `<url> <out.json> [--click <sel>]… [--hover <sel>]…`
 - `replica/pixel-compare.mjs` — pixel diff + bands — `<a.png> <b.png> [--out diff.png --threshold 10 --mask yA:h --text-boxes <json>]`
-- `replica/reference.mjs` — frozen origin + noise — `freeze <url> <dir> --width <px>`; `status|mask <dir>`; `assess <a.png> <b.png>`; 2 = unstable
+- `replica/reference.mjs` — frozen origin — `freeze <url> <dir> --width <px>`; `status|mask <dir>`; `assess <a.png> <b.png>`; 2 = unstable
 - `replica/reference-url.mjs` — live URL is the inventory page? (gate.sh) — `<slug> <live-url>`; 7 = another rendering
 - `replica/rounds.mjs` — round cap ledger, exit 6 — `check|record|decide|status <dir> --stage <s>`; `count <root>`
 - `replica/row-profile.mjs` — row luminance profile — `<a.png> [<b.png> --color #rrggbb]`
-- `replica/run-bg.mjs` — background jobs, bounded wait — `start --name <j> [--slots 3] -- <cmd>`; `wait [--max ≤110]`; `log <j>`
+- `replica/run-bg.mjs` — background jobs — `start --name <j> [--slots 3] -- <cmd>`; `wait [--max ≤110]`; `log <j>`
 - `replica/run-capped.mjs` — deadline wrapper, exit 124 — `--timeout <s> -- <cmd>`
 - `replica/section.mjs` — one Markdown section / outline — `<doc.md> --list | "<heading re>" [--all --max-lines]`
 - `replica/sibling-variance.mjs` — template deltas across siblings — `<archetypeURL> <siblingURL>… --probe name=<sel>`
@@ -73,6 +73,7 @@ Run the copies under `stardust/scripts/<skill>/`; read before `--help`. Deploy/r
 - `reskin/foundation-css.mjs` — base CSS — `[--check]`
 - `reskin/figma-donor.mjs` — Figma donor — `capture <u> | curate | stamp`; 3 = blocked
 - `reskin/figma-gate.mjs` — Figma gate — `boxes | all | type-css --page <s>`; 124 = none
+- `reskin/parity-gate.mjs` — parity gate — `<s> --source`; 2 = fail
 - `reskin/page-sanity.mjs` — sanity gate — `--source --rendered --redirects <f>`
 - `reskin/reskin-ledger.mjs` — gate ledger — `record <s> | eyeball | residual | show`
 - `reskin/reskin-preflight.mjs` — readiness — `[--json --publish]`

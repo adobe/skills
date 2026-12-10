@@ -111,12 +111,12 @@ async function serve(target, root) {
 
 async function probeContrast(url, width) {
   const eds = await import('./deployed/eds.mjs');
-  const live = await eds.loadLiveSession();
-  await live.loadPlaywright();
-  const browser = await live.openBrowser({ mode: 'plain' });
+  const { loadPlaywright, openBrowser, newContext, goto } = await eds.loadLiveSession();
+  await loadPlaywright();
+  const browser = await openBrowser({ mode: 'plain' });
   try {
-    const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
-    await page.goto(url, { waitUntil: 'load', timeout: 60000 });
+    const page = await (await newContext(browser, { viewport: { width, height: 900 } })).newPage();
+    await goto(page, url, { waitUntil: 'load', timeout: 60000 });
     await page.waitForTimeout(500);
     return judgeContrast(await probeReadability(page));
   } finally { await browser.close().catch(() => {}); }
