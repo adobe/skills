@@ -40,7 +40,7 @@ Workflow Instance created at /var/workflow/instances/
 | Property | Type | Description |
 |---|---|---|
 | `eventType` | Long | `1` = node created, `16` = node modified (a property added, changed or removed), `2` = node removed. Matched exactly — not a bit field; no other value fires |
-| `glob` | String | Glob pattern matched against the event node path (e.g., `/content/dam(/.*)?`) |
+| `glob` | String | Glob pattern matched against the path of the node of type `nodetype` (also the payload), not the event path (e.g., `/content/dam(/.*)?`) |
 | `nodetype` | String | JCR node type the event node must be (e.g., `dam:AssetContent`) |
 | `conditions` | String[] | Additional JCR property conditions on the event node |
 | `workflow` | String | Runtime path of the workflow model `/var/workflow/models/<id>` |

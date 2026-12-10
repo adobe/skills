@@ -2,7 +2,7 @@
 
 ## Glob Pattern Syntax
 
-The `glob` property uses a glob/regex hybrid. AEM's `WorkflowLauncherListener` matches the event node path against the glob using the following rules:
+The `glob` property uses a glob/regex hybrid. AEM's `WorkflowLauncherListener` matches the path of the node resolved for `nodetype` (see [Glob-to-Payload Mapping](#glob-to-payload-mapping)) against the glob using the following rules:
 
 | Pattern | Matches |
 |---|---|
@@ -65,15 +65,22 @@ This is limited — conditions support equality only, not comparisons. For thres
 
 ## Glob-to-Payload Mapping
 
-The `glob` path matches the **event node**, not the workflow payload. The workflow payload is typically set to:
-- For DAM: the `dam:Asset` path (the asset node, not `jcr:content`)
-- For Pages: the `cq:Page` path (the page node, not `jcr:content`)
+The payload is the node that matches the launcher's `nodetype`. The `glob` is matched against that node's path, not the event path.
 
-Example:
-- Event fires on: `/content/dam/brand1/hero.png/jcr:content/renditions/original`
-- Workflow payload set to: `/content/dam/brand1/hero.png` (resolved up the tree)
+- For property events (`eventType=16`), the event node is the parent of the property. If it isn't of `nodetype`, the launcher moves to the parent of the nearest `jcr:content` ancestor, repeating until a node matches `nodetype`; no match means no launch.
+- For `eventType=1` there is no walk-up: the added node itself must be of `nodetype`.
 
-The payload derivation logic is handled by the launcher engine, which walks up from the event node to find the first `dam:Asset`, `cq:Page`, or the event node itself, depending on the configuration.
+| `nodetype` | Edit | Payload, and what `glob` must match |
+|---|---|---|
+| `cq:Page` | `<page>/jcr:content` or a component under it | `<page>` |
+| `cq:PageContent` | `<page>/jcr:content` | `<page>/jcr:content` |
+| `dam:Asset` | `<asset>/jcr:content/metadata` | `<asset>` |
+| `dam:AssetContent` | `<asset>/jcr:content` | `<asset>/jcr:content` |
+| `nt:file`, `eventType=1` | rendition `original` added | `<asset>/jcr:content/renditions/original` |
+
+- A `cq:Page` launcher whose glob ends in `/jcr:content` never fires.
+- A `dam:AssetContent` launcher doesn't fire on a `metadata` edit: the walk-up skips from `metadata` to the `dam:Asset`.
+- A `cq:PageContent` launcher does fire on a component edit, because AEM writes `cq:lastModified` on the page's `jcr:content`.
 
 ---
 

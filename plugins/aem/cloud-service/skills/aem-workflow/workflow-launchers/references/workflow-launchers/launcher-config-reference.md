@@ -22,7 +22,7 @@ To react to both creation and modification, deploy two launchers with the same `
 
 ### `glob` (String, required)
 
-A glob pattern matched against the **absolute path** of the event node.
+A glob pattern matched against the **absolute path** of the node resolved for `nodetype`, which is also the workflow payload. See `condition-patterns.md` → Glob-to-Payload Mapping.
 
 Syntax:
 - `*` — matches any sequence of characters except `/`
