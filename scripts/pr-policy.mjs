@@ -177,8 +177,9 @@ const marked = (comments, marker) => comments.some(({ body, author, user }) => (
 // When a person last acted on a draft: pushed a commit to it, commented on it or reviewed
 // it, opened, reopened, marked it ready or converted it to a draft. Bots don't count, so
 // neither the AI review nor the policy's own question keeps a draft alive. A commit carries
-// the date its committer gave it, so one from the future counts as now; a force push counts
-// when GitHub saw it. A commit whose author has no GitHub account counts.
+// the date its committer gave it, so one from the future counts as now, and one made long
+// before it was pushed counts when GitHub first ran checks on it; a force push counts when
+// GitHub saw it. A commit whose author has no GitHub account counts.
 const DRAFT_EVENTS = ['ReopenedEvent', 'ReadyForReviewEvent', 'ConvertToDraftEvent'];
 export function draftActivity(pr, { now = Date.now() } = {}) {
   const person = (actor) => !isBot(actor);
@@ -193,6 +194,8 @@ export function draftActivity(pr, { now = Date.now() } = {}) {
   for (const thread of pr.reviewThreads.nodes) {
     for (const comment of thread.comments.nodes) if (person(comment.author)) times.push(comment.createdAt);
   }
+  const head = pr.commits.nodes[0]?.commit;
+  if (head && !(head.author?.user && isBot(head.author.user))) times.push(...(head.checkSuites?.nodes ?? []).map(({ createdAt }) => Math.min(new Date(createdAt).getTime(), now)));
   return latest(times);
 }
 
@@ -347,7 +350,7 @@ export const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
       headRepository { nameWithOwner }
       author { __typename login }
       labels(first: 50) { nodes { name } }
-      commits(last: 1) { nodes { commit { status { contexts { context state createdAt } } } } }
+      commits(last: 1) { nodes { commit { author { user { __typename login } } checkSuites(first: 1) { nodes { createdAt } } status { contexts { context state createdAt } } } } }
       reviewThreads(first: 100) {
         nodes { isResolved isOutdated comments(first: 30) { nodes { author { __typename login } body path line originalLine createdAt } } }
       }

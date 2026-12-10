@@ -297,6 +297,15 @@ test('bot comments, bot reviews and bot commits are not activity', () => {
   assert.equal(draftActivity(draft([future]), { now: NOW }), NOW);
   // a person's line comment counts
   assert.deepEqual(draftActions(pr({ draft: true, created: days(40), threads: [thread([[user('owner'), 'nit', 24]])] })), []);
+  // a commit made long ago counts when it was pushed: when GitHub first ran checks on it
+  const oldCommit = { __typename: 'PullRequestCommit', commit: { committedDate: days(60), author: { user: user('agent-user') } } };
+  const pushedLate = draft([asked(20), oldCommit], days(90));
+  pushedLate.commits.nodes[0].commit = { author: { user: user('agent-user') }, checkSuites: { nodes: [{ createdAt: days(1) }] }, status: { contexts: [] } };
+  assert.equal(draftActivity(pushedLate, { now: NOW }), Date.parse(days(1)));
+  assert.deepEqual(draftActions(pushedLate), []);
+  // not when a bot made the head commit
+  pushedLate.commits.nodes[0].commit.author = { user: { __typename: 'Bot', login: 'renovate' } };
+  assert.deepEqual(draftActions(pushedLate), ['close-draft']);
 });
 
 test('a draft is closed after 30 days only when it was asked at least 16 days before', () => {
