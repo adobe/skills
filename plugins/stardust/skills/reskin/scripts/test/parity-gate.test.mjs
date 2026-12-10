@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { overallOf, reportMd, behavioursOf, parseArgs } from '../parity-gate.mjs';
+import { overallOf, reportMd, behavioursOf, parseArgs, reportDir } from '../parity-gate.mjs';
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
@@ -44,6 +44,14 @@ await check('parseArgs: slug and --source required; --widths parsed', () => {
   assert.throws(() => parseArgs(['home']), /--source/);
   assert.deepEqual(parseArgs(['home', '--source', 'x.html', '--widths', '1440']).widths, [1440]);
   assert.throws(() => parseArgs(['home', '--source', 'x', '--bogus']), /unknown option/);
+});
+
+await check('--stage migrated writes beside the sibling gates the ledger reads', () => {
+  assert.equal(parseArgs(['home', '--source', 'x']).stage, 'prototype');
+  assert.equal(parseArgs(['home', '--source', 'x', '--stage', 'migrated']).stage, 'migrated');
+  assert.throws(() => parseArgs(['home', '--source', 'x', '--stage', 'live']), /--stage/);
+  assert.equal(reportDir('stardust', 'home', 'prototype'), join('stardust', 'reskin', 'gates', 'home'));
+  assert.equal(reportDir('stardust', 'home', 'migrated'), join('stardust', 'reskin', 'gates', 'home', 'migrated'));
 });
 
 let playwrightOk = false;

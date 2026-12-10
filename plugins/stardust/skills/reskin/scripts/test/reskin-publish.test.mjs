@@ -5,7 +5,7 @@
 // preview holds the page without evidence, a passing one is recorded and published, a failing one is a repair round.
 // Run: node <this file>.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -101,6 +101,22 @@ await check('--h1-counts-only writes the counts before delivery (no coverage yet
   assert.equal(code, 0);
   assert.deepEqual(JSON.parse(readFileSync(join(sd, 'reskin', 'h1-counts.json'), 'utf8')), { h1: 1, h2: 0 });
   assert.equal(requests.length, from);
+});
+
+await check('a sibling recorded by the ledger with a failing parity gate is held, never published', async () => {
+  site('site-p', ['p1']);
+  const sd = join(proj, 'sd-p');
+  write(join(sd, 'state.json'), { flow: 'reskin', pages: [{ slug: 'p1', type: 't', status: 'migrated' }] });
+  write(join(sd, 'rollout', 'coverage', 'pages.json'), { pages: [{ slug: 'p1', path: '/p1' }] });
+  write(join(sd, 'reskin', 'ledger.json'), { pages: { p1: { status: 'gated' } }, handoff: { t: { archetype: 'p1' } } });
+  for (const [f, v] of [['dom-equality', 'PASS'], ['slot-coverage', 'PASS'], ['donor-probe', 'PASS'], ['page-sanity', 'PASS'], ['parity-gate', 'FAIL']]) write(join(sd, 'reskin', 'gates', 'p1', 'migrated', `${f}.md`), `# ${f}\n\n**Overall: ${v}**\n`);
+  const rec = spawnSync(process.execPath, [join(dirname(SCRIPT), 'reskin-ledger.mjs'), 'record', 'p1', '--stage', 'migrated', '--dir', 'sd-p'], { cwd: proj, encoding: 'utf8' });
+  assert.equal(rec.status, 0, rec.stderr);
+  const from = requests.length;
+  const r = await run(['--content', 'site-p', '--dir', 'sd-p']);
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.ok(!since(from).includes(`POST ${LIVE}/p1`), 'never published');
+  assert.match(r.out, /^HELD \/p1 — p1: sibling gate failing$/m);
 });
 
 await check('a state page missing from coverage is still held by its file name', async () => {

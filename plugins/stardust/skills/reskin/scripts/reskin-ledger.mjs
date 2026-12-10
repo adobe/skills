@@ -8,7 +8,7 @@
  * only the human judgments — the side-by-side eyeball and residual verdicts — are entered.
  *
  *   record <slug> [--stage prototype|migrated]
- *       prototype (default): reads <dir>/reskin/gates/<slug>/{dom-equality,slot-coverage,donor-probe}.md
+ *       prototype (default): reads <dir>/reskin/gates/<slug>/{dom-equality,slot-coverage,donor-probe,parity-gate}.md
  *       (or reskin/reports/<slug>-{content-gate,slot-coverage,donor-probe}.md), checks the page's
  *       prototype for the mobile-adapt static rules and runs <dir>/scripts/prototype/mobile-nav-audit.mjs
  *       on it. Sets pages[slug] = { status: gated|failing, gates, prototypeSha, … }. An approved or
@@ -22,7 +22,7 @@
  *       records figma.* NOT-RUN. Blocking: figma join/geometry/ramp; deployed content/tokens/parity/
  *       sanity/inherited and its figma re-run. A figma fragment of "NOT CHECKED 0/0" (no checks: every
  *       section out-of-kit) records NOT-CHECKED, shown but not blocking. A deployed.sanity residual is never accepted (M2a D7).
- *       migrated: reads <dir>/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe,page-sanity}.md
+ *       migrated: reads <dir>/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe,parity-gate,page-sanity}.md
  *       — the sibling gate on migrate's output — plus …/deployed/summary.json (its preview evidence) into
  *       pages[slug].migratedGates and handoff.<type>.siblings.<slug>. No residual waives dom-equality,
  *       slot-coverage or page sanity there. Each record is a round in migratedRounds: the first, a fix, or a
@@ -94,6 +94,7 @@ export const GATE_FILES = {
   'reskin-dom-equality': ['dom-equality.md', '-content-gate.md'],
   'reskin-slot-coverage': ['slot-coverage.md', '-slot-coverage.md'],
   'reskin-donor-probe': ['donor-probe.md', '-donor-probe.md'],
+  'reskin-parity': ['parity-gate.md', '-parity-gate.md'],
 };
 // Prototype gate-stack items a registered reskin page does not run (spec D4): the human waives them by
 // approving; the tier record lists them so nobody reads `approved` as "the full prototype stack passed".

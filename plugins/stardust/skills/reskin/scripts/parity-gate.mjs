@@ -6,7 +6,7 @@
 // measures both sides (capture once, compare locally); chrome-parity compares the header and footer.
 //
 //   node parity-gate.mjs <slug> --source <url|file> [--rendered <url|file>] [--widths 1440,360] [--main <sel>]
-//     [--dir stardust] [--recapture] [--headed] [--consent <sel>] [--dismiss <sel,…>] [--no-dismiss] [--locale <tag>]
+//     [--dir stardust] [--stage prototype|migrated] [--recapture] [--headed] [--consent <sel>] [--dismiss <sel,…>] [--no-dismiss] [--locale <tag>]
 //
 // Writes <dir>/reskin/gates/<slug>/parity-gate.md (the fix list, **Overall: PASS|FAIL|NOT-RUN**) and parity-gate.json.
 // Exit 0 PASS, 2 FAIL, 3 source blocked (bot challenge: rerun with --headed), 1 NOT-RUN or error.
@@ -22,8 +22,11 @@ import { serveReskinPage } from './deployed/serve.mjs';
 
 export const HELP = `parity-gate — the reskin page against its source (layout, readability, header/footer)
 Usage: node parity-gate.mjs <slug> --source <url|file> [--rendered <url|file>] [--widths 1440,360] [--main <sel>]
-  [--dir stardust] [--recapture] [--headed] [--consent <sel>] [--dismiss <sel,…>] [--no-dismiss] [--locale <tag>]
+  [--dir stardust] [--stage prototype|migrated] [--recapture] [--headed] [--consent <sel>] [--dismiss <sel,…>] [--no-dismiss] [--locale <tag>]
 Exit 0 PASS, 2 FAIL, 3 source blocked, 1 NOT-RUN or error.`;
+
+/** Where the report goes: the migrated sibling's gates sit in migrated/, where reskin-ledger --stage migrated reads them. */
+export const reportDir = (dir, slug, stage = 'prototype') => (stage === 'migrated' ? join(dir, 'reskin', 'gates', slug, 'migrated') : join(dir, 'reskin', 'gates', slug));
 
 /** FAIL beats everything, NOT-RUN beats PASS. */
 export function overallOf(verdicts) {
@@ -73,11 +76,11 @@ export function behavioursOf(model) {
 }
 
 export function parseArgs(argv) {
-  const o = { slug: null, source: null, rendered: null, widths: [1440, 360], main: null, dir: 'stardust', recapture: false, headed: false, consent: null, dismiss: null, noDismiss: false, locale: null };
+  const o = { slug: null, source: null, rendered: null, widths: [1440, 360], main: null, dir: 'stardust', stage: 'prototype', recapture: false, headed: false, consent: null, dismiss: null, noDismiss: false, locale: null };
   const val = (i) => { if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) throw new Error(`${argv[i]} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--source') { o.source = val(i); i += 1; } else if (a === '--rendered') { o.rendered = val(i); i += 1; } else if (a === '--widths') { o.widths = val(i).split(',').map(Number); i += 1; if (o.widths.some((w) => !Number.isInteger(w) || w < 200)) throw new Error('--widths takes pixel widths, e.g. 1440,360'); } else if (a === '--main') { o.main = val(i); i += 1; } else if (a === '--dir') { o.dir = val(i); i += 1; } else if (a === '--consent') { o.consent = val(i); i += 1; } else if (a === '--dismiss') { o.dismiss = val(i); i += 1; } else if (a === '--locale') { o.locale = val(i); i += 1; } else if (a === '--recapture') o.recapture = true;
+    if (a === '--source') { o.source = val(i); i += 1; } else if (a === '--rendered') { o.rendered = val(i); i += 1; } else if (a === '--widths') { o.widths = val(i).split(',').map(Number); i += 1; if (o.widths.some((w) => !Number.isInteger(w) || w < 200)) throw new Error('--widths takes pixel widths, e.g. 1440,360'); } else if (a === '--main') { o.main = val(i); i += 1; } else if (a === '--dir') { o.dir = val(i); i += 1; } else if (a === '--stage') { o.stage = val(i); i += 1; if (!['prototype', 'migrated'].includes(o.stage)) throw new Error('--stage takes prototype or migrated'); } else if (a === '--consent') { o.consent = val(i); i += 1; } else if (a === '--dismiss') { o.dismiss = val(i); i += 1; } else if (a === '--locale') { o.locale = val(i); i += 1; } else if (a === '--recapture') o.recapture = true;
     else if (a === '--headed') o.headed = true;
     else if (a === '--no-dismiss') o.noDismiss = true;
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
@@ -153,7 +156,7 @@ export async function main(argv, { log = console.log, err = (m) => console.error
   const sourceSpec = fileURLToPath(specUrl); const chromeParity = fileURLToPath(chromeUrl);
   const projectRoot = resolve(o.dir, '..');
   const renderTarget = o.rendered || join(o.dir, 'reskin', 'pages', `${o.slug}.html`);
-  const work = join(o.dir, 'reskin', 'gates', o.slug);
+  const work = reportDir(o.dir, o.slug, o.stage);
   mkdirSync(work, { recursive: true });
   const report = (widths, verdict, sourceUrl, renderUrl) => {
     const generated = new Date().toISOString();
