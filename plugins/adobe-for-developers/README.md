@@ -51,7 +51,17 @@ agy plugin install https://github.com/adobe/skills/tree/main/plugins/adobe-for-d
 ## Destructive-tool approvals
 
 Tools that delete resources, edit projects, update credentials or event configuration, or change API subscriptions ask for your approval before they run. Deletions cannot be undone; configuration changes have no automatic undo. Accepting the Adobe Developer Terms also requires explicit agreement.
-In Claude Code, GitHub Copilot CLI and Google Antigravity, the plugin's `PreToolUse` hook asks even when a tool is on an allow list. In Antigravity, use CLI 1.5.27 or later, the version the hook was checked with. In Antigravity, a tool whose name is longer than 18 characters does not load: Antigravity names it `mcp_adobe-for-developers_adobe-for-developers_<tool>`, and a tool name can have at most 64 characters.
+In Claude Code and GitHub Copilot CLI, the plugin's `PreToolUse` hook asks even when a tool is on an allow list. In Google Antigravity it does too, with the limits below.
+
+## Google Antigravity: partial support
+
+`agy plugin install` registers the MCP server from [`mcp_config.json`](mcp_config.json) and loads the hook from [`hooks.json`](hooks.json). `agy plugin import claude` brings both as well. Use Antigravity CLI 1.5.27 or later, the version this was checked with: 1.5.27 fixed a `force_ask` from a hook being silently allowed on tools without static permission resources.
+
+- **4 of the 15 guarded tools load.** Antigravity names a tool `mcp_adobe-for-developers_adobe-for-developers_<tool>`, and a tool name can have at most 64 characters, so a tool whose own name is longer than 18 characters does not load at all. These load, and the hook asks before them: `delete_credential`, `delete_project`, `delete_workspace`, `edit_project`. These don't load, so the agent can't call them in Antigravity: `accept_developer_terms`, `delete_event_registration`, `delete_subscriber_filter`, `patch_event_registration`, `subscribe_admin_enterprise_credential_to_services`, `subscribe_credential_to_services`, `unsubscribe_admin_enterprise_credential_from_service`, `unsubscribe_credential_from_service`, `update_admin_enterprise_credential`, `update_event_registration`, `update_subscriber_filter`. The same holds for every other tool of the server with a name over 18 characters.
+- **Not checked in a signed-in session.** The hook loads (`loaded 1 named hooks`), but no tool call has gone through it yet: the input it reads (`toolCall.name`, and `ServerName` and `ToolName` for `call_mcp_tool`), its `force_ask` answer and the folder it runs in come from Antigravity's docs and logs.
+- **Every lazily loaded MCP call runs the hook**, whichever server it goes to: Antigravity calls them all as `call_mcp_tool`. For other servers the hook gives no decision, and your rules and Antigravity's defaults apply. If the hook script can't run, for example because the plugin's `hooks/` folder is missing or damaged, its fallback asks before every such call, also for tools on "Always Allow", until you reinstall or remove the plugin. That is on purpose: a guard that can't run must not let a deletion through. The command finds the script through `PLUGIN_ROOT`, which Antigravity sets for a plugin's hooks, so a different working directory does not cause it.
+- **The hook asks when it can't read a call for certain**, for example when a tool or key name is written with a `\u` escape, or when `ServerName` or `ToolName` appears twice, as it would with a decoy inside `Arguments`.
+- **`enable-agent-plugins-spec`.** While this Antigravity flag is on (it is off by default), Antigravity reads `mcp.json` and ignores `mcp_config.json` and `hooks.json`: the server is there and the hook is not.
 
 ## App Builder requirements
 
