@@ -378,6 +378,10 @@ if (playwrightOk) {
         <p>Weitere Risikofaktoren lassen sich in drei Gruppen teilen</p></main></body></html>`);
       const side = await page.evaluate(extractSnapshot, { scope: 'main', source: true, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
       assert.deepEqual(side.beside.map((i) => i.blocks.map((b) => b.tag)), [['h4', 'p']]);
+      await page.setContent(`<html><head><base href="https://www.example.com/"></head><body><main>
+        <div style="height:50px;background-image:url('img/hero(1).jpg'), linear-gradient(red, blue)"></div></main></body></html>`);
+      const bgs = await page.evaluate(extractSnapshot, { scope: 'main', source: true, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
+      assert.deepEqual(bgs.images.map((i) => i.src), ['https://www.example.com/img/hero(1).jpg'], 'a "(1)" in a background file name is kept whole');
       await page.setContent(`<html><body><main style="font:36px serif">
         <h2 style="width:200px;overflow-wrap:break-word">Produktinformationsübersicht</h2>
         <h2 style="width:360px;word-break:break-all">Ein Wortspielzeug</h2></main></body></html>`);

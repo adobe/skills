@@ -683,7 +683,7 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
     for (const e of document.querySelectorAll('*')) {
       for (const p of [null, '::before', '::after']) {
         const bg = (p ? getComputedStyle(e, p) : style(e)).backgroundImage;
-        if (bg && bg !== 'none') for (const m of bg.matchAll(/url\(["']?([^"')]+)["']?\)/g)) add(m[1]);
+        if (bg && bg !== 'none') for (const m of bg.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/g)) add(m[2]);
       }
     }
     images = [...urls].map((src) => ({ src }));

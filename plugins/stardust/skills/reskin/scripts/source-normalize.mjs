@@ -180,9 +180,9 @@ export const CONTENT_IMAGES = `((roots, { backgrounds = false } = {}) => {
       if (ps.content !== 'none' && /^(absolute|fixed)$/.test(ps.position)) layers.push(ps);
     }
     for (const s of layers) {
-      const m = /url\\(\\s*["']?([^"')]+)["']?\\s*\\)/.exec(s.backgroundImage || '');
-      if (!m || /^data:/i.test(m[1])) continue;
-      const src = abs(m[1]);
+      const m = /url\\(\\s*(["']?)(.*?)\\1\\s*\\)/.exec(s.backgroundImage || '');
+      if (!m || /^data:/i.test(m[2])) continue;
+      const src = abs(m[2]);
       if (/\\.svg(\\?|#|$)/i.test(src)) continue;
       if (/^auto( auto)?$/.test(s.backgroundSize) && !/no-repeat/.test(s.backgroundRepeat)) continue;
       return src;
