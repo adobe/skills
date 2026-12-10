@@ -9,11 +9,12 @@ let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
 const rec = (name, findings, extra = {}) => ({ regions: [{ name, findings, ...extra }] });
 
-await check('EXTRA build text with no source blocks as chrome-extra', () => {
+await check('EXTRA build text with no source is an advisory chrome-extra, not blocking (calibration: icon labels, collapsed mobile lists)', () => {
   const f = judgeChrome(rec('header', [{ kind: 'EXTRA', text: 'Search Search Close', msg: 'build <button> "Search Search Close" has no live source' }]), { width: 1440 });
   assert.equal(f.length, 1);
   assert.equal(f[0].check, 'chrome-extra');
-  assert.equal(f[0].blocking, true);
+  assert.equal(f[0].blocking, false);
+  assert.equal(f[0].verdict, 'advisory');
   assert.equal(f[0].section, 'header');
   assert.equal(f[0].firstText, 'Search Search Close');
 });

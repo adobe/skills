@@ -54,7 +54,7 @@ export function reportMd({ slug, source = '', rendered = '', generated = new Dat
       for (const f of fix) L.push(`| ${cell(sectionCell(f))} | ${cell(f.check)} | ${cell(f.live)} | ${cell(f.build)} | ${cell(f.hint)} |`);
       L.push('');
     } else if (r.verdict === 'PASS') L.push('No layout, readability or header/footer findings.', '');
-    for (const f of (r.findings || []).filter((x) => !x.blocking)) L.push(`- NOT-RUN ${cell(f.check)}: ${cell(f.hint)}`);
+    for (const f of (r.findings || []).filter((x) => !x.blocking)) L.push(f.verdict === 'advisory' ? `- advisory ${cell(f.check)}: ${cell(f.firstText || f.build)} — ${cell(f.hint)}` : `- NOT-RUN ${cell(f.check)}: ${cell(f.hint)}`);
     for (const n of r.na || []) L.push(`- n/a ${cell(sectionCell(n))} ${cell(n.check)}: ${cell(n.why)}`);
     if ((r.na || []).length || (r.findings || []).some((x) => !x.blocking)) L.push('');
   }
@@ -122,16 +122,18 @@ async function probeContrast(url, width) {
   } finally { await browser.close().catch(() => {}); }
 }
 
+// --main names the source's content root only: the render's is always its own <main> (stream-render writes one).
+export const compareArgs = (sourceSpec, spec, renderUrl, cmpFile) => [sourceSpec, 'compare', spec, renderUrl, '--json', cmpFile, '--main', 'main'];
+
 async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, sourceSpec, chromeParity }) {
   const spec = JSON.parse(readFileSync(specPath(o.dir, o.slug, w), 'utf8'));
   if (spec.page?.rootFallback) return { verdict: 'NOT-RUN', detail: `content root "${o.main || spec._provenance?.main || 'main'}" not found on the source — measured ${spec.page.root}; pass --main` };
   const cmpFile = join(work, `compare-${w}.json`);
-  const cmpArgs = [sourceSpec, 'compare', specPath(o.dir, o.slug, w), renderUrl, '--json', cmpFile];
-  if (o.main) cmpArgs.push('--main', o.main);
+  const cmpArgs = compareArgs(sourceSpec, specPath(o.dir, o.slug, w), renderUrl, cmpFile);
   const c = await run(cmpArgs);
   if (c.status !== 0 && c.status !== 2) return { verdict: 'NOT-RUN', detail: `source-spec compare failed (exit ${c.status}) — ${lastLine(c.stderr)}` };
   const cmp = JSON.parse(readFileSync(cmpFile, 'utf8'));
-  if (cmp.buildPage?.rootFallback) return { verdict: 'NOT-RUN', detail: `content root "${o.main || spec._provenance?.main || 'main'}" not found on the render — measured ${cmp.buildPage.root}; pass --main` };
+  if (cmp.buildPage?.rootFallback) return { verdict: 'NOT-RUN', detail: `content root "main" not found on the render — measured ${cmp.buildPage.root}; render the page with stream-render.mjs` };
   const layout = judgeLayout(cmp, { width: w, behaviours });
   const findings = [...layout.findings];
   try { findings.push(...await probeContrast(renderUrl, w)); } catch (e) { findings.push({ section: 'page', firstText: '', check: 'readability', verdict: 'NOT-RUN', live: '—', build: '—', hint: `readability probe failed: ${String(e.message).split('\n')[0]}`, blocking: false }); }

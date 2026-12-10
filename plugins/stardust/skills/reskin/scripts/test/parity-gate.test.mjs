@@ -10,10 +10,22 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { overallOf, reportMd, behavioursOf, parseArgs, reportDir } from '../parity-gate.mjs';
+import { overallOf, reportMd, behavioursOf, parseArgs, reportDir, compareArgs } from '../parity-gate.mjs';
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
+
+await check('reportMd: an advisory finding is listed as advisory with its text and leaves a PASS width PASS', () => {
+  const md = reportMd({ slug: 'p', generated: 'g', verdict: 'PASS', widths: { 1440: { verdict: 'PASS', findings: [{ section: 'footer', firstText: 'LinkedIn', check: 'chrome-extra', verdict: 'advisory', live: '—', build: 'LinkedIn', hint: 'h', blocking: false }], na: [] } } });
+  assert.match(md, /^- advisory chrome-extra: LinkedIn — h$/m);
+  assert.doesNotMatch(md, /NOT-RUN chrome-extra/);
+  assert.match(md, /No layout, readability or header\/footer findings\./);
+});
+
+await check('compareArgs: --main names the source root; the render is always measured at its own main', () => {
+  const args = compareArgs('ss.mjs', 'spec.json', 'http://x/p', 'cmp.json');
+  assert.deepEqual(args, ['ss.mjs', 'compare', 'spec.json', 'http://x/p', '--json', 'cmp.json', '--main', 'main']);
+});
 
 await check('overallOf: NOT-RUN beats PASS, FAIL beats NOT-RUN, nothing judged is NOT-RUN', () => {
   assert.equal(overallOf({ 1440: 'PASS', 360: 'NOT-RUN' }), 'NOT-RUN');
