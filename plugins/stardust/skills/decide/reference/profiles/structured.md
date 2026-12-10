@@ -43,7 +43,7 @@ Every item document sets `metadata.schemaName` to the kebab-case schema name. It
 1. **Site authorship**: Fails to `dynamic` when another system supplies the values or authorship is `unsure`.
 2. **Collection or singleton**: Passes with 3 or more items, or with 1 `thing` item shown on 2 or more pages. One non-thing item across pages becomes `fragment`. Fewer than 3 items on one page becomes `page`.
 3. **Reuse or thing**: Passes when content role is `thing`, or when shown outside its page and role is `unsure`. Layout or navigation shown outside its page fails as `page` with a conflict flag.
-4. **Policy**: Fails to `excluded` when matched by built-in policy (`personal-profile`, `user-comments-or-reviews`, `legal-text`), a site rule or `unsure`.
+4. **Policy**: Fails to `excluded` when matched by built-in policy (`regulated-pii`), a custom rule (`custom-rule`) or `unsure`.
 
 ## DA storage layouts
 

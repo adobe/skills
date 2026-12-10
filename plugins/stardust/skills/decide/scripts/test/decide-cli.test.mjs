@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runCli as runCliInProcess } from '../decide.mjs';
-import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
+import { POLICY_EXCLUSIONS, PROFILE_NAME } from '../profiles/structured/constants.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'decide.mjs');
@@ -275,9 +275,9 @@ describe('decide.mjs CLI router', () => {
                   alternatives: [{ choice: 'layout', reasonAgainst: 'Dated events' }],
                 },
                 policyExclusion: {
-                  value: 'none',
+                  value: POLICY_EXCLUSIONS.NONE,
                   evidenceIds: [firstEvidence],
-                  alternatives: [{ choice: 'legal-text', reasonAgainst: 'Public workshop list' }],
+                  alternatives: [{ choice: POLICY_EXCLUSIONS.REGULATED_PII, reasonAgainst: 'Public workshop list' }],
                 },
                 typeNaming: {
                   singular: 'event',

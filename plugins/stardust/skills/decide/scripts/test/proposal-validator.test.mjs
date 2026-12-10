@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { ProposalValidator } from '../profiles/structured/proposal-validator.mjs';
+import { POLICY_EXCLUSIONS } from '../profiles/structured/constants.mjs';
+import { PROPOSAL_ERROR_CODES, ProposalValidator } from '../profiles/structured/proposal-validator.mjs';
 
 function buildValidFixtures() {
   const facts = {
@@ -56,9 +57,9 @@ function buildValidFixtures() {
             alternatives: [{ choice: 'layout', reasonAgainst: 'Each card describes a dated workshop' }],
           },
           policyExclusion: {
-            value: 'none',
+            value: POLICY_EXCLUSIONS.NONE,
             evidenceIds: ['ev-3'],
-            alternatives: [{ choice: 'personal-profile', reasonAgainst: 'Describes public workshops, not staff profiles' }],
+            alternatives: [{ choice: POLICY_EXCLUSIONS.REGULATED_PII, reasonAgainst: 'Describes public workshops without private personal data' }],
           },
           typeNaming: {
             singular: 'event',
@@ -125,8 +126,8 @@ describe('ProposalValidator', () => {
     const result = validator.validate({ facts, measures, proposal });
 
     assert.equal(result.valid, false);
-    assert.equal(result.errors.some((error) => error.code === 'generic-name'), true);
-    assert.equal(result.errors.some((error) => error.code === 'invalid-key'), true);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.GENERIC_NAME), true);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.INVALID_KEY), true);
   });
 
   it('rejects duplicate type names across candidates', () => {
@@ -140,7 +141,7 @@ describe('ProposalValidator', () => {
     const result = validator.validate({ facts, measures, proposal });
 
     assert.equal(result.valid, false);
-    assert.equal(result.errors.some((error) => error.code === 'duplicate-type-name'), true);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.DUPLICATE_TYPE_NAME), true);
   });
 
   it('rejects required fields whose measured fill rate is below 1.0', () => {
@@ -151,7 +152,7 @@ describe('ProposalValidator', () => {
     const result = validator.validate({ facts, measures, proposal });
 
     assert.equal(result.valid, false);
-    assert.equal(result.errors.some((error) => error.code === 'required-with-gaps'), true);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.REQUIRED_WITH_GAPS), true);
   });
 
   it('rejects enum fields that lack closed-list evidence from a page or filter', () => {
@@ -163,7 +164,7 @@ describe('ProposalValidator', () => {
     const result = validator.validate({ facts, measures, proposal });
 
     assert.equal(result.valid, false);
-    assert.equal(result.errors.some((error) => error.code === 'unproven-enum'), true);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.UNPROVEN_ENUM), true);
   });
 
   it('rejects field kinds that do not fit the captured sample values', () => {
@@ -174,7 +175,7 @@ describe('ProposalValidator', () => {
     const result = validator.validate({ facts, measures, proposal });
 
     assert.equal(result.valid, false);
-    assert.equal(result.errors.some((error) => error.code === 'kind-value-mismatch'), true);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.KIND_VALUE_MISMATCH), true);
   });
 
   it('rejects answers missing alternatives or citing unknown evidence IDs', () => {
@@ -186,8 +187,8 @@ describe('ProposalValidator', () => {
     const result = validator.validate({ facts, measures, proposal });
 
     assert.equal(result.valid, false);
-    assert.equal(result.errors.some((error) => error.code === 'missing-alternatives'), true);
-    assert.equal(result.errors.some((error) => error.code === 'unknown-evidence'), true);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.MISSING_ALTERNATIVES), true);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.UNKNOWN_EVIDENCE), true);
   });
 
   it('accepts string-list fields and enforces enumEvidence when enumValues are attached', () => {
@@ -216,7 +217,7 @@ describe('ProposalValidator', () => {
     const withProof = validator.validate({ facts, measures, proposal });
 
     assert.equal(withoutProof.valid, false);
-    assert.equal(withoutProof.errors.some((error) => error.code === 'unproven-enum'), true);
+    assert.equal(withoutProof.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.UNPROVEN_ENUM), true);
     assert.equal(withProof.valid, true);
   });
 
@@ -231,6 +232,42 @@ describe('ProposalValidator', () => {
 
     assert.equal(validResult.valid, true);
     assert.equal(invalidResult.valid, false);
-    assert.equal(invalidResult.errors.some((error) => error.code === 'kind-value-mismatch'), true);
+    assert.equal(invalidResult.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.KIND_VALUE_MISMATCH), true);
+  });
+
+  it('rejects unknown policyExclusion values on candidate answers and fieldChecks', () => {
+    const { facts, measures, proposal } = buildValidFixtures();
+    proposal.candidates[0].answers.policyExclusion.value = 'unknown-policy';
+    proposal.candidates[0].fieldChecks = [
+      { fieldName: 'title', authoredOnSite: 'yes', policyExclusion: 'bogus-field-policy' },
+    ];
+    const validator = new ProposalValidator();
+
+    const result = validator.validate({ facts, measures, proposal });
+
+    assert.equal(result.valid, false);
+    assert.equal(result.errors.filter((error) => error.code === PROPOSAL_ERROR_CODES.INVALID_POLICY_EXCLUSION).length, 2);
+  });
+
+  it('rejects custom-rule policyExclusion when reason is missing', () => {
+    const { facts, measures, proposal } = buildValidFixtures();
+    proposal.candidates[0].answers.policyExclusion.value = 'custom-rule';
+    const validator = new ProposalValidator();
+
+    const result = validator.validate({ facts, measures, proposal });
+
+    assert.equal(result.valid, false);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.MISSING_POLICY_REASON), true);
+  });
+
+  it('accepts custom-rule policyExclusion when a non-empty reason is provided', () => {
+    const { facts, measures, proposal } = buildValidFixtures();
+    proposal.candidates[0].answers.policyExclusion.value = 'custom-rule';
+    proposal.candidates[0].answers.policyExclusion.reason = 'Keep press releases as regular pages';
+    const validator = new ProposalValidator();
+
+    const result = validator.validate({ facts, measures, proposal });
+
+    assert.equal(result.valid, true);
   });
 });

@@ -1,5 +1,5 @@
 import { DECISION_FLAGS } from '../../core/rule-engine.mjs';
-import { PROFILE_NAME } from './constants.mjs';
+import { POLICY_EXCLUSIONS, PROFILE_NAME } from './constants.mjs';
 
 const CLASSIFICATIONS = Object.freeze({
   STRUCTURED: PROFILE_NAME,
@@ -21,7 +21,6 @@ const HINTS = Object.freeze({
 const ANSWER_VALUES = Object.freeze({
   YES: 'yes',
   NO: 'no',
-  NONE: 'none',
   UNSURE: 'unsure',
 });
 
@@ -36,15 +35,13 @@ export const MINIMUM_COLLECTION_ITEMS = 3;
 export const SINGLETON_ITEM_COUNT = 1;
 export const MINIMUM_SINGLETON_PAGES = 2;
 export const BUILT_IN_POLICY_RULES = new Set([
-  'personal-profile',
-  'user-comments-or-reviews',
-  'legal-text',
+  POLICY_EXCLUSIONS.REGULATED_PII,
 ]);
 
 export const STRUCTURED_CONTENT_FALLBACK_DEFAULTS = Object.freeze({
   authoredOnSite: ANSWER_VALUES.UNSURE,
   contentRole: CONTENT_ROLES.UNSURE,
-  policyExclusion: ANSWER_VALUES.UNSURE,
+  policyExclusion: POLICY_EXCLUSIONS.UNSURE,
 });
 
 export class SiteAuthorshipRule {
@@ -232,26 +229,26 @@ export class PolicyAllowedRule {
   }
 
   evaluate(context) {
-    const exclusion = context.effectiveAnswers.policyExclusion?.value ?? ANSWER_VALUES.UNSURE;
+    const exclusion = context.effectiveAnswers.policyExclusion?.value ?? POLICY_EXCLUSIONS.UNSURE;
     const evidenceIds = context.effectiveAnswers.policyExclusion?.evidenceIds || [];
     const excludedFields = this.collectPolicyExcludedFields(context.fieldChecks || []);
 
-    if (exclusion === ANSWER_VALUES.NONE) {
+    if (exclusion === POLICY_EXCLUSIONS.NONE) {
       return {
         passed: true,
-        reason: 'Allowed by built-in policy and site rules',
+        reason: 'Allowed by built-in policy and custom rules',
         evidenceIds,
         flags: [],
         excludedFields,
       };
     }
 
-    if (exclusion === ANSWER_VALUES.UNSURE) {
+    if (exclusion === POLICY_EXCLUSIONS.UNSURE) {
       return {
         passed: false,
         classification: CLASSIFICATIONS.EXCLUDED,
         hint: HINTS.EXCLUDED,
-        policyRule: ANSWER_VALUES.UNSURE,
+        policyRule: POLICY_EXCLUSIONS.UNSURE,
         reason: 'Policy status is unsure. The default keeps the candidate out of structured content.',
         evidenceIds,
         flags: [{ kind: DECISION_FLAGS.UNSURE_CHECK, checkName: this.name, detail: 'Policy check answer is unsure' }],
@@ -259,13 +256,16 @@ export class PolicyAllowedRule {
       };
     }
 
-    const ruleKind = BUILT_IN_POLICY_RULES.has(exclusion) ? 'built-in policy' : 'site rule';
+    const customReason = String(context.effectiveAnswers.policyExclusion?.reason || '').trim();
+    const isBuiltIn = BUILT_IN_POLICY_RULES.has(exclusion);
+    const ruleKind = isBuiltIn ? 'built-in policy' : 'custom rule';
+    const detail = customReason || (isBuiltIn ? exclusion : 'excluded by explicit context');
     return {
       passed: false,
       classification: CLASSIFICATIONS.EXCLUDED,
       hint: HINTS.EXCLUDED,
       policyRule: exclusion,
-      reason: `Excluded by ${ruleKind}: ${exclusion}`,
+      reason: `Excluded by ${ruleKind}: ${detail}`,
       evidenceIds,
       flags: [],
       excludedFields,
@@ -275,7 +275,7 @@ export class PolicyAllowedRule {
   collectPolicyExcludedFields(fieldChecks) {
     const excluded = [];
     for (const fieldCheck of fieldChecks) {
-      if (fieldCheck.policyExclusion && fieldCheck.policyExclusion !== ANSWER_VALUES.NONE) {
+      if (fieldCheck.policyExclusion && fieldCheck.policyExclusion !== POLICY_EXCLUSIONS.NONE) {
         excluded.push({
           fieldName: fieldCheck.fieldName,
           checkName: this.name,

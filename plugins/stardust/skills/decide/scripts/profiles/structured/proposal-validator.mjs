@@ -1,3 +1,4 @@
+import { POLICY_EXCLUSIONS } from './constants.mjs';
 import {
   BOOLEAN_PATTERN,
   INTEGER_PATTERN,
@@ -21,7 +22,32 @@ export const ALLOWED_FIELD_KINDS = new Set([
   'relation-name', 'string-list', 'object-list',
 ]);
 
+export const ALLOWED_POLICY_EXCLUSIONS = new Set(Object.values(POLICY_EXCLUSIONS));
+
+export const PROPOSAL_ERROR_CODES = Object.freeze({
+  MISSING_EVIDENCE: 'missing-evidence',
+  UNKNOWN_EVIDENCE: 'unknown-evidence',
+  EVIDENCE_VALUE_NOT_ON_PAGE: 'evidence-value-not-on-page',
+  MISSING_ALTERNATIVES: 'missing-alternatives',
+  INCOMPLETE_ALTERNATIVE: 'incomplete-alternative',
+  GENERIC_NAME: 'generic-name',
+  INVALID_KEY: 'invalid-key',
+  DUPLICATE_TYPE_NAME: 'duplicate-type-name',
+  MISSING_TITLE: 'missing-title',
+  DUPLICATE_FIELD_KEY: 'duplicate-field-key',
+  UNSUPPORTED_KIND: 'unsupported-kind',
+  REQUIRED_WITH_GAPS: 'required-with-gaps',
+  EMPTY_ENUM: 'empty-enum',
+  UNPROVEN_ENUM: 'unproven-enum',
+  KIND_VALUE_MISMATCH: 'kind-value-mismatch',
+  INVALID_POLICY_EXCLUSION: 'invalid-policy-exclusion',
+  MISSING_POLICY_REASON: 'missing-policy-reason',
+  INVALID_PROPOSAL: 'invalid-proposal',
+  UNKNOWN_CANDIDATE: 'unknown-candidate',
+});
+
 const MINIMUM_PARITY_VALUE_LENGTH = 4;
+const FULL_FILL_RATE = 1;
 
 function buildError(code, candidateId, message, fixHint, fieldKey) {
   const entry = { code, candidateId, message, fixHint };
@@ -38,7 +64,7 @@ export class EvidenceReferenceRule {
     for (const [answerName, answer] of Object.entries(answers)) {
       if (!answer || !Array.isArray(answer.evidenceIds) || answer.evidenceIds.length === 0) {
         errors.push(buildError(
-          'missing-evidence',
+          PROPOSAL_ERROR_CODES.MISSING_EVIDENCE,
           candidate.candidateId,
           `Answer "${answerName}" must cite at least one evidence ID`,
           'Cite one or more IDs from facts.json evidence[]',
@@ -49,7 +75,7 @@ export class EvidenceReferenceRule {
         const record = evidenceById.get(evidenceId);
         if (record === undefined) {
           errors.push(buildError(
-            'unknown-evidence',
+            PROPOSAL_ERROR_CODES.UNKNOWN_EVIDENCE,
             candidate.candidateId,
             `Answer "${answerName}" cites unknown evidence ID "${evidenceId}"`,
             'Use only evidence IDs emitted in stardust/decide/facts.json',
@@ -61,7 +87,7 @@ export class EvidenceReferenceRule {
           const needle = String(record.value).trim().toLowerCase();
           if (needle.length >= MINIMUM_PARITY_VALUE_LENGTH && !pageCorpus.includes(needle)) {
             errors.push(buildError(
-              'evidence-value-not-on-page',
+              PROPOSAL_ERROR_CODES.EVIDENCE_VALUE_NOT_ON_PAGE,
               candidate.candidateId,
               `Evidence "${evidenceId}" value "${record.value}" does not appear on page "${record.pageSlug}"`,
               'Cite only values observed on the referenced captured page',
@@ -84,7 +110,7 @@ export class AlternativesRule {
       const alternatives = answer.alternatives;
       if (!Array.isArray(alternatives) || alternatives.length === 0) {
         errors.push(buildError(
-          'missing-alternatives',
+          PROPOSAL_ERROR_CODES.MISSING_ALTERNATIVES,
           candidate.candidateId,
           `Answer "${answerName}" must record at least one rejected alternative`,
           'Add alternatives: [{ choice, reasonAgainst }]',
@@ -94,7 +120,7 @@ export class AlternativesRule {
       for (const alternative of alternatives) {
         if (!alternative?.choice || !alternative?.reasonAgainst) {
           errors.push(buildError(
-            'incomplete-alternative',
+            PROPOSAL_ERROR_CODES.INCOMPLETE_ALTERNATIVE,
             candidate.candidateId,
             `Alternative in "${answerName}" must include both choice and reasonAgainst`,
             'Provide choice and a concrete reasonAgainst for every alternative',
@@ -114,14 +140,14 @@ export class NamingConventionRule {
       const singular = String(naming.singular || '').trim();
       if (isGenericName(singular)) {
         errors.push(buildError(
-          'generic-name',
+          PROPOSAL_ERROR_CODES.GENERIC_NAME,
           candidate.candidateId,
           `Type name "${singular}" is generic and not allowed`,
           'Use a singular domain term from the site vocabulary',
         ));
       } else if (!SDK_KEY_PATTERN.test(singular)) {
         errors.push(buildError(
-          'invalid-key',
+          PROPOSAL_ERROR_CODES.INVALID_KEY,
           candidate.candidateId,
           `Type name "${singular}" must start with a letter and contain only letters, digits and hyphens`,
           'Rename type to match /^[A-Za-z][A-Za-z0-9-]*$/',
@@ -130,7 +156,7 @@ export class NamingConventionRule {
         const lower = singular.toLowerCase();
         if (seenTypeNames.has(lower)) {
           errors.push(buildError(
-            'duplicate-type-name',
+            PROPOSAL_ERROR_CODES.DUPLICATE_TYPE_NAME,
             candidate.candidateId,
             `Type name "${singular}" duplicates another candidate`,
             'Merge duplicate candidates or pick a distinct domain name',
@@ -141,7 +167,7 @@ export class NamingConventionRule {
 
       if (!naming.title || String(naming.title).trim() === '') {
         errors.push(buildError(
-          'missing-title',
+          PROPOSAL_ERROR_CODES.MISSING_TITLE,
           candidate.candidateId,
           'Type naming must include a non-empty human-readable title',
           'Add title in Title Case for the type',
@@ -154,7 +180,7 @@ export class NamingConventionRule {
       const key = String(field.key || '').trim();
       if (!SDK_KEY_PATTERN.test(key)) {
         errors.push(buildError(
-          'invalid-key',
+          PROPOSAL_ERROR_CODES.INVALID_KEY,
           candidate.candidateId,
           `Field key "${key}" must start with a letter and contain only letters, digits and hyphens`,
           'Rename field key to match /^[A-Za-z][A-Za-z0-9-]*$/',
@@ -163,7 +189,7 @@ export class NamingConventionRule {
       }
       if (isGenericName(key)) {
         errors.push(buildError(
-          'generic-name',
+          PROPOSAL_ERROR_CODES.GENERIC_NAME,
           candidate.candidateId,
           `Field key "${key}" is generic and not allowed`,
           'Use a domain-specific field name from the site vocabulary',
@@ -172,7 +198,7 @@ export class NamingConventionRule {
       }
       if (seenFieldKeys.has(key.toLowerCase())) {
         errors.push(buildError(
-          'duplicate-field-key',
+          PROPOSAL_ERROR_CODES.DUPLICATE_FIELD_KEY,
           candidate.candidateId,
           `Field key "${key}" appears more than once on candidate "${candidate.candidateId}"`,
           'Give every field in a schema a unique key',
@@ -183,7 +209,7 @@ export class NamingConventionRule {
 
       if (!field.title || String(field.title).trim() === '') {
         errors.push(buildError(
-          'missing-title',
+          PROPOSAL_ERROR_CODES.MISSING_TITLE,
           candidate.candidateId,
           `Field "${key}" must have a non-empty title`,
           'Add a human-readable title on every schema node',
@@ -205,7 +231,7 @@ export class FieldRuleValidator {
       const key = field.key;
       if (!ALLOWED_FIELD_KINDS.has(field.kind)) {
         errors.push(buildError(
-          'unsupported-kind',
+          PROPOSAL_ERROR_CODES.UNSUPPORTED_KIND,
           candidate.candidateId,
           `Field "${key}" has unsupported kind "${field.kind}"`,
           `Use one of: ${[...ALLOWED_FIELD_KINDS].join(', ')}`,
@@ -215,9 +241,9 @@ export class FieldRuleValidator {
       }
 
       const slotMetrics = field.slotId ? slotById.get(field.slotId) : undefined;
-      if (field.required === true && slotMetrics !== undefined && slotMetrics.fillRate < 1) {
+      if (field.required === true && slotMetrics !== undefined && slotMetrics.fillRate < FULL_FILL_RATE) {
         errors.push(buildError(
-          'required-with-gaps',
+          PROPOSAL_ERROR_CODES.REQUIRED_WITH_GAPS,
           candidate.candidateId,
           `Field "${key}" is marked required, but measured fillRate is ${slotMetrics.fillRate}`,
           'Set required: false because not all captured items carry this value',
@@ -228,7 +254,7 @@ export class FieldRuleValidator {
       if (field.kind === 'enum') {
         if (!Array.isArray(field.enumValues) || field.enumValues.length === 0) {
           errors.push(buildError(
-            'empty-enum',
+            PROPOSAL_ERROR_CODES.EMPTY_ENUM,
             candidate.candidateId,
             `Enum field "${key}" must provide non-empty enumValues`,
             'List the closed allowed values or switch kind to string',
@@ -236,7 +262,7 @@ export class FieldRuleValidator {
           ));
         } else if (!field.enumEvidence || !field.enumEvidence.source) {
           errors.push(buildError(
-            'unproven-enum',
+            PROPOSAL_ERROR_CODES.UNPROVEN_ENUM,
             candidate.candidateId,
             `Enum field "${key}" lacks closed-list proof from a page or filter`,
             'Provide enumEvidence naming the filter or page listing all values, or change kind to string',
@@ -248,7 +274,7 @@ export class FieldRuleValidator {
       if (field.kind === 'string-list' && Array.isArray(field.enumValues) && field.enumValues.length > 0) {
         if (!field.enumEvidence || !field.enumEvidence.source) {
           errors.push(buildError(
-            'unproven-enum',
+            PROPOSAL_ERROR_CODES.UNPROVEN_ENUM,
             candidate.candidateId,
             `String-list field "${key}" specifies enumValues without closed-list proof`,
             'Provide enumEvidence naming the filter or page listing all values, or omit enumValues',
@@ -261,7 +287,7 @@ export class FieldRuleValidator {
         const mismatch = this.findSampleMismatch(field, slotMetrics.samples);
         if (mismatch !== undefined) {
           errors.push(buildError(
-            'kind-value-mismatch',
+            PROPOSAL_ERROR_CODES.KIND_VALUE_MISMATCH,
             candidate.candidateId,
             `Field "${key}" kind "${field.kind}" does not fit sample value "${mismatch}"`,
             'Change field kind to match all captured sample values',
@@ -321,9 +347,52 @@ export class FieldRuleValidator {
   }
 }
 
+export class PolicyExclusionRule {
+  validate({ candidate }) {
+    const errors = [];
+    const allowedList = [...ALLOWED_POLICY_EXCLUSIONS].join(', ');
+    const candidatePolicy = candidate.answers?.policyExclusion?.value;
+    if (candidatePolicy !== undefined && !ALLOWED_POLICY_EXCLUSIONS.has(candidatePolicy)) {
+      errors.push(buildError(
+        PROPOSAL_ERROR_CODES.INVALID_POLICY_EXCLUSION,
+        candidate.candidateId,
+        `Policy exclusion "${candidatePolicy}" is not allowed`,
+        `Use one of: ${allowedList}`,
+      ));
+    } else if (
+      candidatePolicy === POLICY_EXCLUSIONS.CUSTOM_RULE
+      && String(candidate.answers?.policyExclusion?.reason || '').trim() === ''
+    ) {
+      errors.push(buildError(
+        PROPOSAL_ERROR_CODES.MISSING_POLICY_REASON,
+        candidate.candidateId,
+        'Custom policy exclusion must include a non-empty reason',
+        'Add reason naming the custom rule from context or configuration',
+      ));
+    }
+
+    for (const fieldCheck of candidate.fieldChecks || []) {
+      if (
+        fieldCheck?.policyExclusion !== undefined
+        && !ALLOWED_POLICY_EXCLUSIONS.has(fieldCheck.policyExclusion)
+      ) {
+        errors.push(buildError(
+          PROPOSAL_ERROR_CODES.INVALID_POLICY_EXCLUSION,
+          candidate.candidateId,
+          `Field policy exclusion "${fieldCheck.policyExclusion}" is not allowed`,
+          `Use one of: ${allowedList}`,
+          fieldCheck.fieldName,
+        ));
+      }
+    }
+    return errors;
+  }
+}
+
 export const DEFAULT_PROPOSAL_VALIDATION_RULES = Object.freeze([
   new EvidenceReferenceRule(),
   new AlternativesRule(),
+  new PolicyExclusionRule(),
   new NamingConventionRule(),
   new FieldRuleValidator(),
 ]);
@@ -337,7 +406,7 @@ export class ProposalValidator {
     if (!proposal || !Array.isArray(proposal.candidates)) {
       return {
         valid: false,
-        errors: [buildError('invalid-proposal', '*', 'proposal.candidates must be an array', 'Provide candidates[]')],
+        errors: [buildError(PROPOSAL_ERROR_CODES.INVALID_PROPOSAL, '*', 'proposal.candidates must be an array', 'Provide candidates[]')],
       };
     }
 
@@ -351,7 +420,7 @@ export class ProposalValidator {
       const candidateMeasures = measuresById.get(candidate.candidateId);
       if (candidateMeasures === undefined) {
         errors.push(buildError(
-          'unknown-candidate',
+          PROPOSAL_ERROR_CODES.UNKNOWN_CANDIDATE,
           candidate.candidateId || 'unknown',
           `Candidate "${candidate.candidateId}" is absent from measures.json`,
           'Propose answers only for candidates present in stardust/decide/measures.json',

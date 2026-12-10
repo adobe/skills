@@ -40,11 +40,13 @@ Allowed values: `thing`, `layout`, `navigation`, `unsure` (default: `unsure`).
 
 ### 3. Policy exclusion (`policyExclusion`)
 
-Allowed values: `none`, `personal-profile`, `user-comments-or-reviews`, `legal-text`, `site-rule`, `unsure` (default: `unsure`).
+Allowed values: `none`, `regulated-pii`, `custom-rule`, `unsure` (default: `unsure`).
 
-- Built-in policy always excludes staff or personal profiles (`personal-profile`), user comments or reviews (`user-comments-or-reviews`) and legal notices (`legal-text`).
-- Choose `none` when no built-in policy or site rule applies.
-- Record field-level exclusions in `fieldChecks[]` when one field contains personal contact details on an otherwise allowed type.
+- Built-in policy always excludes regulated or non-public personal data (`regulated-pii`).
+- Public staff, author or speaker bios are not excluded unless a custom rule applies.
+- Choose `custom-rule` and add a non-empty `reason` when explicit context or configuration excludes the candidate.
+- Choose `none` when no built-in policy or custom rule applies.
+- Record field-level exclusions in `fieldChecks[]` when one field holds regulated or private contact details on an allowed type.
 
 ### 4. Type naming (`typeNaming`)
 
@@ -95,7 +97,7 @@ For each slot of a candidate that can become structured content, specify `slotId
         "policyExclusion": {
           "value": "none",
           "evidenceIds": ["ev-sem-2"],
-          "alternatives": [{ "choice": "personal-profile", "reasonAgainst": "Items describe public workshops." }]
+          "alternatives": [{ "choice": "regulated-pii", "reasonAgainst": "Items describe public workshops without private personal data." }]
         },
         "typeNaming": {
           "singular": "event",

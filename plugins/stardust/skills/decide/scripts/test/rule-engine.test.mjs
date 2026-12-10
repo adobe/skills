@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { RuleEngine } from '../core/rule-engine.mjs';
-import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
+import { POLICY_EXCLUSIONS, PROFILE_NAME } from '../profiles/structured/constants.mjs';
 import {
   DEFAULT_STRUCTURED_CONTENT_RULES,
   STRUCTURED_CONTENT_FALLBACK_DEFAULTS,
@@ -27,7 +27,7 @@ function buildBaseContext(overrides = {}) {
     answers: {
       authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1', 'ev-sem-1'] },
       contentRole: { value: 'thing', evidenceIds: ['ev-sem-1', 'ev-dec-1'] },
-      policyExclusion: { value: 'none', evidenceIds: ['ev-sem-1'] },
+      policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
     },
     evaluation: {
       accepted: true,
@@ -67,7 +67,7 @@ describe('RuleEngine', () => {
       answers: {
         authoredOnSite: { value: 'no', evidenceIds: ['ev-run-1', 'ev-str-1'] },
         contentRole: { value: 'thing', evidenceIds: ['ev-sem-1'] },
-        policyExclusion: { value: 'none', evidenceIds: ['ev-sem-1'] },
+        policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
       },
     });
 
@@ -86,7 +86,7 @@ describe('RuleEngine', () => {
       answers: {
         authoredOnSite: { value: 'unsure', evidenceIds: ['ev-run-1'] },
         contentRole: { value: 'thing', evidenceIds: ['ev-sem-1'] },
-        policyExclusion: { value: 'none', evidenceIds: ['ev-sem-1'] },
+        policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
       },
     });
 
@@ -104,7 +104,7 @@ describe('RuleEngine', () => {
       answers: {
         authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1'] },
         contentRole: { value: 'layout', evidenceIds: ['ev-sem-1'] },
-        policyExclusion: { value: 'none', evidenceIds: ['ev-sem-1'] },
+        policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
       },
     });
 
@@ -147,7 +147,7 @@ describe('RuleEngine', () => {
       answers: {
         authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1'] },
         contentRole: { value: 'layout', evidenceIds: ['ev-sem-1'] },
-        policyExclusion: { value: 'none', evidenceIds: ['ev-sem-1'] },
+        policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
       },
     });
 
@@ -166,7 +166,7 @@ describe('RuleEngine', () => {
       answers: {
         authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1', 'ev-sem-1'] },
         contentRole: { value: 'unsure', evidenceIds: ['ev-sem-1'] },
-        policyExclusion: { value: 'none', evidenceIds: ['ev-sem-1'] },
+        policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
       },
     });
 
@@ -175,13 +175,13 @@ describe('RuleEngine', () => {
     assert.equal(decision.classification, PROFILE_NAME);
   });
 
-  it('excludes candidates matched by the built-in policy such as personal profiles', () => {
+  it('excludes candidates matched by the built-in policy such as regulated PII', () => {
     const engine = buildStructuredContentEngine();
     const context = buildBaseContext({
       answers: {
         authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1'] },
         contentRole: { value: 'thing', evidenceIds: ['ev-sem-1'] },
-        policyExclusion: { value: 'personal-profile', evidenceIds: ['ev-sem-1'] },
+        policyExclusion: { value: POLICY_EXCLUSIONS.REGULATED_PII, evidenceIds: ['ev-sem-1'] },
       },
     });
 
@@ -189,7 +189,30 @@ describe('RuleEngine', () => {
 
     assert.equal(decision.classification, 'excluded');
     assert.equal(decision.decidingRule, 'policy-allowed');
-    assert.equal(decision.policyRule, 'personal-profile');
+    assert.equal(decision.policyRule, 'regulated-pii');
+    assert.match(decision.reason, /built-in policy/);
+  });
+
+  it('excludes candidates matched by an explicit custom rule and surfaces its reason', () => {
+    const engine = buildStructuredContentEngine();
+    const context = buildBaseContext({
+      answers: {
+        authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1'] },
+        contentRole: { value: 'thing', evidenceIds: ['ev-sem-1'] },
+        policyExclusion: {
+          value: POLICY_EXCLUSIONS.CUSTOM_RULE,
+          reason: 'Keep press releases as regular pages',
+          evidenceIds: ['ev-sem-1'],
+        },
+      },
+    });
+
+    const decision = engine.evaluateCandidate(context);
+
+    assert.equal(decision.classification, 'excluded');
+    assert.equal(decision.decidingRule, 'policy-allowed');
+    assert.equal(decision.policyRule, 'custom-rule');
+    assert.equal(decision.reason, 'Excluded by custom rule: Keep press releases as regular pages');
   });
 
   it('applies safe fallback defaults after two rejected evaluator rounds using rounds[] history', () => {
@@ -253,9 +276,9 @@ describe('RuleEngine', () => {
     const engine = buildStructuredContentEngine();
     const context = buildBaseContext({
       fieldChecks: [
-        { fieldName: 'liveStock', authoredOnSite: 'no', policyExclusion: 'none', reason: 'Inventory API' },
-        { fieldName: 'authorPhone', authoredOnSite: 'yes', policyExclusion: 'personal-profile', reason: 'Personal contact' },
-        { fieldName: 'title', authoredOnSite: 'yes', policyExclusion: 'none' },
+        { fieldName: 'liveStock', authoredOnSite: 'no', policyExclusion: POLICY_EXCLUSIONS.NONE, reason: 'Inventory API' },
+        { fieldName: 'authorPhone', authoredOnSite: 'yes', policyExclusion: POLICY_EXCLUSIONS.REGULATED_PII, reason: 'Private contact detail' },
+        { fieldName: 'title', authoredOnSite: 'yes', policyExclusion: POLICY_EXCLUSIONS.NONE },
       ],
     });
 

@@ -20,7 +20,7 @@ Reject an answer when any check below fails and give a concrete reason for rewor
 1. **Candidate groups and identity**: Every unit in a candidate shares the same content kind. Same-item links match real shared values or href links in `facts.json`.
 2. **Site authorship**: Runtime evidence supports the answer. Third-party widgets, live feeds or values that change between reads are not marked `yes`.
 3. **Content role**: Hero banners, call-to-action bands and promo strips are marked `layout`, not `thing`. Domain records with typed slots are marked `thing`.
-4. **Policy exclusion**: Personal profiles, user comments or reviews and legal pages are never marked `none`.
+4. **Policy exclusion**: Regulated or private personal data and items excluded by a custom rule are never marked `none`.
 5. **Type names**: Names are singular, match site terms, avoid generic labels (`item`, `card`, `section`) and do not duplicate another candidate.
 6. **Field choices**: Static button labels are excluded. Required fields have `fillRate` equal to `1`. Enum fields cite closed-list proof. Every field kind fits all sample values.
 
