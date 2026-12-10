@@ -56,7 +56,7 @@ the archetype (`ledger.handoff.<type>.archetype`, else the type's first
 | condition | ledger field |
 |---|---|
 | every gate PASS, or a residual on that gate with verdict `accepted` | `pages[a].gates`, `pages[a].residuals[]` |
-| no residual `needs-owner` or `blocked` | `pages[a].residuals[]` |
+| no residual `needs-owner` or `blocked` on a gate still failing (one whose gates now PASS is retired) | `pages[a].residuals[]` |
 | the side-by-side eyeball recorded and `pass` | `pages[a].eyeball` |
 | the prototype on disk is the one that was gated | `pages[a].prototypeSha` vs the file |
 | Figma donors: `figma.join`, `figma.geometry`, `figma.ramp` PASS (M2b B0/B1/B3; B2 pixel is advisory, B4 register informational) | `pages[a].gates.figma` |
@@ -103,6 +103,10 @@ Preflight fails `approval` on `approvedBy` `hands-off` / `autopilot` /
 `agent` / `auto` without `handsOff: true`, and on any agent label other than
 `hands-off` even with it. An "auto mode" request from the user is the
 hands-off opt-in; record it as `handsOff: true` before approving.
+
+A refused agent approval, or a residual only the owner can accept, never
+makes a hands-off run wait: the page and its type's siblings stay unpublished,
+the run carries on with the other types, and it ends incomplete (§ Run end).
 
 ## Tier record (D4)
 
@@ -182,11 +186,27 @@ nothing and keeps the page unpublished. A code change makes the evidence stale:
 deploy the page again. Repair loop: fix the page → `record --stage migrated`
 (clears the old preview evidence) → `reskin-publish` again, which measures it again. Enforced by
 `reskin-preflight.mjs --publish` (FAIL `sibling-gates`; held pages WARN) and `reskin-publish.mjs`
-(previews, never publishes; `HELD`, exit 1). Rollout's `update-coverage` and `done-check` don't
-read the reskin ledger: run `reskin-preflight.mjs --publish` and get exit 0 before
-`update-coverage.mjs --status deployed|verified` and before `done-check.mjs`. Holding never
+(previews, never publishes; `HELD`, exit 1). Rollout's `update-coverage` doesn't read the reskin
+ledger: run `reskin-preflight.mjs --publish` and get exit 0 before
+`update-coverage.mjs --status deployed|verified` and before `done-check.mjs`. In a hands-off run
+preflight prints items waiting for the owner as `left:` lines, not FAIL (§ Run end). Holding never
 unpublishes: when an earlier run published the page, `HELD` says that copy is still live, and
 unpublishing it is the owner's decision, asked every time.
+
+## Run end (hands-off)
+
+A hands-off run does not wait for the owner. `reskin-preflight.mjs` prints a
+failing gate covered by an open `needs-owner` / `blocked` residual, a type whose
+approval waits for the owner, and a gated sibling behind such an archetype as
+`left:` lines and exits 0; any other FAIL still exits 1. When every page is delivered,
+held, or waiting only on owner-only items (a `needs-owner` / `blocked`
+residual, a refused approval), `done-check.mjs` reads `reskin/ledger.json`,
+prints a `left:` line per unpublished page and per open item (with its reason) and
+`incomplete (hands-off): N item(s) wait for the owner`, and exits 3. Report
+the run as incomplete with that list, never as done. Any other gap still exits
+1: the agent's own work is not finished. The agent still never accepts an
+owner-only residual, waives a strict or Figma gate, or approves for the user;
+it only stops waiting. Interactive runs are unchanged: they stop for the user.
 
 ## Publish
 

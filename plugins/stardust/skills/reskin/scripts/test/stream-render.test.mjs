@@ -227,6 +227,12 @@ check('findRepeat: intro, repeating items and tail; a shifted run loses the cove
   assert.deepEqual({ start: ev.start, count: ev.count, bounds: ev.bounds }, { start: 2, count: 3, bounds: [2, 5, 9, 13] });
   // two openings stay with the exact repeat (an anchored listing needs three)
   assert.deepEqual(findRepeat([h('h2'), p, im, h('h3'), p, im, h('h3'), p, p, a]), { start: 2, period: 3, count: 2, bounds: [2, 5, 8] });
+  // an intro heading of the cards' level, then [icon, title, text] x5: each icon opens its card, the intro stays above
+  const pil = findRepeat([h('h2'), h('h3', 'intro'), ...Array.from({ length: 5 }, () => [im, h('h3'), p]).flat()]);
+  assert.deepEqual({ start: pil.start, count: pil.count, bounds: pil.bounds }, { start: 2, count: 5, bounds: [2, 5, 8, 11, 14, 17] });
+  // an image that closes every card, the last included, stays with its own card
+  const low = findRepeat([h('h2'), h('h3'), p, im, h('h3'), p, p, im, h('h3'), p, im, a]);
+  assert.deepEqual({ start: low.start, count: low.count, bounds: low.bounds }, { start: 1, count: 3, bounds: [1, 4, 8, 11] });
 });
 check('cards layout: items wrapped in .card inside .cards with columns; intro and tail outside; no repeat warns', () => {
   const p = { kind: 'paragraph', text: 'Bio' };
@@ -241,6 +247,12 @@ check('cards layout: items wrapped in .card inside .cards with columns; intro an
   assert.equal((html.match(/<div class="card">/g) || []).length, 3);
   assert.ok(html.indexOf('>Team</h2>') < html.indexOf('class="cards"') && html.indexOf('>All</a>') > html.lastIndexOf('class="card"'));
   assert.deepEqual(warnings, []);
+  // an icon (≤160px on the source) keeps its width and doesn't bleed; a photo still does
+  const icons = structuredClone(m2); icons.sections[0].ordered[1].rw = 100; icons.sections[0].ordered[4].rw = 400;
+  const ih = render({ ...base, slug: 't', model: icons, mapping: map }).html;
+  assert.match(ih, /<div class="card"><figure class="media media-icon" style="--icon-size: 100px"><img [^>]*alt="Ann">/);
+  assert.match(ih, /<div class="card"><figure class="media"><img [^>]*alt="Bo">/);
+  assert.match(ih, /\.card > \.media-icon:first-child \{ margin: 0 0 16px; \}[\s\S]*\.card \.media-icon img \{ width: var\(--icon-size\); \}/);
   const flat = render({ ...base, mapping: { pages: { login: { slots: { s01: { layout: 'cards', tone: 'neon' } } } } } });
   assert.equal(flat.warnings.length, 2);
   assert.doesNotMatch(flat.html, /class="cards"/);
@@ -316,9 +328,9 @@ check('media-band overlay: a scrim over the whole image, the text on it with no 
   const ordered = [{ kind: 'image', src: 'https://x.test/h.jpg', alt: 'H' }, { kind: 'heading', level: 'h1', text: 'COPD' }];
   const r = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens: t2, mapping: { pages: { t: { slots: { s01: { layout: 'media-band overlay', tone: 'dark' } } } } }, now: 'x' });
   assert.match(r.html, /<section class="band layout-media-band layout-overlay /);
-  assert.match(r.html, /\.site-main \.layout-overlay::after \{ content: ''; position: absolute; inset: 0; background: var\(--palette-overlay\); \}/);
-  assert.match(r.html, /\.site-main section\.layout-overlay \.panel \{ background: transparent; border-radius: 0; padding: 0; color: var\(--palette-dark-band-fg\); \}/);
-  assert.match(r.html, /\.site-main \.layout-overlay > \.container \{ position: relative; z-index: 1; \}/);
+  assert.match(r.html, /\.site-main \.layout-media-band\.layout-overlay::after \{ content: ''; position: absolute; inset: 0; background: var\(--palette-overlay\); \}/);
+  assert.match(r.html, /\.site-main section\.layout-media-band\.layout-overlay \.panel \{ background: transparent; border-radius: 0; padding: 0; color: var\(--palette-dark-band-fg\); \}/);
+  assert.match(r.html, /\.site-main \.layout-media-band\.layout-overlay > \.container \{ position: relative; z-index: 1; \}/);
   const bare = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { t: { slots: { s01: { layout: 'media-band overlay' } } } } }, now: 'x' });
   assert.ok(bare.warnings.some((w) => /overlay but the donor has no palette\.overlay/.test(w)), bare.warnings.join('; '));
   assert.deepEqual(checkMapping({ pages: { t: { slots: { s01: { layout: 'media-band overlay' } } } } }), []);
@@ -346,10 +358,62 @@ check('media-band whose source image does not bleed (capture bleed false): the i
   assert.match(html, /\.site-main section\.layout-media-band \.panel\.media-contained \{ max-width: none; overflow: hidden; border-radius: [^;]+; background: transparent; padding: 40px; display: flex; flex-direction: column; justify-content: center; \}/);
   assert.match(html, /@media \(min-width: 900px\) \{ \.site-main section\.layout-media-band \.panel\.media-contained \{ min-height: var\(--media-height\); \} \}/);
   assert.match(html, /\.site-main \.media-contained > \.flow \{ position: relative; z-index: 1; \}/);
-  assert.match(html, /\.site-main \.layout-overlay:has\(\.media-contained\)::after \{ content: none; \}/);
-  assert.match(html, /\.site-main \.layout-overlay \.media-contained::after \{ content: ''; position: absolute; inset: 0; background: [^;]+; \}/);
+  assert.match(html, /\.site-main \.layout-media-band\.layout-overlay:has\(\.media-contained\)::after \{ content: none; \}/);
+  assert.match(html, /\.site-main \.layout-media-band\.layout-overlay \.media-contained::after \{ content: ''; position: absolute; inset: 0; background: [^;]+; \}/);
   assert.match(html, /\.site-main section\.layout-media-band:not\(\.layout-overlay\) \.media-contained > \.flow \{ background: [^;]+; border-radius: [^;]+; padding: 40px; \}/);
   assert.match(one(ordered(true), { layout: 'media-band overlay', width: 'wide' }).html, /<section class="band layout-media-band layout-overlay width-wide" data-slot="s01">\s*<img class="band-img"/);
+});
+check('media-band places its text where the source does (capture place); a boxed panel keeps its width share', () => {
+  const ordered = (im) => [{ kind: 'image', currentSrc: 'https://x.test/b.jpg', alt: 'B', height: 500, ...im }, { kind: 'heading', level: 'h2', text: 'H' }];
+  const end = one(ordered({ backdrop: 'bare', place: { x: 'end', y: 'bottom' } }), { layout: 'media-band overlay' }).html;
+  assert.match(end, /<section class="band layout-media-band layout-overlay [^"]*place-x-end place-y-bottom"[^>]*style="--media-height: 500px"/);
+  assert.match(end, /\.site-main \.layout-media-band\.place-x-end > \.container > \.panel:not\(\.media-contained\) \{ margin-left: auto; \}/);
+  const boxed = one(ordered({ backdrop: 'panel', place: { x: 'start', y: 'middle', width: 0.42 } }), { layout: 'media-band' }).html;
+  assert.match(boxed, /place-x-start place-y-middle place-boxed"[^>]*style="--media-height: 500px; --place-width: 42%"/);
+  assert.doesNotMatch(one(ordered({ backdrop: 'bare', place: { x: 'left', y: 'top' } }), { layout: 'media-band overlay' }).html, /class="band[^"]*place-/);
+  assert.doesNotMatch(one(ordered({ backdrop: 'bare' }), { layout: 'media-band overlay' }).html, /class="band[^"]*place-/);
+});
+check('scrim: without palette.overlay, darkBandBg only where the source darkens the image (capture scrim); palette.overlay always', () => {
+  const ordered = (scrim) => [{ kind: 'image', currentSrc: 'https://x.test/b.jpg', alt: 'B', backdrop: 'bare', ...(scrim === undefined ? {} : { scrim }) }, { kind: 'heading', level: 'h2', text: 'H' }];
+  const band = (html) => html.match(/<section class="band layout-media-band[^"]*"/)[0];
+  assert.match(band(one(ordered(false), { layout: 'media-band overlay' }).html), /no-scrim/);
+  assert.doesNotMatch(band(one(ordered(true), { layout: 'media-band overlay' }).html), /no-scrim/);
+  assert.doesNotMatch(band(one(ordered(), { layout: 'media-band overlay' }).html), /no-scrim/, 'an older capture keeps the scrim');
+  const t2 = { ...tokens, palette: { ...tokens.palette, overlay: 'rgb(0 0 0 / 40%)' } };
+  const withOverlay = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: ordered(false) }] }, tokens: t2, mapping: { pages: { t: { slots: { s01: { layout: 'media-band overlay' } } } } }, now: 'x' }).html;
+  assert.doesNotMatch(band(withOverlay), /no-scrim/);
+  assert.match(one(ordered(false), { layout: 'media-band overlay' }).html, /\.site-main \.layout-media-band\.no-scrim::after, \.site-main \.layout-media-band\.no-scrim \.media-contained::after \{ content: none; \}/);
+});
+check('cards overlay: a card whose image the source sets its text on takes it as its cover, text over it per place; others stay plain', () => {
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Focus' }];
+  for (const [n, im] of [['Ann', { backdrop: 'bare', place: { x: 'start', y: 'bottom' }, height: 320, scrim: false }], ['Bo', { backdrop: 'bare', height: 320 }], ['Cy', {}]]) {
+    ordered.push({ kind: 'image', currentSrc: `https://cdn.example.test/${n}.png`, alt: n, ...im }, { kind: 'heading', level: 'h3', text: n }, { kind: 'paragraph', text: 'Bio' });
+  }
+  const { html } = one(ordered, { layout: 'cards overlay' });
+  assert.match(html, /<div class="card card-overlay place-x-start place-y-bottom no-scrim" style="--media-height: 320px"><img class="card-img" [^>]*alt="Ann"><div class="card-body">/);
+  assert.match(html, /<div class="card card-overlay" style="--media-height: 320px"><img class="card-img" [^>]*alt="Bo">/);
+  assert.equal((html.match(/<div class="card">/g) || []).length, 1, 'a card without a backdrop image stays a plain card');
+  assert.match(html, /\.site-main \.card-overlay > \.card-img \{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; \}/);
+  assert.doesNotMatch(one(ordered, { layout: 'cards' }).html, /class="card card-overlay/);
+  assert.deepEqual(checkMapping({ pages: { t: { slots: { s01: { layout: 'cards overlay' } } } } }), []);
+});
+check('checkMapping: text set on an image must stay on it; the source measure and card row must fit', () => {
+  const h = { kind: 'heading', level: 'h2', text: 'H' };
+  const im = (backdrop) => ({ kind: 'image', currentSrc: 'https://x.test/b.jpg', alt: '', backdrop });
+  const card = (n) => [{ kind: 'image', currentSrc: `https://x.test/${n}.jpg`, alt: n }, { kind: 'heading', level: 'h3', text: n }, { kind: 'paragraph', text: 'p' }];
+  const models = { t: { sections: [
+    { slot: 's01', ordered: [im('panel'), h] },
+    { slot: 's02', ordered: [h, ...card('a'), { ...im('bare') }, h, ...card('c')] },
+    { slot: 's03', ordered: [h, { kind: 'paragraph', text: 'p' }], measure: 1200 },
+    { slot: 's04', ordered: [h, ...card('a'), ...card('b'), ...card('c'), ...card('d')], row: 4 },
+  ] } };
+  const slots = { s01: { layout: 'stack' }, s02: { layout: 'cards' }, s03: { layout: 'stack' }, s04: { layout: 'cards', width: 'wide', columns: 2 } };
+  const errs = checkMapping({ pages: { t: { slots } } }, { models }).join('\n');
+  assert.match(errs, /s01: the source sets its text on its image \(capture backdrop\), but layout "stack" stacks the image above the text — use media-band/);
+  assert.match(errs, /s03: the source's content spans 1200px \(capture measure\), but width \(default narrow\) holds it to 550px — use width: wide/);
+  assert.match(errs, /s04: the source sets 4 cards in a row \(capture row\), but the grid is 2 wide — use columns: 4/);
+  const fixed = { s01: { layout: 'media-band' }, s02: { layout: 'cards overlay' }, s03: { layout: 'stack', width: 'wide' }, s04: { layout: 'cards', width: 'wide', columns: 4 } };
+  assert.deepEqual(checkMapping({ pages: { t: { slots: fixed } } }, { models }), []);
 });
 check('split: the image takes the side the source gives it; checkMapping refuses split when the source image is not beside its text', () => {
   const img = (side) => ({ kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', ...(side !== undefined ? { side } : {}) });
@@ -1124,6 +1188,9 @@ check('render: a kept accordion puts each header run in a <summary> and runs its
   const flat = render({ slug: 'faq', model: { ...model, sections: [one] }, tokens, mapping: map({ behaviour: 'accordion' }), now: 'x' });
   assert.deepEqual(flat.warnings, ['s01: accordion kept but the capture has no header and panel range for every item — rendered as a stack']);
   assert.ok(!flat.html.includes('<details'));
+  const single = render({ slug: 'faq', model: { ...model, sections: [{ ...one, behaviour: { accordion: { ...one.behaviour.accordion, one: true } } }] }, tokens, mapping: map({ behaviour: 'accordion' }), now: 'x' });
+  assert.deepEqual(single.warnings, []);
+  assert.match(single.html, /<div class="accordion"><details class="accordion-item"><summary>\s*<h3 class="heading">Q one<\/h3>\s*<\/summary><div class="accordion-panel">\s*<p[^>]*>A one<\/p>\s*<\/div><\/details><\/div>\s*<p[^>]*>Between<\/p>/);
 });
 
 check('render: tabs keep their panels and each panel\'s repeat renders as cards', () => {

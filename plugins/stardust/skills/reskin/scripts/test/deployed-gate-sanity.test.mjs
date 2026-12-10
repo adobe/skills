@@ -234,7 +234,7 @@ if (playwrightOk) {
     assert.deepEqual(calls[0].argv, [previewUrl, '--width', '1440', '--plain', '--json', join(out, 'clip-probe-1440.json')]);
     const reskinUrl = calls[1].argv[0];
     assert.match(reskinUrl, new RegExp(`^http://127\\.0\\.0\\.1:\\d+/${reskin.split('/').pop()}$`), 'the reskin page is served over http, never file://');
-    assert.deepEqual(calls[1].argv, [reskinUrl, previewUrl, '--width', '1440', '--plain', '--json', join(out, 'content-presence-1440.json')]);
+    assert.deepEqual(calls[1].argv, [reskinUrl, previewUrl, '--width', '1440', '--plain', '--folded', '--json', join(out, 'content-presence-1440.json')]);
     assert.equal(calls[1].reskin, 200, 'served while the instrument ran');
     await assert.rejects(fetch(reskinUrl), 'the static server of the reskin page is stopped');
 

@@ -19,7 +19,10 @@
  *                 and image src is on the source page (a link on the rendered page's own host by path — on a file
  *                 render, by its path below the folder the source path mirrors; an image by
  *                 host+path, its data-source-src, or by file name when its host serves no source image; EDS
- *                 media-bus names are not comparable and are counted, not failed)
+ *                 media-bus names are not comparable and are counted, not failed); a link to either path of a redirect
+ *                 pair (stardust/redirects.tsv and the capture records' url → finalUrl under stardust/current/pages,
+ *                 plus --redirects) matches a source link to the other, and a file render of a source URL
+ *                 that redirected mirrors the path asked for
  *   lang          <html lang> primary subtag equals the source's; a rendered text block of 8 words or more whose
  *                 stop words say another language (detectLang) and whose text is not on the source
  *   tables        tables of 2 rows or more in the rendered scope: no fewer than in the source scope
@@ -56,8 +59,10 @@
  * Exit: 0 pass, 1 fail, 2 usage / setup error (missing browser.mjs, scope missing), 3 bot challenge on a live page
  *       (never measured), 124 a page load timed out.
  */
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import {
+  existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -65,7 +70,7 @@ const SELF = fileURLToPath(import.meta.url);
 export const HELP = `usage: node page-sanity.mjs --source <url|file> --rendered <url|file>
          [--source-scope 'selA,selB'] [--rendered-scope main] [--normalize <ledger.mjs>] [--widths 1440,360]
          [--report <md>] [--json <file>] [--ua <string>] [--wait-until domcontentloaded] [--headed] [--locale <tag>]
-         [--wait-eds] [--eds-timeout <ms>] [--timeout <ms>] [--checks tables,footnotes,...]
+         [--wait-eds] [--eds-timeout <ms>] [--timeout <ms>] [--checks tables,footnotes,...] [--redirects <file|dir>,...]
 Page sanity gate: the rendered page (at each --widths width; the source once at 1440, --normalize applied) holds
 nothing the source page does not. FAIL checks (--checks runs only those named):
   added          rendered text of the whole page (header and footer too), link hrefs and image srcs not on the source
@@ -86,6 +91,9 @@ stdout: "page-sanity PASS" or "page-sanity FAIL <k> checks: added 3, lang 1, ...
 "+N more"). --report writes the markdown report; --json { pass, checks: { <check>: { pass, findings } }, advisories }.
 --wait-eds settles the rendered page's EDS decoration (default on for an EDS host, --eds-timeout 20000 ms).
 --timeout bounds each page load (default 60000 ms).
+--redirects: redirect pairs for the link check — a .tsv (old path<TAB>new path), a .json or a directory of capture
+records ({ url, finalUrl }), added to stardust/redirects.tsv and stardust/current/pages when they exist. A link to
+either path of a pair matches a source link to the other.
 Exit: 0 pass, 1 fail, 2 usage/setup error, 3 bot challenge on a live page (never measured), 124 a page load timed out.`;
 
 export const CHECKS = ['added', 'lang', 'tables', 'footnotes', 'split', 'beside', 'accordion', 'tabs', 'hyphens', 'empty-cells', 'clipped-media'];
@@ -164,8 +172,30 @@ export function imageKey(src, base) {
 // marks: [{ m, before }] }], links: [{ href, landmark }], images: [{ src, sourceSrc, landmark }] (the source: every image
 // URL it names), tables, accordions, headings, cells, media, overlaps, inlineMarkers }.
 
-/** Rendered text chunks, link hrefs and image srcs that are not on the source page. */
-export function checkAdded(src, rnd) {
+const redirectPath = (u) => { const k = linkKey(u, 'https://redirect.invalid/'); return k && k.host !== '' ? k.path : null; };
+
+/** A redirects.tsv (`<old path>\t<new path>` per line, `#` comments) → [[old, new]] link paths. */
+export function parseRedirectsTsv(text) {
+  return String(text ?? '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+    .map((l) => l.split('\t').map((c) => c.trim())).filter((c) => c.length >= 2)
+    .map(([a, b]) => [redirectPath(a), redirectPath(b)]).filter(([a, b]) => a && b && a !== b);
+}
+
+/** Capture records ({ url, finalUrl }) → [[old, new]] link paths of the same-host redirects among them. */
+export function redirectsFromRecords(records) {
+  const out = [];
+  for (const r of records ?? []) {
+    let a; let b; try { a = new URL(r?.url); b = new URL(r?.finalUrl); } catch { continue; }
+    if (a.host !== b.host) continue;
+    const pa = redirectPath(a.href); const pb = redirectPath(b.href);
+    if (pa && pb && pa !== pb) out.push([pa, pb]);
+  }
+  return out;
+}
+
+/** Rendered text chunks, link hrefs and image srcs that are not on the source page. `redirects` ([[old, new]] link
+ * paths) makes a link to either path of a pair match the other. */
+export function checkAdded(src, rnd, { redirects = [] } = {}) {
   const pool = norm(src.text);
   const findings = []; const seen = new Set(); const notes = [];
   for (const b of rnd.blocks ?? []) {
@@ -176,21 +206,31 @@ export function checkAdded(src, rnd) {
     }
   }
   const rHost = linkKey(rnd.url ?? 'file:///', 'file:///')?.host;
+  const to = new Map(redirects);
+  const via = (p) => { let q = p; for (let i = 0; i < 5 && to.has(q); i += 1) q = to.get(q); return q; };
   const sLinks = (src.links ?? []).map((l) => linkKey(l.href, src.url)).filter(Boolean);
-  const abs = new Set(sLinks.map((k) => k.abs)); const paths = new Set(sLinks.map((k) => k.path));
+  const abs = new Set(sLinks.flatMap((k) => [k.abs, `${k.host}${via(k.path)}`]));
+  const paths = new Set(sLinks.flatMap((k) => [k.path, via(k.path)]));
   const self = linkKey(rnd.url ?? '', 'file:///');
   // A file render mirrors the site below a root (…/migrated/en/x.html for /en/x): its relative links resolve under that root.
+  // The source URL may have redirected: the render mirrors the path asked for, any path that redirects where it landed.
   const sPath = src.url ? linkKey(src.url)?.path : null;
   let root = null;
   if (rHost === 'file:' && self && sPath) {
+    const asked = [sPath, ...[...to.keys()].filter((p) => p !== sPath && via(p) === via(sPath))];
     if (sPath === '/') root = self.path;
-    else if (self.path.endsWith(sPath) && self.path.length > sPath.length) root = self.path.slice(0, -sPath.length);
+    else {
+      const p = asked.find((a) => a !== '/' && self.path.endsWith(a) && self.path.length > a.length);
+      if (p) root = self.path.slice(0, -p.length);
+    }
   }
   const local = (k) => (root && (k.path === root || k.path.startsWith(`${root}/`)) ? k.path.slice(root.length) || '/' : k.path);
   for (const l of rnd.links ?? []) {
     const k = linkKey(l.href, rnd.url);
     if (!k || (self && k.abs === self.abs && /#/.test(l.href))) continue; // an in-page anchor
-    if (abs.has(k.abs) || (k.host === rHost && (paths.has(k.path) || paths.has(local(k)))) || seen.has(`link ${k.abs}`)) continue;
+    const onSource = abs.has(k.abs) || abs.has(`${k.host}${via(k.path)}`)
+      || (k.host === rHost && [k.path, local(k)].some((p) => paths.has(p) || paths.has(via(p))));
+    if (onSource || seen.has(`link ${k.abs}`)) continue;
     seen.add(`link ${k.abs}`); findings.push(`added link: ${l.landmark}: ${l.href}`);
   }
   const sImgs = (src.images ?? []).map((i) => imageKey(i.src, src.url)).filter(Boolean);
@@ -380,9 +420,9 @@ export function textOverImage(src, rnds) {
 }
 
 /** Every check (or those `only` names) over the source snapshot and the rendered snapshots (widest first). */
-export function runChecks(src, rnds, { only = CHECKS } = {}) {
+export function runChecks(src, rnds, { only = CHECKS, redirects = [] } = {}) {
   const first = rnds[0];
-  const added = only.includes('added') ? checkAdded(src, first) : { findings: [], notes: [] };
+  const added = only.includes('added') ? checkAdded(src, first, { redirects }) : { findings: [], notes: [] };
   const run = {
     added: () => added.findings,
     lang: () => checkLang(src, first).findings,
@@ -748,7 +788,7 @@ export async function probeTabs({ scope, tabs, waitMs = 250 }) {
 
 class Halt extends Error { constructor(message, code) { super(message); this.code = code; } }
 
-const VALUE_FLAGS = new Set(['source', 'rendered', 'source-scope', 'rendered-scope', 'normalize', 'widths', 'report', 'json', 'ua', 'wait-until', 'locale', 'eds-timeout', 'timeout', 'checks']);
+const VALUE_FLAGS = new Set(['source', 'rendered', 'source-scope', 'rendered-scope', 'normalize', 'widths', 'report', 'json', 'ua', 'wait-until', 'locale', 'eds-timeout', 'timeout', 'checks', 'redirects']);
 /** argv → options; a usage error throws Halt(…, 2). */
 export function parseArgs(argv) {
   const opts = { 'source-scope': 'main', 'rendered-scope': 'main', widths: '1440,360', 'wait-until': 'domcontentloaded' };
@@ -771,6 +811,26 @@ export function parseArgs(argv) {
   if (unknown.length || !opts.checkList.length) throw new Halt(`--checks takes names among ${CHECKS.join(',')}, got "${opts.checks}"`, 2);
   for (const k of ['eds-timeout', 'timeout']) if (Object.hasOwn(opts, k) && !/^[1-9]\d*$/.test(opts[k])) throw new Halt(`--${k} needs a positive integer (milliseconds), got "${opts[k]}"`, 2);
   return opts;
+}
+
+export const DEFAULT_REDIRECTS = ['stardust/redirects.tsv', 'stardust/current/pages'];
+/** The redirect pairs of DEFAULT_REDIRECTS that exist, plus those of --redirects (comma-separated files / directories,
+ * each must exist): a .tsv
+ * file (parseRedirectsTsv), a .json file (capture records, an array or { pages }), a directory of capture records. */
+export function loadRedirects(spec, cwd = process.cwd()) {
+  const named = spec ? spec.split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const out = [];
+  for (const rel of [...DEFAULT_REDIRECTS, ...named]) {
+    const p = resolve(cwd, rel);
+    if (!existsSync(p)) { if (named.includes(rel)) throw new Halt(`--redirects: not found: ${rel}`, 2); continue; }
+    const read = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+    if (statSync(p).isDirectory()) {
+      out.push(...redirectsFromRecords(readdirSync(p).filter((f) => f.endsWith('.json')).map((f) => read(join(p, f)))));
+    } else if (p.endsWith('.json')) {
+      const j = read(p); out.push(...redirectsFromRecords(Array.isArray(j) ? j : j?.pages));
+    } else out.push(...parseRedirectsTsv(readFileSync(p, 'utf8')));
+  }
+  return out;
 }
 
 const toUrl = (p) => (/^(https?|file):/.test(p) ? p : pathToFileURL(resolve(p)).href);
@@ -821,8 +881,8 @@ async function capture({ browser, live, eds, url, width, scope, normalize, rende
 
 export async function main(argv, { log = console.log, err = (m) => console.error(`[page-sanity] ${m}`) } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { log(HELP); return 0; }
-  let opts;
-  try { opts = parseArgs(argv); } catch (e) { if (!(e instanceof Halt)) throw e; err(e.message); return e.code; }
+  let opts; let redirects;
+  try { opts = parseArgs(argv); redirects = loadRedirects(opts.redirects); } catch (e) { if (!(e instanceof Halt)) throw e; err(e.message); return e.code; }
 
   // Siblings are imported here, after the --help guard: --help answers from a directory holding only this script.
   // browser.mjs lives in the master skill's scripts dir (two layouts, resolved by eds.mjs: the plugin tree and the
@@ -862,7 +922,7 @@ export async function main(argv, { log = console.log, err = (m) => console.error
     await browser.close().catch(() => {});
   }
 
-  const result = runChecks(src, rnds, { only: opts.checkList });
+  const result = runChecks(src, rnds, { only: opts.checkList, redirects });
   if (opts.report) {
     mkdirSync(dirname(resolve(opts.report)), { recursive: true });
     writeFileSync(opts.report, reportMd(result, {

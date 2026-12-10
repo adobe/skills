@@ -37,7 +37,10 @@
  *   layout stack: the stream in order; grid-2: form fields two-up; media-band: the slot's first image as a
  *   cover backdrop behind a panel; overlay (with media-band): palette.overlay as a scrim over the whole
  *   image and the text on it in palette.darkBandFg, no panel box (required when the capture's image backdrop is bare); a band
- *   image the capture marks bleed false sits inside the panel at its captured height; split: the first image beside the text, top-aligned, a closing
+ *   image the capture marks bleed false sits inside the panel at its captured height; the capture's place puts the text
+ *   where the source does (x start|center|end, y top|middle|bottom; a panel backdrop keeps its width share), and a donor
+ *   with no palette.overlay paints the darkBandBg scrim only where the capture's scrim is true (or absent); cards overlay:
+ *   each card whose image the capture marks backdrop takes it as the card's cover, text over it per place; split: the first image beside the text, top-aligned, a closing
  *   button level with the image bottom, the image first on mobile; cards: the stream's repeating
  *   run (findRepeat — same node-kind sequence back to back, e.g. image+h3+p per team member) as a grid of
  *   cards, `columns` wide (default 3 for one card or a count that divides by 3, else 2), intro above and tail below.
@@ -142,6 +145,8 @@ const unesc = (s) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&g
 // An in-page link (#…) stays on the page: its absHref would point back at the source.
 const url = (n) => esc(/^#/.test(n.href || '') ? n.href : n.absHref || n.href);
 const SKIP = new Set(['donor', 'curatedFrom', 'note', 'nodeRefs', 'coverage', 'motifs', '_provenance', 'familyNote']);
+// Captured images at most this wide on the source (icons) keep that width; a card stretches anything larger.
+const ICON_MAX = 160;
 
 // DA→EDS drops every authored id and gives each heading of <main> one made from its text (github-slugger: lower
 // case, punctuation and symbols dropped, each space a hyphen, a repeat suffixed -1, -2). So an in-page href is
@@ -278,6 +283,9 @@ function anchorRun(ordered, { maxStart = 6 } = {}) {
       const maxLen = Math.max(...starts.slice(1).map((x, k) => x - starts[k]));
       let end = starts[starts.length - 1] + plen;
       while (end < sig.length && bodies.has(sig[end]) && end - starts[starts.length - 1] < maxLen) end++;
+      // An image before every later heading but not closing the last item opens the next item (icon, title, text):
+      // anchored on the heading alone it would close the item above and pull an intro heading in as item 1.
+      if (plen === 1 && starts.slice(1).every((x) => sig[x - 1] === 'image:') && sig[end - 1] !== 'image:') continue;
       const covered = end - starts[0];
       if (!best || covered > best.covered) best = { start: starts[0], count: starts.length, covered, bounds: [...starts, end] };
     }
@@ -496,7 +504,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
           if (run.length >= 3) {
             own(); out.push(`<div class="logos">${run.map((im) => `<img${aid(im)} ${img(im.currentSrc || im.src)} alt="${esc(im.alt)}">`).join('')}</div>`);
             i += run.length - 1;
-          } else out.push(`<figure class="media"><img ${img(n.currentSrc || n.src)} alt="${esc(n.alt)}"></figure>`);
+          } else if (n.rw > 0 && n.rw <= ICON_MAX) out.push(`<figure class="media media-icon" style="--icon-size: ${Math.round(n.rw)}px"><img ${img(n.currentSrc || n.src)} alt="${esc(n.alt)}"></figure>`);
+          else out.push(`<figure class="media"><img ${img(n.currentSrc || n.src)} alt="${esc(n.alt)}"></figure>`);
           break;
         }
         case 'formControl': {
@@ -687,7 +696,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   const used = { tray: false, tabs: false, accordion: false, scroll: false };
   let splitHead = false;
   // Each item's header run goes in a <summary>; its panel runs to the next header, so no node between items is lost.
-  const accordionOk = (acc, n) => acc?.items?.length >= 2 && acc.items.every((it, k) => [it.head, it.panel].every((r) => Array.isArray(r) && r[0] < r[1])
+  // One item only where the capture marks a one-item accordion (`one`).
+  const accordionOk = (acc, n) => acc?.items?.length >= (acc?.one ? 1 : 2) && acc.items.every((it, k) => [it.head, it.panel].every((r) => Array.isArray(r) && r[0] < r[1])
     && it.head[1] <= it.panel[0] && (k ? acc.items[k - 1].panel[1] <= it.head[0] : true)) && acc.items.at(-1).panel[1] <= n;
   function accordionHtml(s, acc, ctx) {
     const end = acc.items.at(-1).panel[1];
@@ -714,13 +724,34 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       streamHtml(skip(end, s.ordered.length), ctx),
     ].filter(Boolean).join('\n        ');
   }
+  // Where a band image's text sits (capture place): classes for x and y, and the panel's width when the source boxes it.
+  const placeOf = (im) => {
+    const p = im?.place;
+    if (!p || !['start', 'center', 'end'].includes(p.x) || !['top', 'middle', 'bottom'].includes(p.y)) return { cls: [], vars: [] };
+    const w = im.backdrop === 'panel' && p.width > 0 && p.width < 1 ? [`--place-width: ${Math.round(p.width * 100)}%`] : [];
+    return { cls: [`place-x-${p.x}`, `place-y-${p.y}`, ...(w.length ? ['place-boxed'] : [])], vars: w };
+  };
+  // The scrim over text set on an image: the donor's palette.overlay; without one, palette.darkBandBg only where the
+  // source darkens the image (capture scrim; an older capture has none and keeps the scrim).
+  const noScrim = (im) => !has('--palette-overlay') && im?.scrim === false;
   function cardsHtml(ordered, rep, m, ctx) {
     const end = rep.bounds[rep.count];
     const items = Array.from({ length: rep.count }, (_, k) => ordered.slice(rep.bounds[k], rep.bounds[k + 1]));
     const cols = Number.isInteger(m.columns) && m.columns > 0 ? m.columns : (rep.count === 1 || rep.count % 3 === 0 ? 3 : 2);
+    const over = typeof m.layout === 'string' && m.layout.split(/\s+/).includes('overlay');
+    // cards overlay: a card whose image the source sets its text on (capture backdrop) takes that image as its cover.
+    const card = (it) => {
+      const im = over ? it.find((n) => n.kind === 'image') : null;
+      if (!im?.backdrop) return `<div class="card">${streamHtml(it, { ...ctx, band: false, split: false })}</div>`;
+      const cc = { ...ctx, band: true, split: false, bandImage: null };
+      const body = streamHtml(it, cc);
+      const pl = placeOf(im);
+      const vars = [...(im.height ? [`--media-height: ${im.height}px`] : []), ...pl.vars];
+      return `<div class="${['card', 'card-overlay', ...pl.cls, ...(noScrim(im) ? ['no-scrim'] : [])].join(' ')}"${vars.length ? ` style="${vars.join('; ')}"` : ''}><img${aid(im)} class="card-img" ${img(im.currentSrc || im.src)} alt="${esc(im.alt)}"><div class="card-body">${body}</div></div>`;
+    };
     return [
       streamHtml(ordered.slice(0, rep.start), ctx),
-      `<div class="cards" style="--cards-columns: ${cols}">${items.map((it) => `<div class="card">${streamHtml(it, { ...ctx, band: false, split: false })}</div>`).join('')}</div>`,
+      `<div class="cards" style="--cards-columns: ${cols}">${items.map(card).join('')}</div>`,
       streamHtml(ordered.slice(end), ctx),
     ].filter(Boolean).join('\n        ');
   }
@@ -801,11 +832,13 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     const split = typeof m.split === 'string' && /^(\d+(\.\d+)?(px|fr|%) ?){2}$/.test(m.split.trim()) ? m.split.trim() : null;
     if (m.split && !split) warnings.push(`${s.slot}: split "${m.split}" is not two column tracks (px | fr | %) — ignored`);
     const contained = ctx.band && ctx.bandImage?.bleed === false;
+    const pl = ctx.band ? placeOf(ctx.bandImage) : { cls: [], vars: [] };
     const vars = [...(inset ? [`--band-inset: ${inset}`] : []), ...(split ? [`--split-columns: ${split}`] : []),
       ...(tray ? [`--tray-height: ${s.behaviour.tray.height}px`] : []), ...(keep.has('scroll') ? [`--scroll-max: ${s.behaviour.scroll.maxHeight}px`] : []),
-      ...(contained && ctx.bandImage.height ? [`--media-height: ${ctx.bandImage.height}px`] : [])];
+      ...((contained || pl.cls.length) && ctx.bandImage.height ? [`--media-height: ${ctx.bandImage.height}px`] : []), ...pl.vars];
     const cls = ['band', ...layout.map((l) => `layout-${l}`), `width-${m.width || 'narrow'}`, ...(tone ? [`tone-${tone}`] : []), ...(role ? [`heading-${role}`] : []), ...(inset ? ['inset'] : []),
-      ...(tray ? ['tray'] : []), ...(keep.has('scroll') ? ['scroll'] : []), ...(s.align === 'center' ? ['align-center'] : [])].join(' ');
+      ...(tray ? ['tray'] : []), ...(keep.has('scroll') ? ['scroll'] : []), ...(s.align === 'center' ? ['align-center'] : []), ...pl.cls,
+      ...(ctx.band && layout.includes('overlay') && noScrim(ctx.bandImage) ? ['no-scrim'] : [])].join(' ');
     const toggle = tray ? `<button type="button" class="tray-toggle" aria-expanded="false" aria-controls="${sid}-body"${inner.includes(`id="${sid}-title"`) ? ` aria-labelledby="${sid}-title"` : ''}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>` : '';
     const media = ctx.bandImage ? `<img${aid(ctx.bandImage)} class="${ctx.split ? 'split-img' : 'band-img'}" ${img(ctx.bandImage.currentSrc || ctx.bandImage.src)} alt="${esc(ctx.bandImage.alt)}">` : '';
     // A split keeps the side the source gives its image (capture's side); a contained band image (capture
@@ -981,6 +1014,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .card .media img { display: block; width: 100%; max-height: none; }
   .site-main .card:has(> .media:first-child) { overflow: hidden; }${cardBleed ? `
   .site-main .card > .media:first-child { margin: ${cardBleed}; }` : ''}
+  .site-main .card > .media-icon:first-child { margin: 0 0 16px; }
+  .site-main .card .media-icon img { width: var(--icon-size); }
   .site-main .card > p.aux:first-child:has(> .link:only-child) .link { font-family: ${v('--type-heading-family', 'inherit')}; font-size: ${v('--type-h4-font-size', '1.5em')}; line-height: 1.25; color: ${v('--palette-accent', 'inherit')}; text-decoration: none; }
   .site-main .card > .glyph:last-child { display: flex; width: 28px; height: 28px; margin-top: 12px; color: ${v('--palette-accent', 'currentColor')}; position: relative; }
   .site-main .card > .glyph-right:last-child::before { position: absolute; right: 6px; width: 9px; height: 9px; transform: rotate(-45deg); }
@@ -996,12 +1031,30 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   .site-main .tone-light .card { background: ${v('--palette-page-bg', '#fff')}; }
   .site-main .tone-accent .panel { background: ${v('--palette-accent', 'transparent')}; }
   .site-main .tone-accent .link { color: inherit; }
-  .site-main .layout-overlay::after { content: ''; position: absolute; inset: 0; background: ${v('--palette-overlay', v('--palette-dark-band-bg', 'rgb(0 0 0 / 50%)'))}; }
-  .site-main .layout-overlay > .container { position: relative; z-index: 1; }
-  .site-main section.layout-overlay .panel { background: transparent; border-radius: 0; padding: 0; color: ${v('--palette-dark-band-fg', '#fff')}; }
-  .site-main .layout-overlay :is(h1, h2, h3, h4) { color: inherit; }
-  .site-main .layout-overlay:has(.media-contained)::after { content: none; }
-  .site-main .layout-overlay .media-contained::after { content: ''; position: absolute; inset: 0; background: ${v('--palette-overlay', v('--palette-dark-band-bg', 'rgb(0 0 0 / 50%)'))}; }
+  .site-main .layout-media-band.layout-overlay::after { content: ''; position: absolute; inset: 0; background: ${v('--palette-overlay', v('--palette-dark-band-bg', 'rgb(0 0 0 / 50%)'))}; }
+  .site-main .layout-media-band.layout-overlay > .container { position: relative; z-index: 1; }
+  .site-main section.layout-media-band.layout-overlay .panel { background: transparent; border-radius: 0; padding: 0; color: ${v('--palette-dark-band-fg', '#fff')}; }
+  .site-main .layout-media-band.layout-overlay :is(h1, h2, h3, h4) { color: inherit; }
+  .site-main .layout-media-band.layout-overlay:has(.media-contained)::after { content: none; }
+  .site-main .layout-media-band.layout-overlay .media-contained::after { content: ''; position: absolute; inset: 0; background: ${v('--palette-overlay', v('--palette-dark-band-bg', 'rgb(0 0 0 / 50%)'))}; }
+  .site-main .layout-media-band.no-scrim::after, .site-main .layout-media-band.no-scrim .media-contained::after { content: none; }
+  .site-main .layout-media-band[class*="place-y-"]:not(:has(.media-contained)) > .container { display: flex; flex-direction: column; justify-content: center; min-height: calc(var(--media-height, 0px) - 2 * ${v('--layout-section-padding-y', '64px')}); }
+  .site-main .layout-media-band.place-x-end > .container > .panel:not(.media-contained) { margin-left: auto; }
+  .site-main .layout-media-band.place-x-center > .container > .panel:not(.media-contained) { margin-inline: auto; }
+  .site-main .layout-media-band.place-x-start .media-contained > .flow { align-self: flex-start; }
+  .site-main .layout-media-band.place-x-center .media-contained > .flow { align-self: center; }
+  .site-main .layout-media-band.place-x-end .media-contained > .flow { align-self: flex-end; }
+  .site-main .place-y-top > .container, .site-main .place-y-top .media-contained, .site-main .card-overlay.place-y-top { justify-content: flex-start; }
+  .site-main .place-y-bottom > .container, .site-main .place-y-bottom .media-contained, .site-main .card-overlay.place-y-bottom { justify-content: flex-end; }
+  .site-main .place-boxed > .container > .panel:not(.media-contained) { max-width: none; width: var(--place-width); }
+  .site-main .place-boxed .media-contained > .flow { width: var(--place-width); }
+  .site-main .card.card-overlay { position: relative; overflow: hidden; background: transparent; box-shadow: none; min-height: var(--media-height, 0px); display: flex; flex-direction: column; justify-content: center; color: ${v('--palette-dark-band-fg', '#fff')}; }
+  .site-main .card-overlay > .card-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .site-main .card-overlay::after { content: ''; position: absolute; inset: 0; background: ${v('--palette-overlay', v('--palette-dark-band-bg', 'rgb(0 0 0 / 50%)'))}; }
+  .site-main .card-overlay.no-scrim::after { content: none; }
+  .site-main .card-overlay > .card-body { position: relative; z-index: 1; }
+  .site-main .card-overlay > .card-body > :last-child { margin-bottom: 0; }
+  .site-main .card.card-overlay :is(h1, h2, h3, h4, .heading), .site-main .card-overlay .link { color: inherit; }
   .site-footer { padding: 48px 0; }
   .site-footer .chrome-footer { display: grid; grid-template-columns: 1fr 2fr; gap: 40px; }
   .site-footer ul { list-style: none; margin: 0; padding: 0; columns: 2; }
@@ -1189,7 +1242,7 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
         const parts = typeof m.layout === 'string' ? m.layout.trim().split(/\s+/) : [];
         const bad = parts.filter((l) => !S.layout.includes(l));
         if (!parts.length || parts[0] === '' || bad.length) out.push(`${sat}.layout: "${m.layout}" is not space-separated ${S.layout.join(' | ')}`);
-        if (parts.includes('overlay') && !parts.includes('media-band')) out.push(`${sat}.layout: overlay needs media-band (the image it darkens)`);
+        if (parts.includes('overlay') && !parts.includes('media-band') && !parts.includes('cards')) out.push(`${sat}.layout: overlay needs media-band or cards (the image it darkens)`);
       }
       for (const k of ['width', 'tone', 'heading']) if (m[k] !== undefined && !one(m[k], S[k])) out.push(`${sat}.${k}: "${m[k]}" is not ${S[k].join(' | ')}`);
       // A split puts its image beside the text: only where the source does (capture's side; an older capture has none).
@@ -1201,6 +1254,19 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       if (parts.includes('split') && splitIm && 'side' in splitIm && !splitIm.side) out.push(`${sat}: layout split, but the source's image is not beside its text (capture side) — keep its place: stack, or cards for a card`);
       // Text the source sets straight on its image (capture backdrop bare) keeps no panel box: overlay.
       if (parts.includes('media-band') && !parts.includes('overlay') && im?.backdrop === 'bare') out.push(`${sat}: layout media-band, but the source's text sits bare on its image (capture backdrop) — add overlay: media-band overlay`);
+      // Text the source sets on its image (capture backdrop) stays on it: any other layout stacks the image above the text.
+      const backed = sec?.ordered?.filter((n) => n.kind === 'image' && n.backdrop) || [];
+      if (backed.length && !parts.includes('media-band') && !(parts.includes('cards') && parts.includes('overlay'))) {
+        const want = backed.length > 1 ? 'cards overlay' : backed[0].backdrop === 'bare' ? 'media-band overlay' : 'media-band';
+        out.push(`${sat}: the source sets its text on ${backed.length > 1 ? `${backed.length} images` : 'its image'} (capture backdrop), but layout ${m.layout ? `"${m.layout}"` : '(none)'} stacks the image above the text — use ${want}`);
+      }
+      // The source's measure and card row (capture measure, row): a narrow panel (550px) or fewer columns squeeze it.
+      if (sec?.measure > 600 && m.width !== 'wide') out.push(`${sat}: the source's content spans ${sec.measure}px (capture measure), but width ${m.width ? `"${m.width}"` : '(default narrow)'} holds it to 550px — use width: wide`);
+      if (sec?.row > 1 && parts.includes('cards')) {
+        const rep = findRepeat(sec.ordered);
+        const cols = Number.isInteger(m.columns) && m.columns > 0 ? m.columns : rep && (rep.count === 1 || rep.count % 3 === 0) ? 3 : 2;
+        if (cols < sec.row) out.push(`${sat}: the source sets ${sec.row} cards in a row (capture row), but the grid is ${cols} wide — use columns: ${sec.row}`);
+      }
       // A kit table wins for a source table (mapping-brief.md § Content fit): any other module puts it in a block that is not a table.
       // Not a split whose image comes before the table: an image-and-text teaser with its table below (.split-below).
       const cellAt = sec?.ordered?.findIndex((n) => n.cell) ?? -1;

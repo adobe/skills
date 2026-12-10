@@ -210,9 +210,13 @@ check('reskin flow: hands-off approval refused on an open figma failure or no le
   const selfAccepted = [{ gate: 'figma.geometry', class: 'figma.geometry', verdict: 'accepted', by: 'hands-off' }];
   writeFileSync(ledgerFile, JSON.stringify(L(selfAccepted)));
   const open = r('advance', 'login', 'reg', '--to', 'approved', '--by', 'hands-off'); assert.equal(open.code, 1); assert.match(open.err, /login: figma\.geometry FAIL/); assert.doesNotMatch(open.err, /reg:/);
+  assert.match(open.err, /don't wait/, 'a hands-off run is told not to wait'); assert.match(open.err, /ends incomplete/); assert.doesNotMatch(open.err, /stop for the user/);
   assert.equal(r('advance', 'login', '--to', 'approved').code, 1, 'no --by in a handsOff run is the agent');
   assert.equal(r('advance', 'login', '--to', 'approved', '--by', 'hands-off', '--history-only').code, 1);
   assert.equal(readFileSync(rfile, 'utf8'), before, 'nothing written on a refusal');
+  writeFileSync(rfile, JSON.stringify({ ...JSON.parse(before), handsOff: false }));
+  const inter = r('advance', 'login', '--to', 'approved', '--by', 'agent'); assert.equal(inter.code, 1); assert.match(inter.err, /stop for the user/, 'interactive: unchanged'); assert.doesNotMatch(inter.err, /don't wait/);
+  writeFileSync(rfile, before);
   assert.equal(gatesOk({ figma: fig }, selfAccepted), false); assert.deepEqual(reskinApprovalRefusals(JSON.parse(before), ['reg'], { to: 'approved', by: 'hands-off', dir: rdir }), []);
   const ok = r('advance', 'reg', '--to', 'approved', '--by', 'hands-off'); assert.equal(ok.code, 0, ok.err);
   const user = r('advance', 'login', '--to', 'approved', '--by', 'user'); assert.equal(user.code, 0, user.err);

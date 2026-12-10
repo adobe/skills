@@ -9,7 +9,8 @@
  *
  * Captures, per section slot (children of the declared content-root scope):
  *   headings (level + rendered text), body paragraphs, list items,
- *   CTAs (text + href + ABSOLUTE href + classes), ordered VISIBLE images
+ *   CTAs (text + href + ABSOLUTE href + classes; an <a> with no href is
+ *   text, a tab a control), ordered VISIBLE images
  *   (currentSrc + alt + intrinsic size; a photo the source paints as a CSS
  *   background is one too, `background: true`, sized by its box —
  *   source-normalize.mjs CONTENT_IMAGES), form controls (select with ordered
@@ -88,7 +89,7 @@
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadNormalize, IMG_VISIBLE, CONTENT_IMAGES, EMBED_SOURCES, embedIdentity, altFlags } from './source-normalize.mjs';
+import { loadNormalize, IMG_VISIBLE, CONTENT_IMAGES, PLAIN_TABS, EMBED_SOURCES, embedIdentity, altFlags } from './source-normalize.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
 // the plugin tree (skills/reskin/scripts ↔ skills/stardust/scripts) and the
@@ -213,7 +214,7 @@ const metadata = await page.evaluate(() => {
   };
 });
 
-const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesSrc, embedSrc }) => {
+const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesSrc, plainTabsSrc, embedSrc }) => {
   // A trailing "!" on a selector means: keep this scope whole as ONE slot
   // (don't descend into children). Without it, children become slots.
   const scopeDefs = scopeSelList.split(',').map((s) => s.trim()).map((s) => ({
@@ -298,12 +299,18 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
   const imgVisible = (0, eval)(imgVisibleSrc);
   // The same collector, with CSS background photos: dom-equality counts them on the source too.
   const contentImages = (0, eval)(contentImagesSrc);
+  // Tabs with no tab markup (source-normalize.mjs PLAIN_TABS, the detector measurePrep runs at gate time too).
+  const plainTabs = (0, eval)(plainTabsSrc);
+  // A link is an <a> with an href; one without is inline text. A tab (role=tab, or a control PLAIN_TABS found) is
+  // a control, not a link: the slot's tabs behaviour carries its label (content-model.md § ctas).
+  const tabControls = new Set();
+  const isLink = (a) => /\S/.test(a.getAttribute('href') || '') && !a.matches('[role="tab"]') && !tabControls.has(a);
   const kindOf = (el) => {
     const t = el.tagName.toLowerCase();
     if (/^h[1-6]$/.test(t)) return 'heading';
     if (t === 'p') return 'paragraph';
     if (t === 'li') return 'listItem';
-    if (t === 'a') return 'cta';
+    if (t === 'a') return isLink(el) ? 'cta' : null;
     if (t === 'img') return 'image';
     // Form controls are stream nodes (F-R3): a <select>'s option text is
     // part of innerText — the byte-gate reference — but getComputedStyle on
@@ -345,24 +352,41 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       .forEach((el) => sectionEls.push(el));
   });
 
-  // An accordion in a slot (content-model.md § Behaviour): two or more disclosure items —
-  // <details>/<summary>, or a control naming its panel with aria-controls (not a tab, a popup, or
-  // navigation). Its closed panels are page content: open for the slot's capture, restored after.
+  const panelOf = (t) => document.getElementById(t.getAttribute('aria-controls') || (t.getAttribute('href') || '').replace(/^#/, ''));
+  // A [role=tablist] whose every tab is followed by its own panel before the next tab (a jQuery UI accordion:
+  // header, panel, header, panel) is an accordion, not tabs.
+  const stacked = new Map();
+  const accordionList = (list) => {
+    if (!list) return false;
+    if (!stacked.has(list)) {
+      const tabs = [...list.querySelectorAll('[role="tab"]')].filter((t) => t.closest('[role="tablist"]') === list);
+      const panels = tabs.map(panelOf);
+      const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      stacked.set(list, tabs.length > 0 && panels.every(Boolean)
+        && tabs.every((t, k) => before(t, panels[k]) && (k === tabs.length - 1 || before(panels[k], tabs[k + 1]))));
+    }
+    return stacked.get(list);
+  };
+  // An accordion in a slot (content-model.md § Behaviour): disclosure items — <details>/<summary>, or a control
+  // naming its panel with aria-controls (not a tab, a popup, or navigation; a tab of a stacked tablist is one).
+  // Two or more items, or one <details>, stacked tab or [aria-expanded] control. Its closed panels are page
+  // content: open for the slot's capture, restored after.
   const accordionOf = (sec) => {
     const inside = (el, sel) => { const n = el.closest(sel); return n && sec.contains(n); };
     const items = [];
     for (const d of sec.querySelectorAll('details')) {
       const head = d.querySelector(':scope > summary');
-      if (head) items.push({ head, panel: d, details: d });
+      if (head) items.push({ head, panel: d, details: d, one: true });
     }
     for (const c of sec.querySelectorAll('[aria-controls]')) {
-      if (c.matches('[role="tab"], [aria-haspopup]:not([aria-haspopup="false"])')) continue;
-      if (inside(c, 'nav, header, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"]')) continue;
+      const tab = c.matches('[role="tab"]') && accordionList(c.closest('[role="tablist"]'));
+      if (tabControls.has(c) || (!tab && c.matches('[role="tab"], [aria-haspopup]:not([aria-haspopup="false"])'))) continue;
+      if (inside(c, 'nav, header, [role="navigation"], [role="menu"], [role="menubar"]') || (!tab && inside(c, '[role="tablist"]'))) continue;
       const panel = document.getElementById(c.getAttribute('aria-controls'));
       if (!panel || !sec.contains(panel) || panel.contains(c)) continue;
-      items.push({ head: c.closest('h1,h2,h3,h4,h5,h6') || c, panel });
+      items.push({ head: c.closest('h1,h2,h3,h4,h5,h6') || c, panel, one: tab || c.hasAttribute('aria-expanded') });
     }
-    return items.length > 1 ? items : null;
+    return items.length > 1 || items[0]?.one ? items : null;
   };
   const openAccordion = (items) => {
     const undo = [];
@@ -377,11 +401,18 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
     }
     return () => undo.reverse().forEach((f) => f());
   };
-  // Tabs in a slot (content-model.md § Behaviour): every panel is page content. Hidden panels open for the
+  // Tabs in a slot (content-model.md § Behaviour): the first [role=tablist] that is not stacked, else the first
+  // strip PLAIN_TABS finds (run before anything opens). Every panel is page content: hidden panels open for the
   // slot's capture like an accordion's and close again after.
-  const hiddenTabPanels = (sec) => [...(sec.querySelector('[role="tablist"]')?.querySelectorAll('[role="tab"]') || [])]
-    .map((t) => document.getElementById(t.getAttribute('aria-controls') || (t.getAttribute('href') || '').replace(/^#/, '')))
-    .filter((panel) => panel && sec.contains(panel) && !isVisible(panel)).map((panel) => ({ panel }));
+  const tabsOf = (sec) => {
+    const plain = plainTabs(sec).filter((g) => g.panels.every((p) => sec.contains(p)));
+    plain.forEach((g) => g.tabs.forEach((t) => tabControls.add(t)));
+    const list = [...sec.querySelectorAll('[role="tablist"]')].find((l) => !accordionList(l));
+    const tabs = [...(list?.querySelectorAll('[role="tab"]') || [])];
+    return { first: list ? { list, tabs, panels: tabs.map(panelOf) } : plain[0] || null, plain };
+  };
+  const hiddenTabPanels = (sec, { first, plain }) => [...(first?.panels || []), ...plain.flatMap((g) => g.panels)]
+    .filter((panel, k, all) => panel && all.indexOf(panel) === k && sec.contains(panel) && !isVisible(panel)).map((panel) => ({ panel }));
 
   // The body copy size: the font size that sets the most visible paragraph text in the scopes.
   let bodySize;
@@ -409,9 +440,10 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
   const anchored = new Set();
 
   const sections = sectionEls.map((sec, i) => {
+    const tabSet = tabsOf(sec);
     const accordion = accordionOf(sec);
     const closeAccordion = accordion ? openAccordion(accordion) : () => {};
-    const closeTabs = openAccordion(hiddenTabPanels(sec));
+    const closeTabs = openAccordion(hiddenTabPanels(sec, tabSet));
     // querySelectorAll never matches the root element itself — a slot root
     // that IS an h1..h6/p/li/a (an sr-only h2 scoped with "!") must be
     // classified as that kind, not fall through to leftovers.
@@ -421,7 +453,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       .map((h) => ({ level: h.tagName.toLowerCase(), text: norm(h.innerText) }))
       .filter((h) => h.text);
     const ctas = q('a')
-      .filter(isVisible)
+      .filter((a) => isLink(a) && isVisible(a))
       .map((a) => ({
         text: norm(a.innerText),
         href: a.getAttribute('href') || '',
@@ -457,7 +489,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
     // Text nodes not inside h*/p/li/a — leftovers (eyebrows, spans, button
     // labels, figcaptions…). These carry real content; never drop them.
     const covered = new Set();
-    q('h1,h2,h3,h4,h5,h6,p,li,a').forEach((el) => {
+    q('h1,h2,h3,h4,h5,h6,p,li').concat(q('a').filter(isLink)).forEach((el) => {
       el.querySelectorAll('*').forEach((c) => covered.add(c)); covered.add(el);
     });
     const leftovers = [];
@@ -529,7 +561,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       const kind = kindOf(el);
       if (kind === 'image') {
         if (!imgVisible(el)) return null;
-        return { kind: 'image', currentSrc: el.currentSrc || el.src || '', alt: el.getAttribute('alt') || '' };
+        const rw = Math.round(el.getBoundingClientRect().width);
+        return { kind: 'image', currentSrc: el.currentSrc || el.src || '', alt: el.getAttribute('alt') || '', ...(rw ? { rw } : {}) };
       }
       if (kind === 'formControl') {
         if (!isVisible(el)) return null;
@@ -660,13 +693,44 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       const alpha = a ? a[1].split(/[\s,/]+/).filter(Boolean)[3] : undefined;
       return (a && (alpha === undefined || parseFloat(alpha) > 0)) || st.backgroundImage !== 'none';
     };
+    // A translucent layer over most of the image: a gradient on the image host, a positioned ::before or
+    // ::after of the host, or an absolutely positioned sibling, painting a colour with alpha below 1.
+    const translucent = (st) => /rgba?\([^)]*[,/]\s*0?\.\d+\s*\)|gradient\(/.test(`${st.backgroundColor} ${st.backgroundImage}`);
+    function scrimOf(imgEl, R) {
+      const covers = (r) => r.width * r.height >= (R.width * R.height) / 2;
+      const host = getComputedStyle(imgEl);
+      if (/gradient\(/.test(host.backgroundImage)) return true;
+      for (const p of ['::before', '::after']) {
+        const st = getComputedStyle(imgEl, p);
+        if (st.content !== 'none' && /absolute|fixed/.test(st.position) && translucent(st)) return true;
+      }
+      for (const s of imgEl.parentElement ? imgEl.parentElement.children : []) {
+        if (s === imgEl) continue;
+        const st = getComputedStyle(s);
+        if (/absolute|fixed/.test(st.position) && translucent(st) && covers(s.getBoundingClientRect())) return true;
+      }
+      return false;
+    }
+    // Where box B sits on image R: x and y by the smaller gap (center when the gaps differ by under 10%),
+    // width as a share of the image.
+    const placeOf = (B, R) => {
+      const axis = (lo, hi, size, a, b) => (Math.abs(lo - hi) < size * 0.1 ? 'center' : lo < hi ? a : b);
+      return {
+        x: axis(B.left - R.left, R.right - B.right, R.width, 'start', 'end'),
+        y: axis(B.top - R.top, R.bottom - B.bottom, R.height, 'top', 'bottom').replace('center', 'middle'),
+        width: Math.round((B.width / R.width) * 100) / 100,
+      };
+    };
     // Text over an image: runs that the image covers by half their own area. backdrop is panel when a
     // box between such a run and the image paints a background (a cta's own fill is its button, not a
-    // backdrop), else bare; bleed is whether the image spans the viewport; height is its rendered height.
+    // backdrop), else bare; bleed is whether the image spans the viewport; height is its rendered height;
+    // place is where the panel (else the runs' union) sits on the image; scrim is whether a translucent
+    // layer darkens it.
     function overOf(n, imgEl, texts) {
       const R = imgEl.getBoundingClientRect();
       if (R.width < 2 || R.height < 2) return;
-      let found = false; let panel = false;
+      let found = false; let panel = null;
+      const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
       for (const [t, el] of texts) {
         if (el.contains(imgEl)) continue;
         const rg = document.createRange(); rg.selectNodeContents(el);
@@ -676,14 +740,19 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
         const iy = Math.min(T.bottom, R.bottom) - Math.max(T.top, R.top);
         if (ix <= 0 || iy <= 0 || ix * iy < (T.width * T.height) / 2) continue;
         found = true;
+        box.left = Math.min(box.left, T.left); box.top = Math.min(box.top, T.top);
+        box.right = Math.max(box.right, T.right); box.bottom = Math.max(box.bottom, T.bottom);
         for (let a = t.kind === 'cta' ? el.parentElement : el; a && !a.contains(imgEl); a = a.parentElement) {
-          if (painted(a)) { panel = true; break; }
+          if (painted(a)) { panel = panel || a; break; }
         }
       }
       if (!found) return;
       n.backdrop = panel ? 'panel' : 'bare';
       n.bleed = R.width >= document.documentElement.clientWidth * 0.98;
       n.height = Math.round(R.height);
+      const P = panel ? panel.getBoundingClientRect() : box;
+      n.place = placeOf({ left: P.left, top: P.top, right: P.right, bottom: P.bottom, width: P.right - P.left }, R);
+      n.scrim = scrimOf(imgEl, R);
     }
     function assignSides(ordered) {
       const all = []; (function flat(ns) { for (const n of ns) { all.push(n); if (n.children) flat(n.children); } })(ordered);
@@ -761,13 +830,13 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       }
       break;
     }
-    const tabEls = [...(sec.querySelector('[role="tablist"]')?.querySelectorAll('[role="tab"]') || [])];
+    const tabEls = tabSet.first?.tabs || [];
     if (tabEls.length > 1) {
-      const byRef = tabEls.map((t) => document.getElementById(t.getAttribute('aria-controls') || (t.getAttribute('href') || '').replace(/^#/, '')));
+      const byRef = tabSet.first.panels;
       const panels = byRef.every(Boolean) ? byRef : [...sec.querySelectorAll('[role="tabpanel"]')];
       if (panels.length === tabEls.length) {
         const rects = panels.map((p) => p.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
-        const list = sec.querySelector('[role="tablist"]');
+        const { list } = tabSet.first;
         behaviour.tabs = {
           labels: tabEls.map((t) => norm(t.textContent)),
           visible: isVisible(list),
@@ -782,7 +851,9 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       const items = accordion.map(({ head, panel }) => ({ head: range(head), panel: range(panel, head) }))
         .filter((it) => it.head && it.panel).sort((a, b) => a.head[0] - b.head[0]);
       const apart = items.every((it, k) => it.head[1] <= it.panel[0] && (k === 0 || items[k - 1].panel[1] <= it.head[0]));
-      if (items.length > 1 && apart) behaviour.accordion = { items };
+      // One item only when the source holds a one-item accordion (`one`), not one left of several.
+      const one = accordion.length === 1 && accordion[0].one;
+      if (apart && (items.length > 1 || (items.length && one))) behaviour.accordion = one ? { items, one: true } : { items };
     }
     const box = [sec, ...sec.querySelectorAll('*')].find((e) => {
       const st = getComputedStyle(e);
@@ -792,6 +863,14 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
     closeTabs();
     closeAccordion();
     const align = alignOf(ordered);
+    // The slot's layout on the source: measure, the horizontal span of its visible content (text by its line boxes; an
+    // image its text sits on excluded: the band carries it); row, the most headings side by side at one top (a card grid's columns).
+    const flatAll = []; (function flat(ns) { for (const n of ns) { flatAll.push(n); if (n.children) flat(n.children); } })(ordered);
+    const lineBox = (n) => { const el = nodeEl.get(n); if (!el) return null; if (n.kind === 'image') return el.getBoundingClientRect(); const rg = document.createRange(); rg.selectNodeContents(el); return rg.getBoundingClientRect(); };
+    const rects = flatAll.filter((n) => !n.backdrop).map(lineBox).filter((r) => r && r.width > 0 && r.height > 0);
+    const measure = rects.length ? Math.round(Math.max(...rects.map((r) => r.right)) - Math.min(...rects.map((r) => r.left))) : 0;
+    const tops = flatAll.filter((n) => n.kind === 'heading').map((n) => nodeEl.get(n)?.getBoundingClientRect()).filter((r) => r && r.width > 0).map((r) => r.top);
+    const row = Math.max(0, ...tops.map((t) => tops.filter((u) => Math.abs(u - t) < 4).length));
     return {
       slot: `s${String(i + 1).padStart(2, '0')}`,
       rootTag: sec.tagName.toLowerCase(),
@@ -801,6 +880,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       ordered, orderedVerified,
       ...(partInfo ? { partInfo } : {}),
       ...(align ? { align } : {}),
+      ...(measure ? { measure } : {}),
+      ...(row > 1 ? { row } : {}),
       ...(Object.keys(behaviour).length ? { behaviour } : {}),
     };
   });
@@ -828,7 +909,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
     sections,
     embeds,
   };
-}, { scopeSelList: opts.scope, imgVisibleSrc: IMG_VISIBLE, contentImagesSrc: CONTENT_IMAGES, embedSrc: EMBED_SOURCES });
+}, { scopeSelList: opts.scope, imgVisibleSrc: IMG_VISIBLE, contentImagesSrc: CONTENT_IMAGES, plainTabsSrc: PLAIN_TABS, embedSrc: EMBED_SOURCES });
 
 if (model.error) {
   console.error(`[capture-content] ${model.error}`);

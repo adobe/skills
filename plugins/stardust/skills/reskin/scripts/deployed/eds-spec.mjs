@@ -18,7 +18,7 @@
 //                                         :root --section-padding-mobile, not on the sections.
 //                                         layout.containerMaxWidth is not asserted here (A3's cap-probe measures it:
 //                                         EDS wrappers are full-width by design).
-//   runTokens({ dir, slug, preview, env, donorProbe })  writes tokens-spec.json, runs donor-probe on the preview,
+//   runTokens({ dir, slug, preview, reskinPage, env, donorProbe })  writes tokens-spec.json, runs donor-probe on the preview,
 //                                         writes tokens.json and returns { verdict, exit, report, json, total, failures,
 //                                         skipped, unserved }. The font family is compared on its first family and must be
 //                                         served (donor-probe served): one the preview declares but does not serve is
@@ -28,6 +28,12 @@
 //                                         an error with code 3 (bot challenge) or code 124 (no verdict). A heading row
 //                                         whose selector matches nothing on the preview is a SKIP line, not a failure:
 //                                         the heading levels a page delivers are the content and inherited gates' to judge.
+//                                         The heading colour row takes the first page-level h2 (donor-probe pageLevel:
+//                                         outside a block or a card, the rule the reskin page's probe uses); one with
+//                                         every h2 inside a block or a card is paired by text with the reskin page
+//                                         (reskinPage, default <dir>/reskin/pages/<slug>.html, served by serve.mjs as
+//                                         donor-probe --pair-page): the first preview h2 whose text is a heading's
+//                                         there is held to that heading's colour; no text on both sides fails.
 // The labels are donor-probe's DEFAULT_SPEC labels for the same token paths, so a failure reads as it does in Phase 5.
 import { existsSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -38,6 +44,7 @@ import { rootTokens } from '../render/root-tokens.mjs';
 import { isButtonish } from '../stream-render.mjs';
 import { childEnv, coded, outputOf, runChild, setupError } from './child.mjs';
 import { deployedDir, readInput } from './io.mjs';
+import { serveReskinPage } from './serve.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // donor-probe.mjs sits beside deployed-gate.mjs in both layouts (plugin tree and project copy).
@@ -61,7 +68,7 @@ const ROWS = [
   { label: 'font-family token string', selector: 'body', property: 'fontFamily', token: 'type.family', compare: 'firstFamily', served: true },
   { label: 'body font size', selector: 'body', property: 'fontSize', token: 'type.body.fontSize' },
   { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', token: 'type.display.fontWeight', level: 'h1' },
-  { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', token: 'palette.headingFg', level: 'h2', onPageBg: true },
+  { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', token: 'palette.headingFg', level: 'h2', onPageBg: true, pageLevel: true },
   { label: 'primary button bg', selector: BUTTON, property: 'backgroundColor', token: 'buttons.primary.background', needs: 'link-button' },
   { label: 'primary button fg', selector: BUTTON, property: 'color', token: 'buttons.primary.color', needs: 'link-button' },
   { label: 'primary button radius', selector: BUTTON, property: 'borderRadius', token: 'buttons.primary.borderRadius', needs: 'link-button' },
@@ -132,7 +139,7 @@ export function edsSpec({ tokens, runtimeContract, figmaChecks = null, headingLe
     if (level && headingLevels && !headingLevels.has(level)) continue;
     if (needs === 'link-button' && linkButton === false) continue;
     if (typeof value !== 'string') throw new UsageError(`donor-tokens.json: ${token} must be a string, got ${typeof value}`);
-    rows.push({ label: row.label, selector: row.selector, property: row.property, value, ...(row.tolerancePx ? { tolerancePx: row.tolerancePx } : {}), ...(row.compare ? { compare: row.compare } : {}), ...(row.served ? { served: true } : {}), ...(row.onPageBg ? { onPageBg: true } : {}) });
+    rows.push({ label: row.label, selector: row.selector, property: row.property, value, ...(row.tolerancePx ? { tolerancePx: row.tolerancePx } : {}), ...(row.compare ? { compare: row.compare } : {}), ...(row.served ? { served: true } : {}), ...(row.onPageBg ? { onPageBg: true } : {}), ...(row.pageLevel ? { pageLevel: true } : {}) });
   }
   if (rows.some((r) => r.selector === BUTTON) && !PRIMARY_CLASS.test(String(runtimeContract?.buttonClasses ?? ''))) {
     throw new UsageError(`runtime-contract.json: buttonClasses (${JSON.stringify(runtimeContract?.buttonClasses ?? null)}) does not mention .button.primary, so the deployed site has no primary button for \`${BUTTON}\` to assert`);
@@ -155,7 +162,7 @@ const HEADING_ROWS = new Set(ROWS.filter((r) => r.level).map((r) => r.label));
 // preview is the record of `deployed-gate preview`. The sheet is
 // <dir>/reskin/donor-tokens.json, the runtime contract <parent of dir>/stardust/runtime-contract.json (as the
 // eligibility check reads it). Blocking: verdict FAIL is exit 1.
-export async function runTokens({ dir, slug, preview, env = process.env, donorProbe = DONOR_PROBE }) {
+export async function runTokens({ dir, slug, preview, reskinPage = join(dir, 'reskin', 'pages', `${slug}.html`), env = process.env, donorProbe = DONOR_PROBE }) {
   const out = deployedDir(dir, slug);
   const files = { record: join(out, 'tokens.json'), spec: join(out, 'tokens-spec.json'), report: join(out, 'tokens-probe.md'), json: join(out, 'tokens-probe.json') };
   for (const f of Object.values(files)) rmSync(f, { force: true });
@@ -186,8 +193,10 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
   writeJson(files.spec, spec);
 
   const args = [donorProbe, '--tokens', sheetPath, '--spec', files.spec, '--rendered', preview.url, '--wait-eds', '--no-sanity', '--report', files.report, '--json', files.json];
+  const pair = existsSync(reskinPage) ? await serveReskinPage(reskinPage, { root: dirname(resolve(dir)) }) : null;
+  if (pair) args.push('--pair-page', pair.url);
   let r;
-  try { r = await runChild(process.execPath, args, { env: childEnv(env) }); } catch (e) { throw coded(124, `donor-probe did not start: ${e.message}`); }
+  try { r = await runChild(process.execPath, args, { env: childEnv(env) }); } catch (e) { throw coded(124, `donor-probe did not start: ${e.message}`); } finally { await pair?.close(); }
   const stop = setupError(r, { name: 'donor-probe' });
   if (stop) throw stop;
 
@@ -201,7 +210,7 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
   const unmatched = bad.filter((x) => HEADING_ROWS.has(x.label ?? x.check) && SELECTOR_NOTHING.test(x.detail));
   const failures = bad.filter((x) => !unmatched.includes(x)).map((x) => {
     const label = x.label ?? x.check;
-    return SELECTOR_NOTHING.test(x.detail) ? `${label}: ${x.detail}` : `${label}: got ${x.detail}, want ${want.get(label)}`;
+    return SELECTOR_NOTHING.test(x.detail) || /^(paired by text|no page-level heading)/.test(x.detail) ? `${label}: ${x.detail}` : `${label}: got ${x.detail}, want ${want.get(label)}`;
   });
   const probeSkips = probe.results.filter((x) => x.status === 'SKIP').map((x) => `${x.label ?? x.check}: ${x.detail}`);
   const unserved = probe.results.filter((x) => x.status === 'UNSERVED').map((x) => `${x.label ?? x.check}: ${x.detail}`);

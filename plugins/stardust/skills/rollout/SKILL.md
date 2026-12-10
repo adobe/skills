@@ -95,7 +95,8 @@ per page: retrofitting metadata across published pages is a second migration.
 **Blocked on Phase B2.** Walk `plan.json.steps` in order (representative pages
 first). For each page:
 
-1. **Convert + push** `source.migratedHtml` via the `deploy` methodology. The
+1. **Convert + push** `source.migratedHtml` via the `deploy` methodology (a
+   run's own converter: `reference/delivery-gates.md` § Converters). The
    brief carries: the plan step (create only the blocks in `convert`; REUSE
    each block in `reuse` by its `edsBlockName`, never recreate it); the
    Experience Workspace editability contract
@@ -270,7 +271,8 @@ Closes the set of link **targets** a roster-driven batch misses
 - A target missing from the capture is a capture gap or a scope extension,
   recorded in `direction.md` as a named decision. Any captured page — a
   `stardust/state.json` row, `duplicateOf` shells and locale roots included —
-  is delivered, never repointed. Never leave a 404.
+  is delivered, never repointed — unless its source URL itself redirects
+  (`reference/delivery-gates.md` § Gate 4). Never leave a 404.
 
 ### Phase F — Optimize: multi-source audit + gate (delivery quality)
 
@@ -344,7 +346,7 @@ What it shows: `reference/coverage-model.md` § Dashboard stages.
 
 **Done is one verdict:** the rollout is complete when `node
 skills/rollout/scripts/done-check.mjs` exits 0; otherwise it prints one gap
-per line.
+per line. Exit 3 (hands-off): incomplete — report its `left:` lines, never done.
 
 ## What rollout does NOT do
 

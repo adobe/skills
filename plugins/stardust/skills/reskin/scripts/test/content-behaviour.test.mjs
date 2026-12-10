@@ -133,6 +133,9 @@ if (playwrightOk) {
     // an in-page link rendered as written (#faq) next to one that leaves the page for the same id
     '/anchor-ok': page('<main><h1>Help</h1><p><a href="#faq">FAQ</a></p><h2 id="faq">Questions</h2></main>'),
     '/anchor-off': page('<main><h1>Help</h1><p><a href="/other#faq">FAQ</a></p><h2 id="faq">Questions</h2></main>'),
+    // tabs with no tab markup: a strip of #links whose sibling panels all but one are hidden
+    '/plain-tabs-source': page(`<style>.off{display:none}</style><main><h1>Products</h1><ul><li><a href="#pp1">Heart</a></li><li><a href="#pp2">Lungs</a></li></ul>
+      <div><div id="pp1"><h4>Forxiga</h4></div><div id="pp2" class="off"><h4>Fasenra</h4></div></div></main>`),
   };
   const requests = [];
   const server = createServer((req, res) => {
@@ -196,6 +199,12 @@ if (playwrightOk) {
     assert.match(readFileSync(join(scratch, 'tabs-eq.md'), 'utf8'), /source — 0 details opened, 1 aria-controls panels revealed/);
   });
 
+  const plainEq = await run('dom-equality.mjs', ['--source', `${origin}/plain-tabs-source`, '--rendered', `${origin}/tabs-grid`, '--report', join(scratch, 'plain-eq.md')]);
+  await check('dom-equality: a hidden panel of #link tabs with no tab markup is revealed too, so a render showing every product → PASS', () => {
+    assert.equal(plainEq.status, 0, plainEq.all);
+    assert.match(readFileSync(join(scratch, 'plain-eq.md'), 'utf8'), /source — 0 details opened, 1 aria-controls panels revealed/);
+  });
+
   writeFileSync(join(scratch, 'tabs-model.json'), JSON.stringify({ ...model([]), altFlags: [], sections: [{ slot: 's01', visibleText: 'Products Heart Lungs Forxiga Fasenra', ctas: [], images: [] }] }));
   const tabsCover = (rendered) => run('slot-coverage.mjs', ['--model', join(scratch, 'tabs-model.json'), '--rendered', `${origin}${rendered}`, '--report', join(scratch, `cover${rendered.replace(/\//g, '-')}.md`)]);
   const [tabsBlock, tabsLost] = await Promise.all([tabsCover('/tabs-block'), tabsCover('/tabs-lost')]);
@@ -209,6 +218,11 @@ if (playwrightOk) {
   await check('slot-coverage: an in-page CTA (#faq) matches its link on the rendered page; one that leaves the page FAILS', () => {
     assert.equal(anchorOk.status, 0, anchorOk.all);
     assert.equal(anchorOff.status, 1, anchorOff.all);
+  });
+  writeFileSync(join(scratch, 'nohref-model.json'), JSON.stringify({ ...model([]), altFlags: [], sections: [{ slot: 's01', visibleText: 'Help FAQ Questions', ctas: [{ text: 'Questions', href: '', absHref: '' }], images: [] }] }));
+  const noHref = await run('slot-coverage.mjs', ['--model', join(scratch, 'nohref-model.json'), '--rendered', `${origin}/anchor-ok`, '--report', join(scratch, 'cover-nohref.md')]);
+  await check('slot-coverage: a captured link with no href asks for no link on the rendered page', () => {
+    assert.equal(noHref.status, 0, noHref.all);
   });
   server.close();
 }

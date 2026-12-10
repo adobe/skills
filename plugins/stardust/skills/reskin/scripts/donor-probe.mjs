@@ -37,6 +37,13 @@
  *     ancestor, a match whose centre lies over an image or a layer of the
  *     opposite tone inside main (a hero image and its scrim positioned
  *     behind a banner) is not on the page either; SKIP when none is
+ *   - pageLevel: true keeps only matches outside a block or a card: no
+ *     ancestor (or the match itself) with the class `block` (EDS) or a class
+ *     token cards?/teasers?, alone or hyphen-joined (`card`, `cards`,
+ *     `cards-card-body`; an EDS `cards-wrapper` / `cards-container` section
+ *     class is no card). The same rule on the reskin page and the EDS preview;
+ *     every match inside one is paired by text with --pair-page (the
+ *     default heading color entry and deployed-gate's)
  *   - match "all": the entry is asserted on EVERY element the selector
  *     matches (default: the first match only). One result per entry; it
  *     passes when all matches do, and a failure names each failing match
@@ -63,6 +70,7 @@
  *                "tolerancePx": 2,         (property in camelCase, or a --custom-property)
  *                "compare": "firstFamily", "needs": "button",
  *                "served": true,           (fontFamily: the family must be served, else UNSERVED)
+ *                "pageLevel": true,        (only matches outside blocks and cards)
  *                "match": "all" }          (every match of the selector, not the first)
  *       [--model <content-model.json>] the page's content model: button
  *                                    probes are SKIP when it has no button
@@ -93,6 +101,14 @@
  *                                    DEPLOY_VERIFY_ORIGIN). A stall exits 2
  *                                    "stalled decoration: …", nothing probed
  *       [--eds-timeout <ms>]         settle bound (default 20000)
+ *       [--pair-page <url|file>]     for a pageLevel entry with every match
+ *                                    in a block or a card: the first match
+ *                                    whose text (case and spaces folded) is a
+ *                                    heading's on this page (the reskin page)
+ *                                    is held to that heading's value, PASS
+ *                                    or FAIL "paired by text …"; no heading
+ *                                    text on both sides (or no --pair-page)
+ *                                    is a FAIL "no page-level heading …"
  *
  * Live --rendered targets (a staged deploy, a served page on a real host)
  * navigate via the shared browser.mjs module (F-G/F-R1): a bot
@@ -113,7 +129,7 @@ function parseArgs(argv) {
   const opts = { widths: '1440,360', 'wait-until': 'domcontentloaded' };
   // Enumerated value-taking flags — an unknown --flag (e.g. a typo like
   // --tokns) must be rejected, not silently stored and defaulted.
-  const VALUE_FLAGS = new Set(['tokens', 'rendered', 'spec', 'model', 'report', 'shot', 'widths', 'ua', 'wait-until', 'locale', 'viewport', 'json', 'eds-timeout']);
+  const VALUE_FLAGS = new Set(['tokens', 'rendered', 'spec', 'model', 'report', 'shot', 'widths', 'ua', 'wait-until', 'locale', 'viewport', 'json', 'eds-timeout', 'pair-page']);
   for (let i = 2; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--help' || a === '-h') opts.help = true;
@@ -136,7 +152,7 @@ if (args.help || !args.tokens || !args.rendered) {
   console.log('         [--spec <probe-spec.json>] [--model <content-model.json>] [--report <path>] [--shot <path>] [--widths 1440,360]');
   console.log('         [--viewport <w>] [--no-sanity] [--json <path>]');
   console.log('         [--ua <string>] [--wait-until domcontentloaded] [--headed] [--locale <tag>]');
-  console.log('         [--wait-eds] [--eds-timeout <ms>]');
+  console.log('         [--wait-eds] [--eds-timeout <ms>] [--pair-page <url|file>]');
   console.log('Asserts donor token values (computed styles) on the rendered reskin + overflow sanity.');
   console.log('Default spec expects: content in <main>, main .container measure, main .btn primary button.');
   console.log('A --spec entry takes "match": "all" to assert every element its selector matches (default: the first);');
@@ -187,14 +203,15 @@ const tokens = JSON.parse(readFileSync(resolve(args.tokens), 'utf8'));
 const get = (obj, path) => path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 
 // Default spec — donor-tokens.json paths × rendered-page conventions. Heading probes take the first heading
-// of any level: form and auth pages often have no h1/h2 (a card titled with an h3).
+// of any level: form and auth pages often have no h1/h2. The heading colour is the first page-level one (pageLevel):
+// a card or block title carries the card's own colour.
 const DEFAULT_SPEC = [
   { label: 'page bg', selector: 'body', property: 'backgroundColor', token: 'palette.pageBg' },
   { label: 'body fg', selector: 'body', property: 'color', token: 'palette.bodyFg' },
   { label: 'font-family token string', selector: 'body', property: 'fontFamily', token: 'type.family' },
   { label: 'body font size', selector: 'body', property: 'fontSize', token: 'type.body.fontSize' },
   { label: 'display weight', selector: 'main :is(h1, h2, h3)', property: 'fontWeight', token: 'type.display.fontWeight' },
-  { label: 'heading color', selector: 'main :is(h1, h2, h3, h4, h5, h6)', property: 'color', token: 'palette.headingFg' },
+  { label: 'heading color', selector: 'main :is(h1, h2, h3, h4, h5, h6)', property: 'color', token: 'palette.headingFg', pageLevel: true },
   { label: 'primary button bg', selector: 'main .btn', property: 'backgroundColor', token: 'buttons.primary.background', needs: 'button' },
   { label: 'primary button fg', selector: 'main .btn', property: 'color', token: 'buttons.primary.color', needs: 'button' },
   { label: 'primary button radius', selector: 'main .btn', property: 'borderRadius', token: 'buttons.primary.borderRadius', needs: 'button' },
@@ -331,6 +348,29 @@ const unservedWhy = (el) => {
   return fits ? null : `declared ${family}, no ${weight}${italic ? ' italic' : ''} face loaded (synthesized)`;
 };
 
+// --pair-page's headings (h1–h6 and role=heading, in main when it has any), loaded once: text → the first one's value.
+let pairCache;
+const pairHeadings = async (prop) => {
+  if (!args['pair-page']) return null;
+  if (!pairCache) {
+    const other = await ctx.newPage();
+    await goto(other, toUrl(args['pair-page']), { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {});
+    await other.waitForTimeout(500);
+    pairCache = { page: other, byProp: new Map() };
+  }
+  if (!pairCache.byProp.has(prop)) {
+    const list = await pairCache.page.evaluate((p) => {
+      const SEL = ':is(h1, h2, h3, h4, h5, h6, [role="heading"])';
+      const els = document.querySelector(`main ${SEL}`) ? document.querySelectorAll(`main ${SEL}`) : document.querySelectorAll(SEL);
+      return [...els].map((e) => [e.textContent.replace(/\s+/g, ' ').trim().toLowerCase(), String(p).startsWith('--') ? getComputedStyle(e).getPropertyValue(p).trim() : getComputedStyle(e)[p]]);
+    }, prop).catch(() => []);
+    const map = new Map();
+    for (const [t, v] of list) if (t && !map.has(t)) map.set(t, v);
+    pairCache.byProp.set(prop, map);
+  }
+  return pairCache.byProp.get(prop);
+};
+
 const results = []; // { check, label, status: 'PASS'|'FAIL'|'SKIP'|'UNSERVED', detail }
 const MAX_NAMED = 5; // failing matches an "all" entry names; the rest are counted
 for (const entry of spec) {
@@ -344,7 +384,7 @@ for (const entry of spec) {
     continue;
   }
   const every = entry.match === 'all';
-  const gots = await page.evaluate(([sel, prop, all, exclude, onPageBg]) => {
+  const gots = await page.evaluate(([sel, prop, all, exclude, onPageBg, pageLevel]) => {
     // onPageBg: only matches drawn on a background as light (or as dark) as the page's, not on an image or an
     // inverted band: a heading colour token is the colour of a heading on the page, not of a white hero title.
     const toneOf = (cs) => {
@@ -382,13 +422,38 @@ for (const entry of spec) {
       for (let a = el; a && a !== document.body; a = a.parentElement) { const t = layers(a, r.width, r.height).at(-1) ?? tone(a); if (t) return t === pageTone; }
       return !under(el);
     };
-    const found = [...document.querySelectorAll(sel)];
+    // pageLevel: a match inside a block (EDS `.block`) or a card or teaser (a class token cards?/teasers?, alone or
+    // hyphen-joined, but not an EDS `<name>-wrapper` / `<name>-container` section class) is no page-level match.
+    const ITEM = /(^|-)(cards?|teasers?)(-|$)/;
+    const inItem = (el) => {
+      for (let a = el; a && a !== document.body && a.tagName !== 'MAIN'; a = a.parentElement) {
+        if ([...a.classList].some((c) => c === 'block' || (ITEM.test(c) && !/-(wrapper|container)$/.test(c)))) return true;
+      }
+      return false;
+    };
+    const all0 = [...document.querySelectorAll(sel)];
+    const found = pageLevel ? all0.filter((e) => !inItem(e)) : all0;
+    const valueOf = (el) => (String(prop ?? '').startsWith('--') ? getComputedStyle(el).getPropertyValue(prop).trim() : getComputedStyle(el)[prop]);
+    if (!found.length && all0.length) return { inItems: all0.map((e) => ({ text: e.textContent.replace(/\s+/g, ' ').trim().toLowerCase(), value: valueOf(e) })) };
     const kept = (exclude ? found.filter((e) => !e.matches(exclude)) : found).filter((e) => !onPageBg || onPage(e));
     if (!kept.length && onPageBg && found.length) return { onBand: found.length };
     if (!kept.length) return found.length ? { excluded: found.length } : null;
     const els = all ? kept : [kept[0]];
     return els.map((el) => (String(prop ?? '').startsWith('--') ? getComputedStyle(el).getPropertyValue(prop).trim() : getComputedStyle(el)[prop]));
-  }, [entry.selector, entry.property, every, entry.exclude, !!entry.onPageBg]);
+  }, [entry.selector, entry.property, every, entry.exclude, !!entry.onPageBg, !!entry.pageLevel]);
+  if (gots?.inItems) {
+    // No page-level match: the same heading on both sides, paired by its text, carries the comparison instead.
+    const pairs = await pairHeadings(entry.property);
+    const hit = gots.inItems.find((x) => x.text && pairs?.has(x.text));
+    if (!hit) {
+      results.push({ check: entry.label, label: entry.label, status: 'FAIL', detail: `no page-level heading: all ${gots.inItems.length} match(es) sit inside a block or a card, and ${pairs ? 'no heading text matches one on the paired page' : 'no --pair-page to pair one by text'}` });
+      continue;
+    }
+    const other = pairs.get(hit.text);
+    const ok = compare(entry, hit.value, other);
+    results.push({ check: `${entry.label} = ${other} (paired)`, label: entry.label, status: ok ? 'PASS' : 'FAIL', detail: `paired by text "${hit.text}" (no page-level heading): got ${hit.value}, the paired page's ${other}` });
+    continue;
+  }
   if (gots?.onBand) {
     results.push({ check: entry.label, label: entry.label, status: 'SKIP', detail: `all ${gots.onBand} match(es) sit on an image or a band of the opposite tone to the page` });
     continue;

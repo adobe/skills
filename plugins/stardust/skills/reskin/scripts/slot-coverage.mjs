@@ -18,6 +18,8 @@
  *                     migrate rewrote is matched by its data-source-href.
  *                     An in-page link (href "#id") also matches its
  *                     target on the rendered page.
+ *                     An <a> with no href (an older model's) is text:
+ *                     the text check covers it.
  *   (3) IMAGES      — each captured image src is present, URL-normalized
  *                     to host+path. A localized image (stream-render
  *                     --localize-images) is matched by its data-source-src.
@@ -170,7 +172,7 @@ try {
 }
 const { edsSettle, isEdsHost } = eds;
 const { goto, isLiveHttpUrl, loadPlaywright, newLiveContext, openBrowser, gotoLive } = live;
-const { measurePrep, measureRestore, IMG_GROUP, groupRanges, alignOptional, keptItems, EMBED_SOURCES, embedIdentity } = normalizeLib;
+const { measurePrep, measureRestore, IMG_GROUP, groupRanges, alignOptional, keptItems, EMBED_SOURCES, embedIdentity, PLAIN_TABS } = normalizeLib;
 
 try { await loadPlaywright(); } catch (e) {
   console.error(`[slot-coverage] ${e.message}`);
@@ -259,7 +261,7 @@ const R = (gate, check, pass, detail = '') => results.push({ gate, check, pass, 
 // source-normalize.mjs IMG_VISIBLE, the same code dom-equality runs); otherwise every <img> in scope, as before.
 // Text is read twice: as the page shows it, then after measurement normalisation (both kept; see the header).
 const shownText = await page.evaluate((sel) => (document.querySelector(sel)?.innerText || '').replace(/\s+/g, ' ').trim(), args['rendered-scope']);
-const prep = await page.evaluate(measurePrep, { scopes: args['rendered-scope'], resolve: true });
+const prep = await page.evaluate(measurePrep, { scopes: args['rendered-scope'], resolve: true, plainTabs: PLAIN_TABS });
 const rendered = await page.evaluate(({ scopeSel, imgVisibleSrc: visibleSrc, imgGroupSrc, embedSrc }) => {
   const norm = (t) => (t || '').replace(/[\uFDD0\uFDD1]/g, '').replace(/\s+/g, ' ').trim();
   const scope = document.querySelector(scopeSel);
@@ -325,6 +327,7 @@ for (const s of model.sections) {
   nextText += 1 + s.ctas.length;
   R('slot-coverage', `${s.slot} text present`, shownText.includes(text) || rendered.text.includes(text), text.slice(0, 50));
   for (const [ci, c] of s.ctas.entries()) {
+    if (!(c.href || '').trim()) continue; // an <a> with no href is text, not a link (a model from an older capture)
     const hrefs = localize ? [c.absHref, deltasLib.normalizeHref(c.absHref, localize)] : [c.absHref];
     // An in-page link (#id) stays on the rendered page, pointed at the heading id EDS generates (stream-render), so
     // any same-page #href with its text is the CTA.

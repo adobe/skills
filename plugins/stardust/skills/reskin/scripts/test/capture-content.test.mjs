@@ -3,7 +3,8 @@
 // slots of a scope never include a <script>, <style>, <noscript> or <template> child (a JSON-LD <script> in `main` is
 // metadata, not a section), though JSON-LD still reaches metadata.jsonLd; a source-clamped feed card body keeps its
 // line clamp (capture's lineClamp/clampGroup → stream-render's .clamp box, measured in Chromium); the model's embeds
-// inventory and altFlags. The page cases run the CLI on a local file in
+// inventory and altFlags; links with no href, tabs vs accordions (a stacked tablist, tabs with no tab markup, one
+// item). The page cases run the CLI on a local file in
 // plain Chromium (needs playwright; prints a skip line otherwise). Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -173,6 +174,53 @@ if (playwrightOk) {
     assert.deepEqual(s.behaviour.tabs.panels.map((p) => p && s.ordered.slice(...p).map((n) => n.text)), [['Product 1', 'Use 1'], ['Product 2', 'Use 2'], ['Product 3', 'Use 3']]);
     assert.equal(s.behaviour.tabs.columns, 1);
     assert.doesNotMatch(r.model.visibleTextNormalized, /Product 2/, 'the panels close again after the capture');
+  });
+
+  await check('links: an <a> with no href is inline text, never a CTA, and a loose one is a leftover', () => {
+    const r = capture('no-href', page('<main><section><h2>In <a>oncology</a></h2><p>See <a>this</a> and <a href="/x">More</a></p><div><a href=" ">Loose</a></div></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const all = (k) => r.model.sections.flatMap((s) => s[k]);
+    assert.deepEqual(all('ctas').map((c) => c.text), ['More']);
+    const flat = []; (function walk(ns) { for (const n of ns) { flat.push(n); if (n.children) walk(n.children); } })(all('ordered'));
+    assert.deepEqual(flat.filter((n) => n.kind === 'cta').map((n) => n.text), ['More']);
+    assert.ok(all('leftovers').some((l) => l.text === 'Loose'), JSON.stringify(all('leftovers')));
+  });
+
+  await check('behaviour: role=tab headers interleaved with their panels (a jQuery UI accordion) are an accordion, one item too; a single <details> is one; tab links are no CTAs', () => {
+    const jq = (n) => `<h3 role="tab" id="h${n}" aria-controls="j${n}" aria-expanded="false" aria-selected="false">Ask ${n}</h3><div id="j${n}" role="tabpanel" aria-hidden="true" style="display:none"><p>Reply ${n}</p></div>`;
+    const r = capture('jq-accordion', page('<main>'
+      + `<section><h2>FAQ</h2><div role="tablist">${jq(1)}${jq(2)}</div></section>`
+      + `<section><h2>Once</h2><div role="tablist">${jq(3)}</div></section>`
+      + '<section><h2>Why</h2><details><summary>Single</summary><p>Only answer</p></details></section>'
+      + '<section><h2>Tabs</h2><ul role="tablist"><li><a role="tab" href="#t1" aria-controls="t1">One</a></li><li><a role="tab" href="#t2" aria-controls="t2">Two</a></li></ul>'
+      + '<div id="t1" role="tabpanel"><p>First</p></div><div id="t2" role="tabpanel" hidden><p>Second</p></div></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [faq, once, why, tabs] = r.model.sections;
+    const runs = (s) => s.behaviour.accordion.items.map(({ head, panel }) => [s.ordered.slice(...head).map((n) => n.text).join('|'), s.ordered.slice(...panel).map((n) => n.text).join('|')]);
+    assert.equal(faq.behaviour.tabs, undefined, 'an accordion is not tabs');
+    assert.deepEqual(runs(faq), [['Ask 1', 'Reply 1'], ['Ask 2', 'Reply 2']]);
+    assert.deepEqual(runs(once), [['Ask 3', 'Reply 3']]);
+    assert.deepEqual(runs(why), [['Single', 'Only answer']]);
+    assert.ok(once.behaviour.accordion.one && why.behaviour.accordion.one && !faq.behaviour.accordion.one, 'a one-item accordion is marked');
+    assert.deepEqual(tabs.behaviour.tabs.labels, ['One', 'Two']);
+    assert.match(tabs.visibleText, /Second/);
+    assert.deepEqual(tabs.ctas, [], 'a tab is a control, not a link');
+  });
+
+  await check('behaviour: a strip of #links to sibling panels, all but one hidden, is tabs and every panel is captured; a table of contents to shown sections is not', () => {
+    const r = capture('plain-tabs', page('<style>.off{display:none}</style><main>'
+      + '<section><h2>Areas</h2><ul class="strip"><li><a href="#q1">Heart</a></li><li><a href="#q2">Lungs</a></li><li><a href="#q3">Kidney</a></li></ul>'
+      + '<div><div id="q1"><p>Panel heart</p></div><div id="q2" class="off"><p>Panel lungs</p></div><div id="q3" class="off"><p>Panel kidney</p></div></div></section>'
+      + '<section><h2>Contents</h2><ul><li><a href="#c1">Go one</a></li><li><a href="#c2">Go two</a></li></ul><div><h3 id="c1">Chapter one</h3><h3 id="c2">Chapter two</h3></div></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [areas, toc] = r.model.sections;
+    const { tabs } = areas.behaviour;
+    assert.deepEqual(tabs.labels, ['Heart', 'Lungs', 'Kidney']);
+    assert.deepEqual(tabs.panels.map((p) => areas.ordered.slice(...p).map((n) => n.text)), [['Panel heart'], ['Panel lungs'], ['Panel kidney']]);
+    assert.deepEqual(areas.ctas, []);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Panel lungs/, 'the panels close again after the capture');
+    assert.equal(toc.behaviour, undefined);
+    assert.deepEqual(toc.ctas.map((c) => c.text), ['Go one', 'Go two']);
   });
 
   await check('header tiers: each list item names its list and the list\'s page box', () => {

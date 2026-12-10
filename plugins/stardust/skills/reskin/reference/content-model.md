@@ -95,7 +95,8 @@ Within a slot:
   innerText. A `li` often carries a composite row (kicker + date +
   title); the renderer may parse it apart but must throw when the
   parse doesn't reproduce the string (SKILL.md Phase 4).
-- **ctas** — every visible `a` with text. `absHref` (the resolved
+- **ctas** — every visible `a` with text and an `href`; one without an
+  `href` is inline text, and a tab is a control, not a CTA. `absHref` (the resolved
   absolute URL) is the identity the gate matches on; `href` is kept
   for provenance; `classes` help the mapping brief distinguish CTA
   kinds (button vs text link vs pagination).
@@ -172,7 +173,9 @@ Node shape:
 - `level` (headings), `href`/`absHref`/`classes` (ctas),
   `currentSrc`/`alt` (images — admitted by the same shared
   collector as the `images` array and the gate; a background photo
-  carries `background: true` and comes before its host's content).
+  carries `background: true` and comes before its host's content;
+  `rw` is the image's rendered width in px, and a card keeps an image
+  of 160px or less (an icon) at that width instead of stretching it).
 - `control`/`name` + `options`/`selectedIndex` (selects) or
   `inputType`/`value`/`placeholder` (inputs, textareas) on
   `formControl` nodes. The node's `text` is the control's
@@ -221,16 +224,22 @@ Node shape:
   `right`, or `null` when text sits over, under or nowhere level).
   The renderer rebuilds the emphasis, line breaks and table from them,
   and `split` puts the image on its `side`.
-- `backdrop`, `bleed`, `height` — on an image with text over it:
-  `backdrop` is `bare` when the text sits straight on the image, or
-  `panel` when a box between them paints a background; `bleed` is
-  whether the image spans the viewport; `height` is its rendered px.
-  `checkMapping` refuses `media-band` without `overlay` over a bare
-  backdrop, and a band image with `bleed: false` renders inside the
-  panel at `height` (min-width 900px), not full-bleed.
+- `backdrop`, `bleed`, `height`, `place`, `scrim` — on an image with
+  text over it: `backdrop` is `bare` when the text sits straight on
+  the image, or `panel` when a box between them paints a background;
+  `bleed` is whether the image spans the viewport; `height` is its
+  rendered px; `place` is where the text sits on it (`{x: start|center|end,
+  y: top|middle|bottom, width}`, `width` the panel's 0–1 share of the
+  image when boxed); `scrim` is whether the source darkens the image
+  under the text. A band image with `bleed: false` renders inside the
+  panel at `height` (min-width 900px), not full-bleed; the layouts a
+  backdrop demands are `mapping-json.md` § `--check`.
 - Section `align: "center"` — every heading, paragraph and list item
   of the slot is centred in the source; the renderer adds
   `align-center` (centred text, a narrow panel centred).
+- Section `measure`, `row` — the px width the slot's content spans
+  (text by its line boxes, a backdrop image excluded), and the most
+  cards side by side in its first row (only when over 1).
 - `sep` — the separator between this node's text and the previous
   text in the same parent, after whitespace normalization: `' '`
   (separated) or `''` (**tight join** — the source renders them
@@ -312,15 +321,24 @@ with the slot's content beyond showing it, so the mapping can keep it
   button or an `[aria-expanded]` control.
 - `tabs` — a `[role=tablist]` with more than one `[role=tab]`, each tab
   matched to its panel by `aria-controls` / `href`, else the
-  `[role=tabpanel]` elements in order: `{ labels, visible, list,
+  `[role=tabpanel]` elements in order; or, with no tab markup, two or
+  more in-page controls in one shown list (`a[href="#id"]`,
+  `aria-controls`, `data-target`) whose targets are parallel panels, at
+  most one shown (`source-normalize.mjs` `PLAIN_TABS`, which the gates'
+  `measurePrep` runs too; a table of contents to shown sections is no
+  tabs). Hidden panels are opened for the capture: `{ labels, visible, list,
   panels, columns }`. `labels` are the tab texts; `visible` whether
   the tablist shows at the capture width; `list` and each of `panels`
   a `[start, end)` range of `ordered` indexes (`list` null when the
   tablist adds no stream node); `columns` the panel count when the
   panels sit side by side, else 1.
-- `accordion` — two or more items that open and close: `<details>`
-  with a `<summary>`, or an `[aria-controls]` control (not a tab, a
-  popup or a nav control) whose panel is in the slot. Closed panels are
+- `accordion` — items that open and close: `<details>` with a
+  `<summary>`, or an `[aria-controls]` control (not a tab, a popup or a
+  nav control) whose panel is in the slot. A `[role=tablist]` whose
+  every tab comes right before its own panel (header, panel, header,
+  panel: a jQuery UI accordion) is an accordion, not tabs. One item
+  counts when it is a `<details>`, such a tab or an `[aria-expanded]`
+  control; otherwise two or more. Closed panels are
   opened for the capture and closed again after, so their text is in
   `ordered` while the screenshot and `visibleTextNormalized` keep the
   source's state: `{ items: [{ head, panel }] }`, each a `[start, end)`

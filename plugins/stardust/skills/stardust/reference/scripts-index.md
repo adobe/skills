@@ -1,6 +1,6 @@
 # Scripts index — `<skill>/<script>` — what — key flags (CLIs only)
 
-Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Full deploy/rollout/migrate calls: `../../replica/reference/handoff-contract.md` § 4.
+Run the copies under `stardust/scripts/<skill>/`; read before `--help`. Deploy/rollout/migrate calls: `../../replica/reference/handoff-contract.md` § 4.
 
 - `deploy/ai-readability.mjs` — AI-readability: `--origin <o> [--paths <f> --min 98]`
 - `deploy/block-roundtrip.mjs` — round-trip + editability: `<protoURL> content/<p>.html [--blocks a,b] --ew`
@@ -73,7 +73,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `reskin/foundation-css.mjs` — base CSS — `[--check]`
 - `reskin/figma-donor.mjs` — Figma donor — `capture <u> | curate | stamp`; 3 = blocked
 - `reskin/figma-gate.mjs` — Figma gate — `boxes | all | type-css --page <s>`; 124 = none
-- `reskin/page-sanity.mjs` — sanity gate — `--source --rendered`
+- `reskin/page-sanity.mjs` — sanity gate — `--source --rendered --redirects <f>`
 - `reskin/reskin-ledger.mjs` — gate ledger — `record <s> | eyeball | residual | show`
 - `reskin/reskin-preflight.mjs` — readiness — `[--json --publish]`
 - `reskin/reskin-publish.mjs` — publish — deploy-batch flags; 1 = held
@@ -87,7 +87,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `rollout/da-library.mjs` — DA library: `[--dry-run]`
 - `rollout/dashboard.mjs` — progress dashboard: `[--out <dir>]`
 - `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `--file <html> [--path </da/path> --content <dir> --json]`
-- `rollout/done-check.mjs` — run complete? exit 0 = yes: `[--live-host <h>|--offline --json]`
+- `rollout/done-check.mjs` — run complete? 0 = yes, 3 = incomplete: `[--live-host <h>|--offline --json]`
 - `rollout/findings.mjs` — record/resolve findings: `record --source --layer --check --severity`; `resolve <id> --status`
 - `rollout/inventory.mjs` — coverage from migrated tree; keeps `--new` rows: `[--migrated <dir> --site-url <u> --state <f>]`
 - `rollout/media-reconcile.mjs` — per-image decision: `--file <html> --deploy-host <h> [--media-ledger <file> --apply]`
@@ -96,7 +96,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `rollout/section-fidelity.mjs` — authored vs source outline: `--file <html> --source <u>|--source-file <p>`
 - `rollout/seed-redirects.mjs` — knowledge → redirects.tsv: `[--dry-run]`
 - `rollout/site-index.mjs` — page blocks: `[--pages-using <b> --slugs]`
-- `rollout/update-coverage.mjs` — status writer: `<slug> --status <s> [--url]`; `--block <id> --status <s>`; `--gate <table> [--pin]`
+- `rollout/update-coverage.mjs` — status: `<slug> --status <s> [--url]`; `--block <id> --status <s>`; `--gate <table> [--pin]`
 - `rollout/verify.mjs` — full-site verify: `[--base <u>|--root <dir> --all --h1-counts <f>]`
 - `spec/spec-capture.mjs` — S6/S8 page + block crops — `[--urls <f> --from-cache]`
 - `spec/spec-fetch.mjs` — S2 resumable fetch — `[--urls <f> --headed|--archive <date>]`; 3 = blocked
@@ -116,4 +116,4 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `stardust/design-tokens.mjs` — tokens → CSS, copies — `css|front-matter|sidecar|check`; `sync-root <f…>`; `from-css <css…>`
 - `stardust/impeccable-version-check.mjs` — newer?: `[--offline --json]`; `--where`
 - `stardust/ledger.mjs` — status.jsonl writer: `<skill> <phase> start|end|blocked [--detail --track --strict]`; `tail|last`
-- `stardust/state.mjs` — page status writer: `advance <slug…> --to <status> [--by]`; `summary [--slugs]`
+- `stardust/state.mjs` — page status: `advance <slug…> --to <status> [--by]`; `summary [--slugs]`

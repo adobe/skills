@@ -49,6 +49,11 @@ interim path ships (`interim` or `scaffolded-awaiting-owner`). An assumption is 
 owner's: it cannot set `decided-out`. Naming every external gate up front is what turns dynamics
 from an open-ended stall into a bounded phase.
 
+A live feed or widget with no interim tier in reach (a share-price ticker, an events feed, a
+filtered result list) ships under hands-off as `static-snapshot`: its content as captured, plus a
+report row naming what restores the live version (the endpoint, the index, the owner decision).
+The feed alone never holds the page: it publishes once its gates pass on the snapshot.
+
 ## Rules
 
 1. **Reconcile against the migrated output first.** Scan `stardust/migrated/` for the feature's

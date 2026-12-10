@@ -2,7 +2,8 @@
 // skills/reskin/scripts/test/reskin-preflight.test.mjs — reskin → migrate readiness. Pure part: a ready
 // project passes, each FAIL check trips on its own (flow, archetype per type, canon :root, canon tokens, donor design/,
 // canon record drift, direction, dispositions), stale / untyped / awaiting rows only warn. CLI part:
-// --help before any I/O, exit 2 on usage errors, exit 0 / 1 on a temp project. Run: node <this file>.
+// --help before any I/O, exit 2 on usage errors, exit 0 / 1 on a temp project. Hands-off: an item waiting for the
+// owner is a left: row, not a FAIL. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -204,6 +205,35 @@ check('publish: a migrated page that is not publishable (no gate, failing, arche
   assert.match(r.find((x) => x.level === 'fail').detail, /a: archetype login of type form is failing/);
   assert.deepEqual(sg({ a: 'gated', b: 'gated', c: 'gated' }).map((x) => x.level), ['ok']);
 });
+check('hands-off: a gate failing only behind an owner residual is left, not a FAIL; the agent\'s own failures and interactive runs still fail', () => {
+  const owner = [{ gate: 'reskin-donor-probe', verdict: 'needs-owner', cause: 'off by 3px' }];
+  const waiting = gated({ status: 'failing', gates: { ...gated().gates, 'reskin-donor-probe': { verdict: 'FAIL' } }, residuals: owner, migratedStatus: 'gated' });
+  const pages = ['login', 'a', 'b'].map((slug) => ({ slug, type: 'form', status: 'migrated' }));
+  const run = (login, { handsOff = true, publish = false, extra = {} } = {}) => {
+    const L = { pages: { login, a: { migratedStatus: 'gated' }, b: { migratedStatus: 'failing' }, ...extra }, handoff: { form: { archetype: 'login', gates: {} } } };
+    return preflight(project({ 'stardust/state.json': JSON.stringify({ flow: 'reskin', handsOff, pages }), 'stardust/reskin/ledger.json': JSON.stringify(L) }), { publish });
+  };
+  const r = run(waiting);
+  assert.deepEqual(levels(r, 'archetype-gates'), ['left']);
+  assert.equal(r.find((x) => x.level === 'left').detail, 'login reskin-donor-probe — needs-owner: off by 3px');
+  assert.match(run(waiting, { handsOff: false }).find((x) => x.check === 'archetype-gates' && x.level === 'fail').detail, /reskin-donor-probe FAIL.*reskin-donor-probe needs-owner/, 'interactive: unchanged');
+  const real = { ...waiting, gates: { ...waiting.gates, 'reskin-slot-coverage': { verdict: 'FAIL' } } };
+  const f = run(real).find((x) => x.check === 'archetype-gates' && x.level === 'fail');
+  assert.match(f.detail, /reskin-slot-coverage FAIL/); assert.doesNotMatch(f.detail, /donor-probe/, 'a FAIL with no owner residual is the agent\'s');
+  assert.match(run({ ...waiting, eyeball: undefined }).find((x) => x.level === 'fail' && x.check === 'archetype-gates').detail, /no eyeball/);
+  const pub = run(waiting, { publish: true }).filter((x) => x.check === 'sibling-gates');
+  assert.deepEqual(pub.map((x) => x.level), ['fail', 'left', 'left']);
+  assert.match(pub[0].detail, /1 migrated page\(s\) not publishable: b: sibling gate failing/);
+  assert.deepEqual(pub.slice(1).map((x) => x.detail), ['login unpublished — waits for the owner: reskin-donor-probe FAIL', 'a unpublished — archetype login of type form waits for the owner: reskin-donor-probe FAIL']);
+  assert.match(run(waiting, { publish: true, handsOff: false }).find((x) => x.check === 'sibling-gates').detail, /3 migrated page\(s\) not publishable/, 'interactive: unchanged');
+  const noArch = preflight(project({
+    'stardust/state.json': JSON.stringify({ flow: 'reskin', handsOff: true, pages: [{ slug: 'login', type: 'form', status: 'directed' }, ...pages.slice(1, 2).map((p) => ({ ...p, type: 'doc', status: 'approved' }))] }),
+    'stardust/reskin/ledger.json': JSON.stringify({ pages: { login: { ...waiting, status: 'failing' }, a: gated() }, handoff: { doc: { archetype: 'a', gates: {} } } }),
+  }));
+  assert.deepEqual(levels(noArch, 'archetypes'), ['ok', 'left'], 'a type whose approval the agent was refused waits for the owner');
+  assert.equal(noArch.find((x) => x.check === 'archetypes' && x.level === 'left').detail, 'login approval — waits for the owner: reskin-donor-probe FAIL');
+  assert.deepEqual(levels(noArch, 'archetype-gates'), ['ok'], 'the other types are still checked');
+});
 check('publish: deployed-coverage fails below max(2, 10%); a sibling\'s preview evidence in migratedGates counts (either mode)', () => {
   const pages = [{ slug: 'login', type: 'form', status: 'approved' }, ...Array.from({ length: 5 }, (_, i) => ({ slug: `f${i}`, type: 'form', status: 'migrated' }))];
   const L = JSON.parse(LEDGER);
@@ -267,5 +297,23 @@ check('CLI exits 0 on a ready project and 1 after breaking it', () => {
   assert.equal(pub.status, 1, pub.stdout); assert.match(pub.stdout, /FAIL sibling-gates .*registration: no sibling gate/); assert.match(pub.stdout, /not ready to publish/);
 });
 
+check('hands-off CLI: owner items print as left: lines, exit 0, the run ends incomplete', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rp-'));
+  const read = project();
+  for (const rel of ['stardust/canon/canon.css', 'stardust/canon/header.html', 'design/DESIGN.md', 'stardust/migration.json', 'stardust/direction.md', 'stardust/dynamic-features.md', 'stardust/reskin/donor-modules.md', 'blocks/cards/cards.js', 'scripts/crumbs.js']) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), read(rel));
+  }
+  const L = { pages: { login: gated({ status: 'failing', gates: { ...gated().gates, 'reskin-donor-probe': { verdict: 'FAIL' } }, residuals: [{ gate: 'reskin-donor-probe', verdict: 'needs-owner', cause: 'off by 3px' }] }) }, handoff: { form: { archetype: 'login', gates: {} } } };
+  mkdirSync(join(root, 'stardust/reskin'), { recursive: true });
+  writeFileSync(join(root, 'stardust/reskin/ledger.json'), JSON.stringify(L));
+  const st = (handsOff) => writeFileSync(join(root, 'stardust/state.json'), JSON.stringify({ flow: 'reskin', handsOff, pages: [{ slug: 'login', type: 'form', status: 'approved' }] }));
+  st(true);
+  const r = run(['--root', root]);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^left: login reskin-donor-probe — needs-owner: off by 3px$/m);
+  assert.match(r.stdout, /1 item\(s\) wait for the owner/);
+  st(false);
+  assert.equal(run(['--root', root]).status, 1, 'interactive: unchanged');
+});
 if (failed) { console.log(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nall checks passed');

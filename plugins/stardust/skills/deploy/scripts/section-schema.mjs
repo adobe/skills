@@ -9,7 +9,9 @@
  * ordered role-classified content inventory (heading / eyebrow / cta+href / body
  * — the SAME classifier content-diff and block-roundtrip use, from
  * skills/deploy/scripts/content-inventory.mjs) plus the repeating-unit groups
- * (count + per-unit composition). Both sides are then written FROM the schema:
+ * (count + per-unit composition; only groups of items — qa-gate's isItemGroup:
+ * cards, list items, members with a heading, image or link — a run of
+ * bare prose paragraphs is no repeat unit). Both sides are then written FROM the schema:
  *   - ENCODE: one row per repeat unit, fields in schema order; every schema item
  *     appears in the authored content (an item with no row is a drop you chose).
  *   - DECODE: the block classifies exactly the roles the schema lists; the
@@ -45,6 +47,7 @@ import fs from 'fs';
 import path from 'path';
 import { resolveProfile } from './diff-profiles.mjs';
 import { inventory, editableInventory } from './content-inventory.mjs';
+import { isItemGroup } from './qa-gate.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -119,6 +122,7 @@ function mapSections() {
           count: members.length,
           unit: units[0],
           uniform: units.every((u) => sig(u) === sig(units[0])),
+          members: units,
         });
         reported.push(...members);
       }
@@ -161,7 +165,7 @@ async function main() {
         items: inv.items.map(({ role, order, text, href }) => (href !== undefined ? { role, order, text, href } : { role, order, text })),
         imgCount: inv.imgCount,
         editableTexts: editable.count,
-        repeats: m.repeats,
+        repeats: m.repeats.filter(isItemGroup).map(({ members, ...g }) => g),
       });
     }
   } finally {

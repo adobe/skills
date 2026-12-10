@@ -43,7 +43,9 @@
  *       (--by hands-off|autopilot|agent, or no --by in a handsOff run) passing the header (pass or n/a) is
  *       refused unless the page's gates.deployed shows the chrome PASS.
  *   residual <slug> --gate <g> --cause <c> --verdict accepted|needs-owner|blocked|fallback [--note "…"] [--by <who>]
- *       accepted on an owner-only gate (AGENT_NEVER_ACCEPTS, or chrome/header/footer) needs --by user.
+ *       accepted on an owner-only gate (AGENT_NEVER_ACCEPTS, or chrome/header/footer) needs --by user. A
+ *       hands-off run records it needs-owner and does not wait: it ends incomplete, and rollout's done-check
+ *       lists it (exports openResiduals, waitingOnly, waitingReason, leftForOwner).
  *       fallback: a hands-off run's exact or step10 (after step10 ran twice), --note required; never a Figma gate.
  *   flag <slug> --note "<text>"                          appends to pages[slug].flags (deduped)
  *   delivery --scope full-site|archetypes-only|subset [--pages a,b] --requested-by user|runner --reason "<why>"
@@ -77,6 +79,7 @@ human judgments. reskin-preflight and migrate read it.
   residual <slug> --gate <g> --cause <c> --verdict accepted|needs-owner|blocked|fallback [--note "…"] [--by <who>]
       figma.join|geometry|ramp, exact, step10 and chrome/header/footer gates are the owner's: an agent
       records --verdict needs-owner; only --by user accepts. deployed.sanity is never accepted.
+      A hands-off run does not wait for the owner: it ends incomplete and done-check lists what is left.
       fallback (hands-off runs only; exact or step10; --note says what was used; step10 after a
       second step10 run) covers the gate and is listed in the handoff.
   flag <slug> --note "<text>"                  appends to pages[slug].flags (identical text once)
@@ -236,6 +239,41 @@ export const residualRetired = (gates, r) => {
 // The gates neither passing nor covered by an accepted residual.
 export const openGates = (gates, residuals = []) => gateVerdicts(gates).filter(({ gate, verdict }) => !passing(verdict) && !residualAccepted(residuals, gate));
 export const gatesOk = (gates, residuals = []) => openGates(gates, residuals).length === 0;
+
+// Hands-off run end (handoff.md § Run end): a hands-off run stops waiting for the owner, never decides for them.
+// These list what is left: a needs-owner or blocked residual its gates have not retired, a held page, and a page
+// behind an archetype that fails only on gates waiting for the owner. A failure with no such residual is the agent's work.
+export const WAITING = ['needs-owner', 'blocked'];
+export const openResiduals = (entry) => (entry?.residuals || []).filter((r) => WAITING.includes(r?.verdict) && !residualRetired(entry.gates || {}, r));
+// Gates fail, and every failing one is covered by a needs-owner or blocked residual.
+export const waitingOnly = (gates, residuals = []) => {
+  const open = openGates(gates, residuals);
+  return open.length > 0 && open.every(({ gate }) => residuals.some((r) => WAITING.includes(r?.verdict) && residualCovers(r, gate)));
+};
+const openList = (e) => openGates(e.gates, e.residuals || []).map((g) => `${g.gate} ${g.verdict}`).join(', ');
+// Why an unpublished page waits for the owner, or null. Its type's archetype is handoff.<type>.archetype, else (no
+// approved one: an agent approval was refused) any recorded page of the type that waits.
+export function waitingReason(ledger, state, slug) {
+  const entry = ledger?.pages?.[slug];
+  if (entry?.migratedStatus === 'held') return `held: ${entry.migratedHeld?.reason || 'out of fix rounds'}`;
+  const type = (state?.pages || []).find((p) => p.slug === slug)?.type;
+  const arch = type && ledger?.handoff?.[type]?.archetype;
+  const candidates = arch ? [arch] : [slug, ...(type ? (state.pages || []).filter((p) => p.type === type && p.slug !== slug).map((p) => p.slug) : [])];
+  for (const a of candidates) {
+    const e = ledger?.pages?.[a];
+    if (e?.gates && waitingOnly(e.gates, e.residuals || [])) return `${a === slug ? '' : `archetype ${a} of type ${type} `}waits for the owner: ${openList(e)}`;
+  }
+  return null;
+}
+// Every open residual ({ slug, item: gate, reason }) and held page ({ slug, item: 'held', reason }) in the ledger.
+export function leftForOwner(ledger) {
+  const out = [];
+  for (const [slug, e] of Object.entries(ledger?.pages || {})) {
+    for (const r of openResiduals(e)) out.push({ slug, item: r.gate || r.class, reason: `${r.verdict}: ${r.cause || r.note || 'no cause recorded'}` });
+    if (e?.migratedStatus === 'held') out.push({ slug, item: 'held', reason: e.migratedHeld?.reason || 'out of fix rounds' });
+  }
+  return out;
+}
 
 // Pure: the ledger with deploy's Step 10 receipts for one page in pages[slug].gates.step10. An unresolved
 // check, or a header other than pass, adds (or refreshes) a needs-owner residual on step10 (source "step10");
@@ -479,7 +517,7 @@ function run(argv) {
     if (!o.gate || !o.cause || !VERDICTS.includes(o.verdict)) { console.error(`reskin-ledger: residual needs --gate, --cause and --verdict ${VERDICTS.join('|')}`); return 2; }
     if (o.verdict === 'accepted' && strictGate(o.gate)) { console.error(`reskin-ledger: a ${o.gate} residual cannot be accepted: fix the page and re-run its gate`); return 1; }
     if (o.verdict === 'accepted' && ownerOnly(o.gate) && o.by !== 'user') {
-      console.error(`reskin-ledger: a ${o.gate} residual is the owner's to accept, not the agent's: record it with --verdict needs-owner; only --by user accepts it`); return 1;
+      console.error(`reskin-ledger: a ${o.gate} residual is the owner's to accept, not the agent's: record it with --verdict needs-owner; only --by user accepts it${state.handsOff ? '; a hands-off run does not wait for it: the run carries on and ends incomplete, and done-check lists it' : ''}`); return 1;
     }
     if (o.verdict === 'fallback') {
       const why = !state.handsOff ? 'a fallback is for a hands-off run (state.json handsOff: true); record --verdict needs-owner'

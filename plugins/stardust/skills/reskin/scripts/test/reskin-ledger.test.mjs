@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyPreview, applyRecord, applyStep10, lockLedger, updateLedger, chromeVerdict, fragmentVerdict, gateVerdicts, gatesOk, MIGRATED_FIX_ROUNDS, mobileStatic, overall, ownerOnly, residualRetired, step10Verdict, WAIVED } from '../reskin-ledger.mjs';
+import { applyPreview, applyRecord, applyStep10, lockLedger, updateLedger, chromeVerdict, fragmentVerdict, gateVerdicts, gatesOk, leftForOwner, MIGRATED_FIX_ROUNDS, mobileStatic, openResiduals, overall, ownerOnly, residualRetired, step10Verdict, WAIVED, waitingOnly, waitingReason } from '../reskin-ledger.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'reskin-ledger.mjs');
 let failed = 0;
@@ -193,6 +193,36 @@ check('a needs-owner or blocked residual retires on a literal PASS only, never o
   assert.equal(residualRetired({ x: { verdict: 'ADVISORY' } }, { gate: 'x', verdict: 'blocked' }), false);
   assert.equal(residualRetired({ x: 'PASS' }, { gate: 'x', verdict: 'accepted' }), false, 'only needs-owner and blocked retire');
 });
+check('hands-off run end: what waits for the owner — open residuals, held pages, pages behind an archetype that fails only on waiting gates', () => {
+  const fig = (geometry) => ({ figma: { join: 'PASS', geometry, ramp: 'PASS' } });
+  const wait = (gate, cause = 'off by 3px') => ({ gate, verdict: 'needs-owner', by: 'hands-off', cause });
+  assert.deepEqual(openResiduals({ gates: fig('PASS'), residuals: [wait('figma.geometry'), wait('deployed.chrome'), { gate: 'font', verdict: 'accepted' }] }).map((r) => r.gate), ['deployed.chrome'], 'a residual whose gates pass is retired; an accepted one is not open');
+  assert.equal(waitingOnly(fig('FAIL 2/9'), [wait('figma.geometry')]), true, 'a figma failure the owner must see: the run stops waiting, never accepts it');
+  assert.equal(waitingOnly(fig('FAIL 2/9'), []), false, 'a failure nobody recorded is the agent\'s work');
+  assert.equal(waitingOnly(fig('FAIL 2/9'), [{ ...wait('figma.geometry'), verdict: 'accepted', by: 'hands-off' }]), false, 'a self-accepted figma failure is not waiting, it is open');
+  assert.equal(waitingOnly(fig('PASS'), [wait('deployed.chrome')]), false, 'nothing failing: not held by a gate');
+  const st = { flow: 'reskin', handsOff: true, pages: [{ slug: 'a', type: 'article' }, { slug: 'b', type: 'article' }, { slug: 'c', type: 'form' }, { slug: 'd', type: 'form' }, { slug: 'e', type: 'list' }, { slug: 'f', type: 'list' }] };
+  const L = { pages: {
+    a: { status: 'failing', gates: fig('FAIL 2/9'), residuals: [wait('figma.geometry')] },
+    b: { migratedStatus: 'failing' },
+    c: { status: 'gated', gates: fig('PASS') },
+    d: { migratedStatus: 'held', migratedHeld: { reason: 'out of fix rounds' } },
+    e: { status: 'failing', gates: fig('FAIL 1/9') },
+    f: {},
+  }, handoff: { form: { archetype: 'c' } } };
+  assert.match(waitingReason(L, st, 'a'), /waits for the owner: figma\.geometry FAIL/);
+  assert.match(waitingReason(L, st, 'b'), /archetype a of type article waits for the owner/, 'no approved archetype: the type\'s recorded page waits');
+  assert.equal(waitingReason(L, st, 'c'), null, 'a gated page is not waiting');
+  assert.match(waitingReason(L, st, 'd'), /^held: out of fix rounds/);
+  assert.equal(waitingReason(L, st, 'f'), null, 'an archetype failing on an unrecorded failure is the agent\'s work');
+  assert.equal(waitingReason(L, st, 'e'), null);
+  assert.equal(waitingReason(L, st, 'zz'), null);
+  assert.deepEqual(leftForOwner(L, st), [
+    { slug: 'a', item: 'figma.geometry', reason: 'needs-owner: off by 3px' },
+    { slug: 'd', item: 'held', reason: 'out of fix rounds' },
+  ]);
+  assert.deepEqual(leftForOwner({}, st), []);
+});
 const run = (args, cwd) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8' });
 check('--help exits 0; usage errors exit 2', () => {
   const r = run(['--help'], mkdtempSync(join(tmpdir(), 'rl-'))); assert.equal(r.status, 0); assert.match(r.stdout, /usage: node reskin-ledger\.mjs/);
@@ -280,7 +310,8 @@ check('CLI: owner-only residuals, step10 header refusal for an agent, flag, deli
   const res = (gate, ...extra) => run(['residual', 'login', '--gate', gate, '--cause', 'off by 3px', '--verdict', 'accepted', ...extra], root);
   const r1 = res('figma.geometry', '--by', 'hands-off'); assert.equal(r1.status, 1); assert.match(r1.stderr, /cannot be accepted/);
   assert.equal(res('figma.ramp').status, 1, 'no --by is not the user');
-  assert.equal(res('deployed.chrome', '--by', 'hands-off').status, 1);
+  const ch = res('deployed.chrome', '--by', 'hands-off'); assert.equal(ch.status, 1);
+  assert.match(ch.stderr, /the owner's to accept.*a hands-off run does not wait for it/s, 'hands-off: record it and carry on');
   assert.equal(res('step10', '--by', 'hands-off').status, 1);
   assert.equal(res('font.unserved', '--by', 'hands-off').status, 0);
   const u = res('deployed.chrome', '--by', 'user'); assert.equal(u.status, 0, u.stderr);

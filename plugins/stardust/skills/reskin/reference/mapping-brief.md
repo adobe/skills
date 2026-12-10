@@ -156,8 +156,10 @@ option in `mapping.json`. Never edit the renderer for one site:
 | `heading: display\|h2\|h3\|h4` | the frame sets the slot's title in a type role other than its tag's (a hero `h2` at display size, a CTA `h2` at h3). The h2 role also takes the accent label (`radii.label`). |
 | `inset: "<n>px\|rem\|%"` | the frame is padded from the viewport edge, not centred |
 | `split: "<track> <track>"` | a split's text column is not half the row (`531px 1fr`) |
-| `columns: <n>` | the card count per row differs from the default |
+| `columns: <n>` | the card count per row differs from the default; at least the capture's `row` |
+| `width: wide` | the capture's `measure` is over 600px |
 | `layout: "media-band overlay"` | the frame sets the text straight on the image under a scrim, with no panel box; required when the capture's image `backdrop` is `bare` |
+| `layout: "cards overlay"` | each card sets its text on its own image (several capture `backdrop` images in the slot) |
 
 Card titles always take the h3 role, whatever their tag.
 

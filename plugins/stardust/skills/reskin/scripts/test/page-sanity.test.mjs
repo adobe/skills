@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import {
   chunks, detectLang, iconLigature, checkAdded, checkLang, checkTables, checkFootnotes, checkSplit, checkAccordion, checkBeside,
   checkHyphens, checkEmptyCells, checkClippedMedia, checkTabs, textOverImage, runChecks, verdictLines, reportMd, parseArgs,
-  extractSnapshot, sourceTabs, probeTabs, MARKER,
+  extractSnapshot, sourceTabs, probeTabs, MARKER, parseRedirectsTsv, redirectsFromRecords, loadRedirects,
 } from '../page-sanity.mjs';
 
 let failed = 0;
@@ -95,6 +95,37 @@ await check('added: links — a migrated file render\'s relative local link matc
     ],
   });
   assert.deepEqual(checkAdded(s, r).findings, ['added link: footer: ../../../de/other.html']);
+});
+
+await check('added: links — a redirect pair matches either way; the render of a redirected source URL keeps its root; no relation still fails', () => {
+  const redirects = [...parseRedirectsTsv('# old\tnew\n/az-suppliers.html\t/partnering/az-suppliers.html\n/x.html\t/x\n'),
+    ...redirectsFromRecords([{ url: 'https://www.example.com/old-news.html', finalUrl: 'https://www.example.com/news.html' },
+      { url: 'https://www.example.com/a.html', finalUrl: 'https://other.example.org/a.html' }])];
+  assert.deepEqual(redirects, [['/az-suppliers', '/partnering/az-suppliers'], ['/old-news', '/news']]);
+  const s = src({ url: 'https://www.example.com/partnering/az-suppliers.html', links: [{ href: '/az-suppliers.html' }, { href: '/news.html' }, { href: '/partnering.html' }] });
+  const r = rnd({
+    url: 'file:///work/stardust/migrated/az-suppliers.html',
+    links: [
+      { href: 'partnering/az-suppliers.html', landmark: 'main' },
+      { href: 'old-news.html', landmark: 'main' },
+      { href: 'partnering.html', landmark: 'header' },
+      { href: 'partnering/other.html', landmark: 'main' },
+    ],
+  });
+  assert.deepEqual(checkAdded(s, r, { redirects }).findings, ['added link: main: partnering/other.html']);
+  assert.equal(checkAdded(s, r).findings.length, 4, 'without the redirects every link is added');
+});
+
+await check('loadRedirects: --redirects adds to the defaults (redirects.tsv, capture records), never replaces them; a named file must exist', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const d = mkdtempSync(join(tmpdir(), 'ps-redir-'));
+  mkdirSync(join(d, 'stardust/current/pages'), { recursive: true });
+  writeFileSync(join(d, 'stardust/current/pages/a.json'), JSON.stringify({ url: 'https://www.example.com/az-suppliers.html', finalUrl: 'https://www.example.com/partnering/az-suppliers.html' }));
+  writeFileSync(join(d, 'extra.tsv'), '/old.html\t/new.html\n');
+  assert.deepEqual(loadRedirects(null, d), [['/az-suppliers', '/partnering/az-suppliers']]);
+  assert.deepEqual(loadRedirects('extra.tsv', d), [['/az-suppliers', '/partnering/az-suppliers'], ['/old', '/new']]);
+  assert.throws(() => loadRedirects('missing.tsv', d), /--redirects: not found: missing\.tsv/);
 });
 
 await check('added: images — same host+path, host-rewritten local copy matched by file name, data-source-src, a donor image flagged', () => {

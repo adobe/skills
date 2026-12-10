@@ -284,7 +284,8 @@ delivery is an opt-out the user asks for in words, recorded in
   `--by hands-off`), once every gate is PASS or covered by a residual
   the script lets it accept, and the eyeball recorded; `state.mjs`
   refuses otherwise. A `needs-owner` residual stops the run at
-  handoff with the report. Then `reskin-ledger.mjs record <archetype>`,
+  handoff with the report (hands-off: it ends incomplete,
+  `reference/handoff.md` § Run end). Then `reskin-ledger.mjs record <archetype>`,
   `canon-from-reskin.mjs <archetype>`, render the siblings;
   `reskin-preflight.mjs --publish` must exit 0 before deploy. Hold failed
   pages and their dependent siblings, not pages whose own checks and archetype pass.

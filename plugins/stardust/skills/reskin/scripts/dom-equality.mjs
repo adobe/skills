@@ -157,7 +157,7 @@ try {
 }
 const { edsSettle, isEdsHost } = eds;
 const { goto, isLiveHttpUrl, loadPlaywright, newLiveContext, openBrowser, gotoLive } = live;
-const { loadNormalize, CONTENT_IMAGES, IMG_CROP, compareCrops, compareRegions } = normalizeLib;
+const { loadNormalize, CONTENT_IMAGES, PLAIN_TABS, IMG_CROP, compareCrops, compareRegions } = normalizeLib;
 const { measurePrep, measureRestore, IMG_GROUP, parseMarked, flattenSegments, groupRanges, alignOptional, keptItems } = normalizeLib;
 
 try { await loadPlaywright(); } catch (e) {
@@ -226,7 +226,7 @@ async function capture(url, scopeList, normalize, rendered = false) {
   // image crop needs each image's natural size: wait (bounded) for the images the scroll pass started to finish
   await page.waitForFunction(() => [...document.images].every((i) => i.complete), null, { timeout: 8000 }).catch(() => {});
   if (normalize) { await page.evaluate(NORMALIZE); await page.waitForTimeout(300); }
-  const prep = await page.evaluate(measurePrep, { scopes: scopeList, resolve: rendered });
+  const prep = await page.evaluate(measurePrep, { scopes: scopeList, resolve: rendered, plainTabs: PLAIN_TABS });
   const data = await page.evaluate(({ sl, contentImagesSrc, imgCropSrc, imgGroupSrc, backgrounds }) => {
     const sels = sl.split(',').map((s) => s.trim().replace(/!$/, ''));
     const scopes = sels.map((s) => document.querySelector(s));

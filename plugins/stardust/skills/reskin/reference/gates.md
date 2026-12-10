@@ -95,7 +95,8 @@ off-centre anchor the source sets is kept.
 **Measured with behaviour kept** (`measurePrep` in
 `source-normalize.mjs`, both gates, page restored after): closed
 `<details>`, closed dialogs and `aria-controls` panels are opened on
-both sides; on the rendered side a `/fragments/` or `/modals/` link is
+both sides, as are the panels of tabs with no tab markup (`PLAIN_TABS`:
+a strip of `#id` links to parallel panels, at most one shown); on the rendered side a `/fragments/` or `/modals/` link is
 resolved as EDS `fragment.js` does, and EDS sections outside `main`
 (a sticky tray) join the scope. Revealed content is optional: it
 counts only where the other side has the same words or images there,
@@ -316,7 +317,8 @@ real button still fails.
 One default-spec blind spot: when the source's only heading is visually
 hidden (an sr-only landmark), the display-weight assertion (the first
 `h1`–`h3` in `main`; the heading colour takes the first heading of any
-level, since form pages often carry no h1/h2) holds a token on an
+level outside a block or card, since form pages often carry no h1/h2, and
+fails when every heading sits in one) holds a token on an
 **invisible** element and says nothing about the page's display face.
 Add a `--spec` entry asserting the display tokens on the element that
 renders as the display headline (the hero h2, typically).
@@ -366,7 +368,9 @@ source's; tables stay tables; footnote markers stay inline and raised;
 a source sentence stays in one block; items that open and close stay
 so; each source tab's label, clicked, shows its own panel; headings
 are not hyphenated or broken; no empty grid cells; no clipped or broken
-media. `text over image` lines are advisory: confirm the image holds no
+media. A link to either path of a redirect pair matches a source link
+to the other (`stardust/redirects.tsv` and the capture records' `url` →
+`finalUrl`, plus any `--redirects <tsv>`). `text over image` lines are advisory: confirm the image holds no
 baked-in text. A failure left after the fix iterations is a residual,
 `--gate sanity.page`, which only the owner accepts. Exit 3 (bot
 challenge) and 124 (timeout) are no verdict, never a pass.
@@ -556,10 +560,10 @@ fetches `.plain.html` without a browser.
 | Step | Class | Asserts | Bar |
 |---|---|---|---|
 | `content` A1 | blocks; advisory while the delta file says `"blocking": false` (dom-equality and slot-coverage only) | `dom-equality` and `slot-coverage` on the preview, through `--deltas`; `page-sanity --checks tables,footnotes,split,beside,accordion,tabs` at 1440; completeness: every heading and link text of `stardust/current/pages/<slug>.html` (hidden ones included; `#` links left out) in the preview's text after it settles and scrolls, inline tags joined without a space; and every `#id` href in the preview's `<main>` (but `#`, `#top`) resolves to an element there, as DA drops authored ids (stream-render points them at the heading id EDS makes from its text) | the first three exit 0, unused deltas warn; completeness: 0 missing, each miss named; a `stardust/reskin/completeness-waivers.json` entry `{text, reason, slug?}` with a reason excuses one; 0 dead `#` hrefs, never waived; n/a without the saved page |
-| `tokens` A2 | blocks | `donor-probe`: body, heading and button tokens (the h2 row is a SKIP when the page's content model has no h2), section padding (Figma measures it per module instead), and every `:root` token | exact; unserved first font family fails on Figma pages; sections ±16px; container width is `parity`'s cap row |
+| `tokens` A2 | blocks | `donor-probe`: body, heading and button tokens (the h2 row is a SKIP when the page's content model has no h2; the heading colour is the first page-level h2, one in a block or a card setting its own colour left out, a FAIL when there is none), section padding (Figma measures it per module instead), and every `:root` token | exact; unserved first font family fails on Figma pages; sections ±16px; container width is `parity`'s cap row |
 | `parity` A3 | blocks | at 1440 and 360 the preview against the reskin page (replica's instruments); at 1440 also `chrome-parity` and `cap-probe` | pixels ≤ 10% and Δh ≤ 5% of the reskin page's height; per section (`section[data-slot]` paired in order with non-empty `main > .section`) the worst Δh ≤ 10% of its height, n/a when the counts differ; a header or footer the reskin page lacks left out of the preview's capture; on a `--sandbox` preview a header or footer `mapping.md` maps no chrome row to is the boilerplate's own: hidden on both sides, its crop n/a and recorded (`parity.json` `ignored`); header and footer crops ≤ 2%; caps ±20px, a missing cap fails; `chrome-parity` advisory |
-| `sanity` A4 | **hard**: no delta file or residual waives it | at 1440 and 360 overflow, decoration, images, page errors; at 1440 `clip-probe`, `content-presence` and, with `palette.tableStripeBg`, table stripes | overflow ≤ 4px; every `data-section-status` and `data-block-status` `loaded`; broken images 0; page errors 0; `clip-probe` 0; HIDDEN + MISSING 0; table stripes 0 rows off (even body rows have the stripe, odd rows not); a page answering HTTP 400 or more is no verdict (exit 124), never a pass |
-| `inherited` A5 | blocks | `.plain.html`, `ai-readability`, `qa-gate` (with `eds-schema/<slug>.json` and parity's `sizing.json`) | `.plain.html` 200, the source's `<h1>` count (the `<h1>` tags in `stardust/current/pages/<slug>.html`, one in `<header>` or visually hidden included; 1 without it), no `about:error`, no `/img/` src, a top-level `<div>`; `ai-readability` ≥ 98; `qa-gate --h1 <the source's count>` exit 0 on the inputs there are (a block in a closed tab panel is not held to the non-empty check; with `figma-preview/join.json` there and written for this preview's URL, `--join` holds each repeat group to the block in its joined section, not the block at its order; `all` runs the figma leg before `inherited`, so the join is this deploy's), a missing one (`eds-schema/<slug>.json`, `sizing.json`) being a FAIL row `incomplete: no …`, never `n/a`; `block css` (reskin's own `deployed/block-css.mjs` over the project's `blocks/`, header and footer left out): 0 problems — no literal `font-weight` (a `var(--type-<role>-font-weight)` token passes) and every selector inside its block (`.<name>`, `.<name>-wrapper` or `.<name>-container`), each problem named `blocks/<n>/<n>.css:<line>`. `localize-links --check`, `davids-model-lint` and `block-roundtrip --ew` ran in `deploy`'s loop: "by deploy", not in the verdict |
+| `sanity` A4 | **hard**: no delta file or residual waives it | at 1440 and 360 overflow, decoration, images, page errors; at 1440 `clip-probe`, `content-presence` and, with `palette.tableStripeBg`, table stripes | overflow ≤ 4px; every `data-section-status` and `data-block-status` `loaded`; broken images 0; page errors 0; `clip-probe` 0; HIDDEN + MISSING 0 (`--folded`: an item in a closed accordion or tab panel, or a video address the preview carries as a `src`, `href` or `data`, is present; a link absent from the DOM still fails); table stripes 0 rows off (even body rows have the stripe, odd rows not); a page answering HTTP 400 or more is no verdict (exit 124), never a pass |
+| `inherited` A5 | blocks | `.plain.html`, `ai-readability`, `qa-gate` (with `eds-schema/<slug>.json` and parity's `sizing.json`) | `.plain.html` 200, the source's `<h1>` count (the `<h1>` tags in `stardust/current/pages/<slug>.html`, one in `<header>` or visually hidden included; 1 without it), no `about:error`, no `/img/` src, a top-level `<div>`; `ai-readability` ≥ 98; `qa-gate --h1 <the source's count>` exit 0 on the inputs there are (repeat units counted only for groups of items — cards, list items, members with a heading, image or link — never a run of bare prose paragraphs; a block in a closed tab panel is not held to the non-empty check; with `figma-preview/join.json` there and written for this preview's URL, `--join` holds each repeat group to the block in its joined section, not the block at its order; `all` runs the figma leg before `inherited`, so the join is this deploy's), a missing one (`eds-schema/<slug>.json`, `sizing.json`) being a FAIL row `incomplete: no …`, never `n/a`; `block css` (reskin's own `deployed/block-css.mjs` over the project's `blocks/`, header and footer left out): 0 problems — no literal `font-weight` (a `var(--type-<role>-font-weight)` token passes) and every selector inside its block (`.<name>`, `.<name>-wrapper` or `.<name>-container`), each problem named `blocks/<n>/<n>.css:<line>`. `localize-links --check`, `davids-model-lint` and `block-roundtrip --ew` ran in `deploy`'s loop: "by deploy", not in the verdict |
 | figma B | as (d) | `figma-gate all --target preview`, when `figma-checks/<slug>.json` exists | as (d) |
 
 - **Protected preview.** Out of scope: the preview must be reachable without

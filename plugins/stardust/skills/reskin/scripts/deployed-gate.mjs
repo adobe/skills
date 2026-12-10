@@ -456,7 +456,7 @@ async function tokensStep(ctx) {
   const preview = await pageRecord('tokens', ctx);
   if (!preview) return 0;
   const { runTokens } = await helper('eds-spec');
-  const result = await runTokens({ dir, slug: opts.page, preview, env });
+  const result = await runTokens({ dir, slug: opts.page, preview, reskinPage: opts.reskin, env });
   log(result.verdict === 'PASS' ? `PASS tokens ${result.total}/${result.total}` : `FAIL tokens ${result.failures.length}/${result.total}`);
   for (const f of result.failures) log(`  ${f}`);
   for (const u of result.unserved ?? []) log(`ADVISORY tokens font.unserved: ${u}`);
@@ -880,7 +880,7 @@ async function allStep(ctx) {
     const withPage = { ...base, reskinPage: opts.reskin };
     run = {
       content: async () => contentOutcome(await (runners.content ?? runContent)(base)),
-      tokens: async () => { tokensResult = await (runners.tokens ?? runTokens)(base); return tokensOutcome(tokensResult); },
+      tokens: async () => { tokensResult = await (runners.tokens ?? runTokens)(withPage); return tokensOutcome(tokensResult); },
       parity: async () => {
         const r = await (runners.parity ?? runParity)(withPage);
         const nav = await (runners.navDepth ?? runNavDepth)(base);

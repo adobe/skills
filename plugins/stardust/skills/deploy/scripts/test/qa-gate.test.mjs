@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkUnits, h1Check, renderChecks } from '../qa-gate.mjs';
+import { checkUnits, h1Check, isItemGroup, renderChecks } from '../qa-gate.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'qa-gate.mjs');
 
@@ -51,6 +51,36 @@ test('a short block fails against its own instance, not against the hero', () =>
   assert.equal(fail.length, 1);
   assert.match(fail[0], /^units: "m" #4 → block tabs renders ≥4 — rendered 2 /);
   assert.equal(lines(found, 'ok').length, 1);
+});
+
+// A member's composition as section-schema writes it.
+const unit = (headings = 0, ctas = 0, imgs = 0, textRuns = 1) => ({ headings, ctas, imgs, textRuns });
+
+test('a run of prose paragraphs is no repeat unit: its count is not held to the block; card groups still are', () => {
+  const schema = {
+    sections: [
+      { section: 'm', repeats: [{ ...rep(2, 'DIV.card'), unit: unit(0, 0, 0, 5) }, { ...rep(2, 'P.lead'), unit: unit(0, 0, 0, 2) }] },
+      { section: 'm', repeats: [{ ...rep(6, 'P.lead'), unit: unit(0, 0, 0, 0) }] },
+      { section: 'm', repeats: [{ ...rep(4, 'P.lead'), unit: unit(0, 0, 0, 1), members: [unit(), unit(), unit(0, 0, 0, 3), unit()] }] },
+      { section: 'm', repeats: [{ ...rep(3, 'DIV.card'), unit: unit(0, 0, 1, 1) }] },
+    ],
+  };
+  const found = checkUnits(schema, [inst('columns', 2), inst('accordion', 2), inst('text', 3), inst('cards', 2)]);
+  assert.deepEqual(lines(found, 'ok'), [lines(found, 'ok')[0]]);
+  assert.match(lines(found, 'ok')[0], /^units: "m" #1 → block columns renders ≥2 — rendered 2 /, 'the card pair wants 2, not the prose pair\'s count');
+  assert.deepEqual(lines(found, 'fail').map((l) => l.replace(/ \(.*$/, '')), ['units: "m" #4 → block cards renders ≥3 — rendered 2']);
+});
+
+test('isItemGroup: item tags and card-like classes; a prose tag only with a heading, an image or a link in every member; another tag with a heading, image, link or two text runs', () => {
+  for (const sel of ['LI.', 'ARTICLE.post', 'A.tile', 'DIV.card', 'DIV.teaser-item', 'SECTION.product-tile', 'DIV.news-item']) assert.ok(isItemGroup({ unitSelector: sel, unit: unit(0, 0, 0, 0) }), sel);
+  assert.ok(isItemGroup({ unitSelector: 'P.lead', unit: unit(0, 1, 0, 1) }), 'a run of linked paragraphs is a link list: still held');
+  assert.ok(!isItemGroup({ unitSelector: 'P.lead', unit: unit(0, 0, 0, 3) }), 'prose, however many runs');
+  assert.ok(isItemGroup({ unitSelector: 'P.logo', unit: unit(0, 0, 1, 0) }));
+  assert.ok(isItemGroup({ unitSelector: 'DIV.col', unit: unit(1, 0, 0, 1) }));
+  assert.ok(isItemGroup({ unitSelector: 'DIV.stat', unit: unit(0, 0, 0, 2) }), 'number and label');
+  assert.ok(!isItemGroup({ unitSelector: 'DIV.wrap', unit: unit(0, 0, 0, 1) }));
+  assert.ok(!isItemGroup({ unitSelector: 'DIV.col', unit: unit(1), members: [unit(1), unit(0, 0, 0, 1)] }), 'every member, not just the first');
+  assert.ok(!isItemGroup({ unitSelector: 'DIV.cardinal', unit: unit(0, 0, 0, 1) }), 'a class word, not a substring');
 });
 
 test('distinct names resolve to the same positions as shared ones', () => {

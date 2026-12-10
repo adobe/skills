@@ -34,7 +34,8 @@
  *   - every block instance renders non-empty (height > 5px, has child elements); a block inside a
  *     closed tab panel ([role=tabpanel] hidden or not displayed) is not laid out, so it is skipped
  *   - schema unit counts: each schema section with repeats count N≥2 renders
- *     ≥N units in its matching page block, matched by ORDER among the non-chrome
+ *     ≥N units in its matching page block (only item groups count: isItemGroup —
+ *     a run of prose paragraphs is no repeat unit), matched by ORDER among the non-chrome
  *     sections, never by section name (grid/flex children or unit-level
  *     headings — the 1-of-N / 0-of-N segmentation collapse, #48/#52/#62).
  *     --join <join.json> (figma-gate's join on the preview: { sections: [{ slot, index }] })
@@ -68,12 +69,34 @@ import { fileURLToPath } from 'url';
 
 const CHROME = ['header', 'footer'];
 
+const ITEM_TAGS = new Set(['li', 'article', 'a', 'tr', 'figure']);
+const ITEM_CLASS = /(^|[-_])(card|teaser|tile|item)s?([-_]|$)/i;
+const PROSE_TAGS = new Set(['p', 'span', 'em', 'strong', 'b', 'i', 'small', 'sup', 'sub', 'code', 'blockquote']);
+
+/**
+ * Whether a schema repeat group ({ unitSelector: 'TAG.firstclass', unit, members? }) is a group of items a
+ * block renders one by one, not a run of prose: an item tag (li, article, a, tr, figure) or a card-like first
+ * class (card, teaser, tile, item) is; a prose tag (p, span, …) when every member has a heading, an image or
+ * a link (a run of linked paragraphs is a link list, still held); any other tag also when every member has two
+ * text runs (a stat: number and label). Only a run of bare prose is left out. `members` are the per-member compositions
+ * section-schema writes; an older schema has only `unit`, the first member's.
+ */
+export function isItemGroup(rep) {
+  const [tag = '', cls = ''] = String(rep?.unitSelector || '').split('.');
+  const t = tag.toLowerCase();
+  if (ITEM_TAGS.has(t) || ITEM_CLASS.test(cls)) return true;
+  const members = Array.isArray(rep?.members) && rep.members.length ? rep.members : [rep?.unit || {}];
+  const prose = PROSE_TAGS.has(t);
+  return members.every((u) => u.headings > 0 || u.imgs > 0 || u.ctas > 0 || (!prose && u.textRuns >= 2));
+}
+
 /**
  * Schema unit counts, pure: each schema section with a repeat group of count ≥2 is held to a block
  * instance. With a join (figma-gate's join.json: { sections: [{ slot, index }] }, index = position in
  * the decorated main) a schema section carrying a slot is held to the first block in its joined
  * section; otherwise to the block at its own position among the non-chrome schema sections (ORDER,
- * never section name — sections that share one name each keep their own instance). `instances` are
+ * never section name — sections that share one name each keep their own instance). Only item groups
+ * (isItemGroup) count. `instances` are
  * the page's non-chrome block measurements in DOM order, each with `section`, its main > div index.
  * Returns [{ kind: 'ok'|'warn'|'fail', text }].
  */
@@ -85,8 +108,8 @@ export function checkUnits(schema, instances, join = null) {
   schema.sections.forEach((s) => {
     const chrome = CHROME.includes(s.section);
     if (!chrome) pos += 1;
-    const repeats = s.repeats || [];
-    if (!repeats.some((rep) => rep.count >= 2)) return;
+    const repeats = (s.repeats || []).filter((rep) => rep.count >= 2 && isItemGroup(rep));
+    if (!repeats.length) return;
     const bySlot = !chrome && join && s.slot;
     let inst;
     if (bySlot) {

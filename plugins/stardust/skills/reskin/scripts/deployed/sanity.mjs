@@ -9,7 +9,8 @@
 //   page errors    no `pageerror` event from the navigation until after the settle
 // and, once, at 1440, as shipped (child processes of the diff skill, the bundled Chromium, a bot challenge is exit 3):
 //   clip-probe         the clipped or hidden text and controls of the preview: count 0
-//   content-presence   the reskin page against the preview: HIDDEN + MISSING headings and links 0
+//   content-presence   the reskin page against the preview: HIDDEN + MISSING headings and links 0 (--folded: an
+//                      item in a closed accordion / tab panel, a media URL as a src / href / data, is present)
 //   table stripes      with palette.tableStripeBg in donor-tokens.json: every second body row of each main table (the
 //                      2nd, 4th …) has that background, on the row or its first cell, and the others do not
 // The reskin page is served by serve.mjs, never file://.
@@ -199,9 +200,11 @@ async function clipRow({ urls, out, tools, env }) {
 }
 
 // content-presence of the served reskin page against the preview at 1440: HIDDEN + MISSING headings and links.
+// --folded: what the preview folds into a closed accordion / tab panel, or a video block's link turned into a
+// <video src>, is in the preview's DOM and present; a link absent from the DOM still fails.
 async function presenceRow({ urls, out, tools, env }) {
   const file = join(out, `content-presence-${WIDE}.json`);
-  const r = await callTool('content-presence', tools.presence, [urls.reskin, urls.preview, '--width', String(WIDE), '--plain', '--json', file], env);
+  const r = await callTool('content-presence', tools.presence, [urls.reskin, urls.preview, '--width', String(WIDE), '--plain', '--folded', '--json', file], env);
   const json = counted(r) ? readJsonFile(file) : null;
   const totals = json?.totals;
   if (!Number.isFinite(totals?.missing) || !Number.isFinite(totals?.hidden)) return toolError('content-presence', WIDE, 'content-presence', r);
