@@ -2,17 +2,20 @@
 // measured on the page (measure-live's measureInPage, one page load per width) and compared with the same
 // measure taken from the Figma box tree, or with a token. All values are relative to the section on the
 // page and to the module root in Figma. measureInPage rounds to whole px, tolerancePx (default 1) absorbs
-// Figma's half pixels. A section in a rail page's grid column (mapping "rail": a source sidebar beside the
-// content) is narrower than the module's Figma frame by design: its root width entry is UNASSERTED with the
+// Figma's half pixels. An entry on an image node (checks.mjs isImageBox) must pick the element that shows the image:
+// a wrapper's box is not the image's. A section in a rail page's grid column (mapping "rail": a source sidebar beside
+// the content) is narrower than the module's Figma frame by design: its root width entry is UNASSERTED with the
 // reason, its inner entries are measured as usual. expected, observed, judge and inColumn are pure.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findBox } from './boxes.mjs';
-import { scopeSelector, selectorFor } from './checks.mjs';
+import { isImageBox, scopeSelector } from './checks.mjs';
+import { derivedSelector } from './derive.mjs';
 import { stampsOf } from './stamp.mjs';
 import { loadMeasureLive, openPlain } from './target.mjs';
 
 const PADDING = { paddingTop: 0, paddingRight: 1, paddingBottom: 2, paddingLeft: 3 };
+const MEDIA = new Set(['img', 'picture', 'video', 'svg', 'canvas']);
 const fmt = (n) => Number(n.toFixed(2));
 const tokenValue = (tokens, path) => path.split('.').reduce((v, k) => (v !== null && typeof v === 'object' ? v[k] : undefined), tokens);
 
@@ -43,7 +46,8 @@ export function expected(entry, root, tokens) {
 const padOf = (it, i) => Number(String(it.pad ?? '').split(' ')[i]);
 
 // The page side: one { id, value, why? } per entry, from measureInPage items (the section's own, then the
-// entries' scopeSelector), relative to the section's rect.
+// entries' scopeSelector), relative to the section's rect. An entry with image: true (its node is an image node) is
+// unmeasurable unless the picked element is media or paints its own background-image (measureInPage's bgi).
 export function observed(entries, items, sectionSel) {
   const section = items.find((it) => it.sel === sectionSel && !it.missing && !it.error);
   return entries.map((e) => {
@@ -61,6 +65,7 @@ export function observed(entries, items, sectionSel) {
     }
     if (picked.some((it) => !it.w || !it.h)) return { id: e.id, value: null, why: `${e.selector} has a zero-size box` };
     const [a, b] = picked;
+    if (e.image && !MEDIA.has(a.tag) && !a.bgi) return { id: e.id, value: null, why: `${e.selector} picked <${a.tag}>, which shows no image: measure an image node on its img, picture, video, svg or canvas, or on the element whose background-image it is` };
     const value = {
       width: () => a.w,
       height: () => a.h,
@@ -102,7 +107,7 @@ const columnsInPage = (sels) => Object.fromEntries(sels.map((sel) => {
 }));
 
 // checks is validateChecks(...).sections; join is runJoin's result (its sections hold the selectors). On a preview an
-// entry is measured by its previewSelector (selectorFor). Each result carries root, the checks root it was measured
+// entry is measured by its previewSelector, else the one prepare derived (derivedSelector). Each result carries root, the checks root it was measured
 // against. Writes <out>/geometry.json.
 export async function runGeometry({ target, join: joined, checks, boxes, tokens, out }) {
   const selectorOf = new Map(joined.sections.map((s) => [s.slot, s.selector]));
@@ -120,7 +125,9 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
         planned.push({ entry, slot, base, error: e.message });
         continue;
       }
-      planned.push({ entry, slot, base, want, source, sectionSel: selectorOf.get(slot), selector: selectorFor(entry, target.regime) });
+      const nodeBox = entry.node !== undefined ? findBox(rootBox, entry.node) : null;
+      const image = Boolean(nodeBox && isImageBox(nodeBox));
+      planned.push({ entry, slot, base, want, source, image, sectionSel: selectorOf.get(slot), selector: derivedSelector(target, slot, 'geometry', entry) });
     }
   }
 
@@ -140,7 +147,7 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
           const columns = await page.evaluate(columnsInPage, sectionSels.filter(Boolean));
           for (const sectionSel of sectionSels) {
             const own = at.filter((p) => p.sectionSel === sectionSel);
-            observed(own.map((p) => ({ ...p.entry, selector: p.selector })), items, sectionSel).forEach((o, i) => measured.set(own[i], { ...o, column: columns[sectionSel] ?? null }));
+            observed(own.map((p) => ({ ...p.entry, selector: p.selector, image: p.image })), items, sectionSel).forEach((o, i) => measured.set(own[i], { ...o, column: columns[sectionSel] ?? null }));
           }
         } finally { await page.context().close(); }
       }

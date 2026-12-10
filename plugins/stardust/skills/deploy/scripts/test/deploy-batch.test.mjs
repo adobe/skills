@@ -8,13 +8,13 @@
 // any page or step halts the batch with exit 3 — nothing new starts, pages in flight finish, the ledger
 // is written, the halted page keeps its status and is never put-fail, one stderr HALT line with the
 // exact re-run command — and the same command with a fresh token resumes); a 5xx that persists is a
-// per-page FAIL with exit 1, not a halt; usage errors exit 2; --help; and that the token value never
+// per-page FAIL with exit 1, not a halt, and so is a request that never gets an HTTP answer; usage errors exit 2; --help; and that the token value never
 // reaches stdout, stderr, a ledger or a log.
 // Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -72,6 +72,7 @@ const server = createServer((req, res) => {
     if (req.method === 'PUT' && url.startsWith(`${SRC}/`) && url.endsWith('.html')) {
       const p = url.slice(SRC.length, -'.html'.length);
       const n = bump('put', p);
+      if (/put-sever$/.test(p)) { req.socket.destroy(); return undefined; } // the connection drops: no HTTP status at all
       if (/-dead$/.test(p) && !fresh) return reply(401, ''); // the token is dead until refreshed
       if (/burst$/.test(p) && n <= 2) return reply(401, ''); // a valid token answered 401 under a burst, then accepted
       if (/flaky$/.test(p)) return reply(503, 'unavailable');
@@ -84,6 +85,7 @@ const server = createServer((req, res) => {
     if (req.method === 'POST' && url.startsWith(`${PREVIEW}/`)) {
       const p = url.slice(PREVIEW.length);
       const n = bump('preview', p);
+      if (/prev-sever$/.test(p)) { req.socket.destroy(); return undefined; }
       if (/burst-prev$/.test(p) && n <= 2) return reply(401, '');
       if (!valid) return reply(401, 'bad token');
       return reply(200, '{}', { 'content-type': 'application/json' });
@@ -91,6 +93,7 @@ const server = createServer((req, res) => {
     if (req.method === 'POST' && url.startsWith(`${LIVE}/`)) {
       const p = url.slice(LIVE.length);
       const n = bump('live', p);
+      if (/live-sever$/.test(p)) { req.socket.destroy(); return undefined; }
       if (/dead-live$/.test(p) && !fresh) return reply(401, '');
       if (/burst-live$/.test(p) && n <= 2) return reply(401, '');
       if (!valid) return reply(401, 'bad token');
@@ -99,7 +102,8 @@ const server = createServer((req, res) => {
     if (req.method === 'GET' && url.endsWith('.plain.html')) {
       const p = url.slice(0, -'.plain.html'.length);
       bump('verify', p);
-      return putOk.has(p) ? reply(200, '<div><p>delivered</p></div>', { 'content-type': 'text/html' }) : reply(404, 'not found');
+      // an older version of a `-sever` page is still live: the delivered origin answers 200 for it
+      return putOk.has(p) || /-sever$/.test(p) ? reply(200, '<div><p>delivered</p></div>', { 'content-type': 'text/html' }) : reply(404, 'not found');
     }
     return reply(405, `unexpected ${req.method} ${url}`);
   });
@@ -182,6 +186,84 @@ await check('re-run skips pages already live (re-verified on the delivered origi
   assert.equal(since(from2).filter((q) => q.method === 'PUT').length, 2);
   assert.equal(ledgerOf('site-a')['/a1'].attempts, 1, '--force starts a fresh ledger');
 });
+await check('the publish guard: while <content>/.deploy-allow exists only the documents it lists are sent, --force or not; a --paths entry it does not list exits 2 with no request; without the file nothing changes', async () => {
+  site('site-guard', ['new', 'visit/index', 'old', 'nav']);
+  writeFileSync(join(proj, 'site-guard', '.deploy-allow'), '/new\n/visit/index\n');
+  let from = requests.length;
+  const r = await run(['--content', 'site-guard', '--force']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(requests.slice(from).filter((q) => q.method === 'PUT').map((q) => q.url).sort(), [`${SRC}/new.html`, `${SRC}/visit/index.html`], 'the actual PUT paths');
+  assert.match(r.err, /\.deploy-allow: 2 document\(s\) it does not list are held — not sent/);
+  writeFileSync(join(proj, 'site-guard.paths'), '/old\n/new\n');
+  from = requests.length;
+  const listed = await run(['--content', 'site-guard', '--paths', 'site-guard.paths', '--force']);
+  assert.equal(listed.code, 2, listed.out + listed.err);
+  assert.match(listed.err, /does not list \/old \(named in --paths\) — nothing was sent/);
+  assert.equal(requests.length, from, 'no request at all');
+  // a requested path whose file is absent (a ledger-only footer) is still a request for an older document
+  writeFileSync(join(proj, 'site-guard.paths'), '/footer\n/new\n');
+  from = requests.length;
+  const absent = await run(['--content', 'site-guard', '--paths', 'site-guard.paths', '--force']);
+  assert.equal(absent.code, 2, absent.out + absent.err);
+  assert.match(absent.err, /does not list \/footer \(named in --paths\) — nothing was sent/);
+  assert.equal(requests.length, from, 'no request at all, the allowed /new included');
+  writeFileSync(join(proj, 'site-guard.paths'), '/old\n/new\n');
+  writeFileSync(join(proj, 'site-guard', '.deploy-allow'), '');
+  from = requests.length;
+  assert.equal((await run(['--content', 'site-guard', '--force'])).code, 0);
+  assert.equal(requests.length, from, 'an empty guard (a pass with no output yet) sends nothing');
+  rmSync(join(proj, 'site-guard', '.deploy-allow'));
+  from = requests.length;
+  assert.equal((await run(['--content', 'site-guard', '--paths', 'site-guard.paths', '--force'])).code, 0);
+  assert.deepEqual(requests.slice(from).filter((q) => q.method === 'PUT').map((q) => q.url).sort(), [`${SRC}/new.html`, `${SRC}/old.html`], 'no guard: --paths as before');
+});
+
+await check('the publish guard fails closed: the ledger beside --content shows an open extend pass and the guard file is missing — exit 2, no request; a closed pass, or no ledger, changes nothing', async () => {
+  site('open-pass/content', ['old', 'new']);
+  const ledger = join(proj, 'open-pass', 'stardust', 'status.jsonl');
+  mkdirSync(dirname(ledger), { recursive: true });
+  const line = (o) => `${JSON.stringify({ skill: 'stardust:replica', ...o })}\n`;
+  writeFileSync(ledger, `${line({ phase: 'handoff', event: 'end' })}not json\n${line({ phase: 'extend', event: 'start', track: 'x1' })}${line({ phase: 'handoff', event: 'end', track: 'x1' })}`);
+  let from = requests.length;
+  const open = await run(['--content', 'open-pass/content', '--force']);
+  assert.equal(open.code, 2, open.out + open.err);
+  assert.match(open.err, /extend pass x1 is open .*and open-pass\/content\/\.deploy-allow is missing — nothing was sent or written/);
+  assert.equal(requests.length, from, 'no request at all');
+  writeFileSync(ledger, `${readFileSync(ledger, 'utf8')}${line({ phase: 'extend', event: 'end', track: 'x1' })}`);
+  from = requests.length;
+  assert.equal((await run(['--content', 'open-pass/content', '--force'])).code, 0);
+  assert.equal(requests.slice(from).filter((q) => q.method === 'PUT').length, 2, 'the pass is closed: as on main');
+});
+
+await check('the publish guard is found from the project: with a pass open, --content naming a sub-directory of content/, or a copy below the project, exits 2 with no request; --content content still sends the guard\'s documents', async () => {
+  site('sub-pass/content', ['old', 'new']); site('sub-pass/content/en', ['about']); site('sub-pass/copy/content', ['old']);
+  const line = (o) => `${JSON.stringify({ skill: 'stardust:replica', phase: 'extend', ...o })}\n`;
+  mkdirSync(join(proj, 'sub-pass', 'stardust'), { recursive: true });
+  writeFileSync(join(proj, 'sub-pass', 'stardust', 'status.jsonl'), line({ event: 'start', track: 'x1' }));
+  writeFileSync(join(proj, 'sub-pass', 'content', '.deploy-allow'), '# pass x1\n/new\n');
+  for (const dir of ['sub-pass/content/en', 'sub-pass/copy/content', 'sub-pass']) {
+    const from = requests.length;
+    const r = await run(['--content', dir, '--force']);
+    assert.equal(r.code, 2, `${dir}: ${r.out}${r.err}`);
+    assert.match(r.err, /extend pass x1 is open .* is not a directory directly under that project .*nothing was sent or written/, dir);
+    assert.equal(requests.length, from, `${dir}: no request at all`);
+  }
+  // the content directory itself — by its path, through a link from outside the project, or as a link the project
+  // holds to a tree kept elsewhere: the guard applies
+  symlinkSync(join(proj, 'sub-pass', 'content'), join(proj, 'sub-link'));
+  site('kept-elsewhere', ['aged', 'fresh']);   // no ledger at or above it: the project is found from the link's own path
+  writeFileSync(join(proj, 'kept-elsewhere', '.deploy-allow'), '# pass x1\n/fresh\n');
+  mkdirSync(join(proj, 'lnk-pass', 'stardust'), { recursive: true });
+  writeFileSync(join(proj, 'lnk-pass', 'stardust', 'status.jsonl'), line({ event: 'start', track: 'x1' }));
+  symlinkSync(join(proj, 'kept-elsewhere'), join(proj, 'lnk-pass', 'content'));
+  for (const [dir, sent] of [['sub-pass/content', 'new'], ['sub-link', 'new'], ['lnk-pass/content', 'fresh']]) {
+    const from = requests.length;
+    const r = await run(['--content', dir, '--force']);
+    assert.equal(r.code, 0, `${dir}: ${r.err}`);
+    assert.deepEqual(requests.slice(from).filter((q) => q.method === 'PUT').map((q) => q.url), [`${SRC}/${sent}.html`], dir);
+  }
+});
+
 await check('--no-publish: PUT → preview → verify only, ledger `previewed`, no POST /live', async () => {
   site('site-np', ['np1']);
   const from = requests.length;
@@ -329,6 +411,22 @@ await check('a 5xx that persists through --retries is a per-page FAIL (put-fail,
   assert.equal(touching(since(from2), '/flaky').length, 5, '1 + 4 retries');
   const l2 = ledgerOf('site-e');
   assert.equal(l2['/recover'].status, 'live'); assert.equal(l2['/recover'].attempts, 2); assert.equal(l2['/flaky'].status, 'put-fail'); assert.equal(l2['/flaky'].attempts, 2);
+});
+
+await check('a transport failure that persists through --retries (no HTTP status) fails the page at that step — put-fail, preview-fail or live-fail, exit 1, no later step — even when an older version is still served', async () => {
+  site('site-sever', ['ok', 'put-sever', 'prev-sever', 'live-sever']);
+  const from = requests.length;
+  const r = await run(['--content', 'site-sever', '--concurrency', '1', '--retries', '1']);
+  assert.equal(r.code, 1, r.out + r.err);
+  const l = ledgerOf('site-sever');
+  assert.equal(l['/ok'].status, 'live');
+  assert.equal(l['/put-sever'].status, 'put-fail'); assert.equal(l['/prev-sever'].status, 'preview-fail'); assert.equal(l['/live-sever'].status, 'live-fail');
+  for (const p of ['/put-sever', '/prev-sever', '/live-sever']) assert.match(l[p].lastError, /^(PUT|preview|live) 0 /, `${p}: ${l[p].lastError}`);
+  const seen = (method, prefix, p) => requests.slice(from).filter((q) => q.method === method && q.url === `${prefix}${p}`).length;
+  assert.equal(seen('POST', PREVIEW, '/put-sever'), 0, 'a PUT that never landed is not previewed');
+  assert.equal(seen('POST', LIVE, '/prev-sever'), 0, 'a preview that never landed is not published');
+  assert.equal(seen('GET', '', '/live-sever.plain.html'), 0, 'a publish that never landed is not verified');
+  assert.match(r.err, /^\[\d\/4\] FAIL \/put-sever \(put-fail\)$/m);
 });
 
 // ---- usage, --help --------------------------------------------------------------------------------------

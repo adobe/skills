@@ -14,18 +14,23 @@ page type, a donor-sourced canon, and a ledger; `migrate`, `deploy` and
    (+ `eyeball`, `residual` for the two human judgments).
 2. Approve the archetype (§ Approval) → `reskin-ledger.mjs record <archetype>`
    again, so `handoff.<type>` names it.
-3. `canon-from-reskin.mjs <archetype>` — canon, donor-sourced `DESIGN.*`,
+3. `canon-from-reskin.mjs <archetype>` — canon and modules in `stardust/migration.json`,
+   the donor's `design/` (a copy of `stardust/canon-source/design/`),
    `direction.md`, `dynamic-features.md` — and, per type with an approved
    archetype, its `extracted` pages advanced to `directed` (the status `migrate`
    renders at the sibling tier; `direct` refuses under reskin). It names the
    siblings it left: stale ones, and `prototyped` ones (`migrate render --all`
-   skips them). Re-run it after approving another type's archetype. With
+   skips them). Re-run it after approving another type's archetype, and with
+   `--force` after mapping more pages: a mapped module no archetype renders
+   gets its skeleton from the first page that maps it, rendered from its
+   content model. A missing skeleton is never a reason to remap a slot to
+   another module. With
    `--force` it flags approved/migrated pages stale where the canon change
-   reaches them; a changed canon is captured to `stardust/reskin/approvals/`
+   reaches them (a module it only gains flags no approved page); a changed canon is captured to `stardust/reskin/approvals/`
    and pixel-compared with the previous approval (warn above
    `--visual-threshold`, default 10 %, recorded in the canon history). Never
    run `prepare-migration` or `direct` under `flow: reskin`: they rewrite the
-   donor-sourced `DESIGN.*`.
+   donor's `design/`.
 4. Render each sibling: `stream-render.mjs <slug> --register --type <type>`
    (the archetype's type; it stays `directed`, with the `prototypePath` migrate reads as its source).
    Every sibling is captured with the archetype's scope, so its `residue[]`
@@ -76,7 +81,7 @@ like fragment values;
 a `deployed.sanity` residual can never be `accepted` (M2a D7) — `reskin-ledger
 residual` refuses it.
 
-Plus the project-level checks (flow, canon `:root`, donor `DESIGN.json`, canon
+Plus the project-level checks (flow, canon `:root`, donor `design/`, canon
 record drift, active direction, dynamics dispositions, canon skeleton per
 mapped module, approval honesty, an uncapped inventory: § Full inventory). A failing predicate blocks the type in
 `migrate` (sibling tier) and `rollout`; hands-off is not a bypass.
@@ -164,9 +169,10 @@ sibling tier.
 
 The archetype gate proves the prototype; migrate re-renders siblings from the
 canon, so each migrated page is gated again on migrate's output — the same
-three gates against the source URL, plus gate (a′) (`source-coverage.mjs`,
-whose S4 holds a source rail beside the content), reports in
-`stardust/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe}.md`
+gates against the source URL (page-sanity included; a Figma donor adds
+`figma-gate.mjs page`, `reference/templates.md`), plus gate (a′)
+(`source-coverage.mjs`, whose S4 holds a source rail beside the content), reports in
+`stardust/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe,page-sanity}.md`
 and `…/migrated/source-coverage.json`
 — and recorded with `reskin-ledger.mjs record <slug> --stage migrated`
 (`pages[slug].migratedStatus`, `handoff.<type>.siblings`). Preflight warns
@@ -198,6 +204,11 @@ node stardust/scripts/reskin/donor-probe.mjs \
   --rendered stardust/migrated/<outputPath> \
   --model stardust/reskin/content-model/<slug>/content-model.json \
   --report stardust/reskin/gates/<slug>/migrated/donor-probe.md
+node stardust/scripts/reskin/page-sanity.mjs \
+  --source <page-url> --source-scope '<declared scope>' \
+  --normalize stardust/reskin/normalize/<slug>.mjs \
+  --rendered stardust/migrated/<outputPath> \
+  --report stardust/reskin/gates/<slug>/migrated/page-sanity.md
 node stardust/scripts/reskin/reskin-ledger.mjs record <slug> --stage migrated
 ```
 

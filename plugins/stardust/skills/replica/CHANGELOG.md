@@ -1,3 +1,88 @@
+# [1.14.0](https://github.com/adobe/skills/compare/replica-v1.13.0...replica-v1.14.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** replica --extend / --extend-next adds pages to a delivered site ([#823](https://github.com/adobe/skills/issues/823)) ([34ec88f](https://github.com/adobe/skills/commit/34ec88f9d22a36e8c844027ff93211980eb8957c)), closes [#793](https://github.com/adobe/skills/issues/793) [#813](https://github.com/adobe/skills/issues/813) [#847](https://github.com/adobe/skills/issues/847) [#849](https://github.com/adobe/skills/issues/849) [#856](https://github.com/adobe/skills/issues/856)
+
+# [1.13.0](https://github.com/adobe/skills/compare/replica-v1.12.0...replica-v1.13.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** site index and site guide for migrated sites ([#863](https://github.com/adobe/skills/issues/863)) ([f09790a](https://github.com/adobe/skills/commit/f09790a6e7aa89d0ca400fe25cb4f1545f8d319e))
+
+# [1.12.0](https://github.com/adobe/skills/compare/replica-v1.11.0...replica-v1.12.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** the skills write and read a design/ folder instead of DESIGN.json ([#856](https://github.com/adobe/skills/issues/856)) ([3c3abe8](https://github.com/adobe/skills/commit/3c3abe807421234fd5b6d61ae7cdb7be01e0807b))
+
+# [1.11.0](https://github.com/adobe/skills/compare/replica-v1.10.0...replica-v1.11.0) (2026-12-02)
+
+
+### Features
+
+* **stardust:** reskin hands off to migrate — renderer, canon bridge, chrome hardening (M3) ([#531](https://github.com/adobe/skills/issues/531)) ([80f3eb8](https://github.com/adobe/skills/commit/80f3eb8c09d4c99d7b0d47cd72f45f8a2c013563)), closes [#744](https://github.com/adobe/skills/issues/744) [#464](https://github.com/adobe/skills/issues/464)
+* **stardust:** sizing, direction decisions and migration settings move out of DESIGN.json ([#849](https://github.com/adobe/skills/issues/849)) ([f566b6b](https://github.com/adobe/skills/commit/f566b6be1410fb755f625edd9bbbdc3f4de86a3c))
+
+# [1.10.0](https://github.com/adobe/skills/compare/replica-v1.9.0...replica-v1.10.0) (2026-11-30)
+
+
+### Features
+
+* **stardust:** reskin checks a page against its Figma donor and on its aem.page preview (M2) ([#464](https://github.com/adobe/skills/issues/464)) ([58f5bc7](https://github.com/adobe/skills/commit/58f5bc781c7c89de56623932b05a77d858caa431)), closes [#744](https://github.com/adobe/skills/issues/744)
+
+# [1.9.0](https://github.com/adobe/skills/compare/replica-v1.8.6...replica-v1.9.0) (2026-11-27)
+
+
+### Features
+
+* **stardust:** a delivery unit closes only when every page it shipped has a gate row ([#788](https://github.com/adobe/skills/issues/788)) ([d53aadc](https://github.com/adobe/skills/commit/d53aadc8ffe463a642d8312320b6693a16604f6c)), closes [#792](https://github.com/adobe/skills/issues/792) [#793](https://github.com/adobe/skills/issues/793) [#790](https://github.com/adobe/skills/issues/790) [#792](https://github.com/adobe/skills/issues/792) [#793](https://github.com/adobe/skills/issues/793) [#793](https://github.com/adobe/skills/issues/793) [#793](https://github.com/adobe/skills/issues/793)
+
+## [1.8.6](https://github.com/adobe/skills/compare/replica-v1.8.5...replica-v1.8.6) (2026-11-27)
+
+
+### Bug Fixes
+
+* **stardust:** replica refuses an alternate rendering as the gate reference unless it is recorded ([#820](https://github.com/adobe/skills/issues/820)) ([7bd746c](https://github.com/adobe/skills/commit/7bd746cd2ddf59a6213c3ad81a5e497f968a00b4)), closes [#408](https://github.com/adobe/skills/issues/408)
+
+## [1.8.5](https://github.com/adobe/skills/compare/replica-v1.8.4...replica-v1.8.5) (2026-11-25)
+
+
+### Bug Fixes
+
+* **stardust:** the all-pages gate runs one recorded unit per width, with a deadline sized to its roster ([#821](https://github.com/adobe/skills/issues/821)) ([d0e4c34](https://github.com/adobe/skills/commit/d0e4c34bbbc059de2eb9840064a0ad3f8b3e98cd))
+
+## [1.8.4](https://github.com/adobe/skills/compare/replica-v1.8.3...replica-v1.8.4) (2026-11-24)
+
+
+### Bug Fixes
+
+* **stardust:** breakpoint-lint reads not followed by extra whitespace correctly ([#728](https://github.com/adobe/skills/issues/728)) ([ebeca8c](https://github.com/adobe/skills/commit/ebeca8ce731c8d1cb9864af4eea922108118092e)), closes [#688](https://github.com/adobe/skills/issues/688)
+
+## [1.8.3](https://github.com/adobe/skills/compare/replica-v1.8.2...replica-v1.8.3) (2026-11-23)
+
+
+### Bug Fixes
+
+* **stardust:** a recorded gate pass is the whole verdict, written per page and reused only while the page's inputs are unchanged ([#793](https://github.com/adobe/skills/issues/793)) ([38a3255](https://github.com/adobe/skills/commit/38a3255c81ec76be0d63ddce5a324795d58650cf))
+
+## [1.8.2](https://github.com/adobe/skills/compare/replica-v1.8.1...replica-v1.8.2) (2026-11-23)
+
+
+### Bug Fixes
+
+* **stardust:** the all-pages gate runs a page's probes beside its captures, inside one browser budget per job ([#792](https://github.com/adobe/skills/issues/792)) ([fede929](https://github.com/adobe/skills/commit/fede92993e633b33b86213f767385274b4d4ef6f))
+
+## [1.8.1](https://github.com/adobe/skills/compare/replica-v1.8.0...replica-v1.8.1) (2026-11-23)
+
+
+### Bug Fixes
+
+* **stardust:** the roster gate judges offsets with the height tolerance, so pages inside the pixel bar stop failing on small shifts ([#790](https://github.com/adobe/skills/issues/790)) ([50de2af](https://github.com/adobe/skills/commit/50de2afe042861b295af64cc4c68e86255caed54))
+
 # [1.8.0](https://github.com/adobe/skills/compare/replica-v1.7.0...replica-v1.8.0) (2026-11-21)
 
 

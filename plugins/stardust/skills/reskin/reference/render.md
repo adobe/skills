@@ -74,10 +74,16 @@ where `stream-render` falls short. Either way the renderer:
   text styles are `--type-<kebab(key)>-*`: `cardTitle` is
   `--type-card-title-size`, and a camelCase name silently falls back);
   root names the donor does not supply (`absent`) go to the page's
-  `flags[]`. Use the rendered-page conventions the Phase 5 probe
+  `flags[]`. When `reskin/figma-type/<slug>.css` exists
+  (`figma-gate.mjs type-css`), it goes in as the last
+  `<style data-figma-type>`: module type from Figma outranks tag tokens. Use the rendered-page conventions the Phase 5 probe
   asserts against: content in `<main>`, `.container` for the measure,
   `.btn` for the donor primary button (`gates.md` § Rendered-page
   conventions);
+- with a Figma kit, builds each mapped slot to the parts, nesting and
+  order that `figma-gate.mjs boxes --module <Mn>` prints, filled with the
+  slot's stream; where `stream-render` cannot build that shape, writes
+  the archetype renderer;
 - renders every `mapped` or `new-module` slot as one top-level
   `<section data-slot="<slot id>" data-module="<Mn>">` (`new-module`:
   no `data-module`), in `mapping.md` order — the Figma join reads them
@@ -98,3 +104,46 @@ fallback** is to drop that text before rendering and record the drop in
 the model's provenance — filtering ghosts against `visibleText` is the
 documented resolution, distinct from the forbidden order-reconstruction
 move (`content-model.md` § When `orderedVerified` is false).
+
+## Header tiers
+
+A header row with a logo and list items is zoned brand / menu /
+actions (`mapping-json.md` `chrome.header`). A source list that sits
+wholly above another list (content-model `listTop` / `listBottom`; the
+logo may span both rows) is the utility bar: a `.utility-bar.tier` above
+the row, on the palette's dark band, shown at every width. A list item
+whose one link is styled as a button (`buttonLike`, or a `btn` /
+`button` class) is an action `.btn`, not a menu link. The deployed gate
+fails a header with fewer link rows than the source
+(`gates.md` § Nav depth).
+
+## Behaviour
+
+A behaviour the slot's mapping keeps (`mapping-json.md` `behaviour`)
+renders with the source's content unchanged; it adds no visible text.
+The section gets `data-behaviour` and, per behaviour:
+
+- `tray` — class `tray`, `--tray-height` from the capture, a sentinel
+  `div` before the section, and an icon-only toggle labelled by the
+  slot's heading (`aria-expanded`, `aria-controls` the flow). While the
+  sentinel is below the viewport the tray is pinned to the bottom edge
+  at that height; the toggle opens it to 80vh, scrollable. At the end
+  of the page it docks in-flow, open.
+- `tabs` — the stream before the first panel, then a tablist of the
+  captured labels and one `tabpanel` per range, then the rest; the
+  source's tablist nodes are not repeated. When the source hid its
+  tablist at the capture width, the tablist is hidden at ≥900px and the
+  panels sit in `columns` side by side, as in the source. With layout
+  `cards`, each panel's repeating run is its own card grid. Ignored with
+  a warning when a panel range is missing.
+- `accordion` — the stream before the first header, then one
+  `<details class="accordion-item">` per item: the header run in its
+  `<summary>`, the stream up to the next header in its panel, so no
+  node between items is lost; then the rest. Closed at load, as in the
+  source. Ignored with a warning when an item's range is missing or the
+  layout is `cards`; with tabs, tabs win.
+- `scroll` — class `scroll`; the flow scrolls past `--scroll-max`.
+
+Under `html[data-stardust-measure]` (set by `measurePrep`) the tray is
+docked and open, every tab panel shows and the scroll box is unclamped,
+so the gates read the state the Figma frame draws.

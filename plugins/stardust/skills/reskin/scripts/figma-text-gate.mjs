@@ -181,27 +181,26 @@ async function main(argv) {
   const rules = existsSync(rulesPath) ? JSON.parse(readFileSync(rulesPath, 'utf8')) : {};
   const refs = textReference(frame, { rules });
 
-  let chromium;
-  try { ({ chromium } = await import('playwright')); } catch { console.error('figma-text-gate: playwright is not importable here (npm i -D playwright --no-save)'); return 2; }
   const target = /^(https?|file):/.test(o.rendered) ? o.rendered : pathToFileURL(resolve(o.rendered)).href;
   const http = /^https?:/.test(target);
-  // A preview (http): deployed/eds.mjs settles the decoration.
-  let eds = null; let live = null;
-  if (http) {
-    try { eds = await import('./deployed/eds.mjs'); live = await eds.loadLiveSession(); } catch (e) { console.error(`figma-text-gate: ${e.message.split('\n')[0]}`); return 2; }
-  }
-  const browser = await chromium.launch();
+  // The browser comes from the front door (browser.mjs, through deployed/eds.mjs, which also settles a preview's decoration).
+  let eds; let live; let browser;
+  try {
+    eds = await import('./deployed/eds.mjs'); live = await eds.loadLiveSession();
+    browser = await live.openBrowser({ mode: 'plain' });
+  } catch (e) { console.error(`figma-text-gate: ${e.message.split('\n')[0]}`); return 2; }
   let measured;
   try {
     const viewport = { width: 1440, height: 900 };
-    const page = http ? await (await live.newLiveContext(browser, { viewport })).newPage() : await browser.newPage({ viewport });
+    const { goto, newPage } = live;
+    const page = http ? await (await live.newLiveContext(browser, { viewport })).newPage() : await newPage(browser, { viewport });
     if (http) {
       try { await live.gotoLive(page, target, { waitUntil: o['wait-until'] || 'load', timeoutMs: 60000, settleMs: 0 }); } catch (e) { console.error(`figma-text-gate: ${e.message}`); return e.name === 'BotChallengeError' ? 3 : 2; }
       if (o.waitEds || eds.isEdsHost(target)) {
         const { stalled } = await eds.edsSettle(page, { timeoutMs: o['eds-timeout'] ? Number(o['eds-timeout']) : 20000 });
         if (stalled.length) { console.error(`figma-text-gate: stalled decoration: ${stalled.join(', ')}`); return 2; }
       }
-    } else await page.goto(target, { waitUntil: o['wait-until'] || 'load' });
+    } else await goto(page, target, { waitUntil: o['wait-until'] || 'load' });
     const scope = o.scope || 'main';
     // Collapsed panels (hidden="until-found", closed <details>) are content: read them open (source-normalize.mjs).
     const { REVEAL_DISCLOSURES } = await import('./source-normalize.mjs');

@@ -15,12 +15,17 @@
  *                                            the named archetype's modules first, then modules only
  *                                            the other page types' archetypes render (the ledger's
  *                                            handoff.<type>.archetype, else the type's first approved
- *                                            page with a prototype)
+ *                                            page with a prototype), then modules only the mapping
+ *                                            uses, rendered from the first page that maps them
  *                                            (findings: mapped modules with no skeleton, modules the
  *                                            mapping composes more than one way)
- *   <root>/DESIGN.md, DESIGN.json            fresh from donor-tokens.json; extensions.canon / modules
- *                                            (each module's eds: the EDS block it becomes, deploy Step 2 —
- *                                            mapping.json blocks, else donor-modules.md's EDS block column)
+ *   <root>/design/                           the donor's design context, copied from <dir>/canon-source/design/
+ *                                            (the donor is the design authority) — except design/components/ and
+ *                                            checks/, the project's block contracts, which are kept — with the root
+ *                                            DESIGN.md / PRODUCT.md links and the .hlxignore lines
+ *   <dir>/migration.json                     canon (files, pinned, moves, history) and modules (each module's
+ *                                            eds: the EDS block it becomes, deploy Step 2 — mapping.json
+ *                                            blocks, else donor-modules.md's EDS block column); other keys kept
  *   <dir>/direction.md                       "Active <ISO>": the direction is the donor (reskin has no direct)
  *   <dir>/dynamic-features.md                one F row per page with form controls (triage.md shape)
  *
@@ -30,7 +35,7 @@
  *
  * Stale flagging (state-machine.md § Stale flagging, "Canon changes"): when a canon already existed
  * (re-authoring with --force), each canon file and module skeleton is compared with the previous
- * DESIGN.json extensions.canon. Content-aware: a migrated page is flagged only when its sidecar's
+ * migration.json canon. Content-aware: a migrated page is flagged only when its sidecar's
  * canonShas / archetypeSha / modules no longer match; an approved page (not the archetype) is flagged
  * when anything changed. `stale: true` + staleReason "canon changed at <ts>; affected: …" — the status
  * does not move. Re-authoring identical content keeps a file byte-for-byte (its provenance stamp
@@ -39,7 +44,7 @@
  * Visual record: on a first approval and on every re-approval that changes the canon, the archetype is
  * captured with replica's stitch-shot.mjs into <dir>/reskin/approvals/<slug>.<ts>.png; a re-approval is
  * then pixel-compared (replica's pixel-compare.mjs) with that archetype's previous capture and the % lands in the
- * DESIGN.json canon history entry. Informational: above --visual-threshold it prints a FINDING, never
+ * migration.json canon history entry. Informational: above --visual-threshold it prints a FINDING, never
  * refuses. Without the replica scripts, playwright, pngjs or pixelmatch it is skipped as a finding.
  *
  * Usage:
@@ -49,7 +54,7 @@
  *
  * Reads: <dir>/state.json, the archetype's prototypePath (and the other types' approved archetypes'),
  *        the tokens, mapping, content models, the module
- *        table, the previous <root>/DESIGN.json and migrate sidecars (stale flagging).
+ *        table, the previous <dir>/migration.json and migrate sidecars (stale flagging).
  * Siblings (flow reskin only): per page type with an approved/migrated page, every `extracted` page of that
  * type advances to `directed` through state.mjs (_provenance writtenBy stardust:reskin) — the status migrate
  * renders at the sibling tier, which `direct` would write but refuses under reskin. Stale and `prototyped`
@@ -61,17 +66,20 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { donorModulesEds } from './figma/eds-map.mjs';
+
+export const GENERATED_BY = 'stardust:reskin/canon-from-reskin';
 import { loadMeasureLive, openPlain } from './figma-gate/target.mjs';
+import { render } from './stream-render.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HELP = `usage: node canon-from-reskin.mjs <archetype-slug> [--dir stardust] [--root .] [--tokens <file>]
          [--mapping <file>] [--models <dir>] [--modules <file>] [--visual-threshold <pct>] [--force]
 
-Derive migrate's inputs (canon/, DESIGN.md/.json, direction.md, dynamic-features.md) from an approved
+Derive migrate's inputs (canon/, design/, migration.json, direction.md, dynamic-features.md) from an approved
 reskin archetype; under flow reskin, advance each approved type's extracted siblings to directed (migrate's
 sibling tier). --force re-authors an existing canon and flags affected pages stale. A changed canon
 is captured and pixel-compared with the previous approval (warn above --visual-threshold, default 10).
@@ -161,6 +169,29 @@ export function moduleSkeletons(html) {
   return { modules: out, findings };
 }
 
+// ---- pure: modules only the mapping uses ----------------------------------------------------------
+// A mapped module that no approved archetype renders (a sibling maps a kit component the archetypes
+// never use) is rendered from the first page that maps it: stream-render's render() over that page's
+// content model, its section lifted like an archetype's. modelOf(slug) → the content model, or null.
+// Returns { modules: Map(id → { skel, from }), findings }.
+export function mappedSkeletons(ids, { mapping, tokens, modelOf }) {
+  const modules = new Map(); const findings = [];
+  for (const id of ids) {
+    const slugs = Object.entries(mapping?.pages || {}).filter(([, pm]) => Object.values(pm?.slots || {}).some((s) => s?.module === id)).map(([ps]) => ps);
+    for (const ps of slugs) {
+      const model = modelOf(ps); if (!model) continue;
+      let html;
+      try { ({ html } = render({ slug: ps, model, tokens, mapping })); } catch (e) { findings.push(`module ${id}: ${ps} did not render (${String(e.message).split('\n')[0]})`); continue; }
+      const sk = moduleSkeletons(html);
+      if (!sk.modules.has(id)) continue;
+      modules.set(id, { skel: sk.modules.get(id), from: ps });
+      findings.push(...sk.findings.filter((f) => f.startsWith(`module ${id}:`)).map((f) => `${ps}: ${f}`));
+      break;
+    }
+  }
+  return { modules, findings };
+}
+
 // ---- pure: multi-archetype modules ----------------------------------------------------------------
 // The other page types' archetypes that can contribute modules the named archetype does not render.
 // The ledger's handoff.<type>.archetype wins (the page the reskin predicate registered); otherwise the
@@ -213,9 +244,11 @@ export function canonDelta(prev, next) {
 }
 
 // pages: state.pages. sidecars: slug → migrate _meta.json (or null). next: as canonDelta, plus
-// archetypeSha (fsha of the archetype prototype). Returns [{ slug, affected[] }].
-export function staleFlags({ pages, archetype, changed, sidecars = {}, next }) {
+// archetypeSha (fsha of the archetype prototype); prev: as canonDelta. A module the canon only gains
+// changes no approved page (none was rendered from it). Returns [{ slug, affected[] }].
+export function staleFlags({ pages, archetype, changed, sidecars = {}, next, prev = null }) {
   if (!changed) return [];
+  const gained = (c) => c.startsWith('module:') && prev && !prev.modules?.[c.slice(7)];
   const out = [];
   for (const p of pages) {
     if (p.status !== 'approved' && p.status !== 'migrated') continue;
@@ -226,7 +259,10 @@ export function staleFlags({ pages, archetype, changed, sidecars = {}, next }) {
       if (meta.archetypeSha && next.archetypeSha && meta.archetypeSha !== next.archetypeSha) affected.push('archetype');
       for (const id of meta.modules || []) if (changed.includes(`module:${id}`)) affected.push(`module:${id}`);
       if (affected.length) out.push({ slug: p.slug, affected });
-    } else if (p.slug !== archetype && changed.length) out.push({ slug: p.slug, affected: [...changed] });
+    } else if (p.slug !== archetype) {
+      const affected = changed.filter((c) => !gained(c));
+      if (affected.length) out.push({ slug: p.slug, affected });
+    }
   }
   return out;
 }
@@ -357,11 +393,13 @@ async function main(argv) {
   const approvedAt = [...(page.history || [])].reverse().find((h) => h.status === 'approved')?.at || at;
   const findings = [];
 
-  const designJsonFile = join(root, 'DESIGN.json');
-  const prevDesign = existsSync(designJsonFile) ? (() => { try { return readJson(designJsonFile); } catch { return null; } })() : null;
-  const prevCanon = prevDesign?.extensions?.canon?.files ? {
-    files: prevDesign.extensions.canon.files,
-    modules: Object.fromEntries((prevDesign.extensions.modules || []).filter((m) => m.canonicalRendering?.sha).map((m) => [m.id, m.canonicalRendering.sha])),
+  const donorDesign = join(opt.dir, 'canon-source', 'design');
+  if (!existsSync(join(donorDesign, 'DESIGN.md'))) throw new Refused(`${donorDesign}/DESIGN.md is missing — the donor design context comes from extract --design-source or figma-donor.mjs curate; run it first`);
+  const migrationFile = join(opt.dir, 'migration.json');
+  const prevMigration = existsSync(migrationFile) ? (() => { try { return readJson(migrationFile); } catch { return null; } })() : null;
+  const prevCanon = prevMigration?.canon?.files ? {
+    files: prevMigration.canon.files,
+    modules: Object.fromEntries((prevMigration.modules || []).filter((m) => m.canonicalRendering?.sha).map((m) => [m.id, m.canonicalRendering.sha])),
   } : null;
 
   // 1. chrome
@@ -399,13 +437,19 @@ async function main(argv) {
     findings.push(...osk.findings.map((f) => `${o.slug}: ${f}`));
     for (const [id, skel] of osk.modules) if (!skeletons.has(id)) skeletons.set(id, { skel, from: o.slug });
   }
+  const unrendered = mappingModuleIssues(mapping, [...skeletons.keys()]).missing;
+  if (unrendered.length) {
+    const modelOf = (ps) => { const f = join(opt.models, ps, 'content-model.json'); try { return existsSync(f) ? readJson(f) : null; } catch { return null; } };
+    const ms = mappedSkeletons(unrendered, { mapping, tokens, modelOf }); findings.push(...ms.findings);
+    for (const [id, v] of ms.modules) skeletons.set(id, v);
+  }
   const moduleRefs = {};
   for (const [id, { skel, from }] of skeletons) {
     const p = join(canonDir, 'modules', `${id}.html`); const body = `${prov(`module:${id}`)}${skel}\n`;
     moduleRefs[id] = { path: rel(p), sha: sha(writeStable(p, body)), from };
   }
   const issues = mappingModuleIssues(mapping, Object.keys(moduleRefs));
-  if (issues.missing.length) findings.push(`mapping module(s) with no canon skeleton: ${issues.missing.join(', ')} — no approved archetype renders them; approve a page that does, or remap`);
+  if (issues.missing.length) findings.push(`mapping module(s) with no canon skeleton: ${issues.missing.join(', ')} — no archetype renders them and no page that maps them renders from its content model; capture one, then re-run with --force. Never remap the slots to another module to clear this`);
   for (const m of issues.mixed) findings.push(`module ${m.id} is composed ${m.compositions.length} ways (${m.compositions.map((c) => `${c.composition} @ ${c.at.join(',')}`).join(' · ')}) — canon keeps ${moduleRefs[m.id]?.from || 'one'}'s; give the others their own module id (curation-rules.json modules[] with variantOf, reference/mapping-brief.md § Composition variants)`);
 
   // 4. pinned tokens (measured)
@@ -444,7 +488,7 @@ async function main(argv) {
   }));
   const next = { files, modules: Object.fromEntries(Object.entries(moduleRefs).map(([id, m]) => [id, m.sha])), archetypeSha: fsha(page.prototypePath) };
   const changed = canonDelta(prevCanon, next);
-  const prevHistory = prevDesign?.extensions?.canon?.history || [];
+  const prevHistory = prevMigration?.canon?.history || [];
   const entry = { at, from: slug, kind: prevCanon ? 're-approval' : 'first-approval', via: 'reskin' };
   const prevShotEntry = previousShot(prevHistory, slug);
   if (!prevShotEntry || (changed && changed.length)) {
@@ -452,16 +496,35 @@ async function main(argv) {
     Object.assign(entry, visualRecord({ prototypePath: page.prototypePath, out, prev: prevShotEntry, threshold: opt.visualThreshold, findings, rel, root }) || {});
   }
   const history = [...prevHistory, entry];
-  const designJson = {
-    $schema: 'stardust:DESIGN.json',
-    source: { kind: 'donor', designSource: state.designSource ?? null, tokens: rel(opt.tokens), generatedAt: at, generatedBy: 'stardust:reskin/canon-from-reskin' },
-    tokens,
-    extensions: { canon: { sourceSlug: slug, approvedAt, files, pinned, compositionalMoves: moves, history }, modules: extModules },
-  };
+  const migration = { ...(prevMigration || {}), canon: { sourceSlug: slug, approvedAt, generatedBy: GENERATED_BY, designSource: state.designSource ?? null, files, pinned, compositionalMoves: moves, history }, modules: extModules };
   const donorUrl = state.designSource?.url ?? 'see state.json designSource';
-  const designMd = `# DESIGN\n\n> Generated by stardust:reskin/canon-from-reskin at ${at} from \`${rel(opt.tokens)}\` (donor: \`${donorUrl}\`). The donor is the design authority; this file restates its tokens for migrate. Do not hand-edit — re-run the bridge.\n\n## Tokens\n\n| token | value |\n|---|---|\n${flat.map(([k, v]) => `| \`${k}\` | \`${v}\` |`).join('\n')}\n\n## Canon\n\n- Source archetype: \`${slug}\` (approved ${approvedAt})\n- Files: ${Object.entries(files).map(([k, f]) => `${k} \`${f.path}\``).join(' · ')}\n- Pinned: ${Object.entries(pinned).map(([k, v]) => `\`${k}\`=${v}`).join(' · ')}\n\n## Compositional moves\n\n${moves.map((m) => `- ${m}`).join('\n')}\n`;
-  writeFileSync(designJsonFile, `${JSON.stringify(designJson, null, 2)}\n`);
-  writeFileSync(join(root, 'DESIGN.md'), designMd);
+  writeFileSync(migrationFile, `${JSON.stringify(migration, null, 2)}\n`);
+  // The target design context is the donor's: design/ is a byte copy of canon-source/design/, with the root links
+  // impeccable's context loader needs and the .hlxignore lines (artifact-map.md § Project root).
+  // The donor owns the brand and tokens; the project's block contracts (design/components/, checks/, written by deploy
+  // as blocks are built) are the project's and survive every bridge run — a donor contract only fills a gap.
+  const designDir = join(root, 'design');
+  mkdirSync(designDir, { recursive: true });
+  for (const entry of readdirSync(donorDesign)) {
+    if (entry === 'components' || entry === 'checks') {
+      for (const f of readdirSync(join(donorDesign, entry))) {
+        if (!existsSync(join(designDir, entry, f))) cpSync(join(donorDesign, entry, f), join(designDir, entry, f), { recursive: true });
+      }
+      continue;
+    }
+    rmSync(join(designDir, entry), { recursive: true, force: true });
+    cpSync(join(donorDesign, entry), join(designDir, entry), { recursive: true });
+  }
+  for (const f of ['DESIGN.md', 'PRODUCT.md']) {
+    const link = join(root, f);
+    if (!existsSync(join(designDir, f))) continue;
+    rmSync(link, { force: true });
+    symlinkSync(posix.join('design', f), link);
+  }
+  const hlx = join(root, '.hlxignore');
+  const lines = existsSync(hlx) ? readFileSync(hlx, 'utf8').split('\n') : [];
+  const add = ['design/', 'DESIGN.md', 'PRODUCT.md'].filter((l) => !lines.includes(l));
+  if (add.length) writeFileSync(hlx, `${lines.filter(Boolean).concat(add).join('\n')}\n`);
 
   // direction.md
   const dirFile = join(opt.dir, 'direction.md');
@@ -489,7 +552,7 @@ async function main(argv) {
     const side = posix.join(d, b === 'index.html' ? '_meta.json' : `${b.replace(/\.html?$/i, '')}._meta.json`);
     for (const f of [resolve(root, side), resolve(opt.dir, '..', side)]) if (existsSync(f)) { try { sidecars[rec.slug] = readJson(f); } catch { /* unreadable sidecar: blanket rule */ } break; }
   }
-  const flags = staleFlags({ pages: state.pages, archetype: slug, changed, sidecars, next });
+  const flags = staleFlags({ pages: state.pages, archetype: slug, changed, sidecars, next, prev: prevCanon });
   for (const { slug: s, affected } of flags) {
     const p = state.pages.find((x) => x.slug === s);
     p.stale = true; p.staleReason = `canon changed at ${at}; affected: ${affected.join(', ')}`;

@@ -83,7 +83,15 @@ On approval:
    active* `direction.md` (defensive check — if the direction changed
    during iteration, the user must re-prototype against the new
    direction first).
-2. **Run approval fold-back** per
+2. **Approving variant `<id>` selects it:** copy
+   `stardust/candidates/<id>/design/` to the root `design/`
+   (replacing it) and `stardust/candidates/<id>/direction.json` to
+   `stardust/direction.json`, point the root links at it (`ln -sfn design/DESIGN.md DESIGN.md && ln -sfn design/PRODUCT.md PRODUCT.md`)
+   with `design/`, `DESIGN.md`, `PRODUCT.md` in `.hlxignore`, then run
+   `node stardust/scripts/stardust/design-validate.mjs design`.
+   A single-variant run already reads the root `design/`. Do this
+   before the fold-back, which edits `stardust/direction.json`.
+3. **Run approval fold-back** per
    `reference/approval-fold-back.md` (Part III of the merged spec).
    When the approved variant is non-A AND `ia-fidelity` is
    `reimagined`, the prototype reads the approved file's
@@ -95,10 +103,10 @@ On approval:
    construction (A1/A2/A3 are surface forks; nothing structural to
    fold). Flags: `--auto-fold` skips the gate; `--no-fold` opts out
    entirely.
-3. Mark the page `approved` in `state.json`. Append a
+4. Mark the page `approved` in `state.json`. Append a
    `{ status: "approved", at: <ts> }` history entry.
-4. Clear any `stale` flag on the page.
-5. Print:
+5. Clear any `stale` flag on the page.
+6. Print:
    ```
    home: approved
      proposed: stardust/prototypes/home-proposed.html

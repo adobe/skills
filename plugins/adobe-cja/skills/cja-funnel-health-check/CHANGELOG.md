@@ -1,3 +1,17 @@
+## [1.0.2](https://github.com/adobe/skills/compare/cja-funnel-health-check-v1.0.1...cja-funnel-health-check-v1.0.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **adobe-cja:** treat dimension values as data from site visitors ([#869](https://github.com/adobe/skills/issues/869)) ([590c9d1](https://github.com/adobe/skills/commit/590c9d106d65560f60a1cbca33f9d9688e99781f))
+
+## [1.0.1](https://github.com/adobe/skills/compare/cja-funnel-health-check-v1.0.0...cja-funnel-health-check-v1.0.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** update dependency chart.js to v4.6.2 ([#854](https://github.com/adobe/skills/issues/854)) ([aed6f95](https://github.com/adobe/skills/commit/aed6f9554328e566860aeff873863d970f74e3fe))
+
 # 1.0.0 (2026-11-15)
 
 

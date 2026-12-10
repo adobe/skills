@@ -62,7 +62,7 @@ const outOf = (root) => deployedDir(join(root, 'stardust'), 'home');
 const previewOf = (root) => readJson(join(outOf(root), 'preview.json'));
 const inherited = (root, extra = [], opts = {}) => run(['inherited', '--page', 'home', ...extra], { cwd: root, ...opts });
 const writeSchema = (root) => { mkdirSync(join(root, 'stardust', 'eds-schema'), { recursive: true }); writeFileSync(join(root, 'stardust', 'eds-schema', 'home.json'), '{"sections":[]}\n'); };
-const writeDesign = (root) => { mkdirSync(outOf(root), { recursive: true }); writeFileSync(join(outOf(root), 'design.json'), '{}\n'); };
+const writeDesign = (root) => { mkdirSync(outOf(root), { recursive: true }); writeFileSync(join(outOf(root), 'sizing.json'), '{}\n'); };
 
 // The home fixture's page and authored form, the authored form with `pairs` of [from, to] replaced → the page's path.
 const variant = (name, ...pairs) => {
@@ -240,10 +240,10 @@ await check('--help documents inherited; its usage errors exit 2 and write nothi
   const r = await run(['--help'], { cwd: dir, script: join(dir, 'deployed-gate.mjs') });
   assert.equal(r.status, 0, r.all);
   assert.match(r.stdout, /deployed-gate\.mjs inherited --page <slug> \[--dir stardust\]/);
-  for (const re of [/\.plain\.html/, /about:error/, /\/img\//, /ai-readability/, /98/, /qa-gate/, /eds-schema/, /Step 2b/, /design\.json/, /protected preview/, /by deploy/, /localize-links --check/, /davids-model-lint/, /block-roundtrip --ew/, /inherited\.json/, /not run: skipped/]) assert.match(r.stdout, re);
+  for (const re of [/\.plain\.html/, /about:error/, /\/img\//, /ai-readability/, /98/, /qa-gate/, /eds-schema/, /Step 2b/, /sizing\.json/, /protected preview/, /by deploy/, /localize-links --check/, /davids-model-lint/, /block-roundtrip --ew/, /inherited\.json/, /not run: skipped/]) assert.match(r.stdout, re);
   const help = r.stdout.replace(/\s+/g, ' ');
   assert.ok(help.includes('HTTP 401 or 403 on the .plain.html is exit 2 (a protected preview is out of scope)'), 'the help says a protected preview is out of scope');
-  assert.ok(/qa-gate[^]*? runs on the inputs there are; one missing is a FAIL \("incomplete: no eds-schema\/<slug>\.json \(run deploy Step 2b\)", "incomplete: no design\.json \(run deployed-gate parity first\)"\), never a pass/.test(help), 'the help says a missing schema or design is a FAIL');
+  assert.ok(/qa-gate[^]*? runs on the inputs there are; one missing is a FAIL \("incomplete: no eds-schema\/<slug>\.json \(run deploy Step 2b\)", "incomplete: no sizing\.json\s+\(run deployed-gate parity first\)"\), never a pass/.test(help), 'the help says a missing schema or design is a FAIL');
   assert.ok(!/n\/a: run deploy Step 2b|n\/a: <reason> \(<rows>\)" line per reason and "by deploy/.test(help), 'qa-gate\'s missing inputs are no longer n/a');
   assert.deepEqual(readdirSync(dir), ['deployed-gate.mjs'], 'wrote nothing');
 
@@ -306,7 +306,7 @@ await check('a clean preview: .plain.html, ai-readability and qa-gate pass, depl
   assert.equal(ai.tool, 'readability');
   assert.deepEqual(ai.argv, ['--origin', origin, '/ns/home', '--min', '98', '--json', join(outOf(root), 'inherited', 'ai-readability.json')]);
   assert.equal(qa.tool, 'qa');
-  assert.deepEqual(qa.argv, [`${origin}/ns/home`, '--schema', join(root, 'stardust', 'eds-schema', 'home.json'), '--design', join(outOf(root), 'design.json')]);
+  assert.deepEqual(qa.argv, [`${origin}/ns/home`, '--schema', join(root, 'stardust', 'eds-schema', 'home.json'), '--sizing', join(outOf(root), 'sizing.json')]);
   assert.deepEqual(requests.map((q) => `${q.method} ${q.path}`), ['GET /ns/home.plain.html', 'GET /ns/nav.plain.html', 'GET /ns/footer.plain.html']);
   assert.deepEqual(readJson(join(outOf(root), 'inherited.json')), { verdict: 'PASS', rows: result.rows });
   assert.equal(readFileSync(join(outOf(root), 'inherited', 'qa-gate.txt'), 'utf8'), QA_PASS.stdout, 'qa-gate\'s report is kept');
@@ -374,7 +374,7 @@ await check('qa-gate with a missing input is a FAIL, never a pass: it still runs
     check: 'qa-gate', value: missingSchema, bar: '0 fail', status: 'FAIL', detail: 'what it measured: 12 ok, 1 warn, 0 fail',
   });
   const qaCall = noSchema.stub.calls().find((c) => c.tool === 'qa');
-  assert.deepEqual(qaCall?.argv, [URL_AT(noSchema.origin), '--design', join(outOf(noSchema.root), 'design.json')], 'qa-gate ran, without --schema');
+  assert.deepEqual(qaCall?.argv, [URL_AT(noSchema.origin), '--sizing', join(outOf(noSchema.root), 'sizing.json')], 'qa-gate ran, without --schema');
   assert.equal(readFileSync(join(outOf(noSchema.root), 'inherited', 'qa-gate.txt'), 'utf8'), QA_PASS.stdout, 'its report is kept');
   assert.deepEqual(inheritedLines(noSchema.result), [
     'FAIL inherited', `  qa-gate: ${missingSchema}`, '    what it measured: 12 ok, 1 warn, 0 fail', 'by deploy (localize-links --check, davids-model-lint, block-roundtrip --ew)',
@@ -384,12 +384,12 @@ await check('qa-gate with a missing input is a FAIL, never a pass: it still runs
 
   const noDesign = await scenario('no-design', { design: false });
   assert.deepEqual([noDesign.result.verdict, noDesign.result.exit], ['FAIL', 1]);
-  assert.equal(pick(noDesign.result.rows, 'qa-gate').value, 'incomplete: no design.json (run deployed-gate parity first)');
-  assert.deepEqual(noDesign.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(noDesign.origin), '--schema', join(noDesign.root, 'stardust', 'eds-schema', 'home.json')], 'qa-gate ran, without --design');
+  assert.equal(pick(noDesign.result.rows, 'qa-gate').value, 'incomplete: no sizing.json (run deployed-gate parity first)');
+  assert.deepEqual(noDesign.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(noDesign.origin), '--schema', join(noDesign.root, 'stardust', 'eds-schema', 'home.json'), '--no-cap'], 'qa-gate ran with --no-cap, without --sizing');
 
   const neither = await scenario('no-schema-no-design', { schema: false, design: false });
-  assert.equal(pick(neither.result.rows, 'qa-gate').value, `${missingSchema}; no design.json (run deployed-gate parity first)`, 'both are named, the schema first');
-  assert.deepEqual(neither.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(neither.origin)]);
+  assert.equal(pick(neither.result.rows, 'qa-gate').value, `${missingSchema}; no sizing.json (run deployed-gate parity first)`, 'both are named, the schema first');
+  assert.deepEqual(neither.stub.calls().find((c) => c.tool === 'qa')?.argv, [URL_AT(neither.origin), '--no-cap']);
 
   const failing = { exit: 1, stdout: '  ✗ exactly one <h1> — found 2\nQA GATE: FAIL — 0 ok, 0 warn, 1 fail\n' };
   const both = await scenario('no-schema-qa-fails', { schema: false, cfg: { qa: failing } });
@@ -560,11 +560,11 @@ await check('the project-copy layout: the CLI finds the instruments beside the r
     assert.equal(low.status, 1, low.all);
     assert.equal(low.stdout.split('\n')[0], 'FAIL inherited');
     assert.ok(low.stdout.includes('  ai-readability 97 < 98'), low.stdout);
-    assert.ok(low.stdout.includes('  qa-gate: incomplete: no eds-schema/home.json (run deploy Step 2b); no design.json (run deployed-gate parity first)'), low.stdout);
+    assert.ok(low.stdout.includes('  qa-gate: incomplete: no eds-schema/home.json (run deploy Step 2b); no sizing.json (run deployed-gate parity first)'), low.stdout);
     assert.ok(!/n\/a/.test(low.stdout), low.stdout);
     assert.ok(low.stdout.includes('by deploy (localize-links --check, davids-model-lint, block-roundtrip --ew)'), low.stdout);
     assert.equal(readJson(join(outOf(root), 'inherited.json')).verdict, 'FAIL');
-    assert.equal(pick(readJson(join(outOf(root), 'inherited.json')).rows, 'qa-gate').value, 'incomplete: no eds-schema/home.json (run deploy Step 2b); no design.json (run deployed-gate parity first)');
+    assert.equal(pick(readJson(join(outOf(root), 'inherited.json')).rows, 'qa-gate').value, 'incomplete: no eds-schema/home.json (run deploy Step 2b); no sizing.json (run deployed-gate parity first)');
 
     const lost = await go('copy-124', { readability: { exit: 2, stderr: 'boom\n', json: undefined } });
     assert.equal(lost.status, 124, lost.all);
@@ -631,7 +631,7 @@ if (playwrightOk) {
       const measured = async (name, cap) => {
         const root = project(name, { origin: server.origin });
         writeSchema(root);
-        writeFileSync(join(outOf(root), 'design.json'), `${JSON.stringify({ extensions: { breakpoints: { containerMaxWidth: `${cap}px`, probeWidth: 2560 } } })}\n`);
+        writeFileSync(join(outOf(root), 'sizing.json'), `${JSON.stringify({ containerMaxWidth: `${cap}px`, probeWidth: 2560 })}\n`);
         const result = await runInherited({ dir: join(root, 'stardust'), slug: 'home', preview: previewOf(root), tools: { readability: stubTools(name).tools.readability, qa: real.qa } });
         return { root, row: pick(result.rows, 'qa-gate'), result };
       };
@@ -648,7 +648,7 @@ if (playwrightOk) {
 
       // The schema-free checks run without the schema; the row stays a FAIL, for the schema it lacks.
       const bare = project('real-qa-no-schema', { origin: server.origin });
-      writeFileSync(join(outOf(bare), 'design.json'), `${JSON.stringify({ extensions: { breakpoints: { containerMaxWidth: '1200px', probeWidth: 2560 } } })}\n`);
+      writeFileSync(join(outOf(bare), 'sizing.json'), `${JSON.stringify({ containerMaxWidth: '1200px', probeWidth: 2560 })}\n`);
       const partial = await runInherited({ dir: join(bare, 'stardust'), slug: 'home', preview: previewOf(bare), tools: { readability: stubTools('real-qa-no-schema').tools.readability, qa: real.qa } });
       const partialRow = pick(partial.rows, 'qa-gate');
       assert.equal(partialRow.status, 'FAIL', JSON.stringify(partialRow));

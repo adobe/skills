@@ -199,8 +199,6 @@ node scripts/test-drive.mjs --build plugins/<your plugin>
 
 `--build` builds the manifests the clients read from your `plugin.json`, and puts those files back afterwards: they are not part of a pull request.
 
-Pull requests from forks: the Tessl review of a pull request whose author has no write access to this repository waits for a maintainer to approve the run.
-
 ## Requesting Evals
 
 Evals measure whether a skill improves what an agent does: the same task with and without the skill. They run for plugins that have scenarios in their `evals/` directory (`<scenario>/task.md`, `criteria.json`, optional `resources/`).
@@ -213,14 +211,15 @@ git push
 ```
 
 - The run starts as soon as the commit is pushed. Nobody has to approve it.
-- Secrets are not available to pull requests from forks. Ask a maintainer to run the evals from a branch in this repository.
 - A run takes several minutes per plugin. The results are linked in a comment on the pull request.
+- It evaluates the plugins the pull request changes, a new plugin included. A change under `plugins/` that belongs to no plugin, or to `scripts/tessl-eval.mjs` or its workflow, evaluates every plugin with scenarios.
+- The runs of a plugin are saved to its Tessl project, named after its Tessl target (`adobe/<plugin>`), with this repository and the plugin's folder as its source. The job creates it for a new plugin. A plugin brought in from another repository is evaluated only when it brings a `tessl.json` of its own.
+- A commit fixture from another repository names it in `repoUrl`. The Tessl CLI packs commit fixtures from the local repository, so the job fetches that commit first.
 
 ## How to Contribute
 
-1. Fork the repository. Maintainers can push a branch to this repository instead.
-2. Make your changes on a branch.
-3. Open a pull request and fill in the template.
+1. If you can push to this repository, push a branch here: a pull request from a fork by someone who can push here is closed, because GitHub no longer runs `pull_request_target` workflows in public repositories and the AI review that the [merge policy](#merge-policy) needs can't run on a fork. Without write access, fork the repository; the AI review doesn't run on your pull request, and a code owner reviews it. To get write access, ask a maintainer in an [issue](https://github.com/adobe/skills/issues/new/choose).
+2. Open a pull request from that branch and fill in the template.
 
 The title of the pull request is a conventional commit with the plugin as its scope, for example `fix(stardust): …` or `feat(aem-cloud-service): …`. Pull requests are squash-merged, so the title becomes the commit message, and the commit message decides what is released.
 
@@ -247,7 +246,7 @@ This project uses a **commit then review** process: the code owners of a plugin 
 - **Code owners act within a week.** Within a week of a pull request being opened, reopened or marked ready for review, one of its code owners reviews it, comments on it, pushes to it, merges it or closes it, and again within a week of the last time one did. Otherwise the pull request gets the `takeover` label.
 - **Then maintainers take over.** A maintainer may close, merge or change a pull request with the `takeover` label, without waiting for its code owners. The label goes when a code owner acts on it again.
 
-The [Merge Policy workflow](.github/workflows/merge-policy.yml) applies the last three rules every hour: it closes overdue pull requests and sets the `takeover` label, each with a comment that says why, and removes the label when an owner acts. It also closes pull requests and issues about what is [brought in from another repository](#brought-in-from-another-repository) that are not its code owners'. It leaves drafts and the pull requests of bots (Renovate, the release) alone. For pull requests that were open when the policy started, the 24 hours and the week count from 17 November 2026. To see what it would do:
+The [Merge Policy workflow](.github/workflows/merge-policy.yml) applies the last three rules every hour: it closes overdue pull requests and sets the `takeover` label, each with a comment that says why, and removes the label when an owner acts. It also closes pull requests and issues about what is [brought in from another repository](#brought-in-from-another-repository) that are not its code owners', and pull requests from forks by people who can push here, drafts too, within minutes of their opening or at the next hourly run. Each is closed once: a maintainer who reopens it has decided to keep it. Otherwise it leaves drafts alone, and the pull requests of bots (Renovate, the release) always. For pull requests that were open when the policy started, the 24 hours and the week count from 17 November 2026. To see what it would do:
 
 ```bash
 GH_TOKEN=… node scripts/pr-policy.mjs    # --pr <number> for one pull request, --now <date> for later, --apply to act
@@ -264,6 +263,8 @@ On every push to `main`, [semantic-release](https://semantic-release.gitbook.io)
 - **Skills.** Each changed skill is released: its version goes into `metadata.version` of its `SKILL.md`, its `CHANGELOG.md` is written, and a GitHub release with the packaged skill is created, tagged `<skill>-v<version>`. A skill needs no release files of its own.
 - **Plugins.** Each changed plugin that has a root `plugin.json` is released as well, also when only one of its skills changed: its version goes into `plugin.json`, the manifests and the marketplace entry are built from that, and the release is tagged `plugin/<name>/v<version>`. Claude Code keeps an installed plugin at its version until the version changes, so this is what brings a merged change to the people who installed it. Its `CHANGELOG.md` is written as well, with one line for each pull request since the last release: the title, linked. Don't edit a `CHANGELOG.md` in a pull request; the check that guards the versions fails that too.
 - **Not released here:** what is [brought in from another repository](#brought-in-from-another-repository), which keeps the versions it has there; and a skill whose folder name another skill has.
+
+Release runs on `main` go one at a time, and each releases not only what its push changed but every skill and plugin with a commit since its last release tag, so that a run that failed, fell behind `main` or was cancelled while it waited leaves nothing unreleased.
 
 Every plugin of ours is published to the Tessl registry, as `adobe/<plugin name>`, when the `version` in its Tessl manifest changes: with every release of the plugin. That is why every `plugin.json` has a Tessl target; CI fails without it. A plugin brought in from another repository is published only when it brings a Tessl manifest of its own, when that manifest's version changes. A publish that times out is tried again, and a version that is already on the registry is not an error, so a failed Release job can be run again. When the Tessl organization has run out of credits, the publish is skipped with a warning, not failed: the release on GitHub stands, and running the job again once there are credits publishes what was skipped. Tessl accepts an upload first and runs its own publication checks afterwards: a version is on the registry only when those pass. The job prints what the registry says about each version at its end.
 

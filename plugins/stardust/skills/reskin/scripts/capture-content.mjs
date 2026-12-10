@@ -45,6 +45,13 @@
  *   the whole scope (the content-gate reference string), a scope-coverage
  *   diagnostic (bodyTextLen vs scopeTextLen + h1-in-scope), and a
  *   full-page screenshot.
+ *   `embeds`: the page's embedded players — iframes, <video>, Wistia /
+ *   YouTube / Vimeo / Brightcove players (by element, iframe src or player
+ *   script) — as [{ kind, slot, src, provider, id, key }], one per video id
+ *   (else src host + path); slot-coverage.mjs fails one with no counterpart.
+ *   `altFlags`: content images whose alt is non-descriptive (generic,
+ *   a file name, or one alt on several images) as [{ slot, src, alt,
+ *   reason }]; slot-coverage.mjs lists them as advisory residuals.
  *
  * Text is captured via innerText, i.e. RENDERED case — text-transform is
  * reflected. The reskin reproduces casing via CSS text-transform, never by
@@ -79,7 +86,7 @@
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadNormalize, IMG_VISIBLE } from './source-normalize.mjs';
+import { loadNormalize, IMG_VISIBLE, EMBED_SOURCES, embedIdentity, altFlags } from './source-normalize.mjs';
 import { placements } from './placement.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
@@ -119,6 +126,7 @@ if (opts.help || !opts.url || !opts.out) {
   console.log('usage: node capture-content.mjs --url <page-url> --out <dir> [--scope sel1,sel2!] [--normalize ledger.mjs]');
   console.log('         [--ua <string>] [--wait-until domcontentloaded] [--headed] [--locale <tag>]');
   console.log('Writes <dir>/content-model.json + <dir>/source-full.png.');
+  console.log('The model also lists the page\'s embeds (players, by video id) and altFlags (non-descriptive alt text).');
   console.log('Scope: comma-separated selectors captured in order; trailing "!" keeps a scope whole as one slot.');
   console.log('Each selector captures exactly ONE element (querySelector, first match) — to capture N');
   console.log('siblings, scope their common container (content-model.md § Scope discovery step 4).');
@@ -234,7 +242,7 @@ const metadata = await page.evaluate(() => {
   };
 });
 
-const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
+const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) => {
   // A trailing "!" on a selector means: keep this scope whole as ONE slot
   // (don't descend into children). Without it, children become slots.
   const scopeDefs = scopeSelList.split(',').map((s) => s.trim()).map((s) => ({
@@ -402,8 +410,42 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
     const ps = panelsOf(el); if (ps.length) n.panels = ps;
     return n;
   };
+  // An accordion in a slot (content-model.md § Behaviour): two or more disclosure items —
+  // <details>/<summary>, or a control naming its panel with aria-controls (not a tab, a popup, or
+  // navigation). Its closed panels are page content: open for the slot's capture, restored after.
+  const accordionOf = (sec) => {
+    const inside = (el, sel) => { const n = el.closest(sel); return n && sec.contains(n); };
+    const items = [];
+    for (const d of sec.querySelectorAll('details')) {
+      const head = d.querySelector(':scope > summary');
+      if (head) items.push({ head, panel: d, details: d });
+    }
+    for (const c of sec.querySelectorAll('[aria-controls]')) {
+      if (c.matches('[role="tab"], [aria-haspopup]:not([aria-haspopup="false"])')) continue;
+      if (inside(c, 'nav, header, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"]')) continue;
+      const panel = document.getElementById(c.getAttribute('aria-controls'));
+      if (!panel || !sec.contains(panel) || panel.contains(c)) continue;
+      items.push({ head: c.closest('h1,h2,h3,h4,h5,h6') || c, panel });
+    }
+    return items.length > 1 ? items : null;
+  };
+  const openAccordion = (items) => {
+    const undo = [];
+    for (const { panel, details } of items) {
+      if (details) { if (!details.open) { details.open = true; undo.push(() => { details.open = false; }); } continue; }
+      const was = { hidden: panel.hidden, style: panel.getAttribute('style') };
+      panel.hidden = false;
+      const st = getComputedStyle(panel);
+      if (st.display === 'none') panel.style.setProperty('display', 'block', 'important');
+      if (st.visibility === 'hidden') panel.style.setProperty('visibility', 'visible', 'important');
+      undo.push(() => { panel.hidden = was.hidden; if (was.style === null) panel.removeAttribute('style'); else panel.setAttribute('style', was.style); });
+    }
+    return () => undo.reverse().forEach((f) => f());
+  };
 
   const sections = sectionEls.map((sec, i) => {
+    const accordion = accordionOf(sec);
+    const closeAccordion = accordion ? openAccordion(accordion) : () => {};
     // querySelectorAll never matches the root element itself — a slot root
     // that IS an h1..h6/p/li/a (an sr-only h2 scoped with "!") must be
     // classified as that kind, not fall through to leftovers.
@@ -489,6 +531,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
     let clampSeq = 0;
     const clampOf = (el) => { const n = linesClamped(el); return n ? { lines: n, group: ++clampSeq } : null; };
     const withClamp = (n, c) => (c ? Object.assign(n, { lineClamp: c.lines, clampGroup: c.group }) : n);
+    const nodeEl = new WeakMap(); // stream node → its element (a text node → its parent), for behaviourOf
+    const listIds = new Map();
     function nodeFor(el, inherited = null) {
       const kind = kindOf(el);
       if (kind === 'image') {
@@ -521,6 +565,14 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
       if (kind !== 'cta' && isSrOnly(el)) n.srOnly = true;
       withClamp(n, clampOf(el) || inherited);
       if (kind === 'heading') n.level = el.tagName.toLowerCase();
+      // A list item names its list and that list's vertical box: a header with a utility list above the logo
+      // row keeps it as its own tier (render.md § Header tiers).
+      if (kind === 'listItem' && el.parentElement && /^(UL|OL)$/.test(el.parentElement.tagName)) {
+        const listEl = el.parentElement;
+        if (!listIds.has(listEl)) listIds.set(listEl, listIds.size);
+        const r = listEl.getBoundingClientRect();
+        Object.assign(n, { list: listIds.get(listEl), listTop: Math.round(r.top + scrollY), listBottom: Math.round(r.bottom + scrollY) });
+      }
       if (kind === 'cta') {
         n.href = el.getAttribute('href') || '';
         n.absHref = el.href || '';
@@ -564,7 +616,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
               const slice = ciFind(pInner, t);
               if (slice === null) continue; // absent from innerText → not in the byte reference → not a stream node
               t = slice;
-              out.push(withClamp({
+              const tn = withClamp({
                 kind: 'text',
                 text: t,
                 parentTag: el.tagName.toLowerCase(),
@@ -573,8 +625,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
                 ...(el.tagName !== 'BUTTON' && el.closest('button') ? { inButton: true } : {}),
                 ...(isGlyph(el, t) ? { glyph: true } : {}),
                 ...(isSrOnly(el) ? { srOnly: true } : {}),
-              }, clamp));
-              discl(out[out.length - 1], el);
+              }, clamp);
+              out.push(discl(tn, el)); nodeEl.set(tn, el);
             }
             continue;
           }
@@ -582,7 +634,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
           if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(node.tagName)) continue;
           if (kindOf(node)) {
             const n = nodeFor(node, clamp);
-            if (n) out.push(discl(n, node));
+            if (n) { out.push(discl(n, node)); nodeEl.set(n, node); }
             continue;
           }
           walk(node, clampOf(node) || clamp); // transparent wrapper — descend
@@ -612,6 +664,55 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
     const visibleText = norm(sec.innerText);
     const ordered = kindOf(sec) ? [nodeFor(sec)].filter(Boolean) : streamOf(sec, clampOf(sec));
     const orderedVerified = assignSeps(visibleText, ordered);
+    // Behaviour the source gives this slot (content-model.md § Behaviour): a tray pinned to the
+    // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), an
+    // accordion (each item's header and panel runs), a scroll box. The mapping keeps or drops each one
+    // with a why (mapping-json.md `behaviour`).
+    const behaviour = {};
+    const range = (box, not = null) => {
+      const at = ordered.map((n, k) => { const el = nodeEl.get(n) || null; return box.contains(el) && !(not && not.contains(el)) ? k : -1; }).filter((k) => k >= 0);
+      return at.length ? [at[0], at[at.length - 1] + 1] : null;
+    };
+    let pinned = null;
+    for (let e = sec; e && e !== document.body; e = e.parentElement) {
+      const pos = getComputedStyle(e).position;
+      if (pos !== 'fixed' && pos !== 'sticky') continue;
+      const r = e.getBoundingClientRect();
+      if (r.height > 0 && r.top + r.height / 2 > window.innerHeight / 2) {
+        behaviour.tray = { position: pos, height: Math.round(r.height), toggle: !!e.querySelector('button, [aria-expanded]') };
+        pinned = e;
+      }
+      break;
+    }
+    const tabEls = [...(sec.querySelector('[role="tablist"]')?.querySelectorAll('[role="tab"]') || [])];
+    if (tabEls.length > 1) {
+      const byRef = tabEls.map((t) => document.getElementById(t.getAttribute('aria-controls') || (t.getAttribute('href') || '').replace(/^#/, '')));
+      const panels = byRef.every(Boolean) ? byRef : [...sec.querySelectorAll('[role="tabpanel"]')];
+      if (panels.length === tabEls.length) {
+        const rects = panels.map((p) => p.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+        const list = sec.querySelector('[role="tablist"]');
+        behaviour.tabs = {
+          labels: tabEls.map((t) => norm(t.textContent)),
+          visible: isVisible(list),
+          list: range(list),
+          panels: panels.map((p) => range(p)),
+          columns: rects.length > 1 && rects.every((r) => Math.abs(r.top - rects[0].top) < 4) ? rects.length : 1,
+        };
+      }
+    }
+    if (accordion) {
+      // Item order is document order; each header run sits before its panel run, none overlapping.
+      const items = accordion.map(({ head, panel }) => ({ head: range(head), panel: range(panel, head) }))
+        .filter((it) => it.head && it.panel).sort((a, b) => a.head[0] - b.head[0]);
+      const apart = items.every((it, k) => it.head[1] <= it.panel[0] && (k === 0 || items[k - 1].panel[1] <= it.head[0]));
+      if (items.length > 1 && apart) behaviour.accordion = { items };
+    }
+    const box = [sec, ...sec.querySelectorAll('*')].find((e) => {
+      const st = getComputedStyle(e);
+      return e !== pinned && /^(auto|scroll)$/.test(st.overflowY) && e.clientHeight > 0 && e.scrollHeight > e.clientHeight + 1 && norm(e.innerText).length > 0;
+    });
+    if (box) behaviour.scroll = { maxHeight: box.clientHeight };
+    closeAccordion();
     return {
       slot: `s${String(i + 1).padStart(2, '0')}`,
       rootTag: sec.tagName.toLowerCase(),
@@ -619,6 +720,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
       visibleText,
       headings, paragraphs, listItems, ctas, iconLinks, images, formControls, leftovers,
       ordered, orderedVerified,
+      ...(Object.keys(behaviour).length ? { behaviour } : {}),
     };
   });
 
@@ -724,6 +826,10 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
   const bodyText = norm(document.body.innerText || '');
   const h1 = document.querySelector('h1');
   const h1Text = h1 ? norm(h1.innerText) : null;
+  // embed inventory: players in each slot, plus page-level player scripts (named by video id node-side)
+  const embedsOf = (0, eval)(embedSrc);
+  const embeds = sections.flatMap((s, i) => embedsOf(sectionEls[i]).map(({ kind, src }) => ({ kind, slot: s.slot, src })))
+    .concat(embedsOf(document, { scripts: true }).filter((e) => e.kind === 'script').map(({ kind, src }) => ({ kind, slot: null, src })));
   return {
     scope: scopeDefs,
     visibleTextNormalized: scopeText,
@@ -736,8 +842,9 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc }) => {
     },
     sections,
     residue,
+    embeds,
   };
-}, { scopeSelList: opts.scope, imgVisibleSrc: IMG_VISIBLE });
+}, { scopeSelList: opts.scope, imgVisibleSrc: IMG_VISIBLE, embedSrc: EMBED_SOURCES });
 
 if (model.error) {
   console.error(`[capture-content] ${model.error}`);
@@ -776,6 +883,15 @@ if (model.error) {
   model.sections.forEach((s, i) => { s.placement = { region: placed[i].region, ...(shown.slots[i] === false ? { hiddenMobile: true } : {}) }; delete s.hasH1; });
   model.residue.forEach((r, i) => { r.placement = { region: placed[n + i].region, ...(shown.residue[i] === false ? { hiddenMobile: true } : {}) }; });
 }
+// embeds: one per identity (a script names a video only by provider id); altFlags: non-descriptive alt text
+const embedKeys = new Set();
+model.embeds = model.embeds.flatMap((e) => {
+  const id = embedIdentity(e.src);
+  if (!id || (e.kind === 'script' && id.provider === 'url') || embedKeys.has(id.key)) return [];
+  embedKeys.add(id.key);
+  return [{ ...e, ...id }];
+});
+model.altFlags = altFlags(model.sections.flatMap((sec) => sec.images.map((im) => ({ slot: sec.slot, src: im.currentSrc, alt: im.alt }))));
 
 const shot = `${opts.out.replace(/\/$/, '')}/source-full.png`;
 await page.screenshot({ path: shot, fullPage: true });
@@ -804,6 +920,8 @@ writeFileSync(out, JSON.stringify({
 
 const imgCount = model.sections.reduce((n, s) => n + s.images.length, 0);
 console.log(`[capture-content] slots=${model.sections.length} textLen=${model.visibleTextNormalized.length} images=${imgCount}`);
+if (model.embeds.length) console.log(`[capture-content] embeds: ${model.embeds.map((e) => `${e.slot ?? 'page'} ${e.key}`).join(', ')}`);
+for (const f of model.altFlags) console.log(`[capture-content] alt flag (${f.reason}): ${f.slot} ${JSON.stringify(f.alt)} — ${f.src}`);
 console.log(`[capture-content] coverage: scope ${model.coverage.scopeTextLen} / body ${model.coverage.bodyTextLen} chars (ratio ${model.coverage.ratio}) — h1 in scope: ${model.coverage.h1InScope}`);
 
 // Slot-granularity smell (content-model.md § Scope discovery step 3b): a

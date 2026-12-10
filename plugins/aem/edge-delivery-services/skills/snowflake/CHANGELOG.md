@@ -1,3 +1,24 @@
+## [1.2.5](https://github.com/adobe/skills/compare/snowflake-v1.2.4...snowflake-v1.2.5) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lenis to v1.3.30 ([#909](https://github.com/adobe/skills/issues/909)) ([22acac1](https://github.com/adobe/skills/commit/22acac1aec803d8d96c325b7c5bb5eb733cac273))
+
+## [1.2.4](https://github.com/adobe/skills/compare/snowflake-v1.2.3...snowflake-v1.2.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lenis to v1.3.29 ([#875](https://github.com/adobe/skills/issues/875)) ([9532ba4](https://github.com/adobe/skills/commit/9532ba437b541aa99b2ad56f1bec0128dd05de44))
+
+## [1.2.3](https://github.com/adobe/skills/compare/snowflake-v1.2.2...snowflake-v1.2.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lenis to v1.3.28 ([#855](https://github.com/adobe/skills/issues/855)) ([84b602f](https://github.com/adobe/skills/commit/84b602ff59d6b68031133fb5334a9c6bfeb9e409))
+
 ## [1.2.2](https://github.com/adobe/skills/compare/snowflake-v1.2.1...snowflake-v1.2.2) (2026-11-15)
 
 

@@ -13,9 +13,8 @@ Only in an aem-boilerplate project: `stardust/runtime-contract.json` (`deploy`'s
 
 ## Isolation
 
-Code is branch-scoped; DA content is not: a `PUT` has no branch, so a branch preview that writes `/nav` rewrites it
-for every branch. Either **`--sandbox`**, a repo of one's own (the safest; waives the rules below, recorded), or
-**`--namespace <ns>`** in a shared repo: every path the leg writes starts with `/<ns>/` (the page, `/<ns>/nav`,
+DA content is not branch-scoped. Either **`--sandbox`**, a repo of one's own (the safest; waives the rules below,
+recorded), or **`--namespace <ns>`** in a shared repo: every path the leg writes starts with `/<ns>/` (the page, `/<ns>/nav`,
 `/<ns>/footer`, DA media under `--scope <ns>`), the page's `metadata` block carries `nav` and `footer` rows naming
 `/<ns>/nav` and `/<ns>/footer`, and both chrome documents are on the publish roster or the chrome 404s. `preview` enforces
 the rows (read from the delivered head) and the path: rules in `deployed-gate.mjs --help`. One new page path in the
@@ -44,7 +43,8 @@ site's own repo on its existing chrome (`nav`/`footer` left at `/nav`, `/footer`
    renders from, and `reskin-preflight` fails deployed evidence whose `codeStamp` no longer matches the code. A
    block or CSS fix that makes EDS match the unchanged reskin page is a fix round (§ The fix budget).
 2. **Push the branch, force Code Sync** and poll until an edited block file is served
-   (`../../deploy/da-deploy-protocol.md` § Deploy, step 0).
+   (`../../deploy/da-deploy-protocol.md` § Deploy, step 0). The push and step 3's DA write are externally visible:
+   confirm each with the user first, naming the repo, the branch and the paths.
 3. **Localize the links, then write the documents to DA and preview them, never publish.** A generator carries every
    captured href as the source URL; before every `deploy-batch` (and after any regeneration of a page), run
    `node stardust/scripts/deploy/localize-links.mjs --source-host <source host> --content content --prefix /<ns>`
@@ -133,14 +133,19 @@ Applied entries are reported (a "Declared deltas" section, a `deltas applied:` l
 
 ```json
 { "regime": "preview", "url": "<preview url>", "content": "PASS", "tokens": "PASS", "parity": "FAIL 1/8",
-  "sanity": { "verdict": "PASS", "hard": true }, "inherited": "PASS", "chrome": { "verdict": "PASS", "hard": true }, "coverage": "PASS",
-  "figma": { "regime": "preview" },
+  "sanity": { "verdict": "PASS", "hard": true }, "inherited": "PASS", "chrome": { "verdict": "PASS", "hard": true, "navDepth": "PASS" },
+  "coverage": "PASS", "figma": { "regime": "preview" },
   "codeStamp": "<16 hex>", "invocation": "deployed-gate.mjs all --page <slug> …" }
 ```
 
+`chrome.navDepth` is `PASS`, `FAIL source N nav groups, delivered M[, K open at load]` (also counted in `parity`),
+`n/a: <why>` (no source nav groups, header or content model), `ERROR (exit 124): …` or `not run: …`.
+
 `codeStamp` hashes the project's `blocks/`, `styles/`, `scripts/` and `head.html` as the run starts. Before handoff,
 `deployed-gate stamp --page <slug>` prints `current`, or `stale: summary <a>, now <b>` (exit 1): a block or CSS change
-after review invalidates the evidence, so re-run the leg (step 6).
+after review invalidates the evidence, so re-run the leg (step 6). In a rollout, C-final's applied foundation queue
+stales every archetype: re-run `all` on each before `gate-all`. Under the freeze, `all` queues a tokens or header /
+footer / nav-depth FAIL in `foundation-requests.md` itself: never a residual the agent accepts.
 
 The test hook `DEPLOY_VERIFY_ORIGIN` is recorded as `originOverride: { env, origin }` in `preview.json`, `summary.json` and
 the fragment.
@@ -152,7 +157,10 @@ Step 7's results go beside the fragment, in `pages.<slug>.gates.step10`, written
 A check not run is `unresolved: <why>` (any of the three): the verdict is NOT-RUN and the command adds a
 `residuals[]` entry on `step10` (`needs-owner`, `source: "step10"`), which a later `step10` with nothing unresolved
 removes. `verdict` is FAIL on an eyeball `fail`, a CLS ≥ 0.1 or a header `fail`, else NOT-RUN on an unresolved check,
-else PASS; like any gate it blocks the predicate unless PASS or covered by an accepted residual. `record` keeps an
+else PASS; like any gate it blocks the predicate unless PASS or covered by a residual accepted `--by user`. An agent
+(any `--by` but `user`, or none in a hands-off run) cannot pass `--header` (`pass` or `n/a`) unless `gates.deployed`
+shows the chrome measured and PASS; a header it could not check is `unresolved: <why>`, left for the user. Each call counts `attempts`; a hands-off
+run that still fails after the second may record a `step10` residual `--verdict fallback` (gates.md § Fallback ladder). `record` keeps an
 existing `gates.step10` (it is entered, never read from a report).
 
 A value is `PASS`, `PASS (n/a: <checks>)` (passed, those checks not measured; the reasons are in `summary.json`'s
@@ -169,7 +177,7 @@ records `needs-owner`).
 
 ## The fix budget
 
-One reconcile round per family on the preview: content (`content`, `inherited`), design (`tokens`, `parity`,
+Two reconcile rounds per family on the preview: content (`content`, `inherited`), design (`tokens`, `parity`,
 `sanity`, `chrome`), Figma fidelity. A round costs a push, a Code Sync, a re-preview and a propagation poll, so a fix re-runs
 only what it can move; what still fails afterwards is logged as a residual.
 
@@ -190,10 +198,12 @@ verdict (exit 124, or an instrument that did not run) does not count: re-run onc
 
 ## Defaults
 
+- **Base CSS.** `node stardust/scripts/reskin/foundation-css.mjs` writes the rules `tokens` asserts from the sheet into
+  `styles/styles.css` (one marked block, last); fix the sheet and re-run it, never the rules by hand.
 - **Fonts.** A Figma donor supplies no font files, so nothing is metric-matched: `<brand>-fallback` is the token's
-  second family at `size-adjust: 100%`, unless the user supplies files (`deploy`'s own rule). `tokens` asserts every
-  `:root` token verbatim, so `--body-font-family` / `--heading-font-family` stay the token string and the rendered stack
-  (`"<Brand>", "<brand>-fallback", <generic>`) goes in its own property, e.g. `--font-stack`. "Font not served" is a
+  second family at `size-adjust: 100%`, unless the user supplies files (`deploy`'s own rule). `tokens` compares a
+  `--*family*` token on its first family, so `--body-font-family` may carry the rendered stack
+  (`"<Brand>", "<brand>-fallback", <generic>`). "Font not served" is a
   declared difference, never a failure, and never a silent pass: `tokens` compares the first family and prints an
   `ADVISORY tokens font.unserved` line when the preview renders it from a fallback, the Figma ramp makes it `UNSERVED`
   and the pixel check records `served: false`; each is a `font.unserved` residual (`gates.md` § Unserved donor font).

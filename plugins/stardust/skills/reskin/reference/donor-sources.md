@@ -19,8 +19,8 @@ $stardust extract <content-url> --all --design-source <donor-url>
 This crawls the whole content site (`--all`: the migration inventory,
 never capped — `../SKILL.md` § Phase 1), captures the donor to
 `stardust/canon-source/` (pages, assets,
-screenshots, `_brand-extraction.json`, `_crawl-log.json`, descriptive
-`DESIGN.md`/`DESIGN.json`) and stamps `state.json.designSource`.
+screenshots, `_brand-extraction.json`, `_crawl-log.json`, the descriptive
+`design/` folder) and stamps `state.json.designSource`.
 Everything in extract applies unchanged — bot-management fallback,
 consent dismissal, vision verification. The donor keeps the default
 5-page cap: widen it when the donor's module vocabulary looks thin —
@@ -33,7 +33,7 @@ Which artifacts exist depends on how the donor was captured, and the
 token curation follows from that — **both paths are first-class**,
 not improvisations:
 
-- **Full `--design-source` run** (above): `canon-source/DESIGN.json`
+- **Full `--design-source` run** (above): `canon-source/design/`
   + `_brand-extraction.json` exist and `state.json.designSource` is
   stamped. Curate `donor-tokens.json` from them, **topped up** with
   bounded direct sampling (below) for the computed-style strings the
@@ -42,9 +42,9 @@ not improvisations:
   `crawl.mjs --max 1`-class, or any capture that skipped the full
   extract synthesis): this produces **only** `pages/*.json` (+ the
   `pages/*.html` rendered-DOM sidecar) + a screenshot + `_crawl-log.json`. There is **no
-  `canon-source/DESIGN.json`, no `_brand-extraction.json`, and no
-  `state.json.designSource` stamp** — the "curate from DESIGN.json"
-  instruction has nothing to read. On this path, `donor-tokens.json`
+  `canon-source/design/`, no `_brand-extraction.json`, and no
+  `state.json.designSource` stamp** — the "curate from the donor's
+  tokens" instruction has nothing to read. On this path, `donor-tokens.json`
   is authored **entirely from raw computed-style sampling** of the
   donor page (§ Bounded direct sampling) — the parallel of replica's
   bounded entry. Record in `curatedFrom` that the source is direct
@@ -174,6 +174,15 @@ API: no browser, no crawl, no MCP server. The token is `FIGMA_TOKEN`
    never stop; a frame Figma cannot render is recorded as not
    renderable. `--list` prints every page's top-level nodes;
    `--frames <id,…>` narrows; `--max-frames <n>` caps and lists the cut.
+   **Scope a large file before capturing it.** When `--list` shows
+   many pages, pass `--frames` with the frames that carry the design
+   system or a page design (variables, text and colour styles,
+   component sets, full-width page frames), judged by content, not page
+   name. When the file holds several brands or font families, keep the
+   one the page designs use. Record the cut in the handoff. Run the
+   whole ingest (`capture`, rules, `curate`, `stamp`) in one subagent
+   that returns only the artifact paths, the frame list and warnings;
+   the main context never reads the raw capture.
    Changing the selection of an existing capture needs `--refresh`, a
    second full nodes fetch. Read the source page's module markers
    (`data-component` names) when mapping its sections onto the captured
@@ -194,10 +203,15 @@ API: no browser, no crawl, no MCP server. The token is `FIGMA_TOKEN`
    M-numbers is renumbered, its own code kept in the `name`) and the DESIGN
    prose.
 4. `figma-donor.mjs curate` — deterministic: `donor-tokens.json`,
-   `donor-modules.md`, `canon-source/DESIGN.{md,json}` and
-   `_brand-extraction.json`. Re-run after any rules change.
+   `donor-modules.md`, `canon-source/design/` (tokens, generated front
+   matter, the DESIGN prose) and `_brand-extraction.json`. Re-run after any rules change.
 5. `figma-donor.mjs stamp` — `state.json.designSource`, nothing else.
-6. After Phase 4, `figma-gate.mjs` checks the page against this capture
+6. After Phase 3's first mapping pass, `figma-donor.mjs templates` —
+   offline: binds each page type to the page template it fits
+   (`canon-source/templates.json`, detected from the whole file, scored
+   on the modules `reskin/mapping.json` maps it to) →
+   `reskin/template-binding.json`. Rules: `reference/templates.md`.
+7. After Phase 4, `figma-gate.mjs` checks the page against this capture
    (`reference/gates.md` § (d)); it reads `.work/reskin/figma/`, so
    keep it, and the rules' `weightMap` and `familyEquivalence` apply to
    the Figma side of its type ramp.
@@ -215,8 +229,8 @@ for each one neither mapped nor marked absent and lists them in
 
 | Figma source | Maps to | Canon-source artifact |
 |---|---|---|
-| Fills and strokes (keyed by style name, else by value; `variables/local` is cached when the plan allows but not used yet) | palette roles | `foundation/colors.json` → `_brand-extraction.json#palette`, `DESIGN.json` colors |
-| Text styles on TEXT nodes | type ramp (families, sizes, weights, line-heights) | `foundation/typography.json` → `_brand-extraction.json#type`, `DESIGN.json` typography |
+| Fills and strokes (keyed by style name, else by value; `variables/local` is cached when the plan allows but not used yet) | palette roles | `foundation/colors.json` → `_brand-extraction.json#palette`, `design/tokens` colours |
+| Text styles on TEXT nodes | type ramp (families, sizes, weights, line-heights) | `foundation/typography.json` → `_brand-extraction.json#type`, `design/tokens` typography |
 | Effects, corner radii | motifs (shadows, radii) | `foundation/{effects,radii}.json` → `_brand-extraction.json#motifs` |
 | Frame renders (per top-level frame) | vision references | `canon-source/assets/screenshots/<frame-slug>.png` + `index.json` — the module evidence and the side-by-side eyeball surface |
 | Frames, sections, components / sets | section-level module candidates | `module-candidates.json` → rows in `donor-modules.md` |
@@ -233,7 +247,7 @@ strings. Flags, schemas and exit codes: `figma-donor.mjs --help`.
 `type.family` is the bare Figma family name; map it with a
 `familyEquivalence` normalization to the exact stack the renderer will
 emit (the probe compares the whole string). A design that must not reach
-git: pass `--confidential` to `capture` (sticky: `curate` and `stamp`
+git: pass `--confidential` to `capture` (sticky: `curate`, `templates` and `stamp`
 inherit it; every output and cache path must be git-ignored and
 untracked, else nothing is written; the stamp redacts the URL). Color
 names come from styles or `design.colorNames` in the
@@ -261,7 +275,7 @@ on.
 
 `stardust/reskin/donor-tokens.json`, curated by the agent in Phase 1
 (or by `figma-donor.mjs curate` from the rules for a Figma donor)
-from `canon-source/DESIGN.json` + `_brand-extraction.json` + raw
+from `canon-source/design/tokens/` + `_brand-extraction.json` + raw
 computed styles — or, on the bounded-donor path, from raw
 computed-style sampling alone (§ Two first-class token-sourcing
 paths). Every value is a **computed-style string** the

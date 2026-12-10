@@ -9,6 +9,15 @@ permissions:
   issues: write
   pull-requests: write
 
+# One run at a time: a run releases from main and pushes to it, so two at once refuse each
+# other's pushes. A new push waits until the run in progress has finished; that one is never
+# cancelled. Of the pushes that wait, GitHub keeps only the newest and cancels the others.
+# Their releases are not lost: each run also releases what has changed since a skill's or a
+# plugin's last release tag (changed.mjs --unreleased), not only what its own push changed.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -21,7 +30,7 @@ jobs:
           # Use a token with push access so commits from semantic-release trigger CI
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 26
           cache: npm
@@ -38,7 +47,8 @@ jobs:
       # refuses the push (a ruleset, a branch protection), the step fails and says so, and
       # nothing is released. If main has moved on to a newer push meanwhile, the step sets
       # `behind`: the run for that push rebuilds, and this one releases nothing, because
-      # semantic-release does not release from a branch that is behind its remote.
+      # semantic-release does not release from a branch that is behind its remote. The run
+      # for that push releases what this one would have (--unreleased below).
       - name: Rebuild the plugin manifests from each plugin.json, and push them
         id: rebuild
         env:
@@ -47,6 +57,8 @@ jobs:
 
       - uses: tesslio/setup-tessl@25ec223fc0da33b41b8044ff5ab2b85235f4f91e # v2
         with:
+          # renovate: datasource=npm depName=@tessl/cli
+          version: '0.126.0'
           token: ${{ secrets.TESSL_TOKEN }}
 
       - name: Detect changed skills
@@ -57,8 +69,10 @@ jobs:
           AFTER: ${{ github.sha }}
         run: |
           # the skills this push changed, and the web CLI; a range git can't resolve
-          # (a force push) falls back to the working tree against HEAD
-          node scripts/changed.mjs release "$BEFORE..$AFTER" --fallback HEAD > "$RUNNER_TEMP/release-dirs.txt"
+          # (a force push) falls back to the working tree against HEAD. --unreleased adds
+          # what has a commit since its last release tag: what an earlier run left
+          # unreleased, because it failed, was behind, or was cancelled while it waited.
+          node scripts/changed.mjs release "$BEFORE..$AFTER" --fallback HEAD --unreleased > "$RUNNER_TEMP/release-dirs.txt"
           if [ -s "$RUNNER_TEMP/release-dirs.txt" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "Changed skills:"
@@ -86,7 +100,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: |
-          node scripts/changed.mjs plugins "$BEFORE..$AFTER" --fallback HEAD > "$RUNNER_TEMP/plugin-dirs.txt"
+          node scripts/changed.mjs plugins "$BEFORE..$AFTER" --fallback HEAD --unreleased > "$RUNNER_TEMP/plugin-dirs.txt"
           if [ -s "$RUNNER_TEMP/plugin-dirs.txt" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
             echo "Changed plugins:"

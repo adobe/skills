@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildBoxes } from '../figma-gate/boxes.mjs';
+import { buildBoxes, findBox } from '../figma-gate/boxes.mjs';
 import { expected, inColumn, judge, observed, runGeometry } from '../figma-gate/geometry.mjs';
 import { prepare } from '../figma-gate/prepare.mjs';
 import { stampsOf } from '../figma-gate/stamp.mjs';
@@ -87,6 +87,17 @@ await check('observed: observed items are looked up by the scoped selector: :sco
   assert.deepEqual(observed([{ id: 'b', selector: '.nope, .card', measure: 'left' }], rows, S), [{ id: 'b', value: 120 }]);
   assert.deepEqual(observed([{ id: 'c', selector: ':is(.card, .feature)', measure: 'height' }], rows, S), [{ id: 'c', value: 56 }], 'a comma inside :is() is not a branch');
   assert.match(observed([{ id: 'd', selector: ':scope > .gone', measure: 'width' }], rows, S)[0].why, /^:scope > \.gone matched nothing in the section/);
+});
+
+await check('observed: an entry on an image node must pick media or an element with its own background-image, not a wrapper', () => {
+  const at = (extra) => [items[0], { sel: `${S} .hero`, x: 0, y: 640, w: 1440, h: 400, ...extra }];
+  const entry = { id: 'i', selector: '.hero', measure: 'width', image: true };
+  const wrapper = observed([entry], at({ tag: 'div', bgi: false }), S)[0];
+  assert.equal(wrapper.value, null);
+  assert.equal(wrapper.why, '.hero picked <div>, which shows no image: measure an image node on its img, picture, video, svg or canvas, or on the element whose background-image it is');
+  assert.equal(observed([entry], at({ tag: 'div', bgi: true }), S)[0].value, 1440, 'a background-image box');
+  assert.equal(observed([entry], at({ tag: 'img', bgi: false }), S)[0].value, 1440);
+  assert.equal(observed([{ ...entry, image: false }], at({ tag: 'div', bgi: false }), S)[0].value, 1440, 'other nodes take any element');
 });
 
 let playwrightOk = false;
@@ -170,6 +181,18 @@ if (playwrightOk) {
     assert.equal(g1.status, 'FAIL');
     assert.equal(g1.detail, 'unmeasurable: .nope, .card matched nothing in the section');
     assert.deepEqual(r.results.filter((x) => x.status !== 'PASS').map((x) => `${x.slot} ${x.id}`), ['s01 g1']);
+  });
+
+  await check('an entry on an IMAGE-filled node is unmeasurable on a plain wrapper and measured once the element paints its own background-image', async () => {
+    const p = project('image');
+    const ready = await prepare({ dir: p.dir, slug: p.slug, url: urlOf(p) });
+    findBox(ready.boxes.roots['1:7'].box, 'I1:7;5:7').fillKind = 'IMAGE';
+    const measure = () => runGeometry({ target: ready.target, join: ready.join, checks: ready.checks, boxes: ready.boxes, tokens: ready.tokens, out: ready.out }).then((r) => r.results.find((x) => x.slot === 's02' && x.id === 'g1'));
+    const wrapper = await measure();
+    assert.equal(wrapper.status, 'FAIL');
+    assert.match(wrapper.detail, /^unmeasurable: \.card picked <div>, which shows no image/);
+    writeFileSync(p.page, readFileSync(p.page, 'utf8').replace('</style>', '.card { background-image: linear-gradient(#fff, #fff); }\n</style>'));
+    assert.equal((await measure()).status, 'PASS');
   });
 
   await check('a token entry measured at another width opens the page at that width', async () => {

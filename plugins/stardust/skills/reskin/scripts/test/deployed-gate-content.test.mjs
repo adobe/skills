@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // skills/reskin/scripts/test/deployed-gate-content.test.mjs — A1 of the deployed leg, `deployed-gate content`: the
-// preview against the live source, through dom-equality and slot-coverage. runContent first against a stub `run`
+// preview against the live source, through dom-equality, slot-coverage and page-sanity. runContent first against a stub `run`
 // (the argv and environment each gate is started with, the verdict from the exits, the unused deltas, the exit
 // mapping), then the CLI against stub gates in the project-copy layout, then the CLI with the real gates against
 // the fake preview and the fake source of fixtures/deployed/. The stub checks run anywhere; the browser checks
@@ -66,8 +66,8 @@ const deltasPath = (root) => join(dirOf(root), 'reskin', 'deltas', 'home.json');
 const content = (root, extra = [], opts = {}) => run(['content', '--page', 'home', ...extra], { cwd: root, ...opts });
 
 // A `run` for runContent: records what each gate is started with, writes the report it is asked for (unless
-// `report` is false) and answers with the next exit, stdout and stderr.
-const stubRun = ({ exits = [0, 0], stdout = ['', ''], stderr = ['', ''], report = true, throws = null } = {}) => {
+// `report` is false) and answers with the next exit (0 past the list), stdout and stderr.
+const stubRun = ({ exits = [0, 0, 0], stdout = [], stderr = [], report = true, throws = null } = {}) => {
   const calls = [];
   const stub = async (command, args, options) => {
     const i = calls.length;
@@ -75,7 +75,7 @@ const stubRun = ({ exits = [0, 0], stdout = ['', ''], stderr = ['', ''], report 
     if (throws) throw throws;
     const path = args[args.indexOf('--report') + 1];
     if (report) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, '# stub report\n'); }
-    return { status: exits[i], signal: null, stdout: stdout[i] ?? '', stderr: stderr[i] ?? '' };
+    return { status: exits[i] ?? 0, signal: null, stdout: stdout[i] ?? '', stderr: stderr[i] ?? '' };
   };
   return { run: stub, calls };
 };
@@ -84,12 +84,12 @@ const go = (root, opts = {}) => runContent({ dir: dirOf(root), slug: 'home', pre
 
 // ---- runContent against a stub `run` ----------------------------------------------------------------------------
 
-await check('runContent starts dom-equality, then slot-coverage, beside the CLI with the brief\'s flags', async () => {
+await check('runContent starts dom-equality, then slot-coverage, then page-sanity, beside the CLI with the brief\'s flags', async () => {
   const root = project('stub-args', { normalize: true });
   const preview = previewOf(root);
   const { run: stub, calls } = stubRun();
   const r = await go(root, { run: stub });
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
   const out = outOf(root);
   // a namespaced preview: both gates read the delta file with links.localize.prefix "/<ns>" (deploy localizes there)
   const effective = join(out, 'deltas-effective.json');
@@ -100,10 +100,13 @@ await check('runContent starts dom-equality, then slot-coverage, beside the CLI 
   const eff = JSON.parse(readFileSync(effective, 'utf8'));
   assert.equal(eff.links.localize.prefix, `/${preview.namespace}`);
   assert.deepEqual({ ...eff, links: { localize: { sourceHost: eff.links.localize.sourceHost } } }, JSON.parse(readFileSync(deltasPath(root), 'utf8')), 'the declared file otherwise as written');
+  assert.deepEqual(calls[2].args, [join(SCRIPTS, 'page-sanity.mjs'), '--source', `${SOURCE}/`, '--source-scope', 'main', '--normalize', join(dirOf(root), 'reskin', 'normalize', 'home.mjs'),
+    '--rendered', preview.url, '--rendered-scope', 'main', '--widths', '1440', '--checks', 'tables,footnotes,split,accordion', '--wait-eds', '--report', join(out, 'content-page-sanity.md')]);
   for (const c of calls) assert.equal(c.command, process.execPath);
-  assert.deepEqual(Object.keys(r).filter((k) => !['gates'].includes(k)), ['verdict', 'domEquality', 'slotCoverage', 'unusedDeltas']);
+  assert.deepEqual(Object.keys(r).filter((k) => !['gates'].includes(k)), ['verdict', 'domEquality', 'slotCoverage', 'pageSanity', 'unusedDeltas']);
   assert.deepEqual(r.domEquality, { exit: 0, report: join(out, 'content-dom-equality.md') });
   assert.deepEqual(r.slotCoverage, { exit: 0, report: join(out, 'content-slot-coverage.md') });
+  assert.deepEqual(r.pageSanity, { exit: 0, report: join(out, 'content-page-sanity.md') });
 });
 
 await check('runContent without a ledger or a delta file passes neither: no --normalize, no --deltas', async () => {
@@ -147,9 +150,10 @@ await check('the source scope is the model\'s _provenance.scope verbatim, and th
   assert.equal(arg('--rendered-scope'), 'main');
 });
 
-await check('the verdict follows the exits: both 0 is PASS; both 0 with an ADVISORY line from either gate is ADVISORY; an exit 1 from either is FAIL, advisory or not; both gates always run', async () => {
+await check('the verdict follows the exits: all 0 is PASS; all 0 with an ADVISORY line from a gate is ADVISORY; an exit 1 from any is FAIL, advisory or not; every gate always runs', async () => {
   const root = project('stub-verdict');
-  const verdict = async (opts) => { const { run: stub, calls } = stubRun(opts); const r = await go(root, { run: stub }); assert.equal(calls.length, 2, 'both gates ran'); return r; };
+  const verdict = async (opts) => { const { run: stub, calls } = stubRun(opts); const r = await go(root, { run: stub }); assert.equal(calls.length, 3, 'every gate ran'); return r; };
+  const exitsOf = (x) => [x.domEquality.exit, x.slotCoverage.exit, x.pageSanity.exit];
   const pass = await verdict({});
   assert.equal(pass.verdict, 'PASS');
   assert.deepEqual(pass.unusedDeltas, []);
@@ -157,21 +161,32 @@ await check('the verdict follows the exits: both 0 is PASS; both 0 with an ADVIS
 
   const first = await verdict({ stdout: [ADVISORY_LINE, ''] });
   assert.equal(first.verdict, 'ADVISORY');
-  assert.deepEqual(first.gates.map((g) => g.advisory), [true, false]);
+  assert.deepEqual(first.gates.map((g) => g.advisory), [true, false, false]);
   const second = await verdict({ stdout: ['', '[slot-coverage] ADVISORY (deltas.blocking false): 2 failed check(s) reported, not enforced — exit 0\n'] });
   assert.equal(second.verdict, 'ADVISORY');
-  assert.deepEqual(second.gates.map((g) => g.advisory), [false, true]);
-  assert.deepEqual(recordOf(root), { verdict: 'ADVISORY', domEquality: { exit: 0, report: second.domEquality.report }, slotCoverage: { exit: 0, report: second.slotCoverage.report }, unusedDeltas: [] });
+  assert.deepEqual(second.gates.map((g) => g.advisory), [false, true, false]);
+  assert.deepEqual(recordOf(root), { verdict: 'ADVISORY', domEquality: { exit: 0, report: second.domEquality.report }, slotCoverage: { exit: 0, report: second.slotCoverage.report }, pageSanity: { exit: 0, report: second.pageSanity.report }, unusedDeltas: [] });
 
-  for (const exits of [[1, 0], [0, 1], [1, 1]]) {
+  for (const exits of [[1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1]]) {
     const failing = await verdict({ exits, stdout: [ADVISORY_LINE, ''] });
     assert.equal(failing.verdict, 'FAIL', exits.join());
-    assert.deepEqual([failing.domEquality.exit, failing.slotCoverage.exit], exits);
+    assert.deepEqual(exitsOf(failing), exits);
     assert.deepEqual(recordOf(root).verdict, 'FAIL');
-    assert.deepEqual([recordOf(root).domEquality.exit, recordOf(root).slotCoverage.exit], exits);
+    assert.deepEqual(exitsOf(recordOf(root)), exits);
   }
   const noAdvisory = await verdict({ exits: [1, 0], stdout: [ADVISORY_LINE, ''] });
-  assert.deepEqual(noAdvisory.gates.map((g) => g.advisory), [false, false], 'an advisory line from a gate that exited 1 is not an advisory');
+  assert.deepEqual(noAdvisory.gates.map((g) => g.advisory), [false, false, false], 'an advisory line from a gate that exited 1 is not an advisory');
+});
+
+await check('page-sanity\'s findings are its verdict line and the findings under it, never its advisories or "+N more"', async () => {
+  const root = project('stub-sanity-lines');
+  const { run: stub } = stubRun({
+    exits: [0, 0, 1],
+    stdout: ['', '', 'page-sanity FAIL 2 checks: tables 1, split 1\n  tables: source 5, rendered 0\n  split: "Heart failure is a chronic disease" over 2 blocks in main\n  +3 more\n  advisory: text over image: "Hero" in main\n'],
+  });
+  const r = await go(root, { run: stub });
+  assert.equal(r.verdict, 'FAIL');
+  assert.deepEqual(r.gates[2].lines, ['page-sanity FAIL 2 checks: tables 1, split 1', '  tables: source 5, rendered 0', '  split: "Heart failure is a chronic disease" over 2 blocks in main']);
 });
 
 await check('unusedDeltas is the union of the ids the gates warned of, in the order met, each once: an allow id (even one holding ": ") and a metadata.ignore key', async () => {
@@ -193,7 +208,7 @@ await check('unusedDeltas is the union of the ids the gates warned of, in the or
 await check('runContent exit mapping: a gate exit 2 is a UsageError and stops there; exit 3 from either is code 3; any other exit, a missing report or a gate that cannot start is code 124; nothing stale is left', async () => {
   const root = project('stub-exits');
   const out = outOf(root);
-  const FILES = ['content.json', 'content-dom-equality.md', 'content-slot-coverage.md'];
+  const FILES = ['content.json', 'content-dom-equality.md', 'content-slot-coverage.md', 'content-page-sanity.md'];
   const leave = () => { for (const f of FILES) writeFileSync(join(out, f), 'STALE\n'); };
   const call = (opts) => { leave(); const stub = stubRun(opts); return attempt(() => go(root, { run: stub.run })).then((r) => ({ ...r, calls: stub.calls })); };
   // No record, and no report left from an earlier run (a gate that ran this time wrote its own).
@@ -212,6 +227,9 @@ await check('runContent exit mapping: a gate exit 2 is a UsageError and stops th
 
   const second = await call({ exits: [0, 2], stderr: ['', '[slot-coverage] refused\n'] });
   assert.ok(second.error instanceof UsageError, String(second.error));
+  staleGone();
+  const third = await call({ exits: [0, 0, 2], stderr: ['', '', '[page-sanity] scope missing among: main\n'] });
+  assert.ok(third.error instanceof UsageError && /scope missing/.test(third.error.message), String(third.error));
   staleGone();
 
   for (const [name, opts] of [['dom-equality', { exits: [3, 0] }], ['slot-coverage', { exits: [1, 3] }]]) {
@@ -260,7 +278,7 @@ await check('--help documents content beside preview and tokens; the usage error
   const r = await run(['--help'], { cwd: dir, script: join(dir, 'deployed-gate.mjs') });
   assert.equal(r.status, 0, r.all);
   assert.match(r.stdout, /deployed-gate\.mjs content --page <slug> \[--dir stardust\]/);
-  for (const re of [/dom-equality/, /slot-coverage/, /reskin\/content-model\/<slug>\/content-model\.json/, /reskin\/deltas\/<slug>\.json/, /reskin\/normalize\/<slug>\.mjs/, /"blocking": false/, /ADVISORY content:/, /FAIL content:/, /PASS content/, /WARNING unused delta/, /content\.json/, /not run: skipped/]) assert.match(r.stdout, re);
+  for (const re of [/dom-equality/, /slot-coverage/, /page-sanity/, /--checks tables,footnotes,split,accordion/, /content-page-sanity\.md/, /reskin\/content-model\/<slug>\/content-model\.json/, /reskin\/deltas\/<slug>\.json/, /reskin\/normalize\/<slug>\.mjs/, /"blocking": false/, /ADVISORY content:/, /FAIL content:/, /PASS content/, /WARNING unused delta/, /content\.json/, /not run: skipped/]) assert.match(r.stdout, re);
   assert.deepEqual(readdirSync(dir), ['deployed-gate.mjs'], 'wrote nothing');
 
   const root = project('content-usage', { preview: false });
@@ -332,8 +350,8 @@ process.exit(${exit});
 `);
     return () => readJson(seen);
   };
-  const gates = (dom, slot) => {
-    const seen = [stubGate('dom-equality', dom), stubGate('slot-coverage', slot)];
+  const gates = (dom, slot, sanity) => {
+    const seen = [stubGate('dom-equality', dom), stubGate('slot-coverage', slot), stubGate('page-sanity', sanity)];
     return run(['content', '--page', 'home'], { cwd: project('copy-proj'), script: join(copy, 'reskin', 'deployed-gate.mjs') }).then((r) => ({ ...r, seen }));
   };
 
@@ -346,13 +364,16 @@ process.exit(${exit});
   assert.equal(crash.status, 124, crash.all);
   assert.match(crash.stderr, /dom-equality did not give a verdict \(exit 9\): crashed/);
 
-  const fail = await gates({ exit: 1, stderr: '[dom-equality] FAIL — report: x\n  text diverges @12: src="a" rnd="b"\n' }, { exit: 1, stdout: `[slot-coverage] FAIL — 17/18 checks — report: y\n  FAIL slot-coverage: s02 text present — missing\n  WARNING unused delta T2: "zzz" matched nothing (why)\n` });
+  const fail = await gates({ exit: 1, stderr: '[dom-equality] FAIL — report: x\n  text diverges @12: src="a" rnd="b"\n' }, { exit: 1, stdout: `[slot-coverage] FAIL — 17/18 checks — report: y\n  FAIL slot-coverage: s02 text present — missing\n  WARNING unused delta T2: "zzz" matched nothing (why)\n` },
+    { exit: 1, stdout: 'page-sanity FAIL 1 check: accordion 1\n  accordion: source 5 items open and close, rendered 0\n  advisory: text over image: "Hero" in main\n' });
   assert.equal(fail.status, 1, fail.all);
   const lines = fail.stdout.split('\n');
   assert.equal(lines[0], `FAIL content: dom-equality — report ${join('stardust', '.work', 'reskin', 'gates', 'home', 'deployed', 'content-dom-equality.md')}`);
   assert.ok(lines.includes('  text diverges @12: src="a" rnd="b"'), fail.stdout);
   assert.ok(lines.some((l) => /^FAIL content: slot-coverage — report .*content-slot-coverage\.md$/.test(l)), fail.stdout);
   assert.ok(lines.includes('  FAIL slot-coverage: s02 text present — missing'), fail.stdout);
+  assert.ok(lines.some((l) => /^FAIL content: page-sanity — report .*content-page-sanity\.md$/.test(l)), fail.stdout);
+  assert.ok(lines.includes('  accordion: source 5 items open and close, rendered 0') && !/advisory: text over image/.test(fail.stdout), fail.stdout);
   assert.ok(lines.includes('WARNING unused delta T2'), fail.stdout);
 
   const advisory = await gates({ stdout: ADVISORY_LINE, stderr: '[dom-equality] FAIL — report: x\n' });
@@ -402,13 +423,14 @@ if (playwrightOk) {
     const done = Object.fromEntries(await Promise.all(Object.entries(runs).map(async ([k, p]) => [k, await p])));
     const root = (name) => join(scratch, name);
 
-    await check('the fixture delta file passes on the fake preview: PASS content, exit 0, no unused delta; content.json holds the verdict, both exits and reports, unusedDeltas []; the reports declare T1 applied', () => {
+    await check('the fixture delta file passes on the fake preview: PASS content, exit 0, no unused delta; content.json holds the verdict, every exit and report, unusedDeltas []; the reports declare T1 applied', () => {
       const r = done.pass;
       assert.equal(r.status, 0, r.all);
       assert.equal(r.stdout.trim(), 'PASS content');
       const rec = recordOf(root('cli-pass'));
-      assert.deepEqual(rec, { verdict: 'PASS', domEquality: { exit: 0, report: rec.domEquality.report }, slotCoverage: { exit: 0, report: rec.slotCoverage.report }, unusedDeltas: [] });
-      assert.deepEqual(Object.keys(rec), ['verdict', 'domEquality', 'slotCoverage', 'unusedDeltas']);
+      assert.deepEqual(rec, { verdict: 'PASS', domEquality: { exit: 0, report: rec.domEquality.report }, slotCoverage: { exit: 0, report: rec.slotCoverage.report }, pageSanity: { exit: 0, report: rec.pageSanity.report }, unusedDeltas: [] });
+      assert.deepEqual(Object.keys(rec), ['verdict', 'domEquality', 'slotCoverage', 'pageSanity', 'unusedDeltas']);
+      assert.match(readFileSync(join(root('cli-pass'), rec.pageSanity.report), 'utf8'), /\*\*Overall: PASS\*\*/);
       for (const [file, name] of [[rec.domEquality.report, 'content-dom-equality.md'], [rec.slotCoverage.report, 'content-slot-coverage.md']]) {
         assert.equal(file, join('stardust', '.work', 'reskin', 'gates', 'home', 'deployed', name));
         const md = readFileSync(join(root('cli-pass'), file), 'utf8');

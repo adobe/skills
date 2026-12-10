@@ -2,7 +2,7 @@
 /**
  * skills/replica/scripts/breakpoint-lint.mjs — the delivered CSS is mobile-first (deploy rule 162:
  * no `@media` upper bound), and every layout switch sits on a target breakpoint when one is set
- * (replica `--target-breakpoints`, persisted in DESIGN.json `extensions.breakpoints.target`).
+ * (replica `--target-breakpoints`, persisted as `target` in stardust/replica/sizing.json).
  *
  * Why: blocks reused from a boilerplate or library carry its steps while blocks recreated from
  * the source copy the source's, because the gate rewards matching them — a recorded run ended
@@ -10,7 +10,7 @@
  * reintroduce source values unless something fails on them.
  *
  * Usage:
- *   node stardust/scripts/replica/breakpoint-lint.mjs [--root <dir>] [--design <DESIGN.json>]
+ *   node stardust/scripts/replica/breakpoint-lint.mjs [--root <dir>] [--sizing <file>]
  *        [--target 600,900,1200] [--dirs blocks,templates,styles,scripts]
  *   node stardust/scripts/replica/breakpoint-lint.mjs --inventory <file|dir>…
  *
@@ -24,8 +24,8 @@
  *              <N> is the nearest target step (`…, the nearest target step to <M>px`) and the row is
  *              not listed again as off-target. `media="…"` attributes (art direction) and JS
  *              thresholds are not direction-checked.
- *            target (when set) — Target = --target, else `extensions.breakpoints.target` in
- *              --design (default ./DESIGN.json, the project root's). One line per off-target
+ *            target (when set) — Target = --target, else `target` in --sizing (default
+ *              ./stardust/replica/sizing.json; no file or no key = no target). One line per off-target
  *              switch: `<file>:<line>  <source text>  → switches at <N>px`.
  *            Then `breakpoint-lint: <a> desktop-first, <b> off-target in <f> files (…)`, exit 1;
  *            clean → `breakpoint-lint: clean — <k> switches in <f> files, all mobile-first[, all
@@ -62,6 +62,10 @@ import { fileURLToPath } from 'node:url';
 export const DEFAULT_DIRS = ['blocks', 'templates', 'styles', 'scripts'];
 const EXT = new Set(['.css', '.js', '.mjs', '.html']);
 const SELF = fileURLToPath(import.meta.url);
+// Where the target lives: the shared sizing model (lib/sizing.mjs), found in either layout like every consumer.
+const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!CONTRACTS) { console.error('breakpoint-lint: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(2); }
+const { SIZING_FILE } = await import(CONTRACTS.href);
 
 // Replace comment bodies with spaces (newlines kept, so offsets and line numbers survive).
 // Strings are skipped intact; `js` adds `//` line comments and template literals.
@@ -117,7 +121,7 @@ function negations(cond) {
     if (cond[i] === '(') depth += 1;
     else if (cond[i] === ')') depth -= 1;
     else if (i === cond.length || (cond[i] === ',' && depth === 0)) {
-      if (/^\s*not\s+(?!\()/i.test(cond.slice(start, i))) flip(start, i);
+      if (/^\s*not\s+(?![\s(])/i.test(cond.slice(start, i))) flip(start, i);
       start = i + 1;
     }
   }
@@ -238,11 +242,12 @@ function main(argv) {
     return 0;
   }
   const fail = (msg) => { console.error(`breakpoint-lint: ${msg}`); return 2; };
-  const opts = { root: '.', design: null, target: null, dirs: DEFAULT_DIRS.join(','), inventory: null };
+  const opts = { root: '.', sizing: null, target: null, dirs: DEFAULT_DIRS.join(','), inventory: null };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--inventory') { opts.inventory = argv.slice(i + 1); break; }
-    const key = { '--root': 'root', '--design': 'design', '--target': 'target', '--dirs': 'dirs' }[a];
+    if (a === '--design') return fail('--design is gone: the target moved out of DESIGN.json to stardust/replica/sizing.json — use --sizing <file>');
+    const key = { '--root': 'root', '--sizing': 'sizing', '--target': 'target', '--dirs': 'dirs' }[a];
     if (!key) return fail(`unknown argument ${a} (--help)`);
     const v = argv[i + 1];
     if (v === undefined || v.startsWith('--')) return fail(`${a} needs a value`);
@@ -261,11 +266,11 @@ function main(argv) {
       target = parseTarget(opts.target);
       if (!target) return fail(`--target must be positive integers, comma-separated (got ${opts.target})`);
     } else {
-      const design = resolve(opts.design || 'DESIGN.json');
-      const raw = existsSync(design) ? JSON.parse(readFileSync(design, 'utf8'))?.extensions?.breakpoints?.target : undefined;
+      const sizing = resolve(opts.sizing || SIZING_FILE);
+      const raw = existsSync(sizing) ? JSON.parse(readFileSync(sizing, 'utf8'))?.target : undefined;
       if (raw !== undefined && raw !== null) {
         target = parseTarget(raw);
-        if (!target) return fail(`${design} extensions.breakpoints.target is not a list of positive integers`);
+        if (!target) return fail(`${sizing} target is not a list of positive integers`);
       }
     }
     const entries = opts.dirs.split(',').map((d) => join(opts.root, d.trim()));

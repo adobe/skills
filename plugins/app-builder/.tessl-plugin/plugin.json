@@ -1,6 +1,6 @@
 {
   "name": "adobe/app-builder",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Development, customization, testing, and deployment skills for Adobe App Builder projects, including the Workfront UI-extension suite (skills/appbuilder-workfront).",
   "author": {
     "name": "Adobe"

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stardust/schema/reference-frontmatter/1",
+  "title": "design/components/<block>.md front matter",
+  "description": "The front matter of a block's reference document, in the CRD format (masofon/crd-format@a0772c7) with its keys verbatim. id equals the file stem and the contract's name.",
+  "type": "object",
+  "required": ["id", "version", "lifecycle"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
+    "format": { "type": "integer", "minimum": 1 },
+    "lifecycle": { "enum": ["requested", "backlog", "active", "interim", "built", "deprecated", "rejected"] },
+    "status": {
+      "type": "object",
+      "additionalProperties": { "enum": ["not_started", "in_progress", "complete", "done"] }
+    },
+    "figma": { "type": ["string", "null"] },
+    "storybook": { "type": ["string", "null"] },
+    "related_crds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dependency": { "type": ["array", "null"], "items": { "type": "string", "minLength": 1 } },
+        "precedent": { "type": ["array", "null"], "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "interim": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "location": { "type": ["string", "null"] },
+        "status": { "enum": ["live", "in-deprecation", null] },
+        "retire_by": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+      }
+    },
+    "last_updated": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+  }
+}

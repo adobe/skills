@@ -4,7 +4,7 @@
 // @media preludes only (never declarations or comments), JS media strings and innerWidth comparisons read, interpolated
 // features advisory, a CSS upper bound (also a lower bound under `not`) → desktop-first exit 1 with or without a target
 // (attributes and JS exempt), HTML comments blanked, off-target → exit 1 with file:line, a desktop-first row under a
-// target listed once with its rewrite on the nearest target step, DESIGN.json target read, --inventory distinct points,
+// target listed once with its rewrite on the nearest target step, sizing.json target read, --inventory distinct points,
 // --help that reads nothing, usage errors and a missing named file on exit 2.
 // Run: node plugins/stardust/skills/replica/scripts/test/breakpoint-lint.test.mjs   (well under 1 s)
 import assert from 'node:assert/strict';
@@ -83,6 +83,10 @@ check('`not` reverses the bound: query-level `not` its query, `not (…)` its gr
   assert.deepEqual(hits('@media not all and (max-width: 899px) {}'), [[900, 'min']]);
   assert.deepEqual(hits('@media (min-width: 600px) and (not (min-width: 900px)) {}'), [[600, 'min'], [900, 'max']]);
   assert.deepEqual(hits('@media not (width < 900px) {}'), [[900, 'min']]);
+  for (const gap of [' ', '  ', '\n', '\t', ' \n\t ']) {
+    assert.deepEqual(hits(`@media not${gap}(min-width: 900px) {}`), [[900, 'max']], JSON.stringify(gap));
+  }
+  assert.deepEqual(hits('@media not  all and (min-width: 900px) {}'), [[900, 'max']]);
   assert.deepEqual(hits('@media not print, (min-width: 600px) {}'), [[600, 'min']]);
   assert.deepEqual(hits('@media not all and (not (min-width: 600px)) {}'), [[600, 'min']]);
   assert.deepEqual(switchPoints('@media not all and (min-width: 900px) {}', 'css').filter(isDesktopFirst).map((h) => h.text), ['not min-width: 900px']);
@@ -170,12 +174,16 @@ check('a missing named file in --dirs → exit 2; a missing dir is skipped', () 
   assert.equal(run(proj, '--dirs', 'blocks,missing-dir').code, 0);
 });
 
-check('target read from DESIGN.json extensions.breakpoints.target; bad value → exit 2', () => {
-  write(proj, 'DESIGN.json', JSON.stringify({ extensions: { breakpoints: { containerMaxWidth: 1200, target: [600, 900, 1024, 1200] } } }));
+check('target read from stardust/replica/sizing.json target (the sizing model); no file = no target; bad value or the old --design → exit 2', () => {
+  write(proj, 'stardust/replica/sizing.json', JSON.stringify({ containerMaxWidth: '1200px', probeWidth: 2560, target: [600, 900, 1024, 1200] }));
   assert.equal(run(proj).code, 0);
   write(proj, 'DESIGN.json', JSON.stringify({ extensions: { breakpoints: { target: ['wide'] } } }));
+  assert.equal(run(proj).code, 0, 'DESIGN.json is no longer read');
+  write(proj, 'stardust/replica/sizing.json', JSON.stringify({ target: ['wide'] }));
   const r = run(proj);
-  assert.equal(r.code, 2); assert.match(r.err, /not a list of positive integers/);
+  assert.equal(r.code, 2); assert.match(r.err, /sizing\.json target is not a list of positive integers/);
+  const old = run(proj, '--design', 'DESIGN.json');
+  assert.equal(old.code, 2); assert.match(old.err, /--design is gone/);
 });
 
 check('--inventory lists distinct switch points with min/max split', () => {

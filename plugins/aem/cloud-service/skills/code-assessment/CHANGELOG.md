@@ -1,3 +1,17 @@
+## [1.2.1](https://github.com/adobe/skills/compare/code-assessment-v1.2.0...code-assessment-v1.2.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** resolve {code-assessment} relative to the migration skill ([#893](https://github.com/adobe/skills/issues/893)) ([18d2846](https://github.com/adobe/skills/commit/18d2846533ac71ab22e1de6d3372d6700ed1abdd)), closes [#497](https://github.com/adobe/skills/issues/497)
+
+# [1.2.0](https://github.com/adobe/skills/compare/code-assessment-v1.1.3...code-assessment-v1.2.0) (2026-12-04)
+
+
+### Features
+
+* **aem-cloud-service:** add admin-resource-resolver migration pattern ([#758](https://github.com/adobe/skills/issues/758)) ([89d4324](https://github.com/adobe/skills/commit/89d43240e41e3a551e01431e7ac7e108dca06b15))
+
 ## [1.1.3](https://github.com/adobe/skills/compare/code-assessment-v1.1.2...code-assessment-v1.1.3) (2026-11-17)
 
 

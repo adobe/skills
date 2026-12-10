@@ -1,3 +1,38 @@
+## [1.0.9](https://github.com/adobe/skills/compare/migrate-header-v1.0.8...migrate-header-v1.0.9) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.26.0 ([#919](https://github.com/adobe/skills/issues/919)) ([8a53145](https://github.com/adobe/skills/commit/8a53145dd91c6a5c66ec761ac2c9a36b4b3397ff))
+
+## [1.0.8](https://github.com/adobe/skills/compare/migrate-header-v1.0.7...migrate-header-v1.0.8) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.25.1 ([#890](https://github.com/adobe/skills/issues/890)) ([ffc32bd](https://github.com/adobe/skills/commit/ffc32bdee98179b04117e573452505157f08f5dd))
+
+## [1.0.7](https://github.com/adobe/skills/compare/migrate-header-v1.0.6...migrate-header-v1.0.7) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.24.0 ([#877](https://github.com/adobe/skills/issues/877)) ([6110cae](https://github.com/adobe/skills/commit/6110cae540e667559ff431a529b53e172897b122))
+
+## [1.0.6](https://github.com/adobe/skills/compare/migrate-header-v1.0.5...migrate-header-v1.0.6) (2026-11-29)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.23.0 ([#842](https://github.com/adobe/skills/issues/842)) ([cf92a10](https://github.com/adobe/skills/commit/cf92a1090a515f0085abbf8e27e6026b140836f9))
+
+## [1.0.5](https://github.com/adobe/skills/compare/migrate-header-v1.0.4...migrate-header-v1.0.5) (2026-11-25)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.22.0 ([#818](https://github.com/adobe/skills/issues/818)) ([6b9dd49](https://github.com/adobe/skills/commit/6b9dd4973671d5422f7d287a81dbc4790a5f8a6c))
+
 ## [1.0.4](https://github.com/adobe/skills/compare/migrate-header-v1.0.3...migrate-header-v1.0.4) (2026-11-20)
 
 

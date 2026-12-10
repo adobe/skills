@@ -129,9 +129,11 @@ function loadRenders(dir) {
   return r;
 }
 
+// fn(browser, frontDoor): newContext and goto come from browser.mjs, as the browser does (openPlain).
 async function withBrowser(fn) {
+  const frontDoor = await import('../deployed/eds.mjs').then((m) => m.loadLiveSession());
   const browser = await openPlain();
-  try { return await fn(browser); } finally { await browser.close(); }
+  try { return await fn(browser, frontDoor); } finally { await browser.close(); }
 }
 
 // → { rows: [{ key, breakpoint, width, verdict, pct, heightDelta, why, files }], similarity }
@@ -143,7 +145,7 @@ export async function runExact({ dir, slug, url, bar = DEFAULT_BAR, heightTol = 
   if (!frames.length) throw new UsageError(`figma-renders.json has no frames for page "${slug}" (pages: ${Object.keys(renders.pages || {}).join(', ')})`);
   mkdirSync(out, { recursive: true });
   const rows = [];
-  await withBrowser(async (browser) => {
+  await withBrowser(async (browser, { newContext, goto }) => {
     for (const f of frames) {
       const key = `${slug}@${f.breakpoint}`;
       const ref = f.png && resolve(dir, f.png);
@@ -152,9 +154,9 @@ export async function runExact({ dir, slug, url, bar = DEFAULT_BAR, heightTol = 
       const width = Math.round(size.width / (renders.scale || 1));
       // the frame is the viewport: its height sizes 100vh layouts and lets a frame shorter than a screen pass
       const height = Math.round(size.height / (renders.scale || 1));
-      const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: renders.scale || 1 });
+      const ctx = await newContext(browser, { viewport: { width, height }, deviceScaleFactor: renders.scale || 1 });
       const page = await ctx.newPage();
-      await page.goto(toUrl(url), { waitUntil: 'load' });
+      await goto(page, toUrl(url), { waitUntil: 'load' });
       await settle(page);
       const missingFonts = families.length ? await page.evaluate(fontProbe, families) : [];
       for (const fam of missingFonts) if (!unserved.includes(fam)) unserved.push(fam);
@@ -191,12 +193,12 @@ export async function runLibrary({ dir, urlPattern, blocks = null, bar = DEFAULT
   const list = blocks?.length ? all.filter(([b]) => blocks.includes(b)) : all;
   mkdirSync(out, { recursive: true });
   const rows = [];
-  await withBrowser(async (browser) => {
+  await withBrowser(async (browser, { newContext, goto }) => {
     for (const [block, entry] of list) {
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: renders.scale || 1 });
+      const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: renders.scale || 1 });
       const page = await ctx.newPage();
       const { url, cls } = libraryTarget(urlPattern, block, entry);
-      const res = await page.goto(toUrl(url), { waitUntil: 'load' }).catch((e) => ({ status: () => 0, err: e }));
+      const res = await goto(page, toUrl(url), { waitUntil: 'load' }).catch((e) => ({ status: () => 0, err: e }));
       if (!res || res.status() >= 400 || res.err) {
         for (const v of entry.variants) rows.push({ key: `${block}/${v.name}`, block, id: v.id, verdict: 'FAIL', why: [`library page ${url} → ${res?.err ? res.err.message.split('\n')[0] : res?.status()}`] });
         await ctx.close();

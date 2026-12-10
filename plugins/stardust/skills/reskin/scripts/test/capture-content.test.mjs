@@ -2,7 +2,8 @@
 // skills/reskin/scripts/test/capture-content.test.mjs — capture-content.mjs: --help answers before any I/O, and the
 // slots of a scope never include a <script>, <style>, <noscript> or <template> child (a JSON-LD <script> in `main` is
 // metadata, not a section), though JSON-LD still reaches metadata.jsonLd; a source-clamped feed card body keeps its
-// line clamp (capture's lineClamp/clampGroup → stream-render's .clamp box, measured in Chromium). The page cases run the CLI on a local file in
+// line clamp (capture's lineClamp/clampGroup → stream-render's .clamp box, measured in Chromium); the model's embeds
+// inventory and altFlags. The page cases run the CLI on a local file in
 // plain Chromium (needs playwright; prints a skip line otherwise), with the text-less links a slot keeps as iconLinks.
 // Run: node <this file>.
 import assert from 'node:assert/strict';
@@ -162,6 +163,65 @@ if (playwrightOk) {
         assert.ok(c.text.includes('https://feed.test/p/'), 'the URL stays in innerText');
       }
     } finally { await browser.close(); }
+  });
+
+  await check('behaviour: a tray pinned to the bottom edge, its hidden tabs with two side-by-side panels as stream ranges, and a scroll box', () => {
+    const lines = ['one', 'two', 'three', 'four', 'five'].map((w) => `<p>Line ${w}</p>`).join('');
+    const r = capture('behaviour', page(`<main><section><h2>Plain</h2><p>Copy</p></section>`
+      + `<section><h2>Scroll</h2><div style="max-height:60px;overflow-y:auto">${lines}</div></section></main>`
+      + '<section id="isi" style="position:fixed;left:0;right:0;bottom:0;height:160px;overflow:hidden;background:#fff">'
+      + '<h3>Safety information</h3><button aria-expanded="false">Show more</button>'
+      + '<ul role="tablist" style="display:none"><li><a role="tab" href="#p1">Alpha</a></li><li><a role="tab" href="#p2">Beta</a></li></ul>'
+      + '<div style="display:grid;grid-template-columns:1fr 1fr"><div id="p1" role="tabpanel"><h4>Alpha safety</h4><p>Alpha text</p></div>'
+      + '<div id="p2" role="tabpanel"><h4>Beta safety</h4><p>Beta text</p></div></div></section>'), ['--scope', 'main,#isi!']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [plain, scroll, isi] = r.model.sections;
+    assert.equal(plain.behaviour, undefined, 'a plain section has no behaviour');
+    assert.deepEqual(scroll.behaviour, { scroll: { maxHeight: 60 } });
+    assert.deepEqual(isi.behaviour.tray, { position: 'fixed', height: 160, toggle: true });
+    assert.equal(isi.behaviour.scroll, undefined, 'the tray itself is not a scroll box');
+    const { tabs } = isi.behaviour;
+    assert.deepEqual({ ...tabs, panels: undefined }, { labels: ['Alpha', 'Beta'], visible: false, list: null, panels: undefined, columns: 2 });
+    assert.deepEqual(tabs.panels.map(([a, b]) => isi.ordered.slice(a, b).map((n) => n.text)), [['Alpha safety', 'Alpha text'], ['Beta safety', 'Beta text']]);
+  });
+
+  await check('behaviour: an accordion\'s closed panels are captured as content, each item a header run then a panel run; a nav disclosure is not one', () => {
+    const item = (n, hidden) => `<div class="item"><h3><button aria-controls="pa${n}">Question ${n}</button></h3>`
+      + `<div id="pa${n}" class="${hidden ? 'shut' : ''}"><p>Answer ${n}</p></div></div>`;
+    const r = capture('accordion', page('<style>.shut{display:none}</style><main>'
+      + `<section><h2>FAQ</h2>${item(1, true)}${item(2, true)}</section>`
+      + '<section><h2>More</h2><details><summary>Why</summary><p>Because</p></details><details open><summary>How</summary><p>Thus</p></details></section>'
+      + '<section><h2>Menu</h2><nav><button aria-controls="m1">One</button><ul id="m1" hidden><li>a</li></ul><button aria-controls="m2">Two</button><ul id="m2" hidden><li>b</li></ul></nav></section>'
+      + '</main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [faq, more, menu] = r.model.sections;
+    const runs = (s) => s.behaviour.accordion.items.map(({ head, panel }) => [s.ordered.slice(...head).map((n) => n.text).join('|'), s.ordered.slice(...panel).map((n) => n.text).join('|')]);
+    assert.deepEqual(runs(faq), [['Question 1', 'Answer 1'], ['Question 2', 'Answer 2']]);
+    assert.match(faq.visibleText, /Answer 2/);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Answer 1/, 'the panels close again after the capture');
+    assert.deepEqual(runs(more), [['Why', 'Because'], ['How', 'Thus']]);
+    assert.equal(menu.behaviour, undefined);
+  });
+
+  await check('header tiers: each list item names its list and the list\'s page box', () => {
+    const r = capture('tiers', page('<header style="margin:0"><ul style="margin:0;height:30px"><li><a href="/p">Patients</a></li><li><a href="/h">HCPs</a></li></ul>'
+      + '<div style="display:flex"><a href="/"><img alt="Logo" width="80" height="40" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'8\' height=\'4\'/%3E"></a>'
+      + '<ul style="margin:0"><li><a href="/">Home</a></li></ul></div></header><main><section><h2>Body</h2><p>Copy</p></section></main>'), ['--scope', 'header!']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const items = r.model.sections[0].ordered.filter((n) => n.kind === 'listItem');
+    assert.deepEqual(items.map((n) => n.list), [0, 0, 1]);
+    assert.ok(items[0].listBottom <= items[2].listTop, `the first list (bottom ${items[0].listBottom}) sits above the second (top ${items[2].listTop})`);
+  });
+
+  await check('embeds: an iframe player, a Wistia player and a <video> are inventoried by identity (a player script naming the same video adds none); altFlags names non-descriptive alts', () => {
+    const img = (alt, n) => `<img width="120" height="80" alt="${alt}" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Ctext%3E${n}%3C/text%3E%3C/svg%3E">`;
+    const r = capture('embeds', page(`<main><section><h2>Watch</h2><iframe width="560" height="315" data-src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>
+      <div class="wistia_embed wistia_async_abc123def4" style="width:400px;height:225px"></div><script type="text/x-inert" src="https://fast.wistia.com/embed/medias/abc123def4.jsonp"></script></section>
+      <section><h2>Gallery</h2><video preload="none" width="320" height="180" src="https://cdn.example.com/v/intro.mp4"></video>${img('icon', 1)}${img('IMG_1234.jpg', 2)}${img('A nurse with a patient', 3)}${img('', 4)}</section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.embeds.map((e) => `${e.slot} ${e.kind} ${e.key}`), ['s01 iframe youtube:dQw4w9WgXcQ', 's01 player wistia:abc123def4', 's02 video url:cdn.example.com/v/intro.mp4']);
+    assert.deepEqual(r.model.altFlags.map((f) => `${f.slot} ${f.alt} ${f.reason}`), ['s02 icon generic', 's02 IMG_1234.jpg file-name']);
+    assert.match(r.stdout, /alt flag \(generic\): s02 "icon"/);
   });
 }
 

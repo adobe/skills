@@ -1,0 +1,3 @@
+{ "flow": "replica", "flowChosenAt": "2026-01-10T09:00:00Z", "flowSource": "user-phrase",
+  "site": { "originUrl": "https://shop.example.com", "redirects": [], "sourceMissing": [], "appRoutes": [] },
+  "pages": [] }

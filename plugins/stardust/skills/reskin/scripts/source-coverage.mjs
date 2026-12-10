@@ -180,11 +180,16 @@ export function probeOf(slot) {
 }
 
 async function measureTarget(url, model, minChars) {
-  const { chromium } = await import('playwright');
-  const browser = await chromium.launch();
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  // The browser comes from the front door (browser.mjs, through deployed/eds.mjs).
+  let frontDoor; let browser;
+  try {
+    frontDoor = await import('./deployed/eds.mjs').then((m) => m.loadLiveSession());
+    browser = await frontDoor.openBrowser({ mode: 'plain' });
+  } catch (e) { console.error(`[source-coverage] ${String(e?.message ?? e).split('\n')[0]}`); process.exit(2); }
+  const { newContext, goto } = frontDoor;
+  const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
-  const response = await page.goto(url, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => null);
+  const response = await goto(page, url, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => null);
   if ([401, 403].includes(response?.status())) {
     await browser.close();
     console.error(`[source-coverage] ${url} answered HTTP ${response.status()}: a protected preview is out of scope, make it reachable without auth`);

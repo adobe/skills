@@ -4,7 +4,7 @@ description: Deploy a WHOLE redesigned site to AEM Edge Delivery Services — th
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
-  version: "1.4.1"
+  version: "1.7.0"
 ---
 
 # stardust:rollout — whole site → AEM (Edge Delivery Services)
@@ -112,6 +112,8 @@ first). For each page:
      not a page get the metadata row
      `<div><div>Robots</div><div>noindex</div></div>`, or the served sitemap
      lists them as pages.
+   - **Every block built or reused has its contract before delivery**
+     (`reference/delivery-gates.md` § Block contracts, `--new-blocks`).
    - **`content-pending` pages** (archetypes-only): no document push, no shell
      or placeholder; record `content-pending`, report "awaiting content track".
 2. **Static contract lint, before the PUT** (`reference/delivery-lint.md`).
@@ -160,9 +162,11 @@ and passes its full gate row on the preview URL (`gate-all.mjs --only`) before
 any of its siblings is rendered or converted — the recorded unit `C-archetype`
 (`skills/replica/reference/handoff-contract.md` § 3, row C). Fix rounds follow
 `skills/replica/reference/source-fidelity-gate.md` § Iteration discipline:
-three counted rounds per page, width and stage (the first and two fix
-rounds); `gate.sh` exits 6 past them until `rounds.mjs decide` records a
+three counted rounds per page, width and stage; `gate.sh` exits 6 past them until `rounds.mjs decide` records a
 decision, and a `gate-all.mjs` round is decided with `--stage all-pages`.
+
+**Pages to re-gate after a block edit:** `gate-all.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block> --slugs)"`
+(read from the delivered `content/`; coverage's `blocks` is the template's plan).
 
 **Execution model: waves** (`reference/delivery-gates.md` § Batched delivery
 at scale; replica's fan-out and its discipline:
@@ -172,10 +176,8 @@ in the background, `node skills/deploy/scripts/deploy-batch.mjs --org <org>
 --repo <repo> --branch <branch> --content <dir>`, then `update-coverage.mjs`
 per page. Lint AND commit `styles.css`, header/footer CSS and the contract
 file BEFORE the first agent spawns; no token or custom-property rename after
-fan-out. **Every tool call stays under 4 minutes, the main agent's
-included:** a long instrument goes through `run-bg.mjs start` with `wait` as
-the NEXT tool call, never two in one turn (`skills/stardust/SKILL.md`
-§ Hands-off mode, wait discipline).
+fan-out. **Every tool call stays under 4 minutes**
+(`skills/stardust/SKILL.md` § Hands-off mode, wait discipline).
 
 ### Phase D — Site assembly (whole-site artifacts)
 
@@ -313,6 +315,7 @@ Templates   <T> (per-template delivered/total)
 Blocks      <B> total · <c> converted · <p> pending
 Quality     health <H>/100 · open P1 <n> / P2 <n> / P3 <n>
 Pixel table prototypes <p>/<P> PASS · deployed <d>/<D> PASS (pixel-only <x>/<D>) — gates/{prototypes,all}-1440/summary.md
+Design      drift <w> warnings, advisory (delivery-gates.md § Design drift)
 To deliver  <list of remaining slugs>
 Content     <cp> pages awaiting content track
 ```
@@ -323,6 +326,9 @@ pixel-table line comes from the two `summary.json` totals (`pass`,
 `pixelOnlyPass`, `pages`); a deployed page missing from
 `all-1440/summary.json` is ungated and belongs in that list (#125). Include
 the dynamic parity table (`stardust/qa/dynamics-report.md`).
+
+**Then refresh the site index and guide:** `node skills/rollout/scripts/site-index.mjs` (what it writes:
+its `--help`). It quotes the Owner actions above, so keep them as `## Owner actions` bullets in `report.md`.
 
 **Also write/refresh `stardust/learnings.md`** per
 `skills/stardust/reference/learnings.md`: one entry per failure class this
@@ -342,11 +348,10 @@ per line.
 
 ## What rollout does NOT do
 
-- **It never modifies the agnostic core, `state.json` or `migrated/`:** those
-  are read-only inputs. It writes under `stardust/rollout/` and — only via
-  `autofix-aem` — to the **EDS project** it delivers to.
-- **No upstream redesign, no new transport.** `design-pass` findings are
-  surfaced, not fixed; delivery is `deploy`'s DA Source API path
+- **It never modifies the agnostic core, `state.json` or `migrated/`** (read-only
+  inputs). It writes under `stardust/rollout/`, and to the **EDS project**
+  only through `deploy` (blocks and their contracts) and `autofix-aem`.
+- **No new transport:** `deploy`'s DA Source API path
   (`skills/deploy/da-deploy-protocol.md`), unchanged.
 
 ## References

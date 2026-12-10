@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HOUR, HUMAN, QUERY, TAKEOVER, closeComment, decide, formPlugin, importOfPlugin, importedChange, importedComment, importedIssueComment,
+  HOUR, HUMAN, QUERY, TAKEOVER, closeComment, decide, forkComment, formPlugin, importOfPlugin, importedChange, importedComment, importedIssueComment,
   openFindings, ownersOf, parseCodeowners, takeoverComment, waitingSince,
 } from './pr-policy.mjs';
 
@@ -29,9 +29,10 @@ const ago = (hours) => new Date(NOW - hours * HOUR).toISOString();
 const bot = { __typename: 'Bot', login: 'github-actions' };
 const user = (login) => ({ __typename: 'User', login });
 
-function pr({ labels = [], draft = false, author = user('agent-user'), created = ago(2), statuses = [], threads = [], timeline = [] } = {}) {
+function pr({ labels = [], draft = false, author = user('agent-user'), created = ago(2), statuses = [], threads = [], timeline = [], fork = null } = {}) {
   return {
     id: 'PR_1', number: 1, title: 't', url: 'u', isDraft: draft, createdAt: created, headRefOid: 'abcdef1234567',
+    isCrossRepository: fork !== null, headRepository: { nameWithOwner: fork ?? 'adobe/skills' },
     author,
     labels: { nodes: labels.map((name) => ({ name })) },
     commits: { nodes: [{ commit: { status: { contexts: statuses } } }] },
@@ -194,4 +195,57 @@ test('an issue form names its plugin, and the comments name the import and its o
   const close = importedComment([importOfPlugin('adobe-for-creativity')], ['solimant'], 'adobe/skills');
   assert.match(close, /changes adobe-for-creativity, which is brought in from another repository/);
   assert.match(close, /CONTRIBUTING\.md#brought-in-from-another-repository/);
+});
+
+const push = { ...opts, canPush: true };
+
+test('a pull request from a fork by someone who can push here is closed, a draft too, and says so in the dry run', () => {
+  const fork = decide(pr({ fork: 'someone/skills', author: user('someone') }), push);
+  assert.deepEqual(fork.actions.map(({ type }) => type), ['close-fork']);
+  assert.match(fork.notes[0], /^from someone\/skills: the AI review can't run on a fork$/);
+  const draft = decide(pr({ fork: 'someone/skills', author: user('someone'), draft: true, created: ago(24 * 30) }), push);
+  assert.deepEqual(draft.actions.map(({ type }) => type), ['close-fork']);
+  assert.match(draft.notes[0], /^draft from someone\/skills/);
+  // one comment, also when it changes an import
+  const imported = importedChange(pr({ author: user('someone') }), [CREATIVITY], { importers: ['solimant'] });
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', author: user('someone') }), { ...push, imported }).actions.map(({ type }) => type), ['close-fork']);
+});
+
+test('a pull request from a fork by someone who can\'t push here, or whose access can\'t be read, stays open', () => {
+  const outside = decide(pr({ fork: 'someone/skills', author: user('someone') }), opts);
+  assert.deepEqual(outside.actions, []);
+  assert.match(outside.notes[0], /its author can't push here, so kept/);
+  const unknown = decide(pr({ fork: 'someone/skills', author: user('someone') }), { ...opts, canPush: null });
+  assert.deepEqual(unknown.actions, []);
+  assert.match(unknown.notes[0], /could not be read, so kept/);
+  // the rest of the policy still applies to it
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', author: user('someone'), created: ago(24 * 30), labels: [HUMAN] }), opts).actions.map(({ type }) => type), ['label']);
+});
+
+test('a pull request from a branch here, a bot\'s and a reopened fork are not closed for the fork', () => {
+  assert.deepEqual(decide(pr(), opts).actions, []);
+  assert.deepEqual(decide(pr({ draft: true }), opts).actions, []);
+  assert.deepEqual(decide(pr({ fork: 'renovate/skills', author: { __typename: 'Bot', login: 'renovate' } }), opts), { actions: [], notes: ['opened by a bot'] });
+  const closedOnce = { __typename: 'IssueComment', createdAt: ago(1), author: bot, body: '<!-- pr-policy:fork -->\nThank you' };
+  const reopened = decide(pr({ fork: 'someone/skills', author: user('someone'), timeline: [closedOnce, { __typename: 'ReopenedEvent', createdAt: ago(0.5) }] }), push);
+  assert.deepEqual(reopened.actions, []);
+  assert.match(reopened.notes[0], /reopened by a maintainer, so kept/);
+  // the marker counts only in a bot's comment: anyone can write it
+  const forged = { ...closedOnce, author: user('someone') };
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', author: user('someone'), timeline: [forged] }), push).actions.map(({ type }) => type), ['close-fork']);
+  const imported = importedChange(pr({ author: user('someone') }), [CREATIVITY], { importers: ['solimant'] });
+  const forgedImport = { __typename: 'IssueComment', createdAt: ago(1), author: user('someone'), body: '<!-- pr-policy:imported -->' };
+  assert.deepEqual(decide(pr({ author: user('someone'), timeline: [forgedImport] }), { ...opts, imported }).actions.map(({ type }) => type), ['close-imported']);
+  // the rest of the policy still applies to it
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', created: ago(24 * 30), labels: [HUMAN], timeline: [closedOnce] }), push).actions.map(({ type }) => type), ['label']);
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', draft: true, timeline: [closedOnce] }), push).actions, []);
+});
+
+test('the comment on a fork says why and how to open it from a branch here', () => {
+  const text = forkComment('adobe/skills');
+  assert.match(text, /^<!-- pr-policy:fork -->/);
+  assert.match(text, /AI review .* can't run on a fork/);
+  assert.match(text, /Push your branch to adobe\/skills/);
+  assert.match(text, /You can push to adobe\/skills/);
+  assert.match(text, /CONTRIBUTING\.md#how-to-contribute/);
 });

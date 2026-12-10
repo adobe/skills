@@ -13,6 +13,7 @@ description: >-
   mock shell context, mock extension context, debug test failures, or fix Jest errors.
 metadata:
   category: testing
+  version: "1.0.1"
 license: Apache-2.0
 compatibility: Requires aio CLI, Node.js 20.17+ (required by `@adobe/aio-cli` 11), and Jest
 allowed-tools: Bash(aio:*) Bash(npm:*) Bash(node:*) Bash(npx:*) Read Write Edit

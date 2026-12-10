@@ -104,6 +104,33 @@ mapping decision is atomic. The split is a brief-level construct —
 the content model is not edited — and slot-coverage still asserts the
 parent slot's full text, so a split can't shed content.
 
+## Content fit
+
+Pick a `mapped` row's module by the parts the slot has, not its role
+alone. List the slot's parts from `content-model.json` (kicker, heading,
+subhead, body, CTA, image, items) and each candidate frame's text and
+image parts (`figma-gate.mjs boxes --module Mn`). Pick the module or
+composition variant that gives a place to most of the slot's parts;
+among equals, the one with fewest parts left empty. Name the parts
+compared in the row's rationale. Never write content to fill a frame
+part: list each empty part in the checks file's `absent` with why (the
+source has no subhead); it is not rendered (`gates.md`, Coverage
+floor). The layout may differ from the source's to fit the module.
+A slot takes `new-module` (the source's own block in donor tokens)
+only when no module holds its content. A kit component made for the
+slot's shape wins: a question-and-answer list maps to the kit's
+accordion, a data grid to its table, even when no archetype uses that
+module (`canon-from-reskin.mjs` renders its skeleton from this page,
+`handoff.md` step 3). Never remap a slot to clear a missing skeleton.
+
+A slot's `behaviour` in the content model (a pinned tray, tabs, a
+scroll box) is kept in `mapping.json` (`behaviour`) or dropped with a
+why (`dropped`), whatever the module: the module styles the content,
+the source's behaviour stays. Tabs lay over any module, so a module
+that stacks its panels still keeps them; only a `cards` layout drops
+tabs. `--check` fails a behaviour left unaccounted or tabs dropped
+elsewhere.
+
 ## Composition variants
 
 Canon keeps one composition per module. When two slots use the same

@@ -25,16 +25,20 @@ Skills for developing and operating AEM 6.5 LTS and Adobe Managed Services (AMS)
 
 ### Dispatcher
 
-Config authoring, advisory, performance, security, and incident response. Requires [Dispatcher MCP](https://github.com/AdobeDocs/aem-dispatcher-mcp) (`AEM_DEPLOYMENT_MODE=ams`).
+Config authoring, advisory, performance, security, and incident response. No AMS Dispatcher MCP is available; tool-dependent checks are reported as `NOT VERIFIED`.
+
+Use the [aem-6-5-lts-dispatcher entrypoint](skills/aem-6-5-lts-dispatcher/SKILL.md) to route requests to the specialist guides below.
+
+Migration: the direct skill moved from `skills/dispatcher/SKILL.md` (`dispatcher`) to `skills/aem-6-5-lts-dispatcher/SKILL.md` (`aem-6-5-lts-dispatcher`); specialist guides moved from `skills/dispatcher/<specialist>/SKILL.md` to `skills/aem-6-5-lts-dispatcher/references/<specialist>/GUIDE.md`.
 
 | Skill | Description | Try it |
 |-------|-------------|--------|
-| [config-authoring](skills/dispatcher/config-authoring/SKILL.md) | Create, modify, review, and harden Dispatcher config files (`.any`, vhost, rewrite, cache, filter) for AEM 6.5 LTS and AMS | `Add a new vhost for my AMS site` |
-| [technical-advisory](skills/dispatcher/technical-advisory/SKILL.md) | Conceptual guidance on `statfileslevel`, filter rules, URL decomposition, cache invalidation, rewrite behavior, and security headers | `Explain statfileslevel for my AMS setup` |
-| [incident-response](skills/dispatcher/incident-response/SKILL.md) | Investigate runtime incidents, failures, and cache anomalies on AMS Dispatcher | `My pages are returning 403 on the AMS dispatcher` |
-| [performance-tuning](skills/dispatcher/performance-tuning/SKILL.md) | Optimize Dispatcher cache efficiency, latency, and throughput for AMS environments | `Tune my AMS dispatcher cache` |
-| [security-hardening](skills/dispatcher/security-hardening/SKILL.md) | Security audits, threat models, exposure control, and header hardening for AMS Dispatcher | `Harden my AMS dispatcher security headers` |
-| [workflow-orchestrator](skills/dispatcher/workflow-orchestrator/SKILL.md) | Orchestrate complete Dispatcher lifecycle from design through validation and incident troubleshooting | `Walk me through AMS dispatcher setup end-to-end` |
+| [config-authoring](skills/aem-6-5-lts-dispatcher/references/config-authoring/GUIDE.md) | Create, modify, review, and harden Dispatcher config files (`.any`, vhost, rewrite, cache, filter) for AEM 6.5 LTS and AMS | `Add a new vhost for my AMS site` |
+| [technical-advisory](skills/aem-6-5-lts-dispatcher/references/technical-advisory/GUIDE.md) | Conceptual guidance on `statfileslevel`, filter rules, URL decomposition, cache invalidation, rewrite behavior, and security headers | `Explain statfileslevel for my AMS setup` |
+| [incident-response](skills/aem-6-5-lts-dispatcher/references/incident-response/GUIDE.md) | Investigate runtime incidents, failures, and cache anomalies on AMS Dispatcher | `My pages are returning 403 on the AMS dispatcher` |
+| [performance-tuning](skills/aem-6-5-lts-dispatcher/references/performance-tuning/GUIDE.md) | Optimize Dispatcher cache efficiency, latency, and throughput for AMS environments | `Tune my AMS dispatcher cache` |
+| [security-hardening](skills/aem-6-5-lts-dispatcher/references/security-hardening/GUIDE.md) | Security audits, threat models, exposure control, and header hardening for AMS Dispatcher | `Harden my AMS dispatcher security headers` |
+| [workflow-orchestrator](skills/aem-6-5-lts-dispatcher/references/workflow-orchestrator/GUIDE.md) | Orchestrate complete Dispatcher lifecycle from design through validation and incident troubleshooting | `Walk me through AMS dispatcher setup end-to-end` |
 
 ### Workflow
 
@@ -54,10 +58,10 @@ Granite Workflow Engine lifecycle with JMX, Felix Console, and direct log access
 
 Content distribution lifecycle from agent configuration to troubleshooting.
 
-| Skill | Description | Try it |
+| Guide | Description | Try it |
 |-------|-------------|--------|
-| [configure-replication-agent](skills/aem-replication/configure-replication-agent/SKILL.md) | Configure replication agents for publishing, dispatcher flush, and reverse replication | `Set up a dispatcher flush agent` |
-| [replicate-content](skills/aem-replication/replicate-content/SKILL.md) | Activate and deactivate content using UI, workflows, and package manager | `How do I activate a page tree?` |
-| [replication-api](skills/aem-replication/replication-api/SKILL.md) | Use the Replication API programmatically in custom code — 57 Java examples for OSGi services, servlets, and workflow steps | `Publish content programmatically from a servlet` |
-| [troubleshoot-replication](skills/aem-replication/troubleshoot-replication/SKILL.md) | Diagnose and fix blocked queues, connectivity failures, and distribution problems — 12+ troubleshooting scenarios | `My replication queue is blocked` |
-| [replication-orchestrator](skills/aem-replication/replication-orchestrator/SKILL.md) | End-to-end replication lifecycle orchestration across all sub-skills — new environment setup, production incidents, performance optimization, and migration preparation | `Set up replication for a new AEM 6.5 environment end-to-end` |
+| [configure-replication-agent](skills/aem-replication/references/configure-replication-agent.md) | Configure replication agents for publishing, dispatcher flush, and reverse replication | `Set up a dispatcher flush agent` |
+| [replicate-content](skills/aem-replication/references/replicate-content.md) | Activate and deactivate content using UI, workflows, and package manager | `How do I activate a page tree?` |
+| [replication-api](skills/aem-replication/references/replication-api.md) | Use the Replication API programmatically in custom code — 57 Java examples for OSGi services, servlets, and workflow steps | `Publish content programmatically from a servlet` |
+| [troubleshoot-replication](skills/aem-replication/references/troubleshoot-replication.md) | Diagnose and fix blocked queues, connectivity failures, and distribution problems — 12+ troubleshooting scenarios | `My replication queue is blocked` |
+| [replication-orchestrator](skills/aem-replication/references/replication-orchestrator.md) | End-to-end replication lifecycle orchestration across all bundled guides — new environment setup, production incidents, performance optimization, and migration preparation | `Set up replication for a new AEM 6.5 environment end-to-end` |

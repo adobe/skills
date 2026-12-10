@@ -7,22 +7,24 @@
 //          its module's Figma frame; a page that drifted from the mapping stops here. --target preview joins
 //          a deployed preview: the reskin page's slots found in the preview's authored form (.plain.html).
 //          Every step with a --url takes --target preview: the join's sections of the settled preview are what
-//          geometry, ramp and pixel measure, each checks entry by its previewSelector when it has one.
+//          geometry, ramp and pixel measure, each checks entry by its previewSelector, else one derived from its text.
 //   geometry  B1: the sizes, offsets, gaps and paddings the checks file pairs with Figma nodes or tokens.
 //   ramp   B3: the :root token block and the type of every Type entry, through donor-probe.mjs.
 //   pixel  B2: advisory pixel share of each section against its slice of the frame image, where the
 //          frame's copy is the page's copy (replica's pixel-compare.mjs).
 //   register  B4: the divergence register of the step results already on disk (no browser).
 //   all    join → geometry → ramp → pixel → register in one run, with summary.json and the ledger fragment.
+//   type-css  the CSS of every Type entry from its Figma text node (figma-gate/type-css.mjs), written to
+//          <dir>/reskin/figma-type/<slug>.css and into the reskin page, so B3 passes by construction.
 //   exact  (f) Figma-only: the whole page at every breakpoint frame against Figma's render, blocking bar.
 //   library  (f) Figma-only: every variant of every kit block on its library page, blocking bar.
-// Writes go only under <dir>/.work/reskin/gates/. Under a sticky --confidential capture, every
+// Writes go only under <dir>/.work/reskin/gates/ (type-css: also reskin/figma-type/ and the page). Under a sticky --confidential capture, every
 // subcommand first checks that .work/ and reskin/figma-checks/ are git-ignored.
 // --help answers before any helper import, so it works even from a partial copy of the scripts.
 // Exit codes: 0 pass · 1 a blocking check failed · 2 usage or setup · 3 bot challenge on a live target
 // · 124 no verdict (a step crashed or timed out: re-run, never a fix iteration).
-import { existsSync, readdirSync, realpathSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -35,10 +37,12 @@ export const HELP = `Usage:
   node figma-gate.mjs ramp --page <slug> --url <url|file> [--dir stardust]
   node figma-gate.mjs pixel --page <slug> --url <url|file> [--dir stardust]
   node figma-gate.mjs register --page <slug> [--target preview] [--dir stardust]
-  node figma-gate.mjs all --page <slug> --url <url|file> [--dir stardust]
+  node figma-gate.mjs page --page <slug> --url <url|file> [--type <page type>] [--dir stardust]
+  node figma-gate.mjs all --page <slug> --url <url|file> [--type <page type>] [--dir stardust]
+  node figma-gate.mjs type-css --page <slug> --url <file|localhost url> [--dir stardust]
   node figma-gate.mjs exact --page <slug> --url <url|file> [--bar 3] [--height-tol 8] [--dir stardust]
   node figma-gate.mjs library --url-pattern <url with {block}|{page}> [--block a,b] [--bar 3] [--size-tol 2] [--dir stardust] [--out <dir>]
-  (geometry, ramp, pixel and all take --target preview --reskin <file> like join;
+  (geometry, ramp, pixel, page and all take --target preview --reskin <file> like join;
    register takes --target preview alone, to read the preview run's files;
    geometry, ramp, pixel, register and all take --waiver-budget <pct>)
 
@@ -167,8 +171,40 @@ register B4, the divergence register. Reads join.json and whichever of geometry.
          Writes register.json and register.md (counts, rows, a "Not run" line, then the pixel results as
          an advisory block with the uncalibrated reference classes) beside the step files, prints
          "register written: mandated 1 · waived 0 · unmandated 1 · …" and the register.md path; exit 0.
-all      The whole run: join, geometry, ramp, pixel, register. The page is joined and the checks file
-         validated once, and every step works from that result. First it deletes the previous geometry.json,
+page     The page-match gate, blocking: when the page's type is bound to a Figma page template, the page must
+         match it at 80% or more. The type is --type, else <dir>/state.json pages[] entry for the slug (type); the
+         binding is <dir>/reskin/template-binding.json types.<type>.template. No binding file, no type, or a type
+         bound to null prints "page SKIP: <type> has no bound template (section approach)", writes page.json
+         { page, type, skipped: true, reason } and exits 0. A type the binding lists but binds to null while the
+         file has templates prints "page REVIEW: no template fit <type> (best <label> <score>)" (types.<type>
+         .candidates[0]), adds review to page.json and exits 1. Opens the page at the template's desktop frame width
+         (1440 by default) and reads its top-level main section[data-slot] in order (data-module,
+         data-template-section); on --target preview the join's sections (drift: exit 1). A page section pairs with a
+         template section (templates.<id>.sections, header and footer excluded) by mapping.json
+         pages.<slug>.slots.<id>.templateSection, else data-template-section, else an equal module, else an equal kind
+         (the module's kind in the binding, or its EDS block; default content is text; never "other"): greedy in page
+         order, each template section once. A page section that pairs with none is an extra, out of the score (its
+         own join, geometry and ramp still check it). structure = (presence + order) / 2: presence = template
+         sections paired ÷ template sections, order = paired sections in template order (longest run) ÷ paired.
+         visual = the mean grid similarity (12×8 cells of mean RGB, 1 − mean |Δ| / 255) of each paired section's
+         screenshot and its slice of the template image (canon-source/assets/screenshots/<rootShot>.png cropped at
+         the frame's offset and the section's y and height); with a mobile frame and mobileSections the same at the
+         mobile width, and visual is the mean of both. score = 0.6 · structure + 0.4 · visual; with no renderable
+         template image, score = structure ("visual: null (no template image)"). Writes page.json and the crops
+         (page/<slot>.<desktop|mobile>.{template,page}.png) under <dir>/.work/reskin/gates/<slug>/figma/
+         (figma-preview/ on --target preview):
+           { page, url, regime, type, template, label, score, pass, structure: { presence, order, inOrder,
+             structure, matched: [{ slot, module, node, name, kind, index, by }] }, visual: { score, desktop,
+             mobile, sections: [{ width, slot, node, name, similarity, reason? }], reason? },
+             missing: [{ node, name, kind }], extras: [{ slot, module }] }
+         Prints "page PASS 86% vs <label> (structure 90%, visual 80%)" or "page FAIL ...", then "  missing: <name>
+         (<kind>)" per unpaired template section, "  extra: <slot> <module>" per extra, and "  order: ..." when
+         order < 1. Exit 1 below 80%.
+all      The whole run: join, page, geometry, ramp, pixel, register. The page is joined and the checks file
+         validated once, and every step works from that result. The page step runs only when
+         <dir>/reskin/template-binding.json exists (with none it prints its SKIP line and stays out of the summary
+         and the fragment); a type it leaves unbound is "n/a: <reason>", or "needs-review: <why>" when the file has
+         templates and none fit the type. First it deletes the previous page.json, geometry.json,
          ramp.json, pixel.json, register.json, register.md, summary.json, floor-problems.txt and the per-width
          ramp files (ramp-spec.<w>.json, ramp.<w>.md, ramp.<w>.json) of its own regime's directory, so a drifted
          or crashed run never feeds stale files to the register or the summary. A join drift ends in exit 1 with geometry, ramp
@@ -188,7 +224,8 @@ all      The whole run: join, geometry, ramp, pixel, register. The page is joine
          ledgerFragment is what the agent copies to ledger.json pages.<slug>.gates.figma (never a file key); with
          --target preview its regime is "preview" and it goes to pages.<slug>.gates.deployed.figma, and the recorded
          invocation names --target preview and --reskin:
-           { regime, figmaVersion, join: PASS | FAIL, geometry: "PASS n/n" | "FAIL k/n", ramp (the same over
+           { regime, figmaVersion, join: PASS | FAIL, page?: "PASS 86% vs <label>" | "FAIL 71% vs <label>" | "n/a: <why>"
+             | "needs-review: <why>" (only with a binding file), geometry: "PASS n/n" | "FAIL k/n", ramp (the same over
              asserted results, " (k unasserted)" / " (j unserved)" appended), pixel: "<slot> <pct>%, <slot> n/a: <why>, ...",
              register: the counts line, coverage: "text styles <covered>/<total> · widths <w1>,<w2> · waived <n>"
              (over every module section; a section skip counts as a waiver), literals: <token literals outside :root>,
@@ -197,6 +234,18 @@ all      The whole run: join, geometry, ramp, pixel, register. The page is joine
          Run it under run-bg when it may exceed a shell's limit:
            run-bg.mjs start --name figma-<slug> --dir stardust/.work/reskin/bg -- node <scripts>/figma-gate.mjs all --page <slug> --url <url|file>
            run-bg.mjs wait figma-<slug> --dir stardust/.work/reskin/bg
+type-css Runs the join (drift stops here, exit 1) and validates the checks file like ramp, then writes the type of
+         every Type entry from its Figma text node, through the same normalizers, weightMap and familyEquivalence as
+         ramp: one rule per entry on its selector scoped to its section, each branch raised by :not(#figma-type) (one
+         more per narrower width), color in a rule of its own that leaves :hover, :focus-visible and :active to the
+         page, the narrower widths in @media (max-width) blocks (899px across the 900px line, else the midpoint), a
+         color equal to a :root token value as var(<token>). Writes <dir>/reskin/figma-type/<slug>.css and puts it in
+         the page as its last <style data-figma-type> (replacing one already there) when --url is a file;
+         stream-render.mjs puts it in every later render of <slug>. Prints "type-css <r> rule(s) for <n> type
+         entr(ies) → <file>", then "fonts to serve: <family>, …" (each first family the rules name; one the page does
+         not load is font.unserved in ramp). Two entries with one selector at one width and different styles are
+         "FAIL type-css conflict <width> <selector>: <a> vs <b>" (exit 1): give them distinct selectors. Local only:
+         --target preview is exit 2 (deploy lifts the rules into block CSS).
 --dir <d>  the stardust directory (default stardust).
 --waiver-budget <pct>  the share of the coverage floor waivers may excuse, 0 to 100 (default 25); recorded in summary.json,
          the ledger fragment and the invocation.
@@ -204,8 +253,11 @@ all      The whole run: join, geometry, ramp, pixel, register. The page is joine
          every step with a --url (join, geometry, ramp, pixel, all; register takes it only to say which run to read). A
          preview run keeps its files in <slug>/figma-preview/ beside the local run's <slug>/figma/, so neither
          deletes the other's evidence. The sections are the join's, main > div:nth-child(k) of the decorated page, and each checks entry is
-         measured by its previewSelector, else its selector, scoped to that section: a selector that matches nothing there
-         is "unmeasurable", a FAIL, never a skip. Each of those steps opens the preview and waits for the EDS decoration
+         measured by its previewSelector, else its selector, scoped to that section. An entry with no previewSelector whose
+         selector finds fewer elements there than on the reskin page gets one derived: its elements found again in the
+         preview's section by their text (deepest match, same tag first), named by their path from it; a line
+         "previewSelector: derived n, kept k, not derived m" and one "warn:" line per entry left on its selector, written
+         to preview-selectors.json. A selector that still matches nothing is "unmeasurable", a FAIL, never a skip. Each of those steps opens the preview and waits for the EDS decoration
          first (a stall is exit 124), and every step file records regime "preview". preview needs --reskin <file>;
          local does not take --reskin. The preview must be reachable without auth: HTTP 401 or 403 from it is exit 2
          (a protected preview is out of scope).
@@ -217,6 +269,7 @@ Checks file <dir>/reskin/figma-checks/<slug>.json (written by the agent from the
       "roots"?: { "<width>": "<id>" }    another outermost instance or variant of the module, for entries with that width
       "skip"?: "<why>"                   replaces the required geometry and type entries (and the floor)
       "waive"?: [ { "node": "<id>" | "width": "mobile" | "desktop", "why": "<why>" } ]   lowers the coverage floor below
+      "absent"?: [ { "node": "<id>", "why": "<the source has no …>" } ]   module parts the slot's content does not fill
       "geometry": [ { id, selector, previewSelector?, measure, node | nodes: [a, b] | token, index?: 0, width?, tolerancePx?: 1, why? } ],
       "type": [ { id, selector, previewSelector?, node, width? } ],
       "pixel"?: { "mode": "auto" | "fixture" | "off", "fixtureUrl"?, "why"? } } } }
@@ -226,7 +279,7 @@ Checks file <dir>/reskin/figma-checks/<slug>.json (written by the agent from the
   ids are g1.. and t1.. per section. A joined chrome section is keyed "header" or "footer" (its selector is the
   page's header / footer element; ":scope" is that element).
   previewSelector (a string, scoped the same way) is the selector on a deployed preview (--target preview), whose blocks
-  rebuild the markup the reskin page was written with; without it the preview uses selector. --target local never reads it.
+  rebuild the markup the reskin page was written with; without it the preview derives one (above). --target local never reads it.
   measure: width left right top height gapX gapY paddingTop paddingRight paddingBottom paddingLeft.
   gapX and gapY take exactly two nodes; token is a path in donor-tokens.json holding one px value.
   top and height are content-dependent: they need tolerancePx and why. tolerancePx above 1 needs why.
@@ -235,7 +288,10 @@ Checks file <dir>/reskin/figma-checks/<slug>.json (written by the agent from the
   per line, to floor-problems.txt beside the step files; the error ends with its path (run-bg wait shows the last lines).
   Coverage floor, computed from Figma (not from this file): at every width a section is checked at (its root and each
   roots entry), every text style of that root (first font family, size, weight, line height and letter spacing to
-  0.1px, colour) needs a type entry at that width whose node has the style. Every root (node, each roots entry) is the
+  0.1px, colour) needs a type entry at that width whose node has the style; at the base width every image size of the
+  root (an IMAGE-filled node at least 32px a side, by rounded width × height; smaller is an icon) needs a width entry
+  on an image node of that size, whose selector picks the img, picture, video, svg or canvas, or the element painting
+  its own background-image (a wrapper is unmeasurable). Every root (node, each roots entry) is the
   module frame itself or an outermost component or instance inside it (no instance between it and the frame; never a
   TEXT node, a plain frame or a node of another module), at least half as wide as the width it is checked at, and holds
   a text style unless the module frame has none. A module frame that holds a mobile variant (a component or instance
@@ -243,9 +299,12 @@ Checks file <dir>/reskin/figma-checks/<slug>.json (written by the agent from the
   root's own set, when the frame holds several), keyed at the variant's own width (its box's w: "414", not a phone
   width such as 360: geometry and type would be held to a width the variant was not drawn at), and some root is
   checked wider than 480. waive is the only way below the floor, and needs a why: { node } on a frame drops that subtree
-  (a documentation panel, notation text), on a TEXT node waives that style; { width: "mobile" } waives the mobile root,
-  { width: "desktop" } the root above 480. Waiver budget, per checks file: waivers and skips excuse at most 25% of the
-  floor's items (each root's text styles, plus those of a waived mobile or desktop root and of a skipped section;
+  (a documentation panel, notation text), on a TEXT node waives that style, on an image node its size; { width: "mobile" } waives the mobile root,
+  { width: "desktop" } the root above 480. absent names a module part (a frame or TEXT node) the slot's content does
+  not fill: it is not rendered, no content is written for it, and its subtree leaves the floor without spending the
+  waiver budget (a style it shares with a filled part stays). No entry may measure a node in it, and a root whose every
+  text part is absent is a problem: the module does not fit the content. Waiver budget, per checks file: waivers and skips excuse at most 25% of the
+  floor's items (each root's text styles and the base root's image sizes, plus those of a waived mobile or desktop root and of a skipped section;
   --waiver-budget raises it), and never every mobile root the floor requires: over it is a problem (exit 2).
   A module frame that is itself the root holds its documentation frames and every variant: name the desktop instance
   in "node".
@@ -285,7 +344,9 @@ const SPEC = {
   ramp: { values: ['--page', '--url', ...TARGET_VALUES, '--waiver-budget', '--dir'], bools: [], positional: [] },
   pixel: { values: ['--page', '--url', ...TARGET_VALUES, '--waiver-budget', '--dir'], bools: [], positional: [] },
   register: { values: ['--page', '--target', '--waiver-budget', '--dir'], bools: [], positional: [] },
-  all: { values: ['--page', '--url', ...TARGET_VALUES, '--waiver-budget', '--dir'], bools: [], positional: [] },
+  page: { values: ['--page', '--url', '--type', ...TARGET_VALUES, '--dir'], bools: [], positional: [] },
+  all: { values: ['--page', '--url', '--type', ...TARGET_VALUES, '--waiver-budget', '--dir'], bools: [], positional: [] },
+  'type-css': { values: ['--page', '--url', ...TARGET_VALUES, '--waiver-budget', '--dir'], bools: [], positional: [] },
 };
 
 // The name of an unknown flag, cut at the first character that cannot be part of one (`--flag=<value>`).
@@ -389,6 +450,15 @@ async function joinStep({ dir, opts, log, UsageError }) {
   return result.pass ? 0 : 1;
 }
 
+// What prepare derived for the entries with no previewSelector (preview regime only): one line, then one warn line per
+// entry left on its selector (it measures as before, so an unmeasurable one still fails).
+function logSelectors(ready, log) {
+  const s = ready?.selectors;
+  if (!s || (!s.derived.length && !s.kept && !s.missed.length)) return;
+  log(`previewSelector: derived ${s.derived.length}, kept ${s.kept}, not derived ${s.missed.length} (preview-selectors.json)`);
+  for (const m of s.missed) log(`  warn: ${m.key}: ${m.why}`);
+}
+
 async function geometryStep({ dir, opts, log, UsageError, ready: given }) {
   if (!opts.page) throw new UsageError('geometry needs --page <slug>');
   if (!opts.url) throw new UsageError('geometry needs --url <url|file>: the page to measure');
@@ -398,12 +468,14 @@ async function geometryStep({ dir, opts, log, UsageError, ready: given }) {
     logDrift(ready.join, log);
     return 1;
   }
+  if (!given) logSelectors(ready, log);
   const { pass, results } = await runGeometry({ target: ready.target, join: ready.join, checks: ready.checks, boxes: ready.boxes, tokens: ready.tokens, out: ready.out });
   const failing = results.filter((r) => r.status === 'FAIL');
   const unasserted = results.filter((r) => r.status === 'UNASSERTED');
   const n = results.length - unasserted.length;
   const note = rampNote(unasserted.length, 0);
-  log(pass ? `geometry PASS ${n}/${n}${note}` : `geometry FAIL ${failing.length}/${n}${note}`);
+  const kit = kitNote(ready.join.sections);
+  log(`geometry ${pass ? (n ? `PASS ${n}` : 'NOT CHECKED 0') : `FAIL ${failing.length}`}/${n}${note}${kit}`);
   for (const r of [...failing, ...unasserted]) log(`  ${r.slot} ${r.id} ${r.measure}${r.node ? ` (node ${r.node})` : ''}: ${r.detail}`);
   return pass ? 0 : 1;
 }
@@ -417,21 +489,57 @@ async function rampStep({ dir, opts, log, UsageError, ready: given }) {
     logDrift(ready.join, log);
     return 1;
   }
+  if (!given) logSelectors(ready, log);
   const { pass, results, literals } = await runRamp({ target: ready.target, join: ready.join, checks: ready.checks, boxes: ready.boxes, tokens: ready.tokens, rules: ready.rules, out: ready.out });
   const failing = results.filter((r) => r.status === 'FAIL');
   const unasserted = results.filter((r) => r.status === 'UNASSERTED');
   const unserved = results.filter((r) => r.status === 'UNSERVED');
   const asserted = results.length - unasserted.length - unserved.length;
   const note = rampNote(unasserted.length, unserved.length);
-  log(pass ? `ramp PASS ${asserted}/${asserted}${note}` : `ramp FAIL ${failing.length}/${asserted}${note}`);
+  const kit = kitNote(ready.join.sections);
+  log(`ramp ${pass ? (asserted ? `PASS ${asserted}` : 'NOT CHECKED 0') : `FAIL ${failing.length}`}/${asserted}${note}${kit}`);
   for (const r of failing) log(r.slot === null ? `  :root ${r.id}: ${r.detail}` : `  ${r.slot} ${r.id} ${r.property}${r.node ? ` (node ${r.node})` : ''}: ${r.detail}`);
   for (const r of unasserted) log(`  ${r.slot} ${r.id} ${r.property} (node ${r.node}): advisory, ${r.detail}`);
   for (const r of unserved) log(`  ${r.slot} ${r.id} ${r.property} (node ${r.node}): font.unserved, ${r.detail}`);
+  if (failing.some((r) => r.slot !== null) && ready.target.regime === 'local') {
+    const file = pageFile(ready.target.url);
+    if (file && existsSync(file) && !/<style data-figma-type>/i.test(readFileSync(file, 'utf8'))) {
+      log(`  hint: the page has no <style data-figma-type>: run figma-gate.mjs type-css --page ${opts.page} --url ${opts.url} --dir ${dir}`);
+    }
+  }
   if (literals.length) {
     const shown = literals.slice(0, 5).map((l) => `line ${l.line} ${l.literal} → ${l.token}`).join('; ');
     log(`advisory ramp: ${literals.length} token literal(s) outside :root (${shown}${literals.length > 5 ? '; …' : ''}): use var(<token>)`);
   }
   return pass ? 0 : 1;
+}
+
+// The file behind a file: URL, else null (a localhost page is served, not written).
+const pageFile = (url) => (/^file:/i.test(url) ? fileURLToPath(url) : null);
+
+async function typeCssStep({ dir, opts, log, UsageError }) {
+  if (!opts.page) throw new UsageError('type-css needs --page <slug>');
+  if (!opts.url) throw new UsageError('type-css needs --url <file|localhost url>: the reskin page');
+  if (opts.target === 'preview') throw new UsageError('type-css writes the reskin page (local only); deploy lifts its <style data-figma-type> rules into block CSS');
+  const [{ prepare }, { typeCss, typeCssPath, injectTypeCss }, { parseNormalizations }, { rootTokens }] = await Promise.all([
+    helper('prepare'), helper('type-css'), helper('rules', 'figma'), helper('root-tokens', 'render'),
+  ]);
+  const ready = await prepare({ dir, slug: opts.page, url: opts.url, target: await targetFor(opts), waiverBudget: opts.waiverBudget });
+  if (ready.drift) {
+    logDrift(ready.join, log);
+    return 1;
+  }
+  const norm = parseNormalizations(ready.rules.normalizations, []);
+  const out = typeCss({ join: ready.join, checks: ready.checks, boxes: ready.boxes, norm, rootEntries: rootTokens(ready.tokens).entries, slug: opts.page });
+  for (const c of out.conflicts) log(`FAIL type-css conflict ${c.width} ${c.selector}: ${c.a} vs ${c.b} (give them distinct selectors)`);
+  const file = typeCssPath(dir, opts.page);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, out.css);
+  const page = pageFile(ready.target.url);
+  if (page) writeFileSync(page, injectTypeCss(readFileSync(page, 'utf8'), out.css));
+  log(`type-css ${out.rules} rule(s) for ${out.entries} type entr${out.entries === 1 ? 'y' : 'ies'} → ${file}${page ? `, and in ${page}` : ' (re-render the page with stream-render.mjs to put it in)'}`);
+  if (out.families.length) log(`fonts to serve: ${out.families.join(', ')}`);
+  return out.conflicts.length ? 1 : 0;
 }
 
 async function pixelStep({ dir, opts, log, UsageError, ready: given }) {
@@ -452,6 +560,61 @@ async function pixelStep({ dir, opts, log, UsageError, ready: given }) {
     if (unserved.length) log(`  ${r.slot} advisory: font not served by the page: ${unserved.join(', ')}`);
   }
   return results.some((r) => r.verdict === 'no verdict') ? 124 : 0;
+}
+
+// The page-match gate (figma-gate/page-match.mjs). A skip (no binding file, an unbound type) writes page.json
+// { skipped: true, reason } and exits 0; a type the binding lists but no template of the file fits adds review and
+// exits 1. On --target preview the page sections are the join's (`all` hands it over as ready).
+async function pageStep({ dir, opts, log, UsageError, ready: given }) {
+  if (!opts.page) throw new UsageError('page needs --page <slug>');
+  if (!opts.url) throw new UsageError('page needs --url <url|file>: the page to match');
+  const [pm, { workDir, edsModules }, { readJsonIf, writeJson }] = await Promise.all([helper('page-match'), helper('io'), helper('io', 'figma')]);
+  const readOpt = (file) => {
+    try { return readJsonIf(file); } catch (e) { throw new UsageError(`${file} is not valid JSON: ${e.message}`); }
+  };
+  const regime = opts.target ?? 'local';
+  const out = workDir(dir, opts.page, regime);
+  const binding = readOpt(join(dir, 'reskin', 'template-binding.json'));
+  // With no binding file a broken state.json is not this gate's concern: the type only names the skip.
+  let state = null;
+  try { state = readOpt(join(dir, 'state.json')); } catch (e) { if (binding) throw e; }
+  const entry = Array.isArray(state?.pages) ? state.pages.find((p) => p?.slug === opts.page) : null;
+  const type = opts.type ?? entry?.type ?? null;
+  const bound = binding ? pm.resolveBinding(binding, type, opts.page) : { skip: `${type ?? opts.page} has no bound template (section approach)` };
+  if (bound.skip) {
+    const result = { page: opts.page, type, skipped: true, reason: bound.skip, ...(bound.review ? { review: bound.review } : {}) };
+    writeJson(join(out, 'page.json'), result);
+    for (const l of pm.pageLines(result)) log(l);
+    return bound.review ? 1 : 0;
+  }
+  let joined = null;
+  let target = given?.target;
+  if (regime === 'preview') {
+    let joinResult = given?.join;
+    if (!joinResult) {
+      const [{ readInputs }, { runJoin }] = await Promise.all([helper('io'), helper('join')]);
+      target = await targetFor(opts);
+      joinResult = await runJoin({ target, inputs: readInputs(dir, opts.page, ['mapping', 'contentModel', 'rules']), out, page: opts.page });
+    }
+    if (!joinResult.pass) { logDrift(joinResult, log); return 1; }
+    joined = joinResult.sections;
+  }
+  target ??= await targetFor(opts);
+  const rules = readOpt(join(dir, 'reskin', 'curation-rules.json'));
+  const result = await pm.runPage({
+    target,
+    type,
+    id: bound.id,
+    template: bound.template,
+    pins: pm.templateSectionsOf(readOpt(join(dir, 'reskin', 'mapping.json')), opts.page),
+    kinds: pm.moduleKinds(binding, edsModules(rules)),
+    joined,
+    dir,
+    out,
+  });
+  writeJson(join(out, 'page.json'), { page: opts.page, ...result });
+  for (const l of pm.pageLines(result)) log(l);
+  return result.pass ? 0 : 1;
 }
 
 // --target names which run's directory to read (local by default); `all` hands over its prepared checks as ready.
@@ -500,17 +663,24 @@ async function registerStep({ dir, opts, log, UsageError, ready: given }) {
   return 0;
 }
 
-const STALE_FILES = ['geometry.json', 'ramp.json', 'pixel.json', 'register.json', 'register.md', 'summary.json', 'floor-problems.txt'];
+const STALE_FILES = ['page.json', 'geometry.json', 'ramp.json', 'pixel.json', 'register.json', 'register.md', 'summary.json', 'floor-problems.txt'];
 // The per-width files of a ramp (ramp-spec.<w>.json, ramp.<w>.md, ramp.<w>.json): a width the checks file no longer has leaves its files behind.
 const RAMP_WIDTH_FILE = /^ramp(?:-spec)?\.\d+\.(?:json|md)$/;
 const NOT_RUN_DRIFT = 'not run: section drift';
-const VERDICT_WORDS = { geometry: { 0: 'PASS', 1: 'FAIL' }, ramp: { 0: 'PASS', 1: 'FAIL' }, pixel: { 0: 'advisory', 124: 'no verdict' }, register: { 0: 'written' } };
+const VERDICT_WORDS = { page: { 0: 'PASS', 1: 'FAIL' }, geometry: { 0: 'PASS', 1: 'FAIL' }, ramp: { 0: 'PASS', 1: 'FAIL' }, pixel: { 0: 'advisory', 124: 'no verdict' }, register: { 0: 'written' } };
 
-function geometryFragment(file) {
+// " (k of n sections out-of-kit)": the joined sections with no Figma module (new-module rows, fallback ladder step 2),
+// which carry no checks. A verdict over no checks is NOT CHECKED, never PASS: the ledger shows it and does not block on it.
+function kitNote(sections = []) {
+  const out = sections.filter((s) => !s.module).length;
+  return out ? ` (${out} of ${sections.length} sections out-of-kit)` : '';
+}
+
+function geometryFragment(file, sections) {
   const bad = file.results.filter((r) => r.status === 'FAIL').length;
   const unasserted = file.results.filter((r) => r.status === 'UNASSERTED').length;
   const n = file.results.length - unasserted;
-  return `${bad ? `FAIL ${bad}` : `PASS ${n}`}/${n}${rampNote(unasserted, 0)}`;
+  return `${bad ? `FAIL ${bad}` : n ? `PASS ${n}` : 'NOT CHECKED 0'}/${n}${rampNote(unasserted, 0)}${kitNote(sections)}`;
 }
 
 // " (k unasserted)", " (j unserved)" or both in one parenthesis: what a ramp verdict leaves out of its n.
@@ -519,12 +689,12 @@ function rampNote(unasserted, unserved) {
   return parts.length ? ` (${parts.join(', ')})` : '';
 }
 
-function rampFragment(file) {
+function rampFragment(file, sections) {
   const unasserted = file.results.filter((r) => r.status === 'UNASSERTED').length;
   const unserved = file.results.filter((r) => r.status === 'UNSERVED').length;
   const asserted = file.results.length - unasserted - unserved;
   const bad = file.results.filter((r) => r.status === 'FAIL').length;
-  return `${bad ? `FAIL ${bad}` : `PASS ${asserted}`}/${asserted}${rampNote(unasserted, unserved)}`;
+  return `${bad ? `FAIL ${bad}` : asserted ? `PASS ${asserted}` : 'NOT CHECKED 0'}/${asserted}${rampNote(unasserted, unserved)}${kitNote(sections)}`;
 }
 
 function pixelFragment(file) {
@@ -583,6 +753,7 @@ async function allStep({ dir, opts, env, log, warn, UsageError, steps }) {
     ready = await prepare({ dir, slug: opts.page, url: opts.url, target, waiverBudget: opts.waiverBudget });
     const detail = [];
     logJoin(ready.join, (m) => { detail.push(m); log(m); });
+    logSelectors(ready, log);
     record('join', ready.join.pass ? 'PASS' : 'FAIL', ready.join.pass ? 0 : 1, detail);
   } catch (e) {
     if (isSetup(e)) throw e;
@@ -594,6 +765,21 @@ async function allStep({ dir, opts, env, log, warn, UsageError, steps }) {
   const joinStopped = recorded.join.exit === 3 ? 'not run: join hit a bot challenge' : 'not run: join crashed';
   const joinStoppedPrefix = `ERROR (exit ${recorded.join.exit})`;
   const runnable = ready && !ready.drift;
+  // The page-match gate, when the project binds page types to Figma templates (template-binding.json): a page whose
+  // type is unbound records n/a, or needs-review when the file has templates and none fit. With no binding file it
+  // still writes page.json (skipped) but stays out of the summary and the fragment. A preview measures the joined
+  // sections, so drift stops it there.
+  const bindingFile = existsSync(join(dir, 'reskin', 'template-binding.json'));
+  if (!bindingFile) await steps.page({ dir, opts, env, log, warn, UsageError, ready });
+  else if (ready && (runnable || regime !== 'preview')) {
+    await exec('page', steps.page, { ready });
+    const done = readJsonIf(join(out, 'page.json'));
+    if (done && recorded.page.exit !== null && !/^(CRASH|CHALLENGE)/.test(recorded.page.verdict)) {
+      const { pageFragment } = await helper('page-match');
+      recorded.page.verdict = pageFragment(done);
+    }
+  } else if (ready) notRun('page', NOT_RUN_DRIFT, 'FAIL');
+  else notRun('page', joinStopped, joinStoppedPrefix);
   for (const name of ['geometry', 'ramp', 'pixel']) {
     if (runnable) await exec(name, steps[name], { ready });
     else if (ready) notRun(name, NOT_RUN_DRIFT, 'FAIL');
@@ -609,13 +795,15 @@ async function allStep({ dir, opts, env, log, warn, UsageError, steps }) {
   const current = readCurrent(dir);
   const preview = regime === 'preview' ? ` --target preview --reskin ${opts.reskin}` : '';
   const raised = opts.waiverBudget === undefined ? '' : ` --waiver-budget ${opts.waiverBudget}`;
-  const invocation = `figma-gate.mjs all --page ${opts.page} --url ${opts.url}${preview}${raised} --dir ${dir}`;
+  const typed = opts.type === undefined ? '' : ` --type ${opts.type}`;
+  const invocation = `figma-gate.mjs all --page ${opts.page} --url ${opts.url}${typed}${preview}${raised} --dir ${dir}`;
   const ledgerFragment = {
     regime: ready?.join.regime ?? regime,
     figmaVersion: current?.version ?? null,
     join: recorded.join.verdict,
-    geometry: fragmentOf('geometry', geometryFragment),
-    ramp: fragmentOf('ramp', rampFragment),
+    ...(recorded.page ? { page: recorded.page.verdict } : {}),
+    geometry: fragmentOf('geometry', (f) => geometryFragment(f, ready?.join.sections)),
+    ramp: fragmentOf('ramp', (f) => rampFragment(f, ready?.join.sections)),
     pixel: fragmentOf('pixel', pixelFragment),
     register: fragmentOf('register', (f) => countsLine(f.counts)),
     coverage: runnable ? coverageLine(ready.coverage) : ready ? NOT_RUN_DRIFT : joinStopped,
@@ -693,7 +881,7 @@ export async function main(argv, { env = process.env, log = console.log, warn = 
     if (!(pct >= 0 && pct <= 100)) throw new UsageError(`--waiver-budget is a percentage from 0 to 100, got "${opts['waiver-budget']}"`);
     opts.waiverBudget = pct;
   }
-  const table = { boxes: boxesStep, join: joinStep, geometry: geometryStep, ramp: rampStep, pixel: pixelStep, register: registerStep, all: allStep, exact: exactStep, library: libraryStep, ...steps };
+  const table = { boxes: boxesStep, join: joinStep, geometry: geometryStep, ramp: rampStep, pixel: pixelStep, register: registerStep, page: pageStep, all: allStep, 'type-css': typeCssStep, exact: exactStep, library: libraryStep, ...steps };
   const { confidentialGuard } = await helper('io');
   confidentialGuard(dir);
   return table[cmd]({ dir, opts, env, log, warn, UsageError, steps: table });

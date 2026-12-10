@@ -14,14 +14,15 @@ export function stampDesignSource({ dir = 'stardust', donorUrl, capturedAt, conf
   if (!existsSync(join(dir, 'state.json'))) {
     throw new UsageError(`${dir}/state.json does not exist: run $stardust extract <content-url> --all first (reskin Phase 1 crawls the whole content site before the Figma capture); stamp never creates state.json`);
   }
-  for (const f of ['DESIGN.md', 'DESIGN.json']) {
+  for (const f of ['design/DESIGN.md', 'design/tokens/tokens.json', '_brand-extraction.json']) {
     if (!existsSync(join(dir, 'canon-source', f))) throw new UsageError(`${dir}/canon-source/${f} is missing: run figma-donor.mjs curate before stamp`);
   }
-  // DESIGN files left by another donor (or an older capture) must not be stamped as this Figma donor.
-  let design = null;
-  try { design = JSON.parse(readFileSync(join(dir, 'canon-source', 'DESIGN.json'), 'utf8')); } catch { /* reported below */ }
-  if (design?._provenance?.writtenBy !== WRITTEN_BY || design?.generatedAt !== capturedAt) {
-    throw new UsageError(`${dir}/canon-source/DESIGN.json was not written by curate for this capture (writtenBy ${design?._provenance?.writtenBy ?? 'unknown'}, generatedAt ${design?.generatedAt ?? 'unknown'}, capture ${capturedAt}): run figma-donor.mjs curate before stamp`);
+  // Design files left by another donor (or an older capture) must not be stamped as this Figma donor. design/ holds no
+  // provenance; the brand extraction curate writes beside it carries the capture's.
+  let brand = null;
+  try { brand = JSON.parse(readFileSync(join(dir, 'canon-source', '_brand-extraction.json'), 'utf8')); } catch { /* reported below */ }
+  if (brand?._provenance?.writtenBy !== WRITTEN_BY || brand?._provenance?.writtenAt !== capturedAt) {
+    throw new UsageError(`${dir}/canon-source/ was not written by curate for this capture (writtenBy ${brand?._provenance?.writtenBy ?? 'unknown'}, writtenAt ${brand?._provenance?.writtenAt ?? 'unknown'}, capture ${capturedAt}): run figma-donor.mjs curate before stamp`);
   }
   const { state, file } = stateLib.readState(dir);
   const base = isAbsolute(dir) ? relative(cwd, dir) || '.' : dir;

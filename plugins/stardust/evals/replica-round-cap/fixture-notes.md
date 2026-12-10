@@ -21,8 +21,8 @@ text files:
   and the images of those rounds are not kept, so a round after a decision
   freezes the reference again.
 - `stardust/state.json`, `direction.md` and the empty register are written by
-  hand in the shapes the skills document. There is no `PRODUCT.md`,
-  `DESIGN.md` or `DESIGN.json`, no ledger and no journal: the task says
+  hand in the shapes the skills document. There is no `design/`
+  folder, no ledger and no journal: the task says
   Phases 1 and 2 are done.
 
 Checked on the recorded fixture: a fourth `gate.sh` round exits 6 before any

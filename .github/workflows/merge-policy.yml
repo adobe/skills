@@ -6,12 +6,23 @@ name: Merge Policy
 # - a pull request that waited a week for its code owners gets the `takeover` label, and
 #   loses it when an owner acts;
 # - a pull request or an issue about a plugin brought in from another repository, opened by
-#   anyone but its code owners, is closed once, with a pointer to where it comes from.
+#   anyone but its code owners, is closed once, with a pointer to where it comes from;
+# - a pull request from a fork, a draft too, by someone who can push here, is closed once:
+#   the AI review can't run on it.
 # It reads the pull requests and runs nothing from them: the script comes from main.
+#
+# A fork is closed within minutes, not at the next hour: when a pull request from a fork
+# starts the Conventional Commits workflow, workflow_run runs the policy for it here, with
+# this repository's token. GitHub blocks pull_request_target in public repositories, and a
+# fork's own pull_request run gets a read-only token. Should that workflow not start, for a
+# fork whose runs wait for a maintainer's approval, the hourly run closes it.
 
 on:
   schedule:
     - cron: '17 * * * *'
+  workflow_run:
+    workflows: [Conventional Commits (at least one)]
+    types: [requested]
   workflow_dispatch:
     inputs:
       pr:
@@ -34,23 +45,40 @@ concurrency:
 
 jobs:
   merge-policy:
+    # workflow_run: only for the runs of pull requests from forks
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '26'
 
       - name: Apply the merge policy
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
           PR: ${{ inputs.pr }}
-          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+          APPLY: ${{ github.event_name != 'workflow_dispatch' || inputs.apply }}
+          # the fork and branch of the run: data, passed only as query parameters
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           args=()
           if [ "$APPLY" = true ]; then args+=(--apply); fi
+          if [ "$EVENT" = workflow_run ]; then
+            # GitHub leaves the pull requests of a fork's run out of the event: look them up
+            numbers=$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" --jq '.[].number')
+            if [ -z "$numbers" ]; then
+              echo "No open pull request from $HEAD_OWNER:$HEAD_BRANCH"
+              exit 0
+            fi
+            for number in $numbers; do node scripts/pr-policy.mjs "${args[@]}" --pr "$number"; done
+            exit 0
+          fi
           if [ -n "$PR" ]; then args+=(--pr "$PR"); fi
           node scripts/pr-policy.mjs "${args[@]}"
