@@ -6,8 +6,9 @@
 #
 # Needs only a POSIX shell, grep and sed, which ship with every macOS and Linux install.
 # requireApproval.ps1 is the Windows PowerShell twin; keep both in sync with the tools
-# the server marks destructiveHint: true and with the matchers in hooks/hooks.json and
-# hooks.json at the plugin root (tests/mcp_server/destructiveTools.test.ts enforces both).
+# the server marks destructiveHint: true. `node scripts/check-plugins.mjs hooks`, which CI
+# runs, checks that DESTRUCTIVE_TOOLS here and in requireApproval.ps1 lists the tools that
+# hooks/hooks.json guards, and that hooks.json at the plugin root guards the same tools.
 #
 # Google Antigravity reads its own hooks.json at the plugin root, which runs this script
 # as `requireApproval.sh antigravity`. Antigravity sends a different input and expects a
@@ -92,18 +93,45 @@ if [ "${1-}" = antigravity ]; then
     return 1
   }
 
+  unreadable() {
+    printf '%s' "$AG_UNREADABLE"
+    exit 0
+  }
+
   payload=$(cat | tr '\r\n' '  ')
-  # Every string value of a key, one per line. As above, a stray nested key can only add a
-  # prompt: each value is checked.
-  names=$(printf '%s' "$payload" | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"\\]*"' | sed -e 's/^"name"[[:space:]]*:[[:space:]]*"//' -e 's/"$//')
+  # This branch reads the JSON with patterns: a POSIX system has no JSON parser for certain.
+  # So it asks wherever a pattern could read a call other than the way Antigravity does:
+  # - an escaped character from @ to DEL (\u0040 to \u007f) anywhere, which covers every
+  #   letter and "_", such as delete\u005fproject or a key spelled T\u006folName.
+  #   Serializers write these characters as they are; Go escapes only <, >, & and control
+  #   characters, which this leaves alone.
+  # - a backslash in a value of name, ServerName or ToolName: no tool or server has one.
+  # - for call_mcp_tool, ServerName or ToolName as a key other than exactly once. A second
+  #   one, such as a decoy inside Arguments, can't be told apart from the real one here.
+  # Keys are matched in any letter case, and with \305\277 (the long s) for S, because Go
+  # matches JSON keys to its fields that way.
+  key_name='[Nn][Aa][Mm][Ee]'
+  key_server="([Ss]|$(printf '\305\277'))[Ee][Rr][Vv][Ee][Rr]$key_name"
+  key_tool="[Tt][Oo][Oo][Ll]$key_name"
+  # The string values of a key, one per line.
+  values() {
+    printf '%s' "$payload" | grep -oE "\"$1\"[[:space:]]*:[[:space:]]*\"[^\"\\\\]*\"" | sed -e 's/^"[^"]*"[[:space:]]*:[[:space:]]*"//' -e 's/"$//'
+  }
+  # How often a key appears.
+  keys() {
+    printf '%s' "$payload" | grep -oE "\"$1\"[[:space:]]*:" | wc -l | tr -d ' '
+  }
+
+  if printf '%s' "$payload" | grep -qE '\\u00[4-7][0-9A-Fa-f]'; then unreadable; fi
+  if printf '%s' "$payload" | grep -qE "\"($key_name|$key_server|$key_tool)\"[[:space:]]*:[[:space:]]*\"[^\"]*\\\\"; then unreadable; fi
+
+  # Every value of a name key is checked, so a stray nested one can only add a prompt.
+  names=$(values "$key_name")
   case $payload in
     *'"toolCall"'*) ;;
     *) names= ;;
   esac
-  if [ -z "$names" ]; then
-    printf '%s' "$AG_UNREADABLE"
-    exit 0
-  fi
+  if [ -z "$names" ]; then unreadable; fi
 
   candidates=$names
   case "
@@ -112,22 +140,12 @@ $names
     *'
 call_mcp_tool
 '*)
-      servers=$(printf '%s' "$payload" | grep -oE '"ServerName"[[:space:]]*:[[:space:]]*"[^"\\]*"' | sed -e 's/^"ServerName"[[:space:]]*:[[:space:]]*"//' -e 's/"$//')
-      tools=$(printf '%s' "$payload" | grep -oE '"ToolName"[[:space:]]*:[[:space:]]*"[^"\\]*"' | sed -e 's/^"ToolName"[[:space:]]*:[[:space:]]*"//' -e 's/"$//')
-      if [ -z "$servers" ] || [ -z "$tools" ]; then
-        printf '%s' "$AG_UNREADABLE"
-        exit 0
-      fi
-      while IFS= read -r server; do
-        while IFS= read -r tool; do
-          candidates="$candidates
-mcp_${server}_${tool}"
-        done <<TOOLS
-$tools
-TOOLS
-      done <<SERVERS
-$servers
-SERVERS
+      if [ "$(keys "$key_server")" != 1 ] || [ "$(keys "$key_tool")" != 1 ]; then unreadable; fi
+      servers=$(values "$key_server")
+      tools=$(values "$key_tool")
+      if [ -z "$servers" ] || [ -z "$tools" ]; then unreadable; fi
+      candidates="$candidates
+mcp_${servers}_${tools}"
       ;;
   esac
 

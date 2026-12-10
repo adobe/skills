@@ -5,8 +5,9 @@
 #
 # Needs only the Windows PowerShell 5.1 that ships with Windows. requireApproval.sh is
 # the macOS/Linux twin; keep both in sync with the tools the server marks
-# destructiveHint: true and with the matchers in hooks/hooks.json and hooks.json at the
-# plugin root (tests/mcp_server/destructiveTools.test.ts enforces both).
+# destructiveHint: true. `node scripts/check-plugins.mjs hooks`, which CI runs, checks that
+# $destructiveTools here and DESTRUCTIVE_TOOLS in requireApproval.sh list the tools that
+# hooks/hooks.json guards, and that hooks.json at the plugin root guards the same tools.
 #
 # Google Antigravity reads its own hooks.json at the plugin root, which runs this script
 # with the argument antigravity. Antigravity sends a different input and expects a
@@ -92,27 +93,45 @@ if ($antigravity) {
   $agPass = '{}'
   # mcp_<server>_<tool>, where <server> names the Adobe for Developers server.
   $agTool = '\Amcp_(.*)_(?:' + ($destructiveTools -join '|') + ')\z'
+  # The same checks as in requireApproval.sh, so that both scripts answer alike, and then
+  # ConvertFrom-Json, which ships with every PowerShell: what it reads at the place where
+  # Antigravity reads the call is checked too. requireApproval.sh explains the checks. Keys
+  # match in any letter case and with the long s for S, as Go matches them.
+  $keyName = 'name'
+  $keyServer = "(?:s|$([char] 0x17F))ervername"
+  $keyTool = 'toolname'
   $values = {
     param([string] $Key)
-    # Every string value of the key. As above, a stray nested key can only add a prompt.
-    @([regex]::Matches($payload, '"' + $Key + '"\s*:\s*"([^"\\]*)"') | ForEach-Object { $_.Groups[1].Value })
+    @([regex]::Matches($payload, '(?i)"' + $Key + '"\s*:\s*"([^"\\]*)"') | ForEach-Object { $_.Groups[1].Value })
   }
-  $names = if ($payload -match '"toolCall"') { & $values 'name' } else { @() }
-  if ($names.Count -eq 0) {
+  $keys = { param([string] $Key) [regex]::Matches($payload, '(?i)"' + $Key + '"\s*:').Count }
+  $unreadable = $payload -cmatch '\\u00[4-7][0-9A-Fa-f]' -or
+    $payload -match ('(?i)"(?:' + $keyName + '|' + $keyServer + '|' + $keyTool + ')"\s*:\s*"[^"]*\\')
+  $call = $null
+  if (-not $unreadable) {
+    try {
+      $call = ($payload | ConvertFrom-Json).toolCall
+    } catch {
+      # Not JSON, or, in PowerShell 7, keys that differ only in letter case.
+      $unreadable = $true
+    }
+  }
+  $names = if ($payload -cmatch '"toolCall"') { & $values $keyName } else { @() }
+  if ($unreadable -or $names.Count -eq 0 -or $call -isnot [pscustomobject] -or $call.name -isnot [string]) {
     [Console]::Out.Write($agUnreadable)
     exit 0
   }
-  $candidates = @($names)
-  if ($names -ccontains 'call_mcp_tool') {
-    $servers = & $values 'ServerName'
-    $tools = & $values 'ToolName'
-    if ($servers.Count -eq 0 -or $tools.Count -eq 0) {
+  $candidates = @($names) + $call.name
+  if ($candidates -ccontains 'call_mcp_tool') {
+    $servers = @(& $values $keyServer)
+    $tools = @(& $values $keyTool)
+    if ((& $keys $keyServer) -ne 1 -or (& $keys $keyTool) -ne 1 -or $servers.Count -eq 0 -or $tools.Count -eq 0 -or
+        $call.args.ServerName -isnot [string] -or $call.args.ToolName -isnot [string]) {
       [Console]::Out.Write($agUnreadable)
       exit 0
     }
-    foreach ($server in $servers) {
-      foreach ($tool in $tools) { $candidates += "mcp_${server}_${tool}" }
-    }
+    $candidates += "mcp_$($servers[0])_$($tools[0])"
+    $candidates += "mcp_$($call.args.ServerName)_$($call.args.ToolName)"
   }
   foreach ($name in $candidates) {
     $toolMatch = [regex]::Match($name, $agTool)

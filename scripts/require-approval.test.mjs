@@ -62,6 +62,18 @@ const CASES = [
   ['antigravity: the input of Claude Code', ['antigravity'], '{"tool_name":"mcp__adobe-for-developers__delete_project"}', forceAsk(UNREADABLE)],
   ['antigravity: call_mcp_tool without its server and tool', ['antigravity'], JSON.stringify({ toolCall: { name: 'call_mcp_tool', args: {} } }), forceAsk(UNREADABLE)],
   ['antigravity: a tool name with an escape in it', ['antigravity'], '{"toolCall":{"name":"mcp_adobe\\"x_delete_project"}}', forceAsk(UNREADABLE)],
+  // What a pattern can misread asks: an escaped real tool behind a decoy key in Arguments,
+  // which a reader that skips values with a backslash would take for the tool.
+  ['antigravity: an escaped tool and a decoy ToolName in Arguments', ['antigravity'], `{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"${SERVER}","ToolName":"delete\\u005fproject","Arguments":{"ToolName":"x"}}}}`, forceAsk(UNREADABLE)],
+  ['antigravity: an escaped tool alone', ['antigravity'], `{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"${SERVER}","ToolName":"delete\\u005fproject"}}}`, forceAsk(UNREADABLE)],
+  ['antigravity: an escaped key and a decoy', ['antigravity'], `{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"${SERVER}","T\\u006folName":"delete_project","Arguments":{"ToolName":"x"}}}}`, forceAsk(UNREADABLE)],
+  ['antigravity: a decoy ToolName in Arguments', ['antigravity'], lazy(SERVER, 'list_projects').replace('"projectId"', '"ToolName":"x","projectId"'), forceAsk(UNREADABLE)],
+  ['antigravity: a decoy ServerName in Arguments', ['antigravity'], lazy(SERVER, 'delete_project').replace('"projectId"', '"ServerName":"github","projectId"'), forceAsk(UNREADABLE)],
+  ['antigravity: a decoy ServerName spelled with the long s', ['antigravity'], `{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"github","\u017FerverName":"${SERVER}","ToolName":"delete_project"}}}`, forceAsk(UNREADABLE)],
+  ['antigravity: a backslash in ServerName', ['antigravity'], `{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"${SERVER}\\\\","ToolName":"delete_project"}}}`, forceAsk(UNREADABLE)],
+  ['antigravity: ToolName in another letter case', ['antigravity'], `{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"${SERVER}","toolname":"delete_project"}}}`, forceAsk(ASK)],
+  // What serializers escape on their own does not ask.
+  ['antigravity: another server, with Go\'s escapes and a backslash in Arguments', ['antigravity'], '{"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"github","ToolName":"create_issue","Arguments":{"body":"\\u003cb\\u003e \\u0026 caf\\u00e9","path":"C:\\\\x","name":"bob"}}}}', NONE],
 ];
 
 const run = (bin, args, input, options = {}) => spawnSync(bin, args, { input, encoding: 'utf8', ...options });
@@ -108,6 +120,17 @@ test('the command of the root hooks.json runs requireApproval.sh from the plugin
   const result = run('sh', ['-c', command], lazy(SERVER, 'delete_project'), { cwd: PLUGIN });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, forceAsk(ASK));
+});
+
+test('the command of the root hooks.json finds requireApproval.sh through PLUGIN_ROOT from another folder', (t) => {
+  const env = { ...process.env, PLUGIN_ROOT: PLUGIN };
+  const ours = run('sh', ['-c', command], lazy(SERVER, 'delete_project'), { cwd: tree(t), env });
+  assert.equal(ours.status, 0, ours.stderr);
+  assert.equal(ours.stdout, forceAsk(ASK));
+  // Another server's call gets no decision, not the fallback's prompt.
+  const other = run('sh', ['-c', command], lazy('github', 'delete_project'), { cwd: tree(t), env });
+  assert.equal(other.status, 0, other.stderr);
+  assert.equal(other.stdout, NONE);
 });
 
 test('the command of the root hooks.json asks when its script is missing', (t) => {
