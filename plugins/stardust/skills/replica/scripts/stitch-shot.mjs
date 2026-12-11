@@ -706,10 +706,20 @@ function layerPass(chunkIndex, action, backdropOf) {
     el.setAttribute('data-sd-layer', l.backdrop ? 'backdrop' : '');
     tagged.push(l);
   }
+  // A backdrop is also judged on this chunk's geometry, not only where the layer was tagged: a pinned scroll stage
+  // (a sticky / fixed full-viewport canvas or video that the page scrubs as you scroll) is tagged at scroll 0 while it
+  // is still parked below the fold, a sliver on screen — and once stuck it IS the viewport. Hidden as chrome, the
+  // capture showed the stage empty, and a build that never drew it matched (a car-maker replica run, 2026-12-11).
+  const backdropNow = (el, cs) => {
+    const r = el.getBoundingClientRect();
+    return backdropOf({ x: r.left, y: r.top, w: r.width, h: r.height, z: parseInt(cs.zIndex, 10) }, vw, vh);
+  };
   for (const el of document.querySelectorAll('[data-sd-layer]')) {
-    const kind = getComputedStyle(el).position;
+    const cs = getComputedStyle(el);
+    const kind = cs.position;
     const sticky = kind === 'sticky';
-    const hide = action({ kind, top0: sticky ? inFlowTop(el) : null, backdrop: el.getAttribute('data-sd-layer') === 'backdrop' }, chunkIndex, sticky ? docTop(el) : null) === 'hide';
+    const backdrop = el.getAttribute('data-sd-layer') === 'backdrop' || backdropNow(el, cs);
+    const hide = action({ kind, top0: sticky ? inFlowTop(el) : null, backdrop }, chunkIndex, sticky ? docTop(el) : null) === 'hide';
     const hidden = el.hasAttribute('data-sd-opacity');
     if (hide && !hidden) {
       el.setAttribute('data-sd-opacity', el.style.getPropertyValue('opacity')); el.setAttribute('data-sd-opacity-priority', el.style.getPropertyPriority('opacity'));
