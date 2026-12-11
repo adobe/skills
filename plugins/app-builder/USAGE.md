@@ -271,7 +271,8 @@ They're listed so you *recognize* them if they do:
   connect it rather than guessing endpoints. (This applies to Planning only; the v21 Public API above does not
   need it.)
 - **Local testing:** set `extensionOverride` in the Workfront tab's Local Storage, accept the localhost cert,
-  and (Chrome 142+) disable `chrome://flags/#local-network-access-check`.
+  and (Chrome 142+) allow **Local network access** in the Workfront tab's *Site settings*; only if that isn't
+  enough, disable `chrome://flags/#local-network-access-check`, and set it back to Default after testing.
 - **`require-adobe-auth` is per-action and off by default** — turn it on only when the action is the security
   boundary.
 - **Publishing** is org-wide and needs approval; submit from the **Production** workspace, and make sure
