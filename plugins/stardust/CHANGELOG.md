@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.55.1](https://github.com/adobe/skills/compare/plugin/stardust/v0.55.0...plugin/stardust/v0.55.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **stardust:** keep a pinned scroll stage in the stitched reference ([#949](https://github.com/adobe/skills/issues/949)) ([acb2fa7](https://github.com/adobe/skills/commit/acb2fa7e5da35db1d5309aef8f92014096f36bc6))
+
 # [0.55.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.54.0...plugin/stardust/v0.55.0) (2026-12-02)
 
 
