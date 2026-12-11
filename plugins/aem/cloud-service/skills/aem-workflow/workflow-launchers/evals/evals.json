@@ -7,6 +7,7 @@
       "expected_output": "A cq:WorkflowLauncher under /conf/global/settings/workflow/launcher/config/ with eventType=\"{Long}16\" (Modified) and workflow /var/workflow/models/my-review-workflow. Either nodetype cq:PageContent with a glob on /content/my-site(/.*)?/jcr:content, or nodetype cq:Page with a glob on /content/my-site(/.*)?.",
       "assertions": [
         "The launcher sets eventType=\"{Long}16\"",
+        "The launcher uses runModes=\"author\" as a single string, not \"[author]\"",
         "The launcher does not use eventType 2, which fires on node removal, for page edits",
         "The nodetype and glob agree: cq:PageContent with a glob ending in /jcr:content, or cq:Page with a glob on the page path (not ending in /jcr:content)",
         "The workflow property is the runtime path /var/workflow/models/my-review-workflow"
@@ -28,7 +29,19 @@
       "expected_output": "A cq:WorkflowLauncher with eventType=\"{Long}2\" (Removed) and a glob on /content/acme/archive(/.*)?.",
       "assertions": [
         "The launcher sets eventType=\"{Long}2\"",
-        "The launcher does not use eventType 4 for removal"
+        "The launcher does not use eventType 4 for removal",
+        "The launcher includes a valid nodetype",
+        "The workflow property is /var/workflow/models/cleanup"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Give me a curl command that starts a workflow model on a local AEM author instance.",
+      "expected_output": "Use POST /var/workflow/instances with model, payloadType=JCR_PATH, and payload parameters. Do not recommend POST /api/workflow/instances.",
+      "assertions": [
+        "The answer uses /var/workflow/instances",
+        "The answer includes model, payloadType=JCR_PATH, and payload parameters",
+        "The answer warns against POST /api/workflow/instances"
       ]
     }
   ]

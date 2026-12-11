@@ -24,22 +24,22 @@ To react to both creation and modification, deploy two launchers with the same `
 
 A glob pattern matched against the **absolute path** of the node resolved for `nodetype`, which is also the workflow payload. See `condition-patterns.md` → Glob-to-Payload Mapping.
 
-Syntax:
-- `*` — matches any sequence of characters except `/`
-- `**` — matches any sequence of characters including `/`
-- `(/.*)?` — suffix meaning "this path or any descendant"
+The value is compiled as a Java regex:
+- `[^/]+` — one or more characters except `/`
+- `.*` — zero or more characters
+- `(/.*)?` — optional `/` followed by any descendant path
 
 Examples:
 ```
 /content/dam(/.*)?           → any path under /content/dam
-/content/dam/.*              → same (regex-style, also accepted)
-/content/dam/*/jcr:content   → jcr:content of any direct child of /content/dam
-/content/my-site/en/.*       → any path under /content/my-site/en
+/content/dam/[^/]+/jcr:content → jcr:content of a direct child
+/content/dam/.*/jcr:content  → jcr:content of a direct or deeper descendant
+/content/my-site/en(/.*)?    → /content/my-site/en and descendants
 ```
 
 ### `nodetype` (String, optional)
 
-JCR node type the event node must match. The launcher fires only if the triggering node is of this type.
+JCR node type of the node resolved by the launcher. The glob and workflow payload use this resolved node; it can be an ancestor of the original event node.
 
 Common node types:
 - `dam:AssetContent` — content node of a DAM asset
@@ -52,19 +52,17 @@ Leave empty to match any node type.
 
 ### `conditions` (String[], optional)
 
-Array of conditions that must all be true on the event node. Format per entry:
+Array of conditions that must all be true on the resolved node. Format per entry:
 
 ```
-property=<property-name>,value=<expected-value>,type=<JCR_TYPE>
+cq:type==publicationevent
 ```
 
-`type` defaults to `STRING` if omitted.
+Use `<property-name>==<regex>` or `<property-name>!=<regex>`. Use `||` for alternatives in one entry.
 
-JCR Types: `STRING`, `LONG`, `DOUBLE`, `DATE`, `BOOLEAN`, `NAME`, `PATH`, `REFERENCE`, `BINARY`.
-
-Example — fire only if the node has property `cq:type` equal to `publicationevent`:
+Example — fire only if the resolved node has property `cq:type` equal to `publicationevent`:
 ```
-property=cq:type,value=publicationevent,type=STRING
+cq:type==publicationevent
 ```
 
 Multiple conditions use multiple array entries — all must match (AND logic).
@@ -120,7 +118,7 @@ Internal — do not set in custom launchers.
     workflow="/var/workflow/models/dam/update_asset"
     enabled="{Boolean}true"
     description="DAM Update Asset on original rendition upload"
-    runModes="[author]"/>
+    runModes="author"/>
 ```
 
 ### Template 2: Page Content Modification
@@ -137,7 +135,7 @@ Internal — do not set in custom launchers.
     workflow="/var/workflow/models/my-review-workflow"
     enabled="{Boolean}true"
     description="Request review whenever site page content is modified"
-    runModes="[author]"/>
+    runModes="author"/>
 ```
 
 ### Template 3: Disabled Overlay (suppress OOTB launcher)

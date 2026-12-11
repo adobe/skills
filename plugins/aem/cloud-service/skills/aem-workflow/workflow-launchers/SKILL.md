@@ -41,8 +41,8 @@ Workflow Instance created at /var/workflow/instances/
 |---|---|---|
 | `eventType` | Long | `1` = node created, `16` = node modified (a property added, changed or removed), `2` = node removed. Matched exactly — not a bit field; no other value fires |
 | `glob` | String | Glob pattern matched against the path of the node of type `nodetype` (also the payload), not the event path (e.g., `/content/dam(/.*)?`) |
-| `nodetype` | String | JCR node type the event node must be (e.g., `dam:AssetContent`) |
-| `conditions` | String[] | Additional JCR property conditions on the event node |
+| `nodetype` | String | JCR node type the launcher resolves the event to (also the workflow payload); see [Glob-to-Payload Mapping](references/workflow-launchers/condition-patterns.md#glob-to-payload-mapping) |
+| `conditions` | String[] | Additional JCR property conditions on the resolved node |
 | `workflow` | String | Runtime path of the workflow model `/var/workflow/models/<id>` |
 | `enabled` | Boolean | Whether the launcher is active |
 | `description` | String | Human-readable description |
@@ -81,7 +81,7 @@ Node structure (`.content.xml`):
     workflow="/var/workflow/models/dam/update_asset"
     enabled="{Boolean}true"
     description="Start DAM update workflow on new original rendition upload"
-    runModes="[author]"/>
+    runModes="author"/>
 ```
 
 ## Overlaying an OOTB Launcher
@@ -110,17 +110,18 @@ To disable or modify an OOTB launcher (e.g., `dam_update_asset_create`):
 The `conditions` array lets you add JCR property conditions on the triggering node:
 
 ```xml
-conditions="[property=cq:type,value=publicationevent,type=STRING]"
+conditions="[cq:type==publicationevent]"
 ```
 
-Condition format: `property=<name>,value=<value>,type=<JCR_TYPE>` (type is optional, defaults to STRING).
+Condition format: `<property-name>==<regex>` or `<property-name>!=<regex>`. Separate alternative values with `||`; separate AND entries with multiple array items.
+The condition is evaluated against the resolved payload node, not necessarily the original event node.
 
 ## Disabling a Launcher for a Run Mode
 
 Use `runModes` to restrict:
 ```xml
-runModes="[author]"   <!-- only fires on Author -->
-runModes="[publish]"  <!-- only fires on Publish -->
+runModes="author"   <!-- only fires on Author -->
+runModes="publish"  <!-- only fires on Publish -->
 ```
 
 Omit `runModes` to fire on all run modes.

@@ -2,15 +2,14 @@
 
 ## Glob Pattern Syntax
 
-The `glob` property uses a glob/regex hybrid. AEM's `WorkflowLauncherListener` matches the path of the node resolved for `nodetype` (see [Glob-to-Payload Mapping](#glob-to-payload-mapping)) against the glob using the following rules:
+The `glob` property is compiled as a Java regex. AEM's `WorkflowLauncherListener` matches the path of the node resolved for `nodetype` (see [Glob-to-Payload Mapping](#glob-to-payload-mapping)):
 
 | Pattern | Matches |
 |---|---|
 | `/content/dam(/.*)?` | `/content/dam` and all descendants |
-| `/content/dam/.*` | All direct and indirect children of `/content/dam` (regex) |
+| `/content/dam/[^/]+/jcr:content` | `jcr:content` of a direct child of `/content/dam` |
+| `/content/dam/.*/jcr:content` | `jcr:content` of a direct or deeper descendant |
 | `/content/dam/brand1/.*` | Everything under `/content/dam/brand1` |
-| `/content/dam/*/jcr:content` | `jcr:content` of any direct child of `/content/dam` |
-| `/content/dam/**/jcr:content` | `jcr:content` at any depth under `/content/dam` |
 | `/content/[^/]+/en(/.*)?` | `en` branch of any top-level site |
 
 ---
@@ -31,16 +30,16 @@ These are the only values that fire. They are matched exactly, not as a bit fiel
 
 ### Match a Specific Property Value
 
-Fire only when the node has `cq:type = "publicationevent"`:
+Fire only when the resolved node has `cq:type = "publicationevent"`:
 ```
-property=cq:type,value=publicationevent,type=STRING
+cq:type==publicationevent
 ```
 
 ### Match a Boolean Property
 
-Fire only when `dam:sha1Changed = true`:
+Fire only when the resolved node has `dam:sha1Changed = "true"`:
 ```
-property=dam:sha1Changed,value=true,type=BOOLEAN
+dam:sha1Changed==true
 ```
 
 ### Match a Numeric Property Threshold
@@ -84,7 +83,7 @@ The payload is the node that matches the launcher's `nodetype`. The `glob` is ma
 ### Author Only (Most Common for Launchers)
 
 ```xml
-runModes="[author]"
+runModes="author"
 ```
 
 Launchers configured this way will not fire on publish tier, which is typical because content changes originate on Author.
@@ -98,7 +97,7 @@ Launchers configured this way will not fire on publish tier, which is typical be
 ### Publish Only (Rare)
 
 ```xml
-runModes="[publish]"
+runModes="publish"
 ```
 
 ---
