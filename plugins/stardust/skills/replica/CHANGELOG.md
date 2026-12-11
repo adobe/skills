@@ -1,3 +1,10 @@
+## [1.14.1](https://github.com/adobe/skills/compare/replica-v1.14.0...replica-v1.14.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **stardust:** keep a pinned scroll stage in the stitched reference ([#949](https://github.com/adobe/skills/issues/949)) ([acb2fa7](https://github.com/adobe/skills/commit/acb2fa7e5da35db1d5309aef8f92014096f36bc6))
+
 # [1.14.0](https://github.com/adobe/skills/compare/replica-v1.13.0...replica-v1.14.0) (2026-12-02)
 
 
