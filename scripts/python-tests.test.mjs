@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pythonTestDirs } from './python-tests.mjs';
@@ -54,4 +55,13 @@ test('fails closed when python3 can not be started', (t) => {
   const { status, stdout } = run(t, 'python-tests.mjs', [], { cwd: root, env: { PATH: '/nonexistent' } });
   assert.equal(status, 1);
   assert.match(stdout, /python3 could not be started/);
+});
+
+// unittest exits 5 when nothing ran only from Python 3.12 on
+const minor = Number(execFileSync('python3', ['-c', 'import sys; print(sys.version_info[1] if sys.version_info[0] == 3 else 99)'], { encoding: 'utf8' }));
+test('says why when a test file holds pytest functions and no unittest.TestCase', { skip: minor < 12 && 'python3 is older than 3.12' }, (t) => {
+  const root = tree(t, { 'plugins/py/tests/test_py.py': 'def test_x():\n    assert True\n' });
+  const { status, stdout } = run(t, 'python-tests.mjs', [], { cwd: root });
+  assert.equal(status, 1);
+  assert.match(stdout, /failed in plugins\/py\/tests \(no tests ran: write the tests as unittest\.TestCase classes/);
 });

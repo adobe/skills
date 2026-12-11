@@ -42,7 +42,13 @@ export function runPythonTests(root, python = 'python3') {
       const result = spawnSync(python, args, { cwd: root, stdio: 'inherit', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
       console.log('::endgroup::');
       if (result.status !== 0) {
-        const why = result.error ? `${python} could not be started: ${result.error.message}` : `exit ${result.status ?? result.signal}`;
+        // unittest exits 5 from Python 3.12 on when a test file holds no unittest.TestCase,
+        // as pytest-style test functions don't
+        const why = result.error
+          ? `${python} could not be started: ${result.error.message}`
+          : result.status === 5
+            ? 'no tests ran: write the tests as unittest.TestCase classes, not pytest functions'
+            : `exit ${result.status ?? result.signal}`;
         console.log(`::error::Python tests failed in ${dir} (${why})`);
         if (!failed.includes(dir)) failed.push(dir);
       }
