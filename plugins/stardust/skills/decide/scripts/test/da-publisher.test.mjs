@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
+import { DaSourcePublisher } from '../profiles/structured/adapters/da-publisher.mjs';
+import { DaConfigMerger } from '../profiles/structured/adapters/helix5-transport.mjs';
 import {
-  DaConfigMerger,
-  DaSourcePublisher,
+  Helix6Transport,
   Hlx6Detector,
   Hlx6MediaUploadAdapter,
-} from '../profiles/structured/adapters/da-publisher.mjs';
+} from '../profiles/structured/adapters/helix6-transport.mjs';
 import { NativeDaLayout, PrefixedDaLayout } from '../profiles/structured/adapters/storage-layout.mjs';
 
 function buildSamplePlan(layout = new PrefixedDaLayout()) {
@@ -124,7 +125,7 @@ describe('DaSourcePublisher', () => {
     assert.equal(requests[0].auth, 'Bearer test-bearer-token');
   });
 
-  it('skips editor.path config mutation and POSTs raw JSON to api.aem.live when using NativeDaLayout', async () => {
+  it('POSTs raw JSON and merges Helix 6 editor.path JSON config on api.aem.live when using NativeDaLayout', async () => {
     const requests = [];
     const layout = new NativeDaLayout();
     const nativePlan = {
@@ -150,17 +151,30 @@ describe('DaSourcePublisher', () => {
       skipped: [],
     };
     const publisher = new DaSourcePublisher({
-      aemApiBaseUrl: 'https://api.aem.live',
       storageLayout: layout,
-      fetch: async (url, init) => {
-        requests.push({
-          url,
-          method: init.method,
-          headers: init.headers,
-          body: init.body,
-        });
-        return { ok: true, status: 201, arrayBuffer: async () => new ArrayBuffer(0) };
-      },
+      transport: new Helix6Transport({
+        aemApiBaseUrl: 'https://api.aem.live',
+        storageLayout: layout,
+        fetch: async (url, init) => {
+          requests.push({
+            url,
+            method: init.method,
+            headers: init.headers,
+            body: init.body,
+          });
+          if (init.method === 'GET' && url.endsWith('/config/editor/da.json')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                data: [{ key: 'editor.path', value: '/example-org/example-repo/blog=https://da.live/other#' }],
+                library: [{ title: 'Blocks' }],
+              }),
+            };
+          }
+          return { ok: true, status: 201, arrayBuffer: async () => new ArrayBuffer(0) };
+        },
+      }),
       loadTokenHelpers: async () => ({
         daTokenSource: () => ({ tokenEnv: 'DA_TOKEN', via: 'DA_TOKEN' }),
         readDaToken: () => 'test-bearer-token',
@@ -176,9 +190,13 @@ describe('DaSourcePublisher', () => {
 
     assert.equal(result.failedCount, 0);
     assert.equal(result.layout, 'native');
-    assert.equal(result.configUpdate, undefined);
-    assert.equal(requests.length, 2);
-    assert.equal(requests.some((req) => req.url.includes('/config/')), false);
+    assert.equal(result.configUpdate.ok, true);
+    assert.equal(result.configUpdate.url, 'https://api.aem.live/example-org/sites/example-repo/config/editor/da.json');
+    assert.equal(
+      result.configUpdate.value,
+      `/example-org/example-repo/${PROFILE_NAME}=https://da.live/form#`,
+    );
+    assert.equal(requests.length, 4);
     assert.equal(requests[0].method, 'POST');
     assert.equal(requests[0].url, 'https://api.aem.live/example-org/sites/example-repo/source/.da/forms/schemas/event.json');
     assert.equal(requests[0].headers['Content-Type'], 'application/json');
@@ -186,12 +204,63 @@ describe('DaSourcePublisher', () => {
     assert.equal(requests[0].headers['x-content-source-authorization'], 'Bearer test-bearer-token');
     assert.deepEqual(JSON.parse(requests[0].body), { type: 'object', title: 'Event' });
     assert.equal(requests[1].method, 'POST');
-    assert.equal(requests[1].url, 'https://api.aem.live/example-org/sites/example-repo/source/events/spring-workshop.json');
+    assert.equal(requests[1].url, `https://api.aem.live/example-org/sites/example-repo/source/${PROFILE_NAME}/events/spring-workshop.json`);
     assert.equal(requests[1].headers['Content-Type'], 'application/json');
     assert.deepEqual(JSON.parse(requests[1].body), {
       metadata: { schemaName: 'event' },
       data: { title: 'Spring Workshop' },
     });
+    assert.equal(requests[2].method, 'GET');
+    assert.equal(requests[2].url, 'https://api.aem.live/example-org/sites/example-repo/config/editor/da.json');
+    assert.equal(requests[3].method, 'POST');
+    assert.equal(requests[3].url, 'https://api.aem.live/example-org/sites/example-repo/config/editor/da.json');
+    assert.equal(requests[3].headers['Content-Type'], 'application/json');
+    const savedConfig = JSON.parse(requests[3].body);
+    assert.equal(savedConfig.data.length, 2);
+    assert.equal(savedConfig.data[1].value, `/example-org/example-repo/${PROFILE_NAME}=https://da.live/form#`);
+    assert.deepEqual(savedConfig.library, [{ title: 'Blocks' }]);
+  });
+
+  it('skips editor.path config mutation when NativeDaLayout is explicitly configured with empty contentRoot', async () => {
+    const requests = [];
+    const layout = new NativeDaLayout({ contentRoot: '' });
+    const publisher = new DaSourcePublisher({
+      storageLayout: layout,
+      transport: new Helix6Transport({
+        aemApiBaseUrl: 'https://api.aem.live',
+        storageLayout: layout,
+        fetch: async (url, init) => {
+          requests.push({ url, method: init.method });
+          return { ok: true, status: 201, arrayBuffer: async () => new ArrayBuffer(0) };
+        },
+      }),
+      loadTokenHelpers: async () => ({
+        daTokenSource: () => ({ tokenEnv: 'DA_TOKEN', via: 'DA_TOKEN' }),
+        readDaToken: () => 'test-bearer-token',
+        jwtExpiry: () => Math.floor(Date.now() / 1000) + 3600,
+      }),
+    });
+
+    const result = await publisher.publish(
+      {
+        schemas: [],
+        documents: [{
+          schemaName: 'event',
+          sourcePath: 'stardust/decide/content/event/spring-workshop.json',
+          targetPath: layout.buildDocumentPath('events', 'spring-workshop'),
+          content: '{"metadata":{"schemaName":"event"},"data":{"title":"Spring Workshop"}}\n',
+          contentType: 'application/json',
+        }],
+        assets: [],
+        skipped: [],
+      },
+      { org: 'example-org', repo: 'example-repo', write: true },
+    );
+
+    assert.equal(result.failedCount, 0);
+    assert.equal(result.configUpdate, undefined);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, 'https://api.aem.live/example-org/sites/example-repo/source/events/spring-workshop.json');
   });
 
   it('rejects write mode before any HTTP call when the JWT token is expired', async () => {

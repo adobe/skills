@@ -34,13 +34,34 @@ describe('PrefixedDaLayout', () => {
 });
 
 describe('NativeDaLayout', () => {
-  it('builds natural JSON paths without a wrapper folder and returns undefined for editor.path', () => {
+  it('uses default contentRoot for JSON document paths and editor.path so DA opens the form editor', () => {
     const layout = new NativeDaLayout();
 
+    assert.equal(layout.contentRoot, PROFILE_NAME);
     assert.equal(layout.buildSchemaPath('Event'), '/.da/forms/schemas/event.json');
-    assert.equal(layout.buildDocumentPath('Events', 'Spring Workshop'), '/events/spring-workshop.json');
+    assert.equal(layout.buildDocumentPath('Events', 'Spring Workshop'), `/${PROFILE_NAME}/events/spring-workshop.json`);
     assert.equal(layout.buildAssetPath('hero.png'), `/media/${PROFILE_NAME}/hero.png`);
-    assert.equal(layout.buildEditorPathPrefix('example-org', 'example-repo'), undefined);
-    assert.equal(layout.buildEditorPathEntry('example-org', 'example-repo'), undefined);
+    assert.equal(
+      layout.buildEditorPathPrefix('example-org', 'example-repo'),
+      `/example-org/example-repo/${PROFILE_NAME}=`,
+    );
+    assert.equal(
+      layout.buildEditorPathEntry('example-org', 'example-repo'),
+      `/example-org/example-repo/${PROFILE_NAME}=https://da.live/form#`,
+    );
+  });
+
+  it('supports custom contentRoot and explicit empty contentRoot without editor.path', () => {
+    const customLayout = new NativeDaLayout({ contentRoot: 'records' });
+    const rootLayout = new NativeDaLayout({ contentRoot: '' });
+
+    assert.equal(customLayout.buildDocumentPath('Events', 'Launch'), '/records/events/launch.json');
+    assert.equal(
+      customLayout.buildEditorPathEntry('example-org', 'example-repo'),
+      '/example-org/example-repo/records=https://da.live/form#',
+    );
+    assert.equal(rootLayout.buildDocumentPath('Events', 'Launch'), '/events/launch.json');
+    assert.equal(rootLayout.buildEditorPathPrefix('example-org', 'example-repo'), undefined);
+    assert.equal(rootLayout.buildEditorPathEntry('example-org', 'example-repo'), undefined);
   });
 });

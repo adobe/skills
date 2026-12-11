@@ -86,7 +86,7 @@ describe('Helix5Serializer', () => {
     assert.equal(customSerializer.buildDocumentPath('events', 'launch'), '/records/events/launch.html');
     assert.equal(customSerializer.buildAssetPath('/media/hero.png'), '/media/records/hero.png');
     assert.equal(nativeSerializer.buildSchemaPath('event'), '/.da/forms/schemas/event.json');
-    assert.equal(nativeSerializer.buildDocumentPath('events', 'launch'), '/events/launch.json');
+    assert.equal(nativeSerializer.buildDocumentPath('events', 'launch'), `/${PROFILE_NAME}/events/launch.json`);
   });
 
   it('excludes a document from upload when HTML round-trip loses data parity', async () => {
@@ -314,7 +314,7 @@ describe('NativeJsonSerializer', () => {
     assert.deepEqual(JSON.parse(plan.schemas[0].content), schema);
     assert.equal('html' in plan.schemas[0], false);
     assert.equal(plan.documents.length, 1);
-    assert.equal(plan.documents[0].targetPath, '/events/spring-workshop.json');
+    assert.equal(plan.documents[0].targetPath, `/${PROFILE_NAME}/events/spring-workshop.json`);
     assert.equal(plan.documents[0].contentType, 'application/json');
     assert.equal('html' in plan.documents[0], false);
     const parsedDoc = JSON.parse(plan.documents[0].content);

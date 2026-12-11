@@ -47,9 +47,9 @@ const SUBCOMMAND_HELP = {
   --repo <repo>             Target DA repository (alias: --site)
   --site <site>             Target DA site (alias for --repo)
   --layout <mode>           Storage layout: auto (default, probes admin.hlx.page/ping), prefixed (Helix 5 HTML) or native (Helix 6 JSON)
-  --content-root <folder>   Target DA folder prefix for prefixed layout (default: ${PROFILE_NAME})
+  --content-root <folder>   Target DA folder prefix for structured documents (default: ${PROFILE_NAME})
   --dry-run                 Plan and verify without HTTP writes (default)
-  --write                   Upload media, schemas and documents, update editor.path for prefixed layout and write published.json
+  --write                   Upload media, schemas and documents, merge editor.path and write published.json
   --host-rewrite <from=to>  Rewrite broken or staging asset hosts before upload (repeatable)
   --token-env <NAME>        Environment variable with IMS token
   --token-file <path>       File holding IMS token

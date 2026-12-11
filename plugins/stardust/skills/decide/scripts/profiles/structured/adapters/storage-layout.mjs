@@ -2,11 +2,19 @@ import { PROFILE_NAME, PUBLISH_LAYOUTS } from '../constants.mjs';
 
 export const DEFAULT_SCHEMA_PREFIX = '/.da/forms/schemas';
 export const DEFAULT_FORM_EDITOR_URL = 'https://da.live/form#';
+export const EDITOR_PATH_KEY = 'editor.path';
 
-export const PUBLISH_TRANSPORTS = Object.freeze({
-  DA_ADMIN: 'da-admin',
-  HLX6_AEM_API: 'hlx6-aem-api',
-});
+export function appendEditorPathRow(rows, targetPrefix, targetEntry) {
+  const nextRows = Array.isArray(rows) ? [...rows] : [];
+  const alreadyPresent = nextRows.some(
+    (row) => String(row?.key || '').trim() === EDITOR_PATH_KEY
+      && String(row?.value || '').includes(targetPrefix),
+  );
+  if (!alreadyPresent) {
+    nextRows.push({ key: EDITOR_PATH_KEY, value: targetEntry });
+  }
+  return nextRows;
+}
 
 export function normalizePathSegment(raw) {
   return String(raw || '')
@@ -23,21 +31,30 @@ export function normalizePathPrefix(raw, fallback = PROFILE_NAME) {
   return segments.length > 0 ? segments.join('/') : normalizePathSegment(fallback);
 }
 
-export class PrefixedDaLayout {
+function resolveContentRoot(raw) {
+  if (raw === '') {
+    return '';
+  }
+  return normalizePathPrefix(raw, PROFILE_NAME);
+}
+
+class DaStorageLayout {
   constructor({
+    name,
+    fileExtension,
+    contentType,
     contentRoot = PROFILE_NAME,
     mediaScope = PROFILE_NAME,
     schemaPrefix = DEFAULT_SCHEMA_PREFIX,
     formEditorUrl = DEFAULT_FORM_EDITOR_URL,
-  } = {}) {
-    this.contentRoot = normalizePathPrefix(contentRoot, PROFILE_NAME);
+  }) {
+    this.name = name;
+    this.fileExtension = fileExtension;
+    this.contentType = contentType;
+    this.contentRoot = resolveContentRoot(contentRoot);
     this.mediaScope = normalizePathPrefix(mediaScope, PROFILE_NAME);
     this.schemaPrefix = schemaPrefix.replace(/\/+$/, '');
     this.formEditorUrl = formEditorUrl;
-    this.name = PUBLISH_LAYOUTS.PREFIXED;
-    this.transport = PUBLISH_TRANSPORTS.DA_ADMIN;
-    this.fileExtension = '.html';
-    this.contentType = 'text/html';
   }
 
   buildSchemaPath(schemaName) {
@@ -45,7 +62,8 @@ export class PrefixedDaLayout {
   }
 
   buildDocumentPath(pluralName, documentName) {
-    return `/${this.contentRoot}/${normalizePathSegment(pluralName)}/${normalizePathSegment(documentName)}${this.fileExtension}`;
+    const prefix = this.contentRoot ? `/${this.contentRoot}` : '';
+    return `${prefix}/${normalizePathSegment(pluralName)}/${normalizePathSegment(documentName)}${this.fileExtension}`;
   }
 
   buildAssetPath(sanitizedFileName) {
@@ -53,44 +71,39 @@ export class PrefixedDaLayout {
   }
 
   buildEditorPathPrefix(org, repo) {
+    if (!this.contentRoot) {
+      return undefined;
+    }
     return `/${org}/${repo}/${this.contentRoot}=`;
   }
 
   buildEditorPathEntry(org, repo) {
-    return `${this.buildEditorPathPrefix(org, repo)}${this.formEditorUrl}`;
+    const prefix = this.buildEditorPathPrefix(org, repo);
+    if (prefix === undefined) {
+      return undefined;
+    }
+    return `${prefix}${this.formEditorUrl}`;
   }
 }
 
-export class NativeDaLayout {
-  constructor({
-    mediaScope = PROFILE_NAME,
-    schemaPrefix = DEFAULT_SCHEMA_PREFIX,
-  } = {}) {
-    this.mediaScope = normalizePathPrefix(mediaScope, PROFILE_NAME);
-    this.schemaPrefix = schemaPrefix.replace(/\/+$/, '');
-    this.name = PUBLISH_LAYOUTS.NATIVE;
-    this.transport = PUBLISH_TRANSPORTS.HLX6_AEM_API;
-    this.fileExtension = '.json';
-    this.contentType = 'application/json';
+export class PrefixedDaLayout extends DaStorageLayout {
+  constructor(options = {}) {
+    super({
+      ...options,
+      name: PUBLISH_LAYOUTS.PREFIXED,
+      fileExtension: '.html',
+      contentType: 'text/html',
+    });
   }
+}
 
-  buildSchemaPath(schemaName) {
-    return `${this.schemaPrefix}/${normalizePathSegment(schemaName)}${this.fileExtension}`;
-  }
-
-  buildDocumentPath(pluralName, documentName) {
-    return `/${normalizePathSegment(pluralName)}/${normalizePathSegment(documentName)}${this.fileExtension}`;
-  }
-
-  buildAssetPath(sanitizedFileName) {
-    return `/media/${this.mediaScope}/${sanitizedFileName}`;
-  }
-
-  buildEditorPathPrefix() {
-    return undefined;
-  }
-
-  buildEditorPathEntry() {
-    return undefined;
+export class NativeDaLayout extends DaStorageLayout {
+  constructor(options = {}) {
+    super({
+      ...options,
+      name: PUBLISH_LAYOUTS.NATIVE,
+      fileExtension: '.json',
+      contentType: 'application/json',
+    });
   }
 }

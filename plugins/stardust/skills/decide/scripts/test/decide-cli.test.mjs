@@ -84,7 +84,7 @@ describe('decide.mjs CLI router', () => {
     }
   });
 
-  it('plans native JSON paths without editor.path or HTML SDK on publish --layout native --dry-run', () => {
+  it('plans native JSON paths under contentRoot with Helix 6 editor.path on publish --layout native --dry-run', () => {
     const cwd = mkdtempSync(join(tmpdir(), 'decide-native-dryrun-'));
     try {
       const decideDir = join(cwd, 'stardust', 'decide');
@@ -112,14 +112,19 @@ describe('decide.mjs CLI router', () => {
       );
 
       const result = runCli(
-        ['publish', '--org', 'example-org', '--repo', 'example-repo', '--layout', 'native', '--dry-run'],
+        ['publish', '--org', 'example-org', '--repo', 'example-repo', '--layout', 'native', '--content-root', 'records', '--dry-run'],
         cwd,
       );
 
       assert.equal(result.status, 0, result.stderr);
       const output = JSON.parse(result.stdout);
       assert.equal(output.mode, 'dry-run');
-      assert.equal(output.configUpdate, undefined);
+      assert.equal(output.layout, 'native');
+      assert.deepEqual(output.configUpdate, {
+        url: 'https://api.aem.live/example-org/sites/example-repo/config/editor/da.json',
+        key: 'editor.path',
+        value: '/example-org/example-repo/records=https://da.live/form#',
+      });
       assert.deepEqual(output.uploads, [
         {
           kind: 'schema',
@@ -131,7 +136,7 @@ describe('decide.mjs CLI router', () => {
           kind: 'document',
           schemaName: 'event',
           sourcePath: 'stardust/decide/content/event/spring-workshop.json',
-          targetPath: '/events/spring-workshop.json',
+          targetPath: '/records/events/spring-workshop.json',
         },
       ]);
     } finally {
@@ -275,6 +280,11 @@ describe('decide.mjs CLI router', () => {
           res.end();
           return;
         }
+        if (req.method === 'GET' && req.url.endsWith('/config/editor/da.json')) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
         res.writeHead(201, { 'content-type': 'application/json' });
         res.end('{}');
       });
@@ -340,7 +350,7 @@ describe('decide.mjs CLI router', () => {
       const output = JSON.parse(stdout);
       assert.equal(output.mode, 'write');
       assert.equal(output.layout, 'native');
-      assert.equal(requests.length, 3);
+      assert.equal(requests.length, 5);
       assert.equal(requests[0].method, 'GET');
       assert.equal(requests[0].url, '/ping/example-org/example-repo');
       assert.equal(requests[1].method, 'POST');
@@ -349,11 +359,19 @@ describe('decide.mjs CLI router', () => {
       assert.equal(requests[1].contentAuth, 'Bearer test-token');
       assert.deepEqual(JSON.parse(requests[1].body), { type: 'object', title: 'Event' });
       assert.equal(requests[2].method, 'POST');
-      assert.equal(requests[2].url, '/example-org/sites/example-repo/source/events/spring-workshop.json');
+      assert.equal(requests[2].url, `/example-org/sites/example-repo/source/${PROFILE_NAME}/events/spring-workshop.json`);
       assert.equal(requests[2].contentType, 'application/json');
+      assert.equal(requests[3].method, 'GET');
+      assert.equal(requests[3].url, '/example-org/sites/example-repo/config/editor/da.json');
+      assert.equal(requests[4].method, 'POST');
+      assert.equal(requests[4].url, '/example-org/sites/example-repo/config/editor/da.json');
+      assert.equal(requests[4].contentType, 'application/json');
+      assert.deepEqual(JSON.parse(requests[4].body), {
+        data: [{ key: 'editor.path', value: `/example-org/example-repo/${PROFILE_NAME}=https://da.live/form#` }],
+      });
       const published = JSON.parse(readFileSync(join(decideDir, 'published.json'), 'utf8'));
       assert.equal(published.layout, 'native');
-      assert.equal(published.configUpdate, undefined);
+      assert.equal(published.configUpdate.ok, true);
       assert.equal(published.failedCount, 0);
     } finally {
       server.close();
