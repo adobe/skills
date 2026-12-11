@@ -143,6 +143,41 @@ const unesc = (s) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&g
 const url = (n) => esc(/^#/.test(n.href || '') ? n.href : n.absHref || n.href);
 const SKIP = new Set(['donor', 'curatedFrom', 'note', 'nodeRefs', 'coverage', 'motifs', '_provenance', 'familyNote']);
 
+// DA→EDS drops every authored id and gives each heading of <main> one made from its text (github-slugger: lower
+// case, punctuation and symbols dropped, each space a hyphen, a repeat suffixed -1, -2). So an in-page href is
+// pointed at the heading its target sits in: the target itself, else the heading before it, else the next one; that
+// heading takes the same id here. A target with no heading on the page keeps its href, for the deployed gate.
+const slugOf = (html) => unesc(html).trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '').replace(/ /g, '-');
+const TOKEN = /<h([1-6])\b([^>]*)>([\s\S]*?)<\/h\1>|<[a-z][\w-]*\b[^>]*?\sid="([^"]*)"[^>]*>/gi;
+function edsAnchors(main) {
+  const targets = new Set([...main.matchAll(/\shref="#([^"]+)"/g)].map((m) => m[1]).filter((t) => t !== 'top'));
+  if (!targets.size) return main;
+  const seen = new Map(); const heads = []; const at = new Map(); const pending = [];
+  for (const m of main.matchAll(TOKEN)) {
+    if (m[1]) {
+      const base = slugOf(m[3]); let s = base;
+      if (base) { while (seen.has(s)) { seen.set(base, seen.get(base) + 1); s = `${base}-${seen.get(base)}`; } seen.set(s, 0); }
+      const h = heads.push(s) - 1;
+      for (const id of [...m[0].matchAll(/\sid="([^"]*)"/g)].map((x) => x[1])) if (targets.has(id)) at.set(id, h);
+      if (s) pending.splice(0).forEach((id) => at.set(id, h));
+    } else if (targets.has(m[4]) && !at.has(m[4])) {
+      const prev = heads.findLastIndex(Boolean);
+      if (prev >= 0) at.set(m[4], prev); else pending.push(m[4]);
+    }
+  }
+  const used = new Set([...at.values()].filter((h) => heads[h]));
+  // A heading id the markup itself references (a tray toggle's aria-labelledby) follows the heading to its new id.
+  const renamed = new Map();
+  let h = -1;
+  return main.replace(TOKEN, (all, lv, attrs, inner) => {
+    if (!lv || !used.has(++h)) return all;
+    const old = attrs.match(/\sid="([^"]*)"/)?.[1];
+    if (old && old !== heads[h]) renamed.set(old, heads[h]);
+    return `<h${lv} id="${esc(heads[h])}"${attrs.replace(/\sid="[^"]*"/, '')}>${inner}</h${lv}>`;
+  }).replace(/\shref="#([^"]+)"/g, (all, t) => (at.has(t) && heads[at.get(t)] ? ` href="#${esc(heads[at.get(t)])}"` : all))
+    .replace(/\saria-labelledby="([^"]+)"/g, (all, ref) => (renamed.has(ref) ? ` aria-labelledby="${esc(renamed.get(ref))}"` : all));
+}
+
 // Every string leaf of the donor sheet becomes a path-named CSS custom property (type.display.fontWeight →
 // --type-display-font-weight). Pure; exported for tests.
 export function tokenVars(tokens) {
@@ -329,7 +364,9 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
   const isSrOnlyLeaf = (n) => n.srOnly || (n.kind === 'text' && /\b(sr-only|visually-hidden|screen-reader-text)\b/.test(n.parentClass || ''));
   // A text run keeps the source's inline marks (capture's marks: strong, em, sup, sub).
   const marked = (n, h) => (n.marks || []).filter((m) => ['strong', 'em', 'sup', 'sub'].includes(m)).reduceRight((a, m) => `<${m}>${a}</${m}>`, h);
-  const liHtml = (items, cls = 'list') => `<ul class="${cls}">${items.map((li) => `<li>${li.children ? inlineHtml(li.children) : marked(li, esc(li.text))}</li>`).join('')}</ul>`;
+  // A source in-page link target (capture's anchor) as an id attribute.
+  const aid = (n) => (n?.anchor ? ` id="${esc(n.anchor)}"` : '');
+  const liHtml = (items, cls = 'list') => `<ul class="${cls}">${items.map((li) => `<li${aid(li)}>${li.children ? inlineHtml(li.children) : marked(li, esc(li.text))}</li>`).join('')}</ul>`;
   // A run of in-page anchor links (each item only a #id link) is the page's section nav.
   let pageNav = false; let backTop = false; let smallPrint = false;
   const anchorOnly = (li) => li.children?.length === 1 && li.children[0].kind === 'cta' && /^#./.test(li.children[0].href || '');
@@ -406,9 +443,11 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       tag();
       const n = ordered[i]; const next = ordered[i + 1];
       if (n.anchor) anchors.push({ at: out.length, id: n.anchor });
+      // A run (and a band image) writes each node's anchor itself, on the node's own element or the run's wrapper.
+      const own = () => { if (n.anchor) anchors.pop(); };
       if (n.cell && Number.isInteger(n.cell.table)) {
         const run = [n]; while (ordered[i + 1]?.cell?.table === n.cell.table) run.push(ordered[++i]);
-        cur = null; out.push(tableHtml(run, ctx)); continue;
+        own(); cur = null; out.push(tableHtml(run, ctx)); continue;
       }
       cur = Number.isInteger(n.lineClamp) && n.lineClamp > 0 ? { lines: n.lineClamp, group: n.clampGroup ?? `n${i}` } : null;
       const top = topLink(n);
@@ -423,7 +462,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
         case 'paragraph': out.push(`<p class="${n.children?.some((c) => c.kind === 'cta') ? 'aux' : 'lead'}${n.small ? ' small' : ''}">${n.children ? inlineHtml(n.children) : esc(n.text)}</p>`); break;
         case 'listItem': {
           const items = [n]; while (ordered[i + 1]?.kind === 'listItem') items.push(ordered[++i]);
-          const nav = items.length >= 2 && items.every(anchorOnly);
+          own(); const nav = items.length >= 2 && items.every(anchorOnly);
           pageNav ||= nav;
           out.push(liHtml(items, nav ? 'list page-nav' : items.every((li) => li.small) ? 'list small' : 'list')); break;
         }
@@ -431,11 +470,11 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
           out.push(isButtonish(n) ? `<div class="actions"><a class="${btnClass(ctx)}" href="${url(n)}">${n.children?.some((c) => c.kind === 'image') ? inlineHtml(n.children) : esc(n.text)}</a></div>`
             : `<p class="aux"><a class="link" href="${url(n)}">${n.children ? inlineHtml(n.children) : esc(n.text)}</a></p>`); break;
         case 'image': {
-          if ((ctx.band || ctx.split) && !ctx.bandImage) { ctx.bandImage = n; break; }
+          if ((ctx.band || ctx.split) && !ctx.bandImage) { own(); ctx.bandImage = n; break; }
           // A run of 3+ bare images (partner logos, badges) is one row, not a column of figures.
           const run = [n]; while (ordered[i + run.length]?.kind === 'image') run.push(ordered[i + run.length]);
           if (run.length >= 3) {
-            out.push(`<div class="logos">${run.map((im) => `<img ${img(im.currentSrc || im.src)} alt="${esc(im.alt)}">`).join('')}</div>`);
+            own(); out.push(`<div class="logos">${run.map((im) => `<img${aid(im)} ${img(im.currentSrc || im.src)} alt="${esc(im.alt)}">`).join('')}</div>`);
             i += run.length - 1;
           } else out.push(`<figure class="media"><img ${img(n.currentSrc || n.src)} alt="${esc(n.alt)}"></figure>`);
           break;
@@ -444,14 +483,14 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
           const id = `f${++uid}`;
           if (/checkbox|radio/.test(n.inputType || '') && next && (next.kind === 'text' || next.kind === 'cta')) {
             const txt = next.kind === 'cta' ? `<a class="link" href="${url(next)}">${esc(next.text)}</a>` : esc(next.text);
-            out.push(`<div class="check">${controlHtml(n, id)}<label for="${id}">${txt}</label></div>`); i++;
+            own(); out.push(`<div${aid(n)} class="check">${controlHtml(n, id)}<label${aid(next)} for="${id}">${txt}</label></div>`); i++;
           } else if (/submit|button/.test(n.inputType || '')) out.push(`<div class="actions"><button class="${btnClass(ctx)}" type="submit">${esc(n.value || n.text)}</button></div>`);
           else out.push(`<div class="field">${controlHtml(n, id)}</div>`);
           break;
         }
         case 'text':
           if (n.parentTag === 'label' && next?.kind === 'formControl' && !/checkbox|radio/.test(next.inputType || '')) {
-            const id = `f${++uid}`; out.push(`<div class="field"><label for="${id}">${labelHtml(n.text)}</label>${controlHtml(next, id)}</div>`); i++;
+            const id = `f${++uid}`; own(); out.push(`<div${aid(next)} class="field"><label${aid(n)} for="${id}">${labelHtml(n.text)}</label>${controlHtml(next, id)}</div>`); i++;
           } else if (n.parentTag === 'button' || n.inButton) out.push(`<div class="actions"><button class="${btnClass(ctx)}" type="submit">${esc(n.text)}</button></div>`);
           else if (isGlyphLeaf(n)) out.push(glyphHtml(n.text));
           else out.push(`<p class="text">${marked(n, esc(n.text))}</p>`);
@@ -719,7 +758,15 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     if (rep && keep.delete('accordion')) warnings.push(`${sid}: accordion kept but the layout is cards — rendered as cards`);
     for (const b of keep) used[b] = true;
     const tray = keep.has('tray');
-    if (tray) inner = inner.replace(/<(h[1-6]) class="heading">/, `<$1 class="heading" id="${sid}-title">`);
+    // The tray's toggle is named by the slot's first heading: its own id when it has one (an in-page link target),
+    // else <sid>-title.
+    let trayTitle = null;
+    if (tray) {
+      inner = inner.replace(/<(h[1-6])((?:\s+id="[^"]*")?) class="heading">/, (all, lv, idAttr) => {
+        trayTitle = idAttr ? idAttr.match(/id="([^"]*)"/)[1] : `${sid}-title`;
+        return idAttr ? all : `<${lv} class="heading" id="${trayTitle}">`;
+      });
+    }
     const head = s.ordered.find((n) => n.kind === 'heading');
     if (head && embedAfter.has(String(head.text || '').trim().toLowerCase())) inner += '\n        <div class="embed-placeholder" aria-hidden="true"></div>';
     if (layout.includes('overlay') && !has('--palette-overlay')) warnings.push(`${s.slot}: overlay but the donor has no palette.overlay — the scrim takes palette.darkBandBg`);
@@ -738,8 +785,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       ...(contained && ctx.bandImage.height ? [`--media-height: ${ctx.bandImage.height}px`] : [])];
     const cls = ['band', ...layout.map((l) => `layout-${l}`), `width-${m.width || 'narrow'}`, ...(tone ? [`tone-${tone}`] : []), ...(role ? [`heading-${role}`] : []), ...(inset ? ['inset'] : []),
       ...(tray ? ['tray'] : []), ...(keep.has('scroll') ? ['scroll'] : []), ...(s.align === 'center' ? ['align-center'] : [])].join(' ');
-    const toggle = tray ? `<button type="button" class="tray-toggle" aria-expanded="false" aria-controls="${sid}-body"${inner.includes(`id="${sid}-title"`) ? ` aria-labelledby="${sid}-title"` : ''}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>` : '';
-    const media = ctx.bandImage ? `<img class="${ctx.split ? 'split-img' : 'band-img'}" ${img(ctx.bandImage.currentSrc || ctx.bandImage.src)} alt="${esc(ctx.bandImage.alt)}">` : '';
+    const toggle = tray ? `<button type="button" class="tray-toggle" aria-expanded="false" aria-controls="${sid}-body"${trayTitle ? ` aria-labelledby="${trayTitle}"` : ''}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>` : '';
+    const media = ctx.bandImage ? `<img${aid(ctx.bandImage)} class="${ctx.split ? 'split-img' : 'band-img'}" ${img(ctx.bandImage.currentSrc || ctx.bandImage.src)} alt="${esc(ctx.bandImage.alt)}">` : '';
     // A split keeps the side the source gives its image (capture's side); a contained band image (capture
     // bleed false) sits in the panel, the band around it.
     const left = ctx.split && ctx.bandImage?.side === 'left';
@@ -1021,7 +1068,7 @@ ${css}
   ${headerHtml}
 </header>
 <main class="site-main" data-template="${esc(pageMap.template || slug)}">
-  ${sections.join('\n  ')}
+  ${edsAnchors(sections.join('\n  '))}
 </main>
 <footer class="site-footer${['dark', 'light', 'accent'].includes(mapping.chrome?.footerTone) ? ` tone-${mapping.chrome.footerTone}` : ''}" data-canon="footer">
   ${chromeHtml(mapping.chrome?.footer || [], 'footer')}

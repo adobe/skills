@@ -538,6 +538,38 @@ check('an in-page link target: the node carrying its anchor takes the id, escape
   const { html } = one([{ kind: 'cta', text: 'FAQ', href: '#faq', absHref: 'https://x.test/p#faq' }, { kind: 'heading', level: 'h2', text: 'FAQ', anchor: 'faq' }, { kind: 'paragraph', text: 'Q', anchor: 'q"1' }]);
   assert.match(html, /href="#faq"/); assert.match(html, /<h2 id="faq"[ >]/); assert.match(html, /<p id="q&quot;1"[ >]/);
 });
+check('an in-page link target inside a run: each consumed node\'s anchor on its own element (li, cell, logo, label), else the run\'s wrapper; a band image keeps its own', () => {
+  const ids = (html) => [...html.matchAll(/\sid="([^"]+)"/g)].map((x) => x[1]).filter((x) => !/^f\d+$/.test(x));
+  const li = one([{ kind: 'listItem', text: 'A', anchor: 'a' }, { kind: 'listItem', text: 'B', anchor: 'b' }, { kind: 'paragraph', text: 'P' }]).html;
+  assert.match(li, /<ul class="list"><li id="a">A<\/li><li id="b">B<\/li><\/ul>/); assert.match(li, /<p class="lead">P<\/p>/);
+  const c = (row, col, text, anchor) => ({ kind: 'paragraph', text, anchor, cell: { table: 0, row, col } });
+  const tb = one([c(0, 0, 'H', 't1'), c(0, 1, 'I'), c(1, 0, 'x'), c(1, 1, 'y', 't4')]).html;
+  assert.match(tb, /<table class="table">/); assert.match(tb, /<p id="t1" class="lead">H<\/p>/); assert.match(tb, /<p id="t4" class="lead">y<\/p>/);
+  assert.deepEqual(ids(tb), ['t1', 't4']);
+  const logos = one(['a', 'b', 'c'].map((n) => ({ kind: 'image', currentSrc: `https://cdn.example.test/${n}.svg`, alt: n, anchor: `l${n}` }))).html;
+  assert.match(logos, /<div class="logos"><img id="la" /); assert.match(logos, /<img id="lc" /); assert.deepEqual(ids(logos), ['la', 'lb', 'lc']);
+  const check = one([{ kind: 'formControl', control: 'input', inputType: 'checkbox', anchor: 'cb' }, { kind: 'text', text: 'Agree', anchor: 'ag' }]).html;
+  assert.match(check, /<div id="cb" class="check">/); assert.match(check, /<label id="ag" for="f\d+">Agree<\/label>/);
+  const field = one([{ kind: 'text', text: 'Email', parentTag: 'label', anchor: 'el' }, { kind: 'formControl', control: 'input', inputType: 'email', anchor: 'ec' }]).html;
+  assert.match(field, /<div id="ec" class="field"><label id="el" for="f\d+">/);
+  const band = one([{ kind: 'image', src: 'https://x.test/h.jpg', alt: 'H', anchor: 'hero' }, { kind: 'heading', level: 'h1', text: 'COPD' }], { layout: 'media-band' }).html;
+  assert.match(band, /<img id="hero" class="band-img"/); assert.match(band, /<h1 class="heading">COPD<\/h1>/); assert.deepEqual(ids(band).filter((x) => x === 'hero'), ['hero']);
+});
+check('an in-page link points at the heading id EDS generates (DA drops authored ids): the anchored heading, else the one before it', () => {
+  const cta = (t, h) => ({ kind: 'cta', text: t, href: h, absHref: `https://x.test/p${h}` });
+  const { html } = one([cta('A', '#faq'), cta('B', '#q1'), cta('C', '#lead'), cta('Top', '#top'), cta('D', '#gone'),
+    { kind: 'paragraph', text: 'Intro', anchor: 'lead' },
+    { kind: 'heading', level: 'h2', text: 'COPD® Therapie – 2024', anchor: 'faq' }, { kind: 'paragraph', text: 'Q', anchor: 'q1' },
+    { kind: 'heading', level: 'h2', text: 'Über uns & mehr!' }, { kind: 'heading', level: 'h3', text: 'COPD® Therapie – 2024' }]);
+  const main = html.slice(html.indexOf('<main'));
+  assert.match(main, /href="#copd-therapie--2024">A</); assert.match(main, /href="#copd-therapie--2024">B</, 'a paragraph target: the heading before it');
+  assert.match(main, /href="#copd-therapie--2024">C</, 'no heading before it: the next one');
+  assert.match(main, /href="#top"/); assert.match(main, /href="#gone"/, 'no target on the page: left for the deployed gate');
+  assert.match(main, /<h2 id="copd-therapie--2024"[ >]/); assert.doesNotMatch(main, /id="faq"/);
+  assert.match(main, /<h2[^>]*>Über uns &amp; mehr!<\/h2>/); assert.doesNotMatch(main, /<h3 id=/, 'only a target heading takes an id');
+  const dup = one([cta('X', '#second'), { kind: 'heading', level: 'h2', text: 'Info' }, { kind: 'heading', level: 'h2', text: 'Info', anchor: 'second' }]).html;
+  assert.match(dup, /href="#info-1"/); assert.match(dup, /<h2 id="info-1"[ >]/);
+});
 check('table spans: colspan and rowspan carried over; the positions they cover are not padded', () => {
   const c = (row, col, text, x = {}) => ({ kind: 'paragraph', text, cell: { table: 0, row, col, ...x } });
   const { html } = one([c(0, 0, 'Stage', { header: true, colspan: 2 }), c(0, 2, 'FEV1', { header: true }), c(1, 0, 'GOLD', { rowspan: 2 }), c(1, 1, '1'), c(1, 2, '≥80'), c(2, 1, '2'), c(2, 2, '50–79')]);
@@ -1008,6 +1040,16 @@ check('checkMapping: a source behaviour is kept or dropped with a why, never sil
     'pages.isi.slots.s03.dropped.tabs: needs the why, a non-empty string',
     'pages.isi.slots.s03.dropped.modal: not a behaviour (tray | tabs | accordion | scroll)',
   ]);
+});
+
+check('a tray heading that is also an in-page link target keeps its toggle named: aria-labelledby follows the id EDS gives it', () => {
+  const linked = { ...behModel, sections: behModel.sections.map((sec) => (sec.slot === 's01' ? { ...sec, ordered: [...sec.ordered, { kind: 'cta', text: 'Safety', href: '#isi', absHref: 'https://x.test/p#isi' }] }
+    : sec.slot === 's03' ? { ...sec, ordered: [{ ...isiOrdered[0], anchor: 'isi' }, ...isiOrdered.slice(1)] } : sec)) };
+  const { html } = render({ slug: 'isi', model: linked, tokens, mapping: behMapping({ module: 'M19', behaviour: 'tray tabs' }), now: '2026-01-01T00:00:00Z' });
+  const label = html.match(/class="tray-toggle"[^>]*aria-labelledby="([^"]+)"/)?.[1];
+  assert.ok(label, 'the toggle is named by its heading');
+  assert.match(html, new RegExp(`<h3 id="${label}"[ >]`), 'aria-labelledby points at the id the heading carries');
+  assert.match(html, new RegExp(`href="#${label}"`), 'the in-page link points at the same id');
 });
 
 check('render: a kept tray gets a sentinel, an icon toggle named by its heading, the captured height; kept tabs split the stream at the panel ranges; dropped ones render as a stack', () => {
