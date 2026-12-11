@@ -139,7 +139,8 @@ class SetupError extends Error {}
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const unesc = (s) => s.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-const url = (n) => esc(n.absHref || n.href);
+// An in-page link (#…) stays on the page: its absHref would point back at the source.
+const url = (n) => esc(/^#/.test(n.href || '') ? n.href : n.absHref || n.href);
 const SKIP = new Set(['donor', 'curatedFrom', 'note', 'nodeRefs', 'coverage', 'motifs', '_provenance', 'familyNote']);
 
 // Every string leaf of the donor sheet becomes a path-named CSS custom property (type.display.fontWeight →
@@ -178,14 +179,16 @@ export const modelHasButton = (model) => (model?.sections || []).some((s) => (s.
 export function findRepeat(ordered, { maxStart = 6, maxPeriod = 12 } = {}) {
   const sig = ordered.map((n) => [n.kind, n.level || '', n.kind === 'text' ? n.parentClass || n.parentTag || '' : ''].join(':'));
   let best = null;
-  for (let start = 0; start <= Math.min(maxStart, sig.length - 4); start++) {
-    for (let period = 2; period <= maxPeriod && start + 2 * period <= sig.length; period++) {
+  for (let start = 0; start <= Math.min(maxStart, sig.length - 2); start++) {
+    // An li card (ul > li, each holding its own image, heading, text) is one item on its own: period 1.
+    const liCard = ordered[start].kind === 'listItem' && ordered[start].children?.length > 0;
+    for (let period = liCard ? 1 : 2; period <= maxPeriod && start + 2 * period <= sig.length; period++) {
       let count = 1;
       while (start + (count + 1) * period <= sig.length
         && sig.slice(start, start + period).every((s, j) => s === sig[start + count * period + j])) count++;
       if (count < 2) continue;
-      // A run of bare list items is one list, not repeating items.
-      if (sig.slice(start, start + period).every((s) => s.startsWith('listItem:'))) continue;
+      // A run of bare list items (text only, no children) is one list; an li card (image, heading, text) repeats.
+      if (ordered.slice(start, start + period).every((n) => n.kind === 'listItem' && !n.children?.length)) continue;
       const covered = count * period;
       // Tie on coverage: the run that ends nearer the stream's end (a shifted run drags an intro node into
       // item 1 and leaves the last item's tail outside), then the smaller period.
@@ -359,18 +362,24 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     for (const { cell, ...n } of nodes) {
       if (!rows.has(cell.row)) rows.set(cell.row, new Map());
       const cols = rows.get(cell.row);
-      if (!cols.has(cell.col)) cols.set(cell.col, { th: false, w: cell.w, nodes: [] });
+      if (!cols.has(cell.col)) cols.set(cell.col, { th: false, w: cell.w, colspan: cell.colspan || 1, rowspan: cell.rowspan || 1, nodes: [] });
       const c = cols.get(cell.col); c.th ||= !!cell.header; c.nodes.push(n);
     }
-    const list = [...rows.values()];
+    const keys = [...rows.keys()]; const list = [...rows.values()];
     if (list.length > 1 && !list.some((cols) => [...cols.values()].some((c) => c.th))) for (const c of list[0].values()) c.th = true;
+    // The grid positions a colspan or rowspan already fills (capture's cell.col is the grid column).
+    const covered = new Set();
+    list.forEach((cols, r) => cols.forEach((c, col) => {
+      for (let dr = 0; dr < c.rowspan; dr++) for (let dc = 0; dc < c.colspan; dc++) if (dr || dc) covered.add(`${keys[r] + dr}:${col + dc}`);
+    }));
     // A row short of cells (an empty source cell holds no node) is filled to the widest row, so every row keeps its borders.
-    const width = Math.max(...list.flatMap((cols) => [...cols.keys()])) + 1;
-    for (const cols of list) {
+    const width = Math.max(...list.flatMap((cols) => [...cols].map(([k, c]) => k + c.colspan)));
+    list.forEach((cols, r) => {
       const th = [...cols.values()].every((c) => c.th);
-      for (let k = 0; k < width; k++) if (!cols.has(k)) cols.set(k, { th, nodes: [] });
-    }
-    const cellHtml = (c, r) => { const t = c.th ? 'th' : 'td'; return `<${t}${r === 0 && c.w > 0 ? ` style="width: ${c.w}%"` : ''}>${streamHtml(c.nodes, ctx)}</${t}>`; };
+      for (let k = 0; k < width; k++) if (!cols.has(k) && !covered.has(`${keys[r]}:${k}`)) cols.set(k, { th, colspan: 1, rowspan: 1, nodes: [] });
+    });
+    const spans = (c) => `${c.colspan > 1 ? ` colspan="${c.colspan}"` : ''}${c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : ''}`;
+    const cellHtml = (c, r) => { const t = c.th ? 'th' : 'td'; return `<${t}${spans(c)}${r === 0 && c.w > 0 ? ` style="width: ${c.w}%"` : ''}>${streamHtml(c.nodes, ctx)}</${t}>`; };
     return `<table class="table">${list.map((cols, r) => `<tr>${[...cols.entries()].sort(([a], [b]) => a - b).map(([, c]) => cellHtml(c, r)).join('')}</tr>`).join('')}</table>`;
   }
   // The first button of a slot is primary; later ones take the donor's secondary spec (when it exists).
@@ -391,11 +400,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
     return parts.join('\n        ');
   }
   function streamHtml(ordered, ctx) {
-    const out = []; const tags = []; let cur = null;
+    const out = []; const tags = []; let cur = null; const anchors = [];
     const tag = () => { while (tags.length < out.length) tags.push(cur); };
     for (let i = 0; i < ordered.length; i++) {
       tag();
       const n = ordered[i]; const next = ordered[i + 1];
+      if (n.anchor) anchors.push({ at: out.length, id: n.anchor });
       if (n.cell && Number.isInteger(n.cell.table)) {
         const run = [n]; while (ordered[i + 1]?.cell?.table === n.cell.table) run.push(ordered[++i]);
         cur = null; out.push(tableHtml(run, ctx)); continue;
@@ -450,6 +460,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, now =
       }
     }
     tag();
+    // A source in-page link target (capture's anchor) keeps its id on the element the node rendered to.
+    for (const { at, id } of anchors) if (out[at] && !/^<[a-z0-9]+\b[^>]*\sid=/.test(out[at])) out[at] = out[at].replace(/^<([a-z0-9]+)/, `<$1 id="${esc(id)}"`);
     return clampJoin(out, tags);
   }
 
@@ -1031,6 +1043,8 @@ export const MAPPING_SCHEMA = {
   chrome: ['model', 'header', 'footer', 'footerTone', 'navAlign'],
   page: ['template', 'slots'],
   slot: ['module', 'layout', 'width', 'tone', 'columns', 'heading', 'inset', 'split', 'behaviour', 'dropped'],
+  // Keys an older mapping may still carry: accepted, ignored, and named in mappingWarnings.
+  deprecated: { slot: ['templateSection'] },
   behaviour: ['tray', 'tabs', 'accordion', 'scroll'],
   layout: ['stack', 'grid-2', 'media-band', 'overlay', 'split', 'cards'],
   width: ['narrow', 'wide'],
@@ -1098,7 +1112,7 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       const sat = `${at}.slots.${id}`;
       if (have && !have.has(id)) out.push(`${sat}: no slot ${id} in the content model (slots: ${[...have].join(', ') || 'none'})`);
       if (!isObj(m)) { out.push(`${sat}: must be an object`); continue; }
-      unknown(m, S.slot, `${sat}.`);
+      unknown(Object.fromEntries(Object.entries(m).filter(([k]) => !S.deprecated.slot.includes(k))), S.slot, `${sat}.`);
       if (m.module !== undefined && (typeof m.module !== 'string' || !m.module.trim())) out.push(`${sat}.module: must be a donor module id (e.g. "M2")`);
       if (m.layout !== undefined) {
         const parts = typeof m.layout === 'string' ? m.layout.trim().split(/\s+/) : [];
@@ -1154,6 +1168,9 @@ export function mappingWarnings(mapping, { models = {} } = {}) {
   if (!isObj(mapping?.pages)) return out;
   for (const [slug, pm] of Object.entries(mapping.pages)) {
     if (annotation(slug) || !isObj(pm?.slots)) continue;
+    for (const [id, m] of Object.entries(pm.slots)) {
+      for (const k of MAPPING_SCHEMA.deprecated.slot) if (isObj(m) && k in m) out.push(`pages.${slug}.slots.${id}.${k}: deprecated, ignored — remove it`);
+    }
     for (const sec of models[slug]?.sections || []) {
       const m = pm.slots[sec.slot];
       if (!isObj(m) || (typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) continue;

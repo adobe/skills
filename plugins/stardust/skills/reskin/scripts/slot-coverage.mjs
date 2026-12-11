@@ -16,6 +16,8 @@
  *                     href) pair: an <a> whose href equals absHref and
  *                     whose text contains the captured label. A link
  *                     migrate rewrote is matched by its data-source-href.
+ *                     An in-page link (href "#id") also matches its
+ *                     target on the rendered page.
  *   (3) IMAGES      — each captured image src is present, URL-normalized
  *                     to host+path. A localized image (stream-render
  *                     --localize-images) is matched by its data-source-src.
@@ -323,6 +325,8 @@ for (const s of model.sections) {
   R('slot-coverage', `${s.slot} text present`, shownText.includes(text) || rendered.text.includes(text), text.slice(0, 50));
   for (const [ci, c] of s.ctas.entries()) {
     const hrefs = localize ? [c.absHref, deltasLib.normalizeHref(c.absHref, localize)] : [c.absHref];
+    // An in-page link (#id) renders as written, so it resolves on the rendered page, not the source's.
+    if (/^#/.test(c.href || '')) hrefs.push(new URL(c.href, renderedUrl).href);
     const hit = rendered.hrefs.find((h) => hrefs.includes(h.href) && h.text.includes(ctaTexts[ci]));
     R('slot-coverage', `${s.slot} CTA "${c.text.slice(0, 30)}" -> ${c.absHref.slice(0, 60)}`, !!hit);
   }

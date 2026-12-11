@@ -208,6 +208,16 @@ await check('clipped-media: an image drawn with object-fit fill at another shape
   assert.deepEqual(checkClippedMedia([rnd({ width: 1440, media })]).findings, ['stretched: s1 255×103 drawn from 1200×800 (object-fit: fill) @1440']);
 });
 
+await check('clipped-media: an SVG is never stretched, and the shape is the content box, padding excluded', () => {
+  const m = (over) => ({ path: 'main > img', tag: 'img', src: 'logo.svg', inScope: true, visible: 1, objectFit: 'fill', clipOwn: false, carousel: false, broken: false, width: 1200, height: 100, natural: [300, 100], ...over });
+  const media = [
+    m({ path: 'v1', svg: true }),
+    m({ path: 'p1', src: 'card.jpg', width: 255, height: 210, content: [255, 170], natural: [1200, 800] }),
+    m({ path: 'p2', src: 'card.jpg', width: 255, height: 170, content: [255, 103], natural: [1200, 800] }),
+  ];
+  assert.deepEqual(checkClippedMedia([rnd({ width: 1440, media })]).findings, ['stretched: p2 255×103 drawn from 1200×800 (object-fit: fill) @1440']);
+});
+
 await check('text over image is advisory: listed, never fails the run; text the source also laid over an image is not listed', () => {
   const r = rnd({ overlaps: [{ text: 'Neu im Sortiment', landmark: 'section[data-slot="s01"]', src: 'promo.jpg' }, { text: 'Produkte', landmark: 'main', src: 'hero.jpg' }] });
   const s = src({ overlaps: [{ text: 'Produkte' }], text: `${src().text}\nNeu im Sortiment` });
@@ -293,6 +303,23 @@ if (playwrightOk) {
       const p = snap.blocks.find((b) => b.text.startsWith('Weltweit'));
       assert.deepEqual([p.inScope, p.markers, p.marks], [true, ['2'], [{ m: '2', before: 'ionen Menschen betroffen' }]]);
       assert.equal(snap.blocks.find((b) => b.text.startsWith('Impressum')).inScope, false);
+    } finally { await browser.close(); }
+  });
+
+  await check('clipped-media in the browser: a full-width SVG logo and a padded img of its own shape pass; a squashed raster fails', async () => {
+    const { IMG_VISIBLE } = await import('../source-normalize.mjs');
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const svg = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="red"/></svg>')}`;
+      const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=';
+      await page.setContent(`<html><body><main>
+        <img id="logo" src="${svg}" style="display:block;width:1200px;height:100px">
+        <img id="pad" src="${gif}" style="display:block;box-sizing:border-box;width:120px;height:140px;padding:10px 10px 30px">
+        <img id="squash" src="${gif}" style="display:block;width:300px;height:100px"></main></body></html>`);
+      const snap = await page.evaluate(extractSnapshot, { scope: 'main', source: false, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
+      assert.deepEqual(checkClippedMedia([rnd({ width: 1440, media: snap.media })]).findings.filter((f) => f.startsWith('stretched')).map((f) => f.split(' ')[1]), ['img#squash']);
     } finally { await browser.close(); }
   });
 }

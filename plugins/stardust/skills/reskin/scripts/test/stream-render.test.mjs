@@ -517,7 +517,7 @@ check('link tokens: palette.linkFg colours links, linkHoverFg on hover, focusRin
 check('a run of in-page anchor links (#id) is a page nav: one row of bold links, a column on mobile', () => {
   const nav = ['Definition', 'Symptoms', 'FAQ'].map((t) => ({ kind: 'listItem', text: t, children: [{ kind: 'cta', text: t, href: `#${t.toLowerCase()}`, absHref: `https://x.test/p#${t.toLowerCase()}` }] }));
   const { html } = one(nav);
-  assert.match(html, /<ul class="list page-nav"><li><a class="link" href="https:\/\/x\.test\/p#definition">Definition<\/a><\/li><li>/);
+  assert.match(html, /<ul class="list page-nav"><li><a class="link" href="#definition">Definition<\/a><\/li><li>/, 'an in-page link stays on the page');
   assert.match(html, /\.site-main \.page-nav \{ display: flex; flex-wrap: wrap; gap: 8px 32px; padding: 0; list-style: none; \}/);
   assert.match(html, /\.site-main \.page-nav \.link \{ font-weight: 700; \}/);
   assert.match(html.slice(html.lastIndexOf('@media (max-width: 640px)')), /\.site-main \.page-nav \{ flex-direction: column; \}/);
@@ -526,13 +526,24 @@ check('a run of in-page anchor links (#id) is a page nav: one row of bold links,
 });
 check('a "#top" link is back to top: right-aligned, bold, an up chevron after its text', () => {
   const top = { kind: 'cta', text: 'Back to top', href: '#top', absHref: 'https://x.test/p#top' };
-  const want = /<p class="back-to-top"><a class="link" href="https:\/\/x\.test\/p#top">Back to top<span class="glyph glyph-up" aria-hidden="true"><\/span><\/a><\/p>/;
+  const want = /<p class="back-to-top"><a class="link" href="#top">Back to top<span class="glyph glyph-up" aria-hidden="true"><\/span><\/a><\/p>/;
   const { html } = one([{ kind: 'paragraph', text: 'Back to top', children: [top] }]);
   assert.match(html, want);
   assert.match(one([top]).html, want, 'a bare #top link too');
   assert.match(html, /\.site-main \.back-to-top \{ text-align: right; \}/);
   assert.match(html, /\.site-main \.back-to-top \.link \{ display: inline-flex; align-items: center; gap: 4px; font-weight: 700; color: var\(--palette-accent\); \}/);
   assert.doesNotMatch(one([{ kind: 'paragraph', text: 'x', children: [{ kind: 'cta', text: 'x', href: '#faq' }] }]).html, /back-to-top/);
+});
+check('an in-page link target: the node carrying its anchor takes the id, escaped', () => {
+  const { html } = one([{ kind: 'cta', text: 'FAQ', href: '#faq', absHref: 'https://x.test/p#faq' }, { kind: 'heading', level: 'h2', text: 'FAQ', anchor: 'faq' }, { kind: 'paragraph', text: 'Q', anchor: 'q"1' }]);
+  assert.match(html, /href="#faq"/); assert.match(html, /<h2 id="faq"[ >]/); assert.match(html, /<p id="q&quot;1"[ >]/);
+});
+check('table spans: colspan and rowspan carried over; the positions they cover are not padded', () => {
+  const c = (row, col, text, x = {}) => ({ kind: 'paragraph', text, cell: { table: 0, row, col, ...x } });
+  const { html } = one([c(0, 0, 'Stage', { header: true, colspan: 2 }), c(0, 2, 'FEV1', { header: true }), c(1, 0, 'GOLD', { rowspan: 2 }), c(1, 1, '1'), c(1, 2, '≥80'), c(2, 1, '2'), c(2, 2, '50–79')]);
+  assert.match(html, /<tr><th colspan="2"><p class="lead">Stage<\/p><\/th><th><p class="lead">FEV1<\/p><\/th><\/tr>/);
+  assert.match(html, /<tr><td rowspan="2"><p class="lead">GOLD<\/p><\/td><td><p class="lead">1<\/p><\/td><td><p class="lead">≥80<\/p><\/td><\/tr>/);
+  assert.match(html, /<tr><td><p class="lead">2<\/p><\/td><td><p class="lead">50–79<\/p><\/td><\/tr><\/table>/, 'the row under a rowspan has no pad cell');
 });
 check('a table row short of cells is filled to the widest row; cell padding and size take the donor tokens', () => {
   const c = (row, col, text, header) => ({ kind: 'paragraph', text, cell: { table: 0, row, col, ...(header ? { header: true } : {}) } });
@@ -658,6 +669,21 @@ check('checkMapping: --check allows every mapping key the renderer and --deploy-
     assert.deepEqual(extra, [], `${level} keys the renderer reads but --check rejects: ${extra.join(', ')}`);
   }
   assert.ok(reads.slot.has('inset') && reads.chrome.has('model') && reads.top.has('blocks'), 'the audit saw the reads');
+});
+check('templateSection (an older mapping key) is accepted and ignored with a warning, never a --check problem', () => {
+  const m = structuredClone(goodMapping); m.pages.login.slots.s01.templateSection = '12:34';
+  assert.deepEqual(checkMapping(m, { models: { login: model }, chromeModel: chromeM }), []);
+  assert.deepEqual(mappingWarnings(m), ['pages.login.slots.s01.templateSection: deprecated, ignored — remove it']);
+  assert.doesNotMatch(render({ ...base, mapping: m }).html, /12:34|template-section/);
+});
+check('findRepeat: li cards holding an image, a heading and text repeat; a run of bare text li stays one list', () => {
+  const card = (t) => ({ kind: 'listItem', text: t, children: [{ kind: 'image', src: `${t}.png` }, { kind: 'heading', level: 'h3', text: t }, { kind: 'paragraph', text: 'p' }] });
+  const intro = [{ kind: 'heading', level: 'h2', text: 'H' }, { kind: 'paragraph', text: 'p' }];
+  assert.deepEqual(findRepeat([...intro, card('a'), card('b'), card('c'), card('d')]), { start: 2, period: 1, count: 4, bounds: [2, 3, 4, 5, 6] });
+  const li = { kind: 'listItem', text: 'x' };
+  assert.equal(findRepeat([...intro, li, li, li, li]), null);
+  const { html } = one([...intro, card('a'), card('b'), card('c')], { layout: 'cards' });
+  assert.equal((html.match(/class="card"/g) || []).length, 3, 'three cards, not one list');
 });
 check('checkMapping: unknown keys at every level', () => {
   const m = structuredClone(goodMapping); m.extra = 1; m.chrome.logo = 'x'; m.pages.login.status = 'mapped'; m.pages.login.slots.s01.rationale = 'why';
