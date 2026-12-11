@@ -1,16 +1,20 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, extname, join } from 'node:path';
 import { loadStardustContracts } from '../../../adapters/artifact-store.mjs';
 import { DaTokenProvider, TOKEN_EXIT_CODE, TokenExpiredError } from './da-auth.mjs';
 import { sanitizeSingleDotFilename } from './da-serializer.mjs';
-import { PrefixedDaLayout } from './storage-layout.mjs';
+import { PUBLISH_TRANSPORTS, PrefixedDaLayout } from './storage-layout.mjs';
 
 export { TokenExpiredError };
 
 const DEFAULT_ADMIN_BASE = 'https://admin.da.live';
 const DEFAULT_CONTENT_BASE = 'https://content.da.live';
+const DEFAULT_AEM_API_BASE = 'https://api.aem.live';
+const DEFAULT_HLX_ADMIN_BASE = 'https://admin.hlx.page';
 const EDITOR_PATH_KEY = 'editor.path';
+const HLX6_UPGRADE_HEADER = 'x-api-upgrade-available';
+export const HLX6_MAX_MEDIA_BYTES = 4_500_000;
 
 const PUBLISH_MODES = Object.freeze({
   DRY_RUN: 'dry-run',
@@ -25,7 +29,22 @@ const ASSET_UPLOAD_STATUS = Object.freeze({
   CACHED: 'cached',
   SKIPPED_UPLOADER_MISSING: 'skipped-uploader-missing',
   SKIPPED_UNSUPPORTED: 'skipped-unsupported',
+  SKIPPED_TOO_LARGE: 'skipped-too-large',
   SKIPPED_UPLOAD_ERROR: 'skipped-upload-error',
+});
+const MEDIA_MIME_BY_EXTENSION = Object.freeze({
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.json': 'application/json',
+  '.html': 'text/html',
 });
 
 const HTTP_OK = 200;
@@ -48,6 +67,241 @@ function delay(milliseconds) {
 async function drainResponseBody(response) {
   if (response && typeof response.arrayBuffer === 'function') {
     await response.arrayBuffer().catch(() => {});
+  }
+}
+
+function buildHlx6AuthHeaders(token, extraHeaders = {}) {
+  const headers = { ...extraHeaders };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+    headers['x-content-source-authorization'] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+function inferMediaMimeType(filePath) {
+  const extension = extname(String(filePath || '').split(/[?#]/)[0]).toLowerCase();
+  return MEDIA_MIME_BY_EXTENSION[extension] || 'application/octet-stream';
+}
+
+export class Hlx6Detector {
+  constructor({
+    hlxBaseUrl = DEFAULT_HLX_ADMIN_BASE,
+    fetch = globalThis.fetch,
+  } = {}) {
+    this.hlxBaseUrl = hlxBaseUrl.replace(/\/+$/, '');
+    this.fetch = fetch;
+  }
+
+  buildPingUrl(org, repo) {
+    return `${this.hlxBaseUrl}/ping/${org}/${repo}`;
+  }
+
+  async isHlx6({ org, repo, token, tokenSourceLabel = 'IMS token' } = {}) {
+    if (!org || !repo) {
+      return false;
+    }
+    try {
+      const response = await this.fetch(this.buildPingUrl(org, repo), {
+        method: 'GET',
+        headers: buildHlx6AuthHeaders(token),
+      });
+      if (!response) {
+        return false;
+      }
+      if (response.status === HTTP_UNAUTHORIZED && token) {
+        await drainResponseBody(response);
+        throw new TokenExpiredError(
+          `Helix ping returned ${HTTP_UNAUTHORIZED}. Refresh ${tokenSourceLabel} and retry.`,
+        );
+      }
+      const headerValue = response.headers?.get?.(HLX6_UPGRADE_HEADER);
+      await drainResponseBody(response);
+      return headerValue !== null && headerValue !== undefined;
+    } catch (error) {
+      if (error instanceof TokenExpiredError) {
+        throw error;
+      }
+      return false;
+    }
+  }
+}
+
+export class Hlx6MediaUploadAdapter {
+  constructor({
+    aemApiBaseUrl = DEFAULT_AEM_API_BASE,
+    storageLayout = new PrefixedDaLayout(),
+    fetch = globalThis.fetch,
+    maxMediaBytes = HLX6_MAX_MEDIA_BYTES,
+  } = {}) {
+    this.aemApiBaseUrl = aemApiBaseUrl.replace(/\/+$/, '');
+    this.storageLayout = storageLayout;
+    this.fetch = fetch;
+    this.maxMediaBytes = maxMediaBytes;
+  }
+
+  buildMediaUploadUrl(org, repo, targetPath) {
+    const cleanPath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
+    const routePath = cleanPath.replace(/^\/media(?=\/)/i, '');
+    return `${this.aemApiBaseUrl}/${org}/sites/${repo}/media${routePath}`;
+  }
+
+  async readAssetBytes(asset, mediaDirectory) {
+    const sourceUrl = asset.effectiveSourceUrl || asset.sourceUrl;
+    if (mediaDirectory) {
+      const cleanBase = basename(String(sourceUrl).split(/[?#]/)[0]);
+      const capturedPath = join(mediaDirectory, cleanBase);
+      if (existsSync(capturedPath)) {
+        return { bytes: readFileSync(capturedPath) };
+      }
+    }
+    if (!/^https?:\/\//i.test(sourceUrl)) {
+      return { error: 'captured media file not found locally' };
+    }
+    try {
+      const response = await this.fetch(sourceUrl, { method: 'GET' });
+      if (!response?.ok) {
+        await drainResponseBody(response);
+        return { error: `source media fetch failed (HTTP ${response?.status ?? 0})` };
+      }
+      const buffer = Buffer.from(await response.arrayBuffer());
+      return { bytes: buffer };
+    } catch (error) {
+      return { error: `source media fetch failed: ${error.message}` };
+    }
+  }
+
+  async upload({
+    assets,
+    org,
+    repo,
+    token,
+    tokenSourceLabel = 'IMS token',
+    uploadCachePath,
+    mediaDirectory,
+  }) {
+    const uploadedUrlBySource = new Map();
+    const failedBySource = new Map();
+    const entries = [];
+
+    if (!assets || assets.length === 0) {
+      return { uploadedUrlBySource, failedBySource, entries };
+    }
+
+    const uploadCache = uploadCachePath && existsSync(uploadCachePath)
+      ? JSON.parse(readFileSync(uploadCachePath, 'utf8'))
+      : {};
+    let cacheUpdated = false;
+
+    for (const asset of assets) {
+      const cacheKey = `hlx6:${org}/${repo}:${asset.targetPath}`;
+      const cachedEntry = uploadCache[cacheKey];
+      if (cachedEntry?.url) {
+        uploadedUrlBySource.set(asset.sourceUrl, cachedEntry.url);
+        entries.push({
+          kind: UPLOAD_KINDS.ASSET,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
+          contentUrl: cachedEntry.url,
+          ok: true,
+          status: ASSET_UPLOAD_STATUS.CACHED,
+        });
+        continue;
+      }
+
+      const loaded = await this.readAssetBytes(asset, mediaDirectory);
+      if (loaded.bytes === undefined) {
+        failedBySource.set(asset.sourceUrl, loaded.error);
+        entries.push({
+          kind: UPLOAD_KINDS.ASSET,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
+          ok: false,
+          status: ASSET_UPLOAD_STATUS.SKIPPED_UPLOAD_ERROR,
+          error: loaded.error,
+        });
+        continue;
+      }
+
+      if (loaded.bytes.byteLength > this.maxMediaBytes) {
+        const reason = `asset size (${loaded.bytes.byteLength} bytes) exceeds Helix 6 ${this.maxMediaBytes} byte limit`;
+        failedBySource.set(asset.sourceUrl, reason);
+        entries.push({
+          kind: UPLOAD_KINDS.ASSET,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
+          ok: false,
+          status: ASSET_UPLOAD_STATUS.SKIPPED_TOO_LARGE,
+          error: reason,
+        });
+        continue;
+      }
+
+      const uploadUrl = this.buildMediaUploadUrl(org, repo, asset.targetPath);
+      const mimeType = inferMediaMimeType(asset.sanitizedName || asset.targetPath);
+      const response = await this.fetch(uploadUrl, {
+        method: 'POST',
+        headers: buildHlx6AuthHeaders(token, { 'Content-Type': mimeType }),
+        body: loaded.bytes,
+      });
+
+      if (response?.status === HTTP_UNAUTHORIZED) {
+        await drainResponseBody(response);
+        throw new TokenExpiredError(
+          `Helix 6 media upload returned ${HTTP_UNAUTHORIZED}. Refresh ${tokenSourceLabel} and retry.`,
+        );
+      }
+
+      if (!response?.ok) {
+        await drainResponseBody(response);
+        const reason = `Helix 6 media upload failed (HTTP ${response?.status ?? 0})`;
+        failedBySource.set(asset.sourceUrl, reason);
+        entries.push({
+          kind: UPLOAD_KINDS.ASSET,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
+          ok: false,
+          status: ASSET_UPLOAD_STATUS.SKIPPED_UPLOAD_ERROR,
+          error: reason,
+        });
+        continue;
+      }
+
+      const body = typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
+      const uploadedUri = body?.uri || body?.source?.contentUrl;
+      if (!uploadedUri) {
+        const reason = 'Helix 6 media upload response did not include a uri';
+        failedBySource.set(asset.sourceUrl, reason);
+        entries.push({
+          kind: UPLOAD_KINDS.ASSET,
+          sourceUrl: asset.sourceUrl,
+          targetPath: asset.targetPath,
+          ok: false,
+          status: ASSET_UPLOAD_STATUS.SKIPPED_UPLOAD_ERROR,
+          error: reason,
+        });
+        continue;
+      }
+
+      uploadedUrlBySource.set(asset.sourceUrl, uploadedUri);
+      uploadCache[cacheKey] = { url: uploadedUri };
+      cacheUpdated = true;
+      entries.push({
+        kind: UPLOAD_KINDS.ASSET,
+        sourceUrl: asset.sourceUrl,
+        targetPath: asset.targetPath,
+        contentUrl: uploadedUri,
+        ok: true,
+        status: response.status,
+      });
+    }
+
+    if (cacheUpdated && uploadCachePath) {
+      mkdirSync(dirname(uploadCachePath), { recursive: true });
+      writeFileSync(uploadCachePath, `${JSON.stringify(uploadCache, undefined, 2)}\n`);
+    }
+
+    return { uploadedUrlBySource, failedBySource, entries };
   }
 }
 
@@ -305,6 +559,7 @@ export class DaSourcePublisher {
   constructor({
     adminBaseUrl = DEFAULT_ADMIN_BASE,
     contentBaseUrl = DEFAULT_CONTENT_BASE,
+    aemApiBaseUrl = DEFAULT_AEM_API_BASE,
     storageLayout = new PrefixedDaLayout(),
     fetch = globalThis.fetch,
     tokenProvider,
@@ -317,6 +572,7 @@ export class DaSourcePublisher {
   } = {}) {
     this.adminBaseUrl = adminBaseUrl.replace(/\/+$/, '');
     this.contentBaseUrl = contentBaseUrl.replace(/\/+$/, '');
+    this.aemApiBaseUrl = aemApiBaseUrl.replace(/\/+$/, '');
     this.storageLayout = storageLayout;
     this.fetch = fetch;
     this.tokenProvider = tokenProvider || new DaTokenProvider({ loadTokenHelpers, nowSeconds });
@@ -328,7 +584,16 @@ export class DaSourcePublisher {
       contentBaseUrl: this.contentBaseUrl,
       storageLayout,
     });
+    this.hlx6MediaUploader = new Hlx6MediaUploadAdapter({
+      aemApiBaseUrl: this.aemApiBaseUrl,
+      storageLayout,
+      fetch: this.fetch,
+    });
     this.uploadMediaPort = uploadMedia;
+  }
+
+  isHlx6Transport() {
+    return this.storageLayout.transport === PUBLISH_TRANSPORTS.HLX6_AEM_API;
   }
 
   async fetchWithRetry(url, buildRequestInit, tokenSourceLabel = 'IMS token') {
@@ -366,6 +631,9 @@ export class DaSourcePublisher {
 
   buildUploadUrl(org, repo, targetPath) {
     const cleanPath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
+    if (this.isHlx6Transport()) {
+      return `${this.aemApiBaseUrl}/${org}/sites/${repo}/source${cleanPath}`;
+    }
     return `${this.adminBaseUrl}/source/${org}/${repo}${cleanPath}`;
   }
 
@@ -375,6 +643,9 @@ export class DaSourcePublisher {
 
   buildContentUrl(org, repo, targetPath) {
     const cleanPath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
+    if (this.isHlx6Transport()) {
+      return `https://main--${repo}--${org}.aem.page${cleanPath}`;
+    }
     return `${this.contentBaseUrl}/${org}/${repo}${cleanPath}`;
   }
 
@@ -398,6 +669,30 @@ export class DaSourcePublisher {
       ok: Boolean(response?.ok),
       status: response?.status ?? 0,
     };
+  }
+
+  async postRawSource(url, token, bodyContent, contentType, tokenSourceLabel) {
+    const response = await this.fetchWithRetry(
+      url,
+      () => ({
+        method: 'POST',
+        headers: buildHlx6AuthHeaders(token, { 'Content-Type': contentType }),
+        body: bodyContent,
+      }),
+      tokenSourceLabel,
+    );
+    await drainResponseBody(response);
+    return {
+      ok: Boolean(response?.ok),
+      status: response?.status ?? 0,
+    };
+  }
+
+  async uploadSourceEntry(url, token, bodyContent, contentType, fileName, tokenSourceLabel) {
+    if (this.isHlx6Transport()) {
+      return this.postRawSource(url, token, bodyContent, contentType, tokenSourceLabel);
+    }
+    return this.putFormData(url, token, bodyContent, contentType, fileName, tokenSourceLabel);
   }
 
   async uploadAssets(assets, {
@@ -453,6 +748,14 @@ export class DaSourcePublisher {
 
     if (this.uploadMediaPort) {
       return this.uploadMediaPort(uploadOptions);
+    }
+    if (this.isHlx6Transport()) {
+      const { token, via } = await this.resolveBearerToken({ tokenEnv, tokenFile });
+      return this.hlx6MediaUploader.upload({
+        ...uploadOptions,
+        token,
+        tokenSourceLabel: via,
+      });
     }
     return this.mediaUploader.upload(uploadOptions);
   }
@@ -560,6 +863,7 @@ export class DaSourcePublisher {
     if (!write) {
       return {
         mode: PUBLISH_MODES.DRY_RUN,
+        layout: this.storageLayout.name,
         uploads: plannedUploads,
         unresolvedAssets: plan.unresolvedAssets || [],
         configUpdate: configPlan,
@@ -574,12 +878,21 @@ export class DaSourcePublisher {
 
     const { token, via } = await this.resolveBearerToken({ tokenEnv, tokenFile });
     const uploads = [...assetUploadEntries];
-    const contentType = this.storageLayout.contentType || 'text/html';
+    const defaultContentType = this.storageLayout.contentType || 'text/html';
     let failedCount = 0;
 
     for (const schema of plan.schemas || []) {
       const url = this.buildUploadUrl(org, repo, schema.targetPath);
-      const outcome = await this.putFormData(url, token, schema.html, contentType, basename(schema.targetPath), via);
+      const payload = schema.content ?? schema.body ?? schema.html;
+      const contentType = schema.contentType || defaultContentType;
+      const outcome = await this.uploadSourceEntry(
+        url,
+        token,
+        payload,
+        contentType,
+        basename(schema.targetPath),
+        via,
+      );
       if (!outcome.ok) {
         failedCount += 1;
       }
@@ -595,10 +908,12 @@ export class DaSourcePublisher {
 
     for (const documentEntry of plan.documents || []) {
       const url = this.buildUploadUrl(org, repo, documentEntry.targetPath);
-      const outcome = await this.putFormData(
+      const payload = documentEntry.content ?? documentEntry.body ?? documentEntry.html;
+      const contentType = documentEntry.contentType || defaultContentType;
+      const outcome = await this.uploadSourceEntry(
         url,
         token,
-        documentEntry.html,
+        payload,
         contentType,
         basename(documentEntry.targetPath),
         via,
@@ -623,6 +938,7 @@ export class DaSourcePublisher {
 
     return {
       mode: PUBLISH_MODES.WRITE,
+      layout: this.storageLayout.name,
       uploads,
       unresolvedAssets: plan.unresolvedAssets || [],
       configUpdate,

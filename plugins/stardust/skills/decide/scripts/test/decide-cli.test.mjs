@@ -12,7 +12,18 @@ import { ANSWER_VALUES, POLICY_EXCLUSIONS, PROFILE_NAME } from '../profiles/stru
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'decide.mjs');
 
-function runCli(args, cwd, env = process.env) {
+function buildIsolatedTestEnv(extraEnv = {}) {
+  const env = { ...process.env, ...extraEnv };
+  if (!('DA_TOKEN' in extraEnv)) {
+    delete env.DA_TOKEN;
+  }
+  if (!('ADOBE_IMS_TOKEN_FILE' in extraEnv)) {
+    delete env.ADOBE_IMS_TOKEN_FILE;
+  }
+  return env;
+}
+
+function runCli(args, cwd, env = buildIsolatedTestEnv()) {
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     env,
@@ -53,8 +64,76 @@ describe('decide.mjs CLI router', () => {
       assert.match(result.stdout, /--write/);
       assert.match(result.stdout, /--site/);
       assert.match(result.stdout, /--repo/);
+      assert.match(result.stdout, /--layout/);
       assert.match(result.stdout, /--content-root/);
       assert.match(result.stdout, /--host-rewrite/);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('exits 2 on invalid --layout value for publish', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'decide-invalid-layout-'));
+    try {
+      const result = runCli(['publish', '--layout', 'legacy'], cwd);
+
+      assert.equal(result.status, 2);
+      assert.match(result.stderr, /invalid --layout/i);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('plans native JSON paths without editor.path or HTML SDK on publish --layout native --dry-run', () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'decide-native-dryrun-'));
+    try {
+      const decideDir = join(cwd, 'stardust', 'decide');
+      const schemasDir = join(decideDir, 'schemas');
+      const docsDir = join(decideDir, 'content', 'event');
+      mkdirSync(schemasDir, { recursive: true });
+      mkdirSync(docsDir, { recursive: true });
+      writeFileSync(join(schemasDir, 'event.json'), JSON.stringify({ type: 'object', title: 'Event' }));
+      writeFileSync(
+        join(docsDir, 'spring-workshop.json'),
+        JSON.stringify({ metadata: { schemaName: 'event', title: 'Spring Workshop' }, data: { title: 'Spring Workshop' } }),
+      );
+      writeFileSync(
+        join(decideDir, 'manifest.json'),
+        JSON.stringify({
+          schemas: [{ schemaName: 'event', pluralName: 'events', path: 'stardust/decide/schemas/event.json', valid: true }],
+          documents: [{
+            schemaName: 'event',
+            pluralName: 'events',
+            documentName: 'spring-workshop',
+            path: 'stardust/decide/content/event/spring-workshop.json',
+            valid: true,
+          }],
+        }),
+      );
+
+      const result = runCli(
+        ['publish', '--org', 'example-org', '--repo', 'example-repo', '--layout', 'native', '--dry-run'],
+        cwd,
+      );
+
+      assert.equal(result.status, 0, result.stderr);
+      const output = JSON.parse(result.stdout);
+      assert.equal(output.mode, 'dry-run');
+      assert.equal(output.configUpdate, undefined);
+      assert.deepEqual(output.uploads, [
+        {
+          kind: 'schema',
+          schemaName: 'event',
+          sourcePath: 'stardust/decide/schemas/event.json',
+          targetPath: '/.da/forms/schemas/event.json',
+        },
+        {
+          kind: 'document',
+          schemaName: 'event',
+          sourcePath: 'stardust/decide/content/event/spring-workshop.json',
+          targetPath: '/events/spring-workshop.json',
+        },
+      ]);
     } finally {
       rmSync(cwd, { recursive: true, force: true });
     }
@@ -138,6 +217,7 @@ describe('decide.mjs CLI router', () => {
             '--dir', join(cwd, 'stardust'),
             '--org', 'example-org',
             '--repo', 'example-repo',
+            '--layout', 'prefixed',
             '--write',
             '--admin-url', `http://127.0.0.1:${port}`,
             '--token-env', 'TEST_DA_TOKEN',
@@ -169,6 +249,112 @@ describe('decide.mjs CLI router', () => {
         ok: true,
         status: 201,
       });
+    } finally {
+      server.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it('auto-detects Helix 6 via ping header and uploads raw JSON to api.aem.live on publish --write', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'decide-publish-native-write-'));
+    const requests = [];
+    const server = createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        requests.push({
+          method: req.method,
+          url: req.url,
+          contentType: req.headers['content-type'],
+          auth: req.headers.authorization,
+          contentAuth: req.headers['x-content-source-authorization'],
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
+        if (req.url.startsWith('/ping/')) {
+          res.writeHead(200, { 'x-api-upgrade-available': 'true' });
+          res.end();
+          return;
+        }
+        res.writeHead(201, { 'content-type': 'application/json' });
+        res.end('{}');
+      });
+    });
+    await new Promise((resolvePromise) => server.listen(0, '127.0.0.1', resolvePromise));
+    const { port } = server.address();
+    try {
+      const decideDir = join(cwd, 'stardust', 'decide');
+      const schemasDir = join(decideDir, 'schemas');
+      const docsDir = join(decideDir, 'content', 'event');
+      mkdirSync(schemasDir, { recursive: true });
+      mkdirSync(docsDir, { recursive: true });
+      writeFileSync(join(schemasDir, 'event.json'), JSON.stringify({ type: 'object', title: 'Event' }));
+      writeFileSync(
+        join(docsDir, 'spring-workshop.json'),
+        JSON.stringify({ metadata: { schemaName: 'event', title: 'Spring Workshop' }, data: { title: 'Spring Workshop' } }),
+      );
+      writeFileSync(
+        join(decideDir, 'manifest.json'),
+        JSON.stringify({
+          schemas: [{ schemaName: 'event', pluralName: 'events', path: 'stardust/decide/schemas/event.json', valid: true }],
+          documents: [{
+            schemaName: 'event',
+            pluralName: 'events',
+            documentName: 'spring-workshop',
+            path: 'stardust/decide/content/event/spring-workshop.json',
+            valid: true,
+          }],
+        }),
+      );
+
+      const previousToken = process.env.TEST_DA_TOKEN;
+      process.env.TEST_DA_TOKEN = 'test-token';
+      let stdout = '';
+      let stderr = '';
+      let exitCode;
+      try {
+        exitCode = await runCliInProcess(
+          [
+            'publish',
+            '--dir', join(cwd, 'stardust'),
+            '--org', 'example-org',
+            '--repo', 'example-repo',
+            '--write',
+            '--hlx-url', `http://127.0.0.1:${port}`,
+            '--aem-api-url', `http://127.0.0.1:${port}`,
+            '--token-env', 'TEST_DA_TOKEN',
+          ],
+          {
+            stdout: { write: (chunk) => { stdout += chunk; } },
+            stderr: { write: (chunk) => { stderr += chunk; } },
+          },
+        );
+      } finally {
+        if (previousToken === undefined) {
+          delete process.env.TEST_DA_TOKEN;
+        } else {
+          process.env.TEST_DA_TOKEN = previousToken;
+        }
+      }
+
+      assert.equal(exitCode, 0, stderr);
+      const output = JSON.parse(stdout);
+      assert.equal(output.mode, 'write');
+      assert.equal(output.layout, 'native');
+      assert.equal(requests.length, 3);
+      assert.equal(requests[0].method, 'GET');
+      assert.equal(requests[0].url, '/ping/example-org/example-repo');
+      assert.equal(requests[1].method, 'POST');
+      assert.equal(requests[1].url, '/example-org/sites/example-repo/source/.da/forms/schemas/event.json');
+      assert.equal(requests[1].contentType, 'application/json');
+      assert.equal(requests[1].contentAuth, 'Bearer test-token');
+      assert.deepEqual(JSON.parse(requests[1].body), { type: 'object', title: 'Event' });
+      assert.equal(requests[2].method, 'POST');
+      assert.equal(requests[2].url, '/example-org/sites/example-repo/source/events/spring-workshop.json');
+      assert.equal(requests[2].contentType, 'application/json');
+      const published = JSON.parse(readFileSync(join(decideDir, 'published.json'), 'utf8'));
+      assert.equal(published.layout, 'native');
+      assert.equal(published.configUpdate, undefined);
+      assert.equal(published.failedCount, 0);
     } finally {
       server.close();
       rmSync(cwd, { recursive: true, force: true });

@@ -4,6 +4,7 @@ import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
 import {
   Helix5HtmlConverter,
   Helix5Serializer,
+  NativeJsonSerializer,
 } from '../profiles/structured/adapters/da-serializer.mjs';
 import { NativeDaLayout, PrefixedDaLayout } from '../profiles/structured/adapters/storage-layout.mjs';
 
@@ -267,6 +268,92 @@ describe('Helix5Serializer', () => {
     assert.equal(plan.unresolvedAssets.length, 2);
     assert.equal(plan.unresolvedAssets[0].sourceUrl, 'https://broken.example.org/missing.jpg');
     assert.equal(plan.unresolvedAssets[0].reason, 'HTTP 404');
+  });
+});
+
+describe('NativeJsonSerializer', () => {
+  it('serializes schemas and documents as application/json at native DA paths without HTML conversion', async () => {
+    const serializer = new NativeJsonSerializer();
+    const schema = { type: 'object', title: 'Event' };
+    const document = {
+      metadata: { schemaName: 'event', title: 'Spring Workshop' },
+      data: {
+        title: 'Spring Workshop',
+        cover: { src: 'https://assets.example.org/cover.jpg', alt: 'Cover' },
+        missing: { src: 'https://broken.example.org/missing.jpg', alt: 'Missing' },
+      },
+    };
+    const manifest = {
+      schemas: [
+        { schemaName: 'event', pluralName: 'events', path: 'stardust/decide/schemas/event.json', valid: true },
+        { schemaName: 'broken', pluralName: 'brokens', path: 'stardust/decide/schemas/broken.json', valid: false, errors: ['invalid'] },
+      ],
+      documents: [
+        { schemaName: 'event', pluralName: 'events', documentName: 'spring-workshop', path: 'stardust/decide/content/event/spring-workshop.json', valid: true },
+      ],
+    };
+
+    const plan = await serializer.planPublish({
+      manifest,
+      schemasByType: new Map([['event', schema]]),
+      documentsByKey: new Map([['event/spring-workshop', { document, meta: {} }]]),
+      uploadedUrlBySource: new Map([
+        [
+          'https://assets.example.org/cover.jpg',
+          `https://content.da.live/example-org/example-repo/media/${PROFILE_NAME}/cover.jpg`,
+        ],
+      ]),
+      unresolvedReasonBySource: new Map([
+        ['https://broken.example.org/missing.jpg', 'HTTP 404'],
+      ]),
+    });
+
+    assert.equal(plan.schemas.length, 1);
+    assert.equal(plan.schemas[0].targetPath, '/.da/forms/schemas/event.json');
+    assert.equal(plan.schemas[0].contentType, 'application/json');
+    assert.deepEqual(JSON.parse(plan.schemas[0].content), schema);
+    assert.equal('html' in plan.schemas[0], false);
+    assert.equal(plan.documents.length, 1);
+    assert.equal(plan.documents[0].targetPath, '/events/spring-workshop.json');
+    assert.equal(plan.documents[0].contentType, 'application/json');
+    assert.equal('html' in plan.documents[0], false);
+    const parsedDoc = JSON.parse(plan.documents[0].content);
+    assert.equal(
+      parsedDoc.data.cover.src,
+      `https://content.da.live/example-org/example-repo/media/${PROFILE_NAME}/cover.jpg`,
+    );
+    assert.equal('missing' in parsedDoc.data, false);
+    assert.equal(plan.unresolvedAssets.length, 1);
+    assert.equal(plan.skipped.length, 1);
+  });
+
+  it('collects deduplicated publish assets with host rewrites under native layout', () => {
+    const serializer = new NativeJsonSerializer();
+    const manifest = {
+      schemas: [{ schemaName: 'event', pluralName: 'events', valid: true }],
+      documents: [{ schemaName: 'event', pluralName: 'events', documentName: 'spring-workshop', valid: true }],
+    };
+    const schemasByType = new Map([['event', { type: 'object', title: 'Event' }]]);
+    const documentsByKey = new Map([
+      ['event/spring-workshop', {
+        document: {
+          metadata: { schemaName: 'event', title: 'Spring Workshop' },
+          data: { cover: { src: 'https://staging.example.org/img/Photo 1.png', alt: 'Cover' } },
+        },
+        meta: {},
+      }],
+    ]);
+
+    const assets = serializer.collectPublishAssets({
+      manifest,
+      schemasByType,
+      documentsByKey,
+      hostRewrites: [{ from: 'staging.example.org', to: 'assets.example.org' }],
+    });
+
+    assert.equal(assets.length, 1);
+    assert.equal(assets[0].effectiveSourceUrl, 'https://assets.example.org/img/Photo 1.png');
+    assert.equal(assets[0].targetPath, `/media/${PROFILE_NAME}/photo-1.png`);
   });
 });
 

@@ -31,7 +31,7 @@ Classify captured website content through an eight-stage workflow driven by a pl
 
 ## Publishing
 
-Run `node stardust/scripts/decide/decide.mjs publish --dry-run` first to verify asset rewrites, compiled-model HTML conversion, round-trip parity and `editor.path` config. Show the dry-run output to the user and get approval before you run `--write`, which also saves `stardust/decide/published.json`.
+Run `node stardust/scripts/decide/decide.mjs publish --dry-run` first to verify target paths, asset rewrites and serialization. By default `--layout auto` checks `https://admin.hlx.page/ping/{org}/{repo}` for `x-api-upgrade-available`. If present, it uses `native` (Helix 6 JSON on `api.aem.live`). Otherwise it uses `prefixed` (Helix 5 HTML on `admin.da.live`). Show the dry-run output to the user and get approval before you run `--write`, which also saves `stardust/decide/published.json`.
 
 ## Reporting
 

@@ -1,7 +1,12 @@
-import { PROFILE_NAME } from '../constants.mjs';
+import { PROFILE_NAME, PUBLISH_LAYOUTS } from '../constants.mjs';
 
 export const DEFAULT_SCHEMA_PREFIX = '/.da/forms/schemas';
 export const DEFAULT_FORM_EDITOR_URL = 'https://da.live/form#';
+
+export const PUBLISH_TRANSPORTS = Object.freeze({
+  DA_ADMIN: 'da-admin',
+  HLX6_AEM_API: 'hlx6-aem-api',
+});
 
 export function normalizePathSegment(raw) {
   return String(raw || '')
@@ -29,6 +34,8 @@ export class PrefixedDaLayout {
     this.mediaScope = normalizePathPrefix(mediaScope, PROFILE_NAME);
     this.schemaPrefix = schemaPrefix.replace(/\/+$/, '');
     this.formEditorUrl = formEditorUrl;
+    this.name = PUBLISH_LAYOUTS.PREFIXED;
+    this.transport = PUBLISH_TRANSPORTS.DA_ADMIN;
     this.fileExtension = '.html';
     this.contentType = 'text/html';
   }
@@ -61,6 +68,8 @@ export class NativeDaLayout {
   } = {}) {
     this.mediaScope = normalizePathPrefix(mediaScope, PROFILE_NAME);
     this.schemaPrefix = schemaPrefix.replace(/\/+$/, '');
+    this.name = PUBLISH_LAYOUTS.NATIVE;
+    this.transport = PUBLISH_TRANSPORTS.HLX6_AEM_API;
     this.fileExtension = '.json';
     this.contentType = 'application/json';
   }

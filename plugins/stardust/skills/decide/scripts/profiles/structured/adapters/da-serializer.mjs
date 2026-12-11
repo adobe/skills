@@ -1,9 +1,10 @@
 import { basename, extname } from 'node:path';
 import { escapeHtmlText, findAll, getAttr, parseHtml } from '../../../core/html-parser.mjs';
 import { formatSdkError, loadDaScSdk } from './da-schema-validator.mjs';
-import { PrefixedDaLayout } from './storage-layout.mjs';
+import { NativeDaLayout, PrefixedDaLayout } from './storage-layout.mjs';
 
 const CONTENT_DA_LIVE_ORIGIN = 'https://content.da.live/';
+const AEM_MEDIA_BUS_PATTERN = /^https:\/\/[^/]+\.aem\.(?:page|live)\/media_/i;
 const SKIP_KINDS = Object.freeze({
   SCHEMA: 'schema',
   DOCUMENT: 'document',
@@ -138,7 +139,7 @@ export class DocumentAssetRewriter {
         }
         return rewrittenMedia;
       }
-      if (sourceUrl.startsWith(CONTENT_DA_LIVE_ORIGIN)) {
+      if (sourceUrl.startsWith(CONTENT_DA_LIVE_ORIGIN) || AEM_MEDIA_BUS_PATTERN.test(sourceUrl)) {
         return structuredClone(value);
       }
       context.unresolvedAssets.push({
@@ -309,17 +310,9 @@ class RoundTripComparator {
   }
 }
 
-export class Helix5Serializer {
-  constructor({
-    projectRoot = process.cwd(),
-    storageLayout = new PrefixedDaLayout(),
-    htmlConverter,
-    roundTripComparator = new RoundTripComparator(),
-    assetRewriter = new DocumentAssetRewriter(),
-  } = {}) {
+class PublishPlanCoordinator {
+  constructor({ storageLayout, assetRewriter = new DocumentAssetRewriter() }) {
     this.storageLayout = storageLayout;
-    this.htmlConverter = htmlConverter || new Helix5HtmlConverter({ projectRoot });
-    this.roundTripComparator = roundTripComparator;
     this.assetRewriter = assetRewriter;
   }
 
@@ -343,11 +336,6 @@ export class Helix5Serializer {
       }
     }
     return rewritten;
-  }
-
-  wrapSchemaAsHtml(schema) {
-    const formattedJson = JSON.stringify(schema, undefined, 2);
-    return `<main><div><pre><code>${escapeHtmlText(formattedJson)}</code></pre></div></main>`;
   }
 
   collectAssetReferences(document, hostRewrites = []) {
@@ -413,32 +401,23 @@ export class Helix5Serializer {
     return [...assetMap.values()];
   }
 
-  verifyRoundTrip(originalDocument, roundTrippedDocument) {
-    if (!roundTrippedDocument || typeof roundTrippedDocument !== 'object') {
-      return false;
-    }
-    return this.roundTripComparator.areDataEquivalent(
-      originalDocument?.data,
-      roundTrippedDocument?.data,
-    );
-  }
-
-  async planPublish({
+  async plan({
     manifest,
     schemasByType,
     documentsByKey,
-    htmlConverter = this.htmlConverter,
     uploadedUrlBySource,
     unresolvedReasonBySource = new Map(),
     hostRewrites = [],
+    serializeSchema,
+    serializeDocument,
   }) {
     const schemas = [];
     const documents = [];
     const skipped = [];
     const unresolvedAssets = [];
     const assetMap = new Map();
-
     const validSchemaNames = new Set();
+
     for (const schemaEntry of manifest?.schemas || []) {
       const sourcePath = schemaEntry.path || `stardust/decide/schemas/${schemaEntry.schemaName}.json`;
       if (schemaEntry.valid !== true) {
@@ -461,13 +440,13 @@ export class Helix5Serializer {
         continue;
       }
       validSchemaNames.add(schemaEntry.schemaName);
-      schemas.push({
-        schemaName: schemaEntry.schemaName,
+      schemas.push(await serializeSchema({
+        schemaEntry,
+        schema,
         pluralName: schemaEntry.pluralName || `${schemaEntry.schemaName}s`,
         sourcePath,
         targetPath: this.buildSchemaPath(schemaEntry.schemaName),
-        html: this.wrapSchemaAsHtml(schema),
-      });
+      }));
     }
 
     for (const documentEntry of manifest?.documents || []) {
@@ -510,29 +489,25 @@ export class Helix5Serializer {
       });
       unresolvedAssets.push(...rewritten.unresolvedAssets);
 
-      const html = await htmlConverter.toHtml(schema, rewritten.document);
-      const roundTripped = await htmlConverter.fromHtml(html);
-      const roundTripOk = this.verifyRoundTrip(rewritten.document, roundTripped);
-
-      if (!roundTripOk) {
+      const pluralName = documentEntry.pluralName || `${documentEntry.schemaName}s`;
+      const outcome = await serializeDocument({
+        documentEntry,
+        schema,
+        rewrittenDocument: rewritten.document,
+        pluralName,
+        sourcePath,
+        targetPath: this.buildDocumentPath(pluralName, documentEntry.documentName),
+      });
+      if (outcome.skipReason !== undefined) {
         skipped.push({
           kind: SKIP_KINDS.DOCUMENT,
           schemaName: documentEntry.schemaName,
           sourcePath,
-          reason: 'round-trip HTML conversion did not preserve document data',
+          reason: outcome.skipReason,
         });
         continue;
       }
-
-      const pluralName = documentEntry.pluralName || `${documentEntry.schemaName}s`;
-      documents.push({
-        schemaName: documentEntry.schemaName,
-        pluralName,
-        sourcePath,
-        targetPath: this.buildDocumentPath(pluralName, documentEntry.documentName),
-        html,
-        roundTripOk,
-      });
+      documents.push(outcome.entry);
     }
 
     return {
@@ -542,5 +517,184 @@ export class Helix5Serializer {
       unresolvedAssets,
       skipped,
     };
+  }
+}
+
+export class Helix5Serializer {
+  constructor({
+    projectRoot = process.cwd(),
+    storageLayout = new PrefixedDaLayout(),
+    htmlConverter,
+    roundTripComparator = new RoundTripComparator(),
+    assetRewriter = new DocumentAssetRewriter(),
+  } = {}) {
+    this.storageLayout = storageLayout;
+    this.htmlConverter = htmlConverter || new Helix5HtmlConverter({ projectRoot });
+    this.roundTripComparator = roundTripComparator;
+    this.assetRewriter = assetRewriter;
+    this.planner = new PublishPlanCoordinator({ storageLayout, assetRewriter });
+  }
+
+  buildSchemaPath(schemaName) {
+    return this.planner.buildSchemaPath(schemaName);
+  }
+
+  buildDocumentPath(pluralName, documentName) {
+    return this.planner.buildDocumentPath(pluralName, documentName);
+  }
+
+  buildAssetPath(sourceUrl) {
+    return this.planner.buildAssetPath(sourceUrl);
+  }
+
+  applyHostRewrites(sourceUrl, hostRewrites = []) {
+    return this.planner.applyHostRewrites(sourceUrl, hostRewrites);
+  }
+
+  wrapSchemaAsHtml(schema) {
+    const formattedJson = JSON.stringify(schema, undefined, 2);
+    return `<main><div><pre><code>${escapeHtmlText(formattedJson)}</code></pre></div></main>`;
+  }
+
+  collectAssetReferences(document, hostRewrites = []) {
+    return this.planner.collectAssetReferences(document, hostRewrites);
+  }
+
+  collectPublishAssets({ manifest, schemasByType, documentsByKey, hostRewrites = [] }) {
+    return this.planner.collectPublishAssets({ manifest, schemasByType, documentsByKey, hostRewrites });
+  }
+
+  verifyRoundTrip(originalDocument, roundTrippedDocument) {
+    if (!roundTrippedDocument || typeof roundTrippedDocument !== 'object') {
+      return false;
+    }
+    return this.roundTripComparator.areDataEquivalent(
+      originalDocument?.data,
+      roundTrippedDocument?.data,
+    );
+  }
+
+  async planPublish({
+    manifest,
+    schemasByType,
+    documentsByKey,
+    htmlConverter = this.htmlConverter,
+    uploadedUrlBySource,
+    unresolvedReasonBySource = new Map(),
+    hostRewrites = [],
+  }) {
+    const contentType = this.storageLayout.contentType || 'text/html';
+    return this.planner.plan({
+      manifest,
+      schemasByType,
+      documentsByKey,
+      uploadedUrlBySource,
+      unresolvedReasonBySource,
+      hostRewrites,
+      serializeSchema: ({ schemaEntry, schema, pluralName, sourcePath, targetPath }) => {
+        const html = this.wrapSchemaAsHtml(schema);
+        return {
+          schemaName: schemaEntry.schemaName,
+          pluralName,
+          sourcePath,
+          targetPath,
+          content: html,
+          html,
+          contentType,
+        };
+      },
+      serializeDocument: async ({ documentEntry, schema, rewrittenDocument, pluralName, sourcePath, targetPath }) => {
+        const html = await htmlConverter.toHtml(schema, rewrittenDocument);
+        const roundTripped = await htmlConverter.fromHtml(html);
+        const roundTripOk = this.verifyRoundTrip(rewrittenDocument, roundTripped);
+        if (!roundTripOk) {
+          return { skipReason: 'round-trip HTML conversion did not preserve document data' };
+        }
+        return {
+          entry: {
+            schemaName: documentEntry.schemaName,
+            pluralName,
+            sourcePath,
+            targetPath,
+            content: html,
+            html,
+            contentType,
+            roundTripOk,
+          },
+        };
+      },
+    });
+  }
+}
+
+export class NativeJsonSerializer {
+  constructor({
+    storageLayout = new NativeDaLayout(),
+    assetRewriter = new DocumentAssetRewriter(),
+  } = {}) {
+    this.storageLayout = storageLayout;
+    this.assetRewriter = assetRewriter;
+    this.planner = new PublishPlanCoordinator({ storageLayout, assetRewriter });
+  }
+
+  buildSchemaPath(schemaName) {
+    return this.planner.buildSchemaPath(schemaName);
+  }
+
+  buildDocumentPath(pluralName, documentName) {
+    return this.planner.buildDocumentPath(pluralName, documentName);
+  }
+
+  buildAssetPath(sourceUrl) {
+    return this.planner.buildAssetPath(sourceUrl);
+  }
+
+  applyHostRewrites(sourceUrl, hostRewrites = []) {
+    return this.planner.applyHostRewrites(sourceUrl, hostRewrites);
+  }
+
+  collectAssetReferences(document, hostRewrites = []) {
+    return this.planner.collectAssetReferences(document, hostRewrites);
+  }
+
+  collectPublishAssets({ manifest, schemasByType, documentsByKey, hostRewrites = [] }) {
+    return this.planner.collectPublishAssets({ manifest, schemasByType, documentsByKey, hostRewrites });
+  }
+
+  async planPublish({
+    manifest,
+    schemasByType,
+    documentsByKey,
+    uploadedUrlBySource,
+    unresolvedReasonBySource = new Map(),
+    hostRewrites = [],
+  }) {
+    const contentType = this.storageLayout.contentType || 'application/json';
+    return this.planner.plan({
+      manifest,
+      schemasByType,
+      documentsByKey,
+      uploadedUrlBySource,
+      unresolvedReasonBySource,
+      hostRewrites,
+      serializeSchema: ({ schemaEntry, schema, pluralName, sourcePath, targetPath }) => ({
+        schemaName: schemaEntry.schemaName,
+        pluralName,
+        sourcePath,
+        targetPath,
+        content: `${JSON.stringify(schema, undefined, 2)}\n`,
+        contentType,
+      }),
+      serializeDocument: ({ documentEntry, rewrittenDocument, pluralName, sourcePath, targetPath }) => ({
+        entry: {
+          schemaName: documentEntry.schemaName,
+          pluralName,
+          sourcePath,
+          targetPath,
+          content: `${JSON.stringify(rewrittenDocument, undefined, 2)}\n`,
+          contentType,
+        },
+      }),
+    });
   }
 }

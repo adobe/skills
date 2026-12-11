@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { PROFILE_NAME } from './profiles/structured/constants.mjs';
+import { PROFILE_NAME, PUBLISH_LAYOUTS } from './profiles/structured/constants.mjs';
 
 const USAGE = `Usage:
   node decide.mjs <command> [options]
@@ -40,20 +40,23 @@ const SUBCOMMAND_HELP = {
   check: `Usage: node decide.mjs check [--dir <stardust>] [--store-url <url> --run-id <id>]
   --dir <path>      Stardust directory (default: stardust)
 `,
-  publish: `Usage: node decide.mjs publish [--profile <name>] [--dir <stardust>] [--org <org> --repo <repo> | --site <site>] [--content-root <folder>] [--dry-run | --write] [--host-rewrite <from=to>]... [--token-env <NAME> | --token-file <path>]
+  publish: `Usage: node decide.mjs publish [--profile <name>] [--dir <stardust>] [--org <org> --repo <repo> | --site <site>] [--layout auto|prefixed|native] [--content-root <folder>] [--dry-run | --write] [--host-rewrite <from=to>]... [--token-env <NAME> | --token-file <path>]
   --profile <name>          Decision profile name (default: ${PROFILE_NAME})
   --dir <path>              Stardust directory (default: stardust)
   --org <org>               Target DA organization
   --repo <repo>             Target DA repository (alias: --site)
   --site <site>             Target DA site (alias for --repo)
-  --content-root <folder>   Target DA folder prefix for Helix 5 layout (default: ${PROFILE_NAME})
-  --dry-run                 Plan and round-trip verify without HTTP writes (default)
-  --write                   Upload media via da-media-upload, publish schemas/docs, merge editor.path and write published.json
+  --layout <mode>           Storage layout: auto (default, probes admin.hlx.page/ping), prefixed (Helix 5 HTML) or native (Helix 6 JSON)
+  --content-root <folder>   Target DA folder prefix for prefixed layout (default: ${PROFILE_NAME})
+  --dry-run                 Plan and verify without HTTP writes (default)
+  --write                   Upload media, schemas and documents, update editor.path for prefixed layout and write published.json
   --host-rewrite <from=to>  Rewrite broken or staging asset hosts before upload (repeatable)
   --token-env <NAME>        Environment variable with IMS token
   --token-file <path>       File holding IMS token
-  --admin-url <url>         Override DA admin base URL
-  --content-url <url>       Override DA content base URL
+  --admin-url <url>         Override DA admin base URL (Helix 5)
+  --content-url <url>       Override DA content base URL (Helix 5)
+  --aem-api-url <url>       Override AEM API base URL (Helix 6)
+  --hlx-url <url>           Override Helix admin base URL for ping detection
 `,
 };
 
@@ -68,12 +71,17 @@ const VALUE_FLAGS = new Set([
   '--org',
   '--repo',
   '--site',
+  '--layout',
   '--content-root',
   '--token-env',
   '--token-file',
   '--admin-url',
   '--content-url',
+  '--aem-api-url',
+  '--hlx-url',
 ]);
+
+const VALID_PUBLISH_LAYOUTS = new Set(Object.values(PUBLISH_LAYOUTS));
 
 const REPEATABLE_VALUE_FLAGS = new Set(['--host-rewrite']);
 
@@ -363,6 +371,12 @@ async function handlePublish(flags, io) {
     throw new CliUsageError('decide publish: --repo and --site disagree. Pass only one or pass the same value.');
   }
   const targetRepository = flags.repo || flags.site;
+  const layout = flags.layout || PUBLISH_LAYOUTS.AUTO;
+  if (!VALID_PUBLISH_LAYOUTS.has(layout)) {
+    throw new CliUsageError(
+      `decide publish: invalid --layout "${layout}". Use "${PUBLISH_LAYOUTS.AUTO}", "${PUBLISH_LAYOUTS.PREFIXED}" or "${PUBLISH_LAYOUTS.NATIVE}".`,
+    );
+  }
   const writeMode = Boolean(flags.write);
   if (writeMode && (!flags.org || !targetRepository)) {
     throw new CliUsageError('decide publish --write: requires --org and --repo (or --site)');
@@ -382,16 +396,38 @@ async function handlePublish(flags, io) {
     throw new CliUsageError('decide publish: missing manifest.json. Run `decide.mjs record` first.');
   }
 
-  const [{ schemasByType, documentsByKey }, { serializer, publisher, TokenExpiredError }, capture] = await Promise.all([
-    store.loadGeneratedArtifacts(manifest),
-    profile.createPublisher({
-      projectRoot: process.cwd(),
-      adminBaseUrl: flags['admin-url'],
-      contentBaseUrl: flags['content-url'],
-      contentRoot: flags['content-root'],
-    }),
-    store.readCapture(),
-  ]);
+  let publisherBundle;
+  let schemasByType;
+  let documentsByKey;
+  let capture;
+  try {
+    [{ schemasByType, documentsByKey }, publisherBundle, capture] = await Promise.all([
+      store.loadGeneratedArtifacts(manifest),
+      profile.createPublisher({
+        projectRoot: process.cwd(),
+        adminBaseUrl: flags['admin-url'],
+        contentBaseUrl: flags['content-url'],
+        aemApiBaseUrl: flags['aem-api-url'],
+        hlxBaseUrl: flags['hlx-url'],
+        contentRoot: flags['content-root'],
+        layout,
+        org: flags.org,
+        repo: targetRepository,
+        write: writeMode,
+        tokenEnv: flags['token-env'],
+        tokenFile: flags['token-file'],
+      }),
+      store.readCapture(),
+    ]);
+  } catch (error) {
+    if (error?.name === 'TokenExpiredError' && typeof error.exitCode === 'number') {
+      io.stderr.write(`decide publish: ${error.message}\n`);
+      return error.exitCode;
+    }
+    throw error;
+  }
+
+  const { serializer, publisher, TokenExpiredError } = publisherBundle;
 
   try {
     const assets = serializer.collectPublishAssets({ manifest, schemasByType, documentsByKey, hostRewrites });

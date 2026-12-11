@@ -12,3 +12,9 @@ export const POLICY_EXCLUSIONS = Object.freeze({
   CUSTOM_RULE: 'custom-rule',
   UNSURE: 'unsure',
 });
+
+export const PUBLISH_LAYOUTS = Object.freeze({
+  AUTO: 'auto',
+  PREFIXED: 'prefixed',
+  NATIVE: 'native',
+});

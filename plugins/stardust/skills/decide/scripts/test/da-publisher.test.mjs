@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { PROFILE_NAME } from '../profiles/structured/constants.mjs';
-import { DaConfigMerger, DaSourcePublisher } from '../profiles/structured/adapters/da-publisher.mjs';
+import {
+  DaConfigMerger,
+  DaSourcePublisher,
+  Hlx6Detector,
+  Hlx6MediaUploadAdapter,
+} from '../profiles/structured/adapters/da-publisher.mjs';
 import { NativeDaLayout, PrefixedDaLayout } from '../profiles/structured/adapters/storage-layout.mjs';
 
 function buildSamplePlan(layout = new PrefixedDaLayout()) {
@@ -116,14 +124,41 @@ describe('DaSourcePublisher', () => {
     assert.equal(requests[0].auth, 'Bearer test-bearer-token');
   });
 
-  it('skips editor.path config mutation when using NativeDaLayout', async () => {
+  it('skips editor.path config mutation and POSTs raw JSON to api.aem.live when using NativeDaLayout', async () => {
     const requests = [];
     const layout = new NativeDaLayout();
+    const nativePlan = {
+      schemas: [
+        {
+          schemaName: 'event',
+          sourcePath: 'stardust/decide/schemas/event.json',
+          targetPath: layout.buildSchemaPath('event'),
+          content: '{"type":"object","title":"Event"}\n',
+          contentType: 'application/json',
+        },
+      ],
+      documents: [
+        {
+          schemaName: 'event',
+          sourcePath: 'stardust/decide/content/event/spring-workshop.json',
+          targetPath: layout.buildDocumentPath('events', 'spring-workshop'),
+          content: '{"metadata":{"schemaName":"event"},"data":{"title":"Spring Workshop"}}\n',
+          contentType: 'application/json',
+        },
+      ],
+      assets: [],
+      skipped: [],
+    };
     const publisher = new DaSourcePublisher({
-      adminBaseUrl: 'https://admin.da.live',
+      aemApiBaseUrl: 'https://api.aem.live',
       storageLayout: layout,
       fetch: async (url, init) => {
-        requests.push({ url, method: init.method });
+        requests.push({
+          url,
+          method: init.method,
+          headers: init.headers,
+          body: init.body,
+        });
         return { ok: true, status: 201, arrayBuffer: async () => new ArrayBuffer(0) };
       },
       loadTokenHelpers: async () => ({
@@ -133,17 +168,30 @@ describe('DaSourcePublisher', () => {
       }),
     });
 
-    const result = await publisher.publish(buildSamplePlan(layout), {
+    const result = await publisher.publish(nativePlan, {
       org: 'example-org',
       repo: 'example-repo',
       write: true,
     });
 
     assert.equal(result.failedCount, 0);
+    assert.equal(result.layout, 'native');
     assert.equal(result.configUpdate, undefined);
     assert.equal(requests.length, 2);
     assert.equal(requests.some((req) => req.url.includes('/config/')), false);
-    assert.equal(requests[1].url, 'https://admin.da.live/source/example-org/example-repo/events/spring-workshop.json');
+    assert.equal(requests[0].method, 'POST');
+    assert.equal(requests[0].url, 'https://api.aem.live/example-org/sites/example-repo/source/.da/forms/schemas/event.json');
+    assert.equal(requests[0].headers['Content-Type'], 'application/json');
+    assert.equal(requests[0].headers.Authorization, 'Bearer test-bearer-token');
+    assert.equal(requests[0].headers['x-content-source-authorization'], 'Bearer test-bearer-token');
+    assert.deepEqual(JSON.parse(requests[0].body), { type: 'object', title: 'Event' });
+    assert.equal(requests[1].method, 'POST');
+    assert.equal(requests[1].url, 'https://api.aem.live/example-org/sites/example-repo/source/events/spring-workshop.json');
+    assert.equal(requests[1].headers['Content-Type'], 'application/json');
+    assert.deepEqual(JSON.parse(requests[1].body), {
+      metadata: { schemaName: 'event' },
+      data: { title: 'Spring Workshop' },
+    });
   });
 
   it('rejects write mode before any HTTP call when the JWT token is expired', async () => {
@@ -317,5 +365,119 @@ describe('DaSourcePublisher', () => {
       }),
       (error) => error.exitCode === 3 && /401/.test(error.message),
     );
+  });
+});
+
+describe('Hlx6Detector', () => {
+  it('detects Helix 6 when admin.hlx.page/ping returns x-api-upgrade-available header', async () => {
+    const requests = [];
+    const detector = new Hlx6Detector({
+      hlxBaseUrl: 'https://admin.hlx.page',
+      fetch: async (url, init) => {
+        requests.push({ url, headers: init.headers });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'x-api-upgrade-available': 'true' }),
+          arrayBuffer: async () => new ArrayBuffer(0),
+        };
+      },
+    });
+
+    const upgraded = await detector.isHlx6({ org: 'example-org', repo: 'example-repo', token: 'ims-tok' });
+
+    assert.equal(upgraded, true);
+    assert.equal(requests[0].url, 'https://admin.hlx.page/ping/example-org/example-repo');
+    assert.equal(requests[0].headers.Authorization, 'Bearer ims-tok');
+    assert.equal(requests[0].headers['x-content-source-authorization'], 'Bearer ims-tok');
+  });
+
+  it('returns false when x-api-upgrade-available is absent and throws TokenExpiredError on 401', async () => {
+    const legacyDetector = new Hlx6Detector({
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        arrayBuffer: async () => new ArrayBuffer(0),
+      }),
+    });
+    const expiredDetector = new Hlx6Detector({
+      fetch: async () => ({
+        ok: false,
+        status: 401,
+        headers: new Headers(),
+        arrayBuffer: async () => new ArrayBuffer(0),
+      }),
+    });
+
+    const legacyResult = await legacyDetector.isHlx6({ org: 'example-org', repo: 'example-repo', token: 'ims-tok' });
+
+    assert.equal(legacyResult, false);
+    await assert.rejects(
+      () => expiredDetector.isHlx6({ org: 'example-org', repo: 'example-repo', token: 'expired' }),
+      (error) => error.exitCode === 3 && /401/.test(error.message),
+    );
+  });
+});
+
+describe('Hlx6MediaUploadAdapter', () => {
+  it('uploads captured media via POST to api.aem.live /media, caches the returned uri and skips files over limit', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'decide-hlx6-media-'));
+    try {
+      const mediaDir = join(tempDir, 'media');
+      const cachePath = join(tempDir, 'media-uploads.json');
+      writeFileSync(join(tempDir, 'placeholder.txt'), 'init');
+      const smallBytes = Buffer.from('small-jpeg-bytes');
+      const hugeBytes = Buffer.alloc(1024, 1);
+      const requests = [];
+      const adapter = new Hlx6MediaUploadAdapter({
+        aemApiBaseUrl: 'https://api.aem.live',
+        maxMediaBytes: 512,
+        fetch: async (url, init) => {
+          requests.push({ url, method: init.method, headers: init.headers, bodyLength: init.body?.byteLength });
+          if (init.method === 'GET' && url.endsWith('/small.jpg')) {
+            return { ok: true, status: 200, arrayBuffer: async () => smallBytes };
+          }
+          if (init.method === 'GET' && url.endsWith('/huge.jpg')) {
+            return { ok: true, status: 200, arrayBuffer: async () => hugeBytes };
+          }
+          return {
+            ok: true,
+            status: 201,
+            json: async () => ({ uri: 'https://main--example-repo--example-org.aem.page/media_abc123.jpg' }),
+          };
+        },
+      });
+
+      const result = await adapter.upload({
+        assets: [
+          { sourceUrl: 'https://assets.example.org/small.jpg', sanitizedName: 'small.jpg', targetPath: `/media/${PROFILE_NAME}/small.jpg` },
+          { sourceUrl: 'https://assets.example.org/huge.jpg', sanitizedName: 'huge.jpg', targetPath: `/media/${PROFILE_NAME}/huge.jpg` },
+        ],
+        org: 'example-org',
+        repo: 'example-repo',
+        token: 'ims-tok',
+        uploadCachePath: cachePath,
+        mediaDirectory: mediaDir,
+      });
+
+      const postRequest = requests.find((req) => req.method === 'POST');
+      assert.equal(postRequest.url, `https://api.aem.live/example-org/sites/example-repo/media/${PROFILE_NAME}/small.jpg`);
+      assert.equal(postRequest.headers['Content-Type'], 'image/jpeg');
+      assert.equal(postRequest.headers['x-content-source-authorization'], 'Bearer ims-tok');
+      assert.equal(
+        result.uploadedUrlBySource.get('https://assets.example.org/small.jpg'),
+        'https://main--example-repo--example-org.aem.page/media_abc123.jpg',
+      );
+      assert.equal(result.failedBySource.has('https://assets.example.org/huge.jpg'), true);
+      assert.equal(result.entries[1].status, 'skipped-too-large');
+      const savedCache = JSON.parse(readFileSync(cachePath, 'utf8'));
+      assert.equal(
+        savedCache[`hlx6:example-org/example-repo:/media/${PROFILE_NAME}/small.jpg`].url,
+        'https://main--example-repo--example-org.aem.page/media_abc123.jpg',
+      );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });
