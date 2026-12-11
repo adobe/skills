@@ -25,8 +25,13 @@
  *   through the gate, never by hand. Rows match by slug OR path, so the inventory's slug need not be
  *   the track's. inventory.mjs never re-flags a pinned row `stale` when its migrated HTML changes;
  *   a gate verdict still applies to it, and a page write `--status pending|stale` unpins it.
+ * Redirected: node update-coverage.mjs <slug> --status redirected [--redirects stardust/redirects.tsv]
+ *   a source page whose URL redirects to another page of the run: no page is delivered at its path, its
+ *   redirects.tsv row (`<old path>\t<target>`, matched on the row's path or source URL) serves it. Recorded only
+ *   when the target is another coverage row that is deployed or verified (delivery.redirectedTo = target); else
+ *   refused (exit 1), nothing written. done-check counts it handled ("redirected to <target>"), not unfinished.
  * New:    node update-coverage.mjs --new <slug> --path </delivered/path> --template <id> --origin <origin> [--title <t>] [--status <s>]
- *   page  <status>: pending | converting | deployed | verified | stale | failed
+ *   page  <status>: pending | converting | deployed | verified | stale | failed | redirected
  *   block <status>: pending | converted | deployed | verified | failed
  *   A module mapped to EDS default content (no block needed) is recorded
  *   `--block <id> --status converted --eds-name default-content`; it is never counted pending.
@@ -58,7 +63,8 @@
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict, gateFailureIsCaptureErrorOnly } from './lib.mjs';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { parseRedirects, redirectOf } from './done-check.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -84,7 +90,7 @@ const blocksPath = join(OUT, 'coverage', 'blocks.json');
 const templatesPath = join(OUT, 'coverage', 'templates.json');
 const configPath = join(OUT, 'rollout.json');
 const now = new Date().toISOString();
-const PAGE_STATUSES = ['pending', 'converting', 'deployed', 'verified', 'content-pending', 'stale', 'failed'];
+const PAGE_STATUSES = ['pending', 'converting', 'deployed', 'verified', 'content-pending', 'stale', 'failed', 'redirected'];
 
 // One lock for the four files: taken BEFORE the first read, released at exit (every path below
 // ends in process.exit or falls off the end). The reads that follow therefore see the latest write.
@@ -116,7 +122,8 @@ if (newSlug) {
   if (!path || !path.startsWith('/')) errs.push('--path </delivered/path> required (root-relative, extensionless)');
   if (!template) errs.push('--template <id> required');
   if (!origin || !/^[a-z][a-z0-9-]*$/.test(origin)) errs.push('--origin <token> required (lowercase, e.g. dynamics)');
-  if (!PAGE_STATUSES.includes(newStatus)) errs.push(`--status must be one of ${PAGE_STATUSES.join('|')}`);
+  if (newStatus === 'redirected') errs.push('--status redirected: record it on the row with `<slug> --status redirected`, which checks the redirect');
+  else if (!PAGE_STATUSES.includes(newStatus)) errs.push(`--status must be one of ${PAGE_STATUSES.join('|')}`);
   if (errs.length) {
     console.error('usage: update-coverage.mjs --new <slug> --path </delivered/path> --template <id> --origin <origin> [--title <t>] [--status <s>]');
     for (const e of errs) console.error(`  ${e}`);
@@ -253,9 +260,17 @@ if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs
 const page = (doc.pages || []).find((p) => p.slug === slug);
 if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exit(1); }
 
+let redirectedTo = null;
+if (status === 'redirected') {
+  const file = arg('redirects', 'stardust/redirects.tsv');
+  const r = redirectOf(page, doc.pages, existsSync(file) ? parseRedirects(readFileSync(file, 'utf8')) : []);
+  if (!r || !r.handled) { console.error(`rollout: ${slug} not recorded redirected: ${r ? r.why : `no ${file} row from its path ${page.path || `/${slug}`}`} — add the row (old path → a delivered page) or deliver the page.`); process.exit(1); }
+  redirectedTo = r.to;
+}
 const url = arg('url', null);
 page.delivery = page.delivery || {};
 page.delivery.status = status;
+if (redirectedTo) page.delivery.redirectedTo = redirectedTo; else delete page.delivery.redirectedTo;
 if (status === 'deployed') { page.delivery.deployedAt = now; if (url) page.delivery.deployedUrl = url; }
 if (status === 'verified') { page.delivery.verifiedAt = now; if (url) page.delivery.deployedUrl = url; }
 page.delivery.error = status === 'failed' ? (arg('error', 'unspecified')) : null;

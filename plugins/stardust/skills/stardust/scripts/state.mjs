@@ -25,7 +25,8 @@
 // to the known keys around it (never pushed behind pages).
 // Reskin (state flow "reskin"): an agent approval (--to approved --by anything but user, or no --by in a
 // handsOff run) needs every named page gatesOk in <dir>/reskin/ledger.json, read with reskin-ledger.mjs;
-// a missing ledger or script refuses (exit 1).
+// a missing ledger or script refuses (exit 1). A handsOff run is told not to wait for the user: the type stays
+// unapproved and the run ends incomplete (rollout done-check exit 3); an interactive run stops for the user.
 // Exit codes: 0 ok · 1 refused agent approval · 2 usage, unknown slug, or illegal transition (nothing
 // written in every 1 or 2 case).
 import { existsSync, readFileSync, renameSync, writeFileSync, realpathSync } from 'node:fs';
@@ -70,6 +71,7 @@ advance  moves every named page to <status>: appends { status, at[, approvedBy] 
          --by is only valid with --to approved (it becomes approvedBy, e.g. "hands-off").
          flow reskin: an agent approval (--by other than user, or no --by with handsOff) is refused
          (exit 1) unless every named page is gatesOk in <dir>/reskin/ledger.json; --by user is not.
+         A handsOff run does not wait on that refusal: the type stays unapproved, the run ends incomplete.
          Backward moves exit 2 unless --force. All-or-nothing: one bad slug, nothing is written.
          --history-only appends the history entry and leaves status untouched (re-running prototype
          after approved does not demote — state-machine.md § Linearity rule); no direction check,
@@ -277,7 +279,7 @@ export function main(argv) {
     const { plan, cleared } = advance(state, rest, { to: opts.to, by: opts.by, prototype: opts.prototype, migrated: opts.migrated, force: opts.force, historyOnly: opts.historyOnly, at });
     const refused = reskinApprovalRefusals(state, rest, { to: opts.to, by: opts.by, dir: opts.dir });
     if (refused.length) {
-      throw new UsageError(`advance --to approved --by ${opts.by || '(none, handsOff run)'} refused: an agent approves a reskin page only when its gates are ok (reskin-ledger.mjs; an owner-only failure needs the user's accepted residual):\n  ${refused.join('\n  ')}\nRecord the open failures as needs-owner residuals and stop for the user, who approves with --by user.`, 1);
+      throw new UsageError(`advance --to approved --by ${opts.by || '(none, handsOff run)'} refused: an agent approves a reskin page only when its gates are ok (reskin-ledger.mjs; an owner-only failure needs the user's accepted residual):\n  ${refused.join('\n  ')}\n${state.handsOff === true ? "Record the open failures as needs-owner residuals and don't wait: the type stays unapproved and unpublished, the run carries on and ends incomplete (done-check lists what is left), and the user approves later with --by user." : 'Record the open failures as needs-owner residuals and stop for the user, who approves with --by user.'}`, 1);
     }
     const writtenBy = normaliseSkill(opts.skill || SET_BY[opts.to]);
     state._provenance = stampProvenance(state._provenance, writtenBy, at);

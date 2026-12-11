@@ -1,8 +1,10 @@
 // skills/reskin/scripts/deployed/content.mjs — A1 of the deployed leg, `content`: the preview's content against the
 // live source and the page's content model, through dom-equality.mjs, slot-coverage.mjs and page-sanity.mjs (each a
-// child process, run one after the other, all with --wait-eds so the EDS decoration has settled).
-//   runContent({ dir, slug, preview, env, run })  writes content.json and returns { verdict, domEquality: { exit,
-//        report }, slotCoverage: { exit, report }, pageSanity: { exit, report }, unusedDeltas, gates }. A gate that
+// child process, run one after the other, all with --wait-eds so the EDS decoration has settled), then completeness.mjs
+// in this process (every link and heading of the saved source page on the preview, nav and footer included).
+//   runContent({ dir, slug, preview, env, run, readText })  writes content.json and returns { verdict, domEquality: {
+//        exit, report }, slotCoverage: { exit, report }, pageSanity: { exit, report }, completeness: { exit, report },
+//        unusedDeltas, gates }. readText(url) reads the preview's text for completeness (default: the browser). A gate that
 //        cannot give a verdict throws: a UsageError (exit 2: a setup problem, a stalled decoration), an error with
 //        code 3 (bot challenge) or code 124.
 //        `run(command, args, { env })` starts a gate and answers { status, signal, stdout, stderr } (a promise or not,
@@ -11,8 +13,9 @@
 // _provenance.scope the source scope), <dir>/reskin/normalize/<slug>.mjs (optional: the source-side ledger the capture
 // used) and <dir>/reskin/deltas/<slug>.json (optional: the declared differences, handed to dom-equality and
 // slot-coverage as --deltas; without one no difference is allowed for and a failed check blocks). page-sanity runs
-// only the structure checks (PAGE_SANITY_CHECKS: tables, footnotes, split sentences, accordions) at 1440 and takes no
-// deltas: its failure always blocks.
+// only the structure checks (PAGE_SANITY_CHECKS: tables, footnotes, split sentences, text beside an image, accordions, tabs) at 1440 and
+// takes no deltas: its failure always blocks. completeness takes no deltas either: a missing item is cleared only by
+// adding it or by a waiver with a reason in <dir>/reskin/completeness-waivers.json.
 // The verdict is read from the exits alone, except that "advisory" is the gate's own ADVISORY line on stdout
 // (deployed/deltas.mjs ADVISORY, printed with exit 0 when a check failed and the delta file says "blocking": false):
 //   every gate exits 0 and none printed ADVISORY → PASS · all exit 0, one printed it → ADVISORY · any exit 1 → FAIL
@@ -25,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 import { writeJson } from '../figma/io.mjs';
 import { childEnv, coded, outputOf, runChild, setupError } from './child.mjs';
+import { renderedText, runCompleteness } from './completeness.mjs';
 import { ADVISORY, loadDeltas } from './deltas.mjs';
 import { deployedDir, readInput } from './io.mjs';
 
@@ -33,7 +37,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const DOM_EQUALITY = resolve(HERE, '..', 'dom-equality.mjs');
 const SLOT_COVERAGE = resolve(HERE, '..', 'slot-coverage.mjs');
 const PAGE_SANITY = resolve(HERE, '..', 'page-sanity.mjs');
-export const PAGE_SANITY_CHECKS = 'tables,footnotes,split,accordion';
+export const PAGE_SANITY_CHECKS = 'tables,footnotes,split,beside,accordion,tabs';
 const UNUSED = /^\s*WARNING unused delta (.+)$/;
 const IGNORE_KEY = /^(metadata\.ignore "(?:[^"\\]|\\.)*"): /;
 // What a failed gate says on stdout or stderr about the failure itself, for the CLI to quote.
@@ -56,9 +60,9 @@ function unusedIds(stdout, deltas) {
 }
 
 // preview is the record of `deployed-gate preview`.
-export async function runContent({ dir, slug, preview, env = process.env, run = runChild }) {
+export async function runContent({ dir, slug, preview, env = process.env, run = runChild, readText = renderedText }) {
   const out = deployedDir(dir, slug);
-  const files = { record: join(out, 'content.json'), domEquality: join(out, 'content-dom-equality.md'), slotCoverage: join(out, 'content-slot-coverage.md'), pageSanity: join(out, 'content-page-sanity.md') };
+  const files = { record: join(out, 'content.json'), domEquality: join(out, 'content-dom-equality.md'), slotCoverage: join(out, 'content-slot-coverage.md'), pageSanity: join(out, 'content-page-sanity.md'), completeness: join(out, 'content-completeness.md') };
   for (const f of Object.values(files)) rmSync(f, { force: true });
 
   if (typeof preview?.url !== 'string' || !preview.url) throw new UsageError(`${join(out, 'preview.json')} has no url: run deployed-gate preview --page ${slug} again`);
@@ -110,12 +114,16 @@ export async function runContent({ dir, slug, preview, env = process.env, run = 
     });
   }
 
-  const [dom, slot, sanity] = results;
+  const done = await runCompleteness({ dir, slug, url: preview.url, report: files.completeness, readText });
+  results.push({ name: 'completeness', exit: done.exit, report: done.report, advisory: false, lines: done.lines, unused: [] });
+
+  const [dom, slot, sanity, complete] = results;
   const record = {
     verdict: results.some((g) => g.exit === 1) ? 'FAIL' : results.some((g) => g.advisory) ? 'ADVISORY' : 'PASS',
     domEquality: { exit: dom.exit, report: dom.report },
     slotCoverage: { exit: slot.exit, report: slot.report },
     pageSanity: { exit: sanity.exit, report: sanity.report },
+    completeness: { exit: complete.exit, report: complete.report },
     unusedDeltas: [...new Set(results.flatMap((g) => g.unused))],
   };
   writeJson(files.record, record);

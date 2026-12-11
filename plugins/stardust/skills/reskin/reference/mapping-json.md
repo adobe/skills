@@ -64,16 +64,15 @@ read by the renderer.
 | key | type | values / default | effect |
 |---|---|---|---|
 | `module` | string | a `donor-modules.md` id (`M4`); omit for `new-module` / `carried-invisible` | `section[data-module]`; the canon bridge lifts one skeleton per module, preflight requires one per mapped module |
-| `layout` | string | space-separated `stack` \| `grid-2` \| `media-band` \| `split` \| `cards`; default `stack` | stream order; form fields two-up; first image as a cover behind a panel; first image beside the text; the repeating run as a card grid |
+| `layout` | string | space-separated `stack` \| `grid-2` \| `media-band` \| `split` \| `cards` \| `overlay` \| `tiles`; default `stack` | stream order; form fields two-up; first image as a cover behind a panel; first image beside the text, on its captured `side`, text top-aligned and a closing button level with the image bottom, image first on mobile, a data table and all after it full width below; the repeating run (never bare list items) as a card grid; with `media-band`, no panel box: the text sits on the image under a `palette.overlay` scrim (required when the capture's image `backdrop` is `bare`); with `cards`, each card whose image is a capture backdrop takes it as its cover, text over it. A band image with capture `bleed: false` sits inside the panel at its captured height; band text goes where capture `place` puts it; without `palette.overlay` the scrim is `palette.darkBandBg`, dropped where capture `scrim` is false; `tiles` (alone) sets the capture's `tiles` side by side in their rows at their width share of 12 columns, each tile with a backdrop image as its cover, one column on mobile |
 | `width` | string | `narrow` (panel max 550px) \| `wide`; default `narrow` | the panel measure |
 | `tone` | string | `dark` \| `light` \| `accent`; default none | panel colours from `palette.darkBand*` / `lightBandBg` / `accent` |
-| `columns` | integer > 0 | default 3 when the card count divides by 3, else 2 | `cards` grid width |
+| `columns` | integer > 0 | default 3 for one card or a card count that divides by 3, else 2 | `cards` grid width |
 | `heading` | string | `display` \| `h2` \| `h3` \| `h4`; default `display` | the type role of the slot's `.heading` (`display` when the donor lacks `type.<role>`) |
 | `inset` | string | a length `<n>px` \| `rem` \| `%` | full-width container with that side gutter |
 | `split` | string | two tracks, each `<n>px` \| `fr` \| `%` (`531px 1fr`); default `1fr 1fr` | the `split` layout's columns |
 | `behaviour` | string | space-separated `tray` \| `tabs` \| `accordion` \| `scroll`, each one the slot's `behaviour` in the content model records | keeps it (`render.md` § Behaviour); one the model lacks is warned and ignored |
 | `dropped` | object | `{ "<behaviour>": "<why>" }` | a source behaviour not kept, with a non-empty why (`"scroll": "the module shows the full text"`); `tabs` and `accordion` only with `layout: "cards"` (kept tabs with cards put each panel's repeat in its own grid) |
-| `templateSection` | string | a Figma node id (`12:34`, `I12:34;56:78`) from `template-binding.json` | the template section this slot fills: `section[data-template-section]`, paired first by the page gate (`templates.md`); `--check` rejects a malformed id |
 
 The renderer warns and ignores a bad `tone`, `heading`, `inset` or `split`, falls back for `columns`, and
 emits an unknown `layout` word as a class with no style; `--check` reports all of them.
@@ -92,6 +91,10 @@ node stardust/scripts/reskin/stream-render.mjs --check [<slug>…] [--mapping <f
 Reports, one per line on stdout: unknown keys, values outside the enums, malformed `columns` / `inset` /
 `split`, slot ids absent from the page's content model (checked when the model exists; a missing model is
 a note on stderr), a behaviour in the model that the slot neither keeps nor drops with a why, a kept
-behaviour the model lacks, chrome slot ids absent from the chrome model, `header` / `footer` without `model`, and
+behaviour the model lacks, a slot holding a source table (`cell` nodes) on a module whose EDS block is not
+`table` (when `donor-modules.md` names one), `overlay` without `media-band` or `cards`, a slot whose
+capture image is a `backdrop` laid out other than `media-band` (`media-band overlay` when `bare`) or
+`cards overlay` (several), capture `measure` over 600 without `width: wide`, capture `row` over `columns`, chrome slot ids absent from the chrome model, `header` / `footer` without `model`, and
 each requested `<slug>` with no `pages` entry. Nothing is rendered or written. Exit 0 valid, 1 problems,
-2 the file is missing.
+2 the file is missing. A render or `--deploy-map` of a page with a problem is refused (exit 1). A card in a
+slot not laid out `cards` is a warning on stderr, never a failure.

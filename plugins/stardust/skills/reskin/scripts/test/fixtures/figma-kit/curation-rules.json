@@ -34,7 +34,7 @@
   ],
   "modules": [
     { "id": "M1", "name": "Gradient hero", "frame": "1:3", "family": "pages", "anatomy": "display headline + lede + primary and secondary CTA", "variants": [], "components": ["Button"], "status": "include" },
-    { "id": "M2", "name": "Feature grid", "frame": "1:7", "family": "pages", "anatomy": "section title + feature copy + card (label, CTA)", "variants": ["Show heading"], "components": ["Feature Grid", "Button"], "status": "include" },
+    { "id": "M2", "name": "Feature grid", "frame": "1:7", "family": "pages", "anatomy": "section title + feature copy + card (label, CTA)", "variants": ["Show heading"], "components": ["Feature Grid", "Button"], "status": "include", "eds": { "block": "cards" } },
     { "id": "M3", "name": "Footer band", "frame": "1:10", "family": "pages", "anatomy": "single note line on a dark band", "variants": [], "components": [], "status": "include" },
     { "id": "M4", "name": "Article body", "frame": "2:1", "family": "pages", "anatomy": "title + paragraphs + inline link CTA in a 760px column", "variants": [], "components": ["Link CTA"], "status": "include" },
     { "name": "Related", "frame": "2:8", "family": "pages", "status": "excluded", "why": "a second instance of the feature grid; M2 covers it" }

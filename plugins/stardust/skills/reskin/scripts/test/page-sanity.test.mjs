@@ -9,9 +9,9 @@ import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  chunks, detectLang, iconLigature, checkAdded, checkLang, checkTables, checkFootnotes, checkSplit, checkAccordion,
-  checkHyphens, checkEmptyCells, checkClippedMedia, textOverImage, runChecks, verdictLines, reportMd, parseArgs,
-  extractSnapshot, MARKER,
+  chunks, detectLang, iconLigature, checkAdded, checkLang, checkTables, checkFootnotes, checkSplit, checkAccordion, checkBeside,
+  checkHyphens, checkEmptyCells, checkClippedMedia, checkTabs, textOverImage, runChecks, verdictLines, reportMd, parseArgs,
+  extractSnapshot, sourceTabs, probeTabs, MARKER, parseRedirectsTsv, redirectsFromRecords, loadRedirects,
 } from '../page-sanity.mjs';
 
 let failed = 0;
@@ -82,6 +82,50 @@ await check('added: links — source host absolute, relative on the rendered hos
     ],
   });
   assert.deepEqual(checkAdded(src(), r).findings, ['added link: header: https://donor.example.org/pricing']);
+});
+
+await check('added: links — a migrated file render\'s relative local link matches the source path below the render root', () => {
+  const s = src({ url: 'https://www.example.com/en/startseite/onkologie/brustkrebs', links: [{ href: '/de/copd.html' }, { href: '/' }] });
+  const r = rnd({
+    url: 'file:///work/stardust/migrated/en/startseite/onkologie/brustkrebs.html',
+    links: [
+      { href: '../../../de/copd.html', landmark: 'header' },
+      { href: '../../../index.html', landmark: 'header' },
+      { href: '../../../de/other.html', landmark: 'footer' },
+    ],
+  });
+  assert.deepEqual(checkAdded(s, r).findings, ['added link: footer: ../../../de/other.html']);
+});
+
+await check('added: links — a redirect pair matches either way; the render of a redirected source URL keeps its root; no relation still fails', () => {
+  const redirects = [...parseRedirectsTsv('# old\tnew\n/az-suppliers.html\t/partnering/az-suppliers.html\n/x.html\t/x\n'),
+    ...redirectsFromRecords([{ url: 'https://www.example.com/old-news.html', finalUrl: 'https://www.example.com/news.html' },
+      { url: 'https://www.example.com/a.html', finalUrl: 'https://other.example.org/a.html' }])];
+  assert.deepEqual(redirects, [['/az-suppliers', '/partnering/az-suppliers'], ['/old-news', '/news']]);
+  const s = src({ url: 'https://www.example.com/partnering/az-suppliers.html', links: [{ href: '/az-suppliers.html' }, { href: '/news.html' }, { href: '/partnering.html' }] });
+  const r = rnd({
+    url: 'file:///work/stardust/migrated/az-suppliers.html',
+    links: [
+      { href: 'partnering/az-suppliers.html', landmark: 'main' },
+      { href: 'old-news.html', landmark: 'main' },
+      { href: 'partnering.html', landmark: 'header' },
+      { href: 'partnering/other.html', landmark: 'main' },
+    ],
+  });
+  assert.deepEqual(checkAdded(s, r, { redirects }).findings, ['added link: main: partnering/other.html']);
+  assert.equal(checkAdded(s, r).findings.length, 4, 'without the redirects every link is added');
+});
+
+await check('loadRedirects: --redirects adds to the defaults (redirects.tsv, capture records), never replaces them; a named file must exist', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const d = mkdtempSync(join(tmpdir(), 'ps-redir-'));
+  mkdirSync(join(d, 'stardust/current/pages'), { recursive: true });
+  writeFileSync(join(d, 'stardust/current/pages/a.json'), JSON.stringify({ url: 'https://www.example.com/az-suppliers.html', finalUrl: 'https://www.example.com/partnering/az-suppliers.html' }));
+  writeFileSync(join(d, 'extra.tsv'), '/old.html\t/new.html\n');
+  assert.deepEqual(loadRedirects(null, d), [['/az-suppliers', '/partnering/az-suppliers']]);
+  assert.deepEqual(loadRedirects('extra.tsv', d), [['/az-suppliers', '/partnering/az-suppliers'], ['/old', '/new']]);
+  assert.throws(() => loadRedirects('missing.tsv', d), /--redirects: not found: missing\.tsv/);
 });
 
 await check('added: images — same host+path, host-rewritten local copy matched by file name, data-source-src, a donor image flagged', () => {
@@ -157,6 +201,30 @@ await check('accordion: fewer rendered items that open and close than the source
   assert.deepEqual(checkAccordion(src({ accordions: 1 }), rnd({ accordions: 0 })).findings, [], 'a lone toggle is not an accordion');
 });
 
+await check('beside: a heading or 5+ word line level with image N that the source sets full width fails; images paired by order', () => {
+  const pair = { landmark: 'main', blocks: [{ text: 'Symptoms', tag: 'h4' }, { text: 'Most patients experience no symptoms early on', tag: 'p' }] };
+  const s = src({ beside: [{ landmark: 'main', blocks: [] }, pair] });
+  const r = (extra) => rnd({ beside: [{ landmark: 'main', blocks: [] }, { landmark: 'div[data-slot="s05"]', blocks: [...pair.blocks, ...extra] }] });
+  assert.deepEqual(checkBeside(s, r([{ text: 'Risk Factors', tag: 'h3' }, { text: 'The most important risk factors are\nAge', tag: 'p' }, { text: 'See also', tag: 'p' }])).findings, [
+    'beside: "Risk Factors" beside image 2 in div[data-slot="s05"]; the source has it full width',
+    'beside: "The most important risk factors are" beside image 2 in div[data-slot="s05"]; the source has it full width',
+  ]);
+  assert.deepEqual(checkBeside(s, r([])).findings, [], 'the source pair itself');
+  assert.deepEqual(checkBeside(src({ beside: [pair] }), r([{ text: 'Risk Factors', tag: 'h3' }])).findings, [], 'image counts differ');
+});
+
+await check('tabs: a source tab whose panel a click does not show on the rendered page fails; under 2 source tabs or no probe passes', () => {
+  const tabs = [{ set: 0, label: 'Herz', lines: ['Forxiga', 'Xigduo'] }, { set: 0, label: 'Lunge', lines: ['Breztri', 'Fasenra', 'Tezspire'] }, { set: 0, label: 'Onkologie', lines: ['Tagrisso'] }];
+  const probe = [{ label: 'Herz', found: true, seen: 2, of: 2 }, { label: 'Lunge', found: true, seen: 1, of: 3 }, { label: 'Onkologie', found: false, seen: 0, of: 1 }];
+  assert.deepEqual(checkTabs(src({ tabs }), rnd({ tabs: probe })).findings, [
+    'tabs: "Lunge" clicked, 1 of 3 lines of its source panel shown',
+    'tabs: "Onkologie" no control with this label, 0 of 1 lines of its source panel shown',
+  ]);
+  assert.deepEqual(checkTabs(src({ tabs }), rnd({ tabs: probe.map((t) => ({ ...t, seen: Math.ceil(t.of / 2) })) })).findings, [], 'half the lines or more');
+  assert.deepEqual(checkTabs(src({ tabs: tabs.slice(0, 1) }), rnd({ tabs: probe.slice(1) })).findings, [], 'a lone tab');
+  assert.deepEqual(checkTabs(src({ tabs }), rnd()).findings, [], 'not probed');
+});
+
 await check('hyphens: hyphens:auto, break-all, overflow-wrap:anywhere and a broken word fail, merged across widths', () => {
   const h = (over) => ({ text: 'Produktübersicht', tag: 'h1', landmark: 'main', hyphens: 'manual', wordBreak: 'normal', overflowWrap: 'normal', brokenWords: [], ...over });
   const w1440 = rnd({ width: 1440, headings: [h({ hyphens: 'auto' })] });
@@ -194,6 +262,28 @@ await check('clipped-media: under 60% visible fails; cover in its own frame, hid
     m({ path: 'p8', broken: true, inScope: false, src: 'logo.svg' }),
   ];
   assert.deepEqual(checkClippedMedia([rnd({ width: 360, media })]).findings, ['clipped: p1 42% visible @360', 'clipped: p3 42% visible @360', 'broken image: p8 logo.svg @360']);
+});
+
+await check('clipped-media: an image drawn with object-fit fill at another shape than its own fails; cover, a kept shape and out-of-scope pass', () => {
+  const m = (over) => ({ path: 'main > img', tag: 'img', src: 'card.jpg', inScope: true, visible: 1, objectFit: 'fill', clipOwn: false, carousel: false, broken: false, width: 255, height: 103, natural: [1200, 800], ...over });
+  const media = [
+    m({ path: 's1' }),
+    m({ path: 's2', objectFit: 'cover' }),
+    m({ path: 's3', width: 255, height: 170 }),
+    m({ path: 's4', inScope: false }),
+    m({ path: 's5', natural: null }),
+  ];
+  assert.deepEqual(checkClippedMedia([rnd({ width: 1440, media })]).findings, ['stretched: s1 255×103 drawn from 1200×800 (object-fit: fill) @1440']);
+});
+
+await check('clipped-media: an SVG is never stretched, and the shape is the content box, padding excluded', () => {
+  const m = (over) => ({ path: 'main > img', tag: 'img', src: 'logo.svg', inScope: true, visible: 1, objectFit: 'fill', clipOwn: false, carousel: false, broken: false, width: 1200, height: 100, natural: [300, 100], ...over });
+  const media = [
+    m({ path: 'v1', svg: true }),
+    m({ path: 'p1', src: 'card.jpg', width: 255, height: 210, content: [255, 170], natural: [1200, 800] }),
+    m({ path: 'p2', src: 'card.jpg', width: 255, height: 170, content: [255, 103], natural: [1200, 800] }),
+  ];
+  assert.deepEqual(checkClippedMedia([rnd({ width: 1440, media })]).findings, ['stretched: p2 255×103 drawn from 1200×800 (object-fit: fill) @1440']);
 });
 
 await check('text over image is advisory: listed, never fails the run; text the source also laid over an image is not listed', () => {
@@ -247,7 +337,7 @@ await check('--help exits 0 with the usage, no browser', () => {
   const r = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' });
   assert.equal(r.status, 0);
   assert.match(r.stdout, /^usage: node page-sanity\.mjs/);
-  for (const c of ['added', 'lang', 'tables', 'footnotes', 'split', 'accordion', 'hyphens', 'empty-cells', 'clipped-media', '--checks', '124']) assert.ok(r.stdout.includes(c), `usage names ${c}`);
+  for (const c of ['added', 'lang', 'tables', 'footnotes', 'split', 'accordion', 'tabs', 'hyphens', 'empty-cells', 'clipped-media', '--checks', '124']) assert.ok(r.stdout.includes(c), `usage names ${c}`);
 });
 
 await check('an unknown flag exits 2 before any browser work', () => {
@@ -281,6 +371,98 @@ if (playwrightOk) {
       const p = snap.blocks.find((b) => b.text.startsWith('Weltweit'));
       assert.deepEqual([p.inScope, p.markers, p.marks], [true, ['2'], [{ m: '2', before: 'ionen Menschen betroffen' }]]);
       assert.equal(snap.blocks.find((b) => b.text.startsWith('Impressum')).inScope, false);
+      await page.setContent(`<html><body><main>
+        <h2>Brustkrebs</h2>
+        <div style="display:flex;gap:20px"><div><h4>Symptome</h4><p>Die meisten Patientinnen haben früh keine Symptome</p></div>
+          <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="width:200px;height:200px"></div>
+        <p>Weitere Risikofaktoren lassen sich in drei Gruppen teilen</p></main></body></html>`);
+      const side = await page.evaluate(extractSnapshot, { scope: 'main', source: true, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
+      assert.deepEqual(side.beside.map((i) => i.blocks.map((b) => b.tag)), [['h4', 'p']]);
+      await page.setContent(`<html><head><base href="https://www.example.com/"></head><body><main>
+        <div style="height:50px;background-image:url('img/hero(1).jpg'), linear-gradient(red, blue)"></div></main></body></html>`);
+      const bgs = await page.evaluate(extractSnapshot, { scope: 'main', source: true, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
+      assert.deepEqual(bgs.images.map((i) => i.src), ['https://www.example.com/img/hero(1).jpg'], 'a "(1)" in a background file name is kept whole');
+      await page.setContent(`<html><body><main style="font:36px serif">
+        <h2 style="width:200px;overflow-wrap:break-word">Produktinformationsübersicht</h2>
+        <h2 style="width:360px;word-break:break-all">Ein Wortspielzeug</h2></main></body></html>`);
+      const heads = (await page.evaluate(extractSnapshot, { scope: 'main', source: false, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source })).headings;
+      assert.deepEqual(heads.map((x) => x.brokenWords), [[], ['Wortspielzeug']], 'a word wider than its heading may break; one that fits whole may not');
+    } finally { await browser.close(); }
+  });
+
+  await check('clipped-media in the browser: a full-width SVG logo and a padded img of its own shape pass; a squashed raster fails', async () => {
+    const { IMG_VISIBLE } = await import('../source-normalize.mjs');
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const svg = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="red"/></svg>')}`;
+      const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=';
+      await page.setContent(`<html><body><main>
+        <img id="logo" src="${svg}" style="display:block;width:1200px;height:100px">
+        <img id="pad" src="${gif}" style="display:block;box-sizing:border-box;width:120px;height:140px;padding:10px 10px 30px">
+        <img id="squash" src="${gif}" style="display:block;width:300px;height:100px"></main></body></html>`);
+      const snap = await page.evaluate(extractSnapshot, { scope: 'main', source: false, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
+      assert.deepEqual(checkClippedMedia([rnd({ width: 1440, media: snap.media })]).findings.filter((f) => f.startsWith('stretched')).map((f) => f.split(' ')[1]), ['img#squash']);
+    } finally { await browser.close(); }
+  });
+
+  const TABS_SRC = `<html><body><main><div class="tabs">
+    <ol role="tablist">
+      <li role="tab" aria-controls="p1" aria-selected="true">Herz &amp; Niere</li>
+      <li role="tab" aria-controls="p2" aria-selected="false">Lunge</li>
+      <li role="tab" aria-controls="p3" aria-selected="false">Onkologie</li>
+    </ol>
+    <div role="tabpanel" id="p1"><h3>Forxiga</h3><p>Chronische Herzinsuffizienz</p><h3>Xigduo</h3><p>Diabetes mellitus Typ 2</p><p>Mehr erfahren</p></div>
+    <div role="tabpanel" id="p2" hidden><h3>Breztri</h3><p>COPD Erhaltungstherapie</p><h3>Fasenra</h3><p>Schweres eosinophiles Asthma</p><p>Mehr erfahren</p></div>
+    <div role="tabpanel" id="p3" hidden><h3>Tagrisso</h3><p>Nicht-kleinzelliges Lungenkarzinom</p><h3>Lunge</h3><p>Mehr erfahren</p></div>
+    <script>for (const t of document.querySelectorAll('[role=tab]')) t.addEventListener('click', () => {
+      for (const u of document.querySelectorAll('[role=tab]')) { u.setAttribute('aria-selected', String(u === t)); document.getElementById(u.getAttribute('aria-controls')).hidden = u !== t; }
+    });</script></div></main></body></html>`;
+  const PANELS = {
+    'Herz & Niere': '<h4>Forxiga</h4><p>Chronische Herzinsuffizienz</p><h4>Xigduo</h4><p>Diabetes mellitus Typ 2</p>',
+    Lunge: '<h4>Breztri</h4><p>COPD Erhaltungstherapie</p><h4>Fasenra</h4><p>Schweres eosinophiles Asthma</p>',
+    Onkologie: '<h4>Tagrisso</h4><p>Nicht-kleinzelliges Lungenkarzinom</p>',
+  };
+  const labels = Object.keys(PANELS);
+  const WORKING = `<html><body><main><div class="tabs block"><div class="tabs-list" style="text-transform:uppercase">
+    ${labels.map((l, i) => `<button class="tabs-tab" data-i="${i}">${l.replace('&', '&amp;')}</button>`).join('')}</div>
+    ${labels.map((l, i) => `<div class="tabs-panel" data-i="${i}" style="display:${i ? 'none' : 'block'}">${PANELS[l]}</div>`).join('')}
+    <script>for (const b of document.querySelectorAll('.tabs-tab')) b.addEventListener('click', () => {
+      for (const p of document.querySelectorAll('.tabs-panel')) p.style.display = p.dataset.i === b.dataset.i ? 'block' : 'none';
+    });</script></div></main></body></html>`;
+  const DEAD = `<html><body><main><div class="cards"><div class="cards-tabs"><ul>
+    <li class="cards-tab-current">Herz &amp; Niere</li><li>Lunge</li><li><a href="https://example.invalid/onkologie">Onkologie</a></li></ul></div>
+    <ul><li>${PANELS['Herz & Niere']}</li></ul></div></main></body></html>`;
+  const STACKED = `<html><body><main>${labels.map((l) => `<h2>${l.replace('&', '&amp;')}</h2>${PANELS[l]}`).join('')}</main></body></html>`;
+
+  await check('tabs snapshot: the source\'s ARIA tabs clicked one by one, each with the lines only its panel holds; the rendered probe clicks each label', async () => {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      await page.setContent(TABS_SRC);
+      const tabs = await page.evaluate(sourceTabs, { scope: 'main', waitMs: 50 });
+      assert.deepEqual(tabs, [
+        { set: 0, label: 'Herz & Niere', lines: ['Forxiga', 'Chronische Herzinsuffizienz', 'Xigduo', 'Diabetes mellitus Typ 2'] },
+        { set: 0, label: 'Lunge', lines: ['Breztri', 'COPD Erhaltungstherapie', 'Fasenra', 'Schweres eosinophiles Asthma'] },
+        { set: 0, label: 'Onkologie', lines: ['Tagrisso', 'Nicht-kleinzelliges Lungenkarzinom'] },
+      ]);
+      const probe = async (html) => { await page.setContent(html); return page.evaluate(probeTabs, { scope: 'main', tabs, waitMs: 50 }); };
+      assert.deepEqual(await probe(WORKING), [
+        { label: 'Herz & Niere', found: true, seen: 4, of: 4 }, { label: 'Lunge', found: true, seen: 4, of: 4 }, { label: 'Onkologie', found: true, seen: 2, of: 2 },
+      ], 'working tabs');
+      assert.deepEqual(await probe(STACKED), [
+        { label: 'Herz & Niere', found: true, seen: 4, of: 4 }, { label: 'Lunge', found: true, seen: 4, of: 4 }, { label: 'Onkologie', found: true, seen: 2, of: 2 },
+      ], 'every panel shown at once');
+      assert.deepEqual(await probe(DEAD), [
+        { label: 'Herz & Niere', found: true, seen: 4, of: 4 }, { label: 'Lunge', found: true, seen: 0, of: 4 }, { label: 'Onkologie', found: true, seen: 0, of: 2 },
+      ], 'dead tabs: every label shows the first panel');
+      assert.equal(page.url(), 'about:blank', 'a link label is clicked without leaving the page');
+      assert.deepEqual(checkTabs({ tabs }, { tabs: await probe(DEAD) }).findings, [
+        'tabs: "Lunge" clicked, 0 of 4 lines of its source panel shown',
+        'tabs: "Onkologie" clicked, 0 of 2 lines of its source panel shown',
+      ]);
     } finally { await browser.close(); }
   });
 }

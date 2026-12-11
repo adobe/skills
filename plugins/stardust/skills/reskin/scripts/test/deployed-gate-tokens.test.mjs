@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 import { readJson } from '../figma/io.mjs';
 import { main } from '../deployed-gate.mjs';
-import { edsSpec, figmaPaddingSkip, runTokens } from '../deployed/eds-spec.mjs';
+import { edsSpec, figmaPaddingSkip, figmaWeightSkip, headingSkips, modelHasLinkButton, runTokens } from '../deployed/eds-spec.mjs';
 import { deployedDir } from '../deployed/io.mjs';
 import { rootTokens } from '../render/root-tokens.mjs';
 import { fixturePath, startPreviewServer } from './fixtures/deployed/servers.mjs';
@@ -82,6 +82,19 @@ const variant = (name, ...pairs) => {
 const LABELS = ['page bg', 'body fg', 'font-family token string', 'body font size', 'display weight', 'heading color', 'primary button bg', 'primary button fg', 'primary button radius', 'primary button padding (±2px)', 'primary button font size'];
 const SECTION_LABELS = ['section rhythm (±16px)', 'section rhythm bottom (±16px)'];
 
+await check('edsSpec skips what the source has nothing for: no h1 drops display weight, no link styled as a button drops the button rows (a submit <button> does not count)', () => {
+  const t = sheet();
+  const labels = (o) => edsSpec({ tokens: t, runtimeContract: contract(), ...o }).filter((e) => e.selector !== ':root').map((e) => e.label);
+  assert.ok(!labels({ headingLevels: new Set(['h2']) }).includes('display weight'));
+  assert.ok(!labels({ linkButton: false }).some((l) => l.startsWith('primary button')));
+  assert.ok(labels({ linkButton: true }).includes('primary button bg'));
+  const form = { sections: [{ ordered: [{ kind: 'formControl', tag: 'button', text: 'Senden' }] }] };
+  const cta = { sections: [{ ordered: [{ kind: 'list', children: [{ kind: 'cta', text: 'Mehr', classes: 'btn' }] }] }] };
+  assert.equal(modelHasLinkButton(form), false);
+  assert.equal(modelHasLinkButton(cta), true);
+  assert.deepEqual(headingSkips(t, new Set(['h2']), false).map((x) => x.split(':')[0]), ['display weight', 'primary button bg', 'primary button fg', 'primary button radius', 'primary button padding (±2px)', 'primary button font size']);
+});
+
 await check('edsSpec on the fixture tokens: body, heading and primary-button entries on the EDS selectors, the section padding on every section, then the :root block verbatim', () => {
   const t = sheet();
   const spec = edsSpec({ tokens: t, runtimeContract: contract() });
@@ -91,8 +104,8 @@ await check('edsSpec on the fixture tokens: body, heading and primary-button ent
   assert.deepEqual(by('body fg'), { label: 'body fg', selector: 'body', property: 'color', value: 'rgb(26, 26, 26)' });
   assert.deepEqual(by('font-family token string'), { label: 'font-family token string', selector: 'body', property: 'fontFamily', value: 'Inter', compare: 'firstFamily', served: true });
   assert.deepEqual(by('body font size'), { label: 'body font size', selector: 'body', property: 'fontSize', value: '18px' });
-  assert.deepEqual(by('display weight'), { label: 'display weight', selector: 'main h1', property: 'fontWeight', value: '700' });
-  assert.deepEqual(by('heading color'), { label: 'heading color', selector: 'main h2', property: 'color', value: 'rgb(31, 58, 95)' });
+  assert.deepEqual(by('display weight'), { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', value: '700' });
+  assert.deepEqual(by('heading color'), { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', value: 'rgb(31, 58, 95)', onPageBg: true, pageLevel: true }, 'the first h2 outside blocks and cards, as on the reskin page');
   assert.deepEqual(by('primary button bg'), { label: 'primary button bg', selector: 'main a.button.primary', property: 'backgroundColor', value: 'rgb(31, 58, 95)' });
   assert.deepEqual(by('primary button padding (±2px)'), { label: 'primary button padding (±2px)', selector: 'main a.button.primary', property: 'padding', value: '12px 24px', tolerancePx: 2 });
   for (const [label, property, value] of [['primary button fg', 'color', 'rgb(255, 255, 255)'], ['primary button radius', 'borderRadius', '8px'], ['primary button font size', 'fontSize', '16px']]) {
@@ -143,6 +156,21 @@ await check('edsSpec with the page\'s Figma checks file leaves the section paddi
   assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks: null }).some((e) => e.selector === SECTIONS), 'without a checks file: every section, as before');
 });
 
+await check('edsSpec leaves the display weight row to figma-gate\'s ramp only when the section holding the h1 has Figma type checks (a kit sets heading weight per module)', () => {
+  const typed = { version: 1, page: 'home', sections: { s01: { geometry: [], type: [{ id: 't1', selector: 'h1', node: '768:12441' }] }, s02: { geometry: [], type: [] }, s03: { skip: 'not drawn' } } };
+  const model = (slot) => ({ sections: [{ slot: 's01', headings: [] }, { slot: 's02', headings: [] }].map((x) => (x.slot === slot ? { ...x, headings: [{ level: 'h1', text: 'Home' }] } : x)) });
+  const weight = (figmaChecks, m) => edsSpec({ tokens: sheet(), runtimeContract: contract(), figmaChecks, model: m }).some((e) => e.label === 'display weight');
+  assert.ok(!weight(typed, model('s01')));
+  assert.equal(figmaWeightSkip(typed, model('s01')), 'type.display.fontWeight: a Figma donor sets heading weight per module; figma checks hold the type of the h1\'s section s01 to its module (deployed-gate figma ramp)');
+  assert.ok(weight(typed, model('s02')), 'the h1 sits in an untyped section: the row stays though another section is typed');
+  assert.equal(figmaWeightSkip(typed, model('s02')), null);
+  assert.equal(figmaWeightSkip(typed), null, 'without a content model the h1\'s section is unknown: the row stays');
+  const untyped = { version: 1, page: 'home', sections: { s01: { geometry: [], type: [] } } };
+  assert.equal(figmaWeightSkip(untyped, model('s01')), null);
+  assert.ok(weight(untyped, model('s01')));
+  assert.ok(edsSpec({ tokens: sheet(), runtimeContract: contract() }).some((e) => e.label === 'display weight'));
+});
+
 await check('edsSpec: the optional curated paths (cards.primary.*, buttons.primary.height, layout.mobile.*) are asserted as :root entries when present, and add nothing when absent', () => {
   const t = sheet();
   const base = edsSpec({ tokens: t, runtimeContract: contract() });
@@ -166,6 +194,15 @@ await check('edsSpec: a layout.sectionPaddingY that is not a px length cannot be
   const t = sheet();
   t.layout.sectionPaddingY = '4rem';
   assert.throws(() => edsSpec({ tokens: t, runtimeContract: contract() }), /must be a px length such as "64px".*got "4rem"/);
+});
+
+await check('edsSpec with headingLevels leaves out the heading row of a level the content model lacks; without them every row stays', () => {
+  const labels = (levels) => edsSpec({ tokens: sheet(), runtimeContract: contract(), ...(levels ? { headingLevels: new Set(levels) } : {}) }).map((e) => e.label);
+  assert.ok(labels().includes('heading color') && labels().includes('display weight'));
+  assert.ok(!labels(['h1', 'h3']).includes('heading color'), 'no h2 in the model: no h2 row');
+  assert.ok(labels(['h1', 'h3']).includes('display weight'));
+  assert.ok(labels(['h2']).includes('heading color'));
+  assert.ok(!labels(['h2']).includes('display weight'), 'no h1 in the model: no display weight row');
 });
 
 await check('edsSpec omits what the sheet does not carry, and an empty sheet gives no entries', () => {
@@ -256,8 +293,32 @@ await check('runTokens with a Figma checks file: no section padding row in the s
   const r = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stub.file });
   assert.ok(!readJson(join(outOf(root), 'tokens-spec.json')).some((e) => e.selector === 'main > .section:not(:empty)'));
   assert.deepEqual(r.skipped, ['layout.containerMaxWidth: measured by parity cap-probe', 'layout.sectionPaddingY: a Figma donor pads per module; figma checks hold the padding of 1 of 1 section(s) to their module (deployed-gate figma)']);
+  const missingFace = stubProbe('probe-figma-missing-face', { exit: 0, json: { ...PASSING, results: [...PASSING.results,
+    { label: 'font-family token string', status: 'UNSERVED', detail: 'declared Fixture, served fallback' },
+  ] } });
+  const blocked = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: missingFace.file });
+  assert.equal(blocked.exit, 1);
+  assert.equal(blocked.total, 2);
+  assert.deepEqual(blocked.failures, ['font.unserved: font-family token string: declared Fixture, served fallback']);
+  assert.equal(recordOf(root).verdict, 'FAIL');
   writeFileSync(join(root, 'stardust', 'reskin', 'figma-checks', 'home.json'), '{ not json');
   await assert.rejects(runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stub.file }), (e) => e instanceof UsageError && /figma-checks/.test(e.message));
+});
+
+await check('runTokens: a heading row that matched nothing is a SKIP line and leaves the total; a non-heading row that matched nothing still fails', async () => {
+  const root = project('stub-heading-nothing');
+  const json = { pass: false, results: [
+    { check: 'page bg', label: 'page bg', status: 'PASS', detail: 'rgb(255, 255, 255)' },
+    { check: 'heading color', label: 'heading color', status: 'FAIL', detail: 'selector "main :is(h2)" matched nothing' },
+  ] };
+  const r = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stubProbe('probe-heading-nothing', { exit: 1, json }).file });
+  assert.equal(r.verdict, 'PASS');
+  assert.equal(r.total, 1);
+  assert.ok(r.skipped.includes('heading color: selector "main :is(h2)" matched nothing on the preview'));
+  const button = { pass: false, results: [...json.results, { check: 'primary button bg', label: 'primary button bg', status: 'FAIL', detail: 'selector "main a.button.primary" matched nothing' }] };
+  const f = await runTokens({ dir: join(root, 'stardust'), slug: 'home', preview: readJson(join(outOf(root), 'preview.json')), donorProbe: stubProbe('probe-button-nothing', { exit: 1, json: button }).file });
+  assert.equal(f.verdict, 'FAIL');
+  assert.deepEqual(f.failures, ['primary button bg: selector "main a.button.primary" matched nothing']);
 });
 
 await check('runTokens: donor-probe exit 1 with its JSON is the FAIL verdict with one line per failing assertion; the record says so', async () => {
@@ -427,10 +488,14 @@ try { await import('playwright'); playwrightOk = true; } catch { console.log('sk
 if (playwrightOk) {
   const total = edsSpec({ tokens: sheet(), runtimeContract: contract() }).length - 1;
   const SKIPS = [/^SKIP layout\.containerMaxWidth: measured by parity cap-probe$/m];
+  // The fixture's one h2 is the cards block's title, which no heading colour row reads: a page-level h2 in default
+  // content carries the token on the variants that pass.
+  const CARDS_SECTION = '<div class="section cards-container" data-section-status="initialized">';
+  const PAGE_H2 = [CARDS_SECTION, `${CARDS_SECTION}<div class="default-content-wrapper"><h2 id="overview" style="color: rgb(31, 58, 95)">Overview</h2></div>`];
   const UNSERVED_LINE = /^ADVISORY tokens font\.unserved: font-family token string: declared Inter, served fallback$/m;
 
   await check('preview then tokens on the fake preview: PASS tokens n/n, the one SKIP line (the container measure), exit 0; the files and the record are written', async () => {
-    const server = await startPreviewServer({ pages: { '/ns/home': variant('page-plain') } });
+    const server = await startPreviewServer({ pages: { '/ns/home': variant('page-plain', PAGE_H2) } });
     try {
       const root = project('cli-pass', { preview: false });
       const pv = await run(['preview', '--page', 'home', '--org', 'o', '--repo', 'r', '--branch', 'b', '--path', '/ns/home', '--namespace', 'ns'], { cwd: root, env: { DEPLOY_VERIFY_ORIGIN: server.origin } });
@@ -460,7 +525,7 @@ if (playwrightOk) {
   });
 
   await check('a changed primary-button colour is exit 1: FAIL tokens 1/n naming "primary button bg" with the page\'s and the token\'s value, and the record says FAIL', async () => {
-    const page = variant('page-button-colour', ['a.button.primary { background: rgb(31, 58, 95);', 'a.button.primary { background: rgb(200, 30, 30);']);
+    const page = variant('page-button-colour', PAGE_H2, ['a.button.primary { background: rgb(31, 58, 95);', 'a.button.primary { background: rgb(200, 30, 30);']);
     const server = await startPreviewServer({ pages: { '/ns/home': page } });
     try {
       const root = project('cli-fail', { origin: server.origin });
@@ -476,9 +541,50 @@ if (playwrightOk) {
     } finally { await server.close(); }
   });
 
+  await check('heading probes find an explicitly levelled page-level heading; a heading level the preview does not deliver is a SKIP line, not a failure (the content and inherited gates judge heading levels); an h2 only inside a block fails the heading colour', async () => {
+    const aria = variant('page-heading-role', [CARDS_SECTION,
+      `${CARDS_SECTION}<div class="default-content-wrapper"><div role="heading" aria-level="2" style="color: rgb(31, 58, 95)">Overview</div></div>`]);
+    const cardsOnly = variant('page-heading-in-block');
+    const missing = variant('page-heading-missing', ['<h2 id="everything-in-one-place">Everything in one place</h2>', '<div>Everything in one place</div>']);
+    const server = await startPreviewServer({ pages: { '/ns/home': aria, '/ns/missing': missing, '/ns/in-block': cardsOnly } });
+    try {
+      const root = project('cli-heading-role', { origin: server.origin });
+      const pass = await tokens(root);
+      assert.equal(pass.status, 0, pass.all);
+      assert.equal(readJson(join(outOf(root), 'tokens-probe.json')).results.find((x) => x.label === 'heading color').status, 'PASS', 'the page-level heading, not the card block\'s h2');
+      const record = readJson(join(outOf(root), 'preview.json'));
+      writeFileSync(join(outOf(root), 'preview.json'), JSON.stringify({ ...record, url: `${server.origin}/ns/in-block` }));
+      const inBlock = await tokens(root);
+      assert.equal(inBlock.status, 1, inBlock.all);
+      assert.deepEqual(inBlock.stdout.split('\n').filter((l) => l.startsWith('  ')), ['  heading color: no page-level heading: all 1 match(es) sit inside a block or a card, and no --pair-page to pair one by text']);
+      // With the reskin page there, the block's h2 is paired by its text with the reskin page's heading of that text.
+      const reskinPage = join(root, 'stardust', 'reskin', 'pages', 'home.html');
+      mkdirSync(dirname(reskinPage), { recursive: true });
+      writeFileSync(reskinPage, '<!doctype html><html><body><main><h1>Home</h1><h3 style="color: rgb(31, 58, 95)">Everything in ONE place</h3></main></body></html>');
+      const paired = await tokens(root);
+      assert.equal(paired.status, 0, paired.all);
+      assert.match(readJson(join(outOf(root), 'tokens-probe.json')).results.find((x) => x.label === 'heading color').detail, /^paired by text "everything in one place"/);
+      writeFileSync(reskinPage, '<!doctype html><html><body><main><h2 style="color: rgb(0, 0, 0)">Everything in one place</h2></main></body></html>');
+      const pairedOff = await tokens(root);
+      assert.equal(pairedOff.status, 1, pairedOff.all);
+      assert.deepEqual(pairedOff.stdout.split('\n').filter((l) => l.startsWith('  ')), ['  heading color: paired by text "everything in one place" (no page-level heading): got rgb(31, 58, 95), the paired page\'s rgb(0, 0, 0)']);
+      rmSync(dirname(reskinPage), { recursive: true });
+      writeFileSync(join(outOf(root), 'preview.json'), JSON.stringify({ ...record, url: `${server.origin}/ns/missing` }));
+      const unmatched = await tokens(root);
+      assert.equal(unmatched.status, 0, unmatched.all);
+      assert.ok(recordOf(root).skipped.some((x) => /^heading color: selector .* matched nothing on the preview$/.test(x)), JSON.stringify(recordOf(root).skipped));
+      const model = join(root, 'stardust', 'reskin', 'content-model', 'home');
+      mkdirSync(model, { recursive: true });
+      writeFileSync(join(model, 'content-model.json'), JSON.stringify({ sections: [{ headings: [{ level: 'h1', text: 'Home' }, { level: 'h3', text: 'Everything in one place' }] }] }));
+      const skipped = await tokens(root);
+      assert.equal(skipped.status, 0, skipped.all);
+      assert.ok(recordOf(root).skipped.some((x) => /^heading color: the content model has no h2/.test(x)), JSON.stringify(recordOf(root).skipped));
+    } finally { await server.close(); }
+  });
+
   await check('every non-empty main > .section is held to layout.sectionPaddingY: the empty metadata section is skipped, and a last section 60px over the token fails by its match where the first section alone would pass', async () => {
-    const skipEmpty = variant('page-empty-section', ['main .section:empty { display: none; }', 'main .section:empty { display: none; padding: 0; }']);
-    const off = variant('page-section-off', ['main .section.cards-container { padding: 80px 120px;', 'main .section.cards-container { padding: 140px 120px;']);
+    const skipEmpty = variant('page-empty-section', PAGE_H2, ['main .section:empty { display: none; }', 'main .section:empty { display: none; padding: 0; }']);
+    const off = variant('page-section-off', PAGE_H2, ['main .section.cards-container { padding: 80px 120px;', 'main .section.cards-container { padding: 140px 120px;']);
     const server = await startPreviewServer({ pages: { '/ns/home': skipEmpty, '/ns/off': off } });
     try {
       const root = project('cli-sections', { origin: server.origin });
@@ -501,7 +607,7 @@ if (playwrightOk) {
   });
 
   await check('a page whose button lost the primary class is a FAIL for each button assertion ("matched nothing"), never a skip; a :root token that moved fails by its name', async () => {
-    const page = variant('page-no-primary', ['class="button primary">Get started', 'class="button">Get started'], ['--max-width: 1200px;', '--max-width: 1100px;']);
+    const page = variant('page-no-primary', PAGE_H2, ['class="button primary">Get started', 'class="button">Get started'], ['--max-width: 1200px;', '--max-width: 1100px;']);
     const server = await startPreviewServer({ pages: { '/ns/home': page } });
     try {
       const root = project('cli-matched-nothing', { origin: server.origin });

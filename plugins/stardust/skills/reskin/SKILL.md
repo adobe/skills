@@ -23,8 +23,8 @@ The two halves have different contracts:
   and full metadata carry-over. Not "close" — equal, after an
   explicitly declared, executable normalization ledger.
 - **Design is flexible.** Content is re-laid-out onto donor modules (a
-  carousel may become a card grid). Structure gates only where a Figma
-  page template fits the type (`reference/templates.md`).
+  carousel may become a card grid); structure is informational, never
+  gating.
 
 The decisive rule: **the page is generated programmatically from the
 captured content model — content strings are never retyped.** Byte
@@ -204,9 +204,6 @@ Gates before any rendering:
 Composite source sections (one wrapper div holding two logical
 regions) are split into atomic slots in the brief — section ≠ slot.
 
-**Figma donor:** map first, then run `figma-donor.mjs templates`; a
-bound type fits its template (`reference/templates.md`).
-
 Then write `stardust/reskin/mapping.json`, the same decisions in the
 shape the renderer reads (`reference/mapping-json.md`);
 `stream-render.mjs --check <slug…>` must exit 0. Every later
@@ -256,7 +253,7 @@ a deployed page. Commands, pass bars, tolerances and failure modes:
 - **(d) Figma fidelity** (Figma donor) — offline: author
   `stardust/reskin/figma-checks/<slug>.json` from `figma-gate.mjs boxes
   --module Mn`, run `figma-gate.mjs all` under `run-bg`. B0 join, B1
-  geometry, B3 tokens and the template page match block; B2 pixels advisory. Exit 124 is no
+  geometry and B3 tokens block; B2 pixels advisory. Exit 124 is no
   verdict, re-run once.
 - **(e) Deployed acceptance** (aem-boilerplate project only) — after
   the local gates, `deployed-gate.mjs` on the page's aem.page preview,
@@ -265,17 +262,14 @@ a deployed page. Commands, pass bars, tolerances and failure modes:
   CLS and header checks stay mandatory. Recipe, delta file and budget:
   `reference/deployed-leg.md`.
 
-**Two fix iterations per gate family** ((e) has its own budget), then
+**Five fix iterations per gate family** (fewer when one changes nothing;
+(e) has its own budget), then
 re-run all gates. Failures left are `residuals[]`, never absorbed or
 looped on. **The ledger is written by script, never by hand:**
 `reskin-ledger.mjs record|eyeball|residual|step10|flag|delivery`
-(`reference/gates.md` § Residual logging). **An agent never accepts
-its own blocking failure**: a (d) `figma.*`, `exact`, `step10` or
-header/footer residual is `--verdict needs-owner`; only `--by user`
-accepts one. A hands-off run keeps a module that fits the content
-(recorded fallback); a join failure or a module that fits nothing is
-remapped to the closest other kit module, and only then the source's
-own block (`reference/gates.md` § Fallback ladder).
+(`reference/gates.md` § Residual logging). **Never waive a Figma gate.**
+Fix or hold. Remap a join failure or a module that fits nothing
+(`reference/gates.md` § Fallback ladder).
 
 ### Phase 6 — HANDOFF
 
@@ -290,9 +284,12 @@ delivery is an opt-out the user asks for in words, recorded in
   `--by hands-off`), once every gate is PASS or covered by a residual
   the script lets it accept, and the eyeball recorded; `state.mjs`
   refuses otherwise. A `needs-owner` residual stops the run at
-  handoff with the report. Then `reskin-ledger.mjs record <archetype>`,
-  `canon-from-reskin.mjs <archetype>`, render the siblings, and
-  `reskin-preflight.mjs` must exit 0. Never run `prepare-migration` or
+  handoff with the report (hands-off: it ends incomplete,
+  `reference/handoff.md` § Run end). Then `reskin-ledger.mjs record <archetype>`,
+  `canon-from-reskin.mjs <archetype>`, render the siblings;
+  `reskin-preflight.mjs --publish` must exit 0 before deploy. Hold failed
+  pages and their dependent siblings, not pages whose own checks and archetype pass.
+  Never run `prepare-migration` or
   `direct` under `flow: reskin`.
 - **Scale via the stardust `migrate` skill** with the donor-pinned
   target (`direct` reads Phase 1's `designSource` stamp; a bounded
@@ -303,7 +300,9 @@ delivery is an opt-out the user asks for in words, recorded in
   `../migrate/reference/content-preservation.md`, inherited wholesale.
 - **Ship via the stardust `deploy` and `rollout` skills** — `rollout`
   over the full migrated tree. An archetype's first deploy is (e),
-  preview-only; publishing is theirs. Donor-module blocks pass the EW
+  preview-only. Publish only with `reskin-publish.mjs`; preflight
+  `--publish` exits 0 before `update-coverage --status deployed|verified`
+  and `done-check` (`reference/handoff.md` § Publish). Donor-module blocks pass the EW
   gate (`block-roundtrip --ew`, deploy Step 8).
 - **Hand off the whole vocabulary**: every included `donor-modules.md`
   row gets built (`reference/vocabulary.md`);

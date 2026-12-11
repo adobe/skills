@@ -9,7 +9,8 @@
  * decoration contract in one run.
  *
  *   node skills/deploy/scripts/qa-gate.mjs http://localhost:3000/stardust/.work/harness/page.html \
- *        --schema stardust/eds-schema/<page>.json [--sizing <file> | --no-cap] [--maxw <px>] [--full-bleed hero,band]
+ *        --schema stardust/eds-schema/<page>.json [--join <join.json>] [--sizing <file> | --no-cap] [--maxw <px>] [--full-bleed hero,band]
+ *        [--h1 <n>]
  *
  *   --sizing <file>  the measured sizing model (default stardust/replica/sizing.json, written by
  *                    cap-probe.mjs --write-sizing): probeWidth sets the wide pass's viewport,
@@ -18,21 +19,28 @@
  *                    may be the harness or the published origin — the cap assert is the same on both.
  *   --no-cap         a prototype with no captured source: no model is read, the wide width is
  *                    derived from the build and the outer cap is not asserted (one WARN line).
+ *   --h1 <n>         the <h1> count the page must have (default 1). A reskin passes the source page's
+ *                    count (its content model): a source with no h1, or two, keeps it.
  *
  * Writes: nothing — PASS/WARN/FAIL lines go to stdout.
  *
  * Exit 2: usage, or a setup error (browser.mjs, playwright, cap-probe.mjs or the sizing model missing).
  * Asserts (FAIL → exit 1):
  *   - the runtime booted: body.appear present (a blank render = harness bug, #40)
- *   - exactly one <h1>, no heading nested inside it (#35/#55)
+ *   - exactly one <h1> (--h1 <n> for another count), no heading nested inside it (#35/#55)
  *   - >0 sections; every [data-block-name] reaches data-block-status="loaded" (an EDS widget
  *     is a `widget` block loaded from widgets/<path>/<name>.* — the dev server must serve widgets/)
  *   - zero pageerror events; zero broken images (loaded but naturalWidth 0)
- *   - every block instance renders non-empty (height > 5px, has child elements)
+ *   - every block instance renders non-empty (height > 5px, has child elements); a block inside a
+ *     closed tab panel ([role=tabpanel] hidden or not displayed) is not laid out, so it is skipped
  *   - schema unit counts: each schema section with repeats count N≥2 renders
- *     ≥N units in its matching page block, matched by ORDER among the non-chrome
+ *     ≥N units in its matching page block (only item groups count: isItemGroup —
+ *     a run of prose paragraphs is no repeat unit), matched by ORDER among the non-chrome
  *     sections, never by section name (grid/flex children or unit-level
- *     headings — the 1-of-N / 0-of-N segmentation collapse, #48/#52/#62)
+ *     headings — the 1-of-N / 0-of-N segmentation collapse, #48/#52/#62).
+ *     --join <join.json> (figma-gate's join on the preview: { sections: [{ slot, index }] })
+ *     matches a schema section that carries a slot to the block in its joined
+ *     main > div instead: a section holding no block no longer shifts the rest.
  *   - wide pass at the DERIVED width (#13 → #124): the viewport is the sizing model's probeWidth
  *     (max(2560, largest captured cap × 1.25) — never a fixed 1600/1920: a probe at a cap's
  *     own width cannot see the cap). It asserts the OUTER cap
@@ -61,23 +69,57 @@ import { fileURLToPath } from 'url';
 
 const CHROME = ['header', 'footer'];
 
+const ITEM_TAGS = new Set(['li', 'article', 'a', 'tr', 'figure']);
+const ITEM_CLASS = /(^|[-_])(card|teaser|tile|item)s?([-_]|$)/i;
+const PROSE_TAGS = new Set(['p', 'span', 'em', 'strong', 'b', 'i', 'small', 'sup', 'sub', 'code', 'blockquote']);
+
 /**
- * Schema unit counts, pure: each schema section with a repeat group of count ≥2 is held to the
- * block instance at its own position among the non-chrome schema sections (ORDER, never section
- * name — sections that share one name each keep their own instance). `instances` are the page's
- * non-chrome block measurements in DOM order. Returns [{ kind: 'ok'|'warn'|'fail', text }].
+ * Whether a schema repeat group ({ unitSelector: 'TAG.firstclass', unit, members? }) is a group of items a
+ * block renders one by one, not a run of prose: an item tag (li, article, a, tr, figure) or a card-like first
+ * class (card, teaser, tile, item) is; a prose tag (p, span, …) when every member has a heading, an image or
+ * a link (a run of linked paragraphs is a link list, still held); any other tag also when every member has two
+ * text runs (a stat: number and label). Only a run of bare prose is left out. `members` are the per-member compositions
+ * section-schema writes; an older schema has only `unit`, the first member's.
  */
-export function checkUnits(schema, instances) {
+export function isItemGroup(rep) {
+  const [tag = '', cls = ''] = String(rep?.unitSelector || '').split('.');
+  const t = tag.toLowerCase();
+  if (ITEM_TAGS.has(t) || ITEM_CLASS.test(cls)) return true;
+  const members = Array.isArray(rep?.members) && rep.members.length ? rep.members : [rep?.unit || {}];
+  const prose = PROSE_TAGS.has(t);
+  return members.every((u) => u.headings > 0 || u.imgs > 0 || u.ctas > 0 || (!prose && u.textRuns >= 2));
+}
+
+/**
+ * Schema unit counts, pure: each schema section with a repeat group of count ≥2 is held to a block
+ * instance. With a join (figma-gate's join.json: { sections: [{ slot, index }] }, index = position in
+ * the decorated main) a schema section carrying a slot is held to the first block in its joined
+ * section; otherwise to the block at its own position among the non-chrome schema sections (ORDER,
+ * never section name — sections that share one name each keep their own instance). Only item groups
+ * (isItemGroup) count. `instances` are
+ * the page's non-chrome block measurements in DOM order, each with `section`, its main > div index.
+ * Returns [{ kind: 'ok'|'warn'|'fail', text }].
+ */
+export function checkUnits(schema, instances, join = null) {
   const out = [];
   if (!schema || !Array.isArray(schema.sections)) return out;
+  const joined = new Map((join?.sections || []).filter((j) => Number.isInteger(j.index)).map((j) => [j.slot, j.index]));
   let pos = -1;
   schema.sections.forEach((s) => {
     const chrome = CHROME.includes(s.section);
     if (!chrome) pos += 1;
-    const repeats = s.repeats || [];
-    if (!repeats.some((rep) => rep.count >= 2)) return;
-    const inst = chrome ? null : instances[pos];
-    if (!inst) { out.push({ kind: 'warn', text: `schema section "${s.section}" (repeats) has no matching page block by order — verify manually` }); return; }
+    const repeats = (s.repeats || []).filter((rep) => rep.count >= 2 && isItemGroup(rep));
+    if (!repeats.length) return;
+    const bySlot = !chrome && join && s.slot;
+    let inst;
+    if (bySlot) {
+      if (!joined.has(s.slot)) { out.push({ kind: 'warn', text: `schema section "${s.slot}" (repeats) is not in the join — verify manually` }); return; }
+      inst = instances.find((i) => i.section === joined.get(s.slot));
+      if (!inst) { out.push({ kind: 'warn', text: `schema section "${s.slot}" (repeats) has no block in joined section ${joined.get(s.slot)} — verify manually` }); return; }
+    } else {
+      inst = chrome ? null : instances[pos];
+      if (!inst) { out.push({ kind: 'warn', text: `schema section "${s.section}" (repeats) has no matching page block by order — verify manually` }); return; }
+    }
     const want = Math.max(...repeats.map((rep) => rep.count));
     // schema-informed proxy: the unitSelector's TAG (proto classes don't survive
     // conversion, the semantic tag usually does), else densest grid / headings
@@ -86,10 +128,25 @@ export function checkUnits(schema, instances) {
     const got = Math.max(inst.unitCount, inst.headingUnits, tagGot);
     out.push({
       kind: got >= want ? 'ok' : 'fail',
-      text: `units: "${s.section}" #${pos + 1} → block ${inst.name} renders ≥${want} — rendered ${got} (grid kids ${inst.unitCount} / unit headings ${inst.headingUnits} / tag ${tagGot})`,
+      text: `units: "${bySlot ? s.slot : s.section}"${bySlot ? '' : ` #${pos + 1}`} → block ${inst.name} renders ≥${want} — rendered ${got} (grid kids ${inst.unitCount} / unit headings ${inst.headingUnits} / tag ${tagGot})`,
     });
   });
   return out;
+}
+
+/** The <h1> assert: `want` is --h1 (default 1). Pure. */
+export function h1Check(found, want = 1) {
+  return { pass: found === want, label: want === 1 ? 'exactly one <h1>' : `${want} <h1> (the source's count)`, detail: `found ${found}` };
+}
+
+/**
+ * The non-empty render assert per block. A block in a closed tab panel has no layout box by design (an inactive
+ * tab), so it is reported as skipped rather than failed. Pure: `blocks` are the page evaluation's measurements.
+ */
+export function renderChecks(blocks) {
+  return blocks.map((b) => (b.inClosedPanel
+    ? { pass: true, label: `block ${b.name} renders non-empty`, detail: 'skipped: in a closed tab panel' }
+    : { pass: b.height > 5 && b.kids > 0, label: `block ${b.name} renders non-empty`, detail: `h=${b.height} kids=${b.kids}` }));
 }
 
 async function main() {
@@ -119,7 +176,9 @@ async function main() {
   // The sizing model is stardust/replica/sizing.json (lib/sizing.mjs; cap-probe.mjs --write-sizing writes it); the
   // probe itself is the replica skill's cap-probe.mjs — plugin tree or the documented project copy (stardust/scripts/).
   if (args.includes('--design')) { console.error('qa-gate: --design is gone: the sizing model moved out of DESIGN.json to stardust/replica/sizing.json — use --sizing <file> (or --no-cap for a prototype with no captured source)'); process.exit(2); }
-  if (!url) { console.error('usage: qa-gate.mjs <harnessURL> [--schema <eds-schema.json>] [--sizing <file> | --no-cap] [--maxw <px>] [--full-bleed hero,band]'); process.exit(2); }
+  if (!url) { console.error('usage: qa-gate.mjs <harnessURL> [--schema <eds-schema.json>] [--join <join.json>] [--sizing <file> | --no-cap] [--maxw <px>] [--full-bleed hero,band] [--h1 <n>]'); process.exit(2); }
+  const h1Want = Number(opt('h1', '1'));
+  if (!Number.isInteger(h1Want) || h1Want < 0) { console.error(`qa-gate: --h1 needs a whole number ≥ 0, got ${opt('h1')}`); process.exit(2); }
   const noCap = args.includes('--no-cap');
   const HERE = new URL('.', import.meta.url);
   const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, HERE)).find((u) => fs.existsSync(u));
@@ -138,6 +197,8 @@ async function main() {
   const maxw = Number(opt('maxw', sizing && sizing.containerMaxWidth ? sizing.containerMaxWidth : 1340));
   const fullBleed = (opt('full-bleed', '') || '').split(',').map((s) => s.trim()).filter(Boolean);
   const schema = schemaPath ? JSON.parse(fs.readFileSync(schemaPath, 'utf8')) : null;
+  const joinPath = opt('join', null);
+  const join = joinPath ? JSON.parse(fs.readFileSync(joinPath, 'utf8')) : null;
 
   const fails = [];
   const warns = [];
@@ -176,10 +237,22 @@ async function main() {
         li: b.querySelectorAll('li').length,
         figure: b.querySelectorAll('figure').length,
         details: b.querySelectorAll('details').length, // accordions/FAQ units (was a false-negative "units 0")
+        tr: b.querySelectorAll('tr').length, // table rows (the table block)
+        label: b.querySelectorAll('label').length, // form fields
+        fieldset: b.querySelectorAll('fieldset').length,
+        dt: b.querySelectorAll('dt').length,
       };
       const headingUnits = b.querySelectorAll('h3, h4, h5').length;
+      const main = document.querySelector('main');
+      const top = main ? [...main.children].find((c) => c.contains(b)) : null;
+      let inClosedPanel = false;
+      for (let p = b.parentElement?.closest('[role="tabpanel"]'); p && !inClosedPanel; p = p.parentElement?.closest('[role="tabpanel"]')) {
+        inClosedPanel = p.hidden || p.getAttribute('aria-hidden') === 'true' || getComputedStyle(p).display === 'none';
+      }
       return {
         name: b.dataset.blockName,
+        inClosedPanel,
+        section: top ? [...main.children].indexOf(top) : -1,
         status: b.dataset.blockStatus,
         height: Math.round(rect.height || b.scrollHeight),
         kids: b.childElementCount,
@@ -206,19 +279,20 @@ async function main() {
   });
 
   check(r.appear, 'body.appear set (runtime booted)');
-  check(r.h1 === 1, 'exactly one <h1>', `found ${r.h1}`);
+  { const h = h1Check(r.h1, h1Want); check(h.pass, h.label, h.detail); }
   check(r.h1Nested === 0, 'no heading nested inside <h1>', `found ${r.h1Nested}`);
   check(r.sections > 0, 'main .section count > 0', `${r.sections} sections`);
   check(pageErrors.length === 0, 'zero pageerror events', pageErrors.slice(0, 3).join(' | '));
   check(r.brokenImgs === 0, 'zero broken images', `${r.brokenImgs} broken`);
-  for (const b of r.blocks) {
+  const rendered = renderChecks(r.blocks);
+  r.blocks.forEach((b, i) => {
     check(b.status === 'loaded', `block ${b.name} loaded`, `status=${b.status}`);
-    check(b.height > 5 && b.kids > 0, `block ${b.name} renders non-empty`, `h=${b.height} kids=${b.kids}`);
-  }
+    check(rendered[i].pass, rendered[i].label, rendered[i].detail);
+  });
 
-  // schema unit counts, matched to the page's block instances by ORDER (checkUnits)
+  // schema unit counts, matched to the page's block instances by slot through --join, else by ORDER (checkUnits)
   const bucket = { ok, warn: warns, fail: fails };
-  checkUnits(schema, r.blocks.filter((b) => !CHROME.includes(b.name))).forEach((f) => bucket[f.kind].push(f.text));
+  checkUnits(schema, r.blocks.filter((b) => !CHROME.includes(b.name)), join).forEach((f) => bucket[f.kind].push(f.text));
 
   // full-bleed pass (inverse of #13): the declared full-bleed blocks' section
   // wrappers must span the viewport; a template-level max-width cap out-specifying

@@ -4,7 +4,7 @@ The page is **generated** from `content-model.json`, never retyped by
 hand. The generic renderer covers any donor and site:
 
 ```bash
-node stardust/scripts/reskin/stream-render.mjs --check <slug…>        # mapping.json valid; exit 0 before rendering
+node stardust/scripts/reskin/stream-render.mjs --check <slug…>        # mapping.json valid (a render refuses otherwise)
 node stardust/scripts/reskin/stream-render.mjs <slug> --register --type <page type> [--localize-images]
 ```
 
@@ -87,7 +87,8 @@ where `stream-render` falls short. Either way the renderer:
 - renders every `mapped` or `new-module` slot as one top-level
   `<section data-slot="<slot id>" data-module="<Mn>">` (`new-module`:
   no `data-module`), in `mapping.md` order — the Figma join reads them
-  (`gates.md` § (d));
+  (`gates.md` § (d)); a slot's `flow` parts (`content-model.md`) stay
+  full width, outside its image-and-text module;
 - writes `stardust/reskin/pages/<slug>.html`, self-contained.
 
 ## Parsing a node, and unverified slots

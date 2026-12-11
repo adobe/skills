@@ -5,17 +5,26 @@
  *
  * Usage: node stardust/scripts/rollout/done-check.mjs [--out stardust/rollout] [--ledger stardust/status.jsonl]
  *          [--live-host <host> | --offline] [--chrome stardust/chrome] [--state stardust/state.json]
- *          [--gates stardust/replica/gates] [--site-index stardust/site-index.json] [--track <name>] [--json]
+ *          [--gates stardust/replica/gates] [--site-index stardust/site-index.json] [--redirects stardust/redirects.tsv]
+ *          [--track <name>] [--json]
  *   --out        rollout dir (default stardust/rollout): coverage/pages.json, optimize/findings.json, rollout.json
  *   --ledger     run-status ledger (default stardust/status.jsonl)
  *   --live-host  aem.live host or origin the delivered pages must answer 200 on (default rollout.json site.liveHost)
  *   --offline    skip the live probe; pages_not_live and source_url_404 are not checked and the verdict says so
  *   --track      a ledger track (replica's extend pass: x<N>): only that track's I-dashboard lines count, so an
  *                earlier pass's `end` never completes this one; a missing, blank or flag-shaped name exits 2
- *   --json       print { complete, gaps[], liveChecked } instead of one line per gap
+ *   --json       print { complete, gaps[], liveChecked } instead of one line per gap; a hands-off reskin run adds
+ *                status (complete | incomplete | gaps) and left[]
+ *   --redirects  stardust/redirects.tsv (default): `<old path>\t<new path>` rows; see pages_unfinished
+ *   --state      state.json (default stardust/state.json): its flow; with flow reskin and handsOff true, the
+ *                reskin ledger beside it (reskin/ledger.json) is read for what is left for the owner
  *
  * Gaps, one per line in this order; complete = none:
- *   pages_unfinished:N             coverage rows not yet verified (pending, content-pending, converting, deployed, stale)
+ *   pages_unfinished:N             coverage rows not yet verified (pending, content-pending, converting, deployed, stale,
+ *                                  or redirected without a redirect that holds). A row not yet delivered (or recorded
+ *                                  `redirected`, update-coverage.mjs) whose path or source URL has a --redirects row to
+ *                                  another coverage row that is deployed or verified is handled, not unfinished: printed
+ *                                  after the verdict as `redirected: <path> → <target>` (--json: redirected[])
  *   pages_failed:N: <paths>        rows failed, or whose published-origin gate (delivery.gate.pass) is false
  *   pages_not_live:N: <paths>      deployed or verified rows that do not answer 200 on the live host
  *   source_url_404:N: <paths>      reskin flow (state.json `flow`) only: the source's URL forms of a deployed or verified
@@ -41,8 +50,17 @@
  *                                  after it ran (lib.mjs libraryGap)
  *   site_index_missing[:stale]     pages were delivered but site-index.mjs has not indexed them
  *                                  (stardust/site-index.json), or it ran before the last page was (re-)delivered
+ *   reskin_ledger_unreadable:<why> hands-off reskin run only: the reskin ledger or reskin-ledger.mjs cannot be read,
+ *                                  so nothing counts as waiting for the owner (fail closed)
  *   rollout_incomplete             the last stardust:rollout I-dashboard ledger line (of --track, when given) is not
  *                                  an `end`
+ *
+ * Hands-off reskin run (state.json flow reskin, handsOff true; reskin/reference/handoff.md § Run end): the run does
+ * not wait for the owner. An unfinished or failed row that waits for the owner (reskin-ledger.mjs waitingReason: held,
+ * or its type's archetype fails only on gates covered by a needs-owner or blocked residual) is not a gap; it is printed
+ * after the gaps as `left: <path> unpublished — <why>`, followed by `left: <slug> <gate|held> — <why>` for every open
+ * residual and held page in the ledger. No gaps and something left: `incomplete (hands-off): N item(s) wait for the
+ * owner`, exit 3. A failure nobody recorded for the owner stays a gap. Other runs never read the reskin ledger.
  *
  * Advisory, after the verdict line — never a gap, the verdict and the exit code do not read it:
  *   wide_report:N: <w>px — <slugs>   N pages the wide report (replica's gate-all.mjs --wide, <gates>/wide-<w>/summary.json)
@@ -52,11 +70,12 @@
  *                                  (stardust/replica/units.json); `(M with repeated modules recorded)` when the
  *                                  table says so. A page with no repeated unit stays listed: information, not a gap
  *
- * Exit: 0 complete · 1 gaps · 2 usage (no coverage/pages.json; no live host and no --offline).
+ * Exit: 0 complete · 1 gaps · 2 usage (no coverage/pages.json; no live host and no --offline) · 3 incomplete: a
+ * hands-off run with no gaps and items left for the owner.
  */
 import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
@@ -129,13 +148,56 @@ export function siteIndexGap(index, pages = []) {
   return Number.isFinite(at) && at >= last ? null : 'site_index_missing:stale — re-run site-index.mjs';
 }
 
+/** stardust/redirects.tsv (`<old path>\t<new path>` per line, `#` comments) → [[old, new]]. */
+export function parseRedirects(text) {
+  return String(text || '').split('\n').filter((l) => l.includes('\t') && !l.trim().startsWith('#'))
+    .map((l) => l.split('\t').map((x) => x.trim())).filter(([a, b]) => a && b).map(([a, b]) => [a, b]);
+}
+// A path as compared for a redirect: the URL's pathname, `/index.html` → `/`, `.html` dropped, no trailing slash.
+const normPath = (u) => {
+  let p; try { p = new URL(u, 'https://x.invalid').pathname; } catch { p = String(u); }
+  p = p.replace(/\/index\.html?$/i, '/').replace(/\.html?$/i, '');
+  return p.length > 1 ? p.replace(/\/+$/, '') : p;
+};
+/**
+ * A row's redirect (stardust/redirects.tsv), or null when no row of the file starts at its path or source URL forms:
+ * { to, handled, why }. handled: the target is another coverage row that is deployed or verified — the old path is
+ * served by the redirect and no page is delivered there ("redirected to <target>"). Not handled: the target is not
+ * a delivered row.
+ */
+export function redirectOf(page, pages = [], redirects = []) {
+  const forms = new Set([page.path || `/${page.slug}`, ...sourceUrlForms(page)].map(normPath));
+  const hit = redirects.find(([from]) => forms.has(normPath(from)));
+  if (!hit) return null;
+  const to = hit[1]; const want = normPath(to);
+  const target = pages.find((p) => p !== page && (normPath(p.path || `/${p.slug}`) === want || normPath(publicUrl(p)) === want));
+  if (!target) return { to, handled: false, why: `target ${to} is not a coverage row` };
+  if (!DELIVERED.has(statusOf(target))) return { to, handled: false, why: `target ${to} is ${statusOf(target)}, not delivered` };
+  return { to, handled: true, why: `redirected to ${to}` };
+}
+// Rows a redirect handles: status redirected, or not yet delivered (pending, content-pending, converting, stale).
+const REDIRECTABLE = new Set(['redirected', 'pending', 'content-pending', 'converting', 'stale']);
+export const redirectedRows = (pages, redirects) => (redirects && redirects.length ? pages.filter((p) => REDIRECTABLE.has(statusOf(p)) && (redirectOf(p, pages, redirects) || {}).handled) : []);
+
 /** `sourceUrl404` is the list of source URL forms the live host does not answer (probeSourceForms), or null when not probed. */
-export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, header = null, library = null, siteIndex = null, track = null }) {
+/**
+ * `handsOff` (a hands-off reskin run, else null): { waiting: { slug: reason }, items: [{ slug, item, reason }],
+ * unreadable? } — reskinLeft. An unfinished or failed row whose slug waits for the owner is left, not a gap.
+ */
+export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, header = null, library = null, siteIndex = null, track = null, handsOff = null, redirects = [] }) {
   const gaps = [];
-  const unfinished = pages.filter((p) => UNFINISHED.has(statusOf(p)));
+  const redirected = new Set(redirectedRows(pages, redirects));
+  pages = pages.filter((p) => !redirected.has(p));
+  const waiting = (handsOff && handsOff.waiting) || {};
+  const waits = (p) => Object.prototype.hasOwnProperty.call(waiting, p.slug);
+  const isFailed = (p) => statusOf(p) === 'failed' || (p.delivery && p.delivery.gate && p.delivery.gate.pass === false);
+  const leftRows = pages.filter((p) => (UNFINISHED.has(statusOf(p)) || isFailed(p)) && waits(p));
+  // a `redirected` row whose redirect does not hold (no redirects.tsv row, target not delivered) is unfinished
+  const unfinished = pages.filter((p) => (UNFINISHED.has(statusOf(p)) || statusOf(p) === 'redirected') && !waits(p));
   if (unfinished.length) gaps.push(`pages_unfinished:${unfinished.length}`);
-  const failed = pages.filter((p) => statusOf(p) === 'failed' || (p.delivery && p.delivery.gate && p.delivery.gate.pass === false));
+  const failed = pages.filter((p) => isFailed(p) && !waits(p));
   if (failed.length) gaps.push(`pages_failed:${failed.length}: ${listed(failed.map(pathOf))}`);
+  if (handsOff && handsOff.unreadable) gaps.push(`reskin_ledger_unreadable: ${handsOff.unreadable} — the hands-off run cannot list what is left for the owner`);
   if (notLive && notLive.length) gaps.push(`pages_not_live:${notLive.length}: ${listed(notLive)}`);
   if (sourceUrl404 && sourceUrl404.length) gaps.push(`source_url_404:${sourceUrl404.length}: ${listed(sourceUrl404)}`);
   const p1 = openP1(findings);
@@ -144,7 +206,40 @@ export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive 
   if (library && deliveredPaths(pages).length) gaps.push(library);
   if (siteIndex) gaps.push(siteIndex);
   if (!rolloutEnded(ledgerLines, track)) gaps.push('rollout_incomplete');
-  return { complete: gaps.length === 0, gaps, liveChecked: notLive !== null };
+  if (!handsOff) return { complete: gaps.length === 0, gaps, liveChecked: notLive !== null };
+  const rowSlugs = new Set(leftRows.map((p) => p.slug));
+  const left = [...leftRows.map((p) => `${pathOf(p)} unpublished — ${waiting[p.slug]}`),
+    ...(handsOff.items || []).filter((i) => !(i.item === 'held' && rowSlugs.has(i.slug))).map((i) => `${i.slug} ${i.item} — ${i.reason}`)];
+  const status = gaps.length ? 'gaps' : left.length ? 'incomplete' : 'complete';
+  return { complete: status === 'complete', status, gaps, left, liveChecked: notLive !== null };
+}
+
+/**
+ * A hands-off reskin run's leftovers from stardust/reskin/ledger.json (reskin-ledger.mjs waitingReason, leftForOwner),
+ * the doneGaps `handsOff` input; null for any other run. `lib` null or the ledger unreadable: unreadable, nothing waits.
+ */
+export function reskinLeft(state, pages, ledger, lib) {
+  if (!state || state.flow !== 'reskin' || state.handsOff !== true) return null;
+  if (!lib || !lib.waitingReason || !lib.leftForOwner) return { waiting: {}, items: [], unreadable: 'reskin-ledger.mjs not found beside the reskin scripts' };
+  if (!ledger || !ledger.pages) return { waiting: {}, items: [], unreadable: 'stardust/reskin/ledger.json missing or unreadable' };
+  const waiting = {};
+  for (const p of pages) {
+    if (!p.slug || !(UNFINISHED.has(statusOf(p)) || statusOf(p) === 'failed' || (p.delivery && p.delivery.gate && p.delivery.gate.pass === false))) continue;
+    const why = lib.waitingReason(ledger, state, p.slug);
+    if (why) waiting[p.slug] = why;
+  }
+  return { waiting, items: lib.leftForOwner(ledger) };
+}
+
+// reskin-ledger.mjs beside the reskin scripts: the plugin tree (skills/reskin/scripts/) or the project copy
+// (stardust/scripts/reskin/). Loaded only for a hands-off reskin run; not found or not loadable: null.
+async function loadReskinLedger() {
+  const here = dirname(fileURLToPath(import.meta.url));
+  for (const rel of [['..', '..', 'reskin', 'scripts'], ['..', 'reskin']]) {
+    const f = join(here, ...rel, 'reskin-ledger.mjs');
+    if (existsSync(f)) { try { return await import(pathToFileURL(f).href); } catch { return null; } }
+  }
+  return null;
 }
 
 /**
@@ -277,7 +372,9 @@ async function main() {
 
   const pages = pagesDoc.pages || [];
   const findings = (readJSON(join(OUT, 'optimize', 'findings.json'), {}) || {}).findings || [];
-  const flow = (readJSON(arg('state', 'stardust/state.json'), {}) || {}).flow || null;
+  const STATE = arg('state', 'stardust/state.json');
+  const state = readJSON(STATE, {}) || {};
+  const flow = state.flow || null;
   const notLive = OFFLINE ? null : await probeLive(host, deliveredPaths(pages));
   const sourceUrl404 = OFFLINE ? null : await probeSourceForms(host, pages, { flow });
   const chrome = arg('chrome', 'stardust/chrome');
@@ -286,20 +383,30 @@ async function main() {
   const delivered = pages.filter((p) => DELIVERED.has(statusOf(p)) && p.path).map((p) => ({ path: p.path, deployedAt: p.delivery && p.delivery.deployedAt }));
   const library = libraryGap(readJSON(libraryMarkerPath(OUT)), { da: (config.site && config.site.da) || {}, delivered });
   const siteIndex = siteIndexGap(readJSON(arg('site-index', 'stardust/site-index.json')), pages);
-  const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, header, library, siteIndex, track: TRACK });
+  const handsOff = flow === 'reskin' && state.handsOff === true
+    ? reskinLeft(state, pages, readJSON(join(dirname(STATE), 'reskin', 'ledger.json')), await loadReskinLedger()) : null;
+  const REDIRECTS = arg('redirects', 'stardust/redirects.tsv');
+  const redirects = existsSync(REDIRECTS) ? parseRedirects(readFileSync(REDIRECTS, 'utf8')) : [];
+  const redirected = redirectedRows(pages, redirects).map((p) => `${pathOf(p)} → ${redirectOf(p, pages, redirects).to}`);
+  const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, header, library, siteIndex, track: TRACK, handsOff, redirects });
   const GATES = arg('gates', 'stardust/replica/gates');
   const advisories = [...wideAdvisories(readWideTables(GATES)), ...unitsAdvisories(readGateTables(GATES))];
 
-  if (JSON_OUT) console.log(JSON.stringify({ ...verdict, ...(config.scope ? { scope: config.scope } : {}), ...(advisories.length ? { advisories } : {}) }));
+  if (JSON_OUT) console.log(JSON.stringify({ ...verdict, ...(config.scope ? { scope: config.scope } : {}), ...(redirected.length ? { redirected } : {}), ...(advisories.length ? { advisories } : {}) }));
   else {
     for (const g of verdict.gaps) console.log(g);
-    console.log(`${verdict.complete ? '✓ complete' : `✗ ${verdict.gaps.length} gap(s)`}${verdict.liveChecked ? '' : ' (live probe skipped: --offline)'}`);
+    for (const l of verdict.left || []) console.log(`left: ${l}`);
+    const owner = verdict.left && verdict.left.length ? `${verdict.left.length} item(s) wait for the owner` : '';
+    const line = verdict.complete ? '✓ complete' : verdict.status === 'incomplete' ? `incomplete (hands-off): ${owner}` : `✗ ${verdict.gaps.length} gap(s)${owner ? `; ${owner}` : ''}`;
+    console.log(`${line}${verdict.liveChecked ? '' : ' (live probe skipped: --offline)'}`);
     // "complete" is about the roster; a subset roster says so on the verdict
     if (config.scope) console.log(`scope: ${scopeLine(config.scope)}`);
+    // handled, not a gap: the old path is served by its redirect, no page is delivered there
+    for (const r of redirected) console.log(`redirected: ${r}`);
     // advisory: the wide report's flagged pages, the pages gated without a unit check — printed for the operator, not a gap
     for (const a of advisories) console.log(a);
   }
-  process.exit(verdict.complete ? 0 : 1);
+  process.exit(verdict.complete ? 0 : verdict.status === 'incomplete' ? 3 : 1);
 }
 
 const SELF = fileURLToPath(import.meta.url);

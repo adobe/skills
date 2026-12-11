@@ -1,7 +1,9 @@
 # Full donor vocabulary — build every recorded module, used or not
 
 Reskin flow only (`state.json.flow: "reskin"`), during `deploy` Steps 2–8
-(`../../deploy/reference/step-2-names-and-schema.md` points here).
+(`../../deploy/reference/step-2-names-and-schema.md` points here) of the archetype, before any page scales:
+`reskin-preflight.mjs` and rollout `verify.mjs` FAIL while a module is not built. On that FAIL, build each
+module it names, then re-run the check; don't end the run on it.
 
 With a donor design (`stardust/reskin/donor-modules.md`), the project ships the donor's **whole** vocabulary, not only
 what the migrated pages use, so a later page's author can pick any module from the block library. Each included row
@@ -25,7 +27,10 @@ pagination on a links block); a card whose anatomy is a full-bleed image with co
 
 Build all of them in deploy Steps 3–8 under the page blocks' EW contract, round-trip and lint; each block and variant
 gets a block-library sample (a variant is an extra section of its block's sample) and its `metadata.json` `variants`
-entry. Close with `node stardust/scripts/reskin/vocabulary-check.mjs --project . --library <library dir>` (exit 0),
+entry. A style or feature is built only when its code carries `stardust-module: <id> [selector]` (a CSS comment in
+`styles/`; a JS comment in `scripts/` or `blocks/`, the selector the element it renders) with code after it — a why
+alone FAILs. Close with `node stardust/scripts/reskin/vocabulary-check.mjs --project . --library <library dir>
+[--render <deployed inner page>]` (exit 0; `--render` loads the page and FAILs a feature whose selector is absent),
 then re-run the content gate and render check on the migrated pages: unchanged.
 
 Recorded traps:

@@ -95,14 +95,20 @@ Within a slot:
   innerText. A `li` often carries a composite row (kicker + date +
   title); the renderer may parse it apart but must throw when the
   parse doesn't reproduce the string (SKILL.md Phase 4).
-- **ctas** — every visible `a` with text. `absHref` (the resolved
+- **ctas** — every visible `a` with text and an `href`; one without an
+  `href` is inline text, and a tab is a control, not a CTA. `absHref` (the resolved
   absolute URL) is the identity the gate matches on; `href` is kept
   for provenance; `classes` help the mapping brief distinguish CTA
   kinds (button vs text link vs pagination).
 - **images** — **ordered, visible** `img` elements (`loading="lazy"`
   admitted even when not yet intersected). `currentSrc` is the
   responsive-resolved URL; the gate compares URL-normalized
-  host+path, order-sensitive.
+  host+path, order-sensitive. A photo the source paints as a CSS
+  background (a hero, a feature band, a tile: a raster `url()` on an
+  element or its positioned `::before`/`::after`, 200×100 or larger)
+  is content too: `background: true`, `w`/`h` its box, `alt` the
+  `aria-label` of a `role="img"` host. Icons, repeating textures, SVG and `data:` washes are
+  design.
 - **formControls** — visible `select` / `input` / `textarea`
   controls. A `<select>`'s option text is part of `innerText` — and
   therefore of the byte-gate reference — but `getComputedStyle` on
@@ -128,7 +134,14 @@ Within a slot:
 Composite slots (one wrapper holding e.g. News *and* Events) are
 split at mapping time, not capture time — the brief addresses
 sub-units of a slot explicitly (`reference/mapping-brief.md`
-§ Slot splitting).
+§ Slot splitting). When a slot of several components holds an image
+beside its text, `sections[].parts` (`[{kind: flow | media,
+range: [start, end)}]` over `ordered`) marks the component pair as a
+`media` part and the full-width rest as `flow`; absent otherwise.
+When the slot's components sit side by side (a mosaic, two columns),
+`sections[].tiles` (`[{range: [start, end), row, width}]` over
+`ordered`) records each component's run, its row (from the top), and
+its share of the slot width; absent when they stack.
 
 ## The ordered stream
 
@@ -162,7 +175,10 @@ Node shape:
   (text-transform included), by construction.
 - `level` (headings), `href`/`absHref`/`classes` (ctas),
   `currentSrc`/`alt` (images — admitted by the same shared
-  visibility predicate as the `images` array and the gate).
+  collector as the `images` array and the gate; a background photo
+  carries `background: true` and comes before its host's content;
+  `rw` is the image's rendered width in px, and a card keeps an image
+  of 160px or less (an icon) at that width instead of stretching it).
 - `control`/`name` + `options`/`selectedIndex` (selects) or
   `inputType`/`value`/`placeholder` (inputs, textareas) on
   `formControl` nodes. The node's `text` is the control's
@@ -174,6 +190,12 @@ Node shape:
   tokens, never flattened to plain text and never dropped.
 - `display` — the computed display value, so the renderer knows an
   inline `li` run from a block list without guessing.
+- `small` — `true` on a paragraph or list item set below 90% of the
+  body copy size (the font size that sets the most visible text in
+  the scopes, headings excluded, whatever element holds it):
+  references, abbreviations, footnotes. The
+  renderer adds a `small` class, sized by `type.small` when the donor
+  has it.
 - `lineClamp` / `clampGroup` — present when the source clamps the
   node's text: its element (or the transparent wrapper it sits in) has
   a computed `-webkit-line-clamp` on a vertical `-webkit-box` (Chrome
@@ -185,10 +207,42 @@ Node shape:
   `<div class="clamp" style="-webkit-line-clamp: N">`: the text stays
   whole in the DOM (and in `innerText`, so the byte gate is unchanged),
   only its painting is clamped, as in the source.
+- `anchor` — the id of an in-page link target (some `a[href="#id"]`
+  on the page points at it) at or before this node. The renderer puts
+  it on the node's element, so a `#id` link lands on the rendered
+  page and not the source. DA drops authored ids, so the link is
+  pointed at the id EDS gives the heading holding the target (that
+  heading, else the one before it), which the heading takes here too.
 - `children` — present when the node contains structure of its own:
   a hero `<a>` wrapping its `<h2>` is a `cta` node with a `heading`
   child; a news `<h3>` wrapping its link is the reverse. Pure-text
-  leaves have no `children`.
+  leaves have no `children`, unless their one run carries `marks`.
+- `marks` (a text run inside `b`/`strong`, `i`/`em`, `sup`, `sub`:
+  any of `strong em sup sub`), `br` (the node follows a `<br>`),
+  `cell` (`{table, row, col, colspan?, rowspan?, header?, w?}` in a
+  data table's `td`/`th`; `col` is the grid column, a span from a cell
+  to the left or above counted; `colspan`/`rowspan` only when over 1;
+  `w` its width in % of the table)
+  and `side` (an image's place beside the text level with it: `left`,
+  `right`, or `null` when text sits over, under or nowhere level).
+  The renderer rebuilds the emphasis, line breaks and table from them,
+  and `split` puts the image on its `side`.
+- `backdrop`, `bleed`, `height`, `place`, `scrim` — on an image with
+  text over it: `backdrop` is `bare` when the text sits straight on
+  the image, or `panel` when a box between them paints a background;
+  `bleed` is whether the image spans the viewport; `height` is its
+  rendered px; `place` is where the text sits on it (`{x: start|center|end,
+  y: top|middle|bottom, width}`, `width` the panel's 0–1 share of the
+  image when boxed); `scrim` is whether the source darkens the image
+  under the text. A band image with `bleed: false` renders inside the
+  panel at `height` (min-width 900px), not full-bleed; the layouts a
+  backdrop demands are `mapping-json.md` § `--check`.
+- Section `align: "center"` — every heading, paragraph and list item
+  of the slot is centred in the source; the renderer adds
+  `align-center` (centred text, a narrow panel centred).
+- Section `measure`, `row` — the px width the slot's content spans
+  (text by its line boxes, a backdrop image excluded), and the most
+  cards side by side in its first row (only when over 1).
 - `sep` — the separator between this node's text and the previous
   text in the same parent, after whitespace normalization: `' '`
   (separated) or `''` (**tight join** — the source renders them
@@ -270,15 +324,24 @@ with the slot's content beyond showing it, so the mapping can keep it
   button or an `[aria-expanded]` control.
 - `tabs` — a `[role=tablist]` with more than one `[role=tab]`, each tab
   matched to its panel by `aria-controls` / `href`, else the
-  `[role=tabpanel]` elements in order: `{ labels, visible, list,
+  `[role=tabpanel]` elements in order; or, with no tab markup, two or
+  more in-page controls in one shown list (`a[href="#id"]`,
+  `aria-controls`, `data-target`) whose targets are parallel panels, at
+  most one shown (`source-normalize.mjs` `PLAIN_TABS`, which the gates'
+  `measurePrep` runs too; a table of contents to shown sections is no
+  tabs). Hidden panels are opened for the capture: `{ labels, visible, list,
   panels, columns }`. `labels` are the tab texts; `visible` whether
   the tablist shows at the capture width; `list` and each of `panels`
   a `[start, end)` range of `ordered` indexes (`list` null when the
   tablist adds no stream node); `columns` the panel count when the
   panels sit side by side, else 1.
-- `accordion` — two or more items that open and close: `<details>`
-  with a `<summary>`, or an `[aria-controls]` control (not a tab, a
-  popup or a nav control) whose panel is in the slot. Closed panels are
+- `accordion` — items that open and close: `<details>` with a
+  `<summary>`, or an `[aria-controls]` control (not a tab, a popup or a
+  nav control) whose panel is in the slot. A `[role=tablist]` whose
+  every tab comes right before its own panel (header, panel, header,
+  panel: a jQuery UI accordion) is an accordion, not tabs. One item
+  counts when it is a `<details>`, such a tab or an `[aria-expanded]`
+  control; otherwise two or more. Closed panels are
   opened for the capture and closed again after, so their text is in
   `ordered` while the screenshot and `visibleTextNormalized` keep the
   source's state: `{ items: [{ head, panel }] }`, each a `[start, end)`

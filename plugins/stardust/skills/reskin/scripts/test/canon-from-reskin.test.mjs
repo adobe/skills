@@ -84,6 +84,16 @@ check('moduleSkeletons: split layout (media after the body) is emptied and its i
   assert.match(m1, /<div class="flow" data-slot-body><\/div><img class="split-img" data-slot="media" alt="" src=""><\/div><\/div>\s*<\/section>$/);
   assert.ok(!m1.includes('Hero') && !m1.includes('h.svg'));
 });
+check('moduleSkeletons: a split head (headings above the split) keeps its box but none of its text', () => {
+  const { modules } = moduleSkeletons(`<section class="band layout-split" data-slot="s01" data-module="M1">
+      <div class="container"><div class="panel"><div class="split-head"><h2 class="heading">Exacerbations</h2></div><div class="flow" data-slot-body>
+          <p class="lead">Copy</p>
+      </div><img class="split-img" src="https://x.test/h.svg" alt="hero"></div></div>
+    </section>`);
+  const m1 = modules.get('M1');
+  assert.match(m1, /<div class="panel"><div class="split-head"><\/div><div class="flow" data-slot-body><\/div><img class="split-img" data-slot="media"/);
+  assert.ok(!m1.includes('Exacerbations') && !m1.includes('Copy'));
+});
 check('otherArchetypes: first approved/migrated page per other type, own type and unapproved pages skipped', () => {
   const pages = [
     { slug: 'home', type: 'landing', status: 'approved', prototypePath: 'h.html' },

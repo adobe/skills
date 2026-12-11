@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len, no-console, no-continue, no-nested-ternary, no-plusplus, no-underscore-dangle, no-restricted-globals, newline-per-chained-call, object-property-newline */
-/* global __clipChain, __controlOf, __isControl, __norm, __pageRect, __parent, __path, __rendered, __sel, __srOnly, __visibleText, __walk */
+/* global __clipChain, __controlOf, __isControl, __norm, __pageRect, __parent, __path, __rendered, __sel, __srOnly, __style, __visibleText, __walk */
 /**
  * skills/diff/scripts/content-presence.mjs — the CONTENT-PRESENCE gate of the published-origin gate
  * (#125, D2): live origin vs served page, same minute, same settle, compared per band.
@@ -20,12 +20,15 @@
  * Links and buttons are one pool on the served side; text-less image anchors count as images. Scope
  * is symmetric (root only when BOTH sides have one, else whole page); header / footer and everything
  * above / below them are left to the chrome crop gate unless --chrome. `--variable <selO=selE,…>`
- * marks session-variable regions (counts only, HIDDEN still counts). The origin side fails loud on
+ * marks session-variable regions (counts only, HIDDEN still counts). `--folded` (the deployed gate's
+ * preview sanity): a served item folded away in a closed <details> or a hidden tab / accordion panel is
+ * present (one click away), and an origin media link is present when the served DOM carries its URL as a
+ * src / href / data attribute (a video block renders the link as <video src>). The origin side fails loud on
  * HTTP ≥ 400 (exit 4) and on a bot challenge (exit 3). Trap: an infinite-scroll origin keeps loading
  * under the settle — mark that region --variable.
  *
  * Usage: node skills/diff/scripts/content-presence.mjs <originUrl> <edsUrl> [--width 1440]
- *        [--main <sel>[=<selEds>]] [--variable <sel,…>] [--chrome] [--json [<file>]] [--min-cut 2]
+ *        [--main <sel>[=<selEds>]] [--variable <sel,…>] [--chrome] [--folded] [--json [<file>]] [--min-cut 2]
  *        [--settle-passes 4] [--max-findings 40] [--count-words <w,…>] [--plain] [--warmup <url>]
  * `presenceInventoryInPage`, `alignHeadings`, `diffPresence`, `formatReport`, `norm`, `separateHosts` are exported.
  */
@@ -44,6 +47,8 @@ Usage: node content-presence.mjs <originUrl> <edsUrl> [options]
   --json [<file>]          JSON (inventories, bands, findings, totals, clip, textBoxes)
   --min-cut <px>           clip partial-cut floor (default 2)
   --chrome                 include header / footer items (default: left to the chrome crop gate)
+  --folded                 served items in a closed <details> / hidden tab or accordion panel count as
+                           present, and an origin media link is present when its URL is a served src / href / data
   --settle-passes <n>      slow-scroll passes until the height is stable (default 4; infinite-scroll
                            origins keep loading — mark those regions --variable)
   --max-findings <n>       printed findings per kind (default 40)
@@ -57,8 +62,8 @@ ${OVERLAY_HELP}
 Exit: 0 clean, 2 any MISSING/HIDDEN link or heading, 1 error, 3 bot challenge, 4 origin HTTP >= 400.`;
 
 // ---- in-page inventory (needs IN_PAGE_LIB — run via inPage()) -----------------------------------------
-/** page.evaluate(inPage(presenceInventoryInPage, { rootSel, variableSels })) → { docH, pageW, root, items[] } */
-export function presenceInventoryInPage({ rootSel = null, variableSels = [], countWords = 'results?|items?|products?|coupons?|offers?|reviews?|stores?|matches' } = {}) {
+/** page.evaluate(inPage(presenceInventoryInPage, { rootSel, variableSels, folded })) → { docH, pageW, root, items[], media[] (folded) } */
+export function presenceInventoryInPage({ rootSel = null, variableSels = [], countWords = 'results?|items?|products?|coupons?|offers?|reviews?|stores?|matches', folded = false } = {}) {
   const COUNT_RE = new RegExp(`\\b(\\d[\\d,]*)\\s+(${countWords})\\b`, 'i');
   // Always walk the whole body; each item carries `inRoot`. The differ picks the scope SYMMETRICALLY: root
   // only when BOTH sides have one, else the whole page (a live origin without <main> against a build with
@@ -74,7 +79,7 @@ export function presenceInventoryInPage({ rootSel = null, variableSels = [], cou
   const contentinfo = chromeEls.filter((c) => c.matches('footer, [role="contentinfo"]')).map((c) => __pageRect(c.getBoundingClientRect())).filter((r) => r.h > 0);
   const chromeTop = banner.length ? Math.max(...banner.map((r) => r.b)) : 0;
   const chromeBottom = contentinfo.length ? Math.min(...contentinfo.map((r) => r.t)) : Infinity;
-  const inChrome = (el) => { if (chromeEls.some((c) => c.contains(el))) return true; const r = __pageRect(el.getBoundingClientRect()); return r.b <= chromeTop || r.t >= chromeBottom; };
+  const inChrome = (el, box = el) => { if (chromeEls.some((c) => c.contains(el))) return true; const r = __pageRect(box.getBoundingClientRect()); return r.b <= chromeTop || r.t >= chromeBottom; };
   const pageW = document.documentElement.clientWidth;
   const variableEls = variableSels.flatMap((s) => { try { return [...document.querySelectorAll(s)]; } catch { return []; } });
   const inVariable = (el) => variableEls.some((v) => v.contains(el));
@@ -96,10 +101,65 @@ export function presenceInventoryInPage({ rootSel = null, variableSels = [], cou
     return 'visible';
   };
   const rectOf = (el) => { const r = __pageRect(el.getBoundingClientRect()); return { x: Math.round(r.l), y: Math.round(r.t), w: Math.round(r.w), h: Math.round(r.h) }; };
-  const label = (el) => __norm(__visibleText(el)) || __norm((el.querySelector('img') || {}).alt) || __norm(el.getAttribute('aria-label')) || __norm(el.getAttribute('title')) || '';
+  // folded: an item the page folds away in its own disclosure is 'collapsed' (present, one click away), at the
+  // box of its nearest laid-out ancestor: inside a closed <details> whose <summary> is shown (not in the
+  // summary), or inside a closed tab / accordion panel ([role=tabpanel] or a panel an [aria-controls] names;
+  // hidden, aria-hidden, display:none or no height) whose controlling tab / button is shown. Anything between
+  // the item and that panel hiding it once the panel is open (display:none, [hidden]) keeps it out: opening the
+  // panel would not show it. A fold inside a closed fold, a tab- or accordion-classed box without a shown
+  // control, or a whole hidden widget is no fold: it stays MISSING.
+  const shown = (x) => { if (!x || !__rendered(x)) return false; const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const controllers = new Map();
+  if (folded) for (const c of document.querySelectorAll('[aria-controls]')) for (const id of c.getAttribute('aria-controls').split(/\s+/)) if (!controllers.has(id)) controllers.set(id, c);
+  const controllerOf = (p) => (p.id && controllers.get(p.id)) || (p.getAttribute('role') === 'tabpanel' && p.getAttribute('aria-labelledby') ? document.getElementById(p.getAttribute('aria-labelledby').split(/\s+/)[0]) : null);
+  const panelClosed = (p) => p.hidden || p.getAttribute('aria-hidden') === 'true' || !__rendered(p) || p.getBoundingClientRect().height < 1;
+  const clearTo = (el, a) => { for (let x = el; x && x !== a; x = __parent(x)) if (x.hidden || __style(x).display === 'none') return false; return true; };
+  // a closed <details> is opened for the read and closed again: its own CSS may hide its children while closed
+  const opensTo = (d, el) => { d.open = true; try { return clearTo(el, d); } finally { d.open = false; } };
+  const foldedAway = (el) => {
+    if (__srOnly(el)) return false;
+    for (let a = __parent(el); a && a.nodeType === 1 && a.tagName !== 'BODY'; a = __parent(a)) {
+      if (a.tagName === 'DETAILS' && !a.open) { const sum = a.querySelector(':scope > summary'); return !!sum && !sum.contains(el) && shown(sum) && opensTo(a, el); }
+      if ((a.getAttribute('role') === 'tabpanel' || (a.id && controllers.has(a.id))) && panelClosed(a)) return shown(controllerOf(a)) && clearTo(el, a);
+    }
+    return false;
+  };
+  const boxEl = (el) => { for (let a = el; a && a.nodeType === 1; a = __parent(a)) { const br = a.getBoundingClientRect(); if (br.width > 0 && br.height > 0) return a; } return el; };
+  const label = (el) => __norm(__visibleText(el)) || __norm((el.querySelector('img') || {}).alt) || __norm(el.getAttribute('aria-label')) || __norm(el.getAttribute('title')) || (folded && state(el) !== 'visible' ? __norm(el.textContent) : '');
   const file = (src) => { try { return new URL(src, window.location.href).pathname.split('/').pop().replace(/\.[a-z0-9]+$/i, '').slice(0, 40); } catch { return ''; } };
+  // folded: media URLs (host + path) the page carries on a shown or folded element (a <source> / <track> by its
+  // player) — src / href / data, data-* URLs; an origin link to a media file (its href or its text), or a link
+  // inside a video / embed block, is present when its URL is here. A URL only on a hidden box is not.
+  const MEDIA_RE = /\.(mp4|m4v|webm|ogv|ogg|mov|m3u8|mpd|mp3|m4a|wav)$|playmanifest/i;
+  // a media file's query (signed-CDN tokens) is dropped; any other URL keeps it (two watch?v= links differ)
+  const urlKey = (v) => { try { const u = new URL(v, window.location.href); return /^https?:$/.test(u.protocol) ? `${u.host.toLowerCase()}${u.pathname}${MEDIA_RE.test(u.pathname) ? '' : u.search}` : ''; } catch { return ''; } };
+  const media = new Set();
+  if (folded) {
+    for (const el of document.body.querySelectorAll('*')) {
+      if (!el.attributes.length) continue;
+      const carrier = /^(SOURCE|TRACK)$/.test(el.tagName) ? __parent(el) : el;
+      if (!shown(carrier) && !foldedAway(carrier)) continue;
+      for (const at of el.attributes) {
+        const v = at.value.trim();
+        if (at.name === 'src' || at.name === 'href' || at.name === 'data' || (at.name.startsWith('data-') && /^(https?:)?\/\//i.test(v))) { const k = urlKey(v); if (k) media.add(k); }
+      }
+    }
+  }
+  const mediaOf = (el, href, text) => {
+    const tk = /^https?:\/\//i.test(text) ? urlKey(text) : '';
+    const isMedia = (k) => MEDIA_RE.test(k.replace(/\?.*$/, ''));
+    if (tk && isMedia(tk)) return { url: tk, media: true };
+    const k = urlKey(href);
+    return { url: k, media: isMedia(k) || !!el.closest('[class*="video"], [class*="embed"]') };
+  };
   const items = [];
-  const push = (kind, el, extra) => { const st = state(el); if (!st) return; items.push({ kind, state: st, variable: inVariable(el), inRoot: rootEl ? rootEl.contains(el) : null, inChrome: inChrome(el), path: __path(el, 3), ...rectOf(el), ...extra }); };
+  const push = (kind, el, extra) => {
+    let st = state(el);
+    if (folded && st !== 'visible' && foldedAway(el)) st = 'collapsed';
+    if (!st) return;
+    const box = st === 'collapsed' ? boxEl(el) : el;
+    items.push({ kind, state: st, variable: inVariable(el), inRoot: rootEl ? rootEl.contains(el) : null, inChrome: inChrome(el, box), path: __path(el, 3), ...rectOf(box), ...extra });
+  };
   const textBlocks = new Set();
   const ownText = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
   const hasCountedAncestor = (el) => { for (let a = __parent(el); a && a !== root; a = __parent(a)) if (textBlocks.has(a)) return true; return false; };
@@ -120,7 +180,7 @@ export function presenceInventoryInPage({ rootSel = null, variableSels = [], cou
       const text = label(el); if (text) push('heading', el, { level, text: text.slice(0, 120) });
       continue;
     }
-    if (tag === 'A' && el.hasAttribute('href')) { const text = label(el); let href = ''; try { href = new URL(el.getAttribute('href'), window.location.href).pathname; } catch { href = el.getAttribute('href'); } push('link', el, { text: text.slice(0, 80), href }); }
+    if (tag === 'A' && el.hasAttribute('href')) { const text = label(el); let href = ''; try { href = new URL(el.getAttribute('href'), window.location.href).pathname; } catch { href = el.getAttribute('href'); } push('link', el, { text: text.slice(0, 80), href, ...(folded ? mediaOf(el, el.getAttribute('href'), el.textContent.trim()) : {}) }); }
     else if (tag === 'BUTTON' || (tag === 'INPUT' && /^(button|submit|reset)$/i.test(el.type)) || el.getAttribute('role') === 'button') {
       const text = tag === 'INPUT' ? __norm(el.value) : label(el);
       push('button', el, { text: text.slice(0, 80) });
@@ -145,7 +205,7 @@ export function presenceInventoryInPage({ rootSel = null, variableSels = [], cou
       }
     }
   }
-  return { docH: document.documentElement.scrollHeight, pageW, root: rootEl ? __sel(rootEl) : null, items };
+  return { docH: document.documentElement.scrollHeight, pageW, root: rootEl ? __sel(rootEl) : null, items, ...(folded ? { media: [...media] } : {}) };
 }
 
 // ---- pure: alignment + diff --------------------------------------------------------------------------
@@ -182,14 +242,19 @@ const countBy = (arr, key) => { const m = new Map(); for (const it of arr) { con
 const linkKey = (it) => norm(it.text) || `href:${it.href}`;
 
 /**
- * diffPresence(originInv, edsInv, { countTol }) → { bands, findings, totals }
+ * diffPresence(originInv, edsInv, { countTol, chrome, folded }) → { bands, findings, totals }
  * Inventories are the in-page result ({ items }); items hidden on the origin are dropped first.
+ * folded: a served 'collapsed' item counts as visible, and an origin media link whose URL is in the
+ * served `media` list is present (totals.collapsed, totals.mediaMatched); without it, both are ignored.
  */
-export function diffPresence(originInv, edsInv, { countTol = 0.25, chrome = false } = {}) {
+export function diffPresence(originInv, edsInv, { countTol = 0.25, chrome = false, folded = false } = {}) {
   const scope = originInv.root && edsInv.root ? 'root' : 'page';
   const inScope = (it) => (scope === 'page' || it.inRoot) && (chrome || !it.inChrome);
-  const O = originInv.items.filter((it) => it.state === 'visible' && inScope(it));
-  const E = edsInv.items.filter(inScope);
+  const servedMedia = new Set(folded ? edsInv.media || [] : []);
+  const mediaHit = (it) => it.kind === 'link' && it.media && it.url && servedMedia.has(it.url);
+  const O = originInv.items.filter((it) => it.state === 'visible' && inScope(it) && !mediaHit(it));
+  const mediaMatched = originInv.items.filter((it) => it.state === 'visible' && inScope(it) && mediaHit(it)).length;
+  const E = edsInv.items.filter(inScope).map((it) => (it.state === 'collapsed' && folded ? { ...it, state: 'visible', collapsed: true } : it)).filter((it) => it.state !== 'collapsed');
   const bandHeads = (items) => items.filter((it) => it.kind === 'heading' && it.level <= 3 && it.state === 'visible').sort((a, b) => a.y - b.y);
   const oh = bandHeads(O); const eh = bandHeads(E);
   const pairs = alignHeadings(oh.map((h) => norm(h.text)), eh.map((h) => norm(h.text)));
@@ -285,7 +350,8 @@ export function diffPresence(originInv, edsInv, { countTol = 0.25, chrome = fals
     findings: findings.length, structural: findings.filter((f) => f.sev === '🔴').length,
   };
   totals.missing = totals.missingHeadings + totals.missingLinks; totals.hidden = totals.hiddenHeadings + totals.hiddenLinks;
-  return { scope, chrome, bands, findings, totals };
+  if (folded) { totals.collapsed = E.filter((it) => it.collapsed).length; totals.mediaMatched = mediaMatched; }
+  return { scope, chrome, folded, bands, findings, totals };
 }
 
 export function formatReport(res, { maxPerKind = 40 } = {}) {
@@ -304,7 +370,7 @@ export function formatReport(res, { maxPerKind = 40 } = {}) {
 export function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.length < 2 || rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(rest.includes('--help') || rest.includes('-h') || !rest.length ? 0 : 1); }
-  const opts = { origin: null, eds: null, width: 1440, main: null, mainEds: null, variable: [], variableEds: [], json: false, jsonFile: null, minCut: 2, maxFindings: 40, plain: false, warmup: null, locale: 'en-US', chrome: false, settlePasses: 4, countWords: null, moreWords: null };
+  const opts = { origin: null, eds: null, width: 1440, main: null, mainEds: null, variable: [], variableEds: [], json: false, jsonFile: null, minCut: 2, maxFindings: 40, plain: false, warmup: null, locale: 'en-US', chrome: false, settlePasses: 4, countWords: null, moreWords: null, folded: false };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--width') opts.width = Number(rest[++i]);
@@ -313,6 +379,7 @@ export function parseArgs(argv) {
     else if (a === '--json') { opts.json = true; if (rest[i + 1] && !rest[i + 1].startsWith('--')) opts.jsonFile = rest[++i]; }
     else if (a === '--min-cut') opts.minCut = Number(rest[++i]);
     else if (a === '--chrome') opts.chrome = true;
+    else if (a === '--folded') opts.folded = true;
     else if (a === '--settle-passes') opts.settlePasses = Number(rest[++i]);
     else if (a === '--count-words') opts.countWords = rest[++i].split(',').map((w) => w.trim()).filter(Boolean).join('|');
     else if (a === '--more-words') opts.moreWords = rest[++i];
@@ -332,11 +399,11 @@ export function parseArgs(argv) {
 export const separateHosts = (a, b) => { try { return new URL(a).host.toLowerCase() !== new URL(b).host.toLowerCase(); } catch { return false; } };
 
 /** Inventory one side: visit + settle, presence inventory, clip inventory. */
-export async function inventorySide(browser, url, { width, locale, warmup, rootSel, variableSels, minCut, settlePasses = 4, httpError = 'measure', countWords = null, moreWords = null, overlay = {} }) {
+export async function inventorySide(browser, url, { width, locale, warmup, rootSel, variableSels, minCut, settlePasses = 4, httpError = 'measure', countWords = null, moreWords = null, overlay = {}, folded = false }) {
   const { ctx, page } = await openPage(browser, { width, locale, stateUrl: url });
   try {
     const v = await visit(page, url, { warmup, settle: { passes: settlePasses }, httpError, ...overlay });
-    const inv = await page.evaluate(inPage(presenceInventoryInPage, countWords ? { rootSel, variableSels, countWords } : { rootSel, variableSels }, morePrelude(moreWords)));
+    const inv = await page.evaluate(inPage(presenceInventoryInPage, { rootSel, variableSels, ...(countWords ? { countWords } : {}), ...(folded ? { folded } : {}) }, morePrelude(moreWords)));
     const clip = await page.evaluate(inPage(clipInventoryInPage, { minCut, rootSel: null, maxFindings: 400 }, morePrelude(moreWords)));
     return { url, at: new Date().toISOString(), status: v.status, settlePasses: v.passes, ...inv, clip: { counts: clip.counts, groups: summarize(clip.findings), findings: clip.findings }, textBoxes: clip.textBoxes };
   } finally { await ctx.close(); }
@@ -351,8 +418,8 @@ async function main() {
     // ORIGIN side fails loud on any HTTP ≥ 400 (a 403 page measured as the origin reads "100 EXTRA on the
     // build"); the SERVED side is measured with a warning (a 404 build before preview propagation is the
     // advisory contract).
-    const originSide = () => inventorySide(browser, opts.origin, { width: opts.width, locale: opts.locale, warmup: opts.warmup, overlay: overlayOf(opts), rootSel: opts.main, variableSels: opts.variable, minCut: opts.minCut, settlePasses: opts.settlePasses, httpError: 'throw', countWords: opts.countWords, moreWords: opts.moreWords });
-    const servedSide = () => inventorySide(browser, opts.eds, { width: opts.width, locale: opts.locale, warmup: null, overlay: overlayOf(opts), rootSel: opts.mainEds, variableSels: opts.variableEds, minCut: opts.minCut, settlePasses: opts.settlePasses, countWords: opts.countWords, moreWords: opts.moreWords });
+    const originSide = () => inventorySide(browser, opts.origin, { width: opts.width, locale: opts.locale, warmup: opts.warmup, overlay: overlayOf(opts), rootSel: opts.main, variableSels: opts.variable, minCut: opts.minCut, settlePasses: opts.settlePasses, httpError: 'throw', countWords: opts.countWords, moreWords: opts.moreWords, folded: opts.folded });
+    const servedSide = () => inventorySide(browser, opts.eds, { width: opts.width, locale: opts.locale, warmup: null, overlay: overlayOf(opts), rootSel: opts.mainEds, variableSels: opts.variableEds, minCut: opts.minCut, settlePasses: opts.settlePasses, countWords: opts.countWords, moreWords: opts.moreWords, folded: opts.folded });
     if (separateHosts(opts.origin, opts.eds)) {
       // two hosts: each side has its own context, pace, lease and state jar — both at once; the origin's error first, as in order
       const [ro, re] = await Promise.allSettled([originSide(), servedSide()]);
@@ -361,13 +428,13 @@ async function main() {
       o = ro.value; e = re.value;
     } else { o = await originSide(); e = await servedSide(); }
   } finally { await browser.close(); }
-  const res = diffPresence(o, e, { chrome: opts.chrome });
-  const strip = (side) => ({ url: side.url, at: side.at, status: side.status, settlePasses: side.settlePasses, docH: side.docH, root: side.root, items: side.items, clip: { counts: side.clip.counts, groups: side.clip.groups } });
+  const res = diffPresence(o, e, { chrome: opts.chrome, folded: opts.folded });
+  const strip = (side) => ({ url: side.url, at: side.at, status: side.status, settlePasses: side.settlePasses, docH: side.docH, root: side.root, items: side.items, ...(side.media ? { media: side.media } : {}), clip: { counts: side.clip.counts, groups: side.clip.groups } });
   const out = { _provenance: { writtenBy: 'content-presence.mjs', at: new Date().toISOString(), width: opts.width, variable: opts.variable, tier }, origin: strip(o), eds: { ...strip(e), clip: e.clip }, bands: res.bands, findings: res.findings, totals: res.totals, textBoxes: { origin: o.textBoxes, eds: e.textBoxes } };
   if (opts.json && !opts.jsonFile) console.log(JSON.stringify(out, null, 1));
   else {
     console.log(`content-presence @ ${opts.width}px (${tier}) — origin ${opts.origin} (docH ${o.docH}, ${o.items.length} items, HTTP ${o.status}) vs served ${opts.eds} (docH ${e.docH}, ${e.items.length} items, HTTP ${e.status})`);
-    console.log(`scope: ${res.scope === 'root' ? `${o.root} vs ${e.root}` : 'whole page (one side has no <main> / --main root)'}${res.chrome ? ' + chrome' : ' (header/footer left to the chrome crop gate; --chrome to include)'}`);
+    console.log(`scope: ${res.scope === 'root' ? `${o.root} vs ${e.root}` : 'whole page (one side has no <main> / --main root)'}${res.chrome ? ' + chrome' : ' (header/footer left to the chrome crop gate; --chrome to include)'}${res.folded ? ` · folded: ${res.totals.collapsed} served item(s) collapsed in a disclosure, ${res.totals.mediaMatched} media link(s) matched by URL` : ''}`);
     console.log(formatReport(res, { maxPerKind: opts.maxFindings }));
     console.log(`Clipped (served side): ${e.clip.counts.total} — origin side ${o.clip.counts.total}`);
     if (opts.jsonFile) { mkdirSync(dirname(opts.jsonFile) || '.', { recursive: true }); writeFileSync(opts.jsonFile, JSON.stringify(out, null, 1)); console.log(`json → ${opts.jsonFile}`); }

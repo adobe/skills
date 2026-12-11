@@ -18,6 +18,7 @@ import * as kinds from '../lib/kinds.mjs';
 import * as taxonomy from '../lib/taxonomy.mjs';
 import * as resolve from '../lib/resolve.mjs';
 import * as daToken from '../lib/da-token.mjs';
+import * as publish from '../lib/publish.mjs';
 import * as sizing from '../lib/sizing.mjs';
 import * as tokens from '../lib/tokens.mjs';
 import * as designFiles from '../lib/design-files.mjs';
@@ -30,7 +31,7 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 
 check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs and design-files.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
+  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'publish.mjs', 'resolve.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);
@@ -167,6 +168,67 @@ check('da-token: jwtExpiry reads a numeric exp claim and nothing else', () => {
   assert.equal(daToken.jwtExpiry(jwt({ exp: 'soon' })), null); assert.equal(daToken.jwtExpiry('opaque'), null); assert.equal(daToken.jwtExpiry(undefined), null);
 });
 
+// ---- publish.mjs -----------------------------------------------------------------------------------------------------
+check('publish: under flow reskin a page publishes only when its own sibling gate is gated and its type\'s archetype is gated', () => {
+  const { reskinPublishable: ok } = publish;
+  const state = { flow: 'reskin', pages: [{ slug: 'arch', type: 't' }, { slug: 'sib', type: 't' }, { slug: 'solo' }] };
+  const L = (sib, arch = 'gated', archMigrated = 'gated') => ({ handoff: { t: { archetype: 'arch' } },
+    pages: { arch: { status: arch, migratedStatus: archMigrated }, sib: sib ? { migratedStatus: sib } : {}, solo: { migratedStatus: 'gated' } } });
+  assert.equal(ok(L('gated'), state, 'sib').ok, true);
+  assert.equal(ok(L('gated'), state, 'arch').ok, true, 'the archetype is its own type\'s archetype');
+  assert.equal(ok(L('gated'), state, 'solo').ok, true, 'an untyped page answers to its own gate only');
+  for (const [sib, re] of [['failing', /failing/], ['held', /held/], [null, /no sibling gate/]]) {
+    const r = ok(L(sib), state, 'sib'); assert.equal(r.ok, false, String(sib)); assert.match(r.reason, re);
+  }
+  const a = ok(L('gated', 'failing'), state, 'sib'); assert.equal(a.ok, false); assert.match(a.reason, /archetype arch.*failing/);
+  assert.equal(ok(L('gated', 'gated', 'failing'), state, 'arch').ok, false, 'the archetype\'s own migrated output is gated too');
+  assert.match(ok({ pages: { sib: { migratedStatus: 'gated' } } }, state, 'sib').reason, /no archetype for type t/);
+  assert.equal(ok(null, state, 'sib').ok, false, 'no ledger under reskin fails closed');
+  assert.equal(ok(L('failing'), { ...state, flow: 'replica' }, 'sib').ok, true, 'other flows: not this rule');
+  assert.equal(ok(L('failing'), state, 'nav').ok, true, 'not a state page (chrome, a --new row): not this rule');
+});
+
+check('publish: Figma archetypes require matching local and preview evidence with no skipped checks or unserved fonts', () => {
+  const { reskinPublishable: ok } = publish;
+  const state = { flow: 'reskin', designSource: { url: 'figma:redacted' }, pages: [{ slug: 'arch', type: 't' }, { slug: 'sib', type: 't' }] };
+  const figma = { regime: 'local', figmaVersion: 'pinned', coverageExcused: 0, join: 'PASS', geometry: 'PASS 2/2', ramp: 'PASS 12/12' };
+  const deployed = { regime: 'preview', content: 'PASS', tokens: 'PASS', sanity: { verdict: 'PASS' }, parity: 'PASS', inherited: 'PASS (n/a: no contract)', figma: { ...figma, regime: 'preview' } };
+  const l = { pages: { arch: { status: 'gated', gates: { figma, deployed } }, sib: { migratedStatus: 'gated', migratedPreview: { verdict: 'PASS', codeStamp: 'c1' } } }, handoff: { t: { archetype: 'arch' } } };
+  assert.equal(ok(l, state, 'sib').ok, true);
+  for (const [patch, why] of [[{ coverageExcused: 1 }, /coverage excused 1/], [{ coverageExcused: undefined }, /coverage excused unknown/], [{ geometry: 'NOT CHECKED 0/0' }, /geometry NOT CHECKED 0\/0/], [{ ramp: 'PASS 8/8 (4 unserved)' }, /ramp PASS 8\/8 \(4 unserved\)/], [{ join: 'ERROR (exit 3)' }, /join ERROR/], [{ figmaVersion: 'stale' }, /another design version/]]) {
+    l.pages.arch.gates.deployed = { ...deployed, figma: { ...deployed.figma, ...patch } };
+    const r = ok(l, state, 'sib');
+    assert.equal(r.ok, false, JSON.stringify(patch));
+    assert.match(r.reason, why, JSON.stringify(patch));
+  }
+  l.pages.arch.gates.deployed = { ...deployed, parity: 'FAIL 1/3' };
+  assert.match(ok(l, state, 'sib').reason, /\(parity not PASS\)$/);
+  l.pages.arch.gates.deployed = deployed;
+  l.pages.arch.gates.figma = { ...figma, ramp: 'NOT CHECKED 0/0' };
+  assert.match(ok(l, state, 'sib').reason, /local Figma evidence \(ramp NOT CHECKED 0\/0\)$/);
+  l.pages.arch.gates.figma = figma;
+  delete l.pages.arch.gates.deployed;
+  assert.match(ok(l, state, 'sib').reason, /preview evidence .*\(no preview run\)$/);
+});
+
+check('publish: under Figma a page also needs its own preview sanity PASS for the current code; previewPending skips only that', () => {
+  const { reskinPublishable: ok } = publish;
+  const state = { flow: 'reskin', designSource: { url: 'figma:redacted' }, pages: [{ slug: 'arch', type: 't' }, { slug: 'sib', type: 't' }] };
+  const figma = { regime: 'local', figmaVersion: 'pinned', coverageExcused: 0, join: 'PASS', geometry: 'PASS 2/2', ramp: 'PASS 12/12' };
+  const deployed = { regime: 'preview', codeStamp: 'c1', content: 'PASS', tokens: 'PASS', sanity: 'PASS', parity: 'PASS', inherited: 'PASS', figma: { ...figma, regime: 'preview' } };
+  const l = { pages: { arch: { status: 'gated', gates: { figma, deployed } }, sib: { migratedStatus: 'gated' } }, handoff: { t: { archetype: 'arch' } } };
+  assert.match(ok(l, state, 'sib', { codeStamp: 'c1' }).reason, /no preview evidence of its own/);
+  assert.equal(ok(l, state, 'sib', { codeStamp: 'c1', previewPending: true }).ok, true);
+  l.pages.sib.migratedPreview = { verdict: 'FAIL', codeStamp: 'c1' };
+  assert.match(ok(l, state, 'sib', { codeStamp: 'c1' }).reason, /own preview sanity FAIL/);
+  l.pages.sib.migratedPreview = { verdict: 'PASS', codeStamp: 'c0' };
+  assert.match(ok(l, state, 'sib', { codeStamp: 'c1' }).reason, /predates the current EDS code/);
+  l.pages.sib.migratedPreview.codeStamp = 'c1';
+  assert.equal(ok(l, state, 'sib', { codeStamp: 'c1' }).ok, true);
+  l.pages.sib.migratedStatus = 'failing';
+  assert.equal(ok(l, state, 'sib', { codeStamp: 'c1', previewPending: true }).ok, false, 'previewPending never skips the local gate');
+});
+
 // ---- sizing.mjs ------------------------------------------------------------------------------------------------------
 check('sizing: readSizing parses the model, a missing file / bad JSON / missing needed key is a SizingError naming the capture', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sizing-'));
@@ -200,10 +262,10 @@ check('sizing: mergeSizing replaces the measured keys, keeps target and unknown 
 
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {
-  const all = [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles].flatMap((m) => Object.keys(m));
+  const all = [paths, names, kinds, taxonomy, resolve, daToken, publish, sizing, tokens, designFiles].flatMap((m) => Object.keys(m));
   assert.equal(new Set(all).size, all.length, 'two lib files export the same name');
   assert.deepEqual(Object.keys(contracts).sort(), [...all].sort());
-  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
+  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, publish, sizing, tokens, designFiles]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
 });
 
 console.log(`\n${failed ? `${failed} check(s) failed` : 'all checks passed'}`);

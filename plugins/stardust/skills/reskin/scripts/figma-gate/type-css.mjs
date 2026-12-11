@@ -45,6 +45,13 @@ export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], s
     const c = normalizeColor(e.value);
     if (c && !colorVar.has(c)) colorVar.set(c, `var(${e.name})`);
   }
+  // A family that leads a :root font stack keeps that stack's fallbacks; a guessed generic is wrong for a serif
+  // whose name lacks "serif" (Lexia → sans-serif).
+  const familyVar = new Map();
+  for (const e of rootEntries.filter((x) => /-font-family$/.test(x.name))) {
+    const first = String(e.value).split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase();
+    if (first && !familyVar.has(first)) familyVar.set(first, `var(${e.name})`);
+  }
   const byWidth = new Map();
   const families = new Set();
   const conflicts = [];
@@ -61,7 +68,7 @@ export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], s
       const decls = DECLS.filter(([p]) => want[p] !== null).map(([p, css]) => {
         if (p !== 'fontFamily') return `${css}: ${want[p]}`;
         families.add(want.fontFamily);
-        return `${css}: ${quoteFamily(want.fontFamily)}, ${generic(want.fontFamily)}`;
+        return `${css}: ${familyVar.get(want.fontFamily.toLowerCase()) ?? `${quoteFamily(want.fontFamily)}, ${generic(want.fontFamily)}`}`;
       });
       const color = want.color === null ? null : colorVar.get(normalizeColor(want.color)) ?? want.color;
       const key = `${entry.width} ${selector}`;

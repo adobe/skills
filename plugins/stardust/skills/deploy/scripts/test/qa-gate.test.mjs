@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkUnits } from '../qa-gate.mjs';
+import { checkUnits, h1Check, isItemGroup, renderChecks } from '../qa-gate.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'qa-gate.mjs');
 
@@ -53,6 +53,36 @@ test('a short block fails against its own instance, not against the hero', () =>
   assert.equal(lines(found, 'ok').length, 1);
 });
 
+// A member's composition as section-schema writes it.
+const unit = (headings = 0, ctas = 0, imgs = 0, textRuns = 1) => ({ headings, ctas, imgs, textRuns });
+
+test('a run of prose paragraphs is no repeat unit: its count is not held to the block; card groups still are', () => {
+  const schema = {
+    sections: [
+      { section: 'm', repeats: [{ ...rep(2, 'DIV.card'), unit: unit(0, 0, 0, 5) }, { ...rep(2, 'P.lead'), unit: unit(0, 0, 0, 2) }] },
+      { section: 'm', repeats: [{ ...rep(6, 'P.lead'), unit: unit(0, 0, 0, 0) }] },
+      { section: 'm', repeats: [{ ...rep(4, 'P.lead'), unit: unit(0, 0, 0, 1), members: [unit(), unit(), unit(0, 0, 0, 3), unit()] }] },
+      { section: 'm', repeats: [{ ...rep(3, 'DIV.card'), unit: unit(0, 0, 1, 1) }] },
+    ],
+  };
+  const found = checkUnits(schema, [inst('columns', 2), inst('accordion', 2), inst('text', 3), inst('cards', 2)]);
+  assert.deepEqual(lines(found, 'ok'), [lines(found, 'ok')[0]]);
+  assert.match(lines(found, 'ok')[0], /^units: "m" #1 → block columns renders ≥2 — rendered 2 /, 'the card pair wants 2, not the prose pair\'s count');
+  assert.deepEqual(lines(found, 'fail').map((l) => l.replace(/ \(.*$/, '')), ['units: "m" #4 → block cards renders ≥3 — rendered 2']);
+});
+
+test('isItemGroup: item tags and card-like classes; a prose tag only with a heading, an image or a link in every member; another tag with a heading, image, link or two text runs', () => {
+  for (const sel of ['LI.', 'ARTICLE.post', 'A.tile', 'DIV.card', 'DIV.teaser-item', 'SECTION.product-tile', 'DIV.news-item']) assert.ok(isItemGroup({ unitSelector: sel, unit: unit(0, 0, 0, 0) }), sel);
+  assert.ok(isItemGroup({ unitSelector: 'P.lead', unit: unit(0, 1, 0, 1) }), 'a run of linked paragraphs is a link list: still held');
+  assert.ok(!isItemGroup({ unitSelector: 'P.lead', unit: unit(0, 0, 0, 3) }), 'prose, however many runs');
+  assert.ok(isItemGroup({ unitSelector: 'P.logo', unit: unit(0, 0, 1, 0) }));
+  assert.ok(isItemGroup({ unitSelector: 'DIV.col', unit: unit(1, 0, 0, 1) }));
+  assert.ok(isItemGroup({ unitSelector: 'DIV.stat', unit: unit(0, 0, 0, 2) }), 'number and label');
+  assert.ok(!isItemGroup({ unitSelector: 'DIV.wrap', unit: unit(0, 0, 0, 1) }));
+  assert.ok(!isItemGroup({ unitSelector: 'DIV.col', unit: unit(1), members: [unit(1), unit(0, 0, 0, 1)] }), 'every member, not just the first');
+  assert.ok(!isItemGroup({ unitSelector: 'DIV.cardinal', unit: unit(0, 0, 0, 1) }), 'a class word, not a substring');
+});
+
 test('distinct names resolve to the same positions as shared ones', () => {
   const named = {
     sections: SAME_NAME.sections.map((s, i) => (['header', 'footer'].includes(s.section) ? s : { ...s, section: `s${i}` })),
@@ -70,6 +100,19 @@ test('the unit count is the densest of grid kids, unit headings and the unitSele
   assert.equal(lines(checkUnits(schema, [inst('cards', 1, { tagCounts: { li: 9 } })]), 'fail').length, 1);
 });
 
+test('with a join, a slot is held to the block in its joined section, not to the block at its order', () => {
+  // s01 is default content (no block), so by order s02 would be held to the tabs block
+  const schema = { sections: [{ section: 'm', slot: 's01', repeats: [] }, { section: 'm', slot: 's02', repeats: [rep(3, 'article.card')] }, { section: 'm', slot: 's03', repeats: [rep(4, 'li.tab')] }] };
+  const instances = [inst('cards', 3, { section: 1 }), inst('tabs', 4, { section: 2 })];
+  const join = { sections: [{ slot: 's01', index: 0 }, { slot: 's02', index: 1 }, { slot: 's03', index: 2 }, { slot: 'header', selector: 'header' }] };
+  const found = checkUnits(schema, instances, join);
+  assert.deepEqual(lines(found, 'fail'), []);
+  assert.deepEqual(lines(found, 'ok').map((t) => t.match(/^units: "(\w+)" → block (\w+)/).slice(1)), [['s02', 'cards'], ['s03', 'tabs']]);
+  const lost = checkUnits(schema, instances, { sections: [{ slot: 's02', index: 1 }] });
+  assert.deepEqual(lines(lost, 'warn'), ['schema section "s03" (repeats) is not in the join — verify manually']);
+  assert.deepEqual(lines(checkUnits(schema, [inst('cards', 3, { section: 1 })], join), 'warn'), ['schema section "s03" (repeats) has no block in joined section 2 — verify manually']);
+});
+
 test('a repeat group with no block at its position, or in chrome, warns instead of checking another block', () => {
   const found = checkUnits(SAME_NAME, [inst('hero', 0), inst('cards', 3)]);
   assert.deepEqual(lines(found, 'warn'), [
@@ -83,6 +126,24 @@ test('groups below 2 units and a schema without sections check nothing', () => {
   assert.deepEqual(checkUnits({ sections: [{ section: 'm', repeats: [rep(1)] }] }, [inst('x')]), []);
   assert.deepEqual(checkUnits(null, []), []);
   assert.deepEqual(checkUnits({}, []), []);
+});
+
+test('--h1 holds the page to the source\'s count: 0 or 2 pass when the source has them, 1 is the default', () => {
+  assert.equal(h1Check(1).pass, true);
+  assert.equal(h1Check(0).pass, false);
+  assert.equal(h1Check(0, 0).pass, true);
+  assert.equal(h1Check(2, 2).pass, true);
+  assert.equal(h1Check(1, 2).pass, false);
+});
+
+test('a block in a closed tab panel is skipped, not failed, by the non-empty render check', () => {
+  const [open, closed, empty] = renderChecks([
+    { name: 'cards', height: 300, kids: 4 },
+    { name: 'cards', height: 0, kids: 4, inClosedPanel: true },
+    { name: 'cards', height: 0, kids: 4 },
+  ]);
+  assert.deepEqual([open.pass, closed.pass, empty.pass], [true, true, false]);
+  assert.match(closed.detail, /closed tab panel/);
 });
 
 test('--help: exit 0 and the usage header, before any browser or file work', () => {

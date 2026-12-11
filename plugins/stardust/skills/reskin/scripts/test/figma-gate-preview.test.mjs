@@ -24,7 +24,7 @@ import { rampSpecs, runRamp } from '../figma-gate/ramp.mjs';
 import { localAttributes, previewTarget } from '../figma-gate/target.mjs';
 import { plainUrl } from '../deployed/fetch.mjs';
 import { rootTokens } from '../render/root-tokens.mjs';
-import { KEY, VERSION, makeProject } from './fixtures/figma-gate/setup.mjs';
+import { KEY, VERSION, makeProject, withServedFont } from './fixtures/figma-gate/setup.mjs';
 import { fixturePath, startPreviewServer } from './fixtures/deployed/servers.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -633,12 +633,12 @@ if (playwrightOk) {
 
   await check('CLI ramp --target preview waits for the decoration (decorated 4 s after parse): the type entries pass, ramp.json records regime preview and the roots', async () => {
     const page = customPreview('late', PLAIN, lateBadge);
-    await withPreview({ decorateDelayMs: 4000, pages: { '/ns/home': page } }, async (server) => {
+    await withPreview({ decorateDelayMs: 4000, pages: { '/ns/home': page }, decorateHtml: withServedFont }, async (server) => {
       const url = `${server.origin}/ns/home`;
       const p = previewProject('cli-ramp');
       const r = await run(stepArgs('ramp', p, url), { cwd: p.root });
       assert.equal(r.status, 0, r.all);
-      assert.match(r.stdout, /^ramp PASS (\d+)\/\1( \(\d+ unserved\))?$/m);
+      assert.match(r.stdout, /^ramp PASS (\d+)\/\1$/m);
       const j = stepFile(p, 'ramp.json');
       assert.deepEqual([j.regime, j.url, j.pass], ['preview', url, true]);
       const typed = j.results.filter((x) => x.slot !== null);
@@ -746,12 +746,12 @@ if (playwrightOk) {
   }
 
   await check('CLI all --target preview: every step runs on the deployed page; summary.json, its ledger fragment and every step file record regime preview', async () => {
-    await withPreview({}, async (server) => {
+    await withPreview({ decorateHtml: withServedFont }, async (server) => {
       const url = `${server.origin}/ns/home`;
       const p = previewProject('cli-all');
       const r = await run(stepArgs('all', p, url), { cwd: p.root });
       assert.equal(r.status, 0, r.all);
-      for (const pattern of [/^PASS join: 2 section\(s\)/m, /^geometry PASS 10\/10$/m, /^ramp PASS (\d+)\/\1( \(\d+ unserved\))?$/m, /^pixel advisory/m, /^register written: /m]) assert.match(r.stdout, pattern);
+      for (const pattern of [/^PASS join: 2 section\(s\)/m, /^geometry PASS 10\/10$/m, /^ramp PASS (\d+)\/\1$/m, /^pixel advisory/m, /^register written: /m]) assert.match(r.stdout, pattern);
       const s = stepFile(p, 'summary.json');
       assert.deepEqual([s.page, s.url, s.regime, s.ledgerFragment.regime], ['home', url, 'preview', 'preview']);
       assert.deepEqual(Object.entries(s.steps).map(([k, v]) => [k, v.verdict, v.exit]), [['join', 'PASS', 0], ['geometry', 'PASS', 0], ['ramp', 'PASS', 0], ['pixel', 'advisory', 0], ['register', 'written', 0]]);
@@ -763,7 +763,7 @@ if (playwrightOk) {
   });
 
   await check('CLI all --target preview beside a local run: the local run\'s files stay in figma/, the preview run\'s are written to figma-preview/', async () => {
-    await withPreview({}, async (server) => {
+    await withPreview({ decorateHtml: withServedFont }, async (server) => {
       const p = previewProject('cli-all-beside-local');
       const local = workDir(p.dir, p.slug, 'local');
       mkdirSync(local, { recursive: true });

@@ -18,6 +18,12 @@ const KIT = join(HERE, '..', 'figma-kit');
 export const KEY = 'KITKEY';
 export const VERSION = '100';
 
+export function withServedFont(html) {
+  const file = join(HERE, '../../../../../../../aem/project-management/fonts/SourceSans3-Regular.otf');
+  const font = readFileSync(file).toString('base64');
+  return html.replace('</style>', () => `@font-face { font-family: Inter; src: url("data:font/otf;base64,${font}"); font-weight: 100 900; }\n</style>`);
+}
+
 const place = (from, to) => {
   if (!existsSync(from)) return;
   mkdirSync(dirname(to), { recursive: true });

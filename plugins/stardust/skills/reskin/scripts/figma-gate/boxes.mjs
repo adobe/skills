@@ -4,18 +4,27 @@
 // <dir>/.work/reskin/gates/figma-boxes/<fileKey>/<version>.json, and every later question (any step,
 // any run) is answered from that file, even after nodes.json is gone. The cache file carries the
 // capture stamp (manifest capturedAt and frames, plus a schema number) and is dropped when it differs.
-// Box: { id, name, type, x, y, w, h, layout, text, fill, fillKind, children } with x and y relative
-// to the root's absoluteBoundingBox, rounded to 2 decimals; hidden subtrees are dropped.
+// Box: { id, name, type, x, y, w, h, sizeV, layout, text, fill, fillKind, children } with x and y relative
+// to the root's absoluteBoundingBox, rounded to 2 decimals; hidden subtrees are dropped. sizeV is the vertical sizing
+// (FIXED, HUG or FILL; null when the node says nothing): layoutSizingVertical, else the sizing of the auto-layout axis
+// that runs vertically (primaryAxisSizingMode of a VERTICAL frame, counterAxisSizingMode of a HORIZONTAL one).
 import { join } from 'node:path';
 import { cacheFor, readCurrent } from '../figma/cache.mjs';
 import { UsageError } from '../figma/errors.mjs';
 import { readJsonIf, writeJson } from '../figma/io.mjs';
 import { solidFill } from '../figma/normalize.mjs';
 
-const SCHEMA = 1;
+const SCHEMA = 2;
 const round = (n) => Math.round((n ?? 0) * 100) / 100 || 0;
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, '-');
 const absBox = (node) => node.absoluteBoundingBox || { x: 0, y: 0, width: 0, height: 0 };
+const AXIS = { FIXED: 'FIXED', AUTO: 'HUG' };
+
+function sizeVOf(node) {
+  if (node.layoutSizingVertical) return node.layoutSizingVertical;
+  const axis = { VERTICAL: node.primaryAxisSizingMode, HORIZONTAL: node.counterAxisSizingMode }[node.layoutMode];
+  return AXIS[axis] ?? null;
+}
 
 export function boxTree(node, origin = node.absoluteBoundingBox) {
   const abs = absBox(node);
@@ -31,6 +40,7 @@ export function boxTree(node, origin = node.absoluteBoundingBox) {
     y: round(abs.y - o.y),
     w: round(abs.width),
     h: round(abs.height),
+    sizeV: sizeVOf(node),
     layout: auto ? {
       mode: node.layoutMode,
       padding: [node.paddingTop, node.paddingRight, node.paddingBottom, node.paddingLeft].map((p) => p ?? 0),

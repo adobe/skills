@@ -102,7 +102,9 @@ experiment's single `fullwidth` div holding News *and* Events), split
 it into sub-slots in the brief (`s07-news`, `s07-events`) so each
 mapping decision is atomic. The split is a brief-level construct —
 the content model is not edited — and slot-coverage still asserts the
-parent slot's full text, so a split can't shed content.
+parent slot's full text, so a split can't shed content. A `split`
+slot renders only its first `media` part beside the image, its `flow`
+full width; a slot with two `media` parts is split into sub-slots.
 
 ## Content fit
 
@@ -114,14 +116,16 @@ composition variant that gives a place to most of the slot's parts;
 among equals, the one with fewest parts left empty. Name the parts
 compared in the row's rationale. Never write content to fill a frame
 part: list each empty part in the checks file's `absent` with why (the
-source has no subhead); it is not rendered (`gates.md`, Coverage
-floor). The layout may differ from the source's to fit the module.
+source has no subhead; the source has one card, the Figma row three); it is
+not rendered (`gates.md`, Coverage floor). Never remap a slot because it has
+fewer items than the module's Figma row. The layout may differ from the source's to fit the module.
 A slot takes `new-module` (the source's own block in donor tokens)
 only when no module holds its content. A kit component made for the
 slot's shape wins: a question-and-answer list maps to the kit's
 accordion, a data grid to its table, even when no archetype uses that
 module (`canon-from-reskin.mjs` renders its skeleton from this page,
-`handoff.md` step 3). Never remap a slot to clear a missing skeleton.
+`handoff.md` step 3). `stream-render --check` refuses a slot holding a
+source table on any module whose EDS block is not `table`. Never remap a slot to clear a missing skeleton.
 
 A slot's `behaviour` in the content model (a pinned tray, tabs, a
 scroll box) is kept in `mapping.json` (`behaviour`) or dropped with a
@@ -152,7 +156,10 @@ option in `mapping.json`. Never edit the renderer for one site:
 | `heading: display\|h2\|h3\|h4` | the frame sets the slot's title in a type role other than its tag's (a hero `h2` at display size, a CTA `h2` at h3). The h2 role also takes the accent label (`radii.label`). |
 | `inset: "<n>px\|rem\|%"` | the frame is padded from the viewport edge, not centred |
 | `split: "<track> <track>"` | a split's text column is not half the row (`531px 1fr`) |
-| `columns: <n>` | the card count per row differs from the default |
+| `columns: <n>` | the card count per row differs from the default; at least the capture's `row` |
+| `width: wide` | the capture's `measure` is over 600px |
+| `layout: "media-band overlay"` | the frame sets the text straight on the image under a scrim, with no panel box; required when the capture's image `backdrop` is `bare` |
+| `layout: "cards overlay"` | each card sets its text on its own image (several capture `backdrop` images in the slot) |
 
 Card titles always take the h3 role, whatever their tag.
 

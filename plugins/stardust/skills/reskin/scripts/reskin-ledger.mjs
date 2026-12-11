@@ -22,8 +22,17 @@
  *       records figma.* NOT-RUN. Blocking: figma join/geometry/ramp; deployed content/tokens/parity/
  *       sanity/inherited and its figma re-run. A figma fragment of "NOT CHECKED 0/0" (no checks: every
  *       section out-of-kit) records NOT-CHECKED, shown but not blocking. A deployed.sanity residual is never accepted (M2a D7).
- *       migrated: reads <dir>/reskin/gates/<slug>/migrated/*.md — the sibling gate on migrate's output —
- *       into pages[slug].migratedGates and handoff.<type>.siblings.<slug>.
+ *       migrated: reads <dir>/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe,page-sanity}.md
+ *       — the sibling gate on migrate's output — plus …/deployed/summary.json (its preview evidence) into
+ *       pages[slug].migratedGates and handoff.<type>.siblings.<slug>. No residual waives dom-equality,
+ *       slot-coverage or page sanity there. Each record is a round in migratedRounds: the first, a fix, or a
+ *       free confirm (PASS after PASS); unchanged report files replace the last round. A FAIL after
+ *       MIGRATED_FIX_ROUNDS (5) fix rounds, or a fix round whose failing reports are unchanged, sets
+ *       migratedStatus held (migratedHeld { reason }): the page stays unpublished, the owner's. A held page
+ *       records only a PASS (which makes it gated); a FAIL on it is refused. A record drops migratedPreview.
+ *       Preview evidence (applyPreview, written by deploy-batch on each Figma sibling's own upload): migratedPreview
+ *       { verdict, codeStamp, contentSha, url, detail, at } and a round on gate `preview` — a FAIL is a fix round
+ *       and leaves the page failing; the same failing checks again after a fix hold it.
  *   eyeball <slug> --verdict pass|fail [--note "…"]     the side-by-side donor judgment (Phase 5)
  *   step10 <slug> --eyeball <v> --cls <n> --header <v> [--note "…"] [--by <who>]
  *       deploy's Step 10 receipts on the preview (reference/deployed-leg.md § The ledger) → gates.step10
@@ -34,8 +43,10 @@
  *       (--by hands-off|autopilot|agent, or no --by in a handsOff run) passing the header (pass or n/a) is
  *       refused unless the page's gates.deployed shows the chrome PASS.
  *   residual <slug> --gate <g> --cause <c> --verdict accepted|needs-owner|blocked|fallback [--note "…"] [--by <who>]
- *       accepted on an owner-only gate (AGENT_NEVER_ACCEPTS, or chrome/header/footer) needs --by user.
- *       fallback: a hands-off run's figma.ramp, figma.page, exact or step10 (after step10 ran twice), --note required.
+ *       accepted on an owner-only gate (AGENT_NEVER_ACCEPTS, or chrome/header/footer) needs --by user. A
+ *       hands-off run records it needs-owner and does not wait: it ends incomplete, and rollout's done-check
+ *       lists it (exports openResiduals, waitingOnly, waitingReason, leftForOwner).
+ *       fallback: a hands-off run's exact or step10 (after step10 ran twice), --note required; never a Figma gate.
  *   flag <slug> --note "<text>"                          appends to pages[slug].flags (deduped)
  *   delivery --scope full-site|archetypes-only|subset [--pages a,b] --requested-by user|runner --reason "<why>"
  *       → ledger.delivery { scope, pages?, requestedBy, reason, at } (default scope full-site; pages for subset
@@ -43,11 +54,11 @@
  *       imposed it (a page cap), reason names the setting.
  *   show [<slug>]
  *
- * Exit 0 ok, 1 refused (missing page, report or prototype), 2 usage.
+ * Exit 0 ok, 1 refused (missing page, report or prototype; a FAIL on a held page), 2 usage, 3 the page is now held.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -57,6 +68,8 @@ Writes stardust/reskin/ledger.json from evidence (gate reports, the mobile-adapt
 human judgments. reskin-preflight and migrate read it.
 
   record <slug> [--stage prototype|migrated]   gate verdicts → pages[slug], handoff.<type>
+      migrated: the sibling gate (content gates + page-sanity.md, no waivers, preview evidence if any);
+      held after 5 fix rounds still failing, or a fix round that changed nothing (exit 3)
   eyeball <slug> --verdict pass|fail [--note "…"]
   step10 <slug> --eyeball pass|fail --cls <n> --header pass|fail|"n/a: <why>" [--note "…"] [--by <who>]
       deploy's Step 10 receipts → gates.step10 (CLS < 0.1 passes; any value may be "unresolved: <why>",
@@ -64,9 +77,10 @@ human judgments. reskin-preflight and migrate read it.
       An agent passing the header (pass or n/a) needs gates.deployed to show the chrome PASS; a header
       other than pass adds a needs-owner residual on step10.
   residual <slug> --gate <g> --cause <c> --verdict accepted|needs-owner|blocked|fallback [--note "…"] [--by <who>]
-      figma.join|geometry|ramp|page, exact, step10 and chrome/header/footer gates are the owner's: an agent
+      figma.join|geometry|ramp, exact, step10 and chrome/header/footer gates are the owner's: an agent
       records --verdict needs-owner; only --by user accepts. deployed.sanity is never accepted.
-      fallback (hands-off runs only; figma.ramp, figma.page, exact or step10; --note says what was used; step10 after a
+      A hands-off run does not wait for the owner: it ends incomplete and done-check lists what is left.
+      fallback (hands-off runs only; exact or step10; --note says what was used; step10 after a
       second step10 run) covers the gate and is listed in the handoff.
   flag <slug> --note "<text>"                  appends to pages[slug].flags (identical text once)
   delivery --scope full-site|archetypes-only|subset [--pages a,b] --requested-by user|runner --reason "<why>"
@@ -74,7 +88,7 @@ human judgments. reskin-preflight and migrate read it.
       user's words, or the runner setting that capped it (runner = imposed by the hosting runner, not the user)
   show [<slug>]
 
-Exit 0 ok, 1 refused, 2 usage.`;
+Exit 0 ok, 1 refused, 2 usage, 3 held.`;
 
 export const GATE_FILES = {
   'reskin-dom-equality': ['dom-equality.md', '-content-gate.md'],
@@ -85,6 +99,10 @@ export const GATE_FILES = {
 // approving; the tier record lists them so nobody reads `approved` as "the full prototype stack passed".
 export const WAIVED = ['critique', 'audit', 'anti-template', 'content-sourcing', 'motion-validation'];
 const VERDICTS = ['accepted', 'needs-owner', 'blocked', 'fallback'];
+// The sibling gate on migrate's output (record --stage migrated): page sanity is required with the content gates.
+export const MIGRATED_GATE_FILES = { ...GATE_FILES, 'sanity.page': ['page-sanity.md'] };
+// Fix rounds a migrated page gets after its first record before it is held (stays unpublished, the owner's).
+export const MIGRATED_FIX_ROUNDS = 5;
 
 // M2 evidence. M2b (figma-gate all) and M2a (deployed-gate all) each write
 // <dir>/.work/reskin/gates/<slug>/{figma,deployed}/summary.json with a ledgerFragment that lands in
@@ -92,14 +110,10 @@ const VERDICTS = ['accepted', 'needs-owner', 'blocked', 'fallback'];
 // 'n/a: …' | 'not run: …' | 'CRASH: …'. Blocking families: figma B0 join, B1 geometry, B3 ramp (B2 pixel
 // is advisory, B4 register informational); deployed A1 content … A5 inherited, plus its figma re-run.
 export const M2_FAMILIES = { figma: ['join', 'geometry', 'ramp'], deployed: ['content', 'tokens', 'parity', 'sanity', 'inherited'] };
-// Blocking families a fragment carries only when they ran: figma's page match, present when the project binds page
-// types to Figma templates (reskin/template-binding.json). An older fragment without the key is not NOT-RUN.
-export const M2_OPTIONAL = { figma: ['page'] };
-const familiesOf = (g, v) => [...M2_FAMILIES[g], ...(M2_OPTIONAL[g] || []).filter((f) => v && typeof v === 'object' && f in v)];
 // A residual that may never be accepted (M2a D7: a deployed hard-sanity failure is fixed, not waived).
 export const NEVER_ACCEPTED = ['deployed.sanity'];
 // Blocking failures only the owner accepts (residual --by user): never the agent that produced them.
-export const AGENT_NEVER_ACCEPTS = ['figma.join', 'figma.geometry', 'figma.ramp', 'figma.page', 'sanity.page', 'exact', 'step10'];
+export const AGENT_NEVER_ACCEPTS = ['figma.join', 'figma.geometry', 'figma.ramp', 'sanity.page', 'exact', 'step10'];
 export const CHROME_GATE = /chrome|header|footer/i;
 export const ownerOnly = (gate) => {
   const g = String(gate || ''); const base = g.replace(/^deployed\./, '');
@@ -107,18 +121,14 @@ export const ownerOnly = (gate) => {
 };
 // An agent's say-so: --by hands-off|autopilot|agent (anything but user), or no --by in a handsOff run.
 export const agentBy = (by, state) => (by ? String(by).toLowerCase() !== 'user' : state?.handsOff === true);
-// What a hands-off run uses when an owner-only failure is not one section's to remap (gates.md § Fallback ladder):
-// the source's value for a figma.ramp token, the section approach where the page cannot match its Figma template or
-// no template fits its type (figma.page), the source's text for an exact check, a finish after a second step10. A
-// fitting module that still misses its geometry (figma.geometry) has no fallback: the page is held for its owner.
-// residual --verdict fallback, hands-off only, --note naming what was used; it covers its gate and the handoff lists it.
-export const fallbackGate = (gate) => { const g = String(gate || '').replace(/^deployed\./, ''); return ['figma.ramp', 'figma.page', 'step10'].includes(g) || /(^|\.)exact(\.|$)/.test(g); };
+const strictGate = (gate) => /^(?:deployed\.)?figma\./.test(gate) || NEVER_ACCEPTED.includes(gate);
+export const fallbackGate = (gate) => gate === 'step10' || gate === 'deployed.step10' || /(^|\.)exact(\.|$)/.test(gate ?? '');
 export function fragmentVerdict(v) {
   const s = typeof v === 'string' ? v : v?.verdict;
   if (s == null) return 'NOT-RUN';
   if (/^(PASS|ADVISORY|n\/a)/i.test(s)) return 'PASS';
   if (/^NOT CHECKED/i.test(s)) return 'NOT-CHECKED';
-  if (/^(FAIL|needs-review)/i.test(s)) return 'FAIL';
+  if (/^FAIL/i.test(s)) return 'FAIL';
   if (/^(not run|CRASH|ERROR|CHALLENGE)/i.test(s)) return 'NOT-RUN';
   return 'UNKNOWN';
 }
@@ -169,15 +179,15 @@ export function gateVerdicts(gates = {}) {
   const out = [];
   for (const [g, v] of Object.entries(gates || {})) {
     if (M2_FAMILIES[g]) {
-      for (const f of familiesOf(g, v)) out.push({ gate: `${g}.${f}`, verdict: fragmentVerdict(v?.[f]), detail: v?.missing || (typeof v?.[f] === 'string' ? v[f] : undefined) });
-      if (g === 'deployed' && v?.figma) for (const f of familiesOf('figma', v.figma)) out.push({ gate: `deployed.figma.${f}`, verdict: fragmentVerdict(v.figma[f]), detail: typeof v.figma[f] === 'string' ? v.figma[f] : undefined });
-    } else if (g === 'step10' && v && typeof v === 'object') out.push({ gate: g, verdict: v.verdict ?? step10Verdict(v), detail: step10Detail(v) });
-    else if (typeof v === 'string') out.push({ gate: g, verdict: fragmentVerdict(v), detail: v });
-    else out.push({ gate: g, verdict: v?.verdict ?? 'UNKNOWN', detail: v?.detail });
+      for (const f of M2_FAMILIES[g]) out.push({ gate: `${g}.${f}`, verdict: fragmentVerdict(v?.[f]), detail: v?.missing || (typeof v?.[f] === 'string' ? v[f] : undefined), raw: v?.[f] });
+      if (g === 'deployed' && v?.figma) for (const f of M2_FAMILIES.figma) out.push({ gate: `deployed.figma.${f}`, verdict: fragmentVerdict(v.figma[f]), detail: typeof v.figma[f] === 'string' ? v.figma[f] : undefined, raw: v.figma[f] });
+    } else if (g === 'step10' && v && typeof v === 'object') { const verdict = v.verdict ?? step10Verdict(v); out.push({ gate: g, verdict, detail: step10Detail(v), raw: verdict }); }
+    else if (typeof v === 'string') out.push({ gate: g, verdict: fragmentVerdict(v), detail: v, raw: v });
+    else out.push({ gate: g, verdict: v?.verdict ?? 'UNKNOWN', detail: v?.detail, raw: v });
   }
   return out;
 }
-// A residual names its family by gate or, as M2b's SKILL writes them, by class (figma.join|geometry|ramp|page,
+// A residual names its family by gate or, as M2b's SKILL writes them, by class (figma.join|geometry|ramp,
 // M2a's deployed.*); one on a figma family also covers the same family in the deployed re-run.
 export const residualCovers = (r, gate) => {
   const keys = [r.gate, r.class].filter(Boolean);
@@ -213,13 +223,57 @@ export function mobileStatic(html) {
 
 // An accepted residual covers a gate, never a NEVER_ACCEPTED one, and an owner-only one only when the user
 // accepted it (by "user"; a residual without by fails closed).
-export const residualAccepted = (residuals, g) => !NEVER_ACCEPTED.includes(g)
+export const residualAccepted = (residuals, g) => !strictGate(g)
   && (residuals || []).some((r) => residualCovers(r, g) && ((r.verdict === 'accepted' && (!ownerOnly(g) || r.by === 'user')) || (r.verdict === 'fallback' && fallbackGate(g))));
 // NOT-CHECKED (figma-gate over no checks: every section out-of-kit) is reported, never blocking: nothing failed.
 export const passing = (verdict) => verdict === 'PASS' || verdict === 'NOT-CHECKED';
+// A needs-owner or blocked residual is retired once the recorded evidence of every gate it covers is a literal PASS:
+// the failure it waited on is gone, so there is nothing left for the owner to decide. n/a, ADVISORY, NOT CHECKED or
+// "PASS (n/a: …)" measured nothing, so the owner still decides. A residual on a gate with no recorded verdict stays open.
+const literalPass = (raw) => { const s = String(typeof raw === 'string' ? raw : raw?.verdict ?? ''); return /^PASS\b/i.test(s) && !/n\/a|ADVISORY|NOT CHECKED/i.test(s); };
+export const residualRetired = (gates, r) => {
+  if (!['needs-owner', 'blocked'].includes(r?.verdict)) return false;
+  const covered = gateVerdicts(gates).filter((v) => residualCovers(r, v.gate));
+  return covered.length > 0 && covered.every((v) => v.verdict === 'PASS' && literalPass(v.raw));
+};
 // The gates neither passing nor covered by an accepted residual.
 export const openGates = (gates, residuals = []) => gateVerdicts(gates).filter(({ gate, verdict }) => !passing(verdict) && !residualAccepted(residuals, gate));
 export const gatesOk = (gates, residuals = []) => openGates(gates, residuals).length === 0;
+
+// Hands-off run end (handoff.md § Run end): a hands-off run stops waiting for the owner, never decides for them.
+// These list what is left: a needs-owner or blocked residual its gates have not retired, a held page, and a page
+// behind an archetype that fails only on gates waiting for the owner. A failure with no such residual is the agent's work.
+export const WAITING = ['needs-owner', 'blocked'];
+export const openResiduals = (entry) => (entry?.residuals || []).filter((r) => WAITING.includes(r?.verdict) && !residualRetired(entry.gates || {}, r));
+// Gates fail, and every failing one is covered by a needs-owner or blocked residual.
+export const waitingOnly = (gates, residuals = []) => {
+  const open = openGates(gates, residuals);
+  return open.length > 0 && open.every(({ gate }) => residuals.some((r) => WAITING.includes(r?.verdict) && residualCovers(r, gate)));
+};
+const openList = (e) => openGates(e.gates, e.residuals || []).map((g) => `${g.gate} ${g.verdict}`).join(', ');
+// Why an unpublished page waits for the owner, or null. Its type's archetype is handoff.<type>.archetype, else (no
+// approved one: an agent approval was refused) any recorded page of the type that waits.
+export function waitingReason(ledger, state, slug) {
+  const entry = ledger?.pages?.[slug];
+  if (entry?.migratedStatus === 'held') return `held: ${entry.migratedHeld?.reason || 'out of fix rounds'}`;
+  const type = (state?.pages || []).find((p) => p.slug === slug)?.type;
+  const arch = type && ledger?.handoff?.[type]?.archetype;
+  const candidates = arch ? [arch] : [slug, ...(type ? (state.pages || []).filter((p) => p.type === type && p.slug !== slug).map((p) => p.slug) : [])];
+  for (const a of candidates) {
+    const e = ledger?.pages?.[a];
+    if (e?.gates && waitingOnly(e.gates, e.residuals || [])) return `${a === slug ? '' : `archetype ${a} of type ${type} `}waits for the owner: ${openList(e)}`;
+  }
+  return null;
+}
+// Every open residual ({ slug, item: gate, reason }) and held page ({ slug, item: 'held', reason }) in the ledger.
+export function leftForOwner(ledger) {
+  const out = [];
+  for (const [slug, e] of Object.entries(ledger?.pages || {})) {
+    for (const r of openResiduals(e)) out.push({ slug, item: r.gate || r.class, reason: `${r.verdict}: ${r.cause || r.note || 'no cause recorded'}` });
+    if (e?.migratedStatus === 'held') out.push({ slug, item: 'held', reason: e.migratedHeld?.reason || 'out of fix rounds' });
+  }
+  return out;
+}
 
 // Pure: the ledger with deploy's Step 10 receipts for one page in pages[slug].gates.step10. An unresolved
 // check, or a header other than pass, adds (or refreshes) a needs-owner residual on step10 (source "step10");
@@ -243,6 +297,60 @@ export function applyStep10(ledger, { slug, eyeball, cls, header, note = null, b
 
 // Pure: the ledger after recording one stage for one page. reports: { gate: { verdict, report } };
 // mobile: { static: {pass, issues}, runtime: {pass, detail} | null }.
+// No residual waives a content gate or page sanity on migrate's output: the page is fixed, or held.
+// A migrated record is a round: the first, a fix (anything after a FAIL, or a FAIL after a PASS) or a free confirm
+// (PASS after PASS). Reports with the same stamp (the files unchanged) replace the last round. A FAIL is held when the
+// fix round left the failing reports unchanged (sig: the reports without their Generated line) or after
+// MIGRATED_FIX_ROUNDS fix rounds; held stays until a PASS.
+function recordMigrated(entry, gates, at) {
+  const failing = openGates(gates).map((v) => v.gate);
+  const verdict = failing.length ? 'FAIL' : 'PASS';
+  const part = (g) => { const v = gates[g] ?? gates[g.split('.')[0]]; return v?.sig ?? JSON.stringify(v ?? null); };
+  const stamp = sha(Object.keys(gates).sort().map((g) => `${g}=${gates[g]?.stamp ?? JSON.stringify(gates[g])}`).join('\n'));
+  const sig = sha(failing.map((g) => `${g}=${part(g)}`).join('\n'));
+  const rounds = [...(entry.migratedRounds || [])];
+  if (rounds.at(-1)?.stamp === stamp) rounds.pop();
+  const prev = rounds.at(-1);
+  const kind = !prev ? 'first' : verdict === 'PASS' && prev.verdict === 'PASS' ? 'confirm' : 'fix';
+  rounds.push({ at, verdict, kind, failing, sig, stamp });
+  const fixes = rounds.filter((r) => r.kind === 'fix').length;
+  let held = null;
+  if (verdict === 'FAIL') {
+    if (entry.migratedStatus === 'held') held = entry.migratedHeld || { reason: 'held', at };
+    else if (kind === 'fix' && prev.verdict === 'FAIL' && prev.sig === sig) held = { reason: `fix round ${fixes} left the failures unchanged: ${failing.join(', ')}`, at };
+    else if (fixes >= MIGRATED_FIX_ROUNDS) held = { reason: `${fixes} fix rounds and still failing: ${failing.join(', ')}`, at };
+  }
+  entry.migratedGates = gates; entry.migratedRounds = rounds;
+  entry.migratedStatus = verdict === 'PASS' ? 'gated' : held ? 'held' : 'failing';
+  if (held) entry.migratedHeld = held; else delete entry.migratedHeld;
+}
+// Pure: deploy-batch's sanity on the sibling's own preview (its upload, before live) → pages[slug].migratedPreview
+// { verdict, codeStamp, contentSha, url, detail, at } and a migrated round on gate `preview`. A FAIL is a fix round
+// toward MIGRATED_FIX_ROUNDS and leaves the page failing; a FAIL with the same findings (sig) as the last preview
+// failure, after the content or code changed, holds it. The same upload measured again replaces its round. A later
+// record --stage migrated drops the evidence: it was for the old revision. sig: the failing rows, stable across runs.
+export function applyPreview(ledger, { state, slug, verdict, sig = '', detail = null, codeStamp, contentSha, url = null, at }) {
+  if (!['PASS', 'FAIL'].includes(verdict)) throw new Error(`${slug}: preview verdict must be PASS or FAIL, got ${verdict}`);
+  if (!codeStamp || !contentSha) throw new Error(`${slug}: preview evidence needs the code stamp and the uploaded content's hash`);
+  const L = structuredClone(ledger || {}); L.pages ||= {}; L.handoff ||= {};
+  const entry = { ...(L.pages[slug] || {}) };
+  if (!entry.migratedGates) throw new Error(`${slug}: no sibling gate recorded (reskin-ledger.mjs record ${slug} --stage migrated)`);
+  const pass = verdict === 'PASS';
+  const stamp = sha(`${codeStamp}\n${contentSha}\n${verdict}\n${sig}`);
+  const local = Object.fromEntries(Object.entries(entry.migratedGates).filter(([g]) => g !== 'preview'));
+  recordMigrated(entry, { ...local, preview: { verdict, ...(pass ? {} : { detail: detail || 'preview sanity failed' }), sig: sha(sig), stamp } }, at);
+  const last = entry.migratedRounds.at(-1);
+  const earlier = entry.migratedRounds.slice(0, -1).findLast((r) => r.failing?.includes('preview'));
+  if (!pass && entry.migratedStatus === 'failing' && earlier?.sig === last.sig) {
+    entry.migratedStatus = 'held';
+    entry.migratedHeld = { reason: `preview sanity unchanged after a fix: ${detail || 'same failing checks'}`, at };
+  }
+  entry.migratedPreview = { verdict, codeStamp, contentSha, url, detail: pass ? null : detail, at };
+  entry.recordedAt = at; L.pages[slug] = entry;
+  const type = state?.pages?.find((p) => p.slug === slug)?.type;
+  if (type && L.handoff[type]?.siblings?.[slug]) L.handoff[type] = { ...L.handoff[type], siblings: { ...L.handoff[type].siblings, [slug]: { ...L.handoff[type].siblings[slug], gate: entry.migratedStatus } } };
+  return L;
+}
 export function applyRecord(ledger, { state, slug, stage = 'prototype', reports, mobile, prototypeSha, at, m2 = {} }) {
   const L = structuredClone(ledger || {}); L.pages ||= {}; L.handoff ||= {};
   const page = state.pages.find((p) => p.slug === slug);
@@ -262,9 +370,14 @@ export function applyRecord(ledger, { state, slug, stage = 'prototype', reports,
     // Step 10's receipts are entered with `step10`, never read from a report: a re-record keeps them.
     if (entry.gates?.step10) gates.step10 = entry.gates.step10;
   }
-  const ok = gatesOk(gates, entry.residuals);
-  if (stage === 'migrated') { entry.migratedGates = gates; entry.migratedStatus = ok ? 'gated' : 'failing'; } else {
-    entry.gates = gates; entry.status = ok ? 'gated' : 'failing'; entry.prototypeSha = prototypeSha; entry.prototypePath = page.prototypePath || null;
+  if (stage === 'migrated') {
+    for (const g of Object.keys(MIGRATED_GATE_FILES)) gates[g] ||= { verdict: 'NOT-RUN', detail: `${MIGRATED_GATE_FILES[g][0]} missing` };
+    const dep = m2.deployed ?? entry.migratedGates?.deployed;
+    if (dep) gates.deployed = dep;
+    recordMigrated(entry, gates, at);
+    delete entry.migratedPreview;
+  } else {
+    entry.gates = gates; entry.status = gatesOk(gates, entry.residuals) ? 'gated' : 'failing'; entry.prototypeSha = prototypeSha; entry.prototypePath = page.prototypePath || null;
   }
   entry.recordedAt = at; L.pages[slug] = entry;
   if (page.type && ['approved', 'migrated'].includes(page.status)) {
@@ -295,14 +408,40 @@ function parse(argv) {
 }
 const readJson = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : undefined);
 function save(f, v) { mkdirSync(dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; writeFileSync(t, `${JSON.stringify(v, null, 2)}\n`); renameSync(t, f); }
+// The ledger's writers (this CLI, deploy-batch's preview evidence) read, change and write it under `<ledger>.lock`, the
+// deploy scripts' lock (deploy/file-lock.mjs): mkdir is atomic, a lock older than 60 s is reclaimed, the wait is bounded.
+export function lockLedger(f, { timeoutMs = 30000, staleMs = 60000 } = {}) {
+  const lock = `${f}.lock`; mkdirSync(dirname(lock), { recursive: true });
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try { mkdirSync(lock); writeFileSync(join(lock, 'owner'), `${process.pid} ${new Date().toISOString()}\n`); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      let st = null; try { st = statSync(lock); } catch { continue; }
+      if (Date.now() - st.mtimeMs > staleMs) { rmSync(lock, { recursive: true, force: true }); continue; }
+      if (Date.now() > deadline) throw new Error(`lock ${lock} held for over ${timeoutMs} ms — remove it when no stardust process runs`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  let done = false;
+  const release = () => { if (!done) { done = true; process.off('exit', release); rmSync(lock, { recursive: true, force: true }); } };
+  process.once('exit', release);
+  return release;
+}
+// One locked read-change-write: change(ledger) returns the next ledger. Throws (nothing written) on an unreadable ledger.
+export function updateLedger(f, change, lock = {}) {
+  const release = lockLedger(f, lock);
+  try { const next = change(readJson(f) || {}); save(f, next); return next; } finally { release(); }
+}
 
 function findReports(dir, slug, stage) {
   const out = {}; const missing = [];
   if (stage === 'migrated') {
     const d = join(dir, 'reskin', 'gates', slug, 'migrated');
-    for (const [g, [file]] of Object.entries(GATE_FILES)) {
+    for (const [g, [file]] of Object.entries(MIGRATED_GATE_FILES)) {
       const f = join(d, file);
-      if (existsSync(f)) out[g] = { verdict: overall(readFileSync(f, 'utf8')) || 'UNKNOWN', report: f }; else missing.push(f);
+      if (!existsSync(f)) { missing.push(f); continue; }
+      const text = readFileSync(f, 'utf8');
+      out[g] = { verdict: overall(text) || 'UNKNOWN', report: f, sig: sha(text.replace(/^- Generated:.*$/m, '')), stamp: sha(text) };
     }
     return { out, missing };
   }
@@ -314,6 +453,13 @@ function findReports(dir, slug, stage) {
 }
 
 export function main(argv) {
+  let o; try { o = parse(argv); } catch { return run(argv); }
+  if (o.help || !o.pos[0] || o.pos[0] === 'show' || !existsSync(o.dir)) return run(argv);
+  let release; try { release = lockLedger(join(o.dir, 'reskin', 'ledger.json')); } catch (e) { console.error(`reskin-ledger: ${e.message}; nothing written`); return 1; }
+  try { return run(argv); } finally { release(); }
+}
+
+function run(argv) {
   let o; try { o = parse(argv); } catch (e) { console.error(`reskin-ledger: ${e.message}\n\n${HELP}`); return 2; }
   if (o.help) { console.log(HELP); return 0; }
   const [cmd, slug] = o.pos;
@@ -369,13 +515,13 @@ export function main(argv) {
   }
   if (cmd === 'residual') {
     if (!o.gate || !o.cause || !VERDICTS.includes(o.verdict)) { console.error(`reskin-ledger: residual needs --gate, --cause and --verdict ${VERDICTS.join('|')}`); return 2; }
-    if (o.verdict === 'accepted' && NEVER_ACCEPTED.includes(o.gate)) { console.error(`reskin-ledger: a ${o.gate} residual cannot be accepted (hard sanity): fix the page and re-run deployed-gate`); return 1; }
+    if (o.verdict === 'accepted' && strictGate(o.gate)) { console.error(`reskin-ledger: a ${o.gate} residual cannot be accepted: fix the page and re-run its gate`); return 1; }
     if (o.verdict === 'accepted' && ownerOnly(o.gate) && o.by !== 'user') {
-      console.error(`reskin-ledger: a ${o.gate} residual is the owner's to accept, not the agent's: record it with --verdict needs-owner; only --by user accepts it`); return 1;
+      console.error(`reskin-ledger: a ${o.gate} residual is the owner's to accept, not the agent's: record it with --verdict needs-owner; only --by user accepts it${state.handsOff ? '; a hands-off run does not wait for it: the run carries on and ends incomplete, and done-check lists it' : ''}`); return 1;
     }
     if (o.verdict === 'fallback') {
       const why = !state.handsOff ? 'a fallback is for a hands-off run (state.json handsOff: true); record --verdict needs-owner'
-        : !fallbackGate(o.gate) ? `${o.gate} takes no fallback (figma.ramp, figma.page, exact or step10 only; a section's figma.join, figma.geometry or chrome failure is remapped or held, gates.md § Fallback ladder)`
+        : !fallbackGate(o.gate) ? `${o.gate} takes no fallback (exact or step10 only; see gates.md § Fallback ladder)`
           : !o.note?.trim() ? 'a fallback needs --note "<what was used instead>"'
             : o.gate.replace(/^deployed\./, '') === 'step10' && !(Number(ledger.pages[slug]?.gates?.step10?.attempts) >= 2) ? 'a step10 fallback needs step10 run twice (re-run it once first)'
               : null;
@@ -404,18 +550,24 @@ export function main(argv) {
     mobile = { static: mobileStatic(html), runtime };
   }
   const m2 = {};
+  const ev = (kind) => { const f = join(o.dir, '.work', 'reskin', 'gates', slug, kind, 'summary.json'); try { return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')).ledgerFragment || null : null; } catch { return null; } };
   if (stage === 'prototype') {
-    const ev = (kind) => { const f = join(o.dir, '.work', 'reskin', 'gates', slug, kind, 'summary.json'); try { return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')).ledgerFragment || null : null; } catch { return null; } };
     const fig = ev('figma'); const dep = ev('deployed');
     if (fig && fig.regime !== 'preview') m2.figma = fig;
     if (dep) m2.deployed = dep;
     m2.figmaRequired = existsSync(join(o.dir, 'reskin', 'curation-rules.json')) && existsSync(join(o.dir, 'scripts', 'reskin', 'figma-gate.mjs'));
-  }
+  } else { const dep = ev('deployed'); if (dep) m2.deployed = dep; }
+  const before = ledger.pages[slug]?.migratedStatus;
   const next = applyRecord(ledger, { state, slug, stage, reports, mobile, prototypeSha, at, m2 });
-  save(ledgerFile, next);
   const e = next.pages[slug]; const g = stage === 'migrated' ? e.migratedGates : e.gates;
+  if (stage === 'migrated' && before === 'held' && e.migratedStatus !== 'gated') {
+    console.error(`reskin-ledger: ${slug} is held (${e.migratedHeld?.reason}); it stays unpublished and the owner's. Only a PASS on every sibling gate is recorded; nothing written.`);
+    return 1;
+  }
+  save(ledgerFile, next);
   for (const v of gateVerdicts(g)) console.log(`  ${v.verdict.padEnd(8)} ${v.gate}${v.detail ? ` — ${v.detail}` : ''}`);
   console.log(`${slug} (${stage}): ${stage === 'migrated' ? e.migratedStatus : e.status}${page.type && next.handoff[page.type]?.archetype === slug ? ` — archetype of ${page.type}` : ''}`);
+  if (stage === 'migrated' && e.migratedStatus === 'held') { console.log(`${slug} held: ${e.migratedHeld.reason}. It is not published; stop fixing it and report it to the owner.`); return 3; }
   return 0;
 }
 
