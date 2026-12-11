@@ -22,7 +22,8 @@ nor its credentials establish Adobe authorization.
 
 ## Version 1 response
 
-Example synthetic response:
+Synthetic response returned by the reference companion over MCP stdio from a
+live HydraDB v0.5.0 graph (snapshot identifier shortened to a placeholder):
 
 ```json
 {
@@ -51,9 +52,31 @@ Example synthetic response:
           "language": null
         }
       ]
+    },
+    {
+      "resource_uri": "urn:example:flow",
+      "distance": 2,
+      "evidence": [
+        {
+          "s": "urn:example:dataset",
+          "p": "https://sandbox/dev/xdm/implements",
+          "o": "urn:example:schema",
+          "kind": "uri",
+          "datatype": null,
+          "language": null
+        },
+        {
+          "s": "urn:example:flow",
+          "p": "https://sandbox/dev/flows/loads",
+          "o": "urn:example:dataset",
+          "kind": "uri",
+          "datatype": null,
+          "language": null
+        }
+      ]
     }
   ],
-  "interpretation": "Potential dependencies, not predicted failures."
+  "interpretation": "Potential dependencies in the selected projection, not predicted failures."
 }
 ```
 
