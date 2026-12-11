@@ -13,6 +13,8 @@ import {
 import { FILE_EXTENSION_PATTERN, normalizeIsoDate } from './value-patterns.mjs';
 
 const SECTIONING_AND_MAIN_TAGS = new Set(['main', 'article', 'section', 'aside', 'nav']);
+const CARD_CANDIDATE_TAGS = new Set(['li', 'article', 'div', 'section']);
+const WRAPPER_CANDIDATE_TAGS = new Set(['section', 'div']);
 const ALWAYS_EXCLUDED_LANDMARK_TAGS = new Set(['nav', 'aside']);
 const EXCLUDED_LANDMARK_ROLES = new Set([
   'banner', 'navigation', 'contentinfo', 'complementary', 'dialog', 'alertdialog',
@@ -649,7 +651,7 @@ export class SlotExtractor {
 const defaultSlotExtractor = new SlotExtractor();
 
 function isStructuredCardItem(element) {
-  if (!['li', 'article', 'div', 'section'].includes(element.tag)) {
+  if (!CARD_CANDIDATE_TAGS.has(element.tag)) {
     return false;
   }
   const hasHeading = findFirst(element, (node) => /^h[1-6]$/.test(node.tag)) !== undefined;
@@ -661,46 +663,99 @@ function isStructuredCardItem(element) {
   return signalCount >= 2;
 }
 
-function findRepeatedSiblingContainers(root) {
-  const containers = [];
-  const walk = (node, insideProseOrArticle) => {
-    if (node.type !== 'element' || isExcludedElement(node)) {
-      return;
-    }
-    if (defaultProseAndTagDetector.detectTagList(node) !== undefined) {
-      return;
-    }
+function getPrimaryHeadingTag(element) {
+  const heading = findFirst(element, (node) => /^h[1-6]$/.test(node.tag));
+  return heading?.tag;
+}
 
-    const nextInsideProse = node.tag === 'section'
-      ? false
-      : (insideProseOrArticle || node.tag === 'article' || defaultProseAndTagDetector.isCohesiveProseContainer(node));
+function isBareSectionPageBand(tag, meaningfulClasses, items) {
+  if (tag !== 'section' || meaningfulClasses.length > 0) {
+    return false;
+  }
+  const nonEmptyIds = items
+    .map((item) => (getAttr(item, 'id') || '').trim())
+    .filter(Boolean);
+  const distinctIdCount = new Set(nonEmptyIds).size;
+  if (distinctIdCount >= 2 || (nonEmptyIds.length > 0 && distinctIdCount === nonEmptyIds.length)) {
+    return true;
+  }
+  const headingTags = new Set(items.map((item) => getPrimaryHeadingTag(item)).filter(Boolean));
+  return headingTags.has('h1') && headingTags.size > 1;
+}
 
-    const elementChildren = node.children.filter((child) => child.type === 'element' && !isExcludedElement(child));
-    if (!nextInsideProse && elementChildren.length >= 2) {
-      const groups = new Map();
-      for (const child of elementChildren) {
-        if (!isStructuredCardItem(child)) {
-          continue;
-        }
-        const meaningful = filterMeaningfulClasses(getClasses(child));
-        const childSignature = `${child.tag}.${meaningful.join('.')}`;
-        const list = groups.get(childSignature) || [];
-        list.push(child);
-        groups.set(childSignature, list);
-      }
-      for (const list of groups.values()) {
-        if (list.length >= 2) {
-          containers.push({ parent: node, items: list });
-          return;
-        }
-      }
-    }
+function isWrapperContainerGroup(tag, items, childContainersByNode) {
+  if (!WRAPPER_CANDIDATE_TAGS.has(tag)) {
+    return false;
+  }
+  return items.some((item) => (childContainersByNode.get(item) || []).length > 0);
+}
+
+function collectRepeatedContainers(node, insideProseOrArticle) {
+  if (node.type !== 'element' || isExcludedElement(node)) {
+    return [];
+  }
+  if (defaultProseAndTagDetector.detectTagList(node) !== undefined) {
+    return [];
+  }
+
+  const nextInsideProse = node.tag === 'section'
+    ? false
+    : (insideProseOrArticle || node.tag === 'article' || defaultProseAndTagDetector.isCohesiveProseContainer(node));
+
+  const elementChildren = node.children.filter((child) => child.type === 'element' && !isExcludedElement(child));
+  const childContainersByNode = new Map();
+  for (const child of elementChildren) {
+    childContainersByNode.set(child, collectRepeatedContainers(child, nextInsideProse));
+  }
+
+  const matchedContainers = [];
+  const matchedItems = new Set();
+
+  if (!nextInsideProse && elementChildren.length >= 2) {
+    const groups = new Map();
     for (const child of elementChildren) {
-      walk(child, nextInsideProse);
+      if (!isStructuredCardItem(child)) {
+        continue;
+      }
+      const meaningful = filterMeaningfulClasses(getClasses(child));
+      const childSignature = `${child.tag}.${meaningful.join('.')}`;
+      const existing = groups.get(childSignature) || {
+        tag: child.tag,
+        meaningfulClasses: meaningful,
+        items: [],
+      };
+      existing.items.push(child);
+      groups.set(childSignature, existing);
     }
-  };
-  walk(root, false);
+
+    for (const group of groups.values()) {
+      if (group.items.length < 2) {
+        continue;
+      }
+      if (isBareSectionPageBand(group.tag, group.meaningfulClasses, group.items)) {
+        continue;
+      }
+      if (isWrapperContainerGroup(group.tag, group.items, childContainersByNode)) {
+        continue;
+      }
+      matchedContainers.push({ parent: node, items: group.items });
+      for (const item of group.items) {
+        matchedItems.add(item);
+      }
+    }
+  }
+
+  const containers = [...matchedContainers];
+  for (const child of elementChildren) {
+    if (!matchedItems.has(child)) {
+      containers.push(...(childContainersByNode.get(child) || []));
+    }
+  }
   return containers;
+}
+
+function findRepeatedSiblingContainers(root) {
+  return collectRepeatedContainers(root, false);
 }
 
 function extractOgImage(document) {

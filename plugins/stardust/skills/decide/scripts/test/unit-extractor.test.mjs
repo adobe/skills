@@ -453,4 +453,160 @@ describe('unit-extractor', () => {
     assert.equal(allValues.includes('Choose tracking preferences'), false);
     assert.equal(allValues.includes('Vendor privacy settings'), false);
   });
+
+  it('descends into bare classless section bands with distinct ids to extract nested repeated card groups', () => {
+    const html = `<!doctype html>
+<html>
+<body>
+  <main>
+    <section id="about">
+      <h1>Jordan Rivera</h1>
+      <p>Systems architect focused on web tooling.</p>
+      <a href="https://example.org/resume">Resume</a>
+    </section>
+    <section id="projects">
+      <h2>Projects</h2>
+      <div class="projects-grid">
+        <article class="project-card">
+          <h3>Atlas CLI</h3>
+          <p>Static dependency auditor.</p>
+          <a href="https://example.org/projects/atlas">View project</a>
+        </article>
+        <article class="project-card">
+          <h3>Beacon UI</h3>
+          <p>Accessible component primitives.</p>
+          <a href="https://example.org/projects/beacon">View project</a>
+        </article>
+        <article class="project-card">
+          <h3>Crest DB</h3>
+          <p>Embedded document indexer.</p>
+          <a href="https://example.org/projects/crest">View project</a>
+        </article>
+      </div>
+    </section>
+    <section id="experience">
+      <h2>Experience</h2>
+      <div class="timeline">
+        <div class="role-card">
+          <h3>Principal Engineer</h3>
+          <p>Northwind Labs</p>
+          <time datetime="2024-01-01">2024</time>
+        </div>
+        <div class="role-card">
+          <h3>Staff Engineer</h3>
+          <p>Meridian Systems</p>
+          <time datetime="2021-06-01">2021</time>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>`;
+    const capture = {
+      pages: [{ slug: 'home', url: 'https://example.org/', html, pageData: {} }],
+    };
+
+    const facts = extractSiteFacts(capture);
+
+    const projectCards = facts.units.filter((unit) => unit.kind === 'repeated-item' && unit.signature === 'article.project-card');
+    const roleCards = facts.units.filter((unit) => unit.kind === 'repeated-item' && unit.signature === 'div.role-card');
+    const sectionUnits = facts.units.filter((unit) => unit.kind === 'section');
+    assert.equal(projectCards.length, 3);
+    assert.equal(roleCards.length, 2);
+    assert.equal(sectionUnits.length, 1);
+    assert.equal(sectionUnits[0].slots.some((slot) => slot.value === 'Jordan Rivera'), true);
+  });
+
+  it('keeps genuine repeated classed section cards as repeated-item units', () => {
+    const html = `<!doctype html>
+<html>
+<body>
+  <main>
+    <div class="events-list">
+      <section id="event-1" class="event-card">
+        <h3>Spring Workshop</h3>
+        <p>Hands-on modeling session.</p>
+        <time datetime="2026-04-10">April 10, 2026</time>
+      </section>
+      <section id="event-2" class="event-card">
+        <h3>Summer Summit</h3>
+        <p>Annual community gathering.</p>
+        <time datetime="2026-07-15">July 15, 2026</time>
+      </section>
+      <section id="event-3" class="event-card">
+        <h3>Autumn Clinic</h3>
+        <p>Architecture review clinic.</p>
+        <time datetime="2026-10-05">October 5, 2026</time>
+      </section>
+    </div>
+  </main>
+</body>
+</html>`;
+    const capture = {
+      pages: [{ slug: 'events', url: 'https://example.org/events', html, pageData: {} }],
+    };
+
+    const facts = extractSiteFacts(capture);
+
+    const eventCards = facts.units.filter((unit) => unit.kind === 'repeated-item');
+    assert.equal(eventCards.length, 3);
+    assert.equal(eventCards.every((card) => card.signature === 'section.event-card'), true);
+  });
+
+  it('extracts multiple distinct repeated card groups and nested sibling groups under the same parent', () => {
+    const html = `<!doctype html>
+<html>
+<body>
+  <main>
+    <div class="showcase">
+      <div class="featured-card">
+        <h3>Featured One</h3>
+        <p>First highlight.</p>
+      </div>
+      <div class="featured-card">
+        <h3>Featured Two</h3>
+        <p>Second highlight.</p>
+      </div>
+      <div class="compact-card">
+        <h3>Compact One</h3>
+        <p>First brief note.</p>
+      </div>
+      <div class="compact-card">
+        <h3>Compact Two</h3>
+        <p>Second brief note.</p>
+      </div>
+      <div class="awards-wrapper">
+        <ul>
+          <li class="award-item">
+            <h4>Design Prize</h4>
+            <p>Best layout tooling.</p>
+          </li>
+          <li class="award-item">
+            <h4>Speed Prize</h4>
+            <p>Fastest static build.</p>
+          </li>
+        </ul>
+      </div>
+    </div>
+  </main>
+</body>
+</html>`;
+    const capture = {
+      pages: [{ slug: 'showcase', url: 'https://example.org/showcase', html, pageData: {} }],
+    };
+
+    const facts = extractSiteFacts(capture);
+
+    const repeatedBySig = facts.units
+      .filter((unit) => unit.kind === 'repeated-item')
+      .reduce((counts, unit) => {
+        counts[unit.signature] = (counts[unit.signature] || 0) + 1;
+        return counts;
+      }, {});
+    assert.deepEqual(repeatedBySig, {
+      'div.featured-card': 2,
+      'div.compact-card': 2,
+      'li.award-item': 2,
+    });
+  });
 });
