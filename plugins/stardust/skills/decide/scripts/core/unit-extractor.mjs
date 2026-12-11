@@ -18,8 +18,16 @@ const EXCLUDED_LANDMARK_ROLES = new Set([
   'banner', 'navigation', 'contentinfo', 'complementary', 'dialog', 'alertdialog',
 ]);
 const CONSENT_PATTERNS = [
-  /onetrust/i, /cookie/i, /consent/i, /\bgdpr\b/i, /\bcmp\b/i,
-  /cybot/i, /didomi/i, /trustarc/i, /optanon/i,
+  /onetrust/i,
+  /cookie/i,
+  /consent/i,
+  /\bgdpr\b/i,
+  /\bcmpbox\b/i,
+  /\bqc-cmp\d?\b/i,
+  /cybot/i,
+  /didomi/i,
+  /trustarc/i,
+  /optanon/i,
 ];
 const TAG_CONTAINER_CLASS_PATTERN = /\b(?:tag|tags|topic|topics|category|categories|badge|badges|chip|chips|pill|pills|keyword|keywords|label|labels)\b/i;
 const SEMANTIC_SLOT_KEYWORDS = new Set([

@@ -382,4 +382,75 @@ describe('unit-extractor', () => {
     assert.equal(spanDateSlot.slotId, 'deadline');
     assert.equal(spanDateSlot.value, '2027-04-14');
   });
+
+  it('preserves content inside cmp-prefixed component containers instead of treating them as consent banners', () => {
+    const html = `<!doctype html>
+<html>
+<body class="cmp-page">
+  <div class="cmp-container">
+    <main class="cmp-container">
+      <div class="cmp-banner">
+        <p>Seasonal trail alerts</p>
+      </div>
+      <article class="cmp-contentfragment">
+        <h1 class="cmp-contentfragment__title">Alpine Trail</h1>
+        <p class="cmp-contentfragment__description">High ridge loop through the valley.</p>
+      </article>
+      <section class="cmp-container">
+        <div class="cmp-teaser">
+          <h3 class="cmp-teaser__title">Ridge Pass</h3>
+          <p class="cmp-teaser__description">Two-day trek.</p>
+        </div>
+        <div class="cmp-teaser">
+          <h3 class="cmp-teaser__title">River Loop</h3>
+          <p class="cmp-teaser__description">Half-day ride.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>`;
+    const capture = {
+      pages: [{ slug: 'trips__alpine-trail', url: 'https://example.org/trips/alpine-trail', html, pageData: {} }],
+    };
+
+    const facts = extractSiteFacts(capture);
+
+    const detail = facts.units.find((unit) => unit.kind === 'page-detail');
+    const teasers = facts.units.filter((unit) => unit.kind === 'repeated-item');
+    const allValues = facts.units.flatMap((unit) => unit.slots.map((slot) => String(slot.value || ''))).join(' ');
+    assert.notEqual(detail, undefined);
+    assert.equal(detail.slots.some((slot) => slot.value === 'Alpine Trail'), true);
+    assert.equal(allValues.includes('Seasonal trail alerts'), true);
+    assert.equal(teasers.length, 2);
+    assert.equal(teasers[0].signature, 'div.cmp-teaser');
+  });
+
+  it('excludes genuine cmp consent overlays while keeping main page content', () => {
+    const html = `<!doctype html>
+<html>
+<body>
+  <main>
+    <div id="cmpbox"><p>Manage privacy preferences</p></div>
+    <div class="cmp-consent"><p>Choose tracking preferences</p></div>
+    <div id="qc-cmp2-container"><p>Vendor privacy settings</p></div>
+    <article class="story">
+      <h1>Quarterly Update</h1>
+      <p>Summary of product milestones.</p>
+    </article>
+  </main>
+</body>
+</html>`;
+    const capture = {
+      pages: [{ slug: 'news__quarterly', url: 'https://example.org/news/quarterly', html, pageData: {} }],
+    };
+
+    const facts = extractSiteFacts(capture);
+
+    const allValues = facts.units.flatMap((unit) => unit.slots.map((slot) => String(slot.value || ''))).join(' ');
+    assert.equal(allValues.includes('Quarterly Update'), true);
+    assert.equal(allValues.includes('Manage privacy preferences'), false);
+    assert.equal(allValues.includes('Choose tracking preferences'), false);
+    assert.equal(allValues.includes('Vendor privacy settings'), false);
+  });
 });
