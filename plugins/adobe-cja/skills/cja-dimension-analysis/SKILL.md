@@ -156,9 +156,9 @@ Store: `{dimensionId, forecasts: [{value, slope, r2, direction, confidence, proj
 
 After all analysis phases complete:
 
-1. Save all collected data to a JSON file:
-   `dimension_analysis_results_YYYY-MM-DD_HH-MM.json`
-   (in a temp output directory, e.g. `/tmp/cja-dimension-analysis/`, or a path the user specifies)
+1. Create a private output directory with `mktemp -d` (or use a path the user names) and
+   save all collected data there as `dimension_analysis_input_YYYY-MM-DD_HH-MM.json`.
+   Never use a fixed `/tmp` path. The script leaves the input in place.
 
 2. Run the Python report generator:
    ```bash
@@ -174,7 +174,8 @@ After all analysis phases complete:
    **Options:**
    - `--format=html` (default): Interactive HTML dashboard with Chart.js visualizations
    - `--format=markdown`: Comprehensive text-based report with tables
-   - `--keep-analyses=N` (default: 0 = keep all): Auto-cleanup of old analysis files
+   - `--keep-analyses=N` (default: 0 = keep all): deletes older results and reports in the
+     output directory. Pass it only when the user asks for that cleanup.
 
 3. The script generates a second output file: the report (HTML or markdown).
 

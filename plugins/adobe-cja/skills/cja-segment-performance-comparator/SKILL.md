@@ -188,7 +188,8 @@ For each metric row:
 ## Phase 5 — Generate HTML Comparison Report
 
 Generate the report inline and write to
-`/tmp/cja_segment_performance_comparator_report_<YYYY-MM-DD_HHMMSS>.html`.
+`<report_dir>/cja_segment_performance_comparator_report_<YYYY-MM-DD_HHMMSS>.html`.
+`<report_dir>` is a new private directory from `mktemp -d`, never a fixed `/tmp` path.
 
 
 ### HTML Template
@@ -232,8 +233,8 @@ and metric values.
 4. Build comparison matrix: rows = metrics, columns = segments.
 5. Mark winner/loser per row; compute spread; flag significant differences.
 6. Generate HTML report with matrix and insight bullets.
-7. Write to `/tmp/cja_segment_performance_comparator_report_<YYYY-MM-DD_HHMMSS>.html`.
-8. Open with `open /tmp/cja_segment_performance_comparator_report_<YYYY-MM-DD_HHMMSS>.html`.
+7. Write to `<report_dir>/cja_segment_performance_comparator_report_<YYYY-MM-DD_HHMMSS>.html`.
+8. Open with `open <report_dir>/cja_segment_performance_comparator_report_<YYYY-MM-DD_HHMMSS>.html`.
 9. Deliver inline summary: which segment wins overall, biggest gap metric,
    one actionable recommendation.
 

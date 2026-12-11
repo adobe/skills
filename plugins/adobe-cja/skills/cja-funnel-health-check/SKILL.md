@@ -198,7 +198,8 @@ Common comparisons to suggest:
 ## Phase 5 — Generate HTML Funnel Report
 
 Generate the funnel report inline and write to
-`/tmp/cja_funnel_health_check_report_<YYYY-MM-DD_HHMMSS>.html`.
+`<report_dir>/cja_funnel_health_check_report_<YYYY-MM-DD_HHMMSS>.html`.
+`<report_dir>` is a new private directory from `mktemp -d`, never a fixed `/tmp` path.
 
 
 ### HTML Template
@@ -219,8 +220,8 @@ blocks its comments mark, once per item.
 6. Identify the biggest drop-off step.
 7. Optionally run dimension breakdown at the worst step.
 8. Generate HTML report with Chart.js funnel visualization.
-9. Write to `/tmp/cja_funnel_health_check_report_<YYYY-MM-DD_HHMMSS>.html`.
-10. Open with `open /tmp/cja_funnel_health_check_report_<YYYY-MM-DD_HHMMSS>.html`.
+9. Write to `<report_dir>/cja_funnel_health_check_report_<YYYY-MM-DD_HHMMSS>.html`.
+10. Open with `open <report_dir>/cja_funnel_health_check_report_<YYYY-MM-DD_HHMMSS>.html`.
 11. Summarize inline: "Overall conversion: X%. Biggest drop-off at [Step N]:
     Y% of users abandon. Mobile users drop off at a 2× higher rate than desktop."
 

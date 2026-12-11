@@ -182,8 +182,9 @@ contributor to the change. This becomes the "What drove it" entry in the report.
 
 Generate the KPI Pulse HTML report INLINE — do not use a Python script.
 Build the HTML string directly from the collected data and output it as a
-code block the user can save, or write it to `/tmp/cja_kpi_pulse_report_<YYYY-MM-DD_HHMMSS>.html`
+code block the user can save, or write it to `<report_dir>/cja_kpi_pulse_report_<YYYY-MM-DD_HHMMSS>.html`
 using a one-line bash command.
+`<report_dir>` is a new private directory from `mktemp -d`, never a fixed `/tmp` path.
 
 
 ### Rendering rules — apply consistently across runs
@@ -242,8 +243,8 @@ Phase 3.
 ## Phase 6 — Deliver the Report
 
 After generating the HTML:
-1. Write it to `/tmp/cja_kpi_pulse_report_<YYYY-MM-DD_HHMMSS>.html`
-2. Open with `open /tmp/cja_kpi_pulse_report_<YYYY-MM-DD_HHMMSS>.html`
+1. Write it to `<report_dir>/cja_kpi_pulse_report_<YYYY-MM-DD_HHMMSS>.html`
+2. Open with `open <report_dir>/cja_kpi_pulse_report_<YYYY-MM-DD_HHMMSS>.html`
 3. Provide a 3–5 line text summary inline in the chat:
 
 ```

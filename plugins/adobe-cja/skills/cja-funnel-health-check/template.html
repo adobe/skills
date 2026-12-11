@@ -316,6 +316,7 @@ const ctx = document.getElementById('funnelChart').getContext('2d');
 new Chart(ctx, {
   type: 'bar',
   data: {
+    // JSON arrays; in step names write < as \u003c so a name can't close this <script>
     labels: {STEP_NAMES_JSON},
     datasets: [{
       label: 'Visitors',

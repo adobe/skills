@@ -16,11 +16,13 @@ Usage:
 
 Arguments:
     analysis_json    - Path to JSON file with dimension data collected by SKILL.md workflow
+                       (e.g. dimension_analysis_input_YYYY-MM-DD_HH-MM.json; it is never deleted)
     data_view_name   - Name of the data view being analyzed
     data_view_id     - ID of the data view being analyzed
     output_dir       - (Optional) Directory for output files (default: current directory)
     --format=FORMAT  - (Optional) Output format: 'markdown' or 'html' (default: html)
-    --keep-analyses=N - (Optional) Keep N recent analyses, delete older ones (default: 0 = keep all)
+    --keep-analyses=N - (Optional) Keep N recent results and reports in output_dir, delete older ones
+                        (default: 0 = keep all)
 
 Output Files:
     - dimension_analysis_results_YYYY-MM-DD_HH-MM.json: Raw analysis data
@@ -67,6 +69,11 @@ from collections import defaultdict
 def esc(s):
     """HTML-escape a value to prevent XSS in report output."""
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;") if s is not None else ""
+
+
+def js(value):
+    """JSON for an inline <script>: escape < so a value can't close the script element."""
+    return json.dumps(value, default=str).replace("<", "\\u003c")
 
 
 # ---------------------------------------------------------------------------
@@ -522,16 +529,13 @@ def generate_html(data: dict, data_view_name: str, data_view_id: str) -> str:
     dims = data.get("dimensions", [])
     summary = data.get("summary", {})
 
-    dims_json = json.dumps(dims, default=str)
-    summary_json = json.dumps(summary, default=str)
-
     card_bd = summary.get("cardinalityBreakdown", {})
-    card_labels = json.dumps(list(card_bd.keys()))
-    card_values = json.dumps(list(card_bd.values()))
+    card_labels = js(list(card_bd.keys()))
+    card_values = js(list(card_bd.values()))
 
     skew_bd = summary.get("skewBreakdown", {})
-    skew_labels = json.dumps(list(skew_bd.keys()))
-    skew_values = json.dumps(list(skew_bd.values()))
+    skew_labels = js(list(skew_bd.keys()))
+    skew_values = js(list(skew_bd.values()))
 
     nav_items = '<a href="#summary" class="active">Summary</a>' + "".join(
         f'<a href="#dim-{i}">{esc(d.get("name", d.get("id","")))}</a>'
@@ -552,8 +556,8 @@ def generate_html(data: dict, data_view_name: str, data_view_id: str) -> str:
 
         dist = dim.get("distribution", {})
         top_values = dist.get("topValues", [])[:10]
-        tv_labels = json.dumps([v.get("value", "N/A") for v in top_values])
-        tv_values = json.dumps([v.get("metric", 0) for v in top_values])
+        tv_labels = js([v.get("value", "N/A") for v in top_values])
+        tv_values = js([v.get("metric", 0) for v in top_values])
 
         errors = dim.get("errors", {})
         err_severity_color = {"ok": "var(--accent-green)", "warning": "var(--accent-yellow)",
@@ -597,8 +601,8 @@ def generate_html(data: dict, data_view_name: str, data_view_id: str) -> str:
             </div>
             <div class="card">
               <div class="card-label">Skew</div>
-              <div class="card-value">{dist.get('skewLabel','N/A')}</div>
-              <div class="card-sub">Gini: {dist.get('gini','N/A')}</div>
+              <div class="card-value">{esc(dist.get('skewLabel','N/A'))}</div>
+              <div class="card-sub">Gini: {esc(dist.get('gini','N/A'))}</div>
             </div>
             <div class="card">
               <div class="card-label">Data Quality</div>
@@ -959,9 +963,19 @@ def main():
 
     # Timestamp for output files
     ts = datetime.now().strftime("%Y-%m-%d_%H-%M")
+    json_path = output_dir / f"dimension_analysis_results_{ts}.json"
+    report_prefix = "dimension_analysis_report_"
+    report_ext = "md" if fmt == "markdown" else "html"
+    report_path = output_dir / f"{report_prefix}{ts}.{report_ext}"
+
+    # Never overwrite the input with an output file
+    input_path = Path(analysis_json_path).resolve()
+    if input_path in (json_path.resolve(), report_path.resolve()):
+        print(f"❌ Output would overwrite the input file {input_path.name}. "
+              f"Rename the input (e.g. dimension_analysis_input_{ts}.json) or choose another output_dir.")
+        return 1
 
     # Save enriched JSON
-    json_path = output_dir / f"dimension_analysis_results_{ts}.json"
     with open(json_path, "w") as f:
         json.dump(enriched, f, indent=2, default=str)
     print(f"✅ Analysis JSON saved: {json_path} ({json_path.stat().st_size:,} bytes)")
@@ -970,14 +984,9 @@ def main():
     print(f"📝 Generating {fmt.upper()} report...")
     if fmt == "markdown":
         report_content = generate_markdown(enriched, data_view_name)
-        report_ext = "md"
-        report_prefix = "dimension_analysis_report_"
     else:
         report_content = generate_html(enriched, data_view_name, data_view_id)
-        report_ext = "html"
-        report_prefix = "dimension_analysis_report_"
 
-    report_path = output_dir / f"{report_prefix}{ts}.{report_ext}"
     with open(report_path, "w") as f:
         f.write(report_content)
     print(f"✅ Report saved: {report_path} ({report_path.stat().st_size:,} bytes)")
@@ -987,15 +996,6 @@ def main():
         print(f"\n🧹 Cleaning up old analysis files (keeping {keep_analyses} most recent)...")
         cleanup_old_files(output_dir, "dimension_analysis_results_", keep_analyses)
         cleanup_old_files(output_dir, report_prefix, keep_analyses)
-
-    # Clean up input file — fully consumed; enriched results are saved separately
-    try:
-        input_path = Path(analysis_json_path)
-        if input_path.exists():
-            input_path.unlink()
-            print(f"🧹 Cleaned up input file: {input_path.name}")
-    except Exception as e:
-        print(f"⚠️  Warning: Could not clean up input file: {e}")
 
     # Summary
     summary = enriched.get("summary", {})
