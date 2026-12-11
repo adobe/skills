@@ -52,3 +52,13 @@ promo-tile, contact-details, featured-product, search, other. Name blocks freely
 **Verdicts** compare with `referenceBlocks`: reuse = the existing block as-is; variant = the existing block plus a
 variant class; new. A widget's verdict is `new` (no widget library to reuse yet). Structural reuse is not visual parity: under a pixel-parity target, "reuse" often becomes
 "variant" — say which target the verdict assumes.
+
+**Search before `new`.** A `new` verdict means "searched and found nothing usable", not "not in `referenceBlocks`".
+When `referenceBlocks` is unset, or a block has no match in it, search both public libraries first — the Block
+Collection block folder list and the Block Party curated index (the `block-collection-and-party` skill wraps both as
+search scripts; where the shell is blocked, fetch the two indexes directly:
+`https://api.github.com/repos/adobe/aem-block-collection/contents/blocks` and
+`https://www.aem.live/developer/block-party/block-party.json?sheet=curated-list-new`, approved entries only).
+Record in `rationale` which sources were checked and the closest candidate rejected, with the reason. Block Party
+code is community-contributed and not maintained by Adobe: check the repository's licence before a verdict calls it
+reusable; without a permissive licence, treat it as a design reference and say so in `rationale`.
