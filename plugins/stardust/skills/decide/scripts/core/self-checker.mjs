@@ -1,26 +1,54 @@
 import { DECISION_FLAGS } from './rule-engine.mjs';
-import { buildPageCorpus, isGenericName, normalizeCorpusText } from './value-patterns.mjs';
+import {
+  buildPageCorpus,
+  buildPageMediaIndex,
+  isGenericName,
+  normalizeCorpusText,
+  normalizeMediaUrlKeys,
+} from './value-patterns.mjs';
 
-function collectLeafValues(value, output = []) {
+const LEAF_KINDS = Object.freeze({
+  TEXT: 'text',
+  MEDIA_URL: 'media-url',
+  MEDIA_ALT: 'media-alt',
+});
+const URL_OR_PATH_PATTERN = /^(?:https?:\/\/|\/)/i;
+
+function collectLeafEntries(value, output = []) {
   if (value === undefined || value === null) {
     return output;
   }
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
     const text = String(value).trim();
     if (text !== '') {
-      output.push(text);
+      output.push({ value: text, kind: LEAF_KINDS.TEXT });
     }
     return output;
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      collectLeafValues(item, output);
+      collectLeafEntries(item, output);
     }
     return output;
   }
   if (typeof value === 'object') {
-    for (const entryValue of Object.values(value)) {
-      collectLeafValues(entryValue, output);
+    const isMediaObject = typeof value.src === 'string';
+    for (const [entryKey, entryValue] of Object.entries(value)) {
+      if (isMediaObject && entryKey === 'src') {
+        const srcText = entryValue.trim();
+        if (srcText !== '') {
+          output.push({ value: srcText, kind: LEAF_KINDS.MEDIA_URL });
+        }
+        continue;
+      }
+      if (isMediaObject && entryKey === 'alt' && typeof entryValue === 'string') {
+        const altText = entryValue.trim();
+        if (altText !== '') {
+          output.push({ value: altText, kind: LEAF_KINDS.MEDIA_ALT });
+        }
+        continue;
+      }
+      collectLeafEntries(entryValue, output);
     }
   }
   return output;
@@ -111,23 +139,29 @@ export class SelfChecker {
 
   checkValueParity(facts, documentsByKey) {
     const pageCorpus = buildPageCorpus(facts);
+    const pageMediaIndex = buildPageMediaIndex(facts);
     let totalValues = 0;
     let matchedValues = 0;
     const mismatches = [];
 
     for (const [documentKey, entry] of documentsByKey.entries()) {
       const sourceSlug = entry.meta?.sourcePageSlug;
-      const corpus = sourceSlug ? pageCorpus.get(sourceSlug) || '' : '';
       const data = entry.document?.data || {};
       for (const [fieldKey, fieldValue] of Object.entries(data)) {
-        const leaves = collectLeafValues(fieldValue);
+        const fieldSourceSlug = entry.meta?.fieldSources?.[fieldKey]?.pageSlug;
+        const candidateSlugs = [...new Set([fieldSourceSlug, sourceSlug].filter(Boolean))];
+        const leaves = collectLeafEntries(fieldValue);
         for (const leaf of leaves) {
           totalValues += 1;
-          const normalized = normalizeCorpusText(leaf);
-          if (normalized.length === 0 || corpus.includes(normalized)) {
+          if (this.matchesPageEvidence(leaf, candidateSlugs, pageCorpus, pageMediaIndex)) {
             matchedValues += 1;
           } else {
-            mismatches.push({ documentKey, fieldKey, sourcePageSlug: sourceSlug, value: leaf });
+            mismatches.push({
+              documentKey,
+              fieldKey,
+              sourcePageSlug: fieldSourceSlug || sourceSlug,
+              value: leaf.value,
+            });
           }
         }
       }
@@ -135,6 +169,45 @@ export class SelfChecker {
 
     const parityRate = totalValues > 0 ? Number((matchedValues / totalValues).toFixed(4)) : 1;
     return { matchedValues, totalValues, parityRate, mismatches };
+  }
+
+  matchesPageEvidence(leaf, pageSlugs, pageCorpus, pageMediaIndex) {
+    const normalized = normalizeCorpusText(leaf.value);
+    if (normalized.length === 0) {
+      return true;
+    }
+    for (const slug of pageSlugs) {
+      const corpus = pageCorpus.get(slug) || '';
+      const media = pageMediaIndex.get(slug);
+      if (leaf.kind === LEAF_KINDS.MEDIA_URL) {
+        if (media !== undefined) {
+          const urlKeys = normalizeMediaUrlKeys(leaf.value, media.pageUrl);
+          if (urlKeys.some((key) => media.urls.has(key))) {
+            return true;
+          }
+        }
+        if (corpus.includes(normalized)) {
+          return true;
+        }
+        continue;
+      }
+      if (leaf.kind === LEAF_KINDS.MEDIA_ALT) {
+        if (media?.alts.has(normalized) || corpus.includes(normalized)) {
+          return true;
+        }
+        continue;
+      }
+      if (corpus.includes(normalized)) {
+        return true;
+      }
+      if (media !== undefined && URL_OR_PATH_PATTERN.test(leaf.value)) {
+        const urlKeys = normalizeMediaUrlKeys(leaf.value, media.pageUrl);
+        if (urlKeys.some((key) => media.urls.has(key))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   checkFillRates(schemasByType, documentsByKey) {

@@ -98,6 +98,112 @@ describe('SelfChecker and UsageAggregator', () => {
     assert.equal(report.valueParity.parityRate, 0);
   });
 
+  it('matches BodySection image src, alt and file href attributes including origin-normalized paths', () => {
+    const facts = {
+      pages: [{ slug: 'trips__alpine', url: 'https://example.org/trips/alpine.html', title: 'Alpine Trail' }],
+      units: [
+        {
+          unitId: 'trips__alpine:u1',
+          pageSlug: 'trips__alpine',
+          pageUrl: 'https://example.org/trips/alpine.html',
+          slots: [
+            { slotId: 'heading', role: 'heading', value: 'Alpine Trail' },
+            {
+              slotId: 'body',
+              role: 'body',
+              value: 'Trail overview.',
+              rawHtml: [
+                '<p>Trail overview.</p>',
+                '<figure><img src="/media/ridge.jpg" alt="Rocky ridge &amp; pass"></figure>',
+                '<figure><img src="https://example.org/media/camp.jpg" alt="Base camp"></figure>',
+                '<p><a href="/files/route-map.pdf">Download route map</a></p>',
+              ].join(''),
+            },
+          ],
+        },
+      ],
+    };
+    const checker = new SelfChecker();
+
+    const report = checker.check({
+      facts,
+      groups: { candidates: [{ candidateId: 'cand-trips', unitIds: ['trips__alpine:u1'] }] },
+      decisions: { candidates: [{ candidateId: 'cand-trips', classification: PROFILE_NAME, evaluation: { accepted: true, reworkRounds: 0 }, flags: [] }] },
+      manifest: { schemas: [{ schemaName: 'trip', valid: true }], documents: [{ schemaName: 'trip', documentName: 'alpine', valid: true }] },
+      schemasByType: new Map([['trip', { properties: { data: { properties: { title: { type: 'string' }, body: { type: 'array' } } } } }]]),
+      documentsByKey: new Map([
+        ['trip/alpine', {
+          document: {
+            metadata: { title: 'Alpine Trail' },
+            data: {
+              title: 'Alpine Trail',
+              body: [
+                { text: '<p>Trail overview.</p>' },
+                { image: { src: 'https://example.org/media/ridge.jpg', alt: 'Rocky ridge & pass' } },
+                { image: { src: '/media/camp.jpg', alt: 'Base camp' } },
+                { file: { src: 'https://example.org/files/route-map.pdf' } },
+              ],
+            },
+          },
+          meta: { sourcePageSlug: 'trips__alpine', missingRequiredFields: [], losses: [] },
+        }],
+      ]),
+    });
+
+    assert.equal(report.valueParity.mismatches.length, 0);
+    assert.equal(report.valueParity.parityRate, 1);
+  });
+
+  it('still flags invented media src, cross-origin spoofed src and invented image alt values', () => {
+    const facts = {
+      pages: [{ slug: 'trips__alpine', url: 'https://example.org/trips/alpine.html', title: 'Alpine Trail' }],
+      units: [
+        {
+          unitId: 'trips__alpine:u1',
+          pageSlug: 'trips__alpine',
+          pageUrl: 'https://example.org/trips/alpine.html',
+          slots: [
+            {
+              slotId: 'body',
+              role: 'body',
+              value: 'Trail overview.',
+              rawHtml: '<p>Trail overview.</p><figure><img src="/media/ridge.jpg" alt="Rocky ridge"></figure>',
+            },
+          ],
+        },
+      ],
+    };
+    const checker = new SelfChecker();
+
+    const report = checker.check({
+      facts,
+      groups: { candidates: [{ candidateId: 'cand-trips', unitIds: ['trips__alpine:u1'] }] },
+      decisions: { candidates: [{ candidateId: 'cand-trips', classification: PROFILE_NAME, evaluation: { accepted: true, reworkRounds: 0 }, flags: [] }] },
+      manifest: { schemas: [{ schemaName: 'trip', valid: true }], documents: [{ schemaName: 'trip', documentName: 'alpine', valid: true }] },
+      schemasByType: new Map([['trip', { properties: { data: { properties: { body: { type: 'array' } } } } }]]),
+      documentsByKey: new Map([
+        ['trip/alpine', {
+          document: {
+            metadata: { title: 'Alpine Trail' },
+            data: {
+              body: [
+                { image: { src: 'https://other.example.net/media/ridge.jpg', alt: 'Invented caption' } },
+                { file: { src: '/files/invented.pdf' } },
+              ],
+            },
+          },
+          meta: { sourcePageSlug: 'trips__alpine', missingRequiredFields: [], losses: [] },
+        }],
+      ]),
+    });
+
+    assert.equal(report.valueParity.mismatches.length, 3);
+    assert.deepEqual(
+      report.valueParity.mismatches.map((item) => item.value),
+      ['https://other.example.net/media/ridge.jpg', 'Invented caption', '/files/invented.pdf'],
+    );
+  });
+
   it('aggregates AI cost and duration per answerer from usage entries', () => {
     const entries = [
       { answerer: 'lead', inputTokens: 1000, outputTokens: 300, costUsd: 0.05, durationMs: 1200 },
