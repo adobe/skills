@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runCli as runCliInProcess } from '../decide.mjs';
-import { POLICY_EXCLUSIONS, PROFILE_NAME } from '../profiles/structured/constants.mjs';
+import { ANSWER_VALUES, POLICY_EXCLUSIONS, PROFILE_NAME } from '../profiles/structured/constants.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, '..', 'decide.mjs');
@@ -274,6 +274,11 @@ describe('decide.mjs CLI router', () => {
                   evidenceIds: [firstEvidence],
                   alternatives: [{ choice: 'layout', reasonAgainst: 'Dated events' }],
                 },
+                schemaAlignment: {
+                  value: ANSWER_VALUES.YES,
+                  evidenceIds: [firstEvidence],
+                  alternatives: [{ choice: ANSWER_VALUES.NO, reasonAgainst: 'Every card shares title and date' }],
+                },
                 policyExclusion: {
                   value: POLICY_EXCLUSIONS.NONE,
                   evidenceIds: [firstEvidence],
@@ -317,7 +322,7 @@ describe('decide.mjs CLI router', () => {
       const decisions = JSON.parse(readFileSync(join(cwd, 'stardust', 'decide', 'decisions.json'), 'utf8'));
       const manifest = JSON.parse(readFileSync(join(cwd, 'stardust', 'decide', 'manifest.json'), 'utf8'));
       assert.equal(decisions.candidates[0].classification, PROFILE_NAME);
-      assert.equal(decisions.candidates[0].ruleTrace.length, 4);
+      assert.equal(decisions.candidates[0].ruleTrace.length, 5);
       assert.equal(manifest.schemas[0].schemaName, 'event');
       assert.equal(manifest.schemas[0].validationSource, 'unavailable');
 

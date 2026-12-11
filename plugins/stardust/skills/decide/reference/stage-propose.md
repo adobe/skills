@@ -1,12 +1,12 @@
 # Stage 5: Propose
 
-Review all measured candidates side by side and answer five structured questions for each candidate. Write the result to `stardust/decide/proposal.json`. Do not write a classification.
+Review all measured candidates side by side and answer the structured questions below for each candidate. Write the result to `stardust/decide/proposal.json`. Do not write a classification.
 
 ## Inputs
 
 - `stardust/decide/facts.json`
 - `stardust/decide/looks.json`
-- `stardust/decide/measures.json` (counts, fill rates, variance, reuse flags and three samples per slot)
+- `stardust/decide/measures.json` (counts, fill rates, variance, body media shapes, reuse flags and three samples per slot)
 
 On sites with more than 12 candidates, process batches of up to 12. Then run one merge pass to remove duplicate type names.
 
@@ -38,7 +38,16 @@ Allowed values: `thing`, `layout`, `navigation`, `unsure` (default: `unsure`).
 - Choose `navigation` when units only route visitors to other pages.
 - Choose `unsure` when evidence is mixed.
 
-### 3. Policy exclusion (`policyExclusion`)
+### 3. Schema alignment (`schemaAlignment`)
+
+Allowed values: `yes`, `no`, `unsure` (default: `unsure`).
+
+- Be conservative. Choose `yes` only when items share one consistent schema and most proposed fields apply across the items.
+- Choose `no` when pages have freeform, variable layouts where fields or body media subfields stay empty on most items.
+- Choose `unsure` when structural alignment is unclear. The default keeps the candidate as regular pages.
+- For a singleton (one item across pages), cross-item alignment does not apply.
+
+### 4. Policy exclusion (`policyExclusion`)
 
 Allowed values: `none`, `regulated-pii`, `custom-rule`, `unsure` (default: `unsure`).
 
@@ -48,7 +57,7 @@ Allowed values: `none`, `regulated-pii`, `custom-rule`, `unsure` (default: `unsu
 - Choose `none` when no built-in policy or custom rule applies.
 - Record field-level exclusions in `fieldChecks[]` when one field holds regulated or private contact details on an allowed type.
 
-### 4. Type naming (`typeNaming`)
+### 5. Type naming (`typeNaming`)
 
 Provide `singular`, `plural`, `title` and `schemaOrgType` (for example `Event`, `Article`, `Product`).
 
@@ -57,14 +66,15 @@ Provide `singular`, `plural`, `title` and `schemaOrgType` (for example `Event`, 
 - Do not use generic names such as `item`, `card`, `section`, `block`, `entry` or `main7`.
 - Do not reuse a type name across two candidates.
 
-### 5. Field mapping (`fields[]`)
+### 6. Field mapping (`fields[]`)
 
 For each slot of a candidate that can become structured content, specify `slotId`, `key`, `title`, `kind`, `required`, `evidenceIds` and `alternatives`.
 
 - Promote only slots whose values change across items. Skip static labels such as a repeated "Read more" button.
+- Omit sparse or one-off slots that stay empty on most items.
 - Set `required: true` only when measured `fillRate` is `1`.
 - Use `kind: "enum"` only when a site filter or page shows the full closed list, and include `enumValues` plus `enumEvidence: { source, evidenceId }`. Otherwise keep `kind: "string"`.
-- Use `kind: "body-sections"` when media appear between paragraphs.
+- Use `kind: "body-sections"` only when media appear between paragraphs as a repeated pattern across items. Otherwise keep `kind: "rich-text"` or reject the candidate as freeform pages.
 - Use `kind: "relation-name"` with `relationTarget` for values that name another item (for example an author). Do not create cross-document references.
 - Use `kind: "string-list"` for multi-value tag, topic or author slots. Add `enumValues` and `enumEvidence` only when a page or filter shows the full closed list.
 - Use `kind: "object-list"` with `itemFields` for repeated nested groups. `decide.mjs record` splits lists with more than 8 multi-field entries into their own type.
@@ -93,6 +103,11 @@ For each slot of a candidate that can become structured content, specify `slotId
           "value": "thing",
           "evidenceIds": ["ev-str-1", "ev-sem-2"],
           "alternatives": [{ "choice": "layout", "reasonAgainst": "Items carry dates, descriptions and detail pages." }]
+        },
+        "schemaAlignment": {
+          "value": "yes",
+          "evidenceIds": ["ev-str-1"],
+          "alternatives": [{ "choice": "no", "reasonAgainst": "All items share the same title, date and summary structure." }]
         },
         "policyExclusion": {
           "value": "none",

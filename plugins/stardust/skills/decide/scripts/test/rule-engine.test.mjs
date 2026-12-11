@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { RuleEngine } from '../core/rule-engine.mjs';
-import { POLICY_EXCLUSIONS, PROFILE_NAME } from '../profiles/structured/constants.mjs';
+import { ANSWER_VALUES, POLICY_EXCLUSIONS, PROFILE_NAME } from '../profiles/structured/constants.mjs';
 import {
   DEFAULT_STRUCTURED_CONTENT_RULES,
   STRUCTURED_CONTENT_FALLBACK_DEFAULTS,
@@ -25,8 +25,9 @@ function buildBaseContext(overrides = {}) {
       evidenceIds: ['ev-str-1'],
     },
     answers: {
-      authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1', 'ev-sem-1'] },
+      authoredOnSite: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-run-1', 'ev-str-1', 'ev-sem-1'] },
       contentRole: { value: 'thing', evidenceIds: ['ev-sem-1', 'ev-dec-1'] },
+      schemaAlignment: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-str-1', 'ev-sem-1'] },
       policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
     },
     evaluation: {
@@ -55,7 +56,7 @@ describe('RuleEngine', () => {
     assert.equal(decision.classification, PROFILE_NAME);
     assert.equal(decision.decidingRule, 'all-passed');
     assert.equal(decision.confidence.classification, 'high');
-    assert.equal(decision.ruleTrace.length, 4);
+    assert.equal(decision.ruleTrace.length, 5);
     assert.equal(decision.ruleTrace.every((step) => step.passed === true), true);
     assert.deepEqual(decision.signalLayers, ['declared', 'runtime', 'semantic', 'structural']);
     assert.equal(decision.flags.length, 0);
@@ -115,10 +116,15 @@ describe('RuleEngine', () => {
     assert.equal(decision.decidingRule, 'collection-or-singleton');
   });
 
-  it('accepts a single thing shown across multiple pages as a structured singleton', () => {
+  it('accepts a single thing shown across multiple pages as a structured singleton without requiring cross-item schemaAlignment', () => {
     const engine = buildStructuredContentEngine();
     const context = buildBaseContext({
       measures: { totalItemCount: 1, distinctPageCount: 4, shownOutsidePage: true },
+      answers: {
+        authoredOnSite: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-run-1', 'ev-str-1', 'ev-sem-1'] },
+        contentRole: { value: 'thing', evidenceIds: ['ev-sem-1', 'ev-dec-1'] },
+        policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
+      },
     });
 
     const decision = engine.evaluateCandidate(context);
@@ -164,8 +170,9 @@ describe('RuleEngine', () => {
     const context = buildBaseContext({
       measures: { totalItemCount: 4, distinctPageCount: 2, shownOutsidePage: true },
       answers: {
-        authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1', 'ev-sem-1'] },
+        authoredOnSite: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-run-1', 'ev-str-1', 'ev-sem-1'] },
         contentRole: { value: 'unsure', evidenceIds: ['ev-sem-1'] },
+        schemaAlignment: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-str-1'] },
         policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
       },
     });
@@ -175,12 +182,50 @@ describe('RuleEngine', () => {
     assert.equal(decision.classification, PROFILE_NAME);
   });
 
+  it('classifies variable-structure collections as page when schemaAlignment is no', () => {
+    const engine = buildStructuredContentEngine();
+    const context = buildBaseContext({
+      answers: {
+        authoredOnSite: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-run-1', 'ev-str-1'] },
+        contentRole: { value: 'thing', evidenceIds: ['ev-sem-1'] },
+        schemaAlignment: { value: ANSWER_VALUES.NO, evidenceIds: ['ev-str-1', 'ev-sem-1'] },
+        policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
+      },
+    });
+
+    const decision = engine.evaluateCandidate(context);
+
+    assert.equal(decision.classification, 'page');
+    assert.equal(decision.hint, 'page');
+    assert.equal(decision.decidingRule, 'schema-alignment');
+    assert.equal(decision.flags.length, 0);
+  });
+
+  it('conservatively keeps collections as page with an unsure flag when schemaAlignment is unsure or omitted', () => {
+    const engine = buildStructuredContentEngine();
+    const context = buildBaseContext({
+      answers: {
+        authoredOnSite: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-run-1', 'ev-str-1'] },
+        contentRole: { value: 'thing', evidenceIds: ['ev-sem-1'] },
+        policyExclusion: { value: POLICY_EXCLUSIONS.NONE, evidenceIds: ['ev-sem-1'] },
+      },
+    });
+
+    const decision = engine.evaluateCandidate(context);
+
+    assert.equal(decision.classification, 'page');
+    assert.equal(decision.decidingRule, 'schema-alignment');
+    assert.equal(decision.confidence.classification, 'low');
+    assert.equal(decision.flags.some((flag) => flag.kind === 'unsure-check' && flag.checkName === 'schema-alignment'), true);
+  });
+
   it('excludes candidates matched by the built-in policy such as regulated PII', () => {
     const engine = buildStructuredContentEngine();
     const context = buildBaseContext({
       answers: {
-        authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1'] },
+        authoredOnSite: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-run-1', 'ev-str-1'] },
         contentRole: { value: 'thing', evidenceIds: ['ev-sem-1'] },
+        schemaAlignment: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-str-1'] },
         policyExclusion: { value: POLICY_EXCLUSIONS.REGULATED_PII, evidenceIds: ['ev-sem-1'] },
       },
     });
@@ -197,8 +242,9 @@ describe('RuleEngine', () => {
     const engine = buildStructuredContentEngine();
     const context = buildBaseContext({
       answers: {
-        authoredOnSite: { value: 'yes', evidenceIds: ['ev-run-1', 'ev-str-1'] },
+        authoredOnSite: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-run-1', 'ev-str-1'] },
         contentRole: { value: 'thing', evidenceIds: ['ev-sem-1'] },
+        schemaAlignment: { value: ANSWER_VALUES.YES, evidenceIds: ['ev-str-1'] },
         policyExclusion: {
           value: POLICY_EXCLUSIONS.CUSTOM_RULE,
           reason: 'Keep press releases as regular pages',

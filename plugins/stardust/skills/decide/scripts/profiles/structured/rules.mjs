@@ -1,5 +1,5 @@
 import { DECISION_FLAGS } from '../../core/rule-engine.mjs';
-import { POLICY_EXCLUSIONS, PROFILE_NAME } from './constants.mjs';
+import { ANSWER_VALUES, POLICY_EXCLUSIONS, PROFILE_NAME } from './constants.mjs';
 
 const CLASSIFICATIONS = Object.freeze({
   STRUCTURED: PROFILE_NAME,
@@ -16,12 +16,6 @@ const HINTS = Object.freeze({
   PAGE: 'page',
   BLOCK: 'block',
   EXCLUDED: 'excluded',
-});
-
-const ANSWER_VALUES = Object.freeze({
-  YES: 'yes',
-  NO: 'no',
-  UNSURE: 'unsure',
 });
 
 const CONTENT_ROLES = Object.freeze({
@@ -41,6 +35,7 @@ export const BUILT_IN_POLICY_RULES = new Set([
 export const STRUCTURED_CONTENT_FALLBACK_DEFAULTS = Object.freeze({
   authoredOnSite: ANSWER_VALUES.UNSURE,
   contentRole: CONTENT_ROLES.UNSURE,
+  schemaAlignment: ANSWER_VALUES.UNSURE,
   policyExclusion: POLICY_EXCLUSIONS.UNSURE,
 });
 
@@ -223,6 +218,56 @@ export class ReuseOrThingRule {
   }
 }
 
+export class SchemaAlignmentRule {
+  constructor() {
+    this.name = 'schema-alignment';
+  }
+
+  evaluate(context) {
+    const totalItemCount = context.measures?.totalItemCount ?? 0;
+    if (totalItemCount === SINGLETON_ITEM_COUNT) {
+      return {
+        passed: true,
+        reason: 'Single data item needs no cross-item schema alignment',
+        evidenceIds: context.measures?.evidenceIds || [],
+        flags: [],
+      };
+    }
+
+    const answer = context.effectiveAnswers.schemaAlignment?.value ?? ANSWER_VALUES.UNSURE;
+    const evidenceIds = context.effectiveAnswers.schemaAlignment?.evidenceIds || [];
+
+    if (answer === ANSWER_VALUES.YES) {
+      return {
+        passed: true,
+        reason: 'Items align on one recurring schema without sparse dead fields',
+        evidenceIds,
+        flags: [],
+      };
+    }
+
+    if (answer === ANSWER_VALUES.NO) {
+      return {
+        passed: false,
+        classification: CLASSIFICATIONS.PAGE,
+        hint: HINTS.PAGE,
+        reason: 'Items vary too widely in structure to share one recurring schema',
+        evidenceIds,
+        flags: [],
+      };
+    }
+
+    return {
+      passed: false,
+      classification: CLASSIFICATIONS.PAGE,
+      hint: HINTS.PAGE,
+      reason: 'Schema alignment is unsure. The default keeps the candidate as regular pages.',
+      evidenceIds,
+      flags: [{ kind: DECISION_FLAGS.UNSURE_CHECK, checkName: this.name, detail: 'Schema alignment answer is unsure' }],
+    };
+  }
+}
+
 export class PolicyAllowedRule {
   constructor() {
     this.name = 'policy-allowed';
@@ -291,5 +336,6 @@ export const DEFAULT_STRUCTURED_CONTENT_RULES = Object.freeze([
   new SiteAuthorshipRule(),
   new CollectionOrSingletonRule(),
   new ReuseOrThingRule(),
+  new SchemaAlignmentRule(),
   new PolicyAllowedRule(),
 ]);

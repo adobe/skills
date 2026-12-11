@@ -1,5 +1,6 @@
 import {
   BOOLEAN_PATTERN,
+  FILE_EXTENSION_PATTERN,
   INTEGER_PATTERN,
   ISO_DATETIME_PATTERN,
   NUMBER_PATTERN,
@@ -12,6 +13,10 @@ const SAMPLE_LIMIT = 3;
 const LONG_TEXT_THRESHOLD = 160;
 const MIN_REPEATED_PAGES = 2;
 const VALID_MATCH_RELATIONSHIPS = new Set(['same-item', 'different-item', 'unsure']);
+
+const INLINE_IMAGE_TAG_PATTERN = /<img\b/i;
+const INLINE_ANCHOR_HREF_PATTERN = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
+const INLINE_COMPLEX_BLOCK_PATTERN = /<(?:table|iframe|form|embed|object|canvas)\b/i;
 
 class DisjointSet {
   constructor(items) {
@@ -345,17 +350,65 @@ export class ReuseSignalEvaluator {
   }
 }
 
+export class BodyShapeSummarizer {
+  hasInlineFileLink(rawHtml) {
+    INLINE_ANCHOR_HREF_PATTERN.lastIndex = 0;
+    let match = INLINE_ANCHOR_HREF_PATTERN.exec(rawHtml);
+    while (match !== null) {
+      if (FILE_EXTENSION_PATTERN.test(match[1])) {
+        return true;
+      }
+      match = INLINE_ANCHOR_HREF_PATTERN.exec(rawHtml);
+    }
+    return false;
+  }
+
+  summarize(canonicalItems) {
+    let itemsWithBody = 0;
+    let itemsWithInlineImages = 0;
+    let itemsWithInlineFiles = 0;
+    let itemsWithTablesOrWidgets = 0;
+
+    for (const item of canonicalItems) {
+      const bodySlots = [...item.slotsById.values()].filter((slot) => slot.role === 'body');
+      if (bodySlots.length === 0) {
+        continue;
+      }
+      itemsWithBody += 1;
+      const combinedHtml = bodySlots.map((slot) => String(slot.rawHtml || slot.value || '')).join('\n');
+      if (INLINE_IMAGE_TAG_PATTERN.test(combinedHtml)) {
+        itemsWithInlineImages += 1;
+      }
+      if (this.hasInlineFileLink(combinedHtml)) {
+        itemsWithInlineFiles += 1;
+      }
+      if (INLINE_COMPLEX_BLOCK_PATTERN.test(combinedHtml)) {
+        itemsWithTablesOrWidgets += 1;
+      }
+    }
+
+    return {
+      itemsWithBody,
+      itemsWithInlineImages,
+      itemsWithInlineFiles,
+      itemsWithTablesOrWidgets,
+    };
+  }
+}
+
 export class GroupMeasurer {
   constructor({
     claimVerifier = new GroupClaimVerifier(),
     itemDeduplicator = new ItemDeduplicator(),
     slotMetricsCalculator = new SlotMetricsCalculator(),
     reuseSignalEvaluator = new ReuseSignalEvaluator(),
+    bodyShapeSummarizer = new BodyShapeSummarizer(),
   } = {}) {
     this.claimVerifier = claimVerifier;
     this.itemDeduplicator = itemDeduplicator;
     this.slotMetricsCalculator = slotMetricsCalculator;
     this.reuseSignalEvaluator = reuseSignalEvaluator;
+    this.bodyShapeSummarizer = bodyShapeSummarizer;
   }
 
   measure(facts, groups) {
@@ -380,6 +433,7 @@ export class GroupMeasurer {
       );
       const canonicalItems = this.itemDeduplicator.deduplicate(candidateUnits, relevantMatches);
       const slots = this.slotMetricsCalculator.calculate(canonicalItems);
+      const bodyShapes = this.bodyShapeSummarizer.summarize(canonicalItems);
       const reuse = this.reuseSignalEvaluator.evaluate({
         candidateUnits,
         canonicalItems,
@@ -404,6 +458,7 @@ export class GroupMeasurer {
         pageSlugs: distinctPageSlugs,
         shownOutsidePage: reuse.shownOutsidePage,
         reuseReasons: reuse.reuseReasons,
+        bodyShapes,
         evidenceIds: candidate.evidenceIds || [],
         items: canonicalItems.map((item) => {
           const record = {

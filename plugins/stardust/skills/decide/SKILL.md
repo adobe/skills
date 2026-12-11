@@ -24,7 +24,7 @@ Classify captured website content through an eight-stage workflow driven by a pl
 2. `look`: Read `reference/stage-look.md`. Extract site domain terms and describe candidate crops in batches of up to 12 into `stardust/decide/looks.json`.
 3. `group`: Read `reference/stage-group.md`. Group look-alike units into candidates and link same-item units into `stardust/decide/groups.json`.
 4. `measure`: Run `node stardust/scripts/decide/decide.mjs measure` to verify claims and write `stardust/decide/measures.json`.
-5. `propose`: Read `reference/stage-propose.md`. Review candidates side by side and write authorship, content role, policy, type names and fields into `stardust/decide/proposal.json`.
+5. `propose`: Read `reference/stage-propose.md`. Review candidates side by side and write authorship, content role, schema alignment, policy, type names and fields into `stardust/decide/proposal.json`.
 6. `evaluate`: Read `reference/stage-evaluate.md`. Run an evaluator in a fresh context without the lead rationale and write round-by-round results to `stardust/decide/evaluation.json`. Allow at most two rework rounds for each rejected answer.
 7. `record`: Run `node stardust/scripts/decide/decide.mjs record [--profile structured]` to validate answers, run rules and write `decisions.json`, `schemas/`, `content/` and `manifest.json`. Allow at most three tries.
 8. `check`: Run `node stardust/scripts/decide/decide.mjs check` to compute self-checks and write the decision report in `stardust/decide/report.md`.

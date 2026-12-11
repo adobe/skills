@@ -1,4 +1,4 @@
-import { POLICY_EXCLUSIONS } from './constants.mjs';
+import { ANSWER_VALUES, POLICY_EXCLUSIONS } from './constants.mjs';
 import {
   BOOLEAN_PATTERN,
   INTEGER_PATTERN,
@@ -23,6 +23,7 @@ export const ALLOWED_FIELD_KINDS = new Set([
 ]);
 
 export const ALLOWED_POLICY_EXCLUSIONS = new Set(Object.values(POLICY_EXCLUSIONS));
+export const ALLOWED_TERNARY_ANSWERS = new Set(Object.values(ANSWER_VALUES));
 
 export const PROPOSAL_ERROR_CODES = Object.freeze({
   MISSING_EVIDENCE: 'missing-evidence',
@@ -40,6 +41,7 @@ export const PROPOSAL_ERROR_CODES = Object.freeze({
   EMPTY_ENUM: 'empty-enum',
   UNPROVEN_ENUM: 'unproven-enum',
   KIND_VALUE_MISMATCH: 'kind-value-mismatch',
+  INVALID_SCHEMA_ALIGNMENT: 'invalid-schema-alignment',
   INVALID_POLICY_EXCLUSION: 'invalid-policy-exclusion',
   MISSING_POLICY_REASON: 'missing-policy-reason',
   INVALID_PROPOSAL: 'invalid-proposal',
@@ -347,6 +349,22 @@ export class FieldRuleValidator {
   }
 }
 
+export class SchemaAlignmentAnswerRule {
+  validate({ candidate }) {
+    const errors = [];
+    const value = candidate.answers?.schemaAlignment?.value;
+    if (value !== undefined && !ALLOWED_TERNARY_ANSWERS.has(value)) {
+      errors.push(buildError(
+        PROPOSAL_ERROR_CODES.INVALID_SCHEMA_ALIGNMENT,
+        candidate.candidateId,
+        `Schema alignment "${value}" is not allowed`,
+        `Use one of: ${[...ALLOWED_TERNARY_ANSWERS].join(', ')}`,
+      ));
+    }
+    return errors;
+  }
+}
+
 export class PolicyExclusionRule {
   validate({ candidate }) {
     const errors = [];
@@ -392,6 +410,7 @@ export class PolicyExclusionRule {
 export const DEFAULT_PROPOSAL_VALIDATION_RULES = Object.freeze([
   new EvidenceReferenceRule(),
   new AlternativesRule(),
+  new SchemaAlignmentAnswerRule(),
   new PolicyExclusionRule(),
   new NamingConventionRule(),
   new FieldRuleValidator(),

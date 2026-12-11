@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { POLICY_EXCLUSIONS } from '../profiles/structured/constants.mjs';
+import { ANSWER_VALUES, POLICY_EXCLUSIONS } from '../profiles/structured/constants.mjs';
 import { PROPOSAL_ERROR_CODES, ProposalValidator } from '../profiles/structured/proposal-validator.mjs';
 
 function buildValidFixtures() {
@@ -55,6 +55,11 @@ function buildValidFixtures() {
             value: 'thing',
             evidenceIds: ['ev-1', 'ev-3'],
             alternatives: [{ choice: 'layout', reasonAgainst: 'Each card describes a dated workshop' }],
+          },
+          schemaAlignment: {
+            value: ANSWER_VALUES.YES,
+            evidenceIds: ['ev-1', 'ev-2'],
+            alternatives: [{ choice: ANSWER_VALUES.NO, reasonAgainst: 'All workshops share title and date slots' }],
           },
           policyExclusion: {
             value: POLICY_EXCLUSIONS.NONE,
@@ -269,5 +274,16 @@ describe('ProposalValidator', () => {
     const result = validator.validate({ facts, measures, proposal });
 
     assert.equal(result.valid, true);
+  });
+
+  it('rejects unknown schemaAlignment values', () => {
+    const { facts, measures, proposal } = buildValidFixtures();
+    proposal.candidates[0].answers.schemaAlignment.value = 'mostly';
+    const validator = new ProposalValidator();
+
+    const result = validator.validate({ facts, measures, proposal });
+
+    assert.equal(result.valid, false);
+    assert.equal(result.errors.some((error) => error.code === PROPOSAL_ERROR_CODES.INVALID_SCHEMA_ALIGNMENT), true);
   });
 });

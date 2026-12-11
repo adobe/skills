@@ -246,6 +246,67 @@ describe('GroupMeasurer', () => {
     assert.equal(result.errors.some((error) => error.includes('ev-does-not-exist')), true);
   });
 
+  it('summarizes bodyShapes counts for inline images, files and complex blocks across items', () => {
+    const facts = {
+      pages: [
+        { slug: 'news__one', url: 'https://example.org/news/one' },
+        { slug: 'news__two', url: 'https://example.org/news/two' },
+        { slug: 'news__three', url: 'https://example.org/news/three' },
+      ],
+      units: [
+        {
+          unitId: 'news__one:u1',
+          pageSlug: 'news__one',
+          pageUrl: 'https://example.org/news/one',
+          kind: 'page-detail',
+          signature: 'article',
+          slots: [
+            { slotId: 'heading', role: 'heading', value: 'First Story', evidenceId: 'ev-1' },
+            { slotId: 'body', role: 'body', value: 'Plain prose only', rawHtml: '<p>Plain prose only.</p>', evidenceId: 'ev-2' },
+          ],
+        },
+        {
+          unitId: 'news__two:u1',
+          pageSlug: 'news__two',
+          pageUrl: 'https://example.org/news/two',
+          kind: 'page-detail',
+          signature: 'article',
+          slots: [
+            { slotId: 'heading', role: 'heading', value: 'Second Story', evidenceId: 'ev-3' },
+            { slotId: 'body', role: 'body', value: 'Story with photo', rawHtml: '<p>Intro</p><img src="/media/a.jpg">', evidenceId: 'ev-4' },
+          ],
+        },
+        {
+          unitId: 'news__three:u1',
+          pageSlug: 'news__three',
+          pageUrl: 'https://example.org/news/three',
+          kind: 'page-detail',
+          signature: 'article',
+          slots: [
+            { slotId: 'heading', role: 'heading', value: 'Third Story', evidenceId: 'ev-6' },
+            { slotId: 'body', role: 'body', value: 'Story with file and table', rawHtml: '<p>Summary</p><a href="/files/brief.pdf">PDF</a><table><tr><td>1</td></tr></table>', evidenceId: 'ev-7' },
+          ],
+        },
+      ],
+      hints: { urlPatterns: [], feeds: [], listingSignals: [] },
+      evidence: [{ id: 'ev-1', layer: 'structural', pageSlug: 'news__one' }],
+    };
+    const groups = {
+      candidates: [{ candidateId: 'cand-news', unitIds: ['news__one:u1', 'news__two:u1', 'news__three:u1'], evidenceIds: ['ev-1'] }],
+      sameItemMatches: [],
+    };
+    const measurer = new GroupMeasurer();
+
+    const result = measurer.measure(facts, groups);
+
+    assert.deepEqual(result.candidates[0].bodyShapes, {
+      itemsWithBody: 3,
+      itemsWithInlineImages: 1,
+      itemsWithInlineFiles: 1,
+      itemsWithTablesOrWidgets: 1,
+    });
+  });
+
   it('caps sample values per slot at three distinct samples', () => {
     const facts = {
       pages: [{ slug: 'catalog', url: 'https://example.org/catalog' }],

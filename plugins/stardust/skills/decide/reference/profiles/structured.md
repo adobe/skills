@@ -23,7 +23,7 @@ Each schema in `schemas/<type>.json` follows `@adobe/da-sc-sdk` (0.9.0):
 | `string` | `type: "string"` | Plain text |
 | `long-text` | `type: "string"`, `x-semantic-type: "long-text"` | Multi-sentence plain text |
 | `rich-text` | `type: "string"`, `x-semantic-type: "rich-text"` | HTML paragraphs, lists and links |
-| `body-sections` | `type: "array"` of `$ref: "#/$defs/BodySection"` | Ordered `{ text, image?, file? }` list |
+| `body-sections` | `type: "array"` of `$ref: "#/$defs/BodySection"` | Ordered `{ text?, image?, file? }` list |
 | `date`, `time`, `date-time` | `type: "string"`, `format` | ISO 8601 string |
 | `number`, `integer`, `boolean` | Native JSON Schema primitive | Scalar value |
 | `enum` | `type: "string"`, `enum: [...]` | Value from a closed site list |
@@ -43,7 +43,8 @@ Every item document sets `metadata.schemaName` to the kebab-case schema name. It
 1. **Site authorship**: Fails to `dynamic` when another system supplies the values or authorship is `unsure`.
 2. **Collection or singleton**: Passes with 3 or more items, or with 1 `thing` item shown on 2 or more pages. One non-thing item across pages becomes `fragment`. Fewer than 3 items on one page becomes `page`.
 3. **Reuse or thing**: Passes when content role is `thing`, or when shown outside its page and role is `unsure`. Layout or navigation shown outside its page fails as `page` with a conflict flag.
-4. **Policy**: Fails to `excluded` when matched by built-in policy (`regulated-pii`), a custom rule (`custom-rule`) or `unsure`.
+4. **Schema alignment**: Passes for singletons, or for collections when `schemaAlignment` is `yes`. Fails to `page` when `no` or `unsure` so freeform variable pages do not produce sparse schemas.
+5. **Policy**: Fails to `excluded` when matched by built-in policy (`regulated-pii`), a custom rule (`custom-rule`) or `unsure`.
 
 ## DA storage layouts
 

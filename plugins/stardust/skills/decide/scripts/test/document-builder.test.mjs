@@ -302,4 +302,39 @@ describe('DocumentBuilder', () => {
     assert.equal(schema.$defs.BodySection.properties.image.$ref, customRefs.image);
     assert.equal(schema.$defs.BodySection.properties.file.$ref, customRefs.file);
   });
+
+  it('omits unused image and file subfields from $defs.BodySection based on assembled documents', () => {
+    const builder = new DocumentBuilder();
+
+    const built = builder.buildTypeBundle({
+      candidateId: 'cand-guides',
+      naming: { singular: 'guide', plural: 'guides', title: 'Guide' },
+      fields: [
+        { slotId: 'heading', key: 'title', title: 'Title', kind: 'string', required: true },
+        { slotId: 'body', key: 'body', title: 'Body', kind: 'body-sections', required: true },
+      ],
+      items: [
+        {
+          documentName: 'first-guide',
+          sourcePageSlug: 'guides__first',
+          sourcePageUrl: 'https://example.org/guides/first',
+          unitIds: ['guides__first:u1'],
+          slotValues: {
+            heading: { value: 'First Guide', domPath: 'main > h1', evidenceId: 'ev-1' },
+            body: {
+              value: 'Intro and diagram',
+              rawHtml: '<p>Intro paragraph.</p><figure><img src="/media/diagram.png" alt="Diagram"></figure>',
+              domPath: 'main > div.body',
+              evidenceId: 'ev-2',
+            },
+          },
+        },
+      ],
+    });
+
+    const bodySectionProps = built.primaryType.schema.$defs.BodySection.properties;
+    assert.equal('text' in bodySectionProps, true);
+    assert.equal('image' in bodySectionProps, true);
+    assert.equal('file' in bodySectionProps, false);
+  });
 });

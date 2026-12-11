@@ -109,13 +109,13 @@ export class SchemaBuilder {
     };
   }
 
-  buildDocumentSchema({ title, fields }) {
+  buildDocumentSchema({ title, fields, bodySectionUsage }) {
     const dataProperties = {};
     const requiredKeys = [];
     const definitions = {};
 
     for (const field of fields) {
-      dataProperties[field.key] = this.buildFieldSchema(field, definitions);
+      dataProperties[field.key] = this.buildFieldSchema(field, definitions, bodySectionUsage);
       if (field.required === true) {
         requiredKeys.push(field.key);
       }
@@ -153,7 +153,25 @@ export class SchemaBuilder {
     return documentSchema;
   }
 
-  buildFieldSchema(field, definitions) {
+  buildBodySectionProperties(bodySectionUsage) {
+    const includeText = bodySectionUsage === undefined || bodySectionUsage.hasText || (!bodySectionUsage.hasImage && !bodySectionUsage.hasFile);
+    const includeImage = bodySectionUsage === undefined || bodySectionUsage.hasImage;
+    const includeFile = bodySectionUsage === undefined || bodySectionUsage.hasFile;
+    const properties = {};
+
+    if (includeText) {
+      properties.text = { type: 'string', title: 'Text', 'x-semantic-type': 'rich-text' };
+    }
+    if (includeImage) {
+      properties.image = { title: 'Image', $ref: this.sharedRefs.image };
+    }
+    if (includeFile) {
+      properties.file = { title: 'File', $ref: this.sharedRefs.file };
+    }
+    return properties;
+  }
+
+  buildFieldSchema(field, definitions, bodySectionUsage) {
     const title = field.title || toTitleCase(field.key);
     const baseMeta = { title };
     if (field.description) {
@@ -173,11 +191,7 @@ export class SchemaBuilder {
         definitions.BodySection = {
           type: 'object',
           title: 'Body Section',
-          properties: {
-            text: { type: 'string', title: 'Text', 'x-semantic-type': 'rich-text' },
-            image: { title: 'Image', $ref: this.sharedRefs.image },
-            file: { title: 'File', $ref: this.sharedRefs.file },
-          },
+          properties: this.buildBodySectionProperties(bodySectionUsage),
           additionalProperties: false,
         };
         return {
@@ -359,11 +373,42 @@ export class DocumentBuilder {
     };
   }
 
+  collectBodySectionUsage(documents, fields) {
+    const bodySectionKeys = fields
+      .filter((field) => field.kind === 'body-sections')
+      .map((field) => field.key);
+    if (documents.length === 0 || bodySectionKeys.length === 0) {
+      return undefined;
+    }
+
+    let hasText = false;
+    let hasImage = false;
+    let hasFile = false;
+
+    for (const entry of documents) {
+      for (const fieldKey of bodySectionKeys) {
+        const sections = entry.document?.data?.[fieldKey];
+        if (!Array.isArray(sections)) {
+          continue;
+        }
+        for (const section of sections) {
+          if (section?.text !== undefined) {
+            hasText = true;
+          }
+          if (section?.image !== undefined) {
+            hasImage = true;
+          }
+          if (section?.file !== undefined) {
+            hasFile = true;
+          }
+        }
+      }
+    }
+
+    return { hasText, hasImage, hasFile };
+  }
+
   buildPrimaryType({ candidateId, naming, inlineFields, items }) {
-    const schema = this.schemaBuilder.buildDocumentSchema({
-      title: naming.title || toTitleCase(naming.singular),
-      fields: inlineFields,
-    });
     const documents = [];
     const usedDocumentNames = new Set();
     const relations = [];
@@ -381,6 +426,12 @@ export class DocumentBuilder {
       for (const relation of assembled.meta.relations) {
         relations.push({ ...relation, sourceType: naming.singular, sourceDocumentName: assembled.documentName });
       }
+    });
+
+    const schema = this.schemaBuilder.buildDocumentSchema({
+      title: naming.title || toTitleCase(naming.singular),
+      fields: inlineFields,
+      bodySectionUsage: this.collectBodySectionUsage(documents, inlineFields),
     });
 
     return {
@@ -415,16 +466,17 @@ export class DocumentBuilder {
           required: false,
         },
       ];
-      const splitSchema = this.schemaBuilder.buildDocumentSchema({
-        title: splitTitle,
-        fields: splitFields,
-      });
       const splitDocuments = this.buildSplitTypeEntries({
         splitField,
         splitFields,
         splitTypeName,
         parentNaming: naming,
         items,
+      });
+      const splitSchema = this.schemaBuilder.buildDocumentSchema({
+        title: splitTitle,
+        fields: splitFields,
+        bodySectionUsage: this.collectBodySectionUsage(splitDocuments, splitFields),
       });
 
       splitRelations.push({
