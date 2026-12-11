@@ -5,7 +5,8 @@
 //        [--timeout-min 30]
 
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { writeFile, mkdir } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { parseArgs } from "node:util";
@@ -32,6 +33,7 @@ function userMessage(text) {
 
 const { values: args } = parseArgs({
   options: {
+    help: { type: "boolean" },
     eval: { type: "string" },
     label: { type: "string" },
     n: { type: "string", default: "1" },
@@ -42,11 +44,17 @@ const { values: args } = parseArgs({
       default: join(homedir(), ".claude/plugins/marketplaces/impeccable"),
     },
     "timeout-min": { type: "string", default: "30" },
+    "record-skill": { type: "string" },
   },
 });
 
-if (!args.eval || !args.label) {
-  console.error("usage: node run.mjs --eval <name> --label <label> [--n N]");
+if (args.help || !args.eval || !args.label) {
+  console.log("usage: node run.mjs --eval <name> --label <label> [--n N] [--record-skill <name>]");
+  process.exit(args.help ? 0 : 1);
+}
+const recordedSkill = args["record-skill"];
+if (recordedSkill !== undefined && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(recordedSkill)) {
+  console.error("--record-skill requires a skill directory name");
   process.exit(1);
 }
 
@@ -59,6 +67,17 @@ if (!Number.isInteger(n) || n < 1 || !Number.isFinite(timeoutMs)) {
 }
 
 const staged = await stagePlugin(args["plugin-dir"]);
+let skillRecording;
+if (recordedSkill) {
+  const hash = (value) => createHash("sha256").update(value).digest("hex");
+  try {
+    const skill = await readFile(join(staged.path, "skills", recordedSkill, "SKILL.md"));
+    skillRecording = { name: recordedSkill, sha256: hash(skill), taskSha256: hash(evalDef.taskMd) };
+  } catch (error) {
+    await staged.cleanup();
+    throw error;
+  }
+}
 
 console.log(`eval: ${evalDef.name}`);
 console.log(`prompt: ${evalDef.prompt}`);
@@ -233,6 +252,19 @@ for (let i = offset + 1; i <= offset + n; i++) {
   usage.label = args.label;
   usage.qa = qa;
   usage.userTurns = userTurns;
+  if (skillRecording) {
+    const init = messages.find((message) => message.type === "system" && message.subtype === "init");
+    const toolIds = messages.filter((message) => message.type === "assistant")
+      .flatMap((message) => message.message?.content ?? [])
+      .filter((block) => block.type === "tool_use")
+      .map((block) => block.id);
+    usage.skillRecording = {
+      ...skillRecording,
+      model: init?.model,
+      toolCalls: new Set(toolIds).size,
+      complete: !messages.some((message) => message.type === "runner_error"),
+    };
+  }
   await writeFile(join(dest, "usage.json"), JSON.stringify(usage, null, 2));
   console.log(
     `    done: ${usage.subtype}, turns=${usage.num_turns}, cost=$${

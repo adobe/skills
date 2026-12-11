@@ -1,5 +1,9 @@
 # Stardust v2 evals
 
+The opt-in [Replica skill evolution pilot](evolution/README.md) uses the
+existing measure-first, reference-rendering, and round-cap scenarios to
+generate and evaluate candidate instruction patches.
+
 ### 0.14.0 rescope notes
 
 The 0.14.0 (Fable 5) refactor changes contracts that several criteria below

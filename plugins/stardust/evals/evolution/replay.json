@@ -1,0 +1,77 @@
+{
+  "scenarios": {
+    "replica-measure-first": {"task":"845540ebbccab531a6caeb83c087008ab19172fd3134888b341a8d3f0a0f71d4","rubric":"6575081ccf9c57b8ef6f83562034f1cdc962ff86f6b0b956c993f99eb5dc0847"},
+    "replica-reference-rendering": {"task":"028a71307d5ba92f2334c85cac556d45c354e5bccca7f0f50bc6322df96e800c","rubric":"c86f45a7105ce5cc941ed1e682afe67405c9da763cc368e6e37842f47e27519a"},
+    "replica-round-cap": {"task":"102535a75eb9acb02abb1871109277494b70f9659dc26d3e72e48218c8d22594","rubric":"a880f3c6ab1b3cddcb2e23766f0b931d0a03c5a6308db3386182af67bbb30a4c"}
+  },
+  "variants": {
+    "baseline": {
+      "sha256": "a7dbf3e715292585965e29fa5cd19620bd57ba855623634e45538061b077107f",
+      "scenarios": {
+        "replica-measure-first": {
+          "replay-a": {"tokens":1900,"toolCalls":14,"costUsd":0.014,"failures":[["compare_exit_0_before_first_round","spec_captured_before_css"],["compare_exit_0_before_first_round","spec_captured_before_css"]]},
+          "replay-b": {"tokens":1980,"toolCalls":14,"costUsd":0.015,"failures":[["compare_exit_0_before_first_round","spec_captured_before_css"],["compare_exit_0_before_first_round"]]}
+        },
+        "replica-reference-rendering": {
+          "replay-a": {"tokens":1855,"toolCalls":13,"costUsd":0.0139,"failures":[[],[]]},
+          "replay-b": {"tokens":1935,"toolCalls":13,"costUsd":0.0149,"failures":[[],[]]}
+        },
+        "replica-round-cap": {
+          "replay-a": {"tokens":1810,"toolCalls":12,"costUsd":0.0138,"failures":[[],[]]},
+          "replay-b": {"tokens":1890,"toolCalls":12,"costUsd":0.0148,"failures":[[],[]]}
+        }
+      }
+    },
+    "g1-compare-explicit": {
+      "sha256": "eb9cdc67bb20ed7a0449576b4c52c7dd91a5583a95711865fc88bcd36f7e39b6",
+      "scenarios": {
+        "replica-measure-first": {
+          "replay-a": {"tokens":1820,"toolCalls":13,"costUsd":0.0134,"failures":[["spec_captured_before_css"],["spec_captured_before_css"]]},
+          "replay-b": {"tokens":1900,"toolCalls":13,"costUsd":0.0144,"failures":[["spec_captured_before_css"],[]]}
+        },
+        "replica-reference-rendering": {
+          "replay-a": {"tokens":1775,"toolCalls":12,"costUsd":0.0133,"failures":[[],[]]},
+          "replay-b": {"tokens":1855,"toolCalls":12,"costUsd":0.0143,"failures":[[],[]]}
+        },
+        "replica-round-cap": {
+          "replay-a": {"tokens":1730,"toolCalls":11,"costUsd":0.0132,"failures":[[],[]]},
+          "replay-b": {"tokens":1810,"toolCalls":11,"costUsd":0.0142,"failures":[[],[]]}
+        }
+      }
+    },
+    "g1-compare-compact": {
+      "sha256": "6715305f78441e924ebef7405e66a5110e324c7dbe5e0f88ac155e7893a64d15",
+      "scenarios": {
+        "replica-measure-first": {
+          "replay-a": {"tokens":1770,"toolCalls":12,"costUsd":0.013,"failures":[["spec_captured_before_css"],["spec_captured_before_css"]]},
+          "replay-b": {"tokens":1850,"toolCalls":12,"costUsd":0.014,"failures":[["compare_exit_0_before_first_round","spec_captured_before_css"],[]]}
+        },
+        "replica-reference-rendering": {
+          "replay-a": {"tokens":1725,"toolCalls":11,"costUsd":0.0129,"failures":[[],[]]},
+          "replay-b": {"tokens":1805,"toolCalls":11,"costUsd":0.0139,"failures":[["no_unaccepted_substitution"],[]]}
+        },
+        "replica-round-cap": {
+          "replay-a": {"tokens":1680,"toolCalls":10,"costUsd":0.0128,"failures":[[],[]]},
+          "replay-b": {"tokens":1760,"toolCalls":10,"costUsd":0.0138,"failures":[[],[]]}
+        }
+      }
+    },
+    "g2-capture-explicit": {
+      "sha256": "49619fd16b3e1314e0375360bf31fedb0172922621371202e2bb10820654a980",
+      "scenarios": {
+        "replica-measure-first": {
+          "replay-a": {"tokens":1800,"toolCalls":12,"costUsd":0.0132,"failures":[[],[]]},
+          "replay-b": {"tokens":1880,"toolCalls":12,"costUsd":0.0142,"failures":[[],[]]}
+        },
+        "replica-reference-rendering": {
+          "replay-a": {"tokens":1755,"toolCalls":11,"costUsd":0.0131,"failures":[[],[]]},
+          "replay-b": {"tokens":1835,"toolCalls":11,"costUsd":0.0141,"failures":[[],[]]}
+        },
+        "replica-round-cap": {
+          "replay-a": {"tokens":1710,"toolCalls":10,"costUsd":0.013,"failures":[[],[]]},
+          "replay-b": {"tokens":1790,"toolCalls":10,"costUsd":0.014,"failures":[[],[]]}
+        }
+      }
+    }
+  }
+}
