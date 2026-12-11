@@ -233,22 +233,16 @@ jobs:
       - name: Stardust version agrees across plugin.json, marketplace.json and the Tessl manifest
         run: node scripts/plugin-version.mjs plugins/stardust && node --test 'scripts/test/*.test.mjs'
 
-  aem-forms-validator:
+  # Every *.test.js and *.test.mjs under plugins/, one folder at a time: `npm test` where a
+  # package.json has a test script, `node --test <files>` elsewhere. scripts/plugin-tests.mjs
+  # leaves out what is brought in from another repository, eval fixtures/, the tests that
+  # other jobs here run, and the ones that need a browser. No playwright is installed, so the
+  # browser parts of the others skip themselves. A job of its own: it takes several minutes.
+  # The optel-interpreter tests install the pinned @adobe/rum-distiller themselves, so a
+  # Renovate bump of it is checked too; fetch is stubbed, no network to OpTel.
+  plugin-js-tests:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: '26'
-
-      - name: AEM Forms create-custom-component script tests
-        run: node --test plugins/aem/forms/edge-delivery-services/tests/*.test.mjs
-
-  # The tests install the pinned @adobe/rum-distiller themselves, so a Renovate bump of it
-  # or an edit to the script is checked before it ships. fetch is stubbed: no network to OpTel.
-  optel-interpreter:
-    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -260,8 +254,12 @@ jobs:
         with:
           node-version: '26'
 
-      - name: optel-interpreter report script tests
-        run: node --test plugins/aem/edge-delivery-services-content-ops/skills/optel-interpreter/scripts/*.test.mjs
+      # Some tests commit in a repository of their own and need an identity, as on a laptop
+      - name: A git identity for the tests' own commits
+        run: git config --global user.name 'plugin tests' && git config --global user.email 'plugin-tests@example.com'
+
+      - name: Plugin JavaScript tests pass
+        run: node scripts/plugin-tests.mjs
 
   codeowners-coverage:
     runs-on: ubuntu-latest
