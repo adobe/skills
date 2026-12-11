@@ -32,3 +32,13 @@ Classify captured website content through an eight-stage workflow driven by a pl
 ## Publishing
 
 Run `node stardust/scripts/decide/decide.mjs publish --dry-run` first to verify asset rewrites, compiled-model HTML conversion, round-trip parity and `editor.path` config. Show the dry-run output to the user and get approval before you run `--write`, which also saves `stardust/decide/published.json`.
+
+## Reporting
+
+Give a short summary in plain language. Point to `stardust/decide/report.md` for full evidence and self-checks:
+
+- Group detected items by type with item and field counts.
+- Group skipped or excluded items with one short reason each.
+- Keep internal rule names, CLI flags and successful self-checks in `report.md` instead of chat.
+- If issues need attention, group them in one section. Examples include low confidence, unsupported content and failed uploads.
+- If the active profile has a publish step and the user did not ask yet, offer to publish.
