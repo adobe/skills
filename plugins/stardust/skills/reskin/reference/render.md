@@ -87,7 +87,8 @@ where `stream-render` falls short. Either way the renderer:
 - renders every `mapped` or `new-module` slot as one top-level
   `<section data-slot="<slot id>" data-module="<Mn>">` (`new-module`:
   no `data-module`), in `mapping.md` order — the Figma join reads them
-  (`gates.md` § (d));
+  (`gates.md` § (d)); a slot's `flow` parts (`content-model.md`) stay
+  full width, outside its image-and-text module;
 - writes `stardust/reskin/pages/<slug>.html`, self-contained.
 
 ## Parsing a node, and unverified slots

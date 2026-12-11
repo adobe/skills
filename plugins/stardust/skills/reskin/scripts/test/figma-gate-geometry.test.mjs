@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildBoxes, findBox } from '../figma-gate/boxes.mjs';
-import { expected, judge, observed, runGeometry } from '../figma-gate/geometry.mjs';
+import { expected, judge, kitRow, observed, pageRow, rowWant, runGeometry } from '../figma-gate/geometry.mjs';
 import { prepare } from '../figma-gate/prepare.mjs';
 import { stampsOf } from '../figma-gate/stamp.mjs';
 import { makeProject } from './fixtures/figma-gate/setup.mjs';
@@ -32,12 +32,37 @@ await check('expected: measures relative to the root box, from a node or a token
   assert.deepEqual(expected({ measure: 'paddingLeft', token: 'layout.containerPaddingMobile' }, root, { layout: { containerPaddingMobile: '24px' } }), { want: 24, source: 'token layout.containerPaddingMobile' });
 });
 
+await check('a source row of 4 or 5 cards shares out the kit row of 3; fewer or equal keeps the kit width', () => {
+  const card = (id, x) => ({ id, x, y: 100, w: 400, h: 300, children: [{ id: `${id}t`, x: x + 20, y: 120, w: 360, h: 40, children: [] }] });
+  const kit = { id: 'r', x: 0, y: 0, w: 1440, h: 600, children: [{ id: 'grid', x: 0, y: 100, w: 1280, h: 300, children: [card('a', 0), card('b', 440), card('c', 880)] }] };
+  assert.deepEqual(kitRow(kit, 'b'), { n: 3, itemW: 400, gap: 40, inner: 0 });
+  assert.deepEqual(kitRow(kit, 'bt'), { n: 3, itemW: 400, gap: 40, inner: 40 });
+  assert.equal(kitRow(kit, 'grid'), null);
+  assert.equal(rowWant(400, kitRow(kit, 'a'), 4), 290);
+  assert.equal(rowWant(360, kitRow(kit, 'at'), 5), 184);
+  assert.equal(rowWant(400, kitRow(kit, 'a'), 3), 400);
+  assert.equal(rowWant(400, kitRow(kit, 'a'), 1), 400, 'a page that stacks the row is not rescaled');
+  const S = '.cards';
+  const at = (y) => ({ sel: `${S} .card`, x: 0, y, w: 290, h: 300 });
+  assert.equal(pageRow([at(0), at(0), at(0), at(0), at(340), at(340)], `${S} .card`), 4);
+  assert.equal(pageRow([at(0), at(340)], `${S} .card`, 1), 1);
+});
+
 await check('judge: within tolerancePx passes, beyond fails with "got vs want (±tol)", null is unmeasurable', () => {
   assert.equal(judge({ tolerancePx: 1 }, 560, 561).status, 'PASS');
   assert.deepEqual(judge({ tolerancePx: 1 }, 560, 562), { status: 'FAIL', detail: '562 vs 560 (±1)' });
   assert.equal(judge({ tolerancePx: 4 }, 560, 556).status, 'PASS');
   assert.match(judge({ tolerancePx: 1 }, 80, null, 'one match for a gap').detail, /^unmeasurable: one match for a gap/);
   assert.equal(judge({ tolerancePx: 1 }, 80, null, 'x').status, 'FAIL');
+});
+
+await check('judge, fixedHeight: the Figma height, or the content\'s natural height when that is taller; a box shorter or padded out past both fails', () => {
+  const fixed = { tolerancePx: 4, fixedHeight: true };
+  assert.equal(judge(fixed, 480, 482, undefined, 300).status, 'PASS', 'held at the design height');
+  assert.deepEqual(judge(fixed, 480, 320, undefined, 300), { status: 'FAIL', detail: '320 vs 480 (±4; fixed in Figma, natural 300)' }, 'collapsed to its content');
+  assert.deepEqual(judge(fixed, 480, 700, undefined, 300), { status: 'FAIL', detail: '700 vs 480 (±4; fixed in Figma, natural 300)' }, 'a height the content does not need');
+  assert.deepEqual(judge(fixed, 480, 560, undefined, 558), { status: 'PASS', detail: '560 vs 558 (±4; fixed in Figma, natural 558)' }, 'longer copy grows it');
+  assert.deepEqual(judge(fixed, 480, 560, undefined, null), { status: 'FAIL', detail: '560 vs 480 (±4; fixed in Figma, natural not measured)' });
 });
 
 const S = 'main section[data-slot="s02"]';

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { disposition, dispositionLabel, parseDisposition } from '../figma/eds-map.mjs';
-import { checkVocabulary, parseModulesMd } from '../vocabulary-check.mjs';
+import { checkVocabulary, parseModulesMd, renderFeatures } from '../vocabulary-check.mjs';
 
 const MD = `# Donor modules — kit
 
@@ -29,13 +29,14 @@ const FILES = {
   'blocks/accordion/metadata.json': '{ "variants": ["tabs"] }',
   'blocks/calculator/calculator.js': 'export default function decorate() {}',
   'blocks/footer/footer.js': 'export default function decorate() {}',
-  'styles/styles.css': 'main .section.email { background: #eee; }',
+  'styles/styles.css': 'main .section.email { background: #eee; }\n/* stardust-module: M5 */\ninput, select { border: 1px solid; }\n',
+  'scripts/features.js': '// stardust-module: M3 .back-to-top\nexport function backToTop(main) { main.append(document.createElement(\'a\')); }\n',
   'lib/accordion.plain.html': '<div class="accordion"></div><div class="accordion tabs"></div>',
   'lib/calculator.plain.html': '<div class="calculator"></div>',
 };
 const reader = (files) => (p) => (p in files ? files[p] : null);
 const run = (files = FILES, opts = {}) => {
-  const rows = checkVocabulary(parseModulesMd(MD), reader(files), { blocks: ['accordion', 'calculator', 'footer'], ...opts });
+  const rows = checkVocabulary(parseModulesMd(MD), reader(files), { blocks: ['accordion', 'calculator', 'footer'], files: Object.keys(files), ...opts });
   return Object.fromEntries(rows.map((r) => [r.id, r]));
 };
 
@@ -93,7 +94,37 @@ test('variant-first: an invented block a project block hosts (chips → links) f
 
 test('a blockless kind without a why, or a malformed Disposition cell → FAIL', () => {
   const md = MD.replace('feature: back-to-top button (scripts/features.js)', 'feature').replace('| M5 | Input | default content | style: shared form fields in styles.css', '| M5 | Input | default content | widget');
-  const rows = Object.fromEntries(checkVocabulary(parseModulesMd(md), reader(FILES), {}).map((x) => [x.id, x]));
+  const rows = Object.fromEntries(checkVocabulary(parseModulesMd(md), reader(FILES), { files: Object.keys(FILES) }).map((x) => [x.id, x]));
   assert.match(rows.M3.why, /feature needs a why/);
   assert.match(rows.M5.why, /Disposition cell is not/);
+});
+
+test('a feature or style is built only when code carries its marker: a why alone is not a build', () => {
+  const without = (k) => Object.fromEntries(Object.entries(FILES).filter(([p]) => p !== k));
+  const r = run(without('scripts/features.js'));
+  assert.equal(r.M3.verdict, 'FAIL');
+  assert.match(r.M3.why, /no code carries "stardust-module: M3"/);
+  assert.match(run({ ...FILES, 'styles/styles.css': 'main .section.email { background: #eee; }' }).M5.why, /no code carries "stardust-module: M5"/);
+  assert.equal(run({ ...FILES, 'scripts/features.js': '// stardust-module: M3 .back-to-top\n// TODO\n' }).M3.verdict, 'FAIL', 'a marker over no code');
+  assert.equal(run({ ...FILES, 'styles/styles.css': 'main .section.email { background: #eee; }\n/* stardust-module: M5 */\n' }).M5.verdict, 'FAIL', 'a style marker over no rule');
+  assert.equal(run({ ...without('scripts/features.js'), 'styles/x.css': '/* stardust-module: M3 */\n.a { color: red; }' }).M3.verdict, 'FAIL', 'a feature is scripts, not CSS');
+  assert.equal(run({ ...without('scripts/features.js'), 'scripts/f.js': '// stardust-module: M30\nrun();' }).M3.verdict, 'FAIL', 'M30 is not M3');
+  const inHeader = run({ ...without('scripts/features.js'), 'blocks/header/header.js': '/**\n * stardust-module: M3 nav.breadcrumbs\n */\nexport function crumbs() {}\n' });
+  assert.equal(inHeader.M3.verdict, 'PASS', inHeader.M3.why);
+  assert.equal(inHeader.M3.selector, 'nav.breadcrumbs');
+  assert.equal(run().M3.selector, '.back-to-top');
+});
+
+test('--render: a built feature must render on a deployed page; no selector, an invalid one or none found → FAIL', async () => {
+  const rows = checkVocabulary(parseModulesMd(MD), reader(FILES), { files: Object.keys(FILES) });
+  const probe = (found) => async (url, sels) => Object.fromEntries(sels.map((s) => [s, found[url]?.[s] ?? 0]));
+  const byId = (rs) => Object.fromEntries(rs.map((x) => [x.id, x]));
+  const urls = ['https://a/p1', 'https://a/p2'];
+  assert.equal(byId(await renderFeatures(rows, urls, probe({ 'https://a/p2': { '.back-to-top': 1 } }))).M3.verdict, 'PASS');
+  const none = byId(await renderFeatures(rows, urls, probe({})));
+  assert.equal(none.M3.verdict, 'FAIL'); assert.match(none.M3.why, /\.back-to-top renders on none of 2 page/);
+  assert.equal(none.M5.verdict, 'PASS', 'styles are not render-probed');
+  assert.match(byId(await renderFeatures(rows, urls, probe({ 'https://a/p1': { '.back-to-top': -1 } }))).M3.why, /not a valid selector/);
+  const bare = checkVocabulary(parseModulesMd(MD), reader({ ...FILES, 'scripts/features.js': '// stardust-module: M3\nrun();' }), { files: Object.keys(FILES) });
+  assert.match(byId(await renderFeatures(bare, urls, probe({}))).M3.why, /needs a selector after the id/);
 });

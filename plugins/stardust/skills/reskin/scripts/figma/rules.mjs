@@ -41,6 +41,7 @@ const under = (path, prefixes) => !prefixes || prefixes.some((p) => path === p |
 const HEADING_STYLE = /(?:^|[\s/_-])(?:h|heading)\s*-?\s*([1-6])(?=$|[\s/_-])/i;
 const MOBILE_STYLE = /mobile|\bmob\b|\b(?:xs|sm)\b/i;
 const TABLET_STYLE = /tablet|\bmd\b/i;
+const TABLE_COMPONENT = /(?:^|[\s/_-])table(?=$|[\s/_(-])/i;
 
 // The kit's named heading styles, "d2" / "m2" → [{ key, style }]; tablet styles are not bound.
 function headingStyles(typography) {
@@ -250,6 +251,13 @@ export function resolveRules(rules, { foundation, moduleCandidates, screenshotIn
     const from = sourceOf.get(path);
     if (styles.some((n) => from === `typography/${n.key}`)) continue;
     problems.push(`roles["${path}"]: the kit names text style "${styles[0].style}" (typography/${styles[0].key})${from ? `, not ${from}` : ''}; map it, curate the path with its proving rule, or mark it absent with a why`);
+  }
+  // A kit table component: its header and stripe fills are what delivered tables paint (foundation-css), so an
+  // unmapped role ships an unstriped table.
+  const table = [...(moduleCandidates?.componentSets || []), ...(moduleCandidates?.remote || [])].find((c) => TABLE_COMPONENT.test(c.name || ''));
+  for (const path of table ? ['palette.tableHeaderBg', 'palette.tableStripeBg'] : []) {
+    if (sourceOf.has(path) || absent.some((a) => a.path === path) || curations.some((c) => c.path === path)) continue;
+    problems.push(`roles["${path}"]: the kit has a table component "${table.name}"; map its fill, curate the path with its proving rule, or mark it absent with a why`);
   }
 
   // Probe coverage over the resolved tree.

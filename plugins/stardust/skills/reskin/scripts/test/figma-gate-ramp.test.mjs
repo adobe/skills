@@ -171,17 +171,17 @@ if (playwrightOk) {
     assert.ok(r.literals.length > 0);
   });
 
-  await check('declared but not served: each type entry\'s fontFamily is UNSERVED "declared Inter, served fallback", neither PASS nor FAIL; the CLI says "(8 unserved)" with a font.unserved line each, exit 0', async () => {
+  await check('an unserved font fails the ramp with the missing face named', async () => {
     const p = project('unserved');
     const r = await gate(p);
     const unserved = r.results.filter((x) => x.status === 'UNSERVED');
     assert.equal(unserved.length, UNSERVED);
     assert.ok(unserved.every((x) => x.property === 'fontFamily' && x.detail === 'declared Inter, served fallback'), JSON.stringify(unserved));
     assert.deepEqual(r.results.filter((x) => x.status === 'FAIL'), []);
-    assert.equal(r.pass, true);
+    assert.equal(r.pass, false);
     const cli = run(['ramp', '--page', p.slug, '--url', p.page, '--dir', p.dir], p.root);
-    assert.equal(cli.status, 0, cli.stdout + cli.stderr);
-    assert.match(cli.stdout, new RegExp(`^ramp PASS ${total - UNSERVED}/${total - UNSERVED} \\(${UNSERVED} unserved\\)$`, 'm'));
+    assert.equal(cli.status, 1, cli.stdout + cli.stderr);
+    assert.match(cli.stdout, new RegExp(`^ramp FAIL ${UNSERVED}/${total} \\(${UNSERVED} unserved\\)$`, 'm'));
     assert.match(cli.stdout, /^ {2}s01 t1 fontFamily \(node 1:5\): font.unserved, declared Inter, served fallback$/m);
     const wrong = project('unserved-wrong');
     writeFileSync(wrong.page, readFileSync(wrong.page, 'utf8').replace('</style>', 'h1 { font-family: Georgia, serif }\n</style>'));
@@ -271,7 +271,7 @@ if (playwrightOk) {
   };
 
   await check('a TEXT node without a single solid fill: the color is UNASSERTED, not dropped; ramp.json lists it; pass stays true', async () => {
-    const p = project('unasserted');
+    const p = served(project('unasserted'));
     nonSolid(p);
     const r = await gate(p);
     const skipped = r.results.filter((x) => x.status === 'UNASSERTED');
@@ -291,7 +291,7 @@ if (playwrightOk) {
   });
 
   await check('a probe that exits 1 without a fresh JSON is a crash; a ramp.<w>.json left by an earlier run is not read', async () => {
-    const p = project('stale');
+    const p = served(project('stale'));
     const stub = join(p.root, 'probe-stub.mjs');
     writeFileSync(stub, 'console.error("stub probe: bad selector"); process.exit(1);\n');
     const figma = join(p.dir, '.work', 'reskin', 'gates', 'home', 'figma');

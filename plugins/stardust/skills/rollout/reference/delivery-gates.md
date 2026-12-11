@@ -105,6 +105,34 @@ that **404 on the source** (stale entries) and pages with **no HTML body**
   then STOP.** Don't pad with invented prose; the faithful page is a thin one, and
   that is correct. (Same root rule as Gate 1: reproduce the source, never
   out-author it.)
+- **A source URL that now redirects to another page of the run** (its
+  capture's `finalUrl` is that page, or the live source answers 3xx to it) is
+  that page twice. Add a `stardust/redirects.tsv` row (the source path as
+  written → the target's delivered path) and deliver no document at the old
+  path: the redirects sheet answers it with a 3xx. A redirect to a delivered
+  page is reported as `redirected: <path> → <target>` and left out of
+  `pages_unfinished` in `done-check.mjs`. It is handled, not held: never
+  an owner question, never a reason to stop the run. `page-sanity.mjs` reads the same pairs, so a link
+  to either path matches.
+
+## Converters written for the run
+
+A run that converts many pages often writes its own converter
+(`stardust/rollout/encoder/`). It follows the ENCODE contract
+(`../../deploy/reference/encode-contract.md`) and these rules, each one
+recorded losing content in a hands-off run:
+
+- **Panels go through the same dispatch.** Content inside a tab panel or an
+  accordion item is converted by the rules for top-level content: a table in
+  a panel becomes a table block, a list stays a list.
+- **Band classes become section styles.** Each reskin band's classes —
+  `width-narrow` / `width-wide`, `tone-dark|light|accent`, `align-center`
+  (`../../reskin/reference/mapping-json.md` `width`, `tone`; the section
+  `align`) — go into the EDS section's `section-metadata` `Style` row, on
+  every section, block or not. The site's `styles.css` implements each
+  style the reskin uses, with the reskin CSS's values (the same panel
+  max-width). A section with only its `slot` row renders full width and
+  fails parity.
 
 ## Block contracts — before a block ships
 

@@ -3,7 +3,8 @@
 // slots of a scope never include a <script>, <style>, <noscript> or <template> child (a JSON-LD <script> in `main` is
 // metadata, not a section), though JSON-LD still reaches metadata.jsonLd; a source-clamped feed card body keeps its
 // line clamp (capture's lineClamp/clampGroup → stream-render's .clamp box, measured in Chromium); the model's embeds
-// inventory and altFlags. The page cases run the CLI on a local file in
+// inventory and altFlags; links with no href, tabs vs accordions (a stacked tablist, tabs with no tab markup, one
+// item). The page cases run the CLI on a local file in
 // plain Chromium (needs playwright; prints a skip line otherwise). Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -162,6 +163,66 @@ if (playwrightOk) {
     assert.equal(menu.behaviour, undefined);
   });
 
+  await check('behaviour: tabs whose inactive panels are hidden are captured whole, every panel a stream range, and closed again after', () => {
+    const tab = (n, on) => `<li role="tab" aria-selected="${on}" aria-controls="tp${n}">Area ${n}</li>`;
+    const panel = (n, on) => `<div id="tp${n}" role="tabpanel" class="${on ? '' : 'off'}"><h4>Product ${n}</h4><p>Use ${n}</p></div>`;
+    const r = capture('hidden-tabs', page('<style>.off{display:none}</style><main><section><h2>Intro</h2><p>Copy</p></section><section><h2>Products</h2>'
+      + `<ol role="tablist">${tab(1, true)}${tab(2, false)}${tab(3, false)}</ol>${panel(1, true)}${panel(2, false)}${panel(3, false)}</section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[1];
+    assert.match(s.visibleText, /Product 2 Use 2 Product 3 Use 3/);
+    assert.deepEqual(s.behaviour.tabs.panels.map((p) => p && s.ordered.slice(...p).map((n) => n.text)), [['Product 1', 'Use 1'], ['Product 2', 'Use 2'], ['Product 3', 'Use 3']]);
+    assert.equal(s.behaviour.tabs.columns, 1);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Product 2/, 'the panels close again after the capture');
+  });
+
+  await check('links: an <a> with no href is inline text, never a CTA, and a loose one is a leftover', () => {
+    const r = capture('no-href', page('<main><section><h2>In <a>oncology</a></h2><p>See <a>this</a> and <a href="/x">More</a></p><div><a href=" ">Loose</a></div></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const all = (k) => r.model.sections.flatMap((s) => s[k]);
+    assert.deepEqual(all('ctas').map((c) => c.text), ['More']);
+    const flat = []; (function walk(ns) { for (const n of ns) { flat.push(n); if (n.children) walk(n.children); } })(all('ordered'));
+    assert.deepEqual(flat.filter((n) => n.kind === 'cta').map((n) => n.text), ['More']);
+    assert.ok(all('leftovers').some((l) => l.text === 'Loose'), JSON.stringify(all('leftovers')));
+  });
+
+  await check('behaviour: role=tab headers interleaved with their panels (a jQuery UI accordion) are an accordion, one item too; a single <details> is one; tab links are no CTAs', () => {
+    const jq = (n) => `<h3 role="tab" id="h${n}" aria-controls="j${n}" aria-expanded="false" aria-selected="false">Ask ${n}</h3><div id="j${n}" role="tabpanel" aria-hidden="true" style="display:none"><p>Reply ${n}</p></div>`;
+    const r = capture('jq-accordion', page('<main>'
+      + `<section><h2>FAQ</h2><div role="tablist">${jq(1)}${jq(2)}</div></section>`
+      + `<section><h2>Once</h2><div role="tablist">${jq(3)}</div></section>`
+      + '<section><h2>Why</h2><details><summary>Single</summary><p>Only answer</p></details></section>'
+      + '<section><h2>Tabs</h2><ul role="tablist"><li><a role="tab" href="#t1" aria-controls="t1">One</a></li><li><a role="tab" href="#t2" aria-controls="t2">Two</a></li></ul>'
+      + '<div id="t1" role="tabpanel"><p>First</p></div><div id="t2" role="tabpanel" hidden><p>Second</p></div></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [faq, once, why, tabs] = r.model.sections;
+    const runs = (s) => s.behaviour.accordion.items.map(({ head, panel }) => [s.ordered.slice(...head).map((n) => n.text).join('|'), s.ordered.slice(...panel).map((n) => n.text).join('|')]);
+    assert.equal(faq.behaviour.tabs, undefined, 'an accordion is not tabs');
+    assert.deepEqual(runs(faq), [['Ask 1', 'Reply 1'], ['Ask 2', 'Reply 2']]);
+    assert.deepEqual(runs(once), [['Ask 3', 'Reply 3']]);
+    assert.deepEqual(runs(why), [['Single', 'Only answer']]);
+    assert.ok(once.behaviour.accordion.one && why.behaviour.accordion.one && !faq.behaviour.accordion.one, 'a one-item accordion is marked');
+    assert.deepEqual(tabs.behaviour.tabs.labels, ['One', 'Two']);
+    assert.match(tabs.visibleText, /Second/);
+    assert.deepEqual(tabs.ctas, [], 'a tab is a control, not a link');
+  });
+
+  await check('behaviour: a strip of #links to sibling panels, all but one hidden, is tabs and every panel is captured; a table of contents to shown sections is not', () => {
+    const r = capture('plain-tabs', page('<style>.off{display:none}</style><main>'
+      + '<section><h2>Areas</h2><ul class="strip"><li><a href="#q1">Heart</a></li><li><a href="#q2">Lungs</a></li><li><a href="#q3">Kidney</a></li></ul>'
+      + '<div><div id="q1"><p>Panel heart</p></div><div id="q2" class="off"><p>Panel lungs</p></div><div id="q3" class="off"><p>Panel kidney</p></div></div></section>'
+      + '<section><h2>Contents</h2><ul><li><a href="#c1">Go one</a></li><li><a href="#c2">Go two</a></li></ul><div><h3 id="c1">Chapter one</h3><h3 id="c2">Chapter two</h3></div></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [areas, toc] = r.model.sections;
+    const { tabs } = areas.behaviour;
+    assert.deepEqual(tabs.labels, ['Heart', 'Lungs', 'Kidney']);
+    assert.deepEqual(tabs.panels.map((p) => areas.ordered.slice(...p).map((n) => n.text)), [['Panel heart'], ['Panel lungs'], ['Panel kidney']]);
+    assert.deepEqual(areas.ctas, []);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Panel lungs/, 'the panels close again after the capture');
+    assert.equal(toc.behaviour, undefined);
+    assert.deepEqual(toc.ctas.map((c) => c.text), ['Go one', 'Go two']);
+  });
+
   await check('header tiers: each list item names its list and the list\'s page box', () => {
     const r = capture('tiers', page('<header style="margin:0"><ul style="margin:0;height:30px"><li><a href="/p">Patients</a></li><li><a href="/h">HCPs</a></li></ul>'
       + '<div style="display:flex"><a href="/"><img alt="Logo" width="80" height="40" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'8\' height=\'4\'/%3E"></a>'
@@ -237,6 +298,20 @@ if (playwrightOk) {
     const r = capture('side', page(`<main>${row('row')}${row('row-reverse')}<section><h2>Card</h2><div style="width:400px">${pic}<p>Text below the image</p></div></section></main>`));
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image').side), ['left', 'right', null]);
+    assert.equal(r.model.sections[2].parts, undefined, 'no image beside its text, no parts');
+  });
+
+  await check('a slot holding one image-and-text component among full-width ones records parts: the component is the media part, the rest flow', () => {
+    const pic = '<img width="400" height="300" alt="Symptoms" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E">';
+    const r = capture('parts', page(`<main><section><h2>Breast cancer</h2><p>Intro copy</p>
+      <div class="teaser" style="display:flex;gap:40px;width:1000px"><div><h4>Symptoms</h4><p>Lumps and changes</p></div>${pic}</div>
+      <p>Spread to other organs</p><h3>Risk factors</h3><p>Age and genes</p></section></main>`), ['--scope', 'section!']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [s] = r.model.sections;
+    assert.equal(s.partInfo, undefined, 'the raw component map stays in the browser');
+    assert.deepEqual(s.parts.map((p) => [p.kind, s.ordered.slice(...p.range).map((n) => n.text || n.alt)]), [
+      ['flow', ['Breast cancer', 'Intro copy']], ['media', ['Symptoms', 'Lumps and changes', 'Symptoms']], ['flow', ['Spread to other organs', 'Risk factors', 'Age and genes']],
+    ]);
   });
 
   await check('a slot whose every heading and paragraph is centered names align center; one left-aligned paragraph names none', () => {
@@ -252,6 +327,58 @@ if (playwrightOk) {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const facts = r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image')).map((n) => [n.backdrop ?? null, n.bleed ?? null, n.height ?? null]);
     assert.deepEqual(facts, [['bare', false, 300], ['panel', false, 300], ['bare', true, 200], [null, null, null]]);
+  });
+
+  // A hero painted as a CSS background (role="img" names it), a band painted by a positioned ::before, a tile whose
+  // background repeats an <img> inside it, a small icon, a repeating texture, an SVG wash and an <img> card.
+  const BG_STYLE = '<style>body{margin:0} .band{position:relative;width:600px;height:200px} .band::before{content:"";position:absolute;inset:0;background:url(band.jpg) center/cover}</style>';
+  const BG_MAIN = '<main><section><div role="img" aria-label="Lab team" style="width:800px;height:300px;background:url(hero.jpg) center/cover"><h1>Hero</h1></div>'
+    + '<div style="width:40px;height:40px;background:url(icon.jpg) center/cover"></div><div style="width:800px;height:200px;background:url(texture.png)"></div></section>'
+    + '<section><div style="width:400px;height:300px;background:url(card.jpg) center/cover"><img alt="Card" src="card.jpg" width="400" height="300"></div><h2>Tile</h2></section>'
+    + '<section><div class="band"><h2>Band</h2></div><div style="width:800px;height:200px;background:url(wave.svg) center/cover"></div></section>'
+    + '<section><h2>Photo</h2><img alt="Photo" src="photo.jpg" width="300" height="200"></section></main>';
+  const bgPage = (main) => page(`${BG_STYLE}${main}`);
+  const fileOf = (u) => u.split('/').pop();
+
+  await check('a photo painted as a CSS background is an image: in images and first in the stream, with its backdrop; icons, textures, SVG washes and a background an <img> repeats are not', () => {
+    const r = capture('bg-images', bgPage(BG_MAIN));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.images.map((im) => [fileOf(im.currentSrc), im.alt, im.background ?? false])),
+      [[['hero.jpg', 'Lab team', true]], [['card.jpg', 'Card', false]], [['band.jpg', '', true]], [['photo.jpg', 'Photo', false]]]);
+    const [hero] = r.model.sections[0].ordered;
+    assert.deepEqual([hero.kind, fileOf(hero.currentSrc), hero.background, hero.backdrop], ['image', 'hero.jpg', true, 'bare']);
+    assert.equal(r.model.sections[0].ordered[1].kind, 'heading');
+    assert.deepEqual(r.model.sections[0].images.map((im) => [im.w, im.h]), [[800, 300]], 'a background is sized by its box');
+  });
+
+  await check('dom-equality counts the source\'s background photos: a render showing them as <img> passes the image check, one that drops them fails', () => {
+    const write = (name, html) => { const f = join(scratch, `${name}.html`); writeFileSync(f, html); return f; };
+    const src = write('bg-src', bgPage(BG_MAIN));
+    const asImg = BG_MAIN.replace('<div role="img" aria-label="Lab team" style="width:800px;height:300px;background:url(hero.jpg) center/cover">', '<div><img alt="Lab team" src="hero.jpg" width="800" height="300">')
+      .replace('<div class="band">', '<div><img alt="" src="band.jpg" width="600" height="200">');
+    const dropped = BG_MAIN.replace(/background:url\((hero|band)\.jpg\)[^"]*/g, '').replace('class="band"', '');
+    const gate = (rendered, name) => spawnSync(process.execPath, [join(HERE, '..', 'dom-equality.mjs'), '--source', src, '--rendered', write(name, page(`<style>body{margin:0}</style>${rendered}`)), '--report', join(scratch, `${name}.md`)], { encoding: 'utf8', cwd: scratch });
+    const row = (name) => readFileSync(join(scratch, `${name}.md`), 'utf8').split('\n').find((l) => /^\| Visible image srcs/.test(l));
+    gate(asImg, 'bg-as-img');
+    assert.match(row('bg-as-img'), /\| 4 \| 4 \| PASS/);
+    const r = gate(dropped, 'bg-dropped');
+    assert.match(row('bg-dropped'), /\| 4 \| 2 \| FAIL/);
+    assert.notEqual(r.status, 0);
+  });
+
+  await check('a band that holds only a background photo is a slot, and a wrapper that paints one is kept whole: capture and dom-equality agree', () => {
+    const write = (name, html) => { const f = join(scratch, `${name}.html`); writeFileSync(f, html); return f; };
+    const lone = '<main><section style="width:800px;height:300px;background:url(hero.jpg) center/cover"></section><section><h2>After</h2><p>Text</p></section></main>';
+    const r = capture('bg-only', page(`<style>body{margin:0}</style>${lone}`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.images.map((im) => fileOf(im.currentSrc))), [['hero.jpg'], []]);
+    const wrapped = '<main><div style="width:800px;height:300px;background:url(wrap.jpg) center/cover"><div><h2>One</h2><p>A</p><h2>Two</h2></div></div></main>';
+    const w = capture('bg-wrap', page(`<style>body{margin:0}</style>${wrapped}`));
+    assert.deepEqual(w.model.sections.flatMap((s) => s.images.map((im) => fileOf(im.currentSrc))), ['wrap.jpg']);
+    const src = write('bg-only-src', page(`<style>body{margin:0}</style>${lone}`));
+    const rendered = write('bg-only-out', page(`<style>body{margin:0}</style><main><section><img alt="" src="hero.jpg" width="800" height="300"></section><section><h2>After</h2><p>Text</p></section></main>`));
+    spawnSync(process.execPath, [join(HERE, '..', 'dom-equality.mjs'), '--source', src, '--rendered', rendered, '--report', join(scratch, 'bg-only.md')], { encoding: 'utf8', cwd: scratch });
+    assert.match(readFileSync(join(scratch, 'bg-only.md'), 'utf8').split('\n').find((l) => /^\| Visible image srcs/.test(l)), /\| 1 \| 1 \| PASS/);
   });
 }
 

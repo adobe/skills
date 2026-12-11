@@ -18,19 +18,27 @@
  *   FAIL  direction.md carries an "## Active" direction
  *   FAIL  dynamic-features.md exists and every feature row has a disposition
  *   FAIL  every module a typed page's mapping uses has a canon skeleton (stardust/migration.json modules)
+ *   FAIL  vocabulary: every reskin/donor-modules.md module is built before scaling (vocabulary-check.mjs, no
+ *         --library / --render; a feature or style needs its tagged code, a why alone is not a build)
  *   FAIL  no agent approval outside hands-off (approvedBy hands-off/autopilot/agent needs state.handsOff and "hands-off")
  *   FAIL  the reskin predicate: each type's archetype is gated in reskin/ledger.json (reskin-ledger.mjs) —
  *         its deployed evidence's codeStamp still the project's code (deployed-gate stamp) —
  *         gates PASS or residual accepted, no open residual, eyeball pass, prototype unchanged, M2 figma/deployed families PASS when recorded
- *   WARN  migrated pages whose migrate output has no passing sibling gate (reskin-ledger.mjs record --stage migrated)
+ *   WARN  migrated pages whose migrate output has no passing sibling gate (reskin-ledger.mjs record --stage migrated);
+ *         with --publish, FAIL for each migrated page the publish rule refuses (contracts.mjs reskinPublishable: its
+ *         own sibling gate gated AND its type's archetype gated), WARN for a held one (it stays unpublished)
  *   WARN  deployed-coverage: a type whose migrated pages with preview-deployed evidence (ledger
- *         pages.<slug>.gates.deployed, regime preview) number fewer than max(2, ceil(10% of them)) — all of
- *         them when the type has fewer than 2 migrated pages; never a FAIL in this release
+ *         pages.<slug>.gates.deployed or migratedGates.deployed, regime preview) number fewer than max(2, ceil(10% of
+ *         them)) — all of them when the type has fewer than 2 migrated pages; FAIL with --publish
  *   WARN  pages without a type (migrate renders them Path A, never from an archetype)
  *   WARN  stale pages (re-approve / re-migrate them, or migrate stale output knowingly)
  *   WARN  feature rows still awaiting an owner decision
+ *   LEFT  hands-off only (state.json handsOff): a failing gate covered by an open needs-owner/blocked residual, that
+ *         residual, a type whose page waits for the owner's approval, and a gated sibling behind such an archetype —
+ *         printed "left: …", never FAIL, so the run goes on and ends incomplete (handoff.md § Run end)
  *
- * Usage: node reskin-preflight.mjs [--dir stardust] [--root .] [--json]
+ * Usage: node reskin-preflight.mjs [--dir stardust] [--root .] [--json] [--publish]
+ * --publish: handoff step 8, after the sibling gates and before deploy / rollout publish anything.
  * Writes nothing. Exit: 0 ready (warnings allowed), 1 not ready, 2 usage.
  */
 import { createHash } from 'node:crypto';
@@ -38,14 +46,27 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { codeStamp } from './deployed/stamp.mjs';
-import { fallbackGate, gateVerdicts, passing, residualAccepted } from './reskin-ledger.mjs';
+import { WAITING, fallbackGate, gateVerdicts, openGates, passing, residualAccepted, residualCovers, residualRetired, waitingOnly, waitingReason } from './reskin-ledger.mjs';
 import { MARKUP_VARS } from './stream-render.mjs';
+import { checkVocabulary, parseModulesMd, projectBlocks, projectFiles } from './vocabulary-check.mjs';
 
-const HELP = `usage: node reskin-preflight.mjs [--dir stardust] [--root .] [--json]
+// The publish rule is shared with rollout and deploy (contracts.mjs, lib/publish.mjs): the plugin tree or the Setup step 7 copy.
+const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!CONTRACTS) {
+  console.error('reskin-preflight: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  process.exit(1);
+}
+const { reskinPublishable } = await import(CONTRACTS.href);
+
+const HELP = `usage: node reskin-preflight.mjs [--dir stardust] [--root .] [--json] [--publish]
 
 Read-only readiness check for migrating a reskin project: flow, approved archetypes per type, canon,
 donor design/, direction, dynamic features, stale pages. Under flow "reskin" never run
 prepare-migration or direct — run canon-from-reskin.mjs, then this, then migrate.
+--publish (before deploy / rollout): every migrated page publishable (own sibling gate and its type's
+archetype gated; a held page warns and stays unpublished) and the deployed leg's coverage met, else FAIL.
+Hands-off (state.json handsOff): an item waiting for the owner prints as "left: …", not FAIL; the run ends incomplete.
 Exit 0 ready (warnings allowed), 1 not ready, 2 usage.`;
 
 const sha = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
@@ -73,11 +94,15 @@ export function canonTokenGaps(css, markup = []) {
 
 // Pure over a file reader: read(rel) → string | null. Returns [{ level: 'ok'|'fail'|'warn', check, detail }].
 // stamp(): the project's current code stamp (deployed/stamp.mjs codeStamp of the parent of dir), or null to skip the check.
-export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
+// publish: the check handoff step 8 runs before deploy/rollout — sibling-gates and deployed-coverage FAIL instead of WARN.
+// blocks / files: the project's block names and its scripts/ blocks/ styles/ paths, for the vocabulary check.
+export function preflight(read, { dir = 'stardust', stamp = null, publish = false, blocks = [], files = [] } = {}) {
   const out = [];
   const ok = (check, detail = '') => out.push({ level: 'ok', check, detail });
   const fail = (check, detail) => out.push({ level: 'fail', check, detail });
   const warn = (check, detail) => out.push({ level: 'warn', check, detail });
+  // Hands-off (handoff.md § Run end): an item waiting for the owner is listed as left, not failed; the run goes on.
+  const left = (check, detail) => out.push({ level: 'left', check, detail });
   const json = (rel) => { const s = read(rel); if (s == null) return undefined; try { return JSON.parse(s); } catch { return null; } };
 
   const state = json(`${dir}/state.json`);
@@ -87,12 +112,23 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
 
   const types = new Map();
   for (const p of state.pages) if (p.type) { if (!types.has(p.type)) types.set(p.type, []); types.get(p.type).push(p); }
-  const missing = [...types].filter(([, ps]) => !ps.some((p) => p.status === 'approved' || p.status === 'migrated'));
+  const ledger = json(`${dir}/reskin/ledger.json`);
+  const handsOff = state.handsOff === true;
+  const waits = (slug) => { const e = ledger?.pages?.[slug]; return !!e?.gates && waitingOnly(e.gates, e.residuals || []); };
+  const allMissing = [...types].filter(([, ps]) => !ps.some((p) => p.status === 'approved' || p.status === 'migrated'));
+  // Hands-off: a type whose approval the agent was refused because its page waits for the owner.
+  const waitingTypes = handsOff ? allMissing.filter(([, ps]) => ps.some((p) => waits(p.slug))) : [];
+  const missing = allMissing.filter((m) => !waitingTypes.includes(m));
+  const checked = [...types].filter(([t]) => !allMissing.some(([m]) => m === t));
   if (!types.size) fail('archetypes', 'no page has a type: classify pages before migrating');
   else if (missing.length) fail('archetypes', `no approved archetype for ${missing.map(([t, ps]) => `${t} (${ps.map((p) => p.slug).join(', ')})`).join('; ')} — approve one page per type with state.mjs advance --to approved`);
   else {
-    const handoff = json(`${dir}/reskin/ledger.json`)?.handoff || {};
-    ok('archetypes', [...types].map(([t, ps]) => `${t}: ${handoff[t]?.archetype || ps.find((p) => p.status === 'approved' || p.status === 'migrated').slug}`).join(', '));
+    const handoff = ledger?.handoff || {};
+    if (checked.length) ok('archetypes', checked.map(([t, ps]) => `${t}: ${handoff[t]?.archetype || ps.find((p) => p.status === 'approved' || p.status === 'migrated').slug}`).join(', '));
+    for (const [, ps] of waitingTypes) {
+      const p = ps.find((q) => waits(q.slug)); const e = ledger.pages[p.slug];
+      left('archetypes', `${p.slug} approval — waits for the owner: ${openGates(e.gates, e.residuals || []).map((g) => `${g.gate} ${g.verdict}`).join(', ')}`);
+    }
   }
   // D3: `approved` is the user's approval; an agent may approve only under hands-off (approvedBy "hands-off").
   const AGENT = new Set(['hands-off', 'autopilot', 'agent', 'auto', 'auto-mode']);
@@ -102,24 +138,30 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
   else if (approvals.length) ok('approval', `${approvals.length} approval(s): ${[...new Set(approvals.map((a) => a.by || 'user'))].join(', ')}`);
 
   // The flow: reskin predicate (spec § 4.6): each type's archetype is gated in reskin/ledger.json —
-  // every gate PASS or a residual accepted (or a hands-off fallback), no needs-owner/blocked residual, the eyeball recorded and
+  // every gate PASS or a residual accepted (or a hands-off fallback), no needs-owner/blocked residual on a gate still failing
+  // (one whose gates all pass now is retired), the eyeball recorded and
   // passing, the recorded prototype still the file on disk, and M2's gates.figma / gates.deployed families PASS
-  // (or a residual accepted; never deployed.sanity) when recorded.
-  const ledger = json(`${dir}/reskin/ledger.json`);
+  // (or a residual accepted; never deployed.sanity) when recorded. Hands-off: a failing gate covered by an open
+  // needs-owner/blocked residual, and that residual, are left for the owner; any other failure still fails.
   if (types.size && !missing.length) {
     if (!ledger) fail('archetype-gates', `${dir}/reskin/ledger.json ${ledger === undefined ? 'is missing' : 'is not valid JSON'} — run reskin-ledger.mjs record <archetype> after the Phase 5 gates`);
     else {
       const problems = []; const good = [];
-      for (const [t, ps] of types) {
+      for (const [t, ps] of checked) {
         const a = ledger.handoff?.[t]?.archetype || ps.find((p) => p.status === 'approved' || p.status === 'migrated').slug;
         const e = ledger.pages?.[a]; const page = state.pages.find((p) => p.slug === a);
         if (!e || !ledger.handoff?.[t]) { problems.push(`${t}/${a}: not recorded (reskin-ledger.mjs record ${a})`); continue; }
         const accepted = (g) => residualAccepted(e.residuals || [], g);
         // reskin's gates plus M2's fragments (gates.figma B0/B1/B3, gates.deployed A1–A5 + its figma re-run)
-        const bad = gateVerdicts(e.gates).filter((v) => !passing(v.verdict) && !accepted(v.gate)).map((v) => `${v.gate} ${v.verdict}`);
-        if (e.status !== 'gated' || bad.length) problems.push(`${t}/${a}: ${bad.join(', ') || e.status}`);
-        const open = (e.residuals || []).filter((r) => r.verdict !== 'accepted' && !(r.verdict === 'fallback' && fallbackGate(r.gate)));
-        if (open.length) problems.push(`${t}/${a}: residual(s) ${open.map((r) => `${r.gate} ${r.verdict}`).join(', ')}`);
+        // A residual is retired by either stage's evidence: the prototype gates or the sibling gate on migrate's output.
+        const open = (e.residuals || []).filter((r) => r.verdict !== 'accepted' && !(r.verdict === 'fallback' && fallbackGate(r.gate)) && !residualRetired(e.gates, r) && !residualRetired(e.migratedGates, r));
+        const owners = handsOff ? open.filter((r) => WAITING.includes(r.verdict)) : [];
+        const failing = gateVerdicts(e.gates).filter((v) => !passing(v.verdict) && !accepted(v.gate));
+        const bad = failing.filter((v) => !owners.some((r) => residualCovers(r, v.gate))).map((v) => `${v.gate} ${v.verdict}`);
+        if ((e.status !== 'gated' && !(failing.length && !bad.length && owners.length)) || bad.length) problems.push(`${t}/${a}: ${bad.join(', ') || e.status}`);
+        const rest = open.filter((r) => !owners.includes(r));
+        if (rest.length) problems.push(`${t}/${a}: residual(s) ${rest.map((r) => `${r.gate} ${r.verdict}`).join(', ')}`);
+        for (const r of owners) left('archetype-gates', `${a} ${r.gate || r.class} — ${r.verdict}: ${r.cause || r.note || 'no cause recorded'}`);
         if (!e.eyeball) problems.push(`${t}/${a}: no eyeball verdict (reskin-ledger.mjs eyeball ${a} --verdict pass|fail)`);
         else if (e.eyeball.verdict !== 'pass') problems.push(`${t}/${a}: eyeball ${e.eyeball.verdict}`);
         const proto = page?.prototypePath && read(page.prototypePath);
@@ -127,24 +169,41 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
         // M2a evidence stamps the EDS code it measured; a block/CSS/script change after it makes the evidence stale.
         const was = e.gates?.deployed?.codeStamp; const now = was && stamp ? stamp() : null;
         if (now && now !== was) problems.push(`${t}/${a}: deployed evidence is stale (EDS code changed after the preview run: stamp ${was}, now ${now}) — re-run deployed-gate all --page ${a} and reskin-ledger.mjs record ${a}`);
-        if (!problems.some((x) => x.startsWith(`${t}/`))) good.push(`${t}: ${a}`);
+        if (!problems.some((x) => x.startsWith(`${t}/`)) && !owners.length) good.push(`${t}: ${a}`);
       }
       if (problems.length) fail('archetype-gates', problems.join('; '));
-      else ok('archetype-gates', good.join(', '));
+      else if (good.length) ok('archetype-gates', good.join(', '));
     }
   }
-  const ungated = state.pages.filter((p) => p.status === 'migrated' && ledger?.pages?.[p.slug]?.migratedStatus !== 'gated');
-  if (ungated.length) warn('sibling-gates', `migrated page(s) without a passing gate on migrate's output: ${ungated.map((p) => p.slug).join(', ')} — gate them (reskin/gates/<slug>/migrated/) and reskin-ledger.mjs record <slug> --stage migrated`);
+  if (publish) {
+    // The publish rule (lib/publish.mjs): own sibling gate gated AND the type's archetype gated. A held page stays
+    // unpublished and is the owner's (WARN); any other unpublishable migrated page blocks the publish step.
+    const revision = stamp?.();
+    const blocked = state.pages.filter((p) => p.status === 'migrated').map((p) => ({ slug: p.slug, ...reskinPublishable(ledger ?? null, state, p.slug, { codeStamp: revision }) })).filter((r) => !r.ok);
+    const held = blocked.filter((r) => ledger?.pages?.[r.slug]?.migratedStatus === 'held');
+    // Hands-off: a page whose own sibling gate is gated and whose only blocker is an archetype waiting for the owner.
+    const ARCH = /^(no archetype for type|archetype \S+ (of type .* is |needs passing))/;
+    const waiting = handsOff ? blocked.filter((r) => ledger?.pages?.[r.slug]?.migratedStatus === 'gated' && ARCH.test(r.reason)).map((r) => ({ ...r, why: waitingReason(ledger, state, r.slug) })).filter((r) => r.why) : [];
+    const open = blocked.filter((r) => !held.includes(r) && !waiting.some((w) => w.slug === r.slug));
+    if (open.length) fail('sibling-gates', `${open.length} migrated page(s) not publishable: ${open.map((r) => `${r.slug}: ${r.reason}`).join('; ')} — fix and re-gate them (reskin/gates/<slug>/migrated/, reskin-ledger.mjs record <slug> --stage migrated) until each is gated or held`);
+    if (held.length) warn('sibling-gates', `${held.length} held page(s) stay unpublished, the owner's: ${held.map((r) => `${r.slug}: ${r.reason}`).join('; ')}`);
+    for (const w of waiting) left('sibling-gates', `${w.slug} unpublished — ${w.why}`);
+    if (!blocked.length && state.pages.some((p) => p.status === 'migrated')) ok('sibling-gates', 'every migrated page is publishable');
+  } else {
+    const ungated = state.pages.filter((p) => p.status === 'migrated' && ledger?.pages?.[p.slug]?.migratedStatus !== 'gated');
+    if (ungated.length) warn('sibling-gates', `migrated page(s) without a passing gate on migrate's output: ${ungated.map((p) => p.slug).join(', ')} — gate them (reskin/gates/<slug>/migrated/) and reskin-ledger.mjs record <slug> --stage migrated`);
+  }
 
   // Deployed-leg coverage (A2): per type, the migrated pages with preview evidence in the ledger
-  // (pages.<slug>.gates.deployed, regime preview) against max(2, ceil(10%)) of them (all of them below 2). WARN only.
+  // (pages.<slug>.gates.deployed or, a sibling's, migratedGates.deployed, regime preview) against max(2, ceil(10%)) of
+  // them (all of them below 2). WARN; FAIL with publish.
   for (const [t, ps] of types) {
     const migrated = ps.filter((p) => p.status === 'migrated');
     if (!migrated.length) continue;
     const need = Math.min(migrated.length, Math.max(2, Math.ceil(migrated.length * DEPLOYED_SHARE)));
-    const without = migrated.filter((p) => ledger?.pages?.[p.slug]?.gates?.deployed?.regime !== 'preview');
+    const without = migrated.filter((p) => { const e = ledger?.pages?.[p.slug]; return (e?.gates?.deployed ?? e?.migratedGates?.deployed)?.regime !== 'preview'; });
     const have = migrated.length - without.length;
-    if (have < need) warn('deployed-coverage', `${t}: ${have} of ${migrated.length} migrated page(s) have preview-deployed evidence, want ${need} — run the deployed leg (reference/deployed-leg.md: deployed-gate.mjs all --page <slug>, then reskin-ledger.mjs record <slug>) on ${need - have} more, e.g. ${without.slice(0, need - have).map((p) => p.slug).join(', ')}`);
+    if (have < need) (publish ? fail : warn)('deployed-coverage', `${t}: ${have} of ${migrated.length} migrated page(s) have preview-deployed evidence, want ${need} — run the deployed leg (reference/deployed-leg.md: deployed-gate.mjs all --page <slug>, then reskin-ledger.mjs record <slug> [--stage migrated]) on ${need - have} more, e.g. ${without.slice(0, need - have).map((p) => p.slug).join(', ')}`);
   }
 
   const untyped = state.pages.filter((p) => !p.type);
@@ -219,25 +278,37 @@ export function preflight(read, { dir = 'stardust', stamp = null } = {}) {
     if (gaps.length) fail('canon-modules', `mapped module(s) with no canon skeleton: ${gaps.map(([id, ps]) => `${id} (${[...ps].join(', ')})`).join('; ')} — re-run canon-from-reskin.mjs --force, which renders each from a page that maps it; never remap the slots to another module to pass`);
     else if (used.size) ok('canon-modules', `${used.size} mapped module(s) have canon skeletons`);
   }
+  // The whole donor vocabulary is built before scaling (reference/vocabulary.md), used by a page or not.
+  const modulesMd = read(`${dir}/reskin/donor-modules.md`);
+  const vocab = modulesMd == null ? null : checkVocabulary(parseModulesMd(modulesMd), read, { blocks, files });
+  const unbuilt = (vocab || []).filter((r) => r.verdict === 'FAIL');
+  if (!vocab) fail('vocabulary', `${dir}/reskin/donor-modules.md is missing — reskin Phase 1 writes it`);
+  else if (!vocab.length) fail('vocabulary', `${dir}/reskin/donor-modules.md has no module table`);
+  else if (unbuilt.length) fail('vocabulary', `${unbuilt.length} of ${vocab.length} donor module(s) not built: ${unbuilt.map((r) => `${r.id} ${r.name} → ${r.why}`).join('; ')} — build every one (reference/vocabulary.md) until vocabulary-check.mjs exits 0`);
+  else ok('vocabulary', `${vocab.length} donor module(s) built`);
   return out;
 }
 
 function main(argv) {
   if (argv.includes('--help') || argv.includes('-h')) { console.log(HELP); return 0; }
-  const o = { dir: 'stardust', root: '.', json: false };
+  const o = { dir: 'stardust', root: '.', json: false, publish: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') o.json = true;
+    else if (a === '--publish') o.publish = true;
     else if (a === '--dir' || a === '--root') { const v = argv[++i]; if (!v || v.startsWith('--')) { console.error(`usage error: ${a} needs a value\n\n${HELP}`); return 2; } o[a.slice(2)] = v; } else { console.error(`usage error: unexpected ${a}\n\n${HELP}`); return 2; }
   }
   const root = resolve(o.root);
   const read = (rel) => { const f = join(root, rel); return existsSync(f) ? readFileSync(f, 'utf8') : null; };
-  const res = preflight(read, { dir: o.dir, stamp: () => codeStamp(dirname(resolve(o.dir))) });
+  const res = preflight(read, { dir: o.dir, stamp: () => codeStamp(dirname(resolve(o.dir))), publish: o.publish, blocks: projectBlocks(root), files: projectFiles(root) });
   const fails = res.filter((r) => r.level === 'fail').length;
-  if (o.json) console.log(JSON.stringify({ ready: !fails, checks: res }, null, 2));
+  const owed = res.filter((r) => r.level === 'left').length;
+  if (o.json) console.log(JSON.stringify({ ready: !fails, ...(owed ? { incomplete: true } : {}), checks: res }, null, 2));
   else {
-    for (const r of res) console.log(`${r.level.toUpperCase().padEnd(4)} ${r.check.padEnd(14)} ${r.detail}`);
-    console.log(fails ? `\nnot ready: ${fails} failing check(s). Do not run prepare-migration or direct under flow "reskin".` : '\nready: run migrate render (warnings above are informational).');
+    for (const r of res) console.log(r.level === 'left' ? `left: ${r.detail}` : `${r.level.toUpperCase().padEnd(4)} ${r.check.padEnd(14)} ${r.detail}`);
+    if (owed && !fails) console.log(`\nready (hands-off): ${owed} item(s) wait for the owner and stay unpublished; the run ends incomplete (reference/handoff.md § Run end).`);
+    else if (o.publish) console.log(fails ? `\nnot ready to publish: ${fails} failing check(s). Deploy and rollout publish no page until this exits 0.` : '\nready to publish: deploy / rollout the publishable pages (held pages stay unpublished).');
+    else console.log(fails ? `\nnot ready: ${fails} failing check(s). Do not run prepare-migration or direct under flow "reskin".` : '\nready: run migrate render (warnings above are informational).');
   }
   return fails ? 1 : 0;
 }

@@ -18,7 +18,10 @@
  * written by `update-coverage.mjs --gate` — #125).
  *
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
+ *        [--h1-counts <json>]
  *   --out defaults to stardust/rollout
+ *   --h1-counts  a JSON file mapping slug to the <h1> count that page must render (a page it does not list: 1), for a
+ *                site whose source pages carry none or several (reskin writes it). Without it every page renders one.
  *
  * Writes (under <out>/): coverage/pages.json (each checked page flipped to verified | failed),
  * coverage/templates.json (roll-up) and rollout.json (lastRun) when they exist. The per-page
@@ -41,6 +44,14 @@ const OUT = arg('out', 'stardust/rollout');
 const ROOT = arg('root', null);
 const onlySlug = arg('slug', null);
 const ALL = process.argv.includes('--all');
+const H1_COUNTS_FILE = arg('h1-counts', null);
+let h1Counts = {};
+if (H1_COUNTS_FILE) {
+  try { h1Counts = JSON.parse(readFileSync(H1_COUNTS_FILE, 'utf8')); } catch (e) { console.error(`rollout verify: cannot read --h1-counts ${H1_COUNTS_FILE}: ${e.message}`); process.exit(2); }
+  const bad = Object.entries(h1Counts || {}).find(([, n]) => !Number.isInteger(n) || n < 0);
+  if (!h1Counts || typeof h1Counts !== 'object' || Array.isArray(h1Counts) || bad) { console.error(`rollout verify: --h1-counts ${H1_COUNTS_FILE} must map slug to a whole number ≥ 0${bad ? ` (${bad[0]}: ${bad[1]})` : ''}`); process.exit(2); }
+}
+const h1Want = (p) => (Object.hasOwn(h1Counts, p.slug) ? h1Counts[p.slug] : 1);
 
 const pagesPath = join(OUT, 'coverage', 'pages.json');
 const config = readJSON(join(OUT, 'rollout.json'), {});
@@ -102,9 +113,9 @@ function artifactType(p) {
 }
 
 // Typed render-truth: returns a failure reason or null. Pages must render one
-// <h1> and carry no about:error; fragments skip the <h1> rule; indexes must be
+// <h1> (--h1-counts: the count listed for the page) and carry no about:error; fragments skip the <h1> rule; indexes must be
 // valid JSON with rows. Link integrity applies to pages and fragments.
-function renderCheck(type, body) {
+function renderCheck(type, body, want = 1) {
   if (type === 'index') {
     // a valid index with zero rows is a legitimate state (nothing published yet),
     // not a failure — only malformed JSON or a missing data[] array fails.
@@ -115,7 +126,7 @@ function renderCheck(type, body) {
   if (/about:error/.test(body)) return 'about:error in body (#75 broken image)';
   if (type === 'page') {
     const h1 = (body.match(/<h1[\s>]/gi) || []).length;
-    if (h1 !== 1) return `page should render exactly one <h1>, found ${h1}`;
+    if (h1 !== want) return want === 1 ? `page should render exactly one <h1>, found ${h1}` : `page should render ${want} <h1> (--h1-counts), found ${h1}`;
   }
   const broken = checkLinks(body);
   if (broken.length) return `broken internal links: ${broken.slice(0, 5).join(', ')}`;
@@ -135,7 +146,7 @@ for (const p of target) {
   const type = artifactType(p);
   let status = 'verified'; let reason = null;
   if (!r.ok) { status = 'failed'; reason = r.reason; }
-  else { reason = renderCheck(type, r.body); if (reason) status = 'failed'; }
+  else { reason = renderCheck(type, r.body, h1Want(p)); if (reason) status = 'failed'; }
   // #125: a page the pixel table failed is not verified (update-coverage.mjs --gate wrote delivery.gate)
   if (status === 'verified' && p.delivery && p.delivery.gate && p.delivery.gate.pass === false) { status = 'failed'; reason = `gate: ${(p.delivery.gate.reasons || []).join('; ') || 'FAIL'}`; }
   p.delivery = p.delivery || {};

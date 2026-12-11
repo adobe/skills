@@ -151,6 +151,75 @@ h1 { font-size: 56px } @media (max-width: 600px) { h1 { font-size: 32px } }
       assert.equal(got.status, 'SKIP'); assert.match(got.detail, /all 1 match\(es\) declare an override/);
     });
 
+    await check('onPageBg: a heading over a sibling hero image and scrim (no painted ancestor) is not on the page: SKIP; a heading on the plain page is still asserted', () => {
+      const pg = join(dir, 'banner.html');
+      writeFileSync(pg, `<!doctype html><html><head><style>body{margin:0;background:#fff}.hero{position:relative;height:400px}
+        .hero img{position:absolute;inset:0;width:100%;height:100%}.hero::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.45)}
+        .banner{position:absolute;inset:auto 0 40px;z-index:1}.banner h2{color:#fff;margin:0}</style></head>
+        <body><main><div class="hero"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""><div class="banner"><h2>Onkologie</h2></div></div></main></body></html>`);
+      const sp = join(dir, 'banner-spec.json');
+      writeFileSync(sp, JSON.stringify([{ label: 'heading color', selector: 'main h2', property: 'color', value: 'rgb(131, 0, 81)', onPageBg: true }]));
+      const jp = join(dir, 'banner.json');
+      const r = run('--tokens', tokens, '--rendered', pg, '--spec', sp, '--no-sanity', '--json', jp);
+      assert.equal(r.status, 0, r.stdout);
+      const got = JSON.parse(readFileSync(jp, 'utf8')).results.find((x) => x.label === 'heading color');
+      assert.equal(got.status, 'SKIP'); assert.match(got.detail, /sit on an image/);
+      const plain = join(dir, 'plain-h2.html');
+      writeFileSync(plain, '<!doctype html><html><body style="background:#fff"><main><div class="hero" style="position:relative"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="width:100px;height:100px"></div><h2 style="color:#fff">Onkologie</h2></main></body></html>');
+      const r2 = run('--tokens', tokens, '--rendered', plain, '--spec', sp, '--no-sanity');
+      assert.equal(r2.status, 1, r2.stdout);
+      assert.match(r2.stdout, /FAIL heading color/);
+    });
+
+    await check('onPageBg: an ancestor\'s positioned ::before or ::after with a background is the surface under the heading (the usual EDS hero): SKIP; a small decorative pseudo is not', () => {
+      const sp = join(dir, 'pseudo-spec.json');
+      writeFileSync(sp, JSON.stringify([{ label: 'heading color', selector: 'main h1', property: 'color', value: 'rgb(131, 0, 81)', onPageBg: true }]));
+      const hero = (css) => `<!doctype html><html><head><style>body{margin:0;background:#fff}.hero{position:relative;height:400px}${css}
+        .hero h1{position:relative;color:#fff;margin:0}</style></head><body><main><div class="hero"><div><h1>Welcome</h1></div></div></main></body></html>`;
+      for (const [name, css] of [['image', '.hero::before{content:"";position:absolute;inset:0;background-image:linear-gradient(#000,#333)}'], ['scrim', '.hero::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.45)}']]) {
+        const pg = join(dir, `pseudo-${name}.html`); writeFileSync(pg, hero(css));
+        const jp = join(dir, `pseudo-${name}.json`);
+        const r = run('--tokens', tokens, '--rendered', pg, '--spec', sp, '--no-sanity', '--json', jp);
+        assert.equal(r.status, 0, `${name}: ${r.stdout}`);
+        assert.equal(JSON.parse(readFileSync(jp, 'utf8')).results[0].status, 'SKIP', name);
+      }
+      const dot = join(dir, 'pseudo-dot.html');
+      writeFileSync(dot, hero('.hero::before{content:"";position:absolute;top:0;left:0;width:8px;height:8px;background:#000}'));
+      const r = run('--tokens', tokens, '--rendered', dot, '--spec', sp, '--no-sanity');
+      assert.equal(r.status, 1, r.stdout); assert.match(r.stdout, /FAIL heading color/);
+    });
+
+    await check('the default heading color row probes the first page-level heading, not a card title or a block heading; none outside pairs the same heading by its text with --pair-page (PASS on the paired colour, FAIL off it); no text on both sides is a FAIL, never a skip', () => {
+      const t = join(dir, 'heading-tokens.json');
+      writeFileSync(t, JSON.stringify({ palette: { headingFg: 'rgb(131, 0, 81)' } }));
+      const css = '<style>body{background:#fff}.card h2,.block h2{color:rgb(208, 0, 111)}h2{color:rgb(131, 0, 81)}</style>';
+      const page = (name, body, style = css) => {
+        const pg = join(dir, `${name}.html`);
+        writeFileSync(pg, `<!doctype html><html><head>${style}</head><body><main>${body}</main></body></html>`);
+        return pg;
+      };
+      const status = (name, body, ...more) => {
+        const pg = page(name, body);
+        const jp = join(dir, `${name}.json`);
+        run('--tokens', t, '--rendered', pg, '--no-sanity', '--json', jp, ...more);
+        return JSON.parse(readFileSync(jp, 'utf8')).results.find((x) => x.label === 'heading color');
+      };
+      assert.equal(status('card-first', '<section><div class="cards"><div class="card"><h2>Featured</h2></div></div></section><section><h2>Our work</h2></section>').status, 'PASS');
+      assert.equal(status('block-first', '<div class="section"><div class="cards block"><ul><li><h2>Featured</h2></li></ul></div></div><div class="section"><div class="default-content-wrapper"><h2>Our work</h2></div></div>').status, 'PASS');
+      assert.equal(status('section-off', '<section class="cards-container"><h2 style="color:#000">Our work</h2></section>').status, 'FAIL', 'a section wrapper named for its block is no card');
+      const CARDS = '<section><div class="cards"><div class="card"><h2>Other</h2></div><div class="card"><h2>Featured  Work</h2></div></div></section>';
+      const none = status('cards-only', CARDS);
+      assert.equal(none.status, 'FAIL'); assert.match(none.detail, /^no page-level heading: all 2 match\(es\) sit inside a block or a card, and no --pair-page/);
+      const same = page('pair-same', '<section class="hero"><h3>Featured work</h3></section>', '<style>h3{color:rgb(208, 0, 111)}</style>');
+      const paired = status('cards-paired', CARDS, '--pair-page', same);
+      assert.equal(paired.status, 'PASS', paired.detail); assert.match(paired.detail, /^paired by text "featured work"/);
+      const off = page('pair-off', '<h2>Featured work</h2>', '<style>h2{color:rgb(0, 0, 0)}</style>');
+      const offR = status('cards-off', CARDS, '--pair-page', off);
+      assert.equal(offR.status, 'FAIL'); assert.equal(offR.detail, 'paired by text "featured work" (no page-level heading): got rgb(208, 0, 111), the paired page\'s rgb(0, 0, 0)');
+      const nomatch = status('cards-nomatch', CARDS, '--pair-page', page('pair-none', '<h2>Elsewhere</h2>'));
+      assert.equal(nomatch.status, 'FAIL'); assert.match(nomatch.detail, /no heading text matches one on the paired page$/);
+    });
+
     await check('firstFamily compares only the first family, quote-stripped and case-folded', () => {
       const s3 = join(dir, 'spec3.json');
       writeFileSync(s3, JSON.stringify([

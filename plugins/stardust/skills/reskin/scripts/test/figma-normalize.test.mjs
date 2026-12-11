@@ -64,10 +64,11 @@ check('shadowCss: invisible shadows and blurs are skipped; nothing left is null'
   assert.equal(shadowCss([]), null);
   assert.equal(shadowCss(undefined), null);
 });
-check('lineHeightCss: px by default, unitless ratio on request, normal for intrinsic', () => {
+check('lineHeightCss preserves measured Auto line height and uses normal only without a measurement', () => {
   assert.equal(lineHeightCss({ lineHeightPx: 28, fontSize: 18 }), '28px');
   assert.equal(lineHeightCss({ lineHeightPx: 28, fontSize: 18 }, true), '1.556');
-  assert.equal(lineHeightCss({ lineHeightPx: 22, fontSize: 16, lineHeightUnit: 'INTRINSIC_%' }), 'normal');
+  assert.equal(lineHeightCss({ lineHeightPx: 22, fontSize: 16, lineHeightUnit: 'INTRINSIC_%' }), '22px');
+  assert.equal(lineHeightCss({ fontSize: 16, lineHeightUnit: 'INTRINSIC_%' }), 'normal');
 });
 check('letterSpacingCss: normal at 0, px by default, em on request', () => {
   assert.equal(letterSpacingCss({ letterSpacing: 0, fontSize: 16 }), 'normal');

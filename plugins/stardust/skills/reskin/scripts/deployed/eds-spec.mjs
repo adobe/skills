@@ -9,19 +9,31 @@
 //                                         them). With figmaChecks (the page's <dir>/reskin/figma-checks/<slug>.json, a
 //                                         Figma donor) the section padding rows are left out: a Figma kit pads per
 //                                         module and figma-gate's geometry holds each section to its own module
-//                                         (figmaPaddingSkip names the SKIP line and how many sections it covers). A token the sheet does not carry has no entry. The probe loads the
+//                                         (figmaPaddingSkip names the SKIP line and how many sections it covers). When
+//                                         every content-model section holding the h1 has type entries in those checks
+//                                         the display weight row is left out too (model, the page's content model): a
+//                                         kit sets heading weight per module and figma-gate's ramp holds each heading
+//                                         to its own module's text style (figmaWeightSkip). A token the sheet does not carry has no entry. The probe loads the
 //                                         preview at 1440px only, so layout.mobile.sectionPaddingY is asserted as
 //                                         :root --section-padding-mobile, not on the sections.
 //                                         layout.containerMaxWidth is not asserted here (A3's cap-probe measures it:
 //                                         EDS wrappers are full-width by design).
-//   runTokens({ dir, slug, preview, env, donorProbe })  writes tokens-spec.json, runs donor-probe on the preview,
+//   runTokens({ dir, slug, preview, reskinPage, env, donorProbe })  writes tokens-spec.json, runs donor-probe on the preview,
 //                                         writes tokens.json and returns { verdict, exit, report, json, total, failures,
 //                                         skipped, unserved }. The font family is compared on its first family and must be
 //                                         served (donor-probe served): one the preview declares but does not serve is
 //                                         an unserved line ("font-family token string: declared X, served fallback"),
 //                                         left out of total, never a failure (deployed-leg.md § Defaults: a declared
 //                                         difference, logged as a font.unserved residual). A probe that cannot give a verdict throws: a UsageError (exit 2),
-//                                         an error with code 3 (bot challenge) or code 124 (no verdict).
+//                                         an error with code 3 (bot challenge) or code 124 (no verdict). A heading row
+//                                         whose selector matches nothing on the preview is a SKIP line, not a failure:
+//                                         the heading levels a page delivers are the content and inherited gates' to judge.
+//                                         The heading colour row takes the first page-level h2 (donor-probe pageLevel:
+//                                         outside a block or a card, the rule the reskin page's probe uses); one with
+//                                         every h2 inside a block or a card is paired by text with the reskin page
+//                                         (reskinPage, default <dir>/reskin/pages/<slug>.html, served by serve.mjs as
+//                                         donor-probe --pair-page): the first preview h2 whose text is a heading's
+//                                         there is held to that heading's colour; no text on both sides fails.
 // The labels are donor-probe's DEFAULT_SPEC labels for the same token paths, so a failure reads as it does in Phase 5.
 import { existsSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -29,8 +41,10 @@ import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 import { readJson, writeJson } from '../figma/io.mjs';
 import { rootTokens } from '../render/root-tokens.mjs';
+import { isButtonish } from '../stream-render.mjs';
 import { childEnv, coded, outputOf, runChild, setupError } from './child.mjs';
 import { deployedDir, readInput } from './io.mjs';
+import { serveReskinPage } from './serve.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // donor-probe.mjs sits beside deployed-gate.mjs in both layouts (plugin tree and project copy).
@@ -53,13 +67,13 @@ const ROWS = [
   { label: 'body fg', selector: 'body', property: 'color', token: 'palette.bodyFg' },
   { label: 'font-family token string', selector: 'body', property: 'fontFamily', token: 'type.family', compare: 'firstFamily', served: true },
   { label: 'body font size', selector: 'body', property: 'fontSize', token: 'type.body.fontSize' },
-  { label: 'display weight', selector: 'main h1', property: 'fontWeight', token: 'type.display.fontWeight' },
-  { label: 'heading color', selector: 'main h2', property: 'color', token: 'palette.headingFg' },
-  { label: 'primary button bg', selector: BUTTON, property: 'backgroundColor', token: 'buttons.primary.background' },
-  { label: 'primary button fg', selector: BUTTON, property: 'color', token: 'buttons.primary.color' },
-  { label: 'primary button radius', selector: BUTTON, property: 'borderRadius', token: 'buttons.primary.borderRadius' },
-  { label: 'primary button padding (±2px)', selector: BUTTON, property: 'padding', token: 'buttons.primary.padding', tolerancePx: 2 },
-  { label: 'primary button font size', selector: BUTTON, property: 'fontSize', token: 'buttons.primary.fontSize' },
+  { label: 'display weight', selector: 'main :is(h1, :where([role="heading"][aria-level="1"]))', property: 'fontWeight', token: 'type.display.fontWeight', level: 'h1' },
+  { label: 'heading color', selector: 'main :is(h2, :where([role="heading"][aria-level="2"]))', property: 'color', token: 'palette.headingFg', level: 'h2', onPageBg: true, pageLevel: true },
+  { label: 'primary button bg', selector: BUTTON, property: 'backgroundColor', token: 'buttons.primary.background', needs: 'link-button' },
+  { label: 'primary button fg', selector: BUTTON, property: 'color', token: 'buttons.primary.color', needs: 'link-button' },
+  { label: 'primary button radius', selector: BUTTON, property: 'borderRadius', token: 'buttons.primary.borderRadius', needs: 'link-button' },
+  { label: 'primary button padding (±2px)', selector: BUTTON, property: 'padding', token: 'buttons.primary.padding', tolerancePx: 2, needs: 'link-button' },
+  { label: 'primary button font size', selector: BUTTON, property: 'fontSize', token: 'buttons.primary.fontSize', needs: 'link-button' },
 ];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -76,13 +90,56 @@ export function figmaPaddingSkip(figmaChecks) {
   return `layout.sectionPaddingY: a Figma donor pads per module; figma checks hold the padding of ${padded} of ${sections.length} section(s) to their module (deployed-gate figma)`;
 }
 
-export function edsSpec({ tokens, runtimeContract, figmaChecks = null }) {
+// A Figma donor's modules set heading weight per module (a Text Container heading at 48/700 beside a hero display at
+// 400), so the sheet's one display weight fails a page whose h1 is not a display heading: when every content-model
+// section holding an h1 has type entries in the page's Figma checks the row is left to figma-gate's ramp. Without a
+// model the h1's section is unknown and the row stays. → the SKIP line, or null.
+export function figmaWeightSkip(figmaChecks, model = null) {
+  if (!isObject(figmaChecks) || !isObject(model) || !Array.isArray(model.sections)) return null;
+  const checks = isObject(figmaChecks.sections) ? figmaChecks.sections : {};
+  const slots = model.sections.filter((x) => (Array.isArray(x?.headings) ? x.headings : []).some((h) => String(h?.level ?? '').toLowerCase() === 'h1')).map((x) => x.slot);
+  const typed = (slot) => isObject(checks[slot]) && !checks[slot].skip && Array.isArray(checks[slot].type) && checks[slot].type.length > 0;
+  if (!slots.length || !slots.every(typed)) return null;
+  return `type.display.fontWeight: a Figma donor sets heading weight per module; figma checks hold the type of the h1's section${slots.length > 1 ? 's' : ''} ${slots.join(', ')} to ${slots.length > 1 ? 'their' : 'its'} module (deployed-gate figma ramp)`;
+}
+
+// The heading levels the page's content model carries (sections[].headings[].level), or null without a model.
+export function modelHeadingLevels(model) {
+  if (!isObject(model) || !Array.isArray(model.sections)) return null;
+  return new Set(model.sections.flatMap((s) => (Array.isArray(s?.headings) ? s.headings : [])).map((h) => String(h?.level ?? '').toLowerCase()));
+}
+
+// Whether the content model has a link styled as a button (a cta node, at any depth, that capture saw as one): what
+// EDS delivers as `a.button`. A submit <button> stays a <button> in the form block. null without a model.
+export function modelHasLinkButton(model) {
+  if (!isObject(model) || !Array.isArray(model.sections)) return null;
+  const walk = (nodes) => (Array.isArray(nodes) ? nodes : []).some((n) => isButtonish(n) || walk(n?.children));
+  return model.sections.some((s) => walk(s?.ordered) || (Array.isArray(s?.ctas) ? s.ctas : []).some((c) => isButtonish({ kind: 'cta', ...c })));
+}
+
+// The rows a page leaves out because its source has nothing for them to measure: a missing h1 or h2 is a FAIL only
+// when the source had one, a missing primary button only when the source had a link button.
+export function headingSkips(tokens, headingLevels, linkButton = null) {
+  const out = [];
+  for (const r of ROWS) {
+    if (!present(lookup(tokens, r.token))) continue;
+    if (r.level && headingLevels && !headingLevels.has(r.level)) out.push(`${r.label}: the content model has no ${r.level}`);
+    else if (r.needs === 'link-button' && linkButton === false) out.push(`${r.label}: the content model has no link styled as a button`);
+  }
+  return out;
+}
+
+export function edsSpec({ tokens, runtimeContract, figmaChecks = null, headingLevels = null, linkButton = null, model = null }) {
   const rows = [];
-  for (const { token, ...row } of ROWS) {
+  const weightSkip = figmaWeightSkip(figmaChecks, model);
+  for (const { token, level, needs, ...row } of ROWS) {
     const value = lookup(tokens, token);
     if (!present(value)) continue;
+    if (token === 'type.display.fontWeight' && weightSkip) continue;
+    if (level && headingLevels && !headingLevels.has(level)) continue;
+    if (needs === 'link-button' && linkButton === false) continue;
     if (typeof value !== 'string') throw new UsageError(`donor-tokens.json: ${token} must be a string, got ${typeof value}`);
-    rows.push({ label: row.label, selector: row.selector, property: row.property, value, ...(row.tolerancePx ? { tolerancePx: row.tolerancePx } : {}), ...(row.compare ? { compare: row.compare } : {}), ...(row.served ? { served: true } : {}) });
+    rows.push({ label: row.label, selector: row.selector, property: row.property, value, ...(row.tolerancePx ? { tolerancePx: row.tolerancePx } : {}), ...(row.compare ? { compare: row.compare } : {}), ...(row.served ? { served: true } : {}), ...(row.onPageBg ? { onPageBg: true } : {}), ...(row.pageLevel ? { pageLevel: true } : {}) });
   }
   if (rows.some((r) => r.selector === BUTTON) && !PRIMARY_CLASS.test(String(runtimeContract?.buttonClasses ?? ''))) {
     throw new UsageError(`runtime-contract.json: buttonClasses (${JSON.stringify(runtimeContract?.buttonClasses ?? null)}) does not mention .button.primary, so the deployed site has no primary button for \`${BUTTON}\` to assert`);
@@ -100,11 +157,12 @@ export function edsSpec({ tokens, runtimeContract, figmaChecks = null }) {
 }
 
 const SELECTOR_NOTHING = /^selector ".*" matched nothing$/;
+const HEADING_ROWS = new Set(ROWS.filter((r) => r.level).map((r) => r.label));
 
 // preview is the record of `deployed-gate preview`. The sheet is
 // <dir>/reskin/donor-tokens.json, the runtime contract <parent of dir>/stardust/runtime-contract.json (as the
 // eligibility check reads it). Blocking: verdict FAIL is exit 1.
-export async function runTokens({ dir, slug, preview, env = process.env, donorProbe = DONOR_PROBE }) {
+export async function runTokens({ dir, slug, preview, reskinPage = join(dir, 'reskin', 'pages', `${slug}.html`), env = process.env, donorProbe = DONOR_PROBE }) {
   const out = deployedDir(dir, slug);
   const files = { record: join(out, 'tokens.json'), spec: join(out, 'tokens-spec.json'), report: join(out, 'tokens-probe.md'), json: join(out, 'tokens-probe.json') };
   for (const f of Object.values(files)) rmSync(f, { force: true });
@@ -119,14 +177,26 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
     try { figmaChecks = readJson(checksPath); } catch (e) { throw new UsageError(`${checksPath} is not valid JSON: ${e.message}`); }
   }
   const paddingSkip = present(lookup(tokens, 'layout.sectionPaddingY')) ? figmaPaddingSkip(figmaChecks) : null;
-  const spec = edsSpec({ tokens, runtimeContract, figmaChecks });
+  const modelPath = join(dir, 'reskin', 'content-model', slug, 'content-model.json');
+  let headingLevels = null;
+  let linkButton = null;
+  let model = null;
+  if (existsSync(modelPath)) {
+    try { model = readJson(modelPath); } catch (e) { throw new UsageError(`${modelPath} is not valid JSON: ${e.message}`); }
+    headingLevels = modelHeadingLevels(model);
+    linkButton = modelHasLinkButton(model);
+  }
+  const weightSkip = present(lookup(tokens, 'type.display.fontWeight')) ? figmaWeightSkip(figmaChecks, model) : null;
+  const spec = edsSpec({ tokens, runtimeContract, figmaChecks, headingLevels, linkButton, model });
   if (!spec.length) throw new UsageError(`${sheetPath} holds no token to assert: nothing to assert is no pass`);
   const want = new Map(spec.map((e) => [e.label, e.value]));
   writeJson(files.spec, spec);
 
   const args = [donorProbe, '--tokens', sheetPath, '--spec', files.spec, '--rendered', preview.url, '--wait-eds', '--no-sanity', '--report', files.report, '--json', files.json];
+  const pair = existsSync(reskinPage) ? await serveReskinPage(reskinPage, { root: dirname(resolve(dir)) }) : null;
+  if (pair) args.push('--pair-page', pair.url);
   let r;
-  try { r = await runChild(process.execPath, args, { env: childEnv(env) }); } catch (e) { throw coded(124, `donor-probe did not start: ${e.message}`); }
+  try { r = await runChild(process.execPath, args, { env: childEnv(env) }); } catch (e) { throw coded(124, `donor-probe did not start: ${e.message}`); } finally { await pair?.close(); }
   const stop = setupError(r, { name: 'donor-probe' });
   if (stop) throw stop;
 
@@ -137,12 +207,17 @@ export async function runTokens({ dir, slug, preview, env = process.env, donorPr
   if (!scored || (r.status === 0) !== (bad.length === 0)) {
     throw coded(124, `donor-probe did not give a verdict (exit ${r.status ?? r.signal}): ${outputOf(r)}`);
   }
-  const failures = bad.map((x) => {
+  const unmatched = bad.filter((x) => HEADING_ROWS.has(x.label ?? x.check) && SELECTOR_NOTHING.test(x.detail));
+  const failures = bad.filter((x) => !unmatched.includes(x)).map((x) => {
     const label = x.label ?? x.check;
-    return SELECTOR_NOTHING.test(x.detail) ? `${label}: ${x.detail}` : `${label}: got ${x.detail}, want ${want.get(label)}`;
+    return SELECTOR_NOTHING.test(x.detail) || /^(paired by text|no page-level heading)/.test(x.detail) ? `${label}: ${x.detail}` : `${label}: got ${x.detail}, want ${want.get(label)}`;
   });
+  const probeSkips = probe.results.filter((x) => x.status === 'SKIP').map((x) => `${x.label ?? x.check}: ${x.detail}`);
   const unserved = probe.results.filter((x) => x.status === 'UNSERVED').map((x) => `${x.label ?? x.check}: ${x.detail}`);
-  const result = { verdict: bad.length ? 'FAIL' : 'PASS', exit: bad.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : [])], ...(unserved.length ? { unserved } : {}) };
+  const fontFailures = figmaChecks ? unserved.map((u) => `font.unserved: ${u}`) : [];
+  failures.push(...fontFailures);
+  const nothingSkips = unmatched.map((x) => `${x.label ?? x.check}: ${x.detail} on the preview`);
+  const result = { verdict: failures.length ? 'FAIL' : 'PASS', exit: failures.length ? 1 : 0, report: files.report, json: files.json, skipped: [...SKIPPED, ...(paddingSkip ? [paddingSkip] : []), ...(weightSkip ? [weightSkip] : []), ...headingSkips(tokens, headingLevels, linkButton), ...probeSkips, ...nothingSkips], ...(unserved.length ? { unserved } : {}) };
   writeJson(files.record, result);
-  return { ...result, total: scored.length, failures, unserved };
+  return { ...result, total: scored.length - unmatched.length + fontFailures.length, failures, unserved: figmaChecks ? [] : unserved };
 }

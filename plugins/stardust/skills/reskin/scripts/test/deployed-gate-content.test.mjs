@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // skills/reskin/scripts/test/deployed-gate-content.test.mjs — A1 of the deployed leg, `deployed-gate content`: the
-// preview against the live source, through dom-equality, slot-coverage and page-sanity. runContent first against a stub `run`
+// preview against the live source, through dom-equality, slot-coverage, page-sanity and completeness. runContent first against a stub `run`
 // (the argv and environment each gate is started with, the verdict from the exits, the unused deltas, the exit
 // mapping), then the CLI against stub gates in the project-copy layout, then the CLI with the real gates against
 // the fake preview and the fake source of fixtures/deployed/. The stub checks run anywhere; the browser checks
@@ -15,6 +15,7 @@ import { UsageError } from '../figma/errors.mjs';
 import { readJson } from '../figma/io.mjs';
 import { main } from '../deployed-gate.mjs';
 import { runContent } from '../deployed/content.mjs';
+import { htmlText, missingItems, renderedText, runCompleteness, sourceItems } from '../deployed/completeness.mjs';
 import { deployedDir } from '../deployed/io.mjs';
 import { fixturePath, loadSourceModel, startPreviewServer, startSourceServer } from './fixtures/deployed/servers.mjs';
 
@@ -96,12 +97,13 @@ await check('runContent starts dom-equality, then slot-coverage, then page-sanit
   assert.deepEqual(calls[1].args, [join(SCRIPTS, 'slot-coverage.mjs'), '--model', modelPath(root),
     '--rendered', preview.url, '--deltas', deltasPath(root), '--wait-eds', '--report', join(out, 'content-slot-coverage.md')]);
   assert.deepEqual(calls[2].args, [join(SCRIPTS, 'page-sanity.mjs'), '--source', `${SOURCE}/`, '--source-scope', 'main', '--normalize', join(dirOf(root), 'reskin', 'normalize', 'home.mjs'),
-    '--rendered', preview.url, '--rendered-scope', 'main', '--widths', '1440', '--checks', 'tables,footnotes,split,accordion', '--wait-eds', '--report', join(out, 'content-page-sanity.md')]);
+    '--rendered', preview.url, '--rendered-scope', 'main', '--widths', '1440', '--checks', 'tables,footnotes,split,beside,accordion,tabs', '--wait-eds', '--report', join(out, 'content-page-sanity.md')]);
   for (const c of calls) assert.equal(c.command, process.execPath);
-  assert.deepEqual(Object.keys(r).filter((k) => !['gates'].includes(k)), ['verdict', 'domEquality', 'slotCoverage', 'pageSanity', 'unusedDeltas']);
+  assert.deepEqual(Object.keys(r).filter((k) => !['gates'].includes(k)), ['verdict', 'domEquality', 'slotCoverage', 'pageSanity', 'completeness', 'unusedDeltas']);
   assert.deepEqual(r.domEquality, { exit: 0, report: join(out, 'content-dom-equality.md') });
   assert.deepEqual(r.slotCoverage, { exit: 0, report: join(out, 'content-slot-coverage.md') });
   assert.deepEqual(r.pageSanity, { exit: 0, report: join(out, 'content-page-sanity.md') });
+  assert.deepEqual(r.completeness, { exit: 0, report: join(out, 'content-completeness.md') });
 });
 
 await check('runContent without a ledger or a delta file passes neither: no --normalize, no --deltas', async () => {
@@ -137,11 +139,11 @@ await check('the verdict follows the exits: all 0 is PASS; all 0 with an ADVISOR
 
   const first = await verdict({ stdout: [ADVISORY_LINE, ''] });
   assert.equal(first.verdict, 'ADVISORY');
-  assert.deepEqual(first.gates.map((g) => g.advisory), [true, false, false]);
+  assert.deepEqual(first.gates.map((g) => g.advisory), [true, false, false, false]);
   const second = await verdict({ stdout: ['', '[slot-coverage] ADVISORY (deltas.blocking false): 2 failed check(s) reported, not enforced — exit 0\n'] });
   assert.equal(second.verdict, 'ADVISORY');
-  assert.deepEqual(second.gates.map((g) => g.advisory), [false, true, false]);
-  assert.deepEqual(recordOf(root), { verdict: 'ADVISORY', domEquality: { exit: 0, report: second.domEquality.report }, slotCoverage: { exit: 0, report: second.slotCoverage.report }, pageSanity: { exit: 0, report: second.pageSanity.report }, unusedDeltas: [] });
+  assert.deepEqual(second.gates.map((g) => g.advisory), [false, true, false, false]);
+  assert.deepEqual(recordOf(root), { verdict: 'ADVISORY', domEquality: { exit: 0, report: second.domEquality.report }, slotCoverage: { exit: 0, report: second.slotCoverage.report }, pageSanity: { exit: 0, report: second.pageSanity.report }, completeness: { exit: 0, report: second.completeness.report }, unusedDeltas: [] });
 
   for (const exits of [[1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1]]) {
     const failing = await verdict({ exits, stdout: [ADVISORY_LINE, ''] });
@@ -151,7 +153,7 @@ await check('the verdict follows the exits: all 0 is PASS; all 0 with an ADVISOR
     assert.deepEqual(exitsOf(recordOf(root)), exits);
   }
   const noAdvisory = await verdict({ exits: [1, 0], stdout: [ADVISORY_LINE, ''] });
-  assert.deepEqual(noAdvisory.gates.map((g) => g.advisory), [false, false, false], 'an advisory line from a gate that exited 1 is not an advisory');
+  assert.deepEqual(noAdvisory.gates.map((g) => g.advisory), [false, false, false, false], 'an advisory line from a gate that exited 1 is not an advisory');
 });
 
 await check('page-sanity\'s findings are its verdict line and the findings under it, never its advisories or "+N more"', async () => {
@@ -246,6 +248,80 @@ await check('runContent setup errors, each before any gate starts: no content mo
   assert.ok(noPreviewUrl instanceof UsageError && /preview\.json has no url/.test(noPreviewUrl.message), String(noPreviewUrl));
 });
 
+// ---- completeness: the saved source page's links and headings on the preview -----------------------------------
+
+const SOURCE_PAGE = '<nav class="crumbs"><a href="/">Home</a></nav><div class="menu" hidden><a href="/x">Medicine&reg; A</a></div>'
+  + '<script>var a = "<a href=/y>Ghost</a>";</script><a href="#top">Top</a><main><h1>COPD <span>Thera</span>pie</h1></main>';
+const withSource = (name, { source = SOURCE_PAGE, waivers = null } = {}) => {
+  const root = project(name);
+  const put = (rel, body) => { mkdirSync(dirname(join(dirOf(root), rel)), { recursive: true }); writeFileSync(join(dirOf(root), rel), body); };
+  if (source) put('current/pages/home.html', source);
+  if (waivers) put('reskin/completeness-waivers.json', JSON.stringify(waivers));
+  return root;
+};
+const completeness = (root, text) => runCompleteness({ dir: dirOf(root), slug: 'home', url: 'https://x.test/ns/home', report: join(outOf(root), 'content-completeness.md'), readText: async () => text });
+
+await check('htmlText drops inline tags without a space and every other tag with one: "COPD <span>Thera</span>pie" is "COPD Therapie"', () => {
+  assert.equal(htmlText('COPD <span>Thera</span>pie').trim(), 'COPD Therapie');
+  assert.equal(htmlText('<b>a</b><i>b</i><a href="/">c</a><sup>d</sup>').trim(), 'abcd');
+  assert.equal(htmlText('<li>One</li><li>Two</li>').replace(/\s+/g, ' ').trim(), 'One Two');
+  assert.equal(htmlText('one<br>two').replace(/\s+/g, ' ').trim(), 'one two');
+  assert.equal(htmlText('a<script>x</script><style>y</style><svg><text>z</text></svg>b').replace(/\s+/g, ' ').trim(), 'a b');
+});
+
+await check('sourceItems lists links and headings, hidden ones too, decodes &reg;, never a script\'s markup or an in-page anchor', () => {
+  assert.deepEqual(sourceItems(SOURCE_PAGE), [
+    { kind: 'link', text: 'Home', href: '/' }, { kind: 'link', text: 'Medicine® A', href: '/x' }, { kind: 'heading', text: 'COPD Therapie' },
+  ]);
+});
+
+await check('completeness fails on a source link missing from the preview, hidden menu and breadcrumb included, by name; the nav\'s links count', async () => {
+  const root = withSource('complete-missing');
+  const miss = await completeness(root, 'COPD Therapie');
+  assert.equal(miss.exit, 1);
+  assert.deepEqual(miss.missing.map((m) => m.text), ['Home', 'Medicine® A']);
+  assert.match(miss.lines[0], /^FAIL completeness: 2 source link\(s\)\/heading\(s\) missing/);
+  assert.match(readFileSync(miss.report, 'utf8'), /link "Medicine® A" \(\/x\)/);
+  const nav = await completeness(root, 'Home Medicine® A COPD Therapie');
+  assert.equal(nav.exit, 0);
+  assert.deepEqual(nav.lines, []);
+});
+
+await check('completeness fails on an in-page link with no target on the preview, by href; no waiver clears it', async () => {
+  const r = await completeness(withSource('complete-anchor', { waivers: [{ text: '#faq', reason: 'r' }] }), { text: 'Home Medicine® A COPD Therapie', deadAnchors: ['#faq'] });
+  assert.equal(r.exit, 1);
+  assert.deepEqual(r.lines, ['FAIL completeness: 1 in-page link(s) with no target on the preview: #faq']);
+  assert.match(readFileSync(r.report, 'utf8'), /## In-page links with no target[\s\S]*- #faq/);
+});
+
+await check('a waiver clears an item only with a reason, and only for its slug when it names one', async () => {
+  const pass = await completeness(withSource('complete-waived', { waivers: [{ text: 'Medicine® A', reason: 'retired product' }] }), 'Home COPD Therapie');
+  assert.equal(pass.exit, 0);
+  assert.deepEqual(pass.waived.map((w) => w.reason), ['retired product']);
+  assert.equal((await completeness(withSource('complete-noreason', { waivers: [{ text: 'Medicine® A' }] }), 'Home COPD Therapie')).exit, 1);
+  assert.equal((await completeness(withSource('complete-otherslug', { waivers: [{ text: 'Medicine® A', reason: 'r', slug: 'about' }] }), 'Home COPD Therapie')).exit, 1);
+  assert.deepEqual(missingItems([{ kind: 'link', text: 'X' }], '', [{ text: 'X', reason: ' ' }]).missing.length, 1);
+});
+
+await check('completeness without a saved source page is n/a, exit 0, and never reads the preview; an unreadable waiver file is a UsageError', async () => {
+  const none = withSource('complete-none', { source: null });
+  const r = await runCompleteness({ dir: dirOf(none), slug: 'home', url: 'u', report: join(outOf(none), 'c.md'), readText: async () => { throw new Error('read'); } });
+  assert.equal(r.exit, 0);
+  assert.match(readFileSync(r.report, 'utf8'), /n\/a: no saved source page/);
+  const bad = withSource('complete-badwaiver');
+  writeFileSync(join(dirOf(bad), 'reskin', 'completeness-waivers.json'), '{');
+  const e = await attempt(() => completeness(bad, ''));
+  assert.ok(e.error instanceof UsageError, String(e.error));
+});
+
+await check('runContent records completeness as its fourth gate, and a missing item makes the verdict FAIL', async () => {
+  const root = withSource('complete-content');
+  const r = await go(root, { run: stubRun().run, readText: async () => 'COPD Therapie' });
+  assert.equal(r.verdict, 'FAIL');
+  assert.deepEqual(r.gates.map((g) => g.name), ['dom-equality', 'slot-coverage', 'page-sanity', 'completeness']);
+  assert.deepEqual(recordOf(root).completeness, { exit: 1, report: join(outOf(root), 'content-completeness.md') });
+});
+
 // ---- the CLI --------------------------------------------------------------------------------------------------
 
 await check('--help documents content beside preview and tokens; the usage errors of content exit 2 and write nothing', async () => {
@@ -254,7 +330,7 @@ await check('--help documents content beside preview and tokens; the usage error
   const r = await run(['--help'], { cwd: dir, script: join(dir, 'deployed-gate.mjs') });
   assert.equal(r.status, 0, r.all);
   assert.match(r.stdout, /deployed-gate\.mjs content --page <slug> \[--dir stardust\]/);
-  for (const re of [/dom-equality/, /slot-coverage/, /page-sanity/, /--checks tables,footnotes,split,accordion/, /content-page-sanity\.md/, /reskin\/content-model\/<slug>\/content-model\.json/, /reskin\/deltas\/<slug>\.json/, /reskin\/normalize\/<slug>\.mjs/, /"blocking": false/, /ADVISORY content:/, /FAIL content:/, /PASS content/, /WARNING unused delta/, /content\.json/, /not run: skipped/]) assert.match(r.stdout, re);
+  for (const re of [/dom-equality/, /slot-coverage/, /page-sanity/, /--checks tables,footnotes,split,beside,accordion,tabs/, /content-page-sanity\.md/, /reskin\/content-model\/<slug>\/content-model\.json/, /reskin\/deltas\/<slug>\.json/, /reskin\/normalize\/<slug>\.mjs/, /"blocking": false/, /ADVISORY content:/, /FAIL content:/, /PASS content/, /WARNING unused delta/, /content\.json/, /not run: skipped/]) assert.match(r.stdout, re);
   assert.deepEqual(readdirSync(dir), ['deployed-gate.mjs'], 'wrote nothing');
 
   const root = project('content-usage', { preview: false });
@@ -375,7 +451,9 @@ if (playwrightOk) {
   assert.ok(homeHtml.includes('Everything in one place'), 'the fixture page has its second heading');
   writeFileSync(changed, homeHtml.replace('Everything in one place', 'Everything in one spot'));
 
-  const preview = await startPreviewServer({ pages: { '/ns/home': 'home.html', '/ns/changed': changed } });
+  const textPage = join(scratch, 'text.html');
+  writeFileSync(textPage, '<html><body><header><nav><ul hidden><li><a href="/x">Medicine&reg; A</a></li></ul></nav></header><main><div><h1 id="copd-therapie">COPD <span>Thera</span>pie</h1><p>One<br>two</p><a href="#copd-therapie">a</a><a href="#faq">b</a><a href="#top">c</a><a href="#">d</a></div></main><script>var g = "Ghost";</script></body></html>');
+  const preview = await startPreviewServer({ pages: { '/ns/home': 'home.html', '/ns/changed': changed, '/ns/text': textPage } });
   const guarded = await startPreviewServer({ token: TOKEN });
   const source = await startSourceServer();
   const live = (server, path = '/ns/home') => ({ previewUrl: `${server.origin}${path}`, sourceOrigin: source.origin });
@@ -397,6 +475,16 @@ if (playwrightOk) {
       unused: content(project('cli-unused', { ...live(preview), deltas: withDeltas((d) => { d.text.allow.push({ id: 'T2', from: 'zzz', to: '', why: 'a delta nobody needs' }); d.metadata.ignore.push('og:imge'); }) })),
     };
     const done = Object.fromEntries(await Promise.all(Object.entries(runs).map(async ([k, p]) => [k, await p])));
+
+    await check('renderedText reads the preview in the browser by htmlText\'s rule: a hidden menu\'s link kept, inline tags joined, <br> a space, no script', async () => {
+      const read = await renderedText(`${preview.origin}/ns/text`);
+      const text = read.text.replace(/\s+/g, ' ');
+      assert.deepEqual(read.deadAnchors, ['#faq'], 'an in-page href with no element of that id; # and #top are not targets');
+      assert.match(text, /Medicine® A/);
+      assert.match(text, /COPD Therapie/);
+      assert.match(text, /One two/);
+      assert.doesNotMatch(text, /Ghost/);
+    });
     const root = (name) => join(scratch, name);
 
     await check('the fixture delta file passes on the fake preview: PASS content, exit 0, no unused delta; content.json holds the verdict, every exit and report, unusedDeltas []; the reports declare T1 applied', () => {
@@ -404,8 +492,8 @@ if (playwrightOk) {
       assert.equal(r.status, 0, r.all);
       assert.equal(r.stdout.trim(), 'PASS content');
       const rec = recordOf(root('cli-pass'));
-      assert.deepEqual(rec, { verdict: 'PASS', domEquality: { exit: 0, report: rec.domEquality.report }, slotCoverage: { exit: 0, report: rec.slotCoverage.report }, pageSanity: { exit: 0, report: rec.pageSanity.report }, unusedDeltas: [] });
-      assert.deepEqual(Object.keys(rec), ['verdict', 'domEquality', 'slotCoverage', 'pageSanity', 'unusedDeltas']);
+      assert.deepEqual(rec, { verdict: 'PASS', domEquality: { exit: 0, report: rec.domEquality.report }, slotCoverage: { exit: 0, report: rec.slotCoverage.report }, pageSanity: { exit: 0, report: rec.pageSanity.report }, completeness: { exit: 0, report: rec.completeness.report }, unusedDeltas: [] });
+      assert.deepEqual(Object.keys(rec), ['verdict', 'domEquality', 'slotCoverage', 'pageSanity', 'completeness', 'unusedDeltas']);
       assert.match(readFileSync(join(root('cli-pass'), rec.pageSanity.report), 'utf8'), /\*\*Overall: PASS\*\*/);
       for (const [file, name] of [[rec.domEquality.report, 'content-dom-equality.md'], [rec.slotCoverage.report, 'content-slot-coverage.md']]) {
         assert.equal(file, join('stardust', '.work', 'reskin', 'gates', 'home', 'deployed', name));
