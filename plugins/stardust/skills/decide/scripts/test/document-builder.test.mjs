@@ -194,6 +194,92 @@ describe('DocumentBuilder', () => {
     assert.equal(items[0].slotValues.heading.value, 'Spring Workshop Full Title');
   });
 
+  it('strips trailing .html and .htm extensions when deriving documentName from detail URLs', () => {
+    const builder = new DocumentBuilder();
+    const candidateMeasures = {
+      items: [
+        { itemIndex: 1, unitIds: ['trips__coastal-camp:u1'], pageSlugs: ['trips__coastal-camp'] },
+        { itemIndex: 2, unitIds: ['trips__ridge-hike:u1'], pageSlugs: ['trips__ridge-hike'] },
+        { itemIndex: 3, unitIds: ['guides__learn-html:u1'], pageSlugs: ['guides__learn-html'] },
+      ],
+    };
+    const unitById = new Map([
+      [
+        'trips__coastal-camp:u1',
+        {
+          unitId: 'trips__coastal-camp:u1',
+          kind: 'page-detail',
+          pageSlug: 'us-en-trips-coastal-camp-html',
+          pageUrl: 'https://example.org/us/en/trips/coastal-camp.html',
+          slots: [{ slotId: 'heading', role: 'heading', value: 'Coastal Camp' }],
+        },
+      ],
+      [
+        'trips__ridge-hike:u1',
+        {
+          unitId: 'trips__ridge-hike:u1',
+          kind: 'page-detail',
+          pageSlug: 'us-en-trips-ridge-hike-htm',
+          pageUrl: '/us/en/trips/ridge-hike.htm?ref=list#top',
+          slots: [{ slotId: 'heading', role: 'heading', value: 'Ridge Hike' }],
+        },
+      ],
+      [
+        'guides__learn-html:u1',
+        {
+          unitId: 'guides__learn-html:u1',
+          kind: 'page-detail',
+          pageSlug: 'guides__learn-html',
+          pageUrl: 'https://example.org/guides/learn-html',
+          slots: [{ slotId: 'heading', role: 'heading', value: 'Learn HTML' }],
+        },
+      ],
+    ]);
+
+    const items = builder.extractCandidateItems(candidateMeasures, unitById);
+
+    assert.equal(items[0].documentName, 'coastal-camp');
+    assert.equal(items[1].documentName, 'ridge-hike');
+    assert.equal(items[2].documentName, 'learn-html');
+  });
+
+  it('strips trailing -html suffix from fallback pageSlug only when source pageUrl ends with .html or .htm', () => {
+    const builder = new DocumentBuilder();
+    const candidateMeasures = {
+      items: [
+        { itemIndex: 1, unitIds: ['fallback-html:u1'], pageSlugs: ['trips__alpine-loop-html'] },
+        { itemIndex: 2, unitIds: ['fallback-plain:u1'], pageSlugs: ['guides__intro-html'] },
+      ],
+    };
+    const unitById = new Map([
+      [
+        'fallback-html:u1',
+        {
+          unitId: 'fallback-html:u1',
+          kind: 'page-detail',
+          pageSlug: 'trips__alpine-loop-html',
+          pageUrl: 'not-a-valid-url.html',
+          slots: [{ slotId: 'heading', role: 'heading', value: 'Alpine Loop' }],
+        },
+      ],
+      [
+        'fallback-plain:u1',
+        {
+          unitId: 'fallback-plain:u1',
+          kind: 'page-detail',
+          pageSlug: 'guides__intro-html',
+          pageUrl: '',
+          slots: [{ slotId: 'heading', role: 'heading', value: 'Intro HTML' }],
+        },
+      ],
+    ]);
+
+    const items = builder.extractCandidateItems(candidateMeasures, unitById);
+
+    assert.equal(items[0].documentName, 'alpine-loop');
+    assert.equal(items[1].documentName, 'intro-html');
+  });
+
   it('supports string-list fields as string arrays with optional closed-list enum items', () => {
     const builder = new DocumentBuilder();
     const input = {

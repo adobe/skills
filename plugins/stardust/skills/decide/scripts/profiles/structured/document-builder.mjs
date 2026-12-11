@@ -13,6 +13,8 @@ export const MAX_INLINE_NESTED_ENTRIES = 8;
 export const MIN_SPLIT_OBJECT_FIELDS = 2;
 
 const URL_PATTERN = '^https?://.+';
+const HTML_EXTENSION_PATTERN = /\.html?$/i;
+const SLUG_HTML_SUFFIX_PATTERN = /-html?$/i;
 
 function toDocumentName(raw, fallback) {
   const cleaned = String(raw || '')
@@ -20,6 +22,37 @@ function toDocumentName(raw, fallback) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return cleaned || fallback;
+}
+
+function stripHtmlExtension(rawSegment) {
+  return String(rawSegment || '').replace(HTML_EXTENSION_PATTERN, '');
+}
+
+function parseUrlPathname(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (trimmed === '') {
+    return undefined;
+  }
+  try {
+    return new URL(trimmed).pathname;
+  } catch {
+    if (!trimmed.startsWith('/')) {
+      return undefined;
+    }
+    try {
+      return new URL(trimmed, 'https://placeholder.invalid').pathname;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+function hasHtmlUrlExtension(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl.trim() === '') {
+    return false;
+  }
+  const withoutQueryOrHash = rawUrl.trim().split(/[?#]/)[0];
+  return HTML_EXTENSION_PATTERN.test(withoutQueryOrHash);
 }
 
 function toTitleCase(raw) {
@@ -44,20 +77,23 @@ function extractDocumentNameFromDetailUnit(detailUnit) {
   if (!detailUnit) {
     return undefined;
   }
-  if (typeof detailUnit.pageUrl === 'string' && detailUnit.pageUrl.trim() !== '') {
-    try {
-      const pathname = new URL(detailUnit.pageUrl).pathname;
-      const segments = pathname.split('/').filter(Boolean);
-      if (segments.length > 0) {
-        return toDocumentName(segments[segments.length - 1], undefined);
+  const pathname = parseUrlPathname(detailUnit.pageUrl);
+  if (pathname !== undefined) {
+    const segments = pathname.split('/').filter(Boolean);
+    if (segments.length > 0) {
+      const candidateName = toDocumentName(stripHtmlExtension(segments[segments.length - 1]), undefined);
+      if (candidateName !== undefined) {
+        return candidateName;
       }
-    } catch {
-      // Fall back to pageSlug below when URL is relative or malformed.
     }
   }
   if (typeof detailUnit.pageSlug === 'string' && detailUnit.pageSlug.trim() !== '') {
     const parts = detailUnit.pageSlug.split('__').filter(Boolean);
-    return toDocumentName(parts[parts.length - 1], undefined);
+    const rawSegment = stripHtmlExtension(parts[parts.length - 1]);
+    const strippedSegment = hasHtmlUrlExtension(detailUnit.pageUrl)
+      ? rawSegment.replace(SLUG_HTML_SUFFIX_PATTERN, '')
+      : rawSegment;
+    return toDocumentName(strippedSegment, undefined);
   }
   return undefined;
 }
