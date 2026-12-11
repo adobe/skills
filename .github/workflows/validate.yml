@@ -29,6 +29,11 @@ jobs:
       - name: Repository scripts pass their tests
         run: npm test
 
+      # Every directory under plugins/ with a test_*.py or *_test.py, except what is brought
+      # in from another repository. The runner's python3, standard library only.
+      - name: Plugin Python unit tests pass
+        run: node scripts/python-tests.mjs
+
       # facts.yaml of a plugin names skills, references and evals. A pull request that
       # renames or removes one of those updates it too.
       - name: Facts name files that exist

@@ -179,6 +179,7 @@ CI runs these on every pull request:
 | Check | What it does |
 |---|---|
 | Validate Skills | `npm run validate` checks every `SKILL.md` against the specification. The same workflow checks that every skill has a `license` field, that every plugin has a CODEOWNERS entry, that facts name files that exist (`scripts/check-facts.mjs`), that trigger queries name skills that exist (`scripts/check-trigger-queries.mjs`), that a skill installs this repository's packages only from a release commit on `main` (`scripts/check-pins.mjs`), and runs the tests of the `web` CLI and the lints of `stardust`. |
+| Validate Skills | `scripts/python-tests.mjs`: every directory under `plugins/` with a `test_*.py` or `*_test.py`, except what is brought in from another repository and eval `fixtures/`, passes `python3 -m unittest discover -s <dir> -t <dir>`. Standard library only: nothing is installed. |
 | Tessl Plugin Lint | `tessl plugin lint` for every plugin. |
 | Validate Skills | `imported`: a pull request that changes what is [brought in from another repository](#brought-in-from-another-repository) fails with the list of rules it breaks. A maintainer merges it anyway. |
 | Validate Skills | `npm run plugins:check`: the pull request leaves alone the files that `x927` generates from each plugin's root `plugin.json` and `mcp.json` (the Claude Code, Tessl and Cursor manifests, `.mcp.json`, and the description and version of marketplace entries). Change `plugin.json`; after the merge, the Release workflow builds the generated files on `main` and pushes them. |
