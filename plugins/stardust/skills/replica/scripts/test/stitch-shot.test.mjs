@@ -632,6 +632,25 @@ await check('layerPassScript in a stub page: chunk 1 tags at scroll 0 and shows 
   assert.equal(late.props.has('opacity'), false, 'no inline opacity before → none after');
   assert.equal(hd.getAttribute('data-sd-opacity-priority'), null);
 });
+await check('layerPassScript in a stub page: a pinned scroll stage tagged as a sliver at scroll 0 is kept once it is stuck over the whole viewport, and hidden again when a stuck bar is all that is left of it', () => {
+  const { win, mk, run } = stubPage();
+  // a sticky full-viewport canvas wrapper whose own place starts 10 % above the fold (a scrollytelling stage)
+  let stuck = null;
+  const stage = mk('stage', { position: 'sticky', rect: { x: 0, y: 720, w: 1000, h: 800 }, inFlowTop: 720, z: '1' });
+  stage.getBoundingClientRect = () => {
+    const top = (stage.props.get('position') || [])[0] === 'static' || stuck == null ? 720 - win.scrollY : stuck;
+    return { left: 0, top, width: 1000, height: 800, bottom: top + 800 };
+  };
+  const t0 = run(0);
+  assert.deepEqual(t0.map((l) => [l.name, l.kind, l.backdrop]), [['div#stage', 'sticky', false]], 'tagged as a sliver: not a backdrop at scroll 0');
+  win.scrollY = 2400; stuck = 0; // pinned: stuck at the top, filling the viewport, far from its own place
+  run(3);
+  assert.equal(stage.getAttribute('data-sd-opacity'), null, 'the stuck stage covers the viewport: kept, not hidden as chrome');
+  stuck = -760; // the pin is releasing: stuck but pushed up, 40 px left on screen
+  run(4);
+  assert.equal(stage.style.getPropertyValue('opacity'), '0', 'a stuck sliver is hidden as before');
+  assert.equal(stage.getAttribute('data-sd-layer'), '', 'the tag is not rewritten: the backdrop call is per chunk');
+});
 
 // ---- the timer hold (--hold-timers): the in-page wrapper on a stub window with a fake clock ---------------------------
 // A window whose timers run on a clock the test advances: setTimeout / setInterval / clearTimeout / clearInterval.
