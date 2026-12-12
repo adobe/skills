@@ -36,6 +36,11 @@ export const EXCLUDED = [
   // live-session: "a browser that survives SIGTERM" gives its child 300 ms to install a handler.
   // run-bg: "a pending name is refused" reads the job as lost before its wrapper is up.
   { path: 'plugins/stardust/skills/stardust/scripts/test/live-session.test.mjs', why: 'flaky under load' },
+  // Failed on main in CI (runs 48770962987 and the 2026-12-12 04:15 run) and passed on a re-run.
+  // deployed-gate: "the delivered page is polled too" and "a redirect is not followed" run
+  // against a 2 s --max-wait. figma-guard: "outside a git repository" got EPIPE from spawnSync git.
+  { path: 'plugins/stardust/skills/reskin/scripts/test/deployed-gate.test.mjs', why: 'flaky under load' },
+  { path: 'plugins/stardust/skills/reskin/scripts/test/figma-guard.test.mjs', why: 'flaky under load' },
   { path: 'plugins/stardust/skills/replica/scripts/test/run-bg.test.mjs', why: 'flaky under load' },
 ];
 
