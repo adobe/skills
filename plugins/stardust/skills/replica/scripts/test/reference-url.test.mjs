@@ -4,7 +4,7 @@
 // slash, fragment, query order, tracking parameters, the record's finalUrl, the crawl's origin redirect) pass; another
 // rendering (an added query such as page-mode=static, another path, another host, a page record captured from one) is
 // refused; an inconsistency-register entry naming both URLs turns the refusal into a surfaced substitution; the CLI's
-// lines and exit codes in a temp project.
+// lines and exit codes in a temp project. landingOf: the URL a live navigation of a recorded redirect source lands on.
 // Run: node plugins/stardust/skills/replica/scripts/test/reference-url.test.mjs
 /* eslint-disable max-len */
 import assert from 'node:assert/strict';
@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { REFUSED_EXIT, alternateFor, checkReference, parseSubstituted, registerSubstitutions, renderingChanges, sameAsInventory, substitutionFor } from '../reference-url.mjs';
+import { REFUSED_EXIT, alternateFor, checkReference, landingOf, parseSubstituted, registerSubstitutions, renderingChanges, sameAsInventory, substitutionFor } from '../reference-url.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'reference-url.mjs');
 let checks = 0; let failed = 0;
@@ -107,6 +107,19 @@ check('a recorded substitution is allowed and surfaced: SUBSTITUTED, the entry, 
   // a recorded record substitution with an unrecorded gate URL is still refused
   assert.equal(checkReference({ slug: 'abc', inventoryUrl: INV, url: 'https://www.example.com/webpage/abc?print=1', record: { url: STATIC }, register }).verdict, 'refused');
   assert.equal(checkReference({ slug: 'abc', inventoryUrl: null, url: STATIC }).verdict, 'unchecked');
+});
+
+check('landingOf: a gate URL the page record was redirected from lands on its finalUrl; the same line says so', () => {
+  const record = { url: 'https://example.com/old-about', finalUrl: 'https://example.com/about' };
+  assert.equal(landingOf('https://www.example.com/old-about/', record), 'https://example.com/about');
+  assert.equal(landingOf('https://example.com/about', record), null, 'the gate loads the target itself');
+  assert.equal(landingOf('https://example.com/old-about', { url: record.url, finalUrl: `${record.url}/#x` }), null, 'no redirect to another page');
+  assert.equal(landingOf('https://example.com/old-about', { url: record.url }), null);
+  assert.equal(landingOf(null, record), null);
+  const r = checkReference({ slug: 'old-about', inventoryUrl: record.url, url: record.url, record });
+  assert.equal(r.verdict, 'same'); assert.equal(r.expectUrl, 'https://example.com/about');
+  assert.equal(r.line, 'reference: the inventory URL https://example.com/old-about; lands on https://example.com/about');
+  assert.equal(checkReference({ slug: 'abc', inventoryUrl: INV, url: INV, record: { url: INV, finalUrl: INV } }).expectUrl, null);
 });
 
 check('CLI in a project: same (exit 0), refused (exit 7, one line), substituted once registered (exit 0), unchecked, an unreadable state.json (exit 1, stderr), --help, usage 125', () => {

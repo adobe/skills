@@ -184,7 +184,7 @@ if (!BROWSER) {
   process.exit(1);
 }
 const liveSession = await import(BROWSER.href);
-const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, pageSizeInPage, layoutOverflow } = liveSession;
+const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, pageSizeInPage, layoutOverflow, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = liveSession;
 
 const HELP = `stitch-shot — scroll-and-stitch full-page screenshot (symmetric capture instrument)
 
@@ -203,6 +203,9 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
   --ua <string>     user agent (default: the browser's own — real Chrome's; the standard headers ride either way)
   --wait <ms>       initial post-load wait (default 1200; 3000 with --settle)
   --timeout <ms>    goto timeout (default 60000)
+  --expect-url <u>  the page <url> must land on, checked after the load and again before the capture (live-session
+                    checkLanding). Default <url> itself on a live http(s) URL, nothing on localhost. Pass the page
+                    record's finalUrl when <url> is a recorded redirect source (gate.sh and gate-all do)
   --hold-timers     hold autoplay-class timers from document start, in every document (a reload included); default OFF.
                     A setInterval of --hold-min ms or more never ticks. A setTimeout of that length fires once; the next
                     link of a chain (armed inside such a callback, or the same callback code and delay as one that fired) is held —
@@ -253,7 +256,9 @@ Run the SAME command shape against the live page and the served prototype.
 Exit codes: 0 written, 1 error (also a layout overflow: the page's own CSS at Chrome's layout maximum, refused before
 the settle pass, no PNG), 2 baseline refusal, 3 bot challenge (live side blocked — an edge interstitial or a
 2xx denial page, read by live-session's pageDenial at the entry and after the dismissal sweeps; fail loud, never
-captured: no PNG, no capture.json; escalate --headed).`;
+captured: no PNG, no capture.json; escalate --headed), 8 the source changed: <url> lands on another page than
+--expect-url, or answers HTTP 404 / 410 (the last stderr line is \`stitch-shot: SOURCE CHANGED: <url> now <final URL |
+HTTP n>\`, no PNG, nothing to retry).`;
 export { HELP };
 if (process.argv.includes('--help') || process.argv.includes('-h')) { console.log(HELP); process.exit(0); }
 export class UsageError extends Error { constructor(msg) { super(msg); this.name = 'UsageError'; } }
@@ -261,7 +266,7 @@ export class UsageError extends Error { constructor(msg) { super(msg); this.name
 export function parseArgs(argv) {
   const rest = argv.slice(2);
   const pos = [];
-  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false };
+  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, expectUrl: null, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--width') { opts.width = Number(rest[i += 1]); }
@@ -276,6 +281,7 @@ export function parseArgs(argv) {
     else if (a === '--ua') { opts.ua = rest[i += 1]; }
     else if (a === '--wait') { opts.wait = Number(rest[i += 1]); }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
+    else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; if (!opts.expectUrl) throw new UsageError('--expect-url needs a URL'); }
     else if (a === '--hold-timers') { opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
     else if (a === '--hold-min') { opts.holdTimers = holdMinOf(rest[i += 1]); }
     else if (a === '--freeze-baseline') { opts.freezeBaseline = true; }
@@ -760,9 +766,11 @@ export async function recheckDenial(session, page, url, status, { captureStyle =
   return skipped ? `skipped: ${skipped}` : 'ok';
 }
 
-// exit 3 = bot challenge on the live side — an edge interstitial or a 2xx denial page (distinct from generic errors,
-// so a gate runner can tell "blocked — escalate with --headed" from "capture broke").
-export const exitCodeFor = (e) => (e && e.name === 'BotChallengeError' ? 3 : 1);
+// exit 3 = bot challenge on the live side (an edge interstitial or a 2xx denial page). exit 8 = the source changed
+// (live-session isSourceChange). A gate runner tells both apart from a broken capture (exit 1).
+export const exitCodeFor = (e) => (e && e.name === 'BotChallengeError' ? 3 : isSourceChange(e) ? SOURCE_CHANGED_EXIT : 1);
+// The page a navigation must land on: --expect-url, else the URL itself on the live side (never localhost).
+export const expectUrlFor = (url, opts) => opts.expectUrl || (isLiveHttpUrl(url) ? url : null);
 
 async function main() {
   // The browserless subcommands gate.sh calls (HELP § Origin baseline) — before parseArgs, which needs <url> <out.png>.
@@ -802,7 +810,8 @@ async function main() {
     // challenge page must never be stitched as if it were the source.
     // solveWindow only under --headed: headless clearance never lands, and
     // the solve loop would spend the Akamai block budget (1 hit vs up to 4).
-    const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed });
+    const expectUrl = expectUrlFor(url, opts);
+    const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed, expectUrl });
     // One rule per selector, so an invalid one drops only itself; a stylesheet rule also covers elements
     // the page adds later.
     const hideStyle = opts.hide.length
@@ -836,6 +845,8 @@ async function main() {
       if (!opts.noDismiss) await dismissAndLog(page, url, opts);
     }
 
+    // A meta refresh or a script redirect lands after the load: the page is checked again before it is captured.
+    await liveSession.checkLanding(page, url, expectUrl, entry);
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.
     const denialCheck = await recheckDenial(liveSession, page, url, entry.status(), { captureStyle: hideStyle });
 
@@ -1025,6 +1036,8 @@ function safeRealpath(p) { try { return realpathSync(p); } catch { return p; } }
 if (process.argv[1] && fileURLToPath(import.meta.url) === safeRealpath(process.argv[1])) {
   main().catch((e) => {
     if (e instanceof UsageError) { console.error(`${e.message}\n\n${HELP}`); process.exit(1); }
-    console.error(`stitch-shot error: ${e.message}`); process.exit(exitCodeFor(e));
+    console.error(`stitch-shot error: ${e.message}`);
+    if (isSourceChange(e)) console.error(`stitch-shot: ${sourceChangedLine(e)}`);
+    process.exit(exitCodeFor(e));
   });
 }

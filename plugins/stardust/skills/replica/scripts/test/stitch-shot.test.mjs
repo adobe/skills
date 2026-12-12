@@ -41,7 +41,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BASELINE_JSON, BASELINE_PNG, BASELINE_SCHEMA, BASELINE_WRITER, FREEZE_CSS, HELP, LIVE_RECORD_WRITER, UsageError,
   applyFreeze, freezeLines, heightCap, heightChangeOf, heightNow, nextChunkStart, planCapture,
-  LayoutOverflowError, checkPageSize, baselineExists, baselineProvenance, baselineStatus, baselineTargets, chunkTarget, compareBaseline, deadFaceKeys, deadFontFaces, exitCodeFor, faceKey,
+  LayoutOverflowError, checkPageSize, baselineExists, baselineProvenance, baselineStatus, baselineTargets, chunkTarget, compareBaseline, deadFaceKeys, deadFontFaces, exitCodeFor, expectUrlFor, faceKey,
   fontCheckLines, fontCheckOutcome, fontFamilies, isBackdrop, layerAction, layerPassScript, liveRecord, overlayExtras, overlaySuspects,
   parseArgs, readBaselineProvenance, recheckDenial, recordCommand, scrollStalled, sidecarOf, stitchRows, writeJsonAtomic,
   HOLD_MIN_DEFAULT, installTimerHold, timerHoldScript, timersLine, timersOutcome,
@@ -206,8 +206,22 @@ await check('exitCodeFor: a BotChallengeError is 3 (blocked — escalate --heade
   assert.equal(exitCodeFor(session.botChallengeError('https://x.test/', 'HTTP 200 denial page — "System Down"', { denial: true })), 3);
   assert.equal(exitCodeFor(session.botChallengeError('https://x.test/', 'cf-mitigated: challenge')), 3);
   assert.equal(exitCodeFor(Object.assign(new Error('x'), { name: 'LiveHTTPError' })), 1);
+  assert.equal(exitCodeFor(Object.assign(new Error('x'), { name: 'LiveHTTPError', status: 500 })), 1, 'a server error is no source change');
   assert.equal(exitCodeFor(new Error('scroll stall at chunk target 900px')), 1);
   assert.equal(exitCodeFor(null), 1);
+});
+await check('exitCodeFor: the source changed is 8 — a LiveRedirectError, or a LiveHTTPError 404 / 410 on the live side; expectUrlFor: --expect-url, else the live URL, never localhost', () => {
+  assert.equal(exitCodeFor(Object.assign(new Error('x'), { name: 'LiveRedirectError' })), 8);
+  const http = (status, expected = 'https://example.com/a') => Object.assign(new Error('x'), { name: 'LiveHTTPError', status, expected });
+  assert.equal(exitCodeFor(http(404)), 8);
+  assert.equal(exitCodeFor(http(410)), 8);
+  assert.equal(exitCodeFor(http(403)), 1);
+  assert.equal(exitCodeFor(http(404, null)), 1, 'a localhost build side (no expected URL) keeps exit 1');
+  const { opts } = parseArgs(['node', 'stitch-shot.mjs', 'https://example.com/old-about', 'live.png', '--expect-url', 'https://example.com/about']);
+  assert.equal(expectUrlFor('https://example.com/old-about', opts), 'https://example.com/about');
+  assert.equal(expectUrlFor('https://example.com/a', parseArgs(['node', 's', 'https://example.com/a', 'o.png']).opts), 'https://example.com/a');
+  assert.equal(expectUrlFor('http://localhost:8791/a-proposed.html', parseArgs(['node', 's', 'http://localhost:8791/a-proposed.html', 'o.png']).opts), null);
+  assert.throws(() => parseArgs(['node', 's', 'https://example.com/a', 'o.png', '--expect-url']), /--expect-url needs a URL/);
 });
 const pageOf = (probe) => ({ evaluate: async () => probe, waitForTimeout: async () => {} });
 await check('recheckDenial (stub pages, the real pageDenial): a vendor signature → BotChallengeError naming HTTP <status>, the signature, "origin blocked", --headed — exit code 3', async () => {
