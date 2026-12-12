@@ -38,6 +38,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inPage } from './clip-probe.mjs';
+import { overlayChanged, readSnapshot, resolveSelectors, sameUrl, unitSide } from './live-snapshot.mjs';
 import { OVERLAY_HELP, browserTier, openBrowser, openPage, overlayFlag, overlayOf, readCache, visit, writeCache } from './measure-live.mjs';
 
 const HELP = `unit-geometry — per-element Δx/Δy/Δw/Δh of the first N repeated units, origin vs served (#125 D3)
@@ -60,6 +61,11 @@ Usage: node unit-geometry.mjs <originUrl> <edsUrl> (--unit-pair <selOrigin> <sel
   --advisory              report only, exit 0
   --plain                 bundled Chromium instead of the window-free real-Chrome tier
   --warmup <url>          visit this URL first on the origin side
+  --live-snapshot <file>  the ORIGIN side from the frozen reference's live snapshot (live-snapshot.mjs) instead of a
+                          navigation: each selector resolved on the frozen DOM (a local page, JavaScript off, no request)
+                          and its units read from the snapshot's element table — any family, declared before or after
+                          the freeze. No origin cache is read or written. Exit 1 when the snapshot is of another URL or
+                          width, or was frozen under other overlay / locale settings
 ${OVERLAY_HELP}
   --locale <tag>          default en-US
   --help                  this text
@@ -261,6 +267,7 @@ export function parseArgs(argv) {
     else if (overlayFlag(a, rest[i + 1], opts)) i += overlayFlag(a, rest[i + 1], opts) - 1;
     else if (a === '--warmup') opts.warmup = rest[++i];
     else if (a === '--locale') opts.locale = rest[++i];
+    else if (a === '--live-snapshot') opts.liveSnapshot = rest[++i];
     else if (a.startsWith('--')) { console.error(`unknown flag ${a}\n\n${HELP}`); process.exit(1); }
     else if (!opts.origin) opts.origin = a; else if (!opts.eds) opts.eds = a;
   }
@@ -284,6 +291,19 @@ export async function measureUnits(browser, url, sels, { width, locale, warmup, 
     for (const sel of sels) bySel[sel] = await page.evaluate(inPage(unitInventoryInPage, { sel, n }));
     return { url, at: new Date().toISOString(), status: v.status, docH: v.docH, bySel };
   } finally { await ctx.close(); }
+}
+
+/** --live-snapshot: the origin inventory measureUnits would return, from the frozen load (same URL, width, overlays). */
+export async function snapshotUnits(browser, file, url, sels, { width, n, locale, overlay = {} }) {
+  const snap = readSnapshot(file);
+  if (!sameUrl(snap.url, url)) throw new Error(`--live-snapshot ${file} was frozen from ${snap.url}, not ${url}`);
+  if (Number(snap.width) !== Number(width)) throw new Error(`--live-snapshot ${file} was frozen at ${snap.width}px, not ${width}px`);
+  const changed = overlayChanged(snap.flags, { dismissed: overlay.dismiss !== false, extras: overlay.extra || [], locale });
+  if (changed.length) throw new Error(`--live-snapshot ${file} was frozen under other settings: ${changed.join('; ')} — freeze again, or drop --live-snapshot`);
+  const resolved = await resolveSelectors(browser, snap, sels);
+  const bySel = {};
+  for (const sel of sels) bySel[sel] = unitSide(snap, sel, n, resolved.has(sel) ? resolved.get(sel) : null);
+  return { url, at: snap.capturedAt, status: snap.status ?? null, docH: snap.page.docH, bySel, liveSnapshot: { file, capturedAt: snap.capturedAt, contentHash: snap.contentHash } };
 }
 
 /** Compare two measurement results for one --unit pair. */
@@ -342,10 +362,11 @@ async function main() {
   let oInv; let eInv; let tier;
   try {
     tier = browserTier(browser);
-    const id = cacheIdentity(opts); const cacheKey = cacheKeyOf(id);
+    const id = cacheIdentity(opts); const cacheKey = opts.liveSnapshot ? null : cacheKeyOf(id);
     let cached = null;
     if (cacheKey && !opts.force) { try { cached = readCache(cacheKey); } catch { cached = null; } } // an unreadable cache is a miss
-    if (cacheHit(cached, id)) { oInv = cached; console.log(`origin: cached ${cacheKey} (${cached.at})`); }
+    if (opts.liveSnapshot) { oInv = await snapshotUnits(browser, opts.liveSnapshot, opts.origin, [...new Set(opts.units.map((u) => u.origin))], { width: opts.width, n: opts.n, locale: opts.locale, overlay: overlayOf(opts) }); console.log(`origin: the live snapshot ${opts.liveSnapshot} (frozen ${oInv.at}) — no live navigation`); }
+    else if (cacheHit(cached, id)) { oInv = cached; console.log(`origin: cached ${cacheKey} (${cached.at})`); }
     else { oInv = await measureUnits(browser, opts.origin, id ? id.selectors : opts.units.map((u) => u.origin), { width: opts.width, locale: opts.locale, warmup: opts.warmup, n: opts.n, overlay: overlayOf(opts) }); if (cacheKey) { oInv._cache = id; writeCache(cacheKey, oInv); } }
     eInv = await measureUnits(browser, opts.eds, opts.units.map((u) => u.eds), { width: opts.width, locale: opts.locale, warmup: null, n: opts.n, overlay: overlayOf(opts) });
   } finally { await browser.close(); }

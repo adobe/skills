@@ -56,6 +56,8 @@
  * outside the working tree under the OS temp directory at
  * stardust-live/<repository-path-sha1>/<host>/. The jar holds whatever cookies
  * the site set, so OS-temp storage and repository scoping are deliberate.
+ * STARDUST_LIVE_NAV_LOG=<file> appends one JSON line per gotoLive call on a live URL ({ at, pid, script, url }):
+ * the count of live navigations a run made (the replica gates read the live side from a snapshot; this checks it).
  * The escalation ladder is documented in replica/reference/source-fidelity-gate.md.
  */
 
@@ -63,7 +65,7 @@
 /* standalone dev-tool library: sequential page ops use awaited loops by design */
 import crypto from 'node:crypto';
 import {
-  chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync,
+  appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -1360,8 +1362,16 @@ async function gotoLiveNavigation(page, url, {
   return resp;
 }
 
+/** STARDUST_LIVE_NAV_LOG: one JSON line per live navigation ({ at, pid, script, url }); never throws. */
+export function logLiveNavigation(url, env = process.env) {
+  const file = env.STARDUST_LIVE_NAV_LOG;
+  if (!file || !isLiveHttpUrl(url)) return;
+  try { appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, script: path.basename(process.argv[1] || ''), url })}\n`); } catch { /* a count, never a failure */ }
+}
+
 /** Navigate with adaptive per-host success and bot-signal accounting. */
 export async function gotoLive(page, url, options = {}) {
+  logLiveNavigation(url);
   try {
     const response = await gotoLiveNavigation(page, url, options);
     try {
