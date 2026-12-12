@@ -1,0 +1,26 @@
+{
+  "requestId": "fixture",
+  "handle": [
+    {
+      "type": "personalization:decisions",
+      "payload": [
+        {
+          "id": "prop-1",
+          "scope": "__view__",
+          "scopeDetails": {
+            "decisionProvider": "TGT",
+            "activity": { "id": "111" },
+            "experience": { "id": "0" },
+            "strategies": [{ "algorithmID": "0", "trafficType": "0" }]
+          },
+          "items": [
+            {
+              "schema": "https://ns.adobe.com/personalization/dom-action",
+              "data": { "type": "setHtml", "selector": "#promo", "content": "<p>Spring offer for engaged shoppers</p>" }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

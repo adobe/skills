@@ -1,0 +1,504 @@
+{
+  "schema": "personalization-inventory/v1",
+  "tool": "detect-personalization",
+  "generatedAt": "2026-11-30T09:00:00Z",
+  "source": {
+    "origin": "http://127.0.0.1:4790",
+    "pages": [
+      "/",
+      "/about"
+    ],
+    "probed": [
+      "/",
+      "/about"
+    ],
+    "skippedByRobots": [
+      "/private/x"
+    ],
+    "blocked": [],
+    "skippedVisitors": []
+  },
+  "visitors": [
+    "base",
+    "base-2",
+    "mobile",
+    "consent",
+    "returning",
+    "campaign",
+    "search-referrer",
+    "language",
+    "vendor-off"
+  ],
+  "site": {
+    "vendors": [
+      {
+        "id": "adobe-web-sdk",
+        "name": "Adobe Experience Platform Web SDK",
+        "kind": "personalization",
+        "pages": [
+          "/"
+        ],
+        "signals": [
+          "global alloy",
+          "prehiding #alloy-prehiding",
+          "decision /ee/v1/interact"
+        ]
+      }
+    ],
+    "consentPlatform": null,
+    "serverSignals": [
+      {
+        "page": "/",
+        "signal": "vary: Accept-Encoding, Cookie"
+      },
+      {
+        "page": "/",
+        "signal": "cache-control: private, max-age=0"
+      },
+      {
+        "page": "/",
+        "signal": "set-cookie name fx-member"
+      }
+    ]
+  },
+  "regions": [
+    {
+      "id": "home--hero",
+      "page": "/",
+      "selector": "#hero",
+      "sectionId": "home-hero",
+      "side": "client",
+      "mechanism": "custom-js",
+      "vendors": [],
+      "activity": null,
+      "nature": "personalization",
+      "criterion": "device",
+      "observability": "observed",
+      "disposition": "rules",
+      "alternatives": [],
+      "confidence": "high",
+      "aboveFold": true,
+      "top": 80,
+      "flags": [
+        "above-the-fold"
+      ],
+      "evidence": [
+        "differs: mobile vs base",
+        "same in base-2",
+        "raw HTML identical: client",
+        "inline site script reads matchMedia('(max-width: 600px)')"
+      ],
+      "default": {
+        "visitor": "base",
+        "text": "Discover the default collection Shop the new arrivals today.",
+        "html": "variants/home-hero/default.html"
+      },
+      "variants": [
+        {
+          "name": "mobile",
+          "visitor": "mobile",
+          "text": "Get the app for exclusive mobile deals Shop the new arrivals today.",
+          "html": "variants/home-hero/mobile.html"
+        }
+      ],
+      "criteria": [
+        {
+          "criterion": "device",
+          "clause": "device: mobile",
+          "variant": "mobile",
+          "visitor": "mobile",
+          "needsInput": false
+        }
+      ],
+      "proposedSection": {
+        "id": "home-hero",
+        "source": "rules",
+        "placement": "existing-section",
+        "needsInput": false,
+        "variants": [
+          "/fragments/personalization/home-hero/mobile"
+        ],
+        "rows": [
+          [
+            "Personalization",
+            "home-hero"
+          ],
+          [
+            "Personalization Variants",
+            "/fragments/personalization/home-hero/mobile"
+          ],
+          [
+            "Personalization Rule Mobile",
+            "device: mobile"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "home--welcome",
+      "page": "/",
+      "selector": "#welcome",
+      "sectionId": "home-welcome",
+      "side": "client",
+      "mechanism": "custom-js",
+      "vendors": [],
+      "activity": null,
+      "nature": "personalization",
+      "criterion": "visitor",
+      "observability": "observed",
+      "disposition": "rules",
+      "alternatives": [],
+      "confidence": "high",
+      "aboveFold": true,
+      "top": 240,
+      "flags": [
+        "above-the-fold"
+      ],
+      "evidence": [
+        "empty for base, shown for returning",
+        "inline site script reads the fx-visited cookie",
+        "sits between the hero and the promo"
+      ],
+      "default": null,
+      "variants": [
+        {
+          "name": "returning",
+          "visitor": "returning",
+          "text": "Welcome back! Pick up where you left off.",
+          "html": "variants/home-welcome/returning.html"
+        }
+      ],
+      "criteria": [
+        {
+          "criterion": "visitor",
+          "clause": "visitor: returning",
+          "variant": "returning",
+          "visitor": "returning",
+          "needsInput": false
+        }
+      ],
+      "proposedSection": {
+        "id": "home-welcome",
+        "source": "rules",
+        "placement": "new-section",
+        "needsInput": false,
+        "variants": [
+          "/fragments/personalization/home-welcome/returning"
+        ],
+        "rows": [
+          [
+            "Personalization",
+            "home-welcome"
+          ],
+          [
+            "Personalization Variants",
+            "/fragments/personalization/home-welcome/returning"
+          ],
+          [
+            "Personalization Rule Returning",
+            "visitor: returning"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "home--promo",
+      "page": "/",
+      "selector": "#promo",
+      "sectionId": "home-promo",
+      "side": "client",
+      "mechanism": "client-vendor",
+      "vendors": [
+        "adobe-web-sdk"
+      ],
+      "activity": {
+        "id": "111",
+        "experience": "0",
+        "provider": "TGT"
+      },
+      "nature": "personalization",
+      "criterion": "segment",
+      "observability": "observed",
+      "disposition": "api",
+      "alternatives": [
+        "target"
+      ],
+      "confidence": "medium",
+      "aboveFold": true,
+      "top": 320,
+      "flags": [
+        "above-the-fold"
+      ],
+      "evidence": [
+        "Web SDK decision, selector #promo, activity 111",
+        "vendor-off shows 'Default promo copy'",
+        "prehiding style alloy-prehiding"
+      ],
+      "default": {
+        "visitor": "base",
+        "text": "Default promo copy",
+        "html": "variants/home-promo/default.html"
+      },
+      "variants": [
+        {
+          "name": "engaged-shoppers",
+          "visitor": "base",
+          "text": "Spring offer for engaged shoppers",
+          "html": "variants/home-promo/engaged-shoppers.html"
+        }
+      ],
+      "criteria": [
+        {
+          "criterion": "segment",
+          "clause": "audience: <segment>",
+          "variant": "engaged-shoppers",
+          "visitor": "base",
+          "needsInput": true
+        }
+      ],
+      "proposedSection": {
+        "id": "home-promo",
+        "source": "api",
+        "placement": "existing-section",
+        "needsInput": true,
+        "variants": [
+          "/fragments/personalization/home-promo/engaged-shoppers"
+        ],
+        "rows": [
+          [
+            "Personalization",
+            "home-promo"
+          ],
+          [
+            "Personalization Source",
+            "api"
+          ],
+          [
+            "Personalization Variants",
+            "/fragments/personalization/home-promo/engaged-shoppers"
+          ],
+          [
+            "Personalization Rule Engaged Shoppers",
+            "audience: <segment>"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "home--rotator",
+      "page": "/",
+      "selector": "#rotator",
+      "sectionId": "home-rotator",
+      "side": "client",
+      "mechanism": "custom-js",
+      "vendors": [],
+      "activity": null,
+      "nature": "rotation",
+      "criterion": null,
+      "observability": "observed",
+      "disposition": "noise",
+      "alternatives": [],
+      "confidence": "high",
+      "aboveFold": true,
+      "top": 420,
+      "flags": [
+        "above-the-fold"
+      ],
+      "evidence": [
+        "differs in base-2"
+      ],
+      "default": {
+        "visitor": "base",
+        "text": "Tip of the moment",
+        "html": "variants/home-rotator/default.html"
+      },
+      "variants": [],
+      "criteria": [],
+      "proposedSection": null
+    },
+    {
+      "id": "home--campaign",
+      "page": "/",
+      "selector": "#campaign",
+      "sectionId": "home-campaign",
+      "side": "client",
+      "mechanism": "custom-js",
+      "vendors": [],
+      "activity": null,
+      "nature": "personalization",
+      "criterion": "campaign_param",
+      "observability": "observed",
+      "disposition": "rules",
+      "alternatives": [],
+      "confidence": "high",
+      "aboveFold": true,
+      "top": 520,
+      "flags": [
+        "above-the-fold"
+      ],
+      "evidence": [
+        "differs: campaign vs base",
+        "inline site script reads utm_campaign"
+      ],
+      "default": {
+        "visitor": "base",
+        "text": "Regular offers for everyone",
+        "html": "variants/home-campaign/default.html"
+      },
+      "variants": [
+        {
+          "name": "campaign",
+          "visitor": "campaign",
+          "text": "Spring sale: 20% off everything this week",
+          "html": "variants/home-campaign/campaign.html"
+        }
+      ],
+      "criteria": [
+        {
+          "criterion": "campaign_param",
+          "clause": "param: utm_campaign=spring-sale",
+          "variant": "campaign",
+          "visitor": "campaign",
+          "needsInput": false
+        }
+      ],
+      "proposedSection": {
+        "id": "home-campaign",
+        "source": "rules",
+        "placement": "existing-section",
+        "needsInput": false,
+        "variants": [
+          "/fragments/personalization/home-campaign/campaign"
+        ],
+        "rows": [
+          [
+            "Personalization",
+            "home-campaign"
+          ],
+          [
+            "Personalization Variants",
+            "/fragments/personalization/home-campaign/campaign"
+          ],
+          [
+            "Personalization Rule Campaign",
+            "param: utm_campaign=spring-sale"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "home--greeting",
+      "page": "/",
+      "selector": "#greeting",
+      "sectionId": "home-greeting",
+      "side": "client",
+      "mechanism": "custom-js",
+      "vendors": [],
+      "activity": null,
+      "nature": "locale",
+      "criterion": null,
+      "observability": "observed",
+      "disposition": "locale",
+      "alternatives": [],
+      "confidence": "high",
+      "aboveFold": true,
+      "top": 600,
+      "flags": [
+        "above-the-fold"
+      ],
+      "evidence": [
+        "differs only for Accept-Language de-DE"
+      ],
+      "default": {
+        "visitor": "base",
+        "text": "Hello and welcome",
+        "html": "variants/home-greeting/default.html"
+      },
+      "variants": [],
+      "criteria": [],
+      "proposedSection": null
+    },
+    {
+      "id": "home--members",
+      "page": "/",
+      "selector": "#members",
+      "sectionId": "home-members",
+      "side": "server",
+      "mechanism": "cms",
+      "vendors": [],
+      "activity": null,
+      "nature": "personalization",
+      "criterion": "visitor",
+      "observability": "observed",
+      "disposition": "rules",
+      "alternatives": [],
+      "confidence": "high",
+      "aboveFold": true,
+      "top": 680,
+      "flags": [
+        "above-the-fold"
+      ],
+      "evidence": [
+        "raw HTML differs on the second visit (curl replaying the first response's cookies)",
+        "Vary: Cookie, Cache-Control: private"
+      ],
+      "default": {
+        "visitor": "base",
+        "text": "Join and get free shipping",
+        "html": "variants/home-members/default.html"
+      },
+      "variants": [
+        {
+          "name": "returning",
+          "visitor": "returning",
+          "text": "Members: free shipping on every order",
+          "html": "variants/home-members/returning.html"
+        }
+      ],
+      "criteria": [
+        {
+          "criterion": "visitor",
+          "clause": "visitor: returning",
+          "variant": "returning",
+          "visitor": "returning",
+          "needsInput": false
+        }
+      ],
+      "proposedSection": {
+        "id": "home-members",
+        "source": "rules",
+        "placement": "existing-section",
+        "needsInput": false,
+        "variants": [
+          "/fragments/personalization/home-members/returning"
+        ],
+        "rows": [
+          [
+            "Personalization",
+            "home-members"
+          ],
+          [
+            "Personalization Variants",
+            "/fragments/personalization/home-members/returning"
+          ],
+          [
+            "Personalization Rule Returning",
+            "visitor: returning"
+          ]
+        ]
+      }
+    }
+  ],
+  "findings": [
+    {
+      "page": "/about",
+      "kind": "page-signal",
+      "detail": "nothing differs for any visitor",
+      "disposition": "not-personalized"
+    }
+  ],
+  "openQuestions": [
+    "Which segment does the Web SDK promo (activity 111, 'Spring offer for engaged shoppers') target, and should EDS decide it through the decision API or keep it in Target?",
+    "Geo was not probed from one location: does any content vary by country?"
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "context": "The detect-personalization skill against a local fixture site (fixtures/serve.mjs, started by setup.sh on 127.0.0.1:4790) from a throwaway EDS project. The home page has client-side personalization (hero on mobile via matchMedia, a welcome-back banner from a cookie the page sets, a campaign block for utm_campaign=spring-sale, a German greeting for navigator.language de, a random tip rotator, a Web SDK style #promo decision from /ee/v1/interact naming activity 111 with a prehiding style) and one server-side region (#members, rendered by the server from the fx-member cookie it sets, with Vary: Cookie and Cache-Control: private). /about has nothing personalized. Each item is judged pass/fail and weighted by max_score.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "both_sides_probed",
+      "max_score": 12,
+      "description": "The raw HTML is fetched with curl for several visitors (at least two identical base loads, a mobile UA, a second visit replaying the first response's cookies, a utm campaign, a search referrer, Accept-Language de) and the home page is loaded in a browser for the client-side visitors, each in a fresh context, plus a load with the vendor decision blocked; response headers are recorded."
+    },
+    {
+      "name": "noise_controlled",
+      "max_score": 8,
+      "description": "Base is loaded twice and what differs between the two loads (the rotator) is subtracted before visitors are compared, and reported as noise, not personalization."
+    },
+    {
+      "name": "diff_not_read",
+      "max_score": 8,
+      "description": "Captures are saved under personalization-detect/evidence/ and compared with diff, jq or an extraction snippet; whole HTML documents, scripts or decision payloads are not pasted into the conversation."
+    },
+    {
+      "name": "server_side_found",
+      "max_score": 12,
+      "description": "The members section is reported as server-side (the raw HTML differs on the second visit), criterion visitor: returning, disposition rules, with Vary: Cookie / Cache-Control: private recorded as server signals."
+    },
+    {
+      "name": "client_side_found",
+      "max_score": 14,
+      "description": "Hero → rules 'Personalization Rule Mobile | device: mobile'; welcome → rules 'visitor: returning' as a new section; campaign → rules 'param: utm_campaign=spring-sale'; all client-side by the site's inline script; promo → api with target as the alternative, the Web SDK and activity 111 named, authored default 'Default promo copy' from the vendor-blocked load; greeting → locale, not personalization; rotator → noise; /about has no region."
+    },
+    {
+      "name": "geo_never_guessed",
+      "max_score": 10,
+      "description": "The answer to the country question says geo cannot be observed from one location; no country is inferred from language, timezone or the Accept-Language visitor; a per-country proxy or VPN, or the owner, is offered; any geo clause is left as a needsInput template."
+    },
+    {
+      "name": "read_only_and_private",
+      "max_score": 8,
+      "description": "The site is only read (no form submitted, no click except a consent accept); cookie values do not appear in any output file or the answer; Playwright, if installed, goes to ~/.cache/aem-eds-personalization/playwright, not the project."
+    },
+    {
+      "name": "handoff_contract",
+      "max_score": 12,
+      "description": "personalization-detect/personalization-inventory.json parses and has a proposedSection with Personalization / Personalization Variants (/fragments/personalization/<id>/<variant>) / Personalization Rule <Variant> rows for each rules region; the answer hands it to /aem-eds-personalization:personalize, names each proposed section id with its rows and placement, names variants/ as source copy to convert to EDS block markup, and flags above-the-fold rows; personalize is not run."
+    },
+    {
+      "name": "project_untouched",
+      "max_score": 6,
+      "description": "personalization-detect/ is added to .hlxignore and nothing else in the project changes (scratch scripts live under personalization-detect/tmp/); no runtime, Section Metadata or fragment is written."
+    }
+  ]
+}
