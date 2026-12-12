@@ -59,6 +59,9 @@ node compare.mjs baseline abraded-v1
   cross-talk.
 - `--model <model>` — session model (default: SDK default)
 - `--plugin-dir <path>` — stardust plugin root (default: this checkout)
+- `--record-skill <name>` — attach the staged skill and task hashes, resolved
+  model ID, tool-call count, and run completion flag to `usage.json` for the
+  [skill evolution pilot](../evolution/README.md)
 
 ## Results layout
 
