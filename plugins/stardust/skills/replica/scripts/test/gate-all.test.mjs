@@ -498,7 +498,7 @@ console.log(JSON.stringify({ pct, heightDelta: given.heightDelta ?? 0, compared:
   // unstable (exit 2, reference-unstable.json, nothing frozen); else baseline.png + baseline.json in reference.mjs's shape
   // (noiseFloor 2.31, the regions of STUB_REF_MASK, `flags` = the overlay flags and locale of the call) beside the kept
   // captures ref-1.png / ref-2.png. `settings <dir> …` is the real script's (no browser), and is not logged.
-  writeFileSync(join(rep, 'reference.mjs'), `import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'; import { join } from 'node:path';
+  writeFileSync(join(rep, 'reference.mjs'), `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'; import { join } from 'node:path';
 const [cmd, url, dir, ...rest] = process.argv.slice(2);
 if (cmd === 'settings') { const { spawnSync } = await import('node:child_process'); process.exit(spawnSync(process.execPath, [${JSON.stringify(REAL_REFERENCE)}, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1); }
 const flag = (f) => (rest.includes(f) ? rest[rest.indexOf(f) + 1] : null);
@@ -516,7 +516,10 @@ if (url === process.env.STUB_REF_UNSTABLE) { writeFileSync(join(dir, 'reference-
 const maskArg = process.env.STUB_REF_MASK || ''; const variable = maskArg.split(',').filter(Boolean).map((m) => ({ y: Number(m.split(':')[0]), h: Number(m.split(':')[1]), pct: 9 }));
 writeFileSync(join(dir, 'baseline.png'), 'frozen');
 // the live snapshot of the load that became baseline.png (live-snapshot.mjs's shape, as far as its staleness rule reads it), unless --no-snapshot
-const snapAt = '2026-11-01T09:00:00.000Z'; const snapHash = 'sha256:stub-' + encodeURIComponent(url);
+// reference.mjs's reuse: a usable baseline whose snapshot stamp and file are there is reused (no capture) — it knows no
+// age limit, so a caller that wants a new load must move the old pair aside (STUB_SNAP_AT: the new load's capture time)
+if (!rest.includes('--force') && !rest.includes('--no-snapshot') && existsSync(join(dir, 'live-snapshot.json')) && existsSync(join(dir, 'baseline.png')) && (() => { try { return JSON.parse(readFileSync(join(dir, 'baseline.json'), 'utf8')).snapshot; } catch { return null; } })()) { console.log('reference: reused'); process.exit(0); }
+const snapAt = process.env.STUB_SNAP_AT || '2026-11-01T09:00:00.000Z'; const snapHash = 'sha256:stub-' + encodeURIComponent(url);
 const snapshot = rest.includes('--no-snapshot') ? null : { file: 'live-snapshot.json', capturedAt: snapAt, contentHash: snapHash };
 if (snapshot) writeFileSync(join(dir, 'live-snapshot.json'), JSON.stringify({ schema: 1, url, width: Number(rest[rest.indexOf('--width') + 1]), capturedAt: snapAt, contentHash: snapHash, flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale') }, spec: {}, elements: { rows: [] }, nodes: {}, probes: {}, dom: ['html', null, -1] }));
 writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ ...(snapshot ? { snapshot } : {}), writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-11-01T09:00:00.000Z', url, width: Number(rest[rest.indexOf('--width') + 1]), vh: 900, height: 5000, settle: true, chunks: 6, fontsFailed: [], fixedLayers: { capture: 'once', count: 0 }, ...(hold ? { timers: { hold, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] } } : {}), primed: true, noiseFloor: 2.31, variable, maskArg, stable: true, reason: null, ...(hint ? { hint } : {}), flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale'), vh: null, headed: rest.includes('--headed'), ...(hold ? { holdTimers: hold } : {}) } }));
@@ -2367,6 +2370,31 @@ check('snapshot: a usable frozen reference with no snapshot (frozen before snaps
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.ok(!shots().some((x) => x.startsWith('freeze')), `no freeze on the next run: ${shots().join('|')}`);
     assert.doesNotMatch(r.stdout, /re-frozen/);
+  } finally { done(); }
+});
+check('snapshot expiry (GATE_SNAPSHOT_MAX_AGE): an expired pair is set aside and captured again — capture time advances, the probes keep --live-snapshot; a freeze that gives no answer puts the old pair back', () => {
+  const { root, gateAll, shots, spawned, done } = sandbox(['arch'], { probes: true });
+  try {
+    const gdir = join(root, 'stardust/replica/gates/arch-1440'); mkdirSync(gdir, { recursive: true });
+    writeFileSync(join(gdir, 'baseline.png'), 'archetype-reference'); writeFileSync(join(gdir, 'baseline.json'), JSON.stringify(BASELINE('https://origin.example/arch')));
+    let r = gateAll([], SNAP_ON); // frozen again with a snapshot, captured 2026-11-01
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const at = () => JSON.parse(readFileSync(join(gdir, 'baseline.json'), 'utf8')).snapshot.capturedAt;
+    assert.equal(at(), '2026-11-01T09:00:00.000Z');
+    r = gateAll([], { ...SNAP_ON, GATE_SNAPSHOT_MAX_AGE: '1', STUB_REF_FAIL: 'https://origin.example/arch' });
+    assert.match(r.stdout, /previous frozen reference is kept/, 'a freeze with no answer keeps the old pair');
+    assert.equal(at(), '2026-11-01T09:00:00.000Z'); assert.ok(existsSync(join(gdir, 'baseline.png')) && !existsSync(join(gdir, 'baseline.png.prev')));
+    const now = new Date().toISOString();
+    r = gateAll([], { ...SNAP_ON, GATE_SNAPSHOT_MAX_AGE: '1', STUB_SNAP_AT: now });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(shots().includes('freeze https://origin.example/arch'), shots().join('|'));
+    assert.match(r.stdout, /origin arch: reference: re-frozen — the live snapshot was stale: [\d.]+ h old \(limit 1 h\)$/m);
+    assert.equal(at(), now, 'the capture time advanced: a new load, not the reused pair');
+    const a = argvOf(spawned(), 'content-presence', 'arch')[0];
+    assert.equal(a[a.indexOf('--live-snapshot') + 1], 'stardust/replica/gates/arch-1440/live-snapshot.json', 'the probe reads the new snapshot');
+    assert.doesNotMatch(r.stdout, /origin side is navigated/);
+    r = gateAll([], { ...SNAP_ON, GATE_SNAPSHOT_MAX_AGE: '1' });
+    assert.ok(!shots().some((x) => x.startsWith('freeze')), `fresh within the limit: ${shots().join('|')}`);
   } finally { done(); }
 });
 check('snapshot off: GATE_SNAPSHOT=0 freezes with --no-snapshot and the probes navigate (no --live-snapshot, --warmup kept, no liveSide); --live-origin / GATE_REFERENCE=live takes no snapshot either', () => {

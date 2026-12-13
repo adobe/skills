@@ -430,9 +430,7 @@ published): the first and two fix rounds. A round is a `gate.sh` or
   unnamed "the instrument felt wrong" is still a spent iteration.
 - **Hit minimization: the live side is loaded once per page × width — the
   freeze — and no round after it navigates the live URL** (§ Hardening rule
-  15: the pixels and every probe read that load). Per `gate.sh --full`
-  round, measured on a 3,374 px page: 8 live navigations on the first round
-  and 3 on every later one before; 3 (the freeze) and 0 now. Instruments
+  15: the pixels and every probe read that load). Instruments
   outside the gate cache their own: `anchor.mjs --cache
   <gates-dir>/anchor-live.json`; chrome-parity run by hand takes
   `--live-snapshot`. Interactive probes (`chrome-explore.mjs`,
@@ -678,12 +676,9 @@ rather than erroring.
     the iteration cap per § Iteration discipline); if it fails there too,
     fallback type is the truthful capture (**capture-state** — log it).
 
-15. **One load is the live side — pixels and probes alike.** Each probe that
-    loaded the live page itself measured another load than the frozen pixels
-    (recorded on a 1,457-page site: one load in the brand fonts and the next
-    in fallback type; a header measured 82 px in one load and 155 px in the
-    next, a load-time race), and the origin degraded under the probes' own
-    traffic (slow web fonts, missing lazy assets, HTTP/2 resets, 403). The
+15. **One load is the live side — pixels and probes alike.** Recorded on a
+    1,457-page site: one load in the brand fonts and the next in fallback
+    type; a header 82 px in one load and 155 px in the next. The
     freeze's kept capture that becomes `baseline.png` also writes
     `live-snapshot.json` from the same settled page (`stitch-shot.mjs
     --snapshot`; `../../diff/scripts/live-snapshot.mjs --help` lists what it
@@ -693,13 +688,9 @@ rather than erroring.
     chrome-parity read it with `--live-snapshot`; content-presence and
     unit-geometry re-scope offline (another `--main`, `--variable`, a unit
     family declared later), resolving the selector on the frozen DOM in a
-    local page with JavaScript off and every request aborted. Equivalence,
-    measured on six page × width pairs of one site, live-fed against
-    snapshot-fed: every probe's verdict equal; on four pairs every finding,
-    unit row and content item too. The other two (a home page whose carousel
-    the unheld live-fed load caught on slide 3) differ by one advisory
-    control state and a 28 px taller page — the snapshot is the frozen
-    pixels' load. Stale (`live-snapshot.mjs check`): missing, not the
+    local page with JavaScript off and every request aborted. The snapshot is
+    the held, frozen-pixels state: a probe run by hand without it (an
+    unheld load) can catch a carousel on another slide. Stale (`live-snapshot.mjs check`): missing, not the
     baseline's load (the `snapshot` stamp in baseline.json), older than
     `GATE_SNAPSHOT_MAX_AGE` hours, other capture settings, or not covering the
     round's `--main` / chrome regions → the reference is frozen again. A

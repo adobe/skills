@@ -137,7 +137,8 @@
  * probes need it (the content probe, or a declared unit family) starts them when its origin is settled, not beside
  * it. A usable reference whose snapshot is missing (frozen before snapshots), not its baseline's load or older than
  * GATE_SNAPSHOT_MAX_AGE hours is frozen again first (`reference: re-frozen — the live snapshot was stale: <why>`, the
- * pixel target with it: one load). An origin with no frozen reference (--live-origin, a cached live.png, a crawl
+ * pixel target with it: one load); the old pair is set aside for that freeze (reference.mjs would reuse it) and put
+ * back when the freeze gives no answer. An origin with no frozen reference (--live-origin, a cached live.png, a crawl
  * shot, --blocked) has no snapshot: its probes navigate as before. probes.json records `liveSide` { source: snapshot |
  * live[, file, capturedAt] }. GATE_SNAPSHOT=0: no snapshot, the probes navigate.
  * PROBE ERRORS: a probe that errored or timed out (as opposed to one that does not apply — origin not probed, no
@@ -1346,7 +1347,13 @@ async function main() {
     let snapStale = null;
     if (refDir && needsSnapshot(p)) {
       snapStale = snapshotStale(SNAPSHOT_LIB, refDir, p.url, opts.width, { maxAgeHours: snapMaxAge });
-      if (snapStale) { freezeInto = refDir; refDir = null; freezeOpts = optsFor(p); }
+      if (snapStale) {
+        freezeInto = refDir; refDir = null; freezeOpts = optsFor(p);
+        // set aside, as --recapture-origin does: reference.mjs reuses a usable baseline whose snapshot covers the call and
+        // knows no age limit, so an expired pair must leave the dir for the freeze to capture again; a freeze that gives
+        // no answer (challenge, deadline, error) puts it back (below), and the probes then navigate
+        for (const f of ['baseline.png', 'baseline.json']) { const from = join(freezeInto, f); if (existsSync(from)) { renameSync(from, `${from}.prev`); setAside.push(from); } }
+      }
     }
     let r;
     if (freezeInto) {
