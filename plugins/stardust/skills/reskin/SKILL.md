@@ -23,8 +23,8 @@ The two halves have different contracts:
   and full metadata carry-over. Not "close" — equal, after an
   explicitly declared, executable normalization ledger.
 - **Design is flexible.** Content is re-laid-out onto donor modules (a
-  carousel may become a card grid). Structure gates only where a Figma
-  page template fits the type (`reference/templates.md`).
+  carousel may become a card grid); structure is informational, never
+  gating.
 
 The decisive rule: **the page is generated programmatically from the
 captured content model — content strings are never retyped.** Byte
@@ -204,9 +204,6 @@ Gates before any rendering:
 Composite source sections (one wrapper div holding two logical
 regions) are split into atomic slots in the brief — section ≠ slot.
 
-**Figma donor:** map first, then run `figma-donor.mjs templates`; a
-bound type fits its template (`reference/templates.md`).
-
 Then write `stardust/reskin/mapping.json`, the same decisions in the
 shape the renderer reads (`reference/mapping-json.md`);
 `stream-render.mjs --check <slug…>` must exit 0. Every later
@@ -256,7 +253,7 @@ a deployed page. Commands, pass bars, tolerances and failure modes:
 - **(d) Figma fidelity** (Figma donor) — offline: author
   `stardust/reskin/figma-checks/<slug>.json` from `figma-gate.mjs boxes
   --module Mn`, run `figma-gate.mjs all` under `run-bg`. B0 join, B1
-  geometry, B3 tokens and the template page match block; B2 pixels advisory. Exit 124 is no
+  geometry and B3 tokens block; B2 pixels advisory. Exit 124 is no
   verdict, re-run once.
 - **(e) Deployed acceptance** (aem-boilerplate project only) — after
   the local gates, `deployed-gate.mjs` on the page's aem.page preview,

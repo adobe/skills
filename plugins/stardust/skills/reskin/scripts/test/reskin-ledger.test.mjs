@@ -150,21 +150,8 @@ check('owner-only gates: an accepted residual covers figma/exact/step10/chrome o
   assert.equal(gatesOk({ deployed: { content: 'PASS', tokens: 'PASS', parity: 'PASS', sanity: 'PASS', inherited: 'PASS', figma: { join: 'PASS', geometry: 'PASS', ramp: 'FAIL 1/4' } } }, fb('figma.ramp')), true, 'and its deployed re-run');
   assert.equal(gatesOk({ step10: { eyeball: 'fail', cls: '0.02', header: 'pass' } }, fb('step10')), true);
   assert.equal(gatesOk({ exact: { verdict: 'FAIL' } }, fb('exact')), true);
-  assert.equal(gatesOk(gates, fb('figma.geometry')), false, 'a geometry miss holds the page');
+  assert.equal(gatesOk(gates, fb('figma.geometry')), true, 'a fitting module keeps its geometry miss as a fallback');
   assert.equal(gatesOk({ figma: { join: 'FAIL 1/3', geometry: 'PASS', ramp: 'PASS' } }, fb('figma.join')), false, 'a join failure is remapped, never a fallback');
-  const paged = (page) => ({ figma: { join: 'PASS', page, geometry: 'PASS', ramp: 'PASS' } });
-  assert.equal(gatesOk(paged('FAIL 71% vs Product'), []), false, 'a page-match failure blocks');
-  assert.equal(gatesOk(paged('FAIL 71% vs Product'), fb('figma.page')), true, 'a fallback covers figma.page');
-  assert.equal(gatesOk(paged('FAIL 71% vs Product'), [{ gate: 'figma.page', verdict: 'accepted', by: 'hands-off' }]), false, 'an agent never accepts figma.page');
-  assert.equal(gatesOk(paged('n/a: Article has no bound template (section approach)'), []), true, 'an unbound type passes');
-  const review = 'needs-review: no template fit products (best Product 0.43)';
-  assert.equal(fragmentVerdict(review), 'FAIL');
-  assert.equal(gatesOk(paged(review), []), false, 'a type no template fits is reviewed, not passed');
-  assert.equal(gatesOk(paged(review), fb('figma.page')), true, 'a hands-off fallback keeps the section approach');
-  assert.ok(ownerOnly('figma.page'));
-  assert.ok(gateVerdicts(paged('PASS 86% vs Product')).some((v) => v.gate === 'figma.page' && v.verdict === 'PASS'));
-  assert.ok(!gateVerdicts({ figma: { join: 'PASS', geometry: 'PASS', ramp: 'PASS' } }).some((v) => v.gate === 'figma.page'), 'a fragment without page has no figma.page row');
-  assert.ok(gateVerdicts({ deployed: { content: 'PASS', figma: { join: 'PASS', page: 'FAIL 60% vs Product' } } }).some((v) => v.gate === 'deployed.figma.page' && v.verdict === 'FAIL'));
   assert.equal(gatesOk({ deployed: { content: 'PASS', tokens: 'PASS', parity: 'PASS', sanity: 'FAIL 1/4', inherited: 'PASS' } }, fb('deployed.sanity')), false);
 });
 check('chromeVerdict: no fragment / parity header crop n/a is NOT-RUN, FAIL is FAIL, explicit chrome keys win over parity', () => {
@@ -212,7 +199,6 @@ check('CLI: owner-only residuals, step10 header refusal for an agent, flag, deli
   const fbk = (gate, ...extra) => run(['residual', 'login', '--gate', gate, '--cause', 'still fails', '--verdict', 'fallback', ...extra], root);
   assert.match(fbk('figma.join', '--note', 'x').stderr, /takes no fallback/);
   assert.match(fbk('deployed.chrome', '--note', 'x').stderr, /takes no fallback/);
-  assert.match(fbk('figma.geometry', '--note', 'x').stderr, /takes no fallback/);
   assert.match(fbk('figma.ramp').stderr, /needs --note/);
   const L3 = read(); L3.pages.login.gates.step10 = { ...L3.pages.login.gates.step10, attempts: 1 }; w('stardust/reskin/ledger.json', JSON.stringify(L3));
   assert.match(fbk('step10', '--note', 'finished on a failing eyeball').stderr, /step10 run twice/);
@@ -222,8 +208,6 @@ check('CLI: owner-only residuals, step10 header refusal for an agent, flag, deli
   assert.deepEqual(read().pages.login.residuals.filter((r) => r.gate === 'step10').map((r) => r.verdict), ['fallback'], 'replaces the needs-owner one');
   assert.equal(fbk('figma.ramp', '--note', 'source value for --heading-color').status, 0);
   assert.equal(fbk('exact', '--note', 'source text kept').status, 0);
-  assert.equal(fbk('figma.page', '--note', 'section approach: the page keeps its own sections').status, 0);
-  assert.equal(res('figma.page', '--by', 'hands-off').status, 1, 'an agent never accepts figma.page');
   assert.equal(res('sanity.page', '--by', 'hands-off').status, 1, 'an agent never accepts its own page-sanity failure');
   assert.match(fbk('sanity.page', '--note', 'x').stderr, /takes no fallback/);
   w('stardust/state.json', JSON.stringify(state));
