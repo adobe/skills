@@ -136,6 +136,8 @@ if (playwrightOk) {
     // tabs with no tab markup: a strip of #links whose sibling panels all but one are hidden
     '/plain-tabs-source': page(`<style>.off{display:none}</style><main><h1>Products</h1><ul><li><a href="#pp1">Heart</a></li><li><a href="#pp2">Lungs</a></li></ul>
       <div><div id="pp1"><h4>Forxiga</h4></div><div id="pp2" class="off"><h4>Fasenra</h4></div></div></main>`),
+    // as stream-render writes it for EDS: the href points at the heading's generated id, not the source's #faq
+    '/anchor-eds': page('<main><h1>Help</h1><p><a href="#questions">FAQ</a></p><h2 id="questions">Questions</h2></main>'),
   };
   const requests = [];
   const server = createServer((req, res) => {
@@ -214,9 +216,10 @@ if (playwrightOk) {
   });
   writeFileSync(join(scratch, 'anchor-model.json'), JSON.stringify({ ...model([]), altFlags: [], sections: [{ slot: 's01', visibleText: 'Help FAQ Questions', ctas: [{ text: 'FAQ', href: '#faq', absHref: 'https://src.test/help#faq' }], images: [] }] }));
   const anchorCover = (rendered) => run('slot-coverage.mjs', ['--model', join(scratch, 'anchor-model.json'), '--rendered', `${origin}${rendered}`, '--report', join(scratch, `cover${rendered.replace(/\//g, '-')}.md`)]);
-  const [anchorOk, anchorOff] = await Promise.all([anchorCover('/anchor-ok'), anchorCover('/anchor-off')]);
-  await check('slot-coverage: an in-page CTA (#faq) matches its link on the rendered page; one that leaves the page FAILS', () => {
+  const [anchorOk, anchorOff, anchorEds] = await Promise.all([anchorCover('/anchor-ok'), anchorCover('/anchor-off'), anchorCover('/anchor-eds')]);
+  await check('slot-coverage: an in-page CTA (#faq) matches its link on the rendered page, also when render pointed it at the heading id EDS generates; one that leaves the page FAILS', () => {
     assert.equal(anchorOk.status, 0, anchorOk.all);
+    assert.equal(anchorEds.status, 0, anchorEds.all);
     assert.equal(anchorOff.status, 1, anchorOff.all);
   });
   writeFileSync(join(scratch, 'nohref-model.json'), JSON.stringify({ ...model([]), altFlags: [], sections: [{ slot: 's01', visibleText: 'Help FAQ Questions', ctas: [{ text: 'Questions', href: '', absHref: '' }], images: [] }] }));

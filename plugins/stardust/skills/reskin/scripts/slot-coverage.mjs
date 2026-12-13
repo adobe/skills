@@ -16,8 +16,9 @@
  *                     href) pair: an <a> whose href equals absHref and
  *                     whose text contains the captured label. A link
  *                     migrate rewrote is matched by its data-source-href.
- *                     An in-page link (href "#id") also matches its
- *                     target on the rendered page.
+ *                     An in-page link (href "#id") matches any link to
+ *                     the rendered page itself with its text: render
+ *                     points it at the heading id EDS generates.
  *                     An <a> with no href (an older model's) is text:
  *                     the text check covers it.
  *   (3) IMAGES      — each captured image src is present, URL-normalized
