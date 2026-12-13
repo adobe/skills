@@ -124,6 +124,8 @@ if (playwrightOk) {
     // an in-page link rendered as written (#faq) next to one that leaves the page for the same id
     '/anchor-ok': page('<main><h1>Help</h1><p><a href="#faq">FAQ</a></p><h2 id="faq">Questions</h2></main>'),
     '/anchor-off': page('<main><h1>Help</h1><p><a href="/other#faq">FAQ</a></p><h2 id="faq">Questions</h2></main>'),
+    // as stream-render writes it for EDS: the href points at the heading's generated id, not the source's #faq
+    '/anchor-eds': page('<main><h1>Help</h1><p><a href="#questions">FAQ</a></p><h2 id="questions">Questions</h2></main>'),
   };
   const requests = [];
   const server = createServer((req, res) => {
@@ -182,9 +184,10 @@ if (playwrightOk) {
   });
   writeFileSync(join(scratch, 'anchor-model.json'), JSON.stringify({ ...model([]), altFlags: [], sections: [{ slot: 's01', visibleText: 'Help FAQ Questions', ctas: [{ text: 'FAQ', href: '#faq', absHref: 'https://src.test/help#faq' }], images: [] }] }));
   const anchorCover = (rendered) => run('slot-coverage.mjs', ['--model', join(scratch, 'anchor-model.json'), '--rendered', `${origin}${rendered}`, '--report', join(scratch, `cover${rendered.replace(/\//g, '-')}.md`)]);
-  const [anchorOk, anchorOff] = await Promise.all([anchorCover('/anchor-ok'), anchorCover('/anchor-off')]);
-  await check('slot-coverage: an in-page CTA (#faq) matches its link on the rendered page; one that leaves the page FAILS', () => {
+  const [anchorOk, anchorOff, anchorEds] = await Promise.all([anchorCover('/anchor-ok'), anchorCover('/anchor-off'), anchorCover('/anchor-eds')]);
+  await check('slot-coverage: an in-page CTA (#faq) matches its link on the rendered page, also when render pointed it at the heading id EDS generates; one that leaves the page FAILS', () => {
     assert.equal(anchorOk.status, 0, anchorOk.all);
+    assert.equal(anchorEds.status, 0, anchorEds.all);
     assert.equal(anchorOff.status, 1, anchorOff.all);
   });
   server.close();
