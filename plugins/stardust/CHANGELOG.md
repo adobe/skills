@@ -1,5 +1,12 @@
 # Changelog
 
+# [0.56.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.55.1...plugin/stardust/v0.56.0) (2026-12-13)
+
+
+### Features
+
+* **stardust:** the replica gate loads the live page once, at the freeze, and every probe reads that load ([#957](https://github.com/adobe/skills/issues/957)) ([b4c0484](https://github.com/adobe/skills/commit/b4c0484e9b0bdcea43eb396d0ba1cc3f08a2e1ed))
+
 ## [0.55.1](https://github.com/adobe/skills/compare/plugin/stardust/v0.55.0...plugin/stardust/v0.55.1) (2026-12-11)
 
 
