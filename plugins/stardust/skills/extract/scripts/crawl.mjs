@@ -438,8 +438,9 @@ async function liveSession() {
 
 // ---- the browser: real Chrome headless first, its own identity; bundled Chromium only when Chrome is missing ----
 // The default tier presents itself as what it is — the installed Chrome, headless, under automation: no user agent
-// is set, no launch flag is passed; the real binary is what clears TLS/H2-fingerprint blocks (not a window — the
-// container has no display). The escalation below keeps the launch flags and the navigator.webdriver spoof the
+// is set, no identity flag is passed (on macOS openBrowser adds withInstalledChromeFlags, here and to the escalation);
+// the real binary is what clears TLS/H2-fingerprint blocks (not a window — the container has no display). The
+// escalation below keeps the launch flags and the navigator.webdriver spoof the
 // crawler always had; STARDUST_STEALTH=0 turns them off.
 const stealthEnabled = () => process.env.STARDUST_STEALTH !== '0';
 const STEALTH_ARGS = ['--disable-blink-features=AutomationControlled'];

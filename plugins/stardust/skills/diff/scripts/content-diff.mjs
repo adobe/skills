@@ -154,6 +154,7 @@ import { resolveProfile } from './diff-profiles.mjs';
 // with the deploy gates (section-schema editableTexts, block-roundtrip --ew).
 import { inventory, diffInventories, summarise, editableInventory } from './content-inventory.mjs';
 import { sameImage, signElements } from './image-signature.mjs';
+import { contentDiffSide, overlayChanged, readSnapshot, sameUrl } from './live-snapshot.mjs';
 // browser.mjs (live-session.mjs beside it) lives in the master skill's scripts dir: the plugin tree
 // (skills/diff/scripts ↔ skills/stardust/scripts) or the project copy (scripts/diff ↔ scripts/stardust).
 const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
@@ -184,6 +185,10 @@ const USAGE = `usage: node skills/diff/scripts/content-diff.mjs <sourceURL> <bui
                          sides; optional comma-separated extra selectors
   --headed               real Chrome with the challenge-solve window (escalation for bot-managed sites)
   --locale <tag>         pin Accept-Language + locale (e.g. en-GB) for geo determinism
+  --live-snapshot <file> the SOURCE side from the frozen reference's live snapshot (live-snapshot.mjs) instead of a
+                         navigation: the inventories the freeze took on that load with this probe's own functions, at
+                         this --main / --profile / --chrome. Exit 1 when the snapshot is of another URL or width, or
+                         does not cover the call (another --main, --dismiss or --locale): freeze again, or drop the flag
   --accepted <file>      accepted changes ({ accepted: [{ kind, text?, root?, probe?, reason }] }); a matching
                          finding is printed as accepted with its reason and never counted
                          (default stardust/replica/accepted.json when it exists). text matches inside
@@ -526,6 +531,7 @@ function parseArgs(argv) {
     else if (a === '--headed') { opts.headed = true; }
     else if (a === '--locale') { opts.locale = rest[i += 1]; }
     else if (a === '--accepted') { opts.accepted = rest[i += 1]; }
+    else if (a === '--live-snapshot') { opts.liveSnapshot = rest[i += 1]; }
   }
   return { proto, eds, opts };
 }
@@ -557,8 +563,18 @@ async function grab(browser, url, opts, prof, roots) {
     window.scrollTo(0, 0);
   });
   await page.waitForTimeout(400);
-  // One inventory set per root. Presence first: a non-primary root the page lacks is measured as EMPTY ({ absent: true })
-  // and its root line says so; the primary root keeps the in-page fallback (→ <main> → <body>) and reports it (fellBack).
+  const invs = await inventoryRoots(page, prof, roots);
+  await ctx.close();
+  return invs;
+}
+
+/**
+ * The inventories of `roots` on a page that is already loaded and settled (grab's measurement, and the live snapshot's
+ * — live-snapshot-capture.mjs takes the live side with this very function). Presence first: a non-primary root the page
+ * lacks is measured as EMPTY ({ absent: true }) and its root line says so; the primary root keeps the in-page fallback
+ * (→ <main> → <body>) and reports it (fellBack). Icons get their pixel signatures after every inventory.
+ */
+export async function inventoryRoots(page, prof, roots) {
   const invs = {};
   for (const root of roots) {
     const found = await page.evaluate((sel) => (document.querySelector(sel) ? 'yes' : document.querySelector('main') ? 'main' : 'body'), root.sel);
@@ -573,8 +589,28 @@ async function grab(browser, url, opts, prof, roots) {
   const icons = Object.values(invs).flatMap((inv) => (inv.attrs ? inv.attrs.icons : []));
   const sigs = await signElements(page, icons.map((ic) => ({ ref: ic.ref, selector: `[data-sd-icon="${ic.ref}"]` })));
   icons.forEach((ic) => { if (sigs.has(ic.ref)) ic.sig = sigs.get(ic.ref); });
-  await ctx.close();
   return invs;
+}
+
+// --live-snapshot: the snapshot must be of this source URL and width and must have been frozen the way this call would
+// have loaded the page (overlays, locale); then `at(roots)` gives the inventories per root — the primary root by its
+// selector with the in-page fallback it took, every other root by its selector — as grab() would have returned them.
+export function snapshotSource(opts, proto, prof, roots) {
+  const snap = readSnapshot(opts.liveSnapshot);
+  if (!sameUrl(snap.url, proto)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen from ${snap.url}, not ${proto}`);
+  if (Number(snap.width) !== Number(opts.width)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen at ${snap.width}px, not ${opts.width}px`);
+  const changed = overlayChanged(snap.flags, { dismissed: opts.dismiss !== null, extras: opts.dismiss, locale: opts.locale });
+  if (changed.length) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen under other settings: ${changed.join('; ')} — freeze again, or drop --live-snapshot`);
+  const chrome = opts.chrome === null || opts.chrome === undefined ? !(prof && prof.chromeDefault === false) : Boolean(opts.chrome);
+  const side = contentDiffSide(snap, { profile: prof.name, main: opts.main || prof.mainDefault || 'main', chrome });
+  return {
+    snap,
+    at: (list) => Object.fromEntries(list.map((r) => {
+      const inv = side[`${r.primary ? 'P' : 'R'}:${r.sel}`];
+      if (!inv) throw new Error(`--live-snapshot ${opts.liveSnapshot} has no inventory for root ${r.sel} — freeze again`);
+      return [r.name, inv];
+    })),
+  };
 }
 
 async function main() {
@@ -585,17 +621,20 @@ async function main() {
   }
   const prof = resolveProfile(opts.profile);
   const roots = parseRoots(opts.main, opts.chrome, prof);
+  // --live-snapshot: the source side as the freeze measured it on the frozen reference's load — no navigation
+  const frozen = opts.liveSnapshot ? snapshotSource(opts, proto, prof, roots) : null;
   const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'chrome' });
   let srcInvs; let tgtInvs; let aligned = null;
   try {
-    srcInvs = await grab(browser, proto, opts, prof, roots);
+    srcInvs = frozen ? frozen.at(roots) : await grab(browser, proto, opts, prof, roots);
     tgtInvs = await grab(browser, eds, opts, prof, roots);
     // one side found the main root, the other fell back (→ <main> → <body>): re-read the first at the other's
     // fallback, so both sides inventory the same scope (a page with no <main> read as <body> against a build's <main>
     // turned its whole mega-menu into missing content) — alignPrimary re-checks where the re-read really landed
     const pr = roots[0];
     const reread = async (side, to) => {
-      const invs = await grab(browser, side === 'src' ? proto : eds, opts, prof, [{ ...pr, sel: to, describe: `<${to}> (aligned)` }, ...roots.slice(1)]);
+      const again = [{ ...pr, sel: to, describe: `<${to}> (aligned)` }, ...roots.slice(1)];
+      const invs = side === 'src' && frozen ? frozen.at(again) : await grab(browser, side === 'src' ? proto : eds, opts, prof, again);
       if (side === 'src') srcInvs = invs; else tgtInvs = invs;
       return invs[pr.name].fellBack || to;
     };
@@ -606,6 +645,7 @@ async function main() {
   }
 
   process.stdout.write(`\nContent diff @ ${opts.width}px (profile "${prof.name}", roots: ${roots.map((r) => r.name).join(', ')})\n`);
+  if (frozen) process.stdout.write(`source side: the live snapshot ${opts.liveSnapshot} (frozen ${frozen.snap.capturedAt}) — no live navigation\n`);
   if (aligned) process.stdout.write(`⚠ ${aligned}\n`);
   let flags = [];
   const inProbe = []; // the probe's own look-neutral acceptances (ROLE UPGRADE, SAME IMAGE, SAME ICON)

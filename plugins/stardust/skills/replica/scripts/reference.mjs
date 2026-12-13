@@ -39,8 +39,18 @@
  *     --pad <px>           rows added on each side of a region                      (default 8)
  *     --timeout <s>        per capture                                              (default 300)
  *     --force              re-freeze over an existing baseline; freeze an unstable one (stable: false)
+ *     --main <sel> | --chrome-region <name=sel[|buildSel]> (repeatable) | --no-snapshot
+ *                          LIVE SNAPSHOT (default ON when the diff skill's scripts sit beside this dir): the capture that
+ *                          becomes baseline.png (ref-1) also writes the snapshot of that very load (stitch-shot
+ *                          --snapshot; ../../diff/scripts/live-snapshot.mjs --help) — the DOM, the element table and
+ *                          each gate probe's own live-side measurement, covering content-diff / visual-diff at --main
+ *                          (default main) and chrome-parity's regions, plus whatever the previous snapshot in <dir>
+ *                          covered (a re-freeze keeps the union). Frozen: renamed to <dir>/live-snapshot.json and
+ *                          stamped in baseline.json `snapshot` { file, capturedAt, contentHash }. --no-snapshot: none.
  *   A usable baseline for this URL and width (stitch-shot's `baseline <dir>` check) is reused: no capture, exit 0 —
- *   unless the call asks for the timer hold and the baseline was frozen without it (or with another threshold).
+ *   unless the call asks for the timer hold and the baseline was frozen without it (or with another threshold), or the
+ *   call takes a snapshot and <dir>'s is missing, not the baseline's load, or does not cover --main / --chrome-region
+ *   (live-snapshot.mjs check): then it is frozen again (stderr names why).
  *   HINT: a freeze WITHOUT the hold whose captures differ — unstable, a variable region masked, or the priming capture
  *   further from the first kept one than --floor-max % / --height-max px — prints one `hint: …` line on stdout BEFORE
  *   the verdict line (which stays the last one) and records it as `hint` in baseline.json / reference-unstable.json;
@@ -65,7 +75,10 @@
  * baseline.json: stitch-shot's fields (writtenBy, schema, capturedAt, url, width, vh, height, settle, chunks,
  * fontsFailed, fixedLayers[, timers — the first kept capture's, only with the hold]) + { primed: true, prime: { height, pct, heightDelta }, captures, heights, noiseFloor,
  * heightSpread, outside, variable: [{ y, h, pct }], variableShare, maskArg, stable, reason, frozenAt, flags,
- * thresholds[, hint] }.
+ * thresholds[, hint][, snapshot { file, capturedAt, contentHash }] }.
+ * Writes (freeze): <dir>/prime.png (deleted after the compare), ref-1.png … ref-N.png + their capture records and
+ * diffs, baseline.png + baseline.json, live-snapshot.json (from ref-1's load); unstable: reference-unstable.json and
+ * ref-1.snapshot.json stay, nothing is frozen. status / mask / settings / assess write nothing.
  *
  * Exit codes: 0 frozen / reused / usable (status, mask) / stable (assess), 1 error or no usable reference,
  * 2 unstable (not frozen), 3 bot challenge (stitch-shot's), 124 a capture exceeded --timeout (no verdict), 125 usage.
@@ -73,10 +86,10 @@
 
 /* eslint-disable no-restricted-syntax, brace-style, object-curly-newline, max-len, no-continue */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, openSync, readSync, closeSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, closeSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const HELP = `reference — freeze a page's origin reference after priming the session and measuring its noise floor
 
@@ -95,6 +108,10 @@ Usage: node reference.mjs freeze <url> <dir> --width <px> [options]
   --pad <px>           rows added on each side of a region (default 8)
   --timeout <s>        per capture (default 300)
   --force              re-freeze over an existing baseline; freeze an unstable reference too (stable: false)
+  --main <sel>         the content root the snapshot's content-diff / visual-diff measurement uses (default main)
+  --chrome-region <name=sel[|buildSel]>   a chrome-parity region the snapshot also measures (repeatable; header and
+                       footer by landmark always)
+  --no-snapshot        no live snapshot (default: one, when the diff scripts sit beside this dir — below)
        node reference.mjs status <dir> [--json] [--url <u>] [--width <px>]   the stored reference on one line
        node reference.mjs mask <dir>                                         only the pixel-compare --mask argument
        node reference.mjs settings <dir> [--consent <sel>] [--dismiss <sel,…>] [--no-dismiss] [--locale <tag>]
@@ -121,12 +138,25 @@ over --floor-max % / --height-max px from the first kept one) prints one "hint: 
 records it as "hint" in the JSON: the page changes on its own, and --hold-timers captures a timer-driven page in one
 state (the gates hold by default; --no-hold-timers / GATE_HOLD_TIMERS=0 turns that off). It changes no verdict and no
 exit code; under the hold there is none.
+live snapshot: the kept capture that becomes baseline.png (ref-1) also writes the snapshot of that same load
+(stitch-shot --snapshot → <dir>/live-snapshot.json; diff/scripts/live-snapshot.mjs --help): the settled DOM, every
+element's rect and role, and each gate probe's own live-side measurement (content-diff and visual-diff at --main,
+chrome-parity's regions, content-presence; unit-geometry reads the element table), covering what the previous
+snapshot in <dir> covered too. baseline.json records snapshot { file, capturedAt, contentHash }; the gate probes read it
+with --live-snapshot and never navigate the live URL. A usable baseline whose snapshot is missing, of another load or
+not covering --main / --chrome-region is frozen again. --no-snapshot, or no diff scripts beside this dir: none.
+Writes: <dir>/ref-*.png + capture records + ref-diff-*.png, baseline.png, baseline.json, live-snapshot.json
+(unstable: reference-unstable.json + ref-1.snapshot.json, nothing frozen); prime.png is deleted after the compare.
 Exit codes: 0 frozen / reused / usable / stable, 1 error or no usable reference, 2 unstable (not frozen),
 3 bot challenge (stitch-shot's exit 3), 124 a capture exceeded --timeout, 125 usage.`;
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) { console.log(HELP); process.exit(0); }
 
 const HERE = dirname(fileURLToPath(import.meta.url)); // stitch-shot.mjs and pixel-compare.mjs sit beside this file in both layouts
+// The live snapshot's library (the diff skill's scripts dir, either layout); without it a freeze takes no snapshot.
+const SNAPSHOT_LIB = ['../../diff/scripts/live-snapshot.mjs', '../diff/live-snapshot.mjs'].map((p) => join(HERE, p)).find((p) => existsSync(p)) || null;
+const snapLib = SNAPSHOT_LIB ? await import(pathToFileURL(SNAPSHOT_LIB).href) : null;
+export const SNAPSHOT_FILE = 'live-snapshot.json';
 export const WRITER = 'skills/replica/scripts/reference.mjs freeze';
 export const DEFAULTS = { captures: 2, floorMax: 1, heightMax: 8, variableMax: 50, band: 20, bandMin: 0.5, pad: 8, timeout: 300 };
 export class UsageError extends Error {}
@@ -135,15 +165,20 @@ const round2 = (n) => Number(Number(n).toFixed(2));
 // ── pure ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const HOLD_MIN_DEFAULT = 2000; // stitch-shot's
 const NUM = { '--hold-min': 'holdMin', '--width': 'width', '--vh': 'vh', '--captures': 'captures', '--floor-max': 'floorMax', '--height-max': 'heightMax', '--variable-max': 'variableMax', '--band': 'band', '--band-min': 'bandMin', '--pad': 'pad', '--timeout': 'timeout' };
-const STR = { '--consent': 'consent', '--dismiss': 'dismiss', '--locale': 'locale', '--url': 'url' };
-const BOOL = { '--hold-timers': 'holdTimers', '--no-dismiss': 'noDismiss', '--headed': 'headed', '--force': 'force', '--json': 'json', '--inherit': 'inherit' };
+const STR = { '--consent': 'consent', '--dismiss': 'dismiss', '--locale': 'locale', '--url': 'url', '--main': 'main' };
+const BOOL = { '--hold-timers': 'holdTimers', '--no-dismiss': 'noDismiss', '--headed': 'headed', '--force': 'force', '--json': 'json', '--inherit': 'inherit', '--no-snapshot': 'noSnapshot' };
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
-  const o = { cmd, pos: [], width: null, vh: null, consent: null, dismiss: null, noDismiss: false, locale: null, holdTimers: null, holdMin: null, headed: false, force: false, json: false, url: null, ...DEFAULTS };
+  const o = { cmd, pos: [], width: null, vh: null, consent: null, dismiss: null, noDismiss: false, locale: null, holdTimers: null, holdMin: null, headed: false, force: false, json: false, url: null, main: null, chromeRegions: [], noSnapshot: false, ...DEFAULTS };
   if (!['freeze', 'status', 'mask', 'settings', 'assess'].includes(cmd)) throw new UsageError(`unknown command ${cmd ?? '(none)'} — freeze | status | mask | settings | assess`);
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (BOOL[a]) { o[BOOL[a]] = true; continue; }
+    if (a === '--chrome-region') {
+      const v = rest[i += 1];
+      if (!v || !/^[\w-]+=[^|]+(\|.+)?$/.test(v)) throw new UsageError('--chrome-region needs name=<liveSel>[|<buildSel>]');
+      o.chromeRegions.push(v); continue;
+    }
     if (NUM[a] || STR[a]) {
       const v = rest[i += 1];
       if (v === undefined || v.startsWith('--')) throw new UsageError(`${a} needs a value`);
@@ -308,7 +343,7 @@ export function verdictLine(r, how = 'frozen') {
 // ── the freeze (every side effect through deps, so the tests run it on stubs) ─────────────────────────────────────
 const recordOf = (png) => `${png.replace(/\.png$/i, '')}.capture.json`;
 function writeJsonAtomic(file, obj) { const tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, `${JSON.stringify(obj, null, 2)}\n`); renameSync(tmp, file); }
-const OURS = /^(prime|ref-\d|ref-diff-.*)\.(png|capture\.json)$|^reference-unstable\.json$/;
+const OURS = /^(prime|ref-\d|ref-diff-.*)\.(png|capture\.json)$|^reference-unstable\.json$|^ref-\d\.snapshot\.json$/;
 
 // The font check of the first kept capture, as its record has it: the dead faces (families, and the faces themselves
 // when recorded), or null + fontCheck when the check could not run — never [] for a check that did not run.
@@ -321,20 +356,37 @@ export function fontsDiffer(records) {
   const keys = records.map((r) => (r && Array.isArray(r.fontsFailed) ? [...r.fontsFailed].sort().join(', ') || 'none' : 'not checked'));
   return new Set(keys).size > 1 ? keys.join(' vs ') : null;
 }
+// The live snapshot this freeze takes (null: none — --no-snapshot, or no snapshot library beside this dir): the spec it
+// covers = this call's (--main, --chrome-region) merged with the previous snapshot's in <dir> (same URL and width), so a
+// re-freeze never drops what another caller asked for.
+export function snapshotPlan(o, deps) {
+  if (o.noSnapshot || !deps.snapshot) return null;
+  const prev = deps.readJson(join(o.dir, SNAPSHOT_FILE));
+  const same = prev && prev.spec && prev.width === o.width && deps.snapshot.sameUrl(prev.url, o.url);
+  const want = deps.snapshot.specFor({ main: o.main || 'main', chromeRegions: o.chromeRegions || [] });
+  return { spec: same ? deps.snapshot.mergeSpec(prev.spec, want) : want, want };
+}
 // → { code, line, result[, hint] }.
 export function freeze(o, deps) {
   const have = deps.baselineCheck(o.dir, { url: o.url, width: o.width });
   const b = have.ok ? deps.readJson(join(o.dir, 'baseline.json')) || {} : null;
+  const plan = snapshotPlan(o, deps);
+  // a freeze that takes a snapshot never reuses a reference whose snapshot is missing, of another load or short of
+  // what this call asks for: the snapshot and baseline.png are one load
+  const snapWhy = b && plan ? deps.snapshot.staleness(deps.readJson(join(o.dir, SNAPSHOT_FILE)), { url: o.url, width: o.width, baseline: b, need: plan.want }) : null;
+  if (snapWhy) deps.note(`reference: frozen again — the live snapshot is ${snapWhy === 'missing' ? 'missing' : `stale: ${snapWhy}`}`);
   // a freeze that asks for the timer hold never reuses a reference frozen without it (or with another threshold)
-  if (b && !o.force && !(holdOf(o) && recordedHold(b) !== holdOf(o))) {
+  if (b && !o.force && !snapWhy && !(holdOf(o) && recordedHold(b) !== holdOf(o))) {
     const kept = typeof b.hint === 'string' && b.hint && !holdOf(o) && !recordedHold(b) ? b.hint : null;
     return { code: 0, line: verdictLine({ ...b, stable: b.stable !== false, forced: true }, 'reused'), result: b, reused: true, ...(kept ? { hint: kept } : {}) };
   }
   mkdirSync(o.dir, { recursive: true });
   for (const f of readdirSync(o.dir)) if (OURS.test(f)) rmSync(join(o.dir, f), { force: true });
   const names = ['prime', ...Array.from({ length: o.captures }, (_, i) => `ref-${i + 1}`)].map((n) => join(o.dir, `${n}.png`));
+  const snapAt = join(o.dir, 'ref-1.snapshot.json');
   for (const png of names) {
-    const code = deps.capture(o.url, png, o);
+    // ref-1 becomes baseline.png: its load is the one the snapshot is taken from
+    const code = deps.capture(o.url, png, o, plan && png === names[1] ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec)] : []);
     if (code !== 0) return { code: code === 3 || code === 124 ? code : 1, line: `reference: not frozen — the ${png === names[0] ? 'priming ' : ''}capture ${code === 3 ? 'met a bot challenge (stitch-shot exit 3)' : code === 124 ? `exceeded its ${o.timeout}s deadline (exit 124 — no verdict, re-run)` : `failed (stitch-shot exit ${code})`}` };
   }
   const [primePng, ...refs] = names;
@@ -356,6 +408,12 @@ export function freeze(o, deps) {
   if (!a.stable && !o.force) {
     writeJsonAtomic(join(o.dir, 'reference-unstable.json'), result);
     return { code: 2, line: verdictLine({ ...result, width: a.width }), result, ...(hint ? { hint } : {}) };
+  }
+  if (plan) {
+    // the snapshot of ref-1's load goes beside baseline.png, and baseline.json names it (the gates check the pair)
+    if (!rec.snapshot || !deps.exists(snapAt)) return { code: 1, line: `reference: not frozen — the capture that becomes baseline.png wrote no live snapshot (${snapAt}); re-run, or --no-snapshot` };
+    renameSync(snapAt, join(o.dir, SNAPSHOT_FILE));
+    result.snapshot = { file: SNAPSHOT_FILE, capturedAt: rec.snapshot.capturedAt, contentHash: rec.snapshot.contentHash };
   }
   const tmp = join(o.dir, `baseline.png.${process.pid}.tmp`);
   copyFileSync(refs[0], tmp); renameSync(tmp, join(o.dir, 'baseline.png'));
@@ -381,10 +439,14 @@ export const realDeps = {
   size: pngSize,
   compare,
   readJson,
+  exists: existsSync,
+  note: (line) => console.error(line),
+  // the live snapshot's rules (diff/scripts/live-snapshot.mjs), or null when the diff scripts are not beside this dir
+  snapshot: snapLib ? { specFor: snapLib.specFor, mergeSpec: snapLib.mergeSpec, staleness: snapLib.staleness, sameUrl: snapLib.sameUrl } : null,
   now: () => new Date().toISOString(),
   // stitch-shot's own pacing, jar and exit codes; its output goes to stderr so stdout stays the verdict line
-  capture(url, png, o) {
-    const r = spawnSync(process.execPath, [join(HERE, 'stitch-shot.mjs'), url, png, ...captureArgs(o)], { stdio: ['ignore', 2, 2], timeout: o.timeout > 0 ? o.timeout * 1000 : undefined });
+  capture(url, png, o, extra = []) {
+    const r = spawnSync(process.execPath, [join(HERE, 'stitch-shot.mjs'), url, png, ...captureArgs(o), ...extra], { stdio: ['ignore', 2, 2], timeout: o.timeout > 0 ? o.timeout * 1000 : undefined });
     if (r.error) console.error(`reference: stitch-shot ${r.error.code === 'ETIMEDOUT' ? `exceeded ${o.timeout}s` : r.error.message}`);
     return r.error && r.error.code === 'ETIMEDOUT' ? 124 : r.status ?? 1;
   },

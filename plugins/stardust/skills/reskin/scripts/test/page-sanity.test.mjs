@@ -465,6 +465,23 @@ if (playwrightOk) {
       ]);
     } finally { await browser.close(); }
   });
+
+  await check('clipped-media in the browser: a full-width SVG logo and a padded img of its own shape pass; a squashed raster fails', async () => {
+    const { IMG_VISIBLE } = await import('../source-normalize.mjs');
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const svg = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="red"/></svg>')}`;
+      const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAP8AAP///ywAAAAAAQABAAACAkQBADs=';
+      await page.setContent(`<html><body><main>
+        <img id="logo" src="${svg}" style="display:block;width:1200px;height:100px">
+        <img id="pad" src="${gif}" style="display:block;box-sizing:border-box;width:120px;height:140px;padding:10px 10px 30px">
+        <img id="squash" src="${gif}" style="display:block;width:300px;height:100px"></main></body></html>`);
+      const snap = await page.evaluate(extractSnapshot, { scope: 'main', source: false, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
+      assert.deepEqual(checkClippedMedia([rnd({ width: 1440, media: snap.media })]).findings.filter((f) => f.startsWith('stretched')).map((f) => f.split(' ')[1]), ['img#squash']);
+    } finally { await browser.close(); }
+  });
 }
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
