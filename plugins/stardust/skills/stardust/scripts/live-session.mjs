@@ -1391,6 +1391,41 @@ export async function gotoLive(page, url, options = {}) {
 // STARDUST_STEALTH=0 disables them together with the per-context navigator.webdriver spoof.
 const STEALTH_LAUNCH = Object.freeze({ args: Object.freeze(['--disable-blink-features=AutomationControlled']), ignoreDefaultArgs: Object.freeze(['--enable-automation']) });
 
+// Real Chrome on macOS copies its whole app bundle into <user temp>/X/com.google.Chrome.code_sign_clone/ at start-up
+// (Chromium's CodeSignCloneManager) and deletes the copy only on a clean exit. A Playwright-driven Chrome does not exit
+// clean (the teardown hang under installFastClose, its SIGTERM, a run-capped SIGKILL), so every launch left one copy:
+// thousands per batch, and macOS's "Google Chrome.app.bundle is damaged" dialog. With the feature off Chrome runs from
+// its install and copies nothing; the identity a site sees (user agent, navigator.webdriver) does not change. Chrome
+// keeps only the LAST --disable-features switch, so the feature is merged into one switch with Playwright's own list
+// (which a second switch would cancel) and the caller's; Playwright's switch is dropped through ignoreDefaultArgs.
+export const CHROME_DISABLED_FEATURES = Object.freeze(['MacAppCodeSignClone']);
+const DISABLE_FEATURES = '--disable-features=';
+
+/**
+ * Launch options for the installed Chrome: `opts` with CHROME_DISABLED_FEATURES merged into ONE --disable-features
+ * switch, after Playwright's own list (`playwrightDisabled`, the installed Playwright's, from browser.mjs) and any the
+ * caller passed; Playwright's own switch (exact string) goes into ignoreDefaultArgs. The caller's other args and
+ * ignoreDefaultArgs stay, in order. Without Playwright's list (not macOS, or it could not be read) `opts` is returned
+ * as is: a guessed list could cancel Playwright's defaults. With `ignoreDefaultArgs: true` nothing is merged or ignored.
+ */
+export function withInstalledChromeFlags(opts = {}, playwrightDisabled) {
+  if (!Array.isArray(playwrightDisabled)) return opts;
+  const args = opts.args ?? [];
+  const isSwitch = (a) => a.startsWith(DISABLE_FEATURES);
+  const callers = args.filter(isSwitch).flatMap((a) => a.slice(DISABLE_FEATURES.length).split(',')).filter(Boolean);
+  const ignoreAll = opts.ignoreDefaultArgs === true;
+  const features = [...new Set([...(ignoreAll ? [] : playwrightDisabled), ...callers, ...CHROME_DISABLED_FEATURES])];
+  const ignorePlaywright = !ignoreAll && playwrightDisabled.length > 0;
+  return {
+    ...opts,
+    args: [...args.filter((a) => !isSwitch(a)), DISABLE_FEATURES + features.join(',')],
+    ...(ignorePlaywright ? { ignoreDefaultArgs: [...(opts.ignoreDefaultArgs || []), DISABLE_FEATURES + playwrightDisabled.join(',')] } : {}),
+  };
+}
+
+/** Whether launch options start the installed Chrome (channel chrome or chrome-*, or an executablePath into Google Chrome). */
+export const isInstalledChrome = (opts = {}) => /^chrome(-|$)/.test(opts.channel ?? '') || /Google Chrome/.test(opts.executablePath ?? '');
+
 const FAST_CLOSE_EXIT_MS = 3000;
 
 /**
@@ -1434,8 +1469,9 @@ export async function installFastClose(browser) {
 // Chrome first, bundled Chromium when Chrome is not installed. The binary is what clears TLS/H2-fingerprint blocks
 // (#125: `channel:'chrome'` + headless gets HTTP 200 from Akamai where the bundled headless shell gets 400) — and it
 // is the only browser whose identity is a normal Chrome's. Takes the caller's `chromium` so this module stays import-free.
-async function launchChromeFirst(chromium, { visible = false, stealth = false } = {}) {
-  const opts = { headless: !visible, channel: 'chrome', ...(stealth ? { args: [...STEALTH_LAUNCH.args], ignoreDefaultArgs: [...STEALTH_LAUNCH.ignoreDefaultArgs] } : {}) };
+// Every launch, the bundled-Chromium fallback included, carries withInstalledChromeFlags.
+async function launchChromeFirst(chromium, { visible = false, stealth = false, playwrightDisabled } = {}) {
+  const opts = withInstalledChromeFlags({ headless: !visible, channel: 'chrome', ...(stealth ? { args: [...STEALTH_LAUNCH.args], ignoreDefaultArgs: [...STEALTH_LAUNCH.ignoreDefaultArgs] } : {}) }, playwrightDisabled);
   try {
     const b = await chromium.launch(opts);
     b.stardustTier = visible ? 'chrome-window' : 'chrome';
@@ -1453,10 +1489,11 @@ async function launchChromeFirst(chromium, { visible = false, stealth = false } 
 /**
  * THE DEFAULT TIER of every live instrument: real Chrome, headless, presenting its user agent without the headless
  * token and matching client hints. Falls back to bundled Chromium with one stderr line when Chrome is not installed.
- * Tier tag (browserTier): 'chrome' | 'chromium-fallback'.
+ * Tier tag (browserTier): 'chrome' | 'chromium-fallback'. `playwrightDisabled`: the installed Playwright's own disabled
+ * features, for withInstalledChromeFlags (openBrowser passes them on macOS).
  */
-export function launchLiveBrowser(chromium) {
-  return launchChromeFirst(chromium);
+export function launchLiveBrowser(chromium, { playwrightDisabled } = {}) {
+  return launchChromeFirst(chromium, { playwrightDisabled });
 }
 
 /**
@@ -1467,10 +1504,10 @@ export function launchLiveBrowser(chromium) {
  * `STARDUST_STEALTH=0` disables them and the per-context navigator.webdriver spoof. Falls back like launchLiveBrowser.
  * Tier tag: 'chrome' | 'chrome-window' | 'chromium-fallback'.
  */
-export function launchStealthHeaded(chromium) {
+export function launchStealthHeaded(chromium, { playwrightDisabled } = {}) {
   const stealth = stealthEnabled();
   if (!stealth) reportStealthDisabled();
-  return launchChromeFirst(chromium, { visible: process.env.STARDUST_HEADED_WINDOW === '1', stealth });
+  return launchChromeFirst(chromium, { visible: process.env.STARDUST_HEADED_WINDOW === '1', stealth, playwrightDisabled });
 }
 /** The tier a browser from launchLiveBrowser / launchStealthHeaded / chromium.launch actually runs: 'chrome' |
  * 'chrome-window' | 'chromium-fallback' (Chrome elected, not installed) | 'chromium' (elected). Every probe records
