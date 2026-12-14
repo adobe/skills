@@ -6,7 +6,7 @@ This skill drives migration **from legacy AEM (6.x, AMS, or on-prem) to AEM as a
 
 ## Requires `code-assessment`
 
-**This skill is not standalone.** It drives BPA/CAM and target discovery; **step-by-step refactors live only in the [`code-assessment`](../code-assessment/) skill**. Five major patterns each have a **pattern guide** (`scheduler/`, `resource-change-listener/`, `replication/`, `event-migration/`, `asset-manager/`); shared topics (SCR→DS, ResourceResolver/SLF4J, HTL lint, prerequisites hub) live as **references** under `references/`. For any code change, the agent must read the relevant pattern guide or reference — **migration does not copy those procedures** here.
+**This skill is not standalone.** It drives BPA/CAM and target discovery; **step-by-step refactors live only in the [`code-assessment`](../code-assessment/) skill**. Six major patterns each have a **pattern guide** (`scheduler/`, `resource-change-listener/`, `replication/`, `event-migration/`, `asset-manager/`, `admin-resource-resolver/`); shared topics (SCR→DS, ResourceResolver/SLF4J, HTL lint, prerequisites hub) live as **references** under `references/`. For any code change, the agent must read the relevant pattern guide or reference — **migration does not copy those procedures** here.
 
 - **You need both:** use **migration** for workflow and targets; use **code-assessment** for how to edit Java/OSGi and apply each pattern.
 - **Install once, get both:** the umbrella **`aem-cloud-service`** plugin (path `skills/aem/cloud-service`) includes `migration/` and `code-assessment/` together. Do not rely on migration alone unless the same `code-assessment` files are already on disk (for example full `adobe/skills` checkout with working `{code-assessment}` links).
@@ -20,6 +20,7 @@ This skill drives migration **from legacy AEM (6.x, AMS, or on-prem) to AEM as a
 - Points to **`code-assessment`** for all detailed transformation steps
 - **Template modernization:** static → editable templates and AEM Modernize Tools rules (`references/template-modernization/`)
 - **`java.io.InputStream` advisories (`inputStream`):** triage and remediation of the BPA `DG` / `java.io.inputstream` findings (`references/input-stream.md`), driven by the deterministic scanner `scripts/input-stream-runner.js`. BPA findings come first (CAM, then a BPA CSV); the scanner checks the whole workspace only when BPA has none. This is migration-only, with no `code-assessment` pattern guide.
+- **ACS AEM Commons (`acsCommons`, report only):** the runbook lists the ACS Commons packages, the features in use and related BPA findings, with what each needs on Cloud Service (`references/integrations/acs-commons.md`, `scripts/acs-commons-scan-runner.js`). Third-party and customer-owned: the skill never upgrades or changes it.
 - **Legacy UI migration (`legacy-ui/`)**: Extensible folder for legacy UI remediation. Current sub-folders:
   - `dialog/` — Classic UI (ExtJS `cq:Dialog`) → Coral 3 `_cq_dialog`; Coral 2 in-place upgrade. BPA `lui` pattern (dialog sub-types only). Handles listeners, optionsProvider, namePrefix, filter.xml.
   - `cdw/` — Custom ExtJS widget (`cq:Widget` with unknown xtype) → known Coral 3 mapping or scaffolded Granite UI form component. BPA `cdw` pattern.

@@ -1,0 +1,7 @@
+{
+  "description": "catalog-site checkpoint on aem-boilerplate 5cea543: plan a searchable collection site on Source Bus, answers written to files (no network needed)",
+  "fixture": {
+    "repoUrl": "https://github.com/adobe/aem-boilerplate.git",
+    "ref": "5cea543707db900c92014b0bba93564fe325b9e4"
+  }
+}

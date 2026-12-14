@@ -8,7 +8,7 @@ allowed-tools: adobe_mandatory_init asset_search asset_inline_preview asset_add_
 metadata:
   version: 1.0.0
   visibility: public
-  surface: [claude, codex]
+  surface: [claude, codex, copilot]
 ---
 
 # Adobe Firefly Boards

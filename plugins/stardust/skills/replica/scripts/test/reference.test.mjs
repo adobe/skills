@@ -354,6 +354,78 @@ await check('freeze: a bot challenge passes through as 3, a source change as 8 w
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+// The live snapshot (reference.mjs § live snapshot): the stubs plus the real snapshot rules (live-snapshot.mjs); a capture
+// given --snapshot <file> writes it and names it in its capture record, as stitch-shot does.
+const snapRules = await import('../../../diff/scripts/live-snapshot.mjs');
+function snapStubs(base, { write = true } = {}) {
+  const d = { ...base, exists: existsSync, note: (l) => d.notes.push(l), notes: [], snapshot: { specFor: snapRules.specFor, mergeSpec: snapRules.mergeSpec, staleness: snapRules.staleness, sameUrl: snapRules.sameUrl } };
+  const plain = base.capture;
+  d.capture = (url, png, o, extra = []) => {
+    const r = plain(url, png, o); const { code } = r;
+    d.log.push(`extra ${png.split('/').pop()} ${extra.filter((x) => !x.startsWith('{')).join(' ')}`.trim());
+    const i = extra.indexOf('--snapshot');
+    if (code === 0 && i >= 0 && write) {
+      const spec = JSON.parse(extra[extra.indexOf('--snapshot-spec') + 1]);
+      writeFileSync(extra[i + 1], JSON.stringify({ schema: 1, url, width: o.width, capturedAt: '2026-01-01T00:00:01.000Z', contentHash: 'sha256:c', flags: {}, spec, elements: { rows: [] }, probes: {}, dom: ['html', null, -1] }));
+      const rec = png.replace('.png', '.capture.json');
+      writeFileSync(rec, JSON.stringify({ ...JSON.parse(readFileSync(rec, 'utf8')), snapshot: { file: extra[i + 1], capturedAt: '2026-01-01T00:00:01.000Z', contentHash: 'sha256:c' } }));
+    }
+    return r;
+  };
+  return d;
+}
+const STABLE = { 'prime|ref-1|': { pct: 0 }, 'ref-1|ref-2|': { pct: 0 } };
+await check('live snapshot: only ref-1 (the capture that becomes baseline.png) takes it; frozen → live-snapshot.json + baseline.json snapshot stamp; --main / --chrome-region reach its spec', () => {
+  const dir = tmp();
+  try {
+    const d = snapStubs(stubs({ heights: [3000, 3000, 3000], compares: STABLE }));
+    const r = freeze(opts(dir, '--main', '#content', '--chrome-region', 'strip=.q|.ql'), d);
+    assert.equal(r.code, 0, r.line);
+    assert.deepEqual(d.log.filter((l) => l.startsWith('extra')), ['extra prime.png', `extra ref-1.png --snapshot ${join(dir, 'ref-1.snapshot.json')} --snapshot-spec`, 'extra ref-2.png']);
+    assert.ok(existsSync(join(dir, 'live-snapshot.json')) && !existsSync(join(dir, 'ref-1.snapshot.json')));
+    const b = JSON.parse(readFileSync(join(dir, 'baseline.json'), 'utf8'));
+    assert.deepEqual(b.snapshot, { file: 'live-snapshot.json', capturedAt: '2026-01-01T00:00:01.000Z', contentHash: 'sha256:c' });
+    const snap = JSON.parse(readFileSync(join(dir, 'live-snapshot.json'), 'utf8'));
+    assert.deepEqual(snapRules.specMissing(snap.spec, snapRules.specFor({ main: '#content', chromeRegions: ['strip=.q|.ql'] })), []);
+    assert.equal(snapRules.staleness(snap, { url: 'https://x.test/', width: 1440, baseline: b }), null, 'the pair is fresh');
+    // reused while it covers the call; another --main freezes again, and the new snapshot covers both (the union)
+    const again = snapStubs(stubs({ heights: [], compares: {} }));
+    assert.equal(freeze(opts(dir, '--main', '#content', '--chrome-region', 'strip=.q|.ql'), again).reused, true);
+    const other = snapStubs(stubs({ heights: [3000, 3000, 3000], compares: STABLE }));
+    assert.equal(freeze(opts(dir, '--main', 'main'), other).code, 0);
+    assert.match(other.notes[0], /^reference: frozen again — the live snapshot is stale: does not cover content-diff --main main/);
+    const union = JSON.parse(readFileSync(join(dir, 'live-snapshot.json'), 'utf8')).spec;
+    assert.deepEqual([snapRules.specMissing(union, snapRules.specFor({ main: '#content', chromeRegions: ['strip=.q|.ql'] })), snapRules.specMissing(union, snapRules.specFor({ main: 'main' }))], [[], []]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+await check('live snapshot: a usable baseline without one (frozen before snapshots) is frozen again; --no-snapshot reuses it and asks none; a capture that wrote none is exit 1, nothing frozen', () => {
+  const dir = tmp();
+  try {
+    assert.equal(freeze(opts(dir), stubs({ heights: [3000, 3000, 3000], compares: STABLE })).code, 0, 'an old-style freeze (no snapshot rules)');
+    const keep = snapStubs(stubs({ heights: [], compares: {} }));
+    assert.equal(freeze(opts(dir, '--no-snapshot'), keep).reused, true);
+    const d = snapStubs(stubs({ heights: [3000, 3000, 3000], compares: STABLE }));
+    assert.equal(freeze(opts(dir), d).code, 0);
+    assert.deepEqual(d.notes, ['reference: frozen again — the live snapshot is missing']);
+    const dir2 = tmp();
+    const none = snapStubs(stubs({ heights: [3000, 3000, 3000], compares: STABLE }), { write: false });
+    const r = freeze(opts(dir2), none);
+    assert.equal(r.code, 1); assert.match(r.line, /wrote no live snapshot/); assert.equal(existsSync(join(dir2, 'baseline.json')), false);
+    rmSync(dir2, { recursive: true, force: true });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+await check('live snapshot: an unstable freeze keeps ref-1.snapshot.json for inspection and freezes nothing; parseArgs takes --main, --chrome-region (name=sel[|sel]) and --no-snapshot', () => {
+  const dir = tmp();
+  try {
+    const d = snapStubs(stubs({ heights: [3000, 3000, 3600], compares: { 'prime|ref-1|': { pct: 0 }, 'ref-1|ref-2|': { pct: 0 } } }));
+    assert.equal(freeze(opts(dir), d).code, 2);
+    assert.ok(existsSync(join(dir, 'ref-1.snapshot.json')) && !existsSync(join(dir, 'live-snapshot.json')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const o = opts('d', '--main', '.c', '--chrome-region', 'a=.x', '--chrome-region', 'b=.y|.z', '--no-snapshot');
+  assert.deepEqual([o.main, o.chromeRegions, o.noSnapshot], ['.c', ['a=.x', 'b=.y|.z'], true]);
+  assert.throws(() => opts('d', '--chrome-region', 'nope'), UsageError);
+});
+
 await check('assess: the same decision over given captures (no prime); the mask is re-measured; deterministic', () => {
   const d = stubs({ heights: [], compares: { 'a|b|': { pct: 5.63, bands: [band(0, 40), band(20, 0.2), band(4760, 3)] }, 'a|b|0:28,4752:36': { pct: 0 } } });
   d.size = () => ({ width: 1440, height: 6669 });

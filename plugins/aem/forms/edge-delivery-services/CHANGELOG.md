@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.1.0](https://github.com/adobe/skills/compare/plugin/aem-forms-edge-delivery-services/v1.0.4...plugin/aem-forms-edge-delivery-services/v1.1.0) (2026-12-04)
+
+
+### Features
+
+* **aem-forms:** add style-form skill for styling and theming forms ([#878](https://github.com/adobe/skills/issues/878)) ([145b325](https://github.com/adobe/skills/commit/145b3254b1b02a6c15a8fb353a5510db8636fe21))
+
 ## [1.0.4](https://github.com/adobe/skills/compare/plugin/aem-forms-edge-delivery-services/v1.0.3...plugin/aem-forms-edge-delivery-services/v1.0.4) (2026-11-19)
 
 

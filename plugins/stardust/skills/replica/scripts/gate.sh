@@ -14,7 +14,7 @@
 #   stardust/scripts/replica/gate.sh <slug> <live-url> <build-url> <width> [iter-label]
 #       [--marker <string>] [--full] [--main <selector>] [--consent <sel>] [--dismiss <sel,…>]
 #       [--no-dismiss] [--locale <tag>] [--mask <yA:h[@yB],…>] [--live-origin]
-#       [--gate-against-baseline] [--no-hold-timers] [--hold-min <ms>] [--help]
+#       [--gate-against-baseline] [--no-hold-timers] [--hold-min <ms>] [--drift-check] [--help]
 #
 # Origin reference (the default origin of every round):
 #   No usable frozen reference in the evidence dir (`stitch-shot.mjs baseline <dir> --url --width`:
@@ -39,7 +39,24 @@
 #   A reference whose captures differed without the timer hold carries a `hint` (reference.mjs § HINT): repeated
 #   once, `gate.sh: hint: …` after that line (stderr on the exit-5 path). Advice only: no verdict or exit code reads it.
 #   A round under the hold (the default) has none: only --no-hold-timers / GATE_HOLD_TIMERS=0 rounds can print it.
-#   It holds the PIXEL target still only: a --full round's probes still navigate the live URL.
+#   Live snapshot (capture-once): the freeze also writes $DIR/live-snapshot.json from the load that becomes
+#   baseline.png (reference.mjs § live snapshot; diff/live-snapshot.mjs --help) — the DOM, every element's rect and
+#   role, and each probe's own live-side measurement at this round's --main and GATE_CHROME_REGION. A --full round
+#   passes it to every probe (--live-snapshot): content-diff, visual-diff, chrome-parity, content-presence and
+#   unit-geometry read the live side from it, so after the freeze NO probe of any round navigates the live URL.
+#   Before a --full round, `live-snapshot.mjs check` decides; a snapshot that is missing (a reference frozen before
+#   snapshots), not the baseline's load, older than GATE_SNAPSHOT_MAX_AGE hours, under other capture settings, or not
+#   covering --main / the chrome regions is STALE: the reference is frozen again first, one line —
+#   `gate.sh: reference: re-frozen — the live snapshot was stale: <why>` (the pixel target moves with it: one load).
+#   After the probes one line says where their live side came from:
+#   `gate.sh: live side: the snapshot <file> (frozen <at>) — no live navigation by the probes` (verdict-<label>.json
+#   `liveSide`). GATE_SNAPSHOT=0 (or --live-origin, or no diff/live-snapshot.mjs) = the probes navigate as before.
+#   Drift check (optional, the only live navigation a round may still make after the freeze): GATE_DRIFT_CHECK=confirm
+#   (or --drift-check) runs `live-snapshot.mjs drift` in a --full CONFIRMATION round (the last round this stage
+#   recorded in rounds.json passed) — one domcontentloaded load, the served HTML's text against the snapshot's; `round` runs it in every
+#   --full round; unset or 0 = never (the default). Changed → the reference is frozen again before the round
+#   (`gate.sh: reference: re-frozen — the live page changed since the freeze`); no answer (blocked, error) → one line,
+#   the round goes on against the frozen reference. motion-observe and chrome-explore (interactive) stay live.
 #   --live-origin   this round gates against a live capture instead, as every round did before the
 #            reference: live.png captured when absent and reused (unprimed, no noise floor, no mask); a
 #            live.png whose live.json says origin "baseline" is retaken (one line), one with no
@@ -129,7 +146,7 @@
 #   --full   the whole probe set in one round: after the pixel verdict the other
 #            probes run IN PARALLEL, each under its own deadline — content-diff
 #            (structural 🔴 count), visual-diff (advisory flags), chrome-parity
-#            (header/footer deltas, live side cached), clip-probe on the BUILD side
+#            (header/footer deltas), clip-probe on the BUILD side
 #            (text / controls cut or hidden by an overflow ancestor — no live hit;
 #            #125, a fixed-height card clipped every link on a pixel-PASS page),
 #            content-presence live vs build in the PUBLISHED stage only (§ Stage), and unit-geometry when stardust/replica/units.json declares a
@@ -174,6 +191,7 @@
 #                       nothing compared.
 #   --no-hold-timers    this round captures without the hold (exit 125 together with --hold-timers / --hold-min)
 #   --hold-min <ms>     the hold with a higher threshold (floor 2000)
+#   --drift-check       GATE_DRIFT_CHECK=confirm for this round (§ Origin reference, Drift check)
 #   --hold-timers       the hold, asked for: at GATE_HOLD_TIMERS's threshold when that is a number, else 2000
 #                       Precedence: a flag wins over GATE_HOLD_TIMERS (0 = off, 1 = 2000, a number = that threshold),
 #                       which wins over the default.
@@ -189,12 +207,13 @@
 #     "http://localhost:8791/home-proposed.html" 1440 iter2
 #
 # Evidence lands in stardust/replica/gates/<slug>-<width>/
-# (baseline.png + baseline.json — the frozen reference, with its ref-*.png captures — live.png, live.json,
+# (baseline.png + baseline.json — the frozen reference, with its ref-*.png captures — live-snapshot.json (the live
+# side of the probes, the same load), live.png, live.json,
 # build.png, diff-<label>.png + diff-<label>-aligned.png, pixel-<label>.json (pixel-compare's summary: both
 # numbers, every offset step, the aligned bands), overflow-<label>.txt, and verdict-<label>.json for every
 # round that reached a verdict: { round, width, stage, pixel { rc, diff, json, pct, alignedPct, alignedUsed,
-# totalShift, steps (≤ 12), offsetBound, maskedRows, noiseFloor, reason }, reference, probes, structural,
-# nothingLost, at } — a round deletes earlier rounds' diff-*.png and vdiff-*/ dirs, their text and JSON stay
+# totalShift, steps (≤ 12), offsetBound, maskedRows, noiseFloor, reason }, reference, probes, liveSide { source:
+# snapshot | live, file, capturedAt, contentHash }, structural, nothingLost, at } — a round deletes earlier rounds' diff-*.png and vdiff-*/ dirs, their text and JSON stay
 # (#156, disk); a capture also leaves its record, live.capture.json / build.capture.json — stitch-shot's).
 #
 # Fonts (every round, both sides — source-fidelity-gate.md § Hardening rule 14): after the
@@ -287,6 +306,11 @@
 #   GATE_REFERENCE       live = every round gates against a live capture (--live-origin); default frozen
 #   GATE_HOLD_TIMERS     0 = --no-hold-timers on every round; a number of ms (≥ 2000) = --hold-min <ms>; 1 = 2000;
 #                        unset = the default, held at 2000 (a flag wins over it)
+#   GATE_SNAPSHOT        0 = no live snapshot: the freeze takes none and the probes navigate the live URL; default 1
+#   GATE_SNAPSHOT_MAX_AGE  hours after which a --full round freezes the reference (and its snapshot) again; default 0 =
+#                        no age limit (the reference is frozen once, as before)
+#   GATE_DRIFT_CHECK     confirm = the drift check in a --full confirmation round; round = in every --full round;
+#                        unset / 0 = never (§ Origin reference, Drift check)
 set -u
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
@@ -307,6 +331,11 @@ CONSENT=""
 DISMISS_EXTRA=""
 LOCALE=""
 MASK=""
+# Live snapshot (header § Origin reference, Live snapshot) and its drift check: the environment, then the flag.
+case "${GATE_SNAPSHOT:-1}" in 0) SNAPSHOT=0 ;; 1) SNAPSHOT=1 ;; *) echo "gate.sh: GATE_SNAPSHOT must be 0 or 1 (got '${GATE_SNAPSHOT}')" >&2; exit 125 ;; esac
+case "${GATE_DRIFT_CHECK:-0}" in 0|'') DRIFT=off ;; confirm|round) DRIFT=$GATE_DRIFT_CHECK ;; *) echo "gate.sh: GATE_DRIFT_CHECK must be confirm, round or 0 (got '${GATE_DRIFT_CHECK}')" >&2; exit 125 ;; esac
+MAX_AGE=${GATE_SNAPSHOT_MAX_AGE:-0}
+case "$MAX_AGE" in ''|*[!0-9.]*) echo "gate.sh: GATE_SNAPSHOT_MAX_AGE must be a number of hours (got '$MAX_AGE')" >&2; exit 125 ;; esac
 # The timer hold's threshold in ms, empty = off (header Timer hold): the default 2000, then GATE_HOLD_TIMERS, then the
 # flags. HOLD_SET=1 = the variable or a flag named it; 0 = the default, which yields to a held reference's threshold.
 HOLD=2000; HOLD_SET=0; HOLD_ON=0; HOLD_OFF=0; HOLD_MIN=""
@@ -333,6 +362,7 @@ while [ $# -gt 0 ]; do
     --hold-timers) HOLD_ON=1; shift ;;
     --no-hold-timers) HOLD_OFF=1; shift ;;
     --hold-min) HOLD_MIN=${2:?--hold-min needs a number of ms}; shift 2 ;;
+    --drift-check) DRIFT=confirm; shift ;;
     --help|-h) sed -n '2,/^set -u$/p' "$0" | grep -E '^#' | sed -E 's/^# ?//'; exit 0 ;;
     *) echo "gate.sh: unknown argument $1 (see --help)" >&2; exit 125 ;;
   esac
@@ -380,6 +410,13 @@ if [ -n "${GATE_CHROME_REGION:-}" ]; then IFS=';' read -r -a _regions <<< "$GATE
 HERE=$(cd "$(dirname "$0")" && pwd)
 DIR="stardust/replica/gates/$SLUG-$W"
 mkdir -p "$DIR"
+# The live snapshot needs the diff scripts beside this dir (live-snapshot.mjs); the freeze takes it at this round's
+# --main and chrome regions (a re-freeze keeps what an earlier freeze covered — reference.mjs).
+DIFF="$HERE/../diff"
+SNAP="$DIR/live-snapshot.json"
+[ -f "$DIFF/live-snapshot.mjs" ] || SNAPSHOT=0
+SNAP_REGIONS=()
+if [ -n "${GATE_CHROME_REGION:-}" ]; then IFS=';' read -r -a _sregions <<< "$GATE_CHROME_REGION"; for _r in "${_sregions[@]}"; do [ -n "$_r" ] && SNAP_REGIONS+=(--chrome-region "$_r"); done; fi
 
 STITCH_TIMEOUT=${GATE_STITCH_TIMEOUT:-300}
 COMPARE_TIMEOUT=${GATE_COMPARE_TIMEOUT:-120}
@@ -421,6 +458,9 @@ esac
 # Round cap (header § Round cap): check before anything is reaped, fetched or captured, so a refused round costs
 # one node start; record on exit, only for a round that reached a verdict (ROUND_VERDICT) and exits 0 or 2.
 ROUND_VERDICT=0
+# A confirmation round (the drift check's GATE_DRIFT_CHECK=confirm): the last round this stage recorded passed — read
+# from the ledger, whatever the cap says (a PASS after a PASS is a confirmation within the budget too).
+CONFIRM=$(node -e 'try { const r = ((JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).stages || {})[process.argv[2]] || {}).rounds || []; process.stdout.write(r.length && r[r.length - 1].verdict === "pass" ? "1" : "0"); } catch { process.stdout.write("0"); }' "$DIR/rounds.json" "$REGIME" 2>/dev/null || echo 0)
 if [ -f "$HERE/rounds.mjs" ]; then
   node "$HERE/rounds.mjs" check "$DIR" --stage "$REGIME" --label "$LBL"; rc=$?
   [ "$rc" -eq 6 ] && exit 6
@@ -536,6 +576,31 @@ capture_failed() {
   exit "$2"
 }
 
+# Live snapshot (header § Origin reference, Live snapshot): the probes of a --full round read the live side from the
+# frozen reference's snapshot. A usable reference whose snapshot is stale is frozen again first (SNAP_STALE), and so is
+# one the drift check finds changed. Pixel rounds do not ask: they read no live side but the frozen baseline.
+[ "$BASELINE" = 1 ] || SNAPSHOT=0
+SNAP_STALE=""
+snapshot_check() { node "$DIFF/live-snapshot.mjs" check "$SNAP" --baseline "$DIR/baseline.json" --url "$LIVE_URL" --width "$W" --main "$MAIN" ${SNAP_REGIONS[@]+"${SNAP_REGIONS[@]}"} --max-age "$MAX_AGE" ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"} 2>&1 | tail -1; }
+if [ "$FULL" = 1 ] && [ "$SNAPSHOT" = 1 ] && [ "$HAVE_BASE" = 1 ]; then
+  SNAP_LINE=$(snapshot_check)
+  case "$SNAP_LINE" in
+    fresh*) ;;
+    stale:*|missing:*) SNAP_STALE=${SNAP_LINE#*: }; HAVE_BASE=0 ;;
+    *) echo "gate.sh: live-snapshot.mjs check gave no answer (${SNAP_LINE:-nothing}) — re-copy the diff scripts dir (replica SKILL.md § Setup), or GATE_SNAPSHOT=0 for probes that navigate the live URL" >&2; exit 1 ;;
+  esac
+  # the drift check (GATE_DRIFT_CHECK / --drift-check): the one live navigation a round may make after the freeze
+  if [ "$HAVE_BASE" = 1 ] && { [ "$DRIFT" = round ] || { [ "$DRIFT" = confirm ] && [ "$CONFIRM" = 1 ]; }; }; then
+    DRIFT_OUT=$(capped "$PROBE_TIMEOUT" "drift $SLUG@$W" node "$DIFF/live-snapshot.mjs" drift "$SNAP" ${LOCALE:+--locale "$LOCALE"}); rc=$?
+    DRIFT_LINE=$(printf '%s\n' "$DRIFT_OUT" | grep -E '^drift: ' | tail -1)
+    case "$rc" in
+      0) echo "gate.sh: ${DRIFT_LINE:-drift: same} — the drift check's one live navigation$([ "$DRIFT" = confirm ] && printf ' (confirmation round)')" ;;
+      2) echo "gate.sh: ${DRIFT_LINE:-drift: CHANGED}"; SNAP_STALE="the live page changed since the freeze (drift check)"; HAVE_BASE=0 ;;
+      *) echo "gate.sh: drift check gave no answer (exit $rc${DRIFT_LINE:+: $DRIFT_LINE}) — the round goes on against the frozen reference" ;;
+    esac
+  fi
+fi
+
 # Stale-instrument reap (own user, node processes running a replica instrument
 # only, by basename so the plugin tree and the project copy both match; nothing
 # under --inspect). ps etime is [[dd-]hh:]mm:ss; mins truncates, so 14:30 is 14
@@ -543,7 +608,7 @@ capture_failed() {
 if [ "$REAP_MIN" -gt 0 ] 2>/dev/null; then
   REAPED=$(ps -U "$(id -un)" -o pid=,etime=,command= 2>/dev/null \
     | grep -E '^ *[0-9]+ +[^ ]+ +([^ ]*/)?node ' \
-    | grep -E '/(stitch-shot|pixel-compare|chrome-parity|anchor|crop-compare|visual-diff|measure|clip-probe|content-presence|unit-geometry|measure-live)\.mjs( |$)' \
+    | grep -E '/(stitch-shot|pixel-compare|chrome-parity|anchor|crop-compare|visual-diff|measure|clip-probe|content-presence|unit-geometry|measure-live|live-snapshot)\.mjs( |$)' \
     | grep -v -E 'run-capped|grep|--inspect' \
     | while read -r pid etime cmd; do
         mins=$(printf '%s' "$etime" | awk -F'[-:]' '{ n=NF; m=(n>=2)?$(n-1):0; h=(n>=3)?$(n-2):0; d=(n>=4)?$(n-3):0; printf "%d", d*1440 + h*60 + m }')
@@ -609,7 +674,7 @@ fi
 # retaken with one line, its records removed with it; a live.png with no live.json is a live capture — reused only
 # when live.capture.json records fixedLayers, else retaken (below).
 if [ "$BASELINE" = 1 ] && [ "$HAVE_BASE" = 0 ]; then
-  if [ -n "$REFREEZE" ]; then
+  if [ -n "$REFREEZE" ] || [ -n "$SNAP_STALE" ]; then
     # the reference of other settings goes first, with what was derived from it: an unstable or failed re-freeze
     # leaves none, never the old one to gate against
     rm -f "$DIR/baseline.png" "$DIR/baseline.json" "$DIR/chrome-live.json"
@@ -617,12 +682,15 @@ if [ "$BASELINE" = 1 ] && [ "$HAVE_BASE" = 0 ]; then
     echo "gate.sh: no usable frozen reference for $SLUG@$W (${BASE_AT:-none}) — freezing one: a priming capture, then two kept (reference.mjs freeze)"
   fi
   REF_LINE="$DIR/reference-freeze.txt"
-  freeze_ref() { capped "$REF_TIMEOUT" "reference freeze $SLUG@$W" node "$HERE/reference.mjs" freeze "$LIVE_URL" "$DIR" --width "$W" --timeout "$STITCH_TIMEOUT" ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} > "$REF_LINE"; }
+  # the live snapshot rides the freeze (ref-1's load): this round's --main and chrome regions, or none (GATE_SNAPSHOT=0)
+  SNAP_FREEZE=(--no-snapshot); [ "$SNAPSHOT" = 1 ] && SNAP_FREEZE=(--main "$MAIN" ${SNAP_REGIONS[@]+"${SNAP_REGIONS[@]}"})
+  freeze_ref() { capped "$REF_TIMEOUT" "reference freeze $SLUG@$W" node "$HERE/reference.mjs" freeze "$LIVE_URL" "$DIR" --width "$W" --timeout "$STITCH_TIMEOUT" ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"} "${SNAP_FREEZE[@]}" ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} > "$REF_LINE"; }
   retry_once "reference freeze" freeze_ref
   rc=$?
   WHY=$(grep -E '^reference:' "$REF_LINE" 2>/dev/null | tail -1)
   case "$rc" in
     0) [ -n "$REFREEZE" ] && echo "gate.sh: reference: re-frozen — capture settings changed ($REFREEZE)$HOLD_WHY"
+       [ -n "$SNAP_STALE" ] && echo "gate.sh: reference: re-frozen — the live snapshot was stale: $SNAP_STALE"
        echo "gate.sh: ${WHY:-reference: frozen}" ;;
     2) echo "gate.sh: ${WHY:-reference: UNSTABLE; not frozen}" >&2
        [ -n "$HOLD_WHY" ] && echo "gate.sh: reference: was being frozen again — capture settings changed ($REFREEZE)$HOLD_WHY" >&2
@@ -637,6 +705,11 @@ if [ "$BASELINE" = 1 ] && [ "$HAVE_BASE" = 0 ]; then
   esac
   if ! BASE_AT=$(node "$HERE/stitch-shot.mjs" baseline "$DIR" --url "$LIVE_URL" --width "$W"); then
     echo "gate.sh: reference.mjs freeze exited 0 but $DIR holds no usable baseline (${BASE_AT:-none}) — not comparing; re-run the round" >&2; exit 1
+  fi
+  # a --full round's probes read the snapshot this freeze took: it must be there and fresh, or the round has no live side
+  if [ "$FULL" = 1 ] && [ "$SNAPSHOT" = 1 ]; then
+    SNAP_LINE=$(snapshot_check)
+    case "$SNAP_LINE" in fresh*) ;; *) echo "gate.sh: the freeze left no usable live snapshot ($SNAP_LINE) — not comparing; re-copy the replica and diff scripts dirs (replica SKILL.md § Setup), or GATE_SNAPSHOT=0 for probes that navigate the live URL" >&2; exit 1 ;; esac
   fi
 fi
 if [ "$BASELINE" = 1 ]; then
@@ -778,7 +851,7 @@ case "$PIXEL_RC" in 0|2) ROUND_VERDICT=1 ;; esac
 # Written for every round that reached a pixel verdict (0 or 2); a --full round writes it again with its probes.
 write_verdict() { # $@: probe triples (name rc evidence-file; an empty file = the probe did not run)
   [ "$ROUND_VERDICT" = 1 ] || return 0
-  G_PENDING="${VERDICT_PENDING:-}" G_PIXEL_RC="$PIXEL_RC" G_DIFF="$DIR/diff-$LBL.png" G_PXJ="$PXJ" G_BASE="$DIR/baseline.json" G_ORIGIN="$ORIGIN" G_STAGE="$REGIME" G_STRUCTURAL="${STRUCTURAL:-0}" G_LOST="${LOST:-0}" G_SUB="$REF_SUB" \
+  G_LIVE_SIDE="${LIVE_SIDE:-}" G_SNAP="$SNAP" G_PENDING="${VERDICT_PENDING:-}" G_PIXEL_RC="$PIXEL_RC" G_DIFF="$DIR/diff-$LBL.png" G_PXJ="$PXJ" G_BASE="$DIR/baseline.json" G_ORIGIN="$ORIGIN" G_STAGE="$REGIME" G_STRUCTURAL="${STRUCTURAL:-0}" G_LOST="${LOST:-0}" G_SUB="$REF_SUB" \
   node -e 'const [out, round, width, ...a] = process.argv.slice(1); const fs = require("fs"); const e = process.env; const n = (k) => Number(e[k] || 0);
     const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
     const probes = {}; for (let i = 0; i + 2 < a.length; i += 3) if (a[i + 2]) probes[a[i]] = { rc: Number(a[i + 1]), evidence: a[i + 2] };
@@ -786,7 +859,9 @@ write_verdict() { # $@: probe triples (name rc evidence-file; an empty file = th
     const pixel = { rc: n("G_PIXEL_RC"), diff: e.G_DIFF, json: read(e.G_PXJ) ? e.G_PXJ : null, pct: j.pct ?? null, alignedPct: al ? al.pct : j.pct ?? null, alignedUsed: !!al, totalShift: al ? al.totalShift : 0,
       steps: al ? al.steps.slice(0, 12) : [], offsetBound: j.offsets ? j.offsets.bound : null, maskedRows: j.maskedRows ?? 0, noiseFloor: b && typeof b.noiseFloor === "number" ? b.noiseFloor : null, reason: j.reason ?? null };
     const reference = { ...(b ? { origin: "frozen", capturedAt: b.capturedAt ?? null, primed: b.primed === true, stable: b.stable !== false, maskArg: b.maskArg || "" } : { origin: "live" }), ...(e.G_SUB ? { substitution: e.G_SUB } : {}) };
-    fs.writeFileSync(out, JSON.stringify({ round, width: Number(width), stage: e.G_STAGE, pixel, reference, probes, ...(e.G_PENDING ? { pending: "probes" } : {}), structural: n("G_STRUCTURAL"), nothingLost: n("G_LOST"), at: new Date().toISOString() }, null, 2) + "\n");' \
+    const st = b && b.snapshot ? b.snapshot : null;
+    const liveSide = e.G_LIVE_SIDE === "snapshot" ? { source: "snapshot", file: e.G_SNAP, capturedAt: st ? st.capturedAt : null, contentHash: st ? st.contentHash : null } : e.G_LIVE_SIDE === "live" ? { source: "live" } : undefined;
+    fs.writeFileSync(out, JSON.stringify({ round, width: Number(width), stage: e.G_STAGE, pixel, reference, probes, ...(liveSide ? { liveSide } : {}), ...(e.G_PENDING ? { pending: "probes" } : {}), structural: n("G_STRUCTURAL"), nothingLost: n("G_LOST"), at: new Date().toISOString() }, null, 2) + "\n");' \
     "$DIR/verdict-$LBL.json" "$LBL" "$W" "$@" 2>/dev/null || true
 }
 # Under --full the probes have not run yet: the record says so (pending), and nothing reads it as a verdict —
@@ -816,14 +891,18 @@ fi
 CD="$DIR/content-diff-$LBL.txt"; VD="$DIR/visual-diff-$LBL.txt"; CP="$DIR/chrome-parity-$LBL.txt"
 CL="$DIR/clip-$LBL.txt"; PR="$DIR/content-presence-$LBL.txt"; UG="$DIR/units-$LBL.txt"
 UNITS_FILE="stardust/replica/units.json"
+# The live side (header § Origin reference, Live snapshot): the frozen reference's snapshot for every probe — checked
+# fresh before the round (or frozen with it) — else, GATE_SNAPSHOT=0 / --live-origin, a navigation each as before.
+LS=(); LIVE_SIDE=live; CP_LIVE=(--live-cache "$DIR/chrome-live.json")
+if [ "$SNAPSHOT" = 1 ] && [ "$ORIGIN" = frozen ] && [ -f "$SNAP" ]; then LS=(--live-snapshot "$SNAP"); CP_LIVE=("${LS[@]}"); LIVE_SIDE=snapshot; fi
 capped "$PROBE_TIMEOUT" "content-diff $SLUG@$W" node "$DIFF/content-diff.mjs" "$LIVE_URL" "$BUILD_URL" \
-  --profile generic --width "$W" --main "$MAIN" ${PROBE_OPTS[@]+"${PROBE_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} > "$CD" 2>&1 &
+  --profile generic --width "$W" --main "$MAIN" ${PROBE_OPTS[@]+"${PROBE_OPTS[@]}"} ${LS[@]+"${LS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} > "$CD" 2>&1 &
 P_CD=$!
 capped "$PROBE_TIMEOUT" "visual-diff $SLUG@$W" node "$DIFF/visual-diff.mjs" "$LIVE_URL" "$BUILD_URL" \
-  --profile generic --width "$W" --main "$MAIN" ${PROBE_OPTS[@]+"${PROBE_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} --out "$DIR/vdiff-$LBL" > "$VD" 2>&1 &
+  --profile generic --width "$W" --main "$MAIN" ${PROBE_OPTS[@]+"${PROBE_OPTS[@]}"} ${LS[@]+"${LS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} --out "$DIR/vdiff-$LBL" > "$VD" 2>&1 &
 P_VD=$!
 capped "$PROBE_TIMEOUT" "chrome-parity $SLUG@$W" node "$HERE/chrome-parity.mjs" "$LIVE_URL" "$BUILD_URL" \
-  --width "$W" --live-cache "$DIR/chrome-live.json" ${CHROME_OPTS[@]+"${CHROME_OPTS[@]}"} ${PARITY_OPTS[@]+"${PARITY_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} > "$CP" 2>&1 &
+  --width "$W" "${CP_LIVE[@]}" ${CHROME_OPTS[@]+"${CHROME_OPTS[@]}"} ${PARITY_OPTS[@]+"${PARITY_OPTS[@]}"} ${EXPECT_OPTS[@]+"${EXPECT_OPTS[@]}"} > "$CP" 2>&1 &
 P_CP=$!
 # clip-probe on the BUILD side (every regime, no live hit); content-presence live vs build in the published regime;
 # unit-geometry when the project declares repeated-unit families (a slug with none prints n/a, exit 0).
@@ -831,11 +910,11 @@ capped "$PROBE_TIMEOUT" "clip-probe $SLUG@$W" node "$DIFF/clip-probe.mjs" "$BUIL
 P_CL=$!
 P_PR=""; P_UG=""
 if [ "$REGIME" = published ]; then
-  capped "$PROBE_TIMEOUT" "content-presence $SLUG@$W" node "$DIFF/content-presence.mjs" "$LIVE_URL" "$BUILD_URL" --width "$W" --json "$DIR/content-presence-$LBL.json" ${CHROME_OPTS[@]+"${CHROME_OPTS[@]}"} > "$PR" 2>&1 &
+  capped "$PROBE_TIMEOUT" "content-presence $SLUG@$W" node "$DIFF/content-presence.mjs" "$LIVE_URL" "$BUILD_URL" --width "$W" --json "$DIR/content-presence-$LBL.json" ${CHROME_OPTS[@]+"${CHROME_OPTS[@]}"} ${LS[@]+"${LS[@]}"} > "$PR" 2>&1 &
   P_PR=$!
 fi
 if [ -f "$UNITS_FILE" ] && [ -f "$DIFF/unit-geometry.mjs" ]; then
-  capped "$PROBE_TIMEOUT" "unit-geometry $SLUG@$W" node "$DIFF/unit-geometry.mjs" "$LIVE_URL" "$BUILD_URL" --families "$UNITS_FILE" --stage "$UNIT_STAGE" --slug "$SLUG" --width "$W" --json "$DIR/units-$LBL.json" ${CHROME_OPTS[@]+"${CHROME_OPTS[@]}"} > "$UG" 2>&1 &
+  capped "$PROBE_TIMEOUT" "unit-geometry $SLUG@$W" node "$DIFF/unit-geometry.mjs" "$LIVE_URL" "$BUILD_URL" --families "$UNITS_FILE" --stage "$UNIT_STAGE" --slug "$SLUG" --width "$W" --json "$DIR/units-$LBL.json" ${CHROME_OPTS[@]+"${CHROME_OPTS[@]}"} ${LS[@]+"${LS[@]}"} > "$UG" 2>&1 &
   P_UG=$!
 fi
 # Header contract (header § Header contract): at the prototype stage — with a contract on disk, has it a verdict here?
@@ -900,6 +979,8 @@ if [ -n "$HC" ]; then
     *) echo "header contract: ERROR (exit $RC_HC) — $(head -1 "$HC" | cut -c1-200) — no verdict; repair it, or re-copy the diff scripts dir" ;;
   esac
 fi
+if [ "$LIVE_SIDE" = snapshot ]; then echo "gate.sh: live side: the snapshot $SNAP (frozen $(node -e 'try { process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).snapshot.capturedAt)); } catch { process.stdout.write("?"); }' "$DIR/baseline.json")) — no live navigation by the probes"
+else echo "gate.sh: live side: navigated by each probe ($([ "$ORIGIN" = frozen ] && printf 'GATE_SNAPSHOT=0 or no diff/live-snapshot.mjs' || printf -- '--live-origin / GATE_REFERENCE=live'))"; fi
 echo "evidence: $CD $VD $CP $CL${P_PR:+ $PR}${P_UG:+ $UG}${HC:+ $HC} $DIR/vdiff-$LBL/"
 write_verdict content-diff "$RC_CD" "$CD" visual-diff "$RC_VD" "$VD" chrome-parity "$RC_CP" "$CP" clip-probe "$RC_CL" "$CL" \
   content-presence "$RC_PR" "${P_PR:+$PR}" unit-geometry "$RC_UG" "${P_UG:+$UG}" header-contract "$RC_HC" "$HC"

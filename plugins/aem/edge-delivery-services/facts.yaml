@@ -925,6 +925,7 @@
   used_by:
     - skills/da-content/SKILL.md
     - evals/da-content-page-html-traps
+    - skills/catalog-site/SKILL.md
 
 - id: da-content-picture-generated
   claim: >-
@@ -1781,3 +1782,137 @@
   source: https://www.aem.live/docs/sidekick-library
   used_by:
     - skills/aem-block-library/SKILL.md
+
+- id: da-content-source-bus-media-upload
+  claim: >-
+    On a Source Bus site, an image uploaded with PUT
+    api.aem.live/{org}/sites/{site}/source/media/<path>.jpg (raw bytes,
+    Content-Type image/jpeg) and previewed is served at
+    /media/<path>.jpg as a 301 to /media/<dir>/media_<hash>.jpg. A page
+    whose <img> uses the absolute hashed URL delivers a responsive <picture>;
+    the unhashed /media/<path>.jpg delivers a plain <img>. File names
+    starting with "_" are refused with 400.
+  question: >-
+    On an Edge Delivery site whose content is in Source Bus (api.aem.live),
+    how do you upload a local JPG and reference it from a page so it is
+    delivered as a responsive image? Which file names are refused?
+  source: "Live check 2026-12-07 on a Source Bus site (upload, preview, 301 Location, delivered markup)"
+  used_by:
+    - skills/da-content/references/media.md
+    - evals/da-content-source-bus-media
+
+- id: da-content-source-bus-sheets
+  claim: >-
+    Source Bus stores JSON sheets: PUT api.aem.live/{org}/sites/{site}/source/{path}.json
+    with Content-Type application/json and a sheet body ({"data": [...],
+    ":type": "sheet"}), then preview and publish {path}.json, serves it at
+    /{path}.json. redirects.json with Source and Destination columns
+    works this way.
+  question: >-
+    How do you create a spreadsheet-style JSON file (data or redirects) on an
+    Edge Delivery site whose content is in Source Bus, without a spreadsheet
+    editor?
+  source: "Live check 2026-12-07 on a Source Bus site (data sheet and redirects.json, preview and live)"
+  used_by:
+    - skills/da-content/SKILL.md
+    - evals/da-content-source-bus-media
+
+- id: catalog-site-index-published-only
+  claim: >-
+    The query index lists published pages only: on a site whose pages are
+    previewed but not yet published, `/{lang}/…-index.json` has no rows, on
+    `.aem.page` as on `.aem.live`. Index updates after publish or unpublish
+    are asynchronous (observed 30–60 s); unpublishing removes the row.
+  question: >-
+    You generated and previewed 60 item pages of a new EDS site and configured
+    a query index for them, but nothing is published yet. What does the index
+    JSON return on the .aem.page host, and how long after publishing or
+    unpublishing a page does the index reflect it?
+  source: >-
+    https://www.aem.live/developer/indexing ("published pages",
+    "To remove a page from the index, unpublish it"); live checks 2026-12-07
+    and 2026-12-08 on a Source Bus site (empty index in preview, removal
+    after unpublish within 30–60 s)
+  used_by:
+    - skills/catalog-site/SKILL.md
+    - evals/catalog-site-plan
+
+- id: catalog-site-query-yaml-config-service
+  claim: >-
+    A site's index definition is `content/query.yaml` in the configuration
+    service (`PUT` to create, `POST` to update
+    `https://admin.hlx.page/config/{org}/sites/{site}/content/query.yaml`,
+    `Content-Type: text/yaml`); `helix-query.yaml` in the repository is
+    retired. Properties written in YAML flow style with
+    `value: attribute(el, "content")` fail validation (the comma splits the
+    flow mapping); block style works.
+  question: >-
+    How do you define a query index for an EDS site whose configuration lives
+    in the configuration service, and what goes wrong if you write the
+    properties as one-line YAML mappings like
+    `{ select: head > meta[name="type"], value: attribute(el, "content") }`?
+  source: >-
+    aem-boilerplate AGENTS.md ("helix-query.yaml … retired. Config lives at
+    tools.aem.live"); live check 2026-12-07 (flow style: 400
+    AEM_BACKEND_CONFIG_TYPE_INVALID; block style: 201)
+  used_by:
+    - skills/catalog-site/SKILL.md
+    - skills/catalog-site/assets/query.yaml
+    - evals/catalog-site-plan
+
+- id: create-site-da-mcp-source-bus
+  claim: >-
+    The hosted DA MCP (https://mcp.adobeaemcloud.com/adobe/mcp/da, adobe-rnd/da-mcp)
+    detects whether a site's content is in DA (admin.da.live) or Source Bus
+    (api.aem.live) and serves both through the same tools
+    (da_create_source, da_update_source, da_preview_content,
+    da_publish_content, da_upload_media…). The MCP client signs in with OAuth;
+    the agent handles no token.
+  question: >-
+    You are creating a new Edge Delivery site whose content will be in Source Bus
+    (api.aem.live). Is there an MCP server that can write and preview its first
+    pages without you obtaining an IMS token, and does it support Source Bus or
+    only DA?
+  source: >-
+    https://docs.da.live/about/early-access/da-mcp (hosted URL, OAuth);
+    github.com/adobe-rnd/da-mcp src/admin/detect.ts and src/aem-admin/client.ts
+    (api.aem.live backend); live check 2026-12-08 on a Source Bus site
+    (list, get, create, preview, upload media, delete through the hosted MCP)
+  used_by:
+    - skills/create-site/SKILL.md
+
+- id: da-content-da-mcp-source-bus-tools
+  claim: >-
+    On a Source Bus site the hosted DA MCP's tools do the Source Bus calls:
+    da_create_source interns external images in a page (src becomes
+    ./media_<hash>), da_upload_media accepts base64 bytes or a sourceUrl and
+    returns the media_<hash> URL, da_preview_content previews, and
+    da_create_source / da_update_source take a contentType.
+  question: >-
+    A DA MCP server is connected for a Source Bus (api.aem.live) site. Which of
+    its tools create a page with images, upload a local image and give you the
+    URL to reference, and create a JSON sheet?
+  source: "Live check 2026-12-08 through the hosted DA MCP on a Source Bus site; github.com/adobe-rnd/da-mcp src/mcp/server.ts"
+  used_by:
+    - skills/da-content/SKILL.md
+
+- id: da-auth-helper-no-email-admin-403
+  claim: >-
+    A token from adobe-rnd/da-auth-helper (client darkalley, scope
+    aem.frontend.all) has no email in `GET https://api.aem.live/profile`.
+    On a Source Bus site whose admins are listed by email, it gets 403
+    `[admin] not authorized` on the site config (admin.hlx.page/config/… and
+    api.aem.live/{org}/sites/{site}/config…) and on `POST …/media/`, while
+    source, status and preview calls succeed. The hosted DA MCP
+    (https://mcp.adobeaemcloud.com/adobe/mcp/da, OAuth sign-in by the MCP
+    client) uploads media for the same user.
+  question: >-
+    With a da-auth-helper token, reading pages and previewing work on a Source
+    Bus site, but reading the site config and uploading media return 403
+    "[admin] not authorized" for the site owner. Why, will logging in again
+    help, and what can the agent use instead?
+  source: "Live check 2026-12-08 on a Source Bus site (helper token: /profile without email, 403 on config and POST /media/, 200 on source/status/preview; hosted DA MCP: da_upload_media 200)"
+  used_by:
+    - skills/da-auth/SKILL.md
+    - evals/da-auth-admin-403
+

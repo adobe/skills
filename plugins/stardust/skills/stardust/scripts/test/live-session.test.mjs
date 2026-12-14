@@ -1583,6 +1583,43 @@ await checkAsync('launchStealthHeaded: window-free real Chrome keeps both launch
     assert.equal(session.browserTier(b), 'chrome-window');
   });
 });
+check('withInstalledChromeFlags: ONE --disable-features switch (Playwright\'s list, the caller\'s, MacAppCodeSignClone — Chrome keeps only the last switch), Playwright\'s own switch ignored, the caller\'s other args and ignoreDefaultArgs kept in order, the input untouched', () => {
+  assert.deepEqual(session.CHROME_DISABLED_FEATURES, ['MacAppCodeSignClone']);
+  assert.deepEqual(session.withInstalledChromeFlags({ headless: true, channel: 'chrome' }, ['Translate', 'PaintHolding']), { headless: true, channel: 'chrome', args: ['--disable-features=Translate,PaintHolding,MacAppCodeSignClone'], ignoreDefaultArgs: ['--disable-features=Translate,PaintHolding'] });
+  const input = { channel: 'chrome', args: ['--a', '--disable-features=Foo,Translate', '--b'], ignoreDefaultArgs: ['--enable-automation'] };
+  const frozen = JSON.stringify(input);
+  const out = session.withInstalledChromeFlags(input, ['Translate', 'PaintHolding']);
+  assert.deepEqual(out, { channel: 'chrome', args: ['--a', '--b', '--disable-features=Translate,PaintHolding,Foo,MacAppCodeSignClone'], ignoreDefaultArgs: ['--enable-automation', '--disable-features=Translate,PaintHolding'] });
+  assert.equal(JSON.stringify(input), frozen, 'the caller\'s options are not mutated');
+  assert.equal(out.args.filter((a) => a.startsWith('--disable-features=')).length, 1, 'one switch, so none cancels another');
+  assert.deepEqual(session.withInstalledChromeFlags({ ignoreDefaultArgs: true, args: ['--disable-features=Foo'] }, ['X']), { ignoreDefaultArgs: true, args: ['--disable-features=Foo,MacAppCodeSignClone'] }, 'no Playwright defaults to merge or ignore');
+  assert.deepEqual(session.withInstalledChromeFlags({ ignoreDefaultArgs: false }, ['X']), { ignoreDefaultArgs: ['--disable-features=X'], args: ['--disable-features=X,MacAppCodeSignClone'] });
+  assert.deepEqual(session.withInstalledChromeFlags({ headless: true }, []), { headless: true, args: ['--disable-features=MacAppCodeSignClone'] }, 'Playwright passes no list: nothing to ignore');
+});
+check('withInstalledChromeFlags: without Playwright\'s list the options come back as they are — a guessed list could cancel its defaults', () => {
+  const opts = { headless: true, channel: 'chrome', args: ['--x'] };
+  assert.equal(session.withInstalledChromeFlags(opts), opts);
+  assert.equal(session.withInstalledChromeFlags(opts, null), opts);
+});
+check('isInstalledChrome: channel chrome or chrome-*, or an executablePath into Google Chrome; bundled Chromium and other channels are not', () => {
+  for (const o of [{ channel: 'chrome' }, { channel: 'chrome-beta' }, { executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }]) assert.equal(session.isInstalledChrome(o), true, JSON.stringify(o));
+  for (const o of [{}, undefined, { headless: true }, { channel: 'msedge' }, { channel: 'chromium' }, { executablePath: '/opt/chromium/chrome' }]) assert.equal(session.isInstalledChrome(o), false, JSON.stringify(o));
+});
+await checkAsync('launchLiveBrowser / launchStealthHeaded / the fallback: with Playwright\'s list every launch carries the merged switch, the stealth options kept before it', async () => {
+  await withEnv({}, async () => {
+    const pw = ['Translate', 'NewInPlaywright'];
+    const MERGED = '--disable-features=Translate,NewInPlaywright,MacAppCodeSignClone'; const PW = '--disable-features=Translate,NewInPlaywright';
+    let chromium = stubChromium();
+    await session.launchLiveBrowser(chromium, { playwrightDisabled: pw });
+    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: [MERGED], ignoreDefaultArgs: [PW] }]);
+    chromium = stubChromium();
+    await session.launchStealthHeaded(chromium, { playwrightDisabled: pw });
+    assert.deepEqual(chromium.calls, [{ headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', MERGED], ignoreDefaultArgs: ['--enable-automation', PW] }]);
+    chromium = stubChromium({ chromeFails: true });
+    await stderrOf(async () => { await session.launchLiveBrowser(chromium, { playwrightDisabled: pw }); });
+    assert.deepEqual(chromium.calls[1], { headless: true, args: [MERGED], ignoreDefaultArgs: [PW] });
+  });
+});
 check('platformLabel and chromeMajor: darwin → macOS, win32 → Windows, everything else → Linux; the major of a version string or of a UA, null when absent', () => {
   assert.deepEqual(['darwin', 'win32', 'linux', 'freebsd', 'openbsd', 'aix', ''].map((p) => session.platformLabel(p)), ['macOS', 'Windows', 'Linux', 'Linux', 'Linux', 'Linux', 'Linux']);
   assert.equal(session.platformLabel(), session.platformLabel(process.platform));

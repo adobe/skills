@@ -3,7 +3,7 @@ name: da-auth
 description: "Use this to obtain, reuse, refresh or troubleshoot Adobe IMS authentication for Experience Workspace (formerly DA) content APIs: admin.da.live (DA) or api.aem.live (Source Bus). Use before pushing HTML content, listing documents or triggering a preview when no credential is known to work for that API, or for 401/403 (Unauthorized/Forbidden) and authentication checks where status 200 is insufficient. Not for choosing a content store or planning content changes when authentication already works."
 license: Apache-2.0
 metadata:
-  version: "1.1.2"
+  version: "1.1.3"
 ---
 
 # DA Authentication
@@ -57,6 +57,7 @@ header; test without auth cookies.
 |---|---|
 | 401 | Token missing, invalid or expired, or IMS user lookup failed. Check the credential and target API; do not loop `login`. |
 | 403 | Account/org lacks access for that path/action. Ask which IMS org supplies the user's group access (not the URL's org); do not assume a new grant is needed. |
+| 403 `[admin] not authorized` on site config (`…/config…`) or `POST …/media/`, while source and preview work | The helper token carries no email (`GET https://api.aem.live/profile` shows none), so it can't match admins listed by email. A new helper login won't fix it. Use the hosted DA MCP: `https://mcp.adobeaemcloud.com/adobe/mcp/da` (the client signs in with OAuth). |
 
 Helper `login` and `token` both reuse an unexpired cache, even if rejected. To replace it:
 

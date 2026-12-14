@@ -1,3 +1,24 @@
+## [1.5.1](https://github.com/adobe/skills/compare/migration-v1.5.0...migration-v1.5.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** resolve {code-assessment} relative to the migration skill ([#893](https://github.com/adobe/skills/issues/893)) ([18d2846](https://github.com/adobe/skills/commit/18d2846533ac71ab22e1de6d3372d6700ed1abdd)), closes [#497](https://github.com/adobe/skills/issues/497)
+
+# [1.5.0](https://github.com/adobe/skills/compare/migration-v1.4.0...migration-v1.5.0) (2026-12-04)
+
+
+### Features
+
+* **aem-cloud-service:** migration runbook reports ACS AEM Commons as a customer-owned third-party integration ([#838](https://github.com/adobe/skills/issues/838)) ([563b397](https://github.com/adobe/skills/commit/563b397b245e6efe4b3c0207956219417a1cb18b))
+
+# [1.4.0](https://github.com/adobe/skills/compare/migration-v1.3.2...migration-v1.4.0) (2026-12-04)
+
+
+### Features
+
+* **aem-cloud-service:** add admin-resource-resolver migration pattern ([#758](https://github.com/adobe/skills/issues/758)) ([89d4324](https://github.com/adobe/skills/commit/89d43240e41e3a551e01431e7ac7e108dca06b15))
+
 ## [1.3.2](https://github.com/adobe/skills/compare/migration-v1.3.1...migration-v1.3.2) (2026-12-03)
 
 

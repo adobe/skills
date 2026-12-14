@@ -179,9 +179,11 @@ CI runs these on every pull request:
 | Check | What it does |
 |---|---|
 | Validate Skills | `npm run validate` checks every `SKILL.md` against the specification. The same workflow checks that every skill has a `license` field, that every plugin has a CODEOWNERS entry, that facts name files that exist (`scripts/check-facts.mjs`), that trigger queries name skills that exist (`scripts/check-trigger-queries.mjs`), that a skill installs this repository's packages only from a release commit on `main` (`scripts/check-pins.mjs`), and runs the tests of the `web` CLI and the lints of `stardust`. |
+| Validate Skills | `scripts/python-tests.mjs`: every directory under `plugins/` with a `test_*.py` or `*_test.py`, except what is brought in from another repository and eval `fixtures/`, passes `python3 -m unittest discover -s <dir> -t <dir>`. Standard library only: nothing is installed. Write the tests as `unittest.TestCase` classes: a file with only pytest-style functions runs no test, and the step fails. |
 | Tessl Plugin Lint | `tessl plugin lint` for every plugin. |
 | Validate Skills | `imported`: a pull request that changes what is [brought in from another repository](#brought-in-from-another-repository) fails with the list of rules it breaks. A maintainer merges it anyway. |
 | Validate Skills | `npm run plugins:check`: the pull request leaves alone the files that `x927` generates from each plugin's root `plugin.json` and `mcp.json` (the Claude Code, Tessl and Cursor manifests, `.mcp.json`, and the description and version of marketplace entries). Change `plugin.json`; after the merge, the Release workflow builds the generated files on `main` and pushes them. |
+| Validate Skills | `plugin-js-tests`, `scripts/plugin-tests.mjs`: every `*.test.js` and `*.test.mjs` under `plugins/`, a folder at a time: `npm test` where a `package.json` has a test script, `node --test` elsewhere. It leaves out what is brought in from another repository, eval `fixtures/`, and the files in its `EXCLUDED` list, each with the reason: run by another job, needs a browser, or flaky. No browser is installed. |
 | Tessl Skill Review | An LLM review of each changed skill's content, activation and security. A skill must score at least 80%. |
 | Plugin Test Drive | Installs each changed plugin into Claude Code, Codex, Grok and Google Antigravity, each with an empty home directory, and reports the skills, MCP servers and hooks the client then lists. It fails when a client can't install the plugin or loads fewer skills than the plugin has. No sign-in and no model is involved. |
 | AI Review | Claude and Codex review the pull request against [AGENTS.md](AGENTS.md) and this file, and leave a verdict, a summary and line comments. They get the result of the test drive, and can run a task in an agent with the plugin and without it to see what a changed skill does. Drafts are not reviewed. |
@@ -199,8 +201,6 @@ node scripts/test-drive.mjs --build plugins/<your plugin>
 
 `--build` builds the manifests the clients read from your `plugin.json`, and puts those files back afterwards: they are not part of a pull request.
 
-Pull requests from forks: the Tessl review of a pull request whose author has no write access to this repository waits for a maintainer to approve the run.
-
 ## Requesting Evals
 
 Evals measure whether a skill improves what an agent does: the same task with and without the skill. They run for plugins that have scenarios in their `evals/` directory (`<scenario>/task.md`, `criteria.json`, optional `resources/`).
@@ -213,7 +213,6 @@ git push
 ```
 
 - The run starts as soon as the commit is pushed. Nobody has to approve it.
-- Secrets are not available to pull requests from forks. Ask a maintainer to run the evals from a branch in this repository.
 - A run takes several minutes per plugin. The results are linked in a comment on the pull request.
 - It evaluates the plugins the pull request changes, a new plugin included. A change under `plugins/` that belongs to no plugin, or to `scripts/tessl-eval.mjs` or its workflow, evaluates every plugin with scenarios.
 - The runs of a plugin are saved to its Tessl project, named after its Tessl target (`adobe/<plugin>`), with this repository and the plugin's folder as its source. The job creates it for a new plugin. A plugin brought in from another repository is evaluated only when it brings a `tessl.json` of its own.
@@ -221,9 +220,8 @@ git push
 
 ## How to Contribute
 
-1. Fork the repository. Maintainers can push a branch to this repository instead.
-2. Make your changes on a branch.
-3. Open a pull request and fill in the template.
+1. If you can push to this repository, push a branch here: a pull request from a fork by someone who can push here is closed, because GitHub no longer runs `pull_request_target` workflows in public repositories and the AI review that the [merge policy](#merge-policy) needs can't run on a fork. Without write access, fork the repository; the AI review doesn't run on your pull request, and a code owner reviews it. To get write access, ask a maintainer in an [issue](https://github.com/adobe/skills/issues/new/choose).
+2. Open a pull request from that branch and fill in the template.
 
 The title of the pull request is a conventional commit with the plugin as its scope, for example `fix(stardust): …` or `feat(aem-cloud-service): …`. Pull requests are squash-merged, so the title becomes the commit message, and the commit message decides what is released.
 
@@ -250,7 +248,7 @@ This project uses a **commit then review** process: the code owners of a plugin 
 - **Code owners act within a week.** Within a week of a pull request being opened, reopened or marked ready for review, one of its code owners reviews it, comments on it, pushes to it, merges it or closes it, and again within a week of the last time one did. Otherwise the pull request gets the `takeover` label.
 - **Then maintainers take over.** A maintainer may close, merge or change a pull request with the `takeover` label, without waiting for its code owners. The label goes when a code owner acts on it again.
 
-The [Merge Policy workflow](.github/workflows/merge-policy.yml) applies the last three rules every hour: it closes overdue pull requests and sets the `takeover` label, each with a comment that says why, and removes the label when an owner acts. It also closes pull requests and issues about what is [brought in from another repository](#brought-in-from-another-repository) that are not its code owners'. It leaves drafts and the pull requests of bots (Renovate, the release) alone. For pull requests that were open when the policy started, the 24 hours and the week count from 17 November 2026. To see what it would do:
+The [Merge Policy workflow](.github/workflows/merge-policy.yml) applies the last three rules every hour: it closes overdue pull requests and sets the `takeover` label, each with a comment that says why, and removes the label when an owner acts. It also closes pull requests and issues about what is [brought in from another repository](#brought-in-from-another-repository) that are not its code owners', and pull requests from forks by people who can push here, drafts too, within minutes of their opening or at the next hourly run. After two weeks without activity (a push, a comment or review by a person, or its opening or reopening), a draft gets a comment that asks its author whether they still plan to submit it for review; after a month without activity, and at least 16 days after that question, it is closed. Each is closed once: a maintainer who reopens it has decided to keep it. Otherwise it leaves drafts alone, and the pull requests of bots (Renovate, the release) always. For pull requests that were open when the policy started, the 24 hours and the week count from 17 November 2026. To see what it would do:
 
 ```bash
 GH_TOKEN=… node scripts/pr-policy.mjs    # --pr <number> for one pull request, --now <date> for later, --apply to act

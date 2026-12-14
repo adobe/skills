@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "aem-forms-edge-delivery-services",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "Skills for AEM Forms on Edge Delivery Services: building forms with the Form block.",
   "author": {
     "name": "Adobe"
@@ -24,7 +24,8 @@
           "name": "adobe/aem-forms-edge-delivery-services",
           "private": false,
           "skills": [
-            "skills/create-custom-component"
+            "skills/create-custom-component",
+            "skills/style-form"
           ]
         }
       },

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HOUR, HUMAN, QUERY, TAKEOVER, closeComment, decide, formPlugin, importOfPlugin, importedChange, importedComment, importedIssueComment,
-  openFindings, ownersOf, parseCodeowners, takeoverComment, waitingSince,
+  DAY, HOUR, HUMAN, QUERY, TAKEOVER, closeComment, decide, draftActivity, forkComment, formPlugin, importOfPlugin, importedChange, importedComment,
+  importedIssueComment, openFindings, ownersOf, parseCodeowners, staleDraftClosedComment, staleDraftComment, takeoverComment, waitingSince,
 } from './pr-policy.mjs';
 
 const CODEOWNERS = `# comment
@@ -29,9 +29,10 @@ const ago = (hours) => new Date(NOW - hours * HOUR).toISOString();
 const bot = { __typename: 'Bot', login: 'github-actions' };
 const user = (login) => ({ __typename: 'User', login });
 
-function pr({ labels = [], draft = false, author = user('agent-user'), created = ago(2), statuses = [], threads = [], timeline = [] } = {}) {
+function pr({ labels = [], draft = false, author = user('agent-user'), created = ago(2), statuses = [], threads = [], timeline = [], fork = null } = {}) {
   return {
     id: 'PR_1', number: 1, title: 't', url: 'u', isDraft: draft, createdAt: created, headRefOid: 'abcdef1234567',
+    isCrossRepository: fork !== null, headRepository: { nameWithOwner: fork ?? 'adobe/skills' },
     author,
     labels: { nodes: labels.map((name) => ({ name })) },
     commits: { nodes: [{ commit: { status: { contexts: statuses } } }] },
@@ -91,7 +92,7 @@ test('the 24 hours start again when a pull request is reopened or marked ready, 
 test('a pull request with the human label, a draft and a bot\'s pull request are not closed', () => {
   const statuses = [{ context: 'review / claude', state: 'FAILURE', createdAt: ago(48) }];
   assert.ok(!decide(pr({ statuses, labels: [HUMAN] }), opts).actions.some(({ type }) => type === 'close'));
-  assert.deepEqual(decide(pr({ statuses, draft: true, created: ago(24 * 30) }), opts).actions, []);
+  assert.ok(!decide(pr({ statuses, draft: true, created: ago(24 * 30) }), opts).actions.some(({ type }) => type === 'close'));
   assert.deepEqual(decide(pr({ statuses, author: { __typename: 'Bot', login: 'renovate' } }), opts).actions, []);
 });
 
@@ -194,4 +195,159 @@ test('an issue form names its plugin, and the comments name the import and its o
   const close = importedComment([importOfPlugin('adobe-for-creativity')], ['solimant'], 'adobe/skills');
   assert.match(close, /changes adobe-for-creativity, which is brought in from another repository/);
   assert.match(close, /CONTRIBUTING\.md#brought-in-from-another-repository/);
+});
+
+const push = { ...opts, canPush: true };
+
+test('a pull request from a fork by someone who can push here is closed, a draft too, and says so in the dry run', () => {
+  const fork = decide(pr({ fork: 'someone/skills', author: user('someone') }), push);
+  assert.deepEqual(fork.actions.map(({ type }) => type), ['close-fork']);
+  assert.match(fork.notes[0], /^from someone\/skills: the AI review can't run on a fork$/);
+  const draft = decide(pr({ fork: 'someone/skills', author: user('someone'), draft: true, created: ago(24 * 30) }), push);
+  assert.deepEqual(draft.actions.map(({ type }) => type), ['close-fork']);
+  assert.match(draft.notes[0], /^draft from someone\/skills/);
+  // one comment, also when it changes an import
+  const imported = importedChange(pr({ author: user('someone') }), [CREATIVITY], { importers: ['solimant'] });
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', author: user('someone') }), { ...push, imported }).actions.map(({ type }) => type), ['close-fork']);
+});
+
+test('a pull request from a fork by someone who can\'t push here, or whose access can\'t be read, stays open', () => {
+  const outside = decide(pr({ fork: 'someone/skills', author: user('someone') }), opts);
+  assert.deepEqual(outside.actions, []);
+  assert.match(outside.notes[0], /its author can't push here, so kept/);
+  const unknown = decide(pr({ fork: 'someone/skills', author: user('someone') }), { ...opts, canPush: null });
+  assert.deepEqual(unknown.actions, []);
+  assert.match(unknown.notes[0], /could not be read, so kept/);
+  // the rest of the policy still applies to it
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', author: user('someone'), created: ago(24 * 30), labels: [HUMAN] }), opts).actions.map(({ type }) => type), ['label']);
+});
+
+test('a pull request from a branch here, a bot\'s and a reopened fork are not closed for the fork', () => {
+  assert.deepEqual(decide(pr(), opts).actions, []);
+  assert.deepEqual(decide(pr({ draft: true }), opts).actions, []);
+  assert.deepEqual(decide(pr({ fork: 'renovate/skills', author: { __typename: 'Bot', login: 'renovate' } }), opts), { actions: [], notes: ['opened by a bot'] });
+  const closedOnce = { __typename: 'IssueComment', createdAt: ago(1), author: bot, body: '<!-- pr-policy:fork -->\nThank you' };
+  const reopened = decide(pr({ fork: 'someone/skills', author: user('someone'), timeline: [closedOnce, { __typename: 'ReopenedEvent', createdAt: ago(0.5) }] }), push);
+  assert.deepEqual(reopened.actions, []);
+  assert.match(reopened.notes[0], /reopened by a maintainer, so kept/);
+  // the marker counts only in a bot's comment: anyone can write it
+  const forged = { ...closedOnce, author: user('someone') };
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', author: user('someone'), timeline: [forged] }), push).actions.map(({ type }) => type), ['close-fork']);
+  const imported = importedChange(pr({ author: user('someone') }), [CREATIVITY], { importers: ['solimant'] });
+  const forgedImport = { __typename: 'IssueComment', createdAt: ago(1), author: user('someone'), body: '<!-- pr-policy:imported -->' };
+  assert.deepEqual(decide(pr({ author: user('someone'), timeline: [forgedImport] }), { ...opts, imported }).actions.map(({ type }) => type), ['close-imported']);
+  // the rest of the policy still applies to it
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', created: ago(24 * 30), labels: [HUMAN], timeline: [closedOnce] }), push).actions.map(({ type }) => type), ['label']);
+  assert.deepEqual(decide(pr({ fork: 'someone/skills', draft: true, timeline: [closedOnce] }), push).actions, []);
+});
+
+test('the comment on a fork says why and how to open it from a branch here', () => {
+  const text = forkComment('adobe/skills');
+  assert.match(text, /^<!-- pr-policy:fork -->/);
+  assert.match(text, /AI review .* can't run on a fork/);
+  assert.match(text, /Push your branch to adobe\/skills/);
+  assert.match(text, /You can push to adobe\/skills/);
+  assert.match(text, /CONTRIBUTING\.md#how-to-contribute/);
+});
+
+const days = (n) => ago(24 * n);
+const asked = (n) => ({ __typename: 'IssueComment', createdAt: days(n), author: bot, body: '<!-- pr-policy:stale-draft -->\n@agent-user: still planned?' });
+const draft = (timeline = [], created = days(40)) => pr({ draft: true, created, timeline });
+const draftActions = (p) => decide(p, opts).actions.map(({ type }) => type);
+
+test('a fresh draft is left alone, one idle for two weeks is asked once', () => {
+  assert.deepEqual(draftActions(draft([], days(13))), []);
+  assert.deepEqual(draftActions(draft([], days(15))), ['ask-draft']);
+  assert.match(decide(draft([], days(15)), opts).notes[0], /^draft without activity for 15 day\(s\)$/);
+  // asked: not again in the same stretch, and not closed before 30 days
+  assert.deepEqual(draftActions(draft([asked(1)], days(15))), []);
+  assert.deepEqual(draftActions(draft([asked(10)], days(25))), []);
+});
+
+test('activity after the question starts the clock again, and a later stretch is asked again', () => {
+  const reply = { __typename: 'IssueComment', createdAt: days(5), author: user('agent-user'), body: 'yes, next week' };
+  assert.deepEqual(draftActions(draft([asked(20), reply])), []);
+  const pushed = { __typename: 'PullRequestCommit', commit: { committedDate: days(3), author: { user: user('agent-user') } } };
+  assert.deepEqual(draftActions(draft([asked(20), pushed])), []);
+  const forced = { __typename: 'HeadRefForcePushedEvent', createdAt: days(3), actor: user('agent-user') };
+  assert.deepEqual(draftActions(draft([asked(20), forced])), []);
+  const review = { __typename: 'PullRequestReview', submittedAt: days(3), author: user('owner') };
+  assert.deepEqual(draftActions(draft([asked(20), review])), []);
+  // two weeks after that activity, it is asked again
+  const oldReply = { ...reply, createdAt: days(15) };
+  assert.deepEqual(draftActions(draft([asked(25), oldReply])), ['ask-draft']);
+  // opening, reopening, marking ready and converting to a draft count as activity
+  for (const __typename of ['ReopenedEvent', 'ReadyForReviewEvent', 'ConvertToDraftEvent']) {
+    assert.deepEqual(draftActions(draft([asked(20), { __typename, createdAt: days(2) }])), [], __typename);
+  }
+});
+
+test('bot comments, bot reviews and bot commits are not activity', () => {
+  const botComment = { __typename: 'IssueComment', createdAt: days(1), author: { __typename: 'Bot', login: 'renovate' }, body: 'x' };
+  const botReview = { __typename: 'PullRequestReview', submittedAt: days(1), author: bot };
+  const botCommit = { __typename: 'PullRequestCommit', commit: { committedDate: days(1), author: { user: { __typename: 'User', login: 'semantic-release-bot[bot]' } } } };
+  const botLine = thread([[bot, '**codex:** x', 24]]);
+  const idle = pr({ draft: true, created: days(20), timeline: [botComment, botReview, botCommit], threads: [botLine] });
+  assert.equal(draftActivity(idle, { now: NOW }), Date.parse(days(20)));
+  assert.deepEqual(draftActions(idle), ['ask-draft']);
+  // a commit without a GitHub account behind it is a person's; one from the future counts as now
+  const unlinked = { __typename: 'PullRequestCommit', commit: { committedDate: days(2), author: { user: null } } };
+  assert.equal(draftActivity(draft([unlinked]), { now: NOW }), Date.parse(days(2)));
+  const future = { __typename: 'PullRequestCommit', commit: { committedDate: days(-10), author: { user: user('agent-user') } } };
+  assert.equal(draftActivity(draft([future]), { now: NOW }), NOW);
+  // a person's line comment counts
+  assert.deepEqual(draftActions(pr({ draft: true, created: days(40), threads: [thread([[user('owner'), 'nit', 24]])] })), []);
+  // a commit made long ago counts when it was pushed: when GitHub first ran checks on it
+  const oldCommit = { __typename: 'PullRequestCommit', commit: { committedDate: days(60), author: { user: user('agent-user') } } };
+  const pushedLate = draft([asked(20), oldCommit], days(90));
+  pushedLate.commits.nodes[0].commit = { author: { user: user('agent-user') }, checkSuites: { nodes: [{ createdAt: days(1) }] }, status: { contexts: [] } };
+  assert.equal(draftActivity(pushedLate, { now: NOW }), Date.parse(days(1)));
+  assert.deepEqual(draftActions(pushedLate), []);
+  // not when a bot made the head commit
+  pushedLate.commits.nodes[0].commit.author = { user: { __typename: 'Bot', login: 'renovate' } };
+  assert.deepEqual(draftActions(pushedLate), ['close-draft']);
+});
+
+test('a draft is closed after 30 days only when it was asked at least 16 days before', () => {
+  assert.deepEqual(draftActions(draft([asked(16)], days(31))), ['close-draft']);
+  assert.deepEqual(draftActions(draft([asked(17)], days(31))), ['close-draft']);
+  // idle long before the rule started: asked first, not closed
+  assert.deepEqual(draftActions(draft([], days(90))), ['ask-draft']);
+  assert.deepEqual(draftActions(draft([asked(15)], days(90))), []);
+  assert.deepEqual(draftActions(draft([asked(16)], days(90))), ['close-draft']);
+  // a question anyone could write is not the policy's: it is activity, and the policy asks
+  const forged = { ...asked(20), author: user('agent-user') };
+  assert.deepEqual(draftActions(draft([forged], days(90))), ['ask-draft']);
+  // a question from an earlier stretch doesn't count for this one
+  const reply = { __typename: 'IssueComment', createdAt: days(35), author: user('agent-user'), body: 'yes' };
+  assert.deepEqual(draftActions(draft([asked(40), reply], days(60))), ['ask-draft']);
+});
+
+test('a draft reopened after it was closed for no activity is kept', () => {
+  const closed = { __typename: 'IssueComment', createdAt: days(40), author: bot, body: '<!-- pr-policy:stale-draft-closed -->\nclosed' };
+  const reopened = decide(draft([asked(56), closed, { __typename: 'ReopenedEvent', createdAt: days(39) }], days(90)), opts);
+  assert.deepEqual(reopened.actions, []);
+  assert.match(reopened.notes[0], /reopened after it was closed for no activity, so kept/);
+});
+
+test('ready pull requests and bots\' drafts are not asked or closed as stale drafts', () => {
+  const types = (p) => decide(p, opts).actions.map(({ type }) => type);
+  assert.ok(!types(pr({ created: days(90), labels: [HUMAN] })).some((type) => type.endsWith('-draft')));
+  assert.deepEqual(types(pr({ created: days(90), labels: [HUMAN, TAKEOVER], timeline: [asked(20)] })), []);
+  assert.deepEqual(decide(pr({ draft: true, created: days(90), author: { __typename: 'Bot', login: 'renovate' } }), opts), { actions: [], notes: ['opened by a bot'] });
+  // a draft from a fork whose author can't push here is asked like any other
+  const fork = decide(pr({ draft: true, created: days(20), fork: 'someone/skills', author: user('someone') }), opts);
+  assert.deepEqual(fork.actions.map(({ type }) => type), ['ask-draft']);
+  assert.match(fork.notes.join('; '), /can't push here, so kept; draft without activity for 20 day\(s\)/);
+});
+
+test('the stale draft comments mention the author, say when and why, and link the policy', () => {
+  const question = staleDraftComment('agent-user', NOW - 15 * DAY, NOW, 'adobe/skills');
+  assert.match(question, /^<!-- pr-policy:stale-draft -->\n@agent-user: this draft has had no activity for 15 days\. Do you still plan to submit it for review\?/);
+  assert.match(question, /mark it ready for review, push to it or reply here\. Otherwise it is closed in 16 days\./);
+  assert.match(question, /CONTRIBUTING\.md#merge-policy/);
+  const closed = staleDraftClosedComment('agent-user', NOW - 31 * DAY, NOW, 'adobe/skills');
+  assert.match(closed, /^<!-- pr-policy:stale-draft-closed -->\n@agent-user: closed, because this draft has had no activity for 31 days/);
+  assert.match(closed, /push to its branch and reopen it, or open a new pull request/);
+  assert.doesNotMatch(closed, /pr-policy:stale-draft -->/);
 });

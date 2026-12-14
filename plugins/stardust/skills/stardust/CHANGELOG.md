@@ -1,3 +1,24 @@
+## [1.15.2](https://github.com/adobe/skills/compare/stardust-v1.15.1...stardust-v1.15.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **stardust:** remove Figma template binding and keep emphasis, tables and image side in reskin ([#860](https://github.com/adobe/skills/issues/860)) ([76a1228](https://github.com/adobe/skills/commit/76a1228bac3274178252e31db207a01c996a5df6)), closes [#531](https://github.com/adobe/skills/issues/531) [#id](https://github.com/adobe/skills/issues/id) [#top](https://github.com/adobe/skills/issues/top) [#links](https://github.com/adobe/skills/issues/links) [#faq](https://github.com/adobe/skills/issues/faq) [#frequently-asked-questions](https://github.com/adobe/skills/issues/frequently-asked-questions)
+
+## [1.15.1](https://github.com/adobe/skills/compare/stardust-v1.15.0...stardust-v1.15.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **stardust:** real Chrome on macOS no longer leaves a copy of its app in the temp folder on every launch ([#958](https://github.com/adobe/skills/issues/958)) ([182e536](https://github.com/adobe/skills/commit/182e536acef71f063801c1a6854d5dd1cd1a1f8a))
+
+# [1.15.0](https://github.com/adobe/skills/compare/stardust-v1.14.0...stardust-v1.15.0) (2026-12-13)
+
+
+### Features
+
+* **stardust:** the replica gate loads the live page once, at the freeze, and every probe reads that load ([#957](https://github.com/adobe/skills/issues/957)) ([b4c0484](https://github.com/adobe/skills/commit/b4c0484e9b0bdcea43eb396d0ba1cc3f08a2e1ed))
+
 # [1.14.0](https://github.com/adobe/skills/compare/stardust-v1.13.0...stardust-v1.14.0) (2026-12-02)
 
 

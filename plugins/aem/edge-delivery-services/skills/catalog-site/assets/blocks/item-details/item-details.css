@@ -1,0 +1,44 @@
+.item-details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 24px;
+  margin: 24px 0;
+  padding: 24px;
+  background: var(--light-color);
+  border-radius: 8px;
+}
+
+.item-details dt {
+  font-weight: 600;
+  color: var(--dark-color);
+}
+
+.item-details dd {
+  margin: 0;
+}
+
+.item-details-chip {
+  display: inline-block;
+  margin: 0 6px 6px 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--background-color);
+  border: 1px solid var(--link-color);
+  font-size: var(--body-font-size-xs);
+}
+
+.item-details-meter {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.item-details-meter i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--link-color);
+}
+
+.item-details-meter i.on {
+  background: var(--link-color);
+}

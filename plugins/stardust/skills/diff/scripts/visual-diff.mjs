@@ -73,10 +73,11 @@
 
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len */
 /* standalone dev tool: playwright is a devDependency; sequential page ops use awaited loops by design */
-import { existsSync, mkdirSync, realpathSync } from 'fs';
-import { resolve } from 'path';
+import { copyFileSync, existsSync, mkdirSync, realpathSync } from 'fs';
+import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { resolveProfile } from './diff-profiles.mjs';
+import { overlayChanged, readSnapshot, sameUrl, visualDiffSide } from './live-snapshot.mjs';
 // browser.mjs (live-session.mjs beside it) lives in the master skill's scripts dir: the plugin tree
 // (skills/diff/scripts ↔ skills/stardust/scripts) or the project copy (scripts/diff ↔ scripts/stardust).
 const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
@@ -105,14 +106,21 @@ const USAGE = `usage: node skills/diff/scripts/visual-diff.mjs <sourceURL> <buil
   --locale <tag>         pin Accept-Language + locale (e.g. en-GB) for geo determinism
   --expect-url <url>     the page <sourceURL> must land on (default: <sourceURL> itself when it is live, nothing
                          on localhost). Pass a recorded redirect source's finalUrl
+  --live-snapshot <file> the SOURCE side's metrics from the frozen reference's live snapshot (live-snapshot.mjs)
+                         instead of a navigation — measured by this probe's analyse() on that load, at this --main.
+                         proto-full.png is then the frozen baseline.png beside the snapshot (when present), and no
+                         source-side --sections shot is taken. Exit 1 when the snapshot is of another URL or width,
+                         or does not cover the call (another --main, --dismiss or --locale)
 writes (under --out; created if absent): proto-full.png and eds-full.png (the two full-page
             captures, source side = proto, build side = eds) plus proto-<section>.png /
-            eds-<section>.png per --sections entry. The report goes to stdout.
+            eds-<section>.png per --sections entry (with --live-snapshot: the build side's only; proto-full.png is
+            a copy of the snapshot's baseline.png). The report goes to stdout.
 exit codes: 0 ran (flags advisory; an HTTP-error BUILD side, e.g. a 404 pre-propagation,
             is measured + flagged with a warning, not fatal), 1 error (also an HTTP error on a
             checked source side: never measured), 3 bot challenge (live side blocked — fail loud),
             8 the source changed: a checked <sourceURL> lands on another page than --expect-url, or
-            answers 404 / 410 (\`visual-diff: SOURCE CHANGED: <url> now <final URL | HTTP n>\` on stderr)
+            answers 404 / 410 (\`visual-diff: SOURCE CHANGED: <url> now <final URL | HTTP n>\` on stderr;
+            not with --live-snapshot, which loads no source page)
 `;
 
 function parseArgs(argv) {
@@ -136,6 +144,7 @@ function parseArgs(argv) {
     else if (a === '--headed') { opts.headed = true; }
     else if (a === '--locale') { opts.locale = rest[i += 1]; }
     else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; }
+    else if (a === '--live-snapshot') { opts.liveSnapshot = rest[i += 1]; }
   }
   return { proto, eds, opts };
 }
@@ -145,7 +154,7 @@ function parseArgs(argv) {
 // without the override both sides false-flag BLANK RENDER while every
 // main-scoped check silently no-ops — the F-B partial-adaptation trap).
 /* eslint-disable no-undef */
-function analyse(mainSel) {
+export function analyse(mainSel) {
   const vw = window.innerWidth;
   const round = (n) => Math.round(n);
 
@@ -443,6 +452,21 @@ export function redFlags(eds, proto, prof) {
   return flags;
 }
 
+// --live-snapshot: the source metrics the freeze measured with analyse() on the frozen load, after the same URL, width and
+// overlay / locale checks as content-diff's; proto-full.png is the frozen baseline.png beside the snapshot.
+export function snapshotMetrics(opts, proto) {
+  const snap = readSnapshot(opts.liveSnapshot);
+  if (!sameUrl(snap.url, proto)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen from ${snap.url}, not ${proto}`);
+  if (Number(snap.width) !== Number(opts.width)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen at ${snap.width}px, not ${opts.width}px`);
+  const changed = overlayChanged(snap.flags, { dismissed: opts.dismiss !== null, extras: opts.dismiss, locale: opts.locale });
+  if (changed.length) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen under other settings: ${changed.join('; ')} — freeze again, or drop --live-snapshot`);
+  const metrics = visualDiffSide(snap, { main: opts.main });
+  const base = join(dirname(opts.liveSnapshot), 'baseline.png');
+  let shot = null;
+  if (existsSync(base)) { mkdirSync(resolve(opts.out), { recursive: true }); copyFileSync(base, join(opts.out, 'proto-full.png')); shot = base; }
+  return { snap, metrics, shot };
+}
+
 async function main() {
   const { proto, eds, opts } = parseArgs(process.argv);
   if (!proto || !eds) {
@@ -451,10 +475,11 @@ async function main() {
   }
   const prof = resolveProfile(opts.profile);
   mkdirSync(resolve(opts.out), { recursive: true });
+  const frozen = opts.liveSnapshot ? snapshotMetrics(opts, proto) : null;
   const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'chrome' });
   let report;
   try {
-    const [protoM, edsM] = [await capture(browser, proto, 'proto', opts), await capture(browser, eds, 'eds', opts)];
+    const [protoM, edsM] = [frozen ? frozen.metrics : await capture(browser, proto, 'proto', opts), await capture(browser, eds, 'eds', opts)];
     report = { viewport: opts.width, out: opts.out, proto: protoM, eds: edsM, redFlags: redFlags(edsM, protoM, prof) };
   } finally {
     await browser.close();
@@ -462,6 +487,7 @@ async function main() {
 
   const f = report.redFlags;
   process.stdout.write(`\nVisual diff @ ${opts.width}px (profile "${prof.name}") — screenshots in ${opts.out}/\n`);
+  if (frozen) process.stdout.write(`source side: the live snapshot ${opts.liveSnapshot} (frozen ${frozen.snap.capturedAt}) — no live navigation${frozen.shot ? `; proto-full.png = ${frozen.shot}` : ''}\n`);
   process.stdout.write(`\n${prof.target} red flags (advisory): ${f.length ? '' : 'none'}\n`);
   f.forEach((x) => process.stdout.write(`  • ${x}\n`));
   process.stdout.write(`\nFull metrics JSON (compare ${prof.source} vs ${prof.target}: heading colors, eyebrow colors, image dims, full-bleed):\n`);

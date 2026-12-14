@@ -1,3 +1,10 @@
+## [1.4.1](https://github.com/adobe/skills/compare/extract-v1.4.0...extract-v1.4.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **stardust:** real Chrome on macOS no longer leaves a copy of its app in the temp folder on every launch ([#958](https://github.com/adobe/skills/issues/958)) ([182e536](https://github.com/adobe/skills/commit/182e536acef71f063801c1a6854d5dd1cd1a1f8a))
+
 # [1.4.0](https://github.com/adobe/skills/compare/extract-v1.3.0...extract-v1.4.0) (2026-12-02)
 
 

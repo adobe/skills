@@ -46,7 +46,7 @@
  * --warmup, --vh, and the overlay, locale and timer-hold flags as its captures and probes get them); its frozen
  * reference (dir, baseline.json, baseline.png there) and the archetype gate dir's baseline.json (prototype stage: its
  * live.json and live.capture.json too); origin.json and eds.json; the instrument files (this one, pixel-compare,
- * stitch-shot, reference, the three probes); at the prototype stage the prototype file; and the page's LOCAL BUILD
+ * stitch-shot, reference, the three probes, live-snapshot and live-snapshot-capture); at the prototype stage the prototype file; and the page's LOCAL BUILD
  * INPUTS (`localInputs`, by content): `page content` (its delivered content file and migrated HTML; the prototype
  * and the local files it links), `block <name>` (every file of each block it uses) and `shared code` (the
  * foundation manifest's file set and the nav / footer fragments). It is written — after the
@@ -135,6 +135,16 @@
  * pass. Explicit null only: a meta from before the check (no key, --skip-existing) is not flagged — recapture
  * to check. totals.fontsNotLoaded (rows failing on a face) / fontsDeadOnSource (rows reporting one) /
  * fontChecksSkipped count the rows; the calibration line names the faces with their side.
+ * LIVE SNAPSHOT (capture-once): the freeze of a page's reference also writes live-snapshot.json beside baseline.png,
+ * from the same load (reference.mjs; diff/scripts/live-snapshot.mjs --help), and the page's content-presence and
+ * unit-geometry probes read their origin side from it (--live-snapshot): no probe navigates the origin. A page whose
+ * probes need it (the content probe, or a declared unit family) starts them when its origin is settled, not beside
+ * it. A usable reference whose snapshot is missing (frozen before snapshots), not its baseline's load or older than
+ * GATE_SNAPSHOT_MAX_AGE hours is frozen again first (`reference: re-frozen — the live snapshot was stale: <why>`, the
+ * pixel target with it: one load); the old pair is set aside for that freeze (reference.mjs would reuse it) and put
+ * back when the freeze gives no answer. An origin with no frozen reference (--live-origin, a cached live.png, a crawl
+ * shot, --blocked) has no snapshot: its probes navigate as before. probes.json records `liveSide` { source: snapshot |
+ * live[, file, capturedAt] }. GATE_SNAPSHOT=0: no snapshot, the probes navigate.
  * PROBE ERRORS: a probe that errored or timed out (as opposed to one that does not apply — origin not probed, no
  * units declared) never leaves a pass: the row carries `probeErrors` [{ probe, error }], one `probe-error:<probe>`
  * reason each, and counts in totals.error (and totals.probeErrors), not totals.fail. Each page's probe results are
@@ -665,22 +675,30 @@ export function inheritedOpts(opts, flags) {
 }
 /** A capture, either side: stitch-shot <url> <out> --width --settle + the overlay / locale flags [+ --vh] [+ tail]. */
 export const stitchArgs = (script, url, out, opts, tail = []) => [script, url, out, '--width', String(opts.width), '--settle', ...passThrough('stitch-shot', opts), ...(opts.vh ? ['--vh', String(opts.vh)] : []), ...tail];
-/** content-presence <origin> <eds> --json <file>; `presence` = the page's presence.json entry. */
-export function contentArgs(script, originUrl, edsUrl, jsonFile, opts, presence = {}) {
-  const args = [script, originUrl, edsUrl, '--width', String(opts.width), '--json', jsonFile, ...passThrough('content-presence', opts)];
+/** content-presence <origin> <eds> --json <file>; `presence` = the page's presence.json entry; `snapshot` = the frozen
+ * reference's live-snapshot.json (the origin side is read from it), or null (the probe navigates the origin). */
+export function contentArgs(script, originUrl, edsUrl, jsonFile, opts, presence = {}, snapshot = null) {
+  const args = [script, originUrl, edsUrl, '--width', String(opts.width), '--json', jsonFile, ...passThrough('content-presence', opts), ...(snapshot ? ['--live-snapshot', snapshot] : [])];
   if (presence.variable && presence.variable.length) args.push('--variable', presence.variable.join(','));
   if (presence.main) args.push('--main', presence.main);
-  if (opts.warmup) args.push('--warmup', opts.warmup);
+  if (opts.warmup && !snapshot) args.push('--warmup', opts.warmup);
   return args;
 }
 /** clip-probe <eds> --json <file> (the served side). */
 export const clipArgs = (script, edsUrl, jsonFile, opts) => [script, edsUrl, '--width', String(opts.width), '--json', jsonFile, ...passThrough('clip-probe', opts)];
-/** unit-geometry <origin> <eds> --unit-pair <o> <e>… for the page's declared units (two arguments: a selector may hold `=`). */
-export function unitArgs(script, originUrl, edsUrl, jsonFile, slug, units, opts) {
-  const args = [script, originUrl, edsUrl, '--width', String(opts.width), '--tol', String(opts.unitTol), '--n', String(Math.max(...units.map((x) => x.n))), '--json', jsonFile, '--slug', slug, ...passThrough('unit-geometry', opts)];
+/** unit-geometry <origin> <eds> --unit-pair <o> <e>… for the page's declared units (two arguments: a selector may hold `=`);
+ * `snapshot` as contentArgs'. */
+export function unitArgs(script, originUrl, edsUrl, jsonFile, slug, units, opts, snapshot = null) {
+  const args = [script, originUrl, edsUrl, '--width', String(opts.width), '--tol', String(opts.unitTol), '--n', String(Math.max(...units.map((x) => x.n))), '--json', jsonFile, '--slug', slug, ...passThrough('unit-geometry', opts), ...(snapshot ? ['--live-snapshot', snapshot] : [])];
   for (const x of units) args.push('--unit-pair', x.origin, x.eds);
-  if (opts.warmup) args.push('--warmup', opts.warmup);
+  if (opts.warmup && !snapshot) args.push('--warmup', opts.warmup);
   return args;
+}
+/** Why a frozen reference's live snapshot cannot stand in for its origin side (live-snapshot.mjs staleness), or null.
+ * `lib` = live-snapshot.mjs; maxAgeHours: GATE_SNAPSHOT_MAX_AGE (0 / unset: no limit). */
+export function snapshotStale(lib, refDir, url, width, { maxAgeHours = null, read = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } } } = {}) {
+  const base = read(join(refDir, 'baseline.json'));
+  return lib.staleness(read(join(refDir, SNAPSHOT_FILE)), { url, width, baseline: base || {}, maxAgeHours });
 }
 
 // ---- pure: the verdict --------------------------------------------------------------------------------
@@ -828,6 +846,9 @@ const REFERENCE = join(HERE, 'reference.mjs');
 // The diff skill's scripts dir (content-presence, clip-probe, unit-geometry), in whichever layout holds it (lib/resolve.mjs).
 const DIFF_DIR = (() => { const p = siblingPath('diff', 'unit-geometry.mjs'); return p ? dirname(p) : null; })();
 const { unitsFor } = DIFF_DIR ? await import(pathToFileURL(join(DIFF_DIR, 'unit-geometry.mjs')).href) : { unitsFor: () => [] };
+// The live snapshot's rules (header § LIVE SNAPSHOT), when the diff scripts carry them; GATE_SNAPSHOT=0 turns it off.
+const SNAPSHOT_LIB = DIFF_DIR && existsSync(join(DIFF_DIR, 'live-snapshot.mjs')) ? await import(pathToFileURL(join(DIFF_DIR, 'live-snapshot.mjs')).href) : null;
+const SNAPSHOT_FILE = 'live-snapshot.json';
 const readJson = (p, d = null) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : d);
 const readJsonSafe = (p) => { try { return readJson(p); } catch { return null; } };
 
@@ -1222,6 +1243,11 @@ async function main() {
   const FAMILIES = readJson('stardust/replica/units.json', null);
   const UNITS = readJson(opts.units || join(opts.out, 'units.json'), {});
   const unitsOf = (p) => (FAMILIES ? unitsFor(FAMILIES, p.slug, p.template, opts.stage) : ((UNITS[p.slug] || {}).units || []).map((x) => ({ origin: x.origin, eds: x.eds || x.origin, n: x.n || 1, required: x.required !== false })));
+  // the live snapshot (header § LIVE SNAPSHOT): on unless GATE_SNAPSHOT=0 or --live-origin; a page needs it when one of
+  // its probes reads the origin (the content probe, a declared unit family)
+  const snapshotOn = Boolean(SNAPSHOT_LIB) && process.env.GATE_SNAPSHOT !== '0' && !opts.liveOrigin;
+  const snapMaxAge = Number(process.env.GATE_SNAPSHOT_MAX_AGE || 0) || null;
+  const needsSnapshot = (p) => snapshotOn && (opts.content || unitsOf(p).length > 0);
   const log = (s) => { const line = `${new Date().toISOString()} ${s}`; console.log(line); writeFileSync(join(opts.out, '_run.log'), `${line}\n`, { flag: 'a' }); };
   const dir = (p) => join(opts.out, p.slug);
   const edsUrl = (p) => (opts.edsHost ? p.liveUrl.replace(/^https?:\/\/[^/]+/, opts.edsHost) : p.liveUrl);
@@ -1291,7 +1317,10 @@ async function main() {
   async function captureOrigin(p) {
     const d = dir(p); mkdirSync(d, { recursive: true });
     const out = join(d, 'origin.png'); const meta = join(d, 'origin.json');
-    if (opts.skip && !opts.recaptureOrigin && reusable(p, 'origin', out, meta) && !(await referenceMoved(readJsonSafe(meta)))) { rec(p, 'origin', readJson(meta)); return; }
+    // a recorded origin whose frozen reference's live snapshot is stale is not reused: the probes would have no origin side
+    const recRef = (readJsonSafe(meta) || {}).reference;
+    const recSnapStale = needsSnapshot(p) && recRef && recRef.dir ? snapshotStale(SNAPSHOT_LIB, recRef.dir, p.url, opts.width, { maxAgeHours: snapMaxAge }) : null;
+    if (opts.skip && !opts.recaptureOrigin && !recSnapStale && reusable(p, 'origin', out, meta) && !(await referenceMoved(readJsonSafe(meta)))) { rec(p, 'origin', readJson(meta)); return; }
     forgetCapture(d, out); // and a copied origin carries its source's record, or none
     const crawlShot = join(opts.crawlShots, `${p.slug}.png`);
     const gateDir = join('stardust/replica/gates', `${p.slug}-${opts.width}`);
@@ -1326,9 +1355,23 @@ async function main() {
         for (const f of ['baseline.png', 'baseline.json']) rmSync(join(freezeInto, f), { force: true });
       } else if (st.unrecorded) log(`origin ${p.slug}: reference: reused — settings not recorded (${join(refDir, 'baseline.json')} was frozen by an older version)`);
     }
+    // a usable reference whose live snapshot cannot stand in for the origin side of this page's probes: frozen again
+    // where it lives (reference.mjs takes the snapshot from the load that becomes baseline.png; the old pair stays when
+    // the freeze gives no answer)
+    let snapStale = null;
+    if (refDir && needsSnapshot(p)) {
+      snapStale = snapshotStale(SNAPSHOT_LIB, refDir, p.url, opts.width, { maxAgeHours: snapMaxAge });
+      if (snapStale) {
+        freezeInto = refDir; refDir = null; freezeOpts = optsFor(p);
+        // set aside, as --recapture-origin does: reference.mjs reuses a usable baseline whose snapshot covers the call and
+        // knows no age limit, so an expired pair must leave the dir for the freeze to capture again; a freeze that gives
+        // no answer (challenge, deadline, error) puts it back (below), and the probes then navigate
+        for (const f of ['baseline.png', 'baseline.json']) { const from = join(freezeInto, f); if (existsSync(from)) { renameSync(from, `${from}.prev`); setAside.push(from); } }
+      }
+    }
     let r;
     if (freezeInto) {
-      const s = await browsers('origin', () => run('node', [REFERENCE, 'freeze', p.url, freezeInto, '--width', String(opts.width), ...passThrough('stitch-shot', freezeOpts), ...(opts.vh ? ['--vh', String(opts.vh)] : []), '--headed', ...expectArgs(p)], { timeoutMs: 3 * 480000 }));
+      const s = await browsers('origin', () => run('node', [REFERENCE, 'freeze', p.url, freezeInto, '--width', String(opts.width), ...passThrough('stitch-shot', freezeOpts), ...(opts.vh ? ['--vh', String(opts.vh)] : []), ...(snapshotOn ? [] : ['--no-snapshot']), '--headed', ...expectArgs(p)], { timeoutMs: 3 * 480000 }));
       const line = lastLine(s.out).replace(/^reference: /, '');
       const changed = s.code !== 0 && sourceChangedIn(s.out);
       // frozen (0) or measured unstable (2): the old reference is superseded. The source changed: it stays set aside
@@ -1339,6 +1382,7 @@ async function main() {
       else if (s.code === 0) {
         refDir = freezeInto;
         if (refrozen) log(`origin ${p.slug}: reference: re-frozen — capture settings changed (${refrozen})${why}`);
+        if (snapStale) log(`origin ${p.slug}: reference: re-frozen — the live snapshot was stale: ${snapStale}`);
         // the page dir keeps the frozen reference only: reference.mjs's kept captures and their diffs go (#156, disk)
         if (freezeInto === d) for (const f of readdirSync(d)) if (/^ref-(\d|diff-).*\.(png|capture\.json)$/.test(f)) rmSync(join(d, f), { force: true });
       } else if (s.code === 2) { const hint = hintOf(readJsonSafe(join(freezeInto, 'reference-unstable.json'))); r = { instrument: 'none', error: `reference-unstable: ${line.replace(/^UNSTABLE — /, '')} (${join(freezeInto, 'reference-unstable.json')})`, ...(hint ? { hint } : {}) }; }
@@ -1395,13 +1439,18 @@ async function main() {
     const d = dir(p); mkdirSync(d, { recursive: true });
     const pr = PRESENCE[p.slug] || {};
     const got = {};
+    // the origin side: the page's frozen reference's live snapshot when it is fresh (header § LIVE SNAPSHOT), else a navigation
+    const ref = ((results[p.slug] || {}).origin || {}).reference || null;
+    const snapFile = needsSnapshot(p) && ref && ref.dir && !snapshotStale(SNAPSHOT_LIB, ref.dir, p.url, opts.width, { maxAgeHours: snapMaxAge }) ? join(ref.dir, SNAPSHOT_FILE) : null;
+    const liveSide = snapFile ? { source: 'snapshot', file: snapFile, capturedAt: (readJsonSafe(join(ref.dir, 'baseline.json')) || {}).snapshot?.capturedAt ?? null } : { source: 'live' };
+    if (needsSnapshot(p) && !snapFile) log(`probes ${p.slug}: the origin side is navigated — ${ref && ref.dir ? `the snapshot in ${ref.dir} is not fresh` : 'no frozen reference for this origin'}`);
     const put = (k, v) => { got[k] = v; rec(p, k, v); };
     for (const k of ['content', 'clip', 'units']) rec(p, k, undefined);
     // content, then clip only when content gave no clip result — beside the units probe (it shares no file with them)
     const contentThenClip = async () => {
       if (opts.content) {
         for (const f of ['content.json', 'clip.json']) rmSync(join(d, f), { force: true });
-        const s = await probeSlot(() => run('node', contentArgs(join(DIFF_DIR, 'content-presence.mjs'), p.url, edsUrl(p), join(d, 'content.json'), optsFor(p), pr)));
+        const s = await probeSlot(() => run('node', contentArgs(join(DIFF_DIR, 'content-presence.mjs'), p.url, edsUrl(p), join(d, 'content.json'), optsFor(p), pr, snapFile)));
         const content = readJsonSafe(join(d, 'content.json'));
         let ok = false;
         if (content && (s.code === 0 || s.code === 2)) {
@@ -1435,7 +1484,7 @@ async function main() {
       const units = unitsOf(p);
       if (!units.length) return;
       rmSync(join(d, 'units.json'), { force: true });
-      const s = await probeSlot(() => run('node', unitArgs(join(DIFF_DIR, 'unit-geometry.mjs'), p.url, edsUrl(p), join(d, 'units.json'), p.slug, units, optsFor(p))));
+      const s = await probeSlot(() => run('node', unitArgs(join(DIFF_DIR, 'unit-geometry.mjs'), p.url, edsUrl(p), join(d, 'units.json'), p.slug, units, optsFor(p), snapFile)));
       const res = readJsonSafe(join(d, 'units.json'));
       const required = units.some((x) => x.required);
       if (res && res.verdict && (s.code === 0 || s.code === 2)) { put('units', { verdict: res.verdict, required, errors: (res.results || []).filter((x) => x.error).map((x) => `${String(x.sel).slice(0, 80)} — ${x.error}`) }); log(`units ${p.slug} → off ${res.verdict.off} hidden ${res.verdict.hidden} missing ${res.verdict.missing}`); }
@@ -1443,7 +1492,7 @@ async function main() {
     };
     await Promise.all([contentThenClip(), unitsProbe()]);
     // the record keeps its key order (content, clip, units) whichever probe ended first
-    writeFileSync(join(d, 'probes.json'), JSON.stringify({ writtenBy: 'gate-all.mjs', at: new Date().toISOString(), ...Object.fromEntries(['content', 'clip', 'units'].filter((k) => k in got).map((k) => [k, got[k]])) }, null, 1));
+    writeFileSync(join(d, 'probes.json'), JSON.stringify({ writtenBy: 'gate-all.mjs', at: new Date().toISOString(), ...(needsSnapshot(p) ? { liveSide } : {}), ...Object.fromEntries(['content', 'clip', 'units'].filter((k) => k in got).map((k) => [k, got[k]])) }, null, 1));
   }
   // --compare-only: the recorded results stand in for the probes — no browser, no child. The units' `required` is
   // re-read from the declarations (a sidecar); a page whose declarations are gone has no unit criterion.
@@ -1499,7 +1548,7 @@ async function main() {
   };
   // The reuse key of a page's pass (passKey; header § REUSE), from what this run would gate it with and the capture
   // metas on disk — computed alike when the pass is written and when a later run asks whether it still stands.
-  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, STITCH, REFERENCE, ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs'].map((f) => join(DIFF_DIR, f)) : [])].map(fileDigest);
+  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, STITCH, REFERENCE, ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs', 'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : [])].map(fileDigest);
   const inputsOf = localInputs({ contentDir: opts.contentDir, stage: opts.stage, coverage });
   const inputsSeen = new Map(); // once per page and job: the key written is the one the run started with
   const inputsFor = (p) => { if (!inputsSeen.has(p.slug)) inputsSeen.set(p.slug, inputsOf(p)); return inputsSeen.get(p.slug); };
@@ -1590,7 +1639,9 @@ async function main() {
       const probing = opts.clip || opts.content || FAMILIES || Object.keys(UNITS).length;
       const originSlot = limiter(opts.oc); const edsSlot = limiter(opts.ec); const compareSlot = limiter(4);
       await Promise.all(shoot.map(async (p) => {
-        await Promise.all([originSlot(() => captureOrigin(p)), edsSlot(() => captureEds(p)), probing ? probe(p) : null]);
+        // a page whose probes read the live snapshot starts them once its origin (the freeze that writes it) is settled
+        const after = needsSnapshot(p);
+        await Promise.all([originSlot(() => captureOrigin(p)).then(() => (probing && after ? probe(p) : null)), edsSlot(() => captureEds(p)), probing && !after ? probe(p) : null]);
         await compareSlot(() => compare(p));
         await settle(p);
       }));

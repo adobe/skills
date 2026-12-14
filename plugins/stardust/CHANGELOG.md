@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.56.2](https://github.com/adobe/skills/compare/plugin/stardust/v0.56.1...plugin/stardust/v0.56.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **stardust:** remove Figma template binding and keep emphasis, tables and image side in reskin ([#860](https://github.com/adobe/skills/issues/860)) ([76a1228](https://github.com/adobe/skills/commit/76a1228bac3274178252e31db207a01c996a5df6)), closes [#531](https://github.com/adobe/skills/issues/531) [#id](https://github.com/adobe/skills/issues/id) [#top](https://github.com/adobe/skills/issues/top) [#links](https://github.com/adobe/skills/issues/links) [#faq](https://github.com/adobe/skills/issues/faq) [#frequently-asked-questions](https://github.com/adobe/skills/issues/frequently-asked-questions)
+
+## [0.56.1](https://github.com/adobe/skills/compare/plugin/stardust/v0.56.0...plugin/stardust/v0.56.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **stardust:** real Chrome on macOS no longer leaves a copy of its app in the temp folder on every launch ([#958](https://github.com/adobe/skills/issues/958)) ([182e536](https://github.com/adobe/skills/commit/182e536acef71f063801c1a6854d5dd1cd1a1f8a))
+
+# [0.56.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.55.1...plugin/stardust/v0.56.0) (2026-12-13)
+
+
+### Features
+
+* **stardust:** the replica gate loads the live page once, at the freeze, and every probe reads that load ([#957](https://github.com/adobe/skills/issues/957)) ([b4c0484](https://github.com/adobe/skills/commit/b4c0484e9b0bdcea43eb396d0ba1cc3f08a2e1ed))
+
+## [0.55.1](https://github.com/adobe/skills/compare/plugin/stardust/v0.55.0...plugin/stardust/v0.55.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **stardust:** keep a pinned scroll stage in the stitched reference ([#949](https://github.com/adobe/skills/issues/949)) ([acb2fa7](https://github.com/adobe/skills/commit/acb2fa7e5da35db1d5309aef8f92014096f36bc6))
+
 # [0.55.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.54.0...plugin/stardust/v0.55.0) (2026-12-02)
 
 

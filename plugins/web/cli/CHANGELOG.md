@@ -1,3 +1,10 @@
+## [3.1.1](https://github.com/adobe/skills/compare/web-cli-v3.1.0...web-cli-v3.1.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deps:** update dependency sharp to v0.35.6 ([#887](https://github.com/adobe/skills/issues/887)) ([cb475c8](https://github.com/adobe/skills/commit/cb475c8b5f7322a5e0a711de7195bd792c510de8))
+
 # [3.1.0](https://github.com/adobe/skills/compare/web-cli-v3.0.0...web-cli-v3.1.0) (2026-11-30)
 
 

@@ -1,6 +1,6 @@
 {
   "name": "adobe/aem-forms-edge-delivery-services",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "Skills for AEM Forms on Edge Delivery Services: building forms with the Form block.",
   "author": {
     "name": "Adobe"
@@ -9,6 +9,7 @@
   "license": "Apache-2.0",
   "private": false,
   "skills": [
-    "skills/create-custom-component"
+    "skills/create-custom-component",
+    "skills/style-form"
   ]
 }

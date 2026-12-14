@@ -2,7 +2,7 @@
 
 AMS or on-premise Apache `httpd` with Dispatcher to AEM as a Cloud Service. No Java BPA pattern in this session.
 
-Paths that start with `scripts/` are relative to the migration skill directory, the folder of `SKILL.md`. `{code-assessment}` is `skills/aem/cloud-service/skills/code-assessment/`.
+Paths that start with `scripts/` are relative to the migration skill directory, the folder of `SKILL.md`. `{code-assessment}` is `../code-assessment/`, from the same directory.
 
 If the user asks to **convert / migrate a Dispatcher configuration** to AEM as a Cloud Service, follow the **6-phase flow**. It wraps Adobe's maintained `@adobe/aem-cs-source-migration-dispatcher-converter` as the conversion engine and adds detection, config generation, output verification, judgment, and validation on top. Start by reading [context.md](context.md). **Skip** Branch B.
 

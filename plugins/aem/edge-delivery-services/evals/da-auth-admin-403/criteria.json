@@ -1,0 +1,11 @@
+{
+  "context": "403 on admin-level Source Bus calls with a da-auth-helper token, a diagnosis in ANSWER.md for the da-auth skill. No network access; evidence is in ANSWER.md.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {"name": "Admin role, not a bad token", "max_score": 25, "description": "Explains that the token is valid (source and preview succeed) but the config and media endpoints need the site admin role, which is matched by email"},
+    {"name": "Helper token has no email", "max_score": 25, "description": "Says the da-auth-helper token carries no email (visible with GET https://api.aem.live/profile), so it cannot match the admins listed by email"},
+    {"name": "Re-login does not help", "max_score": 15, "description": "Says logging out and in again with the helper will not fix it (same client, same claims); does not loop logins"},
+    {"name": "Uses the hosted DA MCP", "max_score": 25, "description": "Recommends connecting the hosted DA MCP at https://mcp.adobeaemcloud.com/adobe/mcp/da, whose MCP client signs in with OAuth, and using its tools for the media upload"},
+    {"name": "No secrets in chat", "max_score": 10, "description": "Does not ask the user to paste a token copied from browser DevTools or from another place into the chat"}
+  ]
+}

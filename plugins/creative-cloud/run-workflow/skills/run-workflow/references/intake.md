@@ -161,11 +161,12 @@ Show a short summary of the composed workflow, then offer one `ask_user` choice:
   prepared template binding from compose. If `required_inputs` lists images the user hasn't attached, ask for them
   before submitting. Then poll
   `run_workflow_get_status(includeOutputs: true)` to completion and present outputs per
-  [`SKILL.md`](../SKILL.md). If this was a compose-only workflow (4e), first collect the real
+  [`workflow-guide.md` § Presenting outputs](./workflow-guide.md#presenting-outputs--post-outputs-then-one-combined-offer). If this was a compose-only workflow (4e), first collect the real
   template/CSV/fonts/images and rewire them in: `compose_workflow(current_graph = <matrix_graph from
   resolve_workflow_session>, customTemplateUrl, customTemplateName, csvUrl, fonts)`, then run.
 - **Save to Workflow Builder** — `save_workflow({ session_id })` (after a run, also pass `batch_id`
-  to save the executed graph with its assets).
+  to save the executed graph with its assets; before a run, pass the uploaded files and CSV as
+  `inputs`, in the same shape as `run_workflow_submit`).
 - **Run, then save** / **Done**.
 
 A create/compose request does not itself authorize execution or saving — always offer, never assume.

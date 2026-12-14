@@ -1,0 +1,29 @@
+# PUT (create) or POST (update) to
+# https://admin.hlx.page/config/{org}/sites/{site}/content/query.yaml (Content-Type: text/yaml)
+# Use block YAML: in flow style the comma inside attribute(el, "content") splits the mapping.
+version: 1
+indices:
+  items-en:
+    include:
+      - '/en/items/**'
+    target: /en/items-index.json
+    properties:
+      title:
+        select: head > meta[property="og:title"]
+        value: attribute(el, "content")
+      image:
+        select: head > meta[property="og:image"]
+        value: match(attribute(el, "content"), "https:\/\/[^/]+(\/.*)")
+      maker:
+        select: head > meta[name="maker"]
+        value: attribute(el, "content")
+      country:
+        select: head > meta[name="country"]
+        value: attribute(el, "content")
+      type:
+        select: head > meta[name="type"]
+        value: attribute(el, "content")
+      features:
+        select: head > meta[name="features"]
+        value: attribute(el, "content")
+  # one index per language folder: copy items-en as items-fr with /fr/ paths

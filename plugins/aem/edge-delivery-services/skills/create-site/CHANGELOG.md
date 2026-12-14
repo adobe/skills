@@ -1,3 +1,10 @@
+# [1.4.0](https://github.com/adobe/skills/compare/create-site-v1.3.0...create-site-v1.4.0) (2026-12-09)
+
+
+### Features
+
+* **aem-edge-delivery-services:** create-site seeds content through the hosted DA MCP when connected ([#906](https://github.com/adobe/skills/issues/906)) ([bd657be](https://github.com/adobe/skills/commit/bd657be380945029d7f19dc35077ec0d0a4bf287))
+
 # [1.3.0](https://github.com/adobe/skills/compare/create-site-v1.2.0...create-site-v1.3.0) (2026-11-16)
 
 
