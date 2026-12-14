@@ -4,7 +4,7 @@ description: Same-design migration — re-platform a site to AEM Edge Delivery (
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
-  version: "1.14.0"
+  version: "1.15.1"
 ---
 
 # stardust:replica — same-design migration
@@ -194,7 +194,7 @@ node stardust/scripts/replica/run-bg.mjs start --name <slug>-360-iter1 -- \
   stardust/scripts/replica/gate.sh <slug> "$LIVE" "$PROTO" 360 iter1 --full --main "<content-root>"
 node stardust/scripts/replica/run-bg.mjs wait   # verdict lines; exit 75 = still going → wait again as the NEXT step
 # header and footer: style parity BEFORE any pixel round on them (exit 0 = quiet)
-node stardust/scripts/replica/chrome-parity.mjs "$LIVE" "$PROTO" --width 1440 --live-cache $G/chrome-live.json
+node stardust/scripts/replica/chrome-parity.mjs "$LIVE" "$PROTO" --width 1440 --live-snapshot $G/live-snapshot.json
 # content-cap row: once per archetype after the 1440 pass, at the sizing model's derived probeWidth
 node stardust/scripts/replica/cap-probe.mjs "$LIVE" --against "$PROTO" --slug <slug> --main "<content-root>"
 # when the archetypes pass: the prototype table, one run per width — a prototype without a row is ungated

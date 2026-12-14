@@ -121,6 +121,13 @@
  *                         <out.png>, for gate.sh --gate-against-baseline (below)
  *     --check-baseline    print a fresh shot's Δheight vs the frozen baseline
  *     --force             re-freeze over an existing baseline
+ *     --snapshot <file>   also write the LIVE SNAPSHOT of this load to <file> (reference.mjs freeze asks for it on the
+ *                         capture that becomes baseline.png): after the stitch, on the same page, its fixed layers
+ *                         shown again — ../../diff/scripts/live-snapshot-capture.mjs (the DOM, the element table and
+ *                         each gate probe's own live-side measurement; live-snapshot.mjs --help). No navigation.
+ *     --snapshot-spec <json>  what the snapshot covers ({ contentDiff, visualDiff, chromeParity } — live-snapshot.mjs
+ *                         specFor / mergeSpec); default content-diff and visual-diff at --main main, chrome-parity's
+ *                         header and footer
  *   node skills/replica/scripts/stitch-shot.mjs baseline <dir> [--url <u>] [--width <px>]
  *   node skills/replica/scripts/stitch-shot.mjs record <live.json> --origin live|baseline …
  *                         the gate's bookkeeping, no browser (HELP § Origin baseline)
@@ -184,7 +191,7 @@ if (!BROWSER) {
   process.exit(1);
 }
 const liveSession = await import(BROWSER.href);
-const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, pageSizeInPage, layoutOverflow } = liveSession;
+const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, pageSizeInPage, layoutOverflow, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = liveSession;
 
 const HELP = `stitch-shot — scroll-and-stitch full-page screenshot (symmetric capture instrument)
 
@@ -203,6 +210,9 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
   --ua <string>     user agent (default: the browser's own — real Chrome's; the standard headers ride either way)
   --wait <ms>       initial post-load wait (default 1200; 3000 with --settle)
   --timeout <ms>    goto timeout (default 60000)
+  --expect-url <u>  the page <url> must land on, checked after the load and again before the capture (live-session
+                    checkLanding). Default <url> itself on a live http(s) URL, nothing on localhost. Pass the page
+                    record's finalUrl when <url> is a recorded redirect source (gate.sh and gate-all do)
   --hold-timers     hold autoplay-class timers from document start, in every document (a reload included); default OFF.
                     A setInterval of --hold-min ms or more never ticks. A setTimeout of that length fires once; the next
                     link of a chain (armed inside such a callback, or the same callback code and delay as one that fired) is held —
@@ -220,6 +230,12 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
   --check-baseline  capture a fresh shot to <out.png> and print its Δheight vs the frozen baseline in <out.png>'s
                     dir — no verdict; never writes baseline.png: <out.png> named baseline.png is refused (exit 2)
   --force           re-freeze over an existing baseline (with --freeze-baseline)
+  --snapshot <file> also write the live snapshot of this very load to <file>, after the stitch, on the same page
+                    (diff/scripts/live-snapshot-capture.mjs: the DOM, the element table, each gate probe's own
+                    measurement — live-snapshot.mjs --help); no navigation. A snapshot that cannot be taken is exit 1
+                    (no capture record). The capture record names it: snapshot { file, capturedAt, contentHash }
+  --snapshot-spec <json>  what it covers: { contentDiff: [{ profile, main, chrome }], visualDiff: [{ main }],
+                    chromeParity: [{ regions }] } (default: --main main, chrome-parity's header and footer)
   --help            this text
 
 Origin baseline (opt-in, default OFF — gate.sh --gate-against-baseline): one frozen origin per page and width,
@@ -253,7 +269,9 @@ Run the SAME command shape against the live page and the served prototype.
 Exit codes: 0 written, 1 error (also a layout overflow: the page's own CSS at Chrome's layout maximum, refused before
 the settle pass, no PNG), 2 baseline refusal, 3 bot challenge (live side blocked — an edge interstitial or a
 2xx denial page, read by live-session's pageDenial at the entry and after the dismissal sweeps; fail loud, never
-captured: no PNG, no capture.json; escalate --headed).`;
+captured: no PNG, no capture.json; escalate --headed), 8 the source changed: <url> lands on another page than
+--expect-url, or answers HTTP 404 / 410 (the last stderr line is \`stitch-shot: SOURCE CHANGED: <url> now <final URL |
+HTTP n>\`, no PNG, nothing to retry).`;
 export { HELP };
 if (process.argv.includes('--help') || process.argv.includes('-h')) { console.log(HELP); process.exit(0); }
 export class UsageError extends Error { constructor(msg) { super(msg); this.name = 'UsageError'; } }
@@ -261,7 +279,7 @@ export class UsageError extends Error { constructor(msg) { super(msg); this.name
 export function parseArgs(argv) {
   const rest = argv.slice(2);
   const pos = [];
-  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false };
+  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, expectUrl: null, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false, snapshot: null, snapshotSpec: null };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--width') { opts.width = Number(rest[i += 1]); }
@@ -276,11 +294,14 @@ export function parseArgs(argv) {
     else if (a === '--ua') { opts.ua = rest[i += 1]; }
     else if (a === '--wait') { opts.wait = Number(rest[i += 1]); }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
+    else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; if (!opts.expectUrl) throw new UsageError('--expect-url needs a URL'); }
     else if (a === '--hold-timers') { opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
     else if (a === '--hold-min') { opts.holdTimers = holdMinOf(rest[i += 1]); }
     else if (a === '--freeze-baseline') { opts.freezeBaseline = true; }
     else if (a === '--check-baseline') { opts.checkBaseline = true; }
     else if (a === '--force') { opts.force = true; }
+    else if (a === '--snapshot') { opts.snapshot = rest[i += 1]; if (!opts.snapshot) throw new UsageError('--snapshot needs <file>'); }
+    else if (a === '--snapshot-spec') { try { opts.snapshotSpec = JSON.parse(rest[i += 1]); } catch (e) { throw new UsageError(`--snapshot-spec needs JSON (${e.message})`); } }
     else if (a.startsWith('--')) { throw new UsageError(`unknown flag ${a}`); }
     else pos.push(a);
   }
@@ -706,10 +727,20 @@ function layerPass(chunkIndex, action, backdropOf) {
     el.setAttribute('data-sd-layer', l.backdrop ? 'backdrop' : '');
     tagged.push(l);
   }
+  // A backdrop is also judged on this chunk's geometry, not only where the layer was tagged: a pinned scroll stage
+  // (a sticky / fixed full-viewport canvas or video that the page scrubs as you scroll) is tagged at scroll 0 while it
+  // is still parked below the fold, a sliver on screen — and once stuck it IS the viewport. Hidden as chrome, the
+  // capture showed the stage empty, and a build that never drew it matched (a car-maker replica run, 2026-12-11).
+  const backdropNow = (el, cs) => {
+    const r = el.getBoundingClientRect();
+    return backdropOf({ x: r.left, y: r.top, w: r.width, h: r.height, z: parseInt(cs.zIndex, 10) }, vw, vh);
+  };
   for (const el of document.querySelectorAll('[data-sd-layer]')) {
-    const kind = getComputedStyle(el).position;
+    const cs = getComputedStyle(el);
+    const kind = cs.position;
     const sticky = kind === 'sticky';
-    const hide = action({ kind, top0: sticky ? inFlowTop(el) : null, backdrop: el.getAttribute('data-sd-layer') === 'backdrop' }, chunkIndex, sticky ? docTop(el) : null) === 'hide';
+    const backdrop = el.getAttribute('data-sd-layer') === 'backdrop' || backdropNow(el, cs);
+    const hide = action({ kind, top0: sticky ? inFlowTop(el) : null, backdrop }, chunkIndex, sticky ? docTop(el) : null) === 'hide';
     const hidden = el.hasAttribute('data-sd-opacity');
     if (hide && !hidden) {
       el.setAttribute('data-sd-opacity', el.style.getPropertyValue('opacity')); el.setAttribute('data-sd-opacity-priority', el.style.getPropertyPriority('opacity'));
@@ -750,9 +781,33 @@ export async function recheckDenial(session, page, url, status, { captureStyle =
   return skipped ? `skipped: ${skipped}` : 'ok';
 }
 
-// exit 3 = bot challenge on the live side — an edge interstitial or a 2xx denial page (distinct from generic errors,
-// so a gate runner can tell "blocked — escalate with --headed" from "capture broke").
-export const exitCodeFor = (e) => (e && e.name === 'BotChallengeError' ? 3 : 1);
+// exit 3 = bot challenge on the live side (an edge interstitial or a 2xx denial page). exit 8 = the source changed
+// (live-session isSourceChange). A gate runner tells both apart from a broken capture (exit 1).
+export const exitCodeFor = (e) => (e && e.name === 'BotChallengeError' ? 3 : isSourceChange(e) ? SOURCE_CHANGED_EXIT : 1);
+// The page a navigation must land on: --expect-url, else the URL itself on the live side (never localhost).
+export const expectUrlFor = (url, opts) => opts.expectUrl || (isLiveHttpUrl(url) ? url : null);
+
+// --snapshot: the snapshot library sits in the diff skill's scripts dir (either layout); chrome-parity's measurement
+// beside this file. Loaded only when a snapshot is asked for. The fixed layers the chunk loop made transparent are
+// shown again first (the chunk-0 pass at scroll 0), so the probes measure the page a visitor sees.
+const SNAPSHOT_LIB = ['../../diff/scripts/live-snapshot-capture.mjs', '../diff/live-snapshot-capture.mjs'].map((p) => new URL(p, import.meta.url));
+async function takeSnapshot(page, url, opts, { html, status, tier }) {
+  const lib = SNAPSHOT_LIB.find((u) => existsSync(u));
+  if (!lib) throw new Error(`--snapshot: live-snapshot-capture.mjs not found (looked in ../../diff/scripts/ and ../diff/) — copy the diff skill's scripts dir alongside this one (replica SKILL.md § Setup)`);
+  const { captureSnapshot, writeSnapshot } = await import(lib.href);
+  const { measureChrome, PROBE_VERSION } = await import(new URL('./chrome-parity.mjs', import.meta.url).href);
+  const { specFor } = await import(new URL('live-snapshot.mjs', lib).href);
+  const snap = await captureSnapshot(page, {
+    url, width: opts.width, vh: opts.vh, html, status, tier,
+    flags: { consent: opts.consent, dismiss: opts.dismiss.length ? opts.dismiss.join(',') : null, noDismiss: opts.noDismiss, locale: opts.locale, holdTimers: opts.holdTimers },
+    spec: opts.snapshotSpec || specFor({}),
+    measureChrome: (p, regions) => measureChrome(p, regions, true), chromeProbe: PROBE_VERSION,
+    beforeMeasure: async (p) => { await p.evaluate(() => window.scrollTo(0, 0)); await p.evaluate(layerPassScript(0)); },
+  });
+  mkdirSync(dirname(opts.snapshot), { recursive: true });
+  writeSnapshot(opts.snapshot, snap);
+  return snap;
+}
 
 async function main() {
   // The browserless subcommands gate.sh calls (HELP § Origin baseline) — before parseArgs, which needs <url> <out.png>.
@@ -774,6 +829,7 @@ async function main() {
   // The capture record beside <out.png>; a freeze writes baseline.json instead and leaves no capture record.
   const sidecar = opts.freezeBaseline ? null : sidecarOf(out);
   if (sidecar) rmSync(sidecar, { force: true }); // a refused or failed capture leaves no record of an earlier one
+  if (opts.snapshot) rmSync(opts.snapshot, { force: true }); // nor a snapshot of an earlier load under that name
   // Lazy: --help, the subcommands, the refusals above and the pure tests need neither playwright nor pngjs.
   let PNG;
   try { ({ PNG } = await import('pngjs')); } catch (e) { throw new Error(`pngjs is not importable from ${HERE} (${e.code || e.message}) — from the project root run: npm i -D pngjs --legacy-peer-deps`); }
@@ -792,7 +848,10 @@ async function main() {
     // challenge page must never be stitched as if it were the source.
     // solveWindow only under --headed: headless clearance never lands, and
     // the solve loop would spend the Akamai block budget (1 hit vs up to 4).
-    const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed });
+    const expectUrl = expectUrlFor(url, opts);
+    const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed, expectUrl });
+    // --snapshot: the served HTML, read now (the drift check hashes the same text later)
+    const entryHtml = opts.snapshot ? await entry.text().catch(() => null) : null;
     // One rule per selector, so an invalid one drops only itself; a stylesheet rule also covers elements
     // the page adds later.
     const hideStyle = opts.hide.length
@@ -826,6 +885,8 @@ async function main() {
       if (!opts.noDismiss) await dismissAndLog(page, url, opts);
     }
 
+    // A meta refresh or a script redirect lands after the load: the page is checked again before it is captured.
+    await liveSession.checkLanding(page, url, expectUrl, entry);
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.
     const denialCheck = await recheckDenial(liveSession, page, url, entry.status(), { captureStyle: hideStyle });
 
@@ -993,7 +1054,14 @@ async function main() {
       writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(timers ? { timers } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
+    let snapshot = null;
+    if (opts.snapshot) {
+      const snap = await takeSnapshot(page, url, opts, { html: entryHtml, status: entry.status(), tier: liveSession.browserTier(browser) });
+      snapshot = { file: opts.snapshot, capturedAt: snap.capturedAt, contentHash: snap.contentHash };
+      console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
+    }
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
@@ -1015,6 +1083,8 @@ function safeRealpath(p) { try { return realpathSync(p); } catch { return p; } }
 if (process.argv[1] && fileURLToPath(import.meta.url) === safeRealpath(process.argv[1])) {
   main().catch((e) => {
     if (e instanceof UsageError) { console.error(`${e.message}\n\n${HELP}`); process.exit(1); }
-    console.error(`stitch-shot error: ${e.message}`); process.exit(exitCodeFor(e));
+    console.error(`stitch-shot error: ${e.message}`);
+    if (isSourceChange(e)) console.error(`stitch-shot: ${sourceChangedLine(e)}`);
+    process.exit(exitCodeFor(e));
   });
 }

@@ -27,6 +27,11 @@
 // captures cannot fit (sparse files make the measured per-page size huge), --no-preflight runs anyway.
 // --sample: pickSample (one page per template, then each risk signal in turn, deterministic, reasons), sampleSignals
 // (page JSON + EDS schema), and the run file's _provenance.sample with summary.* untouched.
+// Live snapshot (capture-once): the stub freeze writes live-snapshot.json + baseline.json's snapshot stamp (unless
+// --no-snapshot); with GATE_SNAPSHOT=1 on the frozen origin the content and unit probes get --live-snapshot (no
+// --warmup), start after their page's origin, and probes.json records liveSide; a usable reference with no snapshot is
+// frozen again once; GATE_SNAPSHOT=0 / --live-origin: none. contentArgs / unitArgs / snapshotStale (pure). The other
+// runner sections run with GATE_SNAPSHOT=0 (the schedule and budget they pin predate the snapshot).
 // Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -34,7 +39,9 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HINT, deadlineHint, PASS_FORMAT, localInputs, passKey, recordedPass, repeatGroups, unitsNote, unitsState, rosterOffsets, ROSTER_OFFSETS, BROWSER_BYTES, DISK_RESERVE, PAGE_BYTES_DEFAULT, budgetPeak, captureBytes, pickSample, preflight, prunedMeasurement, sampleSignals } from '../gate-all.mjs';
+import { snapshotStale } from '../gate-all.mjs';
+import * as SNAPSHOT_LIB from '../../../diff/scripts/live-snapshot.mjs';
+import { HINT, SOURCE_CHANGED, sourceChangedIn, deadlineHint, PASS_FORMAT, localInputs, passKey, recordedPass, repeatGroups, unitsNote, unitsState, rosterOffsets, ROSTER_OFFSETS, BROWSER_BYTES, DISK_RESERVE, PAGE_BYTES_DEFAULT, budgetPeak, captureBytes, pickSample, preflight, prunedMeasurement, sampleSignals } from '../gate-all.mjs';
 import { BATCH, CHILD_FLAGS, DELIVERED, HOLD_DEFAULT, HOLD_DEFAULT_WHY, refHold, UNSTABLE, referenceOf, wideFlagged, wideLine, wideWidth, captureRecordOf, clipArgs, contentArgs, limiter, browserBudget, maxBrowsersOf, budgetLine, dropPassedCaptures, droppedPass, fontChecksSkipped, fontFails, fontsNotLoaded, unselected, referenceIgnoreNote, REFERENCE_IGNORES, givenFlags, inheritedOpts, formatSummary, isErrorRow, LEGACY_WAIVES, overrideScope, parseArgs, passThrough, hostOrigin, migratedPathOf, recordedProbes, recordRounds, selectPages, shotFonts, staleCapture, staleReason, holdMismatch, envHold, hintOf, stitchArgs, unitArgs, verdict } from '../gate-all.mjs';
 
 // pixel-compare imports pngjs at module level (a project devDependency, absent in the plugin checkout):
@@ -283,11 +290,12 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
   cpSync(join(HERE, '../../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: the shared contracts
   const stub = (name, body) => writeFileSync(join(replica, name), `#!/usr/bin/env node\n${body}\n`);
   stub('stitch-shot.mjs', `
-    import { writeFileSync } from 'node:fs';
+    import { appendFileSync, writeFileSync } from 'node:fs';
     const url = process.argv[2]; const out = process.argv[3];
     const side = /^https:\\/\\/origin\\.example/.test(url) ? 'ORIGIN' : 'EDS';
+    if (process.env.STUB_ARGS) appendFileSync(process.env.STUB_ARGS, side + ' ' + process.argv.slice(2).join(' ') + '\\n');
     const rc = Number(process.env['STUB_STITCH_RC_' + side] || 0);
-    if (rc) { console.error('stitch-shot error: stub exit ' + rc); process.exit(rc); }
+    if (rc) { console.error('stitch-shot error: stub exit ' + rc); if (rc === 8) console.error('stitch-shot: SOURCE CHANGED: ' + url + ' now https://origin.example/elsewhere'); process.exit(rc); }
     writeFileSync(out, 'png');
     const json = out.replace(/\\.png$/i, '') + '.capture.json';
     const fonts = process.env['STUB_FONTS_NULL_' + side] ? { fontsFailed: null, fontCheck: 'failed: Execution context was destroyed' } : { fontsFailed: (process.env['STUB_FONTS_' + side] || '').split(',').filter(Boolean) };
@@ -305,6 +313,27 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
     return { status: r.status, stdout: r.stdout, stderr: r.stderr, summary: read('summary.json'), origin: read('a/origin.json'), eds: read('a/eds.json'), record: read('a/origin.capture.json'), out };
   };
   try {
+    check('runner: the source changed (origin stitch exit 8) is an error row whose reason is the instrument\'s SOURCE CHANGED line, no crawl shot in its place (exit 2)', () => {
+      mkdirSync(join(root, 'stardust/current/assets/screenshots'), { recursive: true }); writeFileSync(join(root, 'stardust/current/assets/screenshots/a.png'), 'crawl');
+      const r = runAll('moved', [], { STUB_STITCH_RC_ORIGIN: '8' });
+      rmSync(join(root, 'stardust/current/assets/screenshots/a.png'));
+      assert.equal(r.status, 2, r.stderr);
+      assert.deepEqual([r.origin.instrument, r.origin.error], ['none', 'SOURCE CHANGED: https://origin.example/a now https://origin.example/elsewhere']);
+      const row = r.summary.rows[0];
+      assert.deepEqual([row.pass, row.pct, row.error, row.reasons], [false, null, 'SOURCE CHANGED: https://origin.example/a now https://origin.example/elsewhere', ['SOURCE CHANGED: https://origin.example/a now https://origin.example/elsewhere']]);
+      assert.match(readFileSync(join(r.out, 'summary.md'), 'utf8'), /ERROR SOURCE CHANGED: https:\/\/origin\.example\/a now https:\/\/origin\.example\/elsewhere/);
+    });
+    check('runner: a page record redirected from the inventory URL gives the origin stitch --expect-url <its finalUrl>, never the eds stitch', () => {
+      const argsFile = join(root, 'args-expect.txt'); const recFile = join(root, 'stardust/current/pages/a.json');
+      mkdirSync(dirname(recFile), { recursive: true });
+      writeFileSync(recFile, JSON.stringify({ url: 'https://origin.example/a', finalUrl: 'https://origin.example/a-new' }));
+      const r = runAll('expect', [], { STUB_ARGS: argsFile });
+      rmSync(recFile);
+      assert.equal(r.status, 0, r.stderr);
+      const seen = readFileSync(argsFile, 'utf8');
+      assert.match(seen, /^ORIGIN https:\/\/origin\.example\/a .* --expect-url https:\/\/origin\.example\/a-new$/m);
+      assert.doesNotMatch(seen, /^EDS .*--expect-url/m);
+    });
     check('runner: both stitches are asked for their capture record; the metas carry fontsFailed [] and the clean row passes (exit 0)', () => {
       const r = runAll('clean', []);
       assert.equal(r.status, 0, r.stderr);
@@ -491,7 +520,7 @@ console.log(JSON.stringify({ pct, heightDelta: given.heightDelta ?? 0, compared:
   // unstable (exit 2, reference-unstable.json, nothing frozen); else baseline.png + baseline.json in reference.mjs's shape
   // (noiseFloor 2.31, the regions of STUB_REF_MASK, `flags` = the overlay flags and locale of the call) beside the kept
   // captures ref-1.png / ref-2.png. `settings <dir> …` is the real script's (no browser), and is not logged.
-  writeFileSync(join(rep, 'reference.mjs'), `import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'; import { join } from 'node:path';
+  writeFileSync(join(rep, 'reference.mjs'), `import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'; import { join } from 'node:path';
 const [cmd, url, dir, ...rest] = process.argv.slice(2);
 if (cmd === 'settings') { const { spawnSync } = await import('node:child_process'); process.exit(spawnSync(process.execPath, [${JSON.stringify(REAL_REFERENCE)}, ...process.argv.slice(2)], { stdio: 'inherit' }).status ?? 1); }
 const flag = (f) => (rest.includes(f) ? rest[rest.indexOf(f) + 1] : null);
@@ -502,13 +531,21 @@ if (process.env.STUB_TIMES) appendFileSync(process.env.STUB_TIMES, JSON.stringif
 mkdirSync(dir, { recursive: true });
 for (const f of ['ref-1.png', 'ref-2.png', 'ref-diff-1-2.png', 'ref-1.capture.json']) writeFileSync(join(dir, f), 'x');
 if (url === process.env.STUB_REF_FAIL) { console.log('reference: not frozen — the capture met a bot challenge (stitch-shot exit 3)'); process.exit(3); }
+if (url === process.env.STUB_REF_MOVED) { console.log('reference: not frozen — SOURCE CHANGED: ' + url + ' now https://origin.example/elsewhere'); process.exit(8); }
 const hold = rest.includes('--hold-min') ? Number(flag('--hold-min')) : null; // the timer hold, as reference.mjs records it
 const hint = process.env.STUB_REF_HINT && !hold ? process.env.STUB_REF_HINT : null; // reference.mjs's hint: only without the hold, before its verdict line
 if (hint) console.log('hint: ' + hint);
 if (url === process.env.STUB_REF_UNSTABLE) { writeFileSync(join(dir, 'reference-unstable.json'), JSON.stringify(hint ? { hint } : {})); console.log('reference: UNSTABLE — heights 5000 vs 5640 after priming; not frozen'); process.exit(2); }
 const maskArg = process.env.STUB_REF_MASK || ''; const variable = maskArg.split(',').filter(Boolean).map((m) => ({ y: Number(m.split(':')[0]), h: Number(m.split(':')[1]), pct: 9 }));
 writeFileSync(join(dir, 'baseline.png'), 'frozen');
-writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-11-01T09:00:00.000Z', url, width: Number(rest[rest.indexOf('--width') + 1]), vh: 900, height: 5000, settle: true, chunks: 6, fontsFailed: [], fixedLayers: { capture: 'once', count: 0 }, ...(hold ? { timers: { hold, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] } } : {}), primed: true, noiseFloor: 2.31, variable, maskArg, stable: true, reason: null, ...(hint ? { hint } : {}), flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale'), vh: null, headed: rest.includes('--headed'), ...(hold ? { holdTimers: hold } : {}) } }));
+// the live snapshot of the load that became baseline.png (live-snapshot.mjs's shape, as far as its staleness rule reads it), unless --no-snapshot
+// reference.mjs's reuse: a usable baseline whose snapshot stamp and file are there is reused (no capture) — it knows no
+// age limit, so a caller that wants a new load must move the old pair aside (STUB_SNAP_AT: the new load's capture time)
+if (!rest.includes('--force') && !rest.includes('--no-snapshot') && existsSync(join(dir, 'live-snapshot.json')) && existsSync(join(dir, 'baseline.png')) && (() => { try { return JSON.parse(readFileSync(join(dir, 'baseline.json'), 'utf8')).snapshot; } catch { return null; } })()) { console.log('reference: reused'); process.exit(0); }
+const snapAt = process.env.STUB_SNAP_AT || '2026-11-01T09:00:00.000Z'; const snapHash = 'sha256:stub-' + encodeURIComponent(url);
+const snapshot = rest.includes('--no-snapshot') ? null : { file: 'live-snapshot.json', capturedAt: snapAt, contentHash: snapHash };
+if (snapshot) writeFileSync(join(dir, 'live-snapshot.json'), JSON.stringify({ schema: 1, url, width: Number(rest[rest.indexOf('--width') + 1]), capturedAt: snapAt, contentHash: snapHash, flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale') }, spec: {}, elements: { rows: [] }, nodes: {}, probes: {}, dom: ['html', null, -1] }));
+writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ ...(snapshot ? { snapshot } : {}), writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-11-01T09:00:00.000Z', url, width: Number(rest[rest.indexOf('--width') + 1]), vh: 900, height: 5000, settle: true, chunks: 6, fontsFailed: [], fixedLayers: { capture: 'once', count: 0 }, ...(hold ? { timers: { hold, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] } } : {}), primed: true, noiseFloor: 2.31, variable, maskArg, stable: true, reason: null, ...(hint ? { hint } : {}), flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale'), vh: null, headed: rest.includes('--headed'), ...(hold ? { holdTimers: hold } : {}) } }));
 console.log('reference: frozen, primed');\n`);
   // Stub probes (probes: true; units: true adds unit-geometry and a family for every page): each logs its argv
   // (STUB_ARGV), then exits STUB_<CONTENT|CLIP|UNITS>_RC without a result ("kill" = killed mid-run, what a timeout
@@ -548,7 +585,7 @@ else { const counts = { total: 0, textClipped: 0, textHidden: 0, controlHidden: 
   const log = join(root, 'stitch.log');
   const argvLog = join(root, 'argv.log'); const pxLog = join(root, 'px-argv.log');
   const timesLog = join(root, 'times.log');
-  const gateAll = (args = [], env = {}) => { writeFileSync(log, ''); writeFileSync(argvLog, ''); writeFileSync(pxLog, ''); writeFileSync(timesLog, ''); return spawnSync(process.execPath, [join(rep, 'gate-all.mjs'), ...(probes ? [] : ['--no-probes']), ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GATE_REFERENCE: 'live', STUB_LOG: log, STUB_ARGV: argvLog, STUB_PX_ARGV: pxLog, STUB_TIMES: timesLog, ...env } }); };
+  const gateAll = (args = [], env = {}) => { writeFileSync(log, ''); writeFileSync(argvLog, ''); writeFileSync(pxLog, ''); writeFileSync(timesLog, ''); return spawnSync(process.execPath, [join(rep, 'gate-all.mjs'), ...(probes ? [] : ['--no-probes']), ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GATE_REFERENCE: 'live', GATE_SNAPSHOT: '0', STUB_LOG: log, STUB_ARGV: argvLog, STUB_PX_ARGV: pxLog, STUB_TIMES: timesLog, ...env } }); };
   return {
     root, out, gateAll,
     times: () => readFileSync(timesLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)),
@@ -759,6 +796,14 @@ check('CHILD_FLAGS is what each child\'s own parseArgs accepts — a flag listed
 });
 
 // ---- verdict integrity: a probe error is an error row -------------------------------------------------------------------
+check('sourceChangedIn / verdict: the instrument\'s last SOURCE CHANGED line is the error row\'s reason as it stands, never "pixel error: …"', () => {
+  assert.equal(sourceChangedIn('stitch-shot error: x\nstitch-shot: SOURCE CHANGED: https://origin.example/a now HTTP 404\n'), 'SOURCE CHANGED: https://origin.example/a now HTTP 404');
+  assert.equal(sourceChangedIn('reference: not frozen — SOURCE CHANGED: https://origin.example/a now https://origin.example/b'), 'SOURCE CHANGED: https://origin.example/a now https://origin.example/b');
+  assert.equal(sourceChangedIn('stitch-shot error: HTTP 500 at https://origin.example/a'), null); assert.equal(sourceChangedIn(undefined), null);
+  assert.ok(SOURCE_CHANGED.test('SOURCE CHANGED: https://origin.example/a now HTTP 410'));
+  assert.deepEqual(verdict({ pixel: { error: 'SOURCE CHANGED: https://origin.example/a now HTTP 410' } }).reasons, ['SOURCE CHANGED: https://origin.example/a now HTTP 410']);
+  assert.deepEqual(verdict({ pixel: { error: 'stitch exit 1' } }).reasons, ['pixel error: stitch exit 1']);
+});
 check('verdict: a unit selector error is named in the reason, with the selector and what to fix — "off 0 hidden 0 missing 0" alone said nothing', () => {
   const ok = { pixel: px(1.5, 0), clip: clip(0), content: content(0, 0) };
   const v = verdict({ ...ok, units: { verdict: { off: 0, hidden: 0, missing: 0, errors: 1 }, required: true, errors: ['.cards > li=.cards > div — no visible unit on the served side (3 / 0 DOM matches)'] } });
@@ -1532,6 +1577,12 @@ check('reference: an UNSTABLE reference is an error row — reason reference-uns
     r = gateAll(['--recapture-origin'], { ...REF, STUB_REF_FAIL: 'https://origin.example/good' });
     assert.deepEqual([r.status, rows().good.pass, existsSync(join(out, 'good/baseline.png')), existsSync(join(out, 'good/baseline.png.prev'))], [0, true, true, false], 'a re-freeze that ends without an answer (a challenge) keeps the previous reference and gates against it');
     assert.match(r.stdout + r.stderr, /re-freeze exit 3 .* the previous frozen reference is kept/);
+    r = gateAll(['--recapture-origin'], { ...REF, STUB_REF_MOVED: 'https://origin.example/good' });
+    assert.deepEqual([r.status, rows().good.error, existsSync(join(out, 'good/baseline.png')), existsSync(join(out, 'good/baseline.png.prev'))], [2, 'SOURCE CHANGED: https://origin.example/good now https://origin.example/elsewhere', false, true], 'a re-freeze that finds the source changed leaves the previous reference set aside, never back in place');
+    r = gateAll([], { ...REF, STUB_REF_MOVED: 'https://origin.example/good' });
+    assert.deepEqual([r.status, rows().good.error, shots().filter((x) => x === 'freeze https://origin.example/good').length], [2, 'SOURCE CHANGED: https://origin.example/good now https://origin.example/elsewhere', 1], 'the next run freezes again and says so again: it never gates against the set-aside reference');
+    r = gateAll([], { ...REF });
+    assert.equal(rows().good.pass, true, 'the source is back: frozen again');
     r = gateAll(['--recapture-origin'], { ...REF, STUB_REF_UNSTABLE: 'https://origin.example/good' });
     assert.equal(r.status, 2);
     assert.deepEqual([rows().good.pct, totals().error, existsSync(join(out, 'good/baseline.png'))], [null, 1, false], 'a re-freeze that finds the page unstable leaves an error row and no reference');
@@ -2283,5 +2334,124 @@ check('the unit check (gate-evidence --unit) counts a pass only while gate-all w
     assert.match(readFileSync(join(out, 'good/pixel.json'), 'utf8'), /"capturesDropped"/);
   } finally { done(); }
 });
+// ---- live snapshot (capture-once) --------------------------------------------------------------------------------------
+check('snapshot (pure): contentArgs / unitArgs with a snapshot add --live-snapshot <f> and drop --warmup; without one they are unchanged', () => {
+  const o = { width: 1440, locale: 'en-US', unitTol: 4, warmup: 'https://origin.example/' };
+  const units = [{ origin: '.a', eds: '.b', n: 2 }];
+  const c0 = contentArgs('c', 'https://origin.example/a', 'https://eds.example/a', 'content.json', o, { main: 'main' });
+  const c1 = contentArgs('c', 'https://origin.example/a', 'https://eds.example/a', 'content.json', o, { main: 'main' }, 'g/live-snapshot.json');
+  assert.deepEqual([c0.includes('--warmup'), c0.includes('--live-snapshot')], [true, false]);
+  assert.deepEqual([c1.includes('--warmup'), c1[c1.indexOf('--live-snapshot') + 1]], [false, 'g/live-snapshot.json']);
+  assert.deepEqual(c1.filter((x) => x !== '--live-snapshot' && x !== 'g/live-snapshot.json'), c0.filter((x, i) => x !== '--warmup' && c0[i - 1] !== '--warmup'), 'nothing else changes');
+  const u0 = unitArgs('u', 'https://origin.example/a', 'https://eds.example/a', 'units.json', 'a', units, o);
+  const u1 = unitArgs('u', 'https://origin.example/a', 'https://eds.example/a', 'units.json', 'a', units, o, 'g/live-snapshot.json');
+  assert.deepEqual([u0.includes('--warmup'), u0.includes('--live-snapshot'), u1.includes('--warmup'), u1[u1.indexOf('--live-snapshot') + 1]], [true, false, false, 'g/live-snapshot.json']);
+  assert.deepEqual(u1.slice(u1.indexOf('--unit-pair')), ['--unit-pair', '.a', '.b']);
+});
+check('snapshot (pure): snapshotStale — null for a fresh pair; a reason for a missing snapshot, a stamp of another load, another URL or width', () => {
+  const d = realpathSync(mkdtempSync(join(tmpdir(), 'gate-all-snap-')));
+  try {
+    const url = 'https://origin.example/a'; const at = '2026-11-01T09:00:00.000Z'; const h = 'sha256:x';
+    const snap = { schema: 1, url, width: 1440, capturedAt: at, contentHash: h, flags: {}, spec: {}, elements: { rows: [] }, probes: {}, dom: ['html', null, -1] };
+    writeFileSync(join(d, 'baseline.json'), JSON.stringify({ url, width: 1440, snapshot: { file: 'live-snapshot.json', capturedAt: at, contentHash: h } }));
+    assert.match(String(snapshotStale(SNAPSHOT_LIB, d, url, 1440)), /missing/, 'no live-snapshot.json');
+    writeFileSync(join(d, 'live-snapshot.json'), JSON.stringify(snap));
+    assert.equal(snapshotStale(SNAPSHOT_LIB, d, url, 1440), null);
+    assert.match(String(snapshotStale(SNAPSHOT_LIB, d, url, 360)), /1440px, not 360px/);
+    assert.match(String(snapshotStale(SNAPSHOT_LIB, d, 'https://origin.example/b', 1440)), /frozen from/);
+    writeFileSync(join(d, 'live-snapshot.json'), JSON.stringify({ ...snap, contentHash: 'sha256:other' }));
+    assert.match(String(snapshotStale(SNAPSHOT_LIB, d, url, 1440)), /not the frozen reference's load/);
+    writeFileSync(join(d, 'live-snapshot.json'), JSON.stringify(snap)); writeFileSync(join(d, 'baseline.json'), JSON.stringify({ url, width: 1440 }));
+    assert.match(String(snapshotStale(SNAPSHOT_LIB, d, url, 1440)), /records no snapshot/, 'a baseline frozen before snapshots');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+const SNAP_ON = { ...REF, GATE_SNAPSHOT: '1' };
+const argvOf = (spawned, kind, slug) => spawned.filter((a) => a[0] === kind && a.includes(`https://origin.example/${slug}`));
+check('snapshot: the content and unit probes read the frozen reference\'s live snapshot (--live-snapshot <ref dir>/live-snapshot.json, no --warmup), start after their page\'s origin is frozen, and probes.json records liveSide', () => {
+  const { root, out, gateAll, spawned, times, done } = sandbox(['a', 'b'], { probes: true, units: true });
+  try {
+    const r = gateAll(['--warmup', 'https://origin.example/'], { ...SNAP_ON, STUB_SHOT_MS: '300' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const sp = spawned();
+    for (const slug of ['a', 'b']) {
+      const ref = argvOf(sp, 'reference', slug);
+      assert.equal(ref.length, 1, 'one freeze'); assert.ok(!ref[0].includes('--no-snapshot'), 'the freeze takes the snapshot');
+      const snapFile = join('stardust/replica/gates/all-1440', slug, 'live-snapshot.json');
+      assert.ok(existsSync(join(root, snapFile)), snapFile);
+      for (const kind of ['content-presence', 'unit-geometry']) {
+        const a = argvOf(sp, kind, slug);
+        assert.equal(a.length, 1, `${kind} ${slug}`);
+        assert.equal(a[0][a[0].indexOf('--live-snapshot') + 1], snapFile, `${kind} ${slug} reads the snapshot`);
+        assert.ok(!a[0].includes('--warmup'), `${kind} ${slug}: no warm-up visit with a snapshot`);
+      }
+      const t = times(); const refEnd = t.find((x) => x.kind === 'reference' && x.slug === slug).t1;
+      for (const kind of ['content-presence', 'unit-geometry']) assert.ok(t.find((x) => x.kind === kind && x.slug === slug).t0 >= refEnd, `${kind} ${slug} starts after the freeze ends`);
+      const pj = JSON.parse(readFileSync(join(out, slug, 'probes.json'), 'utf8'));
+      assert.deepEqual(pj.liveSide, { source: 'snapshot', file: snapFile, capturedAt: '2026-11-01T09:00:00.000Z' });
+    }
+  } finally { done(); }
+});
+check('snapshot: a usable frozen reference with no snapshot (frozen before snapshots) is frozen again once, said in one log line, and the next run reuses it', () => {
+  const { root, gateAll, shots, spawned, done } = sandbox(['arch'], { probes: true });
+  try {
+    const gdir = join(root, 'stardust/replica/gates/arch-1440'); mkdirSync(gdir, { recursive: true });
+    writeFileSync(join(gdir, 'baseline.png'), 'archetype-reference'); writeFileSync(join(gdir, 'baseline.json'), JSON.stringify(BASELINE('https://origin.example/arch')));
+    let r = gateAll([], SNAP_ON);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(shots().includes('freeze https://origin.example/arch'), shots().join('|'));
+    assert.match(r.stdout, /origin arch: reference: re-frozen — the live snapshot was stale: missing$/m);
+    assert.equal(argvOf(spawned(), 'reference', 'arch')[0][3], 'stardust/replica/gates/arch-1440', 'frozen again where it lives');
+    assert.ok(existsSync(join(gdir, 'live-snapshot.json')));
+    assert.equal(argvOf(spawned(), 'content-presence', 'arch')[0].includes('stardust/replica/gates/arch-1440/live-snapshot.json'), true);
+    r = gateAll([], SNAP_ON);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(!shots().some((x) => x.startsWith('freeze')), `no freeze on the next run: ${shots().join('|')}`);
+    assert.doesNotMatch(r.stdout, /re-frozen/);
+  } finally { done(); }
+});
+check('snapshot expiry (GATE_SNAPSHOT_MAX_AGE): an expired pair is set aside and captured again — capture time advances, the probes keep --live-snapshot; a freeze that gives no answer puts the old pair back', () => {
+  const { root, gateAll, shots, spawned, done } = sandbox(['arch'], { probes: true });
+  try {
+    const gdir = join(root, 'stardust/replica/gates/arch-1440'); mkdirSync(gdir, { recursive: true });
+    writeFileSync(join(gdir, 'baseline.png'), 'archetype-reference'); writeFileSync(join(gdir, 'baseline.json'), JSON.stringify(BASELINE('https://origin.example/arch')));
+    let r = gateAll([], SNAP_ON); // frozen again with a snapshot, captured 2026-11-01
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const at = () => JSON.parse(readFileSync(join(gdir, 'baseline.json'), 'utf8')).snapshot.capturedAt;
+    assert.equal(at(), '2026-11-01T09:00:00.000Z');
+    r = gateAll([], { ...SNAP_ON, GATE_SNAPSHOT_MAX_AGE: '1', STUB_REF_FAIL: 'https://origin.example/arch' });
+    assert.match(r.stdout, /previous frozen reference is kept/, 'a freeze with no answer keeps the old pair');
+    assert.equal(at(), '2026-11-01T09:00:00.000Z'); assert.ok(existsSync(join(gdir, 'baseline.png')) && !existsSync(join(gdir, 'baseline.png.prev')));
+    const now = new Date().toISOString();
+    r = gateAll([], { ...SNAP_ON, GATE_SNAPSHOT_MAX_AGE: '1', STUB_SNAP_AT: now });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(shots().includes('freeze https://origin.example/arch'), shots().join('|'));
+    assert.match(r.stdout, /origin arch: reference: re-frozen — the live snapshot was stale: [\d.]+ h old \(limit 1 h\)$/m);
+    assert.equal(at(), now, 'the capture time advanced: a new load, not the reused pair');
+    const a = argvOf(spawned(), 'content-presence', 'arch')[0];
+    assert.equal(a[a.indexOf('--live-snapshot') + 1], 'stardust/replica/gates/arch-1440/live-snapshot.json', 'the probe reads the new snapshot');
+    assert.doesNotMatch(r.stdout, /origin side is navigated/);
+    r = gateAll([], { ...SNAP_ON, GATE_SNAPSHOT_MAX_AGE: '1' });
+    assert.ok(!shots().some((x) => x.startsWith('freeze')), `fresh within the limit: ${shots().join('|')}`);
+  } finally { done(); }
+});
+check('snapshot off: GATE_SNAPSHOT=0 freezes with --no-snapshot and the probes navigate (no --live-snapshot, --warmup kept, no liveSide); --live-origin / GATE_REFERENCE=live takes no snapshot either', () => {
+  const off = sandbox(['a'], { probes: true, units: true }); const live = sandbox(['a'], { probes: true, units: true });
+  try {
+    let r = off.gateAll(['--warmup', 'https://origin.example/'], { ...REF, GATE_SNAPSHOT: '0' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    let sp = off.spawned();
+    assert.ok(argvOf(sp, 'reference', 'a')[0].includes('--no-snapshot'));
+    for (const kind of ['content-presence', 'unit-geometry']) { const a = argvOf(sp, kind, 'a')[0]; assert.ok(!a.includes('--live-snapshot') && a.includes('--warmup'), `${kind}: ${a.join(' ')}`); }
+    assert.ok(!existsSync(join(off.root, 'stardust/replica/gates/all-1440/a/live-snapshot.json')));
+    assert.equal('liveSide' in JSON.parse(readFileSync(join(off.out, 'a', 'probes.json'), 'utf8')), false);
+    r = live.gateAll([], { GATE_SNAPSHOT: '1' }); // the helper's default GATE_REFERENCE=live
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    sp = live.spawned();
+    assert.equal(argvOf(sp, 'reference', 'a').length, 0, 'no freeze on a live origin');
+    for (const kind of ['content-presence', 'unit-geometry']) assert.ok(!argvOf(sp, kind, 'a')[0].includes('--live-snapshot'), kind);
+    assert.equal('liveSide' in JSON.parse(readFileSync(join(live.out, 'a', 'probes.json'), 'utf8')), false);
+  } finally { off.done(); live.done(); }
+});
+
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.7.1](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.7.0...plugin/aem-edge-delivery-services/v1.7.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.27.0 ([#953](https://github.com/adobe/skills/issues/953)) ([ed17c99](https://github.com/adobe/skills/commit/ed17c99bc52c0e35c3c80611a19056c836cd3e2c))
+
+# [1.7.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.6.0...plugin/aem-edge-delivery-services/v1.7.0) (2026-12-09)
+
+
+### Features
+
+* **aem-edge-delivery-services:** create-site seeds content through the hosted DA MCP when connected ([#906](https://github.com/adobe/skills/issues/906)) ([bd657be](https://github.com/adobe/skills/commit/bd657be380945029d7f19dc35077ec0d0a4bf287))
+
+# [1.6.0](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.3...plugin/aem-edge-delivery-services/v1.6.0) (2026-12-09)
+
+
+### Features
+
+* **aem-edge-delivery-services:** da-content routes Source Bus calls through the hosted DA MCP when connected ([#907](https://github.com/adobe/skills/issues/907)) ([ab25bf0](https://github.com/adobe/skills/commit/ab25bf0cc149c22647d2c294586b7b39b40c2024))
+
 ## [1.5.3](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.5.2...plugin/aem-edge-delivery-services/v1.5.3) (2026-12-09)
 
 

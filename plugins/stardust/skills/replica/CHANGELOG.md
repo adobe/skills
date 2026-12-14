@@ -1,3 +1,24 @@
+## [1.15.1](https://github.com/adobe/skills/compare/replica-v1.15.0...replica-v1.15.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate stops when the source page moved or is gone ([#879](https://github.com/adobe/skills/issues/879)) ([e777738](https://github.com/adobe/skills/commit/e777738cbbea9564287dc43567e3c018fe4ac514)), closes [#873](https://github.com/adobe/skills/issues/873)
+
+# [1.15.0](https://github.com/adobe/skills/compare/replica-v1.14.1...replica-v1.15.0) (2026-12-13)
+
+
+### Features
+
+* **stardust:** the replica gate loads the live page once, at the freeze, and every probe reads that load ([#957](https://github.com/adobe/skills/issues/957)) ([b4c0484](https://github.com/adobe/skills/commit/b4c0484e9b0bdcea43eb396d0ba1cc3f08a2e1ed))
+
+## [1.14.1](https://github.com/adobe/skills/compare/replica-v1.14.0...replica-v1.14.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **stardust:** keep a pinned scroll stage in the stitched reference ([#949](https://github.com/adobe/skills/issues/949)) ([acb2fa7](https://github.com/adobe/skills/commit/acb2fa7e5da35db1d5309aef8f92014096f36bc6))
+
 # [1.14.0](https://github.com/adobe/skills/compare/replica-v1.13.0...replica-v1.14.0) (2026-12-02)
 
 

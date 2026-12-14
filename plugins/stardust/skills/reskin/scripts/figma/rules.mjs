@@ -11,7 +11,10 @@
 //   { absent: "<why>" }  the value is not asserted (wins over an ancestor's object)
 // Roles apply shallow first, so "buttons.primary.padding" overrides "buttons.primary"'s padding.
 // Each of the 13 default-probe paths must end up a string or be marked absent with a why; the 7
-// RECOMMENDED_PATHS are optional (curate notes the ones left unmapped).
+// RECOMMENDED_PATHS are optional (curate notes the ones left unmapped). A kit that names its
+// heading text styles ("H2", "Heading 3", "Desktop/H2", "Mobile/H2") binds type.h2–h4 to the
+// desktop style and type.mobile.h2–h4 (type.mobile.display too, when type.display maps the desktop
+// H1) to the mobile one; a curation or { absent } on the path still wins.
 // normalizations[] apply to typography and component values as they are resolved:
 //   lineHeightUnitless (lineHeightPx / fontSize), letterSpacingEm (px / fontSize): params.paths
 //   optionally scopes them to role paths and their children; weightMap / familyEquivalence:
@@ -35,6 +38,23 @@ const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
 const nonEmpty = (s) => typeof s === 'string' && s.trim().length > 0;
 const depth = (path) => path.split('.').length;
 const under = (path, prefixes) => !prefixes || prefixes.some((p) => path === p || path.startsWith(`${p}.`));
+const HEADING_STYLE = /(?:^|[\s/_-])(?:h|heading)\s*-?\s*([1-6])(?=$|[\s/_-])/i;
+const MOBILE_STYLE = /mobile|\bmob\b|\b(?:xs|sm)\b/i;
+const TABLET_STYLE = /tablet|\bmd\b/i;
+
+// The kit's named heading styles, "d2" / "m2" → [{ key, style }]; tablet styles are not bound.
+function headingStyles(typography) {
+  const named = new Map();
+  for (const [key, rec] of Object.entries(typography || {})) {
+    for (const style of rec.styles || []) {
+      const m = HEADING_STYLE.exec(style);
+      if (!m || TABLET_STYLE.test(style)) continue;
+      const id = `${MOBILE_STYLE.test(style) ? 'm' : 'd'}${m[1]}`;
+      named.set(id, [...(named.get(id) || []), { key, style }]);
+    }
+  }
+  return named;
+}
 
 export function parseNormalizations(list, problems) {
   const norm = { lineHeightUnitless: [], letterSpacingEm: [], weightMap: [], familyEquivalence: [], fontSmoothing: [] };
@@ -129,6 +149,7 @@ export function resolveRules(rules, { foundation, moduleCandidates, screenshotIn
   const assignments = [];
   const absent = [];
   const nullFields = new Map();
+  const sourceOf = new Map();
   Object.entries(roles)
     .map(([path, role], order) => ({ path, role, order }))
     .sort((a, b) => depth(a.path) - depth(b.path) || a.order - b.order)
@@ -145,6 +166,7 @@ export function resolveRules(rules, { foundation, moduleCandidates, screenshotIn
       const [file, key, extra] = src.split('/');
       const record = FOUNDATION_FILES.includes(file) && extra === undefined ? foundation?.[file]?.[key] : undefined;
       if (!record) { problems.push(`roles["${path}"]: from "${src}" does not resolve to a foundation record`); return; }
+      sourceOf.set(path, src);
       const { value, by } = normalized(file, record, path, norm);
       const last = path.split('.').at(-1);
       // An explicit field must fit an object record; implied fields apply only to object records.
@@ -218,6 +240,17 @@ export function resolveRules(rules, { foundation, moduleCandidates, screenshotIn
     } else problems.push(`${label}: status must be include or excluded`);
     modules.push({ ...m, slug: w.slug, ...(w.hollow ? { hollow: true } : {}) });
   });
+
+  const named = headingStyles(foundation?.typography);
+  const bound = [['d2', 'type.h2'], ['d3', 'type.h3'], ['d4', 'type.h4'], ['m2', 'type.mobile.h2'], ['m3', 'type.mobile.h3'], ['m4', 'type.mobile.h4']];
+  if ((named.get('d1') || []).some((n) => sourceOf.get('type.display') === `typography/${n.key}`)) bound.push(['m1', 'type.mobile.display']);
+  for (const [id, path] of bound) {
+    const styles = named.get(id);
+    if (!styles || absent.some((a) => a.path === path) || curations.some((c) => c.path === path || c.path.startsWith(`${path}.`))) continue;
+    const from = sourceOf.get(path);
+    if (styles.some((n) => from === `typography/${n.key}`)) continue;
+    problems.push(`roles["${path}"]: the kit names text style "${styles[0].style}" (typography/${styles[0].key})${from ? `, not ${from}` : ''}; map it, curate the path with its proving rule, or mark it absent with a why`);
+  }
 
   // Probe coverage over the resolved tree.
   const tree = {};

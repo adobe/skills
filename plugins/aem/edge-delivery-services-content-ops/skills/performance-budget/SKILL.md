@@ -3,7 +3,7 @@ name: performance-budget
 description: Measure what an AEM Edge Delivery Services page requests before its Largest Contentful Paint element is ready, and compare it with the 100 KB budget. Produces a byte table per request from a Lighthouse run, names the requests that are in the wrong loading phase (eager, lazy, delayed), and sets up a GitHub Action that fails a pull request over the budget. Use when the user asks for a performance budget, a byte breakdown of the critical path, what is using up the LCP budget, or a budget check in CI. To diagnose LCP, CLS or INP in general, use cwv-optimizer.
 license: Apache-2.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
 ---
 
 # Performance Budget for AEM Edge Delivery Services
@@ -24,7 +24,7 @@ It covers the bytes before LCP only. For CLS, INP, or a slow page without a byte
 Run Lighthouse (it tests a throttled mobile device by default) and list what was requested before the LCP element was ready. `scripts/bytes-before-lcp.jq` is in this skill's directory.
 
 ```bash
-npx --yes lighthouse@13.6.0 "https://<branch>--<repo>--<owner>.aem.live<path>" \
+npx --yes lighthouse@13.7.0 "https://<branch>--<repo>--<owner>.aem.live<path>" \
   --only-categories=performance --output=json --output-path=lh.json --quiet \
   --chrome-flags="--headless=new"
 jq -r -f scripts/bytes-before-lcp.jq lh.json

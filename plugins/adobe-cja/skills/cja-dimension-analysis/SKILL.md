@@ -12,7 +12,7 @@ description: >
 license: Apache-2.0
 metadata:
   author: Adobe
-  version: "1.0.2"
+  version: "1.0.3"
 ---
 # CJA Dimension Analysis
 

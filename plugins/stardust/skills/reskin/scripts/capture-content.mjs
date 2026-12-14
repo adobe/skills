@@ -374,6 +374,31 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     return () => undo.reverse().forEach((f) => f());
   };
 
+  // The body copy size: the font size that sets the most visible paragraph text in the scopes.
+  let bodySize;
+  const bodyPx = () => {
+    if (bodySize !== undefined) return bodySize;
+    // The mode over every visible text run, weighted by length: body copy set in li, td or a bare div counts as
+    // much as body copy in a p. Headings are display type, not body.
+    const weight = new Map(); const shownEl = new Map();
+    for (const root of scopes) {
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+        const el = t.parentElement; const len = norm(t.data).length;
+        if (!len || !el || el.closest('h1,h2,h3,h4,h5,h6,[role="heading"],script,style,noscript,template')) continue;
+        if (!shownEl.has(el)) shownEl.set(el, isVisible(el));
+        if (shownEl.get(el)) { const px = parseFloat(getComputedStyle(el).fontSize); weight.set(px, (weight.get(px) || 0) + len); }
+      }
+    }
+    bodySize = [...weight].sort((a, b) => b[1] - a[1])[0]?.[0] || 0;
+    return bodySize;
+  };
+
+  // In-page link targets (a[href="#id"] anywhere on the page): each id goes to the first stream node at or after
+  // its element, once, so the rendered page keeps the target (content-model.md § The ordered stream, anchor).
+  const linkedIds = new Set([...document.querySelectorAll('a[href^="#"]')].map((a) => { try { return decodeURIComponent(a.getAttribute('href').slice(1)); } catch { return ''; } }).filter(Boolean));
+  const anchored = new Set();
+
   const sections = sectionEls.map((sec, i) => {
     const accordion = accordionOf(sec);
     const closeAccordion = accordion ? openAccordion(accordion) : () => {};
@@ -454,7 +479,39 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     const withClamp = (n, c) => (c ? Object.assign(n, { lineClamp: c.lines, clampGroup: c.group }) : n);
     const nodeEl = new WeakMap(); // stream node → its element (a text node → its parent), for behaviourOf
     const listIds = new Map();
-    function nodeFor(el, inherited = null) {
+    const tableIds = new Map();
+    const MARKS = { B: 'strong', STRONG: 'strong', I: 'em', EM: 'em', SUP: 'sup', SUB: 'sub' };
+    // A cell's column in the table's grid: cellIndex counts cells, so a colspan or a rowspan from a row above shifts it.
+    const grids = new Map();
+    const gridCol = (table, cell) => {
+      if (!grids.has(table)) {
+        const at = new Map(); const taken = [];
+        [...table.rows].forEach((tr, r) => {
+          let c = 0;
+          for (const td of tr.cells) {
+            while (taken[r]?.has(c)) c++;
+            at.set(td, c);
+            const cs = Math.max(1, parseInt(td.getAttribute('colspan'), 10) || 1); const rs = Math.max(1, parseInt(td.getAttribute('rowspan'), 10) || 1);
+            for (let dr = 0; dr < rs; dr++) for (let dc = 0; dc < cs; dc++) (taken[r + dr] ||= new Set()).add(c + dc);
+            c += cs;
+          }
+        });
+        grids.set(table, at);
+      }
+      return grids.get(table).get(cell) ?? cell.cellIndex;
+    };
+    const cellOf = (el) => {
+      if (el.tagName !== 'TD' && el.tagName !== 'TH') return null;
+      const table = el.closest('table');
+      if (!table || /^(presentation|none)$/.test(table.getAttribute('role') || '')) return null;
+      if (!tableIds.has(table)) tableIds.set(table, tableIds.size);
+      const tw = table.getBoundingClientRect().width;
+      const w = tw ? Math.round((el.getBoundingClientRect().width / tw) * 100) : 0;
+      const span = (a) => Math.max(1, parseInt(el.getAttribute(a), 10) || 1);
+      const colspan = span('colspan'); const rowspan = span('rowspan');
+      return { table: tableIds.get(table), row: el.parentElement.rowIndex, col: gridCol(table, el), ...(colspan > 1 ? { colspan } : {}), ...(rowspan > 1 ? { rowspan } : {}), ...(el.tagName === 'TH' || el.closest('thead') ? { header: true } : {}), ...(w ? { w } : {}) };
+    };
+    function nodeFor(el, inherited = null, marks = []) {
       const kind = kindOf(el);
       if (kind === 'image') {
         if (!imgVisible(el)) return null;
@@ -472,6 +529,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       const n = { kind, text: norm(el.innerText), display: getComputedStyle(el).display };
       withClamp(n, clampOf(el) || inherited);
       if (kind === 'heading') n.level = el.tagName.toLowerCase();
+      // Small print (references, abbreviations, footnotes): a paragraph or list item set clearly below the body copy.
+      if ((kind === 'paragraph' || kind === 'listItem') && bodyPx() && parseFloat(getComputedStyle(el).fontSize) < bodyPx() * 0.9) n.small = true;
       // A list item names its list and that list's vertical box: a header with a utility list above the logo
       // row keeps it as its own tier (render.md § Header tiers).
       if (kind === 'listItem' && el.parentElement && /^(UL|OL)$/.test(el.parentElement.tagName)) {
@@ -491,17 +550,26 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
           || (cs.borderStyle !== 'none' && px(cs.borderTopWidth) > 0 && px(cs.borderLeftWidth) > 0);
         if (painted && px(cs.paddingLeft) >= 8 && px(cs.paddingRight) >= 8 && px(cs.paddingTop) >= 4) n.buttonLike = true;
       }
-      const children = streamOf(el);
+      const children = streamOf(el, null, marks);
       // Pure-text leaves need no children; keep them only when they add
-      // structure (nested cta/heading/image, interleaved text runs).
-      if (!(children.length === 1 && children[0].kind === 'text' && children[0].text === n.text)
-          && children.length) n.children = children;
+      // structure (nested cta/heading/image, interleaved text runs) or a
+      // paragraph's or list item's marks (a paragraph that is all bold).
+      const lone = children.length === 1 && children[0].kind === 'text' && children[0].text === n.text
+        && !(children[0].marks && (kind === 'paragraph' || kind === 'listItem'));
+      if (!lone && children.length) n.children = children;
       if (!n.text && !(n.children && n.children.length)) return null;
       return n;
     }
-    function streamOf(rootEl, rootClamp = null) {
-      const out = [];
-      (function walk(el, clamp) {
+    // A node after a <br> carries br; a text run inside <b>/<strong>, <i>/<em>, <sup> or <sub> names its
+    // marks; a node in a <td>/<th> names its cell (content-model.md § The ordered stream).
+    function streamOf(rootEl, rootClamp = null, rootMarks = []) {
+      const out = []; let br = false;
+      const push = (n, el, cell) => {
+        if (br) { n.br = true; br = false; }
+        if (cell) n.cell = cell;
+        out.push(n); nodeEl.set(n, el);
+      };
+      (function walk(el, clamp, marks, cell) {
         for (const node of el.childNodes) {
           if (node.nodeType === Node.TEXT_NODE) {
             let t = norm(node.textContent);
@@ -529,22 +597,90 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
                 parentClass: (typeof el.className === 'string' ? el.className : '').slice(0, 60),
                 // An icon button's label sits in a nested span (often sr-only): the node is still the button.
                 ...(el.tagName !== 'BUTTON' && el.closest('button') ? { inButton: true } : {}),
+                ...(marks.length ? { marks } : {}),
               }, clamp);
-              out.push(tn); nodeEl.set(tn, el);
+              push(tn, el, cell);
             }
             continue;
           }
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
           if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(node.tagName)) continue;
+          if (node.tagName === 'BR') { if (out.length) br = true; continue; }
           if (kindOf(node)) {
-            const n = nodeFor(node, clamp);
-            if (n) { out.push(n); nodeEl.set(n, node); }
+            const n = nodeFor(node, clamp, marks);
+            if (n) push(n, node, cell);
             continue;
           }
-          walk(node, clampOf(node) || clamp); // transparent wrapper — descend
+          const mark = MARKS[node.tagName];
+          // transparent wrapper — descend
+          walk(node, clampOf(node) || clamp, mark && !marks.includes(mark) ? [...marks, mark] : marks, cellOf(node) || cell);
         }
-      })(rootEl, rootClamp);
+      })(rootEl, rootClamp, rootMarks, null);
       return out;
+    }
+    // The side an image sits on beside its text: the text runs level with it (their boxes overlap it by
+    // half their height) all lie on one side. Text over or under the image, or none level with it: null.
+    function sideOf(imgEl, texts) {
+      const R = imgEl.getBoundingClientRect();
+      if (R.width < 2 || R.height < 2) return null;
+      let left = 0; let right = 0;
+      for (const el of texts) {
+        if (el.contains(imgEl)) continue;
+        const rg = document.createRange(); rg.selectNodeContents(el);
+        const T = rg.getBoundingClientRect();
+        if (T.width < 1 || T.height < 1) continue;
+        if (Math.min(T.bottom, R.bottom) - Math.max(T.top, R.top) <= Math.min(T.height, R.height) / 2) continue;
+        if (T.left >= R.right - 1) right += 1; else if (T.right <= R.left + 1) left += 1; else return null;
+      }
+      return right && !left ? 'left' : left && !right ? 'right' : null;
+    }
+    const painted = (e) => {
+      const st = getComputedStyle(e);
+      const a = st.backgroundColor.match(/rgba?\(([^)]*)\)/);
+      const alpha = a ? a[1].split(/[\s,/]+/).filter(Boolean)[3] : undefined;
+      return (a && (alpha === undefined || parseFloat(alpha) > 0)) || st.backgroundImage !== 'none';
+    };
+    // Text over an image: runs that the image covers by half their own area. backdrop is panel when a
+    // box between such a run and the image paints a background (a cta's own fill is its button, not a
+    // backdrop), else bare; bleed is whether the image spans the viewport; height is its rendered height.
+    function overOf(n, imgEl, texts) {
+      const R = imgEl.getBoundingClientRect();
+      if (R.width < 2 || R.height < 2) return;
+      let found = false; let panel = false;
+      for (const [t, el] of texts) {
+        if (el.contains(imgEl)) continue;
+        const rg = document.createRange(); rg.selectNodeContents(el);
+        const T = rg.getBoundingClientRect();
+        if (T.width < 1 || T.height < 1) continue;
+        const ix = Math.min(T.right, R.right) - Math.max(T.left, R.left);
+        const iy = Math.min(T.bottom, R.bottom) - Math.max(T.top, R.top);
+        if (ix <= 0 || iy <= 0 || ix * iy < (T.width * T.height) / 2) continue;
+        found = true;
+        for (let a = t.kind === 'cta' ? el.parentElement : el; a && !a.contains(imgEl); a = a.parentElement) {
+          if (painted(a)) { panel = true; break; }
+        }
+      }
+      if (!found) return;
+      n.backdrop = panel ? 'panel' : 'bare';
+      n.bleed = R.width >= document.documentElement.clientWidth * 0.98;
+      n.height = Math.round(R.height);
+    }
+    function assignSides(ordered) {
+      const all = []; (function flat(ns) { for (const n of ns) { all.push(n); if (n.children) flat(n.children); } })(ordered);
+      const textNodes = all.filter((n) => n.kind !== 'image' && n.text && nodeEl.get(n));
+      const texts = textNodes.map((n) => nodeEl.get(n));
+      for (const n of all) {
+        if (n.kind !== 'image' || !nodeEl.get(n)) continue;
+        n.side = sideOf(nodeEl.get(n), texts);
+        overOf(n, nodeEl.get(n), textNodes.map((t) => [t, nodeEl.get(t)]));
+      }
+    }
+    // The slot's text alignment: center when it has heading or paragraph text and every such run computes
+    // text-align center. Anything else: none (the renderer keeps the type token's alignment).
+    function alignOf(ordered) {
+      const all = []; (function flat(ns) { for (const n of ns) { all.push(n); if (n.children) flat(n.children); } })(ordered);
+      const els = all.filter((n) => /^(heading|paragraph|listItem)$/.test(n.kind) && n.text && nodeEl.get(n)).map((n) => nodeEl.get(n));
+      return els.length && els.every((el) => /center/.test(getComputedStyle(el).textAlign)) ? 'center' : null;
     }
     // Assign `sep` flags by tiling each parent's normalized text with its
     // children's texts, left to right in document order — deterministic
@@ -568,6 +704,13 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     const visibleText = norm(sec.innerText);
     const ordered = kindOf(sec) ? [nodeFor(sec)].filter(Boolean) : streamOf(sec, clampOf(sec));
     const orderedVerified = assignSeps(visibleText, ordered);
+    assignSides(ordered);
+    for (const id of linkedIds) {
+      const target = anchored.has(id) ? null : document.getElementById(id);
+      if (!target || !(sec.contains(target) || target.contains(sec))) continue;
+      const n = ordered.find((o) => { const el = nodeEl.get(o); return el && (el === target || target.contains(el) || (target.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)); });
+      if (n && !n.anchor) { n.anchor = id; anchored.add(id); }
+    }
     // Behaviour the source gives this slot (content-model.md § Behaviour): a tray pinned to the
     // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), an
     // accordion (each item's header and panel runs), a scroll box. The mapping keeps or drops each one
@@ -617,6 +760,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     });
     if (box) behaviour.scroll = { maxHeight: box.clientHeight };
     closeAccordion();
+    const align = alignOf(ordered);
     return {
       slot: `s${String(i + 1).padStart(2, '0')}`,
       rootTag: sec.tagName.toLowerCase(),
@@ -624,6 +768,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       visibleText,
       headings, paragraphs, listItems, ctas, images, formControls, leftovers,
       ordered, orderedVerified,
+      ...(align ? { align } : {}),
       ...(Object.keys(behaviour).length ? { behaviour } : {}),
     };
   });

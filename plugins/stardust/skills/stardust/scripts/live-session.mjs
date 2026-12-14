@@ -32,7 +32,10 @@
  *
  * Fail-loud contract: a challenge / edge block (header signature, CloudFront /
  * AWS WAF included) or a 2xx DENIAL page (pageDenial / denialMarker own the
- * rule) throws BotChallengeError — never measured as the source. Overlays:
+ * rule) throws BotChallengeError — never measured as the source. With
+ * `expectUrl`, a navigation that lands on another page (lib/same-page.mjs
+ * landedOn) throws LiveRedirectError; isSourceChange names the errors that
+ * mean the source changed (exit SOURCE_CHANGED_EXIT in every instrument). Overlays:
  * consent clicked (never DOM-removed), timed marketing modals closed, the mouse
  * parked. `--locale` pins Accept-Language + context locale for geo determinism.
  *
@@ -56,6 +59,8 @@
  * outside the working tree under the OS temp directory at
  * stardust-live/<repository-path-sha1>/<host>/. The jar holds whatever cookies
  * the site set, so OS-temp storage and repository scoping are deliberate.
+ * STARDUST_LIVE_NAV_LOG=<file> appends one JSON line per gotoLive call on a live URL ({ at, pid, script, url }):
+ * the count of live navigations a run made (the replica gates read the live side from a snapshot; this checks it).
  * The escalation ladder is documented in replica/reference/source-fidelity-gate.md.
  */
 
@@ -63,11 +68,12 @@
 /* standalone dev-tool library: sequential page ops use awaited loops by design */
 import crypto from 'node:crypto';
 import {
-  chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync,
+  appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { landedOn } from './lib/same-page.mjs';
 
 // ---- shared throttle and browser state -----------------------------------------------------------------------------
 export const LIVE_PACE_MS_DEFAULT = 1000;
@@ -1232,6 +1238,43 @@ export function botChallengeError(url, marker, { denial = false } = {}) {
   return err;
 }
 
+/** The exit code of every instrument whose live side changed: isSourceChange. 5 to 7 are gate.sh's. */
+export const SOURCE_CHANGED_EXIT = 8;
+
+/** The source changed: a LiveRedirectError, or a LiveHTTPError 404 or 410 on a live side (a navigation with expectUrl). */
+export const isSourceChange = (e) => Boolean(e && (e.name === 'LiveRedirectError' || (e.name === 'LiveHTTPError' && e.expected && (e.status === 404 || e.status === 410))));
+
+/** The one line an instrument and a gate print for a source change: `SOURCE CHANGED: <url> now <final URL | HTTP n>`. */
+export const sourceChangedLine = (e) => `SOURCE CHANGED: ${e.requested || e.url} now ${e.name === 'LiveRedirectError' ? e.finalUrl : `HTTP ${e.status}`}`;
+
+/** The HTTP redirect chain of a response, first request first: [{ url, status }]. */
+export async function redirectChain(resp) {
+  const chain = [];
+  let req = resp && typeof resp.request === 'function' ? resp.request() : null;
+  for (req = req && req.redirectedFrom(); req; req = req.redirectedFrom()) {
+    const r = await req.response().catch(() => null);
+    chain.unshift({ url: req.url(), status: r ? r.status() : null });
+  }
+  return chain;
+}
+
+/**
+ * checkLanding(page, url, expectUrl, resp): throws LiveRedirectError { requested, expected, finalUrl, chain } when the
+ * page is no longer on the expected page (lib/same-page.mjs landedOn). A caller that waits after gotoLive (a meta
+ * refresh or a script redirect lands late) calls it again before it measures.
+ */
+export async function checkLanding(page, url, expectUrl, resp) {
+  if (!expectUrl) return;
+  const finalUrl = page.url();
+  if (landedOn(expectUrl, finalUrl)) return;
+  const chain = await redirectChain(resp);
+  const hops = chain.map((h) => `${h.status ?? '?'} ${h.url}`).join(' → ');
+  const err = new Error(`${url} now lands on ${finalUrl}, not ${expectUrl}${hops ? ` (HTTP redirects: ${hops})` : ' (no HTTP redirect: a meta refresh or a script navigated)'}: not the page; refusing to measure it`);
+  err.name = 'LiveRedirectError';
+  Object.assign(err, { requested: url, expected: expectUrl, finalUrl, chain });
+  throw err;
+}
+
 /**
  * Navigate + settle, with the full fail-loud contract:
  *   - challenge/blocked interstitial → per `solveWindow`:
@@ -1265,11 +1308,14 @@ export function botChallengeError(url, marker, { denial = false } = {}) {
  *     DENIAL_PROBE_MS (a wedged renderer never answers it), so the navigation
  *     stays bounded; a probe that fails twice (an error or the deadline) is
  *     one stderr line ("denial-page check skipped"), never a pass.
+ *   - `expectUrl` (a caller's live side): checkLanding after the navigation and
+ *     again after the settle → LiveRedirectError when the page is not there.
+ *     Without it nothing is compared.
  * Returns the response.
  */
 async function gotoLiveNavigation(page, url, {
   waitUntil = 'domcontentloaded', timeoutMs = 60000, settleMs = 1200, httpError = 'throw', solveWindow = false,
-  throttle = {},
+  throttle = {}, expectUrl = null,
 } = {}) {
   let throttleOptions = null;
   try {
@@ -1314,6 +1360,7 @@ async function gotoLiveNavigation(page, url, {
     error.liveSignalRecorded = signalRecorded;
     throw error;
   }
+  await checkLanding(page, url, expectUrl, resp);
   const status = resp.status();
   if (status >= 400) {
     if (httpError === 'measure') {
@@ -1321,11 +1368,12 @@ async function gotoLiveNavigation(page, url, {
     } else {
       const err = new Error(`HTTP ${status} at ${url} — not a challenge marker, but not the page either; refusing to measure it`);
       err.name = 'LiveHTTPError';
-      err.status = status;
+      Object.assign(err, { status, url, expected: expectUrl });
       throw err;
     }
   }
   if (settleMs > 0) await page.waitForTimeout(settleMs);
+  await checkLanding(page, url, expectUrl, resp);
   // a 2xx denial page (vendor wall): read after the settle; the same solve window as the header path. Live URLs
   // only — localhost and loopback serve no vendor wall, and a tiny build page under an error heading is the page.
   if (status < 400 && isLiveHttpUrl(url)) {
@@ -1360,8 +1408,16 @@ async function gotoLiveNavigation(page, url, {
   return resp;
 }
 
+/** STARDUST_LIVE_NAV_LOG: one JSON line per live navigation ({ at, pid, script, url }); never throws. */
+export function logLiveNavigation(url, env = process.env) {
+  const file = env.STARDUST_LIVE_NAV_LOG;
+  if (!file || !isLiveHttpUrl(url)) return;
+  try { appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, script: path.basename(process.argv[1] || ''), url })}\n`); } catch { /* a count, never a failure */ }
+}
+
 /** Navigate with adaptive per-host success and bot-signal accounting. */
 export async function gotoLive(page, url, options = {}) {
+  logLiveNavigation(url);
   try {
     const response = await gotoLiveNavigation(page, url, options);
     try {
@@ -1380,6 +1436,41 @@ export async function gotoLive(page, url, options = {}) {
 // The existing headed-tier launch flags strip the automation signals a managed challenge probes for.
 // STARDUST_STEALTH=0 disables them together with the per-context navigator.webdriver spoof.
 const STEALTH_LAUNCH = Object.freeze({ args: Object.freeze(['--disable-blink-features=AutomationControlled']), ignoreDefaultArgs: Object.freeze(['--enable-automation']) });
+
+// Real Chrome on macOS copies its whole app bundle into <user temp>/X/com.google.Chrome.code_sign_clone/ at start-up
+// (Chromium's CodeSignCloneManager) and deletes the copy only on a clean exit. A Playwright-driven Chrome does not exit
+// clean (the teardown hang under installFastClose, its SIGTERM, a run-capped SIGKILL), so every launch left one copy:
+// thousands per batch, and macOS's "Google Chrome.app.bundle is damaged" dialog. With the feature off Chrome runs from
+// its install and copies nothing; the identity a site sees (user agent, navigator.webdriver) does not change. Chrome
+// keeps only the LAST --disable-features switch, so the feature is merged into one switch with Playwright's own list
+// (which a second switch would cancel) and the caller's; Playwright's switch is dropped through ignoreDefaultArgs.
+export const CHROME_DISABLED_FEATURES = Object.freeze(['MacAppCodeSignClone']);
+const DISABLE_FEATURES = '--disable-features=';
+
+/**
+ * Launch options for the installed Chrome: `opts` with CHROME_DISABLED_FEATURES merged into ONE --disable-features
+ * switch, after Playwright's own list (`playwrightDisabled`, the installed Playwright's, from browser.mjs) and any the
+ * caller passed; Playwright's own switch (exact string) goes into ignoreDefaultArgs. The caller's other args and
+ * ignoreDefaultArgs stay, in order. Without Playwright's list (not macOS, or it could not be read) `opts` is returned
+ * as is: a guessed list could cancel Playwright's defaults. With `ignoreDefaultArgs: true` nothing is merged or ignored.
+ */
+export function withInstalledChromeFlags(opts = {}, playwrightDisabled) {
+  if (!Array.isArray(playwrightDisabled)) return opts;
+  const args = opts.args ?? [];
+  const isSwitch = (a) => a.startsWith(DISABLE_FEATURES);
+  const callers = args.filter(isSwitch).flatMap((a) => a.slice(DISABLE_FEATURES.length).split(',')).filter(Boolean);
+  const ignoreAll = opts.ignoreDefaultArgs === true;
+  const features = [...new Set([...(ignoreAll ? [] : playwrightDisabled), ...callers, ...CHROME_DISABLED_FEATURES])];
+  const ignorePlaywright = !ignoreAll && playwrightDisabled.length > 0;
+  return {
+    ...opts,
+    args: [...args.filter((a) => !isSwitch(a)), DISABLE_FEATURES + features.join(',')],
+    ...(ignorePlaywright ? { ignoreDefaultArgs: [...(opts.ignoreDefaultArgs || []), DISABLE_FEATURES + playwrightDisabled.join(',')] } : {}),
+  };
+}
+
+/** Whether launch options start the installed Chrome (channel chrome or chrome-*, or an executablePath into Google Chrome). */
+export const isInstalledChrome = (opts = {}) => /^chrome(-|$)/.test(opts.channel ?? '') || /Google Chrome/.test(opts.executablePath ?? '');
 
 const FAST_CLOSE_EXIT_MS = 3000;
 
@@ -1424,8 +1515,9 @@ export async function installFastClose(browser) {
 // Chrome first, bundled Chromium when Chrome is not installed. The binary is what clears TLS/H2-fingerprint blocks
 // (#125: `channel:'chrome'` + headless gets HTTP 200 from Akamai where the bundled headless shell gets 400) — and it
 // is the only browser whose identity is a normal Chrome's. Takes the caller's `chromium` so this module stays import-free.
-async function launchChromeFirst(chromium, { visible = false, stealth = false } = {}) {
-  const opts = { headless: !visible, channel: 'chrome', ...(stealth ? { args: [...STEALTH_LAUNCH.args], ignoreDefaultArgs: [...STEALTH_LAUNCH.ignoreDefaultArgs] } : {}) };
+// Every launch, the bundled-Chromium fallback included, carries withInstalledChromeFlags.
+async function launchChromeFirst(chromium, { visible = false, stealth = false, playwrightDisabled } = {}) {
+  const opts = withInstalledChromeFlags({ headless: !visible, channel: 'chrome', ...(stealth ? { args: [...STEALTH_LAUNCH.args], ignoreDefaultArgs: [...STEALTH_LAUNCH.ignoreDefaultArgs] } : {}) }, playwrightDisabled);
   try {
     const b = await chromium.launch(opts);
     b.stardustTier = visible ? 'chrome-window' : 'chrome';
@@ -1443,10 +1535,11 @@ async function launchChromeFirst(chromium, { visible = false, stealth = false } 
 /**
  * THE DEFAULT TIER of every live instrument: real Chrome, headless, presenting its user agent without the headless
  * token and matching client hints. Falls back to bundled Chromium with one stderr line when Chrome is not installed.
- * Tier tag (browserTier): 'chrome' | 'chromium-fallback'.
+ * Tier tag (browserTier): 'chrome' | 'chromium-fallback'. `playwrightDisabled`: the installed Playwright's own disabled
+ * features, for withInstalledChromeFlags (openBrowser passes them on macOS).
  */
-export function launchLiveBrowser(chromium) {
-  return launchChromeFirst(chromium);
+export function launchLiveBrowser(chromium, { playwrightDisabled } = {}) {
+  return launchChromeFirst(chromium, { playwrightDisabled });
 }
 
 /**
@@ -1457,10 +1550,10 @@ export function launchLiveBrowser(chromium) {
  * `STARDUST_STEALTH=0` disables them and the per-context navigator.webdriver spoof. Falls back like launchLiveBrowser.
  * Tier tag: 'chrome' | 'chrome-window' | 'chromium-fallback'.
  */
-export function launchStealthHeaded(chromium) {
+export function launchStealthHeaded(chromium, { playwrightDisabled } = {}) {
   const stealth = stealthEnabled();
   if (!stealth) reportStealthDisabled();
-  return launchChromeFirst(chromium, { visible: process.env.STARDUST_HEADED_WINDOW === '1', stealth });
+  return launchChromeFirst(chromium, { visible: process.env.STARDUST_HEADED_WINDOW === '1', stealth, playwrightDisabled });
 }
 /** The tier a browser from launchLiveBrowser / launchStealthHeaded / chromium.launch actually runs: 'chrome' |
  * 'chrome-window' | 'chromium-fallback' (Chrome elected, not installed) | 'chromium' (elected). Every probe records
