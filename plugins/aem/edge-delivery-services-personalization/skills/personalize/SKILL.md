@@ -73,7 +73,8 @@ The grammar is in `reference/authoring-model.md`.
 - **Off unless chosen:** `wrangler deploy` and `wrangler secret put` (the site owner runs them),
   overrides on production, a third-party geo endpoint, and `config.mock` outside tests.
 - **Never:**
-  - invent marketing copy (variants are `TODO:` scaffolds unless the user gives the copy);
+  - invent marketing copy (variants are `TODO:` scaffolds unless the user gives the copy, or a
+    detection inventory carries the source site's copy);
   - put API keys or tenant ids in browser code;
   - send personal data to an engine or in events;
   - list a variant named `default`;
@@ -97,6 +98,11 @@ node scripts/detect-project.mjs <project>
 | `fragmentBlock.exportsLoadFragment: false` | The installer adds the stock fragment block when it is missing; warn if one exists without `loadFragment` |
 
 ## Step 2: Choices
+
+**A detection inventory.** If the project holds
+`personalization-detect/personalization-inventory.json`, or the prompt names one, follow
+`reference/from-inventory.md` for Steps 2 and 4. It names the sections, their rows and the
+variant copy. Without one, carry on as below.
 
 Take what the prompt already says. Ask the rest as **one grouped list**, each with its default.
 No reply, or a hands-off run, takes the defaults.
@@ -231,6 +237,7 @@ hand off the commands.
 Report the following:
 
 - the files changed and the `scripts.js` diff;
+- built from an inventory: one row per region, built or not and why (`reference/from-inventory.md`);
 - the per-variant `?pzn=<id>:<variant>` preview URLs;
 - the consent setup (mode, tool and category, exceptions and their `policyRef`);
 - named assumptions: every Step 2 default, and the mode with its reason;
@@ -269,3 +276,4 @@ Report the following:
 - `reference/cross-cutting.md`: fallback, SEO and bots, privacy, sharing, analytics, launch checklist
 - `reference/preview-and-testing.md`: overrides, scripts, required checks, verify-preview, recipes
 - `reference/da-content.md`: local content, DA upload, preview, publish on `main`, noindex
+- `reference/from-inventory.md`: building from a `detect-personalization` inventory
