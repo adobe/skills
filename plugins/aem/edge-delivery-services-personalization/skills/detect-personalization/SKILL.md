@@ -3,6 +3,8 @@ name: detect-personalization
 description: Detect personalization on a source website before migrating it to AEM Edge Delivery Services, both server-side (the origin, CDN or edge varies the HTML per visitor) and client-side (a vendor or site script changes the page in the browser). Finds which regions change, on what criterion (geo, device, new/returning, URL/UTM param, referrer, signed-in, segment), through which vendor (Adobe Target, Web SDK/AJO, ContextHub, Optimizely, Dynamic Yield, Sitecore, VWO…), edge or site script, and which personalize source each becomes (rules, api, split, target), or whether it stays with the vendor or is a recommendation, locale or noise. Writes personalization-inventory.json (proposed Section Metadata rows, source variant copy) for the personalize skill. Use for "detect personalization on <site>", "what does <site> personalize", "find Target activities before migration", or `/aem-eds-personalization:detect-personalization`. Not for implementing personalization (personalize), A/B test setup, or analytics audits.
 license: Apache-2.0
 compatibility: Needs Node 22+, network access to the source site and curl. Client-side detection runs scripts/probe.mjs with Playwright and Chromium in this skill folder or ~/.cache/aem-eds-personalization/playwright, never installed into a site.
+metadata:
+  version: "1.0.0"
 ---
 
 # detect-personalization: what a site shows to whom, and how
