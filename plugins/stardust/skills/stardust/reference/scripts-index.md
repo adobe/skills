@@ -94,7 +94,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `rollout/optimize.mjs` — quality findings + gate: `[--base <u>|--root <dir> --all --current <dir>]`
 - `rollout/plan.mjs` — conversion plan: `[--out <dir> --pending-only]`
 - `rollout/section-fidelity.mjs` — authored vs source outline: `--file <html> --source <u>|--source-file <p>`
-- `rollout/seed-redirects.mjs` — knowledge → redirects.tsv: `[--dry-run]`
+- `rollout/seed-redirects.mjs` — spec + crawl → redirects.tsv: `[--dry-run]`
 - `rollout/site-index.mjs` — page blocks: `[--pages-using <b> --slugs]`
 - `rollout/update-coverage.mjs` — status writer: `<slug> --status <s> [--url]`; `--block <id> --status <s>`; `--gate <table> [--pin]`
 - `rollout/verify.mjs` — full-site verify: `[--base <u>|--root <dir> --all]`

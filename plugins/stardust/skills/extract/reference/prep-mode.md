@@ -202,8 +202,9 @@ supported.
   `_crawl-log.json#captureGaps` (`roots[]` with `root`, `slug`,
   `linked`, `uncaptured[]`, plus `detail`, a ready ledger string) and
   one `[crawl] capture gaps:` stderr line. Copy `roots[]` to
-  `state.json.site.captureGaps` (the `site` block is extract's; an
-  uncaptured target never becomes a `pages[]` row) and carry `detail`
+  `state.json.site.captureGaps` and `_crawl-log.json#crawl.redirects`
+  to `state.json.site.redirects` (the `site` block is extract's; an
+  uncaptured target or a redirect never becomes a `pages[]` row) and carry `detail`
   verbatim in the ledger `end` line that closes the extraction —
   `ledger.mjs extract prep end --detail "… uncaptured first-level
   targets: ca/en 15, fr/fr 0"` (replica's `extract end` repeats it) — so

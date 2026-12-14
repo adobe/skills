@@ -2,7 +2,7 @@
 // skills/stardust/scripts/test/live-session.test.mjs — live-session.mjs's pure surface, no browser: the exported names
 // the instruments import; the 2xx denial page — the vendor signatures in order, normalizeDenialText, denialMarker per
 // signature, the pair rule, the 2 KB rule, the one-error-heading rule, an ordinary page (large, or small with a plain
-// heading) never classified; withDeadline; pageDenial on stub pages (one retry, the skipped result, the probe
+// heading) never classified; withDeadline; pageDenial on stub pages (one retry, the skipped result, the generic rule's heading, the probe
 // deadline); gotoLive on stub pages — a denial page throws BotChallengeError "origin blocked" and names --headed, an
 // ordinary page returns its response, a >= 400 is never probed, a probe that fails twice is ONE "skipped" stderr line
 // and never a pass, the solve window clears only on a clean readable reload, the header-marker message is unchanged.
@@ -198,6 +198,8 @@ await checkAsync('pageDenial: a readable page → its marker (or null); a read t
   assert.deepEqual([denied.calls.evaluate, denied.calls.waits], [1, []]);
   const clean = pageWith(() => CLEAN_PROBE);
   assert.deepEqual(await session.pageDenial(clean), { marker: null, skipped: null });
+  const notFound = pageWith(() => ({ title: 'Page not found', text: 'Page not found. Try the home page.', bytes: 34, headings: ['Page not found'], frames: [] }));
+  assert.deepEqual(await session.pageDenial(notFound), { marker: 'denial page — 34 B of text under one error heading "Page not found"', skipped: null, errorHeading: 'Page not found' }, 'the generic rule names its heading');
   const flaky = pageWith((n) => { if (n === 1) throw new Error('Execution context was destroyed, most likely because of a navigation\n    at denialProbeInPage'); return SIGNATURE_PAGES['system-down']; });
   assert.deepEqual(await session.pageDenial(flaky), { marker: 'denial page — "System Down"', skipped: null }, 'the retry reads the page');
   assert.deepEqual([flaky.calls.evaluate, flaky.calls.waits], [2, [500]]);

@@ -6,32 +6,24 @@ Consumed by SKILL.md § Failure modes, whenever a page or the crawl fails.
   end with a partial state. State.json reflects only successfully
   extracted pages. User can re-run; already-extracted pages are
   skipped unless `--refresh <slug>`.
-- **HTTP 4xx/5xx, non-HTML content, soft-404s.** Validated explicitly
-  per `playwright-recipe.md` § Response validation. Each
-  produces a distinct error class (`HTTPError`, `ContentTypeError`,
-  `EmptyPageError`) recorded in `_crawl-log.json#crawl.failures[]`.
-  Failed pages do **not** appear in `state.json` as `extracted` —
-  they appear only in the failure log. Without this validation a 5xx
-  page silently lands as an empty success and propagates wrong data
-  to `direct` and `prototype`.
+- **HTTP 4xx/5xx, non-HTML content, soft-404s, broken redirects.**
+  One error class each in `_crawl-log.json#crawl.failures[]`
+  (`playwright-recipe.md` § Response validation). A `SoftNotFound` is
+  no bot wall: do not escalate it to a window.
+- **Redirects.** A redirect is a `crawl.redirects[]` row, never a page,
+  and rollout delivers it as a redirect (`seed-redirects.mjs`). The
+  entry page too: a root that redirects to `/en/` writes no `index`
+  record, and `/en/` is captured instead.
 - **Login wall.** Do not attempt to authenticate. If the home page
   redirects to a login screen, capture that one page, mark the rest as
   unreachable, and ask the user how to proceed (provide cookies via
   Playwright config, change the entry URL, or scope to public pages).
+  An inner `AuthWall` page goes in the report for the same decision.
 - **Bot-management block (Akamai / Cloudflare / F5 / Imperva / CloudFront).**
-  When the first navigation returns `ERR_HTTP2_PROTOCOL_ERROR`,
-  `ERR_QUIC_PROTOCOL_ERROR`, or hangs through the hard-cap on a
-  TLS/H2 fingerprint check, the issue is JA3/H2 fingerprinting on
-  bundled-chromium-default headless mode — not auth, not network.
-  `crawl.mjs` runs the fallback itself, window-free: real Chrome
-  headless (`channel: 'chrome'`, its own identity, no launch
-  flags) first, bundled Chromium only when Chrome is missing, one
-  real-Chrome relaunch with the challenge-solve window on an
-  entry-page block, and a wall — an edge 403 or a 200 verification
-  interstitial — is named within seconds in `_crawl-log.json`
-  (`discovery.botBlock`, per-page `BotChallenge` failures), never
-  captured as content (`node crawl.mjs --help`; a hand-rolled recipe
-  follows `playwright-recipe.md` § Bot-management
+  `crawl.mjs` runs the fallback itself and names the wall in
+  `_crawl-log.json` (`discovery.botBlock`, per-page `BotChallenge`
+  failures), never capturing it as content (`node crawl.mjs --help`;
+  a hand-rolled recipe follows `playwright-recipe.md` § Bot-management
   fallback). Note for asset harvest: a page-level bot wall usually
   does NOT gate assets — media/CSS/font URLs commonly return 200 to
   a plain browser-UA curl even while every page navigation is

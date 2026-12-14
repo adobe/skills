@@ -92,7 +92,9 @@
  *                             — from discovery and from --pages, the entry included; urls match with
  *                             or without `www.`, `/index.html` as its folder; a query string stays part
  *                             of the identity (some sites serve distinct pages at `?` values); two
- *                             new urls of one source page take one slot — so --max n is the next n
+ *                             new urls of one source page take one slot. A redirect source a run recorded
+ *                             (site.redirects, the log's crawl.redirects) counts as captured until that row is
+ *                             removed. So --max n is the next n
  *                             pages in the same order, assets and other hosts never taking a slot; a
  *                             new page never takes a slug either holds (it gets the -<hash4> suffix).
  *                             --pages is then the exact list: the entry is never added to it. A file
@@ -143,10 +145,12 @@
  *   assets/favicon.<ext>           the site icon from <link rel~=icon> or /favicon.ico, <ext> from
  *                                  its content-type — the ONLY media file this crawler downloads
  *   _crawl-log.json                discovery technique + page count, consent mode, favicon result,
- *                                  per-URL failures, `crawl.degraded` (pages captured without a
+ *                                  per-URL failures, `crawl.redirects` (below), `crawl.notFound` (the
+ *                                  soft-404 probe), `crawl.degraded` (pages captured without a
  *                                  usable screenshot, or with a layout overflow), slash retries, `captureGaps` (locale roots,
  *                                  above) (+ `dynamicSurface` with --dynamics); merged into an
  *                                  existing log, never replaced
+ * Every url is classified at capture time (redirect, AuthWall, SoftNotFound): playwright-recipe.md § Response validation.
  * Not captured here: page images and videos (recorded as URLs under `media`, never downloaded),
  * stylesheets, font files, the logo and the rest of the brand surface — those belong to the
  * extract skill's Phase 3 (brand-surface extraction), not to the crawl; do not look for them
@@ -319,16 +323,17 @@ export function assignSlugs(urls, taken = new Set()) {
 
 /**
  * What an earlier pass captured, from a state.json object (--skip-captured): `keys`, the dedupe keys of every
- * `pages[]` row's url (and finalUrl when recorded; a relative one resolved against `site.originUrl`), `urls`,
- * those urls as parsed (for the capture-gap post-pass), and `slugs`, the slugs those rows hold. A row without a
- * resolvable url still reserves its slug. Throws when `pages` is not an array: a wrong file must not turn the
- * exclusion off. Pure.
+ * `pages[]` row's url (and finalUrl when recorded; a relative one resolved against `site.originUrl`) and of every
+ * `site.redirects[]` source url (a redirect is handled, not crawled again), `urls`, those urls as parsed (for the
+ * capture-gap post-pass), and `slugs`, the slugs the pages rows hold. A row without a resolvable url still reserves its
+ * slug. Throws when `pages` is not an array: a wrong file must not turn the exclusion off. Pure.
  */
 export function capturedFromState(state) {
   if (!Array.isArray(state?.pages)) throw new Error('has no pages[] array — not a stardust state.json');
   const keys = new Set(); const slugs = new Set(); const urls = [];
   const base = state.site?.originUrl || undefined;
-  for (const p of state.pages) {
+  const redirects = Array.isArray(state.site?.redirects) ? state.site.redirects : [];
+  for (const p of [...state.pages, ...redirects.map((r) => ({ url: r?.url }))]) {
     if (p?.slug) slugs.add(String(p.slug));
     for (const u of [p?.url, p?.finalUrl]) {
       if (!u) continue;
@@ -371,11 +376,15 @@ export function captureKey(href) {
   return `${u.protocol === 'http:' ? 'https:' : u.protocol}//${u.host.toLowerCase().replace(/^www\./, '')}${p}${u.search}`;
 }
 
-/** Every url a run of this crawl log failed to capture: runs[].crawl.failures and the latest crawl.failures. Pure. */
-export function failedUrls(log) {
+// Every url of one crawl.<field> list across the runs of a crawl log: runs[] and the latest crawl. Pure.
+const loggedUrls = (log, field) => {
   const runs = [...(Array.isArray(log?.runs) ? log.runs : []), log || {}];
-  return [...new Set(runs.flatMap((r) => (Array.isArray(r?.crawl?.failures) ? r.crawl.failures : []).map((f) => f?.url).filter(Boolean)))];
-}
+  return [...new Set(runs.flatMap((r) => (Array.isArray(r?.crawl?.[field]) ? r.crawl[field] : []).map((f) => f?.url).filter(Boolean)))];
+};
+/** Every url a run of this crawl log failed to capture: runs[].crawl.failures and the latest crawl.failures. Pure. */
+export const failedUrls = (log) => loggedUrls(log, 'failures');
+/** Every source url a run of this crawl log recorded as a redirect (crawl.redirects, every run). Pure. */
+export const redirectSources = (log) => loggedUrls(log, 'redirects');
 
 /**
  * The selection order of the FIRST run a crawl log records (runs[0], or the top-level discovery of a log written
@@ -424,6 +433,11 @@ export function precheckPages(args) {
 // deadline helper. Without it the crawler stops (exit 2, its fatal-error code); a hook that fails at run time is tolerated below.
 const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs', './stardust/browser.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+// The same-page rule (landedOn, TRACKING) is the master skill's lib/same-page.mjs, beside browser.mjs in every layout:
+// pure, so imported up front. Without the front door it stays unloaded and liveSession() below names the fix.
+const SAME_PAGE = BROWSER && new URL('lib/same-page.mjs', BROWSER);
+if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+const { landedOn, TRACKING } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
 let liveSessionModule;
 async function liveSession() {
   if (liveSessionModule === undefined) {
@@ -531,14 +545,19 @@ export const isChallengeResponse = (resp) => challengeMarker(resp) !== null;
 export const WALL_TITLE = /one moment|just a moment|verify (?:that )?you(?:'re| are)|verifying (?:(?:that )?you(?:'re| are)|your (?:request|browser|connection))|human verification|are you (?:a )?human|checking your browser|pardon our interruption|access denied|request blocked|attention required/i;
 export const WALL_TEXT_MAX_BYTES = 2048;
 /* eslint-disable no-undef */
-/** page.evaluate(wallProbeInPage) → { title, h1, bytes, selfReload } (self-contained: playwright serialises it). */
+/**
+ * page.evaluate(wallProbeInPage) → { title, h1, bytes, selfReload, password } (self-contained: playwright serialises it).
+ * `password`: a visible password field outside the header, nav, footer, aside and dialogs (a login form, not a menu).
+ */
 export function wallProbeInPage() {
   const collapse = (s) => String(s || '').replace(/\s+/g, ' ').trim();
   const text = collapse(document.body ? document.body.innerText : '');
   const h1 = document.querySelector('h1');
   const metaRefresh = Boolean(document.querySelector('meta[http-equiv="refresh" i]'));
   const scriptReload = [...document.scripts].some((s) => /location\.reload\(|location\.href\s*=\s*(?:window\.)?location|window\.location\s*=\s*window\.location/.test(s.textContent || ''));
-  return { title: document.title, h1: h1 ? collapse(h1.innerText) : '', bytes: new TextEncoder().encode(text).length, selfReload: metaRefresh || scriptReload };
+  const password = [...document.querySelectorAll('input[type="password" i]')]
+    .some((i) => i.getClientRects().length && !i.closest('header, nav, footer, aside, dialog, [role="dialog"]'));
+  return { title: document.title, h1: h1 ? collapse(h1.innerText) : '', bytes: new TextEncoder().encode(text).length, selfReload: metaRefresh || scriptReload, password };
 }
 /* eslint-enable no-undef */
 /** The inline wall marker of a wallProbeInPage probe, or null (pure). */
@@ -554,22 +573,25 @@ export function inlineWallMarker(probe) {
 }
 // One wall read's deadline: page.evaluate has no timeout of its own, and a renderer stuck in a busy loop never answers it.
 const WALL_PROBE_MS = 10000;
-// → { marker, skipped }: this script's own rule first (wallProbeInPage + inlineWallMarker — a wall named by its title or
-// h1 on a small or self-reloading page), then the shared reader (live-session pageDenial: the vendor signature list
-// and the one-error-heading rule). A page no reader could read is `skipped` with the error's first line (the caller
-// logs it — never a silent pass, never a false wall).
+// → { marker, skipped, probe, notFound }: this script's own rule first (wallProbeInPage + inlineWallMarker — a wall named
+// by its title or h1 on a small or self-reloading page), then the shared reader (live-session pageDenial: the vendor
+// signature list and the one-error-heading rule). A page no reader could read is `skipped` with the error's first line
+// (the caller logs it — never a silent pass, never a false wall). A page whose only signal is the one-error-heading
+// rule under a not-found heading is no wall: `notFound` holds that heading (a soft 404). `probe` = the title probe.
 async function pageWall(page) {
   const { withDeadline, pageDenial } = await liveSession();
-  let skipped = null;
+  let skipped = null; let probe = null;
   try {
-    const marker = inlineWallMarker(await withDeadline(page.evaluate(wallProbeInPage), WALL_PROBE_MS, 'wall probe'));
-    if (marker) return { marker, skipped: null };
+    probe = await withDeadline(page.evaluate(wallProbeInPage), WALL_PROBE_MS, 'wall probe');
+    const marker = inlineWallMarker(probe);
+    if (marker) return { marker, skipped: null, probe };
   } catch (e) {
     skipped = String(e && e.message ? e.message : e).split('\n')[0];
   }
   const shared = await pageDenial(page);
-  if (shared.marker) return shared;
-  return { marker: null, skipped: skipped && shared.skipped ? skipped : null };
+  if (shared.marker && shared.errorHeading && NOT_FOUND_HEADING.test(shared.errorHeading)) return { marker: null, skipped: null, probe, notFound: shared.errorHeading };
+  if (shared.marker) return { ...shared, probe };
+  return { marker: null, skipped: skipped && shared.skipped ? skipped : null, probe };
 }
 const ENTRY_SETTLE_MS = 1200;
 /**
@@ -1359,6 +1381,119 @@ export async function screenshotPage(page, shotPath, { reopen = null } = {}) {
   }
 }
 
+// ---- what a requested URL is: classified at capture time ----
+// The outcome names of spec-knowledge.mjs `outcome` (page, redirect, redirect-external, redirect-broken, http-<status>),
+// plus what only the browser sees (auth-wall, soft-404). A redirect is no page: it becomes a crawl.redirects[] row, and
+// its same-origin target is queued. The other outcomes are crawl.failures[] rows (RedirectBroken, AuthWall,
+// SoftNotFound, HTTPError). playwright-recipe.md § Response validation has the table.
+// The same-page rule is the master skill's lib/same-page.mjs (landedOn, TRACKING): the scheme, `www.`, a trailing
+// slash, the fragment, the query order, tracking parameters and a query the server added do not count.
+/** `href` without its tracking parameters and fragment: the url a redirect target is queued under. Pure. */
+export function withoutTracking(href) {
+  const u = new URL(href);
+  for (const k of Array.from(u.searchParams.keys())) if (TRACKING.test(k)) u.searchParams.delete(k);
+  u.hash = '';
+  return u.href;
+}
+// A login page by its path: a /login, /log-in, /signin, /sign-in or /auth segment.
+export const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|auth)(?:[/.]|$)/i;
+// The heading of an error page that says the page is missing (the soft-404 reading of live-session's one-error-heading rule).
+export const NOT_FOUND_HEADING = /\b(?:not found|404)\b|\bpage (?:does not|doesn['’]t|no longer) exists?\b/i;
+// 500, 502 and 504 are retried once after RETRY_5XX_MS. A 503 with Retry-After is the shared throttle's (live-session).
+export const RETRY_5XX_MS = 2000;
+export const retryable5xx = (status, headers = {}) => [500, 502, 504].includes(status)
+  || (status === 503 && !Object.keys(headers).some((h) => h.toLowerCase() === 'retry-after'));
+/**
+ * The HTTP redirect chain behind a navigation response, oldest first: [{ url, status }] for each 3xx hop, then the final
+ * response. [] when the response was not redirected (or has no request: a stub).
+ */
+async function httpChain(resp) {
+  const hops = [];
+  let req = resp && typeof resp.request === 'function' ? resp.request().redirectedFrom() : null;
+  while (req) {
+    const r = await req.response().catch(() => null);
+    hops.unshift({ url: req.url(), status: r ? r.status() : null });
+    req = req.redirectedFrom();
+  }
+  return hops.length ? [...hops, { url: resp.url(), status: resp.status() }] : [];
+}
+/**
+ * Watches the main frame for a navigation its own document starts (Chromium's Page.frameRequestedNavigation): `kind`
+ * becomes 'meta' (a meta or header refresh) or 'js' (anything else). Without a CDP session `kind` stays null.
+ */
+async function watchClientNavigation(page) {
+  const seen = { kind: null };
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    const { frameTree } = await cdp.send('Page.getFrameTree');
+    cdp.on('Page.frameRequestedNavigation', (e) => {
+      if (!seen.kind && e.frameId === frameTree.frame.id) seen.kind = /refresh/i.test(e.reason) ? 'meta' : 'js';
+    });
+    await cdp.send('Page.enable');
+  } catch { /* no CDP session: a client redirect reads as 'js' */ }
+  return seen;
+}
+/**
+ * The outcome of a settled page that answered 2xx → null (a page), { errorClass, message, finalUrl, chain? } (AuthWall,
+ * SoftNotFound, RedirectBroken) or { redirect: { url, kind, status, chain, target, external? } }, by the table of
+ * playwright-recipe.md § Response validation step 3, checked in its order: login wall, soft 404, redirect. The entry
+ * page is no login wall and is not compared with the fingerprint. Pure.
+ */
+export function landing({ url, finalUrl, chain = [], client = null, entry = false, probe = {}, fingerprint = null, notFoundHeading = null }) {
+  const moved = !landedOn(url, finalUrl);
+  if (AUTH_PATH.test(new URL(finalUrl).pathname) || probe.password) {
+    // the entry page's login screen is captured as the one page (failure-modes.md § Login wall)
+    return entry ? null : { errorClass: 'AuthWall', message: `login wall at ${finalUrl}${probe.password ? ' (a password field)' : ''}`, finalUrl };
+  }
+  const fingerprinted = !entry && Boolean(fingerprint && fingerprint.h1) && probe.title === fingerprint.title && probe.h1 === fingerprint.h1;
+  if (notFoundHeading || fingerprinted) {
+    const why = notFoundHeading ? `a small page under the heading "${notFoundHeading}"` : `the origin's not-found page ("${fingerprint.title}" / "${fingerprint.h1}")`;
+    return moved
+      ? { errorClass: 'RedirectBroken', message: `redirect target ${finalUrl} is a soft 404: ${why}`, finalUrl, ...(chain.length ? { chain } : {}) }
+      : { errorClass: 'SoftNotFound', message: `soft 404 (HTTP 200): ${why}`, finalUrl };
+  }
+  if (!moved) return null;
+  // 'http' when the HTTP chain itself ends on another page. A chain that lands on X, then a script that moves to Y, is
+  // recorded as kind 'http' with target Y and a chain ending at X: rare, and both moves are in the row.
+  const http = chain.length > 0 && !landedOn(url, chain[chain.length - 1].url);
+  const external = !sameSite(finalUrl, url);
+  return { redirect: { url, kind: http ? 'http' : client || 'js', status: http ? chain[0].status : null, chain, target: finalUrl, ...(external ? { external: true } : {}) } };
+}
+/**
+ * The url a redirect row's target joins the queue under (tracking parameters and fragment dropped), or null: an
+ * external row, or a target that is the same page as a queued url (landedOn) or a captured one (`captured.keys`, the
+ * --skip-captured set). The caller appends it and gives it a slug with assignSlugs. Pure.
+ */
+export function queueRedirectTarget(row, urls, captured = null) {
+  if (!row || row.external) return null;
+  const next = normalizeUrl(withoutTracking(row.target));
+  if (captured?.keys?.has(captureKey(next)) || urls.some((u) => landedOn(u, next))) return null;
+  return next;
+}
+/**
+ * The origin's answer to a path that cannot exist (`/stardust-404-<hex>`), read once before the queue starts →
+ * { url, status, title, h1, fingerprint }: `fingerprint` = { title, h1 } when it answers 2xx on that url with an h1 (a
+ * soft 404 template), else null (a real 404, a redirect, an error: the soft-404 check then reads headings only). An
+ * answer with the title and h1 of `entry` (the entry page's wallProbeInPage) is the home page or an app shell served at
+ * every path, not a 404 template: no fingerprint, `sameAsEntry: true`.
+ */
+export async function notFoundFingerprint(page, origin, { settleMs = ENTRY_SETTLE_MS, entry = null } = {}) {
+  const url = new URL(`/stardust-404-${crypto.randomBytes(4).toString('hex')}`, origin).href;
+  const { goto, withDeadline } = await liveSession();
+  try {
+    const resp = await sharedNavigate(page, url, () => goto(page, url, { waitUntil: 'domcontentloaded', timeout: 30000 }));
+    const status = resp ? resp.status() : null;
+    if (!status || status < 200 || status >= 300) return { url, status, fingerprint: null };
+    await page.waitForTimeout(settleMs);
+    if (!landedOn(url, page.url())) return { url, status, redirectsTo: page.url(), fingerprint: null };
+    const { title, h1 } = await withDeadline(page.evaluate(wallProbeInPage), WALL_PROBE_MS, 'not-found probe');
+    if (entry && entry.title === title && entry.h1 === h1) return { url, status, title, h1, sameAsEntry: true, fingerprint: null };
+    return { url, status, title, h1, fingerprint: h1 ? { title, h1 } : null };
+  } catch (e) {
+    return { url, status: null, error: String(e && e.message ? e.message : e).split('\n')[0], fingerprint: null };
+  }
+}
+
 /**
  * Capture one page on a fresh tab of `context` under the per-page deadline (args.pageTimeoutMs; 0 = none): a page
  * that never settles is recorded as TimeoutError instead of eating the run's cap. The deadline closes the tab, so
@@ -1382,6 +1517,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const persistState = live ? live.persistLiveStorageState : persistSharedState;
   const recordBotSignal = live ? live.recordLiveBotSignal : recordSharedBotSignal;
   const recorder = args.dynamics ? attachDynamicRecorder(page) : null; // opt-in; must precede goto — load-time fetches are the evidence
+  const client = await watchClientNavigation(page); // must precede goto too: a script redirect can run before it returns
   const { goto } = await liveSession();
   let resp = await navigateLive(page, url, () => goto(page, url, { waitUntil: 'domcontentloaded', timeout: 45000 }));
   // response validation
@@ -1398,6 +1534,13 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const edge = challengeMarker(resp);
   if (edge) throw Object.assign(new Error(`bot-management challenge not cleared: ${edge}`), { errorClass: 'BotChallenge' });
   let status = resp.status();
+  // a 500, 502, 504 or a 503 without Retry-After: one retry after a short wait before it counts
+  if (retryable5xx(status, resp.headers())) {
+    console.error(`[crawl] HTTP ${status} on ${url}, retrying once in ${RETRY_5XX_MS / 1000} s`);
+    await page.waitForTimeout(RETRY_5XX_MS);
+    const again = await navigateLive(page, url, () => goto(page, url, { waitUntil: 'domcontentloaded', timeout: 45000 })).catch(() => null);
+    if (again) { resp = again; status = again.status(); }
+  }
   // 404 on a slash variant: retry ONCE with the trailing slash flipped before
   // recording a failure (stardust-style e2e finding — slash-required hosts).
   let resolvedUrl = url;
@@ -1415,6 +1558,10 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
       }
     }
   }
+  const chain = await httpChain(resp);
+  if (status >= 400 && chain.length && !landedOn(resolvedUrl, resp.url())) {
+    throw Object.assign(new Error(`redirect target ${resp.url()} answers HTTP ${status}`), { errorClass: 'RedirectBroken', finalUrl: resp.url(), chain });
+  }
   if (status >= 400) throw Object.assign(new Error(`HTTP ${status}`), { errorClass: 'HTTPError' });
   const ct = resp.headers()['content-type'] || '';
   if (!/text\/html|application\/xhtml/.test(ct)) throw Object.assign(new Error(`content-type ${ct}`), { errorClass: 'ContentTypeError' });
@@ -1429,6 +1576,13 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const wall = await pageWall(page);
   if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
   if (wall.marker) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge' });
+  // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
+  const outcome = landing({
+    url: resolvedUrl, finalUrl: page.url(), chain, client: client.kind, entry: Boolean(args.url) && captureKey(url) === captureKey(args.url),
+    probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
+  });
+  if (outcome && outcome.redirect) return { _redirect: outcome.redirect };
+  if (outcome) throw Object.assign(new Error(outcome.message), outcome);
   // 4-step scroll to trigger lazy content
   for (let y = 0; y <= 1; y += 0.34) {
     await page.evaluate((f) => window.scrollTo(0, document.body.scrollHeight * f), y);
@@ -1521,11 +1675,14 @@ async function main() {
     args.priorRecords = records; // the capture-gap post-pass reads earlier locale roots from them
     // named, so the caller adds exactly these rows to state.json (extract Phase 6) instead of reading the whole tree
     for (const r of args.captured.recovered || []) console.error(`[crawl] --skip-captured: record not in state.json: ${r.slug} ${r.url}`);
-    // the crawl log's history: earlier failures (--skip-failed) and the first run's order (--first-run-order)
+    // the crawl log's history: earlier redirects (handled, never crawled again), failures (--skip-failed) and the first
+    // run's order (--first-run-order)
     const logFile = path.join(args.out, '_crawl-log.json');
-    let crawlLog = null;
-    if (args.skipFailed || args.firstRunOrder) {
-      try { crawlLog = existsSync(logFile) ? JSON.parse(await readFile(logFile, 'utf8')) : {}; } catch (e) { throw new Error(`cannot read ${logFile} as JSON (${e.message})`); }
+    let crawlLog;
+    try { crawlLog = existsSync(logFile) ? JSON.parse(await readFile(logFile, 'utf8')) : {}; } catch (e) { throw new Error(`cannot read ${logFile} as JSON (${e.message})`); }
+    let redirects = 0;
+    for (const u of redirectSources(crawlLog)) {
+      try { const n = normalizeUrl(u, args.url); const k = captureKey(n); if (!args.captured.keys.has(k)) { args.captured.keys.add(k); args.captured.urls.push(n); redirects += 1; } } catch { /* not a url */ }
     }
     let failed = 0;
     if (args.skipFailed) {
@@ -1544,7 +1701,7 @@ async function main() {
       try { text = await readFile(args.reserveSlugs, 'utf8'); } catch (e) { throw new Error(`--reserve-slugs: cannot read ${args.reserveSlugs} (${e.code || e.message})`); }
       for (const sl of text.split('\n').map((l) => l.trim()).filter(Boolean)) if (!args.captured.slugs.has(sl)) { args.captured.slugs.add(sl); reserved += 1; }
     }
-    const excluded = `${args.captured.keys.size} captured page url(s) and ${args.captured.slugs.size} slug(s) excluded (${args.skipCaptured}${onDisk ? `; ${onDisk} record(s) under ${dir} not in it` : ''}${failed ? `; ${failed} url(s) earlier runs failed` : ''}${reserved ? `; ${reserved} slug(s) reserved from ${args.reserveSlugs}` : ''})`;
+    const excluded = `${args.captured.keys.size} captured page url(s) and ${args.captured.slugs.size} slug(s) excluded (${args.skipCaptured}${onDisk ? `; ${onDisk} record(s) under ${dir} not in it` : ''}${redirects ? `; ${redirects} redirect source(s) earlier runs recorded` : ''}${failed ? `; ${failed} url(s) earlier runs failed` : ''}${reserved ? `; ${reserved} slug(s) reserved from ${args.reserveSlugs}` : ''})`;
     if (args.pages) {
       const { offOrigin, fresh } = precheckPages(args);
       if (offOrigin.length) throw new Error(`--skip-captured: --pages lists ${offOrigin.length} url(s) off the site of --url: ${offOrigin.join(', ')}`);
@@ -1632,10 +1789,15 @@ async function main() {
   const favicon = await captureFavicon(probe, args);
   if (favicon) console.error(`[crawl] favicon captured: ${favicon.file} (${favicon.url})`);
   else console.error('[crawl] WARN no favicon captured — no link[rel~=icon] and /favicon.ico unreachable; deploy will ship the default icon unless one is provided');
+  // the soft-404 fingerprint: one request for a path that cannot exist, before the queue starts
+  const entryProbe = await probe.evaluate(wallProbeInPage).catch(() => null); // the probe page is on the entry
+  const notFound = await notFoundFingerprint(probe, args.origin, { entry: entryProbe });
+  args.notFound = notFound.fingerprint;
+  console.error(`[crawl] not-found probe ${notFound.url}: ${notFound.fingerprint ? `HTTP ${notFound.status} "${notFound.title}" / "${notFound.h1}", a page with this title and h1 is SoftNotFound` : `HTTP ${notFound.status ?? notFound.error}${notFound.redirectsTo ? ` to ${notFound.redirectsTo}` : ''}${notFound.sameAsEntry ? ', the entry page\'s title and h1' : ''}, no soft-404 fingerprint`}`);
   await probe.close();
   console.error(`[crawl] technique=${technique} pages=${urls.length}`);
 
-  const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], pageTimeoutMs: args.pageTimeoutMs } };
+  const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], redirects: [], notFound, pageTimeoutMs: args.pageTimeoutMs } };
   let ok = 0;
   await context.close();
 
@@ -1646,7 +1808,20 @@ async function main() {
   // duplicate attribution happens in a deterministic post-pass below.
   const results = new Array(urls.length).fill(null); // { slug, file, hash } per queue index
   const dynamicRollup = newDynamicRollup();
-  const slugs = assignSlugs(urls, args.captured?.slugs);
+  let slugs = assignSlugs(urls, args.captured?.slugs);
+  // a redirect writes no page: a crawl.redirects[] row, and its same-origin target joins the queue (past --max: the page
+  // the url named lives there) unless it is captured or queued. assignSlugs gives it a slug no other page holds.
+  const redirected = (row, slug) => {
+    log.crawl.redirects.push(row);
+    let queued = '';
+    const next = queueRedirectTarget(row, urls, args.captured);
+    if (next) {
+      urls.push(next);
+      slugs = assignSlugs(urls, args.captured?.slugs);
+      queued = `, queued as ${slugs[slugs.length - 1]}`;
+    }
+    console.error(`[crawl] REDIR ${slug}  ${row.kind}${row.status ? ` ${row.status}` : ''} -> ${row.target}${row.external ? ' (another origin)' : ''}${queued}`);
+  };
   let nextIdx = 0;
   async function worker() {
     const ctx = await newContext(browser, stealth, args.url);
@@ -1657,6 +1832,7 @@ async function main() {
       const slug = slugs[idx];
       try {
         const rec = await capturePage(ctx, url, slug, args);
+        if (rec._redirect) { redirected(rec._redirect, slug); continue; }
         if (rec.dynamic) rollupDynamic(dynamicRollup, rec.dynamic, slug);
         const hash = crypto.createHash('sha1').update(rec._contentHash).digest('hex');
         delete rec._contentHash;
@@ -1690,7 +1866,7 @@ async function main() {
           console.error(`[crawl] WARN ${slug}  screenshot ${s.screenshotMode}: ${s.screenshotReason || 'no reason recorded'}  ${warn}`);
         } else console.error(`[crawl] OK   ${slug}  ${[s.screenshotMode === 'fullPage' ? '' : `shot:${s.screenshotMode}`, warn].filter(Boolean).join(' ')}`);
       } catch (err) {
-        log.crawl.failures.push({ url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), at: new Date().toISOString() });
+        log.crawl.failures.push({ url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), ...(err.finalUrl ? { finalUrl: err.finalUrl } : {}), ...(err.chain ? { chain: err.chain } : {}), at: new Date().toISOString() });
         console.error(`[crawl] FAIL ${slug}  ${err.errorClass || 'Error'}: ${err.message}`);
       }
     }
@@ -1717,7 +1893,8 @@ async function main() {
   // surfaced here, and as a ready --detail string for the extract `end` ledger line, not six hours later
   // in the rollout link audit.
   // an earlier pass's pages are not gaps, and an earlier locale root keeps its outstanding children (gapRecords)
-  log.captureGaps = captureGaps(gapRecords(results.filter(Boolean), args.priorRecords), args.captured?.urls);
+  // a redirect source is handled, never a gap
+  log.captureGaps = captureGaps(gapRecords(results.filter(Boolean), args.priorRecords), [...(args.captured?.urls || []), ...log.crawl.redirects.map((r) => r.url)]);
   if (log.captureGaps.roots.length) {
     console.error(`[crawl] capture gaps: ${log.captureGaps.roots.map((r) => `${r.root} ${r.uncaptured.length} of ${r.linked} first-level target(s) uncaptured`).join('; ')} — list in _crawl-log.json#captureGaps; ledger --detail "${log.captureGaps.detail}"`);
   }
@@ -1729,7 +1906,7 @@ async function main() {
   const logPath = path.join(args.out, '_crawl-log.json');
   const prev = existsSync(logPath) ? JSON.parse(await readFile(logPath, 'utf8')) : {};
   await writeFile(logPath, JSON.stringify(appendRun(prev, log, new Date().toISOString()), null, 2));
-  console.error(`[crawl] done. ${ok}/${urls.length} captured, ${log.crawl.failures.length} failed${log.crawl.degraded.length ? `, ${log.crawl.degraded.length} without a full screenshot (crawl.degraded)` : ''}. log: ${logPath}`);
+  console.error(`[crawl] done. ${ok}/${urls.length} captured, ${log.crawl.redirects.length} redirect(s) (crawl.redirects), ${log.crawl.failures.length} failed${log.crawl.degraded.length ? `, ${log.crawl.degraded.length} without a full screenshot (crawl.degraded)` : ''}. log: ${logPath}`);
 }
 
 if (IS_MAIN) main().catch((e) => { console.error(`[crawl] fatal: ${e.message}`); process.exit(2); });
