@@ -114,7 +114,8 @@ const sleep = (ms) => new Promise((done) => { setTimeout(done, ms); });
 // never something to poll until 124.
 // Skipped (not an aem-boilerplate project) is recorded; a poll that never sees 200 for the authored form and then
 // for the delivered page (whose head says which nav and footer it loads) within maxWaitSec throws an error with
-// code 124 (and .last, the last response) and leaves no record, so no step reads a stale one.
+// code 124 (and .last, the last response; a request cut off at the time left keeps the one before it) and leaves no
+// record, so no step reads a stale one.
 // A path that is not a plain path in a shared repo is refused before any request. Resolves the project root as
 // the parent of `dir`.
 export async function runPreview({ dir, slug, org, repo, branch, path, namespace = null, sandbox = false, maxWaitSec = 120, env = process.env }) {
@@ -152,12 +153,15 @@ export async function runPreview({ dir, slug, org, repo, branch, path, namespace
         err.last = last;
         throw err;
       }
-      const got = await attemptOnce(target, deadline - Date.now());
+      const left = deadline - Date.now();
+      const got = await attemptOnce(target, left);
       if (got.status === 200) return got.body;
       if (got.status === 401 || got.status === 403) {
         throw new UsageError(`the preview refused an anonymous request (HTTP ${got.status}): a protected preview is out of scope, make it reachable without auth`);
       }
-      last = got.last;
+      // A request cut off at the time left (the last one is often a sliver of a few ms) says the time ran out, not
+      // what the server answers: it keeps an earlier answer.
+      if (!(got.timedOut && left < REQUEST_MS && last !== undefined)) last = got.last;
       await sleep(Math.min(POLL_MS, Math.max(0, deadline - Date.now())));
     }
   };
