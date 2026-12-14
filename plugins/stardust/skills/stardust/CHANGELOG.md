@@ -1,3 +1,10 @@
+## [1.15.3](https://github.com/adobe/skills/compare/stardust-v1.15.2...stardust-v1.15.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate stops when the source page moved or is gone ([#879](https://github.com/adobe/skills/issues/879)) ([e777738](https://github.com/adobe/skills/commit/e777738cbbea9564287dc43567e3c018fe4ac514)), closes [#873](https://github.com/adobe/skills/issues/873)
+
 ## [1.15.2](https://github.com/adobe/skills/compare/stardust-v1.15.1...stardust-v1.15.2) (2026-12-13)
 
 
