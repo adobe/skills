@@ -142,6 +142,10 @@ When the slot's components sit side by side (a mosaic, two columns),
 `sections[].tiles` (`[{range: [start, end), row, width}]` over
 `ordered`) records each component's run, its row (from the top), and
 its share of the slot width; absent when they stack.
+`sections[].tone` is `dark` or `light` when the band's background
+(its first opaque ancestor's colour, WCAG luminance under 0.25 or
+over 0.85) stands apart from the page's own: another tone class, or a
+light band over 0.06 darker than the page. Absent otherwise.
 
 ## The ordered stream
 
@@ -195,6 +199,10 @@ Node shape:
   the scopes, headings excluded, whatever element holds it):
   references, abbreviations, footnotes. The
   renderer adds a `small` class, sized by `type.small` when the donor
+  has it.
+- `emphasis` — `'large'` on a paragraph or text run set at 1.6× the
+  body copy size or more (a stat: `72%`, `$45bn`); the renderer adds
+  an `emphasis-large` class, sized by `type.display` when the donor
   has it.
 - `lineClamp` / `clampGroup` — present when the source clamps the
   node's text: its element (or the transparent wrapper it sits in) has
@@ -346,6 +354,15 @@ with the slot's content beyond showing it, so the mapping can keep it
   `ordered` while the screenshot and `visibleTextNormalized` keep the
   source's state: `{ items: [{ head, panel }] }`, each a `[start, end)`
   range of `ordered` indexes, the header's before its panel's.
+- `carousel` — a track `N-D2` marked (`[data-sd-carousel]`) with two
+  or more real slides: `{ slides }`, each slide a `[start, end)` range
+  of `ordered` indexes, clones excluded.
+- `dialog` — a hidden in-page dialog a link or button in the slot opens
+  (`aria-haspopup="dialog"`, `data-bs-toggle="modal"`, or a `#id` link
+  to a `dialog` / `[role=dialog]` / `.modal`): `{ items: [{ trigger, id,
+  title, parts }] }`, `trigger` the top-level `ordered` index holding
+  the opener, `parts` the dialog's own stream. Its text stays out of
+  `ordered` and `visibleTextNormalized`, as the source hides it.
 - `scroll` — the first element (not the tray itself) that scrolls its
   text (`overflow-y: auto | scroll`, content taller than the box):
   `{ maxHeight }` in px.
@@ -468,7 +485,9 @@ Every DOM mutation applied to the source before capture is a
 
 - **Declared** — each entry has an id (`N1`, `N2`, …), a what, and a
   why. The default entries are `N-D1` (cookie/consent chrome) and
-  `N-D2` (de-carousel) — see `scripts/source-normalize.mjs` for the
+  `N-D2` (de-carousel; it marks each track `data-sd-carousel` and
+  each real slide `data-sd-slide` first, so the carousel is kept as a
+  carousel: behaviour `carousel`) — see `scripts/source-normalize.mjs` for the
   exact selectors and rationale.
 - **Executable** — the ledger is a JS string run via
   `page.evaluate()`, not prose. What the capture removed is exactly

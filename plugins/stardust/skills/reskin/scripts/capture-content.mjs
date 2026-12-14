@@ -420,6 +420,26 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
   const hiddenTabPanels = (sec, { first, plain }) => [...(first?.panels || []), ...plain.flatMap((g) => g.panels)]
     .filter((panel, k, all) => panel && all.indexOf(panel) === k && sec.contains(panel) && !isVisible(panel)).map((panel) => ({ panel }));
 
+  // Band tone: the band's effective background (its first opaque ancestor's colour) by WCAG luminance, dark below 0.25,
+  // light above 0.85. Set only where the band stands apart from the page's own colour: by tone class, or as a visibly
+  // darker light band (over 0.06 below the page) — a band in the page colour is the page, not a toned band.
+  const opaqueBg = (el) => {
+    for (let e = el; e; e = e.parentElement) {
+      const m = getComputedStyle(e).backgroundColor.match(/rgba?\(([^)]+)\)/);
+      const c = m ? m[1].split(/[\s,/]+/).filter(Boolean).map(Number) : null;
+      if (c && (c.length < 4 || c[3] === 1)) return c.slice(0, 3);
+    }
+    return [255, 255, 255];
+  };
+  const lum = ([r, g, b]) => [r, g, b].map((x) => { const c = x / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; })
+    .reduce((a, c, k) => a + c * [0.2126, 0.7152, 0.0722][k], 0);
+  const toneOfLum = (l) => (l < 0.25 ? 'dark' : l > 0.85 ? 'light' : null);
+  const pageLum = lum(opaqueBg(document.body));
+  const toneOf = (sec) => {
+    const l = lum(opaqueBg(sec)); const t = toneOfLum(l);
+    return t && (t !== toneOfLum(pageLum) || pageLum - l > 0.06) ? t : null;
+  };
+
   // The body copy size: the font size that sets the most visible paragraph text in the scopes.
   let bodySize;
   const bodyPx = () => {
@@ -584,6 +604,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       if (kind === 'heading') n.level = el.tagName.toLowerCase();
       // Small print (references, abbreviations, footnotes): a paragraph or list item set clearly below the body copy.
       if ((kind === 'paragraph' || kind === 'listItem') && bodyPx() && parseFloat(getComputedStyle(el).fontSize) < bodyPx() * 0.9) n.small = true;
+      // A large stat (72%, $45bn): copy set at 1.6x the body copy or more. Headings are display type already.
+      if (kind === 'paragraph' && bodyPx() && parseFloat(getComputedStyle(el).fontSize) >= bodyPx() * 1.6) n.emphasis = 'large';
       // A list item names its list and that list's vertical box: a header with a utility list above the logo
       // row keeps it as its own tier (render.md § Header tiers).
       if (kind === 'listItem' && el.parentElement && /^(UL|OL)$/.test(el.parentElement.tagName)) {
@@ -651,6 +673,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
                 // An icon button's label sits in a nested span (often sr-only): the node is still the button.
                 ...(el.tagName !== 'BUTTON' && el.closest('button') ? { inButton: true } : {}),
                 ...(marks.length ? { marks } : {}),
+                ...(bodyPx() && parseFloat(getComputedStyle(el).fontSize) >= bodyPx() * 1.6 && !el.closest('h1,h2,h3,h4,h5,h6,[role="heading"]') ? { emphasis: 'large' } : {}),
               }, clamp);
               push(tn, el, cell);
             }
@@ -686,7 +709,9 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
         const T = rg.getBoundingClientRect();
         if (T.width < 1 || T.height < 1) continue;
         if (Math.min(T.bottom, R.bottom) - Math.max(T.top, R.top) <= Math.min(T.height, R.height) / 2) continue;
-        if (T.left >= R.right - 1) right += 1; else if (T.right <= R.left + 1) left += 1; else return null;
+        if (T.left >= R.right - 1) right += 1; else if (T.right <= R.left + 1) left += 1;
+        // A button set on the image (its panel overlapping a corner) leaves the image beside the prose around it.
+        else if (el.closest('a,button')) continue; else return null;
         level.push(el);
       }
       const side = right && !left ? 'left' : left && !right ? 'right' : null;
@@ -735,10 +760,20 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
     function overOf(n, imgEl, texts) {
       const R = imgEl.getBoundingClientRect();
       if (R.width < 2 || R.height < 2) return;
-      let found = false; let panel = null;
+      let found = false; let panel = null; let veil = false;
+      // A box that paints only a translucent gradient over most of the image darkens it: a scrim, not a panel.
+      const gradientVeil = (a) => {
+        const st = getComputedStyle(a);
+        if (!/gradient\(/.test(st.backgroundImage) || /url\(/.test(st.backgroundImage)) return false;
+        const c = st.backgroundColor.match(/rgba?\(([^)]*)\)/);
+        if (c && parseFloat(c[1].split(/[\s,/]+/).filter(Boolean)[3] ?? '1') > 0) return false;
+        const A = a.getBoundingClientRect();
+        return (Math.min(A.right, R.right) - Math.max(A.left, R.left)) * (Math.min(A.bottom, R.bottom) - Math.max(A.top, R.top)) >= (R.width * R.height) / 2;
+      };
       const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
       for (const [t, el] of texts) {
-        if (el.contains(imgEl)) continue;
+        // An image beside its text (side) is no backdrop to a button set on it.
+        if (el.contains(imgEl) || (n.side && el.closest('a,button'))) continue;
         const rg = document.createRange(); rg.selectNodeContents(el);
         const T = rg.getBoundingClientRect();
         if (T.width < 1 || T.height < 1) continue;
@@ -749,7 +784,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
         box.left = Math.min(box.left, T.left); box.top = Math.min(box.top, T.top);
         box.right = Math.max(box.right, T.right); box.bottom = Math.max(box.bottom, T.bottom);
         for (let a = t.kind === 'cta' ? el.parentElement : el; a && !a.contains(imgEl); a = a.parentElement) {
-          if (painted(a)) { panel = panel || a; break; }
+          if (painted(a)) { if (gradientVeil(a)) { veil = true; continue; } panel = panel || a; break; }
         }
       }
       if (!found) return;
@@ -758,7 +793,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       n.height = Math.round(R.height);
       const P = panel ? panel.getBoundingClientRect() : box;
       n.place = placeOf({ left: P.left, top: P.top, right: P.right, bottom: P.bottom, width: P.right - P.left }, R);
-      n.scrim = scrimOf(imgEl, R);
+      n.scrim = veil || scrimOf(imgEl, R);
     }
     function assignSides(ordered) {
       const all = []; (function flat(ns) { for (const n of ns) { all.push(n); if (n.children) flat(n.children); } })(ordered);
@@ -838,7 +873,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
     })();
     // Behaviour the source gives this slot (content-model.md § Behaviour): a tray pinned to the
     // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), an
-    // accordion (each item's header and panel runs), a scroll box. The mapping keeps or drops each one
+    // accordion (each item's header and panel runs), a carousel (each real slide's run), a dialog (its trigger and content), a scroll box. The mapping keeps or drops each one
     // with a why (mapping-json.md `behaviour`).
     const behaviour = {};
     const range = (box, not = null) => {
@@ -881,6 +916,31 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       const one = accordion.length === 1 && accordion[0].one;
       if (apart && (items.length > 1 || (items.length && one))) behaviour.accordion = one ? { items, one: true } : { items };
     }
+    // A carousel the normalize step marked (N-D2): each real slide's run of stream nodes, clones already gone.
+    const track = sec.querySelector('[data-sd-carousel]');
+    if (track) {
+      const slides = [...track.querySelectorAll('[data-sd-slide]')].filter((e) => e.closest('[data-sd-carousel]') === track).map((e) => range(e));
+      if (slides.length > 1 && slides.every(Boolean)) behaviour.carousel = { slides };
+    }
+    // A dialog the slot opens (a modal, a bio popup): the trigger's top-level stream index and the hidden target's
+    // content, captured with the same walker while it is opened for a moment. A target that is missing or already
+    // shown records nothing (it is no dialog, or its text is already the slot's).
+    const dialogs = [];
+    for (const t of sec.querySelectorAll('[aria-haspopup="dialog"], [data-bs-toggle="modal"], [data-toggle="modal"], a[href^="#"]')) {
+      const ref = t.getAttribute('data-bs-target') || t.getAttribute('data-target') || (t.getAttribute('aria-controls') ? `#${t.getAttribute('aria-controls')}` : null) || t.getAttribute('href') || '';
+      const id = (ref.match(/^#([\w-]+)$/) || [])[1];
+      const target = id ? document.getElementById(id) : null;
+      if (!target || dialogs.some((d) => d.id === id) || isVisible(target) || target.contains(t)) continue;
+      if (!t.matches('[aria-haspopup="dialog"], [data-bs-toggle="modal"], [data-toggle="modal"]') && !target.matches('dialog, [role="dialog"], [role="alertdialog"], .modal')) continue;
+      const trigger = ordered.findIndex((n) => { const el = nodeEl.get(n); return el && (el === t || el.contains(t) || t.contains(el)); });
+      if (trigger < 0) continue;
+      const shut = openAccordion([{ panel: target }]);
+      const parts = streamOf(target);
+      shut();
+      const headOf = (ns) => { for (const n of ns) { if (n.kind === 'heading') return n.text; const h = headOf(n.children || []); if (h) return h; } return null; };
+      if (parts.length) dialogs.push({ trigger, id, title: headOf(parts) || norm(target.getAttribute('aria-label') || '') || norm(t.innerText), parts });
+    }
+    if (dialogs.length) behaviour.dialog = { items: dialogs };
     const box = [sec, ...sec.querySelectorAll('*')].find((e) => {
       const st = getComputedStyle(e);
       return e !== pinned && /^(auto|scroll)$/.test(st.overflowY) && e.clientHeight > 0 && e.scrollHeight > e.clientHeight + 1 && norm(e.innerText).length > 0;
@@ -901,6 +961,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       slot: `s${String(i + 1).padStart(2, '0')}`,
       rootTag: sec.tagName.toLowerCase(),
       rootClass: (typeof sec.className === 'string' ? sec.className : ''),
+      ...(norm(sec.getAttribute('aria-label') || '') ? { rootLabel: norm(sec.getAttribute('aria-label')) } : {}),
       visibleText,
       headings, paragraphs, listItems, ctas, images, formControls, leftovers,
       ordered, orderedVerified,
@@ -909,6 +970,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       ...(align ? { align } : {}),
       ...(measure ? { measure } : {}),
       ...(row > 1 ? { row } : {}),
+      ...(toneOf(sec) ? { tone: toneOf(sec) } : {}),
       ...(Object.keys(behaviour).length ? { behaviour } : {}),
     };
   });

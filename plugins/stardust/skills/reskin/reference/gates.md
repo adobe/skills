@@ -1,7 +1,7 @@
 # The reskin gates — commands, pass bars, tolerances, failure modes
 
-Three gate families per page, plus (d) for a Figma donor and (e) for a
-deployed page, run in Phase 5 after the programmatic render. All scripts
+Three gate families per page, plus (d) for a Figma donor, (e) for a
+deployed page and (f) source parity when the page has a source URL, run in Phase 5 after the programmatic render. All scripts
 are run as project-local copies
 (`stardust/scripts/reskin/`, § Project copies) — never from the
 plugin tree (ESM playwright resolution). `--rendered` accepts a URL or
@@ -9,7 +9,7 @@ a file path (auto-converted to `file://`).
 
 Run order: content gate first (a design-adopted page with dropped
 content is worthless), then design adoption, then sanity, then (d),
-then (e) once the page is deployed. Five fix iterations per gate family
+then (f), then (e) once the page is deployed. Five fix iterations per gate family
 (§ below); (e) has its own budget (`deployed-leg.md` § The fix budget).
 
 ## Install
@@ -44,7 +44,7 @@ siblings of `../reskin/`.
   `stream-render --register` and the canon bridge write through `state.mjs`).
 - `skills/diff/scripts/` → `diff/`, all of it (`figma-gate` and `deployed-gate` measure through `measure-live.mjs`).
 - `skills/replica/scripts/` → `replica/`: `pixel-compare.mjs`, `run-capped.mjs`, `run-bg.mjs`, `stitch-shot.mjs`,
-  `crop-compare.mjs`, `chrome-parity.mjs`, `cap-probe.mjs` (`pixel-compare` and `run-bg` import `run-capped`;
+  `crop-compare.mjs`, `chrome-parity.mjs`, `cap-probe.mjs`, `source-spec.mjs` (`pixel-compare` and `run-bg` import `run-capped`;
   `stitch-shot`, `chrome-parity` and `cap-probe` need `stardust/browser.mjs`).
 - `skills/deploy/scripts/` → `deploy/`: `eds-path.mjs`, `qa-gate.mjs` (finds `replica/cap-probe.mjs`),
   `ai-readability.mjs`: what `deployed-gate.mjs` resolves.
@@ -402,7 +402,9 @@ before `all`. It writes each Type entry's style from its Figma text node to
 render, and deploy lifts each section's rules into that block's CSS. Never
 hand-tune a Figma type value in page CSS. A B3 type FAIL after `type-css` is
 an inline or `!important` rule outranking it, or an entry whose selector
-misses the element: fix that, then re-run `type-css`.
+misses the element: fix that, then re-run `type-css`. A body-copy entry
+excludes the source-sized quotes the renderer marks `emphasis-large`
+(`p.lead:not(.emphasis-large)`), or its rule shrinks them to body size.
 
 **The checks file.** `stardust/reskin/figma-checks/<slug>.json` is the
 agent's reading of the frames, taken from `figma-gate.mjs boxes
@@ -599,12 +601,75 @@ fetches `.plain.html` without a browser.
   `figma/` survives it.
 - **No verdict, exit 3.** As (d); the budget is in `deployed-leg.md`.
 
+## (f) Source parity
+
+`parity-gate.mjs` holds the render to its **source page**: layout,
+readability and the header/footer items. Fonts, colours and spacing are
+the donor's and never judged. It captures the source once per width
+(replica `source-spec.mjs`, cached at `reskin/spec/<slug>-<w>.json`, captured
+again when `--source`, `--main` or `--locale` change) and compares the
+render locally, then runs `chrome-parity.mjs` on header and footer.
+
+```bash
+node stardust/scripts/reskin/parity-gate.mjs <slug> --source <url> \
+  --rendered stardust/reskin/pages/<slug>.html [--main '#main'] [--widths 1440,360]
+```
+
+`--main` is the **source** content root (the content model's `scope`
+root when the source has no `<main>`); the render is always measured at
+its own `<main>`. Writes `gates/<slug>/parity-gate.md`, which
+`reskin-ledger.mjs record` reads as `reskin-parity`. It blocks.
+
+**Every page.** Capture first, so the renderer can read the source's
+layout hints (`stream-render.mjs --spec-dir stardust/reskin/spec`), then
+render, then gate every page:
+
+```bash
+node stardust/scripts/reskin/parity-all.mjs --capture-only [--main '#main']
+# render every page, then
+node stardust/scripts/reskin/parity-all.mjs [--main '#main'] [--concurrency 3]
+```
+
+`parity-gate --capture-only` captures the source spec and stops: no
+render, no report. `parity-all` takes each page's source from its content
+model's `_provenance.url` (none is NOT-RUN), runs `parity-gate` per page
+and writes `gates/parity-summary.md` (`| page | verdict | blocking | first
+finding |`). Exit 0 only when every page passes; 2 on any FAIL or NOT-RUN.
+
+| check | blocks when | fix |
+|---|---|---|
+| `missing-section` / `extra-section` / `order` | a source band is not rendered, added, or out of order | content-model scope, mapping order |
+| `columns` | ≥ 900px: fewer across than the source; < 900px: more (n/a for a source accordion); blocks ≥ 16px apart are columns | map `tiles`, `grid-2`, `cards` or `split`; stack at 360 |
+| `height`, `page-height`, `header-height` | band content height (padding out) outside 0.5–2× and whole band outside 0.8–1.25×, page outside 0.6–1.6×, header > 1.5× | stacked vs side-by-side, image size; the first band with a height finding |
+| `missing-image`, `image-size`, `image-icon`, `image-side` | an image is dropped (a background with no URL is none), resized past 0.25–4× area, shrunk to an icon, or moved sides | media vs icon, split side |
+| `emphasis` | source text ≥ 1.6× body renders < 1.3× | display heading or `emphasis-large` |
+| `tone` | a band flips dark ↔ light | drop the mapping `tone` (the capture's applies) or set it |
+| `text-on-image` | text over an image below WCAG contrast | scrim, panel or move the text |
+| `behaviour` | a source carousel or dialog the render does not keep (its slot lacks `data-behaviour`) | map behaviour `carousel` / `dialog` |
+| `chrome-missing`, `chrome-position` | a source header/footer item is lost; a fixed/sticky header is not (other position changes are advisory) | map the item; keep the positioning |
+
+`chrome-extra` (render text the source lacks) is **advisory**: listed,
+never blocking. Icon-only links and collapsed mobile lists read as extra
+without being wrong; drop a donor placeholder you find there anyway.
+
+- **n/a.** An empty band (spacer, anchor: no text, no node, no background image) is skipped on
+  either side; an image rendered from another rendition of the same asset
+  is not missing, nor is an unnamed background image when the band renders
+  an image at least a quarter of its area. A band shorter than 100px is not judged for height. A band
+  the content model marks as carousel, tabs or accordion is listed as
+  height `n/a`, and its height change is taken out of `page-height`.
+- **Fail closed.** A source root or render root not found, a failed
+  compare, or an unreadable chrome record is NOT-RUN (exit 1), and the
+  ledger holds the page. A run that stops early leaves NOT-RUN, never an
+  earlier PASS. Exit 3 is a bot wall: re-run with `--headed`.
+- **Exits.** 0 PASS, 2 FAIL (fix the first row first), 1 NOT-RUN, 3 blocked.
+
 ## Five fix iterations per gate family, then residuals
 
 The budget is **five fix iterations per gate family**: five for the
 content gate (dom-equality + slot-coverage, and page-sanity on a preview), five for
-design-adoption/sanity (donor-probe + overflow), and for a Figma donor
-five for (d) (B0, B1, B3 failures). On a failure: diagnose, fix, and
+design-adoption/sanity (donor-probe + overflow), five for (f) source parity,
+and for a Figma donor five for (d) (B0, B1, B3 failures). On a failure: diagnose, fix, and
 **re-run every gate family** after each fix (a fix for one gate can break another).
 A gate is never relaxed to pass; the fix goes in the output. When a family's
 five iterations are spent, or an iteration left its failures unchanged (the

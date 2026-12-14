@@ -19,7 +19,8 @@ reason in the conversion log:
 5. **Style** — global CSS in `styles/styles.css` (shared form fields, a tooltip).
 6. **Convention** — what `aem.js` decorates: `strong` / `em` / `strong` + `em` links → `.primary` / `.secondary` /
    `.accent` buttons (deploy Step 5).
-7. **Feature** — `scripts/` behaviour no author places (back-to-top; `/modals/` links opening a fragment in a dialog).
+7. **Feature** — `scripts/` behaviour no author places (back-to-top; `/modals/` links opening a fragment in a dialog;
+   an in-page source modal is kept by the reskin as a `dialog` behaviour, `render.md` § Behaviour).
 8. **Default content** (D1).
 
 Kinds 4–8 say why. The kit's seed is a proposal: an invented block an existing block hosts is its variant (chips,

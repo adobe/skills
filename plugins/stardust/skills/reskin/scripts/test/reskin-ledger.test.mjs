@@ -64,9 +64,18 @@ check('migrated stage records the sibling gate without touching the prototype re
   assert.equal(L.pages.reg.status, 'gated'); assert.equal(L.pages.reg.migratedStatus, 'failing'); assert.equal(L.handoff.form.siblings.reg.gate, 'failing');
 });
 // migrate's output: the three content gates plus page sanity; sig is the report without its Generated line, stamp the whole file
-const MG = ['reskin-dom-equality', 'reskin-slot-coverage', 'reskin-donor-probe', 'sanity.page'];
+const MG = ['reskin-dom-equality', 'reskin-slot-coverage', 'reskin-donor-probe', 'reskin-parity', 'sanity.page'];
 const M = (fail = [], stamp = 's', sig = {}) => Object.fromEntries(MG.map((g) => [g, { verdict: fail.includes(g) ? 'FAIL' : 'PASS', report: `${g}.md`, sig: sig[g] ?? `${g}:${fail.includes(g)}`, stamp: `${g}@${stamp}` }]));
 const rec = (L, fail, stamp, sig) => applyRecord(L, { state, slug: 'reg', stage: 'migrated', reports: M(fail, stamp, sig), at: stamp });
+check('parity gate: a FAIL fails the page at both stages; a migrated record without it is not gated', () => {
+  const P = (v) => ({ ...R('PASS'), 'reskin-parity': { verdict: v, report: 'p.md' } });
+  assert.equal(applyRecord({}, { state, slug: 'login', reports: P('FAIL'), mobile: mob(), prototypeSha: 'b', at: 't' }).pages.login.status, 'failing');
+  assert.equal(applyRecord({}, { state, slug: 'login', reports: P('PASS'), mobile: mob(), prototypeSha: 'b', at: 't' }).pages.login.status, 'gated');
+  assert.notEqual(rec({}, ['reskin-parity'], 't').pages.reg.migratedStatus, 'gated');
+  const { 'reskin-parity': _, ...noParity } = M();
+  const L = applyRecord({}, { state, slug: 'reg', stage: 'migrated', reports: noParity, at: 't' });
+  assert.equal(L.pages.reg.migratedStatus, 'failing'); assert.match(L.pages.reg.migratedGates['reskin-parity'].detail, /parity-gate\.md missing/);
+});
 check('migrated stage: page sanity is required and residuals cannot waive any sibling gate', () => {
   const { 'sanity.page': _, ...noSanity } = M();
   assert.equal(applyRecord({}, { state, slug: 'reg', stage: 'migrated', reports: noSanity, at: 't' }).pages.reg.migratedStatus, 'failing');
@@ -235,6 +244,9 @@ check('CLI: refuses without reports, then record → eyeball → residual → sh
   const r0 = run(['record', 'login'], root); assert.equal(r0.status, 1); assert.match(r0.stderr, /missing gate report/);
   assert.equal(run(['record', 'nope'], root).status, 1);
   for (const f of ['dom-equality', 'slot-coverage', 'donor-probe']) w(`stardust/reskin/gates/login/${f}.md`, `# ${f}\n\n**Overall: PASS**\n`);
+  const rp = run(['record', 'login'], root); assert.equal(rp.status, 1); assert.match(rp.stderr, /parity-gate\.md/);
+  assert.ok(!existsSync(join(root, 'stardust/reskin/ledger.json')), 'a refused record writes nothing');
+  w('stardust/reskin/gates/login/parity-gate.md', '# parity\n\n**Overall: PASS**\n');
   const r1 = run(['record', 'login'], root); assert.equal(r1.status, 0, r1.stderr); assert.match(r1.stdout, /archetype of form/);
   assert.equal(run(['eyeball', 'login', '--verdict', 'maybe'], root).status, 2);
   assert.equal(run(['eyeball', 'login', '--verdict', 'pass', '--note', 'side by side ok'], root).status, 0);
@@ -258,7 +270,7 @@ check('CLI --stage migrated: page-sanity.md required; an unchanged fix round hol
   const rep = (f, v, at) => w(`stardust/reskin/gates/reg/migrated/${f}.md`, `# ${f}\n\n- Generated: ${at}\n\n**Overall: ${v}**\n`);
   const status = () => JSON.parse(readFileSync(join(root, 'stardust/reskin/ledger.json'), 'utf8')).pages.reg.migratedStatus;
   w('stardust/state.json', JSON.stringify(state));
-  for (const f of ['dom-equality', 'slot-coverage', 'donor-probe']) rep(f, 'PASS', 't0');
+  for (const f of ['dom-equality', 'slot-coverage', 'donor-probe', 'parity-gate']) rep(f, 'PASS', 't0');
   const r0 = run(['record', 'reg', '--stage', 'migrated'], root); assert.equal(r0.status, 1); assert.match(r0.stderr, /page-sanity\.md/);
   rep('page-sanity', 'FAIL', 't1'); assert.equal(run(['record', 'reg', '--stage', 'migrated'], root).status, 0); assert.equal(status(), 'failing');
   rep('page-sanity', 'FAIL', 't2');
