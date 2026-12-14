@@ -4,8 +4,8 @@
 //   plainUrl(url)                     the authored form of a preview page: <path>.plain.html, <folder>/index.plain.html for a
 //        folder (a path ending in /), a .html extension and the query and fragment dropped.
 //   fetchOnce(url, timeoutMs)   { status: 200, body } when the page answers 200, { status, last: 'HTTP <n>' } for any
-//        other answer, { status: 0, last: 'no response (<code>)' } when there is none. A redirect is never followed, it
-//        is a non-200 answer.
+//        other answer, { status: 0, last: 'no response (<code>)', timedOut } when there is none (timedOut: cut off at
+//        timeoutMs). A redirect is never followed, it is a non-200 answer.
 export function plainUrl(url) {
   const u = new URL(url);
   u.search = '';
@@ -24,6 +24,6 @@ export async function fetchOnce(url, timeoutMs) {
     }
     return { status: 200, body: await res.text() };
   } catch (e) {
-    return { status: 0, last: `no response (${e.cause?.code || e.name})` };
+    return { status: 0, last: `no response (${e.cause?.code || e.name})`, timedOut: e.name === 'TimeoutError' };
   }
 }
