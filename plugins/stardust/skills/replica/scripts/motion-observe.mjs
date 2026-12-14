@@ -72,12 +72,14 @@
  *     --ua <string>       user agent                        (default: the browser's own)
  *     --wait <ms>         initial post-load wait            (default 2500)
  *     --timeout <ms>      goto timeout                      (default 60000)
+ *     --expect-url <url>  the page a live <url> must land on (default <url>, or a recorded redirect source's finalUrl)
  *
  * Output JSON: { url, width, headerTimeline, widgetSamples, hoverSamples,
  * media: { videos[], idleClassMutations[], idleClassMutationCount },
  * events: { animations, transitions, classMutations } }.
  * Exit codes: 0 written, 1 error, 3 bot challenge (fail loud, never observed
- * as if it were the source).
+ * as if it were the source), 8 the source changed (a live <url> lands on another
+ * page, checked after the load and after the wait, or answers 404 / 410).
  */
 
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len */
@@ -95,7 +97,7 @@ if (!BROWSER) {
   console.error('motion-observe: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays } = await import(BROWSER.href);
+const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, checkLanding, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = await import(BROWSER.href);
 
 const HELP = `motion-observe — runtime motion observation (implement only what fired)
 
@@ -110,16 +112,17 @@ Usage: node motion-observe.mjs <url> <out.json> [options]
   --ua <string>     user agent (default: the browser's own — real Chrome's; the standard headers ride either way)
   --wait <ms>       initial post-load wait (default 2500)
   --timeout <ms>    goto timeout (default 60000)
+  --expect-url <u>  the page a live <url> must land on (default <url>, or pass a recorded redirect source's finalUrl)
   --help            this text
 
 One observation run per live page — reuse the JSON. Exit codes: 0 written,
-1 error, 3 bot challenge (fail loud).`;
+1 error, 3 bot challenge (fail loud), 8 the source changed (a live <url> lands on another page, or answers 404 / 410).`;
 
 function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { width: 1440, clicks: [], hovers: [], consent: null, dismiss: [], headed: false, locale: null, ua: null, wait: 2500, timeout: 60000 };
+  const opts = { width: 1440, clicks: [], hovers: [], consent: null, dismiss: [], headed: false, locale: null, ua: null, wait: 2500, timeout: 60000, expectUrl: null };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--width') { opts.width = Number(rest[i += 1]); }
@@ -132,6 +135,7 @@ function parseArgs(argv) {
     else if (a === '--ua') { opts.ua = rest[i += 1]; }
     else if (a === '--wait') { opts.wait = Number(rest[i += 1]); }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
+    else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; }
     else if (a.startsWith('--')) { console.error(`unknown flag ${a}\n\n${HELP}`); process.exit(1); }
     else pos.push(a);
   }
@@ -178,8 +182,10 @@ async function main() {
     const page = await ctx.newPage();
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
     // challenge page's "motion" must never be recorded as the source's.
-    await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed });
+    const expectUrl = opts.expectUrl || (isLiveHttpUrl(url) ? url : null);
+    const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed, expectUrl });
     await page.waitForTimeout(opts.wait);
+    await checkLanding(page, url, expectUrl, entry); // a meta refresh or a script redirect lands during the wait
     // Dismiss BEFORE instrumenting: the dismissal's own class churn must not
     // pollute the mutation log, and an overlay intercepts hover/click probes.
     // dismissOverlays parks the mouse afterwards.
@@ -387,4 +393,8 @@ async function main() {
 
 // exit 3 = bot challenge on the live side (distinct from generic errors, so a
 // runner can tell "blocked — escalate with --headed" from "probe broke").
-main().catch((e) => { console.error(`motion-observe error: ${e.message}`); process.exit(e.name === 'BotChallengeError' ? 3 : 1); });
+main().catch((e) => {
+  console.error(`motion-observe error: ${e.message}`);
+  if (isSourceChange(e)) console.error(`motion-observe: ${sourceChangedLine(e)}`);
+  process.exit(e.name === 'BotChallengeError' ? 3 : isSourceChange(e) ? SOURCE_CHANGED_EXIT : 1);
+});

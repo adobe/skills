@@ -8,7 +8,7 @@
 // Run: node plugins/stardust/skills/stardust/scripts/test/browser.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -111,6 +111,7 @@ const childLoad = (cwd, copyDir) => spawnSync(process.execPath, ['--input-type=m
 const copyFront = () => {
   const dir = tempDir();
   for (const f of ['browser.mjs', 'live-session.mjs']) copyFileSync(join(HERE, '..', f), join(dir, f));
+  cpSync(join(HERE, '..', 'lib'), join(dir, 'lib'), { recursive: true }); // live-session imports lib/same-page.mjs
   return dir;
 };
 

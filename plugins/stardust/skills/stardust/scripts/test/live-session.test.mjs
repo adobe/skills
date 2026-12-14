@@ -6,6 +6,8 @@
 // deadline); gotoLive on stub pages — a denial page throws BotChallengeError "origin blocked" and names --headed, an
 // ordinary page returns its response, a >= 400 is never probed, a probe that fails twice is ONE "skipped" stderr line
 // and never a pass, the solve window clears only on a clean readable reload, the header-marker message is unchanged.
+// expectUrl: a landing on another page (after the navigation or after the settle) throws LiveRedirectError with the
+// HTTP chain. A server-added query or a www./slash fold does not. No expectUrl compares nothing. The source-change exit.
 // dismissOverlays and denialProbeInPage run inside a page — the instruments' own end-to-end tests cover them.
 // Also: the consent-accept candidate list (cmp-prefixed candidates present, OneTrust first, no duplicates), isLiveHttpUrl,
 // defaultWaitUntil, and the live-URL guard — a localhost / loopback URL is never probed for a denial page.
@@ -60,7 +62,7 @@ check('the exported surface the instruments import, the denial-page names includ
     'stealthEnabled', 'platformLabel', 'chromeMajor', 'browserIdentity', 'LIVE_PACE_MS_DEFAULT', 'LIVE_MAX_PARALLEL_DEFAULT', 'LIVE_MAX_WAIT_MS_DEFAULT', 'LIVE_LEASE_MS_DEFAULT', 'LIVE_WAITER_STALE_MS', 'LIVE_STATE_TTL_MS_DEFAULT', 'LIVE_RETRY_AFTER_MAX_MS', 'LIVE_BOOKKEEPING_WAIT_MS',
     'livePaceMs', 'liveMaxParallel', 'liveMaxWaitMs', 'liveStateTtlMs', 'liveStateEnabled', 'liveStateRoot', 'liveHostStateDir', 'paceSlot', 'liveThrottleDecision',
     'tryAcquireLiveLock', 'paceLiveNavigation', 'runLiveNavigation', 'isTransportError', 'recordLiveBotSignal', 'recordLiveNavigationSuccess', 'persistLiveStorageState', 'resetLivePacing',
-    'browserUserAgent', 'DENIAL_TEXT_MAX_BYTES', 'DENIAL_PROBE_MS', 'DENIAL_SIGNATURES', 'DENIAL_ERROR_HEADING', 'normalizeDenialText', 'denialProbeInPage', 'denialMarker', 'withDeadline', 'pageDenial', 'botChallengeError', 'LAYOUT_MAX_PX', 'SHOT_MAX_HEIGHT', 'pageSizeInPage', 'layoutOverflow', 'shotPlan']) assert.ok(name in session, `${name} exported`);
+    'browserUserAgent', 'DENIAL_TEXT_MAX_BYTES', 'DENIAL_PROBE_MS', 'DENIAL_SIGNATURES', 'DENIAL_ERROR_HEADING', 'normalizeDenialText', 'denialProbeInPage', 'denialMarker', 'withDeadline', 'pageDenial', 'botChallengeError', 'LAYOUT_MAX_PX', 'SHOT_MAX_HEIGHT', 'pageSizeInPage', 'layoutOverflow', 'shotPlan', 'SOURCE_CHANGED_EXIT', 'isSourceChange', 'sourceChangedLine', 'redirectChain', 'checkLanding']) assert.ok(name in session, `${name} exported`);
   for (const name of ['normalizeDenialText', 'denialProbeInPage', 'denialMarker', 'withDeadline', 'pageDenial', 'botChallengeError', 'launchLiveBrowser', 'launchStealthHeaded', 'browserIdentity', 'browserUserAgent', 'challengeMarker']) assert.equal(typeof session[name], 'function', name);
   assert.ok(!('REAL_CHROME_UA' in session), 'no hard-coded user agent is exported any more — the browser presents its own');
   assert.equal(session.DENIAL_TEXT_MAX_BYTES, 2048);
@@ -301,8 +303,56 @@ await checkAsync('gotoLive: an entry status >= 400 is never probed — a 404 und
   assert.equal(measured.calls.evaluate, 0, 'no denial probe on a >= 400');
   assert.deepEqual(lines, [`[live-session] WARNING: HTTP 404 at ${LIVE_URL} — measuring the error page; flags will reflect it`]);
   const thrown = stubPage({ status: 404, probes: [SIGNATURE_PAGES['access-denied']] });
-  await assert.rejects(gotoLive(thrown, LIVE_URL, { settleMs: 0 }), { name: 'LiveHTTPError', status: 404 });
+  await assert.rejects(gotoLive(thrown, LIVE_URL, { settleMs: 0 }), { name: 'LiveHTTPError', status: 404, url: LIVE_URL, expected: null });
+  await assert.rejects(gotoLive(Object.assign(stubPage({ status: 410 }), { url: () => LIVE_URL }), LIVE_URL, { settleMs: 0, expectUrl: LIVE_URL }), (e) => e.name === 'LiveHTTPError' && e.expected === LIVE_URL && session.isSourceChange(e));
   assert.equal(thrown.calls.evaluate, 0);
+});
+// `landings` = what successive page.url() calls return (the last repeats). `chain` = the HTTP redirects before the response.
+const landingPage = ({ landings, chain = [], status = 200 }) => {
+  const page = stubPage({ status });
+  const goto = page.goto;
+  let n = 0;
+  page.url = () => landings[Math.min(n++, landings.length - 1)];
+  const req = (i) => (i < 0 ? null : { url: () => chain[i].url, response: async () => ({ status: () => chain[i].status }), redirectedFrom: () => req(i - 1) });
+  page.goto = async (...a) => { const r = await goto(...a); r.request = () => ({ redirectedFrom: () => req(chain.length - 1) }); return r; };
+  return page;
+};
+await checkAsync('gotoLive expectUrl: a landing on another page throws LiveRedirectError { requested, expected, finalUrl, chain } after the navigation, or after the settle (a meta refresh or a script)', async () => {
+  const OLD = 'https://www.example.com/old-about'; const NEW = 'https://www.example.com/about';
+  const http = landingPage({ landings: [NEW], chain: [{ url: OLD, status: 301 }] });
+  await assert.rejects(gotoLive(http, OLD, { settleMs: 0, expectUrl: OLD }), (e) => {
+    assert.equal(e.name, 'LiveRedirectError');
+    assert.deepEqual([e.requested, e.expected, e.finalUrl, e.chain], [OLD, OLD, NEW, [{ url: OLD, status: 301 }]]);
+    assert.match(e.message, /now lands on https:\/\/www\.example\.com\/about, not .*HTTP redirects: 301 https:\/\/www\.example\.com\/old-about/);
+    assert.equal(session.isSourceChange(e), true);
+    assert.equal(session.sourceChangedLine(e), `SOURCE CHANGED: ${OLD} now ${NEW}`);
+    return true;
+  });
+  assert.equal(http.calls.evaluate, 0, 'refused before the denial probe');
+  const late = landingPage({ landings: [OLD, NEW] });
+  await assert.rejects(gotoLive(late, OLD, { settleMs: 50, expectUrl: OLD }), (e) => e.name === 'LiveRedirectError' && e.finalUrl === NEW && e.chain.length === 0 && /no HTTP redirect/.test(e.message));
+  assert.deepEqual(late.calls.waits, [50], 'the second check runs after the settle');
+  const moved = landingPage({ landings: [NEW], chain: [{ url: OLD, status: 301 }] });
+  assert.equal((await gotoLive(moved, OLD, { settleMs: 0, expectUrl: NEW })).status(), 200, 'the recorded target: --expect-url');
+});
+await checkAsync('gotoLive expectUrl: www., a trailing slash, a fragment, tracking and a server-added query on the same path are the page; no expectUrl compares nothing', async () => {
+  const URL0 = 'https://example.com/about';
+  for (const landed of ['https://www.example.com/about/', `${URL0}#top`, `${URL0}?utm_source=x`, `${URL0}?lang=en`]) {
+    assert.equal((await gotoLive(landingPage({ landings: [landed] }), URL0, { settleMs: 0, expectUrl: URL0 })).status(), 200, landed);
+  }
+  for (const landed of ['https://example.com/login?next=/about', 'https://other.example/about']) {
+    await assert.rejects(gotoLive(landingPage({ landings: [landed] }), URL0, { settleMs: 0, expectUrl: URL0 }), { name: 'LiveRedirectError', finalUrl: landed });
+  }
+  assert.equal((await gotoLive(landingPage({ landings: ['https://other.example/x'] }), URL0, { settleMs: 0 })).status(), 200, 'without expectUrl: today\'s behaviour');
+});
+check('isSourceChange: a redirect, or a 404 / 410 on a live side (expectUrl), is the source changed; a 500, a 404 with no expectUrl, a challenge or a crash is not', () => {
+  const http = (status, expected = 'https://example.com/a') => Object.assign(new Error('x'), { name: 'LiveHTTPError', status, url: 'https://example.com/a', expected });
+  assert.deepEqual([404, 410, 403, 500].map((st) => session.isSourceChange(http(st))), [true, true, false, false]);
+  assert.equal(session.isSourceChange(http(404, null)), false, 'a build side: no expectUrl');
+  assert.equal(session.sourceChangedLine(http(410)), 'SOURCE CHANGED: https://example.com/a now HTTP 410');
+  assert.equal(session.isSourceChange(Object.assign(new Error('x'), { name: 'BotChallengeError' })), false);
+  assert.equal(session.isSourceChange(new Error('boom')), false); assert.equal(session.isSourceChange(null), false);
+  assert.equal(session.SOURCE_CHANGED_EXIT, 8);
 });
 await checkAsync('gotoLive: a probe that fails twice returns the response with ONE "denial-page check skipped" stderr line (retried once after 500 ms) — never a silent pass, never a false denial', async () => {
   const page = stubPage({ probes: [EVAL_ERROR] });

@@ -93,9 +93,8 @@ and `STARDUST_LIVE_MAX_WAIT_MS` (default 300000; 0 disables):
 - `--dismiss [sel,...]` — dismiss overlays on both sides: cookie consent (clicked, not
   removed) AND timed marketing/newsletter modals, plus optional extra site-specific
   selectors; the mouse is parked afterwards.
-- `--headed` — escalation for bot-managed sites: the same real Chrome plus the challenge-solve
-  window and existing launch flags, window-free; `STARDUST_STEALTH=0` disables the flags and
-  context spoof, while `STARDUST_HEADED_WINDOW=1` opens a window.
+- `--headed` — escalation for bot-managed sites (the live-session.mjs header has the
+  window and stealth switches).
 - `--locale <tag>` — pin Accept-Language + context locale (geo-redirecting sites capture a
   different locale per run otherwise).
 
@@ -105,11 +104,11 @@ A bot-management challenge/blocked interstitial on either navigation fails LOUD 
 **exit 3** — it is never measured as the source. Escalate with `--headed`; if that is still
 blocked, the site needs crawl.mjs-class capture and the check cannot run unattended.
 
-A plain (non-challenge) HTTP error on either side — e.g. a **404 build side, normal on
-aem.page before preview propagation** — is NOT fatal: the probe logs a loud warning,
-measures the error page, and the flags (BLANK RENDER / content asymmetry) carry the
-signal with **exit 0**. That is the probes' advisory contract: 0 = ran (flags advisory),
-1 = probe error, 3 = bot challenge.
+A build-side HTTP error (a **404, normal on aem.page before preview propagation**) is
+measured with a warning: the flags carry it, **exit 0**. A live source side is
+checked: **exit 8** when it lands on another page or answers 404 / 410 (`SOURCE CHANGED:`
+on stderr), exit 1 on another HTTP error. A known redirect: `--expect-url <finalUrl>`.
+Exits: 0 = ran (flags advisory), 1 = probe error, 3 = bot challenge, 8 = source changed.
 
 ## The published-origin probes (#125)
 

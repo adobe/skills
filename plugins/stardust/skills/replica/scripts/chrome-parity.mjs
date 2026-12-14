@@ -101,7 +101,8 @@
  * Exit 0 = parity within tolerance (advisory lines may be present),
  * 2 = deltas printed (fix them, re-run), 1 = error, 3 = bot challenge on the
  * live side (fail loud — never measured), 4 = input error (a region unresolved
- * or implausible — no verdict).
+ * or implausible — no verdict), 8 = the source changed (the live side lands on
+ * another page than --expect-url, default <liveURL>, or answers 404 / 410).
  *
  * Requires: playwright, and the master skill's scripts dir alongside
  * (browser.mjs — the replica Setup copies both). Each run is one live
@@ -120,7 +121,7 @@ if (!BROWSER) {
   console.error('chrome-parity: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, defaultWaitUntil } = await import(BROWSER.href);
+const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, defaultWaitUntil, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = await import(BROWSER.href);
 // image-signature.mjs lives in the diff skill's scripts dir, in either layout
 const SIGNATURE = ['../../diff/scripts/image-signature.mjs', '../diff/image-signature.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
@@ -148,6 +149,7 @@ Usage: node chrome-parity.mjs <liveURL> <buildURL> [options]
   --headed           real Chrome with the challenge-solve window (bot-managed live sites)
   --locale <tag>     pin Accept-Language + locale
   --json [<file>]    machine-readable output (written to <file>.json when one is named, beside the text report)
+  --expect-url <u>   the page <liveURL> must land on (default <liveURL>, or pass a recorded redirect source's finalUrl)
   --live-snapshot <f> the live side from the frozen reference's live snapshot (live-snapshot.mjs): this probe's own
                      measurement of the load that became baseline.png, same regions — no navigation, no --live-cache.
                      Exit 1 when it is of another URL / width / overlay or locale setting, or lacks these regions
@@ -178,7 +180,8 @@ Advisory lines (kind column "advisory": REGION OFFSET, NAMES, REST STATE, GLYPH 
 line as advisory groups and never in the exit code.
 
 Exit codes: 0 parity within tolerance (advisory lines may be present), 2 deltas printed, 1 error,
-3 bot challenge (live side), 4 input error — a region could not be resolved on a side, or the two sides' regions
+3 bot challenge (live side), 8 the source changed (<liveURL> lands on another page than --expect-url, or answers
+404 / 410: \`chrome-parity: SOURCE CHANGED: <url> now <final URL | HTTP n>\` on stderr, no verdict), 4 input error — a region could not be resolved on a side, or the two sides' regions
 are implausibly different (one under a third of the viewport width, heights differing by more than ×4): no parity
 verdict, pass --region <name>=<liveSel>|<buildSel>.`;
 
@@ -194,7 +197,7 @@ export function parseArgs(argv, fail = (msg) => { console.error(`${msg}\n\n${HEL
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { regions: [], noDefaults: false, width: 1440, tolerance: 1, consent: null, dismiss: [], noDismiss: false, headed: false, locale: null, json: false, jsonFile: null, liveCache: null, liveSnapshot: null, accepted: null, liveOnly: false, fontSubst: [], fontSubstTol: 6, strictNames: false, strictRegionOffset: false };
+  const opts = { regions: [], noDefaults: false, width: 1440, tolerance: 1, consent: null, dismiss: [], noDismiss: false, headed: false, locale: null, json: false, jsonFile: null, liveCache: null, liveSnapshot: null, expectUrl: null, accepted: null, liveOnly: false, fontSubst: [], fontSubstTol: 6, strictNames: false, strictRegionOffset: false };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--region') {
@@ -213,6 +216,7 @@ export function parseArgs(argv, fail = (msg) => { console.error(`${msg}\n\n${HEL
     else if (a === '--locale') { opts.locale = rest[i += 1]; }
     else if (a === '--json') { opts.json = true; if (/\.json$/i.test(rest[i + 1] || '')) { opts.jsonFile = rest[i += 1]; } }
     else if (a === '--live-cache') { opts.liveCache = rest[i += 1]; }
+    else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; }
     else if (a === '--live-snapshot') { opts.liveSnapshot = rest[i += 1]; }
     else if (a === '--accepted') { opts.accepted = rest[i += 1]; }
     else if (a === '--live-only') { opts.liveOnly = true; }
@@ -766,7 +770,7 @@ async function settleTop(page) {
 async function probeSide(browser, url, opts, isLive) {
   const ctx = await newLiveContext(browser, { locale: opts.locale, viewport: { width: opts.width, height: 900 }, stateUrl: url });
   const page = await ctx.newPage();
-  await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), settleMs: isLiveHttpUrl(url) ? 2500 : 1200, solveWindow: opts.headed && isLive });
+  await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), settleMs: isLiveHttpUrl(url) ? 2500 : 1200, solveWindow: opts.headed && isLive, expectUrl: isLive ? opts.expectUrl || url : null });
   if (!opts.noDismiss) await dismissOverlays(page, { extra: isLive ? [...(opts.consent ? [opts.consent] : []), ...opts.dismiss] : [], lateWindowMs: isLiveHttpUrl(url) ? 6000 : 0 });
   await settleTop(page);
   const out = await measureChrome(page, opts.regions, isLive);
@@ -895,9 +899,13 @@ async function main() {
   process.exit(exit);
 }
 
-// exit 3 = bot challenge on the live side (fail loud, never measured). Main only as the entry point — the test imports
+// exit 3 = bot challenge on the live side (fail loud, never measured), 8 = the live side changed. Main only as the entry point — the test imports
 // the pure parts.
 function safeRealpath(p) { try { return realpathSync(p); } catch { return p; } }
 if (process.argv[1] && fileURLToPath(import.meta.url) === safeRealpath(process.argv[1])) {
-  main().catch((e) => { console.error(`chrome-parity error: ${e.message}`); process.exit(e.name === 'BotChallengeError' ? 3 : 1); });
+  main().catch((e) => {
+    console.error(`chrome-parity error: ${e.message}`);
+    if (isSourceChange(e)) console.error(`chrome-parity: ${sourceChangedLine(e)}`);
+    process.exit(e.name === 'BotChallengeError' ? 3 : isSourceChange(e) ? SOURCE_CHANGED_EXIT : 1);
+  });
 }
