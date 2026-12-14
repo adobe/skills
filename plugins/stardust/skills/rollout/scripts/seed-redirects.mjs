@@ -11,8 +11,8 @@
  *   migration  every page whose delivered URL differs from its source path (`.html` dropped, segments sanitised)
  *   legacy     a redirect the source serves today, when its target is a page of the knowledge: the source path → that
  *              page's delivered URL (one hop on EDS instead of two)
- *   crawl      a 301 or 308 the crawl followed (stardust/state.json site.redirects, else every run's crawl.redirects in
- *              stardust/current/_crawl-log.json), when its target is a page (of the knowledge, else a state.json
+ *   crawl      a 301 or 308 the crawl followed (stardust/state.json site.redirects and every run's crawl.redirects in
+ *              stardust/current/_crawl-log.json, one row per source), when its target is a page (of the knowledge, else a state.json
  *              pages[] row): the source path → that page's delivered URL. A source the knowledge already has is kept.
  * A crawled 302, 303, 307, meta refresh or script redirect is often temporary (a campaign), and a source with a query
  * would redirect the page at its path: neither is written, both are listed on stdout under "needs a decision", for
@@ -38,14 +38,15 @@ const pathOf = (u) => { try { return new URL(u).pathname; } catch { return Strin
 export const sheetMatchable = (src) => !/[^A-Za-z0-9._~/-]/.test(src);
 
 /**
- * The crawl's redirect rows: state.json `site.redirects` when it has them, else every run's `crawl.redirects` of the
- * crawl log, one row per source url (the latest). Pure.
+ * The crawl's redirect rows: state.json `site.redirects` and every run's `crawl.redirects` of the crawl log, one row per
+ * source url, the log's latest run last (it wins). Both, because an extend pass's log holds only its own redirects at
+ * `crawl`, and a state copy taken from it alone drops the earlier passes'. Pure.
  */
 export function crawlRedirects(state, log) {
-  if (Array.isArray(state?.site?.redirects)) return state.site.redirects;
   const runs = [...(Array.isArray(log?.runs) ? log.runs : []), log || {}];
+  const all = [...(Array.isArray(state?.site?.redirects) ? state.site.redirects : []), ...runs.flatMap((run) => (Array.isArray(run?.crawl?.redirects) ? run.crawl.redirects : []))];
   const bySource = new Map();
-  for (const r of runs.flatMap((run) => (Array.isArray(run?.crawl?.redirects) ? run.crawl.redirects : []))) if (r?.url) bySource.set(r.url, r);
+  for (const r of all) if (r?.url) bySource.set(r.url, r);
   return [...bySource.values()];
 }
 
@@ -98,7 +99,7 @@ async function main() {
   const knowledge = existsSync(join(dir, 'redirects.jsonl'));
   const stateFile = join('stardust', 'state.json'); const logFile = join('stardust', 'current', '_crawl-log.json');
   const json = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null);
-  const state = json(stateFile); const crawlLog = Array.isArray(state?.site?.redirects) ? null : json(logFile);
+  const state = json(stateFile); const crawlLog = json(logFile);
   if (!knowledge && !Array.isArray(state?.site?.redirects) && !crawlLog) { console.error(`seed-redirects: nothing to seed from: ${join(dir, 'redirects.jsonl')}, ${stateFile} site.redirects and ${logFile} are all missing`); process.exit(1); }
   const crawl = crawlRedirects(state, crawlLog);
   const pages = Array.isArray(state?.pages) ? new Set(state.pages.flatMap((pg) => [pg.url, pg.finalUrl]).filter(Boolean).map((u) => pathKey(pathOf(u)))) : null;
@@ -115,7 +116,8 @@ async function main() {
   }
   const { rows, cdn, counts, decisions } = seedRows(jl('redirects.jsonl'), jl('urls.jsonl'), sources, { pathKey, deliveredUrl, crawl, pages }, delivered);
   const cdnOut = join(dirname(out), 'redirects-cdn.tsv');
-  const from = [knowledge && `${dir}/redirects.jsonl`, crawl.length && (crawlLog ? `${logFile} crawl.redirects` : `${stateFile} site.redirects`)].filter(Boolean).join(' and ') || 'nothing';
+  const fromCrawl = [Array.isArray(state?.site?.redirects) && state.site.redirects.length && `${stateFile} site.redirects`, crawlLog && `${logFile} crawl.redirects`].filter(Boolean);
+  const from = [knowledge && `${dir}/redirects.jsonl`, ...(crawl.length ? fromCrawl : [])].filter(Boolean).join(' and ') || 'nothing';
   const summary = `${rows.length} added (migration ${counts.migration}, legacy ${counts.legacy}, crawl ${counts.crawl}); kept ${counts.present} already present or repeated; skipped external ${counts.external}, not-a-page ${counts['not-a-page']}, loop ${counts.loop}${delivered ? `, later wave ${counts['later-wave']}` : ''}${counts.cdn ? `; ${counts.cdn} the sheet cannot match → ${cdnOut} (a CDN rule)` : ''}${counts.decision ? `; ${counts.decision} need a decision (below)` : ''}`;
   if (rows.length && !argv.includes('--dry-run')) {
     mkdirSync(dirname(out), { recursive: true });

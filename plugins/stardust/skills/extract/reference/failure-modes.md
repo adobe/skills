@@ -8,8 +8,8 @@ Consumed by SKILL.md § Failure modes, whenever a page or the crawl fails.
   skipped unless `--refresh <slug>`.
 - **HTTP 4xx/5xx, non-HTML content, soft-404s, broken redirects.**
   One error class each in `_crawl-log.json#crawl.failures[]`
-  (`playwright-recipe.md` § Response validation). A `SoftNotFound` is
-  no bot wall: do not escalate it to a window.
+  (`playwright-recipe.md` § Response validation). `SoftNotFound` never
+  needs `--headed`.
 - **Redirects.** A redirect is a `crawl.redirects[]` row, never a page,
   and rollout delivers it as a redirect (`seed-redirects.mjs`). The
   entry page too: a root that redirects to `/en/` writes no `index`

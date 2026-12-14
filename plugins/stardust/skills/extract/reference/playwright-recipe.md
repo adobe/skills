@@ -820,7 +820,7 @@ Capture the navigation response and apply these checks in order:
    | `redirect-external` | the final URL on another origin | the same row, `external: true` |
    | `redirect-broken` | the target fails or is a soft 404 | `RedirectBroken` |
    | `auth-wall` | a login path, or a password field outside the chrome | `AuthWall`, never on the entry page |
-   | `soft-404` | 200 under one not-found heading, or the title and h1 of `/stardust-404-<hex>` | `SoftNotFound`, never `BotChallenge` |
+   | `soft-404` | 200 under one not-found heading, or the not-found title and h1 of `/stardust-404-<hex>` | `SoftNotFound`, never `BotChallenge` |
    | `http-<status>` | step 1 | `HTTPError` |
 
 4. **Soft-404 / empty page.** After capture, if the rendered page

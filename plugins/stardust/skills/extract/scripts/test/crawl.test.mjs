@@ -811,9 +811,9 @@ await checkAsync('capturePage: a 500 is retried once after 2 s, then HTTPError, 
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 await checkAsync('notFoundFingerprint: a 200 on /stardust-404-<hex> with an h1 is the fingerprint, a 404, a redirect or an h1-less page is none', async () => {
-  const nf = (status, { landing = null, h1 = 'Page not found' } = {}) => {
+  const nf = (status, { landing = null, h1 = 'Page not found', title = 'Oops' } = {}) => {
     let at = null;
-    return { goto: async (u) => { at = u; return { status: () => status, headers: () => HTML, url: () => u }; }, url: () => landing || at, waitForTimeout: async () => {}, evaluate: async (fn) => (fn.name === 'wallProbeInPage' ? { title: 'Oops', h1, bytes: 4000, selfReload: false, password: false } : undefined) };
+    return { goto: async (u) => { at = u; return { status: () => status, headers: () => HTML, url: () => u }; }, url: () => landing || at, waitForTimeout: async () => {}, evaluate: async (fn) => (fn.name === 'wallProbeInPage' ? { title, h1, bytes: 4000, selfReload: false, password: false } : undefined) };
   };
   const soft = await crawl.notFoundFingerprint(nf(200), O, { settleMs: 0 });
   assert.match(soft.url, /^https:\/\/www\.example\.com\/stardust-404-[0-9a-f]{8}$/);
@@ -823,6 +823,8 @@ await checkAsync('notFoundFingerprint: a 200 on /stardust-404-<hex> with an h1 i
   assert.equal((await crawl.notFoundFingerprint(nf(200, { h1: '' }), O, { settleMs: 0 })).fingerprint, null);
   const shell = await crawl.notFoundFingerprint(nf(200), O, { settleMs: 0, entry: { title: 'Oops', h1: 'Page not found' } });
   assert.deepEqual([shell.sameAsEntry, shell.fingerprint], [true, null], 'the entry page served at every path is no 404 template');
+  assert.equal((await crawl.notFoundFingerprint(nf(200, { title: 'Fixture Store', h1: 'Fixture Store' }), O, { settleMs: 0 })).fingerprint, null, 'a site-wide title and a logo h1 (every page has them) are no 404 template');
+  assert.deepEqual((await crawl.notFoundFingerprint(nf(200, { title: 'Error 404', h1: 'Oops!' }), O, { settleMs: 0 })).fingerprint, { title: 'Error 404', h1: 'Oops!' }, 'a not-found title is enough');
 });
 
 check('isChallengeResponse: the crawler keeps its own edge rule and a bare 403 stays an application error', () => {

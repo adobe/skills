@@ -1488,7 +1488,8 @@ export async function notFoundFingerprint(page, origin, { settleMs = ENTRY_SETTL
     if (!landedOn(url, page.url())) return { url, status, redirectsTo: page.url(), fingerprint: null };
     const { title, h1 } = await withDeadline(page.evaluate(wallProbeInPage), WALL_PROBE_MS, 'not-found probe');
     if (entry && entry.title === title && entry.h1 === h1) return { url, status, title, h1, sameAsEntry: true, fingerprint: null };
-    return { url, status, title, h1, fingerprint: h1 ? { title, h1 } : null };
+    // a site-wide title and a logo h1 would match every page: only a template that reads as not-found is a fingerprint
+    return { url, status, title, h1, fingerprint: h1 && (NOT_FOUND_HEADING.test(h1) || NOT_FOUND_HEADING.test(title || '')) ? { title, h1 } : null };
   } catch (e) {
     return { url, status: null, error: String(e && e.message ? e.message : e).split('\n')[0], fingerprint: null };
   }

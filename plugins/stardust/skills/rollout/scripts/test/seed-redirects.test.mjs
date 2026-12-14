@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crawlRedirects, seedRows, sheetMatchable } from "../seed-redirects.mjs";
 import { deliveredUrl, pathKey } from "../../../deploy/scripts/eds-path.mjs";
+// the crawl log as crawl.mjs writes it, run by run (appendRun: the latest pass at `crawl`, every pass in runs[])
+const { appendRun } = await import(new URL("../../../extract/scripts/crawl.mjs", import.meta.url).href);
 const HERE = dirname(fileURLToPath(import.meta.url));
 let failed = 0;
 const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split("\n").join("\n  ")}`); } };
@@ -73,11 +75,22 @@ check("a crawl 301 whose source has a query is listed for a decision, never writ
   assert.deepEqual([r.rows, r.decisions.map((x) => x.url)], [[], [`${O}/p?id=1`]]);
   assert.deepEqual([r.counts.present, r.counts.external, r.counts.decision], [1, 0, 1]);
 });
-check("crawlRedirects: state.json site.redirects first, else every run of the crawl log, one row per source", () => {
-  assert.deepEqual(crawlRedirects({ site: { redirects: [crawl[0]] } }, { crawl: { redirects: crawl } }), [crawl[0]]);
+check("crawlRedirects: state.json site.redirects and every run of the crawl log, one row per source, the log's latest last", () => {
+  assert.deepEqual(crawlRedirects({ site: { redirects: [crawl[0]] } }, null), [crawl[0]]);
   const log = { runs: [{ crawl: { redirects: [crawl[0], crawl[2]] } }], crawl: { redirects: [crawl[0]] } };
   assert.deepEqual(crawlRedirects(null, log).map((r) => r.url), [`${O}/old-about`, `${O}/promo`]);
   assert.deepEqual(crawlRedirects(null, null), []);
+  const moved = { ...crawl[0], target: `${O}/en/b.html` };
+  assert.deepEqual(crawlRedirects({ site: { redirects: [crawl[0]] } }, { crawl: { redirects: [moved] } }), [moved], 'the log is newer than the state copy');
+});
+check("two crawl passes: an extend pass that follows no redirect keeps the first pass's rows, whether state.json was copied from the latest crawl or not", () => {
+  const first = { crawl: { redirects: [crawl[0]] } };
+  const log = appendRun(appendRun({}, first, 'T1'), { crawl: { redirects: [] } }, 'T2');
+  assert.deepEqual(log.crawl.redirects, [], 'the latest pass found none: a copy of log.crawl.redirects alone is empty');
+  for (const state of [{ site: { redirects: log.crawl.redirects } }, null]) {
+    const rows = seedRows([], [], [], { pathKey, deliveredUrl, crawl: crawlRedirects(state, log) }).rows;
+    assert.deepEqual(rows, [["/old-about", "/about-us"]], JSON.stringify(state));
+  }
 });
 check("CLI without knowledge: seeds the crawl log's 301 rows and lists the 302 for a decision", () => {
   const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-crawl-"));
