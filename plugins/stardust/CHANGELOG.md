@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.56.3](https://github.com/adobe/skills/compare/plugin/stardust/v0.56.2...plugin/stardust/v0.56.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **stardust:** keep the last answer when a preview poll runs out, and say 'not a git repository' instead of EPIPE ([#963](https://github.com/adobe/skills/issues/963)) ([1326dfd](https://github.com/adobe/skills/commit/1326dfd918fd7865768e2f69bec984489bd24ec8)), closes [#956](https://github.com/adobe/skills/issues/956)
+* **stardust:** the replica gate stops when the source page moved or is gone ([#879](https://github.com/adobe/skills/issues/879)) ([e777738](https://github.com/adobe/skills/commit/e777738cbbea9564287dc43567e3c018fe4ac514)), closes [#873](https://github.com/adobe/skills/issues/873)
+
 ## [0.56.2](https://github.com/adobe/skills/compare/plugin/stardust/v0.56.1...plugin/stardust/v0.56.2) (2026-12-13)
 
 
