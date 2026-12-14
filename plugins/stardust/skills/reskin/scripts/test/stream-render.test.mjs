@@ -14,6 +14,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { donorModulesEds } from '../figma/eds-map.mjs';
 import { blockName, captureSmells, checkMapping, chromeTextMissing, contrast, deployMap, findRepeat, localSubpath, MAPPING_SCHEMA, mappingWarnings, modelHasButton, registerRendered, render, rendersButton, slotParts, tileSpans, tokenVars } from '../stream-render.mjs';
 import { advance } from '../../../stardust/scripts/state.mjs';
+import { normText } from '../parity/hints.mjs';
+import { assetKey } from '../parity/layout.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'stream-render.mjs');
 const LEDGER = join(dirname(fileURLToPath(import.meta.url)), '..', 'reskin-ledger.mjs');
@@ -107,6 +109,39 @@ check('branded header row: brand | menu | actions zones; navAlign centres the me
   assert.match(branded, /<div class="brand"><img class="logo"[^>]*><div class="brand-text"><span class="nav-text">Hill School<\/span><span class="nav-text">Learn well<\/span><\/div><\/div>/);
   assert.doesNotMatch(branded.match(/<div class="nav-actions">.*?<\/div>/)[0], /Hill School/);
   assert.match(branded, /@media \(max-width: 900px\) \{[\s\S]*\.site-header nav \{ display: none; \}[\s\S]*\.site-header \.nav-toggle \{ display: inline-flex; \}/);
+});
+check('header search and nav name come from the source: button texts around a search field are a toggle and a visually-hidden tray, the root aria-label names the nav', () => {
+  const chromeModel = { sections: [{
+    slot: 'h1', rootTag: 'nav', rootLabel: 'main navigation', images: [{ currentSrc: 'https://example.test/logo.svg', alt: 'Logo' }], ctas: [],
+    formControls: [{ control: 'input', name: 'q', inputType: 'text', placeholder: 'Enter your search' }],
+    ordered: [
+      { kind: 'cta', text: '', absHref: 'https://example.test/', children: [{ kind: 'image', currentSrc: 'https://example.test/logo.svg' }] },
+      { kind: 'listItem', text: 'Home', children: [{ kind: 'cta', text: 'Home', absHref: 'https://example.test/' }] },
+      { kind: 'text', text: 'Find', inButton: true },
+      { kind: 'text', text: 'Search the site', parentTag: 'label' },
+      { kind: 'formControl', text: '', control: 'input', name: 'q', inputType: 'text', placeholder: 'Enter your search' },
+      { kind: 'text', text: 'Go', inButton: true },
+      { kind: 'text', text: 'Shut', inButton: true },
+    ],
+  }] };
+  const { html } = render({ ...base, chromeModel, mapping: { ...mapping, chrome: { header: ['h1'] } } });
+  // the source root is a labelled <nav> around the whole row: the row is that landmark (the folded menu is not)
+  assert.match(html, /<div class="chrome-row nav-align-end" role="navigation" aria-label="main navigation"><div class="container">/);
+  assert.match(html, /<nav id="site-nav">/);
+  assert.doesNotMatch(html, /<div class="brand-text">/);
+  assert.match(html, /<button class="icon-btn nav-search-toggle" type="button" aria-expanded="false" aria-controls="site-search"><span class="sr-only">Find<\/span><span class="glyph glyph-search" aria-hidden="true"><\/span><\/button>/);
+  assert.match(html, /<form id="site-search" class="nav-search" role="search"><label class="sr-only" for="site-search-q">Search the site<\/label><input id="site-search-q" name="q" type="text" placeholder="Enter your search"><button class="icon-btn" type="submit"><span class="sr-only">Go<\/span><span class="glyph glyph-search" aria-hidden="true"><\/span><\/button><button class="icon-btn nav-search-close" type="button"><span class="sr-only">Shut<\/span><span class="glyph glyph-close" aria-hidden="true"><\/span><\/button><\/form>/);
+  // closed, the tray is visually hidden (still in the accessibility tree, as the source's off-canvas tray is); the toggle opens it
+  assert.match(html, /\.site-header \.nav-search \{[^}]*clip-path: inset\(50%\)/);
+  assert.match(html, /\.site-header\.search-open \.nav-search \{[^}]*clip-path: none/);
+  assert.match(html, /\.nav-search-toggle, \.nav-search-close/);
+  // an unlabelled root keeps a bare nav; a header without a search field keeps its button texts as before
+  delete chromeModel.sections[0].rootLabel;
+  chromeModel.sections[0].ordered.splice(3, 3);
+  const plain = render({ ...base, chromeModel, mapping: { ...mapping, chrome: { header: ['h1'] } } }).html;
+  assert.match(plain, /<nav id="site-nav">/);
+  assert.match(plain, /<div class="chrome-row nav-align-end"><div class="container">/);
+  assert.doesNotMatch(plain, /<form id="site-search"|nav-search-toggle"/);
 });
 check('header tiers: a list wholly above another list is the utility bar (the logo may span both); a button-styled menu item is an action', () => {
   const li = (text, href, list, top, extra = {}) => ({ kind: 'listItem', text, list, listTop: top, listBottom: top + 30, children: [{ kind: 'cta', text, absHref: href, ...extra }] });
@@ -233,6 +268,15 @@ check('findRepeat: intro, repeating items and tail; a shifted run loses the cove
   // an image that closes every card, the last included, stays with its own card
   const low = findRepeat([h('h2'), h('h3'), p, im, h('h3'), p, p, im, h('h3'), p, im, a]);
   assert.deepEqual({ start: low.start, count: low.count, bounds: low.bounds }, { start: 1, count: 3, bounds: [1, 4, 8, 11] });
+  // an intro of the tiles' heading level, then [background image, title, text] x5: each image opens its tile
+  const bg = { ...im, background: true };
+  const tl = findRepeat([h('h2'), p, ...Array.from({ length: 5 }, () => [bg, h('h2'), p]).flat()]);
+  assert.deepEqual({ start: tl.start, count: tl.count, bounds: tl.bounds }, { start: 2, count: 5, bounds: [2, 5, 8, 11, 14, 17] });
+  // [image, title, text, sub-heading, panel text…] cards of uneven length: each image + title opens its card, its
+  // lower sub-heading stays inside it
+  const sub = (k) => [bg, h('h2'), p, h('h3'), ...Array(k).fill(p)];
+  const ac = findRepeat([...sub(3), ...sub(3), ...sub(2)]);
+  assert.deepEqual({ start: ac.start, count: ac.count, bounds: ac.bounds }, { start: 0, count: 3, bounds: [0, 7, 14, 20] });
 });
 check('cards layout: items wrapped in .card inside .cards with columns; intro and tail outside; no repeat warns', () => {
   const p = { kind: 'paragraph', text: 'Bio' };
@@ -252,7 +296,8 @@ check('cards layout: items wrapped in .card inside .cards with columns; intro an
   const ih = render({ ...base, slug: 't', model: icons, mapping: map }).html;
   assert.match(ih, /<div class="card"><figure class="media media-icon" style="--icon-size: 100px"><img [^>]*alt="Ann">/);
   assert.match(ih, /<div class="card"><figure class="media"><img [^>]*alt="Bo">/);
-  assert.match(ih, /\.card > \.media-icon:first-child \{ margin: 0 0 16px; \}[\s\S]*\.card \.media-icon img \{ width: var\(--icon-size\); \}/);
+  // the icon width outranks a donor's later `.card > .media img { width: 100% }` (0,3,1): two classes on the figure
+  assert.match(ih, /\.card > \.media-icon:first-child \{ margin: 0 0 16px; \}[\s\S]*\.card \.media\.media-icon img \{ width: var\(--icon-size\); \}/);
   const flat = render({ ...base, mapping: { pages: { login: { slots: { s01: { layout: 'cards', tone: 'neon' } } } } } });
   assert.equal(flat.warnings.length, 2);
   assert.doesNotMatch(flat.html, /class="cards"/);
@@ -370,6 +415,7 @@ check('media-band places its text where the source does (capture place); a boxed
   assert.match(end, /\.site-main \.layout-media-band\.place-x-end > \.container > \.panel:not\(\.media-contained\) \{ margin-left: auto; \}/);
   const boxed = one(ordered({ backdrop: 'panel', place: { x: 'start', y: 'middle', width: 0.42 } }), { layout: 'media-band' }).html;
   assert.match(boxed, /place-x-start place-y-middle place-boxed"[^>]*style="--media-height: 500px; --place-width: 42%"/);
+  assert.match(boxed, /@media \(max-width: 640px\) \{[^]*?\.site-main \.place-boxed > \.container > \.panel:not\(\.media-contained\), \.site-main \.place-boxed \.media-contained > \.flow, \.site-main \.card-overlay\.place-boxed > \.card-body \{ width: auto; \}/, 'a phone has no room for the width share');
   assert.doesNotMatch(one(ordered({ backdrop: 'bare', place: { x: 'left', y: 'top' } }), { layout: 'media-band overlay' }).html, /class="band[^"]*place-/);
   assert.doesNotMatch(one(ordered({ backdrop: 'bare' }), { layout: 'media-band overlay' }).html, /class="band[^"]*place-/);
 });
@@ -394,8 +440,21 @@ check('cards overlay: a card whose image the source sets its text on takes it as
   assert.match(html, /<div class="card card-overlay" style="--media-height: 320px"><img class="card-img" [^>]*alt="Bo">/);
   assert.equal((html.match(/<div class="card">/g) || []).length, 1, 'a card without a backdrop image stays a plain card');
   assert.match(html, /\.site-main \.card-overlay > \.card-img \{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; \}/);
+  // Text over the scrim takes the band's light colour, above any card link colour a site layer sets (.site-main .card.tile a.link is 0,4,1).
+  assert.match(html, /\.site-main \.card\.card-overlay > \.card-body :is\(h1, h2, h3, h4, \.heading, \.link\) \{ color: inherit; \}/);
   assert.doesNotMatch(one(ordered, { layout: 'cards' }).html, /class="card card-overlay/);
   assert.deepEqual(checkMapping({ pages: { t: { slots: { s01: { layout: 'cards overlay' } } } } }), []);
+});
+check('cards overlay: a card whose source boxes its text in a panel (capture backdrop panel) sets it on a page-coloured panel with no scrim', () => {
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Focus' }];
+  for (const [n, im] of [['Ann', { backdrop: 'panel', place: { x: 'start', y: 'bottom', width: 0.5 }, height: 320 }], ['Bo', { backdrop: 'bare', height: 320 }]]) {
+    ordered.push({ kind: 'image', currentSrc: `https://cdn.example.test/${n}.png`, alt: n, ...im }, { kind: 'heading', level: 'h3', text: n }, { kind: 'paragraph', text: 'Bio' });
+  }
+  const { html } = one(ordered, { layout: 'cards overlay' });
+  assert.match(html, /<div class="card card-overlay place-x-start place-y-bottom place-boxed card-panel" [^>]*><img class="card-img" [^>]*alt="Ann">/);
+  assert.match(html, /<div class="card card-overlay" style="--media-height: 320px"><img class="card-img" [^>]*alt="Bo">/, 'text bare on its image keeps the scrim');
+  assert.match(html, /\.site-main \.card-overlay\.card-panel::after \{ content: none; \}/);
+  assert.match(html, /\.site-main \.card\.card-overlay\.card-panel > \.card-body \{ background: [^;]+; color: [^;]+; padding: [^;]+; \}/);
 });
 check('a link whose only content is an image renders as the image, linked, at full size; a small one stays an icon', () => {
   const linked = (rw) => ({ kind: 'cta', text: '', href: '/story', children: [{ kind: 'image', currentSrc: 'https://cdn.example.test/s.jpg', alt: 'S', ...(rw ? { rw } : {}) }] });
@@ -418,7 +477,7 @@ check('tiles: each capture tile renders at its span in source order, a backdrop 
   const tiles = [{ range: [0, 2], row: 0, width: 0.64 }, { range: [2, 4], row: 0, width: 0.31 }, { range: [4, 5], row: 1, width: 1 }];
   const model = { metadata: {}, sections: [{ slot: 's01', ordered, tiles }] };
   const { html } = render({ slug: 't', model, tokens, mapping: { pages: { t: { slots: { s01: { layout: 'tiles', width: 'wide' } } } } }, now: 'x' });
-  assert.match(html, /<div class="tiles"><div class="tile card card-overlay place-x-end place-y-middle place-boxed" style="--tile-span: 8; --media-height: 566px; --place-width: 43%"><img class="card-img" [^>]*alt="Q"><div class="card-body">[\s\S]*Quote/);
+  assert.match(html, /<div class="tiles"><div class="tile card card-overlay place-x-end place-y-middle place-boxed card-panel" style="--tile-span: 8; --media-height: 566px; --place-width: 43%"><img class="card-img" [^>]*alt="Q"><div class="card-body">[\s\S]*Quote/);
   assert.match(html, /<div class="tile" style="--tile-span: 4">[\s\S]*Results[\s\S]*<div class="tile" style="--tile-span: 12">[\s\S]*We have 180/);
   const models = { t: model };
   assert.match(checkMapping({ pages: { t: { slots: { s01: { layout: 'stack', width: 'wide' } } } } }, { models }).join('\n'), /s01: the source sets 3 parts side by side in 2 row\(s\) \(capture tiles\), but layout "stack" stacks them — use tiles/);
@@ -437,6 +496,21 @@ check('defaults from the capture: tiles, then a side-by-side image as split, the
   const img = { kind: 'image', currentSrc: 'https://cdn.example.test/i.png', alt: 'I', side: 'left' };
   const split = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: [img, { kind: 'paragraph', text: 'Copy' }], parts: [{ kind: 'media', range: [0, 2] }] }] }, tokens, mapping: { pages: { t: { slots: { s01: {} } } } }, now: 'x' }).html;
   assert.match(split, /class="band layout-split/, 'an image beside its text → split');
+  // A kept accordion leaves no room for the pair beside its text: the slot stacks, and the stacked image stays in the flow.
+  const pic = { kind: 'image', currentSrc: 'https://cdn.example.test/p.png', alt: 'P' };
+  const accAt = (hints) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: [
+    { kind: 'heading', level: 'h2', text: 'FAQ' }, { kind: 'heading', level: 'h3', text: 'Q' }, { kind: 'paragraph', text: 'A' },
+    { kind: 'heading', level: 'h3', text: 'R' }, { kind: 'paragraph', text: 'B' }, pic, { kind: 'paragraph', text: 'Quote' }, img],
+  parts: [{ kind: 'flow', range: [0, 6] }, { kind: 'media', range: [6, 8] }],
+  behaviour: { accordion: { items: [{ head: [1, 2], panel: [2, 3] }, { head: [3, 4], panel: [4, 5] }] } } }] }, tokens, mapping: { pages: { t: { slots: { s01: { behaviour: 'accordion' } } } } }, hints, now: 'x' }).html;
+  const acc = accAt({});
+  assert.match(acc, /class="band layout-stack/, 'an auto split with a kept accordion → stack');
+  // ...and its repeated accordion items are not guessed into tiles from the source's two columns.
+  const accCols = accAt({ s01: { cols: { 1440: 2, 360: 2 } } });
+  assert.match(accCols, /class="band layout-stack/, 'no tile guess over the kept accordion');
+  assert.match(accCols, /<details class="accordion-item">/);
+  assert.doesNotMatch(acc, /<img[^>]*class="split-img"/);
+  assert.match(acc, /<details class="accordion-item">/);
   assert.match(at({}).html, /class="band layout-stack/, 'otherwise stack');
   assert.match(at({ tone: 'dark' }).html, /class="band [^"]*tone-dark/, 'captured tone with no mapping tone');
   const light = at({ tone: 'dark' }, { tone: 'light' }).html;
@@ -550,6 +624,13 @@ check('split with parts: only the media part is beside the image; flow before he
   const two = render1([{ kind: 'media', range: [0, 5] }, { kind: 'flow', range: [5, 6] }, { kind: 'media', range: [6, 8] }]);
   assert.deepEqual(two.warnings.filter((w) => /pairs/.test(w)), ['s01: split, but the source has 2 image-and-text pairs in this slot — only the first is beside its text; split the slot in the mapping']);
 });
+check('split: a linked image (a link whose only content is the image) is the split\'s picture, beside the text, and keeps its link', () => {
+  const { html } = one([{ kind: 'heading', level: 'h2', text: 'Our pipeline' }, { kind: 'paragraph', text: 'We aim.' },
+    { kind: 'cta', text: '', absHref: 'https://example.test/pipe', anchor: 'pipe', children: [{ kind: 'image', currentSrc: 'https://cdn.example.test/p.png', alt: 'Pipeline', side: 'right' }] }], { layout: 'split' });
+  assert.match(html, /<p class="lead">We aim\.<\/p>\s*<\/div><a id="pipe" class="split-img" href="https:\/\/example\.test\/pipe"><img src="https:\/\/cdn\.example\.test\/p\.png"[^>]* alt="Pipeline"><\/a><\/div>/);
+  assert.doesNotMatch(html, /<figure class="media"/);
+  assert.match(html, /\.site-main a\.split-img > img \{ display: block; max-width: 100%; max-height: 520px; \}/);
+});
 check('cards with no repeating run: the last image above its text and what follows it is one card, the text before it stays the intro', () => {
   const { html, warnings } = one([
     { kind: 'heading', level: 'h3', text: 'Follow-up' }, { kind: 'paragraph', text: 'Reassess.' },
@@ -557,6 +638,9 @@ check('cards with no repeating run: the last image above its text and what follo
   ], { layout: 'cards' });
   assert.match(html, /<h3 class="heading">Follow-up<\/h3>\s*<p class="lead">Reassess\.<\/p>\s*<div class="cards" style="--cards-columns: 3"><div class="card"><figure class="media"><img[^>]*><\/figure>/);
   assert.ok(!warnings.some((w) => /no repeating run/.test(w)), warnings.join('\n'));
+});
+check('an inline image figure keeps the column width: no browser-default side margin', () => {
+  assert.match(render(base).html, /\.site-main \.media \{ margin: 0 0 16px; \}/);
 });
 check('cards: a leading card image fills the card width and bleeds to its edges, by the card padding per side', () => {
   const plain = render(base).html;
@@ -874,6 +958,454 @@ check('findRepeat: li cards holding an image, a heading and text repeat; a run o
   const { html } = one([...intro, card('a'), card('b'), card('c')], { layout: 'cards' });
   assert.equal((html.match(/class="card"/g) || []).length, 3, 'three cards, not one list');
 });
+check('cards: an li card (title, text, an icon, a link) renders its parts as the card body, not one bullet with the icon inline in its text', () => {
+  const card = (t) => ({ kind: 'listItem', text: t, children: [{ kind: 'heading', level: 'h3', text: t }, { kind: 'paragraph', text: `${t} text` }, { kind: 'image', src: `${t}.svg`, alt: '', rw: 100 }, { kind: 'cta', text: `Go ${t}`, href: `/${t}` }] });
+  const { html } = one([{ kind: 'heading', level: 'h2', text: 'H' }, card('a'), card('b'), card('c')], { layout: 'cards' });
+  assert.equal((html.match(/class="card"/g) || []).length, 3, html);
+  assert.doesNotMatch(html, /<ul class="list">/, 'no list inside the cards');
+  assert.match(html, /<div class="card"><h3[^>]*>a<\/h3>/, 'the title is the card heading');
+});
+check('cards: cards the source sets one across (slides of a de-carouselled slider) stay one across, unless the mapping sets columns', () => {
+  const slide = (t) => [{ kind: 'image', src: `${t}.jpg`, alt: t, rw: 818 }, { kind: 'paragraph', text: `${t} text` }];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'H' }, ...['a', 'b', 'c'].flatMap(slide)];
+  const at = (slot) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { t: { slots: { s01: slot } } } }, hints: { s01: { cols: { 1440: 1, 360: 1 } } }, now: 'x' }).html;
+  assert.match(at({ layout: 'cards' }), /--cards-columns: 1\b/);
+  assert.match(at({ layout: 'cards', columns: 3 }), /--cards-columns: 3/, 'the mapping columns still win');
+  const narrow = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { t: { slots: { s01: { layout: 'cards', width: 'wide' } } } } }, hints: { s01: { cols: { 1440: 1, 360: 1 }, measure: '62%' } }, now: 'x' }).html;
+  assert.match(narrow, /<section class="band[^"]* measure"[^>]*style="[^"]*--src-measure: 62%/, 'one-across cards keep the source measure');
+});
+check('findRepeat: link cards (a link holding a photo and its title) repeat one per item; each renders as one link with its photo as media', () => {
+  const tile = (t) => ({ kind: 'cta', text: t, display: 'table', href: `/${t}`, children: [{ kind: 'image', src: `${t}.jpg`, alt: '', rw: 396 }, { kind: 'text', text: t, parentTag: 'div' }] });
+  const intro = [{ kind: 'heading', level: 'h3', text: 'H' }, { kind: 'paragraph', text: 'p' }, { kind: 'paragraph', text: 'q' }];
+  assert.deepEqual(findRepeat([...intro, tile('a'), tile('b')]), { start: 3, period: 1, count: 2, bounds: [3, 4, 5] });
+  const icon = (t) => ({ kind: 'cta', text: t, href: `/${t}`, children: [{ kind: 'image', src: 'arrow.svg', rw: 12 }, { kind: 'text', text: t }] });
+  assert.equal(findRepeat([...intro, icon('a'), icon('b')]), null, 'a link with an arrow icon is a link, not a card');
+  const { html } = one([...intro, tile('a'), tile('b')], { layout: 'cards' });
+  assert.equal((html.match(/class="card"/g) || []).length, 2, html);
+  assert.match(html, /<a class="link-card" href="\/a"><figure class="media"><img src="a\.jpg" alt=""><\/figure><span class="link-card-title">a<\/span><\/a>/);
+  assert.doesNotMatch(html, /class="icon"/);
+  const five = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: [intro[0], ...['a', 'b', 'c', 'd', 'e'].map(tile)] }] }, tokens, mapping: { pages: { t: { slots: { s01: { layout: 'cards' } } } } }, hints: { s01: { cols: { 1440: 3, 360: 1 } } }, now: 'x' });
+  assert.match(five.html, /--cards-columns: 3/, 'the source lays five cards out three across');
+  assert.match(one([intro[0], ...['a', 'b', 'c', 'd', 'e'].map(tile)], { layout: 'cards', columns: 5 }).html, /--cards-columns: 5/, 'the mapping columns still win');
+});
+check('source columns: cards keep the source\'s gutter between columns when it is known', () => {
+  const tile = (t) => [{ kind: 'image', src: `https://x.test/${t}.jpg`, alt: t, rw: 400 }, { kind: 'heading', level: 'h3', text: t }];
+  const at = (hint) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: ['a', 'b', 'c'].flatMap(tile) }] }, tokens, mapping: { pages: { t: { slots: { s01: { layout: 'cards' } } } } }, hints: { s01: hint }, now: 'x' }).html;
+  const html = at({ cols: { 1440: 3, 360: 1 }, gap: 26 });
+  assert.match(html, /<div class="cards" style="--cards-columns: 3; --src-gap: 26px">/, html);
+  assert.match(html, /\.site-main \.cards \{[^}]*column-gap: var\(--src-gap, /);
+  assert.match(at({ cols: { 1440: 3, 360: 1 } }), /<div class="cards" style="--cards-columns: 3">/);
+});
+check('source columns: a cards slot whose source sets its intro in the first column beside the cards keeps it there, even when the intro links to the cards by name', () => {
+  const k = (t) => normText(t);
+  const card = (t, n) => ({ kind: 'cta', text: t, href: `/${n}`, children: [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: '', rw: 400 }, { kind: 'text', text: t }] });
+  const stream = [{ kind: 'heading', level: 'h3', text: 'Supplier care' }, { kind: 'paragraph', text: 'All partners' },
+    { kind: 'paragraph', text: 'Visit Procurement and Hub.', children: [{ kind: 'text', text: 'Visit ' }, { kind: 'cta', text: 'Procurement', href: '/a' }, { kind: 'text', text: ' and ' }, { kind: 'cta', text: 'Hub', href: '/b' }, { kind: 'text', text: '.' }] },
+    card('Procurement', 'a'), card('Hub', 'b')];
+  const place = [{ k: k('Supplier care'), col: 0, y: 10, b: 30, h: true }, { k: k('All partners'), col: 0, y: 40, b: 80 }, { k: k('Visit Procurement and Hub.'), col: 0, y: 90, b: 170 },
+    { k: k('Procurement'), col: 0, y: 110, b: 127 }, { k: k('Hub'), col: 0, y: 150, b: 167 },
+    { k: assetKey('https://x.test/a.jpg'), col: 1, y: 0, b: 220 }, { k: k('Procurement'), col: 1, y: 240, b: 260 },
+    { k: assetKey('https://x.test/b.jpg'), col: 2, y: 0, b: 220 }, { k: k('Hub'), col: 2, y: 240, b: 260 }];
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards' } } } } }, hints: { s01: { cols: { 1440: 3, 360: 1 }, spans: [4, 4, 4], gap: 26, place } }, now: 'x' });
+  assert.match(html, /<div class="cards" style="--cards-columns: 3; --src-gap: 26px"><div class="cards-lead">[\s\S]*Supplier care[\s\S]*Visit[\s\S]*<\/div><div class="card[^"]*">[\s\S]*a\.jpg[\s\S]*<div class="card[^"]*">[\s\S]*b\.jpg/, html);
+  assert.doesNotMatch(html, /Supplier care[\s\S]*<div class="cards" style/, 'the intro is not set above the cards');
+});
+check('source columns: an intro the source sets in the first cell of a grid whose cards wrap to more rows keeps that cell', () => {
+  const k = (t) => normText(t);
+  const ns = ['a', 'b', 'c', 'd', 'e'];
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Intro' }, { kind: 'paragraph', text: 'Intro text' },
+    ...ns.flatMap((n) => [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: '', rw: 400, background: true }, { kind: 'heading', level: 'h2', text: `Title ${n}` }, { kind: 'paragraph', text: `Body ${n}` }])];
+  const place = [{ k: k('Intro'), col: 0, y: 10, b: 30, h: true }, { k: k('Intro text'), col: 0, y: 80, b: 200 },
+    ...ns.flatMap((n, i) => { const c = (i + 1) % 3; const y = i < 2 ? 0 : 300; return [{ k: assetKey(`https://x.test/${n}.jpg`), col: c, y, b: y + 260 }, { k: k(`Title ${n}`), col: c, y: y + 200, b: y + 220, h: true }, { k: k(`Body ${n}`), col: c, y: y + 225, b: y + 250 }]; })];
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards overlay', columns: 3 } } } } }, hints: { s01: { cols: { 1440: 3, 360: 1 }, spans: [4, 4, 4], gap: 26, place } }, now: 'x' });
+  assert.match(html, /<div class="cards" style="--cards-columns: 3; --src-gap: 26px"><div class="cards-lead">[\s\S]*Intro text[\s\S]*<\/div><div class="card[^"]*">(?:(?!<div class="card)[^])*a\.jpg(?:(?!<div class="card)[^])*Title a/, html);
+  assert.doesNotMatch(html, /Intro text[\s\S]*<div class="cards" style/, 'the intro is not set above the cards');
+});
+check('source columns: a heading beside another at the same height is not taken for text inside it, so each heads its own half', () => {
+  const k = (t) => normText(t);
+  const stream = [{ kind: 'heading', level: 'h3', text: 'Survival is low' }, { kind: 'heading', level: 'h4', text: '5 percent' },
+    { kind: 'heading', level: 'h3', text: 'The global burden' }, { kind: 'heading', level: 'h4', text: '50,000' }];
+  const place = [{ k: k('Survival is low'), col: -1, y: 0, b: 22, h: true }, { k: k('5 percent'), col: 0, y: 40, b: 80, h: true },
+    { k: k('The global burden'), col: -1, y: 0, b: 22, h: true }, { k: k('50,000'), col: 1, y: 40, b: 80, h: true }];
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M11' } } } } }, hints: { s01: { cols: { 1440: 2 }, spans: [6, 6], gap: 26, place } }, now: 'x' });
+  assert.match(html, /<div class="src-col at" style="--src-at: 1"><h3[^>]*>Survival is low<\/h3><div class="src-cols"[^>]*><div class="src-col"><h4[^>]*>5 percent</, html);
+  assert.match(html, /<div class="src-col at" style="--src-at: 2"><h3[^>]*>The global burden<\/h3><div class="src-cols"[^>]*><div class="src-col"><h4[^>]*>50,000</, html);
+});
+check('source columns: a slot the source lays out in contiguous columns renders in them; full-width rows stay above; a mixed order stays a stack', () => {
+  const k = (t) => normText(t);
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Overview across' }, { kind: 'heading', level: 'h3', text: 'Jump to section:' },
+    { kind: 'listItem', text: 'Overview' }, { kind: 'heading', level: 'h2', text: 'What is it' }, { kind: 'paragraph', text: 'Unmatched body' },
+    { kind: 'image', src: 'https://x.test/b.jpg', alt: 'B', rw: 600 }];
+  const place = [{ k: k('Overview across'), col: -1 }, { k: k('Jump to section:'), col: 0 }, { k: k('Overview'), col: 0 }, { k: k('What is it'), col: 1 }, { k: assetKey('https://x.test/b.jpg'), col: 1 }];
+  const at = (slot, pl = place) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: slot } } } }, hints: { s01: { cols: { 1440: 2 }, spans: [3, 9], gap: 132, place: pl } }, now: 'x' });
+  for (const slot of [{ module: 'M11' }, { layout: 'split' }]) {
+    const { html } = at(slot);
+    assert.match(html, /class="band layout-columns width-narrow"/, JSON.stringify(slot));
+    assert.match(html, /Overview across<\/h2>[\s\S]*<div class="src-cols" style="--src-cols: 3fr 9fr; --src-gap: 132px"><div class="src-col">[\s\S]*Jump to section:[\s\S]*Overview<[\s\S]*<\/div><div class="src-col">[\s\S]*What is it[\s\S]*Unmatched body[\s\S]*b\.jpg[\s\S]*<\/div><\/div>/, html);
+    assert.doesNotMatch(html, /class="split-img"/);
+    assert.match(html, /\.src-cols \{[^}]*column-gap: var\(--src-gap, /, 'the source gutter keeps the columns apart');
+  }
+  const mixed = at({ module: 'M11' }, [{ k: k('Jump to section:'), col: 0 }, { k: k('What is it'), col: 1 }, { k: assetKey('https://x.test/b.jpg'), col: 0 }]);
+  assert.doesNotMatch(mixed.html, /src-cols/);
+  assert.doesNotMatch(at({ layout: 'cards' }).html, /src-cols/, 'cards keep their own grid');
+});
+check('source columns: rows that swap sides each render as their own column row; full-width runs between them stay full width', () => {
+  const k = (t) => normText(t);
+  const img = (n) => ({ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 600 });
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Intro wide' }, img('a'), { kind: 'heading', level: 'h2', text: 'Right one' }, { kind: 'paragraph', text: 'Right body' },
+    { kind: 'heading', level: 'h2', text: 'Left two' }, { kind: 'paragraph', text: 'Left body' }, { kind: 'paragraph', text: 'Left more' }, img('b'),
+    { kind: 'paragraph', text: 'Wide middle' }, img('c'), { kind: 'heading', level: 'h3', text: 'Right three' }];
+  const place = [{ k: k('Intro wide'), col: -1 }, { k: assetKey('https://x.test/a.jpg'), col: 0 }, { k: k('Right one'), col: 1 },
+    { k: k('Left two'), col: 0 }, { k: assetKey('https://x.test/b.jpg'), col: 1 }, { k: k('Wide middle'), col: -1 },
+    { k: assetKey('https://x.test/c.jpg'), col: 0 }, { k: k('Right three'), col: 1 }];
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M11' } } } } }, hints: { s01: { cols: { 1440: 2 }, spans: [6, 6], gap: 26, place } }, now: 'x' });
+  assert.match(html, /class="band layout-columns/);
+  const row = (l, r) => `<div class="src-cols" style="--src-cols: 6fr 6fr; --src-gap: 26px"><div class="src-col">[^]*?${l}[^]*?</div><div class="src-col">[^]*?${r}[^]*?</div></div>`;
+  assert.match(html, new RegExp(`Intro wide</h2>\\s*${row('a\\.jpg', 'Right one')}\\s*${row('Left two', 'b\\.jpg')}\\s*<p[^>]*>Wide middle</p>\\s*${row('c\\.jpg', 'Right three')}`), html);
+});
+check('source columns: rows of different shapes each keep their own columns — a nav beside an intro, then rows that swap sides', () => {
+  const k = (t) => normText(t);
+  const img = (n) => ({ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 600 });
+  const stream = [{ kind: 'heading', level: 'h3', text: 'Jump' }, { kind: 'cta', text: 'Biomarkers', absHref: 'https://x.test/#bio' },
+    { kind: 'heading', level: 'h2', text: 'Our approach' }, { kind: 'paragraph', text: 'At AstraZeneca' },
+    { kind: 'heading', level: 'h2', text: 'Biomarkers' }, img('a'), { kind: 'heading', level: 'h3', text: 'Matching' }, { kind: 'paragraph', text: 'Match body' },
+    img('b'), { kind: 'heading', level: 'h3', text: 'Harnessing' }, { kind: 'paragraph', text: 'Harness body' }];
+  const rows = { shapes: [{ spans: [4, 8], gap: 26 }, { spans: [6, 6], gap: 30 }], place: [
+    { k: k('Jump'), r: 0, col: 0, y: 10, b: 32, h: true }, { k: k('Our approach'), r: 0, col: 1, y: 20, b: 50, h: true },
+    { k: k('Biomarkers'), r: 0, col: 0, y: 52, b: 100, c: true }, { k: k('At AstraZeneca'), r: 0, col: 1, y: 60, b: 200 },
+    { k: k('Biomarkers'), r: -1, col: -1, y: 300, b: 337, h: true }, { k: assetKey('https://x.test/a.jpg'), r: 1, col: 0, y: 350, b: 686 },
+    { k: k('Matching'), r: 1, col: 1, y: 360, b: 382, h: true }, { k: assetKey('https://x.test/b.jpg'), r: 1, col: 1, y: 800, b: 1136 },
+    { k: k('Harnessing'), r: 1, col: 0, y: 810, b: 832, h: true }] };
+  // The widest row alone (the intro's 4 + 8) cannot hold the swapped rows below it.
+  const place = [{ k: k('Jump'), col: 0, h: true }, { k: k('Our approach'), col: 1, h: true }, { k: k('Biomarkers'), col: -1, h: true }, { k: assetKey('https://x.test/a.jpg'), col: -1 }];
+  const at = (hint) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M11' } } } } }, hints: { s01: { cols: { 1440: 2 }, spans: [4, 8], gap: 26, place, ...hint } }, now: 'x' }).html;
+  const html = at({ rows });
+  const row = (cols, gap, l, r) => `<div class="src-cols" style="--src-cols: ${cols}; --src-gap: ${gap}px"><div class="src-col">[^]*?${l}[^]*?</div><div class="src-col">[^]*?${r}[^]*?</div></div>`;
+  assert.match(html, new RegExp(`${row('4fr 8fr', 26, 'Jump[^]*?Biomarkers</a>', 'Our approach[^]*?At AstraZeneca')}\\s*<h2[^>]*>Biomarkers</h2>\\s*${row('6fr 6fr', 30, 'a\\.jpg', 'Matching[^]*?Match body')}\\s*${row('6fr 6fr', 30, 'Harnessing[^]*?Harness body', 'b\\.jpg')}`), html);
+  assert.doesNotMatch(at({}), /src-cols/, 'without rows the one-shape rule alone decides');
+});
+check('source columns: a row whose images come first in the source DOM renders in its measured columns, each image above its own text', () => {
+  const k = (t) => normText(t);
+  const img = (n) => ({ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 400 });
+  const txt = (n) => [{ kind: 'heading', level: 'h3', text: `Title ${n}` }, { kind: 'paragraph', text: `Body ${n}` }, { kind: 'cta', text: `More ${n}`, href: `/${n}`, button: true }];
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Collaboration' }, img('a'), img('b'), ...txt('a'), ...txt('b')];
+  const p = (key, r, col, y, extra = {}) => ({ k: key, r, col, y, b: y + 30, ...extra });
+  const rows = { shapes: [{ spans: [6, 6], gap: 26 }], place: [p(k('Collaboration'), -1, -1, 0, { h: true }),
+    ...['a', 'b'].flatMap((n, j) => [p(assetKey(`https://x.test/${n}.jpg`), 0, j, 100), p(k(`Title ${n}`), 0, j, 500, { h: true }), p(k(`Body ${n}`), 0, j, 540), p(k(`More ${n}`), 0, j, 600, { c: true })])] };
+  const html = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards' } } } } }, hints: { s01: { cols: { 1440: 2, 360: 1 }, spans: [6, 6], gap: 26, rows }, }, now: 'x' }).html;
+  for (const n of ['a', 'b']) assert.match(html, new RegExp(`class="card"[^>]*>[^]*?${n}\\.jpg[^]*?Title ${n}[^]*?Body ${n}[^]*?More ${n}`), html);
+  assert.ok(html.indexOf('Title a') < html.indexOf('b.jpg'), 'the first card closes before the second image');
+  // A grid of two lines (an intro in the first cell, tiles after it) keeps its DOM order: each image opens its own tile.
+  const tiles = ['a', 'b', 'c', 'd', 'e'];
+  const grid = [{ kind: 'heading', level: 'h2', text: 'How we evaluate' }, { kind: 'paragraph', text: 'Intro body' },
+    ...tiles.flatMap((n) => [{ ...img(n), background: true }, { kind: 'heading', level: 'h2', text: `Title ${n}` }, { kind: 'paragraph', text: `Body ${n}` }])];
+  const at2 = (n, j) => { const c = (j + 1) % 3; const y = j < 2 ? 0 : 300; return [p(assetKey(`https://x.test/${n}.jpg`), 0, c, y), p(k(`Title ${n}`), 0, c, y + 200, { h: true }), p(k(`Body ${n}`), 0, c, y + 240)]; };
+  const rows2 = { shapes: [{ spans: [4, 4, 4], gap: 26 }], place: [p(k('How we evaluate'), 0, 0, 10, { h: true }), p(k('Intro body'), 0, 0, 80), ...tiles.flatMap(at2)] };
+  const g = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: grid }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards overlay' } } } } }, hints: { s01: { cols: { 1440: 3, 360: 1 }, spans: [4, 4, 4], gap: 26, rows: rows2 } }, now: 'x' }).html;
+  for (const n of tiles) assert.match(g, new RegExp(`<div class="card[^"]*">(?:<figure[^>]*>)?<img[^>]*${n}\\.jpg[^>]*>(?:(?!<img)[^])*?Title ${n}`), g);
+  assert.deepEqual(tiles.map((n) => g.indexOf(`${n}.jpg`)), tiles.map((n) => g.indexOf(`${n}.jpg`)).sort((x, y) => x - y), 'tiles stay in source order');
+});
+check('source columns: a byline the source sets below a quote and its photo, listed between them, follows the row', () => {
+  const k = (t) => normText(t);
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Introducing' }, { kind: 'paragraph', text: 'Quote body' }, { kind: 'text', text: 'Name' }, { kind: 'text', text: 'Role' },
+    { kind: 'image', src: 'https://x.test/a.jpg', alt: 'a', rw: 400 }, { kind: 'heading', level: 'h2', text: 'After' }, { kind: 'paragraph', text: 'After body' }];
+  const p = (key, r, col, y, b, extra = {}) => ({ k: key, r, col, y, b, ...extra });
+  const rows = { shapes: [{ spans: [8, 4], gap: 26 }], place: [p(k('Introducing'), -1, -1, 0, 30, { h: true }), p(k('Quote body'), 0, 0, 100, 250),
+    p(k('Name'), -1, -1, 300, 320), p(k('Role'), -1, -1, 320, 340), p(assetKey('https://x.test/a.jpg'), 0, 1, 60, 280), p(k('After'), -1, -1, 400, 430, { h: true })] };
+  const html = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', layout: 'stack' } } } } }, hints: { s01: { cols: { 1440: 2, 360: 1 }, spans: [8, 4], gap: 26, rows } }, now: 'x' }).html;
+  assert.match(html, /<div class="src-cols" style="--src-cols: 8fr 4fr; --src-gap: 26px"><div class="src-col">[^]*?Quote body[^]*?<\/div><div class="src-col">[^]*?a\.jpg[^]*?<\/div><\/div>\s*<p class="text">Name<\/p>\s*<p class="text">Role<\/p>/, html);
+  // A note the source sets below the row but lists after the row's last node stays where it is.
+  const after = [stream[0], stream[1], stream[4], stream[2], stream[3], stream[5], stream[6]];
+  const h2 = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: after }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', layout: 'stack' } } } } }, hints: { s01: { cols: { 1440: 2, 360: 1 }, spans: [8, 4], gap: 26, rows } }, now: 'x' }).html;
+  assert.match(h2, /a\.jpg[^]*?<\/div><\/div>\s*<p class="text">Name<\/p>/, h2);
+});
+check('source columns: a tab panel whose image sits left of its text stays in its panel when the source lists the panel title first; the title, which its tab carries, is not repeated', () => {
+  const k = (t) => normText(t);
+  const img = (n) => ({ kind: 'image', src: `https://x.test/${n}.jpg`, alt: '', rw: 600, side: 'left' });
+  const panel = (n) => [{ kind: 'heading', level: 'h3', text: `Tab ${n}` }, img(n), { kind: 'heading', level: 'h2', text: `Tab ${n}` }, { kind: 'paragraph', text: `Body ${n}` }];
+  const stream = [{ kind: 'listItem', text: 'Tab a' }, { kind: 'listItem', text: 'Tab b' }, ...panel('a'), ...panel('b')];
+  const p = (key, r, col, y, extra = {}) => ({ k: key, r, col, y, b: y + 30, ...extra });
+  const place = [p(k('Tab a'), -1, -1, 0, { c: true }), p(k('Tab b'), -1, -1, 0, { c: true }), p(assetKey('https://x.test/a.jpg'), 0, 0, 100), p(k('Tab a'), 0, 1, 110, { h: true }), p(k('Body a'), 0, 1, 150)];
+  const rows = { shapes: [{ spans: [6, 6], gap: 26 }], place };
+  const tabs = { labels: ['Tab a', 'Tab b'], visible: true, list: [0, 2], panels: [[3, 6], [7, 10]], columns: 1 };
+  const html = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream, behaviour: { tabs } }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', width: 'wide', behaviour: 'tabs' } } } } }, hints: { s01: { cols: { 1440: 2, 360: 1 }, spans: [6, 6], gap: 26, place: place.map(({ r, ...x }) => x), rows } }, now: 'x' }).html;
+  assert.match(html, /id="s01-panel-1"[^>]*><div class="tab-split media-left"><img[^>]*a\.jpg[^>]*><div class="tab-split-text"><h2[^>]*>Tab a<\/h2>\s*<p[^>]*>Body a<\/p><\/div><\/div><\/div>/, html);
+  assert.doesNotMatch(html, /<figure[^>]*><img[^>]*a\.jpg/, 'no panel image is hoisted above the tabs');
+});
+check('source columns: a cards slot whose source rows differ in column count renders each row in its own columns; an overlay tile keeps its text on its image', () => {
+  const k = (t) => normText(t);
+  const img = (n, extra = {}) => ({ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 600, ...extra });
+  const tile = (n) => [img(n, { backdrop: 'image' }), { kind: 'heading', level: 'h3', text: `Tile ${n}` }];
+  const card = (n) => [img(n), { kind: 'heading', level: 'h3', text: `Card ${n}` }, { kind: 'paragraph', text: `Body ${n}` }];
+  const stream = [...tile('a'), ...tile('b'), ...tile('c'), { kind: 'heading', level: 'h2', text: 'More' }, ...card('d'), ...card('e')];
+  const p = (key, r, col, y, extra = {}) => ({ k: key, r, col, y, b: y + 30, ...extra });
+  const rows = { shapes: [{ spans: [4, 4, 4], gap: 26 }, { spans: [6, 6], gap: 26 }], place: [
+    ...['a', 'b', 'c'].flatMap((n, j) => [p(assetKey(`https://x.test/${n}.jpg`), 0, j, 0), p(k(`Tile ${n}`), 0, j, 200, { h: true })]),
+    p(k('More'), -1, -1, 400, { h: true }),
+    ...['d', 'e'].flatMap((n, j) => [p(assetKey(`https://x.test/${n}.jpg`), 1, j, 500), p(k(`Card ${n}`), 1, j, 850, { h: true })])] };
+  const at = (layout, hint) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', layout, columns: 3 } } } } }, hints: { s01: { cols: { 1440: 3 }, ...hint } }, now: 'x' }).html;
+  const html = at('cards overlay', { rows });
+  assert.match(html, /<div class="src-cols" style="--src-cols: 4fr 4fr 4fr; --src-gap: 26px">(<div class="src-col card card-overlay[^"]*"[^>]*><img[^>]*a\.jpg[^]*?Tile a)/, html);
+  assert.match(html, /More<\/h2>\s*<div class="src-cols" style="--src-cols: 6fr 6fr; --src-gap: 26px"><div class="src-col">[^]*?d\.jpg[^]*?Card d[^]*?Body d[^]*?<\/div><div class="src-col">[^]*?e\.jpg[^]*?Card e/, html);
+  assert.doesNotMatch(at('cards', { rows }), /class="[^"]*card-overlay/, 'without overlay a tile is its image above its text');
+  assert.doesNotMatch(at('cards overlay', { rows: { ...rows, shapes: [rows.shapes[0], { spans: [4, 4, 4], gap: 26 }] } }), /src-cols/, 'rows of one column count stay one card grid');
+});
+check('source columns: a grid of image tiles the source sets in two columns, beside a third column (a share price widget), keeps that column beside it', () => {
+  const k = (t) => normText(t);
+  const ns = ['a', 'b', 'c', 'd'];
+  const heads = ['Key facts', 'Contacts', 'Epidemiology', 'Aide memoire'];
+  const stream = [...heads.flatMap((h) => [{ kind: 'heading', level: 'h3', text: h }, { kind: 'cta', text: `Open ${h}`, absHref: 'https://x.test/' }]),
+    ...ns.flatMap((n) => [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 400, backdrop: 'panel', place: { x: 'start', y: 'bottom', width: 0.9 } }, { kind: 'cta', text: `Tile ${n}`, absHref: `https://x.test/${n}` }]),
+    { kind: 'text', text: 'London' }, { kind: 'text', text: '144.16' }, { kind: 'heading', level: 'h2', text: 'Upcoming events' }, { kind: 'cta', text: 'View all events', absHref: 'https://x.test/events' }];
+  const p = (key, r, col, y, extra = {}) => ({ k: key, r, col, y, b: y + 30, ...extra });
+  const rows = { shapes: [{ spans: [3, 3, 3, 3], gap: 26 }, { spans: [4, 4, 4], gap: 18 }], place: [
+    ...heads.flatMap((h, j) => [p(k(h), 0, j, 0, { h: true }), p(k(`Open ${h}`), 0, j, 40, { c: true })]),
+    ...ns.map((n, j) => p(assetKey(`https://x.test/${n}.jpg`), 1, j % 2, 200 + 280 * Math.floor(j / 2))),
+    p(k('London'), 1, 2, 180, { c: true }), p(k('144.16'), 1, 2, 240), p(k('Upcoming events'), 1, 2, 500), p(k('View all events'), 1, 2, 700, { c: true })] };
+  const html = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M11', layout: 'cards overlay', columns: 4 } } } } }, hints: { s01: { cols: { 1440: 4, 360: 1 }, rows } }, now: 'x' }).html;
+  const line = (l, r) => `<div class="src-cols" style="--src-cols: 4fr 4fr; --src-gap: 18px"><div class="src-col card card-overlay[^"]*"[^>]*><img[^>]*${l}\\.jpg[^]*?Tile ${l}[^]*?<div class="src-col card card-overlay[^"]*"[^>]*><img[^>]*${r}\\.jpg[^]*?Tile ${r}[^]*?</div></div>`;
+  assert.match(html, new RegExp(`<div class="src-cols" style="--src-cols: 8fr 4fr; --src-gap: 18px"><div class="src-col">${line('a', 'b')}\\s*${line('c', 'd')}</div><div class="src-col">(?:(?!src-col)[^])*?London(?:(?!src-col)[^])*?Upcoming events(?:(?!src-col)[^])*?View all events(?:(?!src-col)[^])*?</div></div>`), html);
+});
+check('source columns: an overlay column that holds a stack of image tiles renders each tile as its own card, its image under its own link', () => {
+  const k = (t) => normText(t);
+  const ns = ['a', 'b', 'c'];
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Latest news' }, { kind: 'listItem', text: 'Story one' }, { kind: 'cta', text: 'All news', absHref: 'https://x.test/news' },
+    ...ns.flatMap((n) => [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: '', rw: 400, backdrop: 'panel', height: 263, place: { x: 'start', y: 'bottom', width: 0.5 } }, { kind: 'cta', text: `Tile ${n}`, absHref: `https://x.test/${n}` }]),
+    { kind: 'heading', level: 'h3', text: 'Medical' }, { kind: 'paragraph', text: 'For specialists.' }, { kind: 'cta', text: 'Medical news', absHref: 'https://x.test/med' }];
+  const p = (key, r, col, y, extra = {}) => ({ k: key, r, col, y, b: y + 30, ...extra });
+  const rows = { shapes: [{ spans: [8, 4], gap: 26 }, { spans: [4, 4, 4], gap: 26 }], place: [
+    p(k('Latest news'), 0, 0, 0, { h: true }), p(k('Story one'), 0, 0, 40), p(k('All news'), 0, 0, 300, { c: true }),
+    ...ns.map((n, j) => p(assetKey(`https://x.test/${n}.jpg`), 0, 1, 280 * j)),
+    p(k('Medical'), -1, -1, 900, { h: true }), p(k('For specialists.'), -1, -1, 940), p(k('Medical news'), -1, -1, 980, { c: true })] };
+  const html = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards overlay', width: 'wide' } } } } }, hints: { s01: { cols: { 1440: 2, 360: 1 }, rows } }, now: 'x' }).html;
+  const tile = (n) => `<div class="card card-overlay[^"]*"[^>]*><img[^>]*${n}\\.jpg[^>]*><div class="card-body">(?:(?!<img)[^])*?Tile ${n}(?:(?!<img)[^])*?</div></div>`;
+  assert.match(html, new RegExp(`<div class="src-col src-stack">${ns.map(tile).join('')}</div>`), html);
+});
+check('source rows: an li card the source places by its heading, not its whole text, renders in its row\'s column', () => {
+  const k = (t) => normText(t);
+  const ns = ['a', 'b', 'c', 'd'];
+  const li = (n) => ({ kind: 'listItem', text: `Card ${n} About ${n}`, children: [{ kind: 'cta', text: `Card ${n} About ${n}`, absHref: `https://x.test/${n}`, children: [
+    { kind: 'image', currentSrc: `https://x.test/i${n}.png`, alt: '', rw: 100 }, { kind: 'heading', level: 'h3', text: `Card ${n}` }, { kind: 'paragraph', text: `About ${n}` }] }] });
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Latest news' }, { kind: 'paragraph', text: 'Story one' },
+    { kind: 'image', src: 'https://x.test/side.jpg', alt: '', rw: 400 }, ...ns.map(li)];
+  const p = (key, r, col, y, extra = {}) => ({ k: key, r, col, y, b: y + 30, ...extra });
+  const rows = { shapes: [{ spans: [8, 4], gap: 26 }, { spans: [3, 3, 3, 3], gap: 77 }], place: [
+    p(k('Latest news'), 0, 0, 0, { h: true }), p(k('Story one'), 0, 0, 40), p(assetKey('https://x.test/side.jpg'), 0, 1, 0),
+    ...ns.flatMap((n, j) => [p(assetKey(`https://x.test/i${n}.png`), -1, -1, 400), p(k(`Card ${n}`), 1, j, 520, { h: true }), p(k(`About ${n}`), 1, j, 560)])] };
+  const html = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream, behaviour: { dialog: { items: [{ trigger: 3, id: 'dlg', title: 'Sign up', parts: [{ kind: 'paragraph', text: 'Your email.' }] }] } } }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards overlay', behaviour: 'dialog', width: 'wide' } } } } }, hints: { s01: { cols: { 1440: 4, 360: 1 }, rows } }, now: 'x' }).html;
+  const row = html.split('--src-cols: 3fr 3fr 3fr 3fr')[1] || '';
+  assert.deepEqual(row.split('class="src-col').slice(1, 5).map((c) => (c.match(/Card ([a-d])/) || [])[1]), ns, html);
+  assert.equal((row.match(/class="src-col card[ "]/g) || []).length, 4, html);
+  assert.doesNotMatch(row, /<li>/, html);
+  // Its title and text stay blocks inside the link; a dialog trigger covers the card.
+  for (const n of ns) assert.match(row, new RegExp(`<h3 class="heading[^"]*">Card ${n}</h3>`), html);
+  assert.match(row, /<div class="src-col card link-block">(?:(?!src-col)[^])*?<button type="button" class="link-block-hit dialog-open" data-dialog="dlg"/, html);
+  for (const n of ['b', 'c', 'd']) assert.match(row, new RegExp(`<a class="src-col card link-block" href="https://x.test/${n}">`), html);
+});
+check('source columns: two headed halves side by side, each over its own columns, render as one row in the source\'s column order', () => {
+  const k = (t) => normText(t);
+  const h3 = (text) => ({ kind: 'heading', level: 'h3', text });
+  const tx = (text) => ({ kind: 'text', text });
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Cancers today' }, h3('Survival rates remain low'), h3('5–15%'), tx('survive 5 years'), h3('Under 5%'), tx('for metastatic cases'),
+    h3('The global burden'), h3('~50,000'), tx('diagnosed in the US'), h3('~210,000'), tx('diagnosed worldwide'), { kind: 'paragraph', text: 'Early-stage disease' }];
+  const at = (text, col, y, h) => ({ k: k(text), col, y, b: y + 30, ...(h ? { h: true } : {}) });
+  const place = [at('Cancers today', -1, 0, 1), at('Survival rates remain low', -1, 100, 1), at('5–15%', 2, 140, 1), at('survive 5 years', 2, 170), at('Under 5%', 3, 140, 1), at('for metastatic cases', 3, 170),
+    at('The global burden', -1, 100, 1), at('~50,000', 0, 150, 1), at('diagnosed in the US', 0, 180), at('~210,000', 1, 150, 1), at('diagnosed worldwide', 1, 180), at('Early-stage disease', -1, 260)];
+  const html = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', width: 'wide' } } } } },
+    hints: { s01: { cols: { 1440: 4, 360: 1 }, spans: [3, 3, 3, 3], gap: 90, place } }, now: 'x' }).html;
+  const row = html.split('--src-cols: 6fr 6fr')[1] || '';
+  assert.ok(row, html);
+  const halves = row.split('class="src-col at"').slice(1);
+  assert.equal(halves.length, 2, html);
+  // DOM order kept (phones stack it so); on wide screens each half sits in the source's column.
+  assert.match(halves[0], /^ style="--src-at: 2">\s*<h3[^>]*>Survival rates remain low<\/h3>[\s\S]*--src-cols: 3fr 3fr/, html);
+  assert.match(halves[1], /^ style="--src-at: 1">\s*<h3[^>]*>The global burden<\/h3>[\s\S]*--src-cols: 3fr 3fr/, html);
+  assert.equal(halves[0].split('class="src-col"').length - 1, 2, html);
+  assert.ok(html.indexOf('>Cancers today<') < html.indexOf('class="src-cols"') && html.indexOf('>Early-stage disease<') > html.indexOf('>diagnosed worldwide<'), html);
+  assert.match(html, /\.src-col\.at \{ grid-column: var\(--src-at\); grid-row: 1; \}/, html);
+});
+check('source columns: a list the source lays out in a grid, placed by each item\'s first text, renders in its columns', () => {
+  const k = (t) => normText(t);
+  const ids = ['AZD1', 'AZD2', 'AZD3', 'AZD4', 'AZD5', 'AZD6'];
+  const li = (id) => ({ kind: 'listItem', text: `${id} solid tumours`, children: [{ kind: 'cta', text: `${id} solid tumours`, href: '#', children: [
+    { kind: 'text', text: id, parentTag: 'strong', marks: ['strong'] }, { kind: 'text', text: 'solid tumours', parentTag: 'em', marks: ['em'], sep: ' ' }] }] });
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Removed since last quarter' }, ...ids.map(li)];
+  const place = [{ k: k('Removed since last quarter'), col: -1, y: 0, b: 100, h: true },
+    ...ids.flatMap((id, j) => [{ k: k(id), col: j % 4, y: 130 + 60 * Math.floor(j / 4), b: 150 + 60 * Math.floor(j / 4) }, { k: k('solid tumours'), col: j % 4, y: 150 + 60 * Math.floor(j / 4), b: 164 + 60 * Math.floor(j / 4) }])];
+  const html = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', width: 'wide' } } } } },
+    hints: { s01: { cols: { 1440: 4, 360: 1 }, spans: [3, 3, 3, 3], gap: 72, place } }, now: 'x' }).html;
+  const grid = html.split('--src-cols: 3fr 3fr 3fr 3fr').slice(1).join('');
+  assert.ok(grid, html);
+  assert.deepEqual(grid.split('class="src-col').slice(1, 5).map((c) => (c.match(/AZD\d/) || [])[0]), ['AZD1', 'AZD2', 'AZD3', 'AZD4'], html);
+  assert.ok(html.indexOf('>Removed since last quarter<') < html.indexOf('class="src-cols"'), html);
+  for (const id of ids) assert.match(grid, new RegExp(`<strong>${id}</strong>`), html);
+  // The source sets each item's name and note on their own lines, so the build does too.
+  assert.equal(grid.split('class="src-col lines"').length - 1, 6, html);
+  assert.match(html, /\.src-col\.lines a > \* \{ display: block; \}/, html);
+});
+check('source columns: an image whose source address the capture cut short (ending "…") still takes its place', () => {
+  const k = (t) => normText(t);
+  const long = (n) => `https://x.test/${'d'.repeat(190)}/${n}_icon.png`;
+  const cut = (n) => `${assetKey(long(n)).slice(0, 199)}…`;
+  const ico = (n) => ({ kind: 'image', src: long(n), alt: n, rw: 100 });
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Areas' }, { kind: 'paragraph', text: 'Intro' }, ico('a'), { kind: 'cta', text: 'One', href: '#' }, ico('b'), { kind: 'cta', text: 'Two', href: '#' }, ico('c'), { kind: 'cta', text: 'Three', href: '#' }, ico('d'), { kind: 'cta', text: 'Four', href: '#' }, ico('e'), { kind: 'cta', text: 'Five', href: '#' }];
+  const place = [{ k: k('Areas'), col: -1, y: 0, b: 30, h: true }, { k: k('Intro'), col: -1, y: 40, b: 60 }, ...['a', 'b', 'c', 'd', 'e'].flatMap((n, j) => [{ k: cut(n), col: -1, y: j < 3 ? 100 : 400, b: j < 3 ? 200 : 500 }, { k: k(['One', 'Two', 'Three', 'Four', 'Five'][j]), col: -1, y: j < 3 ? 270 : 570, b: j < 3 ? 322 : 622, c: true }])];
+  const rows = { shapes: [{ spans: [4, 4, 4], gap: 140 }, { spans: [6, 6], gap: 26 }], place: place.map((p, q) => (q < 2 ? { ...p, r: -1 } : { ...p, r: q < 8 ? 0 : 1, col: ((q - 2) >> 1) % 3 })) };
+  const html = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards' } } } } }, hints: { s01: { cols: { 1440: 1 }, place, rows }, }, now: 'x' }).html;
+  assert.match(html, /<div class="src-col">[^<]*<figure[^>]*><img src="[^"]*a_icon\.png[^]*?One[^]*?<\/div><div class="src-col">[^<]*<figure[^>]*><img src="[^"]*b_icon\.png[^]*?Two[^]*?<\/div><div class="src-col">[^<]*<figure[^>]*><img src="[^"]*c_icon\.png[^]*?Three[^]*?<\/div><\/div>/, html);
+});
+check('source columns: a source row of cards that wraps to a shorter last line keeps its columns', () => {
+  const k = (t) => normText(t);
+  const card = (n) => [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 400 }, { kind: 'heading', level: 'h2', text: `Card ${n}` }, { kind: 'paragraph', text: `Body ${n}` }];
+  const tile = (n) => [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 600, backdrop: 'image' }, { kind: 'heading', level: 'h3', text: `Tile ${n}` }];
+  const ns = ['a', 'b', 'c', 'd', 'e'];
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Intro' }, ...ns.flatMap(card), ...tile('f'), ...tile('g')];
+  const p = (key, r, col, y, extra = {}) => ({ k: key, r, col, y, b: y + 30, ...extra });
+  const rows = { shapes: [{ spans: [4, 4, 4], gap: 26 }, { spans: [6, 6], gap: 28 }], place: [p(k('Intro'), -1, -1, 0, { h: true }),
+    ...ns.flatMap((n, j) => { const y = j < 3 ? 100 : 700; return [p(assetKey(`https://x.test/${n}.jpg`), 0, j % 3, y), p(k(`Card ${n}`), 0, j % 3, y + 220, { h: true }), p(k(`Body ${n}`), 0, j % 3, y + 350)]; }),
+    ...['f', 'g'].flatMap((n, j) => [p(assetKey(`https://x.test/${n}.jpg`), 1, j, 1300), p(k(`Tile ${n}`), 1, j, 1500, { h: true })])] };
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards' } } } } }, hints: { s01: { cols: { 1440: 3, 360: 1 }, rows } }, now: 'x' });
+  assert.match(html, /<div class="src-cols" style="--src-cols: 4fr 4fr 4fr; --src-gap: 26px">(?:<div class="src-col">(?:(?!src-col)[^])*?Body [abc](?:(?!src-col)[^])*?<\/div>){3}<\/div>\s*<div class="src-cols" style="--src-cols: 4fr 4fr 4fr; --src-gap: 26px">(?:<div class="src-col">(?:(?!src-col)[^])*?Body [de](?:(?!src-col)[^])*?<\/div>){2}<\/div>/, html);
+});
+check('media: a small image keeps the width the source draws it at, even when its file is smaller', () => {
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Machine learning' }, { kind: 'image', src: 'https://x.test/icon.png', alt: 'Global icon', rw: 245 }, { kind: 'paragraph', text: 'Body' }];
+  const at = (rw) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream.map((n) => (n.kind === 'image' ? { ...n, rw } : n)) }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', layout: 'stack' } } } } }, now: 'x' }).html;
+  assert.match(at(245), /<figure class="media"><img style="width: min\(100%, 245px\); height: auto; max-height: none" src="https:\/\/x\.test\/icon\.png"/, at(245));
+  assert.match(at(1200), /<figure class="media"><img src="https:\/\/x\.test\/icon\.png"/, 'a wide photo keeps the capped height');
+  const card = (n) => [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 290 }, { kind: 'heading', level: 'h3', text: `Card ${n}` }];
+  const cards = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: [...card('a'), ...card('b')] }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards' } } } } }, now: 'x' }).html;
+  assert.match(cards, /class="card"[^>]*><figure class="media"><img src="https:\/\/x\.test\/a\.jpg"/, 'a card image fills its card');
+});
+check('media: a background image the source sets full width on its own fills the width at the source\'s height', () => {
+  const k = (t) => normText(t);
+  const at = (extra) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Path' }, { kind: 'image', src: 'https://x.test/path.png', alt: '', rw: 1200, ...extra }] }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', width: 'wide' } } } } },
+    hints: { s01: { place: [{ k: k('Path'), col: -1, y: 0, b: 40, h: true }, { k: assetKey('https://x.test/path.png'), col: -1, y: 100, b: 510 }] } }, now: 'x' }).html;
+  const html = at({ background: true });
+  assert.match(html, /<figure class="media media-fill" style="--media-h: 410px"><img[^>]*path\.png/, html);
+  assert.match(html, /\.site-main \.media-fill img \{[^}]*width: 100%;[^}]*height: var\(--media-h\);[^}]*object-fit: cover;/);
+  assert.doesNotMatch(at({}), /media-fill/, 'a photo in the stream keeps its own size');
+});
+{
+  const k = (t) => normText(t);
+  const img = (n) => ({ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 600 });
+  const stream = [img('a'), { kind: 'heading', level: 'h3', text: 'One' }, { kind: 'paragraph', text: 'One body' },
+    img('b'), { kind: 'heading', level: 'h3', text: 'Two' }, { kind: 'paragraph', text: 'Two body' }];
+  const place = [{ k: assetKey('https://x.test/a.jpg'), col: 0, y: 0, b: 300 }, { k: k('One'), col: 1, y: 20, b: 60, h: true },
+    { k: assetKey('https://x.test/b.jpg'), col: 1, y: 400, b: 700 }, { k: k('Two'), col: 0, y: 420, b: 460, h: true }];
+  const at = (slot, pl = place) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: slot } } } }, hints: { s01: { cols: { 1440: 2 }, spans: [6, 6], gap: 40, place: pl } }, now: 'x' }).html;
+  const row = (l, r) => `<div class="src-cols" style="--src-cols: 6fr 6fr; --src-gap: 40px"><div class="src-col">[^]*?${l}[^]*?</div><div class="src-col">[^]*?${r}[^]*?</div></div>`;
+  check('source columns: a row the source starts below the last, its image first in the stream but on the right, renders image right', () => {
+    const html = at({ module: 'M11' });
+    assert.match(html, new RegExp(`${row('a\\.jpg', 'One body')}\\s*${row('Two body', 'b\\.jpg')}`), html);
+    assert.doesNotMatch(at({ module: 'M11' }, place.map(({ y, b, ...p }) => p)), /src-cols/, 'with no source tops the order rule alone decides');
+  });
+  check('source columns: a cards slot the source lays out as images beside their text renders in those rows, not a card grid', () => {
+    const html = at({ module: 'M6', layout: 'cards' });
+    assert.match(html, /class="band layout-columns/, html);
+    assert.match(html, new RegExp(`${row('a\\.jpg', 'One body')}\\s*${row('Two body', 'b\\.jpg')}`), html);
+    assert.doesNotMatch(html, /class="card"/);
+  });
+}
+check('source columns: a cards slot\'s image column between two text columns holds when a note under the row sits in the first column\'s x (rows place it full width)', () => {
+  const k = (t) => normText(t);
+  const stream = [{ kind: 'heading', level: 'h3', text: 'Stats head' }, { kind: 'paragraph', text: '~50%' }, { kind: 'paragraph', text: 'achieve control' },
+    { kind: 'image', src: 'https://x.test/fig.jpg', alt: '', rw: 396 }, { kind: 'paragraph', text: '>10%' }, { kind: 'paragraph', text: 'remain uncontrolled' },
+    { kind: 'paragraph', text: '= 10 million patients' }];
+  const fig = assetKey('https://x.test/fig.jpg');
+  const place = [{ k: k('Stats head'), col: -1, y: 0, b: 20, h: true }, { k: k('~50%'), col: 0, y: 100, b: 150 }, { k: k('achieve control'), col: 0, y: 160, b: 210 },
+    { k: fig, col: 1, y: 50, b: 260 }, { k: k('>10%'), col: 2, y: 100, b: 150 }, { k: k('remain uncontrolled'), col: 2, y: 160, b: 230 }, { k: k('= 10 million patients'), col: 0, y: 320, b: 332 }];
+  const rows = { shapes: [{ spans: [4, 4, 4], gap: 26 }], place: place.map((p) => ({ ...p, r: p.y === 0 || p.y === 320 ? -1 : 0, col: p.y === 320 ? -1 : p.col })) };
+  const at = (hint) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards' } } } } }, hints: { s01: { cols: { 1440: 3 }, spans: [4, 4, 4], gap: 26, place, ...hint } }, now: 'x' }).html;
+  const html = at({ rows });
+  assert.match(html, /<div class="src-cols" style="--src-cols: 4fr 4fr 4fr; --src-gap: 26px"><div class="src-col">[^]*?~50%[^]*?achieve control[^]*?<\/div><div class="src-col">[^]*?fig\.jpg[^]*?<\/div><div class="src-col">[^]*?&gt;10%[^]*?remain uncontrolled[^]*?<\/div><\/div>\s*<p[^>]*>= 10 million patients/, html);
+  assert.doesNotMatch(html, /class="card"/);
+});
+check('cards: an intro the source sets full width above the cards stays out of card 1, even when each card\'s heading follows its image', () => {
+  const k = (t) => normText(t);
+  const img = (n) => ({ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 900 });
+  const card = (n) => [img(n), { kind: 'heading', level: 'h2', text: `Card ${n}` }, { kind: 'paragraph', text: `Body ${n}` }];
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Intro head' }, { kind: 'paragraph', text: 'Intro body' }, ...card('a'), ...card('b'), ...card('c')];
+  const place = [{ k: k('Intro head'), col: -1, h: true }, { k: k('Intro body'), col: -1 },
+    ...['a', 'b', 'c'].flatMap((n, j) => [{ k: assetKey(`https://x.test/${n}.jpg`), col: j }, { k: k(`Card ${n}`), col: j, h: true }])];
+  const at = (pl) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards', columns: 3 } } } } }, hints: { s01: { cols: { 1440: 3 }, spans: [4, 4, 4], gap: 26, place: pl } }, now: 'x' }).html;
+  const html = at(place);
+  assert.match(html, /Intro head<\/h2>\s*<p[^>]*>Intro body<\/p>\s*<div class="cards"/, html);
+  assert.match(html, /<div class="card"[^>]*>(?:(?!<div class="card").)*?a\.jpg(?:(?!<div class="card").)*?Card a(?:(?!<div class="card").)*?Body a/s, html);
+});
+check('cards: a full-width intro never pushes card 1 out of the cards when the cards after it don\'t repeat from their first node', () => {
+  const k = (t) => normText(t);
+  const img = (n) => ({ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 900 });
+  const p = (t) => ({ kind: 'paragraph', text: t });
+  const card = (n, extra) => [img(n), { kind: 'heading', level: 'h2', text: `Card ${n}` }, p(`Body ${n}`), { kind: 'heading', level: 'h3', text: 'Explore more' }, ...extra.map((t) => p(`${t} ${n}`))];
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Intro head' }, p('Intro body'), ...card('a', ['One', 'Two', 'Three']), ...card('b', ['One', 'Two', 'Three']), ...card('c', ['One', 'Two'])];
+  const place = [{ k: k('Intro head'), col: -1, h: true }, { k: k('Intro body'), col: -1 },
+    ...['a', 'b', 'c'].flatMap((n, j) => [{ k: assetKey(`https://x.test/${n}.jpg`), col: j }, { k: k(`Card ${n}`), col: j, h: true }])];
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M7', layout: 'cards overlay', columns: 3 } } } } }, hints: { s01: { cols: { 1440: 3 }, spans: [4, 4, 4], gap: 26, place } }, now: 'x' });
+  assert.match(html, /<div class="cards"[^>]*>(?:(?!<\/main>).)*?a\.jpg/s, html);
+});
+check('cards: the source\'s measured gap outranks a site stylesheet\'s plain .cards gap', () => {
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: [] }] }, tokens, mapping: { pages: { t: { slots: {} } } }, hints: {}, now: 'x' });
+  assert.match(html, /\.site-main \.cards\[style\*="--src-gap"\] \{ column-gap: var\(--src-gap\); \}/);
+});
+check('measure: a single text column the source centres narrow keeps its share of the width at desktop and runs full width on a phone', () => {
+  const ordered = [{ kind: 'paragraph', text: 'The key quote' }, { kind: 'text', text: 'Davide Gianni' }];
+  const at = (h) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', width: 'wide' } } } } }, hints: { s01: h }, now: 'x' }).html;
+  const html = at({ cols: { 1440: 1 }, measure: '66%' });
+  assert.match(html, /<section class="band[^"]* measure"[^>]*style="[^"]*--src-measure: 66%/, html);
+  assert.match(html, /\.site-main \.band\.measure \[data-slot-body\] \{ max-width: var\(--src-measure\); margin-inline: auto; \}/);
+  assert.match(html, /@media \(max-width: [^)]*\) \{[^@]*\.site-main \.band\.measure \[data-slot-body\] \{ max-width: none; \}/);
+  assert.doesNotMatch(at({ cols: { 1440: 1 } }), /class="band[^"]* measure"/);
+});
+check('source columns: the rows around kept tabs render in the source\'s columns', () => {
+  const k = (t) => normText(t);
+  const img = (n) => ({ kind: 'image', src: `https://x.test/${n}.jpg`, alt: n, rw: 600 });
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Left lead' }, { kind: 'paragraph', text: 'Left body' }, img('a'),
+    { kind: 'paragraph', text: 'Panel one' }, { kind: 'paragraph', text: 'Panel two' }];
+  const place = [{ k: k('Left lead'), col: 0 }, { k: k('Left body'), col: 0 }, { k: assetKey('https://x.test/a.jpg'), col: 1 }];
+  const tabs = { labels: ['One', 'Two'], visible: true, list: null, panels: [[3, 4], [4, 5]] };
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered, behaviour: { tabs } }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M16', behaviour: 'tabs' } } } } }, hints: { s01: { cols: { 1440: 2 }, spans: [6, 6], gap: 26, place } }, now: 'x' });
+  assert.match(html, /<div class="src-cols" style="--src-cols: 6fr 6fr; --src-gap: 26px"><div class="src-col">[^]*?Left body[^]*?<\/div><div class="src-col">[^]*?a\.jpg[^]*?<\/div><\/div>\s*<div class="tabs/, html);
+  assert.match(html, /\.site-main \.src-cols \{/);
+});
+check('source columns: a link sharing a heading\'s text takes the link\'s column, even when the source lists the heading first', () => {
+  const k = (t) => normText(t);
+  const li = (t) => ({ kind: 'listItem', text: t, children: [{ kind: 'cta', text: t, href: '#x' }] });
+  const stream = [{ kind: 'heading', level: 'h3', text: 'Jump to section:' }, li('Gastric cancer today'), li('Our approach'),
+    { kind: 'heading', level: 'h3', text: 'Gastric cancer today' }, { kind: 'heading', level: 'h3', text: 'We are committed' }];
+  const place = [{ k: k('Jump to section:'), col: 0, h: true }, { k: k('Gastric cancer today'), col: 1, h: true }, { k: k('Gastric cancer today'), col: 0 },
+    { k: k('Our approach'), col: 0 }, { k: k('We are committed'), col: 1, h: true }];
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M11' } } } } }, hints: { s01: { cols: { 1440: 2 }, spans: [4, 8], gap: 26, place } }, now: 'x' });
+  assert.match(html, /<div class="src-col">[^]*?Jump to section:[^]*?Gastric cancer today[^]*?Our approach[^]*?<\/div><div class="src-col">[^]*?Gastric cancer today<\/h3>[^]*?We are committed[^]*?<\/div><\/div>/, html);
+});
+check('source columns: a heading whose text the source has only on a link (a tab label) never takes that link\'s column', () => {
+  const k = (t) => normText(t);
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Left' }, { kind: 'paragraph', text: 'Left body' },
+    { kind: 'heading', level: 'h2', text: 'Right' }, { kind: 'paragraph', text: 'Right body' },
+    { kind: 'paragraph', text: 'Wide note' }, { kind: 'heading', level: 'h3', text: 'Tab one' }];
+  const place = [{ k: k('Left'), col: 0, h: true }, { k: k('Left body'), col: 0 }, { k: k('Right'), col: 1, h: true },
+    { k: k('Right body'), col: 1 }, { k: k('Wide note'), col: -1 }, { k: k('Tab one'), col: 0, c: true }];
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4' } } } } }, hints: { s01: { cols: { 1440: 2 }, spans: [6, 6], gap: 26, place } }, now: 'x' });
+  assert.match(html, /<div class="src-col">[^]*?Left body[^]*?<\/div><div class="src-col">[^]*?Right body[^]*?<\/div><\/div>[^]*?Wide note[^]*?Tab one/, html);
+});
+check('source columns: a link left alone in the first column after the row runs full width, and the row keeps its columns', () => {
+  const k = (t) => normText(t);
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Join us' }, { kind: 'paragraph', text: 'Left body' },
+    { kind: 'heading', level: 'h2', text: 'Collaborate' }, { kind: 'paragraph', text: 'Right body' }, { kind: 'cta', text: 'Next generation', href: '#n' }];
+  const place = [{ k: k('Join us'), col: 0, h: true }, { k: k('Left body'), col: 0 }, { k: k('Collaborate'), col: 1, h: true },
+    { k: k('Right body'), col: 1 }, { k: k('Next generation'), col: 0 }];
+  const { html } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4' } } } } }, hints: { s01: { cols: { 1440: 2 }, spans: [6, 6], gap: 26, place } }, now: 'x' });
+  assert.match(html, /<div class="src-col">[^]*?Join us[^]*?Left body[^]*?<\/div><div class="src-col">[^]*?Collaborate[^]*?Right body[^]*?<\/div><\/div>[^]*?Next generation/, html);
+  assert.equal((html.match(/class="src-cols"/g) || []).length, 1, html);
+});
+check('source columns: a repeat the source keeps in columns on phones stays tiles', () => {
+  const k = (t) => normText(t);
+  const tile = (t) => [{ kind: 'heading', level: 'h3', text: t }, { kind: 'paragraph', text: `${t} body` }];
+  const stream = ['A', 'B', 'C', 'D'].flatMap(tile);
+  const place = ['A', 'B', 'C', 'D'].flatMap((t, q) => [{ k: k(t), col: q % 2 }, { k: k(`${t} body`), col: q % 2 }]);
+  const at = (cols) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered: stream }] }, tokens, mapping: { pages: { t: { slots: {} } } }, hints: { s01: { cols, spans: [6, 6], gap: 26, place } }, now: 'x' }).html;
+  assert.match(at({ 1440: 2, 360: 2 }), /class="band layout-tiles/);
+  assert.match(at({ 1440: 2, 360: 1 }), /class="band layout-columns/);
+});
 check('findRepeat: list items holding only a link stay one list; the lone card after them is still a card', () => {
   const link = (t) => ({ kind: 'listItem', text: t, children: [{ kind: 'cta', text: t, href: `/${t}` }] });
   const card = { kind: 'listItem', text: 'Card', children: [{ kind: 'image', src: 'c.png' }, { kind: 'heading', level: 'h3', text: 'Card' }, { kind: 'paragraph', text: 'p' }] };
@@ -882,6 +1414,18 @@ check('findRepeat: list items holding only a link stay one list; the lone card a
   const { html } = one(stream, { layout: 'cards' });
   assert.equal((html.match(/class="card"/g) || []).length, 1, 'one card, and the links are not cards');
   assert.ok(['a', 'b', 'c'].every((t) => html.includes(`href="/${t}"`)), html);
+});
+check('findRepeat: tiles each opening on a background image repeat one per image though their captions differ (heading and text, or one link)', () => {
+  const tile = (t) => ({ kind: 'image', currentSrc: `${t}.svg`, alt: '', background: true, height: 263 });
+  const stream = [{ kind: 'heading', level: 'h2', text: 'Our focus areas' }, { kind: 'heading', level: 'h3', text: 'Learn more' },
+    tile('a'), { kind: 'heading', level: 'h2', text: 'A' }, { kind: 'paragraph', text: 'a' },
+    tile('b'), { kind: 'cta', text: 'B b', href: '/b', children: [{ kind: 'heading', text: 'B' }, { kind: 'paragraph', text: 'b' }] },
+    tile('c'), { kind: 'heading', level: 'h2', text: 'C' }, { kind: 'paragraph', text: 'c' },
+    tile('d'), { kind: 'cta', text: 'D d', href: '/d', children: [{ kind: 'heading', text: 'D' }, { kind: 'paragraph', text: 'd' }] }];
+  const r = findRepeat(stream);
+  assert.deepEqual([r.start, r.count, r.bounds], [2, 4, [2, 5, 7, 10, 12]]);
+  const { html } = one(stream, { layout: 'cards' });
+  assert.equal((html.match(/class="card[ "]/g) || []).length, 4, html);
 });
 check('checkMapping: unknown keys at every level', () => {
   const m = structuredClone(goodMapping); m.extra = 1; m.chrome.logo = 'x'; m.pages.login.status = 'mapped'; m.pages.login.slots.s01.rationale = 'why';
@@ -1202,9 +1746,9 @@ check('checkMapping: a source behaviour is kept or dropped with a why, never sil
   assert.deepEqual(at({ behaviour: 'tray tabs' }, {}), ['pages.isi.slots.s02: the source\'s scroll behaviour is neither kept (behaviour: "scroll") nor dropped with a why (dropped.scroll)']);
   assert.deepEqual(at({ behaviour: 'tray tabs scroll' }), ['pages.isi.slots.s03.behaviour: "scroll" — the content model records no scroll for this slot']);
   assert.deepEqual(at({ layout: 'cards', behaviour: 'tray sticky', dropped: { tabs: ' ', modal: 'x' } }), [
-    'pages.isi.slots.s03.behaviour: "tray sticky" is not space-separated tray | tabs | accordion | scroll',
+    'pages.isi.slots.s03.behaviour: "tray sticky" is not space-separated tray | tabs | accordion | carousel | dialog | scroll',
     'pages.isi.slots.s03.dropped.tabs: needs the why, a non-empty string',
-    'pages.isi.slots.s03.dropped.modal: not a behaviour (tray | tabs | accordion | scroll)',
+    'pages.isi.slots.s03.dropped.modal: not a behaviour (tray | tabs | accordion | carousel | dialog | scroll)',
   ]);
 });
 
@@ -1239,6 +1783,7 @@ check('render: a kept accordion puts each header run in a <summary> and runs its
   assert.match(html, /FAQ<\/h2>\s*<div class="accordion"><details class="accordion-item"><summary>\s*<h3 class="heading">Q one<\/h3>\s*<\/summary><div class="accordion-panel">\s*<p[^>]*>A one<\/p>\s*<p[^>]*>Between<\/p>\s*<\/div><\/details><details class="accordion-item"><summary>\s*<h3 class="heading">Q two/);
   assert.match(html, /<\/details><\/div>\s*<p[^>]*>After<\/p>/);
   assert.ok(html.includes('data-behaviour="accordion"') && html.includes('.accordion-item > summary {'));
+  assert.match(html, /\.site-main \.accordion-item:not\(\[open\]\) > \.accordion-panel \{ display: none; \}/, 'a closed panel has no box, as in the source');
   const at = (s01) => checkMapping(map(s01), { models: { faq: model } });
   assert.deepEqual(at({ module: 'M2', dropped: { accordion: 'M2 is text' } }), ['pages.faq.slots.s01.dropped.accordion: an accordion renders over any module but cards — keep it (behaviour: "accordion")']);
   assert.deepEqual(at({ module: 'M4', layout: 'cards', dropped: { accordion: 'the items are cards' } }), []);
@@ -1251,6 +1796,43 @@ check('render: a kept accordion puts each header run in a <summary> and runs its
   assert.match(single.html, /<div class="accordion"><details class="accordion-item"><summary>\s*<h3 class="heading">Q one<\/h3>\s*<\/summary><div class="accordion-panel">\s*<p[^>]*>A one<\/p>\s*<\/div><\/details><\/div>\s*<p[^>]*>Between<\/p>/);
 });
 
+check('render: a kept accordion whose items each sit inside one card stays collapsed in that card', () => {
+  const card = (k) => [{ kind: 'image', src: `https://example.com/${k}.png`, alt: '' }, { kind: 'heading', level: 'h3', text: `Area ${k}` },
+    { kind: 'paragraph', text: `Teaser ${k}` }, { kind: 'heading', level: 'h4', text: 'Explore more' }, { kind: 'paragraph', text: `Panel ${k}` }];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Focus areas' }, ...[1, 2, 3].flatMap(card)];
+  const items = [1, 2, 3].map((_, k) => ({ head: [4 + 5 * k, 5 + 5 * k], panel: [5 + 5 * k, 6 + 5 * k] }));
+  const { html, warnings } = render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered, behaviour: { accordion: { items } } }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M7', layout: 'cards', behaviour: 'accordion' } } } } }, now: 'x' });
+  assert.deepEqual(warnings, []);
+  for (const k of [1, 2, 3]) assert.match(html, new RegExp(`<div class="card">[^]*?Teaser ${k}[^]*?<details class="accordion-item"><summary>[^]*?Explore more[^]*?</summary><div class="accordion-panel">[^]*?Panel ${k}[^]*?</div></details>\\s*</div>`), html);
+  assert.match(html, /data-behaviour="accordion"/);
+});
+check('render: a cards slot whose items differ in length, with no repeat, renders in the source\'s columns', () => {
+  const k = (t) => normText(t);
+  const card = (n, links) => [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: '' }, { kind: 'heading', level: 'h3', text: `Card ${n}` }, { kind: 'paragraph', text: `Body ${n}` },
+    ...Array.from({ length: links }, (_, j) => ({ kind: 'cta', text: `Link ${n}${j}`, href: `/${n}${j}` }))];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Angles' }, { kind: 'paragraph', text: 'Intro body' }, ...card('a', 3), ...card('b', 2)];
+  const place = [{ k: k('Angles'), col: -1, h: true }, { k: k('Intro body'), col: -1 },
+    ...['a', 'b'].flatMap((n, j) => [{ k: assetKey(`https://x.test/${n}.jpg`), col: j }, { k: k(`Card ${n}`), col: j, h: true }])];
+  const at = (h) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M6', layout: 'cards', width: 'wide' } } } } }, hints: { s01: h }, now: 'x' });
+  const { html } = at({ cols: { 1440: 2 }, spans: [6, 6], gap: 26, place });
+  assert.match(html, /Intro body<\/p>\s*<div class="src-cols"[^>]*><div class="src-col">[^]*?a\.jpg[^]*?Link a2[^]*?<\/div><div class="src-col">[^]*?b\.jpg[^]*?Link b1/, html);
+  assert.doesNotMatch(at({}).html, /class="src-cols"/);
+});
+check('render: a stack whose kept accordion items each sit in their own source column renders as cards, each item collapsed in its card', () => {
+  const k = (t) => normText(t);
+  const card = (n) => [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: '' }, { kind: 'heading', level: 'h3', text: `Disease ${n}` }, { kind: 'paragraph', text: `Panel ${n}` }];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Diseases' }, { kind: 'paragraph', text: 'Intro body' }, ...['a', 'b', 'c'].flatMap(card), { kind: 'paragraph', text: 'References' }];
+  const items = [0, 1, 2].map((j) => ({ head: [3 + 3 * j, 4 + 3 * j], panel: [4 + 3 * j, 5 + 3 * j] }));
+  const place = [{ k: k('Diseases'), col: -1, h: true }, { k: k('Intro body'), col: -1 },
+    ...['a', 'b', 'c'].flatMap((n, j) => [{ k: assetKey(`https://x.test/${n}.jpg`), col: j }, { k: k(`Disease ${n}`), col: j, h: true }]), { k: k('References'), col: -1 }];
+  const at = (h) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered, behaviour: { accordion: { items } } }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M4', layout: 'stack', behaviour: 'accordion' } } } } }, hints: { s01: h }, now: 'x' });
+  const { html, warnings } = at({ cols: { 1440: 3 }, spans: [4, 4, 4], gap: 26, place });
+  assert.deepEqual(warnings, []);
+  assert.match(html, /Intro body<\/p>\s*<div class="cards"/, html);
+  for (const n of ['a', 'b', 'c']) assert.match(html, new RegExp(`<div class="card">[^]*?${n}\\.jpg[^]*?<details class="accordion-item"><summary>[^]*?Disease ${n}[^]*?</summary><div class="accordion-panel">[^]*?Panel ${n}[^]*?</div></details>\\s*</div>`), html);
+  assert.match(html, /<\/div><\/div>\s*<p[^>]*>References<\/p>/, html);
+  assert.doesNotMatch(at({ cols: { 1440: 1 } }).html, /class="cards"/);
+});
 check('render: tabs keep their panels and each panel\'s repeat renders as cards', () => {
   const card = (k) => [{ kind: 'heading', level: 'h3', text: `Card ${k}` }, { kind: 'image', src: `https://example.com/${k}.png`, alt: '' }];
   const ordered = [{ kind: 'heading', level: 'h2', text: 'Products' }, ...[1, 2, 3, 4, 5, 6].flatMap(card)];
@@ -1267,6 +1849,35 @@ check('render: tabs keep their panels and each panel\'s repeat renders as cards'
   const flat = render({ slug: 'prod', model: { ...model, sections: [{ slot: 's01', ordered: plain, behaviour: { tabs: { labels: ['A', 'B'], visible: true, list: null, panels: [[1, 3], [3, 5]] } } }] }, tokens, mapping: { pages: { prod: { slots: { s01: { module: 'M7', layout: 'cards', behaviour: 'tabs' } } } } }, now: 'x' });
   assert.deepEqual(flat.warnings, ['s01: layout "cards" but no tab panel holds a repeating run — panels rendered as a stack']);
   assert.ok(flat.html.includes('role="tabpanel"') && !flat.html.includes('<div class="cards"'));
+});
+check('render: the shown tab panel lays its cards out in the source\'s rows when the rows change shape', () => {
+  const k = (t) => normText(t);
+  const card = (n) => [{ kind: 'image', src: `https://x.test/${n}.jpg`, alt: '', rw: 600 }, { kind: 'heading', level: 'h3', text: `Card ${n}` }];
+  const shown = ['a', 'b', 'c', 'd', 'e', 'f', 'g']; const hidden = ['p', 'q', 'r'];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Modalities' }, ...shown.flatMap(card), ...hidden.flatMap(card)];
+  const p = (key, r, col, y, extra = {}) => ({ k: key, r, col, y, b: y + 30, ...extra });
+  const rows = { shapes: [{ spans: [4, 4, 4], gap: 26 }, { spans: [3, 3, 3, 3], gap: 26 }], place: [p(k('Modalities'), -1, -1, 0, { h: true }),
+    ...shown.flatMap((n, j) => { const r = j < 3 ? 0 : 1; const col = r ? j - 3 : j; const y = r ? 400 : 100; return [p(assetKey(`https://x.test/${n}.jpg`), r, col, y), p(k(`Card ${n}`), r, col, y + 200, { h: true })]; })] };
+  const model = { metadata: {}, sections: [{ slot: 's01', ordered, behaviour: { tabs: { labels: ['One', 'Two'], visible: true, list: null, panels: [[1, 15], [15, 21]] } } }] };
+  const at = (hint) => render({ slug: 't', model, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M7', layout: 'cards', behaviour: 'tabs', columns: 4 } } } } }, hints: { s01: { cols: { 1440: 4 }, ...hint } }, now: 'x' }).html;
+  const [one, two] = at({ rows }).split('role="tabpanel"').slice(1);
+  assert.match(one, /<div class="src-cols" style="--src-cols: 4fr 4fr 4fr; --src-gap: 26px">[^]*?a\.jpg[^]*?c\.jpg[^]*?<\/div>\s*<div class="src-cols" style="--src-cols: 3fr 3fr 3fr 3fr; --src-gap: 26px">[^]*?d\.jpg[^]*?g\.jpg/, one);
+  assert.match(two, /^[^>]*>\s*<div class="cards"/, 'a hidden panel the source rows do not place stays a card grid');
+  assert.doesNotMatch(at({}), /src-cols/, 'without source rows the panel stays a card grid');
+});
+
+check('render: a tab panel keeps the image the source sets beside its text beside it, not as the band image', () => {
+  const pane = (k, side) => [{ kind: 'heading', level: 'h3', text: `Year ${k}` }, { kind: 'image', src: `https://example.com/${k}.png`, alt: `Cover ${k}`, side }, { kind: 'paragraph', text: `Report ${k}` }];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Reports' }, ...pane(1, 'left'), ...pane(2, 'right'), ...pane(3, null)];
+  const model = { metadata: { title: 'Reports', lang: 'en' }, sections: [{ slot: 's01', ordered, behaviour: { tabs: { labels: ['1', '2', '3'], visible: true, list: null, panels: [[1, 4], [4, 7], [7, 10]] } } }] };
+  const { html, warnings } = render({ slug: 'rep', model, tokens, mapping: { pages: { rep: { slots: { s01: { module: 'M16', layout: 'media-band', behaviour: 'tabs' } } } } }, now: 'x' });
+  assert.deepEqual(warnings, []);
+  assert.ok(!html.includes('class="band-img"'), 'no panel image becomes the band image');
+  const [, p1, p2, p3] = html.split('role="tabpanel"');
+  assert.match(p1, /<div class="tab-split media-left"><img[^>]*class="split-img"[^>]*1\.png[^>]*><div class="tab-split-text">\s*<h3[^>]*>Year 1<\/h3>\s*<p[^>]*>Report 1<\/p>\s*<\/div><\/div>/);
+  assert.match(p2, /<div class="tab-split"><div class="tab-split-text">\s*<h3[^>]*>Year 2<\/h3>\s*<p[^>]*>Report 2<\/p>\s*<\/div><img[^>]*class="split-img"[^>]*2\.png[^>]*><\/div>/);
+  assert.ok(!p3.includes('tab-split') && p3.includes('3.png'), 'an image with no side stays in the panel flow');
+  assert.ok(html.includes('.site-main .tab-split {'));
 });
 
 // In a browser: the tray pins to the bottom edge at load, docks in-flow at the end, and under the measure attribute it
@@ -1307,6 +1918,391 @@ await (async () => {
     console.log(`✓ ${name}`);
   } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } finally { await browser?.close(); }
 })();
+
+{
+  const photoModel = (rw, src = 'https://cdn.example.test/p/photo.jpg') => ({ ...model, sections: [{ slot: 's01', ordered: [
+    { kind: 'paragraph', children: [{ kind: 'text', text: 'Before' }, { kind: 'image', currentSrc: src, alt: 'P', rw }, { kind: 'text', text: 'After' }] }] }] });
+  check('inline photo: a paragraph image ≥ 120 wide renders as media between closed paragraphs, not an icon', () => {
+    const html = render({ ...base, model: photoModel(400) }).html;
+    assert.match(html, /Before<\/p><figure class="media"><img [^>]*alt="P"><\/figure><p class="lead">After/);
+    assert.doesNotMatch(html, /class="icon"/);
+  });
+  check('inline photo: a small inline image stays an icon', () => {
+    assert.match(render({ ...base, model: photoModel(24) }).html, /<img class="icon" [^>]*alt="P">/);
+  });
+  check('inline icon: a measured icon keeps its source width, an unmeasured one the text size', () => {
+    const html = render({ ...base, model: photoModel(100) }).html;
+    assert.match(html, /<img class="icon" style="--icon-size: 100px" [^>]*alt="P">/);
+    assert.match(html, /\.site-main img\.icon\[style\] \{ width: var\(--icon-size\); height: auto; \}/);
+    assert.doesNotMatch(render({ ...base, model: photoModel(0) }).html, /<img class="icon" style=/);
+  });
+  check('inline photo: an unmeasured image the source hints list as media renders as media', () => {
+    const html = render({ ...base, model: photoModel(0, 'https://cdn.example.test/p/big.jpg?w=200'), hints: { s01: { media: ['https://cdn.example.test/p/big.jpg'] } } }).html;
+    assert.match(html, /<figure class="media"><img [^>]*alt="P"><\/figure>/);
+  });
+  check('inline photo: an image alone in a paragraph leaves no empty paragraph', () => {
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'paragraph', children: [{ kind: 'image', currentSrc: 'https://cdn.example.test/p/x.jpg', alt: 'X', rw: 500 }] }] }] };
+    assert.doesNotMatch(render({ ...base, model: m }).html, /<p[^>]*><\/p>/);
+  });
+}
+
+{
+  // Three repeating heading + paragraph items: the stream a 3-across source band captures.
+  const threeUp = { ...model, sections: [{ slot: 's01', ordered: [1, 2, 3].flatMap((k) => [{ kind: 'heading', level: 'h3', text: `Item ${k}` }, { kind: 'paragraph', text: `Copy ${k}` }]) }] };
+  const mapNone = { pages: { login: { slots: { s01: {} } } } };
+  const cols3 = { s01: { cols: { 1440: 3, 360: 1 }, spans: [4, 4, 4], tone: null, bgMedia: false, minH: null, display: [], media: [] } };
+  check('hints: an unmapped slot the source lays 3 across renders as tiles spanning 4 each, one column on a phone', () => {
+    const html = render({ ...base, model: threeUp, mapping: mapNone, hints: cols3 }).html;
+    assert.match(html, /class="band layout-tiles /);
+    assert.equal((html.match(/class="tile" style="--tile-span: 4"/g) || []).length, 3);
+    assert.match(html, /@media \(max-width: 900px\)[\s\S]*\.site-main \.tiles > \* \{ grid-column: 1 \/ -1; \}/);
+    assert.doesNotMatch(html, /tiles-keep/);
+  });
+  check('hints: a mapped layout wins over the source columns', () => {
+    const html = render({ ...base, model: threeUp, mapping: { pages: { login: { slots: { s01: { layout: 'stack' } } } } }, hints: cols3 }).html;
+    assert.match(html, /class="band layout-stack /);
+    assert.doesNotMatch(html, /class="tile"/);
+  });
+  check('hints: 2 columns at 360 keep 2 columns on a phone', () => {
+    const html = render({ ...base, model: threeUp, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: { 1440: 3, 360: 2 } } } }).html;
+    assert.match(html, /<div class="tiles tiles-keep" style="--tile-span-sm: 6">/);
+    assert.match(html, /\.site-main \.tiles-keep > \* \{ grid-column: span var\(--tile-span-sm\); \}/);
+  });
+  check('hints: the source band tone applies when neither the mapping nor the capture sets one; the mapping wins', () => {
+    const dark = { s01: { ...cols3.s01, cols: {}, tone: 'dark' } };
+    assert.match(render({ ...base, mapping: mapNone, hints: dark }).html, /class="band [^"]*tone-dark/);
+    const light = render({ ...base, mapping: { pages: { login: { slots: { s01: { tone: 'light' } } } } }, hints: dark }).html;
+    assert.match(light, /class="band [^"]*tone-light/);
+    assert.doesNotMatch(light, /class="band [^"]*tone-dark/);
+  });
+  check('hints: a paragraph the source sets large renders emphasis-large', () => {
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'paragraph', text: '180' }, { kind: 'paragraph', text: 'countries' }] }] };
+    const html = render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, display: ['180'] } } }).html;
+    assert.match(html, /<p class="lead emphasis-large">180<\/p>/);
+    assert.match(html, /<p class="lead">countries<\/p>/);
+    assert.match(html, /\.site-main \.emphasis-large \{/);
+  });
+  check('hints: a paragraph the capture marks small that the source sets at body size (notSmall) renders at body size', () => {
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'paragraph', text: 'An intro', small: true }, { kind: 'paragraph', text: 'Fine print', small: true }] }] };
+    const html = render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, notSmall: ['an intro'] } } }).html;
+    assert.match(html, /<p class="lead">An intro<\/p>/);
+    assert.match(html, /<p class="lead small">Fine print<\/p>/);
+  });
+  check('hints: a heading takes the source\'s size over body text at each width, on the kit\'s body size', () => {
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Intro line' }, { kind: 'heading', level: 'h3', text: 'Other' }] }] };
+    const html = render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, size: { 1440: { 'intro line': 1.44 }, 360: { 'intro line': 1.25 } } } } }).html;
+    assert.match(html, /<h2 class="heading src-size" style="--src-fs: 1\.44; --src-fs-sm: 1\.25">Intro line<\/h2>/);
+    assert.match(html, /<h3 class="heading">Other<\/h3>/);
+    assert.match(html, /\.site-main :is\(h1, h2, h3, h4, h5, h6\)\.heading\.src-size \{ font-size: calc\([^;]*\* var\(--src-fs\)\); \}/);
+    assert.match(html, /@media \(max-width: 900px\)[\s\S]*\.site-main :is\(h1, h2, h3, h4, h5, h6\)\.heading\.src-size \{ font-size: calc\([^;]*\* var\(--src-fs-sm, var\(--src-fs\)\)\); \}/);
+  });
+  check('hints: two headings that share their text take the size of their own level', () => {
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Topic' }, { kind: 'heading', level: 'h3', text: 'Topic' }] }] };
+    const html = render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, size: { 1440: { topic: 1.25, '<h2>topic': 2, '<h3>topic': 1.25 } } } } }).html;
+    assert.match(html, /<h2 class="heading src-size" style="--src-fs: 2">Topic<\/h2>/);
+    assert.match(html, /<h3 class="heading src-size" style="--src-fs: 1\.25">Topic<\/h3>/);
+  });
+  check('hints: display text takes the source\'s size over body text at each width, not the kit\'s display size', () => {
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'paragraph', text: 'A long quote' }, { kind: 'paragraph', text: '180', emphasis: 'large' }] }] };
+    const html = render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, display: ['a long quote', '180'], size: { 1440: { 'a long quote': 2 }, 360: { 'a long quote': 1.25 } } } } }).html;
+    assert.match(html, /<p class="lead emphasis-large src-size" style="--src-fs: 2; --src-fs-sm: 1\.25">A long quote<\/p>/);
+    assert.match(html, /<p class="lead emphasis-large">180<\/p>/);
+    assert.match(html, /\.site-main \.emphasis-large\.src-size \{ font-size: calc\([^;]*\* var\(--src-fs\)\); \}/);
+    assert.match(html, /@media \(max-width: 900px\)[\s\S]*\.site-main \.emphasis-large\.src-size \{ font-size: calc\([^;]*\* var\(--src-fs-sm, var\(--src-fs\)\)\); \}/);
+  });
+  check('hints: buttons the source sets side by side render in one wrapping row; without the hint each stands alone', () => {
+    const b = (text) => ({ kind: 'cta', text, absHref: `https://example.test/${text.replace(/\W/g, '')}`, buttonLike: true });
+    const m = { ...model, sections: [{ slot: 's01', ordered: [b('One'), b('Two'), b('Three'), { kind: 'paragraph', text: 'After' }, b('Four')] }] };
+    const html = render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, ctaRow: true } } }).html;
+    assert.match(html, /<div class="actions actions-row"><a class="[^"]*" href="[^"]*One">One<\/a><a class="[^"]*" href="[^"]*Two">Two<\/a><a class="[^"]*" href="[^"]*Three">Three<\/a><\/div>/);
+    assert.match(html, /<div class="actions"><a class="[^"]*" href="[^"]*Four">Four<\/a><\/div>/);
+    assert.match(html, /\.site-main \.actions-row \{ display: flex; flex-wrap: wrap; gap: 16px; \}/);
+    const solo = render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {} } } }).html;
+    assert.doesNotMatch(solo, /actions-row/);
+  });
+  check('hints: icon links the source sets side by side render as one grid, a column each; phones stack them; without the hint each stands alone', () => {
+    const il = (text) => ({ kind: 'cta', text, absHref: `https://example.test/${text}`, children: [{ kind: 'image', currentSrc: `https://example.test/${text}.svg`, alt: text, rw: 100 }, { kind: 'paragraph', text }] });
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Areas' }, il('Lungs'), il('Heart'), il('Gut'), { kind: 'paragraph', text: 'After' }] }] };
+    const html = render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, ctaRow: true } } }).html;
+    const grid = html.match(/<div class="icon-links" style="--icon-links: 3">([\s\S]*?)<\/div>/);
+    assert.ok(grid, 'one icon-links grid of 3');
+    assert.equal((grid[1].match(/<a class="link icon-link" href="[^"]*"><img class="icon"[^>]*>/g) || []).length, 3);
+    assert.doesNotMatch(grid[1], /After/);
+    assert.match(html, /\.site-main \.icon-links \{ display: grid; grid-template-columns: repeat\(var\(--icon-links\), minmax\(0, 1fr\)\);/);
+    assert.match(html, /@media \(max-width: 900px\)[\s\S]*\.site-main \.icon-links \{ grid-template-columns: 1fr; \}/);
+    assert.doesNotMatch(render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {} } } }).html, /icon-links/);
+  });
+  check('hints: a row of icon links the source sets well below its text keeps that gap', () => {
+    const il = (text) => ({ kind: 'cta', text, absHref: `https://example.test/${text}`, children: [{ kind: 'image', currentSrc: `https://example.test/${text}.svg`, alt: text, rw: 22 }, { kind: 'paragraph', text }] });
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'paragraph', text: 'Choose your entity' }, il('Spain'), il('Mexico')] }] };
+    const rows = (y) => ({ shapes: [{ spans: [6, 6], gap: 51 }], place: [{ k: normText('Choose your entity'), r: -1, col: -1, y: 124, b: 144 }, { k: normText('Spain'), r: 0, col: 0, y, b: y + 27, c: true }, { k: normText('Mexico'), r: 0, col: 1, y, b: y + 27, c: true }] });
+    const cards = { pages: { login: { slots: { s01: { module: 'M6', layout: 'cards' } } } } };
+    const at = (y) => render({ ...base, model: m, mapping: cards, hints: { s01: { ...cols3.s01, cols: {}, ctaRow: true, rows: rows(y) } } }).html;
+    assert.match(at(301), /<div class="icon-links" style="--icon-links: 2; --gap-above: 157px">/);
+    assert.match(at(301), /\.site-main \.icon-links \{[^}]*margin: var\(--gap-above, 24px\) 0 0;/);
+    assert.match(at(170), /<div class="icon-links" style="--icon-links: 2">/, 'an ordinary gap keeps the default');
+  });
+  check('hints: images the source sets side by side (imgRow) render with their captions as one grid, that many across; phones take the source\'s count there', () => {
+    const pic = (k) => ({ kind: 'image', currentSrc: `https://example.test/${k}.jpg`, alt: k, rw: 400 });
+    const cap = (k) => ({ kind: 'paragraph', text: k, children: [{ kind: 'cta', text: `Story ${k}`, absHref: `https://example.test/${k}` }] });
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Events' }, pic('a'), cap('a'), pic('b'), cap('b'), pic('c'), cap('c'), { kind: 'paragraph', text: 'After' }] }] };
+    const row = (n) => Object.fromEntries(['a', 'b', 'c'].map((k) => [assetKey(`https://example.test/${k}.jpg`), { 1440: n, 360: 1 }]));
+    const html = render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, imgRow: row(2) } } }).html;
+    const grid = html.match(/<div class="media-grid" style="--media-grid: 2; --media-grid-sm: 1">([\s\S]*?)<\/div>\s*<p class="lead">After/);
+    assert.ok(grid, 'one media grid of 2, the closing text after it');
+    assert.equal((grid[1].match(/<div class="media-grid-item"><figure[\s\S]*?Story [abc]/g) || []).length, 3);
+    assert.match(html, /\.site-main \.media-grid \{ display: grid; grid-template-columns: repeat\(var\(--media-grid\), minmax\(0, 1fr\)\);/);
+    assert.match(html, /@media \(max-width: 900px\)[\s\S]*\.site-main \.media-grid \{ grid-template-columns: repeat\(var\(--media-grid-sm\), minmax\(0, 1fr\)\); \}/);
+    assert.doesNotMatch(render({ ...base, model: m, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, imgRow: row(1) } } }).html, /media-grid/);
+    // Link cards (a link holding its photo and title) set side by side form the same grid.
+    const lc = (k) => ({ kind: 'cta', text: `Story ${k}`, absHref: `https://example.test/${k}`, children: [pic(k), { kind: 'text', text: `Story ${k}` }] });
+    const cards = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'More' }, lc('a'), lc('b'), lc('c'), { kind: 'paragraph', text: 'After' }] }] };
+    const lg = render({ ...base, model: cards, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, imgRow: row(3) } } }).html;
+    assert.equal((lg.match(/<div class="media-grid-item"><a class="link-card"/g) || []).length, 3);
+  });
+  check('hints: a contained photo band whose columns the source sets below the photo renders them after the band, in those columns', () => {
+    const photo = { kind: 'image', currentSrc: 'https://example.test/band.jpg', alt: '', background: true, backdrop: 'panel', bleed: false, height: 454, place: { x: 'start', y: 'middle', width: 0.27 } };
+    const t = (kind, text, o = {}) => ({ kind, text, ...o });
+    const m = { ...model, sections: [{ slot: 's01', ordered: [photo, t('heading', 'Band title', { level: 'h2' }), t('paragraph', 'Band copy'), t('heading', 'Col A', { level: 'h3' }), t('paragraph', 'Body A'), t('heading', 'Col B', { level: 'h3' }), t('paragraph', 'Body B')] }] };
+    const map = { pages: { login: { slots: { s01: { module: 'M5', layout: 'media-band', width: 'wide' } } } } };
+    const p = (k, r, col, y, b, o = {}) => ({ k, r, col, y, b, ...o });
+    const place = (y) => [p(assetKey('https://example.test/band.jpg'), -1, -1, 0, 454), p(normText('Band title'), -1, -1, 50, 100, { h: true }), p(normText('Band copy'), -1, -1, 110, 200),
+      p(normText('Col A'), 0, 0, y, y + 22, { h: true }), p(normText('Body A'), 0, 0, y + 32, y + 132), p(normText('Col B'), 0, 1, y, y + 22, { h: true }), p(normText('Body B'), 0, 1, y + 32, y + 72)];
+    const at = (y) => render({ ...base, model: m, mapping: map, hints: { s01: { cols: { 1440: 2, 360: 1 }, place: place(y).map(({ r, ...x }) => x), rows: { shapes: [{ spans: [6, 6], gap: 68 }], place: place(y) } } } }).html;
+    const html = at(524);
+    const flow = html.slice(html.indexOf('data-slot-body'), html.indexOf('</section>'));
+    assert.match(flow, /<\/div><\/div><div class="band-below">\s*<div class="src-cols" style="--src-cols: 6fr 6fr; --src-gap: 68px">[\s\S]*Col A[\s\S]*Body A[\s\S]*<\/div><div class="src-col">[\s\S]*Col B/);
+    assert.doesNotMatch(flow.slice(0, flow.indexOf('band-below')), /Col A/);
+    assert.doesNotMatch(at(300), /band-below/, 'columns over the photo stay in its panel');
+  });
+  check('hints: overlay cards whose photos touch side by side (one measured column) take their count across from imgRow', () => {
+    const card = (k) => [{ kind: 'image', currentSrc: `https://example.test/${k}.jpg`, alt: '', rw: 640, backdrop: 'bare' }, { kind: 'heading', level: 'h3', text: `Card ${k}` }, { kind: 'paragraph', text: `Body ${k}` }];
+    const m = { ...model, sections: [{ slot: 's01', ordered: [...card('a'), ...card('b')] }] };
+    const map = { pages: { login: { slots: { s01: { module: 'M6', layout: 'cards overlay', width: 'wide' } } } } };
+    const row = (n) => Object.fromEntries(['a', 'b'].map((k) => [assetKey(`https://example.test/${k}.jpg`), { 1440: n }]));
+    assert.match(render({ ...base, model: m, mapping: map, hints: { s01: { ...cols3.s01, cols: { 1440: 1, 360: 1 }, imgRow: row(2) } } }).html, /<div class="cards" style="--cards-columns: 2/);
+    assert.match(render({ ...base, model: m, mapping: map, hints: { s01: { ...cols3.s01, cols: { 1440: 1, 360: 1 }, imgRow: null } } }).html, /<div class="cards" style="--cards-columns: 1/);
+  });
+  check('hints: an overlay card whose photo the source sets as a strip above its text on phones (stripSm) drops the overlay there', () => {
+    const card = (k) => [{ kind: 'image', currentSrc: `https://example.test/${k}.jpg`, alt: '', backdrop: 'panel', place: { x: 'start', y: 'bottom', width: 0.86 } }, { kind: 'heading', level: 'h3', text: `Card ${k}` }, { kind: 'paragraph', text: `Body ${k}` }];
+    const m = { ...model, sections: [{ slot: 's01', ordered: [...card('a'), ...card('b')] }] };
+    const map = { pages: { login: { slots: { s01: { module: 'M6', layout: 'cards overlay', width: 'wide' } } } } };
+    const at = (stripSm) => render({ ...base, model: m, mapping: map, hints: { s01: { ...cols3.s01, cols: { 1440: 2, 360: 1 }, stripSm } } }).html;
+    const html = at([assetKey('https://example.test/a.jpg')]);
+    assert.match(html, /<div class="card card-overlay[^"]*strip-sm[^"]*"[^>]*><img[^>]*a\.jpg/);
+    assert.doesNotMatch(html, /<div class="card card-overlay[^"]*strip-sm[^"]*"[^>]*><img[^>]*b\.jpg/);
+    assert.match(html, /@media \(max-width: 899px\) \{[^}]*\.card-overlay\.strip-sm \{ min-height: 0; \}/);
+    assert.doesNotMatch(at(null), /strip-sm/);
+  });
+  check('hints: the run of articles the source hides on phones before its "more" link (wide) is hidden there; a run with no link after it stays', () => {
+    const art = (k) => [{ kind: 'text', text: 'Press release' }, { kind: 'paragraph', text: `Story ${k}`, children: [{ kind: 'cta', text: `Story ${k}`, absHref: `https://example.test/${k}` }] }, { kind: 'text', text: `${k} May` }];
+    const more = { kind: 'cta', text: 'Read more', absHref: 'https://example.test/more' };
+    const m = (tail) => ({ ...model, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Articles' }, ...art('one'), ...art('two'), ...art('three'), ...tail] }] });
+    const wide = { [normText('Press release')]: 2, [normText('Story two')]: 1, [normText('two May')]: 1, [normText('Story three')]: 1, [normText('three May')]: 1 };
+    const html = render({ ...base, model: m([more]), mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, wide } } }).html;
+    assert.equal((html.match(/class="[^"]*wide-only/g) || []).length, 6, html);
+    assert.match(html, /<p class="text">Press release<\/p>\s*<p class="aux"><a class="link" href="https:\/\/example\.test\/one">/);
+    assert.match(html, /<p class="text wide-only">Press release<\/p>\s*<p class="aux wide-only"><a class="link" href="https:\/\/example\.test\/two">/);
+    assert.doesNotMatch(html, /class="actions wide-only"/);
+    assert.match(html, /@media \(max-width: 640px\) \{ \.site-main \.wide-only \{ display: none; \} \}/);
+    assert.doesNotMatch(render({ ...base, model: m([]), mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, wide } } }).html, /wide-only/);
+  });
+  check('hints: the detail lines the source shows under each linked title at desktop but folds on phones (wide) hide there, beside a kept accordion', () => {
+    const item = (k) => [{ kind: 'heading', level: 'h3', text: `Paper ${k}`, children: [{ kind: 'cta', text: `Paper ${k}`, absHref: `https://example.test/${k}` }] }, { kind: 'paragraph', text: `Authors ${k}` }, { kind: 'paragraph', text: `Date ${k}` }];
+    const ordered = [{ kind: 'heading', level: 'h2', text: 'Filters' }, { kind: 'paragraph', text: 'Category' }, ...item('one'), ...item('two'), ...item('three')];
+    const m = { ...model, sections: [{ slot: 's01', ordered, behaviour: { accordion: { items: [{ head: [0, 1], panel: [1, 2] }], one: true } } }] };
+    const wide = Object.fromEntries(['one', 'two', 'three'].flatMap((k) => [[normText(`Authors ${k}`), 1], [normText(`Date ${k}`), 1]]));
+    const acc = { pages: { login: { slots: { s01: { module: 'M7', behaviour: 'accordion' } } } } };
+    const html = render({ ...base, model: m, mapping: acc, hints: { s01: { ...cols3.s01, cols: {}, wide } } }).html;
+    assert.equal((html.match(/class="[^"]*wide-only/g) || []).length, 6, html);
+    assert.match(html, /<p class="[^"]*wide-only">Authors two<\/p>/);
+    assert.doesNotMatch(html, /Paper two<\/a><\/h3>[^<]*wide-only|<h3 class="[^"]*wide-only/);
+    assert.match(html, /@media \(max-width: 640px\) \{ \.site-main \.wide-only \{ display: none; \} \}/);
+  });
+  check('hints: overlay tiles holding text the source reveals on hover (reveal) keep the tile height at desktop and show it on hover or focus; phones show it', () => {
+    const tile = (k) => ({ kind: 'image', currentSrc: `https://example.test/${k}.svg`, alt: '', background: true, backdrop: 'panel', height: 263, place: { x: 'start', y: 'bottom', width: 0.2 } });
+    const da = 'We are working to eliminate COPD as a leading cause'; const db = 'We strive to eliminate asthma attacks across the world';
+    const m = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Focus' },
+      tile('a'), { kind: 'heading', level: 'h2', text: 'COPD' }, { kind: 'paragraph', text: da },
+      tile('b'), { kind: 'cta', text: `Asthma ${db}`, absHref: 'https://example.test/b', children: [{ kind: 'heading', text: 'Asthma' }, { kind: 'paragraph', text: db }] },
+      tile('c'), { kind: 'heading', level: 'h2', text: 'Other' }, { kind: 'paragraph', text: 'Short' }] }] };
+    const map = { pages: { login: { slots: { s01: { layout: 'cards overlay' } } } } };
+    const html = render({ ...base, model: m, mapping: map, hints: { s01: { ...cols3.s01, cols: {}, reveal: [normText(da), normText(db)] } } }).html;
+    assert.equal((html.match(/class="card card-overlay[^"]* card-reveal/g) || []).length, 2, html);
+    assert.match(html, /<div class="reveal"><p[^>]*>We are working/);
+    assert.match(html, /<a class="link" href="https:\/\/example\.test\/b"><span class="link-title">Asthma<\/span> <span class="reveal">We strive/);
+    // The title keeps its source size (hints size).
+    const sized = render({ ...base, model: m, mapping: map, hints: { s01: { ...cols3.s01, cols: {}, reveal: [normText(db)], size: { 1440: { [normText('Asthma')]: 1.64 } } } } }).html;
+    assert.match(sized, /<span class="link-title emphasis-large src-size" style="--src-fs: 1\.64">Asthma<\/span>/);
+    assert.match(html, /@media \(min-width: 900px\) and \(hover: hover\) \{[^}]*\.site-main \.card-reveal \.reveal \{ max-height: 0; overflow: hidden; opacity: 0;/);
+    assert.match(html, /\.site-main \.card-reveal:is\(:hover, :focus-within\) \.reveal \{ max-height: none; opacity: 1;/);
+    assert.doesNotMatch(render({ ...base, model: m, mapping: map, hints: { s01: { ...cols3.s01, cols: {} } } }).html, /card-reveal/);
+  });
+  check('hints: a slot with no image of its own takes the source band\'s background photo (bgSrc) as a scrimmed backdrop', () => {
+    const story = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h3', text: 'Ingrid' }, { kind: 'paragraph', text: 'Living with lupus' }] }] };
+    const bg = { s01: { ...cols3.s01, cols: {}, bgMedia: true, bgSrc: 'https://cdn.example.test/p/portrait.jpg', minH: { 1440: 590 } } };
+    const html = render({ ...base, model: story, mapping: mapNone, hints: bg }).html;
+    assert.match(html, /<section class="band [^"]*layout-media-band layout-overlay[^"]*"[^>]*>\s*<img class="band-img" src="[^"]*portrait\.jpg"[^>]* alt="">/);
+    const own = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'image', currentSrc: 'https://cdn.example.test/p/own.jpg', alt: 'Own', rw: 500 }, { kind: 'paragraph', text: 'Copy' }] }] };
+    assert.doesNotMatch(render({ ...base, model: own, mapping: mapNone, hints: bg }).html, /portrait\.jpg/);
+    const top = render({ ...base, model: story, mapping: mapNone, hints: { s01: { ...bg.s01, bgTop: { w: 320, h: 147 } } } }).html;
+    assert.match(top, /<section class="band [^"]*backdrop-top[^"]*" style="[^"]*--backdrop-ratio: 320 \/ 147/);
+    assert.match(top, /@media \(max-width: 900px\)[\s\S]*\.site-main \.band\.backdrop-top > \.band-img \{ position: static; height: auto; aspect-ratio: var\(--backdrop-ratio\); \}/);
+    assert.doesNotMatch(html, /backdrop-top/);
+    const hero = { ...model, sections: [{ slot: 's01', ordered: [{ kind: 'image', currentSrc: 'https://cdn.example.test/p/hero.jpg', alt: '', rw: 1440 }, { kind: 'heading', level: 'h1', text: 'Hero' }] }] };
+    const overlay = { pages: { [base.slug]: { slots: { s01: { layout: 'media-band overlay' } } } } };
+    const strip = render({ ...base, model: hero, mapping: overlay, hints: { s01: { ...cols3.s01, cols: {}, bgTop: { w: 360, h: 77 } } } }).html;
+    assert.match(strip, /<section class="band [^"]*backdrop-top[^"]*" style="[^"]*--backdrop-ratio: 360 \/ 77[^>]*>\s*<img[^>]* class="band-img" src="[^"]*hero\.jpg"/, 'an overlay band\'s own image sits above the text on phones');
+    assert.doesNotMatch(render({ ...base, model: hero, mapping: overlay, hints: { s01: { ...cols3.s01, cols: {} } } }).html, /backdrop-top/);
+    assert.match(strip, /@media \(max-width: 900px\)[\s\S]*\.site-main \.band\.backdrop-top\[class\*="place-y-"\] > \.container \{ min-height: 0; \}/, 'a placed hero drops its desktop height on phones');
+    assert.match(strip, /\.site-main section\.band\.layout-overlay\.backdrop-top \.panel \{ color: inherit; \}/, 'text below the phone strip outranks the overlay panel colour');
+    assert.match(strip, /@media \(max-width: 900px\)[\s\S]*\.site-main \.band\.backdrop-top > \.container \{ padding-left: 20px; padding-right: 20px; \}/, 'text below the phone strip keeps the gutter a full-bleed module zeroes');
+  });
+  check('hints: a background-media band keeps the source height at each width', () => {
+    const html = render({ ...base, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, bgMedia: true, minH: { 1440: 410, 360: 300 } } } }).html;
+    assert.match(html, /<section class="band [^"]*min-h[^"]*" style="[^"]*--band-min-h: 410px; --band-min-h-sm: 300px/);
+    assert.match(html, /\.site-main \.band\.min-h \{ min-height: var\(--band-min-h\); \}/);
+    assert.match(html, /@media \(max-width: 900px\)[\s\S]*\.site-main \.band\.min-h \{ min-height: var\(--band-min-h-sm, auto\); \}/);
+  });
+  check('hints: a plain band takes the source\'s space above and below its content on the 8px grid, within twice the kit\'s', () => {
+    const html = render({ ...base, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, inset: { 1440: [93, 3], 360: [10, 30] } } } }).html;
+    assert.match(html, /<section class="band [^"]*src-pad[^"]*" style="[^"]*--src-pt: 96px; --src-pb: 0px; --src-pt-sm: 8px; --src-pb-sm: 32px/);
+    assert.match(html, /\.site-main section\.src-pad \{ padding-top: min\(var\(--src-pt\), 2 \* [^;]+\); padding-bottom: min\(var\(--src-pb\), 2 \* [^;]+\); \}/);
+    assert.match(html, /@media \(max-width: 900px\)[\s\S]*\.site-main section\.src-pad \{ padding-top: min\(var\(--src-pt-sm, [^;]+\), 2 \* [^;]+\);/);
+    assert.match(html, /\.site-main section\.src-pad\[class\*="tone-"\] \{ padding-top: clamp\([^;]+, var\(--src-pt\), 2 \* [^;]+\);/, 'a coloured band keeps at least the kit\'s padding');
+    // A band painted with an image keeps the kit's spacing: the source's height is kept there already (min-h).
+    const media = render({ ...base, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {}, bgMedia: true, minH: { 1440: 410 }, inset: { 1440: [93, 3] } } } }).html;
+    assert.doesNotMatch(media, /src-pad|--src-pt/);
+    assert.doesNotMatch(render({ ...base, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: {} } } }).html, /src-pad/);
+  });
+  check('hints: an image the source sets beside its text renders in a row with that text, at the source\'s share and gap; phones stack it unless the source keeps it', () => {
+    const src = 'https://example.com/story.jpg';
+    const ordered = [{ kind: 'heading', level: 'h2', text: 'Stories' }, { kind: 'cta', text: '', href: '/s', children: [{ kind: 'image', currentSrc: src, alt: '' }] },
+      { kind: 'paragraph', text: 'A story', children: [{ kind: 'cta', text: 'A story', href: '/s' }] }, { kind: 'cta', text: 'Article', href: '/a' }, { kind: 'paragraph', text: 'After the row' }];
+    const model1 = { metadata: {}, sections: [{ slot: 's01', ordered }] };
+    const beside = (sm) => ({ s01: { cols: {}, beside: { [assetKey(src)]: { side: 'left', share: 47, gap: 20, texts: [normText('A story'), normText('Article')], sm } } } });
+    const html = render({ ...base, model: model1, mapping: mapNone, hints: beside(false) }).html;
+    assert.match(html, /<div class="media-row" style="--media-share: 47%; --media-gap: 20px"><figure class="media"><a href="[^"]*"><img [^>]*><\/a><\/figure>\s*<div class="media-row-text">[\s\S]*A story[\s\S]*Article[\s\S]*?<\/div><\/div>/);
+    assert.doesNotMatch(html.match(/<div class="media-row-text">[\s\S]*?<\/div><\/div>/)[0], /After the row/);
+    assert.match(html, /\.site-main \.media-row \{ display: grid; grid-template-columns: var\(--media-share\) 1fr; gap: var\(--media-gap\); align-items: start; \}/);
+    assert.match(html, /@media \(max-width: 900px\)[\s\S]*\.site-main \.media-row:not\(\.media-row-keep\) \{ grid-template-columns: 1fr; \}/);
+    assert.match(render({ ...base, model: model1, mapping: mapNone, hints: beside(true) }).html, /<div class="media-row media-row-keep"/);
+    const right = { s01: { cols: {}, beside: { [assetKey(src)]: { ...beside(false).s01.beside[assetKey(src)], side: 'right' } } } };
+    assert.match(render({ ...base, model: model1, mapping: mapNone, hints: right }).html, /<div class="media-row media-right"/);
+    // A split already sets its image beside the text; no texts beside it in the stream, no row.
+    assert.doesNotMatch(render({ ...base, model: model1, mapping: { pages: { login: { slots: { s01: { layout: 'split' } } } } }, hints: beside(false) }).html, /class="media-row/);
+    assert.doesNotMatch(render({ ...base, model: model1, mapping: mapNone }).html, /class="media-row/);
+    // Only part of the text beside it follows the image (the rest sits before it, in its own column): no row.
+    const part = { s01: { cols: {}, beside: { [assetKey(src)]: { ...beside(false).s01.beside[assetKey(src)], texts: [normText('Elsewhere'), normText('A story')] } } } };
+    assert.doesNotMatch(render({ ...base, model: model1, mapping: mapNone, hints: part }).html, /class="media-row/);
+  });
+  check('hints: an image the source sets to the right of the text before it opens the row at that text, its buttons in the text column', () => {
+    const src = 'https://example.com/logo.png';
+    const ordered = [{ kind: 'paragraph', text: 'Before the row' }, { kind: 'heading', level: 'h2', text: 'Biomarkers' }, { kind: 'paragraph', text: 'We funded a study' },
+      { kind: 'cta', text: 'Learn more', href: '/m' }, { kind: 'image', currentSrc: src, alt: 'Logo' }, { kind: 'paragraph', text: 'After the row' }];
+    const model1 = { metadata: {}, sections: [{ slot: 's01', ordered }] };
+    const hints = (texts) => ({ s01: { cols: {}, beside: { [assetKey(src)]: { side: 'right', share: 32, gap: 26, texts, sm: false } } } });
+    const html = render({ ...base, model: model1, mapping: mapNone, hints: hints([normText('Biomarkers'), normText('We funded a study')]) }).html;
+    const row = html.match(/<div class="media-row media-right" style="--media-share: 32%; --media-gap: 26px"><div class="media-row-text">[\s\S]*?<\/div><figure class="media"><img [^>]*alt="Logo"><\/figure><\/div>/);
+    assert.ok(row, html.slice(html.indexOf('Before the row') - 200, html.indexOf('After the row') + 50));
+    assert.match(row[0], /Biomarkers[\s\S]*We funded a study[\s\S]*Learn more/);
+    assert.doesNotMatch(row[0], /Before the row|After the row/);
+    // Text the hint names that is not all before the image: no row.
+    assert.doesNotMatch(render({ ...base, model: model1, mapping: mapNone, hints: hints([normText('Biomarkers'), normText('After the row')]) }).html, /class="media-row/);
+  });
+  check('CLI --spec-dir: no measurements warns and renders (exit 0); a corrupt one is exit 2', () => {
+    const root = project();
+    const r = spawnSync(process.execPath, [SCRIPT, 'login'], { cwd: root, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /\[stream-render\] no source measurements for login — run parity-gate --capture-only first/);
+    mkdirSync(join(root, 'stardust', 'reskin', 'spec'), { recursive: true });
+    writeFileSync(join(root, 'stardust', 'reskin', 'spec', 'login-1440.json'), '{ not json');
+    assert.equal(spawnSync(process.execPath, [SCRIPT, 'login'], { cwd: root, encoding: 'utf8' }).status, 2);
+  });
+  check('CLI --spec-dir: measurements lay the page out', () => {
+    const root = project({ map: mapNone });
+    writeFileSync(join(root, 'stardust', 'reskin', 'content-model', 'login', 'content-model.json'), JSON.stringify(threeUp));
+    const sd = join(root, 'specs'); mkdirSync(sd);
+    const n = (x) => ({ section: 0, region: 'main', kind: 'text', tag: 'p', text: 'Item', x, y: 10, w: 400, h: 24, fontSize: '16px' });
+    writeFileSync(join(sd, 'login-1440.json'), JSON.stringify({ sections: [{ i: 0, region: 'main', y: 0, h: 400, background: 'rgba(0, 0, 0, 0)', firstText: 'Item 1' }], nodes: [n(0), n(480), n(960)] }));
+    const r = spawnSync(process.execPath, [SCRIPT, 'login', '--spec-dir', sd], { cwd: root, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.match(readFileSync(join(root, 'stardust', 'reskin', 'pages', 'login.html'), 'utf8'), /layout-tiles/);
+  });
+}
+
+check('render: a kept carousel renders its slides in a scrolling track with prev, next and a dot per slide; one slide renders plainly', () => {
+  const slide = (k) => [{ kind: 'heading', level: 'h3', text: `Slide ${k}` }, { kind: 'paragraph', text: `Copy ${k}` }];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Stories' }, ...[1, 2, 3].flatMap(slide), { kind: 'paragraph', text: 'After' }];
+  const sec = { slot: 's01', ordered, behaviour: { carousel: { slides: [[1, 3], [3, 5], [5, 7]] } } };
+  const model = { metadata: { title: 'C', lang: 'en' }, sections: [sec] };
+  const map = (s01) => ({ pages: { c: { slots: { s01 } } } });
+  const { html, warnings } = render({ slug: 'c', model, tokens, mapping: map({ behaviour: 'carousel' }), now: 'x' });
+  assert.deepEqual(warnings, []);
+  assert.ok(html.includes('data-behaviour="carousel"'));
+  assert.match(html, /<div class="carousel" role="region" aria-roledescription="carousel"[^>]*>/);
+  assert.equal((html.match(/<div class="slide" role="group" aria-roledescription="slide" aria-label="\d of 3">/g) || []).length, 3);
+  assert.equal((html.match(/<button type="button" class="carousel-dot"/g) || []).length, 3);
+  assert.ok(html.includes('class="carousel-prev"') && html.includes('class="carousel-next"'));
+  assert.match(html, /Stories<\/h2>\s*<div class="carousel"/);
+  assert.match(html, /<\/div>\s*<p[^>]*>After<\/p>/);
+  assert.equal((html.match(/<script>[^<]*carousel-track/g) || []).length, 1, 'one inline carousel script');
+  assert.ok(!/autoplay/i.test(html));
+  assert.match(html, /prefers-reduced-motion/);
+  assert.match(html, /\.carousel-dot\[aria-current="true"\] \{[^}]*var\(--palette-accent/);
+  const one = render({ slug: 'c', model: { ...model, sections: [{ ...sec, behaviour: { carousel: { slides: [[1, 3]] } } }] }, tokens, mapping: map({ behaviour: 'carousel' }), now: 'x' });
+  assert.ok(!one.html.includes('class="carousel"'), 'one slide is not a carousel');
+  assert.match(one.html, /Slide 1<\/h3>/);
+  assert.deepEqual(one.warnings, ['s01: carousel kept but the capture has fewer than 2 slides — rendered as a stack']);
+  const at = (s01) => checkMapping(map(s01), { models: { c: model } });
+  assert.deepEqual(at({}), ['pages.c.slots.s01: the source\'s carousel behaviour is neither kept (behaviour: "carousel") nor dropped with a why (dropped.carousel)']);
+  assert.deepEqual(at({ behaviour: 'carousel' }), []);
+  assert.deepEqual(at({ layout: 'cards', dropped: { carousel: 'the slides are cards' } }), ['pages.c.slots.s01.dropped.carousel: a carousel renders over any module and layout — keep it (behaviour: "carousel")']);
+});
+
+check('render: a carousel whose shown slide sets its image beside its text keeps every slide in those columns', () => {
+  const slide = (k, more) => [{ kind: 'image', currentSrc: `https://cdn.example.test/s${k}.jpg`, rw: 530 }, { kind: 'heading', level: 'h3', text: `Stage ${k}` }, { kind: 'paragraph', text: `Copy ${k}` }, ...(more ? [{ kind: 'paragraph', text: `More ${k}` }] : [])];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Stages' }, ...slide(1, true), ...slide(2), ...slide(3, true)];
+  const sec = { slot: 's01', ordered, behaviour: { carousel: { slides: [[1, 5], [5, 8], [8, 12]] } } };
+  const place = [{ k: 'stages', col: -1, h: true }, { k: assetKey('https://cdn.example.test/s1.jpg'), col: 0, y: 40, b: 330 }, { k: 'stage 1', col: 1, h: true, y: 40, b: 80 },
+    { k: 'copy 1', col: 1, y: 80, b: 180 }, { k: 'more 1', col: 1, y: 180, b: 200 }];
+  const at = (hint) => render({ slug: 'c', model: { metadata: {}, sections: [sec] }, tokens, mapping: { pages: { c: { slots: { s01: { layout: 'cards', behaviour: 'carousel' } } } } }, hints: hint && { s01: hint }, now: 'x' }).html;
+  const html = at({ cols: { 1440: 2, 360: 1 }, spans: [6, 6], gap: 64, place });
+  const slides = html.split('<div class="slide"').slice(1);
+  assert.equal(slides.length, 3);
+  for (const [k, s] of slides.entries()) assert.match(s, new RegExp(`^[^>]*><div class="src-cols" style="--src-cols: 6fr 6fr; --src-gap: 64px"><div class="src-col"><figure[^]*?s${k + 1}\\.jpg[^]*?</figure></div><div class="src-col"><h3[^>]*>Stage ${k + 1}</h3>`), `slide ${k + 1} in columns`);
+  assert.ok(!at(null).includes('class="src-cols"'), 'no hint, slides stack');
+});
+
+check('render: a kept dialog turns its trigger into a button that opens a <dialog> of the captured content; not kept, the link stays', () => {
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Team' }, { kind: 'paragraph', text: 'Meet Ann More', children: [{ kind: 'text', text: 'Meet Ann' }, { kind: 'cta', text: 'More', href: '#m1', sep: ' ' }] }];
+  const parts = [{ kind: 'heading', level: 'h3', text: 'Ann Lee' }, { kind: 'paragraph', text: 'Ann leads research.' }];
+  const sec = { slot: 's01', ordered, behaviour: { dialog: { items: [{ trigger: 1, id: 'm1', title: 'Ann Lee', parts }] } } };
+  const model = { metadata: { title: 'D', lang: 'en' }, sections: [sec] };
+  const map = (s01) => ({ pages: { d: { slots: { s01 } } } });
+  const { html, warnings } = render({ slug: 'd', model, tokens, mapping: map({ behaviour: 'dialog' }), now: 'x' });
+  assert.deepEqual(warnings, []);
+  assert.match(html, /<button type="button" class="link dialog-open" data-dialog="m1" aria-haspopup="dialog">More<\/button>/);
+  assert.ok(!html.includes('href="#m1"'));
+  assert.equal((html.match(/<dialog id="m1" aria-labelledby="m1-title">/g) || []).length, 1);
+  assert.match(html, /<dialog id="m1"[^>]*><button type="button" class="dialog-close" aria-label="Close">/);
+  assert.match(html, /<h3 class="heading" id="m1-title">Ann Lee<\/h3>[\s\S]*Ann leads research\.[\s\S]*<\/dialog>/);
+  assert.match(html, /<script>[^<]*showModal\(\)/);
+  assert.match(html, /e\.target\.tagName === 'DIALOG'/, 'a backdrop click closes it');
+  const off = render({ slug: 'd', model: { ...model, sections: [{ ...sec, behaviour: undefined }] }, tokens, mapping: map({}), now: 'x' });
+  assert.ok(off.html.includes('href="#m1"') && !off.html.includes('<dialog'));
+  const at = (s01) => checkMapping(map(s01), { models: { d: model } });
+  assert.deepEqual(at({ behaviour: 'dialog' }), []);
+  assert.deepEqual(at({ dropped: { dialog: 'x' } }), ['pages.d.slots.s01.dropped.dialog: a dialog renders over any module and layout — keep it (behaviour: "dialog")']);
+});
+check('render: a kept dialog whose captured trigger is not a link opens from the link that points at it', () => {
+  const ordered = [{ kind: 'image', src: 'https://x.test/a.jpg', alt: '' }, { kind: 'heading', level: 'h2', text: 'Did you know?' }, { kind: 'cta', text: 'Learn more', href: '#m1' }];
+  const sec = { slot: 's01', ordered, behaviour: { dialog: { items: [{ trigger: 0, id: 'm1', title: 'Facts', parts: [{ kind: 'paragraph', text: 'Four facts.' }] }] } } };
+  const { html, warnings } = render({ slug: 'd', model: { metadata: { title: 'D', lang: 'en' }, sections: [sec] }, tokens, mapping: { pages: { d: { slots: { s01: { behaviour: 'dialog' } } } } }, now: 'x' });
+  assert.deepEqual(warnings, []);
+  assert.match(html, /<button type="button" class="link dialog-open" data-dialog="m1" aria-haspopup="dialog">Learn more<\/button>/);
+  assert.match(html, /<dialog id="m1"/);
+});
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exit(failed ? 1 : 0);

@@ -170,6 +170,37 @@ if (playwrightOk) {
     assert.deepEqual(tabs.panels.map(([a, b]) => isi.ordered.slice(a, b).map((n) => n.text)), [['Alpha safety', 'Alpha text'], ['Beta safety', 'Beta text']]);
   });
 
+  await check('behaviour: a swiper carousel records its real slides as stream ranges, each slide once; its clones are not content', () => {
+    const sl = (k, dup) => `<div class="swiper-slide${dup ? ' swiper-slide-duplicate' : ''}"><h3>Slide ${k}</h3><p>Copy ${k}</p></div>`;
+    const r = capture('carousel', page('<main><section><h2>Intro</h2><p>Copy</p></section><section><h2>Stories</h2><div class="swiper"><div class="swiper-wrapper">'
+      + `${sl(3, true)}${sl(1)}${sl(2)}${sl(3)}${sl(1, true)}</div><div class="swiper-pagination"></div></div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[1];
+    assert.equal(s.behaviour.carousel.slides.length, 3);
+    assert.deepEqual(s.behaviour.carousel.slides.map((x) => s.ordered.slice(...x).map((n) => n.text)), [['Slide 1', 'Copy 1'], ['Slide 2', 'Copy 2'], ['Slide 3', 'Copy 3']]);
+    assert.equal((s.visibleText.match(/Slide 1/g) || []).length, 1);
+    assert.equal(r.model.sections[0].behaviour, undefined);
+  });
+
+  await check('behaviour: a dialog trigger records its hidden target\'s title and content; a trigger whose target is missing records nothing', () => {
+    const r = capture('dialog', page('<main><section><h2>Intro</h2><p>Copy <a href="#m1" aria-haspopup="dialog">More</a></p></section>'
+      + '<section><h2>Team</h2><button data-bs-toggle="modal" data-bs-target="#m2">Bio</button></section>'
+      + '<section><h2>Lost</h2><a href="#gone" aria-haspopup="dialog">Open</a></section></main>'
+      + '<div id="m1" role="dialog" hidden><h2>Title</h2><p>Body</p></div>'
+      + '<div id="m2" class="modal" style="display:none"><div class="modal-dialog"><h3>Ann Lee</h3><p>Ann leads research.</p></div></div>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [intro, team, lost] = r.model.sections;
+    const [it] = intro.behaviour.dialog.items;
+    assert.equal(it.id, 'm1'); assert.equal(it.title, 'Title');
+    assert.equal(intro.ordered[it.trigger].kind, 'paragraph');
+    assert.ok(JSON.stringify(it.parts).includes('Body'));
+    const [bio] = team.behaviour.dialog.items;
+    assert.equal(bio.id, 'm2'); assert.equal(bio.title, 'Ann Lee');
+    assert.ok(JSON.stringify(bio.parts).includes('Ann leads research.'));
+    assert.equal(lost.behaviour, undefined);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Body|Ann leads/, 'the dialogs stay closed for the text');
+  });
+
   await check('behaviour: an accordion\'s closed panels are captured as content, each item a header run then a panel run; a nav disclosure is not one', () => {
     const item = (n, hidden) => `<div class="item"><h3><button aria-controls="pa${n}">Question ${n}</button></h3>`
       + `<div id="pa${n}" class="${hidden ? 'shut' : ''}"><p>Answer ${n}</p></div></div>`;
@@ -308,6 +339,12 @@ if (playwrightOk) {
     assert.deepEqual(nodes.filter((n) => n.anchor).map((n) => [n.text, n.anchor]), [['Questions', 'faq']]);
   });
 
+  await check('a labelled chrome root: its aria-label is the section rootLabel; an unlabelled root has none', () => {
+    const r = capture('root-label', page('<nav id="navigation" aria-label="main navigation"><ul><li><a href="/a">Alpha</a></li></ul></nav><main><section><h2>Body</h2><p>Copy</p></section></main><footer id="footer"><a href="/b">Beta</a></footer>'), ['--scope', '#navigation!,#footer!']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.rootLabel), ['main navigation', undefined]);
+  });
+
   await check('small print: body size counts list text too, so 16px list body beside one large intro is not small', () => {
     const items = Array.from({ length: 6 }, (_, i) => `<li>Body list item ${i} with enough words to weigh in on the body size.</li>`).join('');
     const r = capture('small-li', page(`<main><section><h2>COPD</h2><p style="font-size:24px">A large intro paragraph that is the only p on the page.</p><ul style="font-size:16px">${items}</ul><p style="font-size:12px">Ref one</p></section></main>`));
@@ -352,6 +389,23 @@ if (playwrightOk) {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const facts = r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image')).map((n) => [n.backdrop ?? null, n.bleed ?? null, n.height ?? null]);
     assert.deepEqual(facts, [['bare', false, 300], ['panel', false, 300], ['bare', true, 200], [null, null, null]]);
+  });
+
+  await check('an image beside its text whose only overlap is a button panel stays beside it: side named, no backdrop', () => {
+    const src = 'data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E';
+    const r = capture('cta-over-beside', page(`<style>body{margin:0}</style><main><section><h2>Collaborating</h2><div style="display:flex;gap:26px;width:1240px"><div style="width:600px"><p>Text beside the image</p></div>`
+      + `<div style="position:relative;width:607px;height:263px"><img alt="Team" src="${src}" style="display:block;width:100%;height:263px"><a href="#p" style="position:absolute;left:0;bottom:0;display:block;width:240px;background:#003865;color:#fff;padding:20px"><h3>Partner with us</h3></a></div></div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const im = r.model.sections.flatMap((x) => x.ordered).find((n) => n.kind === 'image');
+    assert.deepEqual([im.side, im.backdrop ?? null], ['right', null]);
+  });
+
+  await check('a translucent gradient over most of the image between it and its text is a scrim, not a panel: bare, placed by the text', () => {
+    const r = capture('gradient-scrim', page('<style>body{margin:0}</style><main><section><div style="width:1000px;height:300px;background:url(hero.jpg) center/cover">'
+      + '<div style="height:100%;background-image:linear-gradient(to right,rgba(27,27,27,.7),rgba(27,27,27,0) 60%)"><div style="padding:40px;width:400px"><h2>Investors</h2><p>Results</p></div></div></div></section><section><h2>Next</h2><p>More copy</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const im = r.model.sections[0].ordered.find((n) => n.kind === 'image');
+    assert.deepEqual([im.backdrop, im.scrim, im.place.x], ['bare', true, 'start']);
   });
 
   // A hero painted as a CSS background (role="img" names it), a band painted by a positioned ::before, a tile whose

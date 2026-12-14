@@ -36,8 +36,9 @@ await check('columns: three 400px blocks side by side → 3; stacked → 1', () 
   const stacked = [10, 60, 110].map((y) => txt(0, { x: 0, w: 400, y }));
   assert.equal(columns(stacked, 1440), 1);
 });
-await check('columns: two blocks 16px apart are one column; 40px apart are two', () => {
-  assert.equal(columns([txt(0, { x: 0, w: 400 }), txt(0, { x: 416, w: 400 })], 1440), 1);
+await check('columns: two blocks 8px apart are one column; 16px apart (a donor gutter) are two', () => {
+  assert.equal(columns([txt(0, { x: 0, w: 400 }), txt(0, { x: 408, w: 400 })], 1440), 1);
+  assert.equal(columns([txt(0, { x: 0, w: 400 }), txt(0, { x: 416, w: 400 })], 1440), 2);
   assert.equal(columns([txt(0, { x: 0, w: 400 }), txt(0, { x: 440, w: 400 })], 1440), 2);
 });
 await check('columns: controls and narrow nodes do not count', () => {
@@ -46,6 +47,25 @@ await check('columns: controls and narrow nodes do not count', () => {
 });
 await check('bodySize: median p / li size', () => {
   assert.equal(bodySize([txt(0, { fontSize: 16 }), txt(0, { fontSize: 18, tag: 'li' }), txt(0, { fontSize: 16 }), txt(0, { tag: 'h2', fontSize: 40 })]), 16);
+});
+await check('columns: a text link (its box no taller than its lines) counts as text; a padded button link does not', () => {
+  const link = { kind: 'control', tag: 'a', role: 'link', x: 500, w: 400, lineHeight: 24 };
+  assert.equal(columns([txt(0, { x: 0, w: 400 }), txt(0, { ...link, h: 42, lines: 2 })], 1440), 2);
+  assert.equal(columns([txt(0, { x: 0, w: 400 }), txt(0, { ...link, h: 42, lines: 1 })], 1440), 1);
+  assert.equal(columns([txt(0, { x: 0, w: 400 }), txt(0, { ...link, tag: 'button', role: 'button', h: 24, lines: 1 })], 1440), 1);
+});
+await check('columns: one-line pieces of a line of text (a breadcrumb) under 32px apart, one a link, are one column', () => {
+  const crumb = { kind: 'control', tag: 'a', role: 'link', x: 74, w: 100, h: 21, lines: 1, lineHeight: 21 };
+  const rest = { x: 198, w: 119, h: 21, lines: 1, tag: 'strong' };
+  assert.equal(columns([txt(0, crumb), txt(0, rest)], 360), 1);
+  assert.equal(columns([txt(0, crumb), txt(0, { ...rest, x: 210 })], 360), 2);
+  assert.equal(columns([txt(0, { ...crumb, kind: 'text', role: undefined, tag: 'p' }), txt(0, rest)], 360), 2);
+  assert.equal(columns([txt(0, crumb), txt(0, { ...rest, h: 42, lines: 2 })], 360), 2);
+});
+await check('bodySize: text under 12px (footnotes) is never body', () => {
+  const notes = Array.from({ length: 5 }, () => txt(0, { fontSize: 10 }));
+  assert.equal(bodySize([...notes, txt(0, { fontSize: 18 }), txt(0, { fontSize: 18 })]), 18);
+  assert.equal(bodySize(notes), 10);
 });
 
 // ---- sections ------------------------------------------------------------------------------------------------
@@ -66,12 +86,11 @@ await check('layout: a text-less band painted by its own background image or gra
     assert.equal(only(r, 'missing-section').length, 1, background);
   }
 });
-await check('layout: an unnamed source background image (empty src) counts as rendered when the band renders an image of similar size', () => {
+await check('layout: a source background with no URL (url(\'\') or a gradient) is not a missing image', () => {
   const hero = img(0, { tag: 'section', bg: true, src: '', w: 1440, h: 410 });
-  const ok = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0))], missing: [hero], extra: [img(0, { w: 1440, h: 500, src: 'https://x/hero.jpg' })] }), { width: 1440 });
-  assert.equal(only(ok, 'missing-image').length, 0);
-  const tiny = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0))], missing: [hero], extra: [img(0, { w: 40, h: 40, src: 'https://x/logo.png' })] }), { width: 1440 });
-  assert.equal(only(tiny, 'missing-image').length, 1);
+  for (const extra of [[], [img(0, { w: 40, h: 40, src: 'https://x/logo.png' })]]) {
+    assert.equal(only(judgeLayout(cmpOf({ rows: [row(sec(0), sec(0))], missing: [hero], extra }), { width: 1440 }), 'missing-image').length, 0);
+  }
 });
 await check('layout: an empty source band (spacer, anchor: no text, no node) is not a missing-section; one with an image is', () => {
   const r = judgeLayout(cmpOf({ rows: [row(sec(0), sec(0)), row(sec(1, { h: 70, firstText: '' }), null), row(sec(2), sec(1))] }), { width: 1440 });
@@ -103,15 +122,46 @@ await check('layout: height fails (300 → 140, and 300 → 620)', () => {
   assert.equal(only(judgeLayout(cmpOf({ rows: [row(sec(0, { h: 300 }), sec(0, { h: 140 }))] }), { width: 1440 }), 'height').length, 1);
   assert.equal(only(judgeLayout(cmpOf({ rows: [row(sec(0, { h: 300 }), sec(0, { h: 620 }))] }), { width: 1440 }), 'height').length, 1);
 });
+await check('layout: a band whose whole height is within 0.8–1.25× passes though its content height drifts', () => {
+  const near = judgeLayout(cmpOf({ rows: [row(sec(0, { h: 200 }), sec(0, { h: 220, paddingTop: 70, paddingBottom: 70 }))] }), { width: 1440 });
+  assert.equal(only(near, 'height').length, 0);
+  const far = judgeLayout(cmpOf({ rows: [row(sec(0, { h: 200 }), sec(0, { h: 300, paddingTop: 110, paddingBottom: 110 }))] }), { width: 1440 });
+  assert.equal(only(far, 'height').length, 1);
+});
 await check('layout: a band under minSectionH is not judged for height', () => {
   const r = judgeLayout(cmpOf({ rows: [row(sec(0, { h: RULES.minSectionH - 1 }), sec(0, { h: 300 }))] }), { width: 1440 });
   assert.equal(only(r, 'height').length, 0);
+});
+await check('layout: height compares content, not padding — the source spaces bands with spacer rows, the build with padding', () => {
+  const padded = judgeLayout(cmpOf({ rows: [row(sec(0, { h: 300 }), sec(0, { h: 680, paddingTop: 40, paddingBottom: 40 }))] }), { width: 1440 });
+  assert.equal(only(padded, 'height').length, 0);
+  const tall = judgeLayout(cmpOf({ rows: [row(sec(0, { h: 300 }), sec(0, { h: 720, paddingTop: 40, paddingBottom: 40 }))] }), { width: 1440 });
+  assert.equal(only(tall, 'height').length, 1);
 });
 await check('layout: carousel section height is n/a', () => {
   const behaviours = new Map([['Band 0', ['carousel']]]);
   const r = judgeLayout(cmpOf({ rows: [row(sec(0, { h: 500 }), sec(0, { h: 1500 }))], page: { live: 500, build: 1500 } }), { width: 1440, behaviours });
   assert.equal(only(r, 'height').length, 0);
   assert.equal(only(r, 'page-height').length, 0, 'a flattened carousel does not fail the page height either');
+  assert.match(r.na.map((n) => n.why).join(' '), /carousel slides/);
+});
+await check('layout: a source carousel or dialog the render does not keep blocks; kept, it passes; unknown render behaviours skip it', () => {
+  for (const kind of ['carousel', 'dialog']) {
+    const behaviours = new Map([['Band 0', [kind]]]);
+    const cmp = cmpOf({ rows: [row(sec(0), sec(0))] });
+    const lost = only(judgeLayout(cmp, { width: 1440, behaviours, renderBehaviours: new Map() }), 'behaviour');
+    assert.equal(lost.length, 1, kind);
+    assert.equal(lost[0].blocking, true);
+    assert.equal(lost[0].hint, `source ${kind} not kept: map behaviour "${kind}"`);
+    assert.equal(only(judgeLayout(cmp, { width: 1440, behaviours, renderBehaviours: new Map([['Band 0', [kind]]]) }), 'behaviour').length, 0);
+    assert.equal(only(judgeLayout(cmp, { width: 1440, behaviours }), 'behaviour').length, 0);
+  }
+});
+await check('layout: a carousel known only from the slot class (carousel-flat) is n/a height, never required kept', () => {
+  const behaviours = new Map([['Band 0', ['carousel-flat']]]);
+  const r = judgeLayout(cmpOf({ rows: [row(sec(0, { h: 500 }), sec(0, { h: 1500 }))], page: { live: 500, build: 1500 } }), { width: 1440, behaviours, renderBehaviours: new Map() });
+  assert.equal(only(r, 'behaviour').length, 0);
+  assert.equal(only(r, 'height').length, 0);
   assert.match(r.na.map((n) => n.why).join(' '), /carousel flattened/);
 });
 await check('layout: accordion section height is n/a', () => {
@@ -140,6 +190,14 @@ await check('layout: columns fails at 360 when the render is more across than th
   const build = [txt(0, { x: 0, y: 10, w: 150 }), txt(0, { x: 180, y: 10, w: 150 })];
   const r = judgeLayout(cmpOf({ width: 360, rows: [row(sec(0), sec(0))], pairs: live.map((l, k) => pair(l, build[k])) }), { width: 360 });
   assert.match(only(r, 'columns')[0].hint, /mobile/);
+});
+await check('layout: a source accordion (closed) is n/a for columns at 360', () => {
+  const live = [txt(0, { x: 0, y: 10, w: 320 }), txt(0, { x: 0, y: 60, w: 320 })];
+  const build = [txt(0, { x: 0, y: 10, w: 150 }), txt(0, { x: 180, y: 10, w: 150 })];
+  const behaviours = new Map([['Band 0', ['accordion']]]);
+  const r = judgeLayout(cmpOf({ width: 360, rows: [row(sec(0), sec(0))], pairs: live.map((l, k) => pair(l, build[k])) }), { width: 360, behaviours });
+  assert.equal(only(r, 'columns').length, 0);
+  assert.ok(r.na.some((n) => n.check === 'columns' && /accordion/.test(n.why)));
 });
 
 // ---- images --------------------------------------------------------------------------------------------------

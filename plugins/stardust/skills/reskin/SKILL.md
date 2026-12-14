@@ -23,7 +23,7 @@ The two halves have different contracts:
   and full metadata carry-over. Not "close" — equal, after an
   explicitly declared, executable normalization ledger.
 - **Design is flexible.** Content is re-laid-out onto donor modules (a
-  carousel may become a card grid); structure is gated by (f).
+  carousel stays a carousel); structure is gated by (f).
 
 The decisive rule: **the page is generated programmatically from the
 captured content model — content strings are never retyped.** Byte
@@ -260,7 +260,7 @@ a deployed page. Commands, pass bars, tolerances and failure modes:
   replaces only `deploy` Step 10's automated reconcile: the eyeball,
   CLS and header checks stay mandatory. Recipe, delta file and budget:
   `reference/deployed-leg.md`.
-- **(f) Source parity** — `parity-gate.mjs` against the source URL:
+- **(f) Source parity** — `parity-all.mjs`, each page against its source:
   layout, readability, header/footer items. Blocks.
 
 **Five fix iterations per gate family** (fewer when one changes nothing;

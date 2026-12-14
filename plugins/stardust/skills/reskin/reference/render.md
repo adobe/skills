@@ -141,8 +141,20 @@ The section gets `data-behaviour` and, per behaviour:
   `<details class="accordion-item">` per item: the header run in its
   `<summary>`, the stream up to the next header in its panel, so no
   node between items is lost; then the rest. Closed at load, as in the
-  source. Ignored with a warning when an item's range is missing or the
-  layout is `cards`; with tabs, tabs win.
+  source. Under `cards`, an accordion whose items each sit inside one
+  card stays in that card, closed; otherwise ignored with a warning, as
+  when an item's range is missing. With tabs, tabs win.
+- `carousel` — over any module and layout: the stream before the first
+  slide, then `.carousel` (`aria-roledescription`) holding a
+  scroll-snap track of one `.slide` group per range (each running to
+  the next slide, so no node is lost), prev and next buttons and a dot
+  per slide (`aria-current`, the donor's accent); arrow keys move it,
+  nothing autoplays. Fewer than 2 slides render as a stack, warned.
+- `dialog` — over any module and layout: each item's trigger renders
+  as a `.dialog-open` button, and a native `<dialog>` of its `parts`
+  (labelled by its first heading, with a close button) follows the
+  slot's content; a backdrop click or Esc closes it. An item with no
+  trigger or content is warned and its link stays a link.
 - `scroll` — class `scroll`; the flow scrolls past `--scroll-max`.
 
 Under `html[data-stardust-measure]` (set by `measurePrep`) the tray is

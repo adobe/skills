@@ -402,7 +402,9 @@ before `all`. It writes each Type entry's style from its Figma text node to
 render, and deploy lifts each section's rules into that block's CSS. Never
 hand-tune a Figma type value in page CSS. A B3 type FAIL after `type-css` is
 an inline or `!important` rule outranking it, or an entry whose selector
-misses the element: fix that, then re-run `type-css`.
+misses the element: fix that, then re-run `type-css`. A body-copy entry
+excludes the source-sized quotes the renderer marks `emphasis-large`
+(`p.lead:not(.emphasis-large)`), or its rule shrinks them to body size.
 
 **The checks file.** `stardust/reskin/figma-checks/<slug>.json` is the
 agent's reading of the frames, taken from `figma-gate.mjs boxes
@@ -618,15 +620,32 @@ root when the source has no `<main>`); the render is always measured at
 its own `<main>`. Writes `gates/<slug>/parity-gate.md`, which
 `reskin-ledger.mjs record` reads as `reskin-parity`. It blocks.
 
+**Every page.** Capture first, so the renderer can read the source's
+layout hints (`stream-render.mjs --spec-dir stardust/reskin/spec`), then
+render, then gate every page:
+
+```bash
+node stardust/scripts/reskin/parity-all.mjs --capture-only [--main '#main']
+# render every page, then
+node stardust/scripts/reskin/parity-all.mjs [--main '#main'] [--concurrency 3]
+```
+
+`parity-gate --capture-only` captures the source spec and stops: no
+render, no report. `parity-all` takes each page's source from its content
+model's `_provenance.url` (none is NOT-RUN), runs `parity-gate` per page
+and writes `gates/parity-summary.md` (`| page | verdict | blocking | first
+finding |`). Exit 0 only when every page passes; 2 on any FAIL or NOT-RUN.
+
 | check | blocks when | fix |
 |---|---|---|
 | `missing-section` / `extra-section` / `order` | a source band is not rendered, added, or out of order | content-model scope, mapping order |
-| `columns` | ≥ 900px: fewer across than the source; < 900px: more | map `tiles`, `grid-2`, `cards` or `split`; stack at 360 |
-| `height`, `page-height`, `header-height` | band height outside 0.5–2×, page outside 0.6–1.6×, header > 1.5× | stacked vs side-by-side, image size; the first band with a height finding |
-| `missing-image`, `image-size`, `image-icon`, `image-side` | an image is dropped, resized past 0.25–4× area, shrunk to an icon, or moved sides | media vs icon, split side |
+| `columns` | ≥ 900px: fewer across than the source; < 900px: more (n/a for a source accordion); blocks ≥ 16px apart are columns | map `tiles`, `grid-2`, `cards` or `split`; stack at 360 |
+| `height`, `page-height`, `header-height` | band content height (padding out) outside 0.5–2× and whole band outside 0.8–1.25×, page outside 0.6–1.6×, header > 1.5× | stacked vs side-by-side, image size; the first band with a height finding |
+| `missing-image`, `image-size`, `image-icon`, `image-side` | an image is dropped (a background with no URL is none), resized past 0.25–4× area, shrunk to an icon, or moved sides | media vs icon, split side |
 | `emphasis` | source text ≥ 1.6× body renders < 1.3× | display heading or `emphasis-large` |
 | `tone` | a band flips dark ↔ light | drop the mapping `tone` (the capture's applies) or set it |
 | `text-on-image` | text over an image below WCAG contrast | scrim, panel or move the text |
+| `behaviour` | a source carousel or dialog the render does not keep (its slot lacks `data-behaviour`) | map behaviour `carousel` / `dialog` |
 | `chrome-missing`, `chrome-position` | a source header/footer item is lost; a fixed/sticky header is not (other position changes are advisory) | map the item; keep the positioning |
 
 `chrome-extra` (render text the source lacks) is **advisory**: listed,

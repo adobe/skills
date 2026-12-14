@@ -1,6 +1,6 @@
 # Scripts index — `<skill>/<script>` — what — key flags (CLIs only)
 
-Run the copies under `stardust/scripts/<skill>/`; read before `--help`. Deploy/rollout/migrate calls: `../../replica/reference/handoff-contract.md` § 4.
+Run copies in `stardust/scripts/<skill>/`; read before `--help`. Deploy/rollout/migrate: `../../replica/reference/handoff-contract.md` § 4.
 
 - `deploy/ai-readability.mjs` — AI-readability: `--origin <o> [--paths <f> --min 98]`
 - `deploy/block-roundtrip.mjs` — round-trip + editability: `<protoURL> content/<p>.html [--blocks a,b] --ew`
@@ -65,21 +65,22 @@ Run the copies under `stardust/scripts/<skill>/`; read before `--help`. Deploy/r
 - `replica/sibling-variance.mjs` — template deltas across siblings — `<archetypeURL> <siblingURL>… --probe name=<sel>`
 - `replica/source-spec.mjs` — box/font spec — `capture <live> --slug <s> [--widths 1440,360]`; `compare <spec> <build> [--tol 2]`; `view <spec>`; 2 = off
 - `replica/stitch-shot.mjs` — stitched shot — `<url> <out.png> [--width --vh --settle --consent --[no-]dismiss --hide]`
-- `reskin/canon-from-reskin.mjs` — migrate bridge — `<s> [--force]`
+- `reskin/canon-from-reskin.mjs` — to migrate — `<s> [--force]`
 - `reskin/capture-content.mjs` — content model — `--url <u> --out <d>`
-- `reskin/deployed-gate.mjs` — preview gates — `preview|all --page <s>`; 124 = none
-- `reskin/dom-equality.mjs` — content gate — `--source --rendered --report`
-- `reskin/donor-probe.mjs` — adoption gate — `--tokens <f> --rendered <u|f>`
+- `reskin/deployed-gate.mjs` — preview — `preview|all --page <s>`; 124 = none
+- `reskin/dom-equality.mjs` — content — `--source --rendered --report`
+- `reskin/donor-probe.mjs` — adoption — `--tokens <f> --rendered <u|f>`
 - `reskin/foundation-css.mjs` — base CSS — `[--check]`
 - `reskin/figma-donor.mjs` — Figma donor — `capture <u> | curate | stamp`; 3 = blocked
-- `reskin/figma-gate.mjs` — Figma gate — `boxes | all | type-css --page <s>`; 124 = none
+- `reskin/figma-gate.mjs` — Figma — `boxes | all | type-css --page <s>`; 124 = none
+- `reskin/parity-all.mjs` — all pages — `[--capture-only]`; 2 = fail
 - `reskin/parity-gate.mjs` — parity gate — `<s> --source`; 2 = fail
-- `reskin/page-sanity.mjs` — sanity gate — `--source --rendered --redirects <f>`
-- `reskin/reskin-ledger.mjs` — gate ledger — `record <s> | eyeball | residual | show`
+- `reskin/page-sanity.mjs` — sanity — `--source --rendered --redirects <f>`
+- `reskin/reskin-ledger.mjs` — ledger — `record <s> | eyeball | residual | show`
 - `reskin/reskin-preflight.mjs` — readiness — `[--json --publish]`
 - `reskin/reskin-publish.mjs` — publish — deploy-batch flags; 1 = held
-- `reskin/slot-coverage.mjs` — slot gate — `--model <f> --rendered <u|f>`
-- `reskin/source-normalize.mjs` — normalize — no flags
+- `reskin/slot-coverage.mjs` — slots — `--model <f> --rendered <u|f>`
+- `reskin/source-normalize.mjs` — normalize
 - `reskin/stream-render.mjs` — renderer — `<s> | --check | --deploy-map`
 - `reskin/vocabulary-check.mjs` — vocabulary — `[--modules <f> --render <u>… --json]`
 - `rollout/assemble.mjs` — sitemap, robots, manifest; served-sitemap check: `[--canon <dir> --verify-origin <origin>]`

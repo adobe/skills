@@ -5,7 +5,7 @@
 // header/footer items kept. Style, fonts and colours are the donor's and never judged. Replica's source-spec
 // measures both sides (capture once, compare locally); chrome-parity compares the header and footer.
 //
-//   node parity-gate.mjs <slug> --source <url|file> [--rendered <url|file>] [--widths 1440,360] [--main <sel>]
+//   node parity-gate.mjs <slug> --source <url|file> [--rendered <url|file>] [--widths 1440,360] [--main <sel>] [--capture-only]
 //     [--dir stardust] [--stage prototype|migrated] [--recapture] [--headed] [--consent <sel>] [--dismiss <sel,…>] [--no-dismiss] [--locale <tag>]
 //
 // Writes <dir>/reskin/gates/<slug>/parity-gate.md (the fix list, **Overall: PASS|FAIL|NOT-RUN**) and parity-gate.json.
@@ -21,8 +21,9 @@ import { judgeChrome } from './parity/chrome.mjs';
 import { serveReskinPage } from './deployed/serve.mjs';
 
 export const HELP = `parity-gate — the reskin page against its source (layout, readability, header/footer)
-Usage: node parity-gate.mjs <slug> --source <url|file> [--rendered <url|file>] [--widths 1440,360] [--main <sel>]
+Usage: node parity-gate.mjs <slug> --source <url|file> [--rendered <url|file>] [--widths 1440,360] [--main <sel>] [--capture-only]
   [--dir stardust] [--stage prototype|migrated] [--recapture] [--headed] [--consent <sel>] [--dismiss <sel,…>] [--no-dismiss] [--locale <tag>]
+--capture-only: capture the source spec and stop — no render, no report (exit 0 captured).
 Exit 0 PASS, 2 FAIL, 3 source blocked, 1 NOT-RUN or error.`;
 
 /** Where the report goes: the migrated sibling's gates sit in migrated/, where reskin-ledger --stage migrated reads them. */
@@ -37,7 +38,7 @@ export function overallOf(verdicts) {
 }
 
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
-const sectionCell = (f) => {
+export const sectionCell = (f) => {
   const where = typeof f.section === 'number' ? `band ${f.section}` : (f.section ?? '');
   return f.firstText ? `${where} "${f.firstText}"` : where;
 };
@@ -63,26 +64,34 @@ export function reportMd({ slug, source = '', rendered = '', generated = new Dat
 }
 
 const CAROUSEL = /carousel|slick|swiper|splide|glide|slider/i;
-/** Map<firstText, kinds[]> from the content model: behaviour keys, and carousel from the slot's class. */
+/** Map<firstText, kinds[]> from the content model: behaviour keys, and carousel-flat from the slot's class when capture recorded no carousel. */
 export function behavioursOf(model) {
   const m = new Map();
   for (const s of model?.sections || []) {
     const kinds = Object.keys(s.behaviour || {});
-    if (CAROUSEL.test(s.rootClass || '')) kinds.push('carousel');
+    if (CAROUSEL.test(s.rootClass || '') && !kinds.includes('carousel')) kinds.push('carousel-flat');
     const first = s.headings?.[0]?.text || s.paragraphs?.[0] || s.ordered?.find((o) => o.text)?.text || s.visibleText || '';
     if (kinds.length && first) m.set(first, kinds);
   }
   return m;
 }
 
+/** Map<firstText, kinds[]> from the render's [data-behaviour] slots ({ firstText, kinds } per slot). */
+export function renderBehavioursOf(list) {
+  const m = new Map();
+  for (const { firstText, kinds } of list || []) if (String(firstText || '').trim() && kinds?.length) m.set(firstText, kinds);
+  return m;
+}
+
 export function parseArgs(argv) {
-  const o = { slug: null, source: null, rendered: null, widths: [1440, 360], main: null, dir: 'stardust', stage: 'prototype', recapture: false, headed: false, consent: null, dismiss: null, noDismiss: false, locale: null };
+  const o = { slug: null, source: null, rendered: null, widths: [1440, 360], main: null, dir: 'stardust', stage: 'prototype', recapture: false, headed: false, consent: null, dismiss: null, noDismiss: false, locale: null, captureOnly: false };
   const val = (i) => { if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) throw new Error(`${argv[i]} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--source') { o.source = val(i); i += 1; } else if (a === '--rendered') { o.rendered = val(i); i += 1; } else if (a === '--widths') { o.widths = val(i).split(',').map(Number); i += 1; if (o.widths.some((w) => !Number.isInteger(w) || w < 200)) throw new Error('--widths takes pixel widths, e.g. 1440,360'); } else if (a === '--main') { o.main = val(i); i += 1; } else if (a === '--dir') { o.dir = val(i); i += 1; } else if (a === '--stage') { o.stage = val(i); i += 1; if (!['prototype', 'migrated'].includes(o.stage)) throw new Error('--stage takes prototype or migrated'); } else if (a === '--consent') { o.consent = val(i); i += 1; } else if (a === '--dismiss') { o.dismiss = val(i); i += 1; } else if (a === '--locale') { o.locale = val(i); i += 1; } else if (a === '--recapture') o.recapture = true;
     else if (a === '--headed') o.headed = true;
     else if (a === '--no-dismiss') o.noDismiss = true;
+    else if (a === '--capture-only') o.captureOnly = true;
     else if (a.startsWith('--')) throw new Error(`unknown option ${a}`);
     else if (!o.slug) o.slug = a;
     else throw new Error(`unexpected argument ${a}`);
@@ -109,7 +118,7 @@ async function serve(target, root) {
   return serveReskinPage(target, { root });
 }
 
-async function probeContrast(url, width) {
+async function probeRender(url, width) {
   const eds = await import('./deployed/eds.mjs');
   const { loadPlaywright, openBrowser, newContext, goto } = await eds.loadLiveSession();
   await loadPlaywright();
@@ -118,7 +127,8 @@ async function probeContrast(url, width) {
     const page = await (await newContext(browser, { viewport: { width, height: 900 } })).newPage();
     await goto(page, url, { waitUntil: 'load', timeout: 60000 });
     await page.waitForTimeout(500);
-    return judgeContrast(await probeReadability(page));
+    const slots = await page.evaluate(() => [...document.querySelectorAll('main [data-behaviour]')].map((s) => ({ firstText: (s.innerText || '').trim().split('\n')[0].trim(), kinds: s.dataset.behaviour.split(/\s+/).filter(Boolean) })));
+    return { findings: judgeContrast(await probeReadability(page)), renderBehaviours: renderBehavioursOf(slots) };
   } finally { await browser.close().catch(() => {}); }
 }
 
@@ -134,9 +144,13 @@ async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, source
   if (c.status !== 0 && c.status !== 2) return { verdict: 'NOT-RUN', detail: `source-spec compare failed (exit ${c.status}) — ${lastLine(c.stderr)}` };
   const cmp = JSON.parse(readFileSync(cmpFile, 'utf8'));
   if (cmp.buildPage?.rootFallback) return { verdict: 'NOT-RUN', detail: `content root "main" not found on the render — measured ${cmp.buildPage.root}; render the page with stream-render.mjs` };
-  const layout = judgeLayout(cmp, { width: w, behaviours });
+  // One render visit reads its contrast and its kept behaviours (data-behaviour), which the layout check needs.
+  let probe = null; let probeErr = null;
+  try { probe = await probeRender(renderUrl, w); } catch (e) { probeErr = e; }
+  const layout = judgeLayout(cmp, { width: w, behaviours, renderBehaviours: probe?.renderBehaviours });
   const findings = [...layout.findings];
-  try { findings.push(...await probeContrast(renderUrl, w)); } catch (e) { findings.push({ section: 'page', firstText: '', check: 'readability', verdict: 'NOT-RUN', live: '—', build: '—', hint: `readability probe failed: ${String(e.message).split('\n')[0]}`, blocking: false }); }
+  if (probe) findings.push(...probe.findings);
+  else { const e = probeErr; findings.push({ section: 'page', firstText: '', check: 'readability', verdict: 'NOT-RUN', live: '—', build: '—', hint: `readability probe failed: ${String(e.message).split('\n')[0]}`, blocking: false }); }
   const chrFile = join(work, `chrome-${w}.json`);
   const chrArgs = [chromeParity, sourceUrl, renderUrl, '--width', String(w), '--live-cache', chromeCachePath(o.slug, w), '--json', chrFile];
   if (o.headed) chrArgs.push('--headed');
@@ -168,8 +182,8 @@ export async function main(argv, { log = console.log, err = (m) => console.error
   const projectRoot = resolve(o.dir, '..');
   const renderTarget = o.rendered || join(o.dir, 'reskin', 'pages', `${o.slug}.html`);
   const work = reportDir(o.dir, o.slug, o.stage);
-  mkdirSync(work, { recursive: true });
-  const report = (widths, verdict, sourceUrl, renderUrl, quiet = false) => {
+  if (!o.captureOnly) mkdirSync(work, { recursive: true });
+  const report = o.captureOnly ? () => {} : (widths, verdict, sourceUrl, renderUrl, quiet = false) => {
     const generated = new Date().toISOString();
     writeFileSync(join(work, 'parity-gate.md'), reportMd({ slug: o.slug, source: o.source, rendered: renderTarget, generated, widths, verdict }));
     writeFileSync(join(work, 'parity-gate.json'), `${JSON.stringify({ slug: o.slug, generated, source: o.source, sourceUrl, rendered: renderTarget, renderUrl, overall: verdict, widths }, null, 1)}\n`);
@@ -182,7 +196,7 @@ export async function main(argv, { log = console.log, err = (m) => console.error
   let src; let rnd;
   try {
     src = await serve(o.source, isUrl(o.source) ? null : dirname(resolve(o.source)));
-    rnd = await serve(renderTarget, projectRoot);
+    if (!o.captureOnly) rnd = await serve(renderTarget, projectRoot);
   } catch (e) { await src?.close(); notRun(String(e.message).split('\n')[0]); err(e.message); return 1; }
   try {
     const provOf = (w) => { try { return JSON.parse(readFileSync(specPath(o.dir, o.slug, w), 'utf8'))._provenance || {}; } catch { return null; } };
@@ -191,11 +205,12 @@ export async function main(argv, { log = console.log, err = (m) => console.error
       const v = exitToVerdict(cap.status);
       if (v) {
         const why = `${v.detail} — ${lastLine(cap.stderr)}`;
-        report(Object.fromEntries(o.widths.map((w) => [w, { verdict: 'NOT-RUN', detail: why, findings: [], na: [] }])), 'NOT-RUN', src.url, rnd.url);
+        report(Object.fromEntries(o.widths.map((w) => [w, { verdict: 'NOT-RUN', detail: why, findings: [], na: [] }])), 'NOT-RUN', src.url, rnd?.url);
         err(why);
         return cap.status === 3 ? 3 : 1;
       }
     }
+    if (o.captureOnly) { log(`parity-gate ${o.slug}: captured — ${o.widths.map((w) => specPath(o.dir, o.slug, w)).join(', ')}`); return 0; }
     let modelFile = join(o.dir, 'reskin', 'content-model', o.slug, 'content-model.json');
     if (!existsSync(modelFile)) modelFile = null;
     const behaviours = modelFile ? behavioursOf(JSON.parse(readFileSync(modelFile, 'utf8'))) : new Map();
@@ -209,7 +224,7 @@ export async function main(argv, { log = console.log, err = (m) => console.error
     }
     if (verdict === 'PASS') return 0;
     return verdict === 'FAIL' ? 2 : 1;
-  } catch (e) { notRun(`error: ${String(e.message).split('\n')[0]}`); throw e; } finally { await src.close(); await rnd.close(); }
+  } catch (e) { notRun(`error: ${String(e.message).split('\n')[0]}`); throw e; } finally { await src.close(); await rnd?.close(); }
 }
 
 const invoked = (() => { try { return !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();

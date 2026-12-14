@@ -47,6 +47,7 @@ const ALLOW = [
   'akamaized.net', 'cloudfront.net', 'wp.com', 'hubspot.com', 'typeform.com', 'calendly.com',
   'jwplayer.com', 'wistia.com', // player hosts qa's player-before-paint detects (posters live there too)
   'wistia.net', 'brightcove.net', // embed-player hosts reskin's embed identity (source-normalize) keys provider:id on
+  'recaptcha.net', 'hcaptcha.com', 'challenges.cloudflare.com', // captcha widget hosts reskin's embed identity drops (bot checks, not content)
   // tag-manager and consent vendor hosts spec-martech reads public configuration from
   'adobedtm.com', 'cookielaw.org', 'cookiebot.com', 'googletagmanager.com', 'tiqcdn.com', 'ensighten.com',
   // Adobe Web SDK hosts: the vendors.json loader pattern and the aem-martech plugin's default edge

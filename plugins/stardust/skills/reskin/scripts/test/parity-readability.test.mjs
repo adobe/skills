@@ -51,6 +51,19 @@ if (playwrightOk) {
       assert.equal(await page.evaluate(() => document.querySelector("#pale h1").getAttribute("style")), null, "no inline style left behind");
     } finally { await browser.close(); }
   });
+  await check('probeReadability: skips text and images a closed accordion item does not draw', async () => {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      const pale = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="#eee"/></svg>');
+      await page.setContent(`<main><details><summary>First item</summary><div style="position:relative"><img src="${pale}" width="400" height="200"><p style="position:absolute;top:0;margin:0;color:#fff">Hidden white text</p></div></details>
+        <h3 style="margin:0;color:#fff;background:transparent">Visible after</h3></main>`);
+      const before = await page.evaluate(() => [...document.querySelectorAll('img, h3')].map((e) => Math.round(e.getBoundingClientRect().top)));
+      assert.ok(before[0] <= before[1] + 20, `the hidden image's box overlaps the next heading (${before})`);
+      assert.deepEqual((await probeReadability(page)).map((s) => s.text), []);
+    } finally { await browser.close(); }
+  });
 }
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }

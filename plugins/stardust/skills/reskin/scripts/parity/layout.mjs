@@ -6,11 +6,14 @@
 /** Every threshold in one place (gates.md § (f)); calibrated on real pages, not guessed per run. */
 export const RULES = {
   minSectionH: 100, // a band shorter than this is not judged for height
-  hRatio: [0.5, 2.0], // render / source band height
+  hRatio: [0.5, 2.0], // render / source band content height
+  bandHRatio: [0.8, 1.25], // … unless the whole band (padding in) is this close
   pageHRatio: [0.6, 1.6], // render / source page height, n/a band deltas removed
   headerHRatio: 1.5, // a header this much taller has wrapped
   colMinW: { 1440: 120, 360: 80 }, // a node narrower than this is not a column
-  colGap: 24, // x-intervals closer than this are one column
+  colGap: 16, // x-intervals closer than this are one column (a 16px donor gutter is two)
+  inlineGap: 32, // … or this, for one-line pieces of a line of text, one a link (a breadcrumb)
+  bodyMin: 12, // text smaller than this (footnotes, legal) is never the body size
   imgAreaRatio: [0.25, 4],
   imgShareDelta: 0.25, // change in an image's share of the page width
   iconShrinkPx: [120, 48], // a source image ≥ [0] wide rendered < [1] wide has become an icon
@@ -35,23 +38,28 @@ export function luminance(css) {
   return r2(0.2126 * r + 0.7152 * g + 0.0722 * b);
 }
 
-/** The most columns any horizontal run of the band has: text and image nodes ≥ colMinW wide, x-intervals merged under colGap. */
+// A link whose box is no taller than its lines is running text; a padded link is a button.
+const textLink = (n) => n.kind === 'control' && n.role === 'link' && n.lines > 0 && n.h <= n.lines * (num(n.lineHeight) || num(n.fontSize) * 1.2 || 24) + 4;
+
+/** The most columns any horizontal run of the band has: text, text-link and image nodes ≥ colMinW wide, x-intervals merged under colGap. */
 export function columns(nodes, width) {
   const minW = RULES.colMinW[width] ?? (width >= 900 ? RULES.colMinW[1440] : RULES.colMinW[360]);
-  const ns = nodes.filter((n) => (n.kind === 'text' || n.kind === 'image') && n.w >= minW && n.h > 0);
+  const ns = nodes.filter((n) => (n.kind === 'text' || n.kind === 'image' || textLink(n)) && n.w >= minW && n.h > 0);
   let best = ns.length ? 1 : 0;
   for (const n of ns) {
-    const row = ns.filter((m) => m.y < n.y + n.h && n.y < m.y + m.h).map((m) => [m.x, m.x + m.w]).sort((a, b) => a[0] - b[0]);
-    let count = 0; let end = -Infinity;
-    for (const [a, b] of row) { if (a >= end + RULES.colGap) { count += 1; end = b; } else end = Math.max(end, b); }
+    const row = ns.filter((m) => m.y < n.y + n.h && n.y < m.y + m.h).sort((a, b) => a.x - b.x);
+    const inline = (p, m) => p && p.lines === 1 && m.lines === 1 && (textLink(p) || textLink(m)) && Math.abs(p.y - m.y) <= 4;
+    let count = 0; let end = -Infinity; let prev = null;
+    for (const m of row) { if (m.x >= end + (inline(prev, m) ? RULES.inlineGap : RULES.colGap)) { count += 1; end = m.x + m.w; } else end = Math.max(end, m.x + m.w); prev = m; }
     best = Math.max(best, count);
   }
   return best;
 }
 
-/** Median font size of the p / li text nodes — the body size large text is measured against. */
+/** Median font size of the p / li text nodes at least bodyMin (all of them when none is) — the body size large text is measured against. */
 export function bodySize(nodes) {
-  const s = nodes.filter((n) => n.kind === 'text' && (n.tag === 'p' || n.tag === 'li')).map((n) => num(n.fontSize)).filter((v) => v).sort((a, b) => a - b);
+  const all = nodes.filter((n) => n.kind === 'text' && (n.tag === 'p' || n.tag === 'li')).map((n) => num(n.fontSize)).filter((v) => v).sort((a, b) => a - b);
+  const big = all.filter((v) => v >= RULES.bodyMin); const s = big.length ? big : all;
   if (!s.length) return null;
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
@@ -73,14 +81,18 @@ function behaviourOf(behaviours, ...texts) {
   }
   return [];
 }
-const NA_HEIGHT = { carousel: 'carousel flattened', accordion: 'accordion panels open', tabs: 'tab panels open' };
+const NA_HEIGHT = { carousel: 'carousel slides', 'carousel-flat': 'carousel flattened', accordion: 'accordion panels open', tabs: 'tab panels open' };
+// Source behaviours the render must keep (the spec: carousels and modals always kept).
+const KEEP = ['carousel', 'dialog'];
 
 /**
- * Judge one width. `behaviours`: Map<firstText, kinds[]> from the content model (carousel / accordion / tabs).
+ * Judge one width. `behaviours`: Map<firstText, kinds[]> from the content model (carousel / accordion / tabs / dialog;
+ * carousel-flat for a carousel known only from its class). `renderBehaviours`: Map<firstText, kinds[]> from the
+ * render's data-behaviour; when given, a source carousel or dialog the render does not keep blocks.
  * Returns { pass, findings: Finding[], na: [{ section, firstText, check, why }] }.
  * Finding = { section, firstText, check, live, build, hint, blocking }.
  */
-export function judgeLayout(cmp, { width = cmp.width, behaviours } = {}) {
+export function judgeLayout(cmp, { width = cmp.width, behaviours, renderBehaviours } = {}) {
   const findings = []; const na = [];
   const add = (section, firstText, check, live, build, hint) => findings.push({ section, firstText: clip(firstText), check, live: String(live), build: String(build), hint, blocking: true });
   const rows = cmp.sections || [];
@@ -109,16 +121,24 @@ export function judgeLayout(cmp, { width = cmp.width, behaviours } = {}) {
 
     const kinds = behaviourOf(behaviours, l.firstText, b.firstText);
     const naKind = kinds.find((k) => NA_HEIGHT[k]);
+    if (renderBehaviours) {
+      const kept = behaviourOf(renderBehaviours, b.firstText, l.firstText);
+      for (const k of KEEP.filter((x) => kinds.includes(x) && !kept.includes(x))) add(l.i, l.firstText, 'behaviour', k, 'none', `source ${k} not kept: map behaviour "${k}"`);
+    }
     if (naKind) { na.push({ section: l.i, firstText: clip(l.firstText), check: 'height', why: NA_HEIGHT[naKind] }); naDh += b.h - l.h; }
     else if (l.h >= RULES.minSectionH) {
-      const ratio = b.h / l.h;
-      if (ratio < RULES.hRatio[0] || ratio > RULES.hRatio[1]) add(l.i, l.firstText, 'height', `${l.h}px`, `${b.h}px (${r2(ratio)}×)`, 'band height drifted: check stacked vs side-by-side, image size and padding');
+      // Content height: the source spaces bands with spacer rows (not judged), the build with band padding.
+      const inner = (x) => x.h - (num(x.paddingTop) || 0) - (num(x.paddingBottom) || 0);
+      const ratio = inner(b) / Math.max(1, inner(l)); const whole = b.h / Math.max(1, l.h);
+      const near = whole >= RULES.bandHRatio[0] && whole <= RULES.bandHRatio[1];
+      if (!near && (ratio < RULES.hRatio[0] || ratio > RULES.hRatio[1])) add(l.i, l.firstText, 'height', `${l.h}px`, `${b.h}px (${r2(ratio)}×)`, 'band height drifted: check stacked vs side-by-side, image size and padding');
     }
 
     const ln = liveAll.filter((n) => n.section === l.i); const bn = buildAll.filter((n) => n.section === b.i);
     const lc = columns(ln, width); const bc = columns(bn, width);
     if (width >= 900 && lc >= 2 && bc < lc) add(l.i, l.firstText, 'columns', `${lc} across`, `${bc} across`, `source is ${lc}-across: map tiles, grid-2, cards or split`);
-    if (width < 900 && bc > Math.max(lc, 1)) add(l.i, l.firstText, 'columns', `${lc} across`, `${bc} across`, 'crammed on mobile: stack this band at 360');
+    if (width < 900 && kinds.includes('accordion')) na.push({ section: l.i, firstText: clip(l.firstText), check: 'columns', why: 'source accordion closed' });
+    else if (width < 900 && bc > Math.max(lc, 1)) add(l.i, l.firstText, 'columns', `${lc} across`, `${bc} across`, 'crammed on mobile: stack this band at 360');
 
     const centre = (ns) => { const t = ns.filter((n) => n.kind === 'text' && n.w > 0); return t.length ? t.reduce((a, n) => a + n.x + n.w / 2, 0) / t.length : null; };
     const lt = centre(ln); const bt = centre(bn);
@@ -131,7 +151,7 @@ export function judgeLayout(cmp, { width = cmp.width, behaviours } = {}) {
       const ls = sideOf(li, lt); const bs = sideOf(bi, bt);
       if (ls && bs && ls !== bs) add(l.i, name, 'image-side', ls, bs, 'image moved to the other side of its text: mirror the split');
     }
-    for (const m of (cmp.missing || []).filter((n) => n.section === l.i && n.kind === 'image' && !renderedAssets.has(assetKey(n.src)) && !(!n.src && bn.some((x) => x?.kind === 'image' && (x.w * x.h) / Math.max(1, n.w * n.h) >= RULES.imgAreaRatio[0])))) {
+    for (const m of (cmp.missing || []).filter((n) => n.section === l.i && n.kind === 'image' && !renderedAssets.has(assetKey(n.src)) && !(n.bg && !n.src) && !(!n.src && bn.some((x) => x?.kind === 'image' && (x.w * x.h) / Math.max(1, n.w * n.h) >= RULES.imgAreaRatio[0])))) {
       add(l.i, m.text || String(m.src || '').split('/').pop() || 'image', 'missing-image', `${m.w}×${m.h}`, 'none', 'source image not rendered');
     }
     if (liveBody && buildBody) {

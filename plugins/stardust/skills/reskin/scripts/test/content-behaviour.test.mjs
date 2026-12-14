@@ -72,6 +72,14 @@ await check('embedIdentity: provider + video id for YouTube, Vimeo, Wistia, Brig
   assert.equal(embedIdentity('https://www.youtube.com/iframe_api'), null);
 });
 
+await check('embedIdentity: null for a captcha widget (reCAPTCHA, hCaptcha, Turnstile): bot checks, not content', () => {
+  assert.equal(embedIdentity('https://www.google.com/recaptcha/api2/anchor?ar=1&k=abc&size=invisible'), null);
+  assert.equal(embedIdentity('https://www.recaptcha.net/recaptcha/api2/anchor?k=abc'), null);
+  assert.equal(embedIdentity('https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html'), null);
+  assert.equal(embedIdentity('https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/if/ov2/av0/rcv/abc'), null);
+  assert.equal(embedIdentity('https://www.google.com/maps/embed?pb=abc').key, 'url:www.google.com/maps/embed');
+});
+
 await check('altFlags: generic words, file names and one alt on several images; not an empty alt or a hyphenated word', () => {
   const flags = altFlags([
     { slot: 's01', src: '/a.png', alt: 'icon' }, { slot: 's01', src: '/b.png', alt: 'IMG_1234.JPG' },

@@ -42,9 +42,10 @@ vocabulary at 91% mapped, 1 new-module, 1 chrome swap.
 
 - **`mapped`** — the slot renders as a named donor module, possibly
   with a *module transformation* noted in the rationale (e.g.
-  carousel slides → static card grid when the donor has no carousel
-  vocabulary — a layout decision, **not** a content delta; the
-  slides' text and images are all carried).
+  a donor card grid restyled as the source's rows — a layout decision,
+  **not** a content delta; the text and images are all carried). A
+  source carousel is kept as a carousel (behaviour `carousel`), a
+  source modal as a dialog (behaviour `dialog`).
 - **`new-module`** — the donor vocabulary has no module for this
   anatomy (the experiment's case: a search form on a donor with no
   search anywhere). Requirements:

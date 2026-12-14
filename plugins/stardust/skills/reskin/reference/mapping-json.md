@@ -71,8 +71,8 @@ read by the renderer.
 | `heading` | string | `display` \| `h2` \| `h3` \| `h4`; default `display` | the type role of the slot's `.heading` (`display` when the donor lacks `type.<role>`) |
 | `inset` | string | a length `<n>px` \| `rem` \| `%` | full-width container with that side gutter |
 | `split` | string | two tracks, each `<n>px` \| `fr` \| `%` (`531px 1fr`); default `1fr 1fr` | the `split` layout's columns |
-| `behaviour` | string | space-separated `tray` \| `tabs` \| `accordion` \| `scroll`, each one the slot's `behaviour` in the content model records | keeps it (`render.md` § Behaviour); one the model lacks is warned and ignored |
-| `dropped` | object | `{ "<behaviour>": "<why>" }` | a source behaviour not kept, with a non-empty why (`"scroll": "the module shows the full text"`); `tabs` and `accordion` only with `layout: "cards"` (kept tabs with cards put each panel's repeat in its own grid) |
+| `behaviour` | string | space-separated `tray` \| `tabs` \| `accordion` \| `carousel` \| `dialog` \| `scroll`, each one the slot's `behaviour` in the content model records | keeps it (`render.md` § Behaviour); one the model lacks is warned and ignored |
+| `dropped` | object | `{ "<behaviour>": "<why>" }` | a source behaviour not kept, with a non-empty why (`"scroll": "the module shows the full text"`); `tabs` and `accordion` only with `layout: "cards"`; never `carousel` or `dialog` (kept tabs with cards put each panel's repeat in its own grid) |
 
 The renderer warns and ignores a bad `tone`, `heading`, `inset` or `split`, falls back for `columns`, and
 emits an unknown `layout` word as a class with no style; `--check` reports all of them.

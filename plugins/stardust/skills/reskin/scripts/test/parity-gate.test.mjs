@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { overallOf, reportMd, behavioursOf, parseArgs, reportDir, compareArgs, staleCapture } from '../parity-gate.mjs';
+import { overallOf, reportMd, behavioursOf, renderBehavioursOf, parseArgs, reportDir, compareArgs, staleCapture } from '../parity-gate.mjs';
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
@@ -59,9 +59,19 @@ await check('behavioursOf: behaviour keys by first text, carousel from the slot 
     { rootClass: 'hero swiper', paragraphs: ['Slide one'] },
     { rootClass: 'plain', headings: [{ text: 'Plain' }] },
   ] });
-  assert.deepEqual([...m], [['FAQ', ['accordion']], ['Slide one', ['carousel']]]);
+  assert.deepEqual([...m], [['FAQ', ['accordion']], ['Slide one', ['carousel-flat']]]);
+  const kept = behavioursOf({ sections: [{ rootClass: 'swiper', paragraphs: ['Slide one'], behaviour: { carousel: { slides: [[0, 1], [1, 2]] } } }] });
+  assert.deepEqual([...kept], [['Slide one', ['carousel']]]);
+});
+await check('renderBehavioursOf: the render\'s data-behaviour slots by first text; empty text or kinds are skipped', () => {
+  const m = renderBehavioursOf([{ firstText: 'Our pipeline', kinds: ['carousel', 'dialog'] }, { firstText: '', kinds: ['tabs'] }, { firstText: 'X', kinds: [] }]);
+  assert.deepEqual([...m], [['Our pipeline', ['carousel', 'dialog']]]);
 });
 
+await check('parseArgs: --capture-only sets captureOnly', () => {
+  assert.equal(parseArgs(['p', '--source', 's', '--capture-only']).captureOnly, true);
+  assert.equal(parseArgs(['p', '--source', 's']).captureOnly, false);
+});
 await check('parseArgs: slug and --source required; --widths parsed', () => {
   assert.throws(() => parseArgs(['home']), /--source/);
   assert.deepEqual(parseArgs(['home', '--source', 'x.html', '--widths', '1440']).widths, [1440]);
@@ -90,6 +100,12 @@ if (playwrightOk) {
   });
   const md = () => readFileSync(join(cwd, 'stardust/reskin/gates/home/parity-gate.md'), 'utf8');
   try {
+    await check('e2e: --capture-only writes the source spec and no report (exit 0)', async () => {
+      const r = await gate(['cap', '--source', join(FX, 'source.html'), '--widths', '1440', '--capture-only']);
+      assert.equal(r.code, 0, r.out);
+      assert.ok(existsSync(join(cwd, 'stardust/reskin/spec/cap-1440.json')));
+      assert.ok(!existsSync(join(cwd, 'stardust/reskin/gates/cap/parity-gate.md')), 'no report');
+    });
     await check('e2e: a render that stacks the 3-across band FAILs on columns (exit 2)', async () => {
       const r = await gate(['home', '--source', join(FX, 'source.html'), '--rendered', join(FX, 'render-stacked.html'), '--widths', '1440']);
       assert.equal(r.code, 2, r.out);

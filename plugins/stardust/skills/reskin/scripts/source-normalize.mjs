@@ -81,7 +81,14 @@ export const DEFAULT_NORMALIZE = `(() => {
       if (NAME.test(name) && overlay(el)) el.remove();
     }
   }
-  // N-D2 — de-carousel
+  // N-D2 — de-carousel. Each track is marked first (data-sd-carousel = its real slide count, data-sd-slide = a real
+  // slide's index), so capture can record the carousel the render keeps (content-model.md § Behaviour).
+  const CLONE = '.slick-cloned, .swiper-slide-duplicate, .splide__slide--clone, .glide__slide--clone';
+  document.querySelectorAll('.slick-track, .swiper-wrapper, .splide__list, .glide__slides').forEach((t) => {
+    const real = [...t.querySelectorAll('.slick-slide, .swiper-slide, .splide__slide, .glide__slide')].filter((s) => !s.matches(CLONE) && s.parentElement.closest('.slick-track, .swiper-wrapper, .splide__list, .glide__slides') === t);
+    t.setAttribute('data-sd-carousel', String(real.length));
+    real.forEach((s, i) => s.setAttribute('data-sd-slide', String(i)));
+  });
   document.querySelectorAll('.slick-cloned, .swiper-slide-duplicate, .splide__slide--clone, .glide__slide--clone')
     .forEach((e) => e.remove());
   document.querySelectorAll('.slick-track, .swiper-wrapper, .splide__list, .glide__slides').forEach((t) => {
@@ -637,7 +644,7 @@ export const EMBED_SOURCES = `((root, opts = {}) => {
 /**
  * An embed's identity: { provider, id, key } — YouTube, Vimeo, Wistia and Brightcove by video id (a player script
  * names Wistia's), anything else by host + path (provider 'url'). null when the src names no video (a provider's
- * API script, a bare host).
+ * API script, a bare host) or is a captcha widget (reCAPTCHA, hCaptcha, Turnstile).
  */
 export function embedIdentity(src) {
   if (!src) return null;
@@ -653,6 +660,7 @@ export function embedIdentity(src) {
   if (/(^|\.)wistia\.(com|net)$/.test(host) || host === 'wi.st') return vid('wistia', (/\/(?:medias|iframe)\/([a-z0-9]{6,})/i.exec(p) || /^\/embed\/([a-z0-9]{6,})\.js$/i.exec(p))?.[1]);
   if (/(^|\.)brightcove\.(net|com)$/.test(host)) return vid('brightcove', u.searchParams.get('videoId'));
   if (u.hostname === 'x.invalid') return null;
+  if (/^\/recaptcha\//.test(p) || /(^|\.)hcaptcha\.com$/.test(host) || host === 'challenges.cloudflare.com') return null;
   return { provider: 'url', id: null, key: `url:${u.hostname}${p}` };
 }
 
