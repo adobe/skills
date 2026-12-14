@@ -1,3 +1,10 @@
+## [1.5.2](https://github.com/adobe/skills/compare/reskin-v1.5.1...reskin-v1.5.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **stardust:** keep the last answer when a preview poll runs out, and say 'not a git repository' instead of EPIPE ([#963](https://github.com/adobe/skills/issues/963)) ([1326dfd](https://github.com/adobe/skills/commit/1326dfd918fd7865768e2f69bec984489bd24ec8)), closes [#956](https://github.com/adobe/skills/issues/956)
+
 ## [1.5.1](https://github.com/adobe/skills/compare/reskin-v1.5.0...reskin-v1.5.1) (2026-12-13)
 
 
