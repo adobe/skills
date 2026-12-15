@@ -69,7 +69,8 @@ If you haven't already, open `https://localhost:<port>` directly → *Advanced �
 
 ## 3. Chrome 142+ Local Network Access
 
-Chrome 142+ Local Network Access can block a public origin from reaching localhost. Inspect the actual browser error first. The operator, not the agent, can first use the Workfront tab’s **Site settings** to allow **Local network access** (called **Loopback network** in newer Chrome). If a scoped permission is unavailable or insufficient, offer a deployed BYO test app. Do not silently disable a browser-wide protection. `chrome://flags/#local-network-access-check` is a global flag, not a per-site fix: keep it at **Default** (or have the operator restore Default if it was changed).
+Chrome 142+ blocks a public origin from reaching localhost and will **silently** break the override. Both fixes are the user's, not yours. First, in the Workfront tab's *Site settings*, set **Local network access** (in newer Chrome, **Loopback network**) to **Allow**. Only if the override still doesn't load: the flag turns off the protection for every site, so the user sets it back to **Default** when done testing:
+`chrome://flags/#local-network-access-check` → **Disabled** → Relaunch.
 
 ## 4. Make the app visible
 
@@ -102,7 +103,7 @@ Use this after UI/data changes, not merely after the first scaffold. Open the **
 ## Not showing up? Checklist
 
 - Is `aio app dev` still running, and is the exact `https://localhost:<port>` in `extensionOverride`?
-- Cert accepted? Any Chrome Local Network Access rejection? Check the Workfront site’s scoped permission in Site settings, or use deployed BYO; do not silently disable a global protection.
+- Cert accepted? Local network access allowed for the Workfront site, or the Chrome LNA flag disabled (Chrome 142+)?
 - Are you on the **right Workfront domain's** Local Storage?
 - Registered via **Extension Manager (BYO)** instead? It defaults to **Disabled** — toggle it **on** under *Installed Extensions*.
 - Does a layout template that includes your app actually apply to you?

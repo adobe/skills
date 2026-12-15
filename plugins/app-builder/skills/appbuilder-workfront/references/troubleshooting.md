@@ -64,7 +64,7 @@ Hard-won fixes from building a Workfront UI extension end-to-end. Read the row t
 
 | You want to… | Use | Notes |
 |---|---|---|
-| Preview a **local** build in Workfront | `extensionOverride` localStorage = `https://localhost:<port>` | **Local dev only** — verify the localhost cert and any site-scoped Local Network Access permission; do not silently disable a global browser protection. Use deployed BYO if localhost is blocked. **Don't use `extensionOverride` for a *deployed* build** — register that via BYO (next row). |
+| Preview a **local** build in Workfront | `extensionOverride` localStorage = `https://localhost:<port>` | **Local dev only** — accept the localhost cert; disable the Chrome 142+ Local Network Access flag. **Don't use `extensionOverride` for a *deployed* build** — register that via BYO (next row). |
 | Use a **deployed** app **without publishing** | Extension Manager → **Bring Your Own extension** (Extension Url = deployed `index.html`, + name, description, email), **then add its Main Menu item to a layout template** | **Enable the toggle** (defaults *Disabled*). The item only renders where a **layout template** places it — add it and apply the template to the user/team. No approval needed. |
 | Make it available **org-wide** | **Publish** — submit + approve from the **Production** workspace | Gated approval step |
 
