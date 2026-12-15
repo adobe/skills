@@ -1,3 +1,11 @@
+## [1.16.1](https://github.com/adobe/skills/compare/stardust-v1.16.0...stardust-v1.16.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** extract no longer turns a sitemap <loc> whose path is a whole URL into a page ([#976](https://github.com/adobe/skills/issues/976)) ([9b71314](https://github.com/adobe/skills/commit/9b713149640a578fc7dcfcdd93fafe3e1dea58a9)), closes [#969](https://github.com/adobe/skills/issues/969)
+* **stardust:** the replica gate's moved-page check stops firing on client redirects, bot walls, SPAs and the build side ([#980](https://github.com/adobe/skills/issues/980)) ([a5781e8](https://github.com/adobe/skills/commit/a5781e8cb3475ce668c8c4eba3d24225100dec9f))
+
 # [1.16.0](https://github.com/adobe/skills/compare/stardust-v1.15.4...stardust-v1.16.0) (2026-12-15)
 
 
