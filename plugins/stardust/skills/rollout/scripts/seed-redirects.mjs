@@ -32,7 +32,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { deliveredUrl, pathKey, publicUrl, servedPath } from './lib.mjs'; // the path rules (lib/paths.mjs)
+import { deliveredUrl, isFolderIndexFile, outputPathFor, pathKey, publicUrl, servedPath } from './lib.mjs'; // the path rules (lib/paths.mjs)
 
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
@@ -60,13 +60,21 @@ export function decisionWhy(r) {
   if (r.kind !== 'http') return `${r.kind} redirect`;
   const hops = Array.isArray(r.chain) && r.chain.length > 1 ? r.chain.slice(0, -1).map((h) => h.status) : [r.status];
   const temporary = hops.find((s) => ![301, 308].includes(s));
-  return temporary === undefined ? null : `${hops.join(' → ')}: a ${temporary ?? 'unknown'} hop`;
+  if (temporary !== undefined) return `${hops.join(' → ')}: a ${temporary ?? 'unknown'} hop`;
+  // the HTTP chain ends on one page and a script or refresh moves on to the target: that last move is no 301
+  const end = Array.isArray(r.chain) && r.chain.length ? r.chain[r.chain.length - 1].url : null;
+  if (end && r.target && pathKey(pathOf(end)) !== pathKey(pathOf(r.target))) return `${hops.join(' → ')} to ${pathOf(end)}, then a client redirect`;
+  return null;
 }
 /**
- * The URL a page at `path` is served at when nothing delivered names it, by migrate's rule (migrate.mjs outputPathFor):
- * an extensionless path or one ending in `/` is a folder index and keeps its `/`; a `.html` / `.htm` page does not. Pure.
+ * The URL a page at `path` is served at when nothing delivered names it, by migrate's rule (lib/paths.mjs outputPathFor):
+ * a folder index keeps its `/`, a `.html` / `.htm` page does not; null for a passthrough path (`/events.php`, a file
+ * migrate never renders as a page). Pure.
  */
-export const servedUrlOf = (path, deliveredUrlFn = deliveredUrl) => servedPath(deliveredUrlFn(path), { folderIndex: !/\.html?$/i.test(String(path).split(/[?#]/)[0]) });
+export function servedUrlOf(path, deliveredUrlFn = deliveredUrl) {
+  const out = outputPathFor(String(path).split(/[?#]/)[0] || '/');
+  return out.passthrough ? null : servedPath(deliveredUrlFn(path), { folderIndex: isFolderIndexFile(out.outputPath) });
+}
 /**
  * New [source, destination] rows from knowledge redirects and urls, then the crawl's redirects (`crawl`, with `pages` =
  * the lookup keys of state.json's pages, null = not checked; `served` = delivered key → the URL coverage serves it at),
@@ -105,8 +113,10 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     // a query (the row would redirect the page at its path), a temporary hop or a client redirect: a person decides
     else if (decisionWhy(r)) { decisions.push({ ...r, why: decisionWhy(r) }); counts.decision += 1; }
     else if (served && served.has(pathKey(deliveredUrl(pathOf(r.target))))) add(src, served.get(pathKey(deliveredUrl(pathOf(r.target)))), 'crawl');
-    else if (pageAt.has(r.target)) add(src, pageAt.get(r.target), 'crawl');
-    else if (pages && !pages.has(pathKey(pathOf(r.target)))) counts['not-a-page'] += 1;
+    else if (pages && !pageAt.has(r.target) && !pages.has(pathKey(pathOf(r.target)))) counts['not-a-page'] += 1;
+    // no coverage: the URL migrate serves the target at (the knowledge's eds_path says which page, migrate where), never
+    // a passthrough file migrate does not render
+    else if (!servedUrlOf(pathOf(r.target), deliveredUrl)) counts['not-a-page'] += 1;
     else add(src, servedUrlOf(pathOf(r.target), deliveredUrl), 'crawl');
   }
   return { rows, cdn, counts, decisions };
@@ -150,7 +160,7 @@ async function main() {
   console.log(`seed-redirects: ${summary}${argv.includes('--dry-run') ? ' [dry run]' : ` → ${out}`}`);
   if (decisions.length) {
     console.log(`needs a decision: ${decisions.length} redirect(s) the crawl followed, not written. A permanent move of that exact source? Add the row to ${out}; a source with a query needs a CDN rule, never a row for its path:`);
-    for (const r of decisions) { const u = new URL(r.url); console.log(`  ${u.pathname}${u.search}\t${r.target}\t${r.why}`); }
+    for (const r of decisions) { const u = new URL(r.url, state?.site?.originUrl || 'https://origin.invalid'); console.log(`  ${u.pathname}${u.search}\t${r.target}\t${r.why}`); }
   }
 }
 

@@ -129,6 +129,30 @@ check("CLI: the decision list prints the source with its query, and a coverage r
   assert.match(readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8"), /\n\/old-about\t\/about\/\n$/);
   rmSync(cwd, { recursive: true });
 });
+check("a 301 to a page that then moves on by script is no permanent move; a passthrough target (/events.php) is no page; a knowledge eds_path leaf still gets migrate's folder `/`", () => {
+  const mid = { url: `${O}/old-mid`, kind: "http", status: 301, chain: [{ url: `${O}/old-mid`, status: 301 }, { url: `${O}/middle`, status: 200 }], target: `${O}/campaign` };
+  assert.equal(decisionWhy(mid), "301 to /middle, then a client redirect");
+  assert.equal(decisionWhy({ ...mid, target: `${O}/middle` }), null, "the chain ends on the target: a permanent move");
+  assert.deepEqual(seedRows([], [], [], { pathKey, deliveredUrl, crawl: [mid] }).decisions.map((d) => d.why), ["301 to /middle, then a client redirect"]);
+  assert.equal(servedUrlOf("/events.php"), null);
+  const php = seedRows([], [], [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old-events`, kind: "http", status: 301, target: `${O}/events.php` }] });
+  assert.deepEqual([php.rows, php.counts["not-a-page"]], [[], 1]);
+  const spec = seedRows([], [{ url: `${O}/about`, outcome: "page", eds_path: "/about" }], [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old`, kind: "http", status: 301, target: `${O}/about` }] });
+  assert.deepEqual(spec.rows, [["/old", "/about/"]]);
+});
+check("CLI: a relative source in state.json site.redirects is listed against the site origin, after the rows are written, exit 0", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-relative-"));
+  mkdirSync(join(cwd, "stardust"), { recursive: true });
+  writeFileSync(join(cwd, "stardust", "state.json"), JSON.stringify({ site: { originUrl: O, redirects: [
+    { url: "/old", kind: "http", status: 301, target: `${O}/about.html` },
+    { url: "/promo?id=1", kind: "http", status: 301, target: `${O}/about.html` },
+  ] } }));
+  const r = spawnSync(process.execPath, [join(HERE, "..", "seed-redirects.mjs")], { cwd, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^ {2}\/promo\?id=1\thttps:\/\/example\.com\/about\.html\tsource has a query$/m);
+  assert.match(readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8"), /\n\/old\t\/about\n$/);
+  rmSync(cwd, { recursive: true });
+});
 check("CLI without knowledge: seeds the crawl log's 301 rows and lists the 302 for a decision", () => {
   const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-crawl-"));
   mkdirSync(join(cwd, "stardust", "current"), { recursive: true });

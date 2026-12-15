@@ -74,7 +74,7 @@ import { fileURLToPath } from 'node:url';
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('migrate: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const { sidecarName, urlForm, widgetHref, widgetLinks } = await import(CONTRACTS.href);
+const { sidecarName, urlForm, widgetHref, widgetLinks, outputPathFor } = await import(CONTRACTS.href);
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 // Only the main-module check below calls it: importing this module never prints or exits.
@@ -132,16 +132,7 @@ function writeIfChanged(dst, data) {
 
 // ---- output path mapping (migration-procedure.md § Output path mapping) -------------------------
 export const pathnameOf = (url, origin = 'https://origin.invalid') => { try { return new URL(url, origin).pathname || '/'; } catch { return String(url).startsWith('/') ? url : `/${url}`; } };
-export function outputPathFor(urlOrPath) {
-  const p = urlOrPath.startsWith('/') && !urlOrPath.startsWith('//') ? urlOrPath : pathnameOf(urlOrPath);
-  const bare = p.replace(/^\/+/, '');
-  if (bare === '') return { outputPath: 'index.html', outputPathDefault: null, passthrough: false };
-  if (p.endsWith('/')) return { outputPath: `${bare}index.html`, outputPathDefault: null, passthrough: false };
-  const leaf = bare.split('/').pop();
-  if (/\.html?$/i.test(leaf)) return { outputPath: bare, outputPathDefault: null, passthrough: false };
-  if (/\.[a-z0-9]+$/i.test(leaf)) return { outputPath: bare, outputPathDefault: null, passthrough: true };
-  return { outputPath: `${bare}/index.html`, outputPathDefault: 'trailing-slash', passthrough: false };
-}
+export { outputPathFor }; // lib/paths.mjs (one rule with seed-redirects)
 export const sidecarFor = (outputPath) => sidecarName(outputPath, { loose: true });
 export const depthOf = (outputPath) => outputPath.split('/').length - 1;
 export const relPrefix = (depth) => (depth === 0 ? './' : '../'.repeat(depth));
