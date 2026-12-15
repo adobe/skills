@@ -46,20 +46,20 @@ Three classes of file, one rule each:
    `first-page/gates/`, whose PNGs were tracked before.
 2. **Costly to remake, ignored** — captures of a page that has not passed yet, extract screenshots. They stay on
    disk; a restart that loses them re-captures.
-3. **Disposable** — deleted by the instrument that wrote them once their result is saved: a passed page's PNGs
-   (`gate-all.mjs`, every PNG in the page dir, so extra captures go too; a reuse run takes the recorded pass while
-   its masks and eds URL hold), and earlier rounds' diff images in an archetype gate dir (`gate.sh`).
+3. **Disposable** — deleted by the instrument that wrote them once their result is saved: a passed page's PNGs the
+   moment it passes, not at the end of a run or batch (`gate-all.mjs`, every PNG in the page dir, so extra captures
+   go too), and earlier rounds' diff images in an archetype gate dir (`gate.sh`).
 
 The recorded pass is what lets a resumed run skip a page, so it has to be invalidated before anything can make it
-wrong: a page captured again loses it first, and a missing capture is written to `pixel.json`. Deleting at the end
-of a run would still let one run hold every page's captures at once, so pages go through in batches of 25 and a
-passed batch's PNGs go before the next batch is captured.
+wrong: a page captured again loses it first, and a missing capture is written to `pixel.json`. What `--skip-existing`
+reuses, and what makes a recorded pass stale: the § REUSE header of `skills/replica/scripts/gate-all.mjs`.
 
 Deleting inside the instrument needs no new rule for the agent and no separate prune step: the files never pile up.
 
 ## Left out, and why
 
-- **A prune command.** With deletion inside `gate-all.mjs` and `gate.sh`, nothing safe is left for it to delete.
+- **A prune command.** Nothing safe is left for it: `gate.sh` and `gate-all.mjs` delete (a failing page's PNGs too
+  with `--prune-captures`).
 - **Deleting media saved for upload** (`da-media-upload.mjs` source fetches under `.work/`). `build-harness.mjs`
   points the local QA harness at those files, because the DA content host answers 401 to anonymous requests; a page
   converted later can reuse an image an earlier page uploaded. Safe only once every page using it has passed its
