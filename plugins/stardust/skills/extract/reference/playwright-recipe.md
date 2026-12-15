@@ -809,8 +809,7 @@ Capture the navigation response and apply these checks in order:
    `errorClass: "ContentTypeError"` and
    `message: "unexpected content-type: <type>"` (JSON, plain text or
    PDFs at HTML-looking URLs).
-3. **Outcome.** After the settle and before the capture, compare the
-   document's URL and status with the request (`landedOn`):
+3. **Outcome** (`landedOn`, on the captured document):
 
    | Outcome | Rule | Result |
    |---|---|---|

@@ -1648,6 +1648,12 @@ export function entryRedirectRow(requested, landed, docs = []) {
   const external = !sameSite(landed, requested);
   return { url: requested, kind: hops.length ? 'http' : 'js', status: hops.length ? hops[0].status : null, chain, target: landed, ...(external ? { external: true } : {}) };
 }
+/** Appends a redirect row unless one for its source is in `rows` (the entry's, added before the queue ran). Pure. */
+export function addRedirect(rows, row) {
+  if (rows.some((r) => captureKey(r.url) === captureKey(row.url))) return false;
+  rows.push(row);
+  return true;
+}
 /**
  * The url a redirect row's target joins the queue under (tracking parameters and fragment dropped), or null: an
  * external row, an exact list (`exact`: --pages / --pages-file, a roster fixed before capture, which a target outside it
@@ -2075,7 +2081,7 @@ async function main() {
   // (past --max: the page the url named lives there) unless it is captured or queued. assignSlugs gives it a slug no
   // other page holds. An exact list (--pages, --pages-file) queues nothing (queueRedirectTarget).
   const redirected = (row, slug) => {
-    log.crawl.redirects.push(row);
+    if (!addRedirect(log.crawl.redirects, row)) return; // the entry's row is in already (entryRedirect)
     let queued = '';
     const next = queueRedirectTarget(row, urls, args.captured, { exact: Boolean(args.pages) });
     if (next) {

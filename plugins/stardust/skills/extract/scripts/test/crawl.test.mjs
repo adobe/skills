@@ -928,6 +928,12 @@ await checkAsync('capturePage: a redirect to a 404 → RedirectBroken with the c
     await assert.rejects(capturePage(vendor.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management interstitial served as HTTP 200: denial page — "Request unsuccessful"' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
+check('addRedirect: a queued entry that redirects again adds no second row for its source (www. and a trailing slash are one source)', () => {
+  const rows = [{ url: 'http://example.com/', target: `${O}/en/` }];
+  assert.equal(crawl.addRedirect(rows, { url: `${O}`, target: `${O}/en/` }), false);
+  assert.equal(crawl.addRedirect(rows, { url: `${O}/old`, target: `${O}/new` }), true);
+  assert.deepEqual(rows.map((r) => r.url), ['http://example.com/', `${O}/old`]);
+});
 check('entryRedirectRow: an entry that lands on another page is a redirect row (the requested url, the first hop\'s status, the chain); the same page on another scheme or www. is none', () => {
   const docs = [{ url: 'http://example.com/', status: 301 }, { url: 'https://www.example.com/en/', status: 200 }];
   assert.deepEqual(crawl.entryRedirectRow('http://example.com/', 'https://www.example.com/en/', docs), { url: 'http://example.com/', kind: 'http', status: 301, chain: docs, target: 'https://www.example.com/en/' });
