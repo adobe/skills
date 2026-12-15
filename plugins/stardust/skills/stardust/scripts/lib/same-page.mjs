@@ -7,6 +7,11 @@
  * the server ADDED on the final URL, on the same host and path, is still the page the caller asked for.
  * Consumers: replica's reference-url.mjs (the gate's reference) and live-session.mjs gotoLive `expectUrl` (where a
  * live navigation landed).
+ *
+ * Also owns when a URL names a page of a site (sitePage, pathIsUrl): an absolute URL on the site's origin (URL.origin
+ * compared, never a string prefix) whose path, decoded, is not itself an http(s) URL. A sitemap held
+ * `https://<host>/https%3A//<host>/<path>`: the source answered 301 and EDS cannot serve the path (#969). Consumers:
+ * extract's crawl.mjs discovery (sitemap and links; a listed --pages entry only warns), spec's spec-inventory.mjs.
  */
 
 // migrate.mjs stripTracking's set: a tracking parameter does not change what the page renders.
@@ -41,3 +46,22 @@ export function renderingChanges(expected, url, { addedQuery = false } = {}) {
 
 /** landedOn(expected, finalUrl) → true when a navigation that ended at finalUrl reached the expected page. */
 export const landedOn = (expected, finalUrl) => !renderingChanges(expected, finalUrl, { addedQuery: true }).length;
+
+/** pathIsUrl(href) → true when the decoded path of href, without its leading `/`, parses as an http(s) URL. A path
+ *  with a colon (`/a/b:c`, `/news:x`) is not one; a path that does not decode is left to the path-safety checks. */
+export function pathIsUrl(href) {
+  let u; try { u = new URL(String(href)); } catch { return false; }
+  let path; try { path = decodeURIComponent(u.pathname.slice(1)); } catch { return false; }
+  let inner; try { inner = new URL(path); } catch { return false; }
+  return inner.protocol === 'http:' || inner.protocol === 'https:';
+}
+
+/** sitePage(href, origin) → { url } when href names a page of origin, else { reason }. No base: a sitemap `<loc>` is
+ *  absolute by protocol, so a relative one is not a page. */
+export function sitePage(href, origin) {
+  let u; try { u = new URL(String(href).trim()); } catch { return { reason: /^[a-z][a-z\d+.-]*:/i.test(String(href).trim()) ? 'unparsable' : 'not an absolute URL' }; }
+  let site; try { site = new URL(origin).origin; } catch { site = String(origin); }
+  if (u.origin !== site) return { reason: 'another origin' };
+  if (pathIsUrl(u.href)) return { reason: 'its path is a URL' };
+  return { url: u.href };
+}

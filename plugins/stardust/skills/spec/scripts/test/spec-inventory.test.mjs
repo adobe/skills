@@ -16,7 +16,7 @@ const helpCheck = (script) => check(`${script} --help prints usage and writes no
   assert.equal(r.status, 0); assert.ok(r.stdout.includes(script), "usage names the script");
   assert.deepEqual(readdirSync(cwd), []); rmSync(cwd, { recursive: true });
 });
-import { NOT_PAGE, parseSitemap, rootOf, sampleBySection } from "../spec-inventory.mjs";
+import { NOT_PAGE, pagesInScope, parseSitemap, rootOf, sampleBySection } from "../spec-inventory.mjs";
 check("urlset: locs, lastmod years, not an index", () => { const s = parseSitemap(`<urlset><url><loc>https://example.com/a/b/c.html</loc><lastmod>2024-01-02</lastmod></url><url><loc> https://example.com/x?a=1&amp;b=2 </loc></url></urlset>`); assert.equal(s.isIndex, false); assert.deepEqual(s.locs, ["https://example.com/a/b/c.html", "https://example.com/x?a=1&b=2"]); assert.deepEqual(s.lastmod, ["2024"]); });
 check("index detected", () => assert.equal(parseSitemap("<sitemapindex><sitemap><loc>https://example.com/s1.xml</loc></sitemap></sitemapindex>").isIndex, true));
 check("rootOf keeps two segments", () => { assert.equal(rootOf("https://example.com/de/de/p.html"), "/de/de"); assert.equal(rootOf("https://example.com/"), "/"); });
@@ -24,6 +24,13 @@ check("sampleBySection: cap kept, every section present, proportional, determini
 check("crawl skips files: icons, fonts, manifests, media; keeps pages", () => {
   for (const u of ["/favicons/favicon.ico", "/f/a.woff2", "/site.webmanifest", "/robots.txt", "/v/clip.webm?x=1", "/doc.pdf"]) assert.ok(NOT_PAGE.test(`https://example.com${u}`), u);
   for (const u of ["/", "/about", "/news/item.html", "/js-guide"]) assert.ok(!NOT_PAGE.test(`https://example.com${u}`), u);
+});
+check("pagesInScope (#969): a <loc> whose path is a whole URL is dropped and returned; another origin, scope or a relative <loc> is out of scope; odd but real paths stay", () => {
+  const cfg = { origin: "https://ex.test", scopePath: "/" };
+  const locs = ["https://ex.test/https%3A//ex.test/x", "https://ex.test/https://ex.test/y", "/about", "https://ex.test.other.example/z", "https://ex.test/news/what-doesn%E2%80%99t", "https://ex.test/a/b:c"];
+  const { pages, dropped } = pagesInScope(locs, cfg);
+  assert.deepEqual(pages, ["https://ex.test/news/what-doesn%E2%80%99t", "https://ex.test/a/b:c"]);
+  assert.deepEqual(dropped, ["https://ex.test/https%3A//ex.test/x", "https://ex.test/https://ex.test/y"]);
 });
 helpCheck("spec-inventory.mjs");
 process.exit(failed ? 1 : 0);
