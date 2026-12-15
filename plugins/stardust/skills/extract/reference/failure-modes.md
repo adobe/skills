@@ -10,6 +10,12 @@ Consumed by SKILL.md § Failure modes, whenever a page or the crawl fails.
   One error class each in `_crawl-log.json#crawl.failures[]`
   (`playwright-recipe.md` § Response validation). `SoftNotFound` never
   needs `--headed`.
+- **No live page in a `--pages` list** (`crawl.mjs` exit 3,
+  `NoLivePages`). Write its `detail` line, on stderr and in
+  `_crawl-log.json#crawl.noLivePages`, as the phase's `blocked` line
+  unchanged, give the person the listed URLs with their class, and
+  stop: no Phase 2, and never the same list again
+  (`../../stardust/reference/run-status.md` § Rules).
 - **Redirects.** A redirect is a `crawl.redirects[]` row, never a page,
   and rollout delivers it as a redirect (`seed-redirects.mjs`). The
   entry page too: a root that redirects to `/en/` writes no `index`
@@ -35,16 +41,7 @@ Consumed by SKILL.md § Failure modes, whenever a page or the crawl fails.
   the `domcontentloaded` fallback is recorded in the per-page
   `_provenance.waitMode` and in the wait-summary line of the final
   report.
-- **Synthesis attempt (forbidden).** When the agent (or a delegated
-  sub-agent) cannot run a real Playwright render for a page —
-  whether due to time pressure, token budget, or a tool/network
-  failure — the only correct outcome is to record the page as a
-  Phase 2 failure (`errorClass: "ProvenanceMissing"` in
-  `_crawl-log.json#crawl.failures[]`) and continue. **Synthesizing
-  a page record from `_brand-extraction.json` plus URL patterns
-  plus captured photos at "semantically matching" template
-  positions is forbidden.** The shortcut produces output
-  indistinguishable from a successful run and propagates
-  fabricated content through every downstream phase
-  (2026-04-30 e-commerce run: 20 of 25 pages synthesized, caught
-  four phases later).
+- **Synthesis attempt (forbidden).** A page no real Playwright render
+  captured, whatever the reason (time, tokens, a tool failure), is a
+  `ProvenanceMissing` failure, never a record built from other
+  artifacts (`../SKILL.md` § Phase 2, Live-render evidence).
