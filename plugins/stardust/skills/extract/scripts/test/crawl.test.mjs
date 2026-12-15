@@ -961,6 +961,25 @@ await checkAsync('capturePage: an address the page rewrites with the history API
     await assert.rejects(capturePage(walled.context, `${O}/to-challenge`, 'to-challenge', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: cf-mitigated: challenge' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
+await checkAsync('capturePage: a challenge that a script loads at the same path with a query (/p → /p?check=1, 403 cf-mitigated) during the scroll is BotChallenge, never captured with HTTP 200', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    const p = stubPage({ clientReason: 'scriptInitiated' });
+    let onResponse = null; let steps = 0;
+    p.page.on = (ev, fn) => { if (ev === 'response') onResponse = fn; };
+    p.page.mainFrame = () => 'main';
+    const doc = (u, status, headers) => ({ url: () => u, status: () => status, headers: () => headers, request: () => ({ isNavigationRequest: () => true }), frame: () => 'main' });
+    const goto = p.page.goto;
+    p.page.goto = async (u) => { const res = await goto(u); onResponse(doc(URL_, 200, HTML)); return res; };
+    const eva = p.page.evaluate;
+    p.page.evaluate = async (fn, arg) => {
+      if (typeof fn === 'function' && fn.name === '' && typeof arg === 'number') { steps += 1; if (steps === 2) onResponse(doc(`${URL_}?check=1`, 403, { 'cf-mitigated': 'challenge', server: 'cloudflare' })); }
+      return eva(fn, arg);
+    };
+    await assert.rejects(capturePage(p.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: cf-mitigated: challenge' });
+    assert.equal(p.page.calls.evaluate.includes('capture'), false, 'the challenge body is never captured');
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
 await checkAsync('capturePage: a small page whose one heading is a bare "404" or "This page does not exist" → SoftNotFound (the shared rule does not name them); a full page or one with several headings stays a page', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   try {
@@ -1404,7 +1423,7 @@ function entryProbeWithFrontDoor(copyDir, doorDir) {
 
 // main() over a fake playwright whose entry `/` 301s to TEST_LANDING (a page at /en/, or /missing/ answering 404): each
 // page reports its own url, every goto replays the redirect, and a 'response' listener sees each document of the chain.
-function entryRedirectRun(args, landing) {
+function entryRedirectRun(args, landing, entryUrl = 'https://www.example.com/') {
   const root = mkdtempSync(join(tmpdir(), 'crawl-entry-redirect-'));
   try {
     mkdirSync(join(root, 'extract'), { recursive: true });
@@ -1430,7 +1449,9 @@ function entryRedirectRun(args, landing) {
               url: () => at, mainFrame: () => 'main', on: (ev, fn) => { if (ev === 'response') listeners.push(fn); },
               context: () => ({ newCDPSession: async () => { throw new Error('no CDP'); } }),
               goto: async (u) => {
-                const hops = u === O + '/' ? [[u, 301], [landing, statusOf(landing)]] : [[u, statusOf(u)]];
+                // the apex entry 302s to the canonical root first (apex → www), then the root 301s to the landing
+                const hops = u === 'https://example.com/' ? [[u, 302], [O + '/', 301], [landing, statusOf(landing)]]
+                  : u === O + '/' ? [[u, 301], [landing, statusOf(landing)]] : [[u, statusOf(u)]];
                 for (const [hu, s] of hops) for (const fn of listeners) fn(doc(hu, s));
                 const [last, ls] = hops[hops.length - 1]; at = last;
                 const first = hops.length > 1 ? { url: () => hops[0][0], response: async () => ({ status: () => 301 }), redirectedFrom: () => null } : null;
@@ -1438,7 +1459,7 @@ function entryRedirectRun(args, landing) {
               },
               reload: async () => doc(at, statusOf(at)), waitForTimeout: async () => {}, waitForLoadState: async () => {},
               evaluate: async (fn) => (fn.name === 'capture' ? { finalUrl: at, title: 'T', headings: ['Captured'], links: [], _contentHash: at, _signals: { mainTextLen: 8, realImageCount: 0 } }
-                : fn.name === 'wallProbeInPage' ? { title: 'Home', h1: 'Home', headings: 2, bytes: 8000, selfReload: false, password: false } : fn.name === 'documentUrlInPage' ? at : fn.name === 'pageSizeInPage' ? null : String(fn).includes('a[href]') ? [] : String(fn).includes('fetch(') ? '' : null),
+                : fn.name === 'wallProbeInPage' ? (at === O + '/soft/' ? { title: 'Oops', h1: '', headings: 1, heading: '404', bytes: 20, selfReload: false, password: false } : { title: 'Home', h1: 'Home', headings: 2, heading: 'Home', bytes: 8000, selfReload: false, password: false }) : fn.name === 'documentUrlInPage' ? at : fn.name === 'pageSizeInPage' ? null : String(fn).includes('a[href]') ? [] : String(fn).includes('fetch(') ? '' : null),
               content: async () => '<main>Captured</main>', screenshot: async () => {}, close: async () => {},
             };
             return page;
@@ -1462,7 +1483,7 @@ function entryRedirectRun(args, landing) {
     const out = join(root, 'out');
     writeFileSync(join(root, 'state.json'), JSON.stringify({ site: { originUrl: 'https://www.example.com' }, pages: [{ slug: 'about', url: 'https://www.example.com/about' }] }));
     args = args.map((a) => (a === '@state' ? join(root, 'state.json') : a));
-    const result = spawnSync(process.execPath, [copy, '--url', 'https://www.example.com/', ...args, '--out', out, '--no-consent-dismiss', '--wait', 'fast'], {
+    const result = spawnSync(process.execPath, [copy, '--url', entryUrl, ...args, '--out', out, '--no-consent-dismiss', '--wait', 'fast'], {
       cwd: root, encoding: 'utf8', env: { ...process.env, TEST_LANDING: landing }, timeout: 15000,
     });
     const log = existsSync(join(out, '_crawl-log.json')) ? JSON.parse(readFileSync(join(out, '_crawl-log.json'), 'utf8')) : null;
@@ -1485,6 +1506,14 @@ check('main: a same-origin entry redirect (/ 301 /en/) is one row; discovery sti
   assert.deepEqual(extendLive.log.crawl.redirects.map((r) => r.url), [`${O}/`], extendLive.stderr);
   const extendBroken = entryRedirectRun(['--pages', '/contact', '--skip-captured', '@state'], `${O}/missing/`);
   assert.deepEqual(extendBroken.log.crawl.redirects, [], extendBroken.stderr);
+  // a landing that answers 200 but is a soft 404 (a small page under one "404" heading) is as dead as a 404
+  const soft = entryRedirectRun(['--max', '1'], `${O}/soft/`, 'https://example.com/');
+  assert.deepEqual([soft.log.crawl.redirects, soft.log.crawl.failures.map((f) => [f.url, f.errorClass, f.chain && f.chain.map((h) => h.status)])], [[], [['https://example.com/', 'RedirectBroken', [302, 301, 200]]]], soft.stderr);
+  // apex / → 302 www / → 301 www /en/, with the www root also in the list: one source (www. folded), and its row is the
+  // probe's, with the 302 hop the replay of the www root never sees (rollout lists it for a decision)
+  const alias = entryRedirectRun(['--pages', '/'], `${O}/en/`, 'https://example.com/');
+  assert.equal(alias.status, 0, alias.stderr);
+  assert.deepEqual(alias.log.crawl.redirects.map((r) => [r.url, r.status, (r.chain || []).map((h) => h.status)]), [['https://example.com/', 302, [302, 301, 200]]], alias.stderr);
 });
 check('entry probe: rejecting shared hooks still finish discovery, challenge clearing and capture once', () => {
   entryProbeWithFrontDoor('extract', 'stardust');
@@ -1506,6 +1535,27 @@ check('a copy without the front door stops with exit 2 (the fatal-error code of 
     assert.doesNotMatch(result.stderr, /\n\s+at /);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+// The in-page probes on a real DOM (playwright from the project, when it is importable): the heading the small not-found
+// rule reads is the one a person sees (capture()'s visibility test), never one hidden by opacity, visibility or aria-hidden.
+let playwrightHere = false;
+try { await import('playwright'); playwrightHere = true; } catch { console.log('- wallProbeInPage on a real DOM: playwright not importable here — skipped (run the copy inside a project with playwright installed)'); }
+if (playwrightHere) {
+  await checkAsync('wallProbeInPage on a real DOM: a hidden <h2>404</h2> (opacity 0, visibility hidden, aria-hidden, inside a hidden parent) is no heading; a shown h2 is', async () => {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+    try {
+      const page = await browser.newPage();
+      const probeOf = async (body) => { await page.setContent(`<!doctype html><title>Hours</title>${body}`); return page.evaluate(wallProbeInPage); };
+      for (const hidden of ['<h2 style="opacity:0">404</h2>', '<h2 style="visibility:hidden">404</h2>', '<h2 aria-hidden="true">404</h2>', '<div style="opacity:0"><h2>404</h2></div>']) {
+        const p = await probeOf(`${hidden}<p>Open Monday to Friday, 9 to 5.</p>`);
+        assert.deepEqual([p.headings, p.heading, crawl.smallNotFound(p)], [0, '', false], hidden);
+      }
+      const shown = await probeOf('<h2>404</h2><p>Nothing here.</p>');
+      assert.deepEqual([shown.headings, shown.heading, crawl.smallNotFound(shown)], [1, '404', true]);
+    } finally { await browser.close(); }
+  });
+}
 
 console.log(failed ? `\n${failed} failing` : '\ncrawl: all checks passed');
 process.exit(failed ? 1 : 0);

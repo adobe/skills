@@ -140,6 +140,19 @@ check("a 301 to a page that then moves on by script is no permanent move; a pass
   const spec = seedRows([], [{ url: `${O}/about`, outcome: "page", eds_path: "/about" }], [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old`, kind: "http", status: 301, target: `${O}/about` }] });
   assert.deepEqual(spec.rows, [["/old", "/about/"]]);
 });
+check("a 301 to campaign.html that a script moves on to /campaign is no permanent move (the documents differ, whatever their delivery key); a trailing slash alone is the same document", () => {
+  const html = { url: `${O}/old`, kind: "http", status: 301, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/campaign.html`, status: 200 }], target: `${O}/campaign` };
+  assert.equal(decisionWhy(html), "301 to /campaign.html, then a client redirect");
+  assert.deepEqual(seedRows([], [], [], { pathKey, deliveredUrl, crawl: [html] }).rows, []);
+  assert.equal(decisionWhy({ ...html, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/about/`, status: 200 }], target: `${O}/about` }), null);
+});
+check("a target the knowledge knows by another URL (final_url) takes its page's coverage row, never later-wave; without coverage the destination is the URL of the file migrate writes", () => {
+  const urls2 = [{ url: `${O}/en/b.html`, final_url: `${O}/es/b.html`, outcome: "page", eds_path: "/en/b" }];
+  const served = new Map([[pathKey("/en/b"), "/en/b"]]);
+  const r = seedRows([], urls2, [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old`, kind: "http", status: 301, target: `${O}/es/b.html` }], served }, new Set([pathKey("/en/b")]));
+  assert.deepEqual([r.rows, r.counts["later-wave"]], [[["/old", "/en/b"]], 0]);
+  assert.equal(servedUrlOf("/docs/index"), "/docs/index/", "migrate writes docs/index/index.html");
+});
 check("CLI: a relative source in state.json site.redirects is listed against the site origin, after the rows are written, exit 0", () => {
   const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-relative-"));
   mkdirSync(join(cwd, "stardust"), { recursive: true });

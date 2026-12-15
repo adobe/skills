@@ -54,6 +54,13 @@ export function crawlRedirects(state, log) {
   return [...bySource.values()];
 }
 
+/** Two URLs name the same document: same host and path (a trailing slash aside), same query. `.html` is part of it. Pure. */
+export function sameDocument(a, b) {
+  let x; let y;
+  try { x = new URL(a, 'https://origin.invalid'); y = new URL(b, 'https://origin.invalid'); } catch { return false; }
+  const path = (u) => u.pathname.replace(/(.)\/$/, '$1');
+  return x.host === y.host && path(x) === path(y) && x.search === y.search;
+}
 /** Why a crawled redirect is not written but listed for a person, or null when it can be written. Pure. */
 export function decisionWhy(r) {
   if (/\?./.test(String(r.url))) return 'source has a query';
@@ -63,7 +70,7 @@ export function decisionWhy(r) {
   if (temporary !== undefined) return `${hops.join(' → ')}: a ${temporary ?? 'unknown'} hop`;
   // the HTTP chain ends on one page and a script or refresh moves on to the target: that last move is no 301
   const end = Array.isArray(r.chain) && r.chain.length ? r.chain[r.chain.length - 1].url : null;
-  if (end && r.target && pathKey(pathOf(end)) !== pathKey(pathOf(r.target))) return `${hops.join(' → ')} to ${pathOf(end)}, then a client redirect`;
+  if (end && r.target && !sameDocument(end, r.target)) return `${hops.join(' → ')} to ${pathOf(end)}, then a client redirect`;
   return null;
 }
 /**
@@ -73,7 +80,8 @@ export function decisionWhy(r) {
  */
 export function servedUrlOf(path, deliveredUrlFn = deliveredUrl) {
   const out = outputPathFor(String(path).split(/[?#]/)[0] || '/');
-  return out.passthrough ? null : servedPath(deliveredUrlFn(path), { folderIndex: isFolderIndexFile(out.outputPath) });
+  // the URL of the file migrate writes (`docs/index/index.html` → /docs/index/), not of the path it was given
+  return out.passthrough ? null : servedPath(deliveredUrlFn(`/${out.outputPath}`), { folderIndex: isFolderIndexFile(out.outputPath) });
 }
 /**
  * New [source, destination] rows from knowledge redirects and urls, then the crawl's redirects (`crawl`, with `pages` =
@@ -106,13 +114,15 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
       else add(pathOf(r.src), pageAt.get(r.target), 'legacy');
     }
   }
+  const coverageKey = (target) => [pathKey(deliveredUrl(pathOf(target))), pageAt.has(target) ? pathKey(pageAt.get(target)) : null].find((k) => k && served.has(k)) || null;
   for (const r of crawl) {
     const src = pathOf(r.url);
     if (have.has(pathKey(src)) || seen.has(pathKey(src))) counts.present += 1;
     else if (r.external) counts.external += 1;
     // a query (the row would redirect the page at its path), a temporary hop or a client redirect: a person decides
     else if (decisionWhy(r)) { decisions.push({ ...r, why: decisionWhy(r) }); counts.decision += 1; }
-    else if (served && served.has(pathKey(deliveredUrl(pathOf(r.target))))) add(src, served.get(pathKey(deliveredUrl(pathOf(r.target)))), 'crawl');
+    // the target's coverage row: by its own path, or by the knowledge page it is a URL of (url or final_url → eds_path)
+    else if (served && coverageKey(r.target)) add(src, served.get(coverageKey(r.target)), 'crawl');
     else if (pages && !pageAt.has(r.target) && !pages.has(pathKey(pathOf(r.target)))) counts['not-a-page'] += 1;
     // no coverage: the URL migrate serves the target at (the knowledge's eds_path says which page, migrate where), never
     // a passthrough file migrate does not render
