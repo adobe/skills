@@ -459,6 +459,14 @@ if (playwrightOk) {
     spawnSync(process.execPath, [join(HERE, '..', 'dom-equality.mjs'), '--source', src, '--rendered', rendered, '--report', join(scratch, 'bg-only.md')], { encoding: 'utf8', cwd: scratch });
     assert.match(readFileSync(join(scratch, 'bg-only.md'), 'utf8').split('\n').find((l) => /^\| Visible image srcs/.test(l)), /\| 1 \| 1 \| PASS/);
   });
+
+  await check('a carousel slide that is only a background photo keeps its width after de-carousel: its photo is captured', () => {
+    const slide = (f, cls = '') => `<div class="slick-slide${cls}" style="float:left;height:400px;width:1200px;background-image:url(${f});background-size:cover"></div>`;
+    const html = page(`<style>body{margin:0}.slick-track{width:3600px}</style><main><section class="carousel"><div class="slick-list"><div class="slick-track" style="transform:translate3d(-1200px,0,0)">${slide('slide-a.jpg')}${slide('slide-b.jpg')}${slide('slide-a.jpg', ' slick-cloned')}</div></div><h3>Slide title</h3><p>Slide copy</p></section><section><h2>After</h2><p>Text</p></section></main>`);
+    const r = capture('bg-carousel', html);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections[0].images.map((im) => im.currentSrc.split('/').pop()), ['slide-a.jpg', 'slide-b.jpg']);
+  });
 }
 
 rmSync(scratch, { recursive: true, force: true });

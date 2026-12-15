@@ -95,7 +95,8 @@ export const DEFAULT_NORMALIZE = `(() => {
     t.style.transform = 'none'; t.style.width = 'auto';
   });
   document.querySelectorAll('.slick-slide, .swiper-slide, .splide__slide, .glide__slide').forEach((s) => {
-    s.style.display = 'block'; s.style.width = 'auto';
+    // A slide that paints a background photo keeps the track's width: a floated empty slide at width auto is 0px wide.
+    s.style.display = 'block'; s.style.width = getComputedStyle(s).backgroundImage === 'none' ? 'auto' : '100%';
     s.removeAttribute('aria-hidden');
     s.style.position = 'static'; s.style.opacity = '1'; s.style.visibility = 'visible';
   });

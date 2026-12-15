@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkUnits, h1Check, isItemGroup, renderChecks } from '../qa-gate.mjs';
+import { checkSections, checkUnits, h1Check, isItemGroup, measureSection, renderChecks } from '../qa-gate.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'qa-gate.mjs');
 
@@ -169,4 +169,60 @@ test('no sizing model is exit 2 naming the capture (never a 2560 / 1340 default)
     const old = spawnSync(process.execPath, [SCRIPT, 'http://localhost:1/page.html', '--design', 'DESIGN.json'], { encoding: 'utf8', cwd });
     assert.equal(old.status, 2); assert.match(old.stderr, /--design is gone: .* use --sizing <file> \(or --no-cap/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+// Per slot: the page's photos (img + painted background photos) and its rows of units, held to the schema's.
+const AZ = { sections: [
+  { section: 'm', slot: 's05', photos: 5, rows: [{ n: 3, h: 500 }, { n: 2, h: 500 }] },
+  { section: 'm', slot: 's09', photos: 1, rows: [] },
+] };
+
+test('a section that publishes fewer photos than the page fails, naming its slot', () => {
+  const found = checkSections(AZ, { s05: { photos: 5, rows: [{ n: 3, h: 500 }, { n: 2, h: 500 }] }, s09: { photos: 0, rows: [] } });
+  const fail = lines(found, 'fail');
+  assert.equal(fail.length, 1);
+  assert.match(fail[0], /^photos: "s09" renders 0 — the page has 1/);
+});
+
+test('cards per row: one row of 5 where the page has 3 then 2 fails', () => {
+  const found = checkSections(AZ, { s05: { photos: 5, rows: [{ n: 5, h: 700 }] }, s09: { photos: 1, rows: [] } });
+  const fail = lines(found, 'fail');
+  assert.equal(fail.length, 1);
+  assert.match(fail[0], /^rows: "s05" renders 5 per row — the page has 3, 2/);
+});
+
+test('card height: a row more than 10% taller or shorter than the page fails; within 10% passes', () => {
+  const off = lines(checkSections(AZ, { s05: { photos: 5, rows: [{ n: 3, h: 500 }, { n: 2, h: 600 }] }, s09: { photos: 1, rows: [] } }), 'fail');
+  assert.equal(off.length, 1);
+  assert.match(off[0], /^card height: "s05" row 2 is 600px — the page's is 500px/);
+  const near = checkSections(AZ, { s05: { photos: 5, rows: [{ n: 3, h: 540 }, { n: 2, h: 460 }] }, s09: { photos: 1, rows: [] } });
+  assert.deepEqual(lines(near, 'fail'), []);
+});
+
+test('a single-column section is not held to rows; a slot missing from the page is a warning; an older schema is skipped', () => {
+  const one = { sections: [{ section: 'm', slot: 's02', photos: 0, rows: [{ n: 1, h: 90 }, { n: 1, h: 90 }] }] };
+  assert.deepEqual(checkSections(one, { s02: { photos: 0, rows: [] } }).filter((f) => f.kind !== 'ok'), []);
+  const gone = checkSections(AZ, { s09: { photos: 1, rows: [] } });
+  assert.match(lines(gone, 'warn')[0], /^"s05" is not on the page \(no main \[data-slot="s05"\]\)/);
+  assert.deepEqual(checkSections({ sections: [{ section: 'm', slot: 's01', imgCount: 2 }] }, { s01: { photos: 0, rows: [] } }), []);
+});
+
+test('measureSection counts background photos and groups units into rows', { skip: !PW && 'playwright not importable here' }, async () => {
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const card = (h) => `<div style="height:${h}px"><h3>t</h3><p>x</p></div>`;
+    await page.setContent(`<section id="s">
+      <div style="width:600px;height:300px;background:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=) center/cover"></div>
+      <div style="width:20px;height:20px;background:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)"></div>
+      <img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10">
+      <div style="display:flex;flex-direction:column"><h2>Regions</h2>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr">${card(400)}${card(400)}${card(400)}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr">${card(380)}${card(380)}</div>
+      </div></section>`);
+    const m = await page.evaluate(measureSection, '#s');
+    assert.equal(m.photos, 2);
+    assert.deepEqual(m.rows, [{ n: 3, h: 400 }, { n: 2, h: 380 }]);
+  } finally { await browser.close(); }
 });

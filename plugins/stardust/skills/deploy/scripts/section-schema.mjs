@@ -28,6 +28,10 @@
  * of surviving instrumented elements — fewer means authored elements were rebuilt,
  * merged or synthesized (EW1), and the block is not editable in the workspace.
  *
+ * `photos` and `rows` (qa-gate's measureSection) are what qa-gate holds the preview's section with the same
+ * data-slot to: no fewer photos (an <img> or a painted background photo), and the same units per row at a card
+ * height within 10%.
+ *
  * Usage:
  *   node skills/deploy/scripts/section-schema.mjs <prototypeURL> [options]
  *     --out <file>     write JSON here (default stdout)
@@ -47,7 +51,7 @@ import fs from 'fs';
 import path from 'path';
 import { resolveProfile } from './diff-profiles.mjs';
 import { inventory, editableInventory } from './content-inventory.mjs';
-import { isItemGroup } from './qa-gate.mjs';
+import { isItemGroup, measureSection } from './qa-gate.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -159,11 +163,14 @@ async function main() {
     for (const m of mapped) {
       const inv = await page.evaluate(inventory, [`[data-ss-idx="${m.idx}"]`, prof.eyebrow]);
       const editable = await page.evaluate(editableInventory, [`[data-ss-idx="${m.idx}"]`]);
+      const measured = await page.evaluate(measureSection, `[data-ss-idx="${m.idx}"]`);
       sections.push({
         section: m.section,
         ...(m.slot ? { slot: m.slot } : {}),
         items: inv.items.map(({ role, order, text, href }) => (href !== undefined ? { role, order, text, href } : { role, order, text })),
         imgCount: inv.imgCount,
+        photos: measured.photos,
+        rows: measured.rows,
         editableTexts: editable.count,
         repeats: m.repeats.filter(isItemGroup).map(({ members, ...g }) => g),
       });

@@ -31,7 +31,11 @@ site's own repo on its existing chrome (`nav`/`footer` left at `/nav`, `/footer`
    `.split-below` are default content before and after the block, in the same section), named for its `mapping.json`
    module — `blocks.<module id>`, else the module's EDS block in `donor-modules.md` (`deploy` Step 2,
    [`../../deploy/SKILL.md` § 2](../../deploy/SKILL.md#2-decide-names--reuse--lock-before-writing-any-code)), else the id lower-cased (`mapping-json.md` § `blocks`); a slot with no
-   module, or whose module Step 2 makes default content, is default content. For Figma, add a `slot` row to each authored
+   module, or whose module Step 2 makes default content, is default content — unless the reskin page draws a photo
+   there (an `<img>` or a CSS background, a band's backdrop included) or units side by side: then it is a block that
+   keeps them. A slot whose units sit in several rows (`.src-cols`) is one block per row, each with that row's
+   column widths (`--src-cols`), never one grid of them all. `qa-gate` fails a slot with fewer photos than
+   the page, other units per row, or a row's height more than 10% off (`eds-schema` `photos`, `rows`). For Figma, add a `slot` row to each authored
    section's `section-metadata` with its reskin `data-slot` value. The preview exposes `data-slot`; missing, duplicate
    or extra slot IDs fail section-height parity. What still differs from the source is declared in the delta file. This leg replaces only
    Step 10's automated reconciliation, the reskin page its reference (step 7 keeps the rest).

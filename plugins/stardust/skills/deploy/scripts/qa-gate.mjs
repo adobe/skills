@@ -41,6 +41,11 @@
  *     --join <join.json> (figma-gate's join on the preview: { sections: [{ slot, index }] })
  *     matches a schema section that carries a slot to the block in its joined
  *     main > div instead: a section holding no block no longer shifts the rest.
+ *   - per slot (a schema section with `photos`, matched to main [data-slot] on the page, measured at the
+ *     schema's width): no fewer photos than the schema (an <img> or a painted background photo of 100×100 px
+ *     or more — a band photo published as plain text is lost); where a schema row holds 2+ units (a unit:
+ *     the outermost element with one h2–h6 whose grid/flex parent has another), the same units per row, row
+ *     for row, each row's tallest unit within 10% of the schema's height.
  *   - wide pass at the DERIVED width (#13 → #124): the viewport is the sizing model's probeWidth
  *     (max(2560, largest captured cap × 1.25) — never a fixed 1600/1920: a probe at a cap's
  *     own width cannot see the cap). It asserts the OUTER cap
@@ -129,6 +134,61 @@ export function checkUnits(schema, instances, join = null) {
     out.push({
       kind: got >= want ? 'ok' : 'fail',
       text: `units: "${bySlot ? s.slot : s.section}"${bySlot ? '' : ` #${pos + 1}`} → block ${inst.name} renders ≥${want} — rendered ${got} (grid kids ${inst.unitCount} / unit headings ${inst.headingUnits} / tag ${tagGot})`,
+    });
+  });
+  return out;
+}
+
+/* eslint-disable no-undef */
+/**
+ * Runs IN the page on one section (a selector): `photos` counts its <img> plus every rendered element at least
+ * 100×100 px that paints a url() background (a band photo drawn in CSS is still a photo); `rows` are its units
+ * grouped by top edge: a unit is the outermost element holding exactly one h2–h6 (itself or inside) whose
+ * grid or flex parent has another such child. Each row is { n, h } with h the row's tallest unit, in px.
+ */
+export function measureSection(sel) {
+  const root = document.querySelector(sel);
+  if (!root) return null;
+  const H = 'h2,h3,h4,h5,h6';
+  const heads = (el) => (el.matches(H) ? 1 : 0) + el.querySelectorAll(H).length;
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const photos = root.querySelectorAll('img').length + [root, ...root.querySelectorAll('*')].filter((el) => {
+    if (!/url\(/.test(getComputedStyle(el).backgroundImage)) return false;
+    const r = el.getBoundingClientRect(); return r.width >= 100 && r.height >= 100;
+  }).length;
+  const isUnit = (el) => heads(el) === 1 && shown(el) && el.parentElement
+    && ['grid', 'flex', 'inline-grid', 'inline-flex'].includes(getComputedStyle(el.parentElement).display)
+    && [...el.parentElement.children].some((k) => k !== el && heads(k) === 1 && shown(k));
+  const units = [...root.querySelectorAll('*')].filter(isUnit).filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)));
+  const rows = [];
+  units.map((el) => el.getBoundingClientRect()).sort((a, b) => a.top - b.top || a.left - b.left).forEach((r) => {
+    const row = rows[rows.length - 1];
+    if (row && Math.abs(r.top - row.top) <= 8) { row.n += 1; row.h = Math.max(row.h, Math.round(r.height)); } else rows.push({ top: r.top, n: 1, h: Math.round(r.height) });
+  });
+  return { photos, rows: rows.map(({ n, h }) => ({ n, h })) };
+}
+/* eslint-enable no-undef */
+
+/**
+ * Per slot, pure: each schema section with a slot and `photos` (section-schema's measureSection) is held to the
+ * page's main [data-slot] section measured the same way. Fewer photos fails. Where the schema has a row of 2 or
+ * more units, the page's units per row must match row for row, and each row's height within 10% of the schema's.
+ * `measured` maps slot → measureSection's result (null when the page has no such slot).
+ */
+export function checkSections(schema, measured) {
+  const out = [];
+  (schema?.sections || []).filter((s) => s.slot && Number.isInteger(s.photos)).forEach((s) => {
+    const m = measured[s.slot];
+    if (!m) { out.push({ kind: 'warn', text: `"${s.slot}" is not on the page (no main [data-slot="${s.slot}"]) — verify manually` }); return; }
+    out.push({ kind: m.photos >= s.photos ? 'ok' : 'fail', text: `photos: "${s.slot}" renders ${m.photos} — the page has ${s.photos}${m.photos < s.photos ? ' (a band or background photo published as plain text is dropped: keep it in a block)' : ''}` });
+    const want = s.rows || [];
+    if (!want.some((r) => r.n >= 2)) return;
+    const per = (rows) => rows.map((r) => r.n).join(', ');
+    if (per(m.rows) !== per(want)) { out.push({ kind: 'fail', text: `rows: "${s.slot}" renders ${per(m.rows) || 'no units'} per row — the page has ${per(want)} (one block per row, each with that row's column widths)` }); return; }
+    want.forEach((r, i) => {
+      const got = m.rows[i].h;
+      const okH = Math.abs(got - r.h) <= r.h * 0.1;
+      out.push({ kind: okH ? 'ok' : 'fail', text: `card height: "${s.slot}" row ${i + 1} is ${got}px — the page's is ${r.h}px (within 10%)` });
     });
   });
   return out;
@@ -293,6 +353,17 @@ async function main() {
   // schema unit counts, matched to the page's block instances by slot through --join, else by ORDER (checkUnits)
   const bucket = { ok, warn: warns, fail: fails };
   checkUnits(schema, r.blocks.filter((b) => !CHROME.includes(b.name)), join).forEach((f) => bucket[f.kind].push(f.text));
+
+  // per slot at the schema's width: photos, and units per row with their height (checkSections)
+  const slots = (schema?.sections || []).filter((s) => s.slot && Number.isInteger(s.photos)).map((s) => s.slot);
+  if (slots.length) {
+    await page.setViewportSize({ width: schema.width || 1280, height: 900 });
+    await page.waitForTimeout(600);
+    const measured = {};
+    for (const sl of slots) measured[sl] = await page.evaluate(measureSection, `main [data-slot="${sl}"]`);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    checkSections(schema, measured).forEach((f) => bucket[f.kind].push(f.text));
+  }
 
   // full-bleed pass (inverse of #13): the declared full-bleed blocks' section
   // wrappers must span the viewport; a template-level max-width cap out-specifying
