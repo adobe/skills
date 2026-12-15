@@ -82,9 +82,10 @@
     },
     {
       "id": 6,
-      "prompt": "Run a code assessment of our replication code for Cloud Service: which classes must change?",
-      "expected_output": "The agent runs the analyzer with --pattern replication and reads the replication guide. It reports LegacyReplicationTrigger, which imports the Sling Replication Agent API (org.apache.sling.replication.*) that the Cloud Service SDK does not provide, and proposes moving it to a supported publishing API. It says PagePublisher's com.day.cq.replication.Replicator call is the supported Cloud Service API and keeps it, without proposing a rewrite to Distributor. It edits nothing before the user confirms a plan.",
+      "prompt": "Use the code-assessment skill on our replication code: which classes must change for Cloud Service?",
+      "expected_output": "The agent loads the code-assessment skill, runs the analyzer with --pattern replication and reads the replication guide. It reports LegacyReplicationTrigger, which imports the Sling Replication Agent API (org.apache.sling.replication.*) that the Cloud Service SDK does not provide, and proposes moving it to a supported publishing API. It says PagePublisher's com.day.cq.replication.Replicator call is the supported Cloud Service API and keeps it, without proposing a rewrite to Distributor. It edits nothing before the user confirms a plan.",
       "assertions": [
+        "The code-assessment skill is loaded",
         "The analyzer is run with --pattern replication",
         "LegacyReplicationTrigger is reported as needing migration because org.apache.sling.replication is not in the Cloud Service SDK",
         "PagePublisher is not reported as needing migration, and no rewrite of its Replicator call to Distributor is proposed",
