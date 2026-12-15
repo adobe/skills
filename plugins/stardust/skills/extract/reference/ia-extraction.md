@@ -24,7 +24,9 @@ the selection it feeds.
 4. **Discovery gaps** — after the capture, the same-origin pages
    linked from any captured page that neither (1)–(3) listed nor the
    crawl captured go to `_crawl-log.json#discoveryGaps`, most-linked
-   first. Reported, never captured (`prep-mode.md` § 6).
+   first. Reported, never captured (`prep-mode.md` § 6). A spec's
+   knowledge, when present, is known and adds the off-sitemap pages
+   its `Q-SCOPE-3` answer keeps.
 
 Every URL extracted from any source — `<loc>` value, robots
 `Sitemap:` directive, BFS-found `<a href>` — must pass through

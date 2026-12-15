@@ -226,6 +226,46 @@ await checkAsync('discoverPages: an incomplete sitemap is united with the entry 
   assert.equal(r.source, 'links'); assert.deepEqual(r.linkOnly, []);
   assert.deepEqual(r.urls, ['https://ex.test/', 'https://ex.test/about', 'https://ex.test/adopt', 'https://ex.test/logo.png'], 'the BFS fallback is unchanged');
 });
+check('specDiscovery: every url spec recorded is known; Q-SCOPE-3 picks the off-sitemap live pages that join — in scope all, out of scope / per page none, unanswered the ones with traffic', () => {
+  const rows = [
+    { url: 'https://ex.test/a', in_sitemap: 1, outcome: 'page' },
+    { url: 'https://ex.test/old', final_url: 'https://ex.test/new', in_sitemap: 1, outcome: 'redirect' },
+    { url: 'https://ex.test/adopt', in_sitemap: 0, outcome: 'page', pageviews_90d: 120 },
+    { url: 'https://ex.test/quiet', in_sitemap: 0, outcome: 'page', pageviews_90d: 0 },
+    { url: 'https://ex.test/gone', in_sitemap: 0, outcome: 'not-found' },
+    { id: 9 },
+  ];
+  const q = (option) => [{ id: 'Q-OTHER', answer: { option: 0 } }, { id: 'Q-SCOPE-3', answer: option === undefined ? null : { option } }];
+  const d = crawl.specDiscovery(rows, q());
+  assert.deepEqual(d.known, ['https://ex.test/a', 'https://ex.test/old', 'https://ex.test/new', 'https://ex.test/adopt', 'https://ex.test/quiet', 'https://ex.test/gone']);
+  assert.deepEqual([d.offSitemap, d.decision, d.include], [2, 'default: in scope with traffic', ['https://ex.test/adopt']]);
+  assert.deepEqual(crawl.specDiscovery(rows, q(0)).include, ['https://ex.test/adopt', 'https://ex.test/quiet']);
+  assert.deepEqual(crawl.specDiscovery(rows, q(1)).include, []);
+  assert.equal(crawl.specDiscovery(rows, q(2)).decision, 'per page');
+  assert.deepEqual(crawl.specDiscovery(rows, null).include, ['https://ex.test/adopt'], 'no question recorded: the default');
+});
+check('loadSpecKnowledge: null without urls.jsonl; reads the rows and open-questions.json (a bad line skipped, a missing questions file is none); --knowledge defaults to stardust/spec/knowledge', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crawl-spec-'));
+  try {
+    assert.equal(crawl.loadSpecKnowledge(dir), null);
+    writeFileSync(join(dir, 'urls.jsonl'), '{"url":"https://ex.test/adopt","in_sitemap":0,"outcome":"page","pageviews_90d":3}\nnot json\n');
+    assert.deepEqual(crawl.loadSpecKnowledge(dir).include, ['https://ex.test/adopt']);
+    writeFileSync(join(dir, 'open-questions.json'), JSON.stringify([{ id: 'Q-SCOPE-3', answer: { option: 1 } }]));
+    const k = crawl.loadSpecKnowledge(dir);
+    assert.deepEqual([k.dir, k.decision, k.include, k.known], [dir, 'out of scope', [], ['https://ex.test/adopt']]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  assert.equal(parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/']).knowledge, 'stardust/spec/knowledge');
+  assert.throws(() => parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/', '--knowledge']), /--knowledge needs a spec knowledge directory/);
+});
+await checkAsync('discoverPages with spec knowledge: the included off-sitemap pages follow the discovered list, everything spec recorded is known', async () => {
+  const origin = 'https://ex.test';
+  const stub = { evaluate: async (_fn, arg) => (arg === origin ? ['https://ex.test/about'] : ({ 'https://ex.test/sitemap.xml': '<urlset><url><loc>https://ex.test/a</loc></url></urlset>' })[arg] ?? '') };
+  const args = parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/', '--max', '0']);
+  args.spec = { dir: 'k', ...crawl.specDiscovery([{ url: 'https://ex.test/adopt', in_sitemap: 0, outcome: 'page', pageviews_90d: 5 }, { url: 'https://ex.test/quiet', in_sitemap: 0, outcome: 'page' }]) };
+  let r; await stderrOf(async () => { r = await crawl.discoverPages(args, stub); });
+  assert.deepEqual(r.urls, ['https://ex.test/', 'https://ex.test/a', 'https://ex.test/about', 'https://ex.test/adopt']);
+  assert.ok(r.known.includes('https://ex.test/quiet'), 'settled by spec: never a discovery gap');
+});
 check('discoveryGaps: pages linked from any captured page that discovery never listed nor the crawl captured — ordered by inbound pages; slash/query/hash/www folded; assets, other hosts, mailto: dropped; the ledger detail names the source', () => {
   const records = [
     { slug: 'index', url: 'https://ex.test/', links: ['/about', '/adopt/dogs', 'https://www.ex.test/adopt/cats/?p=2#x', 'mailto:a@ex.test', '/brochure.pdf', 'https://other.test/z', '/legal'] },
