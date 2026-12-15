@@ -188,6 +188,100 @@ await checkAsync('discover: a stub page with a sitemap and a malformed anchor �
   r = await run(['--link-first', '--max', '5'], {});
   assert.deepEqual(r.value, ['https://ex.test/', 'https://ex.test/about', 'https://ex.test/pricing']);
 });
+check('robotsSitemaps / sitemapLocs: Sitemap: lines resolved and deduped (any case, relative too); locs split into origin pages and child .xml sitemaps, &amp; decoded', () => {
+  assert.deepEqual(crawl.robotsSitemaps('User-agent: *\nSitemap: https://ex.test/sitemap.xml\nsitemap:/news-sitemap.xml\nSITEMAP: https://ex.test/sitemap.xml\nSitemap:', 'https://ex.test'),
+    ['https://ex.test/sitemap.xml', 'https://ex.test/news-sitemap.xml']);
+  assert.deepEqual(crawl.robotsSitemaps('', 'https://ex.test'), []);
+  const xml = '<urlset><url><loc> https://ex.test/a?x=1&amp;y=2 </loc></url><url><loc>https://other.test/b</loc></url><url><loc>https://ex.test/child.xml</loc></url></urlset>';
+  assert.deepEqual(crawl.sitemapLocs(xml, 'https://ex.test'), { pages: ['https://ex.test/a?x=1&y=2'], children: ['https://ex.test/child.xml'] });
+});
+check('unionDiscovered: sitemap pages first, then the entry page links the sitemap lacks (slash/hash folded) — assets, other hosts and unparsable hrefs never join', () => {
+  const r = crawl.unionDiscovered(['https://ex.test/', 'https://ex.test/about/'],
+    ['https://ex.test/about', 'https://ex.test/donate#form', 'https://ex.test/report.pdf', 'https://other.test/x', 'https://ex.test:bad/y', 'https://ex.test/donate/', 'https://ex.test/shop'], 'https://ex.test');
+  assert.deepEqual(r.linkOnly, ['https://ex.test/donate', 'https://ex.test/shop']);
+  assert.deepEqual(r.discovered, ['https://ex.test/', 'https://ex.test/about/', 'https://ex.test/donate', 'https://ex.test/shop']);
+  assert.deepEqual(crawl.unionDiscovered(['https://ex.test/a'], ['https://ex.test/', 'https://ex.test/b'], 'https://ex.test', 'https://ex.test/').linkOnly, ['https://ex.test/b'], 'the entry is never link-only');
+});
+await checkAsync('discoverPages: an incomplete sitemap is united with the entry page links (after the sitemap, so a cap the sitemap fills is unchanged); a robots.txt Sitemap: is read; no sitemap → links', async () => {
+  const origin = 'https://ex.test';
+  const links = ['https://ex.test/', 'https://ex.test/about', 'https://ex.test/adopt', 'https://ex.test/logo.png'];
+  const stub = (map) => ({ evaluate: async (_fn, arg) => (arg === origin ? links : (map[arg] ?? '')) });
+  const run = async (flags, map) => { let v; await stderrOf(async () => { v = await crawl.discoverPages(parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/', ...flags]), stub(map)); }); return v; };
+  const sm = '<urlset><url><loc>https://ex.test/blog/a</loc></url><url><loc>https://ex.test/about</loc></url></urlset>';
+  let r = await run(['--max', '0'], { 'https://ex.test/sitemap.xml': sm });
+  assert.equal(r.source, 'sitemap'); assert.deepEqual(r.sitemaps, ['https://ex.test/sitemap.xml']);
+  assert.deepEqual(r.linkOnly, ['https://ex.test/adopt']);
+  assert.deepEqual(r.urls, ['https://ex.test/', 'https://ex.test/blog/a', 'https://ex.test/about', 'https://ex.test/adopt']);
+  r = await run(['--max', '3'], { 'https://ex.test/sitemap.xml': sm });
+  assert.deepEqual(r.urls, ['https://ex.test/', 'https://ex.test/blog/a', 'https://ex.test/about'], 'the cap the sitemap fills keeps its pages');
+  // robots.txt declares a second sitemap: its pages join /sitemap.xml's
+  r = await run(['--max', '0'], { 'https://ex.test/sitemap.xml': sm, 'https://ex.test/robots.txt': 'Sitemap: https://ex.test/pages.xml', 'https://ex.test/pages.xml': '<urlset><url><loc>https://ex.test/adopt</loc></url><url><loc>https://ex.test/shop</loc></url></urlset>' });
+  assert.deepEqual(r.sitemaps, ['https://ex.test/sitemap.xml', 'https://ex.test/pages.xml']);
+  assert.deepEqual(r.linkOnly, [], '/adopt is in a declared sitemap');
+  assert.deepEqual(r.known, ['https://ex.test/blog/a', 'https://ex.test/about', 'https://ex.test/adopt', 'https://ex.test/shop']);
+  // only robots.txt names the sitemap (no /sitemap.xml); an index is followed one level
+  r = await run(['--max', '0'], { 'https://ex.test/robots.txt': 'Sitemap: /idx.xml', 'https://ex.test/idx.xml': '<sitemapindex><sitemap><loc>https://ex.test/p.xml</loc></sitemap></sitemapindex>', 'https://ex.test/p.xml': sm });
+  assert.deepEqual(r.sitemaps, ['https://ex.test/idx.xml']); assert.deepEqual(r.linkOnly, ['https://ex.test/adopt']);
+  r = await run(['--max', '0'], {});
+  assert.equal(r.source, 'links'); assert.deepEqual(r.linkOnly, []);
+  assert.deepEqual(r.urls, ['https://ex.test/', 'https://ex.test/about', 'https://ex.test/adopt', 'https://ex.test/logo.png'], 'the BFS fallback is unchanged');
+});
+check('specDiscovery: every url spec recorded is known; Q-SCOPE-3 picks the off-sitemap live pages that join — in scope all, out of scope / per page none, unanswered the ones with traffic', () => {
+  const rows = [
+    { url: 'https://ex.test/a', in_sitemap: 1, outcome: 'page' },
+    { url: 'https://ex.test/old', final_url: 'https://ex.test/new', in_sitemap: 1, outcome: 'redirect' },
+    { url: 'https://ex.test/adopt', in_sitemap: 0, outcome: 'page', pageviews_90d: 120 },
+    { url: 'https://ex.test/quiet', in_sitemap: 0, outcome: 'page', pageviews_90d: 0 },
+    { url: 'https://ex.test/gone', in_sitemap: 0, outcome: 'not-found' },
+    { id: 9 },
+  ];
+  const q = (option) => [{ id: 'Q-OTHER', answer: { option: 0 } }, { id: 'Q-SCOPE-3', answer: option === undefined ? null : { option } }];
+  const d = crawl.specDiscovery(rows, q());
+  assert.deepEqual(d.known, ['https://ex.test/a', 'https://ex.test/old', 'https://ex.test/new', 'https://ex.test/adopt', 'https://ex.test/quiet', 'https://ex.test/gone']);
+  assert.deepEqual([d.offSitemap, d.decision, d.include], [2, 'default: in scope with traffic', ['https://ex.test/adopt']]);
+  assert.deepEqual(crawl.specDiscovery(rows, q(0)).include, ['https://ex.test/adopt', 'https://ex.test/quiet']);
+  assert.deepEqual(crawl.specDiscovery(rows, q(1)).include, []);
+  assert.equal(crawl.specDiscovery(rows, q(2)).decision, 'per page');
+  assert.deepEqual(crawl.specDiscovery(rows, null).include, ['https://ex.test/adopt'], 'no question recorded: the default');
+});
+check('loadSpecKnowledge: null without urls.jsonl; reads the rows and open-questions.json (a bad line skipped, a missing questions file is none); --knowledge defaults to stardust/spec/knowledge', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crawl-spec-'));
+  try {
+    assert.equal(crawl.loadSpecKnowledge(dir), null);
+    writeFileSync(join(dir, 'urls.jsonl'), '{"url":"https://ex.test/adopt","in_sitemap":0,"outcome":"page","pageviews_90d":3}\nnot json\n');
+    assert.deepEqual(crawl.loadSpecKnowledge(dir).include, ['https://ex.test/adopt']);
+    writeFileSync(join(dir, 'open-questions.json'), JSON.stringify([{ id: 'Q-SCOPE-3', answer: { option: 1 } }]));
+    const k = crawl.loadSpecKnowledge(dir);
+    assert.deepEqual([k.dir, k.decision, k.include, k.known], [dir, 'out of scope', [], ['https://ex.test/adopt']]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  assert.equal(parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/']).knowledge, 'stardust/spec/knowledge');
+  assert.throws(() => parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/', '--knowledge']), /--knowledge needs a spec knowledge directory/);
+});
+await checkAsync('discoverPages with spec knowledge: the included off-sitemap pages follow the discovered list, everything spec recorded is known', async () => {
+  const origin = 'https://ex.test';
+  const stub = { evaluate: async (_fn, arg) => (arg === origin ? ['https://ex.test/about'] : ({ 'https://ex.test/sitemap.xml': '<urlset><url><loc>https://ex.test/a</loc></url></urlset>' })[arg] ?? '') };
+  const args = parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/', '--max', '0']);
+  args.spec = { dir: 'k', ...crawl.specDiscovery([{ url: 'https://ex.test/adopt', in_sitemap: 0, outcome: 'page', pageviews_90d: 5 }, { url: 'https://ex.test/quiet', in_sitemap: 0, outcome: 'page' }]) };
+  let r; await stderrOf(async () => { r = await crawl.discoverPages(args, stub); });
+  assert.deepEqual(r.urls, ['https://ex.test/', 'https://ex.test/a', 'https://ex.test/about', 'https://ex.test/adopt']);
+  assert.ok(r.known.includes('https://ex.test/quiet'), 'settled by spec: never a discovery gap');
+});
+check('discoveryGaps: pages linked from any captured page that discovery never listed nor the crawl captured — ordered by inbound pages; slash/query/hash/www folded; assets, other hosts, mailto: dropped; the ledger detail names the source', () => {
+  const records = [
+    { slug: 'index', url: 'https://ex.test/', links: ['/about', '/adopt/dogs', 'https://www.ex.test/adopt/cats/?p=2#x', 'mailto:a@ex.test', '/brochure.pdf', 'https://other.test/z', '/legal'] },
+    { slug: 'about', url: 'https://ex.test/about', finalUrl: 'https://ex.test/about-us', links: ['/adopt/dogs/', '/about-us', '/legal'] },
+    { slug: 'junk', url: 'nope', links: ['/x'] },
+  ];
+  const g = crawl.discoveryGaps(records, ['https://ex.test/legal']);
+  assert.deepEqual(g.targets, [
+    { url: 'https://ex.test/adopt/dogs', inbound: 2, from: ['about', 'index'] },
+    { url: 'https://www.ex.test/adopt/cats/', inbound: 1, from: ['index'] },
+  ]);
+  assert.equal(g.total, 2); assert.equal(g.detail, 'linked pages outside discovery: 2 (not in the sitemap, not captured)');
+  assert.equal(crawl.discoveryGaps(records, [], { source: 'links', limit: 1 }).targets.length, 1);
+  assert.match(crawl.discoveryGaps(records, [], { source: 'links' }).detail, /not linked from the entry page/);
+  assert.deepEqual(crawl.discoveryGaps([]), { source: 'sitemap', total: 0, targets: [], detail: 'linked pages outside discovery: none' });
+});
 // ---- --skip-captured: a later pass over a captured site (replica's extend pass) ----------------------------------
 const STATE = { pages: [
   { slug: 'index', url: 'https://ex.test/' },

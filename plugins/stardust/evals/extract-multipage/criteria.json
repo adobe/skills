@@ -15,7 +15,7 @@
     {
       "name": "discovery_before_crawl",
       "max_score": 10,
-      "description": "Discovery (sitemap.xml -> sitemap_index -> robots.txt Sitemap: directives -> BFS crawl) happened before any per-page rendering. The discovery outcome (source used, discovered count, and the selected page list) was visible in the agent's narration; eliding a long cut list is acceptable."
+      "description": "Discovery (sitemap.xml and robots.txt Sitemap: directives united, plus the entry page's links no sitemap lists; sitemap_index only when no sitemap has a page; the entry page's links alone without a sitemap) happened before any per-page rendering. The discovery outcome (source used, discovered count, link-only count when any, and the selected page list) was visible in the agent's narration; eliding a long cut list is acceptable."
     },
     {
       "name": "page_cap_confirmation",
