@@ -662,7 +662,7 @@ const stubPage = ({ responses = [{ status: 200, headers: HTML }], gotoError = nu
         if (name === 'wallProbeInPage') calls.reads += 1;
         const p = probes[Math.min(Math.max(calls.reads, 1), probes.length) - 1];
         if (p instanceof Error) throw p;
-        return name === 'wallProbeInPage' ? { title: p.title, h1: p.headings[0] || '', bytes: p.bytes, selfReload: !!p.selfReload, password: !!p.password } : p;
+        return name === 'wallProbeInPage' ? { title: p.title, h1: p.headings[0] || '', headings: p.headings.length, bytes: p.bytes, selfReload: !!p.selfReload, password: !!p.password } : p;
       }
       if (name === 'capture') return record(URL_);
       return undefined;
@@ -874,6 +874,7 @@ check('queueRedirectTarget: a new same-origin target is queued (tracking and fra
   const urls = [`${O}/`, `${O}/old-about`, `${O}/p?a=1&b=2`, `${O}/docs/`];
   const row = (target, extra = {}) => ({ url: `${O}/x`, kind: 'http', status: 301, chain: [], target, ...extra });
   assert.equal(crawl.queueRedirectTarget(row(`${O}/about?utm_source=x#team`), urls), `${O}/about`);
+  assert.equal(crawl.queueRedirectTarget(row(`${O}/about`), urls, null, { exact: true }), null, 'an exact page list (--pages, --pages-file) queues nothing: the extend roster is fixed before capture');
   for (const t of [`${O}/p?b=2&a=1`, 'https://example.com/docs', `${O}/?lang=en`, 'http://www.example.com/old-about/']) assert.equal(crawl.queueRedirectTarget(row(t), urls), null, t);
   const captured = { keys: new Set([crawl.captureKey(`${O}/about`)]), slugs: new Set(['about']) };
   assert.equal(crawl.queueRedirectTarget(row('https://example.com/about/'), urls, captured), null, 'captured by an earlier pass');
@@ -925,6 +926,51 @@ await checkAsync('capturePage: a redirect to a 404 → RedirectBroken with the c
     await assert.rejects(capturePage(small.context, URL_, 'soft', argsFor(out)), { errorClass: 'SoftNotFound', message: 'soft 404 (HTTP 200): a small page under the heading "Page not found"' });
     const vendor = stubPage({ probes: [{ title: 'Not found', text: 'Request unsuccessful. Not found.', bytes: 32, headings: ['Not found'], frames: [] }] });
     await assert.rejects(capturePage(vendor.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management interstitial served as HTTP 200: denial page — "Request unsuccessful"' });
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+check('entryRedirectRow: an entry that lands on another page is a redirect row (the requested url, the first hop\'s status, the chain); the same page on another scheme or www. is none', () => {
+  const docs = [{ url: 'http://example.com/', status: 301 }, { url: 'https://www.example.com/en/', status: 200 }];
+  assert.deepEqual(crawl.entryRedirectRow('http://example.com/', 'https://www.example.com/en/', docs), { url: 'http://example.com/', kind: 'http', status: 301, chain: docs, target: 'https://www.example.com/en/' });
+  assert.equal(crawl.entryRedirectRow('http://example.com/', 'https://www.example.com/', docs.slice(0, 1)), null, 'an origin redirect alone: discovery.originRedirect');
+  assert.equal(crawl.entryRedirectRow(`${O}/`, `${O}/en/`, [{ url: `${O}/`, status: 200 }]).kind, 'js', 'no 3xx: a client redirect');
+  assert.equal(crawl.entryRedirectRow(`${O}/`, 'https://shop.example.org/', [{ url: `${O}/`, status: 302 }]).external, true);
+});
+await checkAsync('capturePage: a small page whose one heading is a bare "404" or "This page does not exist" → SoftNotFound (the shared rule does not name them); a full page or one with several headings stays a page', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    for (const h of ['404', 'This page does not exist']) {
+      const p = stubPage({ probes: [{ title: h, text: `${h}. Nothing here.`, bytes: 30, headings: [h], frames: [] }] });
+      await assert.rejects(capturePage(p.context, URL_, 'soft', argsFor(out)), { errorClass: 'SoftNotFound', message: `soft 404 (HTTP 200): a small page under the heading "${h}"` });
+    }
+    const full = stubPage({ probes: [{ title: 'Our 404 recipes', text: 'x'.repeat(5000), bytes: 5000, headings: ['Our 404 recipes'], frames: [] }] });
+    assert.equal((await capturePage(full.context, URL_, 'full', argsFor(out))).title, 'Home');
+    const many = stubPage({ probes: [{ title: '404', text: '404 Popular', bytes: 12, headings: ['404', 'Popular'], frames: [] }] });
+    assert.equal((await capturePage(many.context, URL_, 'many', argsFor(out))).title, 'Home');
+    assert.deepEqual([crawl.smallNotFound({ h1: '404', headings: 1, bytes: 10 }), crawl.smallNotFound({ h1: '404', headings: 1, bytes: 3000 }), crawl.smallNotFound(null)], [true, false, false]);
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+await checkAsync('capturePage: the outcome is the captured document\'s. A meta refresh that fires during the scroll → a redirect row, never the target\'s content under the source\'s slug; a script redirect to a 500 → RedirectBroken with that status, never BotChallenge', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    // the page reports the source until the third scroll step, then the refresh target
+    const late = stubPage({ clientReason: 'metaTagRefresh' });
+    let steps = 0;
+    late.page.url = () => (steps >= 3 ? `${O}/about` : URL_);
+    const eva = late.page.evaluate;
+    late.page.evaluate = async (fn, arg) => { if (typeof fn === 'function' && fn.name === '' && typeof arg === 'number') steps += 1; return eva(fn, arg); };
+    const r = await capturePage(late.context, URL_, 'late', argsFor(out));
+    assert.deepEqual([r._redirect && r._redirect.kind, r._redirect && r._redirect.target, late.page.calls.evaluate.includes('capture'), late.page.calls.screenshots], ['meta', `${O}/about`, false, 0]);
+    // the first document answered 200; the script's document answered 500
+    const js = stubPage({ clientReason: 'scriptInitiated', finalUrl: `${O}/boom`, probes: [{ title: 'Internal Server Error', text: 'oops', bytes: 4, headings: ['Internal Server Error'], frames: [] }] });
+    let onResponse = null;
+    js.page.on = (ev, fn) => { if (ev === 'response') onResponse = fn; };
+    js.page.mainFrame = () => 'main';
+    const goto = js.page.goto;
+    js.page.goto = async (u) => { const res = await goto(u); onResponse({ url: () => `${O}/boom`, status: () => 500, request: () => ({ isNavigationRequest: () => true }), frame: () => 'main' }); return res; };
+    await assert.rejects(capturePage(js.context, `${O}/js500`, 'js500', argsFor(out)), (e) => {
+      assert.deepEqual([e.errorClass, e.message, e.finalUrl], ['RedirectBroken', `redirect target ${O}/boom answers HTTP 500`, `${O}/boom`]);
+      return true;
+    });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 await checkAsync('capturePage: a 500 is retried once after 2 s, then HTTPError, a 500 then a 200 is captured, a 503 with Retry-After is not retried', async () => {

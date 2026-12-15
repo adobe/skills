@@ -809,18 +809,17 @@ Capture the navigation response and apply these checks in order:
    `errorClass: "ContentTypeError"` and
    `message: "unexpected content-type: <type>"` (JSON, plain text or
    PDFs at HTML-looking URLs).
-3. **Outcome.** After the settle, compare `page.url()` with the
-   requested URL by `lib/same-page.mjs` `landedOn`. The names are
-   `spec-knowledge.mjs` `outcome`'s:
+3. **Outcome.** After the settle and before the capture, compare the
+   document's URL and status with the request (`landedOn`):
 
    | Outcome | Rule | Result |
    |---|---|---|
    | `page` | 2xx, the same page | the page record |
-   | `redirect` | HTTP 3xx, meta refresh or script, to another same-origin page | a `crawl.redirects[]` row `{ url, kind, status, chain, target }`, no record; the target is queued past `--max` |
+   | `redirect` | HTTP 3xx, meta refresh or script, to another same-origin page, the entry included | a `crawl.redirects[]` row `{ url, kind, status, chain, target }`, no record; discovery queues the target past `--max`, an exact list never |
    | `redirect-external` | the final URL on another origin | the same row, `external: true` |
-   | `redirect-broken` | the target fails or is a soft 404 | `RedirectBroken` |
+   | `redirect-broken` | the target, a script's too, fails or is a soft 404 | `RedirectBroken` |
    | `auth-wall` | a login path, or a password field outside the chrome | `AuthWall`, never on the entry page |
-   | `soft-404` | 200 under one not-found heading, or the not-found title and h1 of `/stardust-404-<hex>` | `SoftNotFound`, never `BotChallenge` |
+   | `soft-404` | 200, a small page under one not-found heading, or the not-found title and h1 of `/stardust-404-<hex>` | `SoftNotFound`, never `BotChallenge` |
    | `http-<status>` | step 1 | `HTTPError` |
 
 4. **Soft-404 / empty page.** After capture, if the rendered page

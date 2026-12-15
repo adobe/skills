@@ -11,24 +11,28 @@
  *   migration  every page whose delivered URL differs from its source path (`.html` dropped, segments sanitised)
  *   legacy     a redirect the source serves today, when its target is a page of the knowledge: the source path → that
  *              page's delivered URL (one hop on EDS instead of two)
- *   crawl      a 301 or 308 the crawl followed (stardust/state.json site.redirects and every run's crawl.redirects in
- *              stardust/current/_crawl-log.json, one row per source), when its target is a page (of the knowledge, else a state.json
- *              pages[] row): the source path → that page's delivered URL. A source the knowledge already has is kept.
- * A crawled 302, 303, 307, meta refresh or script redirect is often temporary (a campaign), and a source with a query
- * would redirect the page at its path: neither is written, both are listed on stdout under "needs a decision", for
- * rollout's report. Without spec knowledge the crawl's rows are seeded alone.
+ *   crawl      a redirect the crawl followed (stardust/state.json site.redirects and every run's crawl.redirects in
+ *              stardust/current/_crawl-log.json, one row per source) whose every hop is a 301 or 308, when its target is
+ *              a page (of the knowledge, else a state.json pages[] row): the source path → the URL that page is served at
+ *              (its coverage row's, else the knowledge's, else migrate's rule: a folder index keeps its `/`). A source the
+ *              knowledge already has is kept.
+ * A chain with a 302, 303 or 307 hop, a meta refresh or a script redirect is often temporary (a campaign), and a source
+ * with a query would redirect the page at its path: neither is written, both are listed on stdout under "needs a
+ * decision" (the source with its query, and why), for rollout's report. Without spec knowledge the crawl's rows are
+ * seeded alone.
  * Skipped and counted: external targets, targets that are not pages of the knowledge, loops. Rows already in the file
  * win (the path-safety gate's and the owner's decisions); comments and order are kept; new rows are appended under
  * one comment line. A source EDS never matches against the redirects sheet (a `:`, `%` or other character outside
  * `A-Za-z0-9._~/-`: the request 404s first, measured on a live site) goes to <out dir>/redirects-cdn.tsv instead:
  * a CDN rule's job. With rollout's coverage (default path, when present) a row is written only when its destination
- * is a delivered page — a redirect into a page of a later wave would 404; re-run the seed after each wave.
+ * is a delivered page (status deployed or verified) — a redirect into a page of a later wave would 404; re-run the seed
+ * after each wave.
  * Exit 1 when there is nothing to seed from: no knowledge, no state.json site.redirects and no crawl log.
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { deliveredUrl, pathKey } from './lib.mjs'; // the delivered URL and the lookup key (lib/paths.mjs)
+import { deliveredUrl, pathKey, publicUrl, servedPath } from './lib.mjs'; // the path rules (lib/paths.mjs)
 
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
@@ -50,13 +54,27 @@ export function crawlRedirects(state, log) {
   return [...bySource.values()];
 }
 
+/** Why a crawled redirect is not written but listed for a person, or null when it can be written. Pure. */
+export function decisionWhy(r) {
+  if (/\?./.test(String(r.url))) return 'source has a query';
+  if (r.kind !== 'http') return `${r.kind} redirect`;
+  const hops = Array.isArray(r.chain) && r.chain.length > 1 ? r.chain.slice(0, -1).map((h) => h.status) : [r.status];
+  const temporary = hops.find((s) => ![301, 308].includes(s));
+  return temporary === undefined ? null : `${hops.join(' → ')}: a ${temporary ?? 'unknown'} hop`;
+}
+/**
+ * The URL a page at `path` is served at when nothing delivered names it, by migrate's rule (migrate.mjs outputPathFor):
+ * an extensionless path or one ending in `/` is a folder index and keeps its `/`; a `.html` / `.htm` page does not. Pure.
+ */
+export const servedUrlOf = (path, deliveredUrlFn = deliveredUrl) => servedPath(deliveredUrlFn(path), { folderIndex: !/\.html?$/i.test(String(path).split(/[?#]/)[0]) });
 /**
  * New [source, destination] rows from knowledge redirects and urls, then the crawl's redirects (`crawl`, with `pages` =
- * the lookup keys of state.json's pages, null = not checked), minus sources already present (by lookup key). Returns
- * { rows, cdn, counts, decisions }: `cdn` holds the rows whose source the sheet cannot match, `decisions` the crawl's
- * temporary and client redirects nobody wrote. Pure given the path functions.
+ * the lookup keys of state.json's pages, null = not checked; `served` = delivered key → the URL coverage serves it at),
+ * minus sources already present (by lookup key). Returns { rows, cdn, counts, decisions }: `cdn` holds the rows whose
+ * source the sheet cannot match, `decisions` the crawl's redirects nobody wrote, each with its `why`. Pure given the
+ * path functions.
  */
-export function seedRows(redirects, urls, existingSources, { pathKey, deliveredUrl, crawl = [], pages = null }, delivered = null) {
+export function seedRows(redirects, urls, existingSources, { pathKey, deliveredUrl, crawl = [], pages = null, served = null }, delivered = null) {
   const have = new Set([...existingSources].map(pathKey));
   const pageAt = new Map();
   for (const u of urls) if (u.outcome === 'page' && u.eds_path) { pageAt.set(u.url, u.eds_path); if (u.final_url) pageAt.set(u.final_url, u.eds_path); }
@@ -84,11 +102,12 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     const src = pathOf(r.url);
     if (have.has(pathKey(src)) || seen.has(pathKey(src))) counts.present += 1;
     else if (r.external) counts.external += 1;
-    // a source with a query: the row would redirect the page at its path, so a person decides (a CDN rule, or none)
-    else if (r.kind !== 'http' || ![301, 308].includes(r.status) || /\?./.test(String(r.url))) { decisions.push(r); counts.decision += 1; }
+    // a query (the row would redirect the page at its path), a temporary hop or a client redirect: a person decides
+    else if (decisionWhy(r)) { decisions.push({ ...r, why: decisionWhy(r) }); counts.decision += 1; }
+    else if (served && served.has(pathKey(deliveredUrl(pathOf(r.target))))) add(src, served.get(pathKey(deliveredUrl(pathOf(r.target)))), 'crawl');
     else if (pageAt.has(r.target)) add(src, pageAt.get(r.target), 'crawl');
     else if (pages && !pages.has(pathKey(pathOf(r.target)))) counts['not-a-page'] += 1;
-    else add(src, deliveredUrl(pathOf(r.target)), 'crawl');
+    else add(src, servedUrlOf(pathOf(r.target), deliveredUrl), 'crawl');
   }
   return { rows, cdn, counts, decisions };
 }
@@ -107,14 +126,17 @@ async function main() {
   const existing = existsSync(out) ? readFileSync(out, 'utf8') : '';
   const sources = existing.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\t+|\s{2,}/)[0]);
   const coverage = arg('coverage', join('stardust', 'rollout', 'coverage', 'pages.json'));
-  // a delivered page by its delivered path, and by the knowledge row of its source URL (rollout records it)
-  let delivered = null;
+  // a delivered page (deployed or verified) by its delivered path, and by the knowledge row of its source URL (rollout
+  // records it); `served` = the URL each is served at (rollout lib publicUrl: a folder index keeps its `/`)
+  let delivered = null; let served = null;
   if (existsSync(coverage)) {
-    const covered = JSON.parse(readFileSync(coverage, 'utf8')).pages; const sources = new Set(covered.map((pg) => pg.source && pg.source.sourceUrl).filter(Boolean));
+    const covered = JSON.parse(readFileSync(coverage, 'utf8')).pages.filter((pg) => pg.delivery && ['deployed', 'verified'].includes(pg.delivery.status));
+    const sources = new Set(covered.map((pg) => pg.source && pg.source.sourceUrl).filter(Boolean));
     delivered = new Set(covered.map((pg) => pathKey(pg.path || `/${pg.slug}`)));
+    served = new Map(covered.map((pg) => [pathKey(pg.path || `/${pg.slug}`), publicUrl(pg)]));
     jl('urls.jsonl').forEach((u) => { if (u.eds_path && (sources.has(u.url) || sources.has(u.final_url))) delivered.add(pathKey(u.eds_path)); });
   }
-  const { rows, cdn, counts, decisions } = seedRows(jl('redirects.jsonl'), jl('urls.jsonl'), sources, { pathKey, deliveredUrl, crawl, pages }, delivered);
+  const { rows, cdn, counts, decisions } = seedRows(jl('redirects.jsonl'), jl('urls.jsonl'), sources, { pathKey, deliveredUrl, crawl, pages, served }, delivered);
   const cdnOut = join(dirname(out), 'redirects-cdn.tsv');
   const fromCrawl = [Array.isArray(state?.site?.redirects) && state.site.redirects.length && `${stateFile} site.redirects`, crawlLog && `${logFile} crawl.redirects`].filter(Boolean);
   const from = [knowledge && `${dir}/redirects.jsonl`, ...(crawl.length ? fromCrawl : [])].filter(Boolean).join(' and ') || 'nothing';
@@ -127,8 +149,8 @@ async function main() {
   if (cdn.length && !argv.includes('--dry-run')) writeFileSync(cdnOut, `# sources the EDS redirects sheet never matches (they 404 first): configure them at the CDN\n${cdn.map(([s, d]) => `${s}\t${d}`).join('\n')}\n`);
   console.log(`seed-redirects: ${summary}${argv.includes('--dry-run') ? ' [dry run]' : ` → ${out}`}`);
   if (decisions.length) {
-    console.log(`needs a decision: ${decisions.length} temporary or client redirect(s) the crawl followed, not written (a permanent move? add the row to ${out}):`);
-    for (const r of decisions) console.log(`  ${pathOf(r.url)}\t${r.target}\t${r.kind}${r.status ? ` ${r.status}` : ''}`);
+    console.log(`needs a decision: ${decisions.length} redirect(s) the crawl followed, not written. A permanent move of that exact source? Add the row to ${out}; a source with a query needs a CDN rule, never a row for its path:`);
+    for (const r of decisions) { const u = new URL(r.url); console.log(`  ${u.pathname}${u.search}\t${r.target}\t${r.why}`); }
   }
 }
 
