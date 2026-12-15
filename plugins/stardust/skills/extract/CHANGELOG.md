@@ -1,3 +1,10 @@
+## [1.5.1](https://github.com/adobe/skills/compare/extract-v1.5.0...extract-v1.5.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** extract no longer turns a sitemap <loc> whose path is a whole URL into a page ([#976](https://github.com/adobe/skills/issues/976)) ([9b71314](https://github.com/adobe/skills/commit/9b713149640a578fc7dcfcdd93fafe3e1dea58a9)), closes [#969](https://github.com/adobe/skills/issues/969)
+
 # [1.5.0](https://github.com/adobe/skills/compare/extract-v1.4.2...extract-v1.5.0) (2026-12-15)
 
 
