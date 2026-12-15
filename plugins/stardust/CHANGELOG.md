@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.57.2](https://github.com/adobe/skills/compare/plugin/stardust/v0.57.1...plugin/stardust/v0.57.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** extract stops with exit 3 when no page of a --pages list is live ([#977](https://github.com/adobe/skills/issues/977)) ([39c2164](https://github.com/adobe/skills/commit/39c21648493f677c2e385e6487165daaf674b978))
+
 ## [0.57.1](https://github.com/adobe/skills/compare/plugin/stardust/v0.57.0...plugin/stardust/v0.57.1) (2026-12-15)
 
 
