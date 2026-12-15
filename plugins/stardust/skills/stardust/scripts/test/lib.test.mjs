@@ -7,6 +7,7 @@
 // resolve.mjs names the copy that fixes a missing sibling; da-token.mjs picks one token source and names it in every error;
 // contracts.mjs re-exports every lib export (no name lost to a clash).
 // same-page.mjs folds what is the same page, and accepts a server-added query on a landing only.
+// sitemap.mjs reads robots.txt Sitemap: lines and <loc>s the way each former copy did, and NOT_PAGE is their union.
 // The cross-implementation pins live in contracts-characterize.test.mjs; the project-copy layout in layout.test.mjs. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,6 +24,7 @@ import * as sizing from '../lib/sizing.mjs';
 import * as tokens from '../lib/tokens.mjs';
 import * as designFiles from '../lib/design-files.mjs';
 import * as samePage from '../lib/same-page.mjs';
+import * as sitemap from '../lib/sitemap.mjs';
 import * as contracts from '../contracts.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -32,7 +34,7 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 
 check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs and design-files.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'same-page.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
+  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'same-page.mjs', 'sitemap.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);
@@ -200,6 +202,28 @@ check('sizing: mergeSizing replaces the measured keys, keeps target and unknown 
   assert.throws(() => sizing.mergeSizing('[]', agg, {}), /not a JSON object/);
 });
 
+// ---- sitemap.mjs -----------------------------------------------------------------------------------------------------
+check('sitemap: robotsSitemaps resolves (relative too), dedupes and keeps file order, any case; an empty or missing file is none', () => {
+  assert.deepEqual(sitemap.robotsSitemaps('User-agent: *\nSitemap: https://ex.test/sitemap.xml\nsitemap:/news.xml\nSITEMAP: https://ex.test/sitemap.xml\nSitemap:', 'https://ex.test'),
+    ['https://ex.test/sitemap.xml', 'https://ex.test/news.xml']);
+  assert.deepEqual(sitemap.robotsSitemaps(undefined, 'https://ex.test'), []);
+});
+check('sitemap: sitemapLocs / parseSitemap / sitemapPages read every former copy\'s input the same way — trimmed, any tag case, &amp; decoded; index detected; pages kept to the origin, child .xml split out', () => {
+  const xml = '<urlset><url><loc> https://ex.test/a?x=1&amp;y=2 </loc><lastmod>2024-01-02</lastmod></url><url><LOC>https://ex.test/b</LOC></url><url><loc>https://other.test/c</loc></url><url><loc>https://ex.test/child.xml</loc></url><xhtml:link hreflang="de"/></urlset>';
+  assert.deepEqual(sitemap.sitemapLocs(xml), { isIndex: false, locs: ['https://ex.test/a?x=1&y=2', 'https://ex.test/b', 'https://other.test/c', 'https://ex.test/child.xml'] });
+  assert.deepEqual(sitemap.parseSitemap(xml), { isIndex: false, locs: sitemap.sitemapLocs(xml).locs, hreflang: 1, lastmod: ['2024'] });
+  assert.deepEqual(sitemap.sitemapPages(xml, 'https://ex.test'), { pages: ['https://ex.test/a?x=1&y=2', 'https://ex.test/b'], children: ['https://ex.test/child.xml'] });
+  assert.equal(sitemap.sitemapLocs('<sitemapindex><sitemap><loc>https://ex.test/p.xml</loc></sitemap></sitemapindex>').isIndex, true);
+  assert.deepEqual(sitemap.parseSitemap(''), { isIndex: false, locs: [], hreflang: 0, lastmod: [] });
+});
+check('sitemap: NOT_PAGE is the union of the three former lists — every file one of them dropped, DAM paths, a query or fragment after the extension; a page path stays a page', () => {
+  for (const u of ['/a.pdf', '/a.docx', '/a.XLSX', '/a.pptx', '/a.zip', '/a.gz', '/i.jpg', '/i.jpeg', '/i.PNG', '/i.gif', '/i.svg', '/i.webp', '/i.avif', '/favicon.ico', '/v.mp4', '/a.mp3', '/v.webm', '/v.mov',
+    '/s.css', '/s.js', '/s.mjs', '/d.json', '/sitemap.xml', '/robots.txt', '/site.webmanifest', '/f.woff', '/f.woff2', '/f.ttf', '/f.otf', '/f.eot', '/content/dam/site/hero', 'https://ex.test/r.pdf?dl=1', '/r.pdf#page=2']) {
+    assert.ok(sitemap.NOT_PAGE.test(u), u);
+  }
+  for (const u of ['/', '/about', '/about/', '/en/news.html', '/docs/index.htm', '/p?id=2', '/jsonl-guide', '/pdf-forms', 'https://ex.test/content/site/en']) assert.ok(!sitemap.NOT_PAGE.test(u), u);
+});
+
 // ---- same-page.mjs ---------------------------------------------------------------------------------------------------
 check('same-page: www, scheme, host case, trailing slash, fragment, query order and tracking parameters are the same page', () => {
   const base = 'https://example.com/a/b?x=1&y=2';
@@ -224,10 +248,10 @@ check('same-page: another path, host or query value is another page; an added qu
 
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {
-  const all = [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage].flatMap((m) => Object.keys(m));
+  const all = [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage, sitemap].flatMap((m) => Object.keys(m));
   assert.equal(new Set(all).size, all.length, 'two lib files export the same name');
   assert.deepEqual(Object.keys(contracts).sort(), [...all].sort());
-  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
+  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage, sitemap]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
 });
 
 console.log(`\n${failed ? `${failed} check(s) failed` : 'all checks passed'}`);

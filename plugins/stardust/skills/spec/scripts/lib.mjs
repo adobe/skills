@@ -22,6 +22,8 @@ const { CHROME_IDS } = C;
 /** The kinds a component maps to that need code (lib/kinds.mjs CODED); a sibling skill's script module in either layout
  *  (lib/resolve.mjs loadSibling); the dynamics vocabulary and class labels, the delivered URL and the redirect key spec-knowledge applies. */
 export const { CODED, loadSibling, CLASS_NAMES, TAXONOMY, deliveredUrl, redirectKey } = C;
+/** How robots.txt and sitemaps are read, and which link is a file, not a page (lib/sitemap.mjs). */
+export const { robotsSitemaps, parseSitemap, NOT_PAGE } = C;
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 

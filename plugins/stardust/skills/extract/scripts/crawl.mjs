@@ -454,6 +454,10 @@ const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'
 const SAME_PAGE = BROWSER && new URL('lib/same-page.mjs', BROWSER);
 if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
 const { landedOn, TRACKING } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
+// How sitemaps and robots.txt are read, and which link is not a page: lib/sitemap.mjs, loaded the same way.
+const SITEMAP = BROWSER && new URL('lib/sitemap.mjs', BROWSER);
+if (SITEMAP && !existsSync(SITEMAP)) { console.error(`crawl: ${fileURLToPath(SITEMAP)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+const { robotsSitemaps, sitemapPages, NOT_PAGE } = SITEMAP ? await import(SITEMAP.href) : {};
 let liveSessionModule;
 async function liveSession() {
   if (liveSessionModule === undefined) {
@@ -718,7 +722,6 @@ function dedupeKey(href) {
 // (no record with that url or finalUrl) are the gaps. Two recorded hands-off runs captured a locale
 // root while its 15-page subtree, linked from that very page, never entered the inventory.
 const LOCALE_SEG = /^[a-z]{2,3}(?:[-_][a-z]{2,4})?$/i;
-const ASSET_EXT = /\.(?:css|js|mjs|json|xml|txt|pdf|zip|gz|ico|png|jpe?g|gif|svg|webp|avif|mp[34]|webm|woff2?|ttf|otf|eot)$/i;
 export function localeRootPath(href) {
   let u;
   try { u = new URL(href); } catch { return null; }
@@ -755,7 +758,7 @@ export function captureGaps(records, alsoCaptured = []) {
       try { u = new URL(raw, r.url); } catch { continue; }
       if (!/^https?:$/.test(u.protocol) || hostKey(u) !== hostKey(base)) continue;
       const p = pathKey(u);
-      if (!p.startsWith(`${root}/`) || ASSET_EXT.test(p)) continue;
+      if (!p.startsWith(`${root}/`) || NOT_PAGE.test(p)) continue;
       targets.add(p);
     }
     const uncaptured = [...targets].filter((p) => !captured.has(`${hostKey(base)}${p}`)).sort();
@@ -768,38 +771,24 @@ export function captureGaps(records, alsoCaptured = []) {
   return { roots, detail };
 }
 
-// ---- discovery sources and discovery gaps (pure, exported for tests) ----
-/** The `Sitemap:` urls robots.txt declares, resolved against the origin, in file order, deduped. Pure. */
-export function robotsSitemaps(txt, origin) {
-  const out = [];
-  for (const m of String(txt || '').matchAll(/^\s*sitemap\s*:\s*(\S+)/gim)) {
-    try { const u = new URL(m[1], origin).href; if (!out.includes(u)) out.push(u); } catch { /* unparsable line */ }
-  }
-  return out;
-}
-/** The <loc> values of a sitemap document, split into pages and child sitemaps (.xml); pages kept to the origin. Pure. */
-export function sitemapLocs(xml, origin) {
-  const locs = [...String(xml || '').matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((m) => m[1].replace(/&amp;/g, '&'));
-  const isXml = (u) => /\.xml(?:[?#]|$)/i.test(u);
-  return { pages: locs.filter((u) => !isXml(u) && u.startsWith(origin)), children: locs.filter(isXml) };
-}
+// ---- discovery sources and discovery gaps (pure, exported for tests; sitemap parsing is lib/sitemap.mjs) ----
 /**
  * The discovered list when a sitemap answered: its pages in sitemap order, then the entry page's same-origin page
  * links the sitemap does not list (`linkOnly`, in document order) — a valid but incomplete sitemap no longer hides the
  * pages the site's own navigation links to. Assets, other hosts and unparsable hrefs never join. Pure.
  */
-export function unionDiscovered(sitemapPages, linked, origin, entry = null) {
+export function unionDiscovered(fromSitemap, linked, origin, entry = null) {
   // the entry is queued anyway: never a link-only page
-  const seen = new Set([...sitemapPages, ...(entry ? [entry] : [])].flatMap((u) => { try { return [dedupeKey(normalizeUrl(u, origin))]; } catch { return []; } }));
+  const seen = new Set([...fromSitemap, ...(entry ? [entry] : [])].flatMap((u) => { try { return [dedupeKey(normalizeUrl(u, origin))]; } catch { return []; } }));
   const linkOnly = [];
   for (const h of linked) {
     let u;
     try { u = new URL(normalizeUrl(h, origin)); } catch { continue; }
-    if (u.origin !== origin || ASSET_EXT.test(u.pathname)) continue;
+    if (u.origin !== origin || NOT_PAGE.test(u.pathname)) continue;
     const k = dedupeKey(u.href);
     if (!seen.has(k)) { seen.add(k); linkOnly.push(u.href); }
   }
-  return { discovered: [...sitemapPages, ...linkOnly], linkOnly };
+  return { discovered: [...fromSitemap, ...linkOnly], linkOnly };
 }
 /**
  * What a spec already settled (stardust:spec knowledge: urls.jsonl rows, open-questions.json): every url it recorded
@@ -834,7 +823,7 @@ export function discoveryGaps(records, known = [], { source = 'sitemap', limit =
     for (const raw of linkList(r.links)) {
       let u;
       try { u = new URL(raw, base); } catch { continue; }
-      if (!/^https?:$/.test(u.protocol) || hostKey(u) !== hostKey(base) || ASSET_EXT.test(u.pathname)) continue;
+      if (!/^https?:$/.test(u.protocol) || hostKey(u) !== hostKey(base) || NOT_PAGE.test(u.pathname)) continue;
       const k = key(u);
       if (listed.has(k)) continue;
       const g = gaps.get(k) || { url: `${u.origin}${u.pathname}`, from: new Set() };
@@ -864,7 +853,7 @@ export function selectPages({ entry, origin, linked, discovered, max, linkFirst,
   const parse = (list) => list.flatMap((h) => {
     try { return [normalizeUrl(h, origin)]; } catch { skipped.push(h); return []; }
   });
-  const page = (u) => { const url = new URL(u); return url.origin === origin && !ASSET_EXT.test(url.pathname); };
+  const page = (u) => { const url = new URL(u); return url.origin === origin && !NOT_PAGE.test(url.pathname); };
   // the same-origin page check runs before the cap with --link-first and in strict mode (--skip-captured: an asset
   // or another host never takes a slot of a later pass); a plain capped crawl keeps the discovered list as it is
   const listed = linkFirst ? [...parse(linked), ...parse(discovered)] : parse(discovered);
@@ -925,11 +914,11 @@ export async function discoverPages(args, page) {
   // A sitemap's pages; an INDEX's <loc>s are child-sitemap .xml URLs, not pages — recurse one level (capped) instead
   // of queueing them as pages, where every capture would throw ContentTypeError and discovery would silently collapse
   // to the entry page.
-  const sitemapPages = async (u) => {
-    const { pages, children } = sitemapLocs(await fetchText(u), args.origin);
+  const readSitemap = async (u) => {
+    const { pages, children } = sitemapPages(await fetchText(u), args.origin);
     if (pages.length || !children.length) return pages;
     const nested = [];
-    for (const child of children.slice(0, 8)) nested.push(...sitemapLocs(await fetchText(child), args.origin).pages);
+    for (const child of children.slice(0, 8)) nested.push(...sitemapPages(await fetchText(child), args.origin).pages);
     return nested;
   };
   // /sitemap.xml, then every other sitemap robots.txt declares (capped), their pages united; /sitemap_index.xml only
@@ -940,7 +929,7 @@ export async function discoverPages(args, page) {
   const sitemaps = []; let pages = [];
   for (const u of [...candidates, new URL('/sitemap_index.xml', args.origin).href]) {
     if (sitemaps.length && !candidates.includes(u)) break;
-    const found = await sitemapPages(u);
+    const found = await readSitemap(u);
     if (found.length) { sitemaps.push(u); pages = pages.concat(found); }
   }
   // a spec's settled off-sitemap pages follow the discovered list; everything it recorded is known (never a gap)

@@ -31,7 +31,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJSON, writeJSON, publicUrl, sitemapKey as normPath } from './lib.mjs'; // normPath: the served-vs-expected comparison key
+import { readJSON, writeJSON, publicUrl, sitemapKey as normPath, sitemapLocs } from './lib.mjs'; // normPath: the served-vs-expected comparison key
 import { writeFileSync, mkdirSync } from 'node:fs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -90,7 +90,7 @@ console.log(`fragments     ${fragments.length}: ${fragments.map((f) => `${f.id}$
 if (fragments.some((f) => !f.canonSource)) console.log('  ⚠ some chrome has no canon/*.html source — deploy must lift it from a delivered page.');
 
 // --- Served sitemap verification (network only with --verify-origin) -----------
-const locsOf = (xml) => [...String(xml).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1]);
+const locsOf = (xml) => sitemapLocs(xml).locs;
 async function getText(url) {
   const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(20000) });
   const body = await res.text();

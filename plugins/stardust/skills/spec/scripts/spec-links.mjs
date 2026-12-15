@@ -11,12 +11,11 @@
  * --urls <work>/links/pages.txt --out <work>/links/pages.jsonl to fetch the discovered pages).
  */
 import { existsSync } from 'node:fs';
-import { appendJSONL, arg, blockedBy, helpAndExit, loadConfig, log, pool, readJSONL, writeText } from './lib.mjs';
+import { appendJSONL, arg, blockedBy, helpAndExit, loadConfig, log, pool, readJSONL, writeText, NOT_PAGE } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
 const UA = 'Mozilla/5.0 (Macintosh) stardust-spec/1.0';
-const ASSET = /\/content\/dam\/|\.(pdf|docx?|xlsx?|pptx?|zip|jpe?g|png|gif|webp|svg|mp4|mov)(\?|$)/i;
 
 /** Split discovered same-origin links into pages and assets, skipping known pages. Pure. */
 export function splitLinks(linkRows, origin, known) {
@@ -25,7 +24,7 @@ export function splitLinks(linkRows, origin, known) {
     for (const u of Object.keys(r.links || {})) {
       let x; try { x = new URL(u); } catch { continue; }
       if (x.origin !== origin || known.has(u)) continue;
-      (ASSET.test(x.pathname) ? assets : pages).add(u);
+      (NOT_PAGE.test(x.pathname) ? assets : pages).add(u);
     }
   }
   return { pages: [...pages].sort(), assets: [...assets].sort() };

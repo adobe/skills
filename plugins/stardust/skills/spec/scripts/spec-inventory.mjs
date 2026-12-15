@@ -16,17 +16,15 @@
  * live-session.mjs): ask the user, then re-run with --headed (live-session's stealth real-Chrome tier) or --archive
  * <date> (Internet Archive captures since <date>), the same choice S2 then makes.
  */
-import { arg, flag, helpAndExit, loadBrowser, loadConfig, log, writeJSON, writeText, pool } from './lib.mjs';
+import { arg, flag, helpAndExit, loadBrowser, loadConfig, log, writeJSON, writeText, pool, robotsSitemaps, parseSitemap, NOT_PAGE } from './lib.mjs';
+
+// sitemap reading and the not-a-page list are lib/sitemap.mjs; re-exported for this script's tests
+export { parseSitemap, NOT_PAGE };
 
 helpAndExit(import.meta.url);
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36 stardust-spec/1.0';
 
-/** <loc> values and whether the document is a sitemap index. Pure. */
-export function parseSitemap(xml) {
-  const locs = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map((m) => m[1].replace(/&amp;/g, '&'));
-  return { isIndex: /<sitemapindex/i.test(xml), locs, hreflang: (xml.match(/hreflang=/g) || []).length, lastmod: [...xml.matchAll(/<lastmod>(\d{4})/g)].map((m) => m[1]) };
-}
 /** First two path segments, e.g. /de/de or /en/home. Pure. */
 export const rootOf = (u) => { try { return `/${new URL(u).pathname.split('/').filter(Boolean).slice(0, 2).join('/')}`; } catch { return '/'; } };
 
@@ -70,9 +68,6 @@ export function sampleBySection(urls, max, scopePath) {
 
 const inScopeOf = (cfg) => (l) => { try { const x = new URL(l); return `${x.origin}` === cfg.origin && (x.pathname === cfg.scopePath || x.pathname.startsWith(`${cfg.scopePath.replace(/\/$/, '')}/`) || x.pathname.startsWith(cfg.scopePath)); } catch { return false; } };
 
-/** Links that are files, not pages: the crawl reads every href, so <link> icons, fonts and manifests reach it too. */
-export const NOT_PAGE = /\.(pdf|jpe?g|png|gif|svg|webp|avif|ico|zip|docx?|xlsx?|pptx?|mp4|webm|mov|mp3|css|js|xml|json|txt|webmanifest|woff2?|ttf|otf|eot)(\?|$)/i;
-
 /** Breadth-first same-origin crawl from the scope root, for sites without a usable sitemap. */
 async function crawl(cfg, max) {
   const ok = inScopeOf(cfg); const seen = new Set([`${cfg.origin}${cfg.scopePath}`]); let frontier = [...seen];
@@ -93,7 +88,7 @@ async function main() {
   if (finalOrigin && finalOrigin !== cfg.origin) { console.error(`origin ${cfg.origin} redirects to ${finalOrigin}: set "origin": "${finalOrigin}" in spec.config.json`); process.exit(1); }
   const robots = await get(`${cfg.origin}/robots.txt`);
   writeText(cfg.w('inventory', 'robots.txt'), robots || '# none');
-  let roots = cfg.sitemaps || [...robots.matchAll(/^\s*sitemap:\s*(\S+)/gim)].map((m) => m[1]);
+  let roots = cfg.sitemaps || robotsSitemaps(robots, cfg.origin);
   if (!roots.length) roots = [`${cfg.origin}/sitemap.xml`];
   const seen = new Set(); const docs = {}; let queue = [...roots];
   while (queue.length) {

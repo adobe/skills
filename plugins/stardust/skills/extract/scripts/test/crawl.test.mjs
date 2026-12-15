@@ -188,13 +188,6 @@ await checkAsync('discover: a stub page with a sitemap and a malformed anchor â€
   r = await run(['--link-first', '--max', '5'], {});
   assert.deepEqual(r.value, ['https://ex.test/', 'https://ex.test/about', 'https://ex.test/pricing']);
 });
-check('robotsSitemaps / sitemapLocs: Sitemap: lines resolved and deduped (any case, relative too); locs split into origin pages and child .xml sitemaps, &amp; decoded', () => {
-  assert.deepEqual(crawl.robotsSitemaps('User-agent: *\nSitemap: https://ex.test/sitemap.xml\nsitemap:/news-sitemap.xml\nSITEMAP: https://ex.test/sitemap.xml\nSitemap:', 'https://ex.test'),
-    ['https://ex.test/sitemap.xml', 'https://ex.test/news-sitemap.xml']);
-  assert.deepEqual(crawl.robotsSitemaps('', 'https://ex.test'), []);
-  const xml = '<urlset><url><loc> https://ex.test/a?x=1&amp;y=2 </loc></url><url><loc>https://other.test/b</loc></url><url><loc>https://ex.test/child.xml</loc></url></urlset>';
-  assert.deepEqual(crawl.sitemapLocs(xml, 'https://ex.test'), { pages: ['https://ex.test/a?x=1&y=2'], children: ['https://ex.test/child.xml'] });
-});
 check('unionDiscovered: sitemap pages first, then the entry page links the sitemap lacks (slash/hash folded) â€” assets, other hosts and unparsable hrefs never join', () => {
   const r = crawl.unionDiscovered(['https://ex.test/', 'https://ex.test/about/'],
     ['https://ex.test/about', 'https://ex.test/donate#form', 'https://ex.test/report.pdf', 'https://other.test/x', 'https://ex.test:bad/y', 'https://ex.test/donate/', 'https://ex.test/shop'], 'https://ex.test');
@@ -1158,7 +1151,7 @@ function entryProbeWithFrontDoor(copyDir, doorDir) {
   try {
     mkdirSync(join(root, copyDir), { recursive: true });
     mkdirSync(join(root, doorDir, 'lib'), { recursive: true });
-    writeFileSync(join(root, doorDir, 'lib', 'same-page.mjs'), readFileSync(join(HERE, '..', '..', '..', 'stardust', 'scripts', 'lib', 'same-page.mjs'), 'utf8')); // beside browser.mjs, as in every layout
+    for (const f of ['same-page.mjs', 'sitemap.mjs']) writeFileSync(join(root, doorDir, 'lib', f), readFileSync(join(HERE, '..', '..', '..', 'stardust', 'scripts', 'lib', f), 'utf8')); // beside browser.mjs, as in every layout
     const copy = join(root, copyDir, 'crawl.mjs');
     writeFileSync(copy, readFileSync(SCRIPT, 'utf8'));
     const dependencyDir = join(root, 'node_modules', 'playwright');

@@ -16,7 +16,7 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
 if (!CONTRACTS) throw new Error('qa/lib.mjs: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
 const C = await import(CONTRACTS.href);
 const { QA_CHROME_PATHS } = C;
-export const { listingKey, listingUrl, deliveredUrl, pathKey, isMetaBlock, widgetLinks, AI_EXCLUDE_DEFAULT, loadSibling } = C;
+export const { listingKey, listingUrl, deliveredUrl, pathKey, isMetaBlock, widgetLinks, AI_EXCLUDE_DEFAULT, loadSibling, sitemapLocs } = C;
 
 export function arg(name, fallback = null) {
   const i = process.argv.indexOf(`--${name}`);
@@ -310,8 +310,8 @@ export async function buildInventory({ base, pathsFile, templateMap, fragments =
   if (base) {
     const res = await fetchUrl(`${base.replace(/\/$/, '')}/sitemap.xml`);
     if (res.ok) {
-      sitemapPaths = [...res.body.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)]
-        .map((m) => { try { return listingKey(new URL(m[1]).pathname); } catch { return null; } })
+      sitemapPaths = sitemapLocs(res.body).locs
+        .map((loc) => { try { return listingKey(new URL(loc).pathname); } catch { return null; } })
         .filter(Boolean);
       if (mergeSitemap) for (const p of sitemapPaths) if (!fragments.includes(p)) add(p, 'sitemap');
     }

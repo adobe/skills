@@ -16,6 +16,7 @@ const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
 export const { pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey, servedPath, isFolderIndexFile, deliveredUrl } = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
+export const { sitemapLocs } = C; // lib/sitemap.mjs: a served sitemap's <loc>s (assemble --verify-origin)
 
 /**
  * The block library's proof of publication (#160): da-library.mjs writes it once every DA write of a run succeeded and
