@@ -1661,9 +1661,10 @@ export function entryRedirectRow(requested, landed, docs = []) {
   return { url: requested, kind: hops.length ? 'http' : 'js', status: hops.length ? hops[0].status : null, chain, target: landed, ...(external ? { external: true } : {}) };
 }
 /**
- * The entry redirect's verdict from what the probe landed on (`landing`: { status, wall }), by landing's table:
- * { redirect: row } for a live page, else { errorClass: 'RedirectBroken', message, finalUrl, status, chain } — an HTTP
- * error, a soft 404 (a small not-found page, the origin's `fingerprint`) or a login wall at the landing. Pure.
+ * The entry redirect's verdict from what the probe landed on (`landing`: { status, wall }), by landing's table with the
+ * entry's login rule: { redirect: row } for a live page — a login screen included (failure-modes.md § Login wall: that
+ * one page is captured), else { errorClass: 'RedirectBroken', message, finalUrl, status, chain } for an HTTP
+ * error, a bot wall or a soft 404 (a small not-found page, the origin's `fingerprint`). Pure.
  */
 export function entryOutcome(row, landingSeen, fingerprint = null) {
   const status = landingSeen && landingSeen.status;
@@ -1672,8 +1673,10 @@ export function entryOutcome(row, landingSeen, fingerprint = null) {
   const broken = (why) => ({ errorClass: 'RedirectBroken', message: `redirect target ${row.target} ${why}`, finalUrl: row.target, ...(status ? { status } : {}), chain: row.chain || [] });
   if (Number.isFinite(status) && status >= 400) return broken(`answers HTTP ${status}`);
   if (wall.marker) return broken(`is a bot wall: ${wall.marker}`);
+  // a login screen at the landing is the entry's one page to capture (failure-modes.md § Login wall), never broken;
+  // a soft 404 there (the not-found heading, or the origin's fingerprint: the landing is not the entry page) is dead
   const verdict = landing({ url: row.target, finalUrl: row.target, probe, fingerprint, notFoundHeading: wall.notFound || null });
-  if (verdict) return broken(verdict.errorClass === 'AuthWall' ? `is a login wall` : `is a soft 404: ${verdict.message.replace(/^soft 404 \(HTTP 200\): /, '')}`);
+  if (verdict && verdict.errorClass !== 'AuthWall') return broken(`is a soft 404: ${verdict.message.replace(/^soft 404 \(HTTP 200\): /, '')}`);
   return { redirect: row };
 }
 /** Appends a redirect row unless one for its source is in `rows`. Never decides about the target's queueing. Pure. */

@@ -1459,7 +1459,9 @@ function entryRedirectRun(args, landing, entryUrl = 'https://www.example.com/') 
               },
               reload: async () => doc(at, statusOf(at)), waitForTimeout: async () => {}, waitForLoadState: async () => {},
               evaluate: async (fn) => (fn.name === 'capture' ? { finalUrl: at, title: 'T', headings: ['Captured'], links: [], _contentHash: at, _signals: { mainTextLen: 8, realImageCount: 0 } }
-                : fn.name === 'wallProbeInPage' ? (at === O + '/soft/' ? { title: 'Oops', h1: '', headings: 1, heading: '404', bytes: 20, selfReload: false, password: false } : { title: 'Home', h1: 'Home', headings: 2, heading: 'Home', bytes: 8000, selfReload: false, password: false }) : fn.name === 'documentUrlInPage' ? at : fn.name === 'pageSizeInPage' ? null : String(fn).includes('a[href]') ? [] : String(fn).includes('fetch(') ? '' : null),
+                : fn.name === 'wallProbeInPage' ? (at === O + '/soft/' ? { title: 'Oops', h1: '', headings: 1, heading: '404', bytes: 20, selfReload: false, password: false }
+                  : at === O + '/login' ? { title: 'Sign in', h1: 'Sign in', headings: 1, heading: 'Sign in', bytes: 300, selfReload: false, password: true }
+                  : { title: 'Home', h1: 'Home', headings: 2, heading: 'Home', bytes: 8000, selfReload: false, password: false }) : fn.name === 'documentUrlInPage' ? at : fn.name === 'pageSizeInPage' ? null : String(fn).includes('a[href]') ? [] : String(fn).includes('fetch(') ? '' : null),
               content: async () => '<main>Captured</main>', screenshot: async () => {}, close: async () => {},
             };
             return page;
@@ -1509,6 +1511,10 @@ check('main: a same-origin entry redirect (/ 301 /en/) is one row; discovery sti
   // a landing that answers 200 but is a soft 404 (a small page under one "404" heading) is as dead as a 404
   const soft = entryRedirectRun(['--max', '1'], `${O}/soft/`, 'https://example.com/');
   assert.deepEqual([soft.log.crawl.redirects, soft.log.crawl.failures.map((f) => [f.url, f.errorClass, f.chain && f.chain.map((h) => h.status)])], [[], [['https://example.com/', 'RedirectBroken', [302, 301, 200]]]], soft.stderr);
+  // an apex entry that lands on a login screen: that one page is captured (failure-modes.md § Login wall), never broken
+  const login = entryRedirectRun(['--max', '1'], `${O}/login`, 'https://example.com/');
+  assert.equal(login.status, 0, login.stderr);
+  assert.deepEqual([login.log.crawl.failures.map((f) => f.errorClass), login.pages], [[], ['login.json']], login.stderr);
   // apex / → 302 www / → 301 www /en/, with the www root also in the list: one source (www. folded), and its row is the
   // probe's, with the 302 hop the replay of the www root never sees (rollout lists it for a decision)
   const alias = entryRedirectRun(['--pages', '/'], `${O}/en/`, 'https://example.com/');
