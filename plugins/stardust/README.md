@@ -274,11 +274,11 @@ practices, and the marketing-skills `seo-audit`, `schema`, `ai-seo` and
 
 ## Status
 
-`v0.19.x` folds a series of field harvests from same-design migrations into
-the skills: element-anchored chrome crop gates, chrome-parity and row-profile
-instruments, rendered-DOM capture, link localization as a deploy stage,
-dropped-content and script-text detectors, sibling variance probing, and the
-impeccable update hint. [CHANGELOG.md](CHANGELOG.md) has the full list.
+Stardust is in production use. From 1.0.0 its version follows its contracts:
+a change that breaks a skill's contract (its inputs, its outputs or the files
+it writes) is a major release, new behaviour is a minor release, and a fix is a
+patch. Each skill also carries its own version in its `SKILL.md`.
+[CHANGELOG.md](CHANGELOG.md) lists every release.
 
 ## License
 
