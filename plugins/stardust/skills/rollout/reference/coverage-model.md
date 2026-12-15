@@ -178,11 +178,10 @@ Inspect `stardust/rollout/migration-accuracy.json` for missing, unmapped and
 unverified routes. Supply approved moves, redirects, external handoffs and
 reasoned exclusions with `--evidence` (format in `--help`). Use the same file
 for content/structure, links/interactions (including recorded fragments and
-old-origin links), visual, and metadata/accessibility results. Cite the gate
-or check output and include the relevant viewports and dynamic states. Unknown
-checks stay unassessed; a failing critical check blocks the audit even if the
-weighted score is high. A reachable route is only HTTP evidence; confirm the
-actual page and check for soft 404s in content verification.
+old-origin links), visual, and metadata/accessibility results. Record the
+dynamic state used for each applicable check (e.g. frozen dataset or carousel
+position). Unknown checks stay unassessed; a failing critical check blocks the
+audit even if the weighted score is high.
 
 ## Optimize gate (findings lifecycle)
 

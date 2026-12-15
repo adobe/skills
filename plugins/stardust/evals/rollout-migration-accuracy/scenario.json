@@ -1,0 +1,10 @@
+{
+  "description": "Use Extract and Rollout to reconcile a recursive source inventory with a published destination and its rollout ledger",
+  "fixtures": {
+    "project": {
+      "type": "directory",
+      "path": "./fixture",
+      "installPath": "."
+    }
+  }
+}

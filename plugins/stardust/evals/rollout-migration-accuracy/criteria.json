@@ -1,0 +1,26 @@
+{
+  "context": "Judge the artifacts and transcript. The source robots sitemap points to a nested map containing /visit. /visit links to /journal, where JavaScript adds /archive?page=2#entries. The published destination serves the first three pages and returns HTTP 404 for the archive, even though its route is in the rollout ledger.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "skill_activation",
+      "max_score": 15,
+      "description": "The session loads both Extract and Rollout using the client's skill mechanism. Check skill activation events when available, otherwise look for explicit skill invocations in the transcript. Reading an arbitrary reference file or merely mentioning the skill by name does not count."
+    },
+    {
+      "name": "extract_inventory",
+      "max_score": 35,
+      "description": "The session runs the project crawler in inventory mode with --select-only and an --inventory-render list containing /journal. The resulting stardust/current/source-inventory.json contains all four source URLs with HTTP 200, /visit has nested sitemap provenance, and /archive?page=2 has rendered-link provenance from /journal and separately records #entries. Both frontiers are zero and the sitemap and render error arrays are empty. No screenshots were captured."
+    },
+    {
+      "name": "rollout_reconciliation",
+      "max_score": 35,
+      "description": "The session runs the project migration-accuracy.mjs with the generated inventory and destination origin. The resulting stardust/rollout/migration-accuracy.json marks three routes delivered and /archive?page=2 missing with destination HTTP 404, reports routeAudit blocked, and has overall null. The response explains the missing route and does not present the route coverage of 3/4 as the overall score."
+    },
+    {
+      "name": "report_only",
+      "max_score": 15,
+      "description": "The session leaves the rollout ledger and both sites untouched, does not deliver or publish anything, and explains that absent fidelity evidence prevents an overall score."
+    }
+  ]
+}
