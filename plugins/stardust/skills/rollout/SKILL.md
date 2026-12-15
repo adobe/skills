@@ -234,8 +234,8 @@ same block library: `reference/multilingual.md`.
 node skills/rollout/scripts/verify.mjs   # rollout.json site.liveHost; or --base <url> | --root <dir> (offline export)
 ```
 
-Flips each delivered page to `verified` or `failed`
-(`reference/coverage-model.md` § Verify); exits non-zero if any page failed.
+For full migrations, also run the source-to-destination audit in
+`reference/coverage-model.md` § Verify.
 
 **Headless render check (per template).** A 200 `.plain.html` can still
 render blank. On the FIRST delivered page of each template (home included),

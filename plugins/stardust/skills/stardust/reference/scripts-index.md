@@ -1,6 +1,6 @@
 # Scripts index — `<skill>/<script>` — what — key flags (CLIs only)
 
-Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Full deploy/rollout/migrate calls: `../../replica/reference/handoff-contract.md` § 4.
+Run project copies. Full delivery commands: `../../replica/reference/handoff-contract.md` § 4.
 
 - `deploy/ai-readability.mjs` — AI-readability: `--origin <o> [--paths <f> --min 98]`
 - `deploy/block-roundtrip.mjs` — round-trip + editability: `<protoURL> content/<p>.html [--blocks a,b] --ew`
@@ -29,7 +29,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `dynamics/snapshot-api.mjs` — record same-origin API calls: `--origin <h> --calls calls.json [--out <dir>]`
 - `dynamics/snapshot-forms.mjs` — record live forms: `--urls a,b [--out data/forms]`
 - `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview: `--source <o> --org --repo --paths a.json,b.json`
-- `extract/crawl.mjs` — pages, shots, capture gaps: `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics --page-timeout 60]`
+- `extract/crawl.mjs` — capture/roster: `--url <u> [--pages a,b --max 25 --inventory <f>]`
 - `extract/style-census.mjs` — computed-style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`
 - `extract/thumb.mjs` — thumbnails: `<png|dir…> [--width 480 --max-height <px> --max-bytes 150000 --min-share 60 --offset <px>]`
 - `migrate/migrate.mjs` — per-page render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
@@ -42,7 +42,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/chrome-parity.mjs` — header/footer style parity — `<liveURL> <buildURL> [--width --live-cache <json>]`
 - `replica/crop-compare.mjs` — pixel diff, one band — `<a.png> <b.png> --height <px> [--y --y-b --threshold 2 --strip <out.png> [--c <c.png>]]`
 - `replica/css-rules.mjs` — rule blocks by selector regex — `<f.css> "<re>" [--media <re>|--no-media --decl <re>]`
-- `replica/diff-report.mjs` — diff % per block, HTML — `<gateDir> <buildURL> [--blocks <css> --top 4]`
+- `replica/diff-report.mjs` — block hotspots: `<gateDir> <buildURL> [--blocks <css> --top 4]`
 - `replica/extend-pass.mjs` — extend pass, opening + end: `open|close`
 - `replica/extend-roster.mjs` — extend pass: `select|output|publish`
 - `replica/foundation-freeze.mjs` — frozen foundation, sha256 manifest — `freeze [--paths a,b]`; `check`
@@ -90,6 +90,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `rollout/findings.mjs` — record/resolve findings: `record --source --layer --check --severity`; `resolve <id> --status`
 - `rollout/inventory.mjs` — coverage from migrated tree; keeps `--new` rows: `[--migrated <dir> --site-url <u> --state <f>]`
 - `rollout/media-reconcile.mjs` — per-image decision: `--file <html> --deploy-host <h> [--media-ledger <file> --apply]`
+- `rollout/migration-accuracy.mjs` — route and fidelity audit: `--inventory <f> --base <u>`
 - `rollout/optimize.mjs` — quality findings + gate: `[--base <u>|--root <dir> --all --current <dir>]`
 - `rollout/plan.mjs` — conversion plan: `[--out <dir> --pending-only]`
 - `rollout/section-fidelity.mjs` — authored vs source outline: `--file <html> --source <u>|--source-file <p>`

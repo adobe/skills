@@ -110,6 +110,11 @@
  *     --select-only           discover and select as above, print the selected urls on stdout, one
  *                             per line, and stop: nothing captured, nothing written — the roster a
  *                             caller records before the capture (replica's extend pass)
+ *     --inventory <file>      also reconcile entry, nested sitemaps and recursive HTML links;
+ *                             write source evidence to this JSON file, even with --select-only
+ *     --inventory-limit <n>   maximum source page requests (default 5000; separate from --max)
+ *     --inventory-seeds <file>  optional CMS roster, one URL per line
+ *     --inventory-render <file> optional URLs whose links also need browser rendering, one per line
  *
  * Browser and bot walls: real Chrome headless (channel: chrome — the installed browser's own identity,
  * no launch flags) first, bundled Chromium only when Chrome is missing (technique chrome |
@@ -265,6 +270,17 @@ export function parseArgs(argv) {
     else if (k === '--dynamics') a.dynamics = true; // migration-bound: set by prepare-migration / replica / migrate, never by default
     else if (k === '--page-timeout') a.pageTimeoutMs = pageTimeoutMs(argv[(i += 1)]);
     else if (k === '--select-only') a.selectOnly = true;
+    else if (['--inventory', '--inventory-limit', '--inventory-seeds', '--inventory-render'].includes(k)) {
+      const value = argv[(i += 1)];
+      if (!value || value.startsWith('--')) throw new Error(`${k} needs a value`);
+      if (k === '--inventory') a.inventory = value;
+      if (k === '--inventory-seeds') a.inventorySeeds = value;
+      if (k === '--inventory-render') a.inventoryRender = value;
+      if (k === '--inventory-limit') {
+        a.inventoryLimit = Number(value);
+        if (!Number.isSafeInteger(a.inventoryLimit) || a.inventoryLimit < 1) throw new Error(`${k} must be a positive integer`);
+      }
+    }
     else if (k === '--reserve-slugs') {
       a.reserveSlugs = argv[(i += 1)];
       if (!a.reserveSlugs || !a.reserveSlugs.trim() || a.reserveSlugs.startsWith('--')) throw new Error('--reserve-slugs needs a file of slugs');
@@ -278,6 +294,7 @@ export function parseArgs(argv) {
     else throw new Error(`unknown arg: ${k}`);
   }
   if (!a.url) throw new Error('--url is required');
+  if (!a.inventory && (a.inventoryLimit || a.inventorySeeds || a.inventoryRender)) throw new Error('inventory options require --inventory');
   for (const [flag, on] of [['--reserve-slugs', a.reserveSlugs], ['--skip-failed', a.skipFailed], ['--first-run-order', a.firstRunOrder]]) {
     if (on && !a.skipCaptured) throw new Error(`${flag} goes with --skip-captured`);
   }
@@ -755,7 +772,160 @@ export function selectPages({ entry, origin, linked, discovered, max, linkFirst,
   return { urls: urls.slice(0, max), skipped };
 }
 
-// ---- discovery: explicit pages > sitemap (validated) > BFS from nav ----
+const INVENTORY_ASSET = /\.(?:docx?|xlsx?|pptx?|mov|webmanifest)$/i;
+const TRACKING_PARAM = /^(?:utm_.+|gclid|fbclid|msclkid)$/i;
+
+/** Bounded breadth-first discovery. Read/render adapters keep traversal independent of Playwright. */
+export async function buildSourceInventory({ entry, seeds = [], renderSeeds = [], limit = 5000, read, linksFromHtml, renderLinks }) {
+  const origin = new URL(entry).origin;
+  const pages = new Map();
+  const queue = [];
+  const exclusions = {};
+  const sitemapErrors = [];
+  const renderErrors = [];
+  function add(raw, from, kind) {
+    let url;
+    try { url = new URL(raw, from); } catch { exclusions.invalid = (exclusions.invalid || 0) + 1; return; }
+    const reason = url.origin !== origin || url.username || url.password ? 'offOrigin'
+      : ASSET_EXT.test(url.pathname) || INVENTORY_ASSET.test(url.pathname) ? 'asset' : null;
+    if (reason) { exclusions[reason] = (exclusions[reason] || 0) + 1; return; }
+    for (const key of [...url.searchParams.keys()]) if (TRACKING_PARAM.test(key)) url.searchParams.delete(key);
+    const fragment = url.hash;
+    url.hash = '';
+    const href = url.href;
+    if (!pages.has(href)) {
+      const row = { url: href, via: {}, fragments: [], status: null, html: null, checked: false };
+      pages.set(href, row);
+      queue.push(row);
+    }
+    const row = pages.get(href);
+    row.via[kind] ??= from;
+    if (fragment && !row.fragments.includes(fragment)) row.fragments.push(fragment);
+    return href;
+  }
+  add(entry, entry, 'entry');
+  for (const seed of seeds) add(seed, entry, 'roster');
+  const rendered = new Set(renderSeeds.map((seed) => add(seed, entry, 'renderSeed')));
+  const entryKey = add(entry, entry, 'entry');
+
+  const robots = await read(`${origin}/robots.txt`);
+  if (robots.status !== 200 && robots.status !== 404 && robots.status !== 410) sitemapErrors.push({ url: `${origin}/robots.txt`, status: robots.status });
+  const declared = [...(robots.body || '').matchAll(/^\s*sitemap:\s*(\S+)/gim)].map((m) => m[1]);
+  const maps = new Map();
+  function enqueueMap(raw, from, optional = false) {
+    let url;
+    try { url = new URL(raw, from); } catch { sitemapErrors.push({ url: raw, reason: 'invalid URL' }); return; }
+    if (url.origin !== origin || url.username || url.password) { sitemapErrors.push({ url: url.href, reason: 'off-origin sitemap' }); return; }
+    url.hash = '';
+    if (!maps.has(url.href)) maps.set(url.href, optional);
+    else if (!optional) maps.set(url.href, false);
+  }
+  for (const url of declared) enqueueMap(url, origin);
+  for (const name of ['/sitemap.xml', '/sitemap_index.xml']) enqueueMap(name, origin, true);
+  let mapsChecked = 0;
+  const sitemaps = [];
+  for (const [url, optional] of maps) {
+    if (mapsChecked >= 128) break;
+    mapsChecked += 1;
+    const { status, body, location, error } = await read(url);
+    sitemaps.push({ url, status, ...(location ? { location } : {}) });
+    if ([301, 302, 303, 307, 308].includes(status) && location) { enqueueMap(location, url, optional); continue; }
+    if (optional && (status === 404 || status === 410)) continue;
+    const index = /<sitemapindex[\s>]/i.test(body || '');
+    if (status !== 200 || (!index && !/<urlset[\s>]/i.test(body || ''))) {
+      if (!optional || error || status !== 200) sitemapErrors.push({ url, status, reason: error || 'sitemap unavailable or invalid' });
+      continue;
+    }
+    for (const [, loc] of body.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/gi)) {
+      const target = loc.replaceAll('&amp;', '&');
+      if (index) enqueueMap(target, url);
+      else add(target, url, 'sitemap');
+    }
+  }
+
+  let checked = 0;
+  while (checked < Math.min(limit, queue.length)) {
+    const batch = queue.slice(checked, Math.min(checked + 4, limit));
+    const found = await Promise.all(batch.map(async (row) => {
+      const { status, body, html, location, error } = await read(row.url, true);
+      Object.assign(row, { checked: true, status, html, ...(error ? { error } : {}) });
+      let links = [];
+      if (html && status === 200 && !error) {
+        try { links = await linksFromHtml(body, row.url); } catch (e) { row.error = e.message; }
+      }
+      let dynamic = [];
+      if (row.url === entryKey || rendered.has(row.url)) {
+        try { dynamic = await renderLinks(row.url === entryKey ? entry : row.url); } catch (e) { renderErrors.push({ url: row.url, error: e.message }); }
+      }
+      return { location, links, dynamic };
+    }));
+    checked += batch.length;
+    found.forEach(({ location, links, dynamic }, i) => {
+      const row = batch[i];
+      if (location && [301, 302, 303, 307, 308].includes(row.status)) {
+        row.location = location;
+        row.redirectTo = add(location, row.url, 'redirect') || null;
+      }
+      for (const link of links) add(link, row.url, 'link');
+      for (const link of dynamic) add(link, row.url, 'renderedLink');
+    });
+  }
+  return { version: 1, origin, checked, limit, frontier: pages.size - checked, sitemapFrontier: maps.size - mapsChecked,
+    sitemaps, sitemapErrors, renderErrors, exclusions, pages: queue };
+}
+
+async function sourceInventory(args, page) {
+  const list = (file) => file ? readFileSync(file, 'utf8').split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [];
+  const read = async (url, htmlOnly = false) => {
+    let response;
+    try {
+      response = await sharedNavigate(page, url, () => page.context().request.get(url, {
+        maxRedirects: 0, timeout: 10000, failOnStatusCode: false,
+      }));
+      const status = response.status();
+      const headers = response.headers();
+      const html = /^(?:text\/html|application\/xhtml\+xml)\b/i.test(headers['content-type'] || '');
+      const marker = challengeMarker(response);
+      if (marker) return { status, html, error: marker };
+      return { status, html, location: headers.location, body: status === 200 && (!htmlOnly || html) ? await response.text() : '' };
+    } catch (e) { return { status: null, error: e.message, html: null }; }
+    finally { await response?.dispose(); }
+  };
+  const linksFromHtml = async (html, url) => {
+    const parsed = await page.evaluate(({ markup, base }) => {
+      const template = document.createElement('template');
+      template.innerHTML = markup;
+      const doc = template.content;
+      const resolve = (href, against) => { try { return new URL(href, against).href; } catch { return null; } };
+      const docBase = resolve(doc.querySelector('base[href]')?.getAttribute('href') || base, base) || base;
+      return {
+        probe: { title: doc.querySelector('title')?.textContent, h1: doc.querySelector('h1')?.textContent, bytes: doc.textContent.trim().length,
+          selfReload: Boolean(doc.querySelector('meta[http-equiv="refresh" i]')) },
+        links: [...doc.querySelectorAll('a[href], link[rel~="next"][href]')].map((el) => resolve(el.getAttribute('href'), docBase)).filter(Boolean),
+      };
+    }, { markup: html, base: url });
+    const marker = inlineWallMarker(parsed.probe);
+    if (marker) throw new Error(marker);
+    return parsed.links;
+  };
+  const readRenderedLinks = (tab) => tab.locator('a[href], link[rel~="next"][href]').evaluateAll((els) => els.map((el) => el.href));
+  const renderLinks = async (url) => {
+    if (url === args.url) return readRenderedLinks(page);
+    const tab = await page.context().newPage();
+    try {
+      const { goto } = await liveSession();
+      const response = await sharedNavigate(tab, url, () => goto(tab, url, { waitUntil: 'networkidle', timeout: 15000 }));
+      if (response?.status() !== 200 || new URL(tab.url()).origin !== args.origin || challengeMarker(response)) throw new Error('render did not reach same-origin HTTP 200 content');
+      const wall = await pageWall(tab);
+      if (wall.marker) throw new Error(wall.marker);
+      return await readRenderedLinks(tab);
+    } finally { await tab.close(); }
+  };
+  return buildSourceInventory({ entry: args.url, seeds: list(args.inventorySeeds), renderSeeds: list(args.inventoryRender),
+    limit: args.inventoryLimit, read, linksFromHtml, renderLinks });
+}
+
+// ---- discovery: explicit pages > source inventory (opt-in) > sitemap > entry links ----
 export async function discover(args, page) {
   const entry = normalizeUrl(args.url);
   const exclude = args.captured?.keys || new Set();
@@ -792,6 +962,14 @@ export async function discover(args, page) {
     if (skipped.length) console.error(`[crawl] WARN discovery skipped ${skipped.length} unparsable URL(s): ${skipped.join(', ')}`);
     return urls;
   };
+  if (args.sourceInventory) {
+    const verified = args.sourceInventory.pages.filter((r) => r.status === 200 && r.html && !r.error);
+    if (linked) {
+      const keys = new Set(verified.map((r) => dedupeKey(r.url)));
+      linked = linked.filter((url) => { try { return keys.has(dedupeKey(url)); } catch { return false; } });
+    }
+    return withEntry(verified.map((r) => r.url));
+  }
   // sitemap.xml — but only trust it if it has >=1 <loc> (a 200-but-empty Drupal
   // sitemap must fall through to BFS — finding from a media-site run).
   for (const sm of ['/sitemap.xml', '/sitemap_index.xml']) {
@@ -1547,7 +1725,7 @@ async function main() {
     if (args.pages) {
       const { offOrigin, fresh } = precheckPages(args);
       if (offOrigin.length) throw new Error(`--skip-captured: --pages lists ${offOrigin.length} url(s) off the site of --url: ${offOrigin.join(', ')}`);
-      if (!fresh.length) {
+      if (!fresh.length && !args.inventory) {
         console.error(`[crawl] done. 0 new pages — every listed page is already captured; nothing written (--skip-captured: ${excluded})`);
         return;
       }
@@ -1608,20 +1786,32 @@ async function main() {
     }
   } catch { /* keep declared origin */ }
 
+  if (args.inventory) {
+    try {
+      args.sourceInventory = await sourceInventory(args, probe);
+      args.sourceInventory.generatedAt = new Date().toISOString();
+      await mkdir(path.dirname(args.inventory), { recursive: true });
+      await writeFile(args.inventory, `${JSON.stringify(args.sourceInventory, null, 2)}\n`);
+      console.error(`[crawl] source inventory: ${args.sourceInventory.checked} checked, ${args.sourceInventory.frontier} queued, ${args.inventory}`);
+    } catch (error) {
+      await browser.close().catch(() => {});
+      throw error;
+    }
+  }
   const urls = await discover(args, probe);
   if (args.selectOnly) {
     await probe.close().catch(() => {});
     await context.close().catch(() => {});
     await browser.close().catch(() => {});
     if (urls.length) console.log(urls.join('\n'));
-    console.error(`[crawl] --select-only: ${urls.length} page(s) selected; nothing captured, nothing written`);
+    console.error(`[crawl] --select-only: ${urls.length} page(s) selected; nothing captured${args.inventory ? '' : ', nothing written'}`);
     return;
   }
   if (args.captured && !urls.length) {
     await probe.close().catch(() => {});
     await context.close().catch(() => {});
     await browser.close().catch(() => {});
-    console.error('[crawl] done. 0 new pages — every listed or discovered page is already captured (--skip-captured); nothing written');
+    console.error(`[crawl] done. 0 new pages — every listed or discovered page is already captured (--skip-captured)${args.inventory ? '' : '; nothing written'}`);
     return;
   }
   const outPages = path.join(args.out, 'pages');
