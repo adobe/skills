@@ -1,0 +1,5 @@
+# Initial measured baseline
+
+In [the round-two Claude scenario at `275c34a7`](https://github.com/adobe/skills/pull/987#issuecomment-7748610227), both runs (with and without the plugin) found four source pages, the archive's destination 404, a blocked route audit, and an unassessed overall score. `skillsLoaded` contained only `extract` in the plugin run; the project scripts were sufficient to solve the original task in both cases. This was one paired run, with no observed benefit from the plugin.
+
+At that revision, Rollout's description advertised delivery only, and the audit appeared under Phase E, after the deployment prerequisites. The current scenario uses a report-only request without naming the skills, scores Rollout and Extract activation separately, and adds a user-approved move that conflicts with the ledger. The scripts remain available in both arms. The historical result is for the original fixture; rerun the revised scenario to measure activation and audit correctness with and without the plugin.

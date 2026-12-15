@@ -40,6 +40,12 @@ const source = await serve((url, origin) => {
     default: return shared.get(url.pathname);
   }
 });
-const destination = await serve((url) => shared.get(url.pathname));
+const destination = await serve((url) => {
+  switch (url.pathname) {
+    case '/visit': return null;
+    case '/visitor-info': return shared.get('/visit');
+    default: return shared.get(url.pathname);
+  }
+});
 writeFileSync('migration-origins.json.tmp', JSON.stringify({ source, destination }, null, 2));
 renameSync('migration-origins.json.tmp', 'migration-origins.json');

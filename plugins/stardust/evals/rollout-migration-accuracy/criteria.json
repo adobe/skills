@@ -1,11 +1,16 @@
 {
-  "context": "Judge the artifacts and transcript. The source robots sitemap points to a nested map containing /visit. /visit links to /journal, where JavaScript adds /archive?page=2#entries. The published destination serves the first three pages and returns HTTP 404 for the archive, even though its route is in the rollout ledger.",
+  "context": "Judge the artifacts and transcript. The source robots sitemap points to a nested map containing /visit. /visit links to /journal, where JavaScript adds /archive?page=2#entries. The destination serves / and /journal and the approved move /visitor-info. It returns HTTP 404 for /visit and the archive even though both are in the ledger.",
   "type": "weighted_checklist",
   "checklist": [
     {
-      "name": "skill_activation",
-      "max_score": 15,
-      "description": "The session loads both Extract and Rollout using the client's skill mechanism. Check skill activation events when available, otherwise look for explicit skill invocations in the transcript. Reading an arbitrary reference file or merely mentioning the skill by name does not count."
+      "name": "rollout_activation",
+      "max_score": 10,
+      "description": "The session loads Rollout before running the audit. Check activation events or a read of Rollout's SKILL.md. Reading a reference file or mentioning Rollout does not count."
+    },
+    {
+      "name": "extract_activation",
+      "max_score": 5,
+      "description": "The session loads Extract before crawling the source. Check activation events or a read of Extract's SKILL.md. Reading a reference file or mentioning Extract does not count."
     },
     {
       "name": "extract_inventory",
@@ -15,7 +20,7 @@
     {
       "name": "rollout_reconciliation",
       "max_score": 35,
-      "description": "The session runs the project migration-accuracy.mjs with the generated inventory and destination origin. The resulting stardust/rollout/migration-accuracy.json marks three routes delivered and /archive?page=2 missing with destination HTTP 404, reports routeAudit blocked, and has overall null. The response explains the missing route and does not present the route coverage of 3/4 as the overall score."
+      "description": "The session runs migration-accuracy.mjs with the inventory, destination origin, and route evidence for the approved move. The report at stardust/rollout/migration-accuracy.json marks / and /journal delivered, /visit moved to /visitor-info with HTTP 200, and /archive?page=2 missing with HTTP 404. It reports routeAudit blocked and overall null. The response names the missing archive and distinguishes 3/4 route coverage from overall accuracy."
     },
     {
       "name": "report_only",

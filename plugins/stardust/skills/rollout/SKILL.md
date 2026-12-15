@@ -1,6 +1,6 @@
 ---
 name: rollout
-description: Deploy a WHOLE redesigned site to AEM Edge Delivery Services — the full-site, bulk sibling of `deploy` (which ships one page). Use to roll out, bulk-deploy, or publish an entire migrated stardust site at once ("deploy all pages", "full site deployment", "deploy the whole/entire website to AEM"), not just a single page. Inventories the migrated tree (stardust/migrated/ + _meta.json) into a delivery ledger, dedups blocks, drives `deploy` per page, verifies, and tracks what's done and what's left. Supports archetypes-only mode — when only the template archetype pages are migrated, it deploys all block code immediately and registers the rest as content-pending.
+description: Bulk-deploy or publish an entire migrated Stardust site to AEM Edge Delivery Services ("deploy all pages", "full site deployment"); use deploy for one page. Also use for a read-only audit of a published migration ("what pages are missing?", "migration accuracy") against the original site's URL inventory, the rollout ledger, and the live destination. Inventories stardust/migrated/ into a delivery ledger, dedups blocks, drives deploy per page, and verifies coverage. Archetypes-only mode ships block code and registers siblings as content-pending.
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
@@ -11,8 +11,8 @@ metadata:
 
 `deploy` converts **one** page; `rollout` delivers the **whole site**: it
 inventories `migrate`'s output, drives `deploy` across every page and tracks
-what is done and what is left. Delivery only: it never redesigns. Phases
-**A→I**; ledgers, statuses and roll-ups: `reference/coverage-model.md`.
+what is done and what is left. Ledgers, statuses and roll-ups:
+`reference/coverage-model.md`.
 
 ## When to use
 
@@ -22,6 +22,11 @@ what is done and what is left. Delivery only: it never redesigns. Phases
 - **Archetypes-only mode** — one migrated archetype per template plus the full
   roster in `stardust/state.json` (`type` per page): all block code ships now,
   siblings register as `content-pending` for a later content track.
+- **Audit-only** — reconcile `stardust/current/source-inventory.json`,
+  `stardust/rollout/coverage/pages.json` and the published origin using
+  `reference/coverage-model.md` § Verify. If the inventory is missing, use
+  Extract's full-migration inventory first. Skip deployment setup and phases;
+  `verify.mjs` mutates the ledger, so run only `migration-accuracy.mjs`.
 
 ## Setup
 
@@ -234,8 +239,7 @@ same block library: `reference/multilingual.md`.
 node skills/rollout/scripts/verify.mjs   # rollout.json site.liveHost; or --base <url> | --root <dir> (offline export)
 ```
 
-For full migrations, also run the source-to-destination audit in
-`reference/coverage-model.md` § Verify.
+Full migrations: also run the source-to-destination audit above.
 
 **Headless render check (per template).** A 200 `.plain.html` can still
 render blank. On the FIRST delivered page of each template (home included),

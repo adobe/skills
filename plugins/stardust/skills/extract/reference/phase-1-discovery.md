@@ -3,7 +3,7 @@
 Full-migration inventory:
 
 ```bash
-node stardust/scripts/crawl.mjs --url <url> --max 0 --select-only \
+node stardust/scripts/extract/crawl.mjs --url <url> --max 0 --select-only \
   --inventory stardust/current/source-inventory.json
 ```
 
