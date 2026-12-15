@@ -18,7 +18,6 @@ export const CAPTURE_OUTPUTS = [
   ['canon-source/role-candidates.json', 'canon-source/role-candidates.json'],
   ['canon-source/module-candidates.json', 'canon-source/module-candidates.json'],
   ['canon-source/spec-tables.json', 'canon-source/spec-tables.json'],
-  ['canon-source/templates.json', 'canon-source/templates.json'],
   ['canon-source/assets/screenshots/index.json', 'canon-source/assets/screenshots/'],
   ['canon-source/_crawl-log.json', 'canon-source/_crawl-log.json'],
   ['.work/reskin/figma/current.json', '.work/'],
@@ -39,15 +38,13 @@ export const CURATE_OUTPUTS = [
   ['canon-source/_brand-extraction.json', 'canon-source/_brand-extraction.json'],
 ];
 
-// figma-donor.mjs templates.
-export const TEMPLATES_OUTPUTS = [
-  ['reskin/template-binding.json', 'reskin/template-binding.json'],
-];
-
 const CHUNK = 200;
 
 function git(args, { cwd, input } = {}) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', input, maxBuffer: 256 * 1024 * 1024 });
+  // A git that fails before it reads its input (check-ignore outside a repository) closes the pipe: writing the
+  // input is then EPIPE, and git's exit and stderr say why. A git that exits 0 or 1 without reading it all is no answer.
+  if (r.error?.code === 'EPIPE' && Number.isInteger(r.status) && r.status > 1) return r;
   if (r.error) throw new UsageError(`--confidential needs git to check that outputs are ignored (${r.error.code === 'ENOENT' ? 'git not found' : r.error.message})`);
   return r;
 }

@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // skills/stardust/scripts/test/browser.test.mjs — the browser front door (browser.mjs), no real browser: the exports
 // (live-session's names arrive through `export *`); openBrowser per mode on a stub chromium (chrome, the Chrome-missing
-// fallback, headed, plain with its options and tier passed through, the refusals); newContext / newPage / goto as thin
-// pass-throughs; loadPlaywright from a project at the working directory and its one install error when Playwright is
+// fallback, headed, plain with its options and tier passed through, the refusals); the argv probe of Playwright's default
+// --disable-features and, on macOS, the merged code-sign-clone switch on every installed-Chrome start; newContext /
+// newPage / goto as thin pass-throughs; loadPlaywright from a project at the working directory and its one install error when Playwright is
 // installed nowhere.
 // Run: node plugins/stardust/skills/stardust/scripts/test/browser.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -110,6 +111,7 @@ const childLoad = (cwd, copyDir) => spawnSync(process.execPath, ['--input-type=m
 const copyFront = () => {
   const dir = tempDir();
   for (const f of ['browser.mjs', 'live-session.mjs']) copyFileSync(join(HERE, '..', f), join(dir, f));
+  cpSync(join(HERE, '..', 'lib'), join(dir, 'lib'), { recursive: true }); // live-session imports lib/same-page.mjs
   return dir;
 };
 
@@ -198,6 +200,56 @@ await check('loadPlaywright, a project copy that fails to load is not replaced b
   assert.equal(code, 'PLAYWRIGHT_BROKEN');
   assert.ok(message.includes('project copy broke at init'), message);
   assert.ok(message.includes(project), 'the message names the copy that failed');
+});
+
+// a chromium whose launch runs the executable it is given with `argv` (as Playwright would), then fails like it does
+const execChromium = (argv) => {
+  const calls = [];
+  return { calls, launch: async (o) => { calls.push(o); spawnSync(o.executablePath, argv); throw new Error('browserType.launch: Target page, context or browser has been closed'); } };
+};
+
+await check('playwrightDisabledFeatures: the list from the argv Playwright starts the executable with — no browser, once per chromium; [] when there is no switch', async () => {
+  const chromium = execChromium(['--x', '--disable-features=Foo,Bar', '--headless']);
+  assert.deepEqual(await browser.playwrightDisabledFeatures(chromium), ['Foo', 'Bar']);
+  assert.deepEqual(await browser.playwrightDisabledFeatures(chromium), ['Foo', 'Bar']);
+  assert.equal(chromium.calls.length, 1, 'probed once');
+  assert.match(chromium.calls[0].executablePath, /stardust-pw-args-/);
+  assert.deepEqual(await browser.playwrightDisabledFeatures(execChromium(['--x'])), []);
+});
+
+await check('playwrightDisabledFeatures: unreadable (the executable never ran) → undefined and ONE stderr line', async () => {
+  let r;
+  const lines = await stderrOf(async () => { r = await browser.playwrightDisabledFeatures({ launch: async () => { throw new Error('no'); } }); });
+  assert.equal(r, undefined);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /default --disable-features could not be read .* without MacAppCodeSignClone/);
+});
+
+// openBrowser in a child, on a fake playwright whose chromium runs the given executable with Playwright-like argv and
+// prints every other launch's options
+await check('openBrowser on macOS: every installed-Chrome start (chrome, headed, plain chrome) carries the merged switch with Playwright\'s probed list; plain bundled Chromium is left alone', () => {
+  if (process.platform !== 'darwin') return;
+  const copy = copyFront(); const project = tempDir();
+  fakePlaywright(project, `import { spawnSync } from 'node:child_process';
+export const chromium = { launch: async (o) => {
+  if (o.executablePath && o.executablePath.includes('stardust-pw-args-')) { spawnSync(o.executablePath, ['--a', '--disable-features=Foo,Bar']); throw new Error('closed'); }
+  console.log(JSON.stringify(o)); return {};
+} };`);
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { openBrowser } from ${JSON.stringify(join(copy, 'browser.mjs'))};
+    await openBrowser({ mode: 'chrome' });
+    await openBrowser({ mode: 'headed' });
+    await openBrowser({ mode: 'plain', launchOptions: { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled'] } });
+    await openBrowser({ mode: 'plain', launchOptions: { headless: true } });
+  `], { cwd: project, encoding: 'utf8', env: { ...process.env, STARDUST_STEALTH: '', STARDUST_HEADED_WINDOW: '' } });
+  assert.equal(r.status, 0, r.stderr);
+  const [chrome, headed, plainChrome, plain] = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
+  const MERGED = '--disable-features=Foo,Bar,MacAppCodeSignClone'; const PW = '--disable-features=Foo,Bar';
+  assert.deepEqual(chrome, { headless: true, channel: 'chrome', args: [MERGED], ignoreDefaultArgs: [PW] });
+  assert.deepEqual(headed, { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', MERGED], ignoreDefaultArgs: ['--enable-automation', PW] });
+  assert.deepEqual(plainChrome, { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', MERGED], ignoreDefaultArgs: [PW] });
+  assert.deepEqual(plain, { headless: true });
+  assert.equal(r.stderr, '');
 });
 
 console.log(failed ? `\n${failed} of ${checks} checks failing` : `\nbrowser: all ${checks} checks passed`);

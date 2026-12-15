@@ -48,10 +48,11 @@ and have drifted from trunk in a few places. This doc:
 If you only read one thing, read [Section 1 (Mental Model)](#1-mental-model) and
 [Section 8 (Decision Checklist)](#8-decision-checklist-which-index-do-i-need).
 
-**A note on the `http://{host}:{port}` placeholder used throughout the curl examples**: substitute your
-actual AEM instance's address. For a local AEM SDK/quickstart author instance, that default is
-`http://localhost:4502` — swap in `localhost:4503` for a local publish instance, or your real
-author/publish host and port for anything else.
+**A note on the `http://{host}:{port}` placeholder and the `admin:admin` credentials in the curl examples**: they
+are for an isolated local AEM SDK quickstart only — author at `http://localhost:4502`, publish at
+`localhost:4503`. Never send them, or the direct `/oak:index` writes in this guide, to a hosted AEM as a
+Cloud Service environment: there, index definitions ship in the code package through a Cloud Manager
+pipeline ([Content Search and Indexing](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/operations/indexing)).
 
 ---
 
@@ -1254,7 +1255,7 @@ propIndex (oak:QueryIndexDefinition)
 ## Appendix B: How to Test Any of This Yourself
 
 Two environments were used while writing this doc: this Oak trunk checkout (source reading, `mvn test`),
-and a live AEM author instance at `http://{host}:{port}` (admin/admin), bundled Oak **1.88.0**.
+and a live local AEM SDK author instance at `http://{host}:{port}` (default admin/admin, local only), bundled Oak **1.88.0**.
 
 ### Against a live AEM/Oak instance (no oak-run needed)
 

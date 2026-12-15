@@ -1,3 +1,10 @@
+## [1.0.3](https://github.com/adobe/skills/compare/appbuilder-action-scaffolder-v1.0.2...appbuilder-action-scaffolder-v1.0.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **app-builder:** pin NEXT_ACTION_URL, keep the GitHub token and console.json out of the transcript and /tmp ([#920](https://github.com/adobe/skills/issues/920)) ([eddf77e](https://github.com/adobe/skills/commit/eddf77e48d63c875acde038870f57be051b2d934))
+
 ## [1.0.2](https://github.com/adobe/skills/compare/appbuilder-action-scaffolder-v1.0.1...appbuilder-action-scaffolder-v1.0.2) (2026-12-09)
 
 

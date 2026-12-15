@@ -164,6 +164,8 @@ export function moduleSkeletons(html) {
     let sk = m[0].replace(/(<(\w+)\b[^>]*\bdata-slot-body\b[^>]*>)[\s\S]*(<\/\2>\s*(?:<img\b[^>]*>\s*)?<\/div>\s*<\/div>\s*<\/section>)$/i, '$1$3');
     if (sk === m[0]) findings.push(`module ${id}: no [data-slot-body] container — skeleton lifted with archetype content (canon must not hold per-page content)`);
     sk = sk.replace(/<img\b[^>]*class="(band-img|split-img)"[^>]*>/gi, '<img class="$1" data-slot="media" alt="" src="">');
+    // A split head (the headings above a split) sits before the body: its headings are per-page content too.
+    sk = sk.replace(/(<div class="split-head">)[\s\S]*?(<\/div>)/i, '$1$2');
     out.set(id, sk);
   }
   return { modules: out, findings };

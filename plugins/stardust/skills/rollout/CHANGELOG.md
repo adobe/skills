@@ -1,3 +1,10 @@
+## [1.7.1](https://github.com/adobe/skills/compare/rollout-v1.7.0...rollout-v1.7.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl records redirects, login walls and soft 404s as such, not as pages ([#968](https://github.com/adobe/skills/issues/968)) ([9d26c3d](https://github.com/adobe/skills/commit/9d26c3d20e26970beed57417bf6f5f49cfb3cedc)), closes [#873](https://github.com/adobe/skills/issues/873)
+
 # [1.7.0](https://github.com/adobe/skills/compare/rollout-v1.6.0...rollout-v1.7.0) (2026-12-02)
 
 

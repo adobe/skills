@@ -4,7 +4,7 @@ description: Crawl an existing website (capped, multi-page) and seed stardust/cu
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
-  version: "1.4.0"
+  version: "1.5.2"
 ---
 
 # stardust:extract
@@ -130,8 +130,8 @@ Additional checks for this sub-command:
 
 ### Phase 1 — Discovery
 
-Read `reference/phase-1-discovery.md` for full-migration inventory and
-bounded extraction. Apply the capture cap without re-confirmation.
+Read `reference/phase-1-discovery.md` for bounded extraction and the
+full-migration inventory. Apply the capture cap without re-confirmation.
 
 ### Phase 2 — Per-page extraction
 
@@ -288,12 +288,9 @@ this in the user report; do not engineer around it.
 ## Failure modes
 
 Read `reference/failure-modes.md` whenever a page or the crawl fails
-(network, HTTP/soft-404 validation, bot management, JS-only content).
+(network, HTTP/soft-404 validation, redirects, `AuthWall`,
+`SoftNotFound`, `RedirectBroken`, bot management, JS-only content).
 A synthesized page record is forbidden (§ Phase 2, Live-render evidence).
-
-- **Login wall.** Do not attempt to authenticate. If the home page
-  redirects to a login screen, capture that one page, mark the rest as
-  unreachable, and ask the user how to proceed.
 
 ## Prep mode (--prep)
 
@@ -311,8 +308,8 @@ reference):
 - `--prep` implies `--all` unless the user named N (then `--cap N`,
   `reference/prep-mode.md` § 1) — migration coverage requires the full
   junk-filtered inventory, not the discovery cap.
-- **Locale-root capture gaps are settled before Phase 2 of any flow**
-  (`reference/prep-mode.md` § 6).
+- **Locale-root capture gaps and discovery gaps are settled before
+  Phase 2 of any flow** (`reference/prep-mode.md` § 6).
 - **The header contract is recorded here** (`../diff/SKILL.md` § The header
   contract); its summary line in the prep summary sizes the header.
 - The prep summary replaces the Phase 6 report; its

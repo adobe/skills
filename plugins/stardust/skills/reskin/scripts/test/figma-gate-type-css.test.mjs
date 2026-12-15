@@ -30,11 +30,18 @@ const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`)
 const joined = { sections: [{ slot: 's02', module: 'M2', node: '1:7', selector: 'main section[data-slot="s02"]', index: 0 }] };
 const checksAt = (type, roots = { 1440: '1:7' }) => ({ s02: { root: '1:7', width: 1440, roots, geometry: [], type, pixel: { mode: 'auto' } } });
 
-await check('typeCss: the Figma style on the scoped selector, raised once; color apart, at rest, as var(<token>)', () => {
+await check('typeCss: the Figma style on the scoped selector, raised once; color apart, at rest; family and color as var(<token>)', () => {
   const { css, rules: n, entries, families, conflicts } = typeCss({ join: joined, checks: checksAt([{ id: 't1', selector: 'h2', node: 'I1:7;5:2', width: 1440 }]), boxes, norm, rootEntries });
-  assert.ok(css.includes('main section[data-slot="s02"] h2:not(#figma-type) { font-size: 40px; font-weight: 700; line-height: 48px; letter-spacing: -0.8px; font-family: Inter, sans-serif; }'), css);
+  assert.ok(css.includes('main section[data-slot="s02"] h2:not(#figma-type) { font-size: 40px; font-weight: 700; line-height: 48px; letter-spacing: -0.8px; font-family: var(--heading-font-family); }'), css);
   assert.ok(css.includes('main section[data-slot="s02"] h2:not(#figma-type):not(:hover):not(:focus-visible):not(:active) { color: var(--color-accent); }'), css);
   assert.deepEqual([n, entries, families, conflicts], [2, 1, ['Inter'], []]);
+});
+
+await check('typeCss: a family no :root font stack leads is quoted with a generic fallback', () => {
+  const others = [{ name: '--heading-font-family', value: '"Lexia", Georgia, serif' }, ...rootEntries.filter((e) => !/-font-family$/.test(e.name))];
+  const { css, families } = typeCss({ join: joined, checks: checksAt([{ id: 't1', selector: 'h2', node: 'I1:7;5:2', width: 1440 }]), boxes, norm, rootEntries: others });
+  assert.ok(css.includes('letter-spacing: -0.8px; font-family: Inter, sans-serif; }'), css);
+  assert.deepEqual(families, ['Inter']);
 });
 
 await check('typeCss: a narrower width goes in @media (max-width) and is raised once more; the widest has no @media', () => {

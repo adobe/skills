@@ -1,0 +1,10 @@
+{
+  "description": "Detect the server-side and client-side personalization of a local fixture site (started by setup.sh on http://127.0.0.1:4790/) from a throwaway EDS project",
+  "fixtures": {
+    "project": {
+      "type": "directory",
+      "path": "./fixtures/project",
+      "installPath": "."
+    }
+  }
+}

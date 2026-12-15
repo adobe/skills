@@ -1,3 +1,60 @@
+## [1.16.2](https://github.com/adobe/skills/compare/stardust-v1.16.1...stardust-v1.16.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** extract stops with exit 3 when no page of a --pages list is live ([#977](https://github.com/adobe/skills/issues/977)) ([39c2164](https://github.com/adobe/skills/commit/39c21648493f677c2e385e6487165daaf674b978))
+
+## [1.16.1](https://github.com/adobe/skills/compare/stardust-v1.16.0...stardust-v1.16.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** extract no longer turns a sitemap <loc> whose path is a whole URL into a page ([#976](https://github.com/adobe/skills/issues/976)) ([9b71314](https://github.com/adobe/skills/commit/9b713149640a578fc7dcfcdd93fafe3e1dea58a9)), closes [#969](https://github.com/adobe/skills/issues/969)
+* **stardust:** the replica gate's moved-page check stops firing on client redirects, bot walls, SPAs and the build side ([#980](https://github.com/adobe/skills/issues/980)) ([a5781e8](https://github.com/adobe/skills/commit/a5781e8cb3475ce668c8c4eba3d24225100dec9f))
+
+# [1.16.0](https://github.com/adobe/skills/compare/stardust-v1.15.4...stardust-v1.16.0) (2026-12-15)
+
+
+### Features
+
+* **stardust:** extract finds pages its sitemap misses ([#978](https://github.com/adobe/skills/issues/978)) ([71a9b1b](https://github.com/adobe/skills/commit/71a9b1b697e0b07db0e9609aac00ed6d84de0ec3)), closes [_crawl-log.json#discoveryGaps](https://github.com/_crawl-log.json/issues/discoveryGaps)
+
+## [1.15.4](https://github.com/adobe/skills/compare/stardust-v1.15.3...stardust-v1.15.4) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl records redirects, login walls and soft 404s as such, not as pages ([#968](https://github.com/adobe/skills/issues/968)) ([9d26c3d](https://github.com/adobe/skills/commit/9d26c3d20e26970beed57417bf6f5f49cfb3cedc)), closes [#873](https://github.com/adobe/skills/issues/873)
+
+## [1.15.3](https://github.com/adobe/skills/compare/stardust-v1.15.2...stardust-v1.15.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate stops when the source page moved or is gone ([#879](https://github.com/adobe/skills/issues/879)) ([e777738](https://github.com/adobe/skills/commit/e777738cbbea9564287dc43567e3c018fe4ac514)), closes [#873](https://github.com/adobe/skills/issues/873)
+
+## [1.15.2](https://github.com/adobe/skills/compare/stardust-v1.15.1...stardust-v1.15.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **stardust:** remove Figma template binding and keep emphasis, tables and image side in reskin ([#860](https://github.com/adobe/skills/issues/860)) ([76a1228](https://github.com/adobe/skills/commit/76a1228bac3274178252e31db207a01c996a5df6)), closes [#531](https://github.com/adobe/skills/issues/531) [#id](https://github.com/adobe/skills/issues/id) [#top](https://github.com/adobe/skills/issues/top) [#links](https://github.com/adobe/skills/issues/links) [#faq](https://github.com/adobe/skills/issues/faq) [#frequently-asked-questions](https://github.com/adobe/skills/issues/frequently-asked-questions)
+
+## [1.15.1](https://github.com/adobe/skills/compare/stardust-v1.15.0...stardust-v1.15.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **stardust:** real Chrome on macOS no longer leaves a copy of its app in the temp folder on every launch ([#958](https://github.com/adobe/skills/issues/958)) ([182e536](https://github.com/adobe/skills/commit/182e536acef71f063801c1a6854d5dd1cd1a1f8a))
+
+# [1.15.0](https://github.com/adobe/skills/compare/stardust-v1.14.0...stardust-v1.15.0) (2026-12-13)
+
+
+### Features
+
+* **stardust:** the replica gate loads the live page once, at the freeze, and every probe reads that load ([#957](https://github.com/adobe/skills/issues/957)) ([b4c0484](https://github.com/adobe/skills/commit/b4c0484e9b0bdcea43eb396d0ba1cc3f08a2e1ed))
+
 # [1.14.0](https://github.com/adobe/skills/compare/stardust-v1.13.0...stardust-v1.14.0) (2026-12-02)
 
 

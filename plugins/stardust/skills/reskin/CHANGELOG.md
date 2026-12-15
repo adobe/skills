@@ -1,3 +1,17 @@
+## [1.5.2](https://github.com/adobe/skills/compare/reskin-v1.5.1...reskin-v1.5.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **stardust:** keep the last answer when a preview poll runs out, and say 'not a git repository' instead of EPIPE ([#963](https://github.com/adobe/skills/issues/963)) ([1326dfd](https://github.com/adobe/skills/commit/1326dfd918fd7865768e2f69bec984489bd24ec8)), closes [#956](https://github.com/adobe/skills/issues/956)
+
+## [1.5.1](https://github.com/adobe/skills/compare/reskin-v1.5.0...reskin-v1.5.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **stardust:** remove Figma template binding and keep emphasis, tables and image side in reskin ([#860](https://github.com/adobe/skills/issues/860)) ([76a1228](https://github.com/adobe/skills/commit/76a1228bac3274178252e31db207a01c996a5df6)), closes [#531](https://github.com/adobe/skills/issues/531) [#id](https://github.com/adobe/skills/issues/id) [#top](https://github.com/adobe/skills/issues/top) [#links](https://github.com/adobe/skills/issues/links) [#faq](https://github.com/adobe/skills/issues/faq) [#frequently-asked-questions](https://github.com/adobe/skills/issues/frequently-asked-questions)
+
 # [1.5.0](https://github.com/adobe/skills/compare/reskin-v1.4.0...reskin-v1.5.0) (2026-12-02)
 
 

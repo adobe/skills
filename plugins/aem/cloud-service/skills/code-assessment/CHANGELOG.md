@@ -1,3 +1,10 @@
+## [1.2.2](https://github.com/adobe/skills/compare/code-assessment-v1.2.1...code-assessment-v1.2.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** stop flagging the supported CQ Replicator API ([#892](https://github.com/adobe/skills/issues/892)) ([8e111bb](https://github.com/adobe/skills/commit/8e111bb2b3c479cc232413e94942de00ec10a7e3)), closes [#711](https://github.com/adobe/skills/issues/711) [#494](https://github.com/adobe/skills/issues/494)
+
 ## [1.2.1](https://github.com/adobe/skills/compare/code-assessment-v1.2.0...code-assessment-v1.2.1) (2026-12-08)
 
 
