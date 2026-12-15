@@ -6,8 +6,10 @@
 // deadline); gotoLive on stub pages — a denial page throws BotChallengeError "origin blocked" and names --headed, an
 // ordinary page returns its response, a >= 400 is never probed, a probe that fails twice is ONE "skipped" stderr line
 // and never a pass, the solve window clears only on a clean readable reload, the header-marker message is unchanged.
-// expectUrl: a landing on another page (after the navigation or after the settle) throws LiveRedirectError with the
-// HTTP chain. A server-added query or a www./slash fold does not. No expectUrl compares nothing. The source-change exit.
+// expectUrl: a loaded document on another page (read after the settle and the denial probe) throws LiveRedirectError
+// with the HTTP chain. A server-added query, a www./slash fold, a history-API address rewrite and (with no settle) a
+// client-side redirect that has not fired yet do not; a vendor wall reached through a redirect is a BotChallengeError.
+// No expectUrl compares nothing. The source-change exit.
 // dismissOverlays and denialProbeInPage run inside a page — the instruments' own end-to-end tests cover them.
 // Also: the consent-accept candidate list (cmp-prefixed candidates present, OneTrust first, no duplicates), isLiveHttpUrl,
 // defaultWaitUntil, and the live-URL guard — a localhost / loopback URL is never probed for a denial page.
@@ -257,6 +259,7 @@ const stubPage = ({ status = 200, headers = {}, probes = [CLEAN_PROBE], reload =
     reload: async () => { calls.reload += 1; page.last = response(reload.status, reload.headers); return page.last; },
     waitForTimeout: async (t) => { calls.waits.push(t); },
     evaluate: async (fn) => {
+      if (fn === session.documentUrlInPage) return page.url ? page.url() : LIVE_URL; // the landing check (expectUrl)
       assert.equal(fn, session.denialProbeInPage, 'gotoLive only evaluates the denial probe');
       calls.evaluate += 1;
       const p = probes[Math.min(calls.evaluate, probes.length) - 1];
@@ -319,6 +322,22 @@ const landingPage = ({ landings, chain = [], status = 200 }) => {
   page.goto = async (...a) => { const r = await goto(...a); r.request = () => ({ redirectedFrom: () => req(chain.length - 1) }); return r; };
   return page;
 };
+// A page over time: `urls` = page.url() (the address bar, which history.pushState / replaceState rewrite), `docs` = the
+// URL of the document the browser loaded (a meta refresh or a script navigation loads another one; the history API does
+// not), `probes` = what the denial probe reads. Index = the number of waits so far (the last repeats). `chain` = the
+// HTTP redirects before the response.
+const timedPage = ({ urls, docs = urls, chain = [], status = 200, probes = [CLEAN_PROBE] }) => {
+  const page = landingPage({ landings: [urls[0]], chain, status });
+  const at = (list) => list[Math.min(page.calls.waits.length, list.length - 1)];
+  page.url = () => at(urls);
+  page.evaluate = async (fn) => {
+    if (fn && fn === session.documentUrlInPage) return at(docs);
+    assert.equal(fn, session.denialProbeInPage, 'gotoLive only evaluates the denial probe and the document URL');
+    page.calls.evaluate += 1;
+    return at(probes);
+  };
+  return page;
+};
 await checkAsync('gotoLive expectUrl: a landing on another page throws LiveRedirectError { requested, expected, finalUrl, chain } after the navigation, or after the settle (a meta refresh or a script)', async () => {
   const OLD = 'https://www.example.com/old-about'; const NEW = 'https://www.example.com/about';
   const http = landingPage({ landings: [NEW], chain: [{ url: OLD, status: 301 }] });
@@ -330,8 +349,8 @@ await checkAsync('gotoLive expectUrl: a landing on another page throws LiveRedir
     assert.equal(session.sourceChangedLine(e), `SOURCE CHANGED: ${OLD} now ${NEW}`);
     return true;
   });
-  assert.equal(http.calls.evaluate, 0, 'refused before the denial probe');
-  const late = landingPage({ landings: [OLD, NEW] });
+  assert.equal(http.calls.evaluate, 1, 'the landing is read for a denial page first (one read), then refused');
+  const late = timedPage({ urls: [OLD, NEW] });
   await assert.rejects(gotoLive(late, OLD, { settleMs: 50, expectUrl: OLD }), (e) => e.name === 'LiveRedirectError' && e.finalUrl === NEW && e.chain.length === 0 && /no HTTP redirect/.test(e.message));
   assert.deepEqual(late.calls.waits, [50], 'the second check runs after the settle');
   const moved = landingPage({ landings: [NEW], chain: [{ url: OLD, status: 301 }] });
@@ -346,6 +365,38 @@ await checkAsync('gotoLive expectUrl: www., a trailing slash, a fragment, tracki
     await assert.rejects(gotoLive(landingPage({ landings: [landed] }), URL0, { settleMs: 0, expectUrl: URL0 }), { name: 'LiveRedirectError', finalUrl: landed });
   }
   assert.equal((await gotoLive(landingPage({ landings: ['https://other.example/x'] }), URL0, { settleMs: 0 })).status(), 200, 'without expectUrl: today\'s behaviour');
+});
+await checkAsync('gotoLive expectUrl: a recorded client-side redirect (meta refresh, script) is not refused before it fires: the requested URL counts until the settle, the recorded landing after it', async () => {
+  const OLD = 'https://www.example.com/old-about'; const NEW = 'https://www.example.com/about';
+  const meta = timedPage({ urls: [OLD, NEW] });
+  assert.equal((await gotoLive(meta, OLD, { settleMs: 50, expectUrl: NEW })).status(), 200, 'lands on the recorded finalUrl after the settle');
+  // no settle (stitch-shot, the diff probes, motion-observe): the caller waits, then checks the landing itself
+  const unsettled = timedPage({ urls: [OLD, NEW] });
+  const entry = await gotoLive(unsettled, OLD, { settleMs: 0, expectUrl: NEW });
+  await unsettled.waitForTimeout(1200);
+  await session.checkLanding(unsettled, OLD, NEW, entry);
+  // the redirect the record holds no longer happens: still on the requested page after the settle
+  await assert.rejects(gotoLive(timedPage({ urls: [OLD] }), OLD, { settleMs: 50, expectUrl: NEW }), { name: 'LiveRedirectError', finalUrl: OLD });
+  // an HTTP redirect elsewhere is still refused with no settle
+  await assert.rejects(gotoLive(timedPage({ urls: ['https://www.example.com/other'], chain: [{ url: OLD, status: 301 }] }), OLD, { settleMs: 0, expectUrl: NEW }), { name: 'LiveRedirectError' });
+});
+await checkAsync('gotoLive expectUrl: a page that rewrites its own address (history.replaceState / pushState) has not moved: the loaded document is compared, not the address bar', async () => {
+  const ABOUT = 'https://www.example.com/about';
+  assert.equal((await gotoLive(timedPage({ urls: [ABOUT, 'https://www.example.com/en/about'], docs: [ABOUT] }), ABOUT, { settleMs: 50, expectUrl: ABOUT })).status(), 200, 'an SPA route rewrite');
+  const LIST = 'https://www.example.com/news?page=1';
+  assert.equal((await gotoLive(timedPage({ urls: [LIST, 'https://www.example.com/news'], docs: [LIST] }), LIST, { settleMs: 50, expectUrl: LIST })).status(), 200, 'a script strips the query');
+  const late = timedPage({ urls: [ABOUT, ABOUT], docs: [ABOUT, 'https://www.example.com/elsewhere'] });
+  await assert.rejects(gotoLive(late, ABOUT, { settleMs: 50, expectUrl: ABOUT }), { name: 'LiveRedirectError', finalUrl: 'https://www.example.com/elsewhere' }, 'a new document elsewhere is still a move');
+});
+await checkAsync('gotoLive / checkLanding expectUrl: a vendor wall reached through a redirect is a bot challenge (BotChallengeError, exit 3), not a moved page', async () => {
+  const URL0 = 'https://www.example.com/about'; const WALL = 'https://wall.vendor.example/captcha?ref=1';
+  const walled = timedPage({ urls: [WALL], chain: [{ url: URL0, status: 302 }], probes: [SIGNATURE_PAGES['access-denied']] });
+  await assert.rejects(gotoLive(walled, URL0, { settleMs: 0, expectUrl: URL0 }), (e) => e.name === 'BotChallengeError' && !session.isSourceChange(e));
+  // the wall a script navigates to after the load: the caller's own check classifies it the same way
+  const late = timedPage({ urls: [URL0, WALL], probes: [CLEAN_PROBE, SIGNATURE_PAGES['access-denied']] });
+  const entry = await gotoLive(late, URL0, { settleMs: 0, expectUrl: URL0 });
+  await late.waitForTimeout(1200);
+  await assert.rejects(session.checkLanding(late, URL0, URL0, entry), { name: 'BotChallengeError' });
 });
 check('isSourceChange: a redirect, or a 404 / 410 on a live side (expectUrl), is the source changed; a 500, a 404 with no expectUrl, a challenge or a crash is not', () => {
   const http = (status, expected = 'https://example.com/a') => Object.assign(new Error('x'), { name: 'LiveHTTPError', status, url: 'https://example.com/a', expected });

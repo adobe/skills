@@ -452,7 +452,8 @@ export const realDeps = {
   // stitch-shot's own pacing, jar and exit codes; its output goes to stderr so stdout stays the verdict line. → { code,
   // why }: why = its `SOURCE CHANGED: …` line on exit 8 (read from its stderr, which is passed on).
   capture(url, png, o, extra = []) {
-    const r = spawnSync(process.execPath, [join(HERE, 'stitch-shot.mjs'), url, png, ...captureArgs(o), ...extra], { stdio: ['ignore', 2, 'pipe'], encoding: 'utf8', timeout: o.timeout > 0 ? o.timeout * 1000 : undefined });
+    // maxBuffer: a long capture's stderr (a line per chunk, per dismissal) passes the 1 MB default (ENOBUFS kills it)
+    const r = spawnSync(process.execPath, [join(HERE, 'stitch-shot.mjs'), url, png, ...captureArgs(o), ...extra], { stdio: ['ignore', 2, 'pipe'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: o.timeout > 0 ? o.timeout * 1000 : undefined });
     process.stderr.write(r.stderr || '');
     if (r.error) console.error(`reference: stitch-shot ${r.error.code === 'ETIMEDOUT' ? `exceeded ${o.timeout}s` : r.error.message}`);
     const why = (String(r.stderr || '').match(/SOURCE CHANGED: .*/g) || []).pop() || null;

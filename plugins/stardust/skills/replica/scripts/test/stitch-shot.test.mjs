@@ -223,6 +223,13 @@ await check('exitCodeFor: the source changed is 8 — a LiveRedirectError, or a 
   assert.equal(expectUrlFor('http://localhost:8791/a-proposed.html', parseArgs(['node', 's', 'http://localhost:8791/a-proposed.html', 'o.png']).opts), null);
   assert.throws(() => parseArgs(['node', 's', 'https://example.com/a', 'o.png', '--expect-url']), /--expect-url needs a URL/);
 });
+await check('expectUrlFor: --build (gate.sh and gate-all on the build side) compares no landing: a 404 build is a capture error (exit 1), never SOURCE CHANGED', () => {
+  const build = 'https://main--site--org.aem.page/about';
+  const { opts } = parseArgs(['node', 's', build, 'build.png', '--build']);
+  assert.equal(expectUrlFor(build, opts), null);
+  assert.equal(exitCodeFor(Object.assign(new Error('x'), { name: 'LiveHTTPError', status: 404, expected: expectUrlFor(build, opts) })), 1);
+  assert.throws(() => parseArgs(['node', 's', build, 'build.png', '--build', '--expect-url', build]), /--build/);
+});
 const pageOf = (probe) => ({ evaluate: async () => probe, waitForTimeout: async () => {} });
 await check('recheckDenial (stub pages, the real pageDenial): a vendor signature → BotChallengeError naming HTTP <status>, the signature, "origin blocked", --headed — exit code 3', async () => {
   const denied = { title: 'Notice', text: 'System Down Please try again later.', bytes: 35, headings: [], frames: [] };

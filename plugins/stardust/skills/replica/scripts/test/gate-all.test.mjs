@@ -333,6 +333,8 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
       const seen = readFileSync(argsFile, 'utf8');
       assert.match(seen, /^ORIGIN https:\/\/origin\.example\/a .* --expect-url https:\/\/origin\.example\/a-new$/m);
       assert.doesNotMatch(seen, /^EDS .*--expect-url/m);
+      assert.match(seen, /^EDS .* --build( |$)/m, 'the eds stitch compares no landing: a 404 build is a capture error, never SOURCE CHANGED');
+      assert.doesNotMatch(seen, /^ORIGIN .*--build/m);
     });
     check('runner: both stitches are asked for their capture record; the metas carry fontsFailed [] and the clean row passes (exit 0)', () => {
       const r = runAll('clean', []);
