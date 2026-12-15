@@ -1156,10 +1156,17 @@ export function denialProbeInPage(captureStyle = null) {
  * (`all.length >= 2`) matches when every element occurs in the title + text; a single phrase only when bytes <
  * DENIAL_TEXT_MAX_BYTES, in the title, the text or an iframe src (a title alone is no evidence on a full page).
  * First match → 'denial page — <label>'.
- * Else the generic rule: bytes < DENIAL_TEXT_MAX_BYTES, exactly ONE heading, matching DENIAL_ERROR_HEADING →
- * 'denial page — <bytes> B of text under one error heading "<heading, ≤ 80 chars>"'.
+ * Else the generic rule: bytes < DENIAL_TEXT_MAX_BYTES and exactly ONE heading matching DENIAL_ERROR_HEADING →
+ * 'denial page — <bytes> B of text under one error heading "<heading, ≤ 80 chars>"'; with NO heading the title
+ * stands in for it (an edge block page served 200: "Site Unavailable", one apology line, no heading element) →
+ * 'denial page — <bytes> B of text, no heading, under the error title "<title, ≤ 80 chars>"'.
  */
 export function denialMarker(probe) {
+  return denialVerdict(probe)?.marker ?? null;
+}
+// denialMarker's reading → { marker, errorHeading } or null; errorHeading = the heading (or stand-in title) the
+// generic rule fired on, null when a vendor signature matched.
+function denialVerdict(probe) {
   if (!probe || typeof probe !== 'object' || typeof probe.title !== 'string' || typeof probe.text !== 'string'
     || !Number.isFinite(probe.bytes) || !Array.isArray(probe.headings) || !Array.isArray(probe.frames)) return null;
   const title = normalizeDenialText(probe.title);
@@ -1171,11 +1178,15 @@ export function denialMarker(probe) {
     const hit = sig.all.length >= 2
       ? sig.all.every((el) => has(`${title} ${text}`, el))
       : small && (has(title, sig.all[0]) || has(text, sig.all[0]) || frames.some((f) => has(f, sig.all[0])));
-    if (hit) return `denial page — ${sig.label}`;
+    if (hit) return { marker: `denial page — ${sig.label}`, errorHeading: null };
   }
   if (small && probe.headings.length === 1) {
     const heading = String(probe.headings[0] ?? '').replace(/\s+/g, ' ').trim();
-    if (DENIAL_ERROR_HEADING.test(normalizeDenialText(heading))) return `denial page — ${probe.bytes} B of text under one error heading "${heading.slice(0, 80)}"`;
+    if (DENIAL_ERROR_HEADING.test(normalizeDenialText(heading))) return { marker: `denial page — ${probe.bytes} B of text under one error heading "${heading.slice(0, 80)}"`, errorHeading: heading };
+  }
+  if (small && probe.headings.length === 0) {
+    const heading = probe.title.replace(/\s+/g, ' ').trim();
+    if (DENIAL_ERROR_HEADING.test(title)) return { marker: `denial page — ${probe.bytes} B of text, no heading, under the error title "${heading.slice(0, 80)}"`, errorHeading: heading };
   }
   return null;
 }
@@ -1208,7 +1219,8 @@ export function withDeadline(promise, ms, label = 'step') {
  * evaluate error (a navigation under the probe). A failed read is retried once after 500 ms; failing twice →
  * { marker: null, skipped: '<first line of the error>' } — the caller says the check was skipped, it never
  * silently passes. `captureStyle` is an optional Playwright element handle for a capture-only stylesheet.
- * `errorHeading` (only when set) = the heading the generic one-error-heading rule fired on: no vendor signature matched.
+ * `errorHeading` (only when set) = the heading (or, on a page with none, the title) the generic rule fired on: no
+ * vendor signature matched.
  */
 export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle = null } = {}) {
   let last = null;
@@ -1216,9 +1228,7 @@ export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle
     if (attempt) await page.waitForTimeout(500).catch(() => {});
     try {
       const probe = await withDeadline(captureStyle ? page.evaluate(denialProbeInPage, captureStyle) : page.evaluate(denialProbeInPage), probeMs, 'denial-page probe');
-      const marker = denialMarker(probe);
-      // the generic rule fired when the same page without its headings has no marker: say which heading it read
-      const errorHeading = marker && !denialMarker({ ...probe, headings: [] }) ? String(probe.headings[0]) : null;
+      const { marker = null, errorHeading = null } = denialVerdict(probe) || {};
       return { marker, skipped: null, ...(errorHeading ? { errorHeading } : {}) };
     } catch (e) { last = e; }
   }
