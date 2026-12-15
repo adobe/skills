@@ -20,6 +20,7 @@
 import { arg, flag, helpAndExit, loadBrowser, loadConfig, log, pathIsUrl, writeJSON, writeText, pool } from './lib.mjs';
 
 helpAndExit(import.meta.url);
+if (typeof pathIsUrl !== 'function') { console.error('spec-inventory: contracts.mjs has no pathIsUrl: the master skill\'s scripts dir is older than this script. Copy the master skill\'s scripts dir to stardust/scripts/stardust/ again (skills/stardust/SKILL.md § Setup).'); process.exit(2); }
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36 stardust-spec/1.0';
 

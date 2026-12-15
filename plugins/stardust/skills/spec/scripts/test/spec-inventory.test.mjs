@@ -3,7 +3,7 @@
 // Run: node plugins/stardust/skills/spec/scripts/test/spec-inventory.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,6 +31,19 @@ check("pagesInScope (#969): a <loc> whose path is a whole URL is dropped and ret
   const { pages, dropped } = pagesInScope(locs, cfg);
   assert.deepEqual(pages, ["https://ex.test/news/what-doesn%E2%80%99t", "https://ex.test/a/b:c"]);
   assert.deepEqual(dropped, ["https://ex.test/https%3A//ex.test/x", "https://ex.test/https://ex.test/y"]);
+});
+check("an older master copy without pathIsUrl: spec-inventory exits 2 naming the fix, not a TypeError mid-run", () => {
+  const root = mkdtempSync(join(tmpdir(), "spec-old-master-"));
+  try {
+    const scripts = join(root, "stardust", "scripts");
+    cpSync(join(HERE, ".."), join(scripts, "spec"), { recursive: true });
+    cpSync(join(HERE, "..", "..", "..", "stardust", "scripts"), join(scripts, "stardust"), { recursive: true });
+    const samePage = join(scripts, "stardust", "lib", "same-page.mjs");
+    writeFileSync(samePage, readFileSync(samePage, "utf8").replace(/\nexport function pathIsUrl[\s\S]*?\n}\n/, "\n").replace(/if \(pathIsUrl\(u\.href\)\)[^\n]*\n/, ""));
+    const r = spawnSync(process.execPath, ["--no-warnings", join(scripts, "spec", "spec-inventory.mjs")], { cwd: root, encoding: "utf8" });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /pathIsUrl/); assert.match(r.stderr, /Copy the master skill's scripts dir/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 helpCheck("spec-inventory.mjs");
 process.exit(failed ? 1 : 0);
