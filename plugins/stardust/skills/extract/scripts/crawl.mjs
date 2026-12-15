@@ -77,7 +77,11 @@
  *     [--select-only] [--knowledge stardust/spec/knowledge]
  *     --url <url>             required; the entry page — its origin scopes discovery
  *     --pages a,b,c           crawl exactly these paths/URLs (resolved against --url; the entry
- *                             is added) instead of discovering via sitemap / same-origin nav links
+ *                             is added) instead of discovering via sitemap / same-origin nav links.
+ *                             Discovery keeps a sitemap <loc> or link only when it is absolute, on the
+ *                             --url origin and its path is not itself a URL (lib/same-page.mjs sitePage);
+ *                             the rest are one WARN line and _crawl-log.json discovery.malformed[]
+ *                             ({ url, reason }). A listed page whose path is a URL is kept, with a WARN
  *     --pages-file <file>     the same list, one url per line, taken whole — a url may hold a comma
  *                             (`?tags=a,b`); a roster a script wrote replays exactly. Not with --pages
  *     --max <n>               discovery cap (default 25; 0 = no cap; listed --pages are never dropped)
@@ -453,7 +457,8 @@ const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'
 // pure, so imported up front. Without the front door it stays unloaded and liveSession() below names the fix.
 const SAME_PAGE = BROWSER && new URL('lib/same-page.mjs', BROWSER);
 if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
-const { landedOn, TRACKING } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
+const { landedOn, TRACKING, sitePage, pathIsUrl } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
+if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} has no sitePage: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
 let liveSessionModule;
 async function liveSession() {
   if (liveSessionModule === undefined) {
@@ -777,11 +782,20 @@ export function robotsSitemaps(txt, origin) {
   }
   return out;
 }
-/** The <loc> values of a sitemap document, split into pages and child sitemaps (.xml); pages kept to the origin. Pure. */
+/**
+ * The <loc> values of a sitemap document, split into pages and child sitemaps (.xml). A page <loc> is kept only when it
+ * names a page of the origin (lib/same-page.mjs sitePage: absolute, URL.origin equal, a path that is not itself a URL);
+ * the others are `dropped` as { url, reason }. Pure.
+ */
 export function sitemapLocs(xml, origin) {
   const locs = [...String(xml || '').matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((m) => m[1].replace(/&amp;/g, '&'));
   const isXml = (u) => /\.xml(?:[?#]|$)/i.test(u);
-  return { pages: locs.filter((u) => !isXml(u) && u.startsWith(origin)), children: locs.filter(isXml) };
+  const pages = []; const dropped = [];
+  for (const u of locs.filter((x) => !isXml(x))) {
+    const { url, reason } = sitePage(u, origin);
+    if (url) pages.push(u); else dropped.push({ url: u, reason });
+  }
+  return { pages, children: locs.filter(isXml), dropped };
 }
 /**
  * The discovered list when a sitemap answered: its pages in sitemap order, then the entry page's same-origin page
@@ -899,6 +913,8 @@ export async function discoverPages(args, page) {
     const listed = all.filter((u) => !exclude.has(captureKey(u)));
     const already = all.filter((u) => exclude.has(captureKey(u)));
     if (already.length) console.error(`[crawl] --skip-captured: ${already.length} listed page(s) already captured, skipped: ${already.join(', ')}`);
+    const urlPaths = listed.filter(pathIsUrl);
+    if (urlPaths.length) console.error(`[crawl] WARN --pages lists ${urlPaths.length} page(s) whose path is a URL, kept as listed (no page can be delivered at such a path; check the list's source): ${urlPaths.join(', ')}`);
     const entryKey = dedupeKey(entry);
     // under --skip-captured the list is exact: the entry is a discovery start, never an unnamed deliverable
     const urls = args.captured || listed.some((u) => dedupeKey(u) === entryKey) ? listed : [entry, ...listed];
@@ -907,9 +923,18 @@ export async function discoverPages(args, page) {
     }
     return { urls, known: urls, linkOnly: [], sitemaps: [], source: 'pages' };
   }
-  // discovered lists (sitemap/BFS) go through selectPages; --link-first puts the entry page's links first.
-  const readLinks = () => page.evaluate((origin) => [...document.querySelectorAll('a[href]')]
-    .map((a) => a.href).filter((h) => h.startsWith(origin)), args.origin);
+  // discovered lists (sitemap/BFS) keep only the pages of the site (lib/same-page.mjs sitePage: absolute, this origin,
+  // a path that is not itself a URL), then go through selectPages; --link-first puts the entry page's links first.
+  // Every entry left out is named on one WARN line and kept in args.discoverySkipped (the log's discovery.malformed).
+  const dropped = [];
+  const pagesOf = (list) => list.flatMap((h) => {
+    const { url, reason } = sitePage(h, args.origin);
+    if (url) return [h];
+    dropped.push({ url: h, reason });
+    return [];
+  });
+  const readLinks = async () => pagesOf(await page.evaluate((origin) => [...document.querySelectorAll('a[href]')]
+    .map((a) => a.href).filter((h) => h.startsWith(origin)), args.origin));
   const fetchText = (u) => page.evaluate(async (x) => {
     const r = await fetch(x); return r.ok ? r.text() : '';
   }, u).catch(() => '');
@@ -919,17 +944,23 @@ export async function discoverPages(args, page) {
       entry, origin: args.origin, linked: args.linkFirst ? linked : [], discovered, max: args.max, linkFirst: args.linkFirst,
       strict: Boolean(args.captured), exclude,
     });
-    if (skipped.length) console.error(`[crawl] WARN discovery skipped ${skipped.length} unparsable URL(s): ${skipped.join(', ')}`);
+    const all = [...dropped, ...skipped.map((h) => ({ url: h, reason: 'unparsable' }))];
+    if (all.length) {
+      const named = all.slice(0, 20).map((d) => `${d.url} (${d.reason})`).join(', ');
+      console.error(`[crawl] WARN discovery skipped ${all.length} URL(s): ${named}${all.length > 20 ? `, +${all.length - 20} more` : ''}`);
+    }
+    args.discoverySkipped = all;
     return urls;
   };
   // A sitemap's pages; an INDEX's <loc>s are child-sitemap .xml URLs, not pages — recurse one level (capped) instead
   // of queueing them as pages, where every capture would throw ContentTypeError and discovery would silently collapse
   // to the entry page.
   const sitemapPages = async (u) => {
-    const { pages, children } = sitemapLocs(await fetchText(u), args.origin);
+    const read = async (x) => { const r = sitemapLocs(await fetchText(x), args.origin); dropped.push(...r.dropped); return r; };
+    const { pages, children } = await read(u);
     if (pages.length || !children.length) return pages;
     const nested = [];
-    for (const child of children.slice(0, 8)) nested.push(...sitemapLocs(await fetchText(child), args.origin).pages);
+    for (const child of children.slice(0, 8)) nested.push(...(await read(child)).pages);
     return nested;
   };
   // /sitemap.xml, then every other sitemap robots.txt declares (capped), their pages united; /sitemap_index.xml only
@@ -1919,7 +1950,7 @@ async function main() {
   await probe.close();
   console.error(`[crawl] technique=${technique} pages=${urls.length}`);
 
-  const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', source: found.source, ...(found.sitemaps.length ? { sitemaps: found.sitemaps } : {}), ...(found.linkOnly.length ? { linkOnly: found.linkOnly } : {}), ...(args.spec ? { spec: { knowledge: args.spec.dir, decision: args.spec.decision, offSitemap: args.spec.offSitemap, included: args.spec.include.length } } : {}), max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], redirects: [], notFound, pageTimeoutMs: args.pageTimeoutMs } };
+  const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', source: found.source, ...(found.sitemaps.length ? { sitemaps: found.sitemaps } : {}), ...(found.linkOnly.length ? { linkOnly: found.linkOnly } : {}), ...(args.spec ? { spec: { knowledge: args.spec.dir, decision: args.spec.decision, offSitemap: args.spec.offSitemap, included: args.spec.include.length } } : {}), max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}), ...(args.discoverySkipped?.length ? { malformed: args.discoverySkipped } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], redirects: [], notFound, pageTimeoutMs: args.pageTimeoutMs } };
   let ok = 0;
   await context.close();
 
