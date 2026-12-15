@@ -11,10 +11,9 @@ Consumed by SKILL.md § Failure modes, whenever a page or the crawl fails.
   (`playwright-recipe.md` § Response validation). `SoftNotFound` never
   needs `--headed`.
 - **No live page in a `--pages` list** (`crawl.mjs` exit 3,
-  `NoLivePages`). Write its `detail` line, on stderr and in
-  `_crawl-log.json#crawl.noLivePages`, as the phase's `blocked` line
-  unchanged, give the person the listed URLs with their class, and
-  stop: no Phase 2, and never the same list again
+  `NoLivePages`). Write its `detail` line as the phase's `blocked`
+  line unchanged, give the person the listed URLs with their class,
+  and stop: no Phase 2, and never the same list again
   (`../../stardust/reference/run-status.md` § Rules).
 - **Redirects.** A redirect is a `crawl.redirects[]` row, never a page,
   and rollout delivers it as a redirect (`seed-redirects.mjs`). The
@@ -42,6 +41,5 @@ Consumed by SKILL.md § Failure modes, whenever a page or the crawl fails.
   `_provenance.waitMode` and in the wait-summary line of the final
   report.
 - **Synthesis attempt (forbidden).** A page no real Playwright render
-  captured, whatever the reason (time, tokens, a tool failure), is a
-  `ProvenanceMissing` failure, never a record built from other
-  artifacts (`../SKILL.md` § Phase 2, Live-render evidence).
+  captured is a `ProvenanceMissing` failure, never a record built from
+  other artifacts (`../SKILL.md` § Phase 2, Live-render evidence).

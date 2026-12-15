@@ -156,8 +156,8 @@
  * extract skill's Phase 3 (brand-surface extraction), not to the crawl; do not look for them
  * under --out after a crawl. Progress lines go to stderr. Exit 0 on completion, 2 on a fatal
  * error (unknown or missing arguments included), 3 when no page of a --pages list is live (NoLivePages:
- * each listed url a redirect-broken, auth-wall, soft-404, http-<status> or redirect-external; the entry the
- * crawl adds does not count). The log then has `crawl.outcome: "NoLivePages"` and `crawl.noLivePages`
+ * each listed url a redirect-broken, auth-wall, soft-404, http-<4xx> or redirect-external; a 5xx, 429 or 408
+ * is retried later, never NoLivePages; the entry the crawl adds does not count). The log then has `crawl.outcome: "NoLivePages"` and `crawl.noLivePages`
  * { pages: [{ requested, chain, finalUrl, finalStatus, class }], detail }; `detail` is the ready ledger line.
  *
  * Needs playwright importable from the project (see extract/SKILL.md Setup —
@@ -1482,10 +1482,12 @@ export function failureRow(url, slug, err, at = new Date().toISOString()) {
 // on top of the list does not count; a listed page an earlier pass captured is live.
 export const NO_LIVE_PAGES_EXIT = 3;
 const DEAD_CLASS = { RedirectBroken: 'redirect-broken', AuthWall: 'auth-wall', SoftNotFound: 'soft-404' };
+// a 5xx, a 429 or a 408 (maintenance, rate limiting) says nothing about the page: one retry two seconds later is no proof
+const transient = (status) => status >= 500 || status === 429 || status === 408;
 /**
  * `listed` (normalized urls of the list) against this run's `crawl` ({ failures, redirects }) → null when one listed url
  * is live (captured, a same-origin redirect, in `captured.keys`) or failed for a reason a retry can change (a timeout, a
- * bot wall); else { pages: [{ requested, chain, finalUrl, finalStatus, class }], detail }, `class` in spec-knowledge.mjs
+ * bot wall, a 5xx, 429 or 408 on the url or its redirect target); else { pages: [{ requested, chain, finalUrl, finalStatus, class }], detail }, `class` in spec-knowledge.mjs
  * `outcome` names and `detail` the ready ledger line, starting `NoLivePages:`. Pure.
  */
 export function noLivePages(listed, crawl, captured = null) {
@@ -1504,7 +1506,7 @@ export function noLivePages(listed, crawl, captured = null) {
       pages.push({ requested, chain: r.chain || [], finalUrl: r.target, finalStatus: last, class: 'redirect-external' });
       continue;
     }
-    const cls = f && (DEAD_CLASS[f.errorClass] || (f.errorClass === 'HTTPError' && f.status ? `http-${f.status}` : null));
+    const cls = f && !transient(f.status) && (DEAD_CLASS[f.errorClass] || (f.errorClass === 'HTTPError' && f.status ? `http-${f.status}` : null));
     if (!cls) return null;
     pages.push({ requested, chain: f.chain || [], finalUrl: f.finalUrl || requested, finalStatus: f.status ?? null, class: cls });
   }

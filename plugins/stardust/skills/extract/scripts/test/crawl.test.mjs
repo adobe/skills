@@ -859,6 +859,16 @@ check('noLivePages: one live listed page (captured, a same-origin redirect, alre
   assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/visit/`], { failures: [dead], redirects: [] }, captured), null, 'a listed page an earlier pass captured is live');
   assert.equal(crawl.noLivePages([], { failures: [dead], redirects: [] }), null, 'no --pages list: discovery, never NoLivePages');
 });
+check('noLivePages: a transient status is no proof the page is gone — a 5xx, 429 or 408, on the url or behind its redirect, keeps the run out of NoLivePages; 404, 410 and the other 4xx count', () => {
+  const dead = { url: `${O}/old-a`, errorClass: 'RedirectBroken', status: 404, finalUrl: `${O}/gone-a`, chain: [] };
+  for (const status of [500, 502, 503, 504, 429, 408]) {
+    assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/busy`], { failures: [dead, { url: `${O}/busy`, errorClass: 'HTTPError', status }], redirects: [] }), null, `HTTP ${status}: maintenance or rate limiting, retried later`);
+    assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/old-b`], { failures: [dead, { url: `${O}/old-b`, errorClass: 'RedirectBroken', status, finalUrl: `${O}/new-b`, chain: [] }], redirects: [] }), null, `a redirect target answering ${status}`);
+  }
+  for (const status of [400, 403, 404, 410, 451]) {
+    assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/x`], { failures: [dead, { url: `${O}/x`, errorClass: 'HTTPError', status }], redirects: [] }).pages[1].class, `http-${status}`);
+  }
+});
 await checkAsync('notFoundFingerprint: a 200 on /stardust-404-<hex> with an h1 is the fingerprint, a 404, a redirect or an h1-less page is none', async () => {
   const nf = (status, { landing = null, h1 = 'Page not found', title = 'Oops' } = {}) => {
     let at = null;
