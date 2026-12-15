@@ -192,7 +192,7 @@ Default mode (no `--prep`) is unchanged. The flag is intended for
 the `prepare-migration` orchestrator, though direct invocation is
 supported.
 
-## 6. Locale-root capture gaps
+## 6. Locale-root capture gaps and discovery gaps
 
 - **Locale-root capture gaps are settled before Phase 2 of any flow.**
   After the crawl, `crawl.mjs` takes every captured locale root (a one-
@@ -209,7 +209,11 @@ supported.
   `ledger.mjs extract prep end --detail "… uncaptured first-level
   targets: ca/en 15, fr/fr 0"` (replica's `extract end` repeats it) — so
   the owner decides on the gap now (widen with `--pages`, or record it
-  as scope debt), not in the rollout link audit: two recorded hands-off
-  runs captured `/ca/en` as a locale root while 15 `/ca/en/*` pages
-  existed on the source, and found out six hours later, when 15 links
-  answered 404 and the gap exceeded the 12-page deliver threshold.
+  as scope debt), not in the rollout link audit hours later.
+- **Discovery gaps are settled the same way.** Pages linked from a
+  captured page that no sitemap lists and the crawl never captured are
+  `_crawl-log.json#discoveryGaps` (most-linked first) and one
+  `[crawl] discovery gaps:` stderr line. Carry its `detail` in the same
+  `end` line; the owner widens with `--pages` or records them as scope
+  debt. Never capture them unasked: a sitemap omission is often a
+  retired page.

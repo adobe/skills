@@ -130,7 +130,7 @@ Additional checks for this sub-command:
 
 ### Phase 1 — Discovery
 
-Sitemap, then same-origin BFS; junk filter; apply the cap and
+Sitemaps plus the entry page's links; junk filter; apply the cap and
 **proceed silently** — do not gate on user confirmation. Writes
 `stardust/current/_crawl-log.json`. Read
 `reference/phase-1-discovery.md` before Phase 1.
@@ -310,8 +310,8 @@ reference):
 - `--prep` implies `--all` unless the user named N (then `--cap N`,
   `reference/prep-mode.md` § 1) — migration coverage requires the full
   junk-filtered inventory, not the discovery cap.
-- **Locale-root capture gaps are settled before Phase 2 of any flow**
-  (`reference/prep-mode.md` § 6).
+- **Locale-root capture gaps and discovery gaps are settled before
+  Phase 2 of any flow** (`reference/prep-mode.md` § 6).
 - **The header contract is recorded here** (`../diff/SKILL.md` § The header
   contract); its summary line in the prep summary sizes the header.
 - The prep summary replaces the Phase 6 report; its
