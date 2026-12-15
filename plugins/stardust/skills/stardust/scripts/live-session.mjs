@@ -1079,10 +1079,10 @@ export function isChallengeResponse(response) {
 // headless instrument with HTTP 200 and its denial text ("can't process your request … Incident Number",
 // "Access Denied … Reference #", "System Down") — no header to classify, so the gate measured the denial
 // page as the source. The page itself is classified instead: a vendor signature in the title / visible
-// text / iframe srcs, or a tiny page whose only heading is an error. A single phrase counts only on a page
-// under DENIAL_TEXT_MAX_BYTES of text (title, text or iframe src): a full page that mentions "press & hold the
-// button", or an article titled "System Down", is no denial page; a pair ("Access Denied" + "Reference #") is
-// specific enough anywhere.
+// text / iframe srcs, or a tiny page whose only heading is an error (with no heading: DENIAL_BLOCK_TITLE). A
+// single phrase counts only on a page under DENIAL_TEXT_MAX_BYTES of text (title, text or iframe src): a full page
+// that mentions "press & hold the button", or an article titled "System Down", is no denial page; a pair
+// ("Access Denied" + "Reference #") is specific enough anywhere.
 export const DENIAL_TEXT_MAX_BYTES = 2048;
 export const DENIAL_CAPTURE_STYLE_OPTION = 1;
 // One probe read's deadline (pageDenial): page.evaluate has no timeout of its own, and a renderer stuck in a busy
@@ -1113,6 +1113,33 @@ export const DENIAL_SIGNATURES = Object.freeze([
 // The generic rule's heading (matched against the normalised heading): the words a block / error / bot-check
 // page leads with. captcha is unbounded (recaptcha, hcaptcha); the rest are whole words.
 export const DENIAL_ERROR_HEADING = /\b(?:errors?|denied|forbidden|blocked|unavailable|sorry|can't|cannot|unable|went wrong|not found|rejected|robots?|are you (?:a )?human|verify you are|security check|system down)\b|captcha/i;
+
+// The no-heading rule (a thin page with NO heading element: the title stands in for it) fires only on one of two
+// vendor-neutral signals, because an ordinary thin page ("Sorry! This item is sold out", "Robot Vacuum S7", an age
+// gate "Verify you are 21 or older") carries the broad words above in its title.
+// (1) DENIAL_BLOCK_TITLE (matched against the normalised title): wording a block or outage page's title carries on its
+// own — access denied, forbidden, a blocked request / visitor, request rejected, a site / service / server / page
+// (temporarily | currently) unavailable, an HTTP 4xx/5xx error, too many requests, bad gateway, internal server error,
+// security check, captcha, are you (a) human / robot, verify (that) you are (a) human, system down, and not found
+// (the crawl turns that one into a soft 404, not a wall). Bare "sorry", "can't / cannot / unable", "robot(s)",
+// "verify you are" without "human", "error" without a status code, "rejected" and "unavailable" alone do not count.
+export const DENIAL_BLOCK_TITLE = new RegExp([
+  String.raw`\baccess (?:is |was |has been )?denied\b`, String.raw`\bpermission denied\b`,
+  String.raw`^(?:403 )?forbidden\b`, String.raw`\b(?:403|access|request(?: is)?) forbidden\b`,
+  String.raw`\b(?:request|access|ip(?: address)?|connection|traffic)(?: (?:is|was|has been|have been))? blocked\b`,
+  String.raw`\byou(?:'ve| have)? been blocked\b`, String.raw`\byou(?: are|'re) blocked\b`, String.raw`\bblocked (?:request|access)\b`,
+  String.raw`\brequest (?:was |has been )?rejected\b`,
+  String.raw`\b(?:site|web ?site|service|server|page)(?: is)? (?:(?:temporarily|currently) )?unavailable\b`, String.raw`\b(?:temporarily|currently) unavailable\b`,
+  String.raw`\berror:? [45]\d\d\b`, String.raw`\b[45]\d\d (?:error|forbidden|unauthorized|bad gateway|gateway time-?out|internal server error|too many requests)\b`, String.raw`\bhttp(?: error| status)?:? [45]\d\d\b`,
+  String.raw`\btoo many requests\b`, String.raw`\bbad gateway\b`, String.raw`\bgateway time-?out\b`, String.raw`\binternal server error\b`,
+  String.raw`\bsecurity check(?![-\w])`, 'captcha', String.raw`\bare you (?:a )?(?:human|robot)\b`,
+  String.raw`\bverify(?: that)? you(?: are|'re) (?:a )?human\b`, String.raw`\bsystem (?:is )?down\b`, String.raw`\bnot found\b`,
+].join('|'), 'i');
+// (2) DENIAL_REFERENCE_ID (matched against the normalised text), with a title that matches DENIAL_ERROR_HEADING: the
+// opaque token an edge / WAF block page prints for support — a label (reference # / no. / number / id, ray id, incident
+// id / number, support id, request id, event id, transaction id, block id) then an ID of ≥ 8 characters of hex digits,
+// dots and dashes holding a digit. A product's "Model reference #TR7-001" is no such token.
+export const DENIAL_REFERENCE_ID = /\b(?:(?:reference|ref\.?) ?(?:#|no\.|number|id)|(?:ray|incident|support|request|event|transaction|block) id|incident (?:number|#))[\s:#]*(?=[0-9a-f.-]*\d)[0-9a-f][0-9a-f.-]{7,}(?![a-z0-9])/i;
 
 /** Lower-case; curly apostrophes/quotes (’ ‘ ʼ) → ', … → ..., every whitespace run → one space; trimmed. */
 export function normalizeDenialText(s) {
@@ -1158,7 +1185,8 @@ export function denialProbeInPage(captureStyle = null) {
  * First match → 'denial page — <label>'.
  * Else the generic rule: bytes < DENIAL_TEXT_MAX_BYTES and exactly ONE heading matching DENIAL_ERROR_HEADING →
  * 'denial page — <bytes> B of text under one error heading "<heading, ≤ 80 chars>"'; with NO heading the title
- * stands in for it (an edge block page served 200: "Site Unavailable", one apology line, no heading element) →
+ * stands in for it, under the no-heading rule of DENIAL_BLOCK_TITLE / DENIAL_REFERENCE_ID (an edge block page served
+ * 200: "Site Unavailable", one apology line, a reference number, no heading element) →
  * 'denial page — <bytes> B of text, no heading, under the error title "<title, ≤ 80 chars>"'.
  */
 export function denialMarker(probe) {
@@ -1186,7 +1214,7 @@ function denialVerdict(probe) {
   }
   if (small && probe.headings.length === 0) {
     const heading = probe.title.replace(/\s+/g, ' ').trim();
-    if (DENIAL_ERROR_HEADING.test(title)) return { marker: `denial page — ${probe.bytes} B of text, no heading, under the error title "${heading.slice(0, 80)}"`, errorHeading: heading };
+    if (DENIAL_BLOCK_TITLE.test(title) || (DENIAL_ERROR_HEADING.test(title) && DENIAL_REFERENCE_ID.test(text))) return { marker: `denial page — ${probe.bytes} B of text, no heading, under the error title "${heading.slice(0, 80)}"`, errorHeading: heading };
   }
   return null;
 }
@@ -1219,8 +1247,8 @@ export function withDeadline(promise, ms, label = 'step') {
  * evaluate error (a navigation under the probe). A failed read is retried once after 500 ms; failing twice →
  * { marker: null, skipped: '<first line of the error>' } — the caller says the check was skipped, it never
  * silently passes. `captureStyle` is an optional Playwright element handle for a capture-only stylesheet.
- * `errorHeading` (only when set) = the heading (or, on a page with none, the title) the generic rule fired on: no
- * vendor signature matched.
+ * `errorHeading` (only when set) = the heading (or, on a page with none, the title — see DENIAL_BLOCK_TITLE) the
+ * generic rule fired on: no vendor signature matched.
  */
 export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle = null } = {}) {
   let last = null;
