@@ -1,3 +1,10 @@
+## [1.15.2](https://github.com/adobe/skills/compare/replica-v1.15.1...replica-v1.15.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate's moved-page check stops firing on client redirects, bot walls, SPAs and the build side ([#980](https://github.com/adobe/skills/issues/980)) ([a5781e8](https://github.com/adobe/skills/commit/a5781e8cb3475ce668c8c4eba3d24225100dec9f))
+
 ## [1.15.1](https://github.com/adobe/skills/compare/replica-v1.15.0...replica-v1.15.1) (2026-12-14)
 
 
