@@ -563,8 +563,7 @@ export const isChallengeResponse = (resp) => challengeMarker(resp) !== null;
 // waited out the run's whole cap without naming it. The headers say nothing; the PAGE is read. The inline rule below
 // reads first: a <title> or <h1> that names a wall on a page under 2 KB of visible text, or one that reloads itself
 // (<meta http-equiv=refresh> / location.reload) under such a title. The shared reader (live-session pageDenial: vendor
-// signatures, the tiny page under one error heading or, with none, the no-heading rule of DENIAL_BLOCK_TITLE) reads
-// after it.
+// signatures, the tiny one-error-heading page) reads after it.
 // "verify" alone is no wall word: an age or e-mail verification page is a page, and a small single-page-app entry page
 // under such a title would abort the crawl; the verification interstitials name the visitor ("verify you are human",
 // "verifying your request / browser", "human verification", "checking your browser").
@@ -601,8 +600,8 @@ export function inlineWallMarker(probe) {
 const WALL_PROBE_MS = 10000;
 // → { marker, skipped, probe, notFound }: this script's own rule first (wallProbeInPage + inlineWallMarker — a wall named
 // by its title or h1 on a small or self-reloading page), then the shared reader (live-session pageDenial: the vendor
-// signature list, the generic error-heading rule and its no-heading rule, DENIAL_BLOCK_TITLE). A page no reader could read is `skipped` with the error's first line
-// (the caller logs it — never a silent pass, never a false wall). A page whose only signal is the generic error-heading
+// signature list and the error-heading rule). A page no reader could read is `skipped` with the error's first line
+// (the caller logs it — never a silent pass, never a false wall). A page whose only signal is the error-heading
 // rule under a not-found heading is no wall: `notFound` holds that heading (a soft 404). `probe` = the title probe.
 async function pageWall(page) {
   const { withDeadline, pageDenial } = await liveSession();
