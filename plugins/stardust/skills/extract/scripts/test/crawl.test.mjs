@@ -15,7 +15,10 @@
 // reserved; their urls are no capture gap; an unreadable or pages-less state file, or an off-origin --pages entry,
 // exits 2 and an all-captured --pages list exits 0 in one line, both before any browser; records already under
 // <out>/pages count as captured; a `www.` prefix is one page; under --skip-captured --pages is exact (no entry);
-// assets and other hosts never take a slot in either order; --select-only parses. Run: node <this file>.
+// assets and other hosts never take a slot in either order; --select-only parses. The outcome of a requested url
+// (#873): the same-page rule, a redirect (HTTP, meta, script, another origin) is a row and no record, a broken redirect,
+// a login wall, a soft 404 by heading or by the origin's not-found fingerprint (never a bot wall), the 5xx retry, the
+// queue rule for a redirect target, and a redirect source an earlier run recorded counts as captured. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -317,6 +320,17 @@ check('CLI: --skip-captured with a --pages list that is all captured exits 0 wit
     const failedOnce = spawnSync(process.execPath, [...base, '--pages', '/broken', '--skip-failed'], { cwd: root, encoding: 'utf8', timeout: 10000 });
     assert.equal(failedOnce.status, 0, failedOnce.stderr);
     assert.match(failedOnce.stderr, /0 new pages .*1 url\(s\) earlier runs failed/);
+    // a redirect source an earlier run recorded (the crawl log's crawl.redirects) is handled: not crawled again
+    writeFileSync(join(root, 'out', '_crawl-log.json'), JSON.stringify({ runs: [{ crawl: { redirects: [{ url: 'https://www.example.com/old-about', kind: 'http', status: 301, chain: [], target: 'https://www.example.com/about' }] } }], crawl: { redirects: [] } }));
+    const redirectedOnce = spawnSync(process.execPath, [...base, '--pages', '/old-about'], { cwd: root, encoding: 'utf8', timeout: 10000 });
+    assert.equal(redirectedOnce.status, 0, redirectedOnce.stderr);
+    assert.match(redirectedOnce.stderr, /0 new pages .*1 redirect source\(s\) earlier runs recorded/);
+    // a crawl log that cannot be read is no answer: exit 2 before any browser, even without --skip-failed
+    writeFileSync(join(root, 'out', '_crawl-log.json'), '{ not json');
+    const broken = spawnSync(process.execPath, [...base, '--pages', '/old-about'], { cwd: root, encoding: 'utf8', timeout: 10000 });
+    assert.equal(broken.status, 2, broken.stderr);
+    assert.match(broken.stderr, /\[crawl\] fatal: cannot read .*_crawl-log\.json as JSON/);
+    writeFileSync(join(root, 'out', '_crawl-log.json'), JSON.stringify({ runs: [{ crawl: { failures: [{ url: 'https://www.example.com/broken' }] } }], crawl: { failures: [] } }));
     // --reserve-slugs: named in the precheck line (a caller's delivered pages keep their slugs)
     writeFileSync(join(root, 'slugs.txt'), 'search-results\nindex\n');
     const res = spawnSync(process.execPath, [...base, '--pages', '/about', '--reserve-slugs', join(root, 'slugs.txt')], { cwd: root, encoding: 'utf8', timeout: 10000 });
@@ -484,17 +498,26 @@ const WALL_PROBE = { title: 'One moment, please...', text: 'Please wait while yo
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
 const record = (url) => ({ finalUrl: url, title: 'Home', headings: [{ tag: 'h1', text: 'Welcome' }], body: ['Hello'], links: [], media: { imgs: [] }, _signals: { mainTextLen: 500, realImageCount: 0 }, _contentHash: 'h', dynamicDom: {} });
 /**
- * A stub playwright page + context: `responses` = the statuses/headers successive gotos answer (the last repeats),
- * `gotoError` = the goto throws it, `hang` = the goto never settles, `probes` = what successive wall reads
- * return (the last repeats), `reload` = what a reload answers. evaluate dispatches on the function's name.
+ * A stub playwright page + context: `responses` = the statuses/headers successive gotos answer (the last repeats; `url`
+ * = the response's url, `from` = the 3xx hops [{ url, status }] before it), `gotoError` = the goto throws it, `hang` =
+ * the goto never settles, `probes` = what successive wall reads return (the last repeats), `reload` = what a reload
+ * answers, `finalUrl` = where the page is after the settle, `clientReason` = the main frame starts a navigation of its own
+ * (CDP Page.frameRequestedNavigation) during the goto. evaluate dispatches on the function's name.
  */
-const stubPage = ({ responses = [{ status: 200, headers: HTML }], gotoError = null, hang = false, probes = [CLEAN_PROBE], reload = null } = {}) => {
+const stubPage = ({ responses = [{ status: 200, headers: HTML }], gotoError = null, hang = false, probes = [CLEAN_PROBE], reload = null, finalUrl = URL_, clientReason = null } = {}) => {
   const calls = { goto: [], reload: 0, evaluate: [], waits: [], closed: 0, screenshots: 0, reads: 0 };
-  const resp = (r) => ({ status: () => r.status, headers: () => r.headers || {}, url: () => URL_ });
+  const hop = (list) => (list.length ? { url: () => list[list.length - 1].url, response: async () => ({ status: () => list[list.length - 1].status }), redirectedFrom: () => hop(list.slice(0, -1)) } : null);
+  const resp = (r) => ({ status: () => r.status, headers: () => r.headers || {}, url: () => r.url || URL_, request: () => ({ redirectedFrom: () => hop(r.from || []) }) });
+  const cdp = { handler: null, send: async (m) => (m === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'main' } } } : {}), on: (_ev, fn) => { cdp.handler = fn; } };
   const page = {
     calls,
-    url: () => URL_, // the shared navigation and the challenge window read the page's URL
-    goto: async (u) => { calls.goto.push(u); if (gotoError) throw gotoError; if (hang) return new Promise(() => {}); return resp(responses[Math.min(calls.goto.length, responses.length) - 1]); },
+    url: () => finalUrl, // the shared navigation and the challenge window read the page's URL
+    context: () => ({ newCDPSession: async () => { if (!clientReason) throw new Error('no CDP in this stub'); return cdp; } }),
+    goto: async (u) => {
+      calls.goto.push(u); if (gotoError) throw gotoError; if (hang) return new Promise(() => {});
+      if (clientReason && cdp.handler) { cdp.handler({ frameId: 'child', reason: 'scriptInitiated' }); cdp.handler({ frameId: 'main', reason: clientReason }); }
+      return resp(responses[Math.min(calls.goto.length, responses.length) - 1]);
+    },
     reload: async () => { calls.reload += 1; return resp(reload || responses[responses.length - 1]); },
     waitForTimeout: async (ms) => { calls.waits.push(ms); },
     evaluate: async (fn) => {
@@ -505,7 +528,7 @@ const stubPage = ({ responses = [{ status: 200, headers: HTML }], gotoError = nu
         if (name === 'wallProbeInPage') calls.reads += 1;
         const p = probes[Math.min(Math.max(calls.reads, 1), probes.length) - 1];
         if (p instanceof Error) throw p;
-        return name === 'wallProbeInPage' ? { title: p.title, h1: p.headings[0] || '', bytes: p.bytes, selfReload: !!p.selfReload } : p;
+        return name === 'wallProbeInPage' ? { title: p.title, h1: p.headings[0] || '', bytes: p.bytes, selfReload: !!p.selfReload, password: !!p.password } : p;
       }
       if (name === 'capture') return record(URL_);
       return undefined;
@@ -672,6 +695,136 @@ await checkAsync('capturePage: a wall read the probe cannot make is ONE "wall ch
     assert.equal(rec.title, 'Home');
     assert.deepEqual(lines, ['[crawl] wall check skipped on p: Execution context was destroyed, most likely because of a navigation']);
   } finally { rmSync(out, { recursive: true, force: true }); }
+});
+
+// ---- the outcome of a requested url (#873): page, redirect, redirect-external, redirect-broken, auth-wall, soft-404 ----
+const O = 'https://www.example.com';
+check('the crawl takes the same-page rule from lib/same-page.mjs: a redirect to another path, host or query value is no page; a query the server added is; tracking parameters and the fragment leave a queued target', () => {
+  assert.ok(!/export function samePage|TRACKING_PARAM/.test(readFileSync(join(HERE, '..', 'crawl.mjs'), 'utf8')), 'one home for the rule (lib/same-page.mjs)');
+  assert.equal(crawl.landing({ url: `${O}/p?a=1`, finalUrl: `${O}/p?a=1&lang=en`, chain: [] }), null, 'a query the server added: the page');
+  assert.equal(crawl.landing({ url: `${O}/about`, finalUrl: 'https://www.example.com/about/#team', chain: [] }), null, 'www., slash, fragment: the page');
+  assert.equal(crawl.landing({ url: `${O}/old-about`, finalUrl: `${O}/about`, chain: [{ url: `${O}/about`, status: 301 }] }).redirect.kind, 'http');
+  assert.equal(crawl.landing({ url: `${O}/p?a=1`, finalUrl: `${O}/p?a=2`, chain: [], client: 'js' }).redirect.kind, 'js', 'another query value: another page');
+  assert.equal(crawl.withoutTracking(`${O}/?utm_source=promo&lang=en#top`), `${O}/?lang=en`);
+});
+check('AUTH_PATH, NOT_FOUND_HEADING and retryable5xx: a login path segment, a not-found heading, the 5xx statuses retried once', () => {
+  for (const p of ['/login', '/account/sign-in', '/signin.html', '/auth/callback', '/log-in/']) assert.match(p, crawl.AUTH_PATH, p);
+  for (const p of ['/author/jane', '/blog/login-tips', '/logins-and-more', '/']) assert.doesNotMatch(p, crawl.AUTH_PATH, p);
+  for (const h of ['Page not found', '404', 'Error 404', 'This page doesn’t exist', 'Sorry, this page does not exist']) assert.match(h, crawl.NOT_FOUND_HEADING, h);
+  for (const h of ['Access denied', 'Something went wrong', 'Our story']) assert.doesNotMatch(h, crawl.NOT_FOUND_HEADING, h);
+  assert.deepEqual([500, 502, 504, 503, 501, 404].map((st) => crawl.retryable5xx(st, {})), [true, true, true, true, false, false]);
+  assert.equal(crawl.retryable5xx(503, { 'Retry-After': '30' }), false, 'a 503 with Retry-After is the shared throttle\'s');
+});
+check('landing: a page → null; an HTTP, meta or script redirect → a redirects row (first hop status, chain, target, external), a login path or password field → AuthWall except on the entry, a not-found heading or the origin\'s fingerprint → SoftNotFound, RedirectBroken behind a redirect', () => {
+  const chain = [{ url: `${O}/old-about`, status: 301 }, { url: `${O}/about`, status: 200 }];
+  assert.equal(crawl.landing({ url: `${O}/about`, finalUrl: `${O}/about/?lang=en` }), null);
+  assert.deepEqual(crawl.landing({ url: `${O}/old-about`, finalUrl: `${O}/about`, chain, client: null }), { redirect: { url: `${O}/old-about`, kind: 'http', status: 301, chain, target: `${O}/about` } });
+  assert.deepEqual(crawl.landing({ url: `${O}/meta`, finalUrl: `${O}/about`, client: 'meta' }).redirect, { url: `${O}/meta`, kind: 'meta', status: null, chain: [], target: `${O}/about` });
+  assert.equal(crawl.landing({ url: `${O}/js`, finalUrl: `${O}/about` }).redirect.kind, 'js', 'no CDP: a client redirect reads as js');
+  assert.equal(crawl.landing({ url: `${O}/ext`, finalUrl: 'https://shop.example.org/', chain: [{ url: `${O}/ext`, status: 302 }, { url: 'https://shop.example.org/', status: 200 }] }).redirect.external, true);
+  const slash = [{ url: `${O}/docs`, status: 301 }, { url: `${O}/docs/`, status: 200 }];
+  assert.equal(crawl.landing({ url: `${O}/docs`, finalUrl: `${O}/docs/`, chain: slash }), null, 'a slash redirect is the same page');
+  assert.deepEqual(crawl.landing({ url: `${O}/members`, finalUrl: `${O}/login?next=/members` }), { errorClass: 'AuthWall', message: `login wall at ${O}/login?next=/members`, finalUrl: `${O}/login?next=/members` });
+  assert.equal(crawl.landing({ url: `${O}/account`, finalUrl: `${O}/account`, probe: { password: true } }).errorClass, 'AuthWall');
+  assert.equal(crawl.landing({ url: `${O}/`, finalUrl: `${O}/login`, entry: true }), null, 'the entry page\'s login screen is captured as the one page (failure-modes.md § Login wall)');
+  assert.equal(crawl.landing({ url: `${O}/soft`, finalUrl: `${O}/soft`, notFoundHeading: 'Page not found' }).errorClass, 'SoftNotFound');
+  const fingerprint = { title: 'Oops', h1: 'Page not found' };
+  assert.equal(crawl.landing({ url: `${O}/soft-big`, finalUrl: `${O}/soft-big`, probe: { title: 'Oops', h1: 'Page not found' }, fingerprint }).errorClass, 'SoftNotFound');
+  assert.equal(crawl.landing({ url: `${O}/a`, finalUrl: `${O}/a`, probe: { title: 'Oops', h1: 'Other' }, fingerprint }), null, 'title and h1 both match, or no soft 404');
+  assert.equal(crawl.landing({ url: `${O}/a`, finalUrl: `${O}/a`, probe: { title: 'Shop', h1: '' }, fingerprint: { title: 'Shop', h1: '' } }), null, 'a fingerprint without an h1 matches nothing');
+  assert.equal(crawl.landing({ url: `${O}/`, finalUrl: `${O}/`, entry: true, probe: { title: 'Oops', h1: 'Page not found' }, fingerprint }), null, 'the entry page is never matched with the fingerprint');
+  const gone = crawl.landing({ url: `${O}/old`, finalUrl: `${O}/missing`, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/missing`, status: 200 }], notFoundHeading: '404' });
+  assert.deepEqual([gone.errorClass, gone.finalUrl, gone.chain.length], ['RedirectBroken', `${O}/missing`, 2]);
+});
+check('queueRedirectTarget: a new same-origin target is queued (tracking and fragment dropped) under a slug no page holds; a target already queued (query order, www., trailing slash, a server query) or captured, and an external row, queue nothing', () => {
+  const urls = [`${O}/`, `${O}/old-about`, `${O}/p?a=1&b=2`, `${O}/docs/`];
+  const row = (target, extra = {}) => ({ url: `${O}/x`, kind: 'http', status: 301, chain: [], target, ...extra });
+  assert.equal(crawl.queueRedirectTarget(row(`${O}/about?utm_source=x#team`), urls), `${O}/about`);
+  for (const t of [`${O}/p?b=2&a=1`, 'https://example.com/docs', `${O}/?lang=en`, 'http://www.example.com/old-about/']) assert.equal(crawl.queueRedirectTarget(row(t), urls), null, t);
+  const captured = { keys: new Set([crawl.captureKey(`${O}/about`)]), slugs: new Set(['about']) };
+  assert.equal(crawl.queueRedirectTarget(row('https://example.com/about/'), urls, captured), null, 'captured by an earlier pass');
+  assert.equal(crawl.queueRedirectTarget(row('https://shop.example.org/', { external: true }), urls), null, 'an external row');
+  const next = crawl.queueRedirectTarget(row(`${O}/about-us`), [...urls, `${O}/about/us`]);
+  const slugs = crawl.assignSlugs([...urls, `${O}/about/us`, next], new Set(['about']));
+  assert.equal(new Set(slugs).size, slugs.length, `no slug collides: ${slugs}`);
+  assert.match(slugs[slugs.length - 1], /^about-us-[0-9a-f]{4}$/, 'the new target takes the hashed slug');
+});
+check('redirectSources and capturedFromState: a redirect source an earlier run recorded (the log\'s crawl.redirects, state.json site.redirects) is handled, not crawled again', () => {
+  const log = { crawl: { redirects: [{ url: `${O}/promo` }] }, runs: [{ crawl: { redirects: [{ url: `${O}/old-about` }], failures: [{ url: `${O}/gone` }] } }] };
+  assert.deepEqual(crawl.redirectSources(log).sort(), [`${O}/old-about`, `${O}/promo`]);
+  assert.deepEqual(crawl.failedUrls(log), [`${O}/gone`]);
+  const got = crawl.capturedFromState({ site: { originUrl: O, redirects: [{ url: '/old-about', target: `${O}/about` }] }, pages: [{ slug: 'about', url: '/about' }] });
+  assert.equal(got.keys.has(crawl.captureKey(`${O}/old-about`)), true);
+  assert.deepEqual([...got.slugs], ['about'], 'a redirect holds no slug');
+});
+await checkAsync('capturePage: redirects write no record. An HTTP 301 chain, a meta refresh (CDP reason), a script, another origin → { _redirect } with no capture and no screenshot', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    const http = stubPage({ responses: [{ status: 200, headers: HTML, url: `${O}/about`, from: [{ url: `${O}/old-about`, status: 301 }] }], finalUrl: `${O}/about` });
+    assert.deepEqual(await capturePage(http.context, `${O}/old-about`, 'old-about', argsFor(out)), { _redirect: { url: `${O}/old-about`, kind: 'http', status: 301, chain: [{ url: `${O}/old-about`, status: 301 }, { url: `${O}/about`, status: 200 }], target: `${O}/about` } });
+    assert.deepEqual([http.page.calls.screenshots, http.page.calls.evaluate.includes('capture'), http.page.calls.closed], [0, false, 1]);
+    const meta = stubPage({ finalUrl: `${O}/about`, clientReason: 'metaTagRefresh' });
+    assert.deepEqual((await capturePage(meta.context, `${O}/meta`, 'meta', argsFor(out)))._redirect, { url: `${O}/meta`, kind: 'meta', status: null, chain: [], target: `${O}/about` });
+    const js = stubPage({ finalUrl: `${O}/about`, clientReason: 'scriptInitiated' });
+    assert.equal((await capturePage(js.context, `${O}/js`, 'js', argsFor(out)))._redirect.kind, 'js');
+    const ext = stubPage({ responses: [{ status: 200, headers: HTML, url: 'https://shop.example.org/', from: [{ url: `${O}/ext`, status: 302 }] }], finalUrl: 'https://shop.example.org/' });
+    assert.deepEqual((await capturePage(ext.context, `${O}/ext`, 'ext', argsFor(out)))._redirect.external, true);
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+await checkAsync('capturePage: a redirect to a 404 → RedirectBroken with the chain, a login redirect or a password field → AuthWall with the final url, a soft 404 by the origin\'s fingerprint or a small not-found page → SoftNotFound, never BotChallenge, a vendor marker stays BotChallenge', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    const broken = stubPage({ responses: [{ status: 404, headers: HTML, url: `${O}/missing`, from: [{ url: `${O}/old`, status: 301 }] }], finalUrl: `${O}/missing` });
+    await assert.rejects(capturePage(broken.context, `${O}/old`, 'old', argsFor(out)), (e) => {
+      assert.deepEqual([e.errorClass, e.message, e.finalUrl, e.chain.map((h) => h.status)], ['RedirectBroken', `redirect target ${O}/missing answers HTTP 404`, `${O}/missing`, [301, 404]]);
+      return true;
+    });
+    const login = stubPage({ responses: [{ status: 200, headers: HTML, url: `${O}/login?next=/members`, from: [{ url: `${O}/members`, status: 302 }] }], finalUrl: `${O}/login?next=/members` });
+    await assert.rejects(capturePage(login.context, `${O}/members`, 'members', argsFor(out)), { errorClass: 'AuthWall', finalUrl: `${O}/login?next=/members` });
+    const form = stubPage({ probes: [{ ...CLEAN_PROBE, password: true }], finalUrl: `${O}/account` });
+    await assert.rejects(capturePage(form.context, `${O}/account`, 'account', argsFor(out)), { errorClass: 'AuthWall', message: `login wall at ${O}/account (a password field)` });
+    const entry = stubPage({ probes: [{ ...CLEAN_PROBE, password: true }] });
+    assert.equal((await capturePage(entry.context, URL_, 'index', argsFor(out, { url: URL_ }))).title, 'Home', 'the entry page is captured (failure-modes.md § Login wall)');
+    const big = stubPage({ probes: [{ ...CLEAN_PROBE, title: 'Oops', headings: ['Page not found', 'Popular products'] }] });
+    await assert.rejects(capturePage(big.context, URL_, 'soft-big', argsFor(out, { notFound: { title: 'Oops', h1: 'Page not found' } })), { errorClass: 'SoftNotFound', message: 'soft 404 (HTTP 200): the origin\'s not-found page ("Oops" / "Page not found")' });
+    const small = stubPage({ probes: [{ title: 'Page not found', text: 'Page not found. We could not find that page.', bytes: 44, headings: ['Page not found'], frames: [] }] });
+    await assert.rejects(capturePage(small.context, URL_, 'soft', argsFor(out)), { errorClass: 'SoftNotFound', message: 'soft 404 (HTTP 200): a small page under the heading "Page not found"' });
+    const vendor = stubPage({ probes: [{ title: 'Not found', text: 'Request unsuccessful. Not found.', bytes: 32, headings: ['Not found'], frames: [] }] });
+    await assert.rejects(capturePage(vendor.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management interstitial served as HTTP 200: denial page — "Request unsuccessful"' });
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+await checkAsync('capturePage: a 500 is retried once after 2 s, then HTTPError, a 500 then a 200 is captured, a 503 with Retry-After is not retried', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    const down = stubPage({ responses: [{ status: 500, headers: HTML }] });
+    let lines = await stderrOf(() => assert.rejects(capturePage(down.context, URL_, 'boom', argsFor(out)), { errorClass: 'HTTPError', message: 'HTTP 500' }));
+    assert.deepEqual([down.page.calls.goto.length, down.page.calls.waits], [2, [2000]]);
+    assert.deepEqual(lines, [`[crawl] HTTP 500 on ${URL_}, retrying once in 2 s`]);
+    const blip = stubPage({ responses: [{ status: 502, headers: HTML }, { status: 200, headers: HTML }] });
+    let rec;
+    lines = await stderrOf(async () => { rec = await capturePage(blip.context, URL_, 'blip', argsFor(out)); });
+    assert.deepEqual([rec.title, rec._provenance.httpStatus, blip.page.calls.goto.length], ['Home', 200, 2]);
+    const busy = stubPage({ responses: [{ status: 503, headers: { ...HTML, 'retry-after': '30' } }] });
+    // another host: the Retry-After paces that host in the shared throttle, not the stubs that follow
+    await assert.rejects(capturePage(busy.context, 'https://busy.example.net/', 'busy', argsFor(out)), { errorClass: 'HTTPError', message: 'HTTP 503' });
+    assert.equal(busy.page.calls.goto.length, 1);
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+await checkAsync('notFoundFingerprint: a 200 on /stardust-404-<hex> with an h1 is the fingerprint, a 404, a redirect or an h1-less page is none', async () => {
+  const nf = (status, { landing = null, h1 = 'Page not found', title = 'Oops' } = {}) => {
+    let at = null;
+    return { goto: async (u) => { at = u; return { status: () => status, headers: () => HTML, url: () => u }; }, url: () => landing || at, waitForTimeout: async () => {}, evaluate: async (fn) => (fn.name === 'wallProbeInPage' ? { title, h1, bytes: 4000, selfReload: false, password: false } : undefined) };
+  };
+  const soft = await crawl.notFoundFingerprint(nf(200), O, { settleMs: 0 });
+  assert.match(soft.url, /^https:\/\/www\.example\.com\/stardust-404-[0-9a-f]{8}$/);
+  assert.deepEqual([soft.status, soft.fingerprint], [200, { title: 'Oops', h1: 'Page not found' }]);
+  assert.deepEqual(Object.values(await crawl.notFoundFingerprint(nf(404), O)).slice(1), [404, null], 'the origin 404s properly');
+  assert.equal((await crawl.notFoundFingerprint(nf(200, { landing: `${O}/` }), O, { settleMs: 0 })).redirectsTo, `${O}/`, 'an unknown path that redirects home is no fingerprint');
+  assert.equal((await crawl.notFoundFingerprint(nf(200, { h1: '' }), O, { settleMs: 0 })).fingerprint, null);
+  const shell = await crawl.notFoundFingerprint(nf(200), O, { settleMs: 0, entry: { title: 'Oops', h1: 'Page not found' } });
+  assert.deepEqual([shell.sameAsEntry, shell.fingerprint], [true, null], 'the entry page served at every path is no 404 template');
+  assert.equal((await crawl.notFoundFingerprint(nf(200, { title: 'Fixture Store', h1: 'Fixture Store' }), O, { settleMs: 0 })).fingerprint, null, 'a site-wide title and a logo h1 (every page has them) are no 404 template');
+  assert.deepEqual((await crawl.notFoundFingerprint(nf(200, { title: 'Error 404', h1: 'Oops!' }), O, { settleMs: 0 })).fingerprint, { title: 'Error 404', h1: 'Oops!' }, 'a not-found title is enough');
 });
 
 check('isChallengeResponse: the crawler keeps its own edge rule and a bare 403 stays an application error', () => {
@@ -910,7 +1063,8 @@ function entryProbeWithFrontDoor(copyDir, doorDir) {
   const root = mkdtempSync(join(tmpdir(), 'crawl-entry-hooks-'));
   try {
     mkdirSync(join(root, copyDir), { recursive: true });
-    mkdirSync(join(root, doorDir), { recursive: true });
+    mkdirSync(join(root, doorDir, 'lib'), { recursive: true });
+    writeFileSync(join(root, doorDir, 'lib', 'same-page.mjs'), readFileSync(join(HERE, '..', '..', '..', 'stardust', 'scripts', 'lib', 'same-page.mjs'), 'utf8')); // beside browser.mjs, as in every layout
     const copy = join(root, copyDir, 'crawl.mjs');
     writeFileSync(copy, readFileSync(SCRIPT, 'utf8'));
     const dependencyDir = join(root, 'node_modules', 'playwright');
@@ -972,7 +1126,7 @@ function entryProbeWithFrontDoor(copyDir, doorDir) {
       assert.deepEqual(log.crawl.failures, []);
       assert.equal(log.discovery.botBlock, 'challenge');
       const calls = JSON.parse(result.stdout.trim());
-      assert.equal(calls.starts, 3, 'each probe and capture navigates exactly once');
+      assert.equal(calls.starts, 4, 'each probe, the not-found probe and the capture navigate exactly once');
       assert.equal(calls.reloads, 1);
       assert.equal(calls.signals, status === '429' ? 0 : 2, 'marked response signals are not counted again');
       assert.equal(calls.successes, 1);

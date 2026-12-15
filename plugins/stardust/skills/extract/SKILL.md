@@ -290,12 +290,9 @@ this in the user report; do not engineer around it.
 ## Failure modes
 
 Read `reference/failure-modes.md` whenever a page or the crawl fails
-(network, HTTP/soft-404 validation, bot management, JS-only content).
+(network, HTTP/soft-404 validation, redirects, `AuthWall`,
+`SoftNotFound`, `RedirectBroken`, bot management, JS-only content).
 A synthesized page record is forbidden (§ Phase 2, Live-render evidence).
-
-- **Login wall.** Do not attempt to authenticate. If the home page
-  redirects to a login screen, capture that one page, mark the rest as
-  unreachable, and ask the user how to proceed.
 
 ## Prep mode (--prep)
 

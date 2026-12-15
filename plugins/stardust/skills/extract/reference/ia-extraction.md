@@ -419,9 +419,11 @@ informational output.
     "successes": 24,
     "failures": [
       { "slug": "contact", "url": "...", "errorClass": "TimeoutError", "message": "...", "at": "..." }
-    ]
+    ],
+    "redirects": []
   }
   // errorClass is one of: HTTPError | ContentTypeError | EmptyPageError | TimeoutError | NetworkError
+  //   | BotChallenge | AuthWall | SoftNotFound | RedirectBroken
   // See playwright-recipe.md § Response validation for the trigger conditions.
 }
 ```

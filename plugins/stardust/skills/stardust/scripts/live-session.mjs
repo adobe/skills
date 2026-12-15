@@ -1208,14 +1208,18 @@ export function withDeadline(promise, ms, label = 'step') {
  * evaluate error (a navigation under the probe). A failed read is retried once after 500 ms; failing twice →
  * { marker: null, skipped: '<first line of the error>' } — the caller says the check was skipped, it never
  * silently passes. `captureStyle` is an optional Playwright element handle for a capture-only stylesheet.
+ * `errorHeading` (only when set) = the heading the generic one-error-heading rule fired on: no vendor signature matched.
  */
 export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle = null } = {}) {
   let last = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (attempt) await page.waitForTimeout(500).catch(() => {});
     try {
-      const probe = captureStyle ? page.evaluate(denialProbeInPage, captureStyle) : page.evaluate(denialProbeInPage);
-      return { marker: denialMarker(await withDeadline(probe, probeMs, 'denial-page probe')), skipped: null };
+      const probe = await withDeadline(captureStyle ? page.evaluate(denialProbeInPage, captureStyle) : page.evaluate(denialProbeInPage), probeMs, 'denial-page probe');
+      const marker = denialMarker(probe);
+      // the generic rule fired when the same page without its headings has no marker: say which heading it read
+      const errorHeading = marker && !denialMarker({ ...probe, headings: [] }) ? String(probe.headings[0]) : null;
+      return { marker, skipped: null, ...(errorHeading ? { errorHeading } : {}) };
     } catch (e) { last = e; }
   }
   return { marker: null, skipped: String(last && last.message ? last.message : last).split('\n')[0] };
