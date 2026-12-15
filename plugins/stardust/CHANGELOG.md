@@ -1,5 +1,17 @@
 # Changelog
 
+# [1.0.0](https://github.com/adobe/skills/compare/plugin/stardust/v0.57.2...plugin/stardust/v1.0.0) (2026-12-15)
+
+
+### Features
+
+* **stardust:** stardust 1.0.0 ([#982](https://github.com/adobe/skills/issues/982)) ([9fb9f20](https://github.com/adobe/skills/commit/9fb9f20eeaad0328099fff2e5686ea6475674e84))
+
+
+### BREAKING CHANGES
+
+* **stardust:** stardust is 1.0.0. The plugin is in production use; from here a change that breaks a skill's contract is a major release.
+
 ## [0.57.2](https://github.com/adobe/skills/compare/plugin/stardust/v0.57.1...plugin/stardust/v0.57.2) (2026-12-15)
 
 
