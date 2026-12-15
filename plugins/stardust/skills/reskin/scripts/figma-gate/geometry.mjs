@@ -51,15 +51,16 @@ const pathTo = (box, id) => {
 };
 
 // Figma's row around a node: the node or its nearest ancestor whose parent sets 2+ same-size items side by side.
-// { n, itemW, gap, inner } (inner: the item's width the node does not fill, its padding), or null.
-export function kitRow(root, id) {
+// { n, itemW, gap, inner, filled } (inner: the item's width the node does not fill, its padding; filled: the items
+// not named in absent), or null.
+export function kitRow(root, id, absent = []) {
   const path = root ? pathTo(root, id) : null;
   if (!path) return null;
   const node = path[path.length - 1];
   for (let i = path.length - 1; i > 0; i -= 1) {
     const item = path[i];
     const row = (path[i - 1].children ?? []).filter((c) => Math.abs(c.y - item.y) <= 1 && Math.abs(c.w - item.w) <= 1).sort((a, b) => a.x - b.x);
-    if (row.length >= 2) return { n: row.length, itemW: item.w, gap: row[1].x - (row[0].x + row[0].w), inner: item.w - node.w };
+    if (row.length >= 2) return { n: row.length, itemW: item.w, gap: row[1].x - (row[0].x + row[0].w), inner: item.w - node.w, filled: row.filter((c) => !absent.includes(c.id)).length };
   }
   return null;
 }
@@ -73,11 +74,15 @@ export function pageRow(items, sel, index = 0) {
 
 // A source that sets more items in a row than the kit draws (4 or 5 cards against a 3-up kit row) keeps the kit's
 // row width and gap: each item is the row width shared out, less the padding the node keeps inside its item.
-// Fewer items than the kit draws is not rescaled: a page that stacks a kit row still fails.
+// A source that fills 2 or more of the kit's items and marks the rest absent (2 tiles on a 3-up row) shares the
+// row out between the filled items the same way, so an item and its image keep the source's share of the row.
+// Otherwise fewer items is not rescaled: a page that stacks a kit row, or one item left, keeps the kit width.
 export function rowWant(want, kit, pageN) {
-  if (!kit || !(pageN > kit.n)) return want;
+  if (!kit) return want;
+  const n = pageN > kit.n ? pageN : kit.filled >= 2 && kit.filled < kit.n ? kit.filled : 0;
+  if (!n) return want;
   const span = kit.n * kit.itemW + (kit.n - 1) * kit.gap;
-  return (span - (pageN - 1) * kit.gap) / pageN - kit.inner;
+  return (span - (n - 1) * kit.gap) / n - kit.inner;
 }
 
 const padOf = (it, i) => Number(String(it.pad ?? '').split(' ')[i]);
@@ -167,7 +172,7 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
       }
       const nodeBox = entry.node !== undefined ? findBox(rootBox, entry.node) : null;
       const image = Boolean(nodeBox && isImageBox(nodeBox));
-      const row = entry.measure === 'width' && entry.node !== undefined ? kitRow(rootBox, entry.node) : null;
+      const row = entry.measure === 'width' && entry.node !== undefined ? kitRow(rootBox, entry.node, (section.absent ?? []).map((a) => a.node)) : null;
       planned.push({ entry, slot, base, want, source, image, row, sectionSel: selectorOf.get(slot), selector: derivedSelector(target, slot, 'geometry', entry) });
     }
   }
@@ -207,7 +212,8 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
     const want = rowWant(p.want, p.row, o.pageN);
     if (want !== p.want) {
       const j = judge(p.entry, want, o.value, o.why, o.natural);
-      return { ...p.base, want: fmt(want), got: o.value, row: { figma: p.row.n, page: o.pageN }, ...j, detail: `${j.detail}; ${o.pageN} in a row, Figma draws ${p.row.n}` };
+      const shared = o.pageN > p.row.n ? `${o.pageN} in a row` : `${p.row.filled} filled, the rest absent`;
+      return { ...p.base, want: fmt(want), got: o.value, row: { figma: p.row.n, page: o.pageN, filled: p.row.filled }, ...j, detail: `${j.detail}; ${shared}, Figma draws ${p.row.n}` };
     }
     return { ...p.base, want: p.want, got: o.value, ...(p.entry.fixedHeight ? { natural: o.natural ?? null } : {}), ...judge(p.entry, p.want, o.value, o.why, o.natural) };
   });

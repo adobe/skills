@@ -453,7 +453,10 @@ whose two nodes sit in two different items: a page that stacks a desktop row
 ancestor drops it. Only the items not waived or `absent` count: a source with
 fewer items than the Figma row (one card on a 3-card row) keeps its module,
 lists each item it does not fill as `absent`, and has its filled items
-checked against the Figma items; one item left needs no `gapX`.
+checked against the Figma items; one item left needs no `gapX`. Two or more
+filled items share the Figma row out between them: B1 holds each item's
+`width`, and an image's inside it, to its share (2 tiles on a 3-card row are
+each half the row, not one card wide), so never snap them to the card width.
 `absent: [{ node, why }]` names a module part the slot's content does not
 fill (a subhead the source lacks): it is not rendered, no content is written
 for it, and its subtree leaves the floor without spending the waiver budget.

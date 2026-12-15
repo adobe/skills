@@ -35,8 +35,8 @@ await check('expected: measures relative to the root box, from a node or a token
 await check('a source row of 4 or 5 cards shares out the kit row of 3; fewer or equal keeps the kit width', () => {
   const card = (id, x) => ({ id, x, y: 100, w: 400, h: 300, children: [{ id: `${id}t`, x: x + 20, y: 120, w: 360, h: 40, children: [] }] });
   const kit = { id: 'r', x: 0, y: 0, w: 1440, h: 600, children: [{ id: 'grid', x: 0, y: 100, w: 1280, h: 300, children: [card('a', 0), card('b', 440), card('c', 880)] }] };
-  assert.deepEqual(kitRow(kit, 'b'), { n: 3, itemW: 400, gap: 40, inner: 0 });
-  assert.deepEqual(kitRow(kit, 'bt'), { n: 3, itemW: 400, gap: 40, inner: 40 });
+  assert.deepEqual(kitRow(kit, 'b'), { n: 3, itemW: 400, gap: 40, inner: 0, filled: 3 });
+  assert.deepEqual(kitRow(kit, 'bt'), { n: 3, itemW: 400, gap: 40, inner: 40, filled: 3 });
   assert.equal(kitRow(kit, 'grid'), null);
   assert.equal(rowWant(400, kitRow(kit, 'a'), 4), 290);
   assert.equal(rowWant(360, kitRow(kit, 'at'), 5), 184);
@@ -46,6 +46,17 @@ await check('a source row of 4 or 5 cards shares out the kit row of 3; fewer or 
   const at = (y) => ({ sel: `${S} .card`, x: 0, y, w: 290, h: 300 });
   assert.equal(pageRow([at(0), at(0), at(0), at(0), at(340), at(340)], `${S} .card`), 4);
   assert.equal(pageRow([at(0), at(340)], `${S} .card`, 1), 1);
+});
+
+await check('a source with 2 items on a kit row of 3 (the third absent) shares the row out between them, images too', () => {
+  const card = (id, x) => ({ id, x, y: 100, w: 400, h: 300, children: [{ id: `${id}i`, x, y: 100, w: 400, h: 220, fillKind: 'IMAGE', children: [] }] });
+  const kit = { id: 'r', x: 0, y: 0, w: 1440, h: 600, children: [{ id: 'grid', x: 0, y: 100, w: 1280, h: 300, children: [card('a', 0), card('b', 440), card('c', 880)] }] };
+  const row = kitRow(kit, 'ai', ['c']);
+  assert.equal(row.filled, 2);
+  assert.equal(rowWant(400, row, 1), 620, 'the image fills its half of the row');
+  assert.equal(rowWant(400, kitRow(kit, 'a', ['c']), 2), 620);
+  assert.equal(rowWant(400, kitRow(kit, 'a', ['ci']), 2), 400, 'an absent part inside an item leaves the item filled');
+  assert.equal(rowWant(400, kitRow(kit, 'a', ['b', 'c']), 1), 400, 'one item left keeps the kit width');
 });
 
 await check('judge: within tolerancePx passes, beyond fails with "got vs want (±tol)", null is unmeasurable', () => {
