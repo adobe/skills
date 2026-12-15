@@ -24,8 +24,8 @@ Surface prerequisites up front: Developer Console/App Builder access, the intend
 | 1. Prototype | Review the proposed UI or existing prototype so the app has an agreed purpose and screens. | `workfront-ui-extension` |
 | 2. Set up + scaffold | Confirm access, Node 20, `@adobe/aio-cli`, sign-in, IMS org and Stage/Production workspace; create the project and run `aio app init` with **`@adobe/workfront-ui-ext-tpl`** so the app has a configured home. | `appbuilder-project-init`; `references/commands.md` |
 | 3. Permissions + SSO | Establish who may view/edit and how the existing sign-in supplies identity, so the app respects user access without a custom login. | `workfront-actions`; `workfront-ui-extension` |
-| 4. Connect data + refresh | Wire Runtime actions to Workfront/Planning and agree manual refresh or polling and expected data freshness, so users know how current the view is. | `workfront-actions` |
-| 5. Build the UI | Implement the screens, extension points, routing and `actionWebInvoke` calls so users can do the agreed job. | `workfront-ui-extension` |
+| 4. Build + agree the UI | Map the prototype’s named regions to Spectrum components and data, build with fixtures, and confirm the layout before wiring Runtime actions to avoid expensive rework. | `workfront-ui-extension` → Prototype agreement |
+| 5. Connect data + refresh | Wire Runtime actions to Workfront/Planning; agree manual refresh or polling and expected data freshness, so users know how current the view is. | `workfront-actions` |
 | 6. Test in Workfront | Use `aio app dev` + `extensionOverride`, or a deployed BYO app, to check the UI, data, permissions and refresh in the host before delivery. Deploy a test build first if choosing BYO. | `workfront-local-testing` |
 | 7. Deploy | Deploy and check the Stage build, then Production when approved, so the hosted app no longer depends on a local server. | `references/commands.md`; `workfront-local-testing` |
 | 8. Make available + approve | Choose BYO registration/enabling in Extension Manager or the Production publish/approval route below; arrange layout-template Main Menu placement so the intended users can find the app. A local preview is not a published app. | `workfront-local-testing`; publication guidance below |
@@ -35,6 +35,28 @@ After each completed step, report **Current stage** (completed or blocked, with 
 > **Publishing** makes the app available to everyone in the IMS org without an `extensionOverride`. Deploy from the **Production** workspace (`aio app deploy`), then submit for approval in the Developer Console / App Builder distribution UI (guide: `https://developer.adobe.com/uix/docs/guides/publication/`). To use a deployed app in one org **without** approval, register its URL in Workfront's **Extension Manager (Bring Your Own extension)** instead — see `workfront-local-testing`. After deploy, the app's **direct link** is the Experience Cloud shell URL `…/workfront/custom-applications/<extensionId>/<menuRoute>` (not the bare CDN) — build and hand it over per `workfront-local-testing`.
 
 > **Hit a wall?** A symptom → cause → fix table of the real gotchas (Node/`aio` errors, the Main Menu `id` trap, `401 Org Id undefined`, BYO testing, and more) is in [`references/troubleshooting.md`](references/troubleshooting.md). The full `aio` command catalog is in [`references/commands.md`](references/commands.md).
+
+## Model selection
+
+At project start, **once**, recommend a **frontier-class** model for app creation and complex multi-file changes. Explain the trade-off: automatic or low-cost selection may save credits per turn but can create more rework across the SPA, actions and config. Do not prescribe model versions or harness-specific switching commands. If you cannot detect the selected model, say so and ask the builder to check it; never claim it is inadequate from guesswork or switch a paid model without approval.
+
+## Tooling readiness
+
+Before building a new app, check **browser automation**, **Workfront/Planning data access**, and the **aio CLI**; report each as available, missing or blocked, with one line explaining what it enables. Discover the tools actually exposed to this session and use read-only checks, not package presence alone. For missing tools, offer the verified setup in [references/tooling.md](references/tooling.md); ask before each install or enable action. Do not silently skip later verification when a tool is unavailable. Reuse working tools rather than reinstall them.
+
+## Decisions for business builders
+
+Before data wiring, ask: **“Must every read and edit respect the signed-in user’s Workfront/Planning permissions?”** Record the answer as a requirement in the project’s README/HANDOFF, without personal data or credentials. Recommend user-token pass-through for interactive work (`workfront-actions`).
+
+Whenever you ask an architecture question, give **each option** a one-line consequence and a **recommended default**, in plain language. For example:
+
+| Decision / example | Recommended default + consequence | Alternative + consequence |
+|---|---|---|
+| “Whose access should edits use?” | Signed-in user: access and history follow that person. | Technical account: all calls use its permissions and audit identity, not each viewer’s; reserve for unattended jobs and explain its actual access. |
+| “Do we need our own audit or permission tables?” | Native Planning history/sharing: no duplicate audit or permission store to synchronize. | Separate store: justified only by a specific unsupported need; extra synchronization, security and retention work. See `workfront-actions` → Planning-native data design. |
+| “Should the view poll or have Refresh?” | Manual Refresh + Last updated: fewer API calls; data is current only after refresh. | Polling: fresher data, but repeated calls/load and rate-limit risk; agree interval and pause when hidden. Avoid aggressive polling by default. |
+
+Do not ask the builder to choose unexplained terms such as “OAuth versus S2S.” Carry their chosen consequences into the requirements; reopen the decision only when a new constraint changes it.
 
 ## Plain-language glossary
 
@@ -52,7 +74,7 @@ After each completed step, report **Current stage** (completed or blocked, with 
 ## Invariants for the whole family
 
 - **Auth comes from `sharedContext`** (`imsToken`, hostname) — Workfront hands the app the signed-in user and instance, so **never build a custom login**.
-- **The browser never calls Workfront/Adobe APIs directly** — always through a Runtime action via `actionWebInvoke`, so login tokens stay on the server. (The IMS org id is already in `sharedContext` at `auth.imsOrgID` — no WF call needed.)
+- **The browser never calls Workfront/Adobe APIs directly** — use a Runtime action via `actionWebInvoke`. Workfront supplies a short-lived IMS user token to the SPA for forwarding; keep long-lived service secrets server-side and never log or persist the user token. (The IMS org id is already in `sharedContext` at `auth.imsOrgID` — no WF call needed.)
 - Actions are **CommonJS** (`exports.main`; not ESM); secrets/inputs flow `.env` → action `inputs` → `params`, and are **never** read from `process.env` at runtime.
 - Node **20**. The default environment is **prod** (live); targeting **stage** (test) needs `AIO_CLI_ENV=stage` plus a re-login.
 - Workfront Public API is **v21.0**; custom `DE:` fields need `{field}_Mod=notblank` on search/count.
