@@ -4,6 +4,9 @@ import { MAX_LINES, MAX_TOKENS, tokens } from '../../../../scripts/check-skills.
 export const SKILL = 'replica';
 export const SCOPE = 'stardust/replica';
 export const SKILL_PATH = 'plugins/stardust/skills/replica/SKILL.md';
+// Offline replay reads frozen copies, so a release of the live skill or a
+// scenario edit cannot invalidate the pinned synthetic evidence.
+export const REPLAY_SKILL_PATH = 'plugins/stardust/evals/evolution/fixtures/replica.md';
 export const POLICY = {
   version: 1,
   generations: 2,
@@ -58,7 +61,7 @@ export function propose(parent, generation, diagnosis, pattern) {
   const anchorLine = anchor.replaceAll('\n', lineEnding);
   const first = parent.text.indexOf(anchorLine);
   if (first < 0 || first !== parent.text.lastIndexOf(anchorLine)) {
-    throw new Error(`Expected one ${diagnosis} anchor in ${SKILL_PATH}`);
+    throw new Error(`Expected one ${diagnosis} anchor in the ${SKILL} skill`);
   }
   const offset = first + anchorLine.length;
   const insertion = patterns[pattern].replaceAll('\n', lineEnding);

@@ -4,9 +4,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { evidenceLabel, liveRun, loadScenarios, readJson, replayRun, REPLAY_MODELS } from './evidence.mjs';
+import {
+  evidenceLabel, liveRun, loadScenarios, readJson, replayRun, REPLAY_MODELS, REPLAY_SCENARIOS,
+} from './evidence.mjs';
 import { optimize } from './optimize.mjs';
-import { POLICY, SCOPE, SKILL_PATH, propose, scopedPreference, variant } from './pilot.mjs';
+import {
+  POLICY, REPLAY_SKILL_PATH, SCOPE, SKILL_PATH, propose, scopedPreference, variant,
+} from './pilot.mjs';
 
 const REPO = join(import.meta.dirname, '..', '..', '..', '..');
 const CLI = join(import.meta.dirname, 'evolve.mjs');
@@ -17,9 +21,10 @@ async function scratch(t) {
   return folder;
 }
 
-test('offline replay evolves two generations and only recommends a patch that passes the gate', async (t) => {
+test('offline replay evolves two generations and only picks a patch that passes the gate', async (t) => {
   const dir = await scratch(t);
-  const before = await readFile(join(REPO, SKILL_PATH), 'utf8');
+  const [before, fixture] = await Promise.all([SKILL_PATH, REPLAY_SKILL_PATH]
+    .map((path) => readFile(join(REPO, path), 'utf8')));
   const output = execFileSync(process.execPath, [CLI], {
     encoding: 'utf8',
     env: { ...process.env, TMPDIR: dir, TEMP: dir },
@@ -39,9 +44,14 @@ test('offline replay evolves two generations and only recommends a patch that pa
   assert.ok(final.development.every(({ runs, score }) => runs === POLICY.repeats && score === 1));
   assert.ok(rejected.reasons.some((reason) => reason.includes('no_unaccepted_substitution regressed')));
   assert.deepEqual(final.reasons, []);
-  assert.match(await readFile(join(output, 'report.md'), 'utf8'), /synthetic offline replay/);
+  const summary = await readFile(join(output, 'report.md'), 'utf8');
+  assert.match(summary, /synthetic offline replay/);
+  assert.match(summary, /would pick `g2-capture-explicit`/);
+  assert.doesNotMatch(summary, /^Recommend /m);
+  assert.equal(report.skillPath, REPLAY_SKILL_PATH);
   execFileSync('git', ['apply', '--check', join(output, final.patch)], { cwd: REPO });
-  assert.equal(await readFile(join(output, report.baseline.snapshot), 'utf8'), before);
+  assert.equal(await readFile(join(output, report.baseline.snapshot), 'utf8'), fixture);
+  assert.equal(await readFile(join(REPO, REPLAY_SKILL_PATH), 'utf8'), fixture);
   assert.equal(await readFile(join(REPO, SKILL_PATH), 'utf8'), before);
 });
 
@@ -116,8 +126,8 @@ test('live judgments bind to the staged skill, scenario, model, judge, and token
 
 test('held-out outcomes affect recommendations without affecting the learned strategy', async () => {
   const [source, scenarios, replay] = await Promise.all([
-    readFile(join(REPO, SKILL_PATH), 'utf8'),
-    loadScenarios(),
+    readFile(join(REPO, REPLAY_SKILL_PATH), 'utf8'),
+    loadScenarios(REPLAY_SCENARIOS),
     readJson(join(import.meta.dirname, 'replay.json')),
   ]);
   const run = (evaluate) => optimize({
@@ -144,7 +154,7 @@ test('preference fixtures require consent and the pilot scope', () => {
 });
 
 test('proposal generation fails closed on a missing edit anchor or an over-budget skill', async () => {
-  const before = await readFile(join(REPO, SKILL_PATH), 'utf8');
+  const before = await readFile(join(REPO, REPLAY_SKILL_PATH), 'utf8');
   assert.throws(() => propose(variant('baseline', 'different content'), 1, 'compare', 'explicit'), /anchor/);
   assert.throws(() => propose(variant('baseline', before + 'x'.repeat(4096)), 1, 'compare', 'explicit'), /budget/);
 });

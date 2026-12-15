@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  liveRun, loadScenarios, readJson, replayRun, REPLAY_MODELS, summarize,
+  liveRun, loadScenarios, readJson, replayRun, REPLAY_MODELS, REPLAY_SCENARIOS, summarize,
 } from './evidence.mjs';
 import { optimize } from './optimize.mjs';
-import { POLICY, SCOPE, SKILL_PATH, scopedPreference, variant } from './pilot.mjs';
+import {
+  POLICY, REPLAY_SKILL_PATH, SCOPE, SKILL_PATH, scopedPreference, variant,
+} from './pilot.mjs';
 
 const HELP = `Usage: node plugins/stardust/evals/evolution/evolve.mjs [options]
 
@@ -17,7 +19,8 @@ const HELP = `Usage: node plugins/stardust/evals/evolution/evolve.mjs [options]
   --judge-model MODEL   Live judge model ID, required with --live-results
   --help                Show help
 
-Without live results, the toolkit replays synthetic offline evidence.
+Without live results, the toolkit replays synthetic offline evidence against
+frozen copies of the skill and scenarios in fixtures/.
 It writes candidate snapshots, patches and reports to a fresh temp directory.
 Exit 2 requests missing live evidence. Exit 1 indicates invalid input or evidence.
 `;
@@ -25,7 +28,7 @@ Exit 2 requests missing live evidence. Exit 1 indicates invalid input or evidenc
 const REPO = join(import.meta.dirname, '..', '..', '..', '..');
 const percent = (value) => `${(value * 100).toFixed(1)}%`;
 
-function makePatch(dir, id) {
+function makePatch(dir, id, skillPath) {
   const git = spawnSync('git', [
     'diff', '--no-index', '--no-color', '--no-ext-diff', '--no-textconv',
     '--src-prefix=a/', '--dst-prefix=b/', '--', 'baseline/replica.md', `${id}/replica.md`,
@@ -34,18 +37,22 @@ function makePatch(dir, id) {
     throw new Error(`Could not generate a patch for ${id}`, { cause: git.error });
   }
   return git.stdout
-    .replace(/^diff --git [^\n]*\n/, `diff --git a/${SKILL_PATH} b/${SKILL_PATH}\n`)
-    .replace(/^--- a\/baseline\/replica\.md\n\+\+\+ b\/[^\n]+\n/m, `--- a/${SKILL_PATH}\n+++ b/${SKILL_PATH}\n`);
+    .replace(/^diff --git [^\n]*\n/, `diff --git a/${skillPath} b/${skillPath}\n`)
+    .replace(/^--- a\/baseline\/replica\.md\n\+\+\+ b\/[^\n]+\n/m, `--- a/${skillPath}\n+++ b/${skillPath}\n`);
 }
 
 function markdown(report) {
+  const replay = report.mode === 'replay';
+  const picked = replay
+    ? `With this synthetic evidence the review gate would pick \`${report.recommendation}\`. This is not a recommendation: collect live evidence before proposing a change.`
+    : `Recommend \`${report.recommendation}\` for human review.`;
   const recommendation = report.recommendation
-    ? `Recommend \`${report.recommendation}\` for human review.`
+    ? picked
     : report.pending.length ? 'The evaluation needs additional recorded runs.' : 'No candidate met the review gate.';
   const lines = [
     '# Stardust replica skill evolution',
     '',
-    report.mode === 'replay' ? 'Evidence comes from synthetic offline replay.' : 'Evidence comes from recorded live evaluations.',
+    replay ? `Evidence comes from synthetic offline replay against the fixture copy \`${report.skillPath}\`.` : 'Evidence comes from recorded live evaluations.',
     '',
     `Baseline SHA-256: \`${report.baseline.sha256}\``,
     '',
@@ -95,7 +102,7 @@ async function writeReport(state, context) {
     await mkdir(folder);
     await writeFile(join(folder, 'replica.md'), sample.text);
     if (sample.id !== 'baseline') {
-      await writeFile(join(folder, 'skill.patch'), makePatch(dir, sample.id));
+      await writeFile(join(folder, 'skill.patch'), makePatch(dir, sample.id, context.skillPath));
     }
   }
   const report = {
@@ -133,9 +140,10 @@ try {
       throw new Error('Live evidence requires --live-results, one or two distinct --model IDs, and --judge-model');
     }
 
+    const skillPath = mode === 'replay' ? REPLAY_SKILL_PATH : SKILL_PATH;
     const [source, scenarios, preference, replay] = await Promise.all([
-      readFile(join(REPO, SKILL_PATH), 'utf8'),
-      loadScenarios(),
+      readFile(join(REPO, skillPath), 'utf8'),
+      loadScenarios(mode === 'replay' ? REPLAY_SCENARIOS : undefined),
       args.preferences ? readJson(args.preferences).then(scopedPreference) : undefined,
       mode === 'replay' ? readJson(join(import.meta.dirname, 'replay.json')) : undefined,
     ]);
@@ -146,7 +154,7 @@ try {
       baseline: variant('baseline', source), scenarios, models, judge, evaluate, preference,
     });
     const output = await writeReport(state, {
-      policy: POLICY, mode, scope: SCOPE, skillPath: SKILL_PATH, models,
+      policy: POLICY, mode, scope: SCOPE, skillPath, models,
       scenarioVersions: Object.fromEntries(scenarios.map(({ name, version }) => [name, version])),
       ...(judge ? { judge } : {}),
       ...(preference ? { preference } : {}),

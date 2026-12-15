@@ -18,14 +18,16 @@ node --test plugins/stardust/evals/evolution/evolve.test.mjs
 The command prints the directory containing the baseline snapshot, numbered
 candidate snapshots and Git patches, and `report.md` and `report.json`. Reports
 include candidate hashes, scenario versions, failed criteria, the proposal
-strategy in each generation, and score and resource comparisons. Use
-`git apply --check <path-to-skill.patch>` to check a patch against the same
-checkout before reviewing it.
+strategy in each generation, and score and resource comparisons.
 
 The replay uses synthetic results for two simulated models and two trials per
-scenario. The fixtures pin the skill, task, and rubric hashes. They exercise
-the optimization loop and regression gate. Use live evidence to measure
-whether a candidate changes agent behavior.
+scenario. It reads frozen copies of the skill, tasks, and rubrics in
+[`fixtures/`](fixtures) and `replay.json` pins their hashes, so a `replica`
+release or a scenario edit leaves the replay and its test unchanged. Replay
+patches target the fixture copy. The replay exercises the optimization loop
+and regression gate. Its report names the candidate the gate would pick from
+the synthetic numbers, which is not a recommendation. Use live evidence to
+measure whether a candidate changes agent behavior.
 
 ## Optimization and review
 
@@ -101,4 +103,7 @@ same model arguments. Labels are stable for each model, judge, and skill
 snapshot. Development runs unlock the next proposals, then the report
 requests the held-out runs. The optimizer requires both measured and
 judged trials and verifies the staged skill, task, rubric, and model
-before using their scores.
+before using their scores. Live runs read the live skill and scenarios, and
+their evidence is pinned to those hashes. Use
+`git apply --check <path-to-skill.patch>` to check a live patch against the
+same checkout before reviewing it.

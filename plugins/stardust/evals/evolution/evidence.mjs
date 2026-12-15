@@ -16,10 +16,12 @@ export async function readJson(path) {
   }
 }
 
-export async function loadScenarios() {
+export const REPLAY_SCENARIOS = join(import.meta.dirname, 'fixtures');
+
+export async function loadScenarios(root = join(import.meta.dirname, '..')) {
   const names = [POLICY.development, ...Object.keys(POLICY.regressions)];
   return Promise.all(names.map(async (name) => {
-    const dir = join(import.meta.dirname, '..', name);
+    const dir = join(root, name);
     const [raw, task] = await Promise.all([
       readJson(join(dir, 'criteria.json')),
       readFile(join(dir, 'task.md')),
@@ -59,11 +61,11 @@ export function validateRun(scenario, verdicts, resources) {
 
 export function replayRun(replay, variant, scenario, model, repeat) {
   if (!isDeepStrictEqual(replay.scenarios[scenario.name], scenario.version)) {
-    throw new Error(`Replay does not cover the current ${scenario.name} scenario`);
+    throw new Error(`Replay does not cover the ${scenario.name} scenario fixture`);
   }
   const entry = replay.variants[variant.id];
   if (entry?.sha256 !== variant.sha256) {
-    throw new Error(`Replay does not cover ${variant.id} at ${variant.sha256.slice(0, 12)}. Use the matching checkout or collect live evidence.`);
+    throw new Error(`Replay does not cover ${variant.id} at ${variant.sha256.slice(0, 12)}. Restore the replay fixtures or collect live evidence.`);
   }
   const { failures: trials, tokens, toolCalls, costUsd } = entry.scenarios[scenario.name][model];
   const failures = trials[repeat - 1];
