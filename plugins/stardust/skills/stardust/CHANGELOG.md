@@ -1,3 +1,10 @@
+## [1.15.4](https://github.com/adobe/skills/compare/stardust-v1.15.3...stardust-v1.15.4) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl records redirects, login walls and soft 404s as such, not as pages ([#968](https://github.com/adobe/skills/issues/968)) ([9d26c3d](https://github.com/adobe/skills/commit/9d26c3d20e26970beed57417bf6f5f49cfb3cedc)), closes [#873](https://github.com/adobe/skills/issues/873)
+
 ## [1.15.3](https://github.com/adobe/skills/compare/stardust-v1.15.2...stardust-v1.15.3) (2026-12-14)
 
 
