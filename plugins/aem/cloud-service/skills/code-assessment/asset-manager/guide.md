@@ -1,9 +1,3 @@
----
-name: asset-manager
-description: AEM Cloud Service expert skill for the Asset Manager API (com.day.cq.dam.api.AssetManager). Covers two migration paths — Path A (create/upload, replacing createAssetForBinary/getAssetForBinary/client-facing createAsset with Direct Binary Access via @adobe/aem-upload) and Path B (delete, replacing removeAssetForBinary with in-JVM resolver.delete() + commit or external HTTP Assets API with IMS bearer tokens). Covers IMS authentication, service-user setup with crx delete permissions, asset processing pipeline, common pitfalls (hardcoded credentials, AEM calling its own HTTP API), and composition with replication/event-migration skills.
-license: Apache-2.0
----
-
 # Asset Manager API — AEM as a Cloud Service
 
 ## Overview
@@ -686,7 +680,7 @@ What this captures:
 
 ## Composition with other skills
 
-**Trigger replication after a delete:** combine with the [`replication` skill](../replication/SKILL.md):
+**Trigger replication after a delete:** combine with the [`replication` skill](../replication/guide.md):
 
 ```java
 // Inside the delete code path, after resolver.commit()
@@ -700,7 +694,7 @@ if (!response.isSuccessful()) {
 
 **React to asset add/remove events:** use the [`resource-change-listener` skill](../resource-change-listener/SKILL.md) to observe `/content/dam`, then a `JobConsumer` to handle the business logic. Do not put asset processing inside `onChange()`.
 
-**Hook into the asset processing pipeline:** Adobe-managed asset processing runs out-of-band on AEMaaCS. To act *after* processing completes (renditions ready, metadata extracted), listen for the relevant DAM workflow completion event via the [`event-migration` skill](../event-migration/SKILL.md).
+**Hook into the asset processing pipeline:** Adobe-managed asset processing runs out-of-band on AEMaaCS. To act *after* processing completes (renditions ready, metadata extracted), listen for the relevant DAM workflow completion event via the [`event-migration` skill](../event-migration/guide.md).
 
 ---
 
