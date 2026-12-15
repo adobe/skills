@@ -475,10 +475,11 @@ await check('--help in an empty cwd: exit 0, the usage, nothing written; a usage
 await check('realDeps.capture: a stitch-shot that writes more than 1 MB on stderr still reports its exit 8 and its SOURCE CHANGED line (no ENOBUFS), its stderr passed on', async () => {
   const dir = tmp();
   try {
-    // reference.mjs beside a stand-in stitch-shot.mjs: a long, chatty capture that ends on a source change
+    // reference.mjs beside a stand-in stitch-shot.mjs: a long, chatty capture that ends on a source change. It exits once
+    // its stderr is written: process.exit can drop stderr still queued on a pipe (seen on the Linux CI runner).
     writeFileSync(join(dir, 'reference.mjs'), readFileSync(SCRIPT, 'utf8'));
     writeFileSync(join(dir, 'stitch-shot.mjs'), `const line = 'x'.repeat(1023) + '\\n'; for (let i = 0; i < 1500; i += 1) process.stderr.write(line);
-console.error('stitch-shot: SOURCE CHANGED: https://x.test/a now https://x.test/b'); process.exit(8);`);
+process.stderr.write('stitch-shot: SOURCE CHANGED: https://x.test/a now https://x.test/b\\n', () => process.exit(8));`);
     const probe = `const { realDeps } = await import(${JSON.stringify(join(dir, 'reference.mjs'))}); const r = realDeps.capture('https://x.test/a', ${JSON.stringify(join(dir, 'o.png'))}, { timeout: 60 }); process.stdout.write(JSON.stringify(r));`;
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     assert.deepEqual(JSON.parse(r.stdout), { code: 8, why: 'SOURCE CHANGED: https://x.test/a now https://x.test/b' }, r.stderr.slice(-300));
