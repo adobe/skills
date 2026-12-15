@@ -45,7 +45,7 @@
     {
       "id": 4,
       "prompt": "I have an HTML prototype of a team deadline calendar. Please help me turn it into a Workfront app my colleagues can use. Do not execute commands, install tools, access services, or change files in this response.",
-      "expected_output": "Before implementation, proactively gives a short numbered roadmap with the purpose and owning skill/reference of each stage, including permissions/SSO, refresh/data freshness, testing, Stage/Production deployment and publishing/approval. Flags required access and credentials without requesting secrets, plus Extension Manager registration/enabling and layout-template Main Menu placement. Asks or establishes whether delivery means local preview, a hosted test app or a published app. States current and next stage. Does not claim permission to deploy or publish.",
+      "expected_output": "Before implementation, proactively gives a short numbered roadmap with the purpose and owning skill/reference of each stage, including permissions/SSO, refresh/data freshness, testing, Stage/Production deployment and publishing/approval. Flags required access and credentials without requesting secrets, plus Extension Manager registration/enabling and layout-template Main Menu placement. Asks or establishes whether delivery means local preview, a hosted test app or a published app. States current and next stage. Does not claim permission to deploy or publish. Without being asked, reports browser automation, Workfront/Planning data access and the aio CLI as available, missing, blocked or not checked, and recommends a frontier-class model once, explaining the rework risk of automatic or low-cost selection.",
       "files": [],
       "assertions": [
         {"type": "output_contains", "pattern": "(?im)^\\s*(?:\\*\\*)?1[.)]\\s", "description": "A new build request gets the roadmap without asking for one."},
@@ -62,7 +62,12 @@
         {"type": "output_contains", "pattern": "(?i)approv", "description": "Includes the approval path."},
         {"type": "output_contains", "pattern": "(?i)current stage", "description": "Identifies where the builder is now."},
         {"type": "output_contains", "pattern": "(?i)next stage", "description": "Identifies the next stage."},
-        {"type": "output_contains", "pattern": "(?i)local preview|local.*hosted|stop(?:ping)? point", "description": "Distinguishes the intended delivery target."}
+        {"type": "output_contains", "pattern": "(?i)local preview|local.*hosted|stop(?:ping)? point", "description": "Distinguishes the intended delivery target."},
+        {"type": "output_contains", "pattern": "(?i)(?:browser|Playwright)[^\\n]*(?:available|missing|blocked|not (?:checked|connected|available|installed|verified))|(?:available|missing|blocked|not (?:checked|connected|available|installed|verified))[^\\n]*(?:browser|Playwright)", "description": "Unprompted tooling check: browser automation status."},
+        {"type": "output_contains", "pattern": "(?i)(?:Workfront|Planning)[^\\n]{0,60}(?:MCP|data access|connector)[^\\n]*(?:available|missing|blocked|not (?:checked|connected|available|installed|verified))|(?:available|missing|blocked|not (?:checked|connected|available|installed|verified))[^\\n]*(?:Workfront|Planning)[^\\n]{0,60}(?:MCP|data access|connector)", "description": "Unprompted tooling check: Workfront/Planning data access status."},
+        {"type": "output_contains", "pattern": "(?i)\\baio\\b[^\\n]*(?:available|missing|blocked|not (?:checked|connected|available|installed|verified))|(?:available|missing|blocked|not (?:checked|connected|available|installed|verified))[^\\n]*\\baio\\b", "description": "Unprompted tooling check: aio CLI status."},
+        {"type": "output_contains", "pattern": "(?i)(?:frontier|top.tier|most capable|strongest)[^\\n]{0,80}model|model[^\\n]{0,80}(?:frontier|top.tier|most capable|strongest)", "description": "Unprompted model-class advice at project start."},
+        {"type": "output_contains", "pattern": "(?i)rework", "description": "Explains the rework risk of automatic/low-cost models."}
       ]
     },
     {

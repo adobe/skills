@@ -293,7 +293,9 @@ They're listed so you *recognize* them if they do:
   **Workfront MCP** — so it must be connected in your harness. If it isn't, the AI will stop and ask you to
   connect it rather than guessing endpoints. (This applies to Planning only; the v21 Public API above does not
   need it.)
-- **Local testing:** set `extensionOverride` to the exact running dev URL and verify the localhost cert. For Local Network Access, the operator can allow the Workfront site through **Site settings** (Local network access / Loopback network); use deployed BYO if scoped access is unavailable or insufficient. Do not silently disable global browser security. Restore temporary overrides/settings after testing.
+- **Local testing:** set `extensionOverride` in the Workfront tab's Local Storage, accept the localhost cert,
+  and (Chrome 142+) allow **Local network access** in the Workfront tab's *Site settings*; only if that isn't
+  enough, disable `chrome://flags/#local-network-access-check`, and set it back to Default after testing.
 - **`require-adobe-auth` is per-action and off by default** — turn it on only when the action is the security
   boundary.
 - **Publishing** is org-wide and needs approval; submit from the **Production** workspace, and make sure

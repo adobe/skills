@@ -48,6 +48,14 @@ class WorkfrontJourneyTests(unittest.TestCase):
         detail = read("appbuilder-workfront", "references/tooling.md")
         self.contains(detail, "npx @playwright/mcp", "npm install -g @adobe/aio-cli", "do not invent", "SSO", "never.*tokens")
         self.assertNotRegex(detail, r"curl[^\n]*\|\s*(?:ba)?sh")
+        self.contains(detail, "configure-workfront-mcp-server", r"mcp\.workfront\.adobe\.com/mcp/v1/workfront", "administrator", "read-only check")
+
+    def test_fresh_start_eval_checks_unprompted_tooling_and_model_advice(self):
+        cases = json.loads(read("appbuilder-workfront", "evals/evals.json"))["evals"]
+        fresh = next(case for case in cases if case["id"] == 4)
+        self.assertNotRegex(fresh["prompt"], re.compile(r"\bcheck|connected|which tools|model|browser|MCP|\baio\b", re.I))
+        patterns = " ".join(assertion["pattern"] for assertion in fresh["assertions"])
+        self.contains(patterns, "Playwright", "MCP", "aio", "frontier", "rework")
 
     def test_prototype_has_named_regions_mapping_and_confirmation_gate(self):
         text = section("workfront-ui-extension", "Prototype agreement")
