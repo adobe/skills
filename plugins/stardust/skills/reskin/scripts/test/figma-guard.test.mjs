@@ -113,6 +113,11 @@ check('outside a git repository → a usage error saying so', () => {
   const lone = join(scratch, 'lone');
   mkdirSync(lone, { recursive: true });
   assert.match(refusal(() => assertIgnored(CAPTURE_OUTPUTS, { cwd: lone })), /not a git repository/);
+  // git exits before it reads the paths: a batch larger than a pipe buffer always meets the closed pipe (EPIPE).
+  const long = Array.from({ length: 200 }, (_, i) => [`.work/${'x'.repeat(1000)}/${i}.json`, '.work/']);
+  const m = refusal(() => assertIgnored(long, { cwd: lone }));
+  assert.match(m, /not a git repository/);
+  assert.doesNotMatch(m, /EPIPE/);
 });
 check('no outputs and no namespaces → nothing to check, no git needed', () => {
   assertIgnored([], { cwd: join(scratch, 'does-not-exist') });

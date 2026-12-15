@@ -1,3 +1,10 @@
+## [1.1.3](https://github.com/adobe/skills/compare/da-auth-v1.1.2...da-auth-v1.1.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **aem-edge-delivery-services:** da-auth explains admin 403 with a helper token and points to the hosted DA MCP ([#905](https://github.com/adobe/skills/issues/905)) ([4cce118](https://github.com/adobe/skills/commit/4cce11895ec211ee7e263c24000e723cfedfbdcf))
+
 ## [1.1.2](https://github.com/adobe/skills/compare/da-auth-v1.1.1...da-auth-v1.1.2) (2026-11-16)
 
 

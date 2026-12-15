@@ -2,7 +2,7 @@
 // skills/replica/scripts/test/reference.test.mjs — reference.mjs. Without a browser: parseArgs and its usage errors,
 // captureArgs, mergeBands, variableRegions (threshold, pad, merge, clamp), maskArg, the decision table, verdictLine,
 // assess and freeze over stub captures / compares (prime discarded, baseline written in the shape stitch-shot's
-// baselineStatus accepts, unstable → exit 2 and no baseline, --force, reuse without a capture, exit 3 passed through),
+// baselineStatus accepts, unstable → exit 2 and no baseline, --force, reuse without a capture, exit 3 and 8 passed through, --expect-url to every capture),
 // status / mask / --help / usage in an empty cwd. End to end, where playwright, pngjs and pixelmatch are importable
 // from the scripts dir and the machine has a non-loopback address (the shared live session — the jar priming relies
 // on — skips loopback hosts): a LOCAL fixture server's stable page, first-visit banner, self-varying block and
@@ -101,6 +101,7 @@ await check('parseArgs: freeze defaults, overlay flags, thresholds; usage errors
   assert.deepEqual(captureArgs(p), ['--width', '390', '--settle', '--vh', '700', '--consent', '#ok', '--dismiss', '.a,.b', '--locale', 'en-GB', '--headed']);
   assert.deepEqual([p.captures, p.floorMax, p.force], [3, 0.5, true]);
   assert.deepEqual(captureArgs(parseArgs(['freeze', 'u', 'd', '--width', '1440', '--no-dismiss'])), ['--width', '1440', '--settle', '--no-dismiss']);
+  assert.deepEqual(captureArgs(parseArgs(['freeze', 'u', 'd', '--width', '1440', '--expect-url', 'https://x.test/about'])), ['--width', '1440', '--settle', '--expect-url', 'https://x.test/about']);
   for (const bad of [[], ['thaw'], ['freeze', 'u'], ['freeze', 'u', 'd'], ['freeze', 'u', 'd', '--width'], ['freeze', 'u', 'd', '--width', 'wide'], ['freeze', 'u', 'd', '--width', '1440', '--captures', '4'],
     ['freeze', 'u', 'd', '--width', '1440', '--no-dismiss', '--consent', '#ok'], ['freeze', 'u', 'd', '--width', '1440', '--nope'], ['status'], ['mask', 'a', 'b'], ['assess', 'a.png'], ['assess', 'a', 'b', 'c', 'd']]) {
     assert.throws(() => parseArgs(bad), UsageError, bad.join(' '));
@@ -175,11 +176,11 @@ function stubs({ heights, compares, capture = () => 0, baseline = null }) {
     capture(url, png, o) {
       log.push(`capture ${stem(png)} ${captureArgs(o).join(' ')}`);
       const code = capture(stem(png));
-      if (code !== 0) return code;
+      if (code !== 0) return { code, why: code === 8 ? `SOURCE CHANGED: ${url} now HTTP 404` : null };
       const h = heights[n]; n += 1; sizes.set(stem(png), h);
       writeFileSync(png, `png ${stem(png)}`);
       writeFileSync(png.replace('.png', '.capture.json'), JSON.stringify({ url, width: o.width, vh: 900, height: h, chunks: 4, fontsFailed: [], fixedLayers: { capture: 'once', count: 0, late: 0 }, ...(o.holdTimers ? { timers: { hold: o.holdTimers, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}), at: '2026-01-01T00:00:00.000Z' }));
-      return 0;
+      return { code: 0 };
     },
     compare(a, b, { mask }) {
       const key = `${stem(a)}|${stem(b)}|${mask || ''}`; log.push(`compare ${key}`);
@@ -337,7 +338,7 @@ await check('inheritSettings: a setting the round omits is the reference\'s; a g
   assert.deepEqual(inheritSettings({ locale: 'en-US' }, {}).inherited, [], 'the default locale is not a setting');
   assert.deepEqual(inheritSettings(null, { locale: 'fr-FR' }).inherited, []);
 });
-await check('freeze: a bot challenge passes through as 3, a capture deadline as 124, another capture failure is 1 — nothing frozen, no compare', () => {
+await check('freeze: a bot challenge passes through as 3, a source change as 8 with stitch-shot\'s line, a capture deadline as 124, another capture failure is 1 — nothing frozen, no compare', () => {
   const dir = tmp();
   try {
     const d = stubs({ heights: [900], compares: {}, capture: (s) => (s === 'ref-1' ? 3 : 0) });
@@ -346,9 +347,83 @@ await check('freeze: a bot challenge passes through as 3, a capture deadline as 
     assert.equal(freeze(opts(dir), stubs({ heights: [], compares: {}, capture: () => 1 })).code, 1);
     const late = freeze(opts(dir), stubs({ heights: [], compares: {}, capture: () => 124 }));
     assert.equal(late.code, 124, 'a capture over its deadline is the deadline exit, not an error'); assert.match(late.line, /priming capture exceeded its \d+s deadline \(exit 124/);
+    const moved = freeze(opts(dir), stubs({ heights: [], compares: {}, capture: () => 8 }));
+    assert.deepEqual([moved.code, moved.line], [8, 'reference: not frozen — SOURCE CHANGED: https://x.test/ now HTTP 404'], 'the source changed: stitch-shot\'s exit and line');
     assert.equal(existsSync(join(dir, 'baseline.png')), false);
     assert.equal(d.log.some((l) => l.startsWith('compare')), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The live snapshot (reference.mjs § live snapshot): the stubs plus the real snapshot rules (live-snapshot.mjs); a capture
+// given --snapshot <file> writes it and names it in its capture record, as stitch-shot does.
+const snapRules = await import('../../../diff/scripts/live-snapshot.mjs');
+function snapStubs(base, { write = true } = {}) {
+  const d = { ...base, exists: existsSync, note: (l) => d.notes.push(l), notes: [], snapshot: { specFor: snapRules.specFor, mergeSpec: snapRules.mergeSpec, staleness: snapRules.staleness, sameUrl: snapRules.sameUrl } };
+  const plain = base.capture;
+  d.capture = (url, png, o, extra = []) => {
+    const r = plain(url, png, o); const { code } = r;
+    d.log.push(`extra ${png.split('/').pop()} ${extra.filter((x) => !x.startsWith('{')).join(' ')}`.trim());
+    const i = extra.indexOf('--snapshot');
+    if (code === 0 && i >= 0 && write) {
+      const spec = JSON.parse(extra[extra.indexOf('--snapshot-spec') + 1]);
+      writeFileSync(extra[i + 1], JSON.stringify({ schema: 1, url, width: o.width, capturedAt: '2026-01-01T00:00:01.000Z', contentHash: 'sha256:c', flags: {}, spec, elements: { rows: [] }, probes: {}, dom: ['html', null, -1] }));
+      const rec = png.replace('.png', '.capture.json');
+      writeFileSync(rec, JSON.stringify({ ...JSON.parse(readFileSync(rec, 'utf8')), snapshot: { file: extra[i + 1], capturedAt: '2026-01-01T00:00:01.000Z', contentHash: 'sha256:c' } }));
+    }
+    return r;
+  };
+  return d;
+}
+const STABLE = { 'prime|ref-1|': { pct: 0 }, 'ref-1|ref-2|': { pct: 0 } };
+await check('live snapshot: only ref-1 (the capture that becomes baseline.png) takes it; frozen → live-snapshot.json + baseline.json snapshot stamp; --main / --chrome-region reach its spec', () => {
+  const dir = tmp();
+  try {
+    const d = snapStubs(stubs({ heights: [3000, 3000, 3000], compares: STABLE }));
+    const r = freeze(opts(dir, '--main', '#content', '--chrome-region', 'strip=.q|.ql'), d);
+    assert.equal(r.code, 0, r.line);
+    assert.deepEqual(d.log.filter((l) => l.startsWith('extra')), ['extra prime.png', `extra ref-1.png --snapshot ${join(dir, 'ref-1.snapshot.json')} --snapshot-spec`, 'extra ref-2.png']);
+    assert.ok(existsSync(join(dir, 'live-snapshot.json')) && !existsSync(join(dir, 'ref-1.snapshot.json')));
+    const b = JSON.parse(readFileSync(join(dir, 'baseline.json'), 'utf8'));
+    assert.deepEqual(b.snapshot, { file: 'live-snapshot.json', capturedAt: '2026-01-01T00:00:01.000Z', contentHash: 'sha256:c' });
+    const snap = JSON.parse(readFileSync(join(dir, 'live-snapshot.json'), 'utf8'));
+    assert.deepEqual(snapRules.specMissing(snap.spec, snapRules.specFor({ main: '#content', chromeRegions: ['strip=.q|.ql'] })), []);
+    assert.equal(snapRules.staleness(snap, { url: 'https://x.test/', width: 1440, baseline: b }), null, 'the pair is fresh');
+    // reused while it covers the call; another --main freezes again, and the new snapshot covers both (the union)
+    const again = snapStubs(stubs({ heights: [], compares: {} }));
+    assert.equal(freeze(opts(dir, '--main', '#content', '--chrome-region', 'strip=.q|.ql'), again).reused, true);
+    const other = snapStubs(stubs({ heights: [3000, 3000, 3000], compares: STABLE }));
+    assert.equal(freeze(opts(dir, '--main', 'main'), other).code, 0);
+    assert.match(other.notes[0], /^reference: frozen again — the live snapshot is stale: does not cover content-diff --main main/);
+    const union = JSON.parse(readFileSync(join(dir, 'live-snapshot.json'), 'utf8')).spec;
+    assert.deepEqual([snapRules.specMissing(union, snapRules.specFor({ main: '#content', chromeRegions: ['strip=.q|.ql'] })), snapRules.specMissing(union, snapRules.specFor({ main: 'main' }))], [[], []]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+await check('live snapshot: a usable baseline without one (frozen before snapshots) is frozen again; --no-snapshot reuses it and asks none; a capture that wrote none is exit 1, nothing frozen', () => {
+  const dir = tmp();
+  try {
+    assert.equal(freeze(opts(dir), stubs({ heights: [3000, 3000, 3000], compares: STABLE })).code, 0, 'an old-style freeze (no snapshot rules)');
+    const keep = snapStubs(stubs({ heights: [], compares: {} }));
+    assert.equal(freeze(opts(dir, '--no-snapshot'), keep).reused, true);
+    const d = snapStubs(stubs({ heights: [3000, 3000, 3000], compares: STABLE }));
+    assert.equal(freeze(opts(dir), d).code, 0);
+    assert.deepEqual(d.notes, ['reference: frozen again — the live snapshot is missing']);
+    const dir2 = tmp();
+    const none = snapStubs(stubs({ heights: [3000, 3000, 3000], compares: STABLE }), { write: false });
+    const r = freeze(opts(dir2), none);
+    assert.equal(r.code, 1); assert.match(r.line, /wrote no live snapshot/); assert.equal(existsSync(join(dir2, 'baseline.json')), false);
+    rmSync(dir2, { recursive: true, force: true });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+await check('live snapshot: an unstable freeze keeps ref-1.snapshot.json for inspection and freezes nothing; parseArgs takes --main, --chrome-region (name=sel[|sel]) and --no-snapshot', () => {
+  const dir = tmp();
+  try {
+    const d = snapStubs(stubs({ heights: [3000, 3000, 3600], compares: { 'prime|ref-1|': { pct: 0 }, 'ref-1|ref-2|': { pct: 0 } } }));
+    assert.equal(freeze(opts(dir), d).code, 2);
+    assert.ok(existsSync(join(dir, 'ref-1.snapshot.json')) && !existsSync(join(dir, 'live-snapshot.json')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const o = opts('d', '--main', '.c', '--chrome-region', 'a=.x', '--chrome-region', 'b=.y|.z', '--no-snapshot');
+  assert.deepEqual([o.main, o.chromeRegions, o.noSnapshot], ['.c', ['a=.x', 'b=.y|.z'], true]);
+  assert.throws(() => opts('d', '--chrome-region', 'nope'), UsageError);
 });
 
 await check('assess: the same decision over given captures (no prime); the mask is re-measured; deterministic', () => {

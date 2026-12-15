@@ -57,6 +57,8 @@
  *     --dismiss <sel,…>    extra overlay-dismiss selectors (live side; marketing modals etc.)
  *     --headed             headed stealth real Chrome (escalation for bot-managed live sites)
  *     --locale <tag>       pin Accept-Language + context locale (e.g. en-GB) on the live side
+ *     --expect-url <url>   the page a live <url> must land on (default <url>, or pass a recorded
+ *                          redirect source's finalUrl). A live --against URL is checked against itself
  *
  * Per page: the LIVE side (any http(s) origin that is not localhost) opens
  * through the shared live-session helper — real-Chrome UA plus the standard
@@ -93,7 +95,9 @@
  * Exit codes: 0 measured, 1 a page failed to load (named on stderr; what was
  * measured is still printed), 2 usage error, playwright not importable or
  * browser.mjs not found, 3 bot challenge — the live side served an edge
- * interstitial (fail loud; nothing is printed as measured; escalate --headed).
+ * interstitial (fail loud; nothing is printed as measured; escalate --headed), 8 the source
+ * changed: a live side landed on another page than expected, or answered 404 / 410
+ * (`measure: SOURCE CHANGED: <url> now <final URL | HTTP n>` on stderr, nothing printed as measured).
  * A delta or an overflow never changes the exit code — this is a measurement,
  * not a gate; gate.sh turns the root line into the round's verdict.
  *
@@ -139,7 +143,7 @@ async function loadLiveSession() {
 const splitList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
 
 export function parseArgs(argv) {
-  const o = { url: null, against: null, selectors: [], widths: [], props: DEFAULT_PROPS, allMatches: false, json: false, out: null, timeoutMs: 20000, ua: null, consent: null, dismiss: [], headed: false, locale: null };
+  const o = { url: null, against: null, selectors: [], widths: [], props: DEFAULT_PROPS, allMatches: false, json: false, out: null, timeoutMs: 20000, ua: null, consent: null, dismiss: [], headed: false, locale: null, expectUrl: null };
   // A value flag followed by nothing or by another --flag is a usage error naming the flag.
   const need = (i, flag) => { if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new UsageError(`${flag} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i += 1) {
@@ -157,6 +161,7 @@ export function parseArgs(argv) {
     else if (a === '--dismiss') { o.dismiss.push(...splitList(need(i, a))); i += 1; }
     else if (a === '--headed') { o.headed = true; }
     else if (a === '--locale') { o.locale = need(i, a); i += 1; }
+    else if (a === '--expect-url') { o.expectUrl = need(i, a); i += 1; }
     else if (a.startsWith('--')) { throw new UsageError(`unknown flag ${a} (see --help)`); }
     else if (o.url) { throw new UsageError(`unexpected argument "${a}" — one <url>; the second page goes in --against`); }
     else { o.url = a; }
@@ -246,7 +251,8 @@ async function measurePage(browser, url, o, session) {
   const byWidth = {};
   try {
     if (live) {
-      await session.gotoLive(page, url, { waitUntil: session.defaultWaitUntil(url), timeoutMs: o.timeoutMs, settleMs: 1500, solveWindow: o.headed });
+      const expectUrl = (url === o.url && o.expectUrl) || url;
+      await session.gotoLive(page, url, { waitUntil: session.defaultWaitUntil(url), timeoutMs: o.timeoutMs, settleMs: 1500, solveWindow: o.headed, expectUrl });
       const d = await session.dismissOverlays(page, { extra: [...(o.consent ? [o.consent] : []), ...o.dismiss], lateWindowMs: 6000 });
       if (d.consent) console.error(`measure: consent dismissed via ${d.consent}`);
       for (const sel of d.extra) console.error(`measure: overlay dismissed via extra selector ${sel}`);
@@ -281,6 +287,7 @@ async function main(argv) {
       try { result.pages[url] = await measurePage(browser, url, o, session); } catch (e) {
         // A bot challenge is never a per-page "failed to load": fail loud (exit 3), measure nothing.
         if (e.name === 'BotChallengeError') { e.code = 3; throw e; }
+        if (session.isSourceChange(e)) throw Object.assign(e, { code: session.SOURCE_CHANGED_EXIT, message: `${e.message}\nmeasure: ${session.sourceChangedLine(e)}` });
         const msg = String(e.message || e).split('\n')[0];
         result._provenance.failed.push({ url, error: msg });
         console.error(`measure: ${url} failed to load — ${msg}`);

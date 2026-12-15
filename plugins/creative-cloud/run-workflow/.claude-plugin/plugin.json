@@ -1,6 +1,6 @@
 {
   "name": "run-workflow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Discover, compose, run, publish, and save Adobe Firefly workflows through the run-workflow MCP server, including predefined featured workflows for common marketing and production use cases. Requires an enterprise Adobe account with a Firefly Services or Firefly Creative Production entitlement.",
   "author": {
     "name": "Adobe"

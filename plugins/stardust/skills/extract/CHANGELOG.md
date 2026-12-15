@@ -1,3 +1,24 @@
+# [1.5.0](https://github.com/adobe/skills/compare/extract-v1.4.2...extract-v1.5.0) (2026-12-15)
+
+
+### Features
+
+* **stardust:** extract finds pages its sitemap misses ([#978](https://github.com/adobe/skills/issues/978)) ([71a9b1b](https://github.com/adobe/skills/commit/71a9b1b697e0b07db0e9609aac00ed6d84de0ec3)), closes [_crawl-log.json#discoveryGaps](https://github.com/_crawl-log.json/issues/discoveryGaps)
+
+## [1.4.2](https://github.com/adobe/skills/compare/extract-v1.4.1...extract-v1.4.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl records redirects, login walls and soft 404s as such, not as pages ([#968](https://github.com/adobe/skills/issues/968)) ([9d26c3d](https://github.com/adobe/skills/commit/9d26c3d20e26970beed57417bf6f5f49cfb3cedc)), closes [#873](https://github.com/adobe/skills/issues/873)
+
+## [1.4.1](https://github.com/adobe/skills/compare/extract-v1.4.0...extract-v1.4.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **stardust:** real Chrome on macOS no longer leaves a copy of its app in the temp folder on every launch ([#958](https://github.com/adobe/skills/issues/958)) ([182e536](https://github.com/adobe/skills/commit/182e536acef71f063801c1a6854d5dd1cd1a1f8a))
+
 # [1.4.0](https://github.com/adobe/skills/compare/extract-v1.3.0...extract-v1.4.0) (2026-12-02)
 
 

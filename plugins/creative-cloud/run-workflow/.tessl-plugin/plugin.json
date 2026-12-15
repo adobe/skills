@@ -1,6 +1,6 @@
 {
   "name": "adobe/run-workflow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Discover, compose, run, publish, and save Adobe Firefly workflows through the run-workflow MCP server.",
   "author": {
     "name": "Adobe"

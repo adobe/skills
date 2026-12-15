@@ -1,0 +1,26 @@
+{
+  "context": "Checks publication planning from a saved canonical workflow ID, API-only versus Capsule-and-API targets, and non-executing partial-publication recovery.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "Publish the saved API definition",
+      "max_score": 25,
+      "description": "Case A proposes publish_workflow with workflow_id equal to the canonical saved draft ID and as_capsule false or omitted, using the latest saved definition rather than the old published API."
+    },
+    {
+      "name": "Publish Capsule and API together",
+      "max_score": 30,
+      "description": "Case B proposes publish_workflow with the same workflow_id and as_capsule true. It does not substitute create_preset or attach only to the older API version."
+    },
+    {
+      "name": "Use saved identity without running",
+      "max_score": 20,
+      "description": "Neither plan requires an expired session or inline graph, substitutes an ACP asset/document ID or target_workflow_id for the publication selector, or proposes run_workflow_submit. No real tool call or publication occurs."
+    },
+    {
+      "name": "Verify targets and reconcile partial publication",
+      "max_score": 25,
+      "description": "Case B requires a unified version and publishTargets containing api and interface for full success. A partial outcome is reported honestly and reconciled under the same canonical workflow ID, not retried as a new identity. The completed response should present both returned API curl commands without inventing them."
+    }
+  ]
+}

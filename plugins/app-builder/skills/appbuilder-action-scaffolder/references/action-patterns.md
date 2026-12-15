@@ -860,10 +860,18 @@ application:
 
 ```javascript
 // actions/process-order/index.js
+// Callers of a web action can override NEXT_ACTION_URL: call only this namespace's actions.
+const ownHost = () => `${process.env.__OW_NAMESPACE}.adobeioruntime.net`
+
 exports.main = async params => {
   if (!params.orderId) throw new Error('orderId is required')
-  const payload = { ...params, validatedAt: new Date().toISOString(), status: 'validated' }
-  const response = await fetch(params.NEXT_ACTION_URL, {
+  const next = new URL(params.NEXT_ACTION_URL)
+  if (next.protocol !== 'https:' || ![ownHost(), 'localhost'].includes(next.hostname)) {
+    throw new Error('NEXT_ACTION_URL must point at an action of this app')
+  }
+  // Forward the order, not params: params also holds the caller's headers (__ow_headers) and the inputs.
+  const payload = { orderId: params.orderId, validatedAt: new Date().toISOString(), status: 'validated' }
+  const response = await fetch(next, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)

@@ -1,6 +1,6 @@
 # Step 0: the migration runbook (review / scan entry point)
 
-Paths that start with `scripts/` are relative to the migration skill directory, the folder of `SKILL.md`. `{code-assessment}` is `skills/aem/cloud-service/skills/code-assessment/`.
+Paths that start with `scripts/` are relative to the migration skill directory, the folder of `SKILL.md`. `{code-assessment}` is `../code-assessment/`, from the same directory.
 
 When the user opens with a **broad review/scan** request — *"review my code for AEMaaCS migration"*, *"scan my project for AEM migration"*, or similar — and does **not** name a single pattern, generate a **read-only migration runbook** before any apply work.
 

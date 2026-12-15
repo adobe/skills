@@ -19,6 +19,13 @@
 // contract was recorded on, NOT COMPARED / FAIL is a failed probe once the pixels pass, PASS / CAPPED is not; another
 // page, another stage or no contract prints nothing; a contract that cannot be read is no verdict (exit 1). No contract
 // in a replica project (state.json flow "replica"): every page's round prints NOT RECORDED, a failed probe.
+// Source changed: exit 8 from a live capture, the freeze or a --full probe ends the round with its SOURCE CHANGED line
+// (exit 8, no verdict). On the build capture it is exit 1. A record's redirect reaches the live steps as --expect-url.
+// The live snapshot (capture-once; the last section, a stub diff/live-snapshot.mjs — every other section runs without
+// one, so with GATE_SNAPSHOT effectively off): a --full round with a fresh snapshot hands --live-snapshot to every live-side
+// probe (chrome-parity instead of --live-cache) and records liveSide; a stale one freezes the reference again first,
+// the freeze getting --main and the chrome regions; GATE_SNAPSHOT=0 is the round as it was (--no-snapshot); a pixel
+// round never asks; the drift check (GATE_DRIFT_CHECK=round | confirm) and the usage errors of the three variables.
 // Run: node skills/replica/scripts/test/gate.test.mjs
 import { spawn } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -48,6 +55,7 @@ chmodSync(join(replica, 'gate.sh'), 0o755);
 cpSync(join(scripts, 'run-capped.mjs'), join(replica, 'run-capped.mjs'));
 // The reference URL guard (gate.sh § Reference URL) is real in every section: without it a round does not run.
 cpSync(join(scripts, 'reference-url.mjs'), join(replica, 'reference-url.mjs'));
+cpSync(join(scripts, '../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: contracts.mjs
 
 // Stubs read their behaviour from environment variables so one sandbox covers every case. stitch-shot: per side
 // (LIVE = the https://live.example URL, BUILD = anything else) an exit code (STUB_STITCH_RC_<side>) or a fail-ONCE
@@ -78,7 +86,7 @@ stub(replica, 'stitch-shot.mjs', `
   const once = process.env['STUB_FAIL_ONCE_' + side];
   if (once && !existsSync(once)) { writeFileSync(once, '1'); console.error('stitch-shot error: Target page, context or browser has been closed'); process.exit(1); }
   const rc = Number(process.env['STUB_STITCH_RC_' + side] || 0);
-  if (rc) { console.error('stitch-shot error: stub exit ' + rc); process.exit(rc); }
+  if (rc) { console.error('stitch-shot error: stub exit ' + rc); if (rc === 8) console.error('stitch-shot: SOURCE CHANGED: ' + url + ' now HTTP 404'); process.exit(rc); }
   writeFileSync(out, 'png');
   const json = out.replace(/\\.png$/i, '') + '.capture.json';
   const fonts = process.env['STUB_FONTS_NULL_' + side] ? { fontsFailed: null, fontCheck: 'failed: Execution context was destroyed' }
@@ -139,7 +147,11 @@ stub(replica, 'reference.mjs', `
   const [url, dir] = rest; const width = Number(rest[rest.indexOf('--width') + 1]);
   const flag = (f) => (rest.includes(f) ? rest[rest.indexOf(f) + 1] : null);
   if (process.env.STUB_STITCH_COUNT) appendFileSync(process.env.STUB_STITCH_COUNT, 'REF\\n');
-  if (process.env.STUB_REF_ARGS) appendFileSync(process.env.STUB_REF_ARGS, rest.join(' ') + '\\n');
+  // the live-snapshot flags (--no-snapshot | --main <sel> [--chrome-region <r>]…) go to STUB_REF_SNAP_ARGS, the rest to STUB_REF_ARGS
+  const snapArgs = []; const kept = [];
+  for (let i = 0; i < rest.length; i += 1) { if (rest[i] === '--no-snapshot') snapArgs.push(rest[i]); else if (rest[i] === '--main' || rest[i] === '--chrome-region') snapArgs.push(rest[i], rest[++i]); else kept.push(rest[i]); }
+  if (process.env.STUB_REF_ARGS) appendFileSync(process.env.STUB_REF_ARGS, kept.join(' ') + '\\n');
+  if (process.env.STUB_REF_SNAP_ARGS) appendFileSync(process.env.STUB_REF_SNAP_ARGS, snapArgs.join(' ') + '\\n');
   if (process.env.STUB_REF_SLEEP) await new Promise((r) => setTimeout(r, Number(process.env.STUB_REF_SLEEP)));
   mkdirSync(dir, { recursive: true });
   const once = process.env.STUB_REF_FAIL_ONCE;
@@ -150,11 +162,15 @@ stub(replica, 'reference.mjs', `
   if (hint) console.log('hint: ' + hint);
   if (rc === 2) { writeFileSync(join(dir, 'reference-unstable.json'), JSON.stringify({ stable: false, ...(hint ? { hint } : {}) })); console.log('reference: UNSTABLE — heights 2000 vs 2640 after priming; not frozen'); process.exit(2); }
   if (rc === 3) { console.log('reference: not frozen — the priming capture met a bot challenge (stitch-shot exit 3)'); process.exit(3); }
+  if (rc === 8) { console.log('reference: not frozen — SOURCE CHANGED: ' + url + ' now https://live.example/elsewhere'); process.exit(8); }
   if (rc) { console.log('reference: not frozen — the capture failed (stitch-shot exit ' + rc + ')'); process.exit(rc); }
   const maskArg = process.env.STUB_REF_MASK || ''; const variable = maskArg.split(',').filter(Boolean).map((m) => ({ y: Number(m.split(':')[0]), h: Number(m.split(':')[1]), pct: 12 }));
   const noiseFloor = Number(process.env.STUB_REF_FLOOR || 0);
   writeFileSync(join(dir, 'baseline.png'), 'frozen-reference-bytes');
-  writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-11-01T09:00:00.000Z', url, width, vh: 900, height: 2000, settle: true, chunks: 3,
+  // the live snapshot of the kept load (reference.mjs § live snapshot): written and stamped unless --no-snapshot
+  const snapshot = snapArgs.includes('--no-snapshot') ? null : { file: 'live-snapshot.json', capturedAt: '2026-11-01T09:00:00.000Z', contentHash: 'sha256:stub' };
+  if (snapshot) writeFileSync(join(dir, 'live-snapshot.json'), JSON.stringify({ schema: 1, url, width, ...snapshot }) + '\\n');
+  writeFileSync(join(dir, 'baseline.json'), JSON.stringify({ ...(snapshot ? { snapshot } : {}), writtenBy: 'skills/replica/scripts/reference.mjs freeze', schema: 1, capturedAt: '2026-11-01T09:00:00.000Z', url, width, vh: 900, height: 2000, settle: true, chunks: 3,
     fontsFailed: [], fixedLayers: { capture: 'once', count: 0 }, ...(hold ? { timers: { hold, held: 2, intervals: 2, chains: 0, delays: [5000, 86400000] } } : {}), primed: true, prime: { height: 2100, pct: 31.4, heightDelta: 100 }, captures: 2, heights: [2000, 2000], noiseFloor, heightSpread: 0, outside: 0,
     variable, variableShare: 0, maskArg, stable: true, reason: null, frozenAt: '2026-11-01T09:00:05.000Z', ...(hint ? { hint } : {}),
     flags: { consent: flag('--consent'), dismiss: flag('--dismiss'), noDismiss: rest.includes('--no-dismiss'), locale: flag('--locale'), vh: null, headed: false, ...(hold ? { holdTimers: hold } : {}) } }, null, 2) + '\\n');
@@ -1013,6 +1029,165 @@ unlinkSync(join(replica, 'rounds.mjs'));
   check('reference URL: a slug with no state.json row is unchecked, said on stdout (the helper\'s own line), and the round runs', r.status === 0
     && /^gate\.sh: reference: unchecked: state\.json has no row for norow$/m.test(r.stdout) && verdictJson('norow', 'c6') !== null, `status ${r.status} ${r.stdout} ${r.stderr}`);
   rmSync(stateFile); unlinkSync(join(replica, 'rounds.mjs'));
+}
+
+// Source changed (header § Source changed): a live capture, the reference freeze or a --full probe that exits 8 ends the
+// round with exit 8 and the instrument's SOURCE CHANGED line: no verdict, not counted, not retried. The same exit on the
+// build capture is a capture error (exit 1). A page record that followed a redirect from the live URL: the live steps
+// get --expect-url <its finalUrl>, the build side nothing.
+{
+  r = await gate(['moved', 'https://live.example/moved', buildUrl, '1440', 's1', '--marker', 'home-proposed'], { STUB_STITCH_RC_LIVE: '8', STUB_STITCH_COUNT: (resetCount(), countFile) });
+  check('source changed: a live capture that exits 8 ends the round with exit 8 on the first attempt, the SOURCE CHANGED line, no build capture, no live.png, no verdict', r.status === 8 && attempts().join(',') === 'LIVE'
+    && /^gate\.sh: SOURCE CHANGED: https:\/\/live\.example\/moved now HTTP 404: no verdict, the round is not counted\./m.test(r.stderr) && !/retrying/.test(r.stderr)
+    && !existsSync(join(root, gdir('moved'), 'live.png')) && verdictJson('moved', 's1') === null, `status ${r.status} attempts ${attempts().join(',')} ${r.stderr}`);
+  r = await gate(['moved', 'https://live.example/moved', buildUrl, '1440', 's2', '--marker', 'home-proposed'], { STUB_STITCH_RC_BUILD: '8' });
+  check('source changed: exit 8 on the build capture is a capture error, exit 1, never SOURCE CHANGED', r.status === 1 && /^gate\.sh: build capture: the build URL is not the page \(exit 8/m.test(r.stderr) && !/gate\.sh: SOURCE CHANGED/.test(r.stderr), `status ${r.status} ${r.stderr}`);
+  resetCount();
+  r = await refRound('refmoved', 'm1', [], { STUB_REF_RC: '8' });
+  check('source changed: a freeze that exits 8 is exit 8, reference.mjs\'s line on the gate line, no retry, no build capture', r.status === 8 && attempts().join(',') === 'REF'
+    && /^gate\.sh: SOURCE CHANGED: https:\/\/live\.example\/refmoved now https:\/\/live\.example\/elsewhere: no verdict/m.test(r.stderr) && verdictJson('refmoved', 'm1') === null, `status ${r.status} attempts ${attempts().join(',')} ${r.stderr}`);
+  stub(diff, 'content-diff.mjs', `console.error('content-diff: SOURCE CHANGED: ' + process.argv[2] + ' now HTTP 410'); process.exit(8);`);
+  r = await gate(['moved', 'https://live.example/moved', buildUrl, '1440', 's3', '--marker', 'home-proposed', '--full']);
+  check('source changed: a --full probe that exits 8 prints its line and ends the round with exit 8, whatever the pixel verdict', r.status === 8
+    && /^content-diff: SOURCE CHANGED: https:\/\/live\.example\/moved now HTTP 410 \(exit 8\): no verdict$/m.test(r.stdout) && /^gate\.sh: SOURCE CHANGED: https:\/\/live\.example\/moved now HTTP 410: no verdict/m.test(r.stderr), `status ${r.status} ${r.stdout} ${r.stderr}`);
+  stub(diff, 'content-diff.mjs', `console.log('argv ' + process.argv.slice(2).join(' ')); console.log('Findings: none — content + roles match');`);
+  const stateFile = join(root, 'stardust/state.json'); const recFile = join(root, 'stardust/current/pages/oldabout.json');
+  mkdirSync(dirname(recFile), { recursive: true });
+  writeFileSync(stateFile, JSON.stringify({ pages: [{ slug: 'oldabout', url: 'https://live.example/old-about', currentStatePath: 'stardust/current/pages/oldabout.json' }] }));
+  writeFileSync(recFile, JSON.stringify({ url: 'https://live.example/old-about', finalUrl: 'https://live.example/about' }));
+  const argsFile2 = join(root, 'stitch-args-moved.txt');
+  r = await gate(['oldabout', 'https://live.example/old-about', buildUrl, '1440', 'x1', '--marker', 'home-proposed', '--full'], { STUB_STITCH_ARGS: argsFile2 });
+  const seen = readFileSync(argsFile2, 'utf8');
+  const probeArgs = readFileSync(join(root, gdir('oldabout'), 'content-diff-x1.txt'), 'utf8');
+  check('a record redirected from the live URL: the live capture and the probes get --expect-url <finalUrl>, the build capture does not', r.status === 0
+    && /^LIVE https:\/\/live\.example\/old-about .* --expect-url https:\/\/live\.example\/about$/m.test(seen) && !/^BUILD .*--expect-url/m.test(seen)
+    && / --expect-url https:\/\/live\.example\/about/.test(probeArgs), `status ${r.status} ${seen} ${probeArgs} ${r.stderr}`);
+  rmSync(stateFile); rmSync(recFile);
+}
+
+// ---- The live snapshot (gate.sh header § Origin reference, Live snapshot) -------------------------------------------
+// A stub diff/live-snapshot.mjs for this section only: `check` logs its argv to STUB_SNAP_LOG and answers fresh (exit 0),
+// or `stale: <STUB_SNAP_STALE>` (exit 2) — once, when STUB_SNAP_STALE_ONCE names a marker file not yet there; `drift`
+// logs `drift` and answers per STUB_DRIFT: same (0), changed (2), anything else no answer (1).
+{
+  stub(diff, 'live-snapshot.mjs', `
+  import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+  const [cmd, ...rest] = process.argv.slice(2);
+  if (process.env.STUB_SNAP_LOG) appendFileSync(process.env.STUB_SNAP_LOG, cmd + ' ' + rest.join(' ') + '\\n');
+  if (cmd === 'check') {
+    const once = process.env.STUB_SNAP_STALE_ONCE;
+    if (process.env.STUB_SNAP_STALE && (!once || !existsSync(once))) { if (once) writeFileSync(once, '1'); console.log('stale: ' + process.env.STUB_SNAP_STALE); process.exit(2); }
+    console.log('fresh — stub snapshot'); process.exit(0);
+  }
+  if (cmd === 'drift') {
+    const d = process.env.STUB_DRIFT || 'same';
+    if (d === 'same') { console.log('drift: same — stub'); process.exit(0); }
+    if (d === 'changed') { console.log('drift: CHANGED — stub'); process.exit(2); }
+    console.error('live-snapshot error: stub'); process.exit(1);
+  }
+  process.exit(125);`);
+  const snapLog = join(root, 'snap-log.txt'); const snapArgsFile = join(root, 'ref-snap-args.txt');
+  const snapCalls = (cmd) => lines(snapLog).filter((l) => l.startsWith(`${cmd} `));
+  const resetSnap = () => { for (const f of [snapLog, snapArgsFile, refArgsFile, join(root, 'stale-once')]) if (existsSync(f)) unlinkSync(f); };
+  const unitsFile = join(root, 'stardust/replica/units.json');
+  mkdirSync(dirname(unitsFile), { recursive: true }); writeFileSync(unitsFile, JSON.stringify({ card: { origin: '.card', build: '.card', n: 1, required: true, pages: ['snap'] } }));
+  const SNAP = `${gdir('snap')}/live-snapshot.json`;
+  const SNAPENV = { ...DEF, GATE_REGIME: 'published', STUB_SNAP_LOG: snapLog, STUB_REF_ARGS: refArgsFile, STUB_REF_SNAP_ARGS: snapArgsFile };
+  const snapRound = (slug, label, extra = [], env = {}) => gate([slug, `https://live.example/${slug}`, buildUrl, '1440', label, '--marker', 'home-proposed', '--full', '--main', '#content', ...extra], { ...SNAPENV, ...env });
+  const ev = (slug, name) => evidence(slug, name);
+  const hasSnap = (txt) => txt.includes(`--live-snapshot ${slug2dir('snap')}/live-snapshot.json`);
+  function slug2dir(slug) { return gdir(slug); }
+
+  // (a) the first --full round freezes the reference WITH its snapshot (--main, no --no-snapshot), then every probe reads it
+  resetSnap();
+  r = await snapRound('snap', 'sn1');
+  check('snapshot: the first --full round freezes the reference with a snapshot at the round\'s --main (no --no-snapshot), and checks it once after the freeze', r.status === 0
+    && lines(snapArgsFile)[0] === '--main #content' && existsSync(join(root, SNAP)) && snapCalls('check').length === 1, `status ${r.status} ${lines(snapArgsFile).join('|')} ${lines(snapLog).join('|')} ${r.stderr.slice(0, 400)}`);
+  check('… content-diff, visual-diff, content-presence (published) and unit-geometry get --live-snapshot <gate dir>/live-snapshot.json',
+    ['content-diff-sn1.txt', 'visual-diff-sn1.txt', 'content-presence-sn1.txt', 'units-sn1.txt'].every((f) => hasSnap(ev('snap', f))), ['content-diff-sn1.txt', 'visual-diff-sn1.txt', 'content-presence-sn1.txt', 'units-sn1.txt'].map((f) => ev('snap', f).split('\n')[0]).join(' | '));
+  check('… chrome-parity gets --live-snapshot and no --live-cache; the build-side clip-probe gets neither', hasSnap(ev('snap', 'chrome-parity-sn1.txt')) && !/--live-cache/.test(ev('snap', 'chrome-parity-sn1.txt')) && !/--live-snapshot/.test(ev('snap', 'clip-sn1.txt')), ev('snap', 'chrome-parity-sn1.txt'));
+  check('… one line says where the live side came from, and verdict-<label>.json records liveSide (snapshot, its file and stamp)', /^gate\.sh: live side: the snapshot \S+live-snapshot\.json \(frozen 2026-11-01T09:00:00\.000Z\) — no live navigation by the probes$/m.test(r.stdout)
+    && (() => { const v = verdictJson('snap', 'sn1'); return v && v.liveSide && v.liveSide.source === 'snapshot' && v.liveSide.file === SNAP && v.liveSide.contentHash === 'sha256:stub'; })(), `${r.stdout}\n${JSON.stringify(verdictJson('snap', 'sn1'))}`);
+
+  // a later --full round: the reference reused, the snapshot checked fresh before the round — no freeze
+  resetSnap();
+  r = await snapRound('snap', 'sn2');
+  const chk = snapCalls('check')[0] || '';
+  check('snapshot: a later --full round checks the snapshot once against the baseline, URL, width, --main, max age and the round\'s capture settings — fresh: no freeze', r.status === 0 && lines(refArgsFile).length === 0 && snapCalls('check').length === 1
+    && chk.startsWith(`check ${SNAP} --baseline ${gdir('snap')}/baseline.json --url https://live.example/snap --width 1440 --main #content --max-age 0`) && / --hold-timers --hold-min 2000$/.test(chk) && hasSnap(ev('snap', 'content-diff-sn2.txt')), `status ${r.status} ${chk} ${lines(refArgsFile).join('|')}`);
+
+  // (b) stale on a usable reference → frozen again first, with --main and every GATE_CHROME_REGION entry
+  resetSnap();
+  r = await snapRound('snap', 'sn3', [], { STUB_SNAP_STALE: 'frozen at 360px, not 1440px', STUB_SNAP_STALE_ONCE: join(root, 'stale-once'), GATE_CHROME_REGION: 'strip=.quick|.ql;promo=.promo' });
+  check('snapshot: a stale snapshot freezes the reference again before the round, said in one line naming why', r.status === 0 && lines(refArgsFile).length === 1
+    && (r.stdout.match(/^gate\.sh: reference: re-frozen — the live snapshot was stale: frozen at 360px, not 1440px$/gm) || []).length === 1 && !/capture settings changed/.test(r.stdout), `status ${r.status} ${r.stdout} ${r.stderr.slice(0, 300)}`);
+  check('… the freeze gets --main and one --chrome-region per GATE_CHROME_REGION entry; the check got them too; the probes read the new snapshot', lines(snapArgsFile)[0] === '--main #content --chrome-region strip=.quick|.ql --chrome-region promo=.promo'
+    && / --chrome-region strip=\.quick\|\.ql --chrome-region promo=\.promo /.test(snapCalls('check')[0] || '') && snapCalls('check').length === 2 && hasSnap(ev('snap', 'units-sn3.txt')), `${lines(snapArgsFile).join('|')} || ${snapCalls('check').join(' || ')}`);
+  resetSnap();
+  r = await snapRound('snap', 'sn3b', [], { STUB_SNAP_STALE: 'not the frozen reference\'s load' });
+  check('snapshot: a freeze that leaves no fresh snapshot ends a --full round without a verdict (exit 1), naming the opt-out', r.status === 1 && /the freeze left no usable live snapshot \(stale: not the frozen reference's load\)/.test(r.stderr) && /GATE_SNAPSHOT=0/.test(r.stderr) && verdictJson('snap', 'sn3b') === null, `status ${r.status} ${r.stderr}`);
+
+  // (d) a pixel round reads no live side: it never asks
+  resetSnap();
+  r = await gate(['snap', 'https://live.example/snap', buildUrl, '1440', 'sn4', '--marker', 'home-proposed', '--main', '#content'], { ...SNAPENV, STUB_SNAP_STALE: 'stale on purpose' });
+  check('snapshot: a pixel round (no --full) never runs the check, freezes nothing and has no live-side line', r.status === 0 && snapCalls('check').length === 0 && lines(refArgsFile).length === 0 && !/live side:/.test(r.stdout), `status ${r.status} ${lines(snapLog).join('|')}`);
+
+  // (c) GATE_SNAPSHOT=0: the round as it was
+  resetSnap();
+  r = await snapRound('nosnap', 'ns1', [], { GATE_SNAPSHOT: '0' });
+  check('GATE_SNAPSHOT=0: the freeze gets --no-snapshot, no check runs, no probe gets --live-snapshot, chrome-parity keeps --live-cache', r.status === 0 && lines(snapArgsFile)[0] === '--no-snapshot' && snapCalls('check').length === 0
+    && ['content-diff-ns1.txt', 'visual-diff-ns1.txt', 'content-presence-ns1.txt', 'chrome-parity-ns1.txt'].every((f) => !/--live-snapshot/.test(ev('nosnap', f))) && /--live-cache \S+chrome-live\.json/.test(ev('nosnap', 'chrome-parity-ns1.txt')) && !existsSync(join(root, gdir('nosnap'), 'live-snapshot.json')), `status ${r.status} ${lines(snapArgsFile).join('|')} ${ev('nosnap', 'chrome-parity-ns1.txt')}`);
+  check('… the live-side line says the probes navigated, and liveSide.source is live', /^gate\.sh: live side: navigated by each probe \(GATE_SNAPSHOT=0 or no diff\/live-snapshot\.mjs\)$/m.test(r.stdout) && (verdictJson('nosnap', 'ns1') || {}).liveSide?.source === 'live', r.stdout);
+  resetSnap();
+  r = await gate(['liveo', 'https://live.example/liveo', buildUrl, '1440', 'lo1', '--marker', 'home-proposed', '--full'], { ...SNAPENV, GATE_REFERENCE: 'live' });
+  check('--live-origin / GATE_REFERENCE=live: no snapshot is checked or read — the probes navigate, said in the live-side line', r.status === 0 && snapCalls('check').length === 0 && !/--live-snapshot/.test(ev('liveo', 'content-diff-lo1.txt')) && /^gate\.sh: live side: navigated by each probe \(--live-origin \/ GATE_REFERENCE=live\)$/m.test(r.stdout), `status ${r.status} ${r.stdout}`);
+
+  // (e) the drift check
+  resetSnap();
+  r = await snapRound('snap', 'dr1', [], { GATE_DRIFT_CHECK: 'round', STUB_DRIFT: 'same' });
+  check('GATE_DRIFT_CHECK=round: one drift check in a --full round; same → one line, no freeze, the probes read the snapshot', r.status === 0 && snapCalls('drift').length === 1 && lines(refArgsFile).length === 0
+    && /^gate\.sh: drift: same — stub — the drift check's one live navigation$/m.test(r.stdout) && hasSnap(ev('snap', 'content-diff-dr1.txt')), `status ${r.status} ${r.stdout}`);
+  check('… drift gets the snapshot file', (snapCalls('drift')[0] || '') === `drift ${SNAP}`, snapCalls('drift').join('|'));
+  resetSnap();
+  r = await snapRound('snap', 'dr2', [], { GATE_DRIFT_CHECK: 'round', STUB_DRIFT: 'changed' });
+  check('… changed → the reference is frozen again before the round, one line each (the drift line, the re-freeze)', r.status === 0 && snapCalls('drift').length === 1 && lines(refArgsFile).length === 1
+    && /^gate\.sh: drift: CHANGED — stub$/m.test(r.stdout) && (r.stdout.match(/^gate\.sh: reference: re-frozen — the live snapshot was stale: the live page changed since the freeze \(drift check\)$/gm) || []).length === 1, `status ${r.status} ${r.stdout}`);
+  resetSnap();
+  r = await snapRound('snap', 'dr3', [], { GATE_DRIFT_CHECK: 'round', STUB_DRIFT: 'error' });
+  check('… no answer (exit 1) → one line, the round goes on against the frozen reference (no freeze, a verdict)', r.status === 0 && lines(refArgsFile).length === 0 && (r.stdout.match(/^gate\.sh: drift check gave no answer \(exit 1\) — the round goes on against the frozen reference$/gm) || []).length === 1 && verdictJson('snap', 'dr3') !== null, `status ${r.status} ${r.stdout}`);
+  resetSnap();
+  r = await gate(['snap', 'https://live.example/snap', buildUrl, '1440', 'dr4', '--marker', 'home-proposed', '--main', '#content'], { ...SNAPENV, GATE_DRIFT_CHECK: 'round' });
+  check('… never in a pixel round', r.status === 0 && snapCalls('drift').length === 0, lines(snapLog).join('|'));
+  // confirm: only in a confirmation round — the last round this stage recorded (rounds.json) passed, within the budget or past it
+  cpSync(join(scripts, 'rounds.mjs'), join(replica, 'rounds.mjs'));
+  const confRound = (label, env = {}) => snapRound('conf', label, [], { STARDUST_ROUND_CAP: '', GATE_DRIFT_CHECK: 'confirm', ...env });
+  resetSnap();
+  const drifts = [];
+  for (const [label, env] of [['cf1', { STUB_PIXEL_RC: '2' }], ['cf2', { STUB_PIXEL_RC: '2' }], ['cf3', {}]]) { r = await confRound(label, env); drifts.push(snapCalls('drift').length); }
+  check('GATE_DRIFT_CHECK=confirm: no drift check in the counted rounds (first, fixes)', drifts.join() === '0,0,0' && roundsOf('conf').length === 3, `${drifts.join()} ${JSON.stringify(roundsOf('conf'))}`);
+  resetSnap();
+  r = await confRound('cf4');
+  check('… the confirmation round (the last round a PASS, here past the cap) runs it once, said as such', r.status === 0 && snapCalls('drift').length === 1
+    && /^gate\.sh: drift: same — stub — the drift check's one live navigation \(confirmation round\)$/m.test(r.stdout), `status ${r.status} ${r.stdout}`);
+  // within the budget: a PASS after a PASS is a confirmation too (the cap has nothing to say yet)
+  resetSnap();
+  const conf2 = (label) => snapRound('conf2', label, [], { STARDUST_ROUND_CAP: '', GATE_DRIFT_CHECK: 'confirm' });
+  await conf2('c1'); const firstDrifts = snapCalls('drift').length;
+  resetSnap();
+  r = await conf2('c2');
+  check('… within the budget: round 1 PASS has no drift check, round 2 (a PASS after a PASS) runs it once', firstDrifts === 0 && r.status === 0 && snapCalls('drift').length === 1 && !/is its confirmation/.test(r.stdout), `${firstDrifts} ${lines(snapLog).join('|')} ${r.stdout}`);
+  resetSnap();
+  r = await gate(['conf', 'https://live.example/conf', buildUrl, '1440', 'cf5', '--marker', 'home-proposed', '--full', '--main', '#content', '--drift-check'], { ...SNAPENV, STARDUST_ROUND_CAP: '' });
+  check('… --drift-check is the same for one round (no variable)', r.status === 0 && snapCalls('drift').length === 1, `status ${r.status} ${lines(snapLog).join('|')}`);
+  unlinkSync(join(replica, 'rounds.mjs'));
+
+  // (f) usage errors
+  for (const [k, v] of [['GATE_SNAPSHOT', '2'], ['GATE_DRIFT_CHECK', 'always'], ['GATE_SNAPSHOT_MAX_AGE', '1d']]) {
+    resetSnap();
+    r = await snapRound('snapbad', 'u1', [], { [k]: v });
+    check(`${k}=${v} is a usage error (exit 125) before anything runs`, r.status === 125 && new RegExp(`gate\\.sh: ${k} must be`).test(r.stderr) && lines(refArgsFile).length === 0 && !existsSync(join(root, gdir('snapbad'))), `status ${r.status} ${r.stderr}`);
+  }
+  unlinkSync(join(diff, 'live-snapshot.mjs')); rmSync(unitsFile);
 }
 
 server.close();

@@ -11,7 +11,7 @@ allowed-tools: adobe_mandatory_init asset_add_file asset_initialize_file_upload 
 metadata:
   version: 1.0.0
   visibility: public
-  surface: [claude, codex]
+  surface: [claude, codex, copilot]
 ---
 
 # Product Photo Cutout

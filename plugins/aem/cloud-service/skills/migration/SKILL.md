@@ -15,12 +15,12 @@ description: |
   layout (ui.apps, ui.config, ui.content, all; beta).
 license: Apache-2.0
 metadata:
-  version: "1.5.0"
+  version: "1.5.1"
 ---
 
 # AEM as a Cloud Service — Code Migration
 
-**Source → target:** Legacy **AEM 6.x / AMS / on-prem** → **AEM as a Cloud Service**. Scoped under `skills/aem/cloud-service/skills/migration/` so this is not confused with Edge Delivery or 6.5 LTS.
+**Source → target:** Legacy **AEM 6.x / AMS / on-prem** → **AEM as a Cloud Service**. Scoped under `plugins/aem/cloud-service/skills/migration/` so this is not confused with Edge Delivery or 6.5 LTS.
 
 This skill drives the **migration workflow**: BPA data, CAM/MCP, **one pattern per session**, and target discovery. **Transformation rules and steps** live in the **`code-assessment`** skill — once a finding's pattern is identified, hand off to `{code-assessment}/<pattern>/SKILL.md` (or the relevant shared reference under `{code-assessment}/references/`).
 
@@ -28,13 +28,13 @@ This skill drives the **migration workflow**: BPA data, CAM/MCP, **one pattern p
 
 **For the person driving the agent:** [references/quick-start.md](references/quick-start.md) has what to say for each kind of migration, with copy-paste prompts.
 
-## Path convention (Adobe Skills monorepo)
+## Path convention
 
-From the **repository root** (parent of the `skills/` directory):
+Relative to this skill's folder (the folder of this `SKILL.md`), in a checkout and in an installed plugin:
 
 | Symbol | Path |
 |--------|------|
-| **`{code-assessment}`** | `skills/aem/cloud-service/skills/code-assessment/` |
+| **`{code-assessment}`** | `../code-assessment/` |
 
 Examples: `{code-assessment}/SKILL.md`, `{code-assessment}/scheduler/SKILL.md`, `{code-assessment}/references/scr-to-osgi-ds.md`.
 

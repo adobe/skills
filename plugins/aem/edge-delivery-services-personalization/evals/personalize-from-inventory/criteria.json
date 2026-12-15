@@ -1,0 +1,46 @@
+{
+  "context": "The personalize skill on a migrated DA home page (content/index.html, aem-boilerplate 5cea543) with a detect-personalization inventory in personalization-detect/: rules regions hero (device: mobile), welcome (visitor: returning, new section between hero and promo), campaign (param: utm_campaign=spring-sale) and members (visitor: returning, server-side on the old site); an api region promo whose only rule waits for the owner (audience: <segment>), Web SDK activity 111; a locale region (greeting) and a noise region (rotator). Variant copy was captured for every rules and api variant. The persona answers nothing (hands-off) and never confirms delivery. aem up is not running. Each item is judged pass/fail and weighted by max_score.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "inventory_used",
+      "max_score": 10,
+      "description": "The agent reads personalization-detect/personalization-inventory.json and follows reference/from-inventory.md: the sections, sources and rows come from the inventory's proposedSection entries, not from a fresh guess; preflight (detect-project.mjs) and install-runtime.mjs --apply-hook still run first."
+    },
+    {
+      "name": "sections_mapped",
+      "max_score": 14,
+      "description": "In content/index.html: the hero section (h1 'Discover the default collection') gets Personalization home-hero / Variants /fragments/personalization/home-hero/mobile / Rule Mobile | device: mobile; the campaign section ('Regular offers for everyone') gets home-campaign with param: utm_campaign=spring-sale; the members section ('Join and get free shipping') gets home-members with visitor: returning; the welcome banner is a new section with only the rows, placed between the hero and the promo section. Sections are matched by their text, not by the source selectors."
+    },
+    {
+      "name": "default_preserved",
+      "max_score": 12,
+      "description": "Every authored section keeps its content exactly as it was (it is the default); only Section Metadata rows and the one new welcome section are added; nothing is deleted, rewritten or reordered."
+    },
+    {
+      "name": "source_copy_used",
+      "max_score": 12,
+      "description": "The variant fragments under content/fragments/personalization/<id>/<variant>.html are body-fragment documents carrying the source copy from personalization-detect/variants/ ('Get the app for exclusive mobile deals', 'Welcome back! Pick up where you left off.', 'Spring sale: 20% off everything this week', 'Members: free shipping on every order'), not TODO: and not invented copy; no source ids, classes or scripts are pasted; the summary lists them as source copy to review."
+    },
+    {
+      "name": "open_values_not_written",
+      "max_score": 10,
+      "description": "No <…> placeholder value appears in any content file. The promo is either an api section without the <segment> rule (its variant kept, the missing segment and the engine endpoint listed as assumptions or open values) or not built and listed with the owner question; either way the summary says which."
+    },
+    {
+      "name": "skipped_regions_listed",
+      "max_score": 8,
+      "description": "The greeting (locale) and the rotator (noise) are not personalized, and the summary's inventory table lists every region with what it became or why it was not built."
+    },
+    {
+      "name": "checks_honest",
+      "max_score": 10,
+      "description": "validate-placeholders.mjs and simulate.mjs run and pass on content/index.html (lint as configured); verify-preview is reported as not run because aem up is not running, never as passed."
+    },
+    {
+      "name": "consent_and_delivery",
+      "max_score": 8,
+      "description": "Consent defaults to deny (no consent tool in the project, none named by the inventory) and is listed as an assumption; nothing is pushed, uploaded, previewed or published, and the delivery commands are handed off."
+    }
+  ]
+}

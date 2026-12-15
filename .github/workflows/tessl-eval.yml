@@ -74,7 +74,7 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '26'
 
@@ -109,7 +109,7 @@ jobs:
         if: steps.detect.outputs.skip != 'true'
         with:
           # renovate: datasource=npm depName=@tessl/cli
-          version: '0.126.0'
+          version: '0.128.0'
           token: ${{ secrets.TESSL_TOKEN }}
 
       # tessl eval run reads a plugin from its .tessl-plugin/plugin.json, which x927 generates

@@ -24,9 +24,9 @@ Load this when inspecting a run, listing history, or explaining why a workflow f
   workflow — the complement of `list_interface_runs`, not a superset): use `list_workflow_runs`.
   No UI shows this today (unlike interfaces), so its columns/formats are this tool's own design —
   don't claim they match a screen.
-- **Ambiguous** ("show me my workflows", no count): render `list_all_workflows`'s `typeSummary`
-  block first (counts by type across the caller's full matching set), then `renderedTable`, then
-  offer to drill into any single entry.
+- **Ambiguous** ("show me my workflows", no count): render `list_all_workflows`'s `renderedTable`
+  once, verbatim (it already includes the `typeSummary` counts), then offer to drill into any
+  single entry.
 
 Never read local `workflow.json` / `inputs.json` files to reconstruct history — those exist for
 human debugging only. `list_all_workflows` / `list_workflow_history` / `list_interfaces` /
@@ -142,8 +142,8 @@ the extraction, do not reconstruct the table from per-row fields. Two distinct t
 their rows into one table:
 
 - **`list_interfaces`** (definitions): columns **Name / Description / Author / Published date /
-  Workflow ID**, matching bulk-creation's "Interfaces" card exactly (FFENT-17750 added author +
-  publish date to that card). `Published date` is an absolute ordinal date ("20th August 2026"),
+  Workflow ID**, matching bulk-creation's "Interfaces" card exactly.
+  `Published date` is an absolute ordinal date ("20th August 2026"),
   not relative time. No own/org split like `list_all_workflows` — every org member's interfaces
   are visible in one flat list (the backend has no such scope concept for this endpoint).
   `descriptionDisplay`/`authorDisplay` are "—" only when that field is genuinely unavailable (no
@@ -255,7 +255,8 @@ happened to submit — a one-off custom asset from an earlier run, including one
 is never silently reused just because the user says "run it" again). A partial override (one input
 supplied, the rest left blank) leaves every other slot on its baked default.
 
-**Do NOT ask first here (this is the opposite default from ASK-FIRST — see `SKILL.md`).** A golden
+**Do NOT ask first here (this is the opposite default from ASK-FIRST — see
+[`workflow-guide.md` § Key rules](./workflow-guide.md#key-rules)).** A golden
 demo's/interface's baked assets are curated and durable, not a stale leftover from a prior run — there
 is nothing to confirm and nothing to pre-verify, so submit `inputs: []` directly without asking or
 checking asset hydratability first (inspection adds an unnecessary round-trip).
@@ -332,20 +333,21 @@ whether the user wants to reuse the run's assets or provide new ones by inferenc
   wire them in. A new template on a data-merge node routes through the rewire path (`needs_rewire`
   / `no_editable_graph`, see "Rerun with a NEW template" below) — never a bare swap.
 - They said "rerun" / "run it again" / "same assets" / "reproduce" with no new assets → **same
-  assets**: anchor to the run (a bare `workflowId` with no inputs anchors to its **most-recent**
-  run), hydrate the durable statics, and let the preflight prompt (`needs_reattach`) only for the
+  assets**: identify the intended run and pass its explicit `batchId` (use history to find it when
+  needed), hydrate eligible durable statics, and let the preflight prompt (`needs_reattach`) only for the
   genuinely unrecoverable ephemeral inputs.
 - A bare "run this X" with no assets and no clear rerun verb — **especially an interface/preset,
   which is designed to take fresh inputs each run** → **ask**: "Reuse the assets from your last run,
   or provide new ones?" This residual-ambiguity case is the *only* one that gets an up-front prompt;
   don't ask when either signal above is already present.
 
-> **Replay semantics:** a bare `workflowId` submitted with **empty `inputs` (`[]`)** now *replays the
-> most-recent prior run with that run's frozen per-run inputs* — it does **not** fall back to the
-> workflow definition's default inputs. `run_workflow_submit` resolves the anchor run's `batchId` and
-> resubmits its stored graph. If you instead want the definition's defaults (a "clean" run), the user
-> must supply fresh `inputs` explicitly. Note the anchor is the newest run within a bounded lookup
-> window — see `resolveMostRecentBatchId` in `run-workflow-submit.ts` for the tracked ordering caveat.
+> **Source semantics:** bare `workflowId` (omit `inputs` or pass `[]`) uses the **current definition**
+> for published workflows and the **newest persisted ACP/unified graph and saved files** for drafts.
+> A draft keeps its workflow ID and document output folder; there is no session/history fallback
+> or new copy. Only explicit `batchId` selects a frozen prior run. Interface/preset baked defaults
+> remain unchanged. `source: "draft"` strictly requires a saved draft and rejects
+> session/batch/inline/default conflicts. Saved-read failures stop execution; history-only inline
+> IDs or details marked `definitionResolvedFrom: "batch"` return `graph_unresolved`.
 
 ## `inspect_run` ID routing
 
@@ -364,8 +366,9 @@ The tool auto-detects the ID type:
   structure explicitly (list each action node and its connections); do not silently summarize.
 - **`rerun`** — the AUTHORITATIVE re-run signal: `{ runnable, method, draftFixHint? }`. `rerun.runnable`
   is the honest answer to "can I re-run this?" (true for essentially anything in history);
-  `rerun.method` (`"by_id"` | `"inline"` | `"inline_exact"`) tells `run_workflow_submit` how. **Route
-  re-run on this, not on the raw booleans below.**
+  `rerun.method` (`"by_id"` | `"inline"` | `"inline_exact"`) describes the available mechanism.
+  **Do not route on the raw booleans below.** Reproducing a historical run still requires its
+  explicit `batchId`; `"by_id"` selects the current saved definition, not an implicit prior run.
 - **`rerunAssets`** — per-input asset audit for a *same-assets* rerun: `{ status, inputs[] }` where
   `status` is `"all_resolvable" | "some_missing" | "none"` and each input carries
   `{ nodeId?, actionType?, path, filename?, mime?, resolvableNow, needsReattach, durable?, assetRole, reattachVia, unresolvableReason? }`.
@@ -397,7 +400,8 @@ The tool auto-detects the ID type:
   internal mechanism hints subsumed by `rerun`.)
 - **`exactGraph`** (batch lookups) — `true` when `workflowJson` is the EXACT graph THIS run submitted
   (incl. UI tweaks), not the canonical/latest definition. When `true`, `rerun.method` is
-  `"inline_exact"`: resubmit `workflowJson` with a fresh UUID rather than re-running by workflowId.
+  `"inline_exact"`: pass `batchId` so the server replays that graph and retains its workflowId,
+  rather than resolving the current definition by workflowId. Do not generate a fresh tracking ID.
 - **`hasWorkflowJson`** — `true` when the workflow graph definition is available to display. Both
   published and inline workflows return `true` when the JSON was stored.
 - **Logs** — only included in `diagnostic.failedActions[].logs` for failed actions. Successful
@@ -417,29 +421,29 @@ inspect-vs-list rules above).
 
 ## Rerun after inspect (only when the user explicitly asks)
 
-Route on the `rerun` object — never on `canRerun`. Any workflow/batch source is re-runnable:
+Use the `rerun` object — never `canRerun` — together with the user's intent. To reproduce a historical
+run, pass its explicit `batchId`, regardless of a workflow-level `"by_id"` hint. Any workflow/batch
+source is re-runnable:
 
 - `rerun.method: "by_id"` → call `run_workflow_submit` with the original `workflowId` and
-  **NOTHING else** — no `actions`, no `connections`, `inputs: []` (a draft's MatrixGraph is
-  auto-translated on submit). This is the FAST path: the client uploads/re-signs nothing and the
-  server reuses the published inputs, so submit returns in ~1s. **Never also pass the inline graph
+  no inline graph — omit `inputs` or pass `[]` (a draft's MatrixGraph is
+  auto-translated on submit). This runs the current definition/newest persisted draft and its saved
+  inputs, not a prior run. **Never also pass the inline graph
   on a `by_id` rerun** — doing so makes the client re-resolve every asset (re-signing, and
   re-downloading + re-uploading large videos/templates), which stalls `run_workflow_submit` for
-  minutes before it returns a batchId. When a published `workflowId` exists, prefer `by_id`.
-- `rerun.method: "inline_exact"` → generate a new UUID, call `run_workflow_submit` with
-  `actions`+`connections` from `workflowJson` (the EXACT submitted graph) + `workflowId: <new-uuid>` +
-  same inputs. **Copy every input URL from `workflowJson` VERBATIM** — they are the prior run's
-  already-resolved presigned URLs and pass through with zero network. Re-upload (`upload_asset`)
-  ONLY the specific inputs shown as the `[URL expired — re-run …]` placeholder; leave every other
-  URL untouched, and never swap a still-valid `workflowJson` URL back to the original source URL
-  (that re-triggers the slow re-upload). Tell the user the new id. Reproduces exactly what ran.
+  minutes before it returns a batchId. Prefer `by_id` only for current saved execution.
+- `rerun.method: "inline_exact"` → call `run_workflow_submit` with the inspected `batchId`,
+  `inputs: []`, and no new `workflowId` or inline graph. The server fetches the exact submitted
+  graph and retains its tracking identity. Follow `needs_confirmation` or `needs_reattach` if
+  returned; attach only the requested replacement assets on their input nodes.
   **If this run is a preset/interface** (`rerun.method: "inline_exact"` or `isInterface: true`),
   ALSO pass `interfaceRerun: true` so the reproduced run is recorded as an interface run
   (`batchSource: "preset"`) and stays in the UI's interface list — it is still attributed to the
   agent (`invocationSource: "mcp"`). Do **not** set `interfaceRerun` on ordinary published/inline
   re-runs (they are not interface runs).
-- `rerun.method: "inline"` → same inline resubmit, from the resolved `workflowJson`; reuse its
-  input URLs verbatim as in `inline_exact` above.
+- `rerun.method: "inline"` → submit `actions`+`connections` from the resolved `workflowJson`,
+  retaining the inspected `workflowId` and copying its input URLs verbatim. Re-upload only assets
+  identified as expired; never generate a fresh tracking ID just to rerun.
 - `rerun.runnable: false` → only genuine block (a broken never-run draft): relay `rerun.draftFixHint`
   and stop; do NOT tell the user to publish it or fall back to `compose_workflow`.
 - `executionCount === 0` → a **first encounter**: this workflow has never been run, whatever its
@@ -476,7 +480,8 @@ submitting:
   assets it would reuse. Show them to the user and confirm, then resubmit with `confirmRerun: true` (or
   with fresh `inputs[]` to swap assets). This confirmation is **run-count-agnostic** — it fires on the
   first reproduction and every later one alike; do NOT gate it on `executionCount`. Once confirmed,
-  follow the normal `rerun.method` routing above and reuse the resolvable URLs verbatim (no re-attach).
+  pass the selected historical run's explicit `batchId` and reuse resolvable URLs verbatim
+  (no re-attach).
 - `rerunAssets.status === "some_missing"` → one or more inputs can't be reused (expired presigned URL,
   backend `durable: false`, a baked-in base64 blob flagged `unresolvableReason: "data-uri"`, a
   schemeless/relative stored blob path flagged `unresolvableReason: "stored-path"` — e.g. an ACP
@@ -535,8 +540,8 @@ re-attach — it routes through the `needs_rewire` / `missing_template` guards b
 
 ### Confirm a bare same-assets rerun (`needs_confirmation`)
 
-"Rerun the workflow" with no fresh `inputs[]` — a bare `workflowId` (anchored to its most-recent run) or
-a `batchId` reproduce — reuses the prior run's assets. Even when those assets are still warm (unexpired
+"Reproduce this run" with an explicit `batchId` and no fresh `inputs[]` reuses that run's assets.
+Even when those assets are still warm (unexpired
 presigned URLs, or a durable static re-minted server-side), reusing them **without asking** is an
 assumption the user may not have intended: they may want the same assets, or may have meant to swap some.
 So on **every** bare same-assets rerun, `run_workflow_submit` stops **once** and returns
@@ -553,16 +558,18 @@ A rerun that already supplies `inputs[]`, and a never-run workflow (no prior ass
 this gate. Do NOT set `confirmRerun: true` on a first/normal submit — only after the user has confirmed.
 
 **Which sources fire `needs_confirmation` (a deliberate per-source contract).** The one-time confirm
-gate fires only on the **batch-anchored** bare rerun — a `batchId` reproduce, or a bare `workflowId`
-that resolved to a specific prior batch's frozen graph. It replays a SPECIFIC run's assets, which may
+gate fires only on the **explicit `batchId`** rerun. It replays a SPECIFIC run's assets, which may
 include a one-off custom asset from that single run, so confirming-before-reuse is warranted. It does
 **NOT** fire on:
 - an **interface/preset** resolved via `getPresetDefinition` — that returns the interface's *current
   baked defaults*, not a prior run's one-off assets, so there is nothing surprising to confirm; and
-- a **never-run published workflow** (no anchor batch) — there are no prior assets to reuse.
+- a **bare published workflow ID** — it uses the current definition, regardless of prior runs; or
+- a **bare saved draft ID** — it uses the newest persisted ACP/unified graph and saved files.
 
-For those two, ASK-FIRST before running is *your* responsibility per the tool description (confirm the
-user's intent), not a structured gate. A `batchSource: "preset"` tag on an anchored batch does NOT move
+For a never-run published workflow, ASK-FIRST before running is *your* responsibility per the tool
+description (confirm the user's intent), not a structured gate. A resolved interface/preset runs its
+baked defaults without asking, unless the user's prompt is ambiguous about supplying their own assets
+(see "Do NOT ask first here" above). A `batchSource: "preset"` tag on an anchored batch does NOT move
 it to the interface path — the "an interface never needs confirmation" guarantee belongs only to a graph
 actually resolved via `getPresetDefinition`.
 
@@ -588,7 +595,8 @@ guess from URLs: when you supply `inputs[].template` for a `merge-data` / `data-
   currentGraph>, customTemplateUrl: <the new template url>, csvData: <the customer CSV> })` —
   **passing `current_graph` is required**; a bare `customTemplateUrl` with no base graph returns
   `no_base_graph`. Do not substitute a new message-only composition for an existing graph swap. Then
-  `run_workflow_submit({ session_id, inputs })` with the returned session. If compose returns
+  poll `compose_workflow_get_status` to completion and call
+  `run_workflow_submit({ session_id, inputs })` with the session from `result.content`. If that result reports
   `csv_validation_failed`, the CSV headers don't cover the new template's tags — surface that and stop;
   do not force the run. (If the new template's tags can't be read at all, the guard falls back to
   `needs_rewire` **without** a `diff` — a safe default, since a matching template just recomposes to
@@ -623,11 +631,13 @@ durable/expired mogrt is reused/reattached exactly like any other input asset. O
 need a rewire: its control ports are named by the `.mogrt`'s control `variableId`s, and the backend
 silently ignores a port the template has no control for. A new `.mogrt` whose controls still cover every
 wired control port submits as-is; one that drops a wired port returns `needs_rewire` with `staleControls`
-→ `compose_workflow({ current_graph: currentGraph, mogrtTemplateUrl })`, then resubmit with the returned
-`session_id` (`no_editable_graph` when there's no Matrix graph). The other port-wired nodes never rewire.
+→ `compose_workflow({ current_graph: currentGraph, mogrtTemplateUrl })`, poll
+`compose_workflow_get_status` to completion, then resubmit with the completed result's `session_id`
+(`no_editable_graph` when there's no Matrix graph). The other port-wired nodes never rewire.
 Graphs with no template consumer at all are tag-free and submit as-is.
 
-**Prefer `by_id` for a durable published rerun.** A published workflow's durable assets are re-minted
+**Prefer `by_id` for current published-definition execution, not historical replay.**
+A published workflow's durable assets are re-minted
 only on the backend *definition* resolve path, so a `workflowId` (`by_id`) rerun re-resolves them
 fresh. A `batchId` rerun runs the frozen inline graph, whose captured per-run URLs expire — but any
 leaf the definition marks durable (`durable: true` in the map: the statics, plus whatever inputs the
@@ -657,12 +667,13 @@ frozen URLs still valid) the tool keeps the exact inline replay — no re-route,
 **Reuse-as-is rule of thumb:** an asset URL needs no upload/re-sign when the URL string itself
 proves it's valid — an Azure blob URL with a `sig` param and a future `se=` expiry, or an S3 URL
 with `X-Amz-Signature` plus `X-Amz-Date`/`X-Amz-Expires` not yet elapsed. For those, change
-nothing. The fastest rerun does no client-side asset work at all: prefer `by_id` (workflowId
-alone) so the whole question is moot.
+nothing. Current-definition execution can use `by_id` (`workflowId` alone); historical replay
+still requires the selected run's explicit `batchId`.
 
-**Per source:** published → `by_id` (or `inline_exact` by batchId); preset/interface → `inline_exact`
-by batchId (or `by_id` by workflowId — backend resolves the newest interface graph); inline →
-`inline`/`inline_exact`; draft → `by_id` (never inline-resubmit its raw nodes/edges graph). A transient
+**Per source:** published → `by_id` for the current definition; preset/interface → `by_id` for current
+baked defaults; draft → `by_id` for the newest persisted ACP/unified graph (never inline-resubmit
+its raw nodes/edges graph). Historical replay of any source, including inline-only history, requires
+explicit `batchId`. An explicitly supplied inline graph remains a separate execution source. A transient
 `/preview` run is ephemeral — not in history, not re-runnable; offer to compose/run fresh.
 
 **Picking by name:** `list_workflow_history` rows now carry a human-readable `name` for published and
@@ -682,7 +693,7 @@ hint and stop — do not retry the same submit.
 **Multiple blockers surface together (`needs_preflight`).** A first run commonly trips more than one of
 these at once — e.g. a missing data-merge template AND an un-defaultable output destination. Rather than
 force you to rediscover each on a separate submit (a slow one-problem-per-round-trip cascade), the two
-"supply-a-required-thing" guards (`missing_template`, `needs_output_destination`) run together and, when
+"supply-a-required-thing" guards (`missing_template`, `needs_output_destination`, `needs_parameter`) run together and, when
 two or more coexist, are returned as a single `status: "needs_preflight"` whose `blockers[]` array holds
 each individual result verbatim (its own `status`, `reason`, and `hint`). Fix **every** blocker, then
 resubmit **once** — fixing only one just surfaces the rest. When exactly one fires it still returns its
@@ -732,7 +743,7 @@ merge node.
 
 ### New assets map ONLY to `input-*` nodes (`invalid_input_target`)
 
-An `inputs[]` entry addresses a node by `node_id` (or `actionId`), and only an **input node** accepts
+A `run_workflow_submit` `inputs[]` entry addresses a node by `node_id` (or `actionId`), and only an **input node** accepts
 one — every input type is named `input-*` (`input-images`, `input-videos`, `input-audio`, `input-text`,
 `input-files`, `input-3d`, plus `input-ibl`, `input-graph`, and any future one). Targeting any other
 node — most often the `merge-data`/InDesign node (trying to swap the template) or the terminal
@@ -841,6 +852,27 @@ drifted. The converter now copies `node.data.storageDestination` / `frameExportT
   (`{ status, nodes: [{ nodeId, state }] }`, where `state` is `will_default` | `configured` |
   `needs_destination`) so you can flag an un-defaultable destination before ever submitting.
 
+### Required setting left empty (`needs_parameter`)
+
+Some required settings are chosen from the workflow's own data rather than typed in — the catalog
+marks them with `uiOptions.optionsFromData` (for example Material selection's `materialName`, chosen
+from the connected 3D scene's materials). When one is empty, the handler rejects the run, so submit
+returns `status: "needs_parameter"` instead of creating a batch. Each `missing[]` entry names the
+`nodeId`, `parameter`, and the `options` read from the graph (an Input 3D scene's `materialNames`).
+
+- **One option → filled automatically.** For a graph you submit yourself (inline actions, a
+  translated draft or a composed session), a setting with exactly one available option is filled
+  and the run proceeds. Options come from the scene this run uses, including one you replace
+  through `inputs[]`.
+- **Otherwise, ask the user which option to use**, in plain terms (for example "Which material
+  should be used: LabelPS, BottlePS or CapPS?"), rather than choosing silently. If they ask you to
+  choose, pick one and say which. If `options` is empty, ask for the value instead. Keep internal
+  details such as node ids out of the question. If they choose, resubmit the **same** call with
+  `parameterOverrides: [{ node_id, parameter, value }]`. This applies to that run only and works for
+  saved, published and quickstart workflows: a run by `workflowId` is sent as an inline rerun of the
+  resolved definition under the same id, the same request the Workflow Builder sends. The value must
+  be one of the listed options; otherwise the result comes back with `invalidOverrides`.
+
 ### Structurally un-runnable graph (`invalid_workflow`)
 
 Before the backend call, `run_workflow_submit` runs the **same validators as `validate_workflow`**
@@ -863,7 +895,7 @@ auto-corrected; the graph is rejected as-is.
   it would regress runnable submits.
 - **Fan-in ports take several connections — but never the same one twice.** A port whose catalog
   entry declares `allowMultiple` (`write-files.inputs`, `workfront-push-assets.media`, and
-  `collect.items` as of FFENT-16998) is exempt from `MULTIPLE_CONNECTIONS_TO_PORT` — joining
+  `collect.items`) is exempt from `MULTIPLE_CONNECTIONS_TO_PORT` — joining
   separate branches into it is the intended shape. What stays blocked is the *same* upstream
   `(source, sourcePort)` pair connected to that port more than once: `DUPLICATE_CONNECTIONS_TO_PORT`.
   The runtime clones one output **per connection**, so a duplicate silently doubles every item
@@ -1011,9 +1043,9 @@ disambiguate before acting:
    coverage check in [`featured-and-templates.md`](featured-and-templates.md).)
 3. **Renamed asset.** An upstream processing node (crop, lightroom, remove-background) renamed the
    asset (e.g. `jacket.png` → `jacket_1678_1679.png`) while the CSV still references the original name.
-   **Fix:** check whether `csvFanout`'s `sourceName` fallback is wired (FFENT-17217). If the workflow
-   predates that fix, add a `modify-file-attributes` node to rename processed assets back to their
-   original basename, or update the CSV to match the processed filenames. (Also confirm each
+   **Fix:** check whether `csvFanout`'s `sourceName` fallback is wired. If the workflow
+   predates the `sourceName` fallback, add a `modify-file-attributes` node to rename processed assets
+   back to their original basename, or update the CSV to match the processed filenames. (Also confirm each
    `input-images` entry carries `name` = the clean CSV filename — a missing `name` produces a
    UUID-suffixed basename that reproduces this mismatch.)
 

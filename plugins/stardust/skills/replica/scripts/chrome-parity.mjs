@@ -42,6 +42,12 @@
  *                        navigation per breakpoint per full gate run, delete the file
  *                        to re-probe. The cache carries the resolved region selectors.
  *                        Convention: stardust/replica/gates/<slug>-<w>/chrome-live.json
+ *     --live-snapshot <f>  the live side from the frozen reference's live snapshot
+ *                        (../../diff/scripts/live-snapshot.mjs; gate.sh passes <gate dir>/live-snapshot.json):
+ *                        this probe's own measurement, taken by the freeze on the load that became baseline.png,
+ *                        for the same region list — no navigation. Replaces --live-cache (neither read nor
+ *                        written with it). Exit 1 when the snapshot is of another URL or width, another overlay /
+ *                        locale setting, or holds no measurement for this region list or probe version
  *     --live-only        no build: resolve the regions on the live page, take the
  *                        inventory (texts by channel, links, icons, background, box,
  *                        position, panel triggers), write --json <file> and the
@@ -95,7 +101,8 @@
  * Exit 0 = parity within tolerance (advisory lines may be present),
  * 2 = deltas printed (fix them, re-run), 1 = error, 3 = bot challenge on the
  * live side (fail loud — never measured), 4 = input error (a region unresolved
- * or implausible — no verdict).
+ * or implausible — no verdict), 8 = the source changed (the live side lands on
+ * another page than --expect-url, default <liveURL>, or answers 404 / 410).
  *
  * Requires: playwright, and the master skill's scripts dir alongside
  * (browser.mjs — the replica Setup copies both). Each run is one live
@@ -114,7 +121,7 @@ if (!BROWSER) {
   console.error('chrome-parity: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, defaultWaitUntil } = await import(BROWSER.href);
+const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, defaultWaitUntil, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = await import(BROWSER.href);
 // image-signature.mjs lives in the diff skill's scripts dir, in either layout
 const SIGNATURE = ['../../diff/scripts/image-signature.mjs', '../diff/image-signature.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
@@ -123,6 +130,9 @@ if (!SIGNATURE) {
   process.exit(1);
 }
 const { sameImage, signElements } = await import(SIGNATURE.href);
+// live-snapshot.mjs (the frozen reference's live side) sits beside image-signature.mjs in the diff scripts dir
+const SNAPSHOT = new URL('live-snapshot.mjs', SIGNATURE);
+const snapshotLib = () => (existsSync(SNAPSHOT) ? import(SNAPSHOT.href) : Promise.reject(new Error(`chrome-parity: --live-snapshot needs ${fileURLToPath(SNAPSHOT)} — re-copy the diff scripts dir (replica SKILL.md § Setup)`)));
 
 const HELP = `chrome-parity — computed-style + rect diff of matched chrome elements (live vs build)
 
@@ -139,6 +149,10 @@ Usage: node chrome-parity.mjs <liveURL> <buildURL> [options]
   --headed           real Chrome with the challenge-solve window (bot-managed live sites)
   --locale <tag>     pin Accept-Language + locale
   --json [<file>]    machine-readable output (written to <file>.json when one is named, beside the text report)
+  --expect-url <u>   the page <liveURL> must land on (default <liveURL>, or pass a recorded redirect source's finalUrl)
+  --live-snapshot <f> the live side from the frozen reference's live snapshot (live-snapshot.mjs): this probe's own
+                     measurement of the load that became baseline.png, same regions — no navigation, no --live-cache.
+                     Exit 1 when it is of another URL / width / overlay or locale setting, or lacks these regions
   --live-cache <f>   reuse/write the live side's measurement (JSON) — one live hit per breakpoint; keyed on probe
                      version, url, width, regions, overlay + locale settings; carries the resolved region selectors
   --live-only        no build: resolve the regions on the live page, write the inventory (texts by channel, links,
@@ -166,7 +180,8 @@ Advisory lines (kind column "advisory": REGION OFFSET, NAMES, REST STATE, GLYPH 
 line as advisory groups and never in the exit code.
 
 Exit codes: 0 parity within tolerance (advisory lines may be present), 2 deltas printed, 1 error,
-3 bot challenge (live side), 4 input error — a region could not be resolved on a side, or the two sides' regions
+3 bot challenge (live side), 8 the source changed (<liveURL> lands on another page than --expect-url, or answers
+404 / 410: \`chrome-parity: SOURCE CHANGED: <url> now <final URL | HTTP n>\` on stderr, no verdict), 4 input error — a region could not be resolved on a side, or the two sides' regions
 are implausibly different (one under a third of the viewport width, heights differing by more than ×4): no parity
 verdict, pass --region <name>=<liveSel>|<buildSel>.`;
 
@@ -182,7 +197,7 @@ export function parseArgs(argv, fail = (msg) => { console.error(`${msg}\n\n${HEL
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { regions: [], noDefaults: false, width: 1440, tolerance: 1, consent: null, dismiss: [], noDismiss: false, headed: false, locale: null, json: false, jsonFile: null, liveCache: null, accepted: null, liveOnly: false, fontSubst: [], fontSubstTol: 6, strictNames: false, strictRegionOffset: false };
+  const opts = { regions: [], noDefaults: false, width: 1440, tolerance: 1, consent: null, dismiss: [], noDismiss: false, headed: false, locale: null, json: false, jsonFile: null, liveCache: null, liveSnapshot: null, expectUrl: null, accepted: null, liveOnly: false, fontSubst: [], fontSubstTol: 6, strictNames: false, strictRegionOffset: false };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--region') {
@@ -201,6 +216,8 @@ export function parseArgs(argv, fail = (msg) => { console.error(`${msg}\n\n${HEL
     else if (a === '--locale') { opts.locale = rest[i += 1]; }
     else if (a === '--json') { opts.json = true; if (/\.json$/i.test(rest[i + 1] || '')) { opts.jsonFile = rest[i += 1]; } }
     else if (a === '--live-cache') { opts.liveCache = rest[i += 1]; }
+    else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; }
+    else if (a === '--live-snapshot') { opts.liveSnapshot = rest[i += 1]; }
     else if (a === '--accepted') { opts.accepted = rest[i += 1]; }
     else if (a === '--live-only') { opts.liveOnly = true; }
     else if (a === '--font-subst') {
@@ -753,11 +770,21 @@ async function settleTop(page) {
 async function probeSide(browser, url, opts, isLive) {
   const ctx = await newLiveContext(browser, { locale: opts.locale, viewport: { width: opts.width, height: 900 }, stateUrl: url });
   const page = await ctx.newPage();
-  await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), settleMs: isLiveHttpUrl(url) ? 2500 : 1200, solveWindow: opts.headed && isLive });
+  await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), settleMs: isLiveHttpUrl(url) ? 2500 : 1200, solveWindow: opts.headed && isLive, expectUrl: isLive ? opts.expectUrl || url : null });
   if (!opts.noDismiss) await dismissOverlays(page, { extra: isLive ? [...(opts.consent ? [opts.consent] : []), ...opts.dismiss] : [], lateWindowMs: isLiveHttpUrl(url) ? 6000 : 0 });
   await settleTop(page);
+  const out = await measureChrome(page, opts.regions, isLive);
+  await ctx.close();
+  return out;
+}
+
+/**
+ * The regions measured on a page that is already loaded and settled: probeSide's measurement, and the live snapshot's
+ * (live-snapshot-capture.mjs takes chrome-parity's live side with this very function, on the frozen reference's load).
+ */
+export async function measureChrome(page, regions, isLive = true) {
   const out = {};
-  for (const reg of opts.regions) {
+  for (const reg of regions) {
     if (reg.auto) {
       // header / footer by landmark, once per side: the candidates as plain data, the choice in chooseRegion (pure)
       const { viewport, cands } = await page.evaluate(collectRegionCandidates, reg.name);
@@ -774,7 +801,6 @@ async function probeSide(browser, url, opts, isLive) {
   const icons = Object.values(out).flatMap((r) => (r.found ? r.icons : []));
   const sigs = await signElements(page, icons.map((ic) => ({ ref: ic.ref, selector: `[data-sd-icon="${ic.ref}"]` })));
   icons.forEach((ic) => { if (sigs.has(ic.ref)) ic.px = sigs.get(ic.ref); });
-  await ctx.close();
   return out;
 }
 
@@ -806,18 +832,31 @@ export function writeLiveCache(file, live, opts, data, probedAt = new Date().toI
   writeFileSync(file, JSON.stringify({ key: cacheKey(live, opts), probedAt, regions, data }, null, 2));
 }
 
+// --live-snapshot: the live side the freeze measured with measureChrome on the frozen load → { data, probedAt }. Same URL,
+// width and overlay / locale settings as this call, and a measurement for exactly this region list and probe version.
+export async function snapshotLive(live, opts) {
+  const { readSnapshot, sameUrl, overlayChanged, chromeParitySide } = await snapshotLib();
+  const snap = readSnapshot(opts.liveSnapshot);
+  if (!sameUrl(snap.url, live)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen from ${snap.url}, not ${live}`);
+  if (Number(snap.width) !== Number(opts.width)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen at ${snap.width}px, not ${opts.width}px`);
+  const changed = overlayChanged(snap.flags, { dismissed: !opts.noDismiss, extras: [opts.consent, ...(opts.dismiss || [])].filter(Boolean), locale: opts.locale });
+  if (changed.length) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen under other settings: ${changed.join('; ')} — freeze again, or drop --live-snapshot`);
+  return { data: chromeParitySide(snap, { regions: opts.regions.map((r) => `${r.name}=${r.live}`), probe: PROBE_VERSION }), probedAt: snap.capturedAt };
+}
+
 async function main() {
   const { live, build, opts } = parseArgs(process.argv);
+  const frozen = opts.liveSnapshot ? await snapshotLive(live, opts) : null;
   const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'chrome' });
   let exit = 0;
   try {
-    const cached = readLiveCache(opts.liveCache, live, opts);
-    const L = cached ? cached.data : await probeSide(browser, live, opts, true);
-    if (opts.liveCache && !cached) writeLiveCache(opts.liveCache, live, opts, L);
-    const liveNote = cached ? ` (live side from cache ${opts.liveCache}, probed ${cached.probedAt} — delete the file to re-probe)` : '';
+    const cached = frozen ? null : readLiveCache(opts.liveCache, live, opts);
+    const L = frozen ? frozen.data : cached ? cached.data : await probeSide(browser, live, opts, true);
+    if (opts.liveCache && !cached && !frozen) writeLiveCache(opts.liveCache, live, opts, L);
+    const liveNote = frozen ? ` (live side from the live snapshot ${opts.liveSnapshot}, frozen ${frozen.probedAt} — no live navigation)` : cached ? ` (live side from cache ${opts.liveCache}, probed ${cached.probedAt} — delete the file to re-probe)` : '';
     if (opts.liveOnly) {
       const unresolved = opts.regions.filter((reg) => !L[reg.name].found).map((reg) => `${reg.name} (${L[reg.name].unresolved || `no element matches "${L[reg.name].sel}"`})`);
-      const record = { live, width: opts.width, probe: PROBE_VERSION, liveCache: opts.liveCache || null, probedAt: cached ? cached.probedAt : new Date().toISOString(), regions: Object.fromEntries(opts.regions.map((reg) => [reg.name, inventoryRegion(L[reg.name])])) };
+      const record = { live, width: opts.width, probe: PROBE_VERSION, liveCache: opts.liveCache || null, ...(frozen ? { liveSnapshot: opts.liveSnapshot } : {}), probedAt: frozen ? frozen.probedAt : cached ? cached.probedAt : new Date().toISOString(), regions: Object.fromEntries(opts.regions.map((reg) => [reg.name, inventoryRegion(L[reg.name])])) };
       if (opts.jsonFile) { mkdirSync(dirname(opts.jsonFile), { recursive: true }); writeFileSync(opts.jsonFile, JSON.stringify(record, null, 2)); }
       if (opts.json && !opts.jsonFile) console.log(JSON.stringify(record, null, 2));
       else {
@@ -837,7 +876,7 @@ async function main() {
     const regions = opts.regions.map((reg) => markAccepted(compareRegion(reg.name, L[reg.name], B[reg.name], opts.tolerance, cmp), acceptedList));
     const t = tally(regions);
     exit = t.exit;
-    const record = { live, build, width: opts.width, tolerance: opts.tolerance, options: cmp, liveCache: cached ? { file: opts.liveCache, probedAt: cached.probedAt } : null, summary: t, regions, raw: { live: L, build: B } };
+    const record = { live, build, width: opts.width, tolerance: opts.tolerance, options: cmp, liveCache: cached ? { file: opts.liveCache, probedAt: cached.probedAt } : null, ...(frozen ? { liveSnapshot: { file: opts.liveSnapshot, capturedAt: frozen.probedAt } } : {}), summary: t, regions, raw: { live: L, build: B } };
     if (opts.jsonFile) { mkdirSync(dirname(opts.jsonFile), { recursive: true }); writeFileSync(opts.jsonFile, JSON.stringify(record, null, 2)); }
     if (opts.json && !opts.jsonFile) {
       console.log(JSON.stringify(record, null, 2));
@@ -860,9 +899,13 @@ async function main() {
   process.exit(exit);
 }
 
-// exit 3 = bot challenge on the live side (fail loud, never measured). Main only as the entry point — the test imports
+// exit 3 = bot challenge on the live side (fail loud, never measured), 8 = the live side changed. Main only as the entry point — the test imports
 // the pure parts.
 function safeRealpath(p) { try { return realpathSync(p); } catch { return p; } }
 if (process.argv[1] && fileURLToPath(import.meta.url) === safeRealpath(process.argv[1])) {
-  main().catch((e) => { console.error(`chrome-parity error: ${e.message}`); process.exit(e.name === 'BotChallengeError' ? 3 : 1); });
+  main().catch((e) => {
+    console.error(`chrome-parity error: ${e.message}`);
+    if (isSourceChange(e)) console.error(`chrome-parity: ${sourceChangedLine(e)}`);
+    process.exit(e.name === 'BotChallengeError' ? 3 : isSourceChange(e) ? SOURCE_CHANGED_EXIT : 1);
+  });
 }

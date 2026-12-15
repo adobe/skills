@@ -19,7 +19,7 @@ allowed-tools: adobe_mandatory_init image_list_presets asset_add_file read_widge
 metadata:
   version: 4.1.0
   visibility: public
-  surface: [claude, codex]
+  surface: [claude, codex, copilot]
 ---
 
 # Adobe Batch Edit Photos

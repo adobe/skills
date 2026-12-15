@@ -6,6 +6,7 @@
 // mount rules, origin filter and dedupe keys); kinds.mjs classifies documents and chrome; taxonomy.mjs labels every class;
 // resolve.mjs names the copy that fixes a missing sibling; da-token.mjs picks one token source and names it in every error;
 // contracts.mjs re-exports every lib export (no name lost to a clash).
+// same-page.mjs folds what is the same page, and accepts a server-added query on a landing only.
 // The cross-implementation pins live in contracts-characterize.test.mjs; the project-copy layout in layout.test.mjs. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,6 +22,7 @@ import * as daToken from '../lib/da-token.mjs';
 import * as sizing from '../lib/sizing.mjs';
 import * as tokens from '../lib/tokens.mjs';
 import * as designFiles from '../lib/design-files.mjs';
+import * as samePage from '../lib/same-page.mjs';
 import * as contracts from '../contracts.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -30,7 +32,7 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 
 check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs and design-files.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
+  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'same-page.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);
@@ -198,12 +200,34 @@ check('sizing: mergeSizing replaces the measured keys, keeps target and unknown 
   assert.throws(() => sizing.mergeSizing('[]', agg, {}), /not a JSON object/);
 });
 
+// ---- same-page.mjs ---------------------------------------------------------------------------------------------------
+check('same-page: www, scheme, host case, trailing slash, fragment, query order and tracking parameters are the same page', () => {
+  const base = 'https://example.com/a/b?x=1&y=2';
+  for (const u of ['http://www.example.com/a/b/?y=2&x=1', 'https://WWW.Example.COM/a/b?x=1&y=2#top', 'https://example.com/a/b?utm_source=n&x=1&gclid=g&y=2&fbclid=f']) {
+    assert.deepEqual(samePage.renderingChanges(base, u), [], u);
+    assert.equal(samePage.landedOn(base, u), true, u);
+  }
+  assert.equal(samePage.urlParts('ftp://example.com/'), null); assert.equal(samePage.urlParts('not a url'), null);
+});
+check('same-page: another path, host or query value is another page; an added query is one only outside a landing', () => {
+  const base = 'https://example.com/old-about';
+  assert.deepEqual(samePage.renderingChanges(base, 'https://example.com/about'), ['path /about instead of /old-about']);
+  assert.deepEqual(samePage.renderingChanges(base, 'https://other.example/old-about'), ['host other.example instead of example.com']);
+  assert.deepEqual(samePage.renderingChanges(base, `${base}?lang=en`), ['query lang=en added']);
+  assert.equal(samePage.landedOn(base, `${base}?lang=en`), true, 'a query the server added on the same host and path');
+  assert.equal(samePage.landedOn(base, 'https://example.com/about?lang=en'), false);
+  assert.equal(samePage.landedOn(base, 'https://example.com/login?next=/old-about'), false);
+  assert.equal(samePage.landedOn(`${base}?lang=de`, `${base}?lang=en`), false, 'a changed value is not an added query');
+  assert.equal(samePage.landedOn(`${base}?lang=de`, base), false, 'a removed query is not the page');
+  assert.equal(samePage.landedOn(base, 'mailto:x@example.com'), false);
+});
+
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {
-  const all = [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles].flatMap((m) => Object.keys(m));
+  const all = [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage].flatMap((m) => Object.keys(m));
   assert.equal(new Set(all).size, all.length, 'two lib files export the same name');
   assert.deepEqual(Object.keys(contracts).sort(), [...all].sort());
-  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
+  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
 });
 
 console.log(`\n${failed ? `${failed} check(s) failed` : 'all checks passed'}`);

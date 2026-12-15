@@ -484,7 +484,7 @@ const EXPECTED = {
     "/footer": {"migrateSidecar": "footer/_meta.json", "inventorySidecar": "footer/_meta.json"},
     "/fragments/x": {"migrateSidecar": "fragments/x/_meta.json", "inventorySidecar": "fragments/x/_meta.json"}
   },
-  seedRows: {"rows": ["/", "/a", "/a/b", "/nav", "/footer", "/fragments/x"], "cdn": ["https://HOST.example/a/b.html?q", "/widgets/search/site-search.html?q=docs"], "counts": {"migration": 6, "legacy": 0, "present": 8, "external": 0, "not-a-page": 0, "loop": 0, "cdn": 2, "later-wave": 0}},
+  seedRows: {"rows": ["/", "/a", "/a/b", "/nav", "/footer", "/fragments/x"], "cdn": ["https://HOST.example/a/b.html?q", "/widgets/search/site-search.html?q=docs"], "counts": {"migration": 6, "legacy": 0, "crawl": 0, "present": 8, "external": 0, "not-a-page": 0, "loop": 0, "cdn": 2, "later-wave": 0, "decision": 0}},
   deliveryLint: {
     "/": {"type": "page", "pathSafety": null, "linkRules": []},
     "/a": {"type": "page", "pathSafety": null, "linkRules": ["folder-index-slash"]},

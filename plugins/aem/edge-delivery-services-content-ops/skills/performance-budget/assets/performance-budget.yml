@@ -48,7 +48,7 @@ jobs:
           failed=0
           for page in $PAGES; do
             echo "::group::$host$page"
-            npx --yes lighthouse@13.6.0 "$host$page" --only-categories=performance \
+            npx --yes lighthouse@13.7.0 "$host$page" --only-categories=performance \
               --output=json --output-path=lh.json --quiet \
               --chrome-flags="--headless=new --no-sandbox"
             jq -r -f .github/scripts/bytes-before-lcp.jq lh.json | tee budget.tsv
