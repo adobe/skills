@@ -1,3 +1,10 @@
+# [1.16.0](https://github.com/adobe/skills/compare/stardust-v1.15.4...stardust-v1.16.0) (2026-12-15)
+
+
+### Features
+
+* **stardust:** extract finds pages its sitemap misses ([#978](https://github.com/adobe/skills/issues/978)) ([71a9b1b](https://github.com/adobe/skills/commit/71a9b1b697e0b07db0e9609aac00ed6d84de0ec3)), closes [_crawl-log.json#discoveryGaps](https://github.com/_crawl-log.json/issues/discoveryGaps)
+
 ## [1.15.4](https://github.com/adobe/skills/compare/stardust-v1.15.3...stardust-v1.15.4) (2026-12-15)
 
 

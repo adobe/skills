@@ -4,7 +4,7 @@ description: Crawl an existing website (capped, multi-page) and seed stardust/cu
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
-  version: "1.4.2"
+  version: "1.5.0"
 ---
 
 # stardust:extract
@@ -130,7 +130,7 @@ Additional checks for this sub-command:
 
 ### Phase 1 — Discovery
 
-Sitemap, then same-origin BFS; junk filter; apply the cap and
+Sitemaps plus the entry page's links; junk filter; apply the cap and
 **proceed silently** — do not gate on user confirmation. Writes
 `stardust/current/_crawl-log.json`. Read
 `reference/phase-1-discovery.md` before Phase 1.
@@ -310,8 +310,8 @@ reference):
 - `--prep` implies `--all` unless the user named N (then `--cap N`,
   `reference/prep-mode.md` § 1) — migration coverage requires the full
   junk-filtered inventory, not the discovery cap.
-- **Locale-root capture gaps are settled before Phase 2 of any flow**
-  (`reference/prep-mode.md` § 6).
+- **Locale-root capture gaps and discovery gaps are settled before
+  Phase 2 of any flow** (`reference/prep-mode.md` § 6).
 - **The header contract is recorded here** (`../diff/SKILL.md` § The header
   contract); its summary line in the prep summary sizes the header.
 - The prep summary replaces the Phase 6 report; its
