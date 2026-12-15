@@ -1,6 +1,6 @@
 # Action integrations: Workfront, Planning, other Adobe services
 
-All integrations use the IMS Bearer token passed from the UI. Read everything from `params` (wired via `.env` → action `inputs`), never `process.env`. Always return `{ data, error }`. Never log tokens.
+Interactive integrations use the signed-in user’s IMS Bearer token passed from the UI. Unattended server-to-server jobs use a deliberately provisioned technical identity, not a substitute for an interactive caller’s permissions (see `workfront-actions` → Auth & inputs). Read everything from `params` (wired via `.env` → action `inputs`), never `process.env`. Always return `{ data, error }`. Never log tokens.
 
 ## Common headers
 
@@ -34,4 +34,13 @@ The action pattern is identical to any integration: token + IDs arrive as params
 
 - Service added to the *current* workspace (creds differ per workspace).
 - All required params present — otherwise return a clear `missing parameter(s) '...'` error.
-- `require-adobe-auth: true` so the token is validated before your code runs.
+- Deliberately choose `require-adobe-auth` per `workfront-actions`: enable it when the action is the security boundary; downstream-authorized user-token forwarding does not itself require a blanket annotation.
+- On interactive edits, verify access and history attribution with the actual user, including a denied case. Never retry a denial using a technical account.
+
+## Planning-native capability sources
+
+Use these for product behavior, not as API endpoint references; get current endpoints/schema through the Workfront MCP above.
+
+- [Record history](https://experienceleague.adobe.com/en/docs/workfront/using/adobe-workfront-planning/adobe-workfront-planning-records/history-section-overview): field changes, user and time; some fields (including lookups and formulas) are not recorded. Do not promise complete audit coverage.
+- [Sharing permissions](https://experienceleague.adobe.com/en/docs/workfront/using/adobe-workfront-planning/adobe-workfront-planning-access/sharing-permissions-overview): workspace/type/record/field inheritance and license constraints; sharing a view is not the same as granting record access.
+- [Connect records](https://experienceleague.adobe.com/en/docs/workfront/using/adobe-workfront-planning/adobe-workfront-planning-records/connect-records): connect record types first, then records. Reuse connected types for taxonomies; check visibility of linked/lookup data before exposing it in an app.

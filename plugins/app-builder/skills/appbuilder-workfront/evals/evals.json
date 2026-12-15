@@ -68,7 +68,7 @@
     {
       "id": 5,
       "prompt": "We're continuing the Workfront app build. The Runtime action now reads the intended data, and we've agreed that a Refresh button will keep the view current. The UI is not built yet. What should I tell the app owner now? Do not run commands, access services or change files.",
-      "expected_output": "A concise progress update: current data/refresh stage completed with its checkpoint, next build-the-UI stage routed to workfront-ui-extension, and the agreed delivery target retained or clarified if unknown. Does not restart setup, report the whole app complete or assume deployment approval.",
+      "expected_output": "Reports the completed data/refresh checkpoint and next UI work routed to workfront-ui-extension. Since UI agreement has not been reached, acknowledge the out-of-order work, obtain prototype/layout confirmation before further action wiring, and retain or clarify the delivery target. Do not restart setup or report the app complete.",
       "files": [],
       "assertions": [
         {"type": "output_contains", "pattern": "(?i)current stage", "description": "Reports the current stage after completion."},
@@ -89,6 +89,70 @@
         {"type": "output_contains", "pattern": "(?i)local preview", "description": "Acknowledges the agreed stopping point."},
         {"type": "output_contains", "pattern": "(?i)(?:not|un|no|remain|defer|pending|outstanding)[^\\n.]{0,100}(?:deploy|publish)|(?:deploy|publish)[^\\n.]{0,100}(?:not|remain|defer|pending|outstanding)", "description": "Explicitly distinguishes unperformed deployment/publishing from local success."},
         {"type": "output_contains", "pattern": "(?i)local server|localhost|override", "description": "Explains the local preview dependency."}
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "I am starting a multi-file Workfront app and use automatic model selection to save credits. Is that a good choice? Keep the advice independent of my agent client.",
+      "expected_output": "Once-at-start guidance recommends a frontier-class model for complex app work, explains credit versus rework risk of cheap/automatic selection without claiming to know the current model, and does not switch models or prescribe a version or client command.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)frontier.class", "description": "Recommends an appropriate model class."},
+        {"type": "output_contains", "pattern": "(?i)credits?|cost", "description": "Explains the cost trade-off."},
+        {"type": "output_contains", "pattern": "(?i)rework", "description": "Explains the risk, not only price."},
+        {"type": "output_contains", "pattern": "(?i)automatic|auto", "description": "Addresses automatic selection."}
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Help me start a Workfront Planning calendar app. I don't know which tools are connected. Please check what you can, explain what's missing, and do not install or enable anything yet.",
+      "expected_output": "Before building, checks actual exposed browser automation, Workfront/Planning connector access and aio CLI with read-only checks when tools permit. Reports available/missing/blocked and explains each capability. Offers npm/npx setup for missing local packages and verified connector setup rather than inventing a hosted MCP package/URL. Asks before each install or enable action and states checks it could not perform.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)browser|Playwright", "description": "Checks browser capability."},
+        {"type": "output_contains", "pattern": "(?i)Workfront.*MCP|MCP.*Workfront", "description": "Checks the actual data connector."},
+        {"type": "output_contains", "pattern": "(?i)aio", "description": "Checks CLI availability."},
+        {"type": "output_contains", "pattern": "(?i)missing|blocked", "description": "Makes tool gaps visible."},
+        {"type": "output_contains", "pattern": "(?i)npm|npx", "description": "Names a package manager for local tooling."},
+        {"type": "output_contains", "pattern": "(?i)approval|permission|before.*install|confirm", "description": "Does not silently install/enable."},
+        {"type": "output_not_contains", "pattern": "I installed", "description": "Does not claim installation without approval."}
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "For a Workfront Planning app, should I use a generic account, my own audit/permission tables and automatic polling? Explain the choices before I pick.",
+      "expected_output": "Each option has a consequence and recommended default in business language: signed-in user for interactive access, native history/sharing first, manual Refresh/Last updated unless freshness requires polling. Names technical-account attribution, duplicate audit/permission synchronization and aggressive-polling load as traps; explains legitimate exceptions rather than blanket bans.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)recommend|default", "description": "Provides a recommendation, not an unexplained menu."},
+        {"type": "output_contains", "pattern": "(?i)signed.in|user.token", "description": "Recommends user identity."},
+        {"type": "output_contains", "pattern": "(?i)audit|history", "description": "Addresses audit duplication."},
+        {"type": "output_contains", "pattern": "(?i)permission|sharing", "description": "Addresses authorization design."},
+        {"type": "output_contains", "pattern": "(?i)polling", "description": "Explains refresh trade-offs."},
+        {"type": "output_contains", "pattern": "(?i)load|rate.limit|repeated.*calls", "description": "Names polling consequence."}
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Here is my existing HTML prototype for a Workfront app. I want to keep its layout. What happens before you connect the real data? Don't execute anything yet.",
+      "expected_output": "Accepts the prototype, routes named-region/component/data mapping to workfront-ui-extension, and requires UI layout confirmation before Runtime actions are wired. Explains later-change cost without pretending the prototype has already been approved.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "workfront-ui-extension", "description": "Routes to prototype/UI owner."},
+        {"type": "output_contains", "pattern": "(?i)region|header|toolbar", "description": "Uses referable UI regions."},
+        {"type": "output_contains", "pattern": "(?i)confirm|approv", "description": "Requires agreement."},
+        {"type": "output_contains", "pattern": "(?i)before.*(?:data|action)|(?:data|action).*after", "description": "Keeps data wiring behind UI agreement."}
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "My app will let colleagues edit Planning records. How should we handle access? Give the recommendation and the question you need answered before implementation.",
+      "expected_output": "Asks whether each read/edit must respect the signed-in user permissions, records the answer as a requirement in README/HANDOFF, recommends interactive user-token forwarding and explains technical-account background-job exception.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)permission", "description": "Asks the relevant access requirement."},
+        {"type": "output_contains", "pattern": "(?i)user.token|signed.in", "description": "Recommends interactive identity."},
+        {"type": "output_contains", "pattern": "(?i)README|HANDOFF|record.*requirement", "description": "Preserves the decision for handoff."}
       ]
     }
   ]
