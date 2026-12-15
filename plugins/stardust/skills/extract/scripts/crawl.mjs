@@ -171,7 +171,11 @@
  * stylesheets, font files, the logo and the rest of the brand surface — those belong to the
  * extract skill's Phase 3 (brand-surface extraction), not to the crawl; do not look for them
  * under --out after a crawl. Progress lines go to stderr. Exit 0 on completion, 2 on a fatal
- * error (unknown or missing arguments included).
+ * error (unknown or missing arguments included), 3 when no page of a --pages list is live (NoLivePages:
+ * each listed url a redirect-broken, auth-wall, soft-404, http-<4xx> or redirect-external; a 5xx, 429 or 408
+ * is retried later, never NoLivePages; the entry the crawl adds does not count). The log then has
+ * `crawl.outcome: "NoLivePages"` and `crawl.noLivePages` { pages: [{ requested, chain, finalUrl, finalStatus,
+ * class }], detail }; `detail` is the ready ledger line.
  *
  * Needs playwright importable from the project (see extract/SKILL.md Setup —
  * `npm i -D playwright` or the Playwright MCP server; the `npx playwright`
@@ -1620,6 +1624,47 @@ export function queueRedirectTarget(row, urls, captured = null) {
   if (captured?.keys?.has(captureKey(next)) || urls.some((u) => landedOn(u, next))) return null;
   return next;
 }
+/** The crawl.failures[] row of a url whose capture threw `err`: the final `status` when the crawl read one. */
+export function failureRow(url, slug, err, at = new Date().toISOString()) {
+  return { url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), ...(err.status ? { status: err.status } : {}), ...(err.finalUrl ? { finalUrl: err.finalUrl } : {}), ...(err.chain ? { chain: err.chain } : {}), at };
+}
+// NoLivePages: an explicit list (--pages, --pages-file) of which no url is a live page, each for a reason a retry does
+// not change, ends the run with exit 3 and crawl.outcome 'NoLivePages', not as a partial run. The entry the crawl adds
+// on top of the list does not count; a listed page an earlier pass captured is live.
+export const NO_LIVE_PAGES_EXIT = 3;
+const DEAD_CLASS = { RedirectBroken: 'redirect-broken', AuthWall: 'auth-wall', SoftNotFound: 'soft-404' };
+// a 5xx, a 429 or a 408 (maintenance, rate limiting) says nothing about the page: one retry two seconds later is no proof
+const transient = (status) => status >= 500 || status === 429 || status === 408;
+/**
+ * `listed` (normalized urls of the list) against this run's `crawl` ({ failures, redirects }) → null when one listed url
+ * is live (captured, a same-origin redirect, in `captured.keys`) or failed for a reason a retry can change (a timeout, a
+ * bot wall, a 5xx, 429 or 408 on the url or its redirect target); else { pages: [{ requested, chain, finalUrl,
+ * finalStatus, class }], detail }, `class` in spec-knowledge.mjs `outcome` names and `detail` the ready ledger line,
+ * starting `NoLivePages:`. Pure.
+ */
+export function noLivePages(listed, crawl, captured = null) {
+  if (!listed.length) return null;
+  const byKey = (rows) => new Map(rows.map((r) => [captureKey(r.url), r]));
+  const failed = byKey(crawl.failures || []);
+  const moved = byKey(crawl.redirects || []);
+  const pages = [];
+  for (const requested of listed) {
+    const k = captureKey(requested);
+    if (captured?.keys?.has(k)) return null;
+    const f = failed.get(k);
+    const r = moved.get(k);
+    if (r && r.external) {
+      const last = r.chain?.length ? r.chain[r.chain.length - 1].status : null;
+      pages.push({ requested, chain: r.chain || [], finalUrl: r.target, finalStatus: last, class: 'redirect-external' });
+      continue;
+    }
+    const cls = f && !transient(f.status) && (DEAD_CLASS[f.errorClass] || (f.errorClass === 'HTTPError' && f.status ? `http-${f.status}` : null));
+    if (!cls) return null;
+    pages.push({ requested, chain: f.chain || [], finalUrl: f.finalUrl || requested, finalStatus: f.status ?? null, class: cls });
+  }
+  const what = (p) => `${p.requested} (${p.class}${p.finalUrl !== p.requested ? `: ${p.finalUrl}` : ''}${p.finalStatus ? ` ${p.finalStatus}` : ''})`;
+  return { pages, detail: `NoLivePages: none of the ${pages.length} listed page(s) is live: ${pages.map(what).join('; ')}` };
+}
 /**
  * The origin's answer to a path that cannot exist (`/stardust-404-<hex>`), read once before the queue starts →
  * { url, status, title, h1, fingerprint }: `fingerprint` = { title, h1 } when it answers 2xx on that url with an h1 (a
@@ -1711,9 +1756,9 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   }
   const chain = await httpChain(resp);
   if (status >= 400 && chain.length && !landedOn(resolvedUrl, resp.url())) {
-    throw Object.assign(new Error(`redirect target ${resp.url()} answers HTTP ${status}`), { errorClass: 'RedirectBroken', finalUrl: resp.url(), chain });
+    throw Object.assign(new Error(`redirect target ${resp.url()} answers HTTP ${status}`), { errorClass: 'RedirectBroken', status, finalUrl: resp.url(), chain });
   }
-  if (status >= 400) throw Object.assign(new Error(`HTTP ${status}`), { errorClass: 'HTTPError' });
+  if (status >= 400) throw Object.assign(new Error(`HTTP ${status}`), { errorClass: 'HTTPError', status });
   const ct = resp.headers()['content-type'] || '';
   if (!/text\/html|application\/xhtml/.test(ct)) throw Object.assign(new Error(`content-type ${ct}`), { errorClass: 'ContentTypeError' });
 
@@ -1733,7 +1778,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
   });
   if (outcome && outcome.redirect) return { _redirect: outcome.redirect };
-  if (outcome) throw Object.assign(new Error(outcome.message), outcome);
+  if (outcome) throw Object.assign(new Error(outcome.message), outcome, { status });
   // 4-step scroll to trigger lazy content
   for (let y = 0; y <= 1; y += 0.34) {
     await page.evaluate((f) => window.scrollTo(0, document.body.scrollHeight * f), y);
@@ -2019,7 +2064,7 @@ async function main() {
           console.error(`[crawl] WARN ${slug}  screenshot ${s.screenshotMode}: ${s.screenshotReason || 'no reason recorded'}  ${warn}`);
         } else console.error(`[crawl] OK   ${slug}  ${[s.screenshotMode === 'fullPage' ? '' : `shot:${s.screenshotMode}`, warn].filter(Boolean).join(' ')}`);
       } catch (err) {
-        log.crawl.failures.push({ url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), ...(err.finalUrl ? { finalUrl: err.finalUrl } : {}), ...(err.chain ? { chain: err.chain } : {}), at: new Date().toISOString() });
+        log.crawl.failures.push(failureRow(url, slug, err));
         console.error(`[crawl] FAIL ${slug}  ${err.errorClass || 'Error'}: ${err.message}`);
       }
     }
@@ -2061,11 +2106,19 @@ async function main() {
     log.dynamicSurface = finalizeDynamic(dynamicRollup);
     console.error(`[crawl] dynamic surface (reach): ${log.dynamicSurface.endpoints.filter((e) => e.sameSite).length} same-site data endpoints, ${log.dynamicSurface.pagesWithSearchForm} pages with a search form, ${log.dynamicSurface.pagesHydrated} hydrated — depth + classification: stardust:dynamics`);
   }
+  // an explicit list with no live page: one terminal outcome, never a partial run (NoLivePages, above)
+  const dead = args.pages ? noLivePages(args.pages.map((p) => normalizeUrl(p, args.url)), log.crawl, args.captured) : null;
+  if (dead) { log.crawl.outcome = 'NoLivePages'; log.crawl.noLivePages = dead; }
   // merge into existing _crawl-log.json if present
   const logPath = path.join(args.out, '_crawl-log.json');
   const prev = existsSync(logPath) ? JSON.parse(await readFile(logPath, 'utf8')) : {};
   await writeFile(logPath, JSON.stringify(appendRun(prev, log, new Date().toISOString()), null, 2));
   console.error(`[crawl] done. ${ok}/${urls.length} captured, ${log.crawl.redirects.length} redirect(s) (crawl.redirects), ${log.crawl.failures.length} failed${log.crawl.degraded.length ? `, ${log.crawl.degraded.length} without a full screenshot (crawl.degraded)` : ''}. log: ${logPath}`);
+  if (dead) {
+    console.error(`[crawl] ${dead.detail}`);
+    console.error(`[crawl] exit ${NO_LIVE_PAGES_EXIT}: the run stops here, and the same list fails the same way. Rows: ${logPath}#crawl.noLivePages; the next step: extract/reference/failure-modes.md`);
+    process.exitCode = NO_LIVE_PAGES_EXIT;
+  }
 }
 
 if (IS_MAIN) main().catch((e) => { console.error(`[crawl] fatal: ${e.message}`); process.exit(2); });

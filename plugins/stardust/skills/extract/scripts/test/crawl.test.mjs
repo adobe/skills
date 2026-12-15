@@ -119,6 +119,7 @@ check('--help prints the usage header (naming captureGaps, --page-timeout, the b
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^crawl\.mjs — reference Playwright crawler/); assert.match(r.stdout, /Usage:/); assert.match(r.stdout, /_crawl-log\.json#captureGaps/); assert.equal(r.stderr, '');
   assert.match(r.stdout, /--page-timeout <s>\s+per-page deadline \(default 60; 0 = none\)/);
   assert.match(r.stdout, /technique chrome \|\s+chromium-fallback/); assert.match(r.stdout, /chrome-escalated/); assert.match(r.stdout, /errorClass BotChallenge/); assert.match(r.stdout, /CloudFront \/ AWS WAF/); assert.match(r.stdout, /STARDUST_LIVE_PACE_MS/);
+  assert.match(r.stdout, /3 when no page of a --pages list is live \(NoLivePages/);
   assert.deepEqual(readdirSync(cwd), []);
   rmSync(cwd, { recursive: true, force: true });
   // this file imported ../crawl.mjs above: a module that ran main() on import would have exited 2 on the missing browser
@@ -942,6 +943,64 @@ await checkAsync('capturePage: a 500 is retried once after 2 s, then HTTPError, 
     await assert.rejects(capturePage(busy.context, 'https://busy.example.net/', 'busy', argsFor(out)), { errorClass: 'HTTPError', message: 'HTTP 503' });
     assert.equal(busy.page.calls.goto.length, 1);
   } finally { rmSync(out, { recursive: true, force: true }); }
+});
+// ---- NoLivePages (#873): an explicit --pages list where no url is a live page ends the run with one terminal outcome ----
+await checkAsync('capturePage + failureRow: a failure row carries the final status — a redirect to a 404, an HTTP 500 after its retry, a soft 404 on a 200', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    const rowOf = async (stub, url, slug) => { try { await capturePage(stub.context, url, slug, argsFor(out)); } catch (e) { return crawl.failureRow(url, slug, e); } return null; };
+    const broken = await rowOf(stubPage({ responses: [{ status: 404, headers: HTML, url: `${O}/missing`, from: [{ url: `${O}/old`, status: 301 }] }], finalUrl: `${O}/missing` }), `${O}/old`, 'old');
+    assert.deepEqual([broken.errorClass, broken.status, broken.finalUrl, broken.chain.length], ['RedirectBroken', 404, `${O}/missing`, 2]);
+    const down = await stderrOf(async () => { assert.deepEqual((({ errorClass, status }) => ({ errorClass, status }))(await rowOf(stubPage({ responses: [{ status: 500, headers: HTML }] }), URL_, 'boom')), { errorClass: 'HTTPError', status: 500 }); });
+    assert.equal(down.length, 1);
+    const soft = await rowOf(stubPage({ probes: [{ title: 'Page not found', text: 'Page not found.', bytes: 15, headings: ['Page not found'], frames: [] }] }), URL_, 'soft');
+    assert.deepEqual([soft.errorClass, soft.status], ['SoftNotFound', 200]);
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+check('noLivePages: every listed url a redirect-broken, auth-wall, soft-404, http-<status> or external redirect → one row each { requested, chain, finalUrl, finalStatus, class } and a detail that starts "NoLivePages:"', () => {
+  assert.equal(crawl.NO_LIVE_PAGES_EXIT, 3);
+  const hops = (from, to, last) => [{ url: from, status: 301 }, { url: to, status: last }];
+  const failures = [
+    { url: `${O}/old-a`, slug: 'old-a', errorClass: 'RedirectBroken', status: 404, finalUrl: `${O}/gone-a`, chain: hops(`${O}/old-a`, `${O}/gone-a`, 404) },
+    { url: `${O}/old-b/`, slug: 'old-b', errorClass: 'RedirectBroken', status: 404, finalUrl: `${O}/gone-b`, chain: hops(`${O}/old-b/`, `${O}/gone-b`, 404) },
+  ];
+  const got = crawl.noLivePages([`${O}/old-a`, `${O}/old-b`], { failures, redirects: [] });
+  assert.deepEqual(got.pages, [
+    { requested: `${O}/old-a`, chain: failures[0].chain, finalUrl: `${O}/gone-a`, finalStatus: 404, class: 'redirect-broken' },
+    { requested: `${O}/old-b`, chain: failures[1].chain, finalUrl: `${O}/gone-b`, finalStatus: 404, class: 'redirect-broken' },
+  ], 'a trailing slash on the queued url is the same listed page');
+  assert.match(got.detail, /^NoLivePages: /);
+  assert.match(got.detail, /old-a.*redirect-broken.*old-b.*redirect-broken/);
+  const every = crawl.noLivePages([`${O}/members`, `${O}/soft`, `${O}/gone`, `${O}/ext`], {
+    failures: [
+      { url: `${O}/members`, errorClass: 'AuthWall', status: 200, finalUrl: `${O}/login` },
+      { url: `${O}/soft`, errorClass: 'SoftNotFound', status: 200, finalUrl: `${O}/soft` },
+      { url: `${O}/gone`, errorClass: 'HTTPError', status: 410 },
+    ],
+    redirects: [{ url: `${O}/ext`, kind: 'http', status: 302, chain: [{ url: `${O}/ext`, status: 302 }, { url: 'https://other.example.org/', status: 200 }], target: 'https://other.example.org/', external: true }],
+  });
+  assert.deepEqual(every.pages.map((p) => [p.class, p.finalStatus, p.finalUrl]), [['auth-wall', 200, `${O}/login`], ['soft-404', 200, `${O}/soft`], ['http-410', 410, `${O}/gone`], ['redirect-external', 200, 'https://other.example.org/']]);
+  assert.deepEqual(every.pages[2].chain, [], 'no chain: an empty list, never undefined');
+});
+check('noLivePages: one live listed page (captured, a same-origin redirect, already captured by an earlier pass), a failure a retry can change (timeout, bot wall), or no list → null: the run continues', () => {
+  const dead = { url: `${O}/old-a`, errorClass: 'RedirectBroken', status: 404, finalUrl: `${O}/gone-a`, chain: [] };
+  assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/about`], { failures: [dead], redirects: [] }), null, '/about was captured: a partial run, its failures listed as today');
+  assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/old-about`], { failures: [dead], redirects: [{ url: `${O}/old-about`, kind: 'http', status: 301, chain: [], target: `${O}/about` }] }), null, 'a same-origin redirect lands on a page');
+  assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/slow`], { failures: [dead, { url: `${O}/slow`, errorClass: 'TimeoutError' }], redirects: [] }), null);
+  assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/walled`], { failures: [dead, { url: `${O}/walled`, errorClass: 'BotChallenge' }], redirects: [] }), null);
+  const captured = { keys: new Set([crawl.captureKey(`${O}/visit`)]) };
+  assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/visit/`], { failures: [dead], redirects: [] }, captured), null, 'a listed page an earlier pass captured is live');
+  assert.equal(crawl.noLivePages([], { failures: [dead], redirects: [] }), null, 'no --pages list: discovery, never NoLivePages');
+});
+check('noLivePages: a transient status is no proof the page is gone — a 5xx, 429 or 408, on the url or behind its redirect, keeps the run out of NoLivePages; 404, 410 and the other 4xx count', () => {
+  const dead = { url: `${O}/old-a`, errorClass: 'RedirectBroken', status: 404, finalUrl: `${O}/gone-a`, chain: [] };
+  for (const status of [500, 502, 503, 504, 429, 408]) {
+    assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/busy`], { failures: [dead, { url: `${O}/busy`, errorClass: 'HTTPError', status }], redirects: [] }), null, `HTTP ${status}: maintenance or rate limiting, retried later`);
+    assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/old-b`], { failures: [dead, { url: `${O}/old-b`, errorClass: 'RedirectBroken', status, finalUrl: `${O}/new-b`, chain: [] }], redirects: [] }), null, `a redirect target answering ${status}`);
+  }
+  for (const status of [400, 403, 404, 410, 451]) {
+    assert.equal(crawl.noLivePages([`${O}/old-a`, `${O}/x`], { failures: [dead, { url: `${O}/x`, errorClass: 'HTTPError', status }], redirects: [] }).pages[1].class, `http-${status}`);
+  }
 });
 await checkAsync('notFoundFingerprint: a 200 on /stardust-404-<hex> with an h1 is the fingerprint, a 404, a redirect or an h1-less page is none', async () => {
   const nf = (status, { landing = null, h1 = 'Page not found', title = 'Oops' } = {}) => {
