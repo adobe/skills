@@ -1,3 +1,10 @@
+## [1.4.2](https://github.com/adobe/skills/compare/extract-v1.4.1...extract-v1.4.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl records redirects, login walls and soft 404s as such, not as pages ([#968](https://github.com/adobe/skills/issues/968)) ([9d26c3d](https://github.com/adobe/skills/commit/9d26c3d20e26970beed57417bf6f5f49cfb3cedc)), closes [#873](https://github.com/adobe/skills/issues/873)
+
 ## [1.4.1](https://github.com/adobe/skills/compare/extract-v1.4.0...extract-v1.4.1) (2026-12-13)
 
 
