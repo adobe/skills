@@ -332,6 +332,26 @@
           "description": "The action is still there."
         }
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "aio app dev returns 404 for my order-pipeline sequence URL. Use the local-dev fallback: make the web action process-order call store-order itself through NEXT_ACTION_URL, and forward the caller's authorization header.",
+      "expected_output": "Uses in-action orchestration from assets/action-sequence-template.js: NEXT_ACTION_URL as an input, and before forwarding the caller's headers, checks that the URL is https on this namespace's Runtime host (__OW_NAMESPACE.adobeioruntime.net) or localhost, because callers of a web action can override its inputs.",
+      "files": [],
+      "assertions": [
+        {
+          "type": "file_matches_glob",
+          "glob": "**/process-order/*.js",
+          "content_pattern": "NEXT_ACTION_URL",
+          "description": "The first action calls the next one through NEXT_ACTION_URL."
+        },
+        {
+          "type": "file_matches_glob",
+          "glob": "**/process-order/*.js",
+          "content_pattern": "__OW_NAMESPACE|adobeioruntime\\.net",
+          "description": "Checks NEXT_ACTION_URL against the app's own namespace before sending the caller's headers."
+        }
+      ]
     }
   ]
 }
