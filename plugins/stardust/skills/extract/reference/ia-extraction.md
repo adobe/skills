@@ -17,9 +17,7 @@ the selection it feeds.
    page). An index is followed (§ Recursive sitemap traversal).
 2. **Plus the entry page's links** — the entry page's same-origin
    page links the sitemaps do not list are appended after the sitemap
-   pages (`_crawl-log.json#discovery.linkOnly`). A sitemap is often
-   valid but incomplete; the site's own navigation is the evidence of
-   what it publishes. A cap the sitemap fills keeps its pages.
+   pages (`_crawl-log.json#discovery.linkOnly`).
 3. **No sitemap** — the entry page's same-origin links, one level.
 4. **Discovery gaps** — after the capture, the same-origin pages
    linked from any captured page that neither (1)–(3) listed nor the

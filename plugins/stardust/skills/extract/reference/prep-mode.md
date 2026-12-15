@@ -215,8 +215,7 @@ supported.
   `_crawl-log.json#discoveryGaps` (most-linked first) and one
   `[crawl] discovery gaps:` stderr line. Carry its `detail` in the same
   `end` line; the owner widens with `--pages` or records them as scope
-  debt. Never capture them unasked: a sitemap omission is often a
-  retired page. After a spec (`stardust/spec/knowledge/`), its
+  debt. Never capture them unasked. After a spec (`stardust/spec/knowledge/`), its
   `Q-SCOPE-3` answer already decided the off-sitemap pages it found
   (`crawl.mjs --knowledge`, `discovery.spec`); don't ask again, settle
   only the gaps spec never saw.
