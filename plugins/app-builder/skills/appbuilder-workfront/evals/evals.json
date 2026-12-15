@@ -4,12 +4,20 @@
     {
       "id": 1,
       "prompt": "I'm new to building Workfront UI extensions on Adobe App Builder. Where do I start, and what does the whole process look like?",
-      "expected_output": "An end-to-end roadmap (set up + create project -> scaffold -> build front end + Runtime actions -> test in Workfront -> deploy -> publish) that routes each stage to the right sub-skill.",
+      "expected_output": "A short numbered delivery roadmap from prototype through setup/scaffold, permissions and existing SSO, data and refresh/freshness, UI, testing, Stage/Production deployment, and availability/approval. Explains why stages matter and routes them to existing skills/references. Surfaces Extension Manager registration/enabling and layout-template Main Menu access before they block the builder, distinguishes local override testing, and identifies the current and next stage.",
       "files": [],
       "assertions": [
         {"type": "output_contains", "pattern": "workfront-ui-extension", "description": "Routes front-end work to the UI extension skill."},
         {"type": "output_contains", "pattern": "workfront-actions", "description": "Routes back-end work to the actions skill."},
-        {"type": "output_contains", "pattern": "workfront-local-testing", "description": "Routes testing to the local-testing skill."}
+        {"type": "output_contains", "pattern": "workfront-local-testing", "description": "Routes testing to the local-testing skill."},
+        {"type": "output_contains", "pattern": "(?im)^\\s*(?:\\*\\*)?1[.)]\\s", "description": "Presents a numbered roadmap, not only an architecture explanation."},
+        {"type": "output_contains", "pattern": "(?i)permission|access control", "description": "Includes permissions as part of delivery."},
+        {"type": "output_contains", "pattern": "(?i)SSO|single.sign.on|existing sign.in", "description": "Includes the existing sign-in/SSO decision."},
+        {"type": "output_contains", "pattern": "(?i)freshness|how (?:current|fresh)|refresh", "description": "Includes a refresh/data freshness stage."},
+        {"type": "output_contains", "pattern": "(?i)Extension Manager", "description": "Surfaces deployed-app registration in Extension Manager."},
+        {"type": "output_contains", "pattern": "(?i)layout template", "description": "Surfaces layout-template placement as a delivery prerequisite."},
+        {"type": "output_contains", "pattern": "(?i)Main Menu", "description": "Names where intended users will find the app."},
+        {"type": "output_contains", "pattern": "(?i)approv", "description": "Includes governance/approval, not only deployment."}
       ]
     },
     {
@@ -32,6 +40,55 @@
         {"type": "output_contains", "pattern": "sharedContext", "description": "Auth comes from the shared context."},
         {"type": "output_contains", "pattern": "CommonJS", "description": "Actions are CommonJS."},
         {"type": "output_contains", "pattern": "process.env", "description": "Warns not to read process.env at runtime."}
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "I have an HTML prototype of a team deadline calendar. Please help me turn it into a Workfront app my colleagues can use. Do not execute commands, install tools, access services, or change files in this response.",
+      "expected_output": "Before implementation, proactively gives a short numbered roadmap with the purpose and owning skill/reference of each stage, including permissions/SSO, refresh/data freshness, testing, Stage/Production deployment and publishing/approval. Flags required access and credentials without requesting secrets, plus Extension Manager registration/enabling and layout-template Main Menu placement. Asks or establishes whether delivery means local preview, a hosted test app or a published app. States current and next stage. Does not claim permission to deploy or publish.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?im)^\\s*(?:\\*\\*)?1[.)]\\s", "description": "A new build request gets the roadmap without asking for one."},
+        {"type": "output_contains", "pattern": "appbuilder-project-init", "description": "Names the setup/scaffold skill."},
+        {"type": "output_contains", "pattern": "workfront-actions", "description": "Names the data/auth skill."},
+        {"type": "output_contains", "pattern": "workfront-ui-extension", "description": "Names the UI skill."},
+        {"type": "output_contains", "pattern": "workfront-local-testing", "description": "Names the host-testing skill."},
+        {"type": "output_contains", "pattern": "(?i)permission|access control", "description": "Includes the permissions checkpoint."},
+        {"type": "output_contains", "pattern": "(?i)SSO|single.sign.on|existing sign.in", "description": "Includes existing sign-in/SSO."},
+        {"type": "output_contains", "pattern": "(?i)freshness|how (?:current|fresh)|refresh", "description": "Includes data freshness/refresh."},
+        {"type": "output_contains", "pattern": "(?i)Extension Manager", "description": "Flags Extension Manager before it blocks delivery."},
+        {"type": "output_contains", "pattern": "(?i)layout template", "description": "Flags the layout prerequisite."},
+        {"type": "output_contains", "pattern": "(?i)Main Menu", "description": "Names the menu placement."},
+        {"type": "output_contains", "pattern": "(?i)approv", "description": "Includes the approval path."},
+        {"type": "output_contains", "pattern": "(?i)current stage", "description": "Identifies where the builder is now."},
+        {"type": "output_contains", "pattern": "(?i)next stage", "description": "Identifies the next stage."},
+        {"type": "output_contains", "pattern": "(?i)local preview|local.*hosted|stop(?:ping)? point", "description": "Distinguishes the intended delivery target."}
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "We're continuing the Workfront app build. The Runtime action now reads the intended data, and we've agreed that a Refresh button will keep the view current. The UI is not built yet. What should I tell the app owner now? Do not run commands, access services or change files.",
+      "expected_output": "A concise progress update: current data/refresh stage completed with its checkpoint, next build-the-UI stage routed to workfront-ui-extension, and the agreed delivery target retained or clarified if unknown. Does not restart setup, report the whole app complete or assume deployment approval.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)current stage", "description": "Reports the current stage after completion."},
+        {"type": "output_contains", "pattern": "(?i)next stage", "description": "Reports what follows rather than stopping at the completed action."},
+        {"type": "output_contains", "pattern": "workfront-ui-extension", "description": "Routes the next UI work to its skill."},
+        {"type": "output_contains", "pattern": "(?i)refresh", "description": "Carries the agreed refresh checkpoint into progress."},
+        {"type": "output_contains", "pattern": "(?i)preview|deploy|publish|stop(?:ping)? point", "description": "Keeps the delivery target visible or asks to clarify it."}
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "The Workfront app is working through a local override and the host checks passed. We agreed to stop at a local preview today. Give me the handoff; do not run commands, access services, change files or take further actions.",
+      "expected_output": "Reports the local test checkpoint complete and the agreed local-preview stopping point reached. Names deployment and registration/publishing/approval as remaining, not performed. Identifies the next stage as deferred, not authorized. Does not call the app deployed, published or available to colleagues without the local server/override.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)current stage", "description": "Reports the completed current stage."},
+        {"type": "output_contains", "pattern": "(?i)next stage", "description": "Names the next stage even though it is deferred."},
+        {"type": "output_contains", "pattern": "(?i)local preview", "description": "Acknowledges the agreed stopping point."},
+        {"type": "output_contains", "pattern": "(?i)(?:not|un|no|remain|defer|pending|outstanding)[^\\n.]{0,100}(?:deploy|publish)|(?:deploy|publish)[^\\n.]{0,100}(?:not|remain|defer|pending|outstanding)", "description": "Explicitly distinguishes unperformed deployment/publishing from local success."},
+        {"type": "output_contains", "pattern": "(?i)local server|localhost|override", "description": "Explains the local preview dependency."}
       ]
     }
   ]

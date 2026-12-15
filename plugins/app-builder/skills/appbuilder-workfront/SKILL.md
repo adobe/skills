@@ -13,17 +13,24 @@ A customized Workfront UI, built as an **App Builder** app. It has two halves:
 
 The front end plugs into Workfront at fixed spots called **extension points**: a **Main Menu** button, an item in an object's **left panel**, or a **widget** embedded inside a custom form.
 
-## End-to-end flow → which skill
+## Delivery roadmap → which skill
 
-| Step | What you do | Skill |
-|------|-------------|-------|
-| 0–1. Set up + create project | Node 20, install `@adobe/aio-cli`, `aio login`, pick IMS org, stage vs prod, **create the project** (Developer Console or `aio console project create`) | `appbuilder-project-init` |
-| 2. Scaffold | `aio app init` with template **`@adobe/workfront-ui-ext-tpl`**; pick extension points | `appbuilder-project-init` + this skill's `references/commands.md` |
-| 3. Build front end | Extension points (Main Menu, `secondaryNav`, widgets), routing, shared context, `actionWebInvoke` | `workfront-ui-extension` |
-| 4. Build back end | Action anatomy, config, auth, inputs; call Workfront (Public API v21) / Planning / services | `workfront-actions` |
-| 5. Run + test in Workfront | `aio app dev`, then `extensionOverride` (local build) or **Extension Manager / BYO** (deployed app, no publish) | `workfront-local-testing` |
-| 6. Deploy | `aio app deploy` | `references/commands.md` |
-| 7. Publish (org-wide) | Submit for approval from the **Production** workspace; make sure Production has every API/service your actions need. Not required for BYO/override testing. | — (see below) |
+For a **new app request**, before setup commands or implementation, show a short numbered roadmap based on the stages below: what happens, why it matters, and the skill/reference handling it. Include the governance stages even when the user asks only to "build the app". Mark existing work complete; agree the intended stopping point (local preview, deployed test app, or published app) rather than silently treating deployment as delivery. State the current and next stage with this initial roadmap.
+
+Surface prerequisites up front: Developer Console/App Builder access, the intended org/workspace, required APIs and credentials (never ask for secret values in chat), and an admin who can register a deployed app in **Extension Manager**, enable it and place it in a **layout template's Main Menu**. Local override testing is an alternative, not a requirement to register or publish. Route the exact steps to `workfront-local-testing`.
+
+| Stage | What happens and why | Skill / reference |
+|-------|----------------------|-------------------|
+| 1. Prototype | Review the proposed UI or existing prototype so the app has an agreed purpose and screens. | `workfront-ui-extension` |
+| 2. Set up + scaffold | Confirm access, Node 20, `@adobe/aio-cli`, sign-in, IMS org and Stage/Production workspace; create the project and run `aio app init` with **`@adobe/workfront-ui-ext-tpl`** so the app has a configured home. | `appbuilder-project-init`; `references/commands.md` |
+| 3. Permissions + SSO | Establish who may view/edit and how the existing sign-in supplies identity, so the app respects user access without a custom login. | `workfront-actions`; `workfront-ui-extension` |
+| 4. Connect data + refresh | Wire Runtime actions to Workfront/Planning and agree manual refresh or polling and expected data freshness, so users know how current the view is. | `workfront-actions` |
+| 5. Build the UI | Implement the screens, extension points, routing and `actionWebInvoke` calls so users can do the agreed job. | `workfront-ui-extension` |
+| 6. Test in Workfront | Use `aio app dev` + `extensionOverride`, or a deployed BYO app, to check the UI, data, permissions and refresh in the host before delivery. Deploy a test build first if choosing BYO. | `workfront-local-testing` |
+| 7. Deploy | Deploy and check the Stage build, then Production when approved, so the hosted app no longer depends on a local server. | `references/commands.md`; `workfront-local-testing` |
+| 8. Make available + approve | Choose BYO registration/enabling in Extension Manager or the Production publish/approval route below; arrange layout-template Main Menu placement so the intended users can find the app. A local preview is not a published app. | `workfront-local-testing`; publication guidance below |
+
+After each completed step, report **Current stage** (completed or blocked, with the checkpoint reached) and **Next stage** (including any access/approval needed). Keep the agreed stopping point visible; at that point, name the remaining stages as not performed instead of claiming the app is published. Showing the roadmap does **not** authorize installs, deployment, registration/enabling, publishing or layout changes: ask before each of those actions.
 
 > **Publishing** makes the app available to everyone in the IMS org without an `extensionOverride`. Deploy from the **Production** workspace (`aio app deploy`), then submit for approval in the Developer Console / App Builder distribution UI (guide: `https://developer.adobe.com/uix/docs/guides/publication/`). To use a deployed app in one org **without** approval, register its URL in Workfront's **Extension Manager (Bring Your Own extension)** instead — see `workfront-local-testing`. After deploy, the app's **direct link** is the Experience Cloud shell URL `…/workfront/custom-applications/<extensionId>/<menuRoute>` (not the bare CDN) — build and hand it over per `workfront-local-testing`.
 
