@@ -95,7 +95,7 @@
  * URL lands on another page, or answers 404 / 410) is an ERROR row whose reason is the instrument's line,
  * `SOURCE CHANGED: <url> now <final URL | HTTP n>`. No crawl shot or earlier reference stands in. A page record that
  * followed a redirect from the inventory URL (reference-url.mjs landingOf) gives the origin capture --expect-url
- * <its finalUrl>. --live-origin (or GATE_REFERENCE=live in the environment, gate.sh's
+ * <its finalUrl>; the eds capture gets --build (no landing compared: a 404 build is a capture error). --live-origin (or GATE_REFERENCE=live in the environment, gate.sh's
  * opt-out) is the origin as it was: the prototype stage's cached live.png, else a fresh stitch on every run.
  * REFERENCE URL (reference-url.mjs owns the rule; source-fidelity-gate.md § Hardening rule 13): a page whose record
  * (state.json currentStatePath, else stardust/current/pages/<slug>.json) was captured from another rendering than its
@@ -1422,7 +1422,7 @@ async function main() {
     const out = join(d, 'eds.png'); const meta = join(d, 'eds.json');
     if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) { rec(p, 'eds', readJson(meta)); return; }
     forgetCapture(d, out);
-    const s = await stitch('eds', edsUrl(p), out, [], optsFor(p));
+    const s = await stitch('eds', edsUrl(p), out, ['--build'], optsFor(p));
     if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
     const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'eds', r);

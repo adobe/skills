@@ -183,18 +183,57 @@ await checkAsync('discover: a stub page with a sitemap and a malformed anchor â€
   assert.deepEqual(r.value, ['https://ex.test/']);
   r = await run(['--link-first', '--max', '3'], withMap);
   assert.deepEqual(r.value, ['https://ex.test/', 'https://ex.test/about', 'https://ex.test/pricing']);
-  assert.ok(r.lines.some((l) => /skipped 1 unparsable/.test(l) && l.includes('https://ex.test:bad/contact')), r.lines.join('\n'));
+  assert.ok(r.lines.some((l) => /skipped 1 URL\(s\): https:\/\/ex\.test:bad\/contact \(unparsable\)/.test(l) && l.includes('https://ex.test:bad/contact')), r.lines.join('\n'));
   r = await run(['--max', '3'], withMap);
   assert.deepEqual(r.value, ['https://ex.test/', 'https://ex.test/blog/a', 'https://ex.test/about']);
   r = await run(['--link-first', '--max', '5'], {});
   assert.deepEqual(r.value, ['https://ex.test/', 'https://ex.test/about', 'https://ex.test/pricing']);
+});
+// #969: a sitemap <loc> whose path is a whole URL passed the string-prefix origin test and became a page the run
+// could not deliver (the source answered 301, EDS cannot serve the path). It is dropped at discovery, with the
+// relative and other-origin entries, and each is named on the WARN line and in args.discoverySkipped (the log's
+// discovery.malformed); a path that only holds a colon or a decodable curly quote stays a page.
+await checkAsync('discover: a sitemap <loc> whose path is a whole URL, a relative <loc> and another origin are dropped and named; odd but real paths stay', async () => {
+  const kept = ['https://ex.test/news/what-doesn%E2%80%99t', 'https://ex.test/a/b:c'];
+  const dropped = ['https://ex.test/https%3A//ex.test/x', 'https://ex.test/https://ex.test/y', '/about', 'https://ex.test.other.example/z'];
+  const sitemap = `<urlset>${[dropped[0], kept[0], dropped[1], dropped[2], kept[1], dropped[3]].map((u) => `<url><loc>${u}</loc></url>`).join('')}</urlset>`;
+  const stub = { evaluate: async (_fn, arg) => (arg === 'https://ex.test' ? [] : ({ 'https://ex.test/sitemap.xml': sitemap })[arg] ?? '') };
+  for (const flags of [['--max', '0'], ['--max', '0', '--link-first']]) {
+    const args = parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/', ...flags]);
+    let value;
+    const lines = await stderrOf(async () => { value = await discover(args, stub); });
+    assert.deepEqual(value, ['https://ex.test/', ...kept], flags.join(' '));
+    const warn = lines.find((l) => /WARN discovery skipped 4 /.test(l)) || '';
+    for (const u of dropped) assert.ok(warn.includes(u), `${u} named on the WARN line:\n${lines.join('\n')}`);
+    assert.match(warn, /https%3A\/\/ex\.test\/x \(its path is a URL\)/);
+    assert.deepEqual((args.discoverySkipped || []).map((s) => s.url).sort(), [...dropped].sort(), 'every dropped entry is kept for the log');
+  }
+  // a child sitemap of an index gets the same check
+  const index = '<sitemapindex><sitemap><loc>https://ex.test/pages.xml</loc></sitemap></sitemapindex>';
+  const child = { evaluate: async (_fn, arg) => (arg === 'https://ex.test' ? [] : ({ 'https://ex.test/sitemap.xml': index, 'https://ex.test/pages.xml': sitemap })[arg] ?? '') };
+  let value; await stderrOf(async () => { value = await discover(parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/', '--max', '0']), child); });
+  assert.deepEqual(value, ['https://ex.test/', ...kept]);
+});
+await checkAsync('discover: BFS links get the same page check (a prefix-sharing host, a path that is a URL)', async () => {
+  const links = ['https://ex.test/about', 'https://ex.test.other.example/z', 'https://ex.test/https://ex.test/y'];
+  const stub = { evaluate: async (_fn, arg) => (arg === 'https://ex.test' ? links : '') };
+  const args = parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/', '--max', '0']);
+  let value; const lines = await stderrOf(async () => { value = await discover(args, stub); });
+  assert.deepEqual(value, ['https://ex.test/', 'https://ex.test/about']);
+  assert.ok(lines.some((l) => /WARN discovery skipped 2 /.test(l)), lines.join('\n'));
+});
+await checkAsync('discover --pages: a listed page whose path is a URL is kept (listed pages are never dropped) and named on a WARN line', async () => {
+  const args = parseArgs(['node', 'crawl.mjs', '--url', 'https://ex.test/', '--pages', 'https://ex.test/https%3A//ex.test/x,/about']);
+  let value; const lines = await stderrOf(async () => { value = await discover(args, { evaluate: async () => [] }); });
+  assert.deepEqual(value, ['https://ex.test/', 'https://ex.test/https%3A//ex.test/x', 'https://ex.test/about']);
+  assert.ok(lines.some((l) => /WARN/.test(l) && l.includes('https://ex.test/https%3A//ex.test/x') && /path is a URL/.test(l)), lines.join('\n'));
 });
 check('robotsSitemaps / sitemapLocs: Sitemap: lines resolved and deduped (any case, relative too); locs split into origin pages and child .xml sitemaps, &amp; decoded', () => {
   assert.deepEqual(crawl.robotsSitemaps('User-agent: *\nSitemap: https://ex.test/sitemap.xml\nsitemap:/news-sitemap.xml\nSITEMAP: https://ex.test/sitemap.xml\nSitemap:', 'https://ex.test'),
     ['https://ex.test/sitemap.xml', 'https://ex.test/news-sitemap.xml']);
   assert.deepEqual(crawl.robotsSitemaps('', 'https://ex.test'), []);
   const xml = '<urlset><url><loc> https://ex.test/a?x=1&amp;y=2 </loc></url><url><loc>https://other.test/b</loc></url><url><loc>https://ex.test/child.xml</loc></url></urlset>';
-  assert.deepEqual(crawl.sitemapLocs(xml, 'https://ex.test'), { pages: ['https://ex.test/a?x=1&y=2'], children: ['https://ex.test/child.xml'] });
+  assert.deepEqual(crawl.sitemapLocs(xml, 'https://ex.test'), { pages: ['https://ex.test/a?x=1&y=2'], children: ['https://ex.test/child.xml'], dropped: [{ url: 'https://other.test/b', reason: 'another origin' }] });
 });
 check('unionDiscovered: sitemap pages first, then the entry page links the sitemap lacks (slash/hash folded) â€” assets, other hosts and unparsable hrefs never join', () => {
   const r = crawl.unionDiscovered(['https://ex.test/', 'https://ex.test/about/'],

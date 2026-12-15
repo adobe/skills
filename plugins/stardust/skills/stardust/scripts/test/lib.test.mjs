@@ -221,6 +221,18 @@ check('same-page: another path, host or query value is another page; an added qu
   assert.equal(samePage.landedOn(`${base}?lang=de`, base), false, 'a removed query is not the page');
   assert.equal(samePage.landedOn(base, 'mailto:x@example.com'), false);
 });
+check('same-page: sitePage keeps an absolute URL of the origin whose path is not a URL; pathIsUrl reads the decoded path (#969)', () => {
+  const o = 'https://example.com';
+  for (const u of ['https://example.com/a/b:c', 'https://example.com/news/what-doesn%E2%80%99t', 'https://example.com/news:x', 'https://example.com/bad%E0%A4%A']) assert.equal(samePage.sitePage(u, o).url, u, u);
+  assert.equal(samePage.sitePage('https://example.com/https%3A//example.com/x', o).reason, 'its path is a URL');
+  assert.equal(samePage.sitePage('https://example.com/http://other.example/', `${o}/`).reason, 'its path is a URL');
+  assert.equal(samePage.sitePage('/about', o).reason, 'not an absolute URL');
+  assert.equal(samePage.sitePage('https://example.com:bad/x', o).reason, 'unparsable');
+  assert.equal(samePage.sitePage('https://example.com.other.example/z', o).reason, 'another origin');
+  assert.equal(samePage.sitePage('HTTPS://Example.COM/About', o).url, 'https://example.com/About', 'host case is no other origin');
+  assert.equal(samePage.pathIsUrl('https://example.com/mailto:x@example.com'), false);
+  assert.equal(samePage.pathIsUrl('not a url'), false);
+});
 
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {

@@ -20,7 +20,8 @@
 // page, another stage or no contract prints nothing; a contract that cannot be read is no verdict (exit 1). No contract
 // in a replica project (state.json flow "replica"): every page's round prints NOT RECORDED, a failed probe.
 // Source changed: exit 8 from a live capture, the freeze or a --full probe ends the round with its SOURCE CHANGED line
-// (exit 8, no verdict). On the build capture it is exit 1. A record's redirect reaches the live steps as --expect-url.
+// (exit 8, no verdict). On the build capture it is exit 1. A record's redirect reaches the live steps as --expect-url;
+// the build capture and the overflow probe get --build (no landing compared).
 // The live snapshot (capture-once; the last section, a stub diff/live-snapshot.mjs — every other section runs without
 // one, so with GATE_SNAPSHOT effectively off): a --full round with a fresh snapshot hands --live-snapshot to every live-side
 // probe (chrome-parity instead of --live-cache) and records liveSide; a stale one freezes the reference again first,
@@ -98,6 +99,7 @@ stub(replica, 'stitch-shot.mjs', `
 stub(replica, 'measure.mjs', `
   import { appendFileSync } from 'node:fs';
   if (process.env.STUB_MEASURE_COUNT) appendFileSync(process.env.STUB_MEASURE_COUNT, 'M\\n');
+  if (process.env.STUB_MEASURE_ARGS) appendFileSync(process.env.STUB_MEASURE_ARGS, process.argv.slice(2).join(' ') + '\\n');
   const rc = Number(process.env.STUB_MEASURE_RC || 0);
   if (rc) { console.error('measure: ' + process.argv[2] + ' failed to load — stub exit ' + rc); process.exit(rc); }
   const w = Number(process.argv[process.argv.indexOf('--width') + 1]); const o = Number(process.env.STUB_OVERFLOW || 0);
@@ -432,7 +434,7 @@ resetArgs();
 r = await gate(['consent1', 'https://live.example/consent1', buildUrl, '1440', 'c1', '--full', '--marker', 'home-proposed', '--consent', CONSENT, '--dismiss', EXTRA], { STUB_STITCH_ARGS: argsFile });
 check('--consent / --dismiss reach the live capture (after --settle) and the build capture alike, values intact', r.status === 0 && stitchArgs().length === 2
   && stitchArgs()[0] === `LIVE https://live.example/consent1 stardust/replica/gates/consent1-1440/live.png --width 1440 --settle --consent ${CONSENT} --dismiss ${EXTRA} --hold-timers --hold-min 2000`
-  && stitchArgs()[1] === `BUILD ${buildUrl} stardust/replica/gates/consent1-1440/build.png --width 1440 --settle --consent ${CONSENT} --dismiss ${EXTRA} --hold-timers --hold-min 2000`, `status ${r.status} | ${stitchArgs().join(' | ')} ${r.stderr.slice(0, 200)}`);
+  && stitchArgs()[1] === `BUILD ${buildUrl} stardust/replica/gates/consent1-1440/build.png --build --width 1440 --settle --consent ${CONSENT} --dismiss ${EXTRA} --hold-timers --hold-min 2000`, `status ${r.status} | ${stitchArgs().join(' | ')} ${r.stderr.slice(0, 200)}`);
 check('the diff probes get the same selectors joined into one --dismiss list', new RegExp(`--main main --dismiss ${CONSENT},${EXTRA}$`, 'm').test(evidence('consent1', 'content-diff-c1.txt')) && new RegExp(`--main main --dismiss ${CONSENT},${EXTRA} --out `).test(evidence('consent1', 'visual-diff-c1.txt')), evidence('consent1', 'content-diff-c1.txt') + evidence('consent1', 'visual-diff-c1.txt'));
 check('chrome-parity gets --consent and --dismiss', new RegExp(`--live-cache \\S+ --consent ${CONSENT} --dismiss ${EXTRA}$`, 'm').test(evidence('consent1', 'chrome-parity-c1.txt')), evidence('consent1', 'chrome-parity-c1.txt'));
 resetArgs();
@@ -1063,6 +1065,11 @@ unlinkSync(join(replica, 'rounds.mjs'));
     && /^LIVE https:\/\/live\.example\/old-about .* --expect-url https:\/\/live\.example\/about$/m.test(seen) && !/^BUILD .*--expect-url/m.test(seen)
     && / --expect-url https:\/\/live\.example\/about/.test(probeArgs), `status ${r.status} ${seen} ${probeArgs} ${r.stderr}`);
   rmSync(stateFile); rmSync(recFile);
+  const argsFile3 = join(root, 'stitch-args-build.txt'); const measureArgs = join(root, 'measure-args-build.txt');
+  r = await gate(['home', 'https://live.example/', buildUrl, '1440', 'b1', '--marker', 'home-proposed'], { STUB_STITCH_ARGS: argsFile3, STUB_MEASURE_ARGS: measureArgs });
+  const built = readFileSync(argsFile3, 'utf8'); const measured = existsSync(measureArgs) ? readFileSync(measureArgs, 'utf8') : '';
+  check('the build side compares no landing: the build capture and the overflow probe get --build (a 404 build is a capture error, never SOURCE CHANGED)', r.status === 0
+    && /^BUILD .* --build( |$)/m.test(built) && !/^LIVE .*--build/m.test(built) && /^\S+ .*--build( |$)/m.test(measured), `status ${r.status} ${built} ${measured} ${r.stderr}`);
 }
 
 // ---- The live snapshot (gate.sh header § Origin reference, Live snapshot) -------------------------------------------

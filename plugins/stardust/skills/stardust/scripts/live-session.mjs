@@ -1262,15 +1262,39 @@ export async function redirectChain(resp) {
   return chain;
 }
 
+/** Runs in the page: the URL of the loaded document (the navigation entry). history.pushState / replaceState do not change it. */
+/* eslint-disable no-undef */
+export function documentUrlInPage() {
+  const nav = performance.getEntriesByType('navigation')[0];
+  return nav && nav.name ? nav.name : location.href;
+}
+/* eslint-enable no-undef */
+/** The loaded document's URL (documentUrlInPage), or page.url() when the page cannot answer. */
+export async function documentUrl(page) {
+  try {
+    const u = await withDeadline(page.evaluate(documentUrlInPage), DENIAL_PROBE_MS, 'document URL');
+    if (typeof u === 'string' && /^https?:/i.test(u)) return u;
+  } catch { /* a navigation under the read, or a wedged renderer: the address bar */ }
+  return page.url();
+}
+
 /**
- * checkLanding(page, url, expectUrl, resp): throws LiveRedirectError { requested, expected, finalUrl, chain } when the
- * page is no longer on the expected page (lib/same-page.mjs landedOn). A caller that waits after gotoLive (a meta
- * refresh or a script redirect lands late) calls it again before it measures.
+ * checkLanding(page, url, expectUrl, resp, { early }): throws LiveRedirectError { requested, expected, finalUrl, chain }
+ * when the loaded document (documentUrl: a page that rewrites its own address with the history API has not moved) is
+ * not the expected page (lib/same-page.mjs landedOn). `early`: a meta refresh or a script redirect may not have fired
+ * yet, so the requested URL also counts. A caller that waits after gotoLive calls it again, without `early`, before it
+ * measures. A landing that is a 2xx denial page (pageDenial) is a BotChallengeError: a vendor wall, not a moved page
+ * (`denial: false`: the caller has just read the page for one).
  */
-export async function checkLanding(page, url, expectUrl, resp) {
+export async function checkLanding(page, url, expectUrl, resp, { early = false, denial = true } = {}) {
   if (!expectUrl) return;
-  const finalUrl = page.url();
-  if (landedOn(expectUrl, finalUrl)) return;
+  const finalUrl = await documentUrl(page);
+  if (landedOn(expectUrl, finalUrl) || (early && landedOn(url, finalUrl))) return;
+  const status = resp && typeof resp.status === 'function' ? resp.status() : null;
+  if (denial && status != null && status < 400 && isLiveHttpUrl(finalUrl)) {
+    const { marker } = await pageDenial(page);
+    if (marker) throw botChallengeError(url, `HTTP ${status} ${marker}`, { denial: true });
+  }
   const chain = await redirectChain(resp);
   const hops = chain.map((h) => `${h.status ?? '?'} ${h.url}`).join(' → ');
   const err = new Error(`${url} now lands on ${finalUrl}, not ${expectUrl}${hops ? ` (HTTP redirects: ${hops})` : ' (no HTTP redirect: a meta refresh or a script navigated)'}: not the page; refusing to measure it`);
@@ -1312,9 +1336,10 @@ export async function checkLanding(page, url, expectUrl, resp) {
  *     DENIAL_PROBE_MS (a wedged renderer never answers it), so the navigation
  *     stays bounded; a probe that fails twice (an error or the deadline) is
  *     one stderr line ("denial-page check skipped"), never a pass.
- *   - `expectUrl` (a caller's live side): checkLanding after the navigation and
- *     again after the settle → LiveRedirectError when the page is not there.
- *     Without it nothing is compared.
+ *   - `expectUrl` (a caller's live side): checkLanding on a status < 400, after
+ *     the settle and the denial probe → LiveRedirectError when the loaded
+ *     document is not the page (with settleMs 0 the requested URL also counts:
+ *     the caller checks again after its wait). Without it nothing is compared.
  * Returns the response.
  */
 async function gotoLiveNavigation(page, url, {
@@ -1364,7 +1389,6 @@ async function gotoLiveNavigation(page, url, {
     error.liveSignalRecorded = signalRecorded;
     throw error;
   }
-  await checkLanding(page, url, expectUrl, resp);
   const status = resp.status();
   if (status >= 400) {
     if (httpError === 'measure') {
@@ -1377,7 +1401,6 @@ async function gotoLiveNavigation(page, url, {
     }
   }
   if (settleMs > 0) await page.waitForTimeout(settleMs);
-  await checkLanding(page, url, expectUrl, resp);
   // a 2xx denial page (vendor wall): read after the settle; the same solve window as the header path. Live URLs
   // only — localhost and loopback serve no vendor wall, and a tiny build page under an error heading is the page.
   if (status < 400 && isLiveHttpUrl(url)) {
@@ -1408,6 +1431,9 @@ async function gotoLiveNavigation(page, url, {
       throw error;
     }
   }
+  // after the denial probe (a vendor wall reached through a redirect is blocked, exit 3, not a moved page). With no
+  // settle, a client-side redirect may not have fired: the caller checks again after its own wait.
+  if (status < 400) await checkLanding(page, url, expectUrl, resp, { early: !(settleMs > 0), denial: !isLiveHttpUrl(url) });
   if (throttleOptions) await persistLiveStorageState(page, url, throttleOptions);
   return resp;
 }

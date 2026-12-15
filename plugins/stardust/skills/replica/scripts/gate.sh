@@ -240,7 +240,8 @@
 # Source changed (exit 8, source-fidelity-gate.md § Hardening rule 12): a live step (the reference freeze, a live
 #   capture, a --full probe) found <live-url> on another page than expected, or answering 404 / 410. The round prints
 #   `gate.sh: SOURCE CHANGED: <live-url> now <final URL | HTTP n>` and ends with no verdict, not counted, not retried.
-#   The same exit on the build capture is a capture error (exit 1). The live capture's stderr is kept in
+#   The build capture and the overflow probe get --build: no landing compared, a 404 build is a capture error (exit 1),
+#   as is exit 8 from an older stitch-shot copy. The live capture's stderr is kept in
 #   <evidence dir>/live-capture.log, where the line is read.
 #
 # Round cap (source-fidelity-gate.md § Iteration discipline): before any other work
@@ -755,7 +756,7 @@ fi
 # Build side: re-captured every iteration; exit 1 retried once (header § Capture retry); the same --settle pass and
 # overlay flags as the live side — a symmetric instrument, as gate-all's (the build has nothing to dismiss, so those
 # flags are no-ops there; an unsettled build against a settled origin measured 6 points apart on one deployed page).
-capture_build() { capped "$STITCH_TIMEOUT" "stitch-shot build $SLUG@$W" node "$HERE/stitch-shot.mjs" "$BUILD_URL" "$DIR/build.png" --width "$W" --settle ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"}; }
+capture_build() { capped "$STITCH_TIMEOUT" "stitch-shot build $SLUG@$W" node "$HERE/stitch-shot.mjs" "$BUILD_URL" "$DIR/build.png" --build --width "$W" --settle ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"}; }
 retry_once "build capture" capture_build
 rc=$?
 [ $rc -ne 0 ] && capture_failed build "$rc"
@@ -777,7 +778,7 @@ fi
 # is printed after pixel-compare's so the loop reads pixels, then the assert.
 OVF="$DIR/overflow-$LBL.txt"
 [ -f "$HERE/measure.mjs" ] || { echo "gate.sh: $HERE/measure.mjs missing — the overflow assert cannot run; re-copy the replica scripts dir (replica SKILL.md § Setup)" >&2; exit 1; }
-probe_overflow() { capped "$STITCH_TIMEOUT" "measure build $SLUG@$W" node "$HERE/measure.mjs" "$BUILD_URL" --selectors html --props display --width "$W" > "$OVF" 2>&1; }
+probe_overflow() { capped "$STITCH_TIMEOUT" "measure build $SLUG@$W" node "$HERE/measure.mjs" "$BUILD_URL" --selectors html --props display --width "$W" --build > "$OVF" 2>&1; }
 retry_once "overflow probe" probe_overflow
 rc=$?
 case "$rc" in
