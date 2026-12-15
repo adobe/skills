@@ -1,3 +1,10 @@
+## [1.0.11](https://github.com/adobe/skills/compare/migrate-header-v1.0.10...migrate-header-v1.0.11) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.28.0 ([#974](https://github.com/adobe/skills/issues/974)) ([b1c85a2](https://github.com/adobe/skills/commit/b1c85a2e2c209f781ac07063843db37043e02965))
+
 ## [1.0.10](https://github.com/adobe/skills/compare/migrate-header-v1.0.9...migrate-header-v1.0.10) (2026-12-13)
 
 
