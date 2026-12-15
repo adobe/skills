@@ -1082,7 +1082,7 @@ export function isChallengeResponse(response) {
 // text / iframe srcs, or a tiny page whose only heading is an error. A single phrase counts only on a page
 // under DENIAL_TEXT_MAX_BYTES of text (title, text or iframe src): a full page that mentions "press & hold the
 // button", or an article titled "System Down", is no denial page; a pair ("Access Denied" + "Reference #") is
-// specific enough anywhere. (No heading: DENIAL_BLOCK_TITLE.)
+// specific enough anywhere. (No heading: DENIAL_REFERENCE_ID.)
 export const DENIAL_TEXT_MAX_BYTES = 2048;
 export const DENIAL_CAPTURE_STYLE_OPTION = 1;
 // One probe read's deadline (pageDenial): page.evaluate has no timeout of its own, and a renderer stuck in a busy
@@ -1114,24 +1114,9 @@ export const DENIAL_SIGNATURES = Object.freeze([
 // page leads with. captcha is unbounded (recaptcha, hcaptcha); the rest are whole words.
 export const DENIAL_ERROR_HEADING = /\b(?:errors?|denied|forbidden|blocked|unavailable|sorry|can't|cannot|unable|went wrong|not found|rejected|robots?|are you (?:a )?human|verify you are|security check|system down)\b|captcha/i;
 
-// No-heading rule (denialVerdict): on a thin page without a heading, the title stands in, but only block or outage
-// wording counts on its own; ordinary thin pages carry DENIAL_ERROR_HEADING's broad words in their titles
-// ("Sorry! … sold out", "Robot Vacuum S7", "Verify you are 21 or older").
-export const DENIAL_BLOCK_TITLE = new RegExp([
-  String.raw`\baccess (?:is |was |has been )?denied\b`, String.raw`\bpermission denied\b`,
-  String.raw`^(?:403 )?forbidden\b`, String.raw`\b(?:403|access|request(?: is)?) forbidden\b`,
-  String.raw`\b(?:request|access|ip(?: address)?|connection|traffic)(?: (?:is|was|has been|have been))? blocked\b`,
-  String.raw`\byou(?:'ve| have)? been blocked\b`, String.raw`\byou(?: are|'re) blocked\b`, String.raw`\bblocked (?:request|access)\b`,
-  String.raw`\brequest (?:was |has been )?rejected\b`,
-  String.raw`\b(?:site|web ?site|service|server|page)(?: is)? (?:(?:temporarily|currently) )?unavailable\b`, String.raw`\b(?:temporarily|currently) unavailable\b`,
-  String.raw`\berror:? [45]\d\d\b`, String.raw`\b[45]\d\d (?:error|forbidden|unauthorized|bad gateway|gateway time-?out|internal server error|too many requests)\b`, String.raw`\bhttp(?: error| status)?:? [45]\d\d\b`,
-  String.raw`\btoo many requests\b`, String.raw`\bbad gateway\b`, String.raw`\bgateway time-?out\b`, String.raw`\binternal server error\b`,
-  String.raw`\bsecurity check(?![-\w])`, 'captcha', String.raw`\bare you (?:a )?(?:human|robot)\b`,
-  String.raw`\bverify(?: that)? you(?: are|'re) (?:a )?human\b`, String.raw`\bsystem (?:is )?down\b`, String.raw`\bnot found\b`,
-].join('|'), 'i');
-// …or an error-word title plus an edge/WAF support token in the text: a label and an opaque ID of ≥ 8 hex/digit
-// characters ("Model reference #TR7-001" is not one).
-export const DENIAL_REFERENCE_ID = /\b(?:(?:reference|ref\.?) ?(?:#|no\.|number|id)|(?:ray|incident|support|request|event|transaction|block) id|incident (?:number|#))[\s:#]*(?=[0-9a-f.-]*\d)[0-9a-f][0-9a-f.-]{7,}(?![a-z0-9])/i;
+// A proper block is a 4xx, handled by status. A block page served as 200 without a heading is recognised by the
+// support ID edges print (a label and an opaque token of ≥ 8 hex/digit characters): a title alone is not enough.
+export const DENIAL_REFERENCE_ID = /\b(?:(?:reference|ref\.?) ?(?:#|no\.|number|id)|(?:ray|incident|support|request|event|transaction|block) id|incident (?:number|#))(?: is)?[\s:#]*(?=[0-9a-f.-]*\d)[0-9a-f][0-9a-f.-]{7,}(?![a-z0-9])/i;
 
 /** Lower-case; curly apostrophes/quotes (’ ‘ ʼ) → ', … → ..., every whitespace run → one space; trimmed. */
 export function normalizeDenialText(s) {
@@ -1177,7 +1162,7 @@ export function denialProbeInPage(captureStyle = null) {
  * First match → 'denial page — <label>'.
  * Else the generic rule: bytes < DENIAL_TEXT_MAX_BYTES, exactly ONE heading, matching DENIAL_ERROR_HEADING →
  * 'denial page — <bytes> B of text under one error heading "<heading, ≤ 80 chars>"'.
- * With no heading, the title stands in (DENIAL_BLOCK_TITLE / DENIAL_REFERENCE_ID) → 'denial page — <bytes> B of text, no heading, under the error title "<title, ≤ 80 chars>"'.
+ * With no heading, an error title over a DENIAL_REFERENCE_ID in the text → 'denial page — <bytes> B of text, no heading, under the error title "<title, ≤ 80 chars>"'.
  */
 export function denialMarker(probe) {
   return denialVerdict(probe)?.marker ?? null;
@@ -1203,7 +1188,7 @@ function denialVerdict(probe) {
   }
   if (small && probe.headings.length === 0) {
     const heading = probe.title.replace(/\s+/g, ' ').trim();
-    if (DENIAL_BLOCK_TITLE.test(title) || (DENIAL_ERROR_HEADING.test(title) && DENIAL_REFERENCE_ID.test(text))) return { marker: `denial page — ${probe.bytes} B of text, no heading, under the error title "${heading.slice(0, 80)}"`, errorHeading: heading };
+    if (DENIAL_ERROR_HEADING.test(title) && DENIAL_REFERENCE_ID.test(text)) return { marker: `denial page — ${probe.bytes} B of text, no heading, under the error title "${heading.slice(0, 80)}"`, errorHeading: heading };
   }
   return null;
 }
