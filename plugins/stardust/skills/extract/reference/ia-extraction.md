@@ -8,23 +8,23 @@ the shape of the site so the user can confirm scope and the cap.
 
 ## Discovery order
 
-1. **`<origin>/sitemap.xml`** — fetch with a `User-Agent: stardust/0.2`
-   header. If 200 and well-formed XML, parse `<url><loc>` entries.
-   Capture optional `<priority>` and `<lastmod>` for sorting.
-2. **`<origin>/sitemap_index.xml`** — if (1) is missing or returns
-   the index variant, parse all referenced sitemaps. **Recurse**: if
-   any referenced sitemap is itself an index, follow it. Continue
-   until every entry is a leaf (URL list, not another index). See
-   § Recursive sitemap traversal.
-3. **`<origin>/robots.txt`** — parse for `Sitemap:` directives. If
-   present and pointing at a different URL than (1) or (2), fetch it.
-   Apply the same recursion rule.
-4. **BFS crawl** — fallback when no sitemap is reachable. Start from
-   `<url>`, render with Playwright (same recipe as Phase 2 but only
-   capturing `<a href>` and document title), enqueue same-origin
-   internal links. Depth-limit 3, breadth-limit 200 visited URLs
-   regardless of cap (so we have something to prioritise from). De-dup
-   trailing slashes and `?utm_*`-style tracking params.
+`scripts/crawl.mjs` implements this order; the rest of this file is
+the selection it feeds.
+
+1. **Sitemaps, united** — `<origin>/sitemap.xml` and every
+   `Sitemap:` directive in `<origin>/robots.txt`; their page `<loc>`s
+   are one list (`<origin>/sitemap_index.xml` only when none has a
+   page). An index is followed (§ Recursive sitemap traversal).
+2. **Plus the entry page's links** — the entry page's same-origin
+   page links the sitemaps do not list are appended after the sitemap
+   pages (`_crawl-log.json#discovery.linkOnly`).
+3. **No sitemap** — the entry page's same-origin links, one level.
+4. **Discovery gaps** — after the capture, the same-origin pages
+   linked from any captured page that neither (1)–(3) listed nor the
+   crawl captured go to `_crawl-log.json#discoveryGaps`, most-linked
+   first. Reported, never captured (`prep-mode.md` § 6). A spec's
+   knowledge, when present, is known and adds the off-sitemap pages
+   its `Q-SCOPE-3` answer keeps.
 
 Every URL extracted from any source — `<loc>` value, robots
 `Sitemap:` directive, BFS-found `<a href>` — must pass through
@@ -386,8 +386,10 @@ informational output.
 {
   "_provenance": { "writtenBy": "stardust:extract", "writtenAt": "...", "stardustVersion": "0.10.0" },
   "discovery": {
-    "source": "sitemap.xml",
-    "sourceUrl": "https://example.com/sitemap.xml",
+    "source": "sitemap",               // sitemap | links | pages
+    "sitemaps": ["https://example.com/sitemap.xml"],
+    "linkOnly": ["https://example.com/adopt"],   // entry-page links no sitemap lists
+
     "fetchedAt": "...",
     "discoveredCount": 38,
     "filteredCount": 33,
@@ -421,6 +423,11 @@ informational output.
       { "slug": "contact", "url": "...", "errorClass": "TimeoutError", "message": "...", "at": "..." }
     ],
     "redirects": []
+  },
+  "discoveryGaps": {
+    "source": "sitemap", "total": 1,
+    "targets": [{ "url": "https://example.com/adopt/dogs", "inbound": 2, "from": ["about", "index"] }],
+    "detail": "linked pages outside discovery: 1 (not in the sitemap, not captured)"
   }
   // errorClass is one of: HTTPError | ContentTypeError | EmptyPageError | TimeoutError | NetworkError
   //   | BotChallenge | AuthWall | SoftNotFound | RedirectBroken

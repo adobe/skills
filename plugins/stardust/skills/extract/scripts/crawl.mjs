@@ -60,13 +60,21 @@
  *     before Phase 2. Two recorded hands-off runs captured a locale root whose
  *     15-page subtree discovery never listed, and learned it six hours later from
  *     the rollout link audit (15 × 404, then repointed to the source).
+ *   - DISCOVERY = SITEMAP + ENTRY LINKS: /sitemap.xml and every sitemap robots.txt declares are united; the
+ *     entry page's same-origin page links the sitemap does not list follow its pages (_crawl-log.json
+ *     discovery.linkOnly) — a valid but incomplete sitemap no longer hides what the navigation links to, and a
+ *     cap the sitemap fills keeps its pages. No sitemap → the entry page's links, as before.
+ *   - DISCOVERY GAPS (cross-page, after the crawl): the same-origin pages linked from any captured page that
+ *     discovery never listed and the crawl never captured → _crawl-log.json#discoveryGaps ({ source, total,
+ *     targets: [{ url, inbound, from[] }], detail }), most-linked first, and one stderr line. Reported, never
+ *     captured: harvesting links from pages already loaded costs nothing; capturing them is the owner's call.
  *
  * Usage:
  *   node crawl.mjs --url https://example.com [--pages a,b,c | --pages-file <file>] [--max 25] [--link-first] \
  *     [--out stardust/current] [--wait medium] [--no-consent-dismiss] \
  *     [--concurrency 4] [--dynamics] [--page-timeout 60] [--consent-overlays] \
  *     [--skip-captured stardust/state.json] [--reserve-slugs <file>] [--skip-failed] [--first-run-order] \
- *     [--select-only]
+ *     [--select-only] [--knowledge stardust/spec/knowledge]
  *     --url <url>             required; the entry page — its origin scopes discovery
  *     --pages a,b,c           crawl exactly these paths/URLs (resolved against --url; the entry
  *                             is added) instead of discovering via sitemap / same-origin nav links.
@@ -113,6 +121,9 @@
  *     --first-run-order       with --skip-captured: take --link-first from the FIRST run that log
  *                             records — selection link-first, or capSource --cap / prompt-intent —
  *                             else the discovered order; prints the order and its evidence
+ *     --knowledge <dir>       a spec's knowledge (default stardust/spec/knowledge; skipped when it holds no
+ *                             urls.jsonl): every url spec recorded is known, never a discovery gap, and its
+ *                             Q-SCOPE-3 answer picks the off-sitemap pages that join discovery (specDiscovery)
  *     --select-only           discover and select as above, print the selected urls on stdout, one
  *                             per line, and stop: nothing captured, nothing written — the roster a
  *                             caller records before the capture (replica's extend pass)
@@ -152,7 +163,8 @@
  *                                  per-URL failures, `crawl.redirects` (below), `crawl.notFound` (the
  *                                  soft-404 probe), `crawl.degraded` (pages captured without a
  *                                  usable screenshot, or with a layout overflow), slash retries, `captureGaps` (locale roots,
- *                                  above) (+ `dynamicSurface` with --dynamics); merged into an
+ *                                  above), `discovery.source` / `sitemaps` / `linkOnly` and `discoveryGaps` (above)
+ *                                  (+ `dynamicSurface` with --dynamics); merged into an
  *                                  existing log, never replaced
  * Every url is classified at capture time (redirect, AuthWall, SoftNotFound): playwright-recipe.md § Response validation.
  * Not captured here: page images and videos (recorded as URLs under `media`, never downloaded),
@@ -245,7 +257,7 @@ export function pageTimeoutMs(v) {
 }
 
 export function parseArgs(argv) {
-  const a = { out: 'stardust/current', max: 25, linkFirst: false, wait: 'medium', consent: true, consentOverlays: false, concurrency: 4, dynamics: false, pageTimeoutMs: PAGE_TIMEOUT_MS_DEFAULT };
+  const a = { out: 'stardust/current', knowledge: 'stardust/spec/knowledge', max: 25, linkFirst: false, wait: 'medium', consent: true, consentOverlays: false, concurrency: 4, dynamics: false, pageTimeoutMs: PAGE_TIMEOUT_MS_DEFAULT };
   for (let i = 2; i < argv.length; i += 1) {
     const k = argv[i];
     if (k === '--url') a.url = argv[(i += 1)];
@@ -273,6 +285,10 @@ export function parseArgs(argv) {
     else if (k === '--dynamics') a.dynamics = true; // migration-bound: set by prepare-migration / replica / migrate, never by default
     else if (k === '--page-timeout') a.pageTimeoutMs = pageTimeoutMs(argv[(i += 1)]);
     else if (k === '--select-only') a.selectOnly = true;
+    else if (k === '--knowledge') {
+      a.knowledge = argv[(i += 1)];
+      if (!a.knowledge || a.knowledge.startsWith('--')) throw new Error('--knowledge needs a spec knowledge directory');
+    }
     else if (k === '--reserve-slugs') {
       a.reserveSlugs = argv[(i += 1)];
       if (!a.reserveSlugs || !a.reserveSlugs.trim() || a.reserveSlugs.startsWith('--')) throw new Error('--reserve-slugs needs a file of slugs');
@@ -757,6 +773,98 @@ export function captureGaps(records, alsoCaptured = []) {
   return { roots, detail };
 }
 
+// ---- discovery sources and discovery gaps (pure, exported for tests) ----
+/** The `Sitemap:` urls robots.txt declares, resolved against the origin, in file order, deduped. Pure. */
+export function robotsSitemaps(txt, origin) {
+  const out = [];
+  for (const m of String(txt || '').matchAll(/^\s*sitemap\s*:\s*(\S+)/gim)) {
+    try { const u = new URL(m[1], origin).href; if (!out.includes(u)) out.push(u); } catch { /* unparsable line */ }
+  }
+  return out;
+}
+/**
+ * The <loc> values of a sitemap document, split into pages and child sitemaps (.xml). A page <loc> is kept only when it
+ * names a page of the origin (lib/same-page.mjs sitePage: absolute, URL.origin equal, a path that is not itself a URL);
+ * the others are `dropped` as { url, reason }. Pure.
+ */
+export function sitemapLocs(xml, origin) {
+  const locs = [...String(xml || '').matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+  const isXml = (u) => /\.xml(?:[?#]|$)/i.test(u);
+  const pages = []; const dropped = [];
+  for (const u of locs.filter((x) => !isXml(x))) {
+    const { url, reason } = sitePage(u, origin);
+    if (url) pages.push(u); else dropped.push({ url: u, reason });
+  }
+  return { pages, children: locs.filter(isXml), dropped };
+}
+/**
+ * The discovered list when a sitemap answered: its pages in sitemap order, then the entry page's same-origin page
+ * links the sitemap does not list (`linkOnly`, in document order) — a valid but incomplete sitemap no longer hides the
+ * pages the site's own navigation links to. Assets, other hosts and unparsable hrefs never join. Pure.
+ */
+export function unionDiscovered(sitemapPages, linked, origin, entry = null) {
+  // the entry is queued anyway: never a link-only page
+  const seen = new Set([...sitemapPages, ...(entry ? [entry] : [])].flatMap((u) => { try { return [dedupeKey(normalizeUrl(u, origin))]; } catch { return []; } }));
+  const linkOnly = [];
+  for (const h of linked) {
+    let u;
+    try { u = new URL(normalizeUrl(h, origin)); } catch { continue; }
+    if (u.origin !== origin || ASSET_EXT.test(u.pathname)) continue;
+    const k = dedupeKey(u.href);
+    if (!seen.has(k)) { seen.add(k); linkOnly.push(u.href); }
+  }
+  return { discovered: [...sitemapPages, ...linkOnly], linkOnly };
+}
+/**
+ * What a spec already settled (stardust:spec knowledge: urls.jsonl rows, open-questions.json): every url it recorded
+ * is `known` (a discovery gap is only what spec never saw), and its Q-SCOPE-3 answer decides which live pages off the
+ * sitemap join discovery — option 0 (in scope) all of them, 1 (out of scope, redirect) and 2 (per page: the owner
+ * names them with --pages) none, unanswered its default: the ones with traffic. Rows without a url are skipped. Pure.
+ */
+export function specDiscovery(rows = [], questions = []) {
+  const known = rows.flatMap((r) => [r.url, r.final_url]).filter((u) => typeof u === 'string' && u);
+  const off = rows.filter((r) => r.outcome === 'page' && r.in_sitemap === 0 && r.url);
+  const q = (Array.isArray(questions) ? questions : []).find((x) => x && x.id === 'Q-SCOPE-3');
+  const option = Number.isInteger(q?.answer?.option) ? q.answer.option : null;
+  const decision = option === 0 ? 'in scope' : option === 1 ? 'out of scope' : option === 2 ? 'per page' : 'default: in scope with traffic';
+  const include = option === 0 ? off : option === null ? off.filter((r) => Number(r.pageviews_90d) > 0) : [];
+  return { known, include: include.map((r) => r.url), offSitemap: off.length, decision };
+}
+/**
+ * Discovery gaps (post-pass): the same-origin pages linked from ANY captured page that discovery never listed (not in
+ * the sitemap, not among the entry page's links) and the crawl never captured — the pages a valid but incomplete
+ * sitemap hides below the first level. Reported, never captured: the owner widens with --pages or records scope debt.
+ * Query, hash and trailing slash folded, `www.` folded; assets, mailto:/tel: and other hosts dropped. `targets` is
+ * ordered by inbound pages (desc), then url, and kept to `limit`; `total` counts them all. Pure.
+ */
+export function discoveryGaps(records, known = [], { source = 'sitemap', limit = 200 } = {}) {
+  const key = (u) => `${hostKey(u)}${pathKey(u)}`;
+  const listed = new Set();
+  for (const h of [...known, ...records.flatMap((r) => [r.url, r.finalUrl])]) { try { listed.add(key(new URL(h))); } catch { /* absent or not a URL */ } }
+  const gaps = new Map();
+  for (const r of records) {
+    let base;
+    try { base = new URL(r.url); } catch { continue; }
+    for (const raw of linkList(r.links)) {
+      let u;
+      try { u = new URL(raw, base); } catch { continue; }
+      if (!/^https?:$/.test(u.protocol) || hostKey(u) !== hostKey(base) || ASSET_EXT.test(u.pathname)) continue;
+      const k = key(u);
+      if (listed.has(k)) continue;
+      const g = gaps.get(k) || { url: `${u.origin}${u.pathname}`, from: new Set() };
+      g.from.add(r.slug);
+      gaps.set(k, g);
+    }
+  }
+  const all = [...gaps.values()].map((g) => ({ url: g.url, inbound: g.from.size, from: [...g.from].sort().slice(0, 3) }))
+    .sort((a, b) => b.inbound - a.inbound || a.url.localeCompare(b.url));
+  const where = source === 'sitemap' ? 'not in the sitemap' : 'not linked from the entry page';
+  return {
+    source, total: all.length, targets: all.slice(0, limit),
+    detail: all.length ? `linked pages outside discovery: ${all.length} (${where}, not captured)` : 'linked pages outside discovery: none',
+  };
+}
+
 /**
  * The page list: entry first, normalized dedupe, capped at max. With linkFirst (the user named N), the entry
  * page's links follow in document order, then the discovered list, both kept to same-origin non-asset pages;
@@ -783,8 +891,13 @@ export function selectPages({ entry, origin, linked, discovered, max, linkFirst,
   return { urls: urls.slice(0, max), skipped };
 }
 
-// ---- discovery: explicit pages > sitemap (validated) > BFS from nav ----
-export async function discover(args, page) {
+// ---- discovery: explicit pages > sitemap (validated) + the entry page's links > BFS from nav ----
+/**
+ * The discovered page list and where it came from: { urls (selected, capped), known (every page discovery listed,
+ * before the cap and the captured set), linkOnly (entry-page links the sitemap does not list), sitemaps (the sitemap
+ * urls that yielded pages), source: pages | sitemap | links }. `discover` returns its `urls`.
+ */
+export async function discoverPages(args, page) {
   const entry = normalizeUrl(args.url);
   const exclude = args.captured?.keys || new Set();
   // explicit --pages: NEVER drop a listed page. The entry URL is ADDED on top
@@ -808,7 +921,7 @@ export async function discover(args, page) {
     if (urls.length > args.max) {
       console.error(`[crawl] WARN --pages lists ${listed.length} page(s); with the entry URL the total is ${urls.length}, exceeding --max ${args.max} — crawling all of them (explicitly listed pages are never dropped)`);
     }
-    return urls;
+    return { urls, known: urls, linkOnly: [], sitemaps: [], source: 'pages' };
   }
   // discovered lists (sitemap/BFS) keep only the pages of the site (lib/same-page.mjs sitePage: absolute, this origin,
   // a path that is not itself a URL), then go through selectPages; --link-first puts the entry page's links first.
@@ -822,10 +935,13 @@ export async function discover(args, page) {
   });
   const readLinks = async () => pagesOf(await page.evaluate((origin) => [...document.querySelectorAll('a[href]')]
     .map((a) => a.href).filter((h) => h.startsWith(origin)), args.origin));
-  let linked = args.linkFirst ? await readLinks() : null;
+  const fetchText = (u) => page.evaluate(async (x) => {
+    const r = await fetch(x); return r.ok ? r.text() : '';
+  }, u).catch(() => '');
+  const linked = await readLinks();
   const withEntry = (discovered) => {
     const { urls, skipped } = selectPages({
-      entry, origin: args.origin, linked: linked || [], discovered, max: args.max, linkFirst: args.linkFirst,
+      entry, origin: args.origin, linked: args.linkFirst ? linked : [], discovered, max: args.max, linkFirst: args.linkFirst,
       strict: Boolean(args.captured), exclude,
     });
     const all = [...dropped, ...skipped.map((h) => ({ url: h, reason: 'unparsable' }))];
@@ -836,38 +952,52 @@ export async function discover(args, page) {
     args.discoverySkipped = all;
     return urls;
   };
-  // sitemap.xml — but only trust it if it has >=1 <loc> (a 200-but-empty Drupal
-  // sitemap must fall through to BFS — finding from a media-site run).
-  for (const sm of ['/sitemap.xml', '/sitemap_index.xml']) {
-    try {
-      const xml = await page.evaluate(async (u) => {
-        const r = await fetch(u); return r.ok ? r.text() : '';
-      }, new URL(sm, args.origin).href);
-      const locs = pagesOf([...xml.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((m) => m[1]));
-      // a sitemap INDEX's <loc>s are child-sitemap .xml URLs, not pages —
-      // recurse one level (capped) instead of queueing them as pages, where
-      // every capture would throw ContentTypeError and discovery would
-      // silently collapse to the entry page.
-      const isXml = (u) => /\.xml(?:[?#]|$)/i.test(u);
-      let pageLocs = locs.filter((u) => !isXml(u));
-      const childMaps = locs.filter(isXml).slice(0, 8);
-      if (!pageLocs.length && childMaps.length) {
-        for (const child of childMaps) {
-          try {
-            const cx = await page.evaluate(async (u) => {
-              const r = await fetch(u); return r.ok ? r.text() : '';
-            }, child);
-            pageLocs = pageLocs.concat(pagesOf([...cx.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((m) => m[1]))
-              .filter((u) => !isXml(u)));
-          } catch { /* skip unreadable child sitemap */ }
-        }
-      }
-      if (pageLocs.length >= 1) return withEntry(pageLocs);
-    } catch { /* fall through */ }
+  // A sitemap's pages; an INDEX's <loc>s are child-sitemap .xml URLs, not pages — recurse one level (capped) instead
+  // of queueing them as pages, where every capture would throw ContentTypeError and discovery would silently collapse
+  // to the entry page.
+  const sitemapPages = async (u) => {
+    const read = async (x) => { const r = sitemapLocs(await fetchText(x), args.origin); dropped.push(...r.dropped); return r; };
+    const { pages, children } = await read(u);
+    if (pages.length || !children.length) return pages;
+    const nested = [];
+    for (const child of children.slice(0, 8)) nested.push(...(await read(child)).pages);
+    return nested;
+  };
+  // /sitemap.xml, then every other sitemap robots.txt declares (capped), their pages united; /sitemap_index.xml only
+  // when none of them has a page. A sitemap is trusted only with >=1 page <loc> (a 200-but-empty Drupal sitemap must
+  // fall through to BFS — finding from a media-site run).
+  const declared = robotsSitemaps(await fetchText(new URL('/robots.txt', args.origin).href), args.origin);
+  const candidates = [new URL('/sitemap.xml', args.origin).href, ...declared].filter((u, i, a) => a.indexOf(u) === i).slice(0, 8);
+  const sitemaps = []; let pages = [];
+  for (const u of [...candidates, new URL('/sitemap_index.xml', args.origin).href]) {
+    if (sitemaps.length && !candidates.includes(u)) break;
+    const found = await sitemapPages(u);
+    if (found.length) { sitemaps.push(u); pages = pages.concat(found); }
+  }
+  // a spec's settled off-sitemap pages follow the discovered list; everything it recorded is known (never a gap)
+  const spec = args.spec || null;
+  const withSpec = (list) => (spec ? [...list, ...spec.include] : list);
+  const known = (list) => (spec ? [...list, ...spec.known] : list);
+  if (spec) console.error(`[crawl] spec knowledge: ${spec.known.length} url(s) known, ${spec.offSitemap} live page(s) off the sitemap, Q-SCOPE-3 ${spec.decision} → ${spec.include.length} join discovery`);
+  if (pages.length) {
+    const { discovered, linkOnly } = unionDiscovered([...new Set(pages)], linked, args.origin, entry);
+    if (linkOnly.length) console.error(`[crawl] discovery: ${pages.length} sitemap page(s) + ${linkOnly.length} linked from the entry page but not in the sitemap`);
+    return { urls: withEntry(withSpec(discovered)), known: known(discovered), linkOnly, sitemaps, source: 'sitemap' };
   }
   // BFS depth-1 from the entry page's same-origin nav links.
-  linked = linked || await readLinks();
-  return withEntry(linked);
+  return { urls: withEntry(withSpec(linked)), known: known(linked), linkOnly: [], sitemaps: [], source: 'links' };
+}
+/** A spec's knowledge directory read for discovery: null when it holds no urls.jsonl (no spec ran). */
+export function loadSpecKnowledge(dir) {
+  const file = path.join(dir, 'urls.jsonl');
+  if (!dir || !existsSync(file)) return null;
+  const rows = readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+  let questions = [];
+  try { questions = JSON.parse(readFileSync(path.join(dir, 'open-questions.json'), 'utf8')); } catch { /* none recorded */ }
+  return { dir, ...specDiscovery(rows, questions) };
+}
+export async function discover(args, page) {
+  return (await discoverPages(args, page)).urls;
 }
 
 // The shared live-session hooks (throttle, browser-state jar, bot signals) ride the same loader.
@@ -1787,7 +1917,9 @@ async function main() {
     }
   } catch { /* keep declared origin */ }
 
-  const urls = await discover(args, probe);
+  if (!args.pages) args.spec = loadSpecKnowledge(args.knowledge);
+  const found = await discoverPages(args, probe);
+  const { urls } = found;
   if (args.selectOnly) {
     await probe.close().catch(() => {});
     await context.close().catch(() => {});
@@ -1818,7 +1950,7 @@ async function main() {
   await probe.close();
   console.error(`[crawl] technique=${technique} pages=${urls.length}`);
 
-  const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}), ...(args.discoverySkipped?.length ? { malformed: args.discoverySkipped } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], redirects: [], notFound, pageTimeoutMs: args.pageTimeoutMs } };
+  const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', source: found.source, ...(found.sitemaps.length ? { sitemaps: found.sitemaps } : {}), ...(found.linkOnly.length ? { linkOnly: found.linkOnly } : {}), ...(args.spec ? { spec: { knowledge: args.spec.dir, decision: args.spec.decision, offSitemap: args.spec.offSitemap, included: args.spec.include.length } } : {}), max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}), ...(args.discoverySkipped?.length ? { malformed: args.discoverySkipped } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], redirects: [], notFound, pageTimeoutMs: args.pageTimeoutMs } };
   let ok = 0;
   await context.close();
 
@@ -1918,6 +2050,12 @@ async function main() {
   log.captureGaps = captureGaps(gapRecords(results.filter(Boolean), args.priorRecords), [...(args.captured?.urls || []), ...log.crawl.redirects.map((r) => r.url)]);
   if (log.captureGaps.roots.length) {
     console.error(`[crawl] capture gaps: ${log.captureGaps.roots.map((r) => `${r.root} ${r.uncaptured.length} of ${r.linked} first-level target(s) uncaptured`).join('; ')} — list in _crawl-log.json#captureGaps; ledger --detail "${log.captureGaps.detail}"`);
+  }
+  // discovery gaps: pages linked from any captured page that discovery never listed — reported, never captured (an
+  // explicit --pages list is the scope, so it has none)
+  if (found.source !== 'pages') {
+    log.discoveryGaps = discoveryGaps(gapRecords(results.filter(Boolean), args.priorRecords), [...found.known, ...(args.captured?.urls || []), ...log.crawl.redirects.map((r) => r.url), ...log.crawl.failures.map((f) => f.url)], { source: found.source });
+    if (log.discoveryGaps.total) console.error(`[crawl] discovery gaps: ${log.discoveryGaps.detail}, most linked: ${log.discoveryGaps.targets.slice(0, 5).map((t) => `${new URL(t.url).pathname} (${t.inbound})`).join(', ')} — list in _crawl-log.json#discoveryGaps`);
   }
   if (args.dynamics) {
     log.dynamicSurface = finalizeDynamic(dynamicRollup);
