@@ -154,6 +154,15 @@ export function judgeLayout(cmp, { width = cmp.width, behaviours, renderBehaviou
     for (const m of (cmp.missing || []).filter((n) => n.section === l.i && n.kind === 'image' && !renderedAssets.has(assetKey(n.src)) && !(n.bg && !n.src) && !(!n.src && bn.some((x) => x?.kind === 'image' && (x.w * x.h) / Math.max(1, n.w * n.h) >= RULES.imgAreaRatio[0])))) {
       add(l.i, m.text || String(m.src || '').split('/').pop() || 'image', 'missing-image', `${m.w}×${m.h}`, 'none', 'source image not rendered');
     }
+    // Buttons the source lines up across 2+ columns (card buttons at the card foot) must share a line in the render.
+    const btns = pairs.filter((q) => q.section === l.i && q.live.kind === 'control' && q.build);
+    const foot = (n) => n.y + n.h;
+    for (const p of btns) {
+      const line = btns.filter((q) => Math.abs(foot(q.live) - foot(p.live)) <= 6);
+      if (line[0] !== p || new Set(line.map((q) => Math.round(q.live.x / 40))).size < 2) continue;
+      const bs = line.map((q) => foot(q.build));
+      if (Math.max(...bs) - Math.min(...bs) > 6) add(l.i, p.live.text, 'button-line', `${line.length} buttons on one line`, `bottoms ${Math.min(...bs)}–${Math.max(...bs)}px`, 'the source lines these buttons up at the foot of their cards: render each card a flex column with its actions at margin-top: auto');
+    }
     if (liveBody && buildBody) {
       for (const p of pairs.filter((q) => q.section === l.i && q.live.kind === 'text' && q.build)) {
         const lf = num(p.live.fontSize); const bf = num(p.build.fontSize);

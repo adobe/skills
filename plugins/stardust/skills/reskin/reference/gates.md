@@ -645,6 +645,7 @@ finding |`). Exit 0 only when every page passes; 2 on any FAIL or NOT-RUN.
 | `columns` | ≥ 900px: fewer across than the source; < 900px: more (n/a for a source accordion); blocks ≥ 16px apart are columns | map `tiles`, `grid-2`, `cards` or `split`; stack at 360 |
 | `height`, `page-height`, `header-height` | band content height (padding out) outside 0.5–2× and whole band outside 0.8–1.25×, page outside 0.6–1.6×, header > 1.5× | stacked vs side-by-side, image size; the first band with a height finding |
 | `missing-image`, `image-size`, `image-icon`, `image-side` | an image is dropped (a background with no URL is none), resized past 0.25–4× area, shrunk to an icon, or moved sides | media vs icon, split side |
+| `button-line` | source buttons in 2+ columns share a bottom edge (±6px); the render's don't | the band's card hint `ctaFloor`: each card a flex column, actions at `margin-top: auto` |
 | `emphasis` | source text ≥ 1.6× body renders < 1.3× | display heading or `emphasis-large` |
 | `tone` | a band flips dark ↔ light | drop the mapping `tone` (the capture's applies) or set it |
 | `text-on-image` | text over an image below WCAG contrast | scrim, panel or move the text |

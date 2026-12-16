@@ -144,7 +144,8 @@ export function checkUnits(schema, instances, join = null) {
  * Runs IN the page on one section (a selector): `photos` counts its <img> plus every rendered element at least
  * 100×100 px that paints a url() background (a band photo drawn in CSS is still a photo); `rows` are its units
  * grouped by top edge: a unit is the outermost element holding exactly one h2–h6 (itself or inside) whose
- * grid or flex parent has another such child. Each row is { n, h } with h the row's tallest unit, in px.
+ * grid or flex parent has another such child. Each row is { n, h } with h the row's tallest unit, in px, and
+ * floor: true when every unit has a link or button and their last ones share a bottom edge (±6px).
  */
 export function measureSection(sel) {
   const root = document.querySelector(sel);
@@ -160,19 +161,22 @@ export function measureSection(sel) {
     && ['grid', 'flex', 'inline-grid', 'inline-flex'].includes(getComputedStyle(el.parentElement).display)
     && [...el.parentElement.children].some((k) => k !== el && heads(k) === 1 && shown(k));
   const units = [...root.querySelectorAll('*')].filter(isUnit).filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)));
+  const btn = (el) => { const b = [...el.querySelectorAll('a[href],button')].filter(shown).pop(); return b ? b.getBoundingClientRect().bottom : null; };
   const rows = [];
-  units.map((el) => el.getBoundingClientRect()).sort((a, b) => a.top - b.top || a.left - b.left).forEach((r) => {
+  units.map((el) => ({ r: el.getBoundingClientRect(), b: btn(el) })).sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left).forEach(({ r, b }) => {
     const row = rows[rows.length - 1];
-    if (row && Math.abs(r.top - row.top) <= 8) { row.n += 1; row.h = Math.max(row.h, Math.round(r.height)); } else rows.push({ top: r.top, n: 1, h: Math.round(r.height) });
+    if (row && Math.abs(r.top - row.top) <= 8) { row.n += 1; row.h = Math.max(row.h, Math.round(r.height)); row.bs.push(b); } else rows.push({ top: r.top, n: 1, h: Math.round(r.height), bs: [b] });
   });
-  return { photos, rows: rows.map(({ n, h }) => ({ n, h })) };
+  const floor = (bs) => bs.length >= 2 && bs.every((b) => b !== null) && Math.max(...bs) - Math.min(...bs) <= 6;
+  return { photos, rows: rows.map(({ n, h, bs }) => (floor(bs) ? { n, h, floor: true } : { n, h })) };
 }
 /* eslint-enable no-undef */
 
 /**
  * Per slot, pure: each schema section with a slot and `photos` (section-schema's measureSection) is held to the
  * page's main [data-slot] section measured the same way. Fewer photos fails. Where the schema has a row of 2 or
- * more units, the page's units per row must match row for row, and each row's height within 10% of the schema's.
+ * more units, the page's units per row must match row for row, and each row's height within 10% of the schema's;
+ * a schema row with floor (its cards' buttons share a line) fails when the page's row doesn't.
  * `measured` maps slot → measureSection's result (null when the page has no such slot).
  */
 export function checkSections(schema, measured) {
@@ -189,6 +193,7 @@ export function checkSections(schema, measured) {
       const got = m.rows[i].h;
       const okH = Math.abs(got - r.h) <= r.h * 0.1;
       out.push({ kind: okH ? 'ok' : 'fail', text: `card height: "${s.slot}" row ${i + 1} is ${got}px — the page's is ${r.h}px (within 10%)` });
+      if (r.floor) out.push({ kind: m.rows[i].floor ? 'ok' : 'fail', text: `buttons: "${s.slot}" row ${i + 1} ${m.rows[i].floor ? 'lines' : "doesn't line"} its cards' buttons up — the page sets them at the foot of each card${m.rows[i].floor ? '' : ' (cards block: each card a flex column, its actions margin-top: auto)'}` });
     });
   });
   return out;

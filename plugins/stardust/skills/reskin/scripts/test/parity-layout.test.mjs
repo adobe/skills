@@ -262,5 +262,16 @@ await check('layout: a clean render passes with no findings', () => {
   assert.equal(r.pass, true); assert.deepEqual(r.findings, []);
 });
 
+await check('button-line: buttons the source lines up across cards must line up in the render; a source that staggers them holds nothing', () => {
+  const btn = (x, y) => txt(1, { kind: 'control', tag: 'a', role: 'link', text: `More ${x}`, x, y, w: 120, h: 44 });
+  const band = { rows: [row(sec(1), sec(1))] };
+  const lined = [0, 460, 920].map((x) => btn(x, 1300));
+  const loose = lineBuild(lined, [1300, 1220, 1300]);
+  assert.equal(only(judgeLayout(cmpOf({ ...band, pairs: loose })), 'button-line').length, 1);
+  assert.deepEqual(only(judgeLayout(cmpOf({ ...band, pairs: lineBuild(lined, [1302, 1300, 1301]) })), 'button-line'), []);
+  const staggered = [0, 460, 920].map((x, i) => btn(x, [1300, 1220, 1300][i]));
+  assert.deepEqual(only(judgeLayout(cmpOf({ ...band, pairs: lineBuild(staggered, [1300, 1220, 1300]) })), 'button-line'), []);
+  function lineBuild(ls, ys) { return ls.map((l, i) => pair(l, { ...l, y: ys[i] })); }
+});
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');

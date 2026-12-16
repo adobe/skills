@@ -448,7 +448,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
   const aid = (n) => (n?.anchor ? ` id="${esc(n.anchor)}"` : '');
   const liHtml = (items, cls = 'list') => `<ul class="${cls}">${items.map((li) => `<li${aid(li)}>${li.children ? inlineHtml(li.children) : marked(li, esc(li.text))}</li>`).join('')}</ul>`;
   // A run of in-page anchor links (each item only a #id link) is the page's section nav.
-  let pageNav = false; let backTop = false; let smallPrint = false; let emphasis = false; let ctaRow = false; let mediaRow = false; let splitLink = false; let iconLinks = false; let mediaGrid = false; let reveal = false;
+  let pageNav = false; let backTop = false; let smallPrint = false; let emphasis = false; let ctaRow = false; let mediaRow = false; let splitLink = false; let iconLinks = false; let mediaGrid = false; let reveal = false; let ctaFloor = false;
   const anchorOnly = (li) => li.children?.length === 1 && li.children[0].kind === 'cta' && /^#./.test(li.children[0].href || '');
   // A "#top" link (bare, or the only content of its paragraph) is back to top.
   const topLink = (n) => (n.kind === 'cta' && n.href === '#top' ? n : n.kind === 'paragraph' && n.children?.length === 1 && n.children[0].kind === 'cta' && n.children[0].href === '#top' ? n.children[0] : null);
@@ -1023,9 +1023,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
   // tiles: each capture tile at its source width share, in its source row; a backdrop image is the tile's cover.
   function tilesHtml(ordered, tiles, ctx, { spans = tileSpans(tiles), sm = null } = {}) {
     if (sm) tilesKeep = true;
+    const floor = !!slotHint?.ctaFloor; if (floor) ctaFloor = true;
     return [
       streamHtml(ordered.slice(0, tiles[0].range[0]), ctx),
-      `<div class="tiles${sm ? ' tiles-keep' : ''}"${sm ? ` style="--tile-span-sm: ${sm}"` : ''}>${tiles.map((t, k) => coverCard(ordered.slice(...t.range), true, ctx, 'tile', [`--tile-span: ${spans[k]}`])).join('')}</div>`,
+      `<div class="tiles${sm ? ' tiles-keep' : ''}${floor ? ' cta-floor' : ''}"${sm ? ` style="--tile-span-sm: ${sm}"` : ''}>${tiles.map((t, k) => coverCard(ordered.slice(...t.range), true, ctx, 'tile', [`--tile-span: ${spans[k]}`])).join('')}</div>`,
       streamHtml(ordered.slice(tiles.at(-1).range[1]), ctx),
     ].filter(Boolean).join('\n        ');
   }
@@ -1053,6 +1054,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     const unwrap = (it) => (it.length === 1 && isLiCard(it[0]) && !it[0].anchor && !acc?.items?.length ? it[0].children : it);
     const card = (it, k) => coverCard(unwrap(it), over, ctx, 'card', [], accBody(rep.bounds[k]));
     // An intro the source sets in the first of equal columns, each card in the next cell after it (wrapping to more rows), leads the grid.
+    // Buttons the source lines up at the foot of a row of cards (hints ctaFloor) sit at the foot of each card.
+    const floor = hint.ctaFloor ? ' cta-floor' : ''; if (floor) ctaFloor = true;
     const per = hint.spans?.length;
     const at = hint.place?.length && rep.start > 0 && per >= 2 && rep.count + 1 >= per && new Set(hint.spans).size === 1 ? matchPlace(ordered, hint.place) : null;
     const lead = at && ordered.slice(0, rep.start).every((_, j) => !at[j] || at[j].col === 0)
@@ -1060,13 +1063,13 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
         && at.slice(rep.bounds[k], rep.bounds[k + 1]).every((p) => !p || p.col === (k + 1) % per));
     if (lead) {
       return [
-        `<div class="cards" style="--cards-columns: ${per}${hint.gap ? `; --src-gap: ${hint.gap}px` : ''}"><div class="cards-lead">${streamHtml(ordered.slice(0, rep.start), ctx)}</div>${items.map(card).join('')}</div>`,
+        `<div class="cards${floor}" style="--cards-columns: ${per}${hint.gap ? `; --src-gap: ${hint.gap}px` : ''}"><div class="cards-lead">${streamHtml(ordered.slice(0, rep.start), ctx)}</div>${items.map(card).join('')}</div>`,
         streamHtml(ordered.slice(end), ctx),
       ].filter(Boolean).join('\n        ');
     }
     return [
       streamHtml(ordered.slice(0, rep.start), ctx),
-      `<div class="cards" style="--cards-columns: ${cols}${hint.gap ? `; --src-gap: ${hint.gap}px` : ''}">${items.map(card).join('')}</div>`,
+      `<div class="cards${floor}" style="--cards-columns: ${cols}${hint.gap ? `; --src-gap: ${hint.gap}px` : ''}">${items.map(card).join('')}</div>`,
       streamHtml(ordered.slice(end), ctx),
     ].filter(Boolean).join('\n        ');
   }
@@ -1812,7 +1815,9 @@ ${srcPadded ? `  .site-main section.src-pad { padding-top: min(var(--src-pt), 2 
   .site-main :is(h1, h2, h3, h4, h5, h6).heading.src-size { font-size: calc(${v('--type-body-font-size', '16px')} * var(--src-fs)); }
   .site-main .emphasis-large.src-size { font-size: calc(${v('--type-body-font-size', '16px')} * var(--src-fs)); }` : ''}
   .site-main .card { background: ${r('--card-bg', v('--palette-light-band-bg', 'transparent'))}; border-radius: ${r('--card-radius', v('--radii-card', '0'))}; box-shadow: ${v('--shadows-card', 'none')}; padding: ${r('--card-padding', '40px')}; }${rootNames.has('--card-title-color') ? '\n  .site-main .card :is(h2, h3, h4, .heading) { color: var(--card-title-color); }' : ''}
-  .site-main .card > :last-child { margin-bottom: 0; }
+  .site-main .card > :last-child { margin-bottom: 0; }${ctaFloor ? `
+  .site-main .cta-floor > :is(.card, .tile) { display: flex; flex-direction: column; }
+  .site-main .cta-floor > :is(.card, .tile) > .actions:last-child { margin-top: auto; padding-top: 24px; }` : ''}
   .site-main .card .media { margin: 0 0 16px; }
   .site-main .card .media img { display: block; width: 100%; max-height: none; }
   .site-main .card:has(> .media:first-child) { overflow: hidden; }${cardBleed ? `

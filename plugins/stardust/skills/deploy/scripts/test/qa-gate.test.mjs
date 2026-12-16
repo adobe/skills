@@ -199,6 +199,16 @@ test('card height: a row more than 10% taller or shorter than the page fails; wi
   assert.deepEqual(lines(near, 'fail'), []);
 });
 
+test('buttons: a row whose cards line their buttons up on the page fails when the published cards don\'t; a page row that doesn\'t line them up holds nothing', () => {
+  const fl = { sections: [{ section: 'm', slot: 's05', photos: 4, rows: [{ n: 4, h: 600, floor: true }] }] };
+  const loose = lines(checkSections(fl, { s05: { photos: 4, rows: [{ n: 4, h: 600 }] } }), 'fail');
+  assert.equal(loose.length, 1);
+  assert.match(loose[0], /^buttons: "s05" row 1 doesn't line its cards' buttons up — the page sets them at the foot of each card/);
+  assert.deepEqual(lines(checkSections(fl, { s05: { photos: 4, rows: [{ n: 4, h: 600, floor: true }] } }), 'fail'), []);
+  const free = { sections: [{ section: 'm', slot: 's05', photos: 4, rows: [{ n: 4, h: 600 }] }] };
+  assert.deepEqual(lines(checkSections(free, { s05: { photos: 4, rows: [{ n: 4, h: 600 }] } }), 'fail'), []);
+});
+
 test('a single-column section is not held to rows; a slot missing from the page is a warning; an older schema is skipped', () => {
   const one = { sections: [{ section: 'm', slot: 's02', photos: 0, rows: [{ n: 1, h: 90 }, { n: 1, h: 90 }] }] };
   assert.deepEqual(checkSections(one, { s02: { photos: 0, rows: [] } }).filter((f) => f.kind !== 'ok'), []);
@@ -224,5 +234,18 @@ test('measureSection counts background photos and groups units into rows', { ski
     const m = await page.evaluate(measureSection, '#s');
     assert.equal(m.photos, 2);
     assert.deepEqual(m.rows, [{ n: 3, h: 400 }, { n: 2, h: 380 }]);
+  } finally { await browser.close(); }
+});
+
+test('measureSection marks a row floor when every card\'s last button shares a bottom edge', { skip: !PW && 'playwright not importable here' }, async () => {
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const card = (lines, flex) => `<div style="${flex ? 'display:flex;flex-direction:column;' : ''}"><h3>t</h3><p style="height:${lines * 20}px">x</p><p style="${flex ? 'margin-top:auto' : ''}"><a href="#">More</a></p></div>`;
+    const row = (flex) => `<div style="display:grid;grid-template-columns:1fr 1fr 1fr">${card(3, flex)}${card(6, flex)}${card(4, flex)}</div>`;
+    await page.setContent(`<section id="a">${row(true)}</section><section id="b">${row(false)}</section>`);
+    assert.equal((await page.evaluate(measureSection, '#a')).rows[0].floor, true);
+    assert.equal((await page.evaluate(measureSection, '#b')).rows[0].floor, undefined);
   } finally { await browser.close(); }
 });

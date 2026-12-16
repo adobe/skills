@@ -278,6 +278,17 @@ check('findRepeat: intro, repeating items and tail; a shifted run loses the cove
   const ac = findRepeat([...sub(3), ...sub(3), ...sub(2)]);
   assert.deepEqual({ start: ac.start, count: ac.count, bounds: ac.bounds }, { start: 0, count: 3, bounds: [0, 7, 14, 20] });
 });
+check('cards layout: a source that lines its cards\' buttons up (hints ctaFloor) sets them at the foot of each card; without it they follow the text', () => {
+  const ordered = [];
+  for (const n of ['Ann', 'Bo', 'Cy']) ordered.push({ kind: 'heading', level: 'h3', text: n }, { kind: 'paragraph', text: `${n} bio` }, { kind: 'cta', text: `More ${n}`, absHref: `https://example.test/${n}`, buttonLike: true });
+  const m2 = { metadata: {}, sections: [{ slot: 's01', ordered }] };
+  const map = { pages: { t: { slots: { s01: { layout: 'cards' } } } } };
+  const html = render({ ...base, slug: 't', model: m2, mapping: map, hints: { s01: { ctaFloor: true } } }).html;
+  assert.match(html, /<div class="cards cta-floor" style="--cards-columns: 3">/);
+  assert.match(html, /\.site-main \.cta-floor > :is\(\.card, \.tile\) \{ display: flex; flex-direction: column; \}\s*\.site-main \.cta-floor > :is\(\.card, \.tile\) > \.actions:last-child \{ margin-top: auto; padding-top: 24px; \}/);
+  const loose = render({ ...base, slug: 't', model: m2, mapping: map }).html;
+  assert.doesNotMatch(loose, /cta-floor/);
+});
 check('cards layout: items wrapped in .card inside .cards with columns; intro and tail outside; no repeat warns', () => {
   const p = { kind: 'paragraph', text: 'Bio' };
   const ordered = [{ kind: 'heading', level: 'h2', text: 'Team' }];

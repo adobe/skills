@@ -274,6 +274,18 @@ await check('slotHints: ctaRow when the source sets two or more buttons side by 
   assert.equal(h.s02.ctaRow, false);
 });
 
+await check('slotHints: ctaFloor when the source lines up the buttons of cards in a row whose text runs to different lengths', () => {
+  const model = { sections: [slot('s01', 'Floored card'), slot('s02', 'Loose card')] };
+  const ctl = (section, text, x, y) => ({ ...t(section, { text, x, y: section * 1000 + y, w: 246, h: 48 }), kind: 'control', tag: 'a' });
+  const card = (section, k, textH, ctaY) => [t(section, { text: k ? `Card ${k}` : (section ? 'Loose card' : 'Floored card'), tag: 'h3', x: 100 + 320 * k, w: 290, h: 44 }),
+    t(section, { text: `Body ${k}`, x: 100 + 320 * k, y: section * 1000 + 64, w: 290, h: textH }), ctl(section, `Learn more ${k}`, 100 + 320 * k, ctaY)];
+  const nodes = [...card(0, 0, 160, 240), ...card(0, 1, 100, 240), ...card(0, 2, 160, 237),
+    ...card(1, 0, 160, 240), ...card(1, 1, 100, 180), ...card(1, 2, 160, 240)];
+  const h = slotHints(model, { 1440: spec([band(0, 'Floored card'), band(1, 'Loose card')], nodes) });
+  assert.equal(h.s01.ctaFloor, true);
+  assert.equal(h.s02.ctaFloor, false);
+});
+
 await check('slotHints: place puts each source node in its 1440 column, full width as -1; gap is the narrowest gutter; one column gives no place', () => {
   const model = { sections: [slot('s01', 'Intro'), slot('s02', 'Solo')] };
   const nodes = [t(0, { text: 'Intro heading across', x: 100, w: 1240 }), t(0, { text: 'Jump to section:', x: 100, y: 100, w: 290 }),

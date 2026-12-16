@@ -127,6 +127,21 @@ function rowsOf(nodes, width) {
   return { shapes, place };
 }
 
+/** Whether the source lines up its cards' buttons at the foot of a row (ctaFloor): in a region of columns, the buttons
+ * grouped by their bottom edge (within 6px) each make a group of two or more columns. One out of line, and it doesn't. */
+function ctaFloorOf(rows) {
+  const byR = new Map();
+  for (const p of rows?.place || []) if (p.c && p.r >= 0 && p.col >= 0) (byR.get(p.r) || byR.set(p.r, []).get(p.r)).push(p);
+  return [...byR.values()].some((cs) => {
+    const groups = [];
+    for (const p of cs.sort((a, b) => a.b - b.b)) {
+      const g = groups.at(-1);
+      if (g && p.b - g.at(-1).b <= 6) g.push(p); else groups.push([p]);
+    }
+    return groups.every((g) => new Set(g.map((p) => p.col)).size >= 2);
+  });
+}
+
 /** Images the source sets beside their text: { [assetKey]: { side, share, gap, texts } }. A text or link is beside an image
  * when its middle falls in the image's height and it starts within besideGap of the image's edge (or shares a left edge
  * with one that does, on the image's left); side is the image's. Icons aside. Null when none. */
@@ -154,7 +169,7 @@ function besideOf(ns) {
 /** { [slot]: Hint } — see the reskin layout-parity spec § Section 1. specs = { 1440: spec|null, 360: spec|null }. */
 export function slotHints(model, specs) {
   const hints = {}; const textSize = new Map(); const marked = new Map(); const smallText = new Map(); const headLevels = new Map(); const besideSm = new Map(); const shown = new Map(); const counts = new Map();
-  const get = (slot) => (hints[slot] ||= { cols: {}, spans: null, gap: null, place: null, tone: null, bgMedia: false, minH: null, display: [], media: [], size: null, ctaRow: false, rows: null, bgSrc: null, bgTop: null, measure: null, inset: null, beside: null, imgRow: null, reveal: null, wide: null, stripSm: null });
+  const get = (slot) => (hints[slot] ||= { cols: {}, spans: null, gap: null, place: null, tone: null, bgMedia: false, minH: null, display: [], media: [], size: null, ctaRow: false, ctaFloor: false, rows: null, bgSrc: null, bgTop: null, measure: null, inset: null, beside: null, imgRow: null, reveal: null, wide: null, stripSm: null });
   for (const [wKey, spec] of Object.entries(specs || {})) {
     if (!spec) continue;
     const width = Number(wKey);
@@ -177,6 +192,7 @@ export function slotHints(model, specs) {
         h.spans = spansOf(row);
         h.place = placeOf(ns, row);
         h.rows = rowsOf(ns, width);
+        h.ctaFloor = ctaFloorOf(h.rows);
         h.gap = row.length >= 2 ? Math.round(Math.min(...row.slice(1).map(([a], j) => a - row[j][1]))) : null;
         h.beside = besideOf(ns);
         const L = luminance(b.background);
