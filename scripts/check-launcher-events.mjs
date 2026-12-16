@@ -97,20 +97,22 @@ export function checkLauncherDoc(text, file) {
         findings.push({ file, line: i + 1, rule: 'stale-constant', detail: 'value ' + valueText + ' is ' + expected + ', not ' + name });
       }
     }
-    // "NODE_MODIFIED" must never appear as a constant: allowed only when the line
-    // explicitly says it does not exist / is not a constant.
     if (/runModes.{0,20}String\[\]/.test(line)) {
       findings.push({ file, line: i + 1, rule: 'runmodes-type', detail: 'runModes is a single String, not String[]' });
     }
     if (/runModes="\[/.test(line)) {
       findings.push({ file, line: i + 1, rule: 'runmodes-format', detail: 'runModes uses one bare run-mode value, for example author or publish' });
     }
+    // "NODE_MODIFIED" must never appear as a constant: allowed only when the line
+    // explicitly says it does not exist / is not a constant.
     if (/\bNODE_MODIFIED\b/.test(line) && !/no [` ]|not a|doesn.t exist|does not exist/i.test(line)) {
       findings.push({ file, line: i + 1, rule: 'node-modified', detail: 'NODE_MODIFIED is not a JCR Event constant' });
     }
   }
   // The marker sits directly above the template; prose between the marker and the
   // template breaks the association, so the nearest marker is the template's own.
+  // The match assumes a self-closing <jcr:root ... /> template, the form every
+  // launcher template in the docs uses; a root with child nodes would need rework.
   const MARKER_RE = /<!--[ \t]*launcher-event:[ \t]*expect[ \t]+([0-9]+)(?:[ \t]*\(([A-Z_]+)\))?[ \t]*-->[ \t\r\n]*$/;
   for (const match of text.matchAll(/<jcr:root\b[\s\S]*?\/>/g)) {
     const template = match[0];
