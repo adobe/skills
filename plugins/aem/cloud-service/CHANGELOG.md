@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.5](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.4...plugin/aem-cloud-service/v1.6.5) (2026-12-16)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** start test workflows at /var/workflow/instances everywhere ([#996](https://github.com/adobe/skills/issues/996)) ([40e7969](https://github.com/adobe/skills/commit/40e79693a1c5ecce4d83fb71f2e3baeb21556236)), closes [#494](https://github.com/adobe/skills/issues/494)
+
 ## [1.6.4](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.3...plugin/aem-cloud-service/v1.6.4) (2026-12-16)
 
 ## [1.6.3](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.2...plugin/aem-cloud-service/v1.6.3) (2026-12-16)
