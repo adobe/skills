@@ -199,3 +199,31 @@ test('skips a jcr:root template without an eventType', () => {
   const xml = '<jcr:root jcr:primaryType="cq:WorkflowLauncher" enabled="{Boolean}false"/>';
   assert.deepEqual(checkLauncherDoc(xml, 'guardrails.md'), []);
 });
+
+test('flags a delete snippet whose eventType is not a launcher trigger value', () => {
+  const xml = 'eventType="{Long}17"    <!-- NODE_REMOVED only -->';
+  const findings = checkLauncherDoc(xml, 'patterns.md');
+  assert.ok(findings.some((f) => f.rule === 'launcher-event-type' && f.detail.includes('17')), 'expected launcher-event-type finding');
+});
+
+test('accepts the three launcher trigger values in attribute form', () => {
+  const xml = [
+    'eventType="{Long}1"    <!-- NODE_ADDED only -->',
+    'eventType="{Long}2"    <!-- NODE_REMOVED only -->',
+    'eventType="{Long}16"   <!-- PROPERTY_CHANGED only (edits) -->',
+  ].join('\n');
+  assert.deepEqual(checkLauncherDoc(xml, 'patterns.md'), []);
+});
+
+test('flags a launcher template whose eventType is 4 even when its marker agrees', () => {
+  const xml = [
+    '<!-- launcher-event: expect 4 (PROPERTY_ADDED) -->',
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}4"',
+    '    description="Notify the editors when a page is created"/>',
+  ].join('\n');
+  const findings = checkLauncherDoc(xml, 'launcher.md');
+  assert.ok(findings.some((f) => f.rule === 'launcher-event-type' && f.detail.includes('4')), 'expected launcher-event-type finding');
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-marker' && f.detail.includes('4')), 'expected launcher-template-marker finding for the marker value');
+});

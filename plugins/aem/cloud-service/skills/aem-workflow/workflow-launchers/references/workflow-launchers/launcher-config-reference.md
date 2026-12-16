@@ -102,7 +102,7 @@ Internal — do not set in custom launchers.
 
 ## Complete `.content.xml` Templates
 
-The `<!-- launcher-event: ... -->` markers above are a check of this repository: `scripts/check-launcher-events.mjs` fails CI when a marker disagrees with the template's `eventType`, so keep them in sync when you edit a template. AEM ignores XML comments — do not copy the markers into the `.content.xml` of a launcher you write.
+The `<!-- launcher-event: ... -->` markers below are a check of this repository: `scripts/check-launcher-events.mjs` fails CI when a marker disagrees with the template's `eventType`, so keep them in sync when you edit a template. Do not copy the markers into the `.content.xml` of a launcher you write.
 
 ### Template 1: DAM Asset Upload
 

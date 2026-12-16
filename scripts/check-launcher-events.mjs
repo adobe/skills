@@ -14,6 +14,10 @@
 //   runmodes-format runModes written as a bracketed array, e.g. runModes="[author]"
 //   launcher-template-marker  an event-triggering launcher template lacks a well-formed event marker
 //   launcher-template-event   a launcher template's eventType disagrees with its event marker
+//   launcher-event-type       a launcher's eventType attribute or marker is outside the values a launcher fires on
+//
+// A cq:WorkflowLauncher fires only on NODE_ADDED (1), NODE_REMOVED (2) or
+// PROPERTY_CHANGED (16); any other value or marker fails launcher-event-type.
 //
 // An event-triggering launcher template (<jcr:root> with an eventType) pins its event
 // with an explicit marker directly above the template, so the check never guesses the
@@ -48,6 +52,8 @@ export const JCR_EVENTS = {
   PERSIST: 64,
 };
 const BY_VALUE = new Map(Object.entries(JCR_EVENTS).map(([name, value]) => [value, name]));
+// The only JCR observation events a cq:WorkflowLauncher fires on.
+const LAUNCHER_EVENT_TYPES = new Set([JCR_EVENTS.NODE_ADDED, JCR_EVENTS.NODE_REMOVED, JCR_EVENTS.PROPERTY_CHANGED]);
 
 function walk(dir, found = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -109,6 +115,13 @@ export function checkLauncherDoc(text, file) {
       findings.push({ file, line: i + 1, rule: 'node-modified', detail: 'NODE_MODIFIED is not a JCR Event constant' });
     }
   }
+  // Every eventType attribute, in a full template or a bare snippet, must be one of
+  // the three values a launcher fires on.
+  for (const match of text.matchAll(/eventType\s*=\s*"\{Long\}([0-9]+)"/g)) {
+    if (LAUNCHER_EVENT_TYPES.has(Number(match[1]))) continue;
+    const line = text.slice(0, match.index || 0).split(/\r?\n/).length;
+    findings.push({ file, line, rule: 'launcher-event-type', detail: 'eventType ' + match[1] + ' is not a launcher trigger: a launcher fires only on 1 (NODE_ADDED), 2 (NODE_REMOVED) or 16 (PROPERTY_CHANGED)' });
+  }
   // The marker sits directly above the template; prose between the marker and the
   // template breaks the association, so the nearest marker is the template's own.
   // The match assumes a self-closing <jcr:root ... /> template, the form every
@@ -129,6 +142,10 @@ export function checkLauncherDoc(text, file) {
     const markerValue = Number(marker[1]);
     if (!BY_VALUE.has(markerValue)) {
       findings.push({ file, line: eventLine, rule: 'launcher-template-marker', detail: 'the marker expects event ' + markerValue + ', which is not a JCR observation event constant' });
+      continue;
+    }
+    if (!LAUNCHER_EVENT_TYPES.has(markerValue)) {
+      findings.push({ file, line: eventLine, rule: 'launcher-template-marker', detail: 'the marker expects event ' + markerValue + ' (' + BY_VALUE.get(markerValue) + '), but a launcher fires only on 1 (NODE_ADDED), 2 (NODE_REMOVED) or 16 (PROPERTY_CHANGED)' });
       continue;
     }
     if (!marker[2]) {
