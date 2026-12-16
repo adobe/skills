@@ -53,6 +53,10 @@ Start from `templates/`. `mapping.json` and `catalog.json`: reference/judgement.
 reference/implementation.md. `findings.json`: 6–10 plain-text `{ title, text, chapter, rank }` headlines. Recorded answers go in
 `judgement/answers.json`.
 
+Before a `new` verdict in `catalog.json`, search the Block Collection and the Block Party for an existing
+implementation — reference/judgement.md, *Search before `new`* — and record the sources checked and the closest
+candidate rejected, with the reason, in that block's `rationale`.
+
 ## Outputs
 
 `judgement/` and `knowledge/` in `stardust/spec/`, committed; reference/knowledge.md is the contract. Raw material,
