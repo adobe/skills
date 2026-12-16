@@ -73,7 +73,6 @@ The payload is the node that matches the launcher's `nodetype`. The `glob` is ma
 | `dam:AssetContent` | `<asset>/jcr:content` | `<asset>/jcr:content` |
 
 - A `dam:AssetContent` launcher doesn't fire on a `metadata` edit: the walk-up skips from `metadata` to the `dam:Asset`.
-- A component edit can also trigger a `cq:PageContent` launcher if it updates `cq:lastModified` on the page's `jcr:content`.
 
 ---
 

@@ -42,7 +42,6 @@ Workflow Instance created at /var/workflow/instances/
 | `eventType` | Long | One launcher trigger: `1` = Created, `16` = Modified, `2` = Removed |
 | `glob` | String | Java regex matched against the resolved payload node path, not necessarily the event path (e.g., `/content/dam(/.*)?`) |
 | `nodetype` | String | JCR node type the launcher resolves the event to; see [Glob-to-Payload Mapping](references/workflow-launchers/condition-patterns.md#glob-to-payload-mapping) |
-| `conditions` | String[] | JCR property conditions |
 | `workflow` | String | Runtime path of the workflow model `/var/workflow/models/<id>` |
 | `enabled` | Boolean | Whether the launcher is active |
 | `description` | String | Human-readable description |
@@ -107,8 +106,6 @@ To disable or modify an OOTB launcher (e.g., `dam_update_asset_create`):
 Each launcher configuration accepts one event type. To react to creation and modification, create two launcher nodes: one with `eventType="{Long}1"` and one with `eventType="{Long}16"`. Use `eventType="{Long}2"` for removal.
 
 ## Where-Clause Conditions
-
-The `conditions` array lets you add JCR property conditions:
 
 ```xml
 conditions="[cq:type==publicationevent]"
