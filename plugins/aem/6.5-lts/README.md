@@ -60,7 +60,7 @@ Granite Workflow Engine lifecycle with JMX, Felix Console, and direct log access
 
 | Skill | Description | Try it |
 |-------|-------------|--------|
-| [tuning-oak-query-indexes](skills/tuning-oak-query-indexes/SKILL.md) | Diagnose and tune Oak query performance — slow queries, missing or ineffective indexes, Lucene vs Elasticsearch index definitions, query analyzer output | `Why is this query slow in my AEM 6.5 author?` |
+| [tuning-oak-query-indexes](skills/tuning-oak-query-indexes/SKILL.md) | Diagnose and tune Oak query performance with property and Lucene index definitions, plus query plans from `explain` or the AEM Query Performance tool | `Why is this query slow in my AEM 6.5 author?` |
 
 ### Replication
 
