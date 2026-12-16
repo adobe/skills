@@ -1,3 +1,10 @@
+## [1.0.4](https://github.com/adobe/skills/compare/cja-dimension-analysis-v1.0.3...cja-dimension-analysis-v1.0.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* **adobe-cja:** escape script JSON, keep the input file, no fixed /tmp paths ([#921](https://github.com/adobe/skills/issues/921)) ([b8671da](https://github.com/adobe/skills/commit/b8671daf2d6710f0131a7901bceb107857ccb98e)), closes [#871](https://github.com/adobe/skills/issues/871) [#869](https://github.com/adobe/skills/issues/869) [#871](https://github.com/adobe/skills/issues/871)
+
 ## [1.0.3](https://github.com/adobe/skills/compare/cja-dimension-analysis-v1.0.2...cja-dimension-analysis-v1.0.3) (2026-12-14)
 
 
