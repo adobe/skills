@@ -44,6 +44,11 @@ jobs:
       - name: Trigger queries name skills that exist
         run: node scripts/check-trigger-queries.mjs
 
+      # Workflow instances are served at /var/workflow/instances. A POST example on
+      # /api/workflow/instances silently writes stray JCR nodes and returns a 2xx.
+      - name: Workflow examples start instances at /var/workflow/instances
+        run: node scripts/check-workflow-endpoints.mjs
+
       # A skill that installs a package of this repository from git pins a commit. Pull
       # requests are squash-merged, so a commit of a branch is never on main: the pin must be
       # the commit of a release on the base branch, and a cache folder named after a commit
