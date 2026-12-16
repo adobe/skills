@@ -40,25 +40,22 @@
  *     --json                 machine-readable output
  *
  * Exit codes: 0 every sibling matches the archetype within tolerance, 2 variance
- * found (budget it), 1 error, 3 bot challenge (fail loud — never measured).
+ * found (budget it), 1 error, 3 bot challenge (fail loud — never measured), 8 the source changed (a live URL
+ * lands on another page, or answers 404 / 410: `sibling-variance: SOURCE CHANGED: <url> now <final URL | HTTP n>`).
  * Every URL is one live navigation: probe a template's siblings in ONE run and
  * keep the JSON as the fan-out brief's evidence.
  */
 
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len, no-plusplus, no-continue */
-import { chromium } from 'playwright';
 import { existsSync } from 'fs';
-import { dirname, resolve as resolvePath } from 'path';
-import { fileURLToPath, pathToFileURL } from 'url';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const LIVE_SESSION = ['../../diff/scripts/live-session.mjs', '../diff/live-session.mjs']
-  .map((p) => resolvePath(HERE, p)).find((p) => existsSync(p));
-if (!LIVE_SESSION) {
-  console.error('sibling-variance error: live-session.mjs not found (looked in ../../diff/scripts/ and ../diff/). Copy the diff skill\'s scripts dir alongside this one (replica SKILL.md § Setup).');
+const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!BROWSER) {
+  console.error('sibling-variance: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { isLiveHttpUrl, launchStealthHeaded, newLiveContext, gotoLive, dismissOverlays, defaultWaitUntil } = await import(pathToFileURL(LIVE_SESSION).href);
+const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, defaultWaitUntil, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = await import(BROWSER.href);
 
 const HELP = `sibling-variance — diff template-defining computed values of live siblings against the archetype
 
@@ -74,7 +71,8 @@ Usage: node sibling-variance.mjs <archetypeURL> <siblingURL> [<siblingURL>…] [
   --json                machine-readable output
   --help                this text
 
-Exit codes: 0 no variance, 2 variance found, 1 error, 3 bot challenge.`;
+Exit codes: 0 no variance, 2 variance found, 1 error, 3 bot challenge, 8 the source changed (a live URL lands on
+another page, or answers 404 / 410).`;
 
 function parseArgs(argv) {
   const rest = argv.slice(2);
@@ -220,9 +218,9 @@ function compare(arch, sib, tol) {
 // ---------------------------------------------------------------------- main
 
 async function probeUrl(browser, url, opts) {
-  const ctx = await newLiveContext(browser, { locale: opts.locale, viewport: { width: opts.width, height: 900 } });
+  const ctx = await newLiveContext(browser, { locale: opts.locale, viewport: { width: opts.width, height: 900 }, stateUrl: url });
   const page = await ctx.newPage();
-  await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), settleMs: isLiveHttpUrl(url) ? 2500 : 1200, solveWindow: opts.headed });
+  await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), settleMs: isLiveHttpUrl(url) ? 2500 : 1200, solveWindow: opts.headed, expectUrl: isLiveHttpUrl(url) ? url : null });
   await dismissOverlays(page, { extra: [...(opts.consent ? [opts.consent] : []), ...opts.dismiss], lateWindowMs: isLiveHttpUrl(url) ? 6000 : 0 });
   await page.evaluate(async () => {
     const h = document.documentElement.scrollHeight;
@@ -238,7 +236,7 @@ async function probeUrl(browser, url, opts) {
 
 async function main() {
   const { archetype, siblings, opts } = parseArgs(process.argv);
-  const browser = opts.headed ? await launchStealthHeaded(chromium) : await chromium.launch();
+  const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'plain' });
   let varying = 0;
   try {
     const A = await probeUrl(browser, archetype, opts);
@@ -266,4 +264,8 @@ async function main() {
   process.exit(varying ? 2 : 0);
 }
 
-main().catch((e) => { console.error(`sibling-variance error: ${e.message}`); process.exit(e.name === 'BotChallengeError' ? 3 : 1); });
+main().catch((e) => {
+  console.error(`sibling-variance error: ${e.message}`);
+  if (isSourceChange(e)) console.error(`sibling-variance: ${sourceChangedLine(e)}`);
+  process.exit(e.name === 'BotChallengeError' ? 3 : isSourceChange(e) ? SOURCE_CHANGED_EXIT : 1);
+});

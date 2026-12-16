@@ -1,0 +1,89 @@
+{
+  "_provenance": {
+    "writtenBy": "stardust:rollout/inventory",
+    "writtenAt": "2026-01-01T00:00:00.000Z",
+    "readArtifacts": [
+      "stardust/migrated"
+    ],
+    "stardustVersion": "<plugin-version>"
+  },
+  "generatedAt": "2026-01-01T00:00:00.000Z",
+  "pages": [
+    {
+      "slug": "docs",
+      "path": "/docs",
+      "title": "Documentation",
+      "templateId": "docs",
+      "source": {
+        "migratedHtml": "stardust/migrated/docs/index.html",
+        "metaJson": "stardust/migrated/docs/_meta.json",
+        "sourceHash": "sha256:af419e5595228cfba0be4b8b6b0a13b5fc4ae2a4406cfcabd83473117383f0e2",
+        "sourceUrl": "/docs/"
+      },
+      "blocks": [
+        "cards"
+      ],
+      "widgets": [
+        {
+          "id": "site-search",
+          "href": "/widgets/search/site-search.html?q=docs"
+        }
+      ],
+      "delivery": {
+        "status": "pending",
+        "deployedUrl": null,
+        "deployedAt": null,
+        "verifiedAt": null,
+        "error": null
+      }
+    },
+    {
+      "slug": "docs-getting-started",
+      "path": "/docs/getting-started",
+      "title": "Getting started",
+      "templateId": "docs",
+      "source": {
+        "migratedHtml": "stardust/migrated/docs/getting-started.html",
+        "metaJson": "stardust/migrated/docs/getting-started._meta.json",
+        "sourceHash": "sha256:7b60f1553efb9770c20c65f90f1cf402eadeaf718be601c6944563ca1249997f",
+        "sourceUrl": "/docs/getting-started.html"
+      },
+      "blocks": [
+        "cards"
+      ],
+      "widgets": [],
+      "delivery": {
+        "status": "pending",
+        "deployedUrl": null,
+        "deployedAt": null,
+        "verifiedAt": null,
+        "error": null
+      }
+    },
+    {
+      "slug": "home",
+      "path": "/",
+      "title": "Home",
+      "templateId": "home",
+      "source": {
+        "migratedHtml": "stardust/migrated/index.html",
+        "metaJson": "stardust/migrated/_meta.json",
+        "sourceHash": "sha256:2b85a0bb4fcd46e8c49836faac62c6c63f3967f09e7c32879bc40bfec5bc5043",
+        "sourceUrl": "/"
+      },
+      "blocks": [
+        "hero",
+        "cards",
+        "nav"
+      ],
+      "widgets": [],
+      "delivery": {
+        "status": "pending",
+        "deployedUrl": null,
+        "deployedAt": null,
+        "verifiedAt": null,
+        "error": null
+      }
+    }
+  ]
+}

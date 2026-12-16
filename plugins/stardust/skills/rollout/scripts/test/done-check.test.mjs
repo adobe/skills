@@ -2,7 +2,7 @@
 // skills/rollout/scripts/test/done-check.test.mjs — the completion verdict of done-check.mjs: each gap fires
 // on its own condition and only then (unfinished rows, failed rows and failed gate rows, delivered rows the
 // live host does not serve, open P1 findings the optimize gate would count, a rollout whose last I-dashboard
-// line is not an `end`); a clean run is complete; the live probe keeps input order and treats non-200 and
+// line is not an `end`, delivered pages without a published DA library, source URL forms the live host 404s); a clean run is complete; the live probe keeps input order and treats non-200 and
 // network errors as not live; a migration project's header must be proven (header_parity: contract, comparison,
 // profile by flow, widths, live host, undecided errors); the CLI exits 0 / 1 / 2 and --offline says the probe was skipped. Offline: the
 // probe runs against a stub fetch. --help writes nothing.
@@ -13,8 +13,8 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { doneGaps, deliveredPaths, headerGap, openP1, probeLive, rolloutEnded } from '../done-check.mjs';
-import { SOURCE_PARITY_PREFIX, publicUrl } from '../lib.mjs';
+import { doneGaps, deliveredPaths, siteIndexGap, headerGap, openP1, probeLive, probeSourceForms, readGateTables, readWideTables, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
+import { SOURCE_PARITY_PREFIX, libraryGap, publicUrl } from '../lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'done-check.mjs');
@@ -83,11 +83,49 @@ check('the rollout is ended only when its LAST I-dashboard line is an end', () =
   assert.equal(rolloutEnded([{ skill: 'stardust:replica', phase: 'I-dashboard', event: 'end' }]), false);
   assert.ok(doneGaps({ pages: CLEAN_PAGES, ledgerLines: [], notLive: [] }).gaps.includes('rollout_incomplete'));
 });
+check('--track: an earlier pass\'s I-dashboard end never completes this pass; only its own track\'s last line counts', () => {
+  const dash = (event, track) => ({ skill: 'stardust:rollout', phase: 'I-dashboard', event, ...(track ? { track } : {}) });
+  const opened = [dash('start'), dash('end'), { skill: 'stardust:replica', phase: 'extend', event: 'start', track: 'x1' }];
+  assert.equal(rolloutEnded(opened), true, 'untracked: the first pass\'s end');
+  assert.equal(rolloutEnded(opened, 'x1'), false, 'x1 has no I-dashboard line yet');
+  assert.ok(doneGaps({ pages: CLEAN_PAGES, ledgerLines: opened, notLive: [], track: 'x1' }).gaps.includes('rollout_incomplete'));
+  const done = [...opened, dash('start', 'x1'), dash('end', 'x1')];
+  assert.equal(rolloutEnded(done, 'x1'), true);
+  assert.equal(rolloutEnded([...done, dash('start', 'x2')], 'x1'), true, 'another track re-opening does not touch x1');
+  assert.equal(rolloutEnded([...done, dash('start', 'x2')], 'x2'), false);
+});
+
+check('library_missing fires only when a page was delivered and the library is not published', () => {
+  assert.deepEqual(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: [], library: 'library_missing' }).gaps, ['library_missing']);
+  assert.deepEqual(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: [], library: null }).gaps, []);
+  assert.deepEqual(doneGaps({ pages: [row('a', '/a', 'pending')], ledgerLines: ENDED, notLive: [], library: 'library_missing' }).gaps, ['pages_unfinished:1']);
+});
+
+check('libraryGap: absent marker, another DA site, and delivered pages the library never read', () => {
+  const da = { org: 'o', site: 's' };
+  assert.equal(libraryGap(null, { da, delivered: ['/'] }), 'library_missing');
+  assert.equal(libraryGap({ org: 'o', site: 's', pages: ['/', '/about'] }, { da, delivered: ['/', '/about'] }), null);
+  assert.match(libraryGap({ org: 'o', site: 'old', pages: ['/'] }, { da, delivered: ['/'] }), /^library_missing:published to o\/old, site\.da is o\/s/);
+  assert.match(libraryGap({ org: 'o', site: 's', pages: ['/'] }, { da, delivered: ['/', '/about'] }), /^library_missing:stale: 1 delivered page\(s\) not in the library: \/about — re-run da-library\.mjs$/);
+  assert.equal(libraryGap({ pages: ['/'] }, { delivered: ['/'] }), null, 'no site.da: only staleness is checked');
+  const many = Array.from({ length: 23 }, (_, i) => `/p${i}`);
+  assert.match(libraryGap({ org: 'o', site: 's', pages: [] }, { da, delivered: many }), /stale: 23 .*, … \(\+3\) — re-run/);
+});
+
+check('libraryGap: a page re-delivered after the library ran is stale even though the library read it', () => {
+  const marker = { org: 'o', site: 's', pages: ['/', '/about'], at: '2026-05-01T10:00:00.000Z' };
+  const da = { org: 'o', site: 's' };
+  const at = (path, deployedAt) => ({ path, deployedAt });
+  assert.equal(libraryGap(marker, { da, delivered: [at('/', '2026-05-01T09:00:00.000Z'), at('/about', null)] }), null, 'delivered before the run, or no deployedAt');
+  assert.match(libraryGap(marker, { da, delivered: [at('/', '2026-05-01T09:00:00.000Z'), at('/about', '2026-05-01T11:00:00.000Z')] }), /^library_missing:stale: 1 page\(s\) re-delivered after it ran: \/about — re-run da-library\.mjs$/);
+  assert.match(libraryGap(marker, { da, delivered: [at('/about', '2026-05-01T11:00:00.000Z'), at('/new', null)] }), /^library_missing:stale: 1 delivered page\(s\) not in the library: \/new; 1 page\(s\) re-delivered after it ran: \/about — re-run/);
+  assert.equal(libraryGap({ pages: ['/'] }, { delivered: [at('/', '2026-05-01T11:00:00.000Z')] }), null, 'a marker without `at` cannot be dated');
+});
 
 check('gaps come in a fixed order and long path lists are capped', () => {
   const many = Array.from({ length: 25 }, (_, i) => row(`f${i}`, `/f${i}`, 'failed'));
-  const v = doneGaps({ pages: [row('u', '/u', 'pending'), ...many], findings: [finding('P1', 'open')], ledgerLines: [], notLive: ['/x'] });
-  assert.deepEqual(v.gaps.map((g) => g.split(':')[0]), ['pages_unfinished', 'pages_failed', 'pages_not_live', 'open_p1', 'rollout_incomplete']);
+  const v = doneGaps({ pages: [row('u', '/u', 'pending'), row('d', '/d', 'deployed'), ...many], findings: [finding('P1', 'open')], ledgerLines: [], notLive: ['/x'], library: 'library_missing' });
+  assert.deepEqual(v.gaps.map((g) => g.split(':')[0]), ['pages_unfinished', 'pages_failed', 'pages_not_live', 'open_p1', 'library_missing', 'rollout_incomplete']);
   assert.match(v.gaps[1], /, … \(\+5\)$/);
 });
 
@@ -110,12 +148,60 @@ check('the probe HEADs each path on the host, keeps input order, and counts non-
   assert.ok(seen.every(([u, m]) => u.startsWith('https://main--site--org.aem.live/') && m === 'HEAD'));
 });
 
+// --- source URL forms (stub fetch) ----------------------------------------------------------------
+const sourced = (slug, path, sourceUrl, status = 'verified') => ({ ...row(slug, path, status), source: { sourceUrl } });
+check('the source URL forms: the source path as written, plus its .html-dropped form when the source used .html; no slash variant the source did not write', () => {
+  assert.deepEqual(sourceUrlForms(sourced('a', '/a', 'https://src.test/a')), ['/a']);
+  assert.deepEqual(sourceUrlForms(sourced('a', '/a', 'https://src.test/a/?x=1')), ['/a/']);
+  assert.deepEqual(sourceUrlForms(sourced('a', '/a', 'https://src.test/a.html')), ['/a.html', '/a']);
+  assert.deepEqual(sourceUrlForms(sourced('a', '/a', 'https://src.test/a/index.html')), ['/a/index.html', '/a/']);
+  assert.deepEqual(sourceUrlForms(sourced('home', '/', 'https://src.test/')), ['/']);
+  assert.deepEqual(sourceUrlForms(row('b', '/b', 'verified')), ['/b'], 'no sourceUrl: the row path');
+});
+
+check('source_url_404: a leaf /a that answers 200 while /a/ answers 404 is complete (EDS leaves 404 on a trailing slash)', async () => {
+  const seen = [];
+  const fetchImpl = async (url) => { const p = new URL(url).pathname; seen.push(p); return { status: p === '/developer/tutorial' ? 200 : 404 }; };
+  const pages = [sourced('t', '/developer/tutorial', 'https://src.test/developer/tutorial')];
+  const failing = await probeSourceForms('main--site--org.aem.live', pages, { flow: 'reskin', fetchImpl });
+  assert.deepEqual(failing, []);
+  assert.deepEqual(seen, ['/developer/tutorial'], 'the slash form is never probed');
+  assert.equal(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: [], sourceUrl404: failing, library: null }).complete, true);
+});
+
+check('source_url_404 is reskin-only: replica, redesign and a project without a flow are not probed', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return { status: 404 }; };
+  const pages = [sourced('a', '/a', 'https://src.test/a/')];
+  for (const flow of ['replica', 'redesign', null]) assert.equal(await probeSourceForms('main--site--org.aem.live', pages, { flow, fetchImpl }), null, String(flow));
+  assert.equal(calls, 0);
+  assert.equal(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: [], sourceUrl404: null, library: null }).complete, true);
+});
+
+check('source_url_404: /a 404 while /a/ answers 200 is a gap; a 301 is ok; only delivered rows are probed, HEAD without following', async () => {
+  const seen = [];
+  const served = { '/what-is-evh': 404, '/what-is-evh/': 200, '/moved': 301, '/moved/': 200, '/b': 308, '/b/': 200, '/c.html': 500, '/c': 200, '/c/': 200 };
+  const fetchImpl = async (url, opts) => { seen.push([new URL(url).pathname, opts.method, opts.redirect]); return { status: served[new URL(url).pathname] ?? 404 }; };
+  const pages = [sourced('evh', '/what-is-evh', 'https://src.test/what-is-evh'), sourced('m', '/moved', 'https://src.test/moved'), sourced('b', '/b', 'https://src.test/b/'), sourced('c', '/c', 'https://src.test/c.html'), sourced('p', '/p', 'https://src.test/p', 'pending')];
+  const failing = await probeSourceForms('https://main--site--org.aem.live/', pages, { flow: 'reskin', fetchImpl, concurrency: 3 });
+  assert.deepEqual(failing, ['/what-is-evh', '/c.html']);
+  assert.ok(seen.every(([, m, r]) => m === 'HEAD' && r === 'manual'));
+  assert.ok(!seen.some(([p]) => p.startsWith('/p')), 'a pending row is not probed');
+  const v = doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: [], sourceUrl404: failing, library: null });
+  assert.deepEqual(v.gaps, ['source_url_404:2: /what-is-evh, /c.html']);
+  assert.equal(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: [], sourceUrl404: [], library: null }).complete, true);
+  const ordered = doneGaps({ pages: CLEAN_PAGES, ledgerLines: [], notLive: ['/x/'], sourceUrl404: ['/x'], library: null }).gaps;
+  assert.deepEqual(ordered, ['pages_not_live:1: /x/', 'source_url_404:1: /x', 'rollout_incomplete'], 'right after pages_not_live');
+});
+
 // --- CLI ------------------------------------------------------------------------------------------
-function project({ pages = CLEAN_PAGES, ledger = ENDED, liveHost } = {}) {
+function project({ pages = CLEAN_PAGES, ledger = ENDED, liveHost, library = true, libraryAt, siteIndex = true } = {}) {
   const proj = mkdtempSync(join(tmpdir(), 'done-check-'));
   const out = join(proj, 'stardust', 'rollout');
   mkdirSync(join(out, 'coverage'), { recursive: true });
+  if (library) { mkdirSync(join(out, 'library'), { recursive: true }); writeFileSync(join(out, 'library', 'published.json'), JSON.stringify({ pages: (pages || []).map((p) => p.path), at: libraryAt })); }
   if (pages) writeFileSync(join(out, 'coverage', 'pages.json'), JSON.stringify({ pages }));
+  if (siteIndex) writeFileSync(join(proj, 'stardust', 'site-index.json'), JSON.stringify({ _provenance: { writtenAt: new Date().toISOString() } }));
   writeFileSync(join(out, 'rollout.json'), JSON.stringify(liveHost ? { site: { liveHost } } : {}));
   writeFileSync(join(proj, 'stardust', 'status.jsonl'), ledger.map((l) => JSON.stringify(l)).join('\n'));
   return proj;
@@ -137,6 +223,59 @@ check('CLI: a clean offline run exits 0 and the JSON says the probe was skipped'
   const r = run(proj, ['--offline', '--json']);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), { complete: true, gaps: [], liveChecked: false });
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('CLI --track: an earlier untracked I-dashboard end and none for the open pass — x1 is incomplete (exit 1); a missing, blank or flag-shaped name exits 2, never the untracked verdict', () => {
+  const proj = project({ ledger: [...ENDED, { skill: 'stardust:replica', phase: 'extend', event: 'start', track: 'x1' }] });
+  assert.equal(run(proj, ['--offline']).status, 0, 'untracked: the first pass is complete');
+  const r = run(proj, ['--offline', '--track', 'x1']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^rollout_incomplete$/m);
+  const done = project({ ledger: [...ENDED, { skill: 'stardust:rollout', phase: 'I-dashboard', event: 'start', track: 'x1' }, { skill: 'stardust:rollout', phase: 'I-dashboard', event: 'end', track: 'x1' }] });
+  assert.equal(run(done, ['--offline', '--track', 'X1']).status, 0, 'X1 is the ledger\'s x1 (lower-cased like the writer)');
+  rmSync(done, { recursive: true, force: true });
+  for (const tail of [['--track'], ['--track', ''], ['--track', '--offline'], ['--track', ' '], ['--track', 'x_1']]) {
+    const bad = run(proj, ['--offline', ...tail]);
+    assert.equal(bad.status, 2, `${JSON.stringify(tail)}: ${bad.stdout}${bad.stderr}`);
+    assert.match(bad.stderr, /--track needs a track name/);
+  }
+});
+
+check('siteIndexGap: none before a delivery; missing without site-index.json; stale when written before the last (re-)delivery', () => {
+  const d = (at) => ({ slug: 'a', path: '/a', delivery: { status: 'verified', deployedAt: at, verifiedAt: at } });
+  assert.equal(siteIndexGap(null, [row('a', '/a', 'pending')]), null);
+  assert.equal(siteIndexGap(null, [d('2026-01-02T00:00:00Z')]), 'site_index_missing');
+  assert.equal(siteIndexGap({ _provenance: { writtenAt: '2026-01-03T00:00:00Z' } }, [d('2026-01-02T00:00:00Z')]), null);
+  assert.match(siteIndexGap({ _provenance: { writtenAt: '2026-01-01T00:00:00Z' } }, [d('2026-01-02T00:00:00Z')]), /^site_index_missing:stale/);
+  assert.match(siteIndexGap({}, [d('2026-01-02T00:00:00Z')]), /^site_index_missing:stale/);
+  assert.deepEqual(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, siteIndex: 'site_index_missing' }).gaps, ['site_index_missing']);
+});
+
+check('CLI: delivered pages without stardust/site-index.json are not complete', () => {
+  const proj = project({ siteIndex: false });
+  const r = run(proj, ['--offline']);
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.stdout.trim().split('\n'), ['site_index_missing', '✗ 1 gap(s) (live probe skipped: --offline)']);
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('CLI: delivered pages without library/published.json are not complete (library-rows.json alone is a dry run)', () => {
+  const proj = project({ library: false });
+  mkdirSync(join(proj, 'stardust', 'rollout', 'library'), { recursive: true });
+  writeFileSync(join(proj, 'stardust', 'rollout', 'library', 'library-rows.json'), '[]');
+  const r = run(proj, ['--offline']);
+  assert.equal(r.status, 1);
+  assert.deepEqual(r.stdout.trim().split('\n'), ['library_missing', '✗ 1 gap(s) (live probe skipped: --offline)']);
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('CLI: a page re-delivered (coverage deployedAt) after the library ran is a library gap', () => {
+  const pages = [{ ...row('a', '/a', 'deployed'), delivery: { status: 'deployed', deployedAt: '2026-05-01T11:00:00.000Z' } }];
+  const proj = project({ pages, libraryAt: '2026-05-01T10:00:00.000Z' });
+  const r = run(proj, ['--offline']);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^library_missing:stale: 1 page\(s\) re-delivered after it ran: \/a — re-run da-library\.mjs$/m);
   rmSync(proj, { recursive: true, force: true });
 });
 
@@ -162,13 +301,57 @@ check('headerGap: none without a flow; otherwise the contract, a fresh compariso
   assert.match(headerGap({ flow: 'replica', contract, parity: { ...parity, build: 'https://main--site--org.aem.page/' }, liveHost: live }), /not the live host/);
   const findings = [{ key: 'state-missing@1440 Shop [hover]', severity: 'error' }, { key: 'motion@390 Open menu [click]', severity: 'error', decided: { by: 'Site owner' } }, { key: 'link-href@1440 Shop', severity: 'warn' }];
   assert.equal(headerGap({ flow: 'replica', contract, parity: { ...parity, findings }, liveHost: live }), 'header_parity:1: state-missing@1440 Shop [hover]');
+  // classes written at the comparison's round cap: printed with the gap, which stays a gap
+  const classed = [{ ...findings[0], classed: { class: 'owner', reason: 'the menu service' } }, { key: 'panel-visual@390 Menu [click]', severity: 'error', classed: { class: 'instrument' } }, { key: 'keyboard@1440 Shop', severity: 'error', classed: { class: 'owner' } }, { key: 'motion@1440 Shop [hover]', severity: 'error' }, findings[1]];
+  const held = classed.filter((f) => f.classed).map((f) => ({ finding: f.key, class: f.classed.class, reason: 'why' }));
+  assert.equal(headerGap({ flow: 'replica', contract, parity: { ...parity, findings: classed }, liveHost: live }), 'header_parity:4: state-missing@1440 Shop [hover], panel-visual@390 Menu [click], keyboard@1440 Shop, motion@1440 Shop [hover]', 'a class the decisions file does not hold is not printed');
+  assert.equal(headerGap({ flow: 'replica', contract, parity: { ...parity, findings: classed }, liveHost: live, decisions: [held[0], { ...held[1], reason: '' }, { ...held[2], class: 'instrument' }] }), 'header_parity:4 — 1 owner, 3 no class: state-missing@1440 Shop [hover] (owner), panel-visual@390 Menu [click], keyboard@1440 Shop, motion@1440 Shop [hover]');
+  assert.equal(headerGap({ flow: 'replica', contract, parity: { ...parity, findings: classed }, liveHost: live, decisions: held }), 'header_parity:4 — 2 owner, 1 instrument, 1 no class: state-missing@1440 Shop [hover] (owner), panel-visual@390 Menu [click] (instrument), keyboard@1440 Shop (owner), motion@1440 Shop [hover]');
+  assert.equal(headerGap({ flow: 'replica', contract, parity: { ...parity, findings: classed.slice(0, 1) }, liveHost: live, decisions: held }), 'header_parity:1 — 1 owner: state-missing@1440 Shop [hover] (owner)');
 });
 
+check('CLI: a replica project with no header contract → the never-recorded gap keeps it incomplete; a project with no flow in state.json → no header gap', () => {
+  const proj = project();
+  let r = run(proj, ['--offline']);
+  assert.equal(r.status, 0, r.stdout); assert.doesNotMatch(r.stdout, /header_parity/);
+  writeFileSync(join(proj, 'stardust', 'state.json'), JSON.stringify({ flow: 'replica' }));
+  r = run(proj, ['--offline']);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /^header_parity:no contract — the header contract was never recorded, so the header's behaviour was never compared: node stardust\/scripts\/diff\/chrome-explore\.mjs <source home> stardust\/chrome\/header-contract\.json/m);
+  assert.match(r.stdout, /^✗ 1 gap\(s\)/m);
+  writeFileSync(join(proj, 'stardust', 'state.json'), JSON.stringify({ flow: 'redesign' }));
+  assert.match(run(proj, ['--offline']).stdout, /^header_parity:no contract/m, 'a redesign migration has a header contract too (as before)');
+  rmSync(proj, { recursive: true, force: true });
+});
 check('CLI: a replica project without a header contract is not complete', () => {
   const proj = project();
   writeFileSync(join(proj, 'stardust', 'state.json'), JSON.stringify({ flow: 'replica' }));
   const r = run(proj, ['--offline']);
   assert.equal(r.status, 1); assert.match(r.stdout, /^header_parity:no contract/m);
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('wide_report: an advisory line per wide table that flags a page — printed after the verdict, never a gap; complete and the exit code unchanged', () => {
+  const wide = (w, pages, extra = {}) => ({ _provenance: { wide: true, breakpoint: w }, totals: { overThreshold: pages.length }, wide: { line: 'x', pages: pages.map((slug) => ({ slug })) }, ...extra });
+  assert.deepEqual(wideAdvisories([wide(2560, ['home', 'about']), wide(1920, [])]), ['wide_report:2: 2560px — home, about']);
+  assert.deepEqual(wideAdvisories([{ _provenance: { wide: true, breakpoint: 2560 }, totals: { overThreshold: 3 } }]), ['wide_report:3: 2560px'], 'a table from before the flagged list: its count');
+  assert.deepEqual(wideAdvisories([{ _provenance: { breakpoint: 1440 }, totals: { overThreshold: 3 } }, null]), [], 'not a wide table');
+  assert.deepEqual(wideAdvisories(), []);
+  const proj = project();
+  let r = run(proj, ['--offline']);
+  assert.equal(r.status, 0); assert.doesNotMatch(r.stdout, /wide_report/, 'no wide report: no line');
+  assert.deepEqual(readWideTables(join(proj, 'stardust/replica/gates')), []);
+  mkdirSync(join(proj, 'stardust/replica/gates/wide-2560'), { recursive: true });
+  writeFileSync(join(proj, 'stardust/replica/gates/wide-2560/summary.json'), JSON.stringify(wide(2560, ['home', 'about'])));
+  r = run(proj, ['--offline']);
+  assert.equal(r.status, 0, 'the advisory does not change the verdict');
+  assert.match(r.stdout, /^✓ complete \(live probe skipped: --offline\)\nwide_report:2: 2560px — home, about$/m);
+  const j = JSON.parse(run(proj, ['--offline', '--json']).stdout);
+  assert.deepEqual([j.complete, j.gaps, j.advisories], [true, [], ['wide_report:2: 2560px — home, about']]);
+  writeFileSync(join(proj, 'stardust/replica/gates/wide-2560/summary.json'), JSON.stringify(wide(2560, [])));
+  r = run(proj, ['--offline', '--json']);
+  assert.equal('advisories' in JSON.parse(r.stdout), false, 'nothing flagged: the JSON is as it was');
+  assert.match(run(proj, ['--help']).stdout, /wide_report:N/);
   rmSync(proj, { recursive: true, force: true });
 });
 
@@ -182,8 +365,32 @@ check('CLI: usage errors exit 2 — no pages.json; no live host without --offlin
   [noPages, noHost].forEach((p) => rmSync(p, { recursive: true, force: true }));
 });
 
+check('units_not_declared: an advisory line per published table with pages that took no repeated-unit check — after the verdict, never a gap; complete and the exit code unchanged', () => {
+  const table = (w, rows, extra = {}) => ({ _provenance: { breakpoint: w, ...extra }, totals: {}, rows });
+  const none = (slug, unitsRecorded = null) => ({ slug, unitsDeclared: 0, unitsRecorded });
+  assert.deepEqual(unitsAdvisories([table(1440, [none('home', 2), none('about'), { slug: 'faq', unitsDeclared: 2 }]), table(360, [{ slug: 'faq', unitsDeclared: 1 }])]), ['units_not_declared:2: 1440px — home, about (1 with repeated modules recorded)']);
+  assert.deepEqual(unitsAdvisories([table(1440, [none('home')])]), ['units_not_declared:1: 1440px — home']);
+  assert.deepEqual(unitsAdvisories([table(1440, [{ slug: 'old', unitPass: null }]), table(2560, [none('home')], { wide: true }), { _provenance: { breakpoint: 1440 } }, null]), [], 'a table from before the count, a wide report, a table without rows: no line');
+  assert.deepEqual(unitsAdvisories(), []);
+  const proj = project();
+  assert.deepEqual(readGateTables(join(proj, 'stardust/replica/gates')), []);
+  mkdirSync(join(proj, 'stardust/replica/gates/all-1440'), { recursive: true });
+  writeFileSync(join(proj, 'stardust/replica/gates/all-1440/summary.json'), JSON.stringify(table(1440, [none('home', 2), none('about')])));
+  let r = run(proj, ['--offline']);
+  assert.equal(r.status, 0, 'a page without a unit family does not block the handoff');
+  assert.match(r.stdout, /^✓ complete \(live probe skipped: --offline\)\nunits_not_declared:2: 1440px — home, about \(1 with repeated modules recorded\)$/m);
+  const j = JSON.parse(run(proj, ['--offline', '--json']).stdout);
+  assert.deepEqual([j.complete, j.gaps, j.advisories], [true, [], ['units_not_declared:2: 1440px — home, about (1 with repeated modules recorded)']]);
+  writeFileSync(join(proj, 'stardust/replica/gates/all-1440/summary.json'), JSON.stringify(table(1440, [{ slug: 'home', unitsDeclared: 3 }])));
+  r = run(proj, ['--offline', '--json']);
+  assert.equal(r.status, 0); assert.equal('advisories' in JSON.parse(r.stdout), false, 'every page declared: the JSON is as it was');
+  assert.match(run(proj, ['--help']).stdout, /units_not_declared:N/);
+  rmSync(proj, { recursive: true, force: true });
+});
+
 for (const [name, fn] of tests) {
   try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); }
 }
+
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

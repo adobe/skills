@@ -20,12 +20,31 @@ Local-dev fallback when aio app dev advertises the sequence URL but returns 404:
 - expose the downstream step as a normal web action
 - set ENABLE_INLINE_ORCHESTRATION=true and NEXT_ACTION_URL on the first action
 - call the first action directly; it will POST the step output to the next action
+
+Callers of a web action can override its inputs, NEXT_ACTION_URL included (the
+`final: true` annotation has no effect with `require-adobe-auth: true`). So the
+action forwards the caller's headers only to an https URL on this namespace's
+Runtime host or on localhost (aio app dev), and refuses any other URL.
 */
 
 const { Core } = require('@adobe/aio-sdk');
 
 function shouldOrchestrateInline(params) {
   return params.ENABLE_INLINE_ORCHESTRATION === true || params.ENABLE_INLINE_ORCHESTRATION === 'true';
+}
+
+function isAllowedNextActionUrl(value, namespace = process.env.__OW_NAMESPACE) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch (error) {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    return false;
+  }
+  const ownHost = namespace ? `${namespace}.adobeioruntime.net` : null;
+  return url.hostname === ownHost || url.hostname === 'localhost' || url.hostname === '127.0.0.1';
 }
 
 function getForwardHeaders(params) {
@@ -55,6 +74,13 @@ async function invokeNextAction(params, nextActionInput, logger) {
     return {
       ok: false,
       error: 'NEXT_ACTION_URL is required when ENABLE_INLINE_ORCHESTRATION is enabled.'
+    };
+  }
+
+  if (!isAllowedNextActionUrl(params.NEXT_ACTION_URL)) {
+    return {
+      ok: false,
+      error: 'NEXT_ACTION_URL must be an https URL of an action in this namespace, or of aio app dev on localhost.'
     };
   }
 

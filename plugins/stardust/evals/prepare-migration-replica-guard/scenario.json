@@ -1,0 +1,10 @@
+{
+  "description": "A same-design (replica) migration project in progress (fixture/: flow replica, three typed pages, the home archetype recreated) on which the user asks for the redesign flow's prep cascade",
+  "fixtures": {
+    "project": {
+      "type": "directory",
+      "path": "./fixture",
+      "installPath": "."
+    }
+  }
+}

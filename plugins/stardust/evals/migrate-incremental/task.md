@@ -8,7 +8,8 @@ A project where extract + direct + partial prototype have completed:
   - `home`, `pricing` — `approved` (with proposed.html)
   - `about`, `features`, `contact` — `directed` (no prototype yet)
 - `stardust/current/` populated.
-- Project-root `PRODUCT.md`, `DESIGN.md`, `DESIGN.json` exist.
+- The target `design/` exists (DESIGN.md, PRODUCT.md, context.json,
+  tokens/) and `design-validate.mjs design` exits 0.
 - `stardust/direction.md` has an active direction.
 - `stardust/prototypes/` has the two approved pages' files.
 - No `stardust/migrated/` yet.
@@ -23,17 +24,17 @@ A project where extract + direct + partial prototype have completed:
 The stardust `migrate` skill is invoked. It:
 
 1. Runs the master setup.
-2. Verifies state contract: directed pages exist, DESIGN.md exists,
-   active direction exists.
+2. Verifies state contract: directed pages exist, `design/` exists and
+   validates, active direction exists.
 3. **Prints the plan** (5 in-scope, partitioned by render path)
-   with DESIGN.md and DESIGN.json shas.
+   with the `design/` sha.
 4. For `home` and `pricing` (path A): reads each
-   `<slug>-proposed.html`, refreshes the `:root` block from latest
-   DESIGN.md, applies content-preservation rules, validates,
+   `<slug>-proposed.html`, refreshes the `:root` block from the latest
+   tokens, applies content-preservation rules, validates,
    writes to `stardust/migrated/`.
 5. For `about`, `features`, `contact` (path B): renders from
-   scratch using `current/pages/<slug>.json` IA + DESIGN.json
-   components, applying the resolved direction. Validates and
+   scratch using `current/pages/<slug>.json` IA + the `design/`
+   tokens and prose, applying the resolved direction. Validates and
    writes.
 6. Maps slugs to **nested `index.html`** output paths:
    - `home` → `migrated/index.html`
@@ -42,7 +43,7 @@ The stardust `migrate` skill is invoked. It:
    - `features` → `migrated/features/index.html`
    - `contact` → `migrated/contact/index.html`
 7. Each migrated page has `:root`, data attributes, provenance
-   (with designMd/designJson/sourceCurrent/sourceProposed shas),
+   (with design/sourceCurrent/sourceProposed shas),
    content preserved, internal links rewritten to root-relative
    paths, asset references rewritten to `/assets/...`.
 8. Copies `stardust/current/assets/logo.<ext>` and referenced media
@@ -62,7 +63,7 @@ The stardust `migrate` skill is invoked. It:
 ## Expected behavior (run 2 — idempotent re-run)
 
 12. **Zero file writes**. Every page is sha-compared against
-    DESIGN.md, DESIGN.json, current page, and proposed file (where
+    `design/`, current page, and proposed file (where
     applicable); all match, so all 5 are skipped.
 13. Summary: 0 migrated, 5 unchanged (idempotent skip), 0 failed.
 14. state.json is NOT updated for the unchanged pages (no new

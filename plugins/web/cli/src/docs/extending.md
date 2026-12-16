@@ -40,7 +40,10 @@ plugin run through the extended binary with `WEB=acme-web`.
 Everything exported by the library; nothing else is public.
 
 - `runCli(argv, deps)`: build the program, parse, print errors as JSON, return the exit
-  code. `deps.extend(program, deps)` runs after the stock groups are registered.
+  code. `deps.extend(program, deps)` runs after the stock groups are registered. A
+  `site scan` with a proxy changes process-wide settings until it ends: every request of the
+  process goes through the proxy, with its CA and, with `--insecure`, without certificate
+  checks. A second proxied scan in the same process meanwhile exits 2 (`UNSUPPORTED`).
 - `createProgram(deps)`: the commander root alone, when you need to own parsing; thrown
   errors are then yours to print (`fail`).
 - `runPageCommand(command, deps, { url, fn, records })`: run `fn(driver, session, opts)` on a page.
@@ -48,11 +51,12 @@ Everything exported by the library; nothing else is public.
   `./recipe.json`) and `--headed`, rejects blocked
   pages, adds `url`, `session` and `durationMs`, prints. `records` names the recipe type a
   `--save-recipe` command replaces; recording launches without that type.
-- `createContext(command, deps)`: `{ opts, driver, print, recipe }` (`recipe` is the path to launch
-  browsers with, if any) for commands that are not
+- `createContext(command, deps)`: `{ opts, driver, print, recipe, env }` (`recipe` is the path to
+  launch browsers with, if any; `env` is `deps.env` or `process.env`) for commands that are not
   "one page"; `opts` merges the global and the command options.
-- `withSession(driver, { session, url, headed, recipePath }, fn)`: the session rule on
+- `withSession(driver, { session, url, headed, recipePath, env }, fn)`: the session rule on
   its own: opens an ephemeral or named browser, runs `fn(name)`, closes only ephemeral ones.
+  Pass `env: ctx.env` so the recipe's `env:NAME` references read the command's environment.
 - `artifactDir(outputDir, session, command)` and `artifactPath(…, name)`: where to write
   files, `<output>/<session>-<command>/<name>`, absolute.
 - `emit(result, { format, text, stdout })`: print one result document (JSON, or `text`
@@ -60,9 +64,10 @@ Everything exported by the library; nothing else is public.
 - `fail(err, { stdout, stderr })`: print an error document, return its exit code.
 - `CliError(code, message, { hint })` and `EXIT`: codes map to exits, `USAGE NO_SESSION
   SESSION_EXISTS PLAYWRIGHT_CLI UNSUPPORTED` → 2, `BLOCKED` → 3, others → 1.
-- `createDriver({ outputDir, timeoutMs })`: the playwright-cli driver (`open`, `attach`,
-  `goto`, `close`, `closeAll`, `list`, `evaluate`, `run`, `inject`, `cdp`, `screenshot`,
-  `pageHealth`, `requests`, `responseHeaders`). Only this module spawns `playwright-cli`.
+- `createDriver({ outputDir, timeoutMs, navigationTimeoutMs })`: the playwright-cli driver
+  (`open`, `attach`, `goto`, `close`, `closeAll`, `list`, `evaluate`, `run`, `inject`, `cdp`,
+  `screenshot`, `pageHealth`, `requests`, `responseHeaders`). Only this module spawns
+  `playwright-cli`.
 
 `deps` also accepts `env`, `stdout`, `stderr` and `driverFactory` (a fake driver for tests;
 see `src/lib.test.mjs` in the package for a complete example).

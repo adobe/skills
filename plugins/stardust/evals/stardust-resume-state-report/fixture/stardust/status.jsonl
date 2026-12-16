@@ -1,0 +1,4 @@
+{ "ts": "2026-11-21T09:02:00Z", "skill": "stardust:extract", "phase": "discovery", "event": "start" }
+{ "ts": "2026-11-21T09:10:00Z", "skill": "stardust:extract", "phase": "state-and-report", "event": "end", "detail": "3 pages extracted", "artifact": "stardust/state.json" }
+{ "ts": "2026-11-23T14:40:00Z", "skill": "stardust:prototype", "phase": "render", "event": "end", "detail": "visit prototyped", "artifact": "stardust/prototypes/visit-proposed.html" }
+{ "ts": "2026-11-24T10:20:00Z", "skill": "stardust:direct", "phase": "direction", "event": "end", "detail": "direction resolved; 1 page stale (visit)", "artifact": "stardust/direction.md" }

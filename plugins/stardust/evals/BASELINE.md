@@ -133,7 +133,7 @@ rescoped to the 0.14.0 contracts before baselining (43f2bac; see
 | brand_extraction_shape | 10 | 3/3 | stable |
 | logo_locator_chain | 5 | 3/3 | stable |
 | current_product_md_direct | 10 | 3/3 | stable |
-| current_design_md_direct | 10 | 1/3 | noisy — consistent mechanism in both fails: DESIGN.json missing `schemaVersion`. Extract's SKILL.md Phase 4 never states the schemaVersion-2 contract (it lives in impeccable's document.md / direct's SKILL.md); passes only when the agent infers it. Skill/criterion mismatch — candidate one-line skill fix, out of abrasion scope |
+| current_design_md_direct | 10 | 1/3 | noisy — consistent mechanism in both fails: the JSON sidecar of the time missing `schemaVersion`. Extract's SKILL.md Phase 4 never states the schemaVersion-2 contract (it lives in impeccable's document.md / direct's SKILL.md); passes only when the agent infers it. Skill/criterion mismatch — candidate one-line skill fix, out of abrasion scope. Since replaced by `current_design_folder` + `design_validated` (the sidecar is gone) |
 | state_json_shape | 5 | 3/3 | stable |
 | provenance_stamped | 5 | 0/3 | **known-fail** — every run misplaces stamps on ≥1 artifact (brand-review.html head block, DESIGN.md above-frontmatter position, `_crawl-log.json` first-key order); artifacts vary per run but the criterion never passes |
 | no_eds_references | 5 | 3/3 | stable |

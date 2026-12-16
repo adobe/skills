@@ -17,18 +17,18 @@ to `command-metadata.json` and the per-command reference.
 ## Build category
 
 ### `init` (formerly `teach`; impeccable keeps `teach` as an alias)
-Reach for it: when stardust is about to write a target `PRODUCT.md` for
-the first time. Use it inside `$stardust direct` to author the target
-strategy file from the resolved direction. Do not invoke during a
-freeform phrase if `PRODUCT.md` already exists — re-running silently
-overwrites authored intent.
+Stardust does not invoke it: `direct` writes the target
+`design/PRODUCT.md` itself, with `init.md` § Write PRODUCT.md as the
+format spec (its own interview already ran). Never run it over an
+existing `PRODUCT.md` — it silently overwrites authored intent.
 
 ### `document`
-Reach for it: when seeding the target `DESIGN.md` and `DESIGN.json` from
-the extracted current state plus the resolved direction. Stardust calls
-this from `$stardust direct` immediately after `init` (or after manual
-editing of `PRODUCT.md`). Also reach for it if the user asks for a
-"design system snapshot" of either the current site or the proposed one.
+Stardust does not invoke it to write a design context: `document.md`
+is the format spec of the `DESIGN.md` prose, while the front matter and
+`.impeccable/design.json` are generated from the tokens
+(`design-tokens.mjs front-matter` / `sidecar`). A "design system
+snapshot" of the current or proposed site is `stardust/current/design/`
+or the target `design/`.
 
 ### `shape`
 Reach for it: whenever the user's intent moves the **expressive axis**,
@@ -69,7 +69,7 @@ responsiveness. Independent of `critique` — they score different things.
 ### `polish`
 Reach for it: as the **final step of every plan** unless the user is
 mid-iteration on a single page. Polish presupposes a design system —
-stardust ensures `DESIGN.md` exists before reaching for it.
+stardust ensures the target `design/` exists before reaching for it.
 
 ### `bolder`
 Reach for it: when the expressive axis moves *toward* `drenched` or

@@ -27,7 +27,7 @@
  *     --main <selector>     content root for the main-scoped probes (default "main";
  *                           on live sites without a <main>, both sides false-flag
  *                           BLANK RENDER while the main-scoped checks no-op)
- *     --ua <string>         user agent                       (default: real-Chrome desktop UA)
+ *     --ua <string>         user agent                       (default: the browser's own)
  *     --wait-until <state>  goto wait state override. Default rule (three tiers,
  *                           decided per URL side by live-session's defaultWaitUntil):
  *                           localhost/127.0.0.1 → 'networkidle'; EDS build/preview
@@ -38,15 +38,22 @@
  *                           beacons never reach networkidle).
  *     --dismiss [sel,...]   dismiss overlays on both sides via live-session
  *                           (consent + timed marketing modals + optional extras)
- *     --headed              escalation: headed stealth real Chrome (bot-managed sites)
+ *     --headed              escalation: real Chrome + the challenge-solve window (bot-managed sites)
  *     --locale <tag>        pin Accept-Language + context locale (geo-redirect determinism)
+ *     --expect-url <url>    the page <prototypeURL> must land on (default: itself when live)
  *
- * Every context gets the real-Chrome UA + the standard request headers via
- * live-session.mjs (UA alone still 403s on Akamai — F-R1). A bot-management
+ * The browser is real Chrome headless with its own identity (live-session
+ * launchLiveBrowser; bundled Chromium only when Chrome is missing) and every
+ * context gets the standard request headers via live-session.mjs (a bare
+ * context still 403s on Akamai — F-R1). A bot-management
  * challenge on either navigation FAILS LOUD (exit 3) — a challenge page must
- * never be measured as the source. A plain HTTP error (e.g. a 404 build side
- * before preview propagation) is NOT fatal: it is measured with a loud
+ * never be measured as the source. A plain HTTP error on the BUILD side (e.g.
+ * a 404 before preview propagation) is NOT fatal: it is measured with a loud
  * warning and the flags reflect it — the advisory contract Step 10 relies on.
+ * A live SOURCE side (or one given --expect-url) is never measured on an HTTP
+ * error (exit 1), nor when it lands on another page than --expect-url
+ * (default <sourceURL>) or answers
+ * 404 / 410 (exit 8, the source changed).
  *
  * Example:
  *   node skills/diff/scripts/visual-diff.mjs \
@@ -59,18 +66,27 @@
  * pre-rendered first (skill #24/#27). Requires playwright (project devDependency).
  *
  * Exit codes: 0 ran (report on stdout; red flags do NOT fail the run — they are
- * advisory for the agent, and an HTTP-error side is measured + flagged, not
+ * advisory for the agent, and an HTTP-error build side is measured + flagged, not
  * fatal), 1 error, 3 bot challenge/blocked live side
- * (BotChallengeError — escalate with --headed).
+ * (BotChallengeError — escalate with --headed), 8 the source changed (above).
  */
 
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len */
 /* standalone dev tool: playwright is a devDependency; sequential page ops use awaited loops by design */
-import { mkdirSync, realpathSync } from 'fs';
-import { resolve } from 'path';
+import { copyFileSync, existsSync, mkdirSync, realpathSync } from 'fs';
+import { dirname, join, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { resolveProfile } from './diff-profiles.mjs';
-import { REAL_CHROME_UA, isLiveHttpUrl, defaultWaitUntil, launchStealthHeaded, newLiveContext, gotoLive, dismissOverlays } from './live-session.mjs';
+import { overlayChanged, readSnapshot, sameUrl, visualDiffSide } from './live-snapshot.mjs';
+// browser.mjs (live-session.mjs beside it) lives in the master skill's scripts dir: the plugin tree
+// (skills/diff/scripts ↔ skills/stardust/scripts) or the project copy (scripts/diff ↔ scripts/stardust).
+const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!BROWSER) {
+  console.error('visual-diff: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  process.exit(1);
+}
+const { isLiveHttpUrl, defaultWaitUntil, newLiveContext, openBrowser, gotoLive, dismissOverlays, checkLanding, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = await import(BROWSER.href);
 
 const USAGE = `usage: node skills/diff/scripts/visual-diff.mjs <sourceURL> <buildURL> [options]
   --profile eds|generic  stack profile (default eds)
@@ -78,7 +94,7 @@ const USAGE = `usage: node skills/diff/scripts/visual-diff.mjs <sourceURL> <buil
   --width <px>           viewport width (default 1280)
   --sections <a,b>       extra per-section screenshots
   --main <sel>           content root for main-scoped probes (default "main")
-  --ua <string>          user agent (default: real-Chrome desktop UA)
+  --ua <string>          user agent (default: the browser's own)
   --wait-until <state>   goto wait state. Default (per URL side, three tiers):
                          networkidle for localhost/127.0.0.1; networkidle for EDS
                          build/preview origins (*.aem.page, *.aem.live, *.hlx.page,
@@ -86,20 +102,31 @@ const USAGE = `usage: node skills/diff/scripts/visual-diff.mjs <sourceURL> <buil
                          other live http(s) (never reach networkidle).
   --dismiss [sel,...]    dismiss overlays (consent + timed marketing modals) on both
                          sides; optional comma-separated extra selectors
-  --headed               headed stealth real Chrome (escalation for bot-managed sites)
+  --headed               real Chrome with the challenge-solve window (escalation for bot-managed sites)
   --locale <tag>         pin Accept-Language + locale (e.g. en-GB) for geo determinism
+  --expect-url <url>     the page <sourceURL> must land on (default: <sourceURL> itself when it is live, nothing
+                         on localhost). Pass a recorded redirect source's finalUrl
+  --live-snapshot <file> the SOURCE side's metrics from the frozen reference's live snapshot (live-snapshot.mjs)
+                         instead of a navigation — measured by this probe's analyse() on that load, at this --main.
+                         proto-full.png is then the frozen baseline.png beside the snapshot (when present), and no
+                         source-side --sections shot is taken. Exit 1 when the snapshot is of another URL or width,
+                         or does not cover the call (another --main, --dismiss or --locale)
 writes (under --out; created if absent): proto-full.png and eds-full.png (the two full-page
             captures, source side = proto, build side = eds) plus proto-<section>.png /
-            eds-<section>.png per --sections entry. The report goes to stdout.
-exit codes: 0 ran (flags advisory; an HTTP-error side, e.g. a 404 build pre-propagation,
-            is measured + flagged with a warning, not fatal), 1 error,
-            3 bot challenge (live side blocked — fail loud)
+            eds-<section>.png per --sections entry (with --live-snapshot: the build side's only; proto-full.png is
+            a copy of the snapshot's baseline.png). The report goes to stdout.
+exit codes: 0 ran (flags advisory; an HTTP-error BUILD side, e.g. a 404 pre-propagation,
+            is measured + flagged with a warning, not fatal), 1 error (also an HTTP error on a
+            checked source side: never measured), 3 bot challenge (live side blocked — fail loud),
+            8 the source changed: a checked <sourceURL> lands on another page than --expect-url, or
+            answers 404 / 410 (\`visual-diff: SOURCE CHANGED: <url> now <final URL | HTTP n>\` on stderr;
+            not with --live-snapshot, which loads no source page)
 `;
 
 function parseArgs(argv) {
   const [, , proto, eds, ...rest] = argv;
   if (rest.includes('--help') || proto === '--help' || proto === '-h') { process.stdout.write(USAGE); process.exit(0); }
-  const opts = { out: 'qa/vdiff', width: 1280, sections: [], profile: 'eds', main: null, ua: REAL_CHROME_UA, waitUntil: null, dismiss: null, headed: false, locale: null };
+  const opts = { out: 'qa/vdiff', width: 1280, sections: [], profile: 'eds', main: null, ua: null, waitUntil: null, dismiss: null, headed: false, locale: null, expectUrl: null };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--out') { opts.out = rest[i += 1]; }
@@ -116,6 +143,8 @@ function parseArgs(argv) {
     }
     else if (a === '--headed') { opts.headed = true; }
     else if (a === '--locale') { opts.locale = rest[i += 1]; }
+    else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; }
+    else if (a === '--live-snapshot') { opts.liveSnapshot = rest[i += 1]; }
   }
   return { proto, eds, opts };
 }
@@ -125,7 +154,7 @@ function parseArgs(argv) {
 // without the override both sides false-flag BLANK RENDER while every
 // main-scoped check silently no-ops — the F-B partial-adaptation trap).
 /* eslint-disable no-undef */
-function analyse(mainSel) {
+export function analyse(mainSel) {
   const vw = window.innerWidth;
   const round = (n) => Math.round(n);
 
@@ -245,16 +274,22 @@ async function capture(browser, url, tag, opts) {
     ua: opts.ua, locale: opts.locale,
     viewport: { width: opts.width, height: 1000 },
     reducedMotion: 'reduce',
+    stateUrl: url,
   });
   const page = await ctx.newPage();
   // challenge detection on every navigation — a blocked live side throws
   // BotChallengeError (exit 3), it is never measured as the source. A plain
-  // HTTP error side is MEASURED (advisory contract): a 404 build is normal on
-  // aem.page before preview propagation — the flags carry the signal, exit 0.
+  // HTTP error on the build side is MEASURED (advisory contract): a 404 build
+  // is normal on aem.page before preview propagation — the flags carry the
+  // signal, exit 0. A checked source side (tag proto: live, or --expect-url)
+  // throws instead, and is checked for a landing elsewhere after the load and
+  // after the wait (exit 8).
   // solveWindow only under --headed: headless clearance never lands, and the
   // solve loop would spend the Akamai block budget (1 hit vs up to 4).
-  await gotoLive(page, url, { waitUntil: opts.waitUntil || defaultWaitUntil(url), timeoutMs: 60000, settleMs: 0, httpError: 'measure', solveWindow: opts.headed });
+  const expectUrl = tag === 'proto' ? opts.expectUrl || (isLiveHttpUrl(url) ? url : null) : null;
+  const entry = await gotoLive(page, url, { waitUntil: opts.waitUntil || defaultWaitUntil(url), timeoutMs: 60000, settleMs: 0, httpError: expectUrl ? 'throw' : 'measure', solveWindow: opts.headed, expectUrl });
   await page.waitForTimeout(2000);
+  await checkLanding(page, url, expectUrl, entry);
   // late-modal poll window only on live targets — local prototypes' overlays
   // are not timed third-party scripts, they render immediately.
   if (opts.dismiss) await dismissOverlays(page, { extra: opts.dismiss, lateWindowMs: isLiveHttpUrl(url) ? 6000 : 0 });
@@ -417,6 +452,21 @@ export function redFlags(eds, proto, prof) {
   return flags;
 }
 
+// --live-snapshot: the source metrics the freeze measured with analyse() on the frozen load, after the same URL, width and
+// overlay / locale checks as content-diff's; proto-full.png is the frozen baseline.png beside the snapshot.
+export function snapshotMetrics(opts, proto) {
+  const snap = readSnapshot(opts.liveSnapshot);
+  if (!sameUrl(snap.url, proto)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen from ${snap.url}, not ${proto}`);
+  if (Number(snap.width) !== Number(opts.width)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen at ${snap.width}px, not ${opts.width}px`);
+  const changed = overlayChanged(snap.flags, { dismissed: opts.dismiss !== null, extras: opts.dismiss, locale: opts.locale });
+  if (changed.length) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen under other settings: ${changed.join('; ')} — freeze again, or drop --live-snapshot`);
+  const metrics = visualDiffSide(snap, { main: opts.main });
+  const base = join(dirname(opts.liveSnapshot), 'baseline.png');
+  let shot = null;
+  if (existsSync(base)) { mkdirSync(resolve(opts.out), { recursive: true }); copyFileSync(base, join(opts.out, 'proto-full.png')); shot = base; }
+  return { snap, metrics, shot };
+}
+
 async function main() {
   const { proto, eds, opts } = parseArgs(process.argv);
   if (!proto || !eds) {
@@ -425,12 +475,11 @@ async function main() {
   }
   const prof = resolveProfile(opts.profile);
   mkdirSync(resolve(opts.out), { recursive: true });
-  let chromium;
-  try { ({ chromium } = await import('playwright')); } catch (e) { throw new Error(`playwright is not importable from this scripts dir (${e.code || e.message}) — copy the diff skill's scripts dir into the project and run the copy`); }
-  const browser = opts.headed ? await launchStealthHeaded(chromium) : await chromium.launch();
+  const frozen = opts.liveSnapshot ? snapshotMetrics(opts, proto) : null;
+  const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'chrome' });
   let report;
   try {
-    const [protoM, edsM] = [await capture(browser, proto, 'proto', opts), await capture(browser, eds, 'eds', opts)];
+    const [protoM, edsM] = [frozen ? frozen.metrics : await capture(browser, proto, 'proto', opts), await capture(browser, eds, 'eds', opts)];
     report = { viewport: opts.width, out: opts.out, proto: protoM, eds: edsM, redFlags: redFlags(edsM, protoM, prof) };
   } finally {
     await browser.close();
@@ -438,6 +487,7 @@ async function main() {
 
   const f = report.redFlags;
   process.stdout.write(`\nVisual diff @ ${opts.width}px (profile "${prof.name}") — screenshots in ${opts.out}/\n`);
+  if (frozen) process.stdout.write(`source side: the live snapshot ${opts.liveSnapshot} (frozen ${frozen.snap.capturedAt}) — no live navigation${frozen.shot ? `; proto-full.png = ${frozen.shot}` : ''}\n`);
   process.stdout.write(`\n${prof.target} red flags (advisory): ${f.length ? '' : 'none'}\n`);
   f.forEach((x) => process.stdout.write(`  • ${x}\n`));
   process.stdout.write(`\nFull metrics JSON (compare ${prof.source} vs ${prof.target}: heading colors, eyebrow colors, image dims, full-bleed):\n`);
@@ -448,5 +498,9 @@ async function main() {
 // gate runner can tell "blocked — escalate with --headed" from "probe broke").
 function safeRealpath(p) { try { return realpathSync(p); } catch { return p; } }
 if (process.argv[1] && fileURLToPath(import.meta.url) === safeRealpath(process.argv[1])) {
-  main().catch((e) => { process.stderr.write(`visual-diff error: ${e.message}\n`); process.exit(e.name === 'BotChallengeError' ? 3 : 1); });
+  main().catch((e) => {
+    process.stderr.write(`visual-diff error: ${e.message}\n`);
+    if (isSourceChange(e)) process.stderr.write(`visual-diff: ${sourceChangedLine(e)}\n`);
+    process.exit(e.name === 'BotChallengeError' ? 3 : isSourceChange(e) ? SOURCE_CHANGED_EXIT : 1);
+  });
 }

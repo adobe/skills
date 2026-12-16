@@ -8,23 +8,23 @@ the shape of the site so the user can confirm scope and the cap.
 
 ## Discovery order
 
-1. **`<origin>/sitemap.xml`** — fetch with a `User-Agent: stardust/0.2`
-   header. If 200 and well-formed XML, parse `<url><loc>` entries.
-   Capture optional `<priority>` and `<lastmod>` for sorting.
-2. **`<origin>/sitemap_index.xml`** — if (1) is missing or returns
-   the index variant, parse all referenced sitemaps. **Recurse**: if
-   any referenced sitemap is itself an index, follow it. Continue
-   until every entry is a leaf (URL list, not another index). See
-   § Recursive sitemap traversal.
-3. **`<origin>/robots.txt`** — parse for `Sitemap:` directives. If
-   present and pointing at a different URL than (1) or (2), fetch it.
-   Apply the same recursion rule.
-4. **BFS crawl** — fallback when no sitemap is reachable. Start from
-   `<url>`, render with Playwright (same recipe as Phase 2 but only
-   capturing `<a href>` and document title), enqueue same-origin
-   internal links. Depth-limit 3, breadth-limit 200 visited URLs
-   regardless of cap (so we have something to prioritise from). De-dup
-   trailing slashes and `?utm_*`-style tracking params.
+`scripts/crawl.mjs` implements this order; the rest of this file is
+the selection it feeds.
+
+1. **Sitemaps, united** — `<origin>/sitemap.xml` and every
+   `Sitemap:` directive in `<origin>/robots.txt`; their page `<loc>`s
+   are one list (`<origin>/sitemap_index.xml` only when none has a
+   page). An index is followed (§ Recursive sitemap traversal).
+2. **Plus the entry page's links** — the entry page's same-origin
+   page links the sitemaps do not list are appended after the sitemap
+   pages (`_crawl-log.json#discovery.linkOnly`).
+3. **No sitemap** — the entry page's same-origin links, one level.
+4. **Discovery gaps** — after the capture, the same-origin pages
+   linked from any captured page that neither (1)–(3) listed nor the
+   crawl captured go to `_crawl-log.json#discoveryGaps`, most-linked
+   first. Reported, never captured (`prep-mode.md` § 6). A spec's
+   knowledge, when present, is known and adds the off-sitemap pages
+   its `Q-SCOPE-3` answer keeps.
 
 Every URL extracted from any source — `<loc>` value, robots
 `Sitemap:` directive, BFS-found `<a href>` — must pass through
@@ -272,6 +272,14 @@ with `--pages` or by replying with explicit slug lists.
 
 ## Priority for the cap
 
+**When the user names N** ("only 30 pages", "extract 10 pages"), pass
+`--cap N` as `crawl.mjs --link-first --max N`. Only a user-named N
+sets `--link-first`; default and roster caps never do. The crawler
+then orders the pages:
+the entered page, then the same-origin pages it links to in document
+order (asset links skipped), then the other discovered pages, up to N.
+The checklist and scoring below apply only when no N is named.
+
 When discovered count exceeds the cap, the agent must show the user
 the full list and the cut. The selection runs in two passes:
 
@@ -342,13 +350,6 @@ at just home and pricing"). When the user's intent is spontaneous
 in the prompt, the agent maps it to the equivalent flag and
 applies it without re-confirming.
 
-The default cap is intentionally small (5 pages). Cross-page brand
-aggregation, system-component detection, and the brand-review
-artifact all work usefully at that size as long as the 5 pages
-cover distinct templates (per § Page selection). When the site
-warrants more, the user lifts via `--cap N` or `--all` — but the
-common case proceeds silently.
-
 Capture the cap-resolution and per-URL scores in
 `_crawl-log.json` under `discovery.cap`, `discovery.capSource`
 (one of `default | --cap | --all | --single | --pages | prompt-intent`),
@@ -385,8 +386,10 @@ informational output.
 {
   "_provenance": { "writtenBy": "stardust:extract", "writtenAt": "...", "stardustVersion": "0.10.0" },
   "discovery": {
-    "source": "sitemap.xml",
-    "sourceUrl": "https://example.com/sitemap.xml",
+    "source": "sitemap",               // sitemap | links | pages
+    "sitemaps": ["https://example.com/sitemap.xml"],
+    "linkOnly": ["https://example.com/adopt"],   // entry-page links no sitemap lists
+
     "fetchedAt": "...",
     "discoveredCount": 38,
     "filteredCount": 33,
@@ -418,23 +421,40 @@ informational output.
     "successes": 24,
     "failures": [
       { "slug": "contact", "url": "...", "errorClass": "TimeoutError", "message": "...", "at": "..." }
-    ]
+    ],
+    "redirects": []
+  },
+  "discoveryGaps": {
+    "source": "sitemap", "total": 1,
+    "targets": [{ "url": "https://example.com/adopt/dogs", "inbound": 2, "from": ["about", "index"] }],
+    "detail": "linked pages outside discovery: 1 (not in the sitemap, not captured)"
   }
   // errorClass is one of: HTTPError | ContentTypeError | EmptyPageError | TimeoutError | NetworkError
+  //   | BotChallenge | AuthWall | SoftNotFound | RedirectBroken
   // See playwright-recipe.md § Response validation for the trigger conditions.
 }
 ```
 
-This file is descriptive and append-only. Re-running `extract` adds a
-new top-level entry under `runs[]` rather than overwriting.
+This file is descriptive and append-only. The top-level `discovery` and
+`crawl` are the latest run's (`crawl.mjs` adds `discovery.selection` —
+`link-first`, `discovered` or `pages` — and `max`); every run is also
+appended to `runs[]` as `{ at, discovery, crawl }`, and a log written
+before `runs[]` existed becomes `runs[0]` on the next crawl, so the first
+run's selection and every failure stay readable (`crawl.mjs
+--first-run-order`, `--skip-failed`).
 
 ## Incremental re-runs
 
 The user may run `$stardust extract` again on the same site to add new
 pages or refresh existing ones.
 
-- Default behaviour: skip URLs whose slug is already in `state.json`
-  with status `extracted` or beyond. Crawl only newly discovered URLs.
+- Default behaviour, `--prep` included: skip URLs whose slug is already
+  in `state.json` with status `extracted` or beyond. Crawl only newly
+  discovered URLs — `crawl.mjs --skip-captured stardust/state.json`
+  drops them before the cap and keeps their slugs; it makes `--pages`
+  exact (no entry page added) and the crawl log then lists only the new
+  pages. Never with `--refresh` / `--refresh-all`: those re-capture
+  pages that are in `state.json` on purpose.
 - `--refresh <slug>` re-extracts a single named page even if already
   extracted. The new per-page JSON overwrites, but state.json
   preserves the page's full lifecycle history.

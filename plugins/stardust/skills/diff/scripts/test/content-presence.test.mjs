@@ -8,11 +8,11 @@
 // --help in an empty cwd. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { alignHeadings, diffPresence, formatReport } from '../content-presence.mjs';
+import { alignHeadings, diffPresence, formatReport, separateHosts } from '../content-presence.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'content-presence.mjs');
@@ -87,11 +87,28 @@ check('formatReport: band table + Content/Findings lines', () => {
   const s = formatReport(r);
   assert.match(s, /\| band \| heading/); assert.match(s, /MISSING LINK: "A"/); assert.match(s, /Content: MISSING 1/); assert.match(s, /Findings: 1 \(1 structural/);
 });
+check('separateHosts: the two sides load at once only on two hosts (host:port, case-insensitive); the same host or an unreadable URL keeps the origin first', () => {
+  assert.deepEqual([['https://www.origin.example/a', 'https://main--site--org.aem.page/a'], ['http://10.0.0.5:8781/a', 'http://10.0.0.5:8782/a'], ['https://Origin.example/a', 'https://origin.example/b'], ['http://localhost:8791/a.html', 'http://localhost:8791/b.html'], ['not a url', 'https://origin.example/']].map(([o, e]) => separateHosts(o, e)), [true, true, false, false, false]);
+});
 check('--help exits 0 in an empty cwd and writes nothing', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'content-presence-help-'));
   const r = spawnSync(process.execPath, [SCRIPT, '--help'], { cwd, encoding: 'utf8' });
   assert.equal(r.status, 0); assert.match(r.stdout, /Usage: node content-presence\.mjs/); assert.deepEqual(readdirSync(cwd), []);
   rmSync(cwd, { recursive: true, force: true });
+});
+const copyWithoutMaster = () => {
+  const root = mkdtempSync(join(tmpdir(), 'diff-nomaster-'));
+  const copy = join(root, 'a', 'b');
+  cpSync(join(HERE, '..'), copy, { recursive: true, filter: (src) => !src.endsWith('/test') });
+  return { root, copy };
+};
+await check('a copy without the master scripts answers --help, no stack trace', () => {
+  const { root, copy } = copyWithoutMaster();
+  try {
+    const r = spawnSync(process.execPath, [join(copy, 'content-presence.mjs'), '--help'], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stderr.includes('    at '), r.stderr);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

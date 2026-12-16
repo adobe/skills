@@ -1,0 +1,32 @@
+{
+  "_provenance": {
+    "writtenBy": "stardust:rollout/inventory",
+    "writtenAt": "2026-11-21T16:30:00Z",
+    "stardustVersion": "0.46.7"
+  },
+  "pages": [
+    {
+      "slug": "index",
+      "path": "/",
+      "templateId": "index",
+      "blocks": [
+        "hero",
+        "shelf-cards"
+      ],
+      "widgets": [],
+      "source": {
+        "migratedHtml": "stardust/migrated/index.html",
+        "metaJson": "stardust/migrated/_meta.json",
+        "sourceHash": "sha256:1e718caafd244c73c8605b8cbfcb75bf0c0b693ab90a46c8d2fc5a9ccc5426fa"
+      },
+      "delivery": {
+        "status": "verified",
+        "deployedAt": "2026-11-21T15:30:00Z",
+        "verifiedAt": "2026-11-21T16:20:00Z",
+        "gate": {
+          "pass": true
+        }
+      }
+    }
+  ]
+}

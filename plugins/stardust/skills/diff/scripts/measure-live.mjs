@@ -7,7 +7,7 @@
  * shadow-DOM aware, cached per slug under stardust/current/measure/<slug>.json.
  *
  * Library for clip-probe, content-presence and unit-geometry (every gate probe settles both sides
- * with THIS routine — the instrument stays symmetric): openBrowser, openPage, visit, settle,
+ * with THIS routine — the instrument stays symmetric): openBrowser (the front door's, re-exported), openPage, visit, settle,
  * measureInPage, serializeInPage, cachePath / readCache / writeCache.
  *
  * Library only (no CLI): selectors are measured through the probes or `replica/measure.mjs`.
@@ -15,24 +15,36 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { REAL_CHROME_UA, browserTier, defaultWaitUntil, dismissOverlays, gotoLive, isLiveHttpUrl, launchStealthHeaded, newLiveContext } from './live-session.mjs';
+// browser.mjs (live-session.mjs beside it) lives in the master skill's scripts dir: the plugin tree
+// (skills/diff/scripts ↔ skills/stardust/scripts) or the project copy (scripts/diff ↔ scripts/stardust).
+const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+const front = BROWSER ? await import(BROWSER.href) : null;
+// Absent master scripts surface where a browser is first needed, so a caller's --help still answers.
+const frontDoor = () => {
+  if (!front) throw new Error('measure-live: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  return front;
+};
 
-export { browserTier };
+export async function openBrowser(options) {
+  const { openBrowser: open } = frontDoor();
+  return open(options);
+}
+export function browserTier(browser) {
+  const { browserTier: tier } = frontDoor();
+  return tier(browser);
+}
 
 export const MEASURE_DIR = 'stardust/current/measure';
 export const cachePath = (slug) => join(MEASURE_DIR, `${slug}.json`);
 export function readCache(slug) { const p = cachePath(slug); return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null; }
 export function writeCache(slug, data) { mkdirSync(MEASURE_DIR, { recursive: true }); writeFileSync(cachePath(slug), JSON.stringify(data)); return cachePath(slug); }
 
-/** Launch the measurement browser. 'stealth' = the window-free real-Chrome tier (default on BOTH sides
- * of a compare so the instrument is symmetric); 'plain' = bundled Chromium. */
-export async function openBrowser(chromium, { tier = 'stealth' } = {}) {
-  if (tier === 'plain') { const b = await chromium.launch(); b.stardustTier = 'chromium'; return b; }
-  return launchStealthHeaded(chromium); // the best available: Chrome, else Chromium (tagged 'chromium-fallback')
-}
-
-export async function openPage(browser, { width = 1440, height = 900, locale = 'en-US', ua = REAL_CHROME_UA } = {}) {
-  const ctx = await newLiveContext(browser, { ua, locale, viewport: { width, height } });
+export async function openPage(browser, {
+  width = 1440, height = 900, locale = 'en-US', ua = null, stateUrl,
+} = {}) {
+  const { newLiveContext } = frontDoor();
+  const ctx = await newLiveContext(browser, { ua, locale, viewport: { width, height }, stateUrl });
   const page = await ctx.newPage();
   return { ctx, page };
 }
@@ -68,22 +80,37 @@ export async function settle(page, { passes = 4, step = 400, dwell = 250, emptyS
  * Navigate (fail-loud live-session contract: a challenge throws BotChallengeError, a 404 build is measured
  * with a warning), dismiss overlays, settle. `warmup` visits another URL first in the same context.
  */
-export async function visit(page, url, { warmup = null, settle: settleOpts = {}, dismiss = true, solveWindow = true, timeoutMs = 90000, httpError = 'measure' } = {}) {
+export async function visit(page, url, { warmup = null, settle: settleOpts = {}, dismiss = true, extra = [], solveWindow = true, timeoutMs = 90000, httpError = 'measure' } = {}) {
+  const { defaultWaitUntil, dismissOverlays, gotoLive, isLiveHttpUrl } = frontDoor();
   if (warmup) {
     await gotoLive(page, warmup, { waitUntil: 'domcontentloaded', timeoutMs, settleMs: 0, solveWindow, httpError: 'measure' });
     await page.waitForTimeout(2500);
   }
   const resp = await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), timeoutMs, settleMs: 0, solveWindow, httpError });
   await page.waitForTimeout(2500);
-  if (dismiss) { try { await dismissOverlays(page, { lateWindowMs: isLiveHttpUrl(url) ? 4000 : 0 }); } catch { /* none */ } }
+  if (dismiss) { try { await dismissOverlays(page, { extra, lateWindowMs: isLiveHttpUrl(url) ? 4000 : 0 }); } catch { /* none */ } }
   const s = await settle(page, settleOpts);
-  if (dismiss) { try { await dismissOverlays(page, { lateWindowMs: 0 }); } catch { /* none */ } }
+  if (dismiss) { try { await dismissOverlays(page, { extra, lateWindowMs: 0 }); } catch { /* none */ } } // a modal that opened during the settle
   return { status: resp ? resp.status() : null, ...s };
 }
 
+/**
+ * The overlay flags every probe takes, spelled as gate.sh and stitch-shot spell them: --consent <sel>,
+ * --dismiss <sel,…>, --no-dismiss. `overlayFlag(a, next, opts)` → how many arguments it consumed (0 = not
+ * an overlay flag); `overlayOf(opts)` → visit()'s { dismiss, extra }.
+ */
+export const OVERLAY_HELP = '  --consent <sel> / --dismiss <sel,…> / --no-dismiss   overlay handling, as gate.sh and stitch-shot spell it';
+export function overlayFlag(a, next, opts) {
+  if (a === '--consent') { opts.consent = next; return 2; }
+  if (a === '--dismiss') { opts.dismiss = String(next || '').split(',').map((x) => x.trim()).filter(Boolean); return 2; }
+  if (a === '--no-dismiss') { opts.noDismiss = true; return 1; }
+  return 0;
+}
+export const overlayOf = (opts = {}) => ({ dismiss: !opts.noDismiss, extra: [opts.consent, ...(opts.dismiss || [])].filter(Boolean) });
+
 // ---- in-page functions (Playwright-serialised; ONE argument object) --------------------------------
 
-/** page.evaluate(measureInPage, { sels, all }) → { docH, items: [{ sel, tag, cls, x, y, w, h, fs, lh, fw, ff, color, bg, ta, pad, mar, br, display, text }] } */
+/** page.evaluate(measureInPage, { sels, all }) → { docH, items: [{ sel, tag, cls, x, y, w, h, fs, lh, fw, ff, color, bg, bgi, ta, pad, mar, br, display, text }] }; bgi: the element paints its own background-image */
 export function measureInPage({ sels, all }) {
   const px = (v) => Math.round(parseFloat(v) || 0);
   const out = { docH: document.documentElement.scrollHeight, items: [] };
@@ -97,7 +124,7 @@ export function measureInPage({ sels, all }) {
         sel, tag: el.tagName.toLowerCase(), cls: (typeof el.className === 'string' ? el.className : '').trim().slice(0, 60),
         x: Math.round(r.left + window.scrollX), y: Math.round(r.top + window.scrollY), w: Math.round(r.width), h: Math.round(r.height),
         fs: px(cs.fontSize), lh: px(cs.lineHeight), fw: cs.fontWeight, ff: cs.fontFamily.split(',')[0].replace(/"/g, ''),
-        color: cs.color, bg: cs.backgroundColor, ta: cs.textAlign,
+        color: cs.color, bg: cs.backgroundColor, bgi: cs.backgroundImage !== 'none', ta: cs.textAlign,
         pad: [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(px).join(' '),
         mar: [cs.marginTop, cs.marginRight, cs.marginBottom, cs.marginLeft].map(px).join(' '),
         br: cs.borderRadius, display: cs.display, text: el.textContent.replace(/\s+/g, ' ').trim().slice(0, 60),

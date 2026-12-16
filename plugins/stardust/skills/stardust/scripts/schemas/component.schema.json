@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://stardust/schema/component/1",
+  "title": "design/components/<block>.json",
+  "description": "A block's contract: what code cannot say. Parts, looks, what authors fill in, slots, and the blocks it uses. Not here: how it looks, which tokens it uses, where it is used, its states (all read from CSS, JS and content), its lifecycle (the reference document's front matter) and the blocks that use it (derived from the others' related.uses).",
+  "type": "object",
+  "required": ["name", "title"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "$ref": "#/$defs/name" },
+    "title": { "type": "string", "minLength": 1 },
+    "files": {
+      "description": "Only when the code is not at the EDS convention blocks/<name>/<name>.{css,js}.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "css": { "type": "string", "minLength": 1 },
+        "js": { "type": "string", "minLength": 1 }
+      }
+    },
+    "anatomy": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["part", "selector"],
+        "additionalProperties": false,
+        "properties": {
+          "part": { "$ref": "#/$defs/name" },
+          "selector": { "type": "string", "minLength": 1 },
+          "repeats": { "type": "boolean" },
+          "description": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "properties": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/property" }
+    },
+    "looks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/name" },
+          "class": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+          "description": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "slots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/name" },
+          "description": { "type": "string", "minLength": 1 },
+          "accepts": { "type": "array", "items": { "$ref": "#/$defs/name" } }
+        }
+      }
+    },
+    "related": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uses": { "type": "array", "items": { "$ref": "#/$defs/name" } }
+      }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" },
+    "property": {
+      "description": "An author field. type list needs of; type select needs options (checked by design-validate.mjs).",
+      "type": "object",
+      "required": ["name", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "type": { "enum": ["text", "richtext", "image", "link", "boolean", "select", "number", "date", "list"] },
+        "required": { "type": "boolean" },
+        "maxLength": { "type": "integer", "minimum": 1 },
+        "options": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "default": { "type": ["string", "number", "boolean"] },
+        "description": { "type": "string", "minLength": 1 },
+        "part": { "description": "The anatomy part this field fills.", "$ref": "#/$defs/name" },
+        "of": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/property" } }
+      }
+    }
+  }
+}

@@ -1,0 +1,3 @@
+.cards { display: grid; gap: 32px; padding: 48px 0; } /* gap 24px → 32px, padding 40px → 48px: the change being shipped */
+.cards.gray { background: #f2f2f2; }
+.cards .card picture img { width: 100%; height: auto; }

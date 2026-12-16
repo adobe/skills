@@ -26,7 +26,7 @@ upgrades**, each gated on evidence:
   hues from outside the captured family remain forbidden.
 
 Contract: each refinement is recorded in
-`DESIGN.json.extensions.divergence.brand_adjacent_refinements[]` as
+`stardust/direction.json#divergence.brand_adjacent_refinements[]` as
 `{ kind, captured, replacement, evidence, improvementsItem }` — an
 inversion-style audit entry citing the improvements-list item that
 authorizes it. No evidence citation → no refinement. Mode A+ never

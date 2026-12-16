@@ -13,9 +13,9 @@ shows the plan, and only then executes.
   expressive for a young audience", "less corporate", "more Linear, less
   Salesforce").
 - The current `stardust/direction.md` if one exists.
-- The current `PRODUCT.md` and `DESIGN.md` (target) and
-  `stardust/current/PRODUCT.md` and `DESIGN.md` (extracted from existing
-  site), if present.
+- The target `design/` (`PRODUCT.md`, `DESIGN.md`) and
+  `stardust/current/design/` (extracted from the existing site), if
+  present.
 - The page inventory in `stardust/state.json`.
 - Impeccable's command registry (`command-metadata.json`) and the per-command
   guide in `impeccable-command-map.md`.
@@ -44,7 +44,7 @@ Reading "<phrase>":
 For each dimension, mark whether the phrase **moves** it (with direction),
 **pins** it (constraint), or **leaves it alone**. A dimension left alone
 inherits from the prior `direction.md` if present, otherwise from
-`PRODUCT.md`, otherwise from the extracted current state.
+`design/PRODUCT.md`, otherwise from the extracted current state.
 
 ### Step 3 — Identify gaps
 

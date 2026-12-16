@@ -14,10 +14,14 @@ committing to migrate; build the data structure migrate consumes."
 ## 1. Lift the cap
 
 `--prep` implies `--all`. Migration coverage requires the full
-inventory — the small discovery cap (5 pages) is insufficient. The
+inventory — the small discovery cap (5 pages) is insufficient. Lifting
+the cap never re-captures a page already extracted, `--refresh`
+aside (`ia-extraction.md` § Incremental re-runs). When
+the user named N, `--prep` keeps `--cap N` instead (link-first order,
+`ia-extraction.md` § Priority for the cap). Otherwise the
 cap-respecting selection logic from `ia-extraction.md`
-§ Page selection still applies for ordering and junk-filtering;
-it just doesn't truncate.
+§ Page selection still applies for ordering and junk-filtering
+without truncating.
 
 ### Sub-agent prompt requirements (when delegating)
 
@@ -111,7 +115,8 @@ treated as speculative and surfaced as such for the user to
 confirm in `direct --prep`.
 
 Candidate output is a draft entry under
-`DESIGN.json.extensions.modules[]`:
+`stardust/migration.json#modules[]` (the migration settings file,
+created when absent):
 
 ```json
 {
@@ -129,7 +134,10 @@ Candidate output is a draft entry under
 
 The `status: "candidate"` flag distinguishes draft entries from
 confirmed modules. `direct --prep` is where the user names them
-and promotes (or prunes).
+and promotes (or prunes). The catalog stays here; Phase 4's
+`design-seed.mjs current` turns each module into its contract
+`stardust/current/design/components/<id>.json` (slots as author
+fields), so detect candidates before Phase 4.
 
 ## 4. Typed content slots
 
@@ -183,3 +191,31 @@ phases).
 Default mode (no `--prep`) is unchanged. The flag is intended for
 the `prepare-migration` orchestrator, though direct invocation is
 supported.
+
+## 6. Locale-root capture gaps and discovery gaps
+
+- **Locale-root capture gaps are settled before Phase 2 of any flow.**
+  After the crawl, `crawl.mjs` takes every captured locale root (a one-
+  or two-segment path of locale codes — `/en`, `/fr-ca`, `/ca/en`),
+  lists the same-origin targets linked from that page under its own
+  path, and marks the ones missing from the capture:
+  `_crawl-log.json#captureGaps` (`roots[]` with `root`, `slug`,
+  `linked`, `uncaptured[]`, plus `detail`, a ready ledger string) and
+  one `[crawl] capture gaps:` stderr line. Copy `roots[]` to
+  `state.json.site.captureGaps` and every run's `crawl.redirects`
+  to `state.json.site.redirects` (the `site` block is extract's; an
+  uncaptured target or a redirect never becomes a `pages[]` row) and carry `detail`
+  verbatim in the ledger `end` line that closes the extraction —
+  `ledger.mjs extract prep end --detail "… uncaptured first-level
+  targets: ca/en 15, fr/fr 0"` (replica's `extract end` repeats it) — so
+  the owner decides on the gap now (widen with `--pages`, or record it
+  as scope debt), not in the rollout link audit hours later.
+- **Discovery gaps are settled the same way.** Pages linked from a
+  captured page that no sitemap lists and the crawl never captured are
+  `_crawl-log.json#discoveryGaps` (most-linked first) and one
+  `[crawl] discovery gaps:` stderr line. Carry its `detail` in the same
+  `end` line; the owner widens with `--pages` or records them as scope
+  debt. Never capture them unasked. After a spec (`stardust/spec/knowledge/`), its
+  `Q-SCOPE-3` answer already decided the off-sitemap pages it found
+  (`crawl.mjs --knowledge`, `discovery.spec`); don't ask again, settle
+  only the gaps spec never saw.

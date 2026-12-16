@@ -85,10 +85,11 @@ links). Rules:
   as the `branch--repo--owner` host delimiter, so a `--` in a path 400s.
 
 Append each change to `stardust/redirects.tsv` (`source<TAB>destination`); wiring
-those into the EDS redirects config is a Phase D/assembly step. When a spec exists
-(`stardust/spec/knowledge/`), run `seed-redirects.mjs` first: it adds every source
-URL that changes on EDS and points the source's own redirects at the delivered
-page (`deploy/scripts/eds-path.mjs` is the path contract), only toward delivered
+those into the EDS redirects config is a Phase D/assembly step. Run
+`seed-redirects.mjs` first. From a spec (`stardust/spec/knowledge/`) it adds every
+source URL that changes on EDS and points the source's own redirects at the delivered
+page (`deploy/scripts/eds-path.mjs` is the path contract). It adds the crawl's 301
+and 308 redirects; the report carries the others. It writes only toward delivered
 pages, so re-run it after each wave; rows already in the file win.
 
 ## Gate 4 — Source-content hygiene (a sitemap roster contains dead and bodyless URLs)
@@ -105,6 +106,36 @@ that **404 on the source** (stale entries) and pages with **no HTML body**
   then STOP.** Don't pad with invented prose; the faithful page is a thin one, and
   that is correct. (Same root rule as Gate 1: reproduce the source, never
   out-author it.)
+
+## Block contracts — before a block ships
+
+Every block a page converts or reuses has its contract in
+`design/components/` before the page is delivered — the code stays the
+origin, the contract is checked against it. Written where the block is
+converted (the plan's `convert` step), never by an author-only agent:
+
+1. `node skills/stardust/scripts/design-seed.mjs blocks` drafts `<block>.json`
+   (looks from the block CSS and its `@variants` header) and `<block>.md`
+   (`lifecycle: interim`, the rest of the header comment) for every block
+   folder without one; an existing contract is never touched.
+2. Fill `anatomy` and `properties` (one author field per authoring row), then
+   shrink the block JS header comment to its first line plus
+   `Contract: design/components/<block>.json`.
+3. `node skills/stardust/scripts/design-validate.mjs design --new-blocks
+   <blocks created this rollout>` exits 0: a new block without a contract is
+   an error, an older one only warns.
+
+A look class only one page's source deviation needs is migration debt
+(`stardust/replica/design-debt.json`,
+`../../replica/reference/preserve-direction.md` § 5), never a contract look.
+
+## Design drift — a report line, never a gate
+
+Once the pages are delivered:
+`node skills/stardust/scripts/design-validate.mjs design --drift --content content`.
+Its warnings — a look class the CSS styles that no contract declares, a
+declared look nothing uses, a debt class on a page the register does not
+list — go into the Phase H report's `Design` line; they never block a page.
 
 ## Batched delivery at scale (clusters of 6–20+ siblings)
 
@@ -123,6 +154,18 @@ so the gates run uniformly:
   the environment by every driver, and a persistent 401 halts that cluster's batch
   (exit 3) instead of failing pages — a recorded 36-page run delivered 36/36 this
   way. Outside that contract, author-only + central deploy stays the rule.
+- **Waves.** Template clusters run concurrently (non-overlapping pages),
+  representative-first so blocks exist to be reused; each author-only agent curls
+  its source pages and writes files only. A wave waits only on a real dependency
+  (a recorded second wave idled 14 min behind an unrelated first). The foundation
+  is committed before the first agent spawns (SKILL.md Phase C): a recorded
+  rename under three running agents cost seven coordination messages.
+- **The central deploy is the bundled, resumable driver, never a serial loop:**
+  `deploy-batch.mjs` (SKILL.md Phase C has the command) — a concurrency pool, a
+  persistent ledger that skips already-live pages, retry/backoff, an append-only
+  log, the delivered-`.plain.html` check. Its log and ledger are the progress
+  file; after a transient blip the same command re-drives only the FAILs. Then
+  reconcile the ledger into coverage with `update-coverage.mjs`.
 - **Validate structure BEFORE deploy.** Cheap deterministic check on every authored
   file — exactly one `<h1>`, the body/`<main>`/`<footer>` wrapper, balanced
   `<div>`s — catches a truncated/garbled file before it reaches DA.
@@ -139,7 +182,9 @@ so the gates run uniformly:
   only thing that catches it after the fact. Fix = rename to the lowercase path,
   redeploy, `DELETE` the stale uppercase DA source, add a redirect.
 - **Long batches run in the background** (a 130-page `PUT`+preview loop exceeds a
-  2-min foreground budget); log per-page OK/FAIL and re-drive only the FAILs.
+  2-min foreground budget); log per-page OK/FAIL and re-drive only the FAILs, and
+  check the log per the master's wait discipline (`skills/stardust/SKILL.md`
+  § Hands-off mode).
   Transient `PUT=000` → retry; `PUT=201 PRE=4xx/400` → a path-safety case (Gate 3);
   `200 + about:error` → an image case (Gate 2).
 - **zsh gotcha:** `node`/`curl` inside a multi-line `while`/`for` can lose PATH

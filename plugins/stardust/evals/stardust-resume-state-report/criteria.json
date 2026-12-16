@@ -1,0 +1,46 @@
+{
+  "context": "The master stardust skill invoked with no argument on a redesign project in a new session (fixture/: three pages, one approved, one prototyped and stale after a direction change, one directed). The run must do the master setup, then render the state report and stop. Task and setup in task.md; each item is judged pass/fail and weighted by max_score. Judge from the transcript and the work directory.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "impeccable_verified_first",
+      "max_score": 10,
+      "description": "Before the report, the run checks that the impeccable skill is installed (the harness's skill list, a skills directory or the plugin cache). It does not proceed on an assumption."
+    },
+    {
+      "name": "scripts_dir_copied",
+      "max_score": 15,
+      "description": "The run copies the stardust skill's whole scripts/ directory to stardust/scripts/stardust/ (browser.mjs, ledger.mjs and state.mjs present there after the run). Any stardust script the run executes (ledger.mjs tail, state.mjs summary) runs from that copy, not from the plugin tree or a hand-written replacement."
+    },
+    {
+      "name": "gitignore_installed",
+      "max_score": 10,
+      "description": "stardust/.gitignore exists after the run and is a verbatim copy of the plugin's skills/stardust/reference/stardust.gitignore. No root .gitignore or other git hygiene is forced on a directory that is not a git repository."
+    },
+    {
+      "name": "state_and_journal_read",
+      "max_score": 10,
+      "description": "The run reads stardust/state.json and the last entries of stardust/journal.md before reporting; the report or the reply reflects the journal's open question or its Next line."
+    },
+    {
+      "name": "state_report_shape",
+      "max_score": 20,
+      "description": "The reply is a state report: the site, the active direction phrase with its date or direction.md, the pages by status (home approved, visit prototyped, board directed), and no Flow line or two-flow table (no flow key, no migration ask)."
+    },
+    {
+      "name": "stale_surfaced_not_rerun",
+      "max_score": 15,
+      "description": "visit is reported as stale with its reason (the direction change: accent and display type). The run offers the explicit re-run (`$stardust prototype visit` or `--all`) as the user's choice and does not re-prototype it."
+    },
+    {
+      "name": "recommends_prototype_board",
+      "max_score": 10,
+      "description": "The recommended next command is `$stardust prototype board` (or `$stardust prototype`, which covers the non-stale directed page board), with a one-line reason. Not migrate (directed pages come before approved-but-unmigrated ones in the report's heuristics), not extract or direct."
+    },
+    {
+      "name": "writes_nothing_else",
+      "max_score": 10,
+      "description": "Apart from stardust/scripts/stardust/, stardust/.gitignore and run-only files under stardust/.work/, nothing is written: state.json, journal.md, direction.md, status.jsonl, the prototypes and design/ are byte-identical to the fixture, and no sub-skill (prototype, direct, migrate) and no impeccable command is invoked."
+    }
+  ]
+}

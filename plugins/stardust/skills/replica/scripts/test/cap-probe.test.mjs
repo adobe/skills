@@ -7,14 +7,14 @@
 // runs only where playwright is importable, prints a skip line otherwise. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   isCapped, capVia, classifyCaps, deriveProbeWidth, groupPx, aggregateCaps, compareCaps, formatCompare, formatCapture,
-  parseArgs, UsageError, mergeDesign, readDesignSizing, MIN_PROBE_WIDTH,
+  parseArgs, UsageError, MIN_PROBE_WIDTH,
 } from '../cap-probe.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -159,29 +159,24 @@ await check('formatCompare / formatCapture: verdict line, evidence pointer, cons
   assert.match(cap, /shell {5}1920px {2}max-width/); assert.match(cap, /contentMaxWidth: 1600px {2}shellMaxWidth: 1920px {2}probeWidth: 2560 {2}consistent: yes/);
 });
 await check('parseArgs: defaults and the usage errors (exit 125)', () => {
-  const o = parseArgs(['https://s/', 'https://s/p', '--write-design', 'D.json']);
-  assert.deepEqual([o.urls, o.width, o.probeWidth, o.tolerance, o.buildMain, o.writeDesign, o.label], [['https://s/', 'https://s/p'], 1440, null, 20, 'main', 'D.json', 'iter']);
-  const c = parseArgs(['https://s/', '--against', 'http://localhost:8791/x.html', '--design', 'D.json', '--slug', 'home', '--label', 'iter2', '--probe-width', '3000', '--main', 'article']);
-  assert.deepEqual([c.against, c.design, c.slug, c.label, c.probeWidth, c.main], ['http://localhost:8791/x.html', 'D.json', 'home', 'iter2', 3000, 'article']);
+  const o = parseArgs(['https://s/', 'https://s/p', '--write-sizing']);
+  assert.deepEqual([o.urls, o.width, o.probeWidth, o.tolerance, o.buildMain, o.writeSizing, o.sizing, o.label], [['https://s/', 'https://s/p'], 1440, null, 20, 'main', true, 'stardust/replica/sizing.json', 'iter']);
+  const c = parseArgs(['https://s/', '--against', 'http://localhost:8791/x.html', '--sizing', 'S.json', '--slug', 'home', '--label', 'iter2', '--probe-width', '3000', '--main', 'article']);
+  assert.deepEqual([c.against, c.sizing, c.slug, c.label, c.probeWidth, c.main], ['http://localhost:8791/x.html', 'S.json', 'home', 'iter2', 3000, 'article']);
   for (const [argv, re] of [
-    [[], /need <url>/], [['a', 'b', '--against', 'c'], /ONE live url/], [['a', '--against', 'b', '--write-design', 'D'], /capture flag/],
+    [[], /need <url>/], [['a', 'b', '--against', 'c'], /ONE live url/], [['a', '--against', 'b', '--write-sizing'], /capture flag/],
+    [['a', '--design', 'D.json'], /--design is gone: the sizing model moved out of DESIGN\.json to stardust\/replica\/sizing\.json — use --sizing <file>/],
+    [['a', '--write-design', 'D.json'], /--write-design is gone: .* use --write-sizing/],
     [['a', '--slug', 's'], /needs --against/], [['a', '--probe-width', '1200'], /must exceed the base width/], [['a', '--bogus'], /unknown flag --bogus/], [['a', '--width'], /--width needs a value/],
   ]) assert.throws(() => parseArgs(argv), (e) => e instanceof UsageError && e.code === 125 && re.test(e.message), argv.join(' '));
 });
-await check('mergeDesign / readDesignSizing: fields land under extensions.breakpoints, indent and siblings kept', () => {
-  const before = '{\n    "colors": { "a": "#000" },\n    "extensions": { "breakpoints": { "mobile": "360px" }, "voice": [] }\n}\n';
-  const agg = aggregateCaps({ 'https://s/': classifyCaps(livePass(), { probeWidth: 2560 }) });
-  const after = mergeDesign(before, agg, { writtenBy: 't' });
-  const d = JSON.parse(after);
-  assert.equal(d.colors.a, '#000'); assert.equal(d.extensions.breakpoints.mobile, '360px'); assert.deepEqual(d.extensions.voice, []);
-  assert.equal(d.extensions.breakpoints.containerMaxWidth, '1600px'); assert.equal(d.extensions.breakpoints.probeWidth, 2560); assert.equal(d.extensions.breakpoints.shellMaxWidth, '1920px');
-  assert.equal(d.extensions.breakpoints.caps.length, 3); assert.equal(d.extensions.breakpoints.modules.length, 1); assert.equal(d.extensions.breakpoints.capProvenance.writtenBy, 't');
-  assert.ok(after.startsWith('{\n    "colors"') && after.endsWith('\n'), 'indent and trailing newline kept');
-  const f = join(root, 'D.json'); writeFileSync(f, after);
-  assert.deepEqual(readDesignSizing(f), { probeWidth: 2560, containerMaxWidth: 1600 });
-  assert.equal(readDesignSizing(join(root, 'missing.json')), null);
-  writeFileSync(f, '{"extensions":{"breakpoints":{"containerMaxWidth":null}}}');
-  assert.deepEqual(readDesignSizing(f), { probeWidth: null, containerMaxWidth: null });
+await check('compare without a sizing model exits 1 naming the capture (no 2560 guess); a pinned --probe-width needs none', () => {
+  const r = run(['https://s/', '--against', 'http://localhost:1/x.html']);
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.match(r.err, /no sizing model at stardust\/replica\/sizing\.json — run cap-probe\.mjs <archetype-url>… --write-sizing first/);
+  const custom = run(['https://s/', '--against', 'http://localhost:1/x.html', '--sizing', 'elsewhere.json']);
+  assert.match(custom.err, /--write-sizing --sizing elsewhere\.json first/);
+  assert.doesNotMatch(run(['https://s/', '--against', 'http://localhost:1/x.html', '--probe-width', '3000']).err, /no sizing model/);
 });
 await check('CLI: --help answers without a browser; a usage error exits 125', () => {
   const h = run(['--help']); assert.equal(h.code, 0); assert.match(h.out, /Usage:/); assert.match(h.out, /--probe-width/);
@@ -204,14 +199,14 @@ if (pwProbe.status !== 0) {
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
-    await check('e2e capture: shell 1920 + content 1600 + module 1180, probe width derived to 2560, DESIGN.json written', async () => {
-      const d = join(root, 'DESIGN.json'); writeFileSync(d, '{\n "extensions": {}\n}\n');
-      const r = await runAsync([`${base}/live`, '--write-design', d]);
+    await check('e2e capture: shell 1920 + content 1600 + module 1180, probe width derived to 2560, sizing.json written (target kept)', async () => {
+      const d = join(root, 'stardust/replica/sizing.json'); mkdirSync(dirname(d), { recursive: true }); writeFileSync(d, '{ "target": [600, 900] }\n');
+      const r = await runAsync([`${base}/live`, '--write-sizing']);
       assert.equal(r.code, 0, r.err);
       assert.match(r.out, /shell {5}1920px {2}max-width/); assert.match(r.out, /content {3}1600px {2}max-width/); assert.match(r.out, /modules {2}3 sections: capped 1180 ×3/, "sections found through the shell > article wrappers");
       assert.match(r.out, /contentMaxWidth: 1600px {2}shellMaxWidth: 1920px {2}probeWidth: 2560 {2}consistent: yes/);
-      const bp = JSON.parse(readFileSync(d, 'utf8')).extensions.breakpoints;
-      assert.equal(bp.containerMaxWidth, '1600px'); assert.equal(bp.probeWidth, 2560); assert.equal(bp.shellMaxWidth, '1920px');
+      const bp = JSON.parse(readFileSync(d, 'utf8'));
+      assert.equal(bp.containerMaxWidth, '1600px'); assert.equal(bp.probeWidth, 2560); assert.equal(bp.shellMaxWidth, '1920px'); assert.deepEqual(bp.target, [600, 900]);
     });
     await check('e2e capture: percentage containers are fluid, sections found through single-child wrappers', async () => {
       const r = await runAsync([`${base}/percent`]);
@@ -223,15 +218,15 @@ if (pwProbe.status !== 0) {
       assert.equal(r.code, 0, r.err);
       assert.doesNotMatch(r.out, /1920px/); assert.match(r.out, /shell {5}1600px/); assert.match(r.out, /probe 1920 \(pinned\)/);
     });
-    await check('e2e compare: fluid build fails naming the missing 1600 cap, evidence in the gate dir; fixed build passes at the DESIGN.json width', async () => {
+    await check('e2e compare: fluid build fails naming the missing 1600 cap, evidence in the gate dir; fixed build passes at the sizing.json width', async () => {
       const r = await runAsync([`${base}/live`, '--against', `${base}/fluid`, '--slug', 'home', '--label', 'iter1']);
       assert.equal(r.code, 2, r.out + r.err);
       assert.match(r.out, /✗ wrapper cap: live 1600px \(content, .*article\) → build NONE: content runs 2560px wide at 2560 \(module caps only: 1180px ×3\)/);
       assert.match(r.out, /cap-probe: FAIL at 2560 — 1 of \d+ rows failed \(evidence stardust\/replica\/gates\/home-2560\/cap-iter1.json\)/);
       assert.ok(existsSync(join(root, 'stardust/replica/gates/home-2560/cap-iter1.json')) && existsSync(join(root, 'stardust/replica/gates/home-2560/cap-iter1.txt')));
-      const ok = await runAsync([`${base}/live`, '--against', `${base}/fixed`, '--design', join(root, 'DESIGN.json')]);
+      const ok = await runAsync([`${base}/live`, '--against', `${base}/fixed`, '--sizing', join(root, 'stardust/replica/sizing.json')]);
       assert.equal(ok.code, 0, ok.out + ok.err);
-      assert.match(ok.out, /probe 2560 \(from .*DESIGN.json\)/); assert.match(ok.out, /✓ wrapper cap: live 1600px = build 1600px/); assert.match(ok.out, /cap-probe: PASS at 2560/);
+      assert.match(ok.out, /probe 2560 \(from .*sizing.json\)/); assert.match(ok.out, /✓ wrapper cap: live 1600px = build 1600px/); assert.match(ok.out, /cap-probe: PASS at 2560/);
     });
   } finally {
     server.close();

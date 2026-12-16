@@ -1,5 +1,6 @@
 package analyzer;
 
+import analyzer.detectors.AdminResourceResolver;
 import analyzer.detectors.AssetManager;
 import analyzer.detectors.EventMigration;
 import analyzer.detectors.InjectInSlingModel;
@@ -8,6 +9,7 @@ import analyzer.detectors.OutboundCallTimeouts;
 import analyzer.detectors.OutdatedDependencies;
 import analyzer.detectors.RemoveDeprecatedApi;
 import analyzer.detectors.Replication;
+import analyzer.detectors.RequestControlledSecurityBypass;
 import analyzer.detectors.ResourceChangeListener;
 import analyzer.detectors.Scheduler;
 import analyzer.detectors.UnboundedQuery;
@@ -30,7 +32,9 @@ public final class Registry {
             new OutboundCallTimeouts(),
             new UnboundedQuery(),
             new OakQueryIndexCoverage(),
-            new RemoveDeprecatedApi()
+            new RemoveDeprecatedApi(),
+            new RequestControlledSecurityBypass(),
+            new AdminResourceResolver()
         ));
     }
 }

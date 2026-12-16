@@ -44,6 +44,15 @@
  *                  (run the plain pass first; --check is the pre-deploy assertion)
  *   --json         machine-readable summary
  *
+ * Publish guard (publish-guard.mjs): while <content>/.deploy-allow exists (replica's extend
+ * pass writes it), only the documents it lists are rewritten, counted and checked. A link
+ * target is a document it lists, or one that existed when the pass opened (the pass's
+ * opening.paths): a new document it does not list is never sent, so a link to it stays
+ * absolute. --json names the documents left alone in `held`. While the project's ledger
+ * shows an open extend pass, a missing guard, a missing opening.paths, or a --content that
+ * is not a directory directly under the project exits 1 with nothing written. No guard
+ * file and no open pass: nothing changes.
+ *
  * Writes: the rewritten *.html files IN PLACE under --content (nothing with
  * --dry-run or --check; the summary is stdout).
  *
@@ -54,6 +63,7 @@
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from 'fs';
 import path from 'path';
 import { deliveredUrl, pathKey as canonicalPath } from './eds-path.mjs';
+import { openingDocuments, publishGuard } from './publish-guard.mjs';
 
 function parseArgs(argv) {
   const rest = argv.slice(2);
@@ -194,7 +204,18 @@ function main() {
   const opts = parseArgs(process.argv);
   const hosts = opts.hosts.map(bareHost);
   const files = collectHtml(opts.content);
-  const { map, redirects, pending } = buildMap(files, opts.content, opts.redirects);
+  // The publish guard (deploy-batch.mjs reads the same file): a document it does not list is left as it is.
+  let guard; let opening;
+  try { guard = publishGuard(opts.content); opening = openingDocuments(guard); } catch (e) { console.error(`localize-links: ${e.message}`); process.exit(1); }
+  const allow = guard && guard.allow;
+  const relOf = (f) => `/${path.relative(opts.content, f).split(path.sep).join('/')}`;
+  const guarded = (f) => allow && !allow.has(relOf(f).replace(/\.html$/, ''));
+  const held = [];
+  // A link target is a document that is live or about to be sent: one the guard lists, or one that existed when the
+  // pass opened. A new document the guard holds (an owner's draft) is never sent, so a link to it stays absolute.
+  const targets = files.filter((f) => !guarded(f) || !opening || opening.has(relOf(f)));
+  // buildMap keeps the last file of a URL: the listed documents go last, so an older one never takes a pass page's URL
+  const { map, redirects, pending } = buildMap([...targets.filter(guarded), ...targets.filter((f) => !guarded(f))], opts.content, opts.redirects);
   const ctx = { map, hosts };
 
   const perFile = {};
@@ -204,16 +225,18 @@ function main() {
     const r = processFile(f, ctx);
     r.kept.forEach((k) => keptAll.set(k, (keptAll.get(k) || 0) + 1));
     if (!r.changed) continue;
+    if (guarded(f)) { held.push(`/${path.relative(opts.content, f).split(path.sep).join('/')}`); continue; }
     filesChanged += 1;
     localized += r.counts.localized; normalized += r.counts.normalized;
     perFile[`/${path.relative(opts.content, f).split(path.sep).join('/')}`] = r.counts;
     if (!opts.dryRun) writeFileSync(f, r.out);
   }
+  if (held.length) console.error(`localize-links: ${guard.file}: ${held.length} document(s) it does not list keep their links — not rewritten`);
   const keptSorted = [...keptAll.entries()].sort((a, b) => b[1] - a[1]);
   const summary = { content: opts.content, hosts, pages: files.length, mapEntries: map.size, redirects, filesChanged, localized, normalized, keptAbsolute: keptSorted.length, mode: opts.check ? 'check' : opts.dryRun ? 'dry-run' : 'write' };
 
   if (opts.json) {
-    console.log(JSON.stringify({ ...summary, perFile, kept: keptSorted.map(([p, n]) => ({ path: p, links: n })) }, null, 2));
+    console.log(JSON.stringify({ ...summary, perFile, ...(allow ? { held } : {}), kept: keptSorted.map(([p, n]) => ({ path: p, links: n })) }, null, 2));
   } else {
     const verb = opts.dryRun ? 'would localize' : 'localized';
     console.log(`localize-links: ${files.length} pages, ${map.size} map entries (${redirects} from redirects${pending ? `; ${pending} redirect(s) to pages not in this tree kept for a later wave` : ""}), hosts ${hosts.join(', ')}`);

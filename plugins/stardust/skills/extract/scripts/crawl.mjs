@@ -41,10 +41,15 @@
  *     reproducible, and provenance) instead of re-running live probes per
  *     selector guess. Live probes stay for what the static DOM cannot answer
  *     (geometry, computed styles).
+ *   - RUN HISTORY: _crawl-log.json keeps the latest run's fields at the top level (the readers' contract) and
+ *     appends every run to runs[] ({ at, discovery, crawl }); a log written before runs[] existed becomes
+ *     runs[0] on the next write, so the first run's selection survives later crawls.
  *   - SCREENSHOT: a full-page PNG per page under <out>/assets/screenshots/<slug>.png
- *     (viewport-only fallback on extremely tall pages; mode in _signals.screenshotMode,
+ *     (the page is measured first — screenshotPage: capped at 30000px, viewport-only when
+ *     the page's own CSS overflowed to Chrome's layout maximum; mode in _signals.screenshotMode,
  *     relative path in the page record's `screenshot` field) — feeds the extract
- *     SKILL.md Phase 2.5 vision gate.
+ *     SKILL.md Phase 2.5 vision gate. A page with no screenshot or a layout overflow is a
+ *     `[crawl] WARN` line and an entry in _crawl-log.json#crawl.degraded with the reason.
  *   - LOCALE-ROOT CAPTURE GAPS (cross-page, after the crawl): for every captured
  *     locale root — a one- or two-segment path of locale codes, such as /en, /fr-ca,
  *     /ca/en — the same-origin links ON that page under its own path are listed and
@@ -55,23 +60,92 @@
  *     before Phase 2. Two recorded hands-off runs captured a locale root whose
  *     15-page subtree discovery never listed, and learned it six hours later from
  *     the rollout link audit (15 × 404, then repointed to the source).
+ *   - DISCOVERY = SITEMAP + ENTRY LINKS: /sitemap.xml and every sitemap robots.txt declares are united; the
+ *     entry page's same-origin page links the sitemap does not list follow its pages (_crawl-log.json
+ *     discovery.linkOnly) — a valid but incomplete sitemap no longer hides what the navigation links to, and a
+ *     cap the sitemap fills keeps its pages. No sitemap → the entry page's links, as before.
+ *   - DISCOVERY GAPS (cross-page, after the crawl): the same-origin pages linked from any captured page that
+ *     discovery never listed and the crawl never captured → _crawl-log.json#discoveryGaps ({ source, total,
+ *     targets: [{ url, inbound, from[] }], detail }), most-linked first, and one stderr line. Reported, never
+ *     captured: harvesting links from pages already loaded costs nothing; capturing them is the owner's call.
  *
  * Usage:
- *   node crawl.mjs --url https://example.com [--pages a,b,c] [--max 25] \
+ *   node crawl.mjs --url https://example.com [--pages a,b,c | --pages-file <file>] [--max 25] [--link-first] \
  *     [--out stardust/current] [--wait medium] [--no-consent-dismiss] \
- *     [--concurrency 4] [--dynamics]
+ *     [--concurrency 4] [--dynamics] [--page-timeout 60] [--consent-overlays] \
+ *     [--skip-captured stardust/state.json] [--reserve-slugs <file>] [--skip-failed] [--first-run-order] \
+ *     [--select-only] [--knowledge stardust/spec/knowledge]
  *     --url <url>             required; the entry page — its origin scopes discovery
  *     --pages a,b,c           crawl exactly these paths/URLs (resolved against --url; the entry
- *                             is added) instead of discovering via sitemap / same-origin nav links
+ *                             is added) instead of discovering via sitemap / same-origin nav links.
+ *                             Discovery keeps a sitemap <loc> or link only when it is absolute, on the
+ *                             --url origin and its path is not itself a URL (lib/same-page.mjs sitePage);
+ *                             the rest are one WARN line and _crawl-log.json discovery.malformed[]
+ *                             ({ url, reason }). A listed page whose path is a URL is kept, with a WARN
+ *     --pages-file <file>     the same list, one url per line, taken whole — a url may hold a comma
+ *                             (`?tags=a,b`); a roster a script wrote replays exactly. Not with --pages
  *     --max <n>               discovery cap (default 25; 0 = no cap; listed --pages are never dropped)
+ *     --link-first            the user named the page count: entry page, then its own same-origin page
+ *                             links in document order, then the other discovered pages, up to --max
  *     --out <dir>             output root (default stardust/current)
  *     --wait fast|medium|slow settle after load: 1200 / 2500 / 5000 ms (default medium)
  *     --no-consent-dismiss    do not auto-dismiss consent overlays before capture
+ *     --consent-overlays      also remove any element named cookie/consent/gdpr inside a fixed,
+ *                             sticky or z-index >= 100 overlay (opt-in; reskin passes it)
  *     --concurrency <n>       parallel browser contexts (default 4)
  *     --dynamics              also record each page's dynamic surface (network endpoints, forms,
  *                             hydration hints) — set by the calling skill, off by default
+ *     --page-timeout <s>      per-page deadline (default 60; 0 = none): a page that never settles is
+ *                             recorded as TimeoutError instead of eating the run's cap
+ *     --skip-captured <file>  a later pass over a captured site (replica's extend pass): every page
+ *                             whose url is a `pages[]` row of this state.json (a relative url resolved
+ *                             against its site.originUrl), or a record already under <out>/pages/ (a
+ *                             run interrupted before its state was written), is dropped BEFORE the cap
+ *                             — from discovery and from --pages, the entry included; urls match with
+ *                             or without `www.`, `/index.html` as its folder; a query string stays part
+ *                             of the identity (some sites serve distinct pages at `?` values); two
+ *                             new urls of one source page take one slot. A redirect source a run recorded
+ *                             (site.redirects, the log's crawl.redirects) counts as captured until that row is
+ *                             removed. So --max n is the next n
+ *                             pages in the same order, assets and other hosts never taking a slot; a
+ *                             new page never takes a slug either holds (it gets the -<hash4> suffix).
+ *                             --pages is then the exact list: the entry is never added to it. A file
+ *                             without a pages[] array, or a --pages entry off the --url site, exits 2
+ *                             before any browser starts. Nothing new → one line, exit 0, nothing
+ *                             written (a --pages list that is all captured is known before launch)
+ *     --reserve-slugs <file>  with --skip-captured: slugs, one per line, no new page may take (pages
+ *                             that exist outside state.json — a caller's delivered pages); a taken slug
+ *                             gets the -<hash> suffix as with a captured one
+ *     --skip-failed           with --skip-captured: also drop every url a run recorded in
+ *                             <out>/_crawl-log.json failed to capture (its runs[] and latest crawl)
+ *     --first-run-order       with --skip-captured: take --link-first from the FIRST run that log
+ *                             records — selection link-first, or capSource --cap / prompt-intent —
+ *                             else the discovered order; prints the order and its evidence
+ *     --knowledge <dir>       a spec's knowledge (default stardust/spec/knowledge; skipped when it holds no
+ *                             urls.jsonl): every url spec recorded is known, never a discovery gap, and its
+ *                             Q-SCOPE-3 answer picks the off-sitemap pages that join discovery (specDiscovery)
+ *     --select-only           discover and select as above, print the selected urls on stdout, one
+ *                             per line, and stop: nothing captured, nothing written — the roster a
+ *                             caller records before the capture (replica's extend pass)
  *
- * Writes (everything under --out; nothing outside it):
+ * Browser and bot walls: real Chrome headless (channel: chrome — the installed browser's own identity,
+ * no launch flags) first, bundled Chromium only when Chrome is missing (technique chrome |
+ * chromium-fallback). A wall is NAMED within seconds, never captured as content: an edge challenge
+ * (cf-mitigated, or a 403/429/503 with a Cloudflare / Akamai / F5 / Imperva signature, a 403 from
+ * CloudFront / AWS WAF), or a 2xx VERIFICATION INTERSTITIAL served as a normal page ("One moment,
+ * please…" reloading itself, "Just a moment…", CloudFront's "Request blocked" body — read from the
+ * page, not the headers: this script's title rule, then the vendor list in
+ * stardust/scripts/browser.mjs). On the ENTRY page → one relaunch (technique chrome-escalated;
+ * the existing launch flags and webdriver spoof stay on, STARDUST_STEALTH=0 turns them off;
+ * STARDUST_HEADED_WINDOW=1 is not read here) with the
+ * challenge-solve window, then a fatal `bot-management … not cleared` error naming the wall; on an
+ * inner page → the page is recorded as failed with errorClass BotChallenge and the marker. Live
+ * navigations to one host are paced across processes — STARDUST_LIVE_PACE_MS apart (default 1000; 0 disables),
+ * at most STARDUST_LIVE_MAX_PARALLEL in flight (default 2), backing off on bot signals — by the shared throttle
+ * (runLiveNavigation) in stardust/scripts/browser.mjs.
+ *
+ * Writes capture artifacts under --out. The shared helper (stardust/scripts/browser.mjs)
+ * keeps its repository-scoped throttle and browser state under OS temp:
  *   pages/<slug>.json              one record per captured page — slug, url, finalUrl, title,
  *                                  description, og, headings, body, codeBlocks, ctas, links,
  *                                  media {imgs, allImgCount, cssBackgrounds, modals, videos,
@@ -80,29 +154,38 @@
  *                                  (+ `dynamic` with --dynamics; `_signals.duplicateOf` marks a
  *                                  page whose main content hashes equal to an earlier page's)
  *   pages/<slug>.html              the settled rendered DOM, verbatim (parse offline — never re-scrape)
- *   assets/screenshots/<slug>.png  full-page screenshot (viewport-only on very tall pages;
- *                                  `_signals.screenshotMode` says which)
+ *   assets/screenshots/<slug>.png  full-page screenshot (`_signals.screenshotMode`: fullPage |
+ *                                  capped | viewport | failed; `screenshotReason`, `pageSize`,
+ *                                  `layoutOverflow` say why)
  *   assets/favicon.<ext>           the site icon from <link rel~=icon> or /favicon.ico, <ext> from
  *                                  its content-type — the ONLY media file this crawler downloads
  *   _crawl-log.json                discovery technique + page count, consent mode, favicon result,
- *                                  per-URL failures, slash retries, `captureGaps` (locale roots,
- *                                  above) (+ `dynamicSurface` with --dynamics); merged into an
+ *                                  per-URL failures, `crawl.redirects` (below), `crawl.notFound` (the
+ *                                  soft-404 probe), `crawl.degraded` (pages captured without a
+ *                                  usable screenshot, or with a layout overflow), slash retries, `captureGaps` (locale roots,
+ *                                  above), `discovery.source` / `sitemaps` / `linkOnly` and `discoveryGaps` (above)
+ *                                  (+ `dynamicSurface` with --dynamics); merged into an
  *                                  existing log, never replaced
+ * Every url is classified at capture time (redirect, AuthWall, SoftNotFound): playwright-recipe.md § Response validation.
  * Not captured here: page images and videos (recorded as URLs under `media`, never downloaded),
  * stylesheets, font files, the logo and the rest of the brand surface — those belong to the
  * extract skill's Phase 3 (brand-surface extraction), not to the crawl; do not look for them
  * under --out after a crawl. Progress lines go to stderr. Exit 0 on completion, 2 on a fatal
- * error (unknown or missing arguments included).
+ * error (unknown or missing arguments included), 3 when no page of a --pages list is live (NoLivePages:
+ * each listed url a redirect-broken, auth-wall, soft-404, http-<4xx> or redirect-external; a 5xx, 429 or 408
+ * is retried later, never NoLivePages; the entry the crawl adds does not count). The log then has
+ * `crawl.outcome: "NoLivePages"` and `crawl.noLivePages` { pages: [{ requested, chain, finalUrl, finalStatus,
+ * class }], detail }; `detail` is the ready ledger line.
  *
  * Needs playwright importable from the project (see extract/SKILL.md Setup —
  * `npm i -D playwright` or the Playwright MCP server; the `npx playwright`
  * availability probe alone does NOT make the ESM module importable).
  */
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 // Compare by real path: a symlinked checkout or temp dir must not turn the CLI into a silent no-op — and
 // a test that imports the pure helpers below (captureGaps, localeRootPath) must not start a crawl.
@@ -118,10 +201,6 @@ if (IS_MAIN && (process.argv.includes('--help') || process.argv.includes('-h')))
   process.exit(0);
 }
 
-// playwright is imported inside main(), past the --help guard and never on import, so --help answers on
-// a checkout without it and the pure helpers are testable without a browser.
-let chromium;
-
 const WAIT_MS = { fast: 1200, medium: 2500, slow: 5000 };
 
 // One context config for probe, headed fallback, and workers — a tweak (locale,
@@ -129,24 +208,107 @@ const WAIT_MS = { fast: 1200, medium: 2500, slow: 5000 };
 // conditions than capture. Viewport here also saves a per-page CDP round-trip.
 const CRAWL_CONTEXT = { reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } };
 
+const sharedHookWarningHosts = new Set();
+function warnSharedHook(url, error) {
+  let host;
+  try { host = new URL(url).host; } catch { host = 'unknown host'; }
+  if (sharedHookWarningHosts.has(host)) return;
+  sharedHookWarningHosts.add(host);
+  console.error(`[crawl] WARNING: shared live-session bookkeeping unavailable for ${host}: ${String(error && error.message ? error.message : error).split('\n')[0]} — continuing without it`);
+}
+async function callSharedHook(hook, args, url) {
+  try { return await hook(...args); }
+  catch (error) { warnSharedHook(url, error); return false; }
+}
+
+/** The front door's live-session helpers; a hook that throws is reported once per host and the crawl goes on. */
+export function crawlerLiveBindings(shared) {
+  return {
+    newLiveContext: shared.newLiveContext,
+    runLiveNavigation: async (page, url, navigate) => {
+      let operation;
+      const run = () => {
+        if (!operation) {
+          operation = Promise.resolve().then(navigate);
+          operation.catch(() => {});
+        }
+        return operation;
+      };
+      try {
+        return await shared.runLiveNavigation(page, url, run);
+      } catch (error) {
+        if (!operation) { warnSharedHook(url, error); return run(); }
+        const response = await operation; // the navigation's own rejection still escapes unchanged
+        warnSharedHook(url, error);
+        return response;
+      }
+    },
+    persistLiveStorageState: (page, url) => callSharedHook(shared.persistLiveStorageState, [page, url], url),
+    recordLiveBotSignal: (url) => callSharedHook(shared.recordLiveBotSignal, [url], url),
+    recordLiveNavigationSuccess: (url) => callSharedHook(shared.recordLiveNavigationSuccess, [url], url),
+    liveResponseSignalRecorded: shared.liveResponseSignalRecorded,
+  };
+}
+
 /** The discovery cap from --max: 0 means no cap (--all, --prep), a missing or bad value the default 25. Pure. */
 export const maxPages = (v) => (String(v).trim() === '0' ? Infinity : Math.max(1, Math.floor(+v) || 25));
+/** The per-page deadline from --page-timeout <s> in ms: 0 means none, a missing or bad value the default 60 s. Pure. */
+export const PAGE_TIMEOUT_MS_DEFAULT = 60000;
+export function pageTimeoutMs(v) {
+  if (v === undefined || v === null || String(v).trim() === '') return PAGE_TIMEOUT_MS_DEFAULT;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n * 1000) : PAGE_TIMEOUT_MS_DEFAULT;
+}
 
-function parseArgs(argv) {
-  const a = { out: 'stardust/current', max: 25, wait: 'medium', consent: true, concurrency: 4, dynamics: false };
+export function parseArgs(argv) {
+  const a = { out: 'stardust/current', knowledge: 'stardust/spec/knowledge', max: 25, linkFirst: false, wait: 'medium', consent: true, consentOverlays: false, concurrency: 4, dynamics: false, pageTimeoutMs: PAGE_TIMEOUT_MS_DEFAULT };
   for (let i = 2; i < argv.length; i += 1) {
     const k = argv[i];
     if (k === '--url') a.url = argv[(i += 1)];
-    else if (k === '--pages') a.pages = argv[(i += 1)].split(',').map((s) => s.trim()).filter(Boolean);
+    else if (k === '--pages') {
+      if (a.pagesFile !== undefined) throw new Error('--pages-file and --pages are exclusive');
+      a.pages = argv[(i += 1)].split(',').map((s) => s.trim()).filter(Boolean);
+    }
+    else if (k === '--pages-file') {
+      const f = argv[(i += 1)];
+      if (!f || !f.trim() || f.startsWith('--')) throw new Error('--pages-file needs a file of urls, one per line');
+      if (a.pagesFile !== undefined || a.pages) throw new Error('--pages-file and --pages are exclusive');
+      let text;
+      try { text = readFileSync(f, 'utf8'); } catch (e) { throw new Error(`--pages-file: cannot read ${f} (${e.code || e.message})`); }
+      a.pagesFile = f;
+      a.pages = text.split('\n').map((s) => s.trim()).filter(Boolean);
+      if (!a.pages.length) throw new Error(`--pages-file: ${f} lists no url`);
+    }
     else if (k === '--out') a.out = argv[(i += 1)];
     else if (k === '--max') a.max = maxPages(argv[(i += 1)]);
+    else if (k === '--link-first') a.linkFirst = true;
     else if (k === '--wait') a.wait = argv[(i += 1)];
     else if (k === '--no-consent-dismiss') a.consent = false;
+    else if (k === '--consent-overlays') a.consentOverlays = true;
     else if (k === '--concurrency') a.concurrency = Math.max(1, +argv[(i += 1)] || 4);
     else if (k === '--dynamics') a.dynamics = true; // migration-bound: set by prepare-migration / replica / migrate, never by default
+    else if (k === '--page-timeout') a.pageTimeoutMs = pageTimeoutMs(argv[(i += 1)]);
+    else if (k === '--select-only') a.selectOnly = true;
+    else if (k === '--knowledge') {
+      a.knowledge = argv[(i += 1)];
+      if (!a.knowledge || a.knowledge.startsWith('--')) throw new Error('--knowledge needs a spec knowledge directory');
+    }
+    else if (k === '--reserve-slugs') {
+      a.reserveSlugs = argv[(i += 1)];
+      if (!a.reserveSlugs || !a.reserveSlugs.trim() || a.reserveSlugs.startsWith('--')) throw new Error('--reserve-slugs needs a file of slugs');
+    }
+    else if (k === '--skip-failed') a.skipFailed = true;
+    else if (k === '--first-run-order') a.firstRunOrder = true;
+    else if (k === '--skip-captured') {
+      a.skipCaptured = argv[(i += 1)];
+      if (!a.skipCaptured || a.skipCaptured.startsWith('--')) throw new Error('--skip-captured needs a state.json path');
+    }
     else throw new Error(`unknown arg: ${k}`);
   }
   if (!a.url) throw new Error('--url is required');
+  for (const [flag, on] of [['--reserve-slugs', a.reserveSlugs], ['--skip-failed', a.skipFailed], ['--first-run-order', a.firstRunOrder]]) {
+    if (on && !a.skipCaptured) throw new Error(`${flag} goes with --skip-captured`);
+  }
   a.origin = new URL(a.url).origin;
   return a;
 }
@@ -165,46 +327,187 @@ const slugify = (u) => {
 // duplicate post-pass can mark a page duplicateOf itself. Assign slugs once,
 // up front: first claimant keeps the clean slug, later distinct pages get a
 // deterministic -<hash4> suffix.
-function assignSlugs(urls) {
+// `taken` holds the slugs an earlier pass already wrote (--skip-captured): those files belong to other pages,
+// so a new page whose clean slug is taken gets the suffix too (8 hex when the 4-hex form is taken as well).
+export function assignSlugs(urls, taken = new Set()) {
   const bySlug = new Map(); // slug -> dedupeKey of first claimant
+  for (const s of taken) bySlug.set(s, null);
   return urls.map((u) => {
     const base = slugify(u);
     const key = dedupeKey(u);
     if (!bySlug.has(base)) { bySlug.set(base, key); return base; }
     if (bySlug.get(base) === key) return base; // same page (shouldn't recur post-dedupe)
-    const suffix = crypto.createHash('sha1').update(key).digest('hex').slice(0, 4);
-    const alt = `${base}-${suffix}`;
-    if (!bySlug.has(alt)) bySlug.set(alt, key);
+    const digest = crypto.createHash('sha1').update(key).digest('hex');
+    const alt = [`${base}-${digest.slice(0, 4)}`, `${base}-${digest.slice(0, 8)}`].find((s) => !bySlug.has(s) || bySlug.get(s) === key)
+      || `${base}-${digest}`;
+    bySlug.set(alt, key);
     return alt;
   });
 }
 
-// ---- bot-management fallback: headless first, headed real Chrome on reject ----
-async function launchWithFallback() {
-  const headless = await chromium.launch({ headless: true });
-  return { browser: headless, technique: 'headless' };
+/**
+ * What an earlier pass captured, from a state.json object (--skip-captured): `keys`, the dedupe keys of every
+ * `pages[]` row's url (and finalUrl when recorded; a relative one resolved against `site.originUrl`) and of every
+ * `site.redirects[]` source url (a redirect is handled, not crawled again), `urls`, those urls as parsed (for the
+ * capture-gap post-pass), and `slugs`, the slugs the pages rows hold. A row without a resolvable url still reserves its
+ * slug. Throws when `pages` is not an array: a wrong file must not turn the exclusion off. Pure.
+ */
+export function capturedFromState(state) {
+  if (!Array.isArray(state?.pages)) throw new Error('has no pages[] array — not a stardust state.json');
+  const keys = new Set(); const slugs = new Set(); const urls = [];
+  const base = state.site?.originUrl || undefined;
+  const redirects = Array.isArray(state.site?.redirects) ? state.site.redirects : [];
+  for (const p of [...state.pages, ...redirects.map((r) => ({ url: r?.url }))]) {
+    if (p?.slug) slugs.add(String(p.slug));
+    for (const u of [p?.url, p?.finalUrl]) {
+      if (!u) continue;
+      try { const n = normalizeUrl(u, base); keys.add(captureKey(n)); urls.push(n); } catch { /* unresolvable: the slug still counts */ }
+    }
+  }
+  return { keys, slugs, urls };
 }
-// Stealth-hardened headed real Chrome. Headed alone clears TLS/H2-fingerprint
-// blocks, but Cloudflare's *managed challenge* also probes for automation
-// signals — clearing it needs the automation flags stripped (a Cloudflare-fronted e2e
-// finding). `--disable-blink-features=AutomationControlled` +
-// dropping `--enable-automation` + the navigator.webdriver spoof (applied
-// per-context in newContext) are what let the non-interactive challenge solve.
+
+/**
+ * Page records an interrupted run already wrote under <out>/pages/ (`{ slug, url, finalUrl }` each), merged into
+ * a captured set from capturedFromState: their urls are captured and their slugs taken, so a resumed run neither
+ * fetches them again nor writes over them. Returns the number of records added and lists them ({ slug, url }) in
+ * `captured.recovered`. A record whose slug the state already holds only adds its urls (a redirect's final url is an
+ * alias of that row, not a missing row). Pure (mutates `captured`).
+ */
+export function addCapturedRecords(captured, records) {
+  let n = 0;
+  for (const r of records) {
+    const inState = Boolean(r?.slug) && captured.slugs.has(String(r.slug));
+    if (r?.slug) captured.slugs.add(String(r.slug));
+    let hit = false;
+    for (const u of [r?.url, r?.finalUrl]) {
+      if (!u) continue;
+      try { const k = captureKey(normalizeUrl(u)); if (!captured.keys.has(k)) { captured.keys.add(k); captured.urls.push(normalizeUrl(u)); hit = true; } } catch { /* not a url */ }
+    }
+    if (hit && !inState) { n += 1; (captured.recovered ||= []).push({ slug: r?.slug ?? null, url: r?.url ?? r?.finalUrl ?? null }); }
+  }
+  return n;
+}
+
+// The identity --skip-captured matches on — the SOURCE page: dedupeKey with a `www.` prefix folded (a capture
+// recorded on the apex host and a roster that followed the redirect to `www.` name one page; `http:` read as
+// `https:` likewise) and a folder's
+// `index.html` folded into the folder (`/visit/index.html` is `/visit/`). The query string stays: some sites serve
+// distinct pages at `?` values (ia-extraction.md § URL normalization).
+export function captureKey(href) {
+  const u = new URL(href);
+  const p = u.pathname.replace(/\/index\.html?$/i, '/').replace(/\/+$/, '');
+  return `${u.protocol === 'http:' ? 'https:' : u.protocol}//${u.host.toLowerCase().replace(/^www\./, '')}${p}${u.search}`;
+}
+
+// Every url of one crawl.<field> list across the runs of a crawl log: runs[] and the latest crawl. Pure.
+const loggedUrls = (log, field) => {
+  const runs = [...(Array.isArray(log?.runs) ? log.runs : []), log || {}];
+  return [...new Set(runs.flatMap((r) => (Array.isArray(r?.crawl?.[field]) ? r.crawl[field] : []).map((f) => f?.url).filter(Boolean)))];
+};
+/** Every url a run of this crawl log failed to capture: runs[].crawl.failures and the latest crawl.failures. Pure. */
+export const failedUrls = (log) => loggedUrls(log, 'failures');
+/** Every source url a run of this crawl log recorded as a redirect (crawl.redirects, every run). Pure. */
+export const redirectSources = (log) => loggedUrls(log, 'redirects');
+
+/**
+ * The selection order of the FIRST run a crawl log records (runs[0], or the top-level discovery of a log written
+ * before runs[] existed): `link-first` when it says selection link-first or a user-named cap (capSource --cap /
+ * prompt-intent), else `discovered` — a numeric cap alone is no evidence. Returns { order, evidence }. Pure.
+ */
+export function firstRunOrder(log) {
+  const first = Array.isArray(log?.runs) && log.runs.length ? log.runs[0] : log;
+  const d = first?.discovery || {};
+  if (d.selection === 'link-first') return { order: 'link-first', evidence: 'selection link-first' };
+  if (['--cap', 'prompt-intent'].includes(d.capSource)) return { order: 'link-first', evidence: `capSource ${d.capSource}` };
+  return { order: 'discovered', evidence: d.selection ? `selection ${d.selection}` : d.capSource ? `capSource ${d.capSource}` : 'no first run recorded' };
+}
+
+/**
+ * The log to write: the latest run's fields at the top level, over the previous log, and every run appended to
+ * runs[] as { at, discovery, crawl }. A previous log without runs[] (written before it existed) becomes runs[0].
+ * Pure.
+ */
+export function appendRun(prev, log, at) {
+  const runs = Array.isArray(prev?.runs) ? prev.runs
+    : (prev?.discovery || prev?.crawl ? [{ at: prev._provenance?.writtenAt ?? null, discovery: prev.discovery ?? null, crawl: prev.crawl ?? null }] : []);
+  return { ...prev, ...log, runs: [...runs, { at, discovery: log.discovery, crawl: log.crawl }] };
+}
+// http and https are one site (a stored http entry whose site upgrades to https keeps its roster), as are `www.` and
+// the apex; another host, or another scheme than these two, is not.
+const webScheme = (p) => (p === 'http:' || p === 'https:' ? 'https:' : p);
+const sameSite = (a, b) => { const x = new URL(a); const y = new URL(b); return webScheme(x.protocol) === webScheme(y.protocol) && x.host.toLowerCase().replace(/^www\./, '') === y.host.toLowerCase().replace(/^www\./, ''); };
+
+/**
+ * The --pages check that needs no browser (--skip-captured): `offOrigin`, the listed urls outside the entry's
+ * site (a `www.` prefix folded), and `fresh`, the listed urls not captured — the exact list, never the entry;
+ * empty means the run has nothing to capture. Pure.
+ */
+export function precheckPages(args) {
+  const listed = args.pages.map((p) => normalizeUrl(p, args.url));
+  const offOrigin = listed.filter((u) => !sameSite(u, args.url));
+  const exclude = args.captured.keys;
+  const fresh = listed.filter((u) => sameSite(u, args.url) && !exclude.has(captureKey(u)));
+  return { offOrigin, fresh };
+}
+
+// ---- the shared browser module (stardust/scripts/browser.mjs, the front door), beside this script ----
+// Three layouts: plugin tree, project copy (stardust/scripts/<skill>/), flat (stardust/scripts/). It lends
+// the crawler the browser, the consent vendor list, the denial-page reader, the per-host pacing and the
+// deadline helper. Without it the crawler stops (exit 2, its fatal-error code); a hook that fails at run time is tolerated below.
+const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs', './stardust/browser.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+// The same-page rule (landedOn, TRACKING) is the master skill's lib/same-page.mjs, beside browser.mjs in every layout:
+// pure, so imported up front. Without the front door it stays unloaded and liveSession() below names the fix.
+const SAME_PAGE = BROWSER && new URL('lib/same-page.mjs', BROWSER);
+if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} not found: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+const { landedOn, TRACKING, sitePage, pathIsUrl } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
+if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} has no sitePage: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
+let liveSessionModule;
+async function liveSession() {
+  if (liveSessionModule === undefined) {
+    if (!BROWSER) {
+      console.error('crawl: browser.mjs not found (looked in ../../stardust/scripts/, ../stardust/ and ./stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+      process.exit(2);
+    }
+    liveSessionModule = await import(BROWSER.href);
+  }
+  return liveSessionModule;
+}
+
+// ---- the browser: real Chrome headless first, its own identity; bundled Chromium only when Chrome is missing ----
+// The default tier presents itself as what it is — the installed Chrome, headless, under automation: no user agent
+// is set, no identity flag is passed (on macOS openBrowser adds withInstalledChromeFlags, here and to the escalation);
+// the real binary is what clears TLS/H2-fingerprint blocks (not a window — the container has no display). The
+// escalation below keeps the launch flags and the navigator.webdriver spoof the
+// crawler always had; STARDUST_STEALTH=0 turns them off.
+const stealthEnabled = () => process.env.STARDUST_STEALTH !== '0';
 const STEALTH_ARGS = ['--disable-blink-features=AutomationControlled'];
-async function launchHeadedStealth() {
-  return chromium.launch({
-    headless: false,
-    channel: 'chrome',
-    args: STEALTH_ARGS,
-    ignoreDefaultArgs: ['--enable-automation'],
-  });
+async function launchWithFallback() {
+  const { openBrowser, browserTier } = await liveSession();
+  const browser = await openBrowser({ mode: 'chrome' });
+  return { browser, technique: browserTier(browser) };
 }
-// A context factory so the stealth init script lands on EVERY context (probe +
-// workers) once the run is in stealth mode — the challenge re-fires per context
-// (no cross-context cookie sharing), so a worker that skipped the spoof would be
-// re-challenged even after the probe cleared it.
-async function newContext(browser, stealth) {
-  const ctx = await browser.newContext(CRAWL_CONTEXT);
+// The one escalation after an entry-page block: a fresh real Chrome, window-free (the container has no display),
+// with the existing launch flags unless STARDUST_STEALTH=0. A launch failure is one stderr line and null — the
+// crawl continues with the browser it has.
+async function launchEscalated() {
+  const stealth = stealthEnabled();
+  const opts = { headless: true, channel: 'chrome', ...(stealth ? { args: [...STEALTH_ARGS], ignoreDefaultArgs: ['--enable-automation'] } : {}) };
+  const { openBrowser } = await liveSession();
+  try {
+    return await openBrowser({ mode: 'plain', launchOptions: opts, tier: 'chrome-escalated' });
+  } catch (e) {
+    console.error(`[crawl] WARN real Chrome relaunch failed (${String(e.message).split('\n')[0]}) — continuing with the browser already running`);
+    return null;
+  }
+}
+// A context factory so the webdriver spoof lands on EVERY context (probe + workers) once the run escalated — the
+// challenge re-fires per context (no cross-context cookie sharing). Before the escalation, and under
+// STARDUST_STEALTH=0, no init script: navigator.webdriver stays true.
+async function newContext(browser, stealth, stateUrl) {
+  const { newLiveContext } = crawlerLiveBindings(await sharedLiveSession());
+  const ctx = await newLiveContext(browser, { ...CRAWL_CONTEXT, stateUrl });
   if (stealth) {
     await ctx.addInitScript(() => {
       Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
@@ -213,7 +516,7 @@ async function newContext(browser, stealth) {
   return ctx;
 }
 // Network-level fingerprint reject: navigation THROWS before any JS runs.
-function isFingerprintBlock(err) {
+export function isFingerprintBlock(err) {
   const m = String(err && err.message || err);
   return /ERR_HTTP2_PROTOCOL_ERROR|ERR_QUIC_PROTOCOL_ERROR|ERR_CONNECTION_RESET|net::ERR/.test(m);
 }
@@ -222,39 +525,177 @@ function isFingerprintBlock(err) {
 // original fallback only caught isFingerprintBlock() throws, so a Cloudflare
 // managed challenge (cf-mitigated: challenge, HTTP 403) sailed past the probe
 // and only blew up at capture-time as a fatal HTTPError. Validate the RESPONSE,
-// not just DOM-ready.
-function isChallengeResponse(resp) {
-  if (!resp) return false;
+// not just DOM-ready. Returns the marker naming the signature, or null — the same
+// rules as live-session.mjs challengeMarker (keep the two in step).
+export function challengeMarker(resp) {
+  if (!resp) return null;
   const status = resp.status();
   const h = resp.headers();
   // Cloudflare stamps this header specifically on managed/JS-challenge responses.
-  if ((h['cf-mitigated'] || '').toLowerCase() === 'challenge') return true;
+  if ((h['cf-mitigated'] || '').toLowerCase() === 'challenge') return 'cf-mitigated: challenge';
+  // AWS WAF stamps its action (captcha / challenge) on the response it intercepts, whatever the status.
+  if (h['x-amzn-waf-action']) return `HTTP ${status} + CloudFront/AWS WAF edge signature (x-amzn-waf-action: ${h['x-amzn-waf-action']})`;
   // A hard 403/429/503 that ALSO carries an edge/CDN signature is an edge
-  // interstitial (Cloudflare / Akamai / F5 / Imperva) — headed real Chrome is the
-  // correct response regardless of vendor. Requiring the edge signature (not the
-  // bare status) is deliberate: isChallengeResponse gates clearChallenge() on
-  // EVERY page, so a legitimate app-level 403 (e.g. an auth-gated deep page with
-  // no CDN header) must fail fast, not eat the ~12s challenge-solve retry loop.
+  // interstitial (Cloudflare / Akamai / F5 / Imperva / CloudFront) — the escalation is
+  // the correct response regardless of vendor. Requiring the edge signature (not the
+  // bare status) is deliberate: the marker gates clearChallenge() on EVERY page, so a
+  // legitimate app-level 403 (e.g. an auth-gated deep page with no CDN header) must
+  // fail fast, not eat the ~12s challenge-solve retry loop.
+  const server = (h.server || '').toLowerCase();
   if (status === 403 || status === 429 || status === 503) {
-    const server = (h['server'] || '').toLowerCase();
-    if (h['cf-ray'] || server.includes('cloudflare')) return true;
-    if (h['x-akamai-transformed'] || server.includes('akamai')) return true;
-    if (server.includes('big-ip') || server.includes('imperva') || h['x-iinfo']) return true;
+    if (h['cf-ray'] || server.includes('cloudflare')) return `HTTP ${status} + Cloudflare edge signature (cf-ray/server)`;
+    if (h['x-akamai-transformed'] || server.includes('akamai')) return `HTTP ${status} + Akamai edge signature`;
+    if (server.includes('big-ip') || server.includes('bigip') || server.includes('imperva') || h['x-iinfo']) return `HTTP ${status} + F5/Imperva edge signature`;
+    // CloudFront answering 403 itself after a burst of requests ("The request could not be satisfied. Request blocked.")
+    // is the AWS WAF block (recorded on a CloudFront-fronted site); an origin 403 relayed by CloudFront carries the same
+    // headers, so the label names the edge, not a verdict on the origin.
+    if (status === 403 && (server.includes('cloudfront') || (h['x-cache'] || '').toLowerCase().includes('error from cloudfront'))) return 'HTTP 403 + CloudFront/AWS WAF edge signature (server/x-cache)';
     // no edge signature — treat as a genuine app-level status, not a challenge.
   }
-  return false;
+  // Akamai escalates to HTTP 400 {"result":"Bad Request"} after a burst of probes.
+  if (status === 400 && (server.includes('akamai') || h['x-akamai-transformed'])) return 'HTTP 400 + Akamai edge signature (bot-management escalation)';
+  return null;
+}
+export const isChallengeResponse = (resp) => challengeMarker(resp) !== null;
+
+// ---- the 2xx verification interstitial: a wall served as a normal page ----
+// A site served "One moment, please…" (HTTP 200, reloading itself every few seconds) to every client and the crawler
+// waited out the run's whole cap without naming it. The headers say nothing; the PAGE is read. The inline rule below
+// reads first: a <title> or <h1> that names a wall on a page under 2 KB of visible text, or one that reloads itself
+// (<meta http-equiv=refresh> / location.reload) under such a title. The shared reader (live-session pageDenial: vendor
+// signatures, the tiny one-error-heading page) reads after it.
+// "verify" alone is no wall word: an age or e-mail verification page is a page, and a small single-page-app entry page
+// under such a title would abort the crawl; the verification interstitials name the visitor ("verify you are human",
+// "verifying your request / browser", "human verification", "checking your browser").
+export const WALL_TITLE = /one moment|just a moment|verify (?:that )?you(?:'re| are)|verifying (?:(?:that )?you(?:'re| are)|your (?:request|browser|connection))|human verification|are you (?:a )?human|checking your browser|pardon our interruption|access denied|request blocked|attention required/i;
+export const WALL_TEXT_MAX_BYTES = 2048;
+/* eslint-disable no-undef */
+/**
+ * page.evaluate(wallProbeInPage) → { title, h1, bytes, selfReload, password } (self-contained: playwright serialises it).
+ * `password`: a visible password field outside the header, nav, footer, aside and dialogs (a login form, not a menu).
+ */
+export function wallProbeInPage() {
+  const collapse = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const text = collapse(document.body ? document.body.innerText : '');
+  const h1 = document.querySelector('h1');
+  const metaRefresh = Boolean(document.querySelector('meta[http-equiv="refresh" i]'));
+  const scriptReload = [...document.scripts].some((s) => /location\.reload\(|location\.href\s*=\s*(?:window\.)?location|window\.location\s*=\s*window\.location/.test(s.textContent || ''));
+  const password = [...document.querySelectorAll('input[type="password" i]')]
+    .some((i) => i.getClientRects().length && !i.closest('header, nav, footer, aside, dialog, [role="dialog"]'));
+  return { title: document.title, h1: h1 ? collapse(h1.innerText) : '', bytes: new TextEncoder().encode(text).length, selfReload: metaRefresh || scriptReload, password };
+}
+/* eslint-enable no-undef */
+/** The inline wall marker of a wallProbeInPage probe, or null (pure). */
+export function inlineWallMarker(probe) {
+  if (!probe || typeof probe !== 'object') return null;
+  const title = String(probe.title || '').replace(/\s+/g, ' ').trim();
+  const h1 = String(probe.h1 || '').replace(/\s+/g, ' ').trim();
+  const hit = [title, h1].find((t) => t && WALL_TITLE.test(t));
+  if (!hit) return null;
+  const small = Number.isFinite(probe.bytes) && probe.bytes < WALL_TEXT_MAX_BYTES;
+  if (!small && !probe.selfReload) return null;
+  return `interstitial page — "${hit.slice(0, 80)}"${probe.selfReload ? ' (self-reloading)' : ''}`;
+}
+// One wall read's deadline: page.evaluate has no timeout of its own, and a renderer stuck in a busy loop never answers it.
+const WALL_PROBE_MS = 10000;
+// → { marker, skipped, probe, notFound }: this script's own rule first (wallProbeInPage + inlineWallMarker — a wall named
+// by its title or h1 on a small or self-reloading page), then the shared reader (live-session pageDenial: the vendor
+// signature list and the one-error-heading rule). A page no reader could read is `skipped` with the error's first line
+// (the caller logs it — never a silent pass, never a false wall). A page whose only signal is the one-error-heading
+// rule under a not-found heading is no wall: `notFound` holds that heading (a soft 404). `probe` = the title probe.
+async function pageWall(page) {
+  const { withDeadline, pageDenial } = await liveSession();
+  let skipped = null; let probe = null;
+  try {
+    probe = await withDeadline(page.evaluate(wallProbeInPage), WALL_PROBE_MS, 'wall probe');
+    const marker = inlineWallMarker(probe);
+    if (marker) return { marker, skipped: null, probe };
+  } catch (e) {
+    skipped = String(e && e.message ? e.message : e).split('\n')[0];
+  }
+  const shared = await pageDenial(page);
+  if (shared.marker && shared.errorHeading && NOT_FOUND_HEADING.test(shared.errorHeading)) return { marker: null, skipped: null, probe, notFound: shared.errorHeading };
+  if (shared.marker) return { ...shared, probe };
+  return { marker: null, skipped: skipped && shared.skipped ? skipped : null, probe };
+}
+const ENTRY_SETTLE_MS = 1200;
+/**
+ * The entry-page probe: navigate, then classify — null (the page), or { kind, marker } with kind 'fingerprint' (the
+ * goto threw a network-level reject), 'challenge' (an edge signature on the response) or 'interstitial' (a 2xx wall
+ * read from the page after a short settle). With `solve` (the escalated probe) a challenge gets clearChallenge's
+ * wait+reload window and an interstitial up to three settled reloads before it counts. Any other goto error throws.
+ */
+export async function probeEntry(page, url, { timeout = 30000, solve = false } = {}) {
+  let resp;
+  const { goto } = await liveSession();
+  try {
+    resp = await sharedNavigate(page, url, () => goto(page, url, { waitUntil: 'domcontentloaded', timeout }));
+  } catch (err) {
+    // a network-level reject is not a pacing matter (the relaunch answers it) — no shared signal for it
+    if (isFingerprintBlock(err)) return { kind: 'fingerprint', marker: String(err.message || err).split('\n')[0] };
+    throw err;
+  }
+  if (solve) resp = await clearChallenge(page, resp); // records the challenge signal itself, once per response
+  const edge = challengeMarker(resp);
+  if (edge) {
+    // the first probe's verdict slows every process pacing this host; a 429 the shared navigation already counted is
+    // not counted twice, and the escalated probe's clearChallenge has recorded its own
+    if (!solve) await recordSharedBotSignal(url, resp).catch(() => {});
+    return { kind: 'challenge', marker: edge };
+  }
+  if (!resp || resp.status() >= 400) return null; // an app-level status: not a wall; the capture reports it as HTTPError
+  await page.waitForTimeout(ENTRY_SETTLE_MS);
+  let wall = await pageWall(page);
+  for (let attempt = 0; solve && wall.marker && attempt < 3; attempt += 1) {
+    await page.waitForTimeout(4000);
+    const reloaded = await sharedNavigate(page, url, () => page.reload({ waitUntil: 'domcontentloaded', timeout })).catch(() => null);
+    if (!reloaded || challengeMarker(reloaded) || reloaded.status() >= 400) break; // not cleared
+    await page.waitForTimeout(ENTRY_SETTLE_MS);
+    const next = await pageWall(page);
+    if (!next.skipped) wall = next; // only a verdict replaces the confirmed wall (fail closed)
+  }
+  if (wall.skipped) console.error(`[crawl] wall check skipped on the entry page: ${wall.skipped}`);
+  if (!wall.marker) return null;
+  await recordSharedBotSignal(url, resp).catch(() => {}); // a 2xx wall: no header layer counted it
+  return { kind: 'interstitial', marker: wall.marker };
+}
+
+// ---- the per-page deadline (--page-timeout): a page that never settles is a TimeoutError, not the run's cap ----
+async function withPageDeadline(promise, ms) {
+  if (!(ms > 0)) return promise;
+  const { withDeadline } = await liveSession();
+  try {
+    return await withDeadline(promise, ms, 'page capture');
+  } catch (e) {
+    if (e && e.name === 'DeadlineError') throw Object.assign(new Error(`page deadline ${ms / 1000} s exceeded (--page-timeout)`), { errorClass: 'TimeoutError' });
+    throw e;
+  }
 }
 // Cloudflare's non-interactive managed challenge serves the 403/503 interstitial,
 // runs its JS, sets a clearance cookie, then the real page becomes reachable.
 // Wait for that window and reload to pick up the cookie before treating the
 // status as a hard failure. No-op for a normal 200 (isChallengeResponse false),
-// so zero overhead on the common path.
-async function clearChallenge(page, resp) {
+// so zero overhead on the common path. A challenged page is ONE shared bot signal,
+// however many reloads stay challenged: the reloads ask for the same page 4 s apart
+// and are the same wall, not new evidence (counted per reload, one walled inner
+// page took its host to the top of the backoff ladder within a single crawl). A
+// response the transport layer already counted (a marked 429) is the page's signal.
+export async function clearChallenge(page, resp, {
+  recordBotSignal = recordSharedBotSignal, navigate = sharedNavigate, signalRecorded,
+} = {}) {
+  const alreadyRecorded = signalRecorded || (await sharedLiveSession()).liveResponseSignalRecorded;
+  let signalled = false;
+  const recordSignal = async () => {
+    if (signalled || !isChallengeResponse(resp)) return;
+    signalled = true;
+    if (!alreadyRecorded(resp)) await callSharedHook(recordBotSignal, [page.url()], page.url());
+  };
+  await recordSignal();
   for (let attempt = 0; attempt < 3 && isChallengeResponse(resp); attempt += 1) {
     await page.waitForTimeout(4000);
-    const reloaded = await page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 })
+    const reloaded = await navigate(page, page.url(), () => page.reload({ waitUntil: 'domcontentloaded', timeout: 45000 }))
       .catch(() => null);
-    if (reloaded) resp = reloaded;
+    if (reloaded) { resp = reloaded; await recordSignal(); }
   }
   return resp;
 }
@@ -297,10 +738,19 @@ export function localeRootPath(href) {
 const hostKey = (u) => u.host.toLowerCase().replace(/^www\./, '');
 const pathKey = (u) => u.pathname.replace(/\/+$/, '') || '/';
 // a record's `links` is the flat href list capture() writes; the schema's { internal, external } shape is read too
+/**
+ * The records the capture-gap post-pass reads on an incremental run (--skip-captured): this run's, then every earlier
+ * record on disk under <out>/pages/ it did not replace (same slug) — so a locale root captured by an earlier run keeps
+ * its outstanding children as gaps, minus the ones this run captured. Pure.
+ */
+export function gapRecords(results, prior = []) {
+  const slugs = new Set(results.map((r) => r && r.slug).filter(Boolean));
+  return [...results, ...prior.filter((r) => r && r.url && !slugs.has(r.slug))];
+}
 const linkList = (links) => (Array.isArray(links) ? links : links && typeof links === 'object' ? [...(links.internal || []), ...(links.external || [])] : []);
-export function captureGaps(records) {
+export function captureGaps(records, alsoCaptured = []) {
   const captured = new Set();
-  for (const r of records) {
+  for (const r of [...records, ...alsoCaptured.map((url) => ({ url }))]) {
     for (const h of [r.url, r.finalUrl]) { try { const u = new URL(h); captured.add(`${hostKey(u)}${pathKey(u)}`); } catch { /* absent or not a URL */ } }
   }
   const roots = [];
@@ -327,85 +777,258 @@ export function captureGaps(records) {
   return { roots, detail };
 }
 
-// ---- discovery: explicit pages > sitemap (validated) > BFS from nav ----
-async function discover(args, page) {
+// ---- discovery sources and discovery gaps (pure, exported for tests) ----
+/** The `Sitemap:` urls robots.txt declares, resolved against the origin, in file order, deduped. Pure. */
+export function robotsSitemaps(txt, origin) {
+  const out = [];
+  for (const m of String(txt || '').matchAll(/^\s*sitemap\s*:\s*(\S+)/gim)) {
+    try { const u = new URL(m[1], origin).href; if (!out.includes(u)) out.push(u); } catch { /* unparsable line */ }
+  }
+  return out;
+}
+/**
+ * The <loc> values of a sitemap document, split into pages and child sitemaps (.xml). A page <loc> is kept only when it
+ * names a page of the origin (lib/same-page.mjs sitePage: absolute, URL.origin equal, a path that is not itself a URL);
+ * the others are `dropped` as { url, reason }. Pure.
+ */
+export function sitemapLocs(xml, origin) {
+  const locs = [...String(xml || '').matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+  const isXml = (u) => /\.xml(?:[?#]|$)/i.test(u);
+  const pages = []; const dropped = [];
+  for (const u of locs.filter((x) => !isXml(x))) {
+    const { url, reason } = sitePage(u, origin);
+    if (url) pages.push(u); else dropped.push({ url: u, reason });
+  }
+  return { pages, children: locs.filter(isXml), dropped };
+}
+/**
+ * The discovered list when a sitemap answered: its pages in sitemap order, then the entry page's same-origin page
+ * links the sitemap does not list (`linkOnly`, in document order) — a valid but incomplete sitemap no longer hides the
+ * pages the site's own navigation links to. Assets, other hosts and unparsable hrefs never join. Pure.
+ */
+export function unionDiscovered(sitemapPages, linked, origin, entry = null) {
+  // the entry is queued anyway: never a link-only page
+  const seen = new Set([...sitemapPages, ...(entry ? [entry] : [])].flatMap((u) => { try { return [dedupeKey(normalizeUrl(u, origin))]; } catch { return []; } }));
+  const linkOnly = [];
+  for (const h of linked) {
+    let u;
+    try { u = new URL(normalizeUrl(h, origin)); } catch { continue; }
+    if (u.origin !== origin || ASSET_EXT.test(u.pathname)) continue;
+    const k = dedupeKey(u.href);
+    if (!seen.has(k)) { seen.add(k); linkOnly.push(u.href); }
+  }
+  return { discovered: [...sitemapPages, ...linkOnly], linkOnly };
+}
+/**
+ * What a spec already settled (stardust:spec knowledge: urls.jsonl rows, open-questions.json): every url it recorded
+ * is `known` (a discovery gap is only what spec never saw), and its Q-SCOPE-3 answer decides which live pages off the
+ * sitemap join discovery — option 0 (in scope) all of them, 1 (out of scope, redirect) and 2 (per page: the owner
+ * names them with --pages) none, unanswered its default: the ones with traffic. Rows without a url are skipped. Pure.
+ */
+export function specDiscovery(rows = [], questions = []) {
+  const known = rows.flatMap((r) => [r.url, r.final_url]).filter((u) => typeof u === 'string' && u);
+  const off = rows.filter((r) => r.outcome === 'page' && r.in_sitemap === 0 && r.url);
+  const q = (Array.isArray(questions) ? questions : []).find((x) => x && x.id === 'Q-SCOPE-3');
+  const option = Number.isInteger(q?.answer?.option) ? q.answer.option : null;
+  const decision = option === 0 ? 'in scope' : option === 1 ? 'out of scope' : option === 2 ? 'per page' : 'default: in scope with traffic';
+  const include = option === 0 ? off : option === null ? off.filter((r) => Number(r.pageviews_90d) > 0) : [];
+  return { known, include: include.map((r) => r.url), offSitemap: off.length, decision };
+}
+/**
+ * Discovery gaps (post-pass): the same-origin pages linked from ANY captured page that discovery never listed (not in
+ * the sitemap, not among the entry page's links) and the crawl never captured — the pages a valid but incomplete
+ * sitemap hides below the first level. Reported, never captured: the owner widens with --pages or records scope debt.
+ * Query, hash and trailing slash folded, `www.` folded; assets, mailto:/tel: and other hosts dropped. `targets` is
+ * ordered by inbound pages (desc), then url, and kept to `limit`; `total` counts them all. Pure.
+ */
+export function discoveryGaps(records, known = [], { source = 'sitemap', limit = 200 } = {}) {
+  const key = (u) => `${hostKey(u)}${pathKey(u)}`;
+  const listed = new Set();
+  for (const h of [...known, ...records.flatMap((r) => [r.url, r.finalUrl])]) { try { listed.add(key(new URL(h))); } catch { /* absent or not a URL */ } }
+  const gaps = new Map();
+  for (const r of records) {
+    let base;
+    try { base = new URL(r.url); } catch { continue; }
+    for (const raw of linkList(r.links)) {
+      let u;
+      try { u = new URL(raw, base); } catch { continue; }
+      if (!/^https?:$/.test(u.protocol) || hostKey(u) !== hostKey(base) || ASSET_EXT.test(u.pathname)) continue;
+      const k = key(u);
+      if (listed.has(k)) continue;
+      const g = gaps.get(k) || { url: `${u.origin}${u.pathname}`, from: new Set() };
+      g.from.add(r.slug);
+      gaps.set(k, g);
+    }
+  }
+  const all = [...gaps.values()].map((g) => ({ url: g.url, inbound: g.from.size, from: [...g.from].sort().slice(0, 3) }))
+    .sort((a, b) => b.inbound - a.inbound || a.url.localeCompare(b.url));
+  const where = source === 'sitemap' ? 'not in the sitemap' : 'not linked from the entry page';
+  return {
+    source, total: all.length, targets: all.slice(0, limit),
+    detail: all.length ? `linked pages outside discovery: ${all.length} (${where}, not captured)` : 'linked pages outside discovery: none',
+  };
+}
+
+/**
+ * The page list: entry first, normalized dedupe, capped at max. With linkFirst (the user named N), the entry
+ * page's links follow in document order, then the discovered list, both kept to same-origin non-asset pages;
+ * without it, the discovered list follows the entry directly. `strict` (--skip-captured) keeps it to same-origin
+ * non-asset pages too and dedupes by captureKey (two urls of one source page take one slot; query values stay
+ * distinct). A page whose captureKey is in `exclude` (the captured set; the entry included) is dropped before the
+ * cap. Unparsable hrefs are skipped and returned in `skipped`. Pure. Returns { urls, skipped }.
+ */
+export function selectPages({ entry, origin, linked, discovered, max, linkFirst, strict = false, exclude = new Set() }) {
+  const skipped = [];
+  const parse = (list) => list.flatMap((h) => {
+    try { return [normalizeUrl(h, origin)]; } catch { skipped.push(h); return []; }
+  });
+  const page = (u) => { const url = new URL(u); return url.origin === origin && !ASSET_EXT.test(url.pathname); };
+  // the same-origin page check runs before the cap with --link-first and in strict mode (--skip-captured: an asset
+  // or another host never takes a slot of a later pass); a plain capped crawl keeps the discovered list as it is
+  const listed = linkFirst ? [...parse(linked), ...parse(discovered)] : parse(discovered);
+  const candidates = linkFirst || strict ? listed.filter(page) : listed;
+  const seen = new Set(); const urls = [];
+  for (const u of [entry, ...candidates]) {
+    const k = strict ? captureKey(u) : dedupeKey(u);
+    if (!seen.has(k) && !exclude.has(captureKey(u))) { seen.add(k); urls.push(u); }
+  }
+  return { urls: urls.slice(0, max), skipped };
+}
+
+// ---- discovery: explicit pages > sitemap (validated) + the entry page's links > BFS from nav ----
+/**
+ * The discovered page list and where it came from: { urls (selected, capped), known (every page discovery listed,
+ * before the cap and the captured set), linkOnly (entry-page links the sitemap does not list), sitemaps (the sitemap
+ * urls that yielded pages), source: pages | sitemap | links }. `discover` returns its `urls`.
+ */
+export async function discoverPages(args, page) {
   const entry = normalizeUrl(args.url);
+  const exclude = args.captured?.keys || new Set();
   // explicit --pages: NEVER drop a listed page. The entry URL is ADDED on top
   // (the effective cap grows by one when needed); if the total still exceeds
-  // --max, warn instead of silently evicting a requested page.
+  // --max, warn instead of silently evicting a requested page. Under
+  // --skip-captured a listed page already captured is dropped (named on stderr)
+  // and the entry is never added: the list is exact.
   if (args.pages) {
+    // under --skip-captured two urls of one source page (`/visit/`, `/visit/index.html`) are one listed page
     const seen = new Set();
-    const listed = args.pages.map((p) => normalizeUrl(p, args.url))
-      .filter((u) => { const k = dedupeKey(u); if (seen.has(k)) return false; seen.add(k); return true; });
+    const all = args.pages.map((p) => normalizeUrl(p, args.url))
+      .filter((u) => { const k = args.captured ? captureKey(u) : dedupeKey(u); if (seen.has(k)) return false; seen.add(k); return true; });
+    const listed = all.filter((u) => !exclude.has(captureKey(u)));
+    const already = all.filter((u) => exclude.has(captureKey(u)));
+    if (already.length) console.error(`[crawl] --skip-captured: ${already.length} listed page(s) already captured, skipped: ${already.join(', ')}`);
+    const urlPaths = listed.filter(pathIsUrl);
+    if (urlPaths.length) console.error(`[crawl] WARN --pages lists ${urlPaths.length} page(s) whose path is a URL, kept as listed (no page can be delivered at such a path; check the list's source): ${urlPaths.join(', ')}`);
     const entryKey = dedupeKey(entry);
-    const urls = listed.some((u) => dedupeKey(u) === entryKey) ? listed : [entry, ...listed];
+    // under --skip-captured the list is exact: the entry is a discovery start, never an unnamed deliverable
+    const urls = args.captured || listed.some((u) => dedupeKey(u) === entryKey) ? listed : [entry, ...listed];
     if (urls.length > args.max) {
       console.error(`[crawl] WARN --pages lists ${listed.length} page(s); with the entry URL the total is ${urls.length}, exceeding --max ${args.max} — crawling all of them (explicitly listed pages are never dropped)`);
     }
-    return urls;
+    return { urls, known: urls, linkOnly: [], sitemaps: [], source: 'pages' };
   }
-  // discovered lists (sitemap/BFS): entry always included, normalized dedupe, capped at --max.
-  const withEntry = (list) => {
-    const seen = new Set(); const out = [];
-    for (const u of [entry, ...list.map((x) => normalizeUrl(x, args.origin))]) {
-      const k = dedupeKey(u);
-      if (!seen.has(k)) { seen.add(k); out.push(u); }
+  // discovered lists (sitemap/BFS) keep only the pages of the site (lib/same-page.mjs sitePage: absolute, this origin,
+  // a path that is not itself a URL), then go through selectPages; --link-first puts the entry page's links first.
+  // Every entry left out is named on one WARN line and kept in args.discoverySkipped (the log's discovery.malformed).
+  const dropped = [];
+  const pagesOf = (list) => list.flatMap((h) => {
+    const { url, reason } = sitePage(h, args.origin);
+    if (url) return [h];
+    dropped.push({ url: h, reason });
+    return [];
+  });
+  const readLinks = async () => pagesOf(await page.evaluate((origin) => [...document.querySelectorAll('a[href]')]
+    .map((a) => a.href).filter((h) => h.startsWith(origin)), args.origin));
+  const fetchText = (u) => page.evaluate(async (x) => {
+    const r = await fetch(x); return r.ok ? r.text() : '';
+  }, u).catch(() => '');
+  const linked = await readLinks();
+  const withEntry = (discovered) => {
+    const { urls, skipped } = selectPages({
+      entry, origin: args.origin, linked: args.linkFirst ? linked : [], discovered, max: args.max, linkFirst: args.linkFirst,
+      strict: Boolean(args.captured), exclude,
+    });
+    const all = [...dropped, ...skipped.map((h) => ({ url: h, reason: 'unparsable' }))];
+    if (all.length) {
+      const named = all.slice(0, 20).map((d) => `${d.url} (${d.reason})`).join(', ');
+      console.error(`[crawl] WARN discovery skipped ${all.length} URL(s): ${named}${all.length > 20 ? `, +${all.length - 20} more` : ''}`);
     }
-    return out.slice(0, args.max);
+    args.discoverySkipped = all;
+    return urls;
   };
-  // sitemap.xml — but only trust it if it has >=1 <loc> (a 200-but-empty Drupal
-  // sitemap must fall through to BFS — finding from a media-site run).
-  for (const sm of ['/sitemap.xml', '/sitemap_index.xml']) {
-    try {
-      const xml = await page.evaluate(async (u) => {
-        const r = await fetch(u); return r.ok ? r.text() : '';
-      }, new URL(sm, args.origin).href);
-      const locs = [...xml.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)].map((m) => m[1])
-        .filter((u) => u.startsWith(args.origin));
-      // a sitemap INDEX's <loc>s are child-sitemap .xml URLs, not pages —
-      // recurse one level (capped) instead of queueing them as pages, where
-      // every capture would throw ContentTypeError and discovery would
-      // silently collapse to the entry page.
-      const isXml = (u) => /\.xml(?:[?#]|$)/i.test(u);
-      let pageLocs = locs.filter((u) => !isXml(u));
-      const childMaps = locs.filter(isXml).slice(0, 8);
-      if (!pageLocs.length && childMaps.length) {
-        for (const child of childMaps) {
-          try {
-            const cx = await page.evaluate(async (u) => {
-              const r = await fetch(u); return r.ok ? r.text() : '';
-            }, child);
-            pageLocs = pageLocs.concat([...cx.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/g)]
-              .map((m) => m[1]).filter((u) => u.startsWith(args.origin) && !isXml(u)));
-          } catch { /* skip unreadable child sitemap */ }
-        }
-      }
-      if (pageLocs.length >= 1) return withEntry(pageLocs);
-    } catch { /* fall through */ }
+  // A sitemap's pages; an INDEX's <loc>s are child-sitemap .xml URLs, not pages — recurse one level (capped) instead
+  // of queueing them as pages, where every capture would throw ContentTypeError and discovery would silently collapse
+  // to the entry page.
+  const sitemapPages = async (u) => {
+    const read = async (x) => { const r = sitemapLocs(await fetchText(x), args.origin); dropped.push(...r.dropped); return r; };
+    const { pages, children } = await read(u);
+    if (pages.length || !children.length) return pages;
+    const nested = [];
+    for (const child of children.slice(0, 8)) nested.push(...(await read(child)).pages);
+    return nested;
+  };
+  // /sitemap.xml, then every other sitemap robots.txt declares (capped), their pages united; /sitemap_index.xml only
+  // when none of them has a page. A sitemap is trusted only with >=1 page <loc> (a 200-but-empty Drupal sitemap must
+  // fall through to BFS — finding from a media-site run).
+  const declared = robotsSitemaps(await fetchText(new URL('/robots.txt', args.origin).href), args.origin);
+  const candidates = [new URL('/sitemap.xml', args.origin).href, ...declared].filter((u, i, a) => a.indexOf(u) === i).slice(0, 8);
+  const sitemaps = []; let pages = [];
+  for (const u of [...candidates, new URL('/sitemap_index.xml', args.origin).href]) {
+    if (sitemaps.length && !candidates.includes(u)) break;
+    const found = await sitemapPages(u);
+    if (found.length) { sitemaps.push(u); pages = pages.concat(found); }
+  }
+  // a spec's settled off-sitemap pages follow the discovered list; everything it recorded is known (never a gap)
+  const spec = args.spec || null;
+  const withSpec = (list) => (spec ? [...list, ...spec.include] : list);
+  const known = (list) => (spec ? [...list, ...spec.known] : list);
+  if (spec) console.error(`[crawl] spec knowledge: ${spec.known.length} url(s) known, ${spec.offSitemap} live page(s) off the sitemap, Q-SCOPE-3 ${spec.decision} → ${spec.include.length} join discovery`);
+  if (pages.length) {
+    const { discovered, linkOnly } = unionDiscovered([...new Set(pages)], linked, args.origin, entry);
+    if (linkOnly.length) console.error(`[crawl] discovery: ${pages.length} sitemap page(s) + ${linkOnly.length} linked from the entry page but not in the sitemap`);
+    return { urls: withEntry(withSpec(discovered)), known: known(discovered), linkOnly, sitemaps, source: 'sitemap' };
   }
   // BFS depth-1 from the entry page's same-origin nav links.
-  const links = await page.evaluate((origin) => [...document.querySelectorAll('a[href]')]
-    .map((a) => a.href).filter((h) => h.startsWith(origin)), args.origin);
-  return withEntry(links);
+  return { urls: withEntry(withSpec(linked)), known: known(linked), linkOnly: [], sitemaps: [], source: 'links' };
+}
+/** A spec's knowledge directory read for discovery: null when it holds no urls.jsonl (no spec ran). */
+export function loadSpecKnowledge(dir) {
+  const file = path.join(dir, 'urls.jsonl');
+  if (!dir || !existsSync(file)) return null;
+  const rows = readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+  let questions = [];
+  try { questions = JSON.parse(readFileSync(path.join(dir, 'open-questions.json'), 'utf8')); } catch { /* none recorded */ }
+  return { dir, ...specDiscovery(rows, questions) };
+}
+export async function discover(args, page) {
+  return (await discoverPages(args, page)).urls;
 }
 
-// The shared consent pass (diff/scripts/live-session.mjs acceptConsent — the vendor list every
-// gate instrument uses) runs first when live-session.mjs is beside this script (plugin tree,
-// project copy or a flat copy); the passes below stay the fallback when it is absent or misses.
-let sharedConsent;
-async function sharedAcceptConsent() {
-  if (sharedConsent === undefined) {
-    const here = path.dirname(SELF);
-    const found = ['../../diff/scripts/live-session.mjs', '../diff/live-session.mjs', './live-session.mjs']
-      .map((p) => path.resolve(here, p)).find((p) => existsSync(p));
-    sharedConsent = found ? (await import(pathToFileURL(found).href).catch(() => ({}))).acceptConsent || null : null;
-  }
-  return sharedConsent;
+// The shared live-session hooks (throttle, browser-state jar, bot signals) ride the same loader.
+const sharedLiveSession = liveSession;
+async function sharedNavigate(page, url, navigate) {
+  const { runLiveNavigation } = crawlerLiveBindings(await sharedLiveSession());
+  return runLiveNavigation(page, url, navigate);
+}
+async function persistSharedState(page, url = page.url()) {
+  const { persistLiveStorageState } = crawlerLiveBindings(await sharedLiveSession());
+  return persistLiveStorageState(page, url);
+}
+async function recordSharedBotSignal(url, response) {
+  const { recordLiveBotSignal, liveResponseSignalRecorded } = crawlerLiveBindings(await sharedLiveSession());
+  if (liveResponseSignalRecorded(response)) return false;
+  return recordLiveBotSignal(url);
+}
+async function recordSharedSuccess(url) {
+  const { recordLiveNavigationSuccess } = crawlerLiveBindings(await sharedLiveSession());
+  return recordLiveNavigationSuccess(url);
 }
 
-async function dismissConsent(page) {
-  const accept = await sharedAcceptConsent();
-  const shared = accept && await accept(page).catch(() => null);
+// The shared consent pass (stardust/scripts/browser.mjs acceptConsent — the vendor list every
+// gate instrument uses) runs first (liveSession above); the passes below stay the fallback when it misses.
+async function dismissConsent(page, { overlays = false } = {}) {
+  const { acceptConsent } = await liveSession();
+  const shared = await acceptConsent(page).catch(() => null);
   if (shared) console.error(`[crawl] consent dismissed via ${shared}`);
   const sels = ['#onetrust-accept-btn-handler', '.truste-button2', '[aria-label*="Accept" i]',
     'button[id*="accept" i]', 'button[class*="accept" i]'];
@@ -460,10 +1083,28 @@ async function dismissConsent(page) {
   }
   await page.waitForTimeout(300);
   // assert: prune any consent container still present (don't leave it for capture).
-  await page.evaluate(() => {
+  await page.evaluate((overlays) => {
     document.querySelectorAll('#onetrust-banner-sdk, #truste-consent-track, #usercentrics-root, [class*="cookie" i][class*="banner" i], [id*="consent" i]')
       .forEach((n) => n.remove());
-  });
+    // --consent-overlays only (a CMP panel id'd like '#CookieReportsPanel' slips the names above):
+    // an element named cookie/consent/gdpr inside a fixed/sticky or high-z overlay is removed.
+    if (overlays) {
+      const NAME = /cookie|consent|gdpr/i;
+      const overlay = (el) => {
+        for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+          const cs = getComputedStyle(n);
+          if (cs.position === 'fixed' || cs.position === 'sticky') return true;
+          if (cs.position !== 'static' && +cs.zIndex >= 100) return true;
+        }
+        return false;
+      };
+      for (const el of [...document.querySelectorAll('[id], [class]')]) {
+        if (!el.isConnected || el.closest('main article')) continue;
+        const name = (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
+        if (NAME.test(name) && overlay(el)) el.remove();
+      }
+    }
+  }, overlays);
 }
 
 // Favicon — captured on the ENTRY page in ALL modes (healthcare-site harvest, 2026-08:
@@ -851,19 +1492,251 @@ function capture() {
   };
 }
 
-async function capturePage(context, url, slug, args) {
-  const page = await context.newPage();
-  const recorder = args.dynamics ? attachDynamicRecorder(page) : null; // opt-in; must precede goto — load-time fetches are the evidence
+/**
+ * The page's screenshot for the vision gate (#602) → { mode, pageSize, layoutOverflow, reason }. The page is measured
+ * first (live-session pageSizeInPage / shotPlan): a page at Chrome's layout maximum — a CSS defect on the source — or
+ * wider than 4 viewports gets the viewport only, a page taller than SHOT_MAX_HEIGHT is captured down to it ('capped'),
+ * any other page in full. A full-page capture that throws is retried viewport-only on the same page — unless the
+ * renderer crashed: then on a fresh page from `reopen` (null = none), closed afterwards, never on the dead one.
+ * mode: 'fullPage' | 'capped' | 'viewport' | 'failed'; `reason` says why a capture is less than the full page.
+ */
+export async function screenshotPage(page, shotPath, { reopen = null } = {}) {
+  const { pageSizeInPage, shotPlan, layoutOverflow } = await liveSession();
+  let crashed = false;
+  if (typeof page.on === 'function') page.on('crash', () => { crashed = true; });
+  const viewport = (typeof page.viewportSize === 'function' && page.viewportSize()) || CRAWL_CONTEXT.viewport;
+  const measured = await page.evaluate(pageSizeInPage).catch(() => null);
+  const pageSize = measured && Number.isFinite(measured.w) && Number.isFinite(measured.h) ? { w: measured.w, h: measured.h } : null;
+  const plan = shotPlan(pageSize, viewport.width);
+  const out = { mode: plan.mode, pageSize, layoutOverflow: Boolean(layoutOverflow(pageSize)), reason: plan.reason };
+  const viewportShot = async (p) => p.screenshot({ path: shotPath, fullPage: false, timeout: 30000 });
+  if (plan.mode === 'viewport') {
+    try { await viewportShot(page); } catch (e) { return { ...out, mode: 'failed', reason: `${plan.reason}; the viewport screenshot failed too (${String(e.message || e).split('\n')[0]})` }; }
+    return out;
+  }
   try {
-  let resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await page.screenshot({ path: shotPath, fullPage: true, timeout: 30000, ...(plan.clip ? { clip: plan.clip } : {}) });
+    return out;
+  } catch (e) {
+    const why = String(e.message || e).split('\n')[0];
+    let target = page;
+    if (crashed || (typeof page.isClosed === 'function' && page.isClosed())) {
+      if (!reopen) return { ...out, mode: 'failed', reason: `the renderer crashed during the full-page screenshot (${why})` };
+      try { target = await reopen(); } catch (re) { return { ...out, mode: 'failed', reason: `the renderer crashed during the full-page screenshot (${why}); reopening the page failed (${String(re.message || re).split('\n')[0]})` }; }
+    }
+    try {
+      await viewportShot(target);
+      return { ...out, mode: 'viewport', reason: `the full-page screenshot failed (${why})${target === page ? '' : ' and crashed the renderer: the viewport came from a fresh page'}` };
+    } catch (ve) {
+      return { ...out, mode: 'failed', reason: `the full-page screenshot failed (${why}); the viewport screenshot too (${String(ve.message || ve).split('\n')[0]})` };
+    } finally {
+      if (target !== page) await target.close().catch(() => {});
+    }
+  }
+}
+
+// ---- what a requested URL is: classified at capture time ----
+// The outcome names of spec-knowledge.mjs `outcome` (page, redirect, redirect-external, redirect-broken, http-<status>),
+// plus what only the browser sees (auth-wall, soft-404). A redirect is no page: it becomes a crawl.redirects[] row, and
+// its same-origin target is queued. The other outcomes are crawl.failures[] rows (RedirectBroken, AuthWall,
+// SoftNotFound, HTTPError). playwright-recipe.md § Response validation has the table.
+// The same-page rule is the master skill's lib/same-page.mjs (landedOn, TRACKING): the scheme, `www.`, a trailing
+// slash, the fragment, the query order, tracking parameters and a query the server added do not count.
+/** `href` without its tracking parameters and fragment: the url a redirect target is queued under. Pure. */
+export function withoutTracking(href) {
+  const u = new URL(href);
+  for (const k of Array.from(u.searchParams.keys())) if (TRACKING.test(k)) u.searchParams.delete(k);
+  u.hash = '';
+  return u.href;
+}
+// A login page by its path: a /login, /log-in, /signin, /sign-in or /auth segment.
+export const AUTH_PATH = /(?:^|\/)(?:log-?in|sign-?in|auth)(?:[/.]|$)/i;
+// The heading of an error page that says the page is missing (the soft-404 reading of live-session's one-error-heading rule).
+export const NOT_FOUND_HEADING = /\b(?:not found|404)\b|\bpage (?:does not|doesn['’]t|no longer) exists?\b/i;
+// 500, 502 and 504 are retried once after RETRY_5XX_MS. A 503 with Retry-After is the shared throttle's (live-session).
+export const RETRY_5XX_MS = 2000;
+export const retryable5xx = (status, headers = {}) => [500, 502, 504].includes(status)
+  || (status === 503 && !Object.keys(headers).some((h) => h.toLowerCase() === 'retry-after'));
+/**
+ * The HTTP redirect chain behind a navigation response, oldest first: [{ url, status }] for each 3xx hop, then the final
+ * response. [] when the response was not redirected (or has no request: a stub).
+ */
+async function httpChain(resp) {
+  const hops = [];
+  let req = resp && typeof resp.request === 'function' ? resp.request().redirectedFrom() : null;
+  while (req) {
+    const r = await req.response().catch(() => null);
+    hops.unshift({ url: req.url(), status: r ? r.status() : null });
+    req = req.redirectedFrom();
+  }
+  return hops.length ? [...hops, { url: resp.url(), status: resp.status() }] : [];
+}
+/**
+ * Watches the main frame for a navigation its own document starts (Chromium's Page.frameRequestedNavigation): `kind`
+ * becomes 'meta' (a meta or header refresh) or 'js' (anything else). Without a CDP session `kind` stays null.
+ */
+async function watchClientNavigation(page) {
+  const seen = { kind: null };
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    const { frameTree } = await cdp.send('Page.getFrameTree');
+    cdp.on('Page.frameRequestedNavigation', (e) => {
+      if (!seen.kind && e.frameId === frameTree.frame.id) seen.kind = /refresh/i.test(e.reason) ? 'meta' : 'js';
+    });
+    await cdp.send('Page.enable');
+  } catch { /* no CDP session: a client redirect reads as 'js' */ }
+  return seen;
+}
+/**
+ * The outcome of a settled page that answered 2xx → null (a page), { errorClass, message, finalUrl, chain? } (AuthWall,
+ * SoftNotFound, RedirectBroken) or { redirect: { url, kind, status, chain, target, external? } }, by the table of
+ * playwright-recipe.md § Response validation step 3, checked in its order: login wall, soft 404, redirect. The entry
+ * page is no login wall and is not compared with the fingerprint. Pure.
+ */
+export function landing({ url, finalUrl, chain = [], client = null, entry = false, probe = {}, fingerprint = null, notFoundHeading = null }) {
+  const moved = !landedOn(url, finalUrl);
+  if (AUTH_PATH.test(new URL(finalUrl).pathname) || probe.password) {
+    // the entry page's login screen is captured as the one page (failure-modes.md § Login wall)
+    return entry ? null : { errorClass: 'AuthWall', message: `login wall at ${finalUrl}${probe.password ? ' (a password field)' : ''}`, finalUrl };
+  }
+  const fingerprinted = !entry && Boolean(fingerprint && fingerprint.h1) && probe.title === fingerprint.title && probe.h1 === fingerprint.h1;
+  if (notFoundHeading || fingerprinted) {
+    const why = notFoundHeading ? `a small page under the heading "${notFoundHeading}"` : `the origin's not-found page ("${fingerprint.title}" / "${fingerprint.h1}")`;
+    return moved
+      ? { errorClass: 'RedirectBroken', message: `redirect target ${finalUrl} is a soft 404: ${why}`, finalUrl, ...(chain.length ? { chain } : {}) }
+      : { errorClass: 'SoftNotFound', message: `soft 404 (HTTP 200): ${why}`, finalUrl };
+  }
+  if (!moved) return null;
+  // 'http' when the HTTP chain itself ends on another page. A chain that lands on X, then a script that moves to Y, is
+  // recorded as kind 'http' with target Y and a chain ending at X: rare, and both moves are in the row.
+  const http = chain.length > 0 && !landedOn(url, chain[chain.length - 1].url);
+  const external = !sameSite(finalUrl, url);
+  return { redirect: { url, kind: http ? 'http' : client || 'js', status: http ? chain[0].status : null, chain, target: finalUrl, ...(external ? { external: true } : {}) } };
+}
+/**
+ * The url a redirect row's target joins the queue under (tracking parameters and fragment dropped), or null: an
+ * external row, or a target that is the same page as a queued url (landedOn) or a captured one (`captured.keys`, the
+ * --skip-captured set). The caller appends it and gives it a slug with assignSlugs. Pure.
+ */
+export function queueRedirectTarget(row, urls, captured = null) {
+  if (!row || row.external) return null;
+  const next = normalizeUrl(withoutTracking(row.target));
+  if (captured?.keys?.has(captureKey(next)) || urls.some((u) => landedOn(u, next))) return null;
+  return next;
+}
+/** The crawl.failures[] row of a url whose capture threw `err`: the final `status` when the crawl read one. */
+export function failureRow(url, slug, err, at = new Date().toISOString()) {
+  return { url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), ...(err.status ? { status: err.status } : {}), ...(err.finalUrl ? { finalUrl: err.finalUrl } : {}), ...(err.chain ? { chain: err.chain } : {}), at };
+}
+// NoLivePages: an explicit list (--pages, --pages-file) of which no url is a live page, each for a reason a retry does
+// not change, ends the run with exit 3 and crawl.outcome 'NoLivePages', not as a partial run. The entry the crawl adds
+// on top of the list does not count; a listed page an earlier pass captured is live.
+export const NO_LIVE_PAGES_EXIT = 3;
+const DEAD_CLASS = { RedirectBroken: 'redirect-broken', AuthWall: 'auth-wall', SoftNotFound: 'soft-404' };
+// a 5xx, a 429 or a 408 (maintenance, rate limiting) says nothing about the page: one retry two seconds later is no proof
+const transient = (status) => status >= 500 || status === 429 || status === 408;
+/**
+ * `listed` (normalized urls of the list) against this run's `crawl` ({ failures, redirects }) → null when one listed url
+ * is live (captured, a same-origin redirect, in `captured.keys`) or failed for a reason a retry can change (a timeout, a
+ * bot wall, a 5xx, 429 or 408 on the url or its redirect target); else { pages: [{ requested, chain, finalUrl,
+ * finalStatus, class }], detail }, `class` in spec-knowledge.mjs `outcome` names and `detail` the ready ledger line,
+ * starting `NoLivePages:`. Pure.
+ */
+export function noLivePages(listed, crawl, captured = null) {
+  if (!listed.length) return null;
+  const byKey = (rows) => new Map(rows.map((r) => [captureKey(r.url), r]));
+  const failed = byKey(crawl.failures || []);
+  const moved = byKey(crawl.redirects || []);
+  const pages = [];
+  for (const requested of listed) {
+    const k = captureKey(requested);
+    if (captured?.keys?.has(k)) return null;
+    const f = failed.get(k);
+    const r = moved.get(k);
+    if (r && r.external) {
+      const last = r.chain?.length ? r.chain[r.chain.length - 1].status : null;
+      pages.push({ requested, chain: r.chain || [], finalUrl: r.target, finalStatus: last, class: 'redirect-external' });
+      continue;
+    }
+    const cls = f && !transient(f.status) && (DEAD_CLASS[f.errorClass] || (f.errorClass === 'HTTPError' && f.status ? `http-${f.status}` : null));
+    if (!cls) return null;
+    pages.push({ requested, chain: f.chain || [], finalUrl: f.finalUrl || requested, finalStatus: f.status ?? null, class: cls });
+  }
+  const what = (p) => `${p.requested} (${p.class}${p.finalUrl !== p.requested ? `: ${p.finalUrl}` : ''}${p.finalStatus ? ` ${p.finalStatus}` : ''})`;
+  return { pages, detail: `NoLivePages: none of the ${pages.length} listed page(s) is live: ${pages.map(what).join('; ')}` };
+}
+/**
+ * The origin's answer to a path that cannot exist (`/stardust-404-<hex>`), read once before the queue starts →
+ * { url, status, title, h1, fingerprint }: `fingerprint` = { title, h1 } when it answers 2xx on that url with an h1 (a
+ * soft 404 template), else null (a real 404, a redirect, an error: the soft-404 check then reads headings only). An
+ * answer with the title and h1 of `entry` (the entry page's wallProbeInPage) is the home page or an app shell served at
+ * every path, not a 404 template: no fingerprint, `sameAsEntry: true`.
+ */
+export async function notFoundFingerprint(page, origin, { settleMs = ENTRY_SETTLE_MS, entry = null } = {}) {
+  const url = new URL(`/stardust-404-${crypto.randomBytes(4).toString('hex')}`, origin).href;
+  const { goto, withDeadline } = await liveSession();
+  try {
+    const resp = await sharedNavigate(page, url, () => goto(page, url, { waitUntil: 'domcontentloaded', timeout: 30000 }));
+    const status = resp ? resp.status() : null;
+    if (!status || status < 200 || status >= 300) return { url, status, fingerprint: null };
+    await page.waitForTimeout(settleMs);
+    if (!landedOn(url, page.url())) return { url, status, redirectsTo: page.url(), fingerprint: null };
+    const { title, h1 } = await withDeadline(page.evaluate(wallProbeInPage), WALL_PROBE_MS, 'not-found probe');
+    if (entry && entry.title === title && entry.h1 === h1) return { url, status, title, h1, sameAsEntry: true, fingerprint: null };
+    // a site-wide title and a logo h1 would match every page: only a template that reads as not-found is a fingerprint
+    return { url, status, title, h1, fingerprint: h1 && (NOT_FOUND_HEADING.test(h1) || NOT_FOUND_HEADING.test(title || '')) ? { title, h1 } : null };
+  } catch (e) {
+    return { url, status: null, error: String(e && e.message ? e.message : e).split('\n')[0], fingerprint: null };
+  }
+}
+
+/**
+ * Capture one page on a fresh tab of `context` under the per-page deadline (args.pageTimeoutMs; 0 = none): a page
+ * that never settles is recorded as TimeoutError instead of eating the run's cap. The deadline closes the tab, so
+ * the abandoned navigation or probe dies with it. Every exit path releases the page. `sharedBindings` (tests) stands in
+ * for the front door's live-session hooks: they pace, record and persist for this capture.
+ */
+export async function capturePage(context, url, slug, args, sharedBindings = null) {
+  const page = await context.newPage();
+  try {
+    return await withPageDeadline(captureOnPage(page, url, slug, args, sharedBindings, context), args.pageTimeoutMs);
+  } finally {
+    // every exit path — success, validation throw, goto error, the deadline — releases the
+    // page, or failure-heavy crawls accumulate open tabs in the long-lived worker context.
+    await page.close().catch(() => {});
+  }
+}
+async function captureOnPage(page, url, slug, args, sharedBindings = null, context = null) {
+  const live = sharedBindings ? crawlerLiveBindings(sharedBindings) : null;
+  const navigateLive = live ? live.runLiveNavigation : sharedNavigate;
+  const recordSuccess = live ? live.recordLiveNavigationSuccess : recordSharedSuccess;
+  const persistState = live ? live.persistLiveStorageState : persistSharedState;
+  const recordBotSignal = live ? live.recordLiveBotSignal : recordSharedBotSignal;
+  const recorder = args.dynamics ? attachDynamicRecorder(page) : null; // opt-in; must precede goto — load-time fetches are the evidence
+  const client = await watchClientNavigation(page); // must precede goto too: a script redirect can run before it returns
+  const { goto } = await liveSession();
+  let resp = await navigateLive(page, url, () => goto(page, url, { waitUntil: 'domcontentloaded', timeout: 45000 }));
   // response validation
   if (!resp) throw Object.assign(new Error('no response'), { errorClass: 'TimeoutError' });
   // bot-management challenge (Cloudflare cf-mitigated: challenge, etc.): the
   // worker's fresh context is re-challenged even after the probe cleared it, so
   // give the interstitial its JS-solve window and reload before validating —
-  // otherwise a solvable 403 is thrown as a fatal HTTPError.
-  resp = await clearChallenge(page, resp);
+  // a challenge that does not clear is recorded as BotChallenge naming the
+  // signature, never as a bare HTTPError (a 403 under cf-mitigated on every inner
+  // page after a clean entry — recorded on a Cloudflare-managed site).
+  resp = await clearChallenge(page, resp, {
+    recordBotSignal, navigate: navigateLive, signalRecorded: live && live.liveResponseSignalRecorded,
+  });
+  const edge = challengeMarker(resp);
+  if (edge) throw Object.assign(new Error(`bot-management challenge not cleared: ${edge}`), { errorClass: 'BotChallenge' });
   let status = resp.status();
+  // a 500, 502, 504 or a 503 without Retry-After: one retry after a short wait before it counts
+  if (retryable5xx(status, resp.headers())) {
+    console.error(`[crawl] HTTP ${status} on ${url}, retrying once in ${RETRY_5XX_MS / 1000} s`);
+    await page.waitForTimeout(RETRY_5XX_MS);
+    const again = await navigateLive(page, url, () => goto(page, url, { waitUntil: 'domcontentloaded', timeout: 45000 })).catch(() => null);
+    if (again) { resp = again; status = again.status(); }
+  }
   // 404 on a slash variant: retry ONCE with the trailing slash flipped before
   // recording a failure (stardust-style e2e finding — slash-required hosts).
   let resolvedUrl = url;
@@ -873,7 +1746,7 @@ async function capturePage(context, url, slug, args) {
       u.pathname = u.pathname.endsWith('/') ? u.pathname.replace(/\/+$/, '') : `${u.pathname}/`;
       // guarded + short timeout: a hanging flipped-variant probe must not
       // replace the crisp HTTPError 404 with a raw TimeoutError.
-      const retry = await page.goto(u.href, { waitUntil: 'domcontentloaded', timeout: 15000 })
+      const retry = await navigateLive(page, u.href, () => goto(page, u.href, { waitUntil: 'domcontentloaded', timeout: 15000 }))
         .catch(() => null);
       if (retry && retry.status() < 400) {
         console.error(`[crawl] slash-retry OK ${url} -> ${u.href}`);
@@ -881,12 +1754,31 @@ async function capturePage(context, url, slug, args) {
       }
     }
   }
-  if (status >= 400) throw Object.assign(new Error(`HTTP ${status}`), { errorClass: 'HTTPError' });
+  const chain = await httpChain(resp);
+  if (status >= 400 && chain.length && !landedOn(resolvedUrl, resp.url())) {
+    throw Object.assign(new Error(`redirect target ${resp.url()} answers HTTP ${status}`), { errorClass: 'RedirectBroken', status, finalUrl: resp.url(), chain });
+  }
+  if (status >= 400) throw Object.assign(new Error(`HTTP ${status}`), { errorClass: 'HTTPError', status });
   const ct = resp.headers()['content-type'] || '';
   if (!/text\/html|application\/xhtml/.test(ct)) throw Object.assign(new Error(`content-type ${ct}`), { errorClass: 'ContentTypeError' });
 
-  if (args.consent) await dismissConsent(page);
+  if (args.consent) await dismissConsent(page, { overlays: args.consentOverlays });
+  await recordSuccess(resolvedUrl).catch(() => {});
+  await persistState(page, resolvedUrl).catch(() => {});
   await page.waitForTimeout(WAIT_MS[args.wait] || WAIT_MS.medium);
+  // a 2xx verification interstitial served as a normal page ("One moment, please…", "Just a moment…", CloudFront's
+  // "Request blocked" body): the headers say nothing, the page is read (pageWall) — recorded as BotChallenge, never
+  // captured as content.
+  const wall = await pageWall(page);
+  if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
+  if (wall.marker) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge' });
+  // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
+  const outcome = landing({
+    url: resolvedUrl, finalUrl: page.url(), chain, client: client.kind, entry: Boolean(args.url) && captureKey(url) === captureKey(args.url),
+    probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
+  });
+  if (outcome && outcome.redirect) return { _redirect: outcome.redirect };
+  if (outcome) throw Object.assign(new Error(outcome.message), outcome, { status });
   // 4-step scroll to trigger lazy content
   for (let y = 0; y <= 1; y += 0.34) {
     await page.evaluate((f) => window.scrollTo(0, document.body.scrollHeight * f), y);
@@ -930,25 +1822,24 @@ async function capturePage(context, url, slug, args) {
   if (!rec.headings.length && rec._signals.mainTextLen === 0 && rec._signals.realImageCount === 0) {
     throw Object.assign(new Error('empty page — possibly soft-404'), { errorClass: 'EmptyPageError' });
   }
-  // full-page screenshot for the Phase 2.5 vision gate. Extremely tall pages
-  // can exceed Playwright's raster limit — catch and retry viewport-only,
-  // recording which mode was used in _signals.
+  // full-page screenshot for the Phase 2.5 vision gate — measured first, captured by screenshotPage.
   const shotsDir = path.join(args.out, 'assets', 'screenshots');
   await mkdir(shotsDir, { recursive: true });
   const shotPath = path.join(shotsDir, `${slug}.png`);
-  let screenshotMode = 'fullPage';
-  try {
-    await page.screenshot({ path: shotPath, fullPage: true, timeout: 30000 });
-  } catch {
-    screenshotMode = 'viewport';
-    try {
-      await page.screenshot({ path: shotPath, fullPage: false, timeout: 30000 });
-    } catch {
-      screenshotMode = 'failed';
-    }
-  }
+  const shot = await screenshotPage(page, shotPath, {
+    reopen: context && (async () => {
+      const fresh = await context.newPage();
+      await navigateLive(fresh, resolvedUrl, () => goto(fresh, resolvedUrl, { waitUntil: 'domcontentloaded', timeout: 45000 }));
+      await fresh.waitForTimeout(WAIT_MS[args.wait] || WAIT_MS.medium);
+      return fresh;
+    }),
+  });
+  const screenshotMode = shot.mode;
   rec.screenshot = screenshotMode === 'failed' ? null : `assets/screenshots/${slug}.png`;
   rec._signals.screenshotMode = screenshotMode;
+  if (shot.pageSize) rec._signals.pageSize = shot.pageSize;
+  if (shot.layoutOverflow) rec._signals.layoutOverflow = true;
+  if (shot.reason) rec._signals.screenshotReason = shot.reason;
   // live-render evidence per SKILL.md § Phase 2 / current-state-schema.md —
   // validateProvenance() downstream refuses pages without these five fields.
   if (resolvedUrl !== url) rec._resolvedUrl = resolvedUrl;
@@ -960,60 +1851,102 @@ async function capturePage(context, url, slug, args) {
     httpStatus: status,
   };
   return rec;
-  } finally {
-    // every exit path — success, validation throw, goto error — releases the
-    // page, or failure-heavy crawls accumulate open tabs in the long-lived
-    // worker context.
-    await page.close().catch(() => {});
-  }
 }
 
 async function main() {
   const args = parseArgs(process.argv);
-  ({ chromium } = await import('playwright'));
-  const outPages = path.join(args.out, 'pages');
-  await mkdir(outPages, { recursive: true });
-
+  // --skip-captured: read before any browser starts, so a missing or broken state file fails fast
+  if (args.skipCaptured) {
+    let state;
+    try { state = JSON.parse(await readFile(args.skipCaptured, 'utf8')); } catch (e) {
+      throw new Error(`--skip-captured: cannot read ${args.skipCaptured} as JSON (${e.code || e.message})`);
+    }
+    try { args.captured = capturedFromState(state); } catch (e) { throw new Error(`--skip-captured: ${args.skipCaptured} ${e.message}`); }
+    // records an interrupted run wrote before its state: captured too, their slugs taken
+    const dir = path.join(args.out, 'pages');
+    const records = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => {
+      try { return [JSON.parse(readFileSync(path.join(dir, f), 'utf8'))]; } catch { return [{ slug: f.slice(0, -5) }]; }
+    }) : [];
+    const onDisk = addCapturedRecords(args.captured, records);
+    args.priorRecords = records; // the capture-gap post-pass reads earlier locale roots from them
+    // named, so the caller adds exactly these rows to state.json (extract Phase 6) instead of reading the whole tree
+    for (const r of args.captured.recovered || []) console.error(`[crawl] --skip-captured: record not in state.json: ${r.slug} ${r.url}`);
+    // the crawl log's history: earlier redirects (handled, never crawled again), failures (--skip-failed) and the first
+    // run's order (--first-run-order)
+    const logFile = path.join(args.out, '_crawl-log.json');
+    let crawlLog;
+    try { crawlLog = existsSync(logFile) ? JSON.parse(await readFile(logFile, 'utf8')) : {}; } catch (e) { throw new Error(`cannot read ${logFile} as JSON (${e.message})`); }
+    let redirects = 0;
+    for (const u of redirectSources(crawlLog)) {
+      try { const n = normalizeUrl(u, args.url); const k = captureKey(n); if (!args.captured.keys.has(k)) { args.captured.keys.add(k); args.captured.urls.push(n); redirects += 1; } } catch { /* not a url */ }
+    }
+    let failed = 0;
+    if (args.skipFailed) {
+      for (const u of failedUrls(crawlLog)) {
+        try { const k = captureKey(normalizeUrl(u, args.url)); if (!args.captured.keys.has(k)) { args.captured.keys.add(k); failed += 1; } } catch { /* not a url */ }
+      }
+    }
+    if (args.firstRunOrder) {
+      const { order, evidence } = firstRunOrder(crawlLog);
+      args.linkFirst = order === 'link-first';
+      console.error(`[crawl] --first-run-order: ${order} (${evidence}, ${logFile})`);
+    }
+    let reserved = 0;
+    if (args.reserveSlugs) {
+      let text;
+      try { text = await readFile(args.reserveSlugs, 'utf8'); } catch (e) { throw new Error(`--reserve-slugs: cannot read ${args.reserveSlugs} (${e.code || e.message})`); }
+      for (const sl of text.split('\n').map((l) => l.trim()).filter(Boolean)) if (!args.captured.slugs.has(sl)) { args.captured.slugs.add(sl); reserved += 1; }
+    }
+    const excluded = `${args.captured.keys.size} captured page url(s) and ${args.captured.slugs.size} slug(s) excluded (${args.skipCaptured}${onDisk ? `; ${onDisk} record(s) under ${dir} not in it` : ''}${redirects ? `; ${redirects} redirect source(s) earlier runs recorded` : ''}${failed ? `; ${failed} url(s) earlier runs failed` : ''}${reserved ? `; ${reserved} slug(s) reserved from ${args.reserveSlugs}` : ''})`;
+    if (args.pages) {
+      const { offOrigin, fresh } = precheckPages(args);
+      if (offOrigin.length) throw new Error(`--skip-captured: --pages lists ${offOrigin.length} url(s) off the site of --url: ${offOrigin.join(', ')}`);
+      if (!fresh.length) {
+        console.error(`[crawl] done. 0 new pages — every listed page is already captured; nothing written (--skip-captured: ${excluded})`);
+        return;
+      }
+    }
+    console.error(`[crawl] --skip-captured: ${excluded}`);
+  }
   let stealth = false;
   let { browser, technique } = await launchWithFallback();
-  let context = await newContext(browser, stealth);
+  let context = await newContext(browser, stealth, args.url);
   let probe = await context.newPage();
 
-  // bot-management probe on the entry URL; switch to headed real Chrome on reject.
-  // Two distinct reject modes must both trigger the fallback:
+  // bot-management probe on the entry URL (probeEntry). Three block modes, all named within seconds:
   //   1. a network fingerprint block — the goto THROWS (isFingerprintBlock);
-  //   2. a challenge / edge block — the goto SUCCEEDS but returns a 403/429/503
-  //      interstitial (isChallengeResponse). This one previously slipped through
-  //      the probe and only failed at capture-time (Cloudflare-fronted site finding).
-  let botBlock = null; // 'fingerprint' | 'challenge'
-  try {
-    const probeResp = await probe.goto(args.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    if (isChallengeResponse(probeResp)) botBlock = 'challenge';
-  } catch (err) {
-    if (isFingerprintBlock(err)) botBlock = 'fingerprint';
-    else throw err;
-  }
+  //   2. a challenge / edge block — the goto SUCCEEDS but the response is a 403/429/503 interstitial with an edge
+  //      signature (challengeMarker; CloudFront / AWS WAF included) — this one once slipped through the probe and
+  //      only failed at capture-time (Cloudflare-fronted site finding);
+  //   3. a 2xx VERIFICATION INTERSTITIAL the headers say nothing about ("One moment, please…" reloading itself) —
+  //      read from the page; a crawler that trusted the 200 waited out the run's whole cap on it.
+  // Any of them → ONE relaunch (launchEscalated: fresh real Chrome, window-free, the existing launch flags unless
+  // STARDUST_STEALTH=0) + the challenge-solve window, then fail fast naming the wall — never capture it as content
+  // (stop-condition (a) for the skill).
+  const botBlock = await probeEntry(probe, args.url, { timeout: 30000 }); // { kind, marker } | null — the first verdict, for the log
   if (botBlock) {
-    await browser.close();
-    console.error(`[crawl] bot-management block (${botBlock}) — switching to headed real Chrome (channel:chrome) with stealth hardening`);
-    browser = await launchHeadedStealth();
-    technique = 'headed-chrome-stealth';
-    stealth = true;
-    context = await newContext(browser, stealth);
+    console.error(`[crawl] bot-management block on the entry page (${botBlock.kind}: ${botBlock.marker}) — relaunching real Chrome (channel: chrome, window-free${stealthEnabled() ? '' : ', STARDUST_STEALTH=0: automation-signal handling off'}) and running the challenge-solve window`);
+    const escalated = await launchEscalated();
+    if (escalated) {
+      await browser.close().catch(() => {});
+      browser = escalated;
+      technique = 'chrome-escalated';
+      stealth = stealthEnabled();
+    } else {
+      await context.close().catch(() => {});
+    }
+    context = await newContext(browser, stealth, args.url);
     probe = await context.newPage();
-    let probeResp = await probe.goto(args.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    probeResp = await clearChallenge(probe, probeResp);
-    // If headed + stealth + the challenge-solve window STILL can't clear it, do
-    // not proceed to capture the interstitial as if it were content — surface a
-    // clear, actionable failure (this is stop-condition (a) for the skill).
-    if (isChallengeResponse(probeResp)) {
-      await browser.close();
+    const still = await probeEntry(probe, args.url, { timeout: 45000, solve: true });
+    if (still) {
+      await browser.close().catch(() => {});
       throw Object.assign(
-        new Error(`bot-management challenge not cleared after headed real-Chrome + stealth fallback (entry status ${probeResp ? probeResp.status() : 'n/a'}) — the site requires an interactive challenge solve; run against it in a headed session you can complete by hand`),
+        new Error(`bot-management ${still.kind} not cleared after the real-Chrome relaunch + challenge-solve window: ${still.marker} — the site requires an interactive challenge solve; complete it by hand in a session with a window (STARDUST_HEADED_WINDOW=1 on the gate instruments) or capture it another way`),
         { errorClass: 'BotChallengeError' },
       );
     }
   }
+  await persistSharedState(probe).catch(() => {});
 
   // adopt the post-redirect origin (apex→www etc.): the same-origin filter and
   // sitemap fetch must use where the site actually lives, or discovery silently
@@ -1029,16 +1962,40 @@ async function main() {
     }
   } catch { /* keep declared origin */ }
 
-  const urls = await discover(args, probe);
+  if (!args.pages) args.spec = loadSpecKnowledge(args.knowledge);
+  const found = await discoverPages(args, probe);
+  const { urls } = found;
+  if (args.selectOnly) {
+    await probe.close().catch(() => {});
+    await context.close().catch(() => {});
+    await browser.close().catch(() => {});
+    if (urls.length) console.log(urls.join('\n'));
+    console.error(`[crawl] --select-only: ${urls.length} page(s) selected; nothing captured, nothing written`);
+    return;
+  }
+  if (args.captured && !urls.length) {
+    await probe.close().catch(() => {});
+    await context.close().catch(() => {});
+    await browser.close().catch(() => {});
+    console.error('[crawl] done. 0 new pages — every listed or discovered page is already captured (--skip-captured); nothing written');
+    return;
+  }
+  const outPages = path.join(args.out, 'pages');
+  await mkdir(outPages, { recursive: true });
   // favicon rides the probe page (already on the entry URL) — runs in every
   // mode, so bounded extracts can't silently drop it (CEN-4).
   const favicon = await captureFavicon(probe, args);
   if (favicon) console.error(`[crawl] favicon captured: ${favicon.file} (${favicon.url})`);
   else console.error('[crawl] WARN no favicon captured — no link[rel~=icon] and /favicon.ico unreachable; deploy will ship the default icon unless one is provided');
+  // the soft-404 fingerprint: one request for a path that cannot exist, before the queue starts
+  const entryProbe = await probe.evaluate(wallProbeInPage).catch(() => null); // the probe page is on the entry
+  const notFound = await notFoundFingerprint(probe, args.origin, { entry: entryProbe });
+  args.notFound = notFound.fingerprint;
+  console.error(`[crawl] not-found probe ${notFound.url}: ${notFound.fingerprint ? `HTTP ${notFound.status} "${notFound.title}" / "${notFound.h1}", a page with this title and h1 is SoftNotFound` : `HTTP ${notFound.status ?? notFound.error}${notFound.redirectsTo ? ` to ${notFound.redirectsTo}` : ''}${notFound.sameAsEntry ? ', the entry page\'s title and h1' : ''}, no soft-404 fingerprint`}`);
   await probe.close();
   console.error(`[crawl] technique=${technique} pages=${urls.length}`);
 
-  const log = { discovery: { fetchTechnique: technique, count: urls.length, concurrency: args.concurrency, ...(botBlock ? { botBlock } : {}), ...(originRedirect ? { originRedirect } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [] } };
+  const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', source: found.source, ...(found.sitemaps.length ? { sitemaps: found.sitemaps } : {}), ...(found.linkOnly.length ? { linkOnly: found.linkOnly } : {}), ...(args.spec ? { spec: { knowledge: args.spec.dir, decision: args.spec.decision, offSitemap: args.spec.offSitemap, included: args.spec.include.length } } : {}), max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}), ...(args.discoverySkipped?.length ? { malformed: args.discoverySkipped } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], redirects: [], notFound, pageTimeoutMs: args.pageTimeoutMs } };
   let ok = 0;
   await context.close();
 
@@ -1049,10 +2006,23 @@ async function main() {
   // duplicate attribution happens in a deterministic post-pass below.
   const results = new Array(urls.length).fill(null); // { slug, file, hash } per queue index
   const dynamicRollup = newDynamicRollup();
-  const slugs = assignSlugs(urls);
+  let slugs = assignSlugs(urls, args.captured?.slugs);
+  // a redirect writes no page: a crawl.redirects[] row, and its same-origin target joins the queue (past --max: the page
+  // the url named lives there) unless it is captured or queued. assignSlugs gives it a slug no other page holds.
+  const redirected = (row, slug) => {
+    log.crawl.redirects.push(row);
+    let queued = '';
+    const next = queueRedirectTarget(row, urls, args.captured);
+    if (next) {
+      urls.push(next);
+      slugs = assignSlugs(urls, args.captured?.slugs);
+      queued = `, queued as ${slugs[slugs.length - 1]}`;
+    }
+    console.error(`[crawl] REDIR ${slug}  ${row.kind}${row.status ? ` ${row.status}` : ''} -> ${row.target}${row.external ? ' (another origin)' : ''}${queued}`);
+  };
   let nextIdx = 0;
   async function worker() {
-    const ctx = await newContext(browser, stealth);
+    const ctx = await newContext(browser, stealth, args.url);
     while (nextIdx < urls.length) {
       const idx = nextIdx;
       nextIdx += 1;
@@ -1060,6 +2030,7 @@ async function main() {
       const slug = slugs[idx];
       try {
         const rec = await capturePage(ctx, url, slug, args);
+        if (rec._redirect) { redirected(rec._redirect, slug); continue; }
         if (rec.dynamic) rollupDynamic(dynamicRollup, rec.dynamic, slug);
         const hash = crypto.createHash('sha1').update(rec._contentHash).digest('hex');
         delete rec._contentHash;
@@ -1086,9 +2057,14 @@ async function main() {
         const s = rec._signals;
         const dy = rec.dynamic?.summary || {};
         const warn = [s.spaShellSuspect && 'SPA-SHELL?', s.trackingOnlyMedia && 'TRACKING-PIXEL-ONLY', s.filteredInterstitials && `filtered:${s.filteredInterstitials}`, dy.sameSiteEndpoints && `data-endpoints:${dy.sameSiteEndpoints}`, dy.searchForms && 'SEARCH-FORM', dy.hydrated && 'HYDRATED'].filter(Boolean).join(' ');
-        console.error(`[crawl] OK   ${slug}  ${warn}`);
+        // a page without a usable screenshot, or one whose own CSS overflowed, is a WARN with the reason (#602):
+        // `screenshotReason` says whether a recrawl can help — never for a layout overflow
+        if (s.screenshotMode === 'failed' || s.layoutOverflow) {
+          log.crawl.degraded.push({ url: recordUrl, slug, screenshotMode: s.screenshotMode, ...(s.layoutOverflow ? { layoutOverflow: true } : {}), reason: s.screenshotReason || null });
+          console.error(`[crawl] WARN ${slug}  screenshot ${s.screenshotMode}: ${s.screenshotReason || 'no reason recorded'}  ${warn}`);
+        } else console.error(`[crawl] OK   ${slug}  ${[s.screenshotMode === 'fullPage' ? '' : `shot:${s.screenshotMode}`, warn].filter(Boolean).join(' ')}`);
       } catch (err) {
-        log.crawl.failures.push({ url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), at: new Date().toISOString() });
+        log.crawl.failures.push(failureRow(url, slug, err));
         console.error(`[crawl] FAIL ${slug}  ${err.errorClass || 'Error'}: ${err.message}`);
       }
     }
@@ -1114,19 +2090,35 @@ async function main() {
   // locale-root capture gaps: the subtree a captured locale root links to but discovery never listed —
   // surfaced here, and as a ready --detail string for the extract `end` ledger line, not six hours later
   // in the rollout link audit.
-  log.captureGaps = captureGaps(results.filter(Boolean));
+  // an earlier pass's pages are not gaps, and an earlier locale root keeps its outstanding children (gapRecords)
+  // a redirect source is handled, never a gap
+  log.captureGaps = captureGaps(gapRecords(results.filter(Boolean), args.priorRecords), [...(args.captured?.urls || []), ...log.crawl.redirects.map((r) => r.url)]);
   if (log.captureGaps.roots.length) {
     console.error(`[crawl] capture gaps: ${log.captureGaps.roots.map((r) => `${r.root} ${r.uncaptured.length} of ${r.linked} first-level target(s) uncaptured`).join('; ')} — list in _crawl-log.json#captureGaps; ledger --detail "${log.captureGaps.detail}"`);
+  }
+  // discovery gaps: pages linked from any captured page that discovery never listed — reported, never captured (an
+  // explicit --pages list is the scope, so it has none)
+  if (found.source !== 'pages') {
+    log.discoveryGaps = discoveryGaps(gapRecords(results.filter(Boolean), args.priorRecords), [...found.known, ...(args.captured?.urls || []), ...log.crawl.redirects.map((r) => r.url), ...log.crawl.failures.map((f) => f.url)], { source: found.source });
+    if (log.discoveryGaps.total) console.error(`[crawl] discovery gaps: ${log.discoveryGaps.detail}, most linked: ${log.discoveryGaps.targets.slice(0, 5).map((t) => `${new URL(t.url).pathname} (${t.inbound})`).join(', ')} — list in _crawl-log.json#discoveryGaps`);
   }
   if (args.dynamics) {
     log.dynamicSurface = finalizeDynamic(dynamicRollup);
     console.error(`[crawl] dynamic surface (reach): ${log.dynamicSurface.endpoints.filter((e) => e.sameSite).length} same-site data endpoints, ${log.dynamicSurface.pagesWithSearchForm} pages with a search form, ${log.dynamicSurface.pagesHydrated} hydrated — depth + classification: stardust:dynamics`);
   }
+  // an explicit list with no live page: one terminal outcome, never a partial run (NoLivePages, above)
+  const dead = args.pages ? noLivePages(args.pages.map((p) => normalizeUrl(p, args.url)), log.crawl, args.captured) : null;
+  if (dead) { log.crawl.outcome = 'NoLivePages'; log.crawl.noLivePages = dead; }
   // merge into existing _crawl-log.json if present
   const logPath = path.join(args.out, '_crawl-log.json');
   const prev = existsSync(logPath) ? JSON.parse(await readFile(logPath, 'utf8')) : {};
-  await writeFile(logPath, JSON.stringify({ ...prev, ...log }, null, 2));
-  console.error(`[crawl] done. ${ok}/${urls.length} captured, ${log.crawl.failures.length} failed. log: ${logPath}`);
+  await writeFile(logPath, JSON.stringify(appendRun(prev, log, new Date().toISOString()), null, 2));
+  console.error(`[crawl] done. ${ok}/${urls.length} captured, ${log.crawl.redirects.length} redirect(s) (crawl.redirects), ${log.crawl.failures.length} failed${log.crawl.degraded.length ? `, ${log.crawl.degraded.length} without a full screenshot (crawl.degraded)` : ''}. log: ${logPath}`);
+  if (dead) {
+    console.error(`[crawl] ${dead.detail}`);
+    console.error(`[crawl] exit ${NO_LIVE_PAGES_EXIT}: the run stops here, and the same list fails the same way. Rows: ${logPath}#crawl.noLivePages; the next step: extract/reference/failure-modes.md`);
+    process.exitCode = NO_LIVE_PAGES_EXIT;
+  }
 }
 
 if (IS_MAIN) main().catch((e) => { console.error(`[crawl] fatal: ${e.message}`); process.exit(2); });

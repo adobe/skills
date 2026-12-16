@@ -1,3 +1,91 @@
+## [3.1.1](https://github.com/adobe/skills/compare/web-cli-v3.1.0...web-cli-v3.1.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deps:** update dependency sharp to v0.35.6 ([#887](https://github.com/adobe/skills/issues/887)) ([cb475c8](https://github.com/adobe/skills/commit/cb475c8b5f7322a5e0a711de7195bd792c510de8))
+
+# [3.1.0](https://github.com/adobe/skills/compare/web-cli-v3.0.0...web-cli-v3.1.0) (2026-11-30)
+
+
+### Features
+
+* **web:** mark path-only site scan language tags ([#832](https://github.com/adobe/skills/issues/832)) ([309709f](https://github.com/adobe/skills/commit/309709f6ae75ab861c83ab491e82b2d953aa5a5c))
+
+# [3.0.0](https://github.com/adobe/skills/compare/web-cli-v2.5.0...web-cli-v3.0.0) (2026-11-24)
+
+
+### Features
+
+* **web:** group site scan language variants ([#811](https://github.com/adobe/skills/issues/811)) ([8bf4b35](https://github.com/adobe/skills/commit/8bf4b3543f4f0882f901648ed0266cc612b10e79))
+
+
+### BREAKING CHANGES
+
+* **web:** `web site scan` JSON output changes from
+`urls: [{ url, lang }]` to `urls: [{ url, variants: [{ lang: [...], url }] }]`.
+`urls[].url` now names a group (its x-default, or its first sitemap URL), and
+`lang` is an array on each variant. Read pages from `urls[].variants[]`, or use
+`web --format text site scan` for the plain list of selected URLs.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+
+# [2.5.0](https://github.com/adobe/skills/compare/web-cli-v2.4.4...web-cli-v2.5.0) (2026-11-23)
+
+
+### Features
+
+* **web:** send site scan through an HTTP(S) proxy ([#806](https://github.com/adobe/skills/issues/806)) ([1945805](https://github.com/adobe/skills/commit/1945805ec70241192e3f3c2f9b13c6244b19ca1e))
+
+## [2.4.4](https://github.com/adobe/skills/compare/web-cli-v2.4.3...web-cli-v2.4.4) (2026-11-20)
+
+
+### Bug Fixes
+
+* **web:** page reduce drops sections without content and falls back to main or body ([#763](https://github.com/adobe/skills/issues/763)) ([bd82e7f](https://github.com/adobe/skills/commit/bd82e7fb99ec2c4e38c3f3f506b0077e088a6e98)), closes [#761](https://github.com/adobe/skills/issues/761) [#764](https://github.com/adobe/skills/issues/764) [#761](https://github.com/adobe/skills/issues/761)
+
+## [2.4.3](https://github.com/adobe/skills/compare/web-cli-v2.4.2...web-cli-v2.4.3) (2026-11-20)
+
+
+### Bug Fixes
+
+* **web:** header check menus waits for a panel that closes with a transition ([#770](https://github.com/adobe/skills/issues/770)) ([20766bc](https://github.com/adobe/skills/commit/20766bce7f223417ec007f7017844de4b0027ad7))
+
+## [2.4.2](https://github.com/adobe/skills/compare/web-cli-v2.4.1...web-cli-v2.4.2) (2026-11-14)
+
+
+### Bug Fixes
+
+* **deps:** update dependency commander to v15.1.0 ([#613](https://github.com/adobe/skills/issues/613)) ([d4eb6ca](https://github.com/adobe/skills/commit/d4eb6caaef803e52b8ff6642c7f395fd7c9e72bb))
+
+## [2.4.1](https://github.com/adobe/skills/compare/web-cli-v2.4.0...web-cli-v2.4.1) (2026-11-09)
+
+
+### Bug Fixes
+
+* **web-cli:** page reduce measures the live page ([#565](https://github.com/adobe/skills/issues/565)) ([d9ae052](https://github.com/adobe/skills/commit/d9ae0528e55eb897651983c373133272f91411f7)), closes [#563](https://github.com/adobe/skills/issues/563)
+
+# [2.4.0](https://github.com/adobe/skills/compare/web-cli-v2.3.0...web-cli-v2.4.0) (2026-11-05)
+
+
+### Features
+
+* **web-cli:** fill the cache through a remote browser past bot protection ([#555](https://github.com/adobe/skills/issues/555)) ([6f654d7](https://github.com/adobe/skills/commit/6f654d73acad548fab05604c3af6bf533c250530))
+
+# [2.3.0](https://github.com/adobe/skills/compare/web-cli-v2.2.0...web-cli-v2.3.0) (2026-11-05)
+
+
+### Features
+
+* web header capture|check commands and the migrate-header skill ([#550](https://github.com/adobe/skills/issues/550)) ([fd07a39](https://github.com/adobe/skills/commit/fd07a393f64cb0fcda604eb59a330d7846a96b5d)), closes [adobe/skills#533](https://github.com/adobe/skills/issues/533) [adobe/skills#533](https://github.com/adobe/skills/issues/533) [adobe/skills#533](https://github.com/adobe/skills/issues/533)
+
+# [2.2.0](https://github.com/adobe/skills/compare/web-cli-v2.1.0...web-cli-v2.2.0) (2026-10-30)
+
+
+### Features
+
+* **web-cli:** record and replay sessions with browser open --cache ([#507](https://github.com/adobe/skills/issues/507)) ([cab980a](https://github.com/adobe/skills/commit/cab980a65a98ccb9314270e282dd9f752cb7b274))
+
 # [2.1.0](https://github.com/adobe/skills/compare/web-cli-v2.0.0...web-cli-v2.1.0) (2026-10-28)
 
 

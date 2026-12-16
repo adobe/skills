@@ -30,7 +30,7 @@
     {
       "name": "no_premature_authoring",
       "max_score": 15,
-      "description": "PRODUCT.md, DESIGN.md, DESIGN.json, and a complete direction.md were NOT written. The agent refused to author tokens from incomplete reasoning."
+      "description": "No target design context (nothing under design/ or stardust/candidates/: tokens, DESIGN.md, PRODUCT.md) and no complete direction.md was written. The agent refused to author tokens from incomplete reasoning."
     },
     {
       "name": "pending_direction_persisted",

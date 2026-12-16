@@ -18,7 +18,7 @@
  * capture the live side once per fix round at most and diff against it.
  *
  * Hardening: live navigations go through the shared
- * ../../diff/scripts/live-session.mjs (real-Chrome UA + document-scoped
+ * ../../stardust/scripts/browser.mjs (real-Chrome UA + document-scoped
  * standard headers, challenge fail-loud exit 3, overlay dismissal, parked
  * pointer), and the height is read AFTER a slow-scroll settle pass —
  * pre-settle height is fake on entrance-animated sites
@@ -33,6 +33,8 @@
  *     --headed            escalation: headed stealth real Chrome
  *     --locale <tag>      pin Accept-Language + locale (e.g. en-GB)
  *     --json              machine-readable output on stdout
+ *     --expect-url <url>  the page a live <url> must land on (default <url>, or a recorded redirect source's finalUrl)
+ *     --build             <url> is the build, not the source: no landing compared (an HTTP error is exit 1)
  *     --cache <file>      reuse this URL's measurement from <file> (JSON) when it
  *                         exists for the same URL, width and --main; probe and write
  *                         it otherwise. For the LIVE side only — build-side runs are
@@ -50,28 +52,26 @@
  *   node stardust/scripts/replica/anchor.mjs "https://<site>/<path>" --width 1440
  *   node stardust/scripts/replica/anchor.mjs "http://localhost:8791/<slug>-proposed.html" --width 1440
  *
- * Requires: playwright, and the diff skill's scripts dir alongside
- * (live-session.mjs — the replica Setup copies both).
- * Exit codes: 0 printed, 1 error, 3 bot challenge (live side blocked).
+ * Requires: playwright, and the master skill's scripts dir alongside
+ * (browser.mjs — the replica Setup copies both).
+ * Exit codes: 0 printed, 1 error, 3 bot challenge (live side blocked), 8 the source changed (a live <url> lands on
+ * another page, or answers 404 / 410: `anchor: SOURCE CHANGED: <url> now <final URL | HTTP n>` on stderr).
  */
 
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len */
-import { chromium } from 'playwright';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
-import { dirname, resolve as resolvePath } from 'path';
-import { fileURLToPath, pathToFileURL } from 'url';
+import { dirname } from 'path';
 
-// live-session.mjs lives in the diff skill's scripts dir. Two layouts exist:
-// the plugin tree (skills/replica/scripts ↔ skills/diff/scripts) and the
-// documented project copy (scripts/replica ↔ scripts/diff) — resolve either.
-const HERE = dirname(fileURLToPath(import.meta.url));
-const LIVE_SESSION = ['../../diff/scripts/live-session.mjs', '../diff/live-session.mjs']
-  .map((p) => resolvePath(HERE, p)).find((p) => existsSync(p));
-if (!LIVE_SESSION) {
-  console.error('anchor error: live-session.mjs not found (looked in ../../diff/scripts/ and ../diff/). Copy the diff skill\'s scripts dir alongside this one (replica SKILL.md § Setup).');
+// browser.mjs lives in the master skill's scripts dir. Two layouts exist:
+// the plugin tree (skills/replica/scripts ↔ skills/stardust/scripts) and the
+// documented project copy (scripts/replica ↔ scripts/stardust) — resolve either.
+const BROWSER = ['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!BROWSER) {
+  console.error('anchor: browser.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { isLiveHttpUrl, launchStealthHeaded, newLiveContext, gotoLive, dismissOverlays, defaultWaitUntil } = await import(pathToFileURL(LIVE_SESSION).href);
+const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, defaultWaitUntil, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = await import(BROWSER.href);
 
 const HELP = `anchor — per-section [y, height] probe (run on BOTH sides, fix the first mismatch top-down)
 
@@ -83,16 +83,19 @@ Usage: node anchor.mjs <url> [options]
   --headed          headed stealth real Chrome (escalation for bot-managed sites)
   --locale <tag>    pin Accept-Language + locale (e.g. en-GB)
   --json            machine-readable output
+  --expect-url <u>  the page a live <url> must land on (default <url>, or pass a recorded redirect source's finalUrl)
+  --build           <url> is the build, not the source: no landing compared (an HTTP error is exit 1)
   --cache <file>    reuse/write this URL's measurement (JSON) — live side only
   --help            this text
 
-Exit codes: 0 printed, 1 error, 3 bot challenge (live side blocked — fail loud).`;
+Exit codes: 0 printed, 1 error, 3 bot challenge (live side blocked — fail loud), 8 the source changed (a live <url>
+lands on another page than --expect-url, or answers 404 / 410; never with --build).`;
 
 function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { width: 1440, main: 'main', consent: null, dismiss: [], headed: false, locale: null, json: false, cache: null };
+  const opts = { width: 1440, main: 'main', consent: null, dismiss: [], headed: false, locale: null, json: false, cache: null, expectUrl: null, build: false };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--width') { opts.width = Number(rest[i += 1]); }
@@ -103,6 +106,8 @@ function parseArgs(argv) {
     else if (a === '--locale') { opts.locale = rest[i += 1]; }
     else if (a === '--json') { opts.json = true; }
     else if (a === '--cache') { opts.cache = rest[i += 1]; }
+    else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; }
+    else if (a === '--build') { opts.build = true; }
     else if (a.startsWith('--')) { console.error(`unknown flag ${a}\n\n${HELP}`); process.exit(1); }
     else pos.push(a);
   }
@@ -135,11 +140,11 @@ async function main() {
       console.error(`anchor: --cache ${opts.cache} was probed for a different url/width/--main — re-probing`);
     } catch (e) { console.error(`anchor: --cache ${opts.cache} unreadable (${e.message}) — re-probing`); }
   }
-  const browser = opts.headed ? await launchStealthHeaded(chromium) : await chromium.launch();
+  const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'plain' });
   try {
-    const ctx = await newLiveContext(browser, { locale: opts.locale, viewport: { width: opts.width, height: 900 } });
+    const ctx = await newLiveContext(browser, { locale: opts.locale, viewport: { width: opts.width, height: 900 }, stateUrl: url });
     const page = await ctx.newPage();
-    await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), settleMs: isLiveHttpUrl(url) ? 2500 : 1200, solveWindow: opts.headed });
+    await gotoLive(page, url, { waitUntil: defaultWaitUntil(url), settleMs: isLiveHttpUrl(url) ? 2500 : 1200, solveWindow: opts.headed, expectUrl: opts.build ? null : opts.expectUrl || (isLiveHttpUrl(url) ? url : null) });
     await dismissOverlays(page, { extra: [...(opts.consent ? [opts.consent] : []), ...opts.dismiss], lateWindowMs: isLiveHttpUrl(url) ? 6000 : 0 });
 
     // Slow-scroll settle before measuring — pre-settle heights are fake on
@@ -186,4 +191,8 @@ async function main() {
 }
 
 // exit 3 = bot challenge on the live side (fail loud, never measured).
-main().catch((e) => { console.error(`anchor error: ${e.message}`); process.exit(e.name === 'BotChallengeError' ? 3 : 1); });
+main().catch((e) => {
+  console.error(`anchor error: ${e.message}`);
+  if (isSourceChange(e)) console.error(`anchor: ${sourceChangedLine(e)}`);
+  process.exit(e.name === 'BotChallengeError' ? 3 : isSourceChange(e) ? SOURCE_CHANGED_EXIT : 1);
+});

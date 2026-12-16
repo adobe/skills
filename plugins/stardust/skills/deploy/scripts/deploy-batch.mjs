@@ -42,11 +42,11 @@
  *   (expired JWT before any request, or a 401 that persisted through its
  *   retries — refresh the token and re-run the same command).
  *
- * Token: from the environment variable named by --token-env (default DA_TOKEN),
- * or from --token-file <path> (read once at start, trimmed; never both flags — the
- * same two sources as da-media-upload.mjs). Never printed, never part of the
- * re-run command, never written to the ledger or the log; the expiry and HALT
- * lines name the variable or the file, never the value.
+ * Token: --token-file <path>, --token-env <NAME>, else DA_TOKEN, else the file named
+ * by ADOBE_IMS_TOKEN_FILE (read once at start, trimmed) — the shared rule, daTokenSource
+ * in skills/stardust/scripts/lib/da-token.mjs. Never printed, never part of the
+ * re-run command, never written to the ledger or the log; the read errors, expiry and
+ * HALT lines name the source (variable or file), never the value.
  *
  * Idempotent: PUT/preview/live are all safe to repeat. Safe to Ctrl-C and re-run.
  *
@@ -62,6 +62,14 @@
  *             restrict the run to a subset (re-drive only these).
  * --no-publish  preview only; do not POST /live/ (query-index won't build — see #2).
  * --force     ignore the ledger; re-drive every page.
+ *
+ * Publish guard (publish-guard.mjs): while <content>/.deploy-allow exists (replica's
+ * extend pass writes it, `extend-roster.mjs publish`), only the documents it lists (web
+ * paths, one per line) are sent, with or without --force. A --paths entry it does not
+ * list exits 2 before any request, its file on disk or not. So does a missing guard
+ * while the project's ledger shows an open extend pass, and a --content that is not
+ * a directory directly under the project then. No guard file and no open pass:
+ * nothing changes.
  * --concurrency  parallel pages in flight (default 4; DA admin tolerates ~4-6).
  * --retries   attempts after the first for 000/408/429/5xx and 401 (default 4).
  * --backoff-ms  base delay of the capped exponential backoff (default 500).
@@ -83,8 +91,16 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { mergeLedger } from './file-lock.mjs';
-// The sibling uploader guards its CLI behind a main-module check, so the import runs nothing.
-import { jwtExpiry } from './da-media-upload.mjs';
+import { publishGuard } from './publish-guard.mjs';
+
+// The shared rules (contracts.mjs) live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
+const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!CONTRACTS) {
+  console.error('deploy-batch: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
+  process.exit(1);
+}
+const { documentPath, daTokenSource, readDaToken, jwtExpiry } = await import(CONTRACTS.href);
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -121,27 +137,20 @@ function parseArgs(argv) {
     else throw new Error(`unknown arg: ${k}`);
   }
   if (!a.org || !a.repo || !a.branch) throw new Error('--org, --repo and --branch are required');
-  // The token source: one variable (default DA_TOKEN) or one file, never both — the uploader's rule. The
-  // file is read here, once, before anything else runs; the value lives on `token` only and every message
-  // names the source (tokenLabel), never the value.
-  if (a.tokenEnv && a.tokenFile) throw new Error('give at most one of --token-env / --token-file');
-  a.tokenEnv ||= 'DA_TOKEN';
-  if (a.tokenFile) {
-    let raw;
-    try { raw = readFileSync(a.tokenFile, 'utf8'); } catch (e) { throw new Error(`cannot read --token-file ${a.tokenFile}: ${e.message}`); }
-    a.token = raw.trim();
-    if (!a.token) throw new Error(`--token-file ${a.tokenFile} is empty`);
-  } else {
-    a.token = process.env[a.tokenEnv];
-    if (!a.token) throw new Error(`missing token in env ${a.tokenEnv}`);
-  }
+  // The token source (daTokenSource, lib/da-token.mjs — the uploader's rule): one file or one variable, never
+  // both. The file is read here, once, before anything else runs; the value lives on `token` only and every
+  // message names the source (tokenLabel, and readDaToken's errors), never the value.
+  const src = daTokenSource(a, process.env);
+  Object.assign(a, { tokenFile: src.tokenFile, tokenEnv: src.tokenEnv, tokenVia: src.via });
+  a.token = readDaToken(src, process.env);
+  if (!a.token) throw new Error(`missing token in env ${a.tokenEnv}`);
   a.ledger ||= path.join(a.content, '.deploy-ledger.json');
   a.log ||= path.join(a.content, '.deploy-log.jsonl');
   return a;
 }
 
 // How the messages name the token and say how to refresh it — the variable or the file, never the value.
-const tokenLabel = (a) => (a.tokenFile ? `the token in ${a.tokenFile}` : a.tokenEnv);
+const tokenLabel = (a) => (a.tokenFile ? `the token in ${a.tokenFile}${a.tokenVia === 'ADOBE_IMS_TOKEN_FILE' ? ' (ADOBE_IMS_TOKEN_FILE)' : ''}` : a.tokenEnv);
 const refreshHint = (a) => (a.tokenFile ? `write a fresh token to ${a.tokenFile}` : `refresh ${a.tokenEnv}`);
 // The exact command to re-run once the token is fresh: same script, same arguments (the token itself is
 // never on the command line — it comes from the environment variable, or from the --token-file path).
@@ -158,8 +167,7 @@ async function walkHtml(dir, base = dir) {
     const s = await stat(full);
     if (s.isDirectory()) out.push(...(await walkHtml(full, base)));
     else if (name.endsWith('.html')) {
-      const rel = path.relative(base, full).replace(/\.html$/, '');
-      out.push({ file: full, webPath: `/${rel}` });
+      out.push({ file: full, webPath: documentPath(path.relative(base, full)) }); // lib/paths.mjs: a/index.html → /a/index
     }
   }
   return out;
@@ -195,6 +203,8 @@ async function call(method, url, { token, body } = {}, { retries = 4, backoffMs 
     return { status, text, attempts: attempt + 1 };
   }
 }
+// A step landed only on a 2xx or 3xx: status 0 is a transport failure that outlasted its retries, not a success.
+const stepFailed = (r) => r.status === 0 || r.status >= 400;
 
 async function deliveredOk({ org, repo, branch, webPath, tld = 'aem.live' }) {
   // admin 200 != delivered; GET the rendered .plain.html on the delivery tree
@@ -234,7 +244,7 @@ async function deployOne(page, args, ledger, logLine) {
   const put = await call('PUT', `${DA_SRC}/${org}/${repo}${enc}.html`, { token, body: fd }, args);
   if (put.status === 401) return tokenHalt('put', put);
   rec.put = put.status;
-  if (put.status >= 400) {
+  if (stepFailed(put)) {
     rec.status = 'put-fail';
     rec.lastError = `PUT ${put.status} ${put.text}`;
     await logLine({ path: page.webPath, step: 'put', status: put.status, text: put.text, attempts: put.attempts });
@@ -245,7 +255,7 @@ async function deployOne(page, args, ledger, logLine) {
   const prev = await call('POST', `${ADMIN}/preview/${org}/${repo}/${branch}${enc}`, { token }, args);
   if (prev.status === 401) return tokenHalt('preview', prev);
   rec.preview = prev.status;
-  if (prev.status >= 400) {
+  if (stepFailed(prev)) {
     rec.status = 'preview-fail';
     rec.lastError = `preview ${prev.status} ${prev.text}`;
     await logLine({ path: page.webPath, step: 'preview', status: prev.status, text: prev.text, attempts: prev.attempts });
@@ -257,7 +267,7 @@ async function deployOne(page, args, ledger, logLine) {
     const live = await call('POST', `${ADMIN}/live/${org}/${repo}/${branch}${enc}`, { token }, args);
     if (live.status === 401) return tokenHalt('live', live);
     rec.live = live.status;
-    if (live.status >= 400) {
+    if (stepFailed(live)) {
       rec.status = 'live-fail';
       rec.lastError = `live ${live.status} ${live.text}`;
       await logLine({ path: page.webPath, step: 'live', status: live.status, text: live.text, attempts: live.attempts });
@@ -293,10 +303,19 @@ async function main() {
     process.exit(TOKEN_EXIT);
   }
   let pages = await walkHtml(args.content);
-  if (args.paths) {
-    const want = new Set((await readFile(args.paths, 'utf8')).split('\n').map((s) => s.trim()).filter(Boolean)
-      .map((p) => (p.startsWith('/') ? p : `/${p}`)));
-    pages = pages.filter((p) => want.has(p.webPath));
+  const want = args.paths && new Set((await readFile(args.paths, 'utf8')).split('\n').map((s) => s.trim()).filter(Boolean)
+    .map((p) => (p.startsWith('/') ? p : `/${p}`)));
+  if (want) pages = pages.filter((p) => want.has(p.webPath));
+  // The publish guard, before any request: a caller that forgets it cannot send an older document. It throws when
+  // an extend pass is open and its guard is missing.
+  const guard = publishGuard(args.content);
+  if (guard) {
+    // the requested paths, not the files found: a path whose file is absent is still a request for an older document
+    const refused = want ? [...want].filter((p) => !guard.allow.has(p)) : [];
+    if (refused.length) throw new Error(`${guard.file} does not list ${refused.join(', ')} (named in --paths) — nothing was sent; an extend pass sends only its own documents`);
+    const held = pages.filter((p) => !guard.allow.has(p.webPath));
+    if (held.length) console.error(`[deploy-batch] ${guard.file}: ${held.length} document(s) it does not list are held — not sent`);
+    pages = pages.filter((p) => guard.allow.has(p.webPath));
   }
   const ledger = (!args.force && existsSync(args.ledger))
     ? JSON.parse(await readFile(args.ledger, 'utf8')) : {};

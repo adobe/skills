@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// skills/stardust/scripts/test/design-seed.test.mjs — seeding design/ from a capture: colours typed or raw with their
+// role, unparseable values left out and listed, typography per level aliasing the font stacks, component styles as
+// aliases of the palette and radii, contracts from the module catalog (slots → fields, no instances), page types from
+// state.json, overwrite of what it generates only. No browser. Run: node <this file>.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { colorToken, contextFromState, contractFromModule, lengthToken, tokensFromBrand } from '../design-seed.mjs';
+import { flatten, frontMatterTokens, tokensCss } from '../lib/tokens.mjs';
+
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'design-seed.mjs');
+const tmp = mkdtempSync(join(tmpdir(), 'design-seed-test-'));
+let failed = 0;
+const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
+
+const BRAND = {
+  site: { name: 'Example' },
+  palette: [
+    { role: 'background', value: '#ffffff' }, { role: 'text-primary', value: '#1f2733' }, { role: 'primary', value: '#147aff' },
+    { role: 'accent', value: 'oklch(70% 0.1 200)' }, { role: 'accent', value: '#00563f' }, { role: 'weird', value: 'see notes' },
+  ],
+  type: {
+    headingFamily: { stack: '"Söhne", system-ui, sans-serif', sizesByLevel: { h1: { fontSize: '62px', fontWeight: 700, lineHeight: '68.2px', letterSpacing: 'normal' }, h2: { fontSize: 'clamp(2rem, 5vw, 3rem)', fontWeight: 600, lineHeight: 1.1 } } },
+    bodyFamily: { stack: 'Inter, sans-serif', sizes: ['1rem'], weights: [400], lineHeights: [1.5], letterSpacing: ['normal'] },
+    monoFamily: null,
+  },
+  spacing: { scale: [4, 8, 16], sectionPadding: '96px', gridGap: '30px gutters (a framework)' },
+  motifs: { borderRadius: { primary: '8px', secondary: null, pill: '50%' }, shadows: [{ value: '0 4px 16px rgba(0,0,0,.08)', uses: 'cards' }] },
+  componentStyle: { buttons: { primary: { background: '#147aff', color: '#ffffff', borderRadius: '8px', padding: '12px 24px' } }, cards: { background: '#f7f8fa', borderRadius: '12px' } },
+};
+
+check('values: colours (hex typed, functional raw), lengths (px/rem typed, em raw), anything else null', () => {
+  assert.equal(colorToken('#FFF').$type, 'color');
+  assert.deepEqual(colorToken('rgb(1, 2, 3)'), { $type: 'color', $value: 'rgb(1, 2, 3)', $extensions: { 'com.stardust': { raw: true } } });
+  assert.equal(colorToken('see notes'), null);
+  assert.deepEqual(lengthToken('1.5rem').$value, { value: 1.5, unit: 'rem' });
+  assert.equal(lengthToken('2em').$extensions['com.stardust'].raw, true);
+  assert.equal(lengthToken('40px 0'), null); assert.equal(lengthToken('12px 24px'), null); assert.equal(lengthToken(null), null);
+  assert.deepEqual(lengthToken('1600px / 100rem (a token)').$value, { value: 1600, unit: 'px' }); assert.deepEqual(lengthToken(25).$value, { value: 25, unit: 'px' });
+  // field captures spell palette entries and type differently: { hex, roles[] }, families[], levels
+  const alt = tokensFromBrand({ palette: [{ hex: '#27463a', roles: ['background'] }], type: { families: [{ family: 'Sofia', role: 'heading+body' }], levels: { h1: { size: '56px', weight: '700' } } }, motifs: { radius: { mode: '4px' } } }).tree;
+  assert.equal(alt.color.background.$value.hex, '#27463a'); assert.equal(alt.font.heading.$value, 'Sofia');
+  assert.deepEqual(alt.typography.h1.$value, { fontFamily: '{font.heading}', fontSize: { value: 56, unit: 'px' }, fontWeight: 700 }); assert.equal(alt.radius.primary.$value.value, 4);
+});
+check('tokens from the brand surface: roles kept, duplicates numbered, left-out values listed, generator and front matter accept them', () => {
+  const { tree, skipped } = tokensFromBrand(BRAND);
+  assert.deepEqual(Object.keys(tree.color), ['background', 'text-primary', 'primary', 'accent', 'accent-2']);
+  assert.equal(tree.color.primary.$extensions['com.stardust'].role, 'primary');
+  assert.deepEqual(skipped, ['color.weird: "see notes" is not a colour']);
+  assert.deepEqual(tree.spacing.gap.$value, { value: 30, unit: 'px' }, 'a note after the first length is dropped');
+  assert.deepEqual(tree.typography.h1.$value, { fontFamily: '{font.heading}', fontSize: { value: 62, unit: 'px' }, fontWeight: 700, lineHeight: { value: 68.2, unit: 'px' } });
+  assert.equal(tree.typography.h2.$value.fontSize, undefined, 'clamp() is not a Stitch size');
+  assert.deepEqual(Object.keys(tree.spacing), ['4', '8', '16', 'section', 'gap']);
+  assert.equal(tree.radius.pill.$extensions['com.stardust'].raw, true);
+  assert.deepEqual(tree.components['button-primary'], { backgroundColor: { $value: '{color.primary}' }, textColor: { $value: '{color.background}' }, rounded: { $value: '{radius.primary}' }, padding: { $type: 'dimension', $value: '12px 24px', $extensions: { 'com.stardust': { raw: true } } } });
+  assert.equal(tree.components.card.backgroundColor.$type, 'color', 'a colour not in the palette stays a value');
+  const t = flatten(tree);
+  assert.doesNotThrow(() => tokensCss(t, null));
+  const { data, skipped: left } = frontMatterTokens(t, null);
+  assert.equal(data.colors.accent, 'oklch(70% 0.1 200)');
+  assert.deepEqual(data.typography.h1, { fontFamily: '"Söhne", system-ui, sans-serif', fontSize: '62px', fontWeight: 700, lineHeight: '68.2px' });
+  assert.deepEqual(data.components['button-primary'], { backgroundColor: '{colors.primary}', textColor: '{colors.background}', rounded: '{rounded.primary}', padding: '12px 24px' });
+  assert.deepEqual(left.map((s) => s.path), ['radius.pill']);
+});
+check('contracts from modules: slots become fields (unknown types → text, form → richtext), duplicate names suffixed, no instances', () => {
+  const c = contractFromModule({ id: 'Hero Banner', slots: [{ name: 'heading', type: 'text', required: true }, { name: 'image', type: 'image' }, { name: 'form', type: 'form' }, { name: 'heading', type: 'widget' }], instances: [{ slug: 'home' }], status: 'confirmed' });
+  assert.deepEqual(c, { $schema: 'https://stardust/schema/component/1', name: 'hero-banner', title: 'Hero banner', properties: [{ name: 'heading', type: 'text', required: true }, { name: 'image', type: 'image' }, { name: 'form', type: 'richtext' }, { name: 'heading-2', type: 'text' }] });
+  assert.deepEqual(contractFromModule({ id: 'x' }), { $schema: 'https://stardust/schema/component/1', name: 'x', title: 'X' });
+  assert.deepEqual(contextFromState({ pages: [{ type: 'Article' }, { type: 'home' }, { type: 'article' }, {}] }).pageTypes, [{ name: 'article' }, { name: 'home' }]);
+});
+check('CLI: writes tokens, context and contracts; keeps DESIGN.md; replaces only its own contracts; no extraction → exit 1', () => {
+  const p = join(tmp, 'p'); mkdirSync(join(p, 'stardust/current/design/components'), { recursive: true });
+  writeFileSync(join(p, 'stardust/current/_brand-extraction.json'), JSON.stringify(BRAND));
+  writeFileSync(join(p, 'stardust/state.json'), JSON.stringify({ pages: [{ slug: 'home', type: 'home' }] }));
+  writeFileSync(join(p, 'stardust/migration.json'), JSON.stringify({ modules: [{ id: 'cta-band', slots: [{ name: 'label', type: 'text' }] }] }));
+  writeFileSync(join(p, 'stardust/current/design/DESIGN.md'), '---\nname: X\n---\nProse.\n');
+  writeFileSync(join(p, 'stardust/current/design/components/stale.json'), '{}');
+  writeFileSync(join(p, 'stardust/current/design/components/stale.md'), '---\nid: stale\n---\n');
+  const r = spawnSync(process.execPath, [SCRIPT, 'current'], { cwd: p, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /tokens color 5, font 2, typography 3, spacing 5, radius 2, shadow 1, components 2; 1 page type\(s\); 1 contract\(s\)/);
+  assert.equal(readFileSync(join(p, 'stardust/current/design/DESIGN.md'), 'utf8'), '---\nname: X\n---\nProse.\n');
+  assert.ok(existsSync(join(p, 'stardust/current/design/components/cta-band.json')));
+  assert.ok(!existsSync(join(p, 'stardust/current/design/components/stale.json')));
+  assert.ok(existsSync(join(p, 'stardust/current/design/components/stale.md'), 'reference documents are never touched'));
+  assert.equal(JSON.parse(readFileSync(join(p, 'stardust/current/design/context.json'), 'utf8')).pageTypes[0].name, 'home');
+  const none = join(tmp, 'none'); mkdirSync(none);
+  assert.equal(spawnSync(process.execPath, [SCRIPT, 'current'], { cwd: none }).status, 1);
+  assert.equal(spawnSync(process.execPath, [SCRIPT, 'nope'], { cwd: none }).status, 2);
+  assert.equal(spawnSync(process.execPath, [SCRIPT, '--help'], { cwd: none }).status, 0);
+});
+
+rmSync(tmp, { recursive: true, force: true });
+if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
+console.log('\nall passed');

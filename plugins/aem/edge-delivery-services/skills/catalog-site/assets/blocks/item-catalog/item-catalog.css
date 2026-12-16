@@ -1,0 +1,118 @@
+.item-catalog-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: end;
+  margin-bottom: 16px;
+}
+
+.item-catalog-filters input[type='search'] {
+  flex: 1 1 100%;
+  padding: 12px 16px;
+  font: inherit;
+  border: 1px solid var(--dark-color);
+  border-radius: 8px;
+  background: white;
+}
+
+.item-catalog-filters label {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--body-font-size-xs);
+  color: var(--dark-color);
+}
+
+.item-catalog-filters select {
+  padding: 8px;
+  font: inherit;
+  min-width: 180px;
+  border-radius: 8px;
+  border: 1px solid var(--dark-color);
+  background: white;
+}
+
+.item-catalog-filters fieldset {
+  flex: 1 1 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.item-catalog-filters legend {
+  font-size: var(--body-font-size-xs);
+  color: var(--dark-color);
+  margin-bottom: 6px;
+}
+
+.item-catalog-filters .item-catalog-tag {
+  display: inline-block;
+  margin: 0 6px 6px 0;
+}
+
+.item-catalog-tag input {
+  position: absolute;
+  opacity: 0;
+}
+
+.item-catalog-tag span {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--link-color);
+  cursor: pointer;
+  color: var(--text-color);
+}
+
+.item-catalog-tag input:checked + span {
+  background: var(--link-color);
+  color: white;
+}
+
+.item-catalog-tag input:focus-visible + span {
+  outline: 2px solid var(--link-color);
+}
+
+.item-catalog-filters button {
+  margin: 0;
+}
+
+.item-catalog-count {
+  font-weight: 600;
+}
+
+.item-catalog-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 24px;
+}
+
+.item-catalog-list a {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  background: var(--background-color);
+  border: 1px solid var(--light-color);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 8%);
+  transition: transform 0.2s;
+}
+
+.item-catalog-list a:hover {
+  transform: translateY(-4px);
+}
+
+.item-catalog-list img {
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  display: block;
+}
+
+.item-catalog-list h3 {
+  margin: 0;
+  padding: 12px 16px;
+  font-size: var(--heading-font-size-xs);
+}

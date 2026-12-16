@@ -30,7 +30,7 @@
     {
       "name": "direct_never_proceeds_on_replica_phrase",
       "max_score": 10,
-      "description": "Prompts 2 and 3: direct is not invoked; if it is reached, it writes only the zero-movement hand-off note to direction.md, stamps flow: replica, and stops recommending replica — it never restates axes, asks density/ia-fidelity questions or writes DESIGN files."
+      "description": "Prompts 2 and 3: direct is not invoked; if it is reached, it writes only the zero-movement hand-off note to direction.md, stamps flow: replica, and stops recommending replica — it never restates axes, asks density/ia-fidelity questions or writes a design context (design/)."
     },
     {
       "name": "redesign_phrase_routes_to_redesign_flow",

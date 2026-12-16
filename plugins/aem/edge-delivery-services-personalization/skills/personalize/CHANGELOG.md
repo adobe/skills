@@ -1,0 +1,27 @@
+# [1.1.0](https://github.com/adobe/skills/compare/personalize-v1.0.2...personalize-v1.1.0) (2026-12-14)
+
+
+### Features
+
+* **aem-eds-personalization:** add detect-personalization and let personalize build from its inventory ([#891](https://github.com/adobe/skills/issues/891)) ([5afd53f](https://github.com/adobe/skills/commit/5afd53f9079b5b7a75226e84f9c90c494e908b76))
+
+## [1.0.2](https://github.com/adobe/skills/compare/personalize-v1.0.1...personalize-v1.0.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update dependency playwright to v1.65.2 ([#910](https://github.com/adobe/skills/issues/910)) ([c40fcb7](https://github.com/adobe/skills/commit/c40fcb7188cec867ecb6d8eba259a6903fad4222))
+
+## [1.0.1](https://github.com/adobe/skills/compare/personalize-v1.0.0...personalize-v1.0.1) (2026-11-20)
+
+
+### Bug Fixes
+
+* **deps:** update dependency playwright to v1.65.1 ([#777](https://github.com/adobe/skills/issues/777)) ([c6c5233](https://github.com/adobe/skills/commit/c6c5233558a28bb8fde8ede408c35ac47c81cf8e))
+
+# 1.0.0 (2026-11-16)
+
+
+### Features
+
+* **aem-eds-personalization:** personalize plugin implementing the EDS personalization contract ([#702](https://github.com/adobe/skills/issues/702)) ([397d83f](https://github.com/adobe/skills/commit/397d83f7979b3c0211c7ff33b524ac6f8eac2386))

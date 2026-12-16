@@ -1,3 +1,33 @@
+## [2.0.6](https://github.com/adobe/skills/compare/scrape-webpage-v2.0.5...scrape-webpage-v2.0.6) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update dependency playwright to v1.65.2 ([#910](https://github.com/adobe/skills/issues/910)) ([c40fcb7](https://github.com/adobe/skills/commit/c40fcb7188cec867ecb6d8eba259a6903fad4222))
+
+## [2.0.5](https://github.com/adobe/skills/compare/scrape-webpage-v2.0.4...scrape-webpage-v2.0.5) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** update dependency playwright to v1.65.1 ([#777](https://github.com/adobe/skills/issues/777)) ([c6c5233](https://github.com/adobe/skills/commit/c6c5233558a28bb8fde8ede408c35ac47c81cf8e))
+
+## [2.0.4](https://github.com/adobe/skills/compare/scrape-webpage-v2.0.3...scrape-webpage-v2.0.4) (2026-11-14)
+
+
+### Bug Fixes
+
+* **aem-edge-delivery-services:** harden scrape-webpage against bot detection and HTTP/2 errors ([#639](https://github.com/adobe/skills/issues/639)) ([ba7abe4](https://github.com/adobe/skills/commit/ba7abe4b412dad204b0ac958805ceebe6be8c9c1))
+
+## [2.0.3](https://github.com/adobe/skills/compare/scrape-webpage-v2.0.2...scrape-webpage-v2.0.3) (2026-10-29)
+
+
+### Bug Fixes
+
+* **aem-eds:** fix broken scripts and stale guidance in EDS skills ([#510](https://github.com/adobe/skills/issues/510)) ([8675969](https://github.com/adobe/skills/commit/8675969bff61b915c6868e29bf0f507326cdf893))
+
+## [2.0.2](https://github.com/adobe/skills/compare/scrape-webpage-v2.0.1...scrape-webpage-v2.0.2) (2026-10-29)
+
 ## [2.0.1](https://github.com/adobe/skills/compare/scrape-webpage-v2.0.0...scrape-webpage-v2.0.1) (2026-07-06)
 
 

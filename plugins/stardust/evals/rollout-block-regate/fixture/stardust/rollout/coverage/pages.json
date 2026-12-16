@@ -1,0 +1,12 @@
+{ "pages": [
+  { "slug": "home", "path": "/", "templateId": "home", "representative": "home", "blocks": ["header", "hero", "cards", "footer"],
+    "source": { "sourceUrl": "https://shop.example.com/" }, "delivery": { "status": "verified", "deployedAt": "2026-01-12T10:00:00Z", "verifiedAt": "2026-01-12T11:00:00Z", "gate": { "pass": true } } },
+  { "slug": "products-mug", "path": "/products/mug", "templateId": "products-mug", "representative": "products-mug", "blocks": ["header", "hero", "promo", "footer"],
+    "source": { "sourceUrl": "https://shop.example.com/products/mug" }, "delivery": { "status": "verified", "deployedAt": "2026-01-12T10:00:00Z", "verifiedAt": "2026-01-12T11:00:00Z", "gate": { "pass": true } } },
+  { "slug": "products-lamp", "path": "/products/lamp", "templateId": "products-mug", "representative": "products-mug", "blocks": ["header", "hero", "promo", "footer"],
+    "source": { "sourceUrl": "https://shop.example.com/products/lamp" }, "delivery": { "status": "verified", "deployedAt": "2026-01-12T10:00:00Z", "verifiedAt": "2026-01-12T11:00:00Z", "gate": { "pass": true } } },
+  { "slug": "about", "path": "/about", "templateId": "contact", "representative": "contact", "blocks": ["header", "hero", "footer"],
+    "source": { "sourceUrl": "https://shop.example.com/about" }, "delivery": { "status": "verified", "deployedAt": "2026-01-12T10:00:00Z", "verifiedAt": "2026-01-12T11:00:00Z", "gate": { "pass": true } } },
+  { "slug": "contact", "path": "/contact", "templateId": "contact", "representative": "contact", "blocks": ["header", "hero", "cards", "footer"],
+    "source": { "sourceUrl": "https://shop.example.com/contact" }, "delivery": { "status": "verified", "deployedAt": "2026-01-12T10:00:00Z", "verifiedAt": "2026-01-12T11:00:00Z", "gate": { "pass": true } } }
+] }

@@ -59,7 +59,8 @@ It complements — does not replace — extract's design-oriented capture
         { "kind": "listItem", "text": "SUPERCOMPUTING", "display": "inline", "sep": " " },
         { "kind": "listItem", "text": "ARTIFICIAL INTELLIGENCE", "display": "inline", "sep": "" }
       ],
-      "orderedVerified": true
+      "orderedVerified": true,
+      "behaviour": { "tray": { "position": "fixed", "height": 160, "toggle": true } }
     }
   ]
 }
@@ -144,7 +145,15 @@ Node shape:
   formControl | text`.
   `text` nodes are the stream's leftovers — bare text runs
   (eyebrows, dates, photo credits) with `parentTag`/`parentClass`
-  for context.
+  for context, and `inButton: true` when the run sits inside a
+  `<button>` below its direct parent (an icon button's sr-only label).
+  A `cta` carries `buttonLike: true` when it is styled as a button
+  whatever its class names: a painted background or visible border plus
+  button-sized padding (≥8px sides, ≥4px top). The renderer gives it the
+  donor `.btn`.
+  A `listItem` in a `ul`/`ol` carries `list` (the list's id in the
+  capture) and `listTop` / `listBottom` (the list's page box), so the
+  renderer can tell header tiers apart (`render.md` § Header tiers).
 - `text` — normalized **rendered-case** innerText. Stream `text`
   nodes are built on an **innerText-consistent basis**: a text node
   enters the stream only if its text occurs in its parent's rendered
@@ -165,10 +174,51 @@ Node shape:
   tokens, never flattened to plain text and never dropped.
 - `display` — the computed display value, so the renderer knows an
   inline `li` run from a block list without guessing.
+- `small` — `true` on a paragraph or list item set below 90% of the
+  body copy size (the font size that sets the most visible text in
+  the scopes, headings excluded, whatever element holds it):
+  references, abbreviations, footnotes. The
+  renderer adds a `small` class, sized by `type.small` when the donor
+  has it.
+- `lineClamp` / `clampGroup` — present when the source clamps the
+  node's text: its element (or the transparent wrapper it sits in) has
+  a computed `-webkit-line-clamp` on a vertical `-webkit-box` (Chrome
+  computes that display as `flow-root` / `inline-block`) or a standard
+  `line-clamp`. `lineClamp` is the line count; `clampGroup` numbers
+  the clamped element within the slot, so a post body's text run and
+  the raw URL link inside it share one group. `stream-render` puts the
+  top-level nodes of one group in a single
+  `<div class="clamp" style="-webkit-line-clamp: N">`: the text stays
+  whole in the DOM (and in `innerText`, so the byte gate is unchanged),
+  only its painting is clamped, as in the source.
+- `anchor` — the id of an in-page link target (some `a[href="#id"]`
+  on the page points at it) at or before this node. The renderer puts
+  it on the node's element, so a `#id` link, emitted as written,
+  lands on the rendered page and not the source.
 - `children` — present when the node contains structure of its own:
   a hero `<a>` wrapping its `<h2>` is a `cta` node with a `heading`
   child; a news `<h3>` wrapping its link is the reverse. Pure-text
-  leaves have no `children`.
+  leaves have no `children`, unless their one run carries `marks`.
+- `marks` (a text run inside `b`/`strong`, `i`/`em`, `sup`, `sub`:
+  any of `strong em sup sub`), `br` (the node follows a `<br>`),
+  `cell` (`{table, row, col, colspan?, rowspan?, header?, w?}` in a
+  data table's `td`/`th`; `col` is the grid column, a span from a cell
+  to the left or above counted; `colspan`/`rowspan` only when over 1;
+  `w` its width in % of the table)
+  and `side` (an image's place beside the text level with it: `left`,
+  `right`, or `null` when text sits over, under or nowhere level).
+  The renderer rebuilds the emphasis, line breaks and table from them,
+  and `split` puts the image on its `side`.
+- `backdrop`, `bleed`, `height` — on an image with text over it:
+  `backdrop` is `bare` when the text sits straight on the image, or
+  `panel` when a box between them paints a background; `bleed` is
+  whether the image spans the viewport; `height` is its rendered px.
+  `checkMapping` refuses `media-band` without `overlay` over a bare
+  backdrop, and a band image with `bleed: false` renders inside the
+  panel at `height` (min-width 900px), not full-bleed.
+- Section `align: "center"` — every heading, paragraph and list item
+  of the slot is centred in the source; the renderer adds
+  `align-center` (centred text, a narrow panel centred).
 - `sep` — the separator between this node's text and the previous
   text in the same parent, after whitespace normalization: `' '`
   (separated) or `''` (**tight join** — the source renders them
@@ -226,31 +276,46 @@ isn't a stream node) and never edit `visibleText` itself.
 ### Why this exists (the smoke-test history)
 
 The first field run of this skill (a university site × a SaaS donor) had only
-the per-type arrays, and reconstructing document order from
-`visibleText` as an oracle consumed the majority of the renderer's
-engineering time — three debug rounds on one page. The three traps
-that forced it, all captured structurally by the stream now:
-
-1. **Duplicate identical strings.** Two identical date leftovers,
-   the same eyebrow ×5 across `li`/`p`/`a`, a hero headline present
-   twice in the source — greedy text-matching nests a block inside
-   its own twin. The stream needs no matching: order is captured,
-   duplicates are just two nodes.
-2. **CTA/container overlap, both directions.** A hero `<a>` wraps
-   its `<h2>`; a news `<h3>` wraps its `<a>`; an `<li>`'s text
-   equals its nested link's text. Equal-text tie-breaking rules are
-   unwritable in general; the stream records the actual nesting as
-   `children`.
-3. **Zero-separator inline joins.** Inline category-tag `<li>`s
-   rendered with NO separator ("SUPERCOMPUTINGARTIFICIAL…") — the
-   exact byte-gate failure the smoke hit at char 3918. The stream's
-   `sep: ""` marks every tight join; the renderer emits those runs
-   inline.
+the per-type arrays; reconstructing document order from `visibleText` as an
+oracle took three debug rounds on one page, on duplicate identical strings
+(greedy matching nests a block inside its own twin), CTA/container nesting in
+both directions and zero-separator inline joins (the byte-gate failure at char
+3918). The stream captures each structurally: duplicates are two nodes,
+`children` records the nesting, `sep: ""` marks every tight join.
 
 A renderer may still parse a single node's text apart (a composite
 `li` row into kicker/date/title) — the SKILL.md Phase 4 fail-loudly
 rule applies to that parse. Reordering or re-joining across nodes is
 never the renderer's job anymore.
+
+## Behaviour
+
+`behaviour` (per slot, omitted when empty) records what the source does
+with the slot's content beyond showing it, so the mapping can keep it
+(`mapping-json.md` `behaviour`) or drop it with a why:
+
+- `tray` — the slot or an ancestor is `position: fixed` or `sticky`
+  with its centre in the viewport's lower half (an ISI tray):
+  `{ position, height, toggle }`; `toggle` is whether it holds a
+  button or an `[aria-expanded]` control.
+- `tabs` — a `[role=tablist]` with more than one `[role=tab]`, each tab
+  matched to its panel by `aria-controls` / `href`, else the
+  `[role=tabpanel]` elements in order: `{ labels, visible, list,
+  panels, columns }`. `labels` are the tab texts; `visible` whether
+  the tablist shows at the capture width; `list` and each of `panels`
+  a `[start, end)` range of `ordered` indexes (`list` null when the
+  tablist adds no stream node); `columns` the panel count when the
+  panels sit side by side, else 1.
+- `accordion` — two or more items that open and close: `<details>`
+  with a `<summary>`, or an `[aria-controls]` control (not a tab, a
+  popup or a nav control) whose panel is in the slot. Closed panels are
+  opened for the capture and closed again after, so their text is in
+  `ordered` while the screenshot and `visibleTextNormalized` keep the
+  source's state: `{ items: [{ head, panel }] }`, each a `[start, end)`
+  range of `ordered` indexes, the header's before its panel's.
+- `scroll` — the first element (not the tray itself) that scrolls its
+  text (`overflow-y: auto | scroll`, content taller than the box):
+  `{ maxHeight }` in px.
 
 ## Rendered-case text (the casing subtlety)
 
@@ -304,6 +369,15 @@ Procedure, per page:
    outside-the-wrapper units as extra `!` scopes). The field run
    needed three scope iterations to get from 2 slots to 11 real
    ones.
+   The capturer downgrades two known false positives to `note:`
+   lines. (a) **All-whole scopes** (every part ends in `!`, e.g. a
+   chrome capture or a single-form page) are one slot per element
+   by design, so it skips the granularity check and treats an h1
+   outside the scope as expected. (b) A **mega-slot that is a
+   repeating run** (`findRepeat` covers ≥60% of its stream) is a
+   card grid, not a wrapper: a listing page whose grid carries most
+   of the text is correctly scoped. A `WARNING:` means neither
+   exception applies.
 4. **Widen with multi-scope selectors**, comma-separated, captured
    in order: `'.stage.section!,.banner-slider.section!,#content'`.
    The `!` suffix keeps a scope **whole** as one slot (use it for
@@ -336,14 +410,14 @@ high-coverage entry.
 
 **A missing "obvious" root can be a degraded page, not a scope
 problem.** The capture navigates live URLs through the shared
-live-session hardening (real-Chrome UA + the standard request
+live-session hardening (real Chrome's own identity + the standard request
 headers, `domcontentloaded`, challenge detection — one field site served a
-non-hydrated document with no `<main>` to the default headless UA,
-and Akamai-class bot managers 403 on missing standard headers even
-with the real UA). A bot challenge fails loud with **exit 3** and is
-never captured as the source; escalate with `--headed` (stealth real
-Chrome), and a site that still blocks needs crawl.mjs-class capture
-— never gate against whatever the block served.
+non-hydrated document with no `<main>` to a bare headless context,
+and Akamai-class bot managers 403 on missing standard headers
+whatever the UA). A bot challenge fails loud with **exit 3** and is
+never captured as the source; escalate with `--headed` (real Chrome with
+the challenge-solve window), and a site that still blocks needs
+crawl.mjs-class capture — never gate against whatever the block served.
 
 The final scope string is recorded in `_provenance.scope` and must be
 passed **identically** to `dom-equality.mjs --source-scope` at gate

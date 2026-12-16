@@ -30,11 +30,12 @@ function write(root, rel, content) {
 
 // ── Pattern registry ────────────────────────────────────────────────────────
 
-test('registry includes all 15 migration patterns with a valid strategy', () => {
+test('registry includes all 17 migration patterns with a valid strategy', () => {
   const expected = [
     'scheduler', 'resourceChangeListener', 'event-migration', 'assetApi', 'replication',
-    'vault-package-dependencies', 'htlLint', 'osgiConfig', 'lui', 'cdw', 'templateModernization',
-    'guavaCache', 'inputStream', 'dispatcherConversion', 'oakIndex',
+    'admin-resource-resolver', 'vault-package-dependencies', 'htlLint', 'osgiConfig', 'lui', 'cdw', 'templateModernization',
+    'guavaCache', 'inputStream', 'dispatcherConversion', 'oakIndex', 'assetWorkflowMigration',
+    'acsCommons',
   ];
   assert.strictEqual(CANONICAL_PATTERNS.length, expected.length, 'no unexpected patterns');
   for (const key of expected) {
@@ -46,6 +47,10 @@ test('registry includes all 15 migration patterns with a valid strategy', () => 
   }
   assert.strictEqual(PATTERN_META.dispatcherConversion.strategy, 'content-scan');
   assert.deepStrictEqual(PATTERN_META.dispatcherConversion.bpaSlugs, []);
+  assert.strictEqual(PATTERN_META.assetWorkflowMigration.strategy, 'content-scan');
+  assert.deepStrictEqual(PATTERN_META.assetWorkflowMigration.bpaSlugs, []);
+  assert.strictEqual(PATTERN_META['admin-resource-resolver'].strategy, 'cascade');
+  assert.deepStrictEqual(PATTERN_META['admin-resource-resolver'].bpaSlugs, []);
 });
 
 test('guavaCache has no analyzer/content-scan fallback — bpaSlugs only, no heuristic flag', () => {
@@ -902,6 +907,7 @@ test('runAnalyzer normalizes analyzer slugs and skips non-migration patterns', (
     { pattern: 'scheduler', file: 'A.java', line: 3, snippet: 'Scheduler s;' },
     { pattern: 'resource-change-listener', file: 'B.java', line: 5, snippet: 'impl RCL' },
     { pattern: 'asset-manager', file: 'C.java', line: 7, snippet: 'AssetManager.createAsset' },
+    { pattern: 'admin-resource-resolver', file: 'E.java', line: 11, snippet: 'getAdministrativeResourceResolver(null)' },
     { pattern: 'inject-in-sling-model', file: 'D.java', line: 9, snippet: '@Inject' },
     { pattern: 'vault-package-dependencies', file: 'pom.xml', line: 12, snippet: '<group>day/cq60/product</group>' },
   ], warnings: ['w1'] };
@@ -911,6 +917,7 @@ test('runAnalyzer normalizes analyzer slugs and skips non-migration patterns', (
   assert.ok(res.findingsByPattern.scheduler, 'scheduler kept');
   assert.ok(res.findingsByPattern.resourceChangeListener, 'resource-change-listener → resourceChangeListener');
   assert.ok(res.findingsByPattern.assetApi, 'asset-manager → assetApi');
+  assert.strictEqual(res.rawFindingsByPattern['admin-resource-resolver'][0].file, 'E.java', 'admin-resource-resolver kept');
   assert.ok(!res.findingsByPattern['inject-in-sling-model'], 'non-migration slug dropped');
   assert.ok(!res.findingsByPattern['vault-package-dependencies'], 'vault-package-dependencies has no analyzer detector — dropped like non-migration slugs, detected via pom-scan instead');
   assert.deepStrictEqual(res.warnings, ['w1']);
@@ -1089,6 +1096,31 @@ test('benign "pattern not in CSV" stays silent and counts as clean', async () =>
   assert.ok(!gathered.analyzerWarnings.some(w => /scheduler/.test(w)), 'no warning for a benign absence');
 });
 
+test('admin-resource-resolver has no BPA subtype: the analyzer owns it even when a BPA source is present', async () => {
+  const root = mkworkspace();
+  const csv = writeBpaCsv(root);
+  const payload = { findings: [
+    { pattern: 'admin-resource-resolver', file: 'core/Legacy.java', line: 12, snippet: 'factory.getAdministrativeResourceResolver(null)' },
+  ], warnings: [] };
+  const stub = writeAnalyzeStub(root, `#!/usr/bin/env bash\ncat <<'JSON'\n${JSON.stringify(payload)}\nJSON\n`);
+  const gathered = await gatherFindings({
+    workspaceRoot: root, bpaFilePath: csv, collectionsDir: path.join(root, 'uc'), analyzeScript: stub,
+  });
+  assert.strictEqual(gathered.sourceByPattern['admin-resource-resolver'], 'analyzer');
+  assert.strictEqual(gathered.rawFindingsByPattern['admin-resource-resolver'][0].line, 12);
+  assert.ok(!gathered.needsLlmScan.includes('admin-resource-resolver'));
+});
+
+test('admin-resource-resolver is not reported clean when the analyzer cannot run', async () => {
+  const root = mkworkspace();
+  const gathered = await gatherFindings({
+    workspaceRoot: root, bpaFilePath: writeBpaCsv(root), collectionsDir: path.join(root, 'uc'),
+    analyzeScript: path.join(root, 'missing-analyze.sh'),
+  });
+  assert.strictEqual(gathered.sourceByPattern['admin-resource-resolver'], undefined);
+  assert.ok(gathered.needsLlmScan.includes('admin-resource-resolver'));
+});
+
 test('runbook lui is filtered to dialog sub-types when sourced from BPA', async () => {
   const root = mkworkspace();
   const csv = writeBpaCsv(root);
@@ -1102,6 +1134,57 @@ test('runbook lui is filtered to dialog sub-types when sourced from BPA', async 
   assert.strictEqual(result.patternCounts.cdw, 2);
   assert.strictEqual(result.patternCounts.templateModernization, 2);
   assert.strictEqual(result.gathered.sourceByPattern.lui, 'csv');
+});
+
+function replicationSection(markdown) {
+  return markdown.split('## Replication (`replication`)')[1].split('\n---')[0];
+}
+
+test('runbook treats BPA-only replication agent rows as a configuration review, not a code migration', async () => {
+  const root = mkworkspace();
+  const csv = path.join(root, 'bpa.csv');
+  fs.writeFileSync(csv, 'code,type,subtype,importance,identifier,message,context\n' +
+    'REP,replication.agent,reverse.replication,MAJOR,agent-1,Reverse replication agent,ctx\n', 'utf8');
+  const stub = writeAnalyzeStub(root, `#!/usr/bin/env bash\necho '{"findings":[],"warnings":[]}'\n`);
+  await generateRunbook({
+    workspaceRoot: root, bpaFilePath: csv, collectionsDir: path.join(root, 'uc'), analyzeScript: stub,
+    outputPath: path.join(root, 'rb.md'), cachePath: path.join(root, 'rb.json'),
+  });
+  const section = replicationSection(fs.readFileSync(path.join(root, 'rb.md'), 'utf8'));
+  assert.match(section, /Enabled replication agent configurations reported by BPA/);
+  assert.match(section, /Do not apply a code pattern/);
+  assert.doesNotMatch(section, /Sling Replication Agent API/);
+  assert.doesNotMatch(section, /Use the migration skill: \*\*replication\*\*/);
+});
+
+test('runbook keeps the code-migration text when the analyzer also found Sling Replication imports', async () => {
+  const root = mkworkspace();
+  const csv = path.join(root, 'bpa.csv');
+  fs.writeFileSync(csv, 'code,type,subtype,importance,identifier,message,context\n' +
+    'REP,replication.agent,forward.replication,MAJOR,agent-1,Forward replication agent,ctx\n', 'utf8');
+  const payload = { findings: [{ pattern: 'replication', file: 'core/LegacyTrigger.java', line: 3, snippet: 'public class LegacyTrigger' }], warnings: [] };
+  const stub = writeAnalyzeStub(root, `#!/usr/bin/env bash\ncat <<'JSON'\n${JSON.stringify(payload)}\nJSON\n`);
+  await generateRunbook({
+    workspaceRoot: root, bpaFilePath: csv, collectionsDir: path.join(root, 'uc'), analyzeScript: stub,
+    outputPath: path.join(root, 'rb.md'), cachePath: path.join(root, 'rb.json'),
+  });
+  const section = replicationSection(fs.readFileSync(path.join(root, 'rb.md'), 'utf8'));
+  assert.match(section, /Sling Replication Agent API/);
+  assert.match(section, /Enabled replication agent configurations reported by BPA/);
+  assert.match(section, /Use the migration skill: \*\*replication\*\*/);
+});
+
+test('runbook keeps the code-migration text for Sling Replication imports found by an LLM scan', async () => {
+  const root = mkworkspace();
+  await generateRunbook({
+    workspaceRoot: root, outputPath: path.join(root, 'rb.md'), cachePath: path.join(root, 'rb.json'),
+    analyzeScript: path.join(root, 'missing-analyze.sh'),
+    llmByPattern: { replication: [{ file: 'core/Legacy.java', line: 3, snippet: 'import org.apache.sling.replication.agent.ReplicationAgent;' }] },
+  });
+  const section = replicationSection(fs.readFileSync(path.join(root, 'rb.md'), 'utf8'));
+  assert.match(section, /Sling Replication Agent API/);
+  assert.doesNotMatch(section, /reported by BPA/);
+  assert.match(section, /Use the migration skill: \*\*replication\*\*/);
 });
 
 // ── URC: BPA report mapping ─────────────────────────────────────────────────
@@ -1390,6 +1473,48 @@ test('bpaIncomplete: when BPA DOES report the pattern, BPA still owns it (no fal
   });
   assert.strictEqual(gathered.sourceByPattern.templateModernization, 'mcp', 'BPA owns it when it reports findings');
   assert.strictEqual(gathered.findingsByPattern.templateModernization.length, 1, 'BPA finding, not the content-scan one');
+});
+
+// ── content-scan: asset workflows (Branch H) ────────────────────────────────
+
+test('gatherFindings content-scans enabled DAM asset launchers', async () => {
+  const root = mkworkspace();
+  const launcher = (enabled, glob) => `<jcr:root jcr:primaryType="cq:WorkflowLauncher" enabled="{Boolean}${enabled}" glob="${glob}" workflow="/var/workflow/models/x"/>`;
+  const base = 'ui.content/src/main/content/jcr_root/conf/global/settings/workflow/launcher/config';
+  write(root, `${base}/on/.content.xml`, launcher(true, '/content/dam/(a|b)/.*/renditions/original'));
+  write(root, `${base}/off/.content.xml`, launcher(false, '/content/dam(/.*/)renditions/original'));
+  write(root, `${base}/meta.xml`, launcher(true, '/content/dam/collections/.*'));
+  write(root, `${base}/pages/.content.xml`, launcher(true, '/content/we-retail/.*'));
+  const gathered = await gatherFindings({ workspaceRoot: root });
+  assert.strictEqual(gathered.sourceByPattern.assetWorkflowMigration, 'content-scan');
+  const details = gathered.findingsByPattern.assetWorkflowMigration.map(f => f.detail);
+  assert.strictEqual(details.length, 1, details.join('\n'));
+  assert.match(details[0], /launcher on .*Branch H/);
+  assert.ok(!gathered.needsLlmScan.includes('assetWorkflowMigration'));
+});
+
+test('asset workflow content-scan only matches /content/dam as a whole path segment', async () => {
+  const base = 'ui.content/src/main/content/jcr_root/conf/global/settings/workflow/launcher/config';
+  const launcher = glob => `<jcr:root jcr:primaryType="cq:WorkflowLauncher" enabled="{Boolean}true" glob="${glob}" workflow="/var/workflow/models/x"/>`;
+  const scan = async glob => {
+    const root = mkworkspace();
+    write(root, `${base}/l/.content.xml`, launcher(glob));
+    return (await gatherFindings({ workspaceRoot: root })).findingsByPattern.assetWorkflowMigration.length;
+  };
+  for (const glob of ['/content/dam2/.*', '/content/damage/.*', '/content/dam-old/.*', '/content/site/content/dam/.*']) {
+    assert.strictEqual(await scan(glob), 0, glob);
+  }
+  for (const glob of ['/content/dam', '/content/dam/.*', '/content/dam(/.*)?', '/content/dam.*', '(/content/dam)/.*/renditions/original']) {
+    assert.strictEqual(await scan(glob), 1, glob);
+  }
+});
+
+test('asset workflow content-scan reports nothing for a workspace without workflows', async () => {
+  const root = mkworkspace();
+  write(root, 'pom.xml', '<project><modules><module>ui.apps</module></modules></project>');
+  write(root, 'ui.apps/pom.xml', '<project><packaging>content-package</packaging></project>');
+  const gathered = await gatherFindings({ workspaceRoot: root });
+  assert.deepStrictEqual(gathered.findingsByPattern.assetWorkflowMigration, []);
 });
 
 // ── CAM project handoff to validate-migration ──────────────────────────────

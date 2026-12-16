@@ -7,7 +7,7 @@ const { getBundleDiagnosis } = require('../lib/diagnosis.js');
 const { bundleGate, componentGate } = require('../lib/runtime-gate.js');
 
 // AssetManager stays supported on Cloud Service; only its binary-path methods
-// were removed (see code-assessment/asset-manager/SKILL.md).
+// were removed (see code-assessment/asset-manager/guide.md).
 const ASSET_MANAGER = 'com.day.cq.dam.api.AssetManager';
 const REMOVED_METHODS = ['createAssetForBinary', 'getAssetForBinary', 'removeAssetForBinary'];
 

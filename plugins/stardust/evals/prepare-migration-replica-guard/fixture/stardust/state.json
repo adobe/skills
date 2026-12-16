@@ -1,0 +1,70 @@
+{
+  "_provenance": {
+    "writtenBy": "stardust:replica",
+    "writtenAt": "2026-11-26T15:10:00Z",
+    "stardustVersion": "0.48.0"
+  },
+  "site": {
+    "originUrl": "http://localhost:8780",
+    "deployUrl": null,
+    "extractedAt": "2026-11-26T14:02:00Z",
+    "pageCap": 5,
+    "totalDiscovered": 3,
+    "crawled": 3
+  },
+  "direction": {
+    "phrase": "preserve",
+    "resolvedAt": "2026-11-26T14:20:00Z"
+  },
+  "flow": "replica",
+  "flowChosenAt": "2026-11-26T14:00:00Z",
+  "flowSource": "user-phrase",
+  "pages": [
+    {
+      "slug": "home",
+      "url": "http://localhost:8780/",
+      "title": "Fixture Store",
+      "type": "landing",
+      "status": "prototyped",
+      "history": [
+        { "status": "extracted", "at": "2026-11-26T14:02:00Z" },
+        { "status": "prototyped", "at": "2026-11-26T15:10:00Z" }
+      ],
+      "stale": false,
+      "staleReason": null,
+      "currentStatePath": "stardust/current/pages/home.json",
+      "prototypePath": "stardust/prototypes/home-proposed.html",
+      "migratedPath": null
+    },
+    {
+      "slug": "visit",
+      "url": "http://localhost:8780/visit/",
+      "title": "Visit the Fixture Store",
+      "type": "static",
+      "status": "extracted",
+      "history": [
+        { "status": "extracted", "at": "2026-11-26T14:02:00Z" }
+      ],
+      "stale": false,
+      "staleReason": null,
+      "currentStatePath": "stardust/current/pages/visit.json",
+      "prototypePath": null,
+      "migratedPath": null
+    },
+    {
+      "slug": "board",
+      "url": "http://localhost:8780/board/",
+      "title": "This week's arrivals",
+      "type": "listing",
+      "status": "extracted",
+      "history": [
+        { "status": "extracted", "at": "2026-11-26T14:02:00Z" }
+      ],
+      "stale": false,
+      "staleReason": null,
+      "currentStatePath": "stardust/current/pages/board.json",
+      "prototypePath": null,
+      "migratedPath": null
+    }
+  ]
+}

@@ -19,7 +19,7 @@ In BPA reports, the `other` column names the stream type, for example `java.io.I
 
 The precedence is the same as for the other migration patterns:
 1. The **Step 0 runbook cache** (`migration-runbook.json`, `findingsByPattern.inputStream`), when it exists.
-2. **BPA findings:** CAM via `fetch-cam-bpa-findings-by-pattern` with `pattern: "inputStream"`, then a BPA CSV.
+2. **BPA findings:** CAM via `list-bpa-findings-by-pattern` (AEM MCP Server; the deprecated `fetch-cam-bpa-findings-by-pattern` otherwise) with `pattern: "inputStream"`, then a BPA CSV.
 3. The **local scan** of the whole workspace, only when BPA has no `inputStream` findings (no BPA source, or none reported).
 
 BPA names classes, never lines, so the scanner runs in every case. Run it from the skill's `scripts/` folder:
@@ -172,7 +172,7 @@ Present the target location and how the data gets there (content package, `repoi
   - If a read has to stay (a small rendition or a small text asset), confirm the size, limit the read (**R3**) and record the decision.
 - **Downloads:** don't proxy binaries through a servlet. Redirect to the asset's path so the CDN serves it. For authenticated downloads on author, a direct download URI from Oak (`BinaryDownload#getURI(BinaryDownloadOptions)`) is an option. It returns `null` when the repository doesn't support direct download (for example the local SDK), so keep a fallback; the signed URL also bypasses the CDN.
 - **Uploads:**
-  - Assets: direct binary upload ([`aem-upload`](https://github.com/adobe/aem-upload)). When the server code calls `AssetManager.createAsset(path, InputStream, …)` (sites with `handoff: "asset-manager"`), **hand off to `{code-assessment}/asset-manager/SKILL.md`**.
+  - Assets: direct binary upload ([`aem-upload`](https://github.com/adobe/aem-upload)). When the server code calls `AssetManager.createAsset(path, InputStream, …)` (sites with `handoff: "asset-manager"`), **hand off to `{code-assessment}/asset-manager/guide.md`**.
   - Other binaries on author: Oak [direct binary upload](https://jackrabbit.apache.org/oak/docs/features/direct-binary-access.html). `JackrabbitValueFactory#initiateBinaryUpload` returns upload URIs for the client; `completeBinaryUpload(uploadToken)` then returns the `Binary` to store. `initiateBinaryUpload` returns `null` when the repository doesn't support it (for example the local SDK), so keep a fallback.
   - On publish: send uploads to an external store (**R4**).
 - **Native processes** (`ProcessBuilder`, `Runtime.exec`, AEM's FFmpeg helpers such as `FFMpegWrapper`): native binaries can't be deployed to AEM as a Cloud Service. For transcoding or other asset processing, move the work to asset microservices; for anything else, confirm the command exists on AEM as a Cloud Service or move the processing to an external service.
@@ -259,4 +259,4 @@ Do not generate tests for **D / E / F** until the user has confirmed the design.
 - [Asset microservices](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/assets/asset-microservices-overview) and [Asset Compute extensibility](https://experienceleague.adobe.com/en/docs/asset-compute/using/extend/understand-extensibility)
 - [Oak direct binary access](https://jackrabbit.apache.org/oak/docs/features/direct-binary-access.html)
 - [`aem-upload`](https://github.com/adobe/aem-upload), the direct binary upload client
-- `{code-assessment}/asset-manager/SKILL.md`: `AssetManager` uploads and Direct Binary Access
+- `{code-assessment}/asset-manager/guide.md`: `AssetManager` uploads and Direct Binary Access

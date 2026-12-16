@@ -9,7 +9,7 @@
  * per-node findings were false. This probe asks the smaller question the pixel gate cannot: is every
  * VISIBLE heading, link, button, image and text block of the origin present AND visible on the served
  * page, band by band, and does every control show the same state? Both pages load in the same
- * window-free real-Chrome tier and settle the same way (measure-live.mjs). Visibility = rendered,
+ * window-free real-Chrome tier (at once when on two hosts, `separateHosts`; else origin first) and settle the same way (measure-live.mjs). Visibility = rendered,
  * non-zero box, on-page, not clipped past 50 % (clip-probe's model): in the DOM but clipped = HIDDEN.
  * Bands: the visible h1–h3 sequences aligned by text (LCS); items fall into bands by y.
  *
@@ -27,13 +27,14 @@
  * Usage: node skills/diff/scripts/content-presence.mjs <originUrl> <edsUrl> [--width 1440]
  *        [--main <sel>[=<selEds>]] [--variable <sel,…>] [--chrome] [--json [<file>]] [--min-cut 2]
  *        [--settle-passes 4] [--max-findings 40] [--count-words <w,…>] [--plain] [--warmup <url>]
- * `presenceInventoryInPage`, `alignHeadings`, `diffPresence`, `formatReport`, `norm` are exported.
+ * `presenceInventoryInPage`, `alignHeadings`, `diffPresence`, `formatReport`, `norm`, `separateHosts` are exported.
  */
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clipInventoryInPage, inPage, morePrelude, summarize } from './clip-probe.mjs';
-import { browserTier, openBrowser, openPage, visit } from './measure-live.mjs';
+import { overlayChanged, presenceSide, readSnapshot, resolveSelectors, sameUrl } from './live-snapshot.mjs';
+import { OVERLAY_HELP, browserTier, openBrowser, openPage, overlayFlag, overlayOf, visit } from './measure-live.mjs';
 
 const HELP = `content-presence — origin vs served page: visible headings / links / buttons / images / text per band + control state (#125 D2)
 
@@ -51,6 +52,12 @@ Usage: node content-presence.mjs <originUrl> <edsUrl> [options]
   --more-words <re>        "read more" toggle labels for the clip model (default English)
   --plain                  bundled Chromium instead of the window-free real-Chrome tier
   --warmup <url>           visit this URL first on the ORIGIN side (bot-managed sites)
+  --live-snapshot <file>   the ORIGIN side from the frozen reference's live snapshot (live-snapshot.mjs) instead of a
+                           navigation: the inventory the freeze took on that load with this probe's own function, re-scoped
+                           to --main / --variable on the frozen DOM (a local page, JavaScript off, no request). Exit 1 when
+                           the snapshot is of another URL or width, or was frozen under other overlay / locale settings
+                           or other --min-cut / word lists; exit 4 when the frozen load answered HTTP >= 400
+${OVERLAY_HELP}
   --locale <tag>           default en-US
   --help                   this text
 Exit: 0 clean, 2 any MISSING/HIDDEN link or heading, 1 error, 3 bot challenge, 4 origin HTTP >= 400.`;
@@ -98,7 +105,10 @@ export function presenceInventoryInPage({ rootSel = null, variableSels = [], cou
   const label = (el) => __norm(__visibleText(el)) || __norm((el.querySelector('img') || {}).alt) || __norm(el.getAttribute('aria-label')) || __norm(el.getAttribute('title')) || '';
   const file = (src) => { try { return new URL(src, window.location.href).pathname.split('/').pop().replace(/\.[a-z0-9]+$/i, '').slice(0, 40); } catch { return ''; } };
   const items = [];
-  const push = (kind, el, extra) => { const st = state(el); if (!st) return; items.push({ kind, state: st, variable: inVariable(el), inRoot: rootEl ? rootEl.contains(el) : null, inChrome: inChrome(el), path: __path(el, 3), ...rectOf(el), ...extra }); };
+  // n: the element's row in a live snapshot's element table (window.__sdIndex, live-snapshot-capture.mjs) — only when the
+  // snapshot is being taken, so the frozen inventory can be re-scoped to another --main / --variable offline
+  const rowN = (el) => (window.__sdIndex && window.__sdIndex.has(el) ? { n: window.__sdIndex.get(el) } : {});
+  const push = (kind, el, extra) => { const st = state(el); if (!st) return; items.push({ kind, state: st, variable: inVariable(el), inRoot: rootEl ? rootEl.contains(el) : null, inChrome: inChrome(el), path: __path(el, 3), ...rectOf(el), ...rowN(el), ...extra }); };
   const textBlocks = new Set();
   const ownText = (el) => [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
   const hasCountedAncestor = (el) => { for (let a = __parent(el); a && a !== root; a = __parent(a)) if (textBlocks.has(a)) return true; return false; };
@@ -317,8 +327,10 @@ export function parseArgs(argv) {
     else if (a === '--more-words') opts.moreWords = rest[++i];
     else if (a === '--max-findings') opts.maxFindings = Number(rest[++i]);
     else if (a === '--plain') opts.plain = true;
+    else if (overlayFlag(a, rest[i + 1], opts)) i += overlayFlag(a, rest[i + 1], opts) - 1;
     else if (a === '--warmup') opts.warmup = rest[++i];
     else if (a === '--locale') opts.locale = rest[++i];
+    else if (a === '--live-snapshot') opts.liveSnapshot = rest[++i];
     else if (a.startsWith('--')) { console.error(`unknown flag ${a}\n\n${HELP}`); process.exit(1); }
     else if (!opts.origin) opts.origin = a; else if (!opts.eds) opts.eds = a;
   }
@@ -326,36 +338,65 @@ export function parseArgs(argv) {
   return opts;
 }
 
+/** The two sides are on different hosts (host:port) — nothing of the shared live session (pace, lease, state jar) is common to them. */
+export const separateHosts = (a, b) => { try { return new URL(a).host.toLowerCase() !== new URL(b).host.toLowerCase(); } catch { return false; } };
+
 /** Inventory one side: visit + settle, presence inventory, clip inventory. */
-export async function inventorySide(browser, url, { width, locale, warmup, rootSel, variableSels, minCut, settlePasses = 4, httpError = 'measure', countWords = null, moreWords = null }) {
-  const { ctx, page } = await openPage(browser, { width, locale });
+export async function inventorySide(browser, url, { width, locale, warmup, rootSel, variableSels, minCut, settlePasses = 4, httpError = 'measure', countWords = null, moreWords = null, overlay = {} }) {
+  const { ctx, page } = await openPage(browser, { width, locale, stateUrl: url });
   try {
-    const v = await visit(page, url, { warmup, settle: { passes: settlePasses }, httpError });
+    const v = await visit(page, url, { warmup, settle: { passes: settlePasses }, httpError, ...overlay });
     const inv = await page.evaluate(inPage(presenceInventoryInPage, countWords ? { rootSel, variableSels, countWords } : { rootSel, variableSels }, morePrelude(moreWords)));
     const clip = await page.evaluate(inPage(clipInventoryInPage, { minCut, rootSel: null, maxFindings: 400 }, morePrelude(moreWords)));
     return { url, at: new Date().toISOString(), status: v.status, settlePasses: v.passes, ...inv, clip: { counts: clip.counts, groups: summarize(clip.findings), findings: clip.findings }, textBoxes: clip.textBoxes };
   } finally { await ctx.close(); }
 }
 
+/**
+ * --live-snapshot: the origin side from the frozen load. The snapshot must be of this origin URL and width and frozen
+ * the way this call would have loaded the page (overlays, locale); --main / --variable are resolved on the frozen DOM.
+ * A frozen load that answered HTTP >= 400 fails as the live origin side does (exit 4).
+ */
+export async function snapshotOrigin(browser, opts) {
+  const snap = readSnapshot(opts.liveSnapshot);
+  if (!sameUrl(snap.url, opts.origin)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen from ${snap.url}, not ${opts.origin}`);
+  if (Number(snap.width) !== Number(opts.width)) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen at ${snap.width}px, not ${opts.width}px`);
+  const ov = overlayOf(opts);
+  const changed = overlayChanged(snap.flags, { dismissed: ov.dismiss, extras: ov.extra, locale: opts.locale });
+  if (changed.length) throw new Error(`--live-snapshot ${opts.liveSnapshot} was frozen under other settings: ${changed.join('; ')} — freeze again, or drop --live-snapshot`);
+  if (Number(snap.status) >= 400) { const err = new Error(`HTTP ${snap.status} at ${snap.url} (the frozen load) — not the page; refusing to measure it`); err.name = 'LiveHTTPError'; throw err; }
+  const resolved = await resolveSelectors(browser, snap, [opts.main, ...opts.variable].filter(Boolean));
+  return { snap, side: presenceSide(snap, { rootSel: opts.main, variableSels: opts.variable, minCut: opts.minCut, countWords: opts.countWords, moreWords: opts.moreWords }, resolved) };
+}
+
 async function main() {
   const opts = parseArgs(process.argv);
-  const { chromium } = await import('playwright');
-  const browser = await openBrowser(chromium, { tier: opts.plain ? 'plain' : 'stealth' });
-  let o; let e; let tier;
+  const browser = await openBrowser({ mode: opts.plain ? 'plain' : 'headed' });
+  let o; let e; let tier; let frozen = null;
   try {
     tier = browserTier(browser);
+    if (opts.liveSnapshot) frozen = await snapshotOrigin(browser, opts);
     // ORIGIN side fails loud on any HTTP ≥ 400 (a 403 page measured as the origin reads "100 EXTRA on the
     // build"); the SERVED side is measured with a warning (a 404 build before preview propagation is the
     // advisory contract).
-    o = await inventorySide(browser, opts.origin, { width: opts.width, locale: opts.locale, warmup: opts.warmup, rootSel: opts.main, variableSels: opts.variable, minCut: opts.minCut, settlePasses: opts.settlePasses, httpError: 'throw', countWords: opts.countWords, moreWords: opts.moreWords });
-    e = await inventorySide(browser, opts.eds, { width: opts.width, locale: opts.locale, warmup: null, rootSel: opts.mainEds, variableSels: opts.variableEds, minCut: opts.minCut, settlePasses: opts.settlePasses, countWords: opts.countWords, moreWords: opts.moreWords });
+    const originSide = () => inventorySide(browser, opts.origin, { width: opts.width, locale: opts.locale, warmup: opts.warmup, overlay: overlayOf(opts), rootSel: opts.main, variableSels: opts.variable, minCut: opts.minCut, settlePasses: opts.settlePasses, httpError: 'throw', countWords: opts.countWords, moreWords: opts.moreWords });
+    const servedSide = () => inventorySide(browser, opts.eds, { width: opts.width, locale: opts.locale, warmup: null, overlay: overlayOf(opts), rootSel: opts.mainEds, variableSels: opts.variableEds, minCut: opts.minCut, settlePasses: opts.settlePasses, countWords: opts.countWords, moreWords: opts.moreWords });
+    if (frozen) { o = frozen.side; e = await servedSide(); }
+    else if (separateHosts(opts.origin, opts.eds)) {
+      // two hosts: each side has its own context, pace, lease and state jar — both at once; the origin's error first, as in order
+      const [ro, re] = await Promise.allSettled([originSide(), servedSide()]);
+      if (ro.status === 'rejected') throw ro.reason;
+      if (re.status === 'rejected') throw re.reason;
+      o = ro.value; e = re.value;
+    } else { o = await originSide(); e = await servedSide(); }
   } finally { await browser.close(); }
   const res = diffPresence(o, e, { chrome: opts.chrome });
   const strip = (side) => ({ url: side.url, at: side.at, status: side.status, settlePasses: side.settlePasses, docH: side.docH, root: side.root, items: side.items, clip: { counts: side.clip.counts, groups: side.clip.groups } });
-  const out = { _provenance: { writtenBy: 'content-presence.mjs', at: new Date().toISOString(), width: opts.width, variable: opts.variable, tier }, origin: strip(o), eds: { ...strip(e), clip: e.clip }, bands: res.bands, findings: res.findings, totals: res.totals, textBoxes: { origin: o.textBoxes, eds: e.textBoxes } };
+  const out = { _provenance: { writtenBy: 'content-presence.mjs', at: new Date().toISOString(), width: opts.width, variable: opts.variable, tier, ...(frozen ? { liveSnapshot: { file: opts.liveSnapshot, capturedAt: frozen.snap.capturedAt, contentHash: frozen.snap.contentHash } } : {}) }, origin: strip(o), eds: { ...strip(e), clip: e.clip }, bands: res.bands, findings: res.findings, totals: res.totals, textBoxes: { origin: o.textBoxes, eds: e.textBoxes } };
   if (opts.json && !opts.jsonFile) console.log(JSON.stringify(out, null, 1));
   else {
     console.log(`content-presence @ ${opts.width}px (${tier}) — origin ${opts.origin} (docH ${o.docH}, ${o.items.length} items, HTTP ${o.status}) vs served ${opts.eds} (docH ${e.docH}, ${e.items.length} items, HTTP ${e.status})`);
+    if (frozen) console.log(`origin side: the live snapshot ${opts.liveSnapshot} (frozen ${frozen.snap.capturedAt}) — no live navigation`);
     console.log(`scope: ${res.scope === 'root' ? `${o.root} vs ${e.root}` : 'whole page (one side has no <main> / --main root)'}${res.chrome ? ' + chrome' : ' (header/footer left to the chrome crop gate; --chrome to include)'}`);
     console.log(formatReport(res, { maxPerKind: opts.maxFindings }));
     console.log(`Clipped (served side): ${e.clip.counts.total} — origin side ${o.clip.counts.total}`);

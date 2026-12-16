@@ -24,9 +24,9 @@ Load this when inspecting a run, listing history, or explaining why a workflow f
   workflow — the complement of `list_interface_runs`, not a superset): use `list_workflow_runs`.
   No UI shows this today (unlike interfaces), so its columns/formats are this tool's own design —
   don't claim they match a screen.
-- **Ambiguous** ("show me my workflows", no count): render `list_all_workflows`'s `typeSummary`
-  block first (counts by type across the caller's full matching set), then `renderedTable`, then
-  offer to drill into any single entry.
+- **Ambiguous** ("show me my workflows", no count): render `list_all_workflows`'s `renderedTable`
+  once, verbatim (it already includes the `typeSummary` counts), then offer to drill into any
+  single entry.
 
 Never read local `workflow.json` / `inputs.json` files to reconstruct history — those exist for
 human debugging only. `list_all_workflows` / `list_workflow_history` / `list_interfaces` /
@@ -54,7 +54,7 @@ response.
 `typeSummary`.** The response's `renderedTable` field already contains THREE sections, in this
 exact order, inside one combined string, each separated by a blank line:
 
-1. A **"Golden demos:"** label, then FFCPE's 8 homepage golden-demo rows (Use Case/Name/Workflow
+1. A **"Quickstart Workflows:"** label by default, then FFCPE's 14 homepage interface-linkable rows (Use Case/Name/Workflow
    ID, byte-identical to `list_golden_workflows`' own table).
 2. The `typeSummary` type-count block (`statusDisplay` counts — Published/Draft/Draft
    Version/Shared in normal use — across the caller's FULL matching set, not just the current
@@ -65,8 +65,12 @@ exact order, inside one combined string, each separated by a blank line:
 3. A **"Your workflows:"** label, then this tool's own 5-column workflows table for the current
    page — never split into separate "your workflows" / "others' workflows" sections.
 
+The section heading is configurable via `RW_MCP_QUICKSTART_WORKFLOWS_HEADING`; preserve the
+returned heading verbatim, even when it differs from the default. These are the workflows
+formerly called "golden workflows/demos"; the tool name and `goldenUnavailable` field are unchanged.
+
 On a paginated call (`offset > 0`), section 1 is skipped entirely (not re-fetched, not
-re-rendered) — golden demos are the same static 8 rows regardless of page.
+re-rendered) — golden demos are the same static 14 rows regardless of page.
 
 Render the whole string top to bottom, in one piece, exactly as returned — do not peel any
 section off into a separate call, do not reorder them, and do not trim/summarize any section just
@@ -138,16 +142,16 @@ the extraction, do not reconstruct the table from per-row fields. Two distinct t
 their rows into one table:
 
 - **`list_interfaces`** (definitions): columns **Name / Description / Author / Published date /
-  Workflow ID**, matching bulk-creation's "Interfaces" card exactly (FFENT-17750 added author +
-  publish date to that card). `Published date` is an absolute ordinal date ("20th August 2026"),
+  Workflow ID**, matching bulk-creation's "Interfaces" card exactly.
+  `Published date` is an absolute ordinal date ("20th August 2026"),
   not relative time. No own/org split like `list_all_workflows` — every org member's interfaces
   are visible in one flat list (the backend has no such scope concept for this endpoint).
   `descriptionDisplay`/`authorDisplay` are "—" only when that field is genuinely unavailable (no
   description was published; author resolution failed), not an error. This `workflowId` is a
-  fresh ID minted when the interface was published — it does NOT match the ID of the source
-  workflow it was promoted from; never treat an interface's workflowId as interchangeable with
-  one from `list_all_workflows`/`list_workflow_history`, even for what looks like the same
-  underlying workflow.
+  separate ID for a legacy preset, but unified interfaces share their source workflow's ID.
+  Preserve the selected surface: `inspect_run({ id: workflowId, interface: true })` and
+  `run_workflow_submit({ workflowId, inputs: [], interfaceRerun: true })` select an interface;
+  ordinary workflow inspection/reruns omit those flags.
 - **`list_interface_runs`** (executions/"jobs"): columns **Job name / Start date / Status /
   Duration / Batch ID** — the first four match bulk-creation's Job log column labels exactly
   (`historylist-job-name`/`historylist-start-date`/`historylist-status`/`historylist-duration`);
@@ -179,44 +183,71 @@ pages internally, accumulating non-preset rows up to a bounded safety cap — `r
 means that cap was hit while still short of enough rows; there may be more further back than
 shown. Always mention this to the user when true rather than presenting the list as complete.
 
-## Presenting golden workflows (`list_golden_workflows`)
+## Presenting Quickstart Workflows (`list_golden_workflows`)
+
+Recognize both "Quickstart workflows" and the legacy "golden workflows/demos" as this catalog.
+The standalone tool still returns only the table, without a section heading.
 
 Distinct from BOTH `list_featured_workflows`/`get_featured_workflow` (per-scenario templates —
 retargeting, localization, packaging) AND the `golden-demos` example fixtures used by
 `get_workflow_examples`/`reload_examples` (internal compose_workflow debugging references) —
 don't conflate any of these despite the shared "golden"/"featured" wording. This one lists
-FFCPE's homepage showcase groups (Banners at Scale, Product Assets, Social Video Adaptation; 8
+FFCPE's redesigned homepage showcase groups (Banners at scale, Product assets, Video adaptation; 14
 named demos total). Unlike `list_workflow_runs`, this genuinely does live-query the same backend
 `list_interfaces` uses (`ApiClient.getPresets()`) — it isn't a static/no-UI-precedent list.
+
+The interface-linkable slots, in homepage order, are InDesign; Photoshop; Illustrator; HTML5;
+2D product packshots; 3D product packshots; 3D lifestyle imagery; Material variations; Label swap;
+3D product animations; Variations; Cutdowns; Reframing; Dubbing. This mirrors
+[bulk-creation PR #4939](https://github.com/Adobe-Firefly-Enterprise/bulk-creation/pull/4939),
+which promotes six former placeholders to interface-linkable actions. Of the 16 visible homepage
+actions, only 3D digital twin (Intake) and Product placement (external experience) are excluded:
+neither resolves through the global-interface registry.
+
+Resolution mirrors the homepage with interface convergence enabled: fetch published presets with
+`useUnifiedInterface=true`, merge shared interfaces (owned summaries win duplicate workflow IDs),
+then match the exact `homepage:*` tag. Eligible globals are legacy presets with `orgId: "adobe"`
+or unified interfaces with `isGlobal: true` and no truthy `isLegacy`. A name match alone never
+qualifies. The newest publication instant wins; equal timestamps preserve owned-then-shared
+candidate order. MCP opts into the converged backend path directly; it does not read the UI's
+Floodgate flag. Definition reads opt in only for explicit interface intent:
+`inspect_run` uses `interface: true`; `run_workflow_submit` uses `interfaceRerun: true`.
+Ordinary workflow reads retain their prior resolution and same-assets confirmation behavior.
+A failed owned-preset read fails the lookup (`list_all_workflows` marks the section
+`goldenUnavailable` and omits it). A failed shared read retains all 14 rows and owned matches,
+sets `sharedUnavailable: true` (`goldenSharedUnavailable` in `list_all_workflows`), and embeds a
+partial-results warning. In that state, "—" can mean unresolved, not unpublished; do not claim
+missing IDs are definitively unbacked.
 
 Columns: **Use Case / Name / Workflow ID** — deliberately minimal, matching the UI as closely as
 this data allows. `useCase`/`name` are the UI's own fixed labels (bulk-creation's own code calls
 the grouping `useCaseCards`, hence "Use Case" rather than an invented term), byte-identical to
 what's shown on the homepage — render them verbatim. `workflowId` is the one deliberate addition
-beyond the UI itself: the homepage never shows this ID (it silently falls back to a static
-template with no visible indication when no live preset backs a slot), but it's kept so a caller
+beyond the UI itself: the homepage never shows this ID (it falls back to a bundled template,
+or an empty builder for the six newly linked slots, when no live interface backs a slot), but it's kept so a caller
 can chain into `inspect_run`/`run_workflow_submit` for a specific demo — same exception already
-made for `list_interfaces`. Every one of the 8 rows must always be shown, `workflowId` is `"—"`
+made for `list_interfaces`. Every one of the 14 rows must always be shown, `workflowId` is `"—"`
 when no live preset currently backs that slot — a normal, expected state, not an error.
 
 **A plain "list my workflows" intent does NOT call this tool separately.** `list_all_workflows`'s
-own `renderedTable` already leads with this same 8-row golden table (byte-identical rendering),
+own `renderedTable` already leads with this same 14-row golden table (byte-identical rendering),
 followed by a blank line, then the caller's own workflows — one combined string. Only call
-`list_golden_workflows` directly when the user specifically asks about golden demos/showcase
+`list_golden_workflows` directly when the user specifically asks about Quickstart workflows/golden demos/showcase
 workflows on their own, or as the first step of "run `<use case>`" (see below). `goldenUnavailable:
 true` on `list_all_workflows`'s response means that section failed and was OMITTED from
 `renderedTable` entirely (not left as an empty placeholder) — mention this to the user.
 
-### Running a golden demo by name
+### Running a Quickstart workflow by name
 
-"Run banners at scale" / "run the social video adaptation demo" is an EXECUTE intent, not a listing
+"Run banners at scale" / "run video adaptation" / "run the social video adaptation demo" is an EXECUTE intent, not a listing
 one — `list_golden_workflows` still resolves it, but as the first step of a run, not the end of the
 request. Flow: call `list_golden_workflows`, match the named use case/row, then
-`run_workflow_submit({ workflowId, inputs: [] })` directly — baked defaults, no confirmation needed
+`run_workflow_submit({ workflowId, inputs: [], interfaceRerun: true })` directly — baked defaults, no confirmation needed
 (see below) — or with the user's own `inputs` if their prompt already asked for that. A use-case name
-alone (e.g. "Banners at Scale") can match more than one row — list the matches and ask which before
+alone (e.g. "Product assets") can match more than one row — list the matches and ask which before
 proceeding; never guess. `workflowId: "—"` means that slot has no live preset — tell the user it isn't
 currently available rather than attempting to run it.
+The legacy "Social Video Adaptation" / "SVA" name refers to the "Video adaptation" group.
 
 Golden demos are interfaces — passing empty `inputs: []` runs them on their baked default assets,
 and `run_workflow_submit` resolves those automatically (it never falls back to whatever a PRIOR run
@@ -224,17 +255,17 @@ happened to submit — a one-off custom asset from an earlier run, including one
 is never silently reused just because the user says "run it" again). A partial override (one input
 supplied, the rest left blank) leaves every other slot on its baked default.
 
-**Do NOT ask first here (this is the opposite default from ASK-FIRST — see `SKILL.md`).** A golden
+**Do NOT ask first here (this is the opposite default from ASK-FIRST — see
+[`workflow-guide.md` § Key rules](./workflow-guide.md#key-rules)).** A golden
 demo's/interface's baked assets are curated and durable, not a stale leftover from a prior run — there
 is nothing to confirm and nothing to pre-verify, so submit `inputs: []` directly without asking or
-checking asset hydratability first (`inspect_run` inspects a prior EXECUTION, not a preset's
-definition — it has nothing to find for a never-run interface, and calling it first only adds a
-round-trip that can 404 for no reason). Only ask when the user's own prompt is itself ambiguous about
+checking asset hydratability first (inspection adds an unnecessary round-trip).
+Only ask when the user's own prompt is itself ambiguous about
 wanting to supply their own assets instead of running as-is.
 
 ### "What assets does this golden/interface need — and are they still available?"
 
-Route this to **`inspect_run(workflowId)`** — never `get_featured_workflow` (a different catalog:
+Route this to **`inspect_run({ id: workflowId, interface: true })`** — never `get_featured_workflow` (a different catalog:
 agent-facing scenario templates, not this interface's baked defaults). Given a preset/interface
 workflowId, `inspect_run` resolves the interface's authoritative current definition directly (via
 the preset endpoint, not batch history) and returns its required inputs in `rerunAssets.inputs[]`.
@@ -302,20 +333,21 @@ whether the user wants to reuse the run's assets or provide new ones by inferenc
   wire them in. A new template on a data-merge node routes through the rewire path (`needs_rewire`
   / `no_editable_graph`, see "Rerun with a NEW template" below) — never a bare swap.
 - They said "rerun" / "run it again" / "same assets" / "reproduce" with no new assets → **same
-  assets**: anchor to the run (a bare `workflowId` with no inputs anchors to its **most-recent**
-  run), hydrate the durable statics, and let the preflight prompt (`needs_reattach`) only for the
+  assets**: identify the intended run and pass its explicit `batchId` (use history to find it when
+  needed), hydrate eligible durable statics, and let the preflight prompt (`needs_reattach`) only for the
   genuinely unrecoverable ephemeral inputs.
 - A bare "run this X" with no assets and no clear rerun verb — **especially an interface/preset,
   which is designed to take fresh inputs each run** → **ask**: "Reuse the assets from your last run,
   or provide new ones?" This residual-ambiguity case is the *only* one that gets an up-front prompt;
   don't ask when either signal above is already present.
 
-> **Replay semantics:** a bare `workflowId` submitted with **empty `inputs` (`[]`)** now *replays the
-> most-recent prior run with that run's frozen per-run inputs* — it does **not** fall back to the
-> workflow definition's default inputs. `run_workflow_submit` resolves the anchor run's `batchId` and
-> resubmits its stored graph. If you instead want the definition's defaults (a "clean" run), the user
-> must supply fresh `inputs` explicitly. Note the anchor is the newest run within a bounded lookup
-> window — see `resolveMostRecentBatchId` in `run-workflow-submit.ts` for the tracked ordering caveat.
+> **Source semantics:** bare `workflowId` (omit `inputs` or pass `[]`) uses the **current definition**
+> for published workflows and the **newest persisted ACP/unified graph and saved files** for drafts.
+> A draft keeps its workflow ID and document output folder; there is no session/history fallback
+> or new copy. Only explicit `batchId` selects a frozen prior run. Interface/preset baked defaults
+> remain unchanged. `source: "draft"` strictly requires a saved draft and rejects
+> session/batch/inline/default conflicts. Saved-read failures stop execution; history-only inline
+> IDs or details marked `definitionResolvedFrom: "batch"` return `graph_unresolved`.
 
 ## `inspect_run` ID routing
 
@@ -334,8 +366,9 @@ The tool auto-detects the ID type:
   structure explicitly (list each action node and its connections); do not silently summarize.
 - **`rerun`** — the AUTHORITATIVE re-run signal: `{ runnable, method, draftFixHint? }`. `rerun.runnable`
   is the honest answer to "can I re-run this?" (true for essentially anything in history);
-  `rerun.method` (`"by_id"` | `"inline"` | `"inline_exact"`) tells `run_workflow_submit` how. **Route
-  re-run on this, not on the raw booleans below.**
+  `rerun.method` (`"by_id"` | `"inline"` | `"inline_exact"`) describes the available mechanism.
+  **Do not route on the raw booleans below.** Reproducing a historical run still requires its
+  explicit `batchId`; `"by_id"` selects the current saved definition, not an implicit prior run.
 - **`rerunAssets`** — per-input asset audit for a *same-assets* rerun: `{ status, inputs[] }` where
   `status` is `"all_resolvable" | "some_missing" | "none"` and each input carries
   `{ nodeId?, actionType?, path, filename?, mime?, resolvableNow, needsReattach, durable?, assetRole, reattachVia, unresolvableReason? }`.
@@ -367,7 +400,8 @@ The tool auto-detects the ID type:
   internal mechanism hints subsumed by `rerun`.)
 - **`exactGraph`** (batch lookups) — `true` when `workflowJson` is the EXACT graph THIS run submitted
   (incl. UI tweaks), not the canonical/latest definition. When `true`, `rerun.method` is
-  `"inline_exact"`: resubmit `workflowJson` with a fresh UUID rather than re-running by workflowId.
+  `"inline_exact"`: pass `batchId` so the server replays that graph and retains its workflowId,
+  rather than resolving the current definition by workflowId. Do not generate a fresh tracking ID.
 - **`hasWorkflowJson`** — `true` when the workflow graph definition is available to display. Both
   published and inline workflows return `true` when the JSON was stored.
 - **Logs** — only included in `diagnostic.failedActions[].logs` for failed actions. Successful
@@ -387,29 +421,29 @@ inspect-vs-list rules above).
 
 ## Rerun after inspect (only when the user explicitly asks)
 
-Route on the `rerun` object — never on `canRerun`. Any workflow/batch source is re-runnable:
+Use the `rerun` object — never `canRerun` — together with the user's intent. To reproduce a historical
+run, pass its explicit `batchId`, regardless of a workflow-level `"by_id"` hint. Any workflow/batch
+source is re-runnable:
 
 - `rerun.method: "by_id"` → call `run_workflow_submit` with the original `workflowId` and
-  **NOTHING else** — no `actions`, no `connections`, `inputs: []` (a draft's MatrixGraph is
-  auto-translated on submit). This is the FAST path: the client uploads/re-signs nothing and the
-  server reuses the published inputs, so submit returns in ~1s. **Never also pass the inline graph
+  no inline graph — omit `inputs` or pass `[]` (a draft's MatrixGraph is
+  auto-translated on submit). This runs the current definition/newest persisted draft and its saved
+  inputs, not a prior run. **Never also pass the inline graph
   on a `by_id` rerun** — doing so makes the client re-resolve every asset (re-signing, and
   re-downloading + re-uploading large videos/templates), which stalls `run_workflow_submit` for
-  minutes before it returns a batchId. When a published `workflowId` exists, prefer `by_id`.
-- `rerun.method: "inline_exact"` → generate a new UUID, call `run_workflow_submit` with
-  `actions`+`connections` from `workflowJson` (the EXACT submitted graph) + `workflowId: <new-uuid>` +
-  same inputs. **Copy every input URL from `workflowJson` VERBATIM** — they are the prior run's
-  already-resolved presigned URLs and pass through with zero network. Re-upload (`upload_asset`)
-  ONLY the specific inputs shown as the `[URL expired — re-run …]` placeholder; leave every other
-  URL untouched, and never swap a still-valid `workflowJson` URL back to the original source URL
-  (that re-triggers the slow re-upload). Tell the user the new id. Reproduces exactly what ran.
+  minutes before it returns a batchId. Prefer `by_id` only for current saved execution.
+- `rerun.method: "inline_exact"` → call `run_workflow_submit` with the inspected `batchId`,
+  `inputs: []`, and no new `workflowId` or inline graph. The server fetches the exact submitted
+  graph and retains its tracking identity. Follow `needs_confirmation` or `needs_reattach` if
+  returned; attach only the requested replacement assets on their input nodes.
   **If this run is a preset/interface** (`rerun.method: "inline_exact"` or `isInterface: true`),
   ALSO pass `interfaceRerun: true` so the reproduced run is recorded as an interface run
   (`batchSource: "preset"`) and stays in the UI's interface list — it is still attributed to the
   agent (`invocationSource: "mcp"`). Do **not** set `interfaceRerun` on ordinary published/inline
   re-runs (they are not interface runs).
-- `rerun.method: "inline"` → same inline resubmit, from the resolved `workflowJson`; reuse its
-  input URLs verbatim as in `inline_exact` above.
+- `rerun.method: "inline"` → submit `actions`+`connections` from the resolved `workflowJson`,
+  retaining the inspected `workflowId` and copying its input URLs verbatim. Re-upload only assets
+  identified as expired; never generate a fresh tracking ID just to rerun.
 - `rerun.runnable: false` → only genuine block (a broken never-run draft): relay `rerun.draftFixHint`
   and stop; do NOT tell the user to publish it or fall back to `compose_workflow`.
 - `executionCount === 0` → a **first encounter**: this workflow has never been run, whatever its
@@ -446,7 +480,8 @@ submitting:
   assets it would reuse. Show them to the user and confirm, then resubmit with `confirmRerun: true` (or
   with fresh `inputs[]` to swap assets). This confirmation is **run-count-agnostic** — it fires on the
   first reproduction and every later one alike; do NOT gate it on `executionCount`. Once confirmed,
-  follow the normal `rerun.method` routing above and reuse the resolvable URLs verbatim (no re-attach).
+  pass the selected historical run's explicit `batchId` and reuse resolvable URLs verbatim
+  (no re-attach).
 - `rerunAssets.status === "some_missing"` → one or more inputs can't be reused (expired presigned URL,
   backend `durable: false`, a baked-in base64 blob flagged `unresolvableReason: "data-uri"`, a
   schemeless/relative stored blob path flagged `unresolvableReason: "stored-path"` — e.g. an ACP
@@ -505,8 +540,8 @@ re-attach — it routes through the `needs_rewire` / `missing_template` guards b
 
 ### Confirm a bare same-assets rerun (`needs_confirmation`)
 
-"Rerun the workflow" with no fresh `inputs[]` — a bare `workflowId` (anchored to its most-recent run) or
-a `batchId` reproduce — reuses the prior run's assets. Even when those assets are still warm (unexpired
+"Reproduce this run" with an explicit `batchId` and no fresh `inputs[]` reuses that run's assets.
+Even when those assets are still warm (unexpired
 presigned URLs, or a durable static re-minted server-side), reusing them **without asking** is an
 assumption the user may not have intended: they may want the same assets, or may have meant to swap some.
 So on **every** bare same-assets rerun, `run_workflow_submit` stops **once** and returns
@@ -523,16 +558,18 @@ A rerun that already supplies `inputs[]`, and a never-run workflow (no prior ass
 this gate. Do NOT set `confirmRerun: true` on a first/normal submit — only after the user has confirmed.
 
 **Which sources fire `needs_confirmation` (a deliberate per-source contract).** The one-time confirm
-gate fires only on the **batch-anchored** bare rerun — a `batchId` reproduce, or a bare `workflowId`
-that resolved to a specific prior batch's frozen graph. It replays a SPECIFIC run's assets, which may
+gate fires only on the **explicit `batchId`** rerun. It replays a SPECIFIC run's assets, which may
 include a one-off custom asset from that single run, so confirming-before-reuse is warranted. It does
 **NOT** fire on:
 - an **interface/preset** resolved via `getPresetDefinition` — that returns the interface's *current
   baked defaults*, not a prior run's one-off assets, so there is nothing surprising to confirm; and
-- a **never-run published workflow** (no anchor batch) — there are no prior assets to reuse.
+- a **bare published workflow ID** — it uses the current definition, regardless of prior runs; or
+- a **bare saved draft ID** — it uses the newest persisted ACP/unified graph and saved files.
 
-For those two, ASK-FIRST before running is *your* responsibility per the tool description (confirm the
-user's intent), not a structured gate. A `batchSource: "preset"` tag on an anchored batch does NOT move
+For a never-run published workflow, ASK-FIRST before running is *your* responsibility per the tool
+description (confirm the user's intent), not a structured gate. A resolved interface/preset runs its
+baked defaults without asking, unless the user's prompt is ambiguous about supplying their own assets
+(see "Do NOT ask first here" above). A `batchSource: "preset"` tag on an anchored batch does NOT move
 it to the interface path — the "an interface never needs confirmation" guarantee belongs only to a graph
 actually resolved via `getPresetDefinition`.
 
@@ -545,6 +582,7 @@ guess from URLs: when you supply `inputs[].template` for a `merge-data` / `data-
 **without** a composed `session_id`, it **describes the new template** (`get_indesign_tags` /
 `get_psd_tags`, session-cached) and **diffs its tags against the merge node's current ports**
 (`computeTagDiff`). The diff — not the URL — decides the outcome:
+
 - **Empty diff** (no placeholder added, removed, or text↔image type-changed): the existing wiring is
   valid for the new template, so the submit **proceeds as-is** — no compose round-trip. The backend
   still swaps in the supplied template file; the graph just reproduces the same ports. (This is the
@@ -556,8 +594,9 @@ guess from URLs: when you supply `inputs[].template` for a `merge-data` / `data-
   placeholders changed. Route it through compose: `compose_workflow({ current_graph: <that
   currentGraph>, customTemplateUrl: <the new template url>, csvData: <the customer CSV> })` —
   **passing `current_graph` is required**; a bare `customTemplateUrl` with no base graph returns
-  `no_base_graph` (compose rewires an existing base, it does not build net-new). Then
-  `run_workflow_submit({ session_id, inputs })` with the returned session. If compose returns
+  `no_base_graph`. Do not substitute a new message-only composition for an existing graph swap. Then
+  poll `compose_workflow_get_status` to completion and call
+  `run_workflow_submit({ session_id, inputs })` with the session from `result.content`. If that result reports
   `csv_validation_failed`, the CSV headers don't cover the new template's tags — surface that and stop;
   do not force the run. (If the new template's tags can't be read at all, the guard falls back to
   `needs_rewire` **without** a `diff` — a safe default, since a matching template just recomposes to
@@ -584,14 +623,21 @@ A template supplied **with** a `session_id`/`useSessionDefaults` is already rewi
 happy-path) and passes through. Only the two **dynamic-port** merges (`merge-data`, `data-merge-psd`)
 carry a template in their **own** params and rewire. Every other template consumer has **fixed or
 hybrid** ports and takes its template from an **upstream `input-*` node** → the consumer's template
-port — so it **never** rewires: **DGR** (`dgr-render-template`/`dgr-merge-template`), InDesign data-merge
-**v2** (`merge-data-v2`), Illustrator data-merge (`data-merge-illustrator`), and `data-merge-html5`. For
-these, a replacement template (e.g. a new DGR `.mogrt`) is attached as `inputs[].content` on that
-**upstream input node** (audited as `assetRole: "input"`), NOT as an `inputs[].template` on the consumer
-node — the durable/expired mogrt is reused/reattached exactly like any other input asset. Graphs with no
-template consumer at all are tag-free and submit as-is.
+port: **DGR** (`dgr-render-template`/`dgr-merge-template`), InDesign data-merge **v2** (`merge-data-v2`),
+Illustrator data-merge (`data-merge-illustrator`), and `data-merge-html5`. For these, a replacement
+template (e.g. a new DGR `.mogrt`) is attached as `inputs[].content` on that **upstream input node**
+(audited as `assetRole: "input"`), NOT as an `inputs[].template` on the consumer node — the
+durable/expired mogrt is reused/reattached exactly like any other input asset. Of these only **DGR** can
+need a rewire: its control ports are named by the `.mogrt`'s control `variableId`s, and the backend
+silently ignores a port the template has no control for. A new `.mogrt` whose controls still cover every
+wired control port submits as-is; one that drops a wired port returns `needs_rewire` with `staleControls`
+→ `compose_workflow({ current_graph: currentGraph, mogrtTemplateUrl })`, poll
+`compose_workflow_get_status` to completion, then resubmit with the completed result's `session_id`
+(`no_editable_graph` when there's no Matrix graph). The other port-wired nodes never rewire.
+Graphs with no template consumer at all are tag-free and submit as-is.
 
-**Prefer `by_id` for a durable published rerun.** A published workflow's durable assets are re-minted
+**Prefer `by_id` for current published-definition execution, not historical replay.**
+A published workflow's durable assets are re-minted
 only on the backend *definition* resolve path, so a `workflowId` (`by_id`) rerun re-resolves them
 fresh. A `batchId` rerun runs the frozen inline graph, whose captured per-run URLs expire — but any
 leaf the definition marks durable (`durable: true` in the map: the statics, plus whatever inputs the
@@ -621,12 +667,13 @@ frozen URLs still valid) the tool keeps the exact inline replay — no re-route,
 **Reuse-as-is rule of thumb:** an asset URL needs no upload/re-sign when the URL string itself
 proves it's valid — an Azure blob URL with a `sig` param and a future `se=` expiry, or an S3 URL
 with `X-Amz-Signature` plus `X-Amz-Date`/`X-Amz-Expires` not yet elapsed. For those, change
-nothing. The fastest rerun does no client-side asset work at all: prefer `by_id` (workflowId
-alone) so the whole question is moot.
+nothing. Current-definition execution can use `by_id` (`workflowId` alone); historical replay
+still requires the selected run's explicit `batchId`.
 
-**Per source:** published → `by_id` (or `inline_exact` by batchId); preset/interface → `inline_exact`
-by batchId (or `by_id` by workflowId — backend resolves the newest interface graph); inline →
-`inline`/`inline_exact`; draft → `by_id` (never inline-resubmit its raw nodes/edges graph). A transient
+**Per source:** published → `by_id` for the current definition; preset/interface → `by_id` for current
+baked defaults; draft → `by_id` for the newest persisted ACP/unified graph (never inline-resubmit
+its raw nodes/edges graph). Historical replay of any source, including inline-only history, requires
+explicit `batchId`. An explicitly supplied inline graph remains a separate execution source. A transient
 `/preview` run is ephemeral — not in history, not re-runnable; offer to compose/run fresh.
 
 **Picking by name:** `list_workflow_history` rows now carry a human-readable `name` for published and
@@ -646,15 +693,15 @@ hint and stop — do not retry the same submit.
 **Multiple blockers surface together (`needs_preflight`).** A first run commonly trips more than one of
 these at once — e.g. a missing data-merge template AND an un-defaultable output destination. Rather than
 force you to rediscover each on a separate submit (a slow one-problem-per-round-trip cascade), the two
-"supply-a-required-thing" guards (`missing_template`, `needs_output_destination`) run together and, when
+"supply-a-required-thing" guards (`missing_template`, `needs_output_destination`, `needs_parameter`) run together and, when
 two or more coexist, are returned as a single `status: "needs_preflight"` whose `blockers[]` array holds
 each individual result verbatim (its own `status`, `reason`, and `hint`). Fix **every** blocker, then
 resubmit **once** — fixing only one just surfaces the rest. When exactly one fires it still returns its
-own single status (back-compat). The `invalid_input_target` and `unsupported_override` guards are NOT
-aggregated — a mis-targeted input or an unhonorable `input-3d` override is a malformed submit (and a
-mis-placed asset may itself be the "missing" template), so they short-circuit first; fix the graph, then
-resubmit. A `needs_rewire` / `no_editable_graph` / `graph_unresolved` diagnosis likewise routes through
-`compose_workflow` or the Workflow Builder and is not aggregated.
+own single status (back-compat). The `invalid_input_target` guard is NOT aggregated — a mis-targeted
+input is a malformed submit (and a mis-placed asset may itself be the "missing" template), so it
+short-circuits first; fix the graph, then resubmit. A `needs_rewire` / `no_editable_graph` /
+`graph_unresolved` diagnosis likewise routes through `compose_workflow` or the Workflow Builder and is
+not aggregated.
 
 The fastest way to avoid the whole cascade on a **first run from a draft**: call `inspect_run(workflowId)`
 BEFORE submitting to read the required inputs and any empty template slot up front, gather them from the
@@ -696,7 +743,7 @@ merge node.
 
 ### New assets map ONLY to `input-*` nodes (`invalid_input_target`)
 
-An `inputs[]` entry addresses a node by `node_id` (or `actionId`), and only an **input node** accepts
+A `run_workflow_submit` `inputs[]` entry addresses a node by `node_id` (or `actionId`), and only an **input node** accepts
 one — every input type is named `input-*` (`input-images`, `input-videos`, `input-audio`, `input-text`,
 `input-files`, `input-3d`, plus `input-ibl`, `input-graph`, and any future one). Targeting any other
 node — most often the `merge-data`/InDesign node (trying to swap the template) or the terminal
@@ -720,20 +767,56 @@ lists every input node in the graph:
   it alone; re-sending it as an input is unnecessary and, if it targets a non-input node, is exactly
   what trips this guard.
 
-### 3D-scene override on an `input-3d` node (`unsupported_override`)
+### 3D-scene and IBL overrides (`input-3d` / `input-ibl`)
 
-`input-3d` is a valid input node, so it passes the `invalid_input_target` guard — but 3D-scene wiring
-is **not on the MCP path yet**, so an asset supplied via `inputs[]` for an `input-3d` node has no
-ingestion mapping and would be **silently dropped** (the run would proceed with the ORIGINAL scene while
-you believe your swap took). To make that honest, `run_workflow_submit` detects an override (a `content[]`
-or `template`) targeting an `input-3d` node and returns `status: "unsupported_override"` carrying
-`{ nodeId, actionType }` instead of no-op'ing.
+`input-3d` and `input-ibl` are valid input nodes, so they pass the `invalid_input_target` guard.
+Overriding either via `inputs[]` is **SUPPORTED on the by-`workflowId`/interface path** — the backend
+wires it — so submitting `{ workflowId, inputs: [{ node_id:<input-3d>, content:[{type:"model",url}]},
+{ node_id:<input-ibl>, content:[{type:"image",url}]}] }` against a published 3D interface (e.g. the 3D
+golden demos) correctly swaps in the new scene/IBL env map. The scene/IBL URL can come from
+`upload_asset`, a presigned URL, or a chat upload.
 
-- To change the 3D scene/asset, open the workflow in the **Workflow Builder** (which owns 3D-scene
-  wiring end to end) and re-save/re-publish it — do NOT resubmit the same override.
-- To rerun with the existing 3D scene unchanged, drop that `inputs[]` entry and resubmit.
-- This is the only currently-unsupported override on an otherwise-valid input node; every other
-  `input-*` type ingests its `inputs[]` asset normally.
+`input-ibl` overrides are also **SUPPORTED on the inline/compose path**: they use the same `images`
+ingestion mapping as `input-images` and are merged into `parameters.images`.
+
+`input-3d` overrides are **SUPPORTED on the inline/compose path** too (inline `actions`/`connections`,
+or a `session_id` with no `workflowId`): `{ node_id:<input-3d>, content:[{ url, name? }] }` becomes the
+node's `parameters.scenes[]` in the same shape the Workflow Builder sends. Only `.usdz` and `.glb` are
+accepted (the Input 3D node's file types); any other extension is rejected before submit.
+
+**Prefer `compose_workflow`'s `sceneUrl` for a 3D run** ("prompt + 3D file → run"). It binds the scene
+URL to **every** `input-3d` node as a session default, so `run_workflow_submit({ session_id })` applies
+it with no `inputs[]`. Compose runs no scene processing — the scene is fetched and processed when the
+workflow runs, and `.glb` is accepted directly (no conversion). Unset, the backend defaults the camera /
+hero object (Composite images: the scene's `main_camera`, else its
+first camera, and hero `root`; Render 3D: the default camera views; 360 spin video: auto-framing).
+
+**Choosing a camera / hero object.** The Workflow Builder requires a Camera and Hero object pick on
+Composite images (3D); Render 3D and 360 spin video cameras are optional. So:
+
+- **Workflow with Composite images (3D)** — call `describe_scene({ sceneUrl })` once before composing
+  (`sceneOptions { cameraNames, heroAssets, materialNames }`, `hasCameras`), then:
+  - **Hero object:** use a name only if the user gave that exact name or the scene has a single
+    candidate; otherwise **ask the user**, listing `heroAssets`. Don't infer it from the prompt's
+    wording — "my headphones" can match a group, its parts, and a `HeroAsset` node.
+  - **Camera:** use a name only if the user gave that exact name, or the scene has `main_camera` or a
+    single camera; otherwise **ask the user**, listing `cameraNames`.
+  - `hasCameras: false` → tell the user Composite will fail with this scene and ask for one with a
+    camera, instead of running.
+- **Render 3D / 360 spin video only** — no describe; set a camera only when the user names one.
+- **Any workflow, when the user asks** which cameras / objects a scene has — `describe_scene` and list
+  them.
+
+Pass the choice as `compose_workflow({ …, sceneUrl, sceneCamera?, sceneHeroAsset? })` with the exact
+names. The camera applies to Composite images (3D) and 360 spin video, and is rendered in addition to
+Render 3D's preset views; the hero object applies to Composite images (3D) only. A choice no node can
+take comes back in `sceneWarnings`. Never guess a name — an unknown one fails at run time.
+`error: "scene_describe_failed"` → don't block: compose without a choice (backend defaults) and tell
+the user.
+
+- `error: "unsupported_scene_format"` → not `.usdz`/`.glb`.
+- Composite images (3D) needs a camera in the scene; a scene with none fails at run time — ask the user
+  for a scene that includes one.
 
 ### Write-files output destination (`needs_output_destination` + auto-backfill of the default folder)
 
@@ -769,6 +852,27 @@ drifted. The converter now copies `node.data.storageDestination` / `frameExportT
   (`{ status, nodes: [{ nodeId, state }] }`, where `state` is `will_default` | `configured` |
   `needs_destination`) so you can flag an un-defaultable destination before ever submitting.
 
+### Required setting left empty (`needs_parameter`)
+
+Some required settings are chosen from the workflow's own data rather than typed in — the catalog
+marks them with `uiOptions.optionsFromData` (for example Material selection's `materialName`, chosen
+from the connected 3D scene's materials). When one is empty, the handler rejects the run, so submit
+returns `status: "needs_parameter"` instead of creating a batch. Each `missing[]` entry names the
+`nodeId`, `parameter`, and the `options` read from the graph (an Input 3D scene's `materialNames`).
+
+- **One option → filled automatically.** For a graph you submit yourself (inline actions, a
+  translated draft or a composed session), a setting with exactly one available option is filled
+  and the run proceeds. Options come from the scene this run uses, including one you replace
+  through `inputs[]`.
+- **Otherwise, ask the user which option to use**, in plain terms (for example "Which material
+  should be used: LabelPS, BottlePS or CapPS?"), rather than choosing silently. If they ask you to
+  choose, pick one and say which. If `options` is empty, ask for the value instead. Keep internal
+  details such as node ids out of the question. If they choose, resubmit the **same** call with
+  `parameterOverrides: [{ node_id, parameter, value }]`. This applies to that run only and works for
+  saved, published and quickstart workflows: a run by `workflowId` is sent as an inline rerun of the
+  resolved definition under the same id, the same request the Workflow Builder sends. The value must
+  be one of the listed options; otherwise the result comes back with `invalidOverrides`.
+
 ### Structurally un-runnable graph (`invalid_workflow`)
 
 Before the backend call, `run_workflow_submit` runs the **same validators as `validate_workflow`**
@@ -789,6 +893,28 @@ auto-corrected; the graph is rejected as-is.
   proceeded. `DISCONNECTED_NODE` is intentionally non-blocking because it also fires on a partially-wired
   graph and on any catalog drift (an unrecognized node type isn't classed as a source), so blocking on
   it would regress runnable submits.
+- **Fan-in ports take several connections — but never the same one twice.** A port whose catalog
+  entry declares `allowMultiple` (`write-files.inputs`, `workfront-push-assets.media`, and
+  `collect.items`) is exempt from `MULTIPLE_CONNECTIONS_TO_PORT` — joining
+  separate branches into it is the intended shape. What stays blocked is the *same* upstream
+  `(source, sourcePort)` pair connected to that port more than once: `DUPLICATE_CONNECTIONS_TO_PORT`.
+  The runtime clones one output **per connection**, so a duplicate silently doubles every item
+  rather than failing; remove the extra connection rather than re-pointing it. When the action
+  catalog is unavailable the cardinality check is **skipped** rather than applied blind (a cold
+  catalog would otherwise reject every valid fan-in graph), but the duplicate check still runs — it
+  needs no catalog to be correct.
+- **A Collect node that lost a branch completes with a warning, not a failure.** When one of a
+  fan-in Collect's upstream branches fails to deliver, the run still succeeds and Collect returns
+  the surviving subset. The only signal is a non-fatal `warnings[]` on that node's status entry
+  ("...N of M branch(es) connected to the Collect node did not deliver a result...").
+  `run_workflow_get_status` keeps it in the default response (it survives the per-node output
+  stripping), so check `outputs[].outputs[]` for `warnings` before concluding a short collection was
+  the intended result.
+- **A short collection with NO warning is the normal shape, not a silent dropout.** A branch that ran
+  fine and legitimately produced nothing — a Filter matching no items, an untaken If/Else branch — is
+  absent from the collection and deliberately does not warn; only a branch whose output could not be
+  read does. So an unwarned Collect returning fewer items than you expected points upstream at a
+  filter/condition, not at a lost branch.
 - **Templated merge nodes are exempt from the required-input check.** A `merge-data` / `data-merge-psd`
   node resolves its ports from the template at runtime, so an unconnected "required" port on one is never
   flagged `UNCONNECTED_REQUIRED_INPUT` (a missing *template* is the separate `missing_template` guard
@@ -917,9 +1043,9 @@ disambiguate before acting:
    coverage check in [`featured-and-templates.md`](featured-and-templates.md).)
 3. **Renamed asset.** An upstream processing node (crop, lightroom, remove-background) renamed the
    asset (e.g. `jacket.png` → `jacket_1678_1679.png`) while the CSV still references the original name.
-   **Fix:** check whether `csvFanout`'s `sourceName` fallback is wired (FFENT-17217). If the workflow
-   predates that fix, add a `modify-file-attributes` node to rename processed assets back to their
-   original basename, or update the CSV to match the processed filenames. (Also confirm each
+   **Fix:** check whether `csvFanout`'s `sourceName` fallback is wired. If the workflow
+   predates the `sourceName` fallback, add a `modify-file-attributes` node to rename processed assets
+   back to their original basename, or update the CSV to match the processed filenames. (Also confirm each
    `input-images` entry carries `name` = the clean CSV filename — a missing `name` produces a
    UUID-suffixed basename that reproduces this mismatch.)
 
@@ -936,3 +1062,34 @@ with no InDesign/PSD template attached:
   via `inputs[]: { node_id, template: { presignedUrl, name, storageType } }` (see
   [`featured-and-templates.md`](featured-and-templates.md)). Do not resubmit the same graph unchanged.
 
+**DGR video shows the template's default content (or the wrong clip/voiceover)** — the run completes,
+but videos show the `.mogrt`'s placeholder media/text, or every row reuses one source. DGR never fails a
+row for a missing value; it renders the template default and logs a warning (`no upstream … variant
+matched control …` or `Invalid media cell … control skipped`) in the `inspect_run` logs. Causes:
+
+1. **No value reached the control** — no CSV column matches its `variableId`/label and nothing is wired.
+   **Fix:** add the column, or recompose with the `.mogrt` (Flow B).
+2. **Media filename not found** among the uploaded assets. **Fix:** make the cell match the asset's
+   `name`, or use a URL.
+3. **Several sources through one Reframe/Translate, no CSV column naming the control.** **Fix:** add that
+   column with each row's **original** source filename. (Don't apply the InDesign "renamed asset" fix:
+   Reframe/Translate outputs are matched by their original name.)
+4. **Locale mismatch** — the row's `Language` cell isn't exactly a translated locale (`fr-FR`, not `fr`),
+   or that locale (including the source language) isn't in `targetLocaleCodes`. **Fix:** correct the cells
+   or the targets.
+5. **Wrong media aspect** — first check that `useSmartMatching` is true and a CSV input feeds DGR's
+   `data` port. Without both, upstream variants are not ranked by aspect; locale/source routing
+   can select the first remaining rendition even when a better aspect exists. **Fix:** enable
+   Smart Matching and provide the CSV input. If both are already present, check that Reframe
+   produced the individual control's aspect (template aspect is only a fallback); add that
+   rendition if missing. Known aspects outrank missing/unparseable ones; decimal ratios such as
+   `1.7778` are recognized alongside `16:9`/`16x9`.
+
+**DGR run produced an unexpected number or shape of videos** — count = `.mogrt` files × CSV rows ×
+presets per row (see [`featured-and-templates.md`](featured-and-templates.md)); a failed `.mogrt` drops
+only its own videos. A design boxed in a landscape frame means no matching preset was set (the default is
+16:9 `ffs_video_api_land_1080p_hq`).
+
+**`dgr-merge-template requires a template (mogrt) input`** — the `.mogrt` didn't reach the input-files
+node on the `templates` port; on a session submit it's usually an expired presigned URL. Re-upload it
+and re-attach it as `inputs[].content` on that input node (see the rerun section above).

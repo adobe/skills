@@ -1,0 +1,1 @@
+{ "name": "shop", "private": true, "scripts": { "lint": "eslint ." } }

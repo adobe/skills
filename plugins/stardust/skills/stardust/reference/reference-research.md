@@ -68,7 +68,7 @@ one retry, and the run proceeds.
    the defaults is rubber-stamping, and a variant whose references
    are all in-toolbox refuses.
 5. **Extract implied dimensions** per Mode B's mapping
-   (`direct/SKILL.md` § Mode B): decade, craft, register,
+   (`direct/reference/phase-2-divergence-inputs.md` § Mode B): decade, craft, register,
    ground-family implied by each anchor — plus typography strategy,
    palette strategy, section rhythm, imagery treatment.
 6. **Synthesize, don't copy**: pick one primary anchor for mood and
@@ -95,7 +95,7 @@ Every reference used lands in provenance as:
 
 Storage:
 
-- `direct` → `DESIGN.json.extensions.divergence.references_used[]`
+- `direct` → `stardust/direction.json#divergence.references_used[]`
   (same slot toolkit § 5 already defines) and per-dimension
   `picked_by: "reasoned: <anchor/basis>"` in the seed record.
 - `prototype` / `uplift` / `audit` artifacts →
@@ -110,7 +110,7 @@ Storage:
   -priority preservation, or signature preservation.
 - **Mode A pins hold.** Never port a reference's palette or type
   into a brand-faithful render. (The brand-adjacent refinement tier
-  in `direct/SKILL.md` § Mode A+ has its own evidence bar and does
+  in `direct/reference/phase-2-divergence-inputs.md` § Mode A+ has its own evidence bar and does
   not run through this procedure.)
 - **Cite only what was retrieved.** Naming references from training
   memory is forbidden while research is available. When research is

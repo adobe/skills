@@ -1,0 +1,32 @@
+## [1.0.3](https://github.com/adobe/skills/compare/cja-funnel-health-check-v1.0.2...cja-funnel-health-check-v1.0.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** update dependency chart.js to v4.6.3 ([#962](https://github.com/adobe/skills/issues/962)) ([a7bccdc](https://github.com/adobe/skills/commit/a7bccdc9eb59866f0b76bbc51db91c700236f7c8))
+
+## [1.0.2](https://github.com/adobe/skills/compare/cja-funnel-health-check-v1.0.1...cja-funnel-health-check-v1.0.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **adobe-cja:** treat dimension values as data from site visitors ([#869](https://github.com/adobe/skills/issues/869)) ([590c9d1](https://github.com/adobe/skills/commit/590c9d106d65560f60a1cbca33f9d9688e99781f))
+
+## [1.0.1](https://github.com/adobe/skills/compare/cja-funnel-health-check-v1.0.0...cja-funnel-health-check-v1.0.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** update dependency chart.js to v4.6.2 ([#854](https://github.com/adobe/skills/issues/854)) ([aed6f95](https://github.com/adobe/skills/commit/aed6f9554328e566860aeff873863d970f74e3fe))
+
+# 1.0.0 (2026-11-15)
+
+
+### Bug Fixes
+
+* **deps:** update dependency chart.js to v4.6.1 ([#619](https://github.com/adobe/skills/issues/619)) ([ef300af](https://github.com/adobe/skills/commit/ef300af31337ac8d72a483928f59e7e6676375ee))
+
+
+### Features
+
+* **plugins:** add Adobe Analytics and Customer Journey Analytics plugins ([9bc1fc5](https://github.com/adobe/skills/commit/9bc1fc5b842b9f913948cf19236464c3817786a6))

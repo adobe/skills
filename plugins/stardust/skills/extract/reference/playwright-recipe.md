@@ -36,17 +36,10 @@ mode to a 30-second `TimeoutError` (connection accepted, no
 content) but doesn't recover.
 
 The known-working fallback is **headed real Chrome**:
+`openBrowser({ mode: 'headed' })` from `skills/stardust/scripts/browser.mjs`.
 
-```
-chromium.launch({ headless: false, channel: 'chrome' })
-```
-
-This pops a visible browser window during the run, which is
-acceptable for a local dogfood / interactive session and
-unacceptable for an unattended pipeline. The trade-off is the
-correct one for stardust's primary use case (presales redesign
-of an existing commercial site, agent-driven from a developer's
-machine) — the alternative is silently failing on most
+It opens no window by default (`STARDUST_HEADED_WINDOW=1` opts in).
+The alternative is silently failing on most
 enterprise / large-retail / commerce origins.
 
 **Retry rule.** Two distinct reject modes must both trigger the
@@ -68,7 +61,7 @@ resolved:
    `server: cloudflare`/`akamai`, edge 403/429/503).
 
 On either: do **not** retry headless. Switch to
-`headless: false, channel: 'chrome'` immediately and record the
+`mode: 'headed'` immediately and record the
 switch in `_crawl-log.json#discovery.fetchTechnique` (with
 `#discovery.botBlock` = `fingerprint | challenge`) so re-runs start
 in headed mode without rediscovering the issue.
@@ -76,13 +69,9 @@ in headed mode without rediscovering the issue.
 **Clearing a managed challenge.** Headed real Chrome alone clears
 the *fingerprint* block, but Cloudflare's managed challenge also
 probes for automation signals — clearing it additionally needs the
-automation flags stripped: launch with
-`args: ['--disable-blink-features=AutomationControlled']` +
-`ignoreDefaultArgs: ['--enable-automation']`, and spoof
-`navigator.webdriver → undefined` via `context.addInitScript` on
+automation flags stripped and `navigator.webdriver` hidden on
 **every** context (the challenge re-fires per context — no
-cross-context cookie sharing — so a worker that skipped the spoof
-is re-challenged even after the probe cleared it). The
+cross-context cookie sharing); `mode: 'headed'` does both. The
 non-interactive challenge serves the interstitial, runs its JS,
 sets a clearance cookie, then the page becomes reachable: wait
 ~4s and `reload()` to pick up the cookie before validating the
@@ -388,7 +377,7 @@ then had to placeholder them.
 
 For each page, capture:
 
-1. **Final URL after redirects** — the resolved canonical URL.
+1. **Final URL** (`finalUrl`).
 2. **Document title** and `<meta name="description">`.
 3. **OpenGraph tags** — `og:title`, `og:description`, `og:image`,
    `og:type`, `og:site_name`.
@@ -804,42 +793,44 @@ synthesize one.
 
 `page.goto()` resolves on **any** HTTP response, not just 2xx. A naive
 implementation captures HTTP 4xx/5xx pages as empty
-`pages/<slug>.json` files (no title, no headings, no body) and
-classifies them as success — propagating wrong data to `direct` and
-`prototype`. The agent **must** validate the response before treating
-the page as captured.
+`pages/<slug>.json` files and classifies them as success. Validate the
+response before treating the page as captured.
 
 Capture the navigation response and apply these checks in order:
 
 1. **Status code.** If `response.status() >= 400`, treat as a Phase 2
    failure: do not write `pages/<slug>.json`; record under
    `_crawl-log.json#crawl.failures[]` with
-   `errorClass: "HTTPError"` and `message: "HTTP <status>"`.
+   `errorClass: "HTTPError"` and `message: "HTTP <status>"`. Retry a
+   500, 502, 504 or a 503 without `Retry-After` once after 2 s first.
 2. **Content type.** Read `response.headers()['content-type']`. If
    it does not start with `text/html` or `application/xhtml+xml`,
    treat as a Phase 2 failure with
    `errorClass: "ContentTypeError"` and
-   `message: "unexpected content-type: <type>"`. Catches sites that
-   serve JSON, plain text, or PDFs at HTML-looking URLs (common with
-   misconfigured WAFs and API endpoints that slipped past the
-   filter).
-3. **Final URL after redirects.** If `page.url()` differs from the
-   requested URL, record it as `finalUrl` in the per-page
-   `_provenance`. The slug stays bound to the requested URL, but
-   downstream consumers reason about content origin from `finalUrl`.
-   3xx chains are followed normally — only the *final* response is
-   validated.
+   `message: "unexpected content-type: <type>"` (JSON, plain text or
+   PDFs at HTML-looking URLs).
+3. **Outcome.** After the settle, compare `page.url()` with the
+   requested URL by `lib/same-page.mjs` `landedOn`. The names are
+   `spec-knowledge.mjs` `outcome`'s:
+
+   | Outcome | Rule | Result |
+   |---|---|---|
+   | `page` | 2xx, the same page | the page record |
+   | `redirect` | HTTP 3xx, meta refresh or script, to another same-origin page | a `crawl.redirects[]` row `{ url, kind, status, chain, target }`, no record; the target is queued past `--max` |
+   | `redirect-external` | the final URL on another origin | the same row, `external: true` |
+   | `redirect-broken` | the target fails or is a soft 404 | `RedirectBroken` |
+   | `auth-wall` | a login path, or a password field outside the chrome | `AuthWall`, never on the entry page |
+   | `soft-404` | 200 under one not-found heading, or the not-found title and h1 of `/stardust-404-<hex>` | `SoftNotFound`, never `BotChallenge` |
+   | `http-<status>` | step 1 | `HTTPError` |
+
 4. **Soft-404 / empty page.** After capture, if the rendered page
    has **all** of: zero visible text in `<body>`, zero headings,
    zero images, zero form fields, **and** zero iframes, treat as a
    Phase 2 failure with `errorClass: "EmptyPageError"` and
-   `message: "empty page — possibly soft-404"`. The conjunction is
-   deliberately tight: legitimate minimal pages (a Calendly embed
-   landing, a single-iframe contact widget) have at least one of
-   those signals. A page that is non-empty but thin — the SPA-shell
-   case — is NOT failed here; it is captured and flagged
-   `spaShellSuspect` (§ Capture hygiene 3) for review, because a wrong
-   title on a shell is worse than a recorded gap.
+   `message: "empty page — possibly soft-404"`. A minimal page (an
+   embed landing, a single-iframe widget) has one of those signals. A
+   thin SPA shell is captured and flagged `spaShellSuspect` (§ Capture
+   hygiene 3), not failed.
 
 Failed pages do **not** appear in `state.json` as `extracted`. They
 appear only in `_crawl-log.json#crawl.failures[]`. The user can
@@ -851,9 +842,8 @@ A failure on one page must not abort the crawl. Record the error
 (URL, error class, error message, timestamp) in `_crawl-log.json`
 under `failures[]` and continue with the next page. The skill's final
 state report counts successes vs failures, and surfaces the failure
-classes (`HTTPError`, `ContentTypeError`, `EmptyPageError`,
-`TimeoutError`, `ProvenanceMissing`) so the user can diagnose at a
-glance. `ProvenanceMissing` covers the synthesis-guard refusal in
+classes (§ Response validation, `TimeoutError`, `ProvenanceMissing`)
+so the user can diagnose at a glance. `ProvenanceMissing` covers the synthesis-guard refusal in
 `extract/SKILL.md` § Phase 2 — a page record could not be marked
 `extracted` because the Playwright evidence contract was not
 satisfiable for that slug.

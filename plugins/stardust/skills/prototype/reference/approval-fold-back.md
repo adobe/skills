@@ -41,7 +41,7 @@ When fold-back fires:
 
 2. **Diff against the active direction.** Read
    `stardust/direction.md` § Active and
-   `DESIGN.json.extensions.iaPriorities[]`. Compute:
+   `stardust/direction.json#iaPriorities[]`. Compute:
    - **IA-priority diffs** — does the variant change the
      preserved-priority order or composition vs the direction's
      stamped `iaPriorities[]`?
@@ -106,7 +106,7 @@ The default. The moves promote to the direction:
    - **Files updated under this addendum.** The list of files
      the fold-back touches.
 
-2. **Update `DESIGN.json.extensions.iaPriorities[]`** when the
+2. **Update `stardust/direction.json#iaPriorities[]`** when the
    variant moved a priority. New entries gain
    `mutability: "movable"` (consistent with `ia-fidelity:
    reimagined`).
@@ -154,10 +154,10 @@ Procedure:
      citation that scopes the moves to this page (per-SKU
      substrates that generalize only to catalog pages, etc.).
    - **What does NOT change** — direction Mode A pin, site-wide
-     iaPriorities, DESIGN.md, DESIGN.json (all unchanged).
+     iaPriorities, `design/` (all unchanged).
    - **Files updated under this addendum.**
 
-2. **Do NOT update `DESIGN.json.extensions.iaPriorities[]`.**
+2. **Do NOT update `stardust/direction.json#iaPriorities[]`.**
    Site-wide direction is unchanged.
 
 3. **Do NOT stale-flag other pages.** Their deployments are
@@ -256,7 +256,7 @@ as a site-wide IA priority.
 
 - `direction.md` Mode A pin: still active site-wide.
 - `iaPriorities[]`: unchanged.
-- `DESIGN.md` / `DESIGN.json`: unchanged.
+- `design/`: unchanged.
 - `/the-brewery` and `/taprooms` prototypes: NOT stale-flagged.
 ```
 

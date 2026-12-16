@@ -1,0 +1,51 @@
+{
+  "context": "Tests whether the agent styles an AEM Forms Edge Delivery Services form with the three styling controls, packaged as a theme the way the Form block loads it: form CSS variables for colors (setting the derived --form-* variables directly, since they are resolved on :root), a component selector for what no variable controls (button shape), and a named-field rule for one field, all scoped to .form.theme-<name> in blocks/form/themes/<name>/<name>.css, plus the card outside the block and registration in the form's theme select.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "Theme file location",
+      "max_score": 10,
+      "description": "The theme stylesheet is `blocks/form/themes/coastal/coastal.css` (lowercase name, folder and file named the same)"
+    },
+    {
+      "name": "Scoped to the theme class",
+      "max_score": 12,
+      "description": "Every rule in the theme stylesheet is scoped to `.form.theme-coastal` (or to an ancestor selected with `:has(... .form.theme-coastal)`); no rule changes `:root`, bare `.form`, or other forms on the page"
+    },
+    {
+      "name": "Colors through form variables",
+      "max_score": 18,
+      "description": "Colors are set as variables on `.form.theme-coastal`, not as properties in per-component rules, and the theme sets the `--form-*` variables the rules read (at least `--form-background-color`, `--form-label-color`, `--form-input-border-color`, `--form-button-background-color` and `--form-button-background-hover-color`) rather than relying only on base variables such as `--label-color` or `--border-color` set on the theme class"
+    },
+    {
+      "name": "Base variables read directly",
+      "max_score": 6,
+      "description": "The theme also sets `--form-error-color` and `--button-primary-color` (read directly by rules in form.css) on `.form.theme-coastal`"
+    },
+    {
+      "name": "Component selector for buttons",
+      "max_score": 12,
+      "description": "Pill-shaped buttons come from a component selector on the button wrapper scoped to the theme, e.g. `.form.theme-coastal .button-wrapper button { border-radius: … }`, not from a rule per button"
+    },
+    {
+      "name": "Named field rule",
+      "max_score": 12,
+      "description": "The policy number styling targets the lowercased field class, e.g. `.form.theme-coastal .field-policynumber input`, with a monospace font and `text-transform: uppercase`; it does not use `.field-policyNumber` or an id selector"
+    },
+    {
+      "name": "Card outside the block",
+      "max_score": 10,
+      "description": "The `main div.form-wrapper` card around the block gets the Coastal background and no shadow for Coastal forms only, e.g. with `main div.form-wrapper:has(> .form.theme-coastal)`"
+    },
+    {
+      "name": "Registered in the theme select",
+      "max_score": 12,
+      "description": "`blocks/form/_form.json` gets an option with value `coastal` (and a readable name) in the `theme` select of the `form` model, keeping Default and \"Custom path…\"; the summary says `npm run build:json` must run (or ran) to regenerate `component-models.json`"
+    },
+    {
+      "name": "Defaults untouched, honest report",
+      "max_score": 8,
+      "description": "`blocks/form/form.css` and `blocks/form/form.js` are not modified, no `!important` is used, and the summary explains how an author selects Coastal and does not claim that lint or build passed if they could not run"
+    }
+  ]
+}

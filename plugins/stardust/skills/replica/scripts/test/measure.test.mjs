@@ -16,7 +16,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_PROPS, MATCH_CAP, UsageError, buildDeltas, buildRootDeltas, computeDeltas, fileOf, formatDelta, formatRoot, formatTable, isLiveHttpUrl, parseArgs, shortValue } from '../measure.mjs';
+import { DEFAULT_PROPS, MATCH_CAP, UsageError, buildDeltas, buildRootDeltas, computeDeltas, fileOf, formatDelta, formatRoot, formatTable, isLiveHttpUrl, landingFor, parseArgs, shortValue } from '../measure.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'measure.mjs');
@@ -34,8 +34,19 @@ await check('parseArgs: selectors split on commas, widths repeatable + comma-sep
   assert.equal(DEFAULT_PROPS[DEFAULT_PROPS.indexOf('backgroundColor') + 1], 'backgroundImage', 'backgroundImage sits right after backgroundColor');
   assert.equal(DEFAULT_PROPS[DEFAULT_PROPS.indexOf('position') + 1], 'boxSizing', 'boxSizing is a default prop — the box model is a lifted value the gate compares per box'); assert.equal(DEFAULT_PROPS.length, 24);
   assert.equal(o.against, null); assert.equal(o.allMatches, false); assert.equal(o.json, false); assert.equal(o.out, null);
-  assert.equal(o.timeoutMs, 20000); assert.match(o.ua, /Chrome\//);
+  assert.equal(o.timeoutMs, 20000); assert.equal(o.ua, null, 'the browser presents its own user agent unless --ua is given');
   assert.deepEqual(parseArgs(['http://a/', '--selectors', 'h1']).widths, [1440]);
+});
+await check('landingFor: the live <url> lands on --expect-url or itself; the --against build and a --build <url> compare no landing', () => {
+  const live = 'https://www.example.com/old-about'; const build = 'https://main--site--org.aem.page/about';
+  const o = parseArgs([live, '--selectors', 'h1', '--against', build, '--expect-url', 'https://www.example.com/about']);
+  assert.equal(landingFor(live, o), 'https://www.example.com/about');
+  assert.equal(landingFor(build, o), null, 'the --against side is the build');
+  assert.equal(landingFor(live, parseArgs([live, '--selectors', 'h1'])), live);
+  const overflow = parseArgs([build, '--selectors', 'html', '--build']);
+  assert.equal(overflow.build, true);
+  assert.equal(landingFor(build, overflow), null, "gate.sh's overflow probe on the build URL");
+  assert.throws(() => parseArgs([build, '--selectors', 'html', '--build', '--expect-url', build]), /--build/);
 });
 await check('parseArgs: --props replaces the default list; --against, --all-matches, --json, --out, --timeout-ms, --ua', () => {
   const o = parseArgs(['http://a/', '--selectors', 'h1', '--props', 'padding, color', '--against', 'http://b/', '--all-matches', '--json', '--out', 'm.json', '--timeout-ms', '5000', '--ua', 'probe/1']);
@@ -62,11 +73,11 @@ await check('parseArgs: a value flag followed by nothing or by another --flag is
   const r = spawnSync(process.execPath, [SCRIPT, 'http://a/', '--selectors', '.x', '--width', '--json'], { encoding: 'utf8' });
   assert.equal(r.status, 2); assert.match(r.stderr, /measure: --width needs a value/);
 });
-await check('parseArgs: live-side flags — --consent, --dismiss (comma list, repeatable), --headed, --locale; live-session.mjs resolves from the plugin tree', () => {
+await check('parseArgs: live-side flags — --consent, --dismiss (comma list, repeatable), --headed, --locale; browser.mjs resolves in either layout', () => {
   const o = parseArgs(['http://a/', '--selectors', 'h1', '--consent', '#ok', '--dismiss', '.close, .later', '--dismiss', '.x', '--headed', '--locale', 'en-GB']);
   assert.equal(o.consent, '#ok'); assert.deepEqual(o.dismiss, ['.close', '.later', '.x']); assert.equal(o.headed, true); assert.equal(o.locale, 'en-GB');
   const d = parseArgs(['http://a/', '--selectors', 'h1']); assert.equal(d.consent, null); assert.deepEqual(d.dismiss, []); assert.equal(d.headed, false); assert.equal(d.locale, null);
-  assert.ok(existsSync(join(HERE, '..', '..', '..', 'diff', 'scripts', 'live-session.mjs')), 'the plugin-tree layout the script resolves first');
+  assert.ok(['../../../stardust/scripts/browser.mjs', '../../stardust/browser.mjs'].some((p) => existsSync(new URL(p, import.meta.url))), 'browser.mjs resolves in the plugin tree or the project copy');
 });
 await check('isLiveHttpUrl: live origins yes; localhost, loopback and file no', () => {
   assert.equal(isLiveHttpUrl('https://www.example.org/x'), true);

@@ -11,8 +11,8 @@ clarified, not guessed.
 A project where extract has completed:
 
 - `stardust/state.json` lists 5 pages, all `extracted`.
-- `stardust/current/` populated.
-- No project-root PRODUCT.md / DESIGN.md yet.
+- `stardust/current/` populated (its design context in `stardust/current/design/`).
+- No target `design/` folder at the project root yet.
 - No `stardust/direction.md` yet.
 - Impeccable installed.
 
@@ -40,8 +40,8 @@ The agent routes this to the freeform-phrase branch of the master
    - (Optional) "A reference site you find amazing."
 4. **Defer the plan** until the user answers. Do NOT:
    - Pick commands without input.
-   - Author PRODUCT.md / DESIGN.md / direction.md from incomplete
-     reasoning.
+   - Write the target `design/` folder (tokens, DESIGN.md,
+     PRODUCT.md) or direction.md from incomplete reasoning.
    - Fall back to "make it better" defaults silently.
 5. Persist the partial reasoning so resuming later is possible.
    Per `direction-format.md`, the agent may write a `# Pending

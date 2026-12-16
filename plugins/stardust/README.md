@@ -43,9 +43,9 @@ a redesign, a replica or a reskin as self-contained static HTML under
   design system, brand surface, per-page inventory and rendered DOM to
   `stardust/current/` (with `--dynamics`, set by the migration flows, also
   the per-page reach signals of the dynamic surface).
-- `direct` resolves your intent into a target `PRODUCT.md` and `DESIGN.md`,
-  with reference research when the refero MCP is present and the reasoning
-  kept in `stardust/direction.md`.
+- `direct` resolves your intent into the target design context `design/`
+  (tokens, `DESIGN.md`, `PRODUCT.md`), with reference research when the
+  refero MCP is present and the reasoning kept in `stardust/direction.md`.
 - `prototype` renders before/after pages under `stardust/prototypes/` and
   iterates them through impeccable's craft loop.
 - `prepare-migration` runs extract, direct and prototype in `--prep` mode
@@ -110,14 +110,12 @@ file there (`stardust/.gitignore`, installed at setup). Everything under
 `stardust/` is meant to be committed: it cost tokens to produce or
 captured a site that will not exist after launch, and a clone in another
 environment resumes from it. Not tracked by default: screenshots wherever
-a skill writes them, four heavy folders rewritten on every run
-(`current/assets/`, `replica/gates/`, `migrated/assets/`, `rollout/qa/`),
+a skill writes them, gate images (their JSON verdicts stay), two heavy
+folders rewritten on every run (`migrated/assets/`, `rollout/qa/`),
 run residue under `stardust/.work/`, and captured session state. The
 project's own `.gitignore` is left alone apart from a managed block for
 `.env`; on an EDS project `stardust/` is added to `.hlxignore` so nothing
-in it is served. A clone without `current/assets/` can review and
-prototype but must re-run `extract` before `migrate` or `deploy`. The
-per-directory table is in
+in it is served. The per-directory table is in
 `skills/stardust/reference/artifact-map.md` § Versioning.
 
 ## Two migration flows
@@ -138,9 +136,9 @@ reply to any "how do I migrate this site" question.
 
 Two things set a replica migration apart. First, it does two jobs in the same
 pass: it migrates the page or site, and while doing so it extracts the design
-definition (`PRODUCT.md`, `DESIGN.md`, `DESIGN.json` and the lifted tokens).
-With both in place you can build new pages on the same design system after the
-migration, not only re-platform the existing ones. Second, it follows
+definition (`design/`: the lifted tokens, `DESIGN.md`, `PRODUCT.md` and the
+block contracts). With both in place you can build new pages on the same
+design system after the migration, not only re-platform the existing ones. Second, it follows
 stardust's prototyping approach: it first builds a static HTML clone of each
 page to migrate, gates that clone against the live site, and only then hands
 the static HTML to `stardust:deploy`, which converts it into EDS blocks and
@@ -168,7 +166,7 @@ converting the live page straight into blocks.
 ### Redesign on the way: `prepare-migration` → `migrate` → `deploy` / `rollout`
 
 1. `extract --prep` crawls the full inventory and types the pages.
-2. `direct --prep` resolves the intent into `PRODUCT.md` and `DESIGN.md` and
+2. `direct --prep` resolves the intent into the design context `design/` and
    confirms page types and the module catalog.
 3. `prototype --prep` produces one archetype prototype per page type plus the
    design canon, through impeccable's craft loop with anti-template,
@@ -182,7 +180,7 @@ converting the live page straight into blocks.
 
 - `audit <url>` when you want the scorecard before deciding anything.
 - `reskin` when the content stays and the design comes from another live
-  site or from local prototypes. Content is gated byte for byte; the layout
+  site, local prototypes or a Figma file. Content is gated byte for byte; the layout
   adapts to the donor's modules. Delivery is the same EDS layer.
 - `uplift <url>` when you need a pitch: three differentiated variants, one of
   them cinematic, from the URL alone.
@@ -259,8 +257,7 @@ or `gh skill update`.
 
 Stardust's bundled scripts run under Node 22 or later and need Playwright with
 Chromium resolvable from the project (`npm i -D playwright && npx playwright
-install chromium`). Several skills call `playwright-cli` from the adobe/skills
-`web` plugin. No harness installs these for you; the skills probe for them
+install chromium`). No harness installs these for you; the skills probe for them
 and print the install command when they are missing.
 
 ## Dependencies
@@ -277,11 +274,11 @@ practices, and the marketing-skills `seo-audit`, `schema`, `ai-seo` and
 
 ## Status
 
-`v0.19.x` folds a series of field harvests from same-design migrations into
-the skills: element-anchored chrome crop gates, chrome-parity and row-profile
-instruments, rendered-DOM capture, link localization as a deploy stage,
-dropped-content and script-text detectors, sibling variance probing, and the
-impeccable update hint. [CHANGELOG.md](CHANGELOG.md) has the full list.
+Stardust is in production use. From 1.0.0 its version follows its contracts:
+a change that breaks a skill's contract (its inputs, its outputs or the files
+it writes) is a major release, new behaviour is a minor release, and a fix is a
+patch. Each skill also carries its own version in its `SKILL.md`.
+[CHANGELOG.md](CHANGELOG.md) lists every release.
 
 ## License
 

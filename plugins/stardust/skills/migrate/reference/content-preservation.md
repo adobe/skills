@@ -47,7 +47,7 @@ reason }` so the user can audit.
 ## Transform with rules
 
 - **Tone of microcopy** that the redesign explicitly governs through
-  `DESIGN.json.narrative.dos` / `donts` (e.g., voice rules carried
+  `design/DESIGN.md` § Do's and Don'ts (e.g., voice rules carried
   from the divergence toolkit § 7). Migrate may apply minor tone
   adjustments to *button microcopy and inline labels* — never to
   headlines or body paragraphs. Each adjustment is logged in
@@ -120,6 +120,8 @@ For every `<a href>`:
      on scoped runs.
 4. **Preserve** any href fragment (`#section-3`) and query string
    (`?ref=foo`) exactly when rewriting.
+5. Under `flow: reskin` only, a rewritten link also keeps its source in
+   `data-source-href` (`skills/reskin/reference/handoff.md`).
 
 ## Media references
 
@@ -154,9 +156,9 @@ verbatim. They are external dependencies the migrated site depends on.
 ## Forms
 
 The form **schema** (action, method, field set) is preserved
-verbatim. The form's visual treatment is restyled per DESIGN.json
-component `form` (or `input` + `button` if no form component is
-defined).
+verbatim. The form's visual treatment is restyled per the
+`components.form` tokens in `design/tokens` (or `components.input` +
+`components.button` if no form group is defined).
 
 Form actions pointing at third-party services (Stripe Payment Links,
 Calendly, Typeform, Mailchimp, Formspree) are preserved as-is —
@@ -224,9 +226,8 @@ of the few accessibility corrections migrate makes by default.
 ## Lang and direction attributes
 
 `<html lang="...">` is preserved from the current page's `language`
-field. `<html dir="ltr|rtl">` is added when DESIGN.md's
-`extensions.breakpoints.rtl` is true *or* when the current page was
-RTL.
+field. `<html dir="ltr|rtl">` is added when `design/DESIGN.md`
+§ Layout declares right-to-left *or* when the current page was RTL.
 
 ## Mass-applied direction-driven changes
 

@@ -4,6 +4,29 @@ The chronological prompt journal. Located at `stardust/journal.md`.
 Append-only. Read at session start to recover "where did we leave off"
 context that state.json doesn't carry.
 
+## Why a journal
+
+A multi-session stardust project benefits from a **chronological journal**
+that records the prompt history, decisions, and open questions across
+turns — separate from the state machine and from per-artifact provenance.
+State.json records *what is*, provenance records *why an artifact says what
+it says*, but neither captures the narrative arc of *how the project got
+here*. The journal does.
+
+The journal is project-scoped and human-facing — it lives at
+`stardust/journal.md`, not under `stardust/current/` or
+`stardust/canon/`. Treat it as the shared narrative layer over stardust's
+state machine.
+
+## Named deviations
+
+A named deviation (master skill § Journal rule) records in
+`stardust/direction.md` what it replaces, why
+the shipped instrument did not serve, where the replacement lives. Evidence:
+three recorded migrations rebuilt the import pipeline by
+hand (one a 60 KB importer) beside skills that shipped it, and their
+fidelity numbers were never comparable to the gate's.
+
 ## File header
 
 ```markdown
@@ -83,8 +106,8 @@ shape — this one or replica's `## <Phase name> — <what happened> (<date>)`
 
 Append a journal entry when the turn:
 
-- Wrote or modified an artifact under `stardust/`, `PRODUCT.md`,
-  `DESIGN*.md`, `DESIGN*.json`, `samples/`, or any user-visible HTML.
+- Wrote or modified an artifact under `stardust/`, `design/`,
+  `samples/`, or any user-visible HTML.
 - Resolved a direction question or picked between alternatives.
 - Surfaced a bug, captured a finding, or made a reusable observation.
 - Touched the state machine (page lifecycle transitions).
@@ -108,7 +131,7 @@ Example correction entry:
 
 **Decisions:**
 - The 2026-05-22T17:00 entry recorded "B3 has 5 motion choreographies."
-  Re-counting against DESIGN-B3.json: 4 (hero scroll-grow, news scrub,
+  Re-counting against `stardust/candidates/B3/`: 4 (hero scroll-grow, news scrub,
   featured parallax, footer wordmark). The fifth I had counted was the
   studio-banner garage-door, but that's a CSS-only choreography
   inherited from B unchanged, not a B3 addition. Cap override remains

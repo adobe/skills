@@ -16,7 +16,7 @@ See `skills/stardust/reference/journal-format.md` for entry format.
 **Artifacts touched:**
 - stardust/current/pages/*.json — created (5 pages, all live Playwright renders)
 - stardust/current/_brand-extraction.json — created
-- stardust/current/PRODUCT.md, DESIGN.md, DESIGN.json — created (descriptive snapshot)
+- stardust/current/design/ — created (descriptive snapshot: tokens, DESIGN.md, PRODUCT.md, context.json; validator 0 errors)
 - stardust/state.json — created (5 pages `extracted`)
 
 **Findings worth flagging:**
