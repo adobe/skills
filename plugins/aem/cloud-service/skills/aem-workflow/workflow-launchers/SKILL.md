@@ -71,6 +71,7 @@ Filter in `filter.xml`:
 Node structure (`.content.xml`):
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"

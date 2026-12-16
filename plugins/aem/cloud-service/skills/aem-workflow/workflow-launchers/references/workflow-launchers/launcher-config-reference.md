@@ -102,10 +102,13 @@ Internal — do not set in custom launchers.
 
 ## Complete `.content.xml` Templates
 
+The `<!-- launcher-event: ... -->` marker above each template pins its `eventType`. Keep the marker and the `eventType` in sync when you edit a template.
+
 ### Template 1: DAM Asset Upload
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -123,6 +126,7 @@ Internal — do not set in custom launchers.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -140,6 +144,7 @@ Internal — do not set in custom launchers.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"

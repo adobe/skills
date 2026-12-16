@@ -8,8 +8,23 @@
 // wrong constant with a value silently teach launchers that never fire on edits.
 //
 // Rules:
-//   stale-constant  a table row or inline mapping pairs a value with the wrong constant
+//   stale-constant  a table row, inline mapping or event marker pairs a value with the wrong constant
 //   node-modified   "NODE_MODIFIED" presented as a JCR Event constant (any value)
+//   runmodes-type   runModes documented as String[] instead of a single String
+//   runmodes-format runModes written as a bracketed array, e.g. runModes="[author]"
+//   launcher-template-marker  an event-triggering launcher template lacks a well-formed event marker
+//   launcher-template-event   a launcher template's eventType disagrees with its event marker
+//
+// An event-triggering launcher template (<jcr:root> with an eventType) pins its event
+// with an explicit marker directly above the template, so the check never guesses the
+// trigger from the free-text description:
+//
+//   <!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->
+//   <jcr:root ... eventType="{Long}16" ... />
+//
+// The marker's value must equal the template's eventType and its constant name must be
+// the JCR constant for that value. A <jcr:root> without an eventType is a node
+// structure example, not an event template, and is skipped.
 //
 // Run from the repository root: node scripts/check-launcher-events.mjs [base-ref].
 // With a base ref (CI passes origin/$BASE_REF) only the workflow-launchers docs the
@@ -94,24 +109,36 @@ export function checkLauncherDoc(text, file) {
       findings.push({ file, line: i + 1, rule: 'node-modified', detail: 'NODE_MODIFIED is not a JCR Event constant' });
     }
   }
+  // The marker sits directly above the template; prose between the marker and the
+  // template breaks the association, so the nearest marker is the template's own.
+  const MARKER_RE = /<!--[ \t]*launcher-event:[ \t]*expect[ \t]+([0-9]+)(?:[ \t]*\(([A-Z_]+)\))?[ \t]*-->[ \t\r\n]*$/;
   for (const match of text.matchAll(/<jcr:root\b[\s\S]*?\/>/g)) {
     const template = match[0];
-    if (!/description="[^"]*(?:modif|edit)/i.test(template)) continue;
     const event = template.match(/eventType="\{Long\}([0-9]+)"/);
-    if (!event || Number(event[1]) !== JCR_EVENTS.PROPERTY_CHANGED) {
-      const eventOffset = Math.max(0, template.search(/eventType=/));
-      const eventLine = text.slice(0, (match.index || 0) + eventOffset).split(/\r?\n/).length;
-      findings.push({ file, line: eventLine, rule: 'launcher-template-event', detail: 'modification launcher templates must use eventType 16 (PROPERTY_CHANGED)' });
+    if (!event) continue;
+    const value = Number(event[1]);
+    const eventOffset = Math.max(0, template.search(/eventType=/));
+    const eventLine = text.slice(0, (match.index || 0) + eventOffset).split(/\r?\n/).length;
+    const marker = text.slice(0, match.index || 0).match(MARKER_RE);
+    if (!marker) {
+      findings.push({ file, line: eventLine, rule: 'launcher-template-marker', detail: 'launcher templates must pin their event: add a <!-- launcher-event: expect <value> (<CONSTANT>) --> marker directly above the template' });
+      continue;
     }
-  }
-  for (const match of text.matchAll(/<jcr:root\b[\s\S]*?\/>/g)) {
-    const template = match[0];
-    if (!/description="[^"]*(?:delet|remov)/i.test(template)) continue;
-    const event = template.match(/eventType="\{Long\}([0-9]+)"/);
-    if (!event || Number(event[1]) !== JCR_EVENTS.NODE_REMOVED) {
-      const eventOffset = Math.max(0, template.search(/eventType=/));
-      const eventLine = text.slice(0, (match.index || 0) + eventOffset).split(/\r?\n/).length;
-      findings.push({ file, line: eventLine, rule: 'launcher-template-event', detail: 'deletion launcher templates must use eventType 2 (NODE_REMOVED)' });
+    const markerValue = Number(marker[1]);
+    if (!BY_VALUE.has(markerValue)) {
+      findings.push({ file, line: eventLine, rule: 'launcher-template-marker', detail: 'the marker expects event ' + markerValue + ', which is not a JCR observation event constant' });
+      continue;
+    }
+    if (!marker[2]) {
+      findings.push({ file, line: eventLine, rule: 'launcher-template-marker', detail: 'the launcher-event marker must name the JCR constant, for example (' + BY_VALUE.get(markerValue) + ')' });
+      continue;
+    }
+    if (BY_VALUE.get(markerValue) !== marker[2]) {
+      findings.push({ file, line: eventLine, rule: 'stale-constant', detail: 'value ' + markerValue + ' is ' + BY_VALUE.get(markerValue) + ', not ' + marker[2] });
+      continue;
+    }
+    if (markerValue !== value) {
+      findings.push({ file, line: eventLine, rule: 'launcher-template-event', detail: 'launcher template uses eventType ' + value + ' but its marker expects ' + markerValue + ' (' + BY_VALUE.get(markerValue) + ')' });
     }
   }
   return findings;

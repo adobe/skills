@@ -53,19 +53,21 @@ test('checkLauncherDoc accepts a correct XML eventType and constant pair', () =>
   const ok = 'eventType="{Long}16" <!-- PROPERTY_CHANGED -->';
   assert.deepEqual(checkLauncherDoc(ok, 'x.md'), []);
 });
-test('flags the modification template when eventType is not 16', () => {
+test('flags the modification template when eventType disagrees with its marker', () => {
   const xml = [
+    '<!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->',
     '<jcr:root',
     '    jcr:primaryType="cq:WorkflowLauncher"',
     '    eventType="{Long}2"',
     '    description="Request review whenever site page content is modified"/>',
   ].join('\n');
   const findings = checkLauncherDoc(xml, 'launcher.md');
-  assert.ok(findings.some((f) => f.rule === 'launcher-template-event'));
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-event' && f.detail.includes('eventType 2')), 'expected launcher-template-event finding');
 });
 
-test('accepts the modification template with eventType 16', () => {
+test('accepts the modification template whose eventType matches its marker', () => {
   const xml = [
+    '<!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->',
     '<jcr:root',
     '    jcr:primaryType="cq:WorkflowLauncher"',
     '    eventType="{Long}16"',
@@ -87,21 +89,113 @@ test('flags array-typed runModes documentation and bracketed XML values', () => 
   assert.ok(findings.some((f) => f.rule === 'runmodes-format'));
 });
 
-test('flags a deletion launcher template whose eventType is not 2', () => {
+test('flags a deletion launcher template whose eventType disagrees with its marker', () => {
   const xml = [
+    '<!-- launcher-event: expect 2 (NODE_REMOVED) -->',
     '<jcr:root',
     '    jcr:primaryType="cq:WorkflowLauncher"',
     '    eventType="{Long}16"',
     '    description="Request cleanup whenever a site page is removed"/>',
   ].join('\n');
   const findings = checkLauncherDoc(xml, 'launcher.md');
-  assert.ok(findings.some((f) => f.rule === 'launcher-template-event' && f.detail.includes('deletion')));
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-event' && f.detail.includes('eventType 16')), 'expected launcher-template-event finding');
 });
 
 test('accepts separate deletion and modification launcher templates', () => {
   const xml = [
+    '<!-- launcher-event: expect 2 (NODE_REMOVED) -->',
     '<jcr:root jcr:primaryType="cq:WorkflowLauncher" eventType="{Long}2" description="Page removed"/>',
+    '<!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->',
     '<jcr:root jcr:primaryType="cq:WorkflowLauncher" eventType="{Long}16" description="Page modified"/>',
   ].join('\n');
   assert.deepEqual(checkLauncherDoc(xml, 'launcher.md'), []);
+});
+
+test('ignores the free-text description when a template pins its event', () => {
+  const xml = [
+    '<!-- launcher-event: expect 1 (NODE_ADDED) -->',
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}1"',
+    '    description="Start editorial review when an asset is uploaded"/>',
+  ].join('\n');
+  assert.deepEqual(checkLauncherDoc(xml, 'launcher.md'), []);
+});
+
+test('flags a reworded modification template whose eventType slipped to 2', () => {
+  const xml = [
+    '<!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->',
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}2"',
+    '    description="Request review whenever site page content changes"/>',
+  ].join('\n');
+  const findings = checkLauncherDoc(xml, 'launcher.md');
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-event'), 'expected launcher-template-event finding');
+});
+
+test('flags a launcher template with no event marker', () => {
+  const xml = [
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}16"',
+    '    description="Request review whenever site page content is modified"/>',
+  ].join('\n');
+  const findings = checkLauncherDoc(xml, 'launcher.md');
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-marker'), 'expected launcher-template-marker finding');
+});
+
+test('flags a marker whose constant name disagrees with its value', () => {
+  const xml = [
+    '<!-- launcher-event: expect 2 (PROPERTY_CHANGED) -->',
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}2"',
+    '    description="Request cleanup whenever a site page is removed"/>',
+  ].join('\n');
+  const findings = checkLauncherDoc(xml, 'launcher.md');
+  assert.ok(findings.some((f) => f.rule === 'stale-constant' && f.detail.includes('value 2 is NODE_REMOVED')), 'expected stale-constant finding');
+});
+
+test('flags a marker value that is not a JCR observation event', () => {
+  const xml = [
+    '<!-- launcher-event: expect 99 (NODE_ADDED) -->',
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}99"',
+    '    description="Start review"/>',
+  ].join('\n');
+  const findings = checkLauncherDoc(xml, 'launcher.md');
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-marker' && f.detail.includes('99')), 'expected launcher-template-marker finding');
+});
+
+test('flags a marker that does not name the constant', () => {
+  const xml = [
+    '<!-- launcher-event: expect 16 -->',
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}16"',
+    '    description="Request review whenever site page content is modified"/>',
+  ].join('\n');
+  const findings = checkLauncherDoc(xml, 'launcher.md');
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-marker'), 'expected launcher-template-marker finding');
+});
+
+test('does not associate a marker separated from the template by prose', () => {
+  const xml = [
+    '<!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->',
+    '',
+    'Some prose between the marker and the template.',
+    '',
+    '<jcr:root',
+    '    eventType="{Long}16"',
+    '    description="Request review"/>',
+  ].join('\n');
+  const findings = checkLauncherDoc(xml, 'launcher.md');
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-marker'), 'expected launcher-template-marker finding');
+});
+
+test('skips a jcr:root template without an eventType', () => {
+  const xml = '<jcr:root jcr:primaryType="cq:WorkflowLauncher" enabled="{Boolean}false"/>';
+  assert.deepEqual(checkLauncherDoc(xml, 'guardrails.md'), []);
 });
