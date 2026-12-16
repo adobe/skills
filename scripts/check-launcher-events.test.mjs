@@ -53,3 +53,29 @@ test('checkLauncherDoc accepts a correct XML eventType and constant pair', () =>
   const ok = 'eventType="{Long}16" <!-- PROPERTY_CHANGED -->';
   assert.deepEqual(checkLauncherDoc(ok, 'x.md'), []);
 });
+test('flags the modification template when eventType is not 16', () => {
+  const xml = [
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}2"',
+    '    description="Request review whenever site page content is modified"/>',
+  ].join('\n');
+  const findings = checkLauncherDoc(xml, 'launcher.md');
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-event'));
+});
+
+test('accepts the modification template with eventType 16', () => {
+  const xml = [
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}16"',
+    '    description="Request review whenever site page content is modified"/>',
+  ].join('\n');
+  assert.deepEqual(checkLauncherDoc(xml, 'launcher.md'), []);
+});
+
+test('flags a deletion example whose inline NODE_REMOVED label is paired with 4', () => {
+  const xml = 'eventType="{Long}4" <!-- NODE_REMOVED only -->';
+  const findings = checkLauncherDoc(xml, 'patterns.md');
+  assert.ok(findings.some((f) => f.rule === 'stale-constant' && f.detail.includes('value 4 is PROPERTY_ADDED')));
+});

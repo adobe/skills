@@ -66,7 +66,7 @@ export function checkLauncherDoc(text, file) {
     const line = lines[i];
     // Value paired with a named constant, e.g. "`2` | `Event.NODE_MODIFIED`" or
     // "`2` = NODE_MODIFIED".
-    for (const match of line.matchAll(/`([0-9]+)`\s*(?:\||=)\s*(?:`Event\.)?([A-Z_]+)`?/g)) {
+    for (const match of line.matchAll(/`([0-9]+)`\s*(?:\||=)\s*(?:`Event\.)?([A-Z_]{2,})`?/g)) {
       const [, valueText, name] = match;
       const expected = BY_VALUE.get(Number(valueText));
       if (expected && expected !== name) {
@@ -75,7 +75,7 @@ export function checkLauncherDoc(text, file) {
     }
     // XML form: eventType="{Long}2" ... <!-- NODE_MODIFIED --> — the value paired with
     // a trailing constant name in the same XML attribute/comment form.
-    for (const match of line.matchAll(/eventType\s*=\s*"\{Long\}([0-9]+)"[^<]*<!--\s*(?:Event\.)?([A-Z_]+)\s*-->/g)) {
+    for (const match of line.matchAll(/eventType\s*=\s*"\{Long\}([0-9]+)"[^<]*<!--\s*(?:Event\.)?([A-Z_]{2,})(?:\s+[^-]*)?-->/g)) {
       const [, valueText, name] = match;
       const expected = BY_VALUE.get(Number(valueText));
       if (expected && expected !== name) {
@@ -86,6 +86,16 @@ export function checkLauncherDoc(text, file) {
     // explicitly says it does not exist / is not a constant.
     if (/\bNODE_MODIFIED\b/.test(line) && !/no [` ]|not a|doesn.t exist|does not exist/i.test(line)) {
       findings.push({ file, line: i + 1, rule: 'node-modified', detail: 'NODE_MODIFIED is not a JCR Event constant' });
+    }
+  }
+  for (const match of text.matchAll(/<jcr:root\b[\s\S]*?\/>/g)) {
+    const template = match[0];
+    if (!/description="[^"]*(?:modif|edit)/i.test(template)) continue;
+    const event = template.match(/eventType="\{Long\}([0-9]+)"/);
+    if (!event || Number(event[1]) !== JCR_EVENTS.PROPERTY_CHANGED) {
+      const eventOffset = Math.max(0, template.search(/eventType=/));
+      const eventLine = text.slice(0, (match.index || 0) + eventOffset).split(/\r?\n/).length;
+      findings.push({ file, line: eventLine, rule: 'launcher-template-event', detail: 'modification launcher templates must use eventType 16 (PROPERTY_CHANGED)' });
     }
   }
   return findings;

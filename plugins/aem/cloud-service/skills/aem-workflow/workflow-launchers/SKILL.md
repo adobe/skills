@@ -39,7 +39,7 @@ Workflow Instance created at /var/workflow/instances/
 
 | Property | Type | Description |
 |---|---|---|
-| `eventType` | Long | `1` = NODE_ADDED, `2` = NODE_REMOVED, `4` = PROPERTY_ADDED, `8` = PROPERTY_REMOVED, `16` = PROPERTY_CHANGED, `32` = NODE_MOVED, `64` = PERSIST |
+| `eventType` | Long | One launcher trigger: `1` = Created, `16` = Modified, `2` = Removed |
 | `glob` | String | Glob pattern matched against the event node path (e.g., `/content/dam(/.*)?`) |
 | `nodetype` | String | JCR node type the event node must be (e.g., `dam:AssetContent`) |
 | `conditions` | String[] | Additional JCR property conditions on the event node |
@@ -81,7 +81,7 @@ Node structure (`.content.xml`):
     workflow="/var/workflow/models/dam/update_asset"
     enabled="{Boolean}true"
     description="Start DAM update workflow on new original rendition upload"
-    runModes="[author]"/>
+    runModes="author"/>
 ```
 
 ## Overlaying an OOTB Launcher
@@ -101,12 +101,9 @@ To disable or modify an OOTB launcher (e.g., `dam_update_asset_create`):
 | `dam_xmp_writeback` | PROPERTY_CHANGED on XMP metadata (`eventType=16`) | DAM Writeback |
 | `update_page_version_*` | Node events on cq:Page jcr:content | Page Version Create |
 
-## Event Type Combinations
+## Multiple Trigger Events
 
-To listen for both creation and edits, combine event types:
-```xml
-eventType="{Long}17"  <!-- 1 (NODE_ADDED) + 16 (PROPERTY_CHANGED) = 17 -->
-```
+Each launcher configuration accepts one event type. To react to creation and modification, create two launcher nodes: one with `eventType="{Long}1"` and one with `eventType="{Long}16"`. Use `eventType="{Long}2"` for removal.
 
 ## Where-Clause Conditions
 
@@ -122,8 +119,8 @@ Condition format: `property=<name>,value=<value>,type=<JCR_TYPE>` (type is optio
 
 Use `runModes` to restrict:
 ```xml
-runModes="[author]"   <!-- only fires on Author -->
-runModes="[publish]"  <!-- only fires on Publish -->
+runModes="author"   <!-- only fires on Author -->
+runModes="publish"  <!-- only fires on Publish -->
 ```
 
 Omit `runModes` to fire on all run modes.

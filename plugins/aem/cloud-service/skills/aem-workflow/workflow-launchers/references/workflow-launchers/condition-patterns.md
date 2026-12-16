@@ -27,13 +27,9 @@ eventType="{Long}2"    <!-- NODE_REMOVED only -->
 eventType="{Long}16"   <!-- PROPERTY_CHANGED only (edits) -->
 ```
 
-### Combined Event Types
+### Multiple Event Types
 
-```xml
-eventType="{Long}17"  <!-- NODE_ADDED + PROPERTY_CHANGED (1+16) -->
-eventType="{Long}18"  <!-- NODE_REMOVED + PROPERTY_CHANGED (2+16) -->
-eventType="{Long}19"  <!-- NODE_ADDED + NODE_REMOVED + PROPERTY_CHANGED (1+2+16) -->
-```
+A launcher accepts one event type per configuration. Create separate launcher nodes with `eventType="{Long}1"` (created), `eventType="{Long}16"` (modified), and `eventType="{Long}2"` (removed) as needed.
 
 ---
 
@@ -90,7 +86,7 @@ The payload derivation logic is handled by the launcher engine, which walks up f
 ### Author Only (Most Common for Launchers)
 
 ```xml
-runModes="[author]"
+runModes="author"
 ```
 
 Launchers configured this way will not fire on publish tier, which is typical because content changes originate on Author.
@@ -104,7 +100,7 @@ Launchers configured this way will not fire on publish tier, which is typical be
 ### Publish Only (Rare)
 
 ```xml
-runModes="[publish]"
+runModes="publish"
 ```
 
 ---

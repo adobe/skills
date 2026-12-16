@@ -8,20 +8,15 @@ A launcher node at `/conf/global/settings/workflow/launcher/config/<name>` must 
 
 ### `eventType` (Long, required)
 
-Bit-field combining one or more JCR event types:
+Each launcher configuration selects exactly one triggering event. Use separate launcher nodes when the same workflow must react to multiple event types.
 
-| Value | Constant | Meaning |
+| Value | Launcher event | Use |
 |---|---|---|
-| `8` | `Event.PROPERTY_REMOVED` | A property was removed |
-| `16` | `Event.PROPERTY_CHANGED` | A property value changed |
-| `64` | `Event.PERSIST` | Bundling marker written at a journaled event bundle boundary; its path and identifier are null |
+| `1` | `Event.NODE_ADDED` | Created |
+| `16` | `Event.PROPERTY_CHANGED` | Modified, including property additions and removals |
+| `2` | `Event.NODE_REMOVED` | Removed |
 
-Combine with addition: `eventType="{Long}5"` listens for NODE_ADDED (1) + PROPERTY_ADDED (4).
-
-Most common values:
-- `1` — fire on creation only (upload)
-- `16` — fire on modification only (edit)
-- `17` — fire on both creation and modification (1 + 16)
+Do not use JCR's `PROPERTY_ADDED`, `PROPERTY_REMOVED`, `NODE_MOVED`, or `PERSIST` constants, or combine bit values, in a launcher configuration.
 
 ### `glob` (String, required)
 
@@ -123,7 +118,7 @@ Internal — do not set in custom launchers.
     workflow="/var/workflow/models/dam/update_asset"
     enabled="{Boolean}true"
     description="DAM Update Asset on original rendition upload"
-    runModes="[author]"/>
+    runModes="author"/>
 ```
 
 ### Template 2: Page Content Modification
@@ -140,7 +135,7 @@ Internal — do not set in custom launchers.
     workflow="/var/workflow/models/my-review-workflow"
     enabled="{Boolean}true"
     description="Request review whenever site page content is modified"
-    runModes="[author]"/>
+    runModes="author"/>
 ```
 
 ### Template 3: Disabled Overlay (suppress OOTB launcher)
