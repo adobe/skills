@@ -53,6 +53,8 @@ curl -u admin:admin "http://localhost:4502/var/workflow/models/my-workflow.json"
 
 ## Start a Test Workflow via API
 
+> `admin:admin` on `localhost` is for an isolated local AEM SDK only. Never use those credentials or direct repository writes on hosted AEM Cloud Service; use its supported hosted authentication and APIs.
+
 ```bash
 # POST to /var/workflow/instances — NOT /api/workflow/instances (posting there silently
 # writes stray JCR nodes and returns a misleading 2xx without starting any workflow).

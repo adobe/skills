@@ -57,6 +57,12 @@ jobs:
           BASE_REF: ${{ github.base_ref || 'main' }}
         run: node scripts/check-launcher-events.mjs "origin/$BASE_REF"
 
+      # admin:admin on localhost is for an isolated local AEM SDK only. A workflow quick-start
+      # example that uses it without the adjacent local-SDK-only caveat reads as an
+      # instruction for hosted Cloud too (#494, CS-11).
+      - name: Local credential examples carry the local-SDK-only caveat
+        run: node scripts/check-local-credential-boundary.mjs
+
       # A skill that installs a package of this repository from git pins a commit. Pull
       # requests are squash-merged, so a commit of a branch is never on main: the pin must be
       # the commit of a release on the base branch, and a cache folder named after a commit
