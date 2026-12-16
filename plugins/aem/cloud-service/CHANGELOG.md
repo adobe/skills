@@ -1,5 +1,7 @@
 # Changelog
 
+## [1.6.3](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.2...plugin/aem-cloud-service/v1.6.3) (2026-12-16)
+
 ## [1.6.2](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.1...plugin/aem-cloud-service/v1.6.2) (2026-12-15)
 
 
