@@ -596,7 +596,8 @@ export function wallProbeInPage() {
     const r = el.getBoundingClientRect();
     return r.width >= 2 && r.height >= 2 && r.bottom >= -2000 && r.right >= -2000 && r.left < innerWidth + 2000;
   };
-  const visible = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(shown);
+  // the shared reader's heading set (live-session denialProbeInPage): h1–h6 and ARIA headings
+  const visible = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')].filter(shown);
   return { title: document.title, h1: h1 ? collapse(h1.innerText) : '', headings: visible.length, heading: visible.length ? collapse(visible[0].innerText) : '', shownHeadings: visible.slice(0, 10).map((h) => collapse(h.innerText)), bytes: new TextEncoder().encode(text).length, selfReload: metaRefresh || scriptReload, password };
 }
 /* eslint-enable no-undef */

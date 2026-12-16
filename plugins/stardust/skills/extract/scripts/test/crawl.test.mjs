@@ -1574,6 +1574,7 @@ if (playwrightHere) {
       '/hours': '<!doctype html><title>Hours</title><h2 style="opacity:0">Page not found</h2><p>Open Monday to Friday, 9 to 5.</p>',
       '/off': '<!doctype html><title>Hours</title><h2 style="position:absolute;left:-9999px">404</h2><p>Open Monday to Friday, 9 to 5.</p>',
       '/gone': '<!doctype html><title>Oops</title><h2>Page not found</h2><p>Nothing here.</p>',
+      '/aria': '<!doctype html><title>Oops</title><div role="heading" aria-level="1">Page not found</div><p>Nothing here.</p>',
     };
     const server = createServer((q, r) => { const body = pages[q.url]; r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no'); });
     await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
@@ -1583,7 +1584,7 @@ if (playwrightHere) {
     try {
       const context = await browser.newContext();
       for (const path of ['/hours', '/off']) assert.equal((await capturePage(context, `${base}${path}`, path.slice(1), argsFor(out))).title, 'Hours', path);
-      await assert.rejects(capturePage(context, `${base}/gone`, 'gone', argsFor(out)), { errorClass: 'SoftNotFound' });
+      for (const path of ['/gone', '/aria']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
   });
 }
