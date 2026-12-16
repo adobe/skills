@@ -42,3 +42,14 @@ test('accepts the corrected table rows', () => {
   ];
   assert.deepEqual(checkLauncherDoc(rows.join('\n'), 'd.md'), []);
 });
+
+test('checkLauncherDoc flags an XML eventType paired with a wrong constant name', () => {
+  const bad = '<cq:EventListener path="." eventType="{Long}2" ignoreExisting="false"> <!-- NODE_MODIFIED -->';
+  const findings = checkLauncherDoc(bad, 'x.md');
+  assert.ok(findings.some((f) => f.rule === 'stale-constant' && f.detail.includes('value 2 is NODE_REMOVED')), 'expected stale-constant finding');
+});
+
+test('checkLauncherDoc accepts a correct XML eventType and constant pair', () => {
+  const ok = 'eventType="{Long}16" <!-- PROPERTY_CHANGED -->';
+  assert.deepEqual(checkLauncherDoc(ok, 'x.md'), []);
+});
