@@ -22,17 +22,17 @@ The `glob` property uses a glob/regex hybrid. AEM's `WorkflowLauncherListener` m
 ### Single Event Types
 
 ```xml
-eventType="{Long}1"   <!-- NODE_ADDED only -->
-eventType="{Long}2"   <!-- NODE_MODIFIED only -->
-eventType="{Long}4"   <!-- NODE_REMOVED only -->
+eventType="{Long}1"    <!-- NODE_ADDED only -->
+eventType="{Long}2"    <!-- NODE_REMOVED only -->
+eventType="{Long}16"   <!-- PROPERTY_CHANGED only (edits) -->
 ```
 
 ### Combined Event Types
 
 ```xml
-eventType="{Long}3"   <!-- ADD + MODIFY (1+2) -->
-eventType="{Long}6"   <!-- MODIFY + REMOVE (2+4) -->
-eventType="{Long}7"   <!-- ADD + MODIFY + REMOVE (1+2+4) -->
+eventType="{Long}17"  <!-- NODE_ADDED + PROPERTY_CHANGED (1+16) -->
+eventType="{Long}18"  <!-- NODE_REMOVED + PROPERTY_CHANGED (2+16) -->
+eventType="{Long}19"  <!-- NODE_ADDED + NODE_REMOVED + PROPERTY_CHANGED (1+2+16) -->
 ```
 
 ---

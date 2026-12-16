@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkLauncherDoc, JCR_EVENTS } from './check-launcher-events.mjs';
+
+test('event constants match the JCR spec', () => {
+  assert.deepEqual(JCR_EVENTS, {
+    NODE_ADDED: 1,
+    NODE_REMOVED: 2,
+    PROPERTY_ADDED: 4,
+    PROPERTY_REMOVED: 8,
+    PROPERTY_CHANGED: 16,
+    NODE_MOVED: 32,
+    PERSIST: 64,
+  });
+});
+
+test('flags a value paired with the wrong constant', () => {
+  const text = '| `2` | `Event.NODE_MODIFIED` | Node properties changed |';
+  const findings = checkLauncherDoc(text, 'a.md');
+  assert.ok(findings.some((f) => f.rule === 'stale-constant' && f.line === 1));
+});
+
+test('flags NODE_MODIFIED presented as a constant', () => {
+  const findings = checkLauncherDoc('NODE_MODIFIED on asset properties', 'b.md');
+  assert.ok(findings.some((f) => f.rule === 'node-modified'));
+});
+
+test('allows an explicit note that NODE_MODIFIED does not exist', () => {
+  const findings = checkLauncherDoc('There is no `NODE_MODIFIED` constant in `javax.jcr.observation.Event`.', 'c.md');
+  assert.deepEqual(findings, []);
+});
+
+test('accepts the corrected table rows', () => {
+  const rows = [
+    '| `1` | `Event.NODE_ADDED` | A node was created |',
+    '| `2` | `Event.NODE_REMOVED` | A node was deleted |',
+    '| `4` | `Event.PROPERTY_ADDED` | A property was added |',
+    '| `8` | `Event.PROPERTY_REMOVED` | A property was removed |',
+    '| `16` | `Event.PROPERTY_CHANGED` | A property value changed |',
+    '| `32` | `Event.NODE_MOVED` | A node was moved |',
+    '| `64` | `Event.PERSIST` | A persist-branch event |',
+  ];
+  assert.deepEqual(checkLauncherDoc(rows.join('\n'), 'd.md'), []);
+});

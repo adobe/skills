@@ -13,18 +13,21 @@ Bit-field combining one or more JCR event types:
 | Value | Constant | Meaning |
 |---|---|---|
 | `1` | `Event.NODE_ADDED` | A node was created |
-| `2` | `Event.NODE_MODIFIED` | Node properties or child nodes changed |
-| `4` | `Event.NODE_REMOVED` | A node was deleted |
-| `8` | `Event.PROPERTY_ADDED` | A property was added |
+| `2` | `Event.NODE_REMOVED` | A node was deleted |
+| `4` | `Event.PROPERTY_ADDED` | A property was added |
+| `8` | `Event.PROPERTY_REMOVED` | A property was removed |
 | `16` | `Event.PROPERTY_CHANGED` | A property value changed |
-| `32` | `Event.PROPERTY_REMOVED` | A property was removed |
+| `32` | `Event.NODE_MOVED` | A node was moved |
+| `64` | `Event.PERSIST` | An event on the persist branch (anonymous nodes) |
 
-Combine with addition: `eventType="{Long}3"` listens for NODE_ADDED (1) + NODE_MODIFIED (2).
+There is no `NODE_MODIFIED` constant in `javax.jcr.observation.Event`. A content edit surfaces as `PROPERTY_CHANGED` (16), or as `PROPERTY_ADDED`/`PROPERTY_REMOVED` (4/8) when a property is created or deleted.
+
+Combine with addition: `eventType="{Long}5"` listens for NODE_ADDED (1) + PROPERTY_ADDED (4).
 
 Most common values:
 - `1` — fire on creation only (upload)
-- `2` — fire on modification only (edit)
-- `3` — fire on both creation and modification
+- `16` — fire on modification only (edit)
+- `17` — fire on both creation and modification (1 + 16)
 
 ### `glob` (String, required)
 
@@ -137,7 +140,7 @@ Internal — do not set in custom launchers.
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
     jcr:primaryType="cq:WorkflowLauncher"
-    eventType="{Long}2"
+    eventType="{Long}16"
     glob="/content/my-site(/.*)?/jcr:content"
     nodetype="cq:PageContent"
     workflow="/var/workflow/models/my-review-workflow"

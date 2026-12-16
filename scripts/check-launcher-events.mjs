@@ -1,0 +1,98 @@
+// Checks the workflow-launcher docs against the JCR observation event constants from
+// javax.jcr.observation.Event (JCR 2.0 spec / Sling observation types):
+//
+//   NODE_ADDED = 1, NODE_REMOVED = 2, PROPERTY_ADDED = 4, PROPERTY_REMOVED = 8,
+//   PROPERTY_CHANGED = 16, NODE_MOVED = 32, PERSIST = 64
+//
+// There is no NODE_MODIFIED constant. Docs that label 2 as "NODE_MODIFIED" or pair a
+// wrong constant with a value silently teach launchers that never fire on edits.
+//
+// Rules:
+//   stale-constant  a table row or inline mapping pairs a value with the wrong constant
+//   node-modified   "NODE_MODIFIED" presented as a JCR Event constant (any value)
+//
+// Run from the repository root: node scripts/check-launcher-events.mjs. It exits 1
+// when a workflow-launchers doc breaks a rule.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { isMain } from './lib/is-main.mjs';
+
+const ROOT = process.cwd();
+const SKIP = new Set(['node_modules', '.git']);
+export const JCR_EVENTS = {
+  NODE_ADDED: 1,
+  NODE_REMOVED: 2,
+  PROPERTY_ADDED: 4,
+  PROPERTY_REMOVED: 8,
+  PROPERTY_CHANGED: 16,
+  NODE_MOVED: 32,
+  PERSIST: 64,
+};
+const BY_VALUE = new Map(Object.entries(JCR_EVENTS).map(([name, value]) => [value, name]));
+
+function walk(dir, found = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (SKIP.has(entry.name)) continue;
+      walk(join(dir, entry.name), found);
+    } else if (entry.name.endsWith('.md')) {
+      found.push(join(dir, entry.name));
+    }
+  }
+  return found;
+}
+
+function launcherDocs(root) {
+  const docs = [];
+  for (const plugin of ['plugins', 'skills']) {
+    const base = join(root, plugin);
+    if (!existsSync(base)) continue;
+    for (const file of walk(base)) {
+      if (/(^|[\\/])workflow-launchers([\\/]|$)/.test(file)) docs.push(file);
+    }
+  }
+  return docs;
+}
+
+// Findings: { file, line, rule, detail }.
+export function checkLauncherDoc(text, file) {
+  const findings = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // Value paired with a named constant, e.g. "`2` | `Event.NODE_MODIFIED`" or
+    // "`2` = NODE_MODIFIED".
+    for (const match of line.matchAll(/`([0-9]+)`\s*(?:\||=)\s*(?:`Event\.)?([A-Z_]+)`?/g)) {
+      const [, valueText, name] = match;
+      const expected = BY_VALUE.get(Number(valueText));
+      if (expected && expected !== name) {
+        findings.push({ file, line: i + 1, rule: 'stale-constant', detail: `value ` + valueText + ` is ` + expected + `, not ` + name });
+      }
+    }
+    // "NODE_MODIFIED" must never appear as a constant: allowed only when the line
+    // explicitly says it does not exist / is not a constant.
+    if (/\bNODE_MODIFIED\b/.test(line) && !/no [` ]|not a|doesn.t exist|does not exist/i.test(line)) {
+      findings.push({ file, line: i + 1, rule: 'node-modified', detail: 'NODE_MODIFIED is not a JCR Event constant' });
+    }
+  }
+  return findings;
+}
+
+export function checkLauncherEvents(root = ROOT) {
+  const findings = [];
+  for (const file of launcherDocs(root).sort()) {
+    findings.push(...checkLauncherDoc(readFileSync(file, 'utf8'), relative(root, file)));
+  }
+  return findings;
+}
+
+if (isMain(import.meta.url)) {
+  const findings = checkLauncherEvents();
+  if (findings.length === 0) {
+    console.log('check-launcher-events: OK — workflow-launcher docs match the JCR event constants');
+  } else {
+    for (const f of findings) console.error(f.file + ':' + f.line + ': [' + f.rule + '] ' + f.detail);
+    console.error('check-launcher-events: ' + findings.length + ' finding(s)');
+    process.exit(1);
+  }
+}
