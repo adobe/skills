@@ -34,16 +34,26 @@ function walk(dir, found = []) {
 // the stale endpoint. Comment lines are explanations (including negative examples).
 export function checkMarkdown(text, file) {
   const findings = [];
-  let fenced = false;
+  let fence = null;
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^\s*(```|~~~)/.test(line)) {
-      fenced = !fenced;
-      continue;
+    const markdownLine = line.replace(/^(?:\s*> ?)+/, '').trimStart();
+    if (fence) {
+      const closing = markdownLine.match(/^(`+|~+)\s*$/);
+      if (closing && closing[1][0] === fence.marker && closing[1].length >= fence.length) {
+        fence = null;
+      }
+      if (closing) continue;
+    } else {
+      const opening = markdownLine.match(/^(`{3,}|~{3,})/);
+      if (opening) {
+        fence = { marker: opening[1][0], length: opening[1].length };
+        continue;
+      }
     }
-    if (!fenced || !line.includes(STALE)) continue;
-    if (line.trim().startsWith('#')) continue; // comment or negative example
+    if (!fence || !line.includes(STALE)) continue;
+    if (markdownLine.startsWith('#')) continue; // comment or negative example
     findings.push({ file, line: i + 1, detail: `example mentions the stale endpoint: ${line.trim().slice(0, 80)}` });
   }
   return findings;
