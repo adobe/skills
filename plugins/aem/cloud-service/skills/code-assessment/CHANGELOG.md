@@ -1,3 +1,5 @@
+## [1.2.4](https://github.com/adobe/skills/compare/code-assessment-v1.2.3...code-assessment-v1.2.4) (2026-12-16)
+
 ## [1.2.3](https://github.com/adobe/skills/compare/code-assessment-v1.2.2...code-assessment-v1.2.3) (2026-12-16)
 
 ## [1.2.2](https://github.com/adobe/skills/compare/code-assessment-v1.2.1...code-assessment-v1.2.2) (2026-12-15)
