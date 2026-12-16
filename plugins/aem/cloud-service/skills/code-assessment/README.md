@@ -1,6 +1,6 @@
 # code-assessment
 
-Single AEM as a Cloud Service **code-quality** skill: detects and fixes code issues against the local workspace — detection and edits make no external service calls. Verification runs `mvn compile`, which needs your project's JDK/Maven setup and may download dependencies; successor-API research optionally checks Adobe Experience League and falls back to offline guidance when unreachable.
+Single AEM as a Cloud Service **code-quality** skill: detects and fixes code issues against the local workspace. The `remove-deprecated-api` pattern queries Maven Central for current SDK and analyser metadata; optional successor-API research checks Adobe Experience League and falls back to offline guidance. Verification runs `mvn compile`, which uses your project JDK/Maven setup and may download dependencies. No live AEM service is used.
 
 - Name the files to fix, or ask it to scan the repo and find issues itself.
 - It plans, applies surgical edits (git branch or in-place), and verifies with `mvn compile`.
