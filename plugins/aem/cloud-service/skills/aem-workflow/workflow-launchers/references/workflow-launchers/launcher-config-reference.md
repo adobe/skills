@@ -12,13 +12,12 @@ Bit-field combining one or more JCR event types:
 
 | Value | Constant | Meaning |
 |---|---|---|
-| `1` | `Event.NODE_ADDED` | A node was created |
-| `2` | `Event.NODE_REMOVED` | A node was deleted |
-| `4` | `Event.PROPERTY_ADDED` | A property was added |
 | `8` | `Event.PROPERTY_REMOVED` | A property was removed |
 | `16` | `Event.PROPERTY_CHANGED` | A property value changed |
 | `32` | `Event.NODE_MOVED` | A node was moved |
 | `64` | `Event.PERSIST` | Bundling marker written at a journaled event bundle boundary; its path and identifier are null |
+
+The remaining constants of `javax.jcr.observation.Event`: `NODE_ADDED` (1), `NODE_REMOVED` (2) and `PROPERTY_ADDED` (4).
 
 There is no `NODE_MODIFIED` constant in `javax.jcr.observation.Event`. A content edit surfaces as `PROPERTY_CHANGED` (16), or as `PROPERTY_ADDED`/`PROPERTY_REMOVED` (4/8) when a property is created or deleted.
 

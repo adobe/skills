@@ -73,15 +73,15 @@ export function checkLauncherDoc(text, file) {
         findings.push({ file, line: i + 1, rule: 'stale-constant', detail: 'value ' + valueText + ' is ' + expected + ', not ' + name });
       }
     }
-      // XML form: eventType="{Long}2" ... <!-- NODE_MODIFIED --> — the value paired with
-      // a trailing constant name in the same XML attribute/comment form.
-      for (const match of line.matchAll(/eventType\s*=\s*"\{Long\}([0-9]+)"[^<]*<!--\s*(?:Event\.)?([A-Z_]+)\s*-->/g)) {
-        const [, valueText, name] = match;
-        const expected = BY_VALUE.get(Number(valueText));
-        if (expected && expected !== name) {
-          findings.push({ file, line: i + 1, rule: 'stale-constant', detail: 'value ' + valueText + ' is ' + expected + ', not ' + name });
-        }
+    // XML form: eventType="{Long}2" ... <!-- NODE_MODIFIED --> — the value paired with
+    // a trailing constant name in the same XML attribute/comment form.
+    for (const match of line.matchAll(/eventType\s*=\s*"\{Long\}([0-9]+)"[^<]*<!--\s*(?:Event\.)?([A-Z_]+)\s*-->/g)) {
+      const [, valueText, name] = match;
+      const expected = BY_VALUE.get(Number(valueText));
+      if (expected && expected !== name) {
+        findings.push({ file, line: i + 1, rule: 'stale-constant', detail: 'value ' + valueText + ' is ' + expected + ', not ' + name });
       }
+    }
     // "NODE_MODIFIED" must never appear as a constant: allowed only when the line
     // explicitly says it does not exist / is not a constant.
     if (/\bNODE_MODIFIED\b/.test(line) && !/no [` ]|not a|doesn.t exist|does not exist/i.test(line)) {

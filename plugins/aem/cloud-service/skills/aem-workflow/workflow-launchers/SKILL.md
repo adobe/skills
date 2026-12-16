@@ -26,7 +26,7 @@ The listener is managed by `WorkflowLauncherListener` (an OSGi service). It read
 ## Architecture at a Glance
 
 ```
-JCR Event (NODE_ADDED / PROPERTY_ADDED / PROPERTY_CHANGED / NODE_REMOVED)
+JCR Event (NODE_ADDED / PROPERTY_CHANGED / NODE_REMOVED)
     ↓
 WorkflowLauncherListener (OSGi EventListener)
     ↓ matches: glob, nodetype, event type, conditions
