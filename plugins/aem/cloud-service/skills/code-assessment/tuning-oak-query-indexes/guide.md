@@ -1,9 +1,3 @@
----
-name: tuning-oak-query-indexes
-description: "AEM Cloud Service expert skill — check a JCR/Oak query is actually served by an index and, when it is not, propose the property/Lucene index-definition change so the query is answered by the index instead of in-memory filtering or sorting. Use for \"query is slow\", \"traversal warning\", \"is my query indexed\", \"tune oak index\", or a scan that flags a JCR/QueryBuilder query. The analyzer locates every query-construction site (createQuery, getQueryManager, Sling findResources / queryResources, PredicateGroup.create / new PredicateGroup); the recipe assesses each flagged query against the supplied index definition(s). Resolution is user-supplied: the index definition(s) are required input — if none is provided the whole pattern is deferred, never guessed. Guided fix — the developer reviews and applies the proposed index change; never auto-apply."
-license: Apache-2.0
----
-
 # Tuning Oak query indexes — AEM as a Cloud Service
 
 > This pattern is executed by the code-assessment runbook — follow [`../references/runbook.md`](../references/runbook.md) for the full flow. This skill supplies the detection + recipe the runbook applies.
@@ -23,7 +17,7 @@ which fields/conditions aren't covered and what index-definition change fixes ea
 - The user asks "is my query indexed", "tune the oak index", "why is this query slow", or a scan flagged a
   query-construction site (`createQuery` / `PredicateGroup.create`).
 - **Not** this pattern: an explicitly *unbounded* query (`p.limit=-1` / `setLimit(-1)`) — that's
-  [`unbounded-query`](../unbounded-query/SKILL.md); this pattern is about index *coverage*, not result-set
+  [`unbounded-query`](../unbounded-query/guide.md); this pattern is about index *coverage*, not result-set
   size. (A query can be both — assess index coverage here, bound it there.)
 
 ## Discovery
