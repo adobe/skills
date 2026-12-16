@@ -38,6 +38,8 @@ Before starting:
 
 ## Verify Deployment
 
+> `admin:admin` on `localhost` is for an isolated local AEM SDK only. Never use those credentials or direct repository writes on hosted AEM Cloud Service; use its supported hosted authentication and APIs.
+
 ```bash
 # Check OSGi bundle active
 curl -u admin:admin http://localhost:4502/system/console/bundles/<bundle-name>.json
