@@ -79,3 +79,29 @@ test('flags a deletion example whose inline NODE_REMOVED label is paired with 4'
   const findings = checkLauncherDoc(xml, 'patterns.md');
   assert.ok(findings.some((f) => f.rule === 'stale-constant' && f.detail.includes('value 4 is PROPERTY_ADDED')));
 });
+
+
+test('flags array-typed runModes documentation and bracketed XML values', () => {
+  const findings = checkLauncherDoc(['| runModes | String[] | Restrict run mode |', 'runModes="[author]"'].join('\n'), 'run-modes.md');
+  assert.ok(findings.some((f) => f.rule === 'runmodes-type'));
+  assert.ok(findings.some((f) => f.rule === 'runmodes-format'));
+});
+
+test('flags a deletion launcher template whose eventType is not 2', () => {
+  const xml = [
+    '<jcr:root',
+    '    jcr:primaryType="cq:WorkflowLauncher"',
+    '    eventType="{Long}16"',
+    '    description="Request cleanup whenever a site page is removed"/>',
+  ].join('\n');
+  const findings = checkLauncherDoc(xml, 'launcher.md');
+  assert.ok(findings.some((f) => f.rule === 'launcher-template-event' && f.detail.includes('deletion')));
+});
+
+test('accepts separate deletion and modification launcher templates', () => {
+  const xml = [
+    '<jcr:root jcr:primaryType="cq:WorkflowLauncher" eventType="{Long}2" description="Page removed"/>',
+    '<jcr:root jcr:primaryType="cq:WorkflowLauncher" eventType="{Long}16" description="Page modified"/>',
+  ].join('\n');
+  assert.deepEqual(checkLauncherDoc(xml, 'launcher.md'), []);
+});

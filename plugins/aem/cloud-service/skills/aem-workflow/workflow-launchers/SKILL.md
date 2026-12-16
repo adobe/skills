@@ -47,7 +47,7 @@ Workflow Instance created at /var/workflow/instances/
 | `enabled` | Boolean | Whether the launcher is active |
 | `description` | String | Human-readable description |
 | `excludeList` | String[] | Workflow model IDs to exclude |
-| `runModes` | String[] | Restrict to specific run modes (e.g., `author`) |
+| `runModes` | String | Restrict to specific run modes (e.g., `author`) |
 
 ## Deploying a Custom Launcher on Cloud Service
 

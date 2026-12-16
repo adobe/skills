@@ -12,9 +12,7 @@ Each launcher configuration selects exactly one triggering event. Use separate l
 
 | Value | Launcher event | Use |
 |---|---|---|
-| `1` | `Event.NODE_ADDED` | Created |
 | `16` | `Event.PROPERTY_CHANGED` | Modified, including property additions and removals |
-| `2` | `Event.NODE_REMOVED` | Removed |
 
 Do not use JCR's `PROPERTY_ADDED`, `PROPERTY_REMOVED`, `NODE_MOVED`, or `PERSIST` constants, or combine bit values, in a launcher configuration.
 
@@ -90,7 +88,7 @@ Free-text description visible in the Launchers UI.
 
 List of workflow model IDs. If the content's `cq:lastReplicatedBy` or similar metadata indicates one of these models triggered the last change, the launcher will not re-fire.
 
-### `runModes` (String[], optional)
+### `runModes` (String, optional)
 
 Restricts the launcher to specific run modes. Leave empty to apply to all run modes.
 

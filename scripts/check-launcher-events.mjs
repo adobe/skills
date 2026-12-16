@@ -84,6 +84,12 @@ export function checkLauncherDoc(text, file) {
     }
     // "NODE_MODIFIED" must never appear as a constant: allowed only when the line
     // explicitly says it does not exist / is not a constant.
+    if (/runModes.{0,20}String\[\]/.test(line)) {
+      findings.push({ file, line: i + 1, rule: 'runmodes-type', detail: 'runModes is a single String, not String[]' });
+    }
+    if (/runModes="\[/.test(line)) {
+      findings.push({ file, line: i + 1, rule: 'runmodes-format', detail: 'runModes uses one bare run-mode value, for example author or publish' });
+    }
     if (/\bNODE_MODIFIED\b/.test(line) && !/no [` ]|not a|doesn.t exist|does not exist/i.test(line)) {
       findings.push({ file, line: i + 1, rule: 'node-modified', detail: 'NODE_MODIFIED is not a JCR Event constant' });
     }
@@ -96,6 +102,16 @@ export function checkLauncherDoc(text, file) {
       const eventOffset = Math.max(0, template.search(/eventType=/));
       const eventLine = text.slice(0, (match.index || 0) + eventOffset).split(/\r?\n/).length;
       findings.push({ file, line: eventLine, rule: 'launcher-template-event', detail: 'modification launcher templates must use eventType 16 (PROPERTY_CHANGED)' });
+    }
+  }
+  for (const match of text.matchAll(/<jcr:root\b[\s\S]*?\/>/g)) {
+    const template = match[0];
+    if (!/description="[^"]*(?:delet|remov)/i.test(template)) continue;
+    const event = template.match(/eventType="\{Long\}([0-9]+)"/);
+    if (!event || Number(event[1]) !== JCR_EVENTS.NODE_REMOVED) {
+      const eventOffset = Math.max(0, template.search(/eventType=/));
+      const eventLine = text.slice(0, (match.index || 0) + eventOffset).split(/\r?\n/).length;
+      findings.push({ file, line: eventLine, rule: 'launcher-template-event', detail: 'deletion launcher templates must use eventType 2 (NODE_REMOVED)' });
     }
   }
   return findings;
