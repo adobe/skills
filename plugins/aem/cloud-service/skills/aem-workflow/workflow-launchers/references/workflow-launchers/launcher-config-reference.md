@@ -19,8 +19,6 @@ Bit-field combining one or more JCR event types:
 
 The remaining constants of `javax.jcr.observation.Event`: `NODE_ADDED` (1), `NODE_REMOVED` (2) and `PROPERTY_ADDED` (4).
 
-There is no `NODE_MODIFIED` constant in `javax.jcr.observation.Event`. A content edit surfaces as `PROPERTY_CHANGED` (16), or as `PROPERTY_ADDED`/`PROPERTY_REMOVED` (4/8) when a property is created or deleted.
-
 Combine with addition: `eventType="{Long}5"` listens for NODE_ADDED (1) + PROPERTY_ADDED (4).
 
 Most common values:
