@@ -1,6 +1,6 @@
 {
   "name": "adobe-for-developers",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Search the developer.adobe.com docs. Manage Adobe Developer Console projects, workspaces, APIs, and credentials. Create and test I/O Events registrations and subscriber defined filters. Set up, create, deploy, and troubleshoot App Builder apps. The server's tools can create, change, and delete these resources and send sample events; deletes and changes ask for your approval.",
   "author": {
     "name": "Adobe Inc.",
