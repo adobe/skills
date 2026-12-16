@@ -11,8 +11,12 @@
 //   stale-constant  a table row or inline mapping pairs a value with the wrong constant
 //   node-modified   "NODE_MODIFIED" presented as a JCR Event constant (any value)
 //
-// Run from the repository root: node scripts/check-launcher-events.mjs. It exits 1
-// when a workflow-launchers doc breaks a rule.
+// Run from the repository root: node scripts/check-launcher-events.mjs [base-ref].
+// With a base ref (CI passes origin/$BASE_REF) only the workflow-launchers docs the
+// change touches are checked, so a PR for one plugin does not fail on another
+// plugin's known debt. Without a ref the whole tree is checked. It exits 1 when a
+// workflow-launchers doc breaks a rule.
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { isMain } from './lib/is-main.mjs';
@@ -66,7 +70,7 @@ export function checkLauncherDoc(text, file) {
       const [, valueText, name] = match;
       const expected = BY_VALUE.get(Number(valueText));
       if (expected && expected !== name) {
-        findings.push({ file, line: i + 1, rule: 'stale-constant', detail: `value ` + valueText + ` is ` + expected + `, not ` + name });
+        findings.push({ file, line: i + 1, rule: 'stale-constant', detail: 'value ' + valueText + ' is ' + expected + ', not ' + name });
       }
     }
     // "NODE_MODIFIED" must never appear as a constant: allowed only when the line
@@ -78,18 +82,26 @@ export function checkLauncherDoc(text, file) {
   return findings;
 }
 
-export function checkLauncherEvents(root = ROOT) {
+export function checkLauncherEvents(root = ROOT, base = null) {
+  let docs = launcherDocs(root);
+  if (base) {
+    const changed = execFileSync('git', ['diff', '--name-only', base + '...HEAD', '--', '*.md'],
+      { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean);
+    const touched = new Set(changed.map((f) => relative(root, join(root, f))));
+    docs = docs.filter((file) => touched.has(relative(root, file)));
+  }
   const findings = [];
-  for (const file of launcherDocs(root).sort()) {
+  for (const file of docs.sort()) {
     findings.push(...checkLauncherDoc(readFileSync(file, 'utf8'), relative(root, file)));
   }
   return findings;
 }
 
 if (isMain(import.meta.url)) {
-  const findings = checkLauncherEvents();
+  const base = process.argv[2] || null;
+  const findings = checkLauncherEvents(ROOT, base);
   if (findings.length === 0) {
-    console.log('check-launcher-events: OK — workflow-launcher docs match the JCR event constants');
+    console.log('check-launcher-events: OK — workflow-launcher docs match the JCR event constants' + (base ? ' (changed vs ' + base + ')' : ''));
   } else {
     for (const f of findings) console.error(f.file + ':' + f.line + ': [' + f.rule + '] ' + f.detail);
     console.error('check-launcher-events: ' + findings.length + ' finding(s)');
