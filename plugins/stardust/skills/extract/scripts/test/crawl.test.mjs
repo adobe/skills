@@ -1437,7 +1437,9 @@ function entryRedirectRun(args, landing, entryUrl = 'https://www.example.com/') 
     writeFileSync(join(dependencyDir, 'index.js'), `
       const O = 'https://www.example.com';
       const landing = process.env.TEST_LANDING;
-      const statusOf = (u) => (u.startsWith(O + '/stardust-404-') || u === O + '/missing/' ? 404 : 200);
+      // /flaky/ answers 500 to its first request only (a transient error at the landing), then 200
+      let flakyHits = 0;
+      const statusOf = (u) => (u.startsWith(O + '/stardust-404-') || u === O + '/missing/' ? 404 : u === O + '/flaky/' ? (flakyHits++ === 0 ? 500 : 200) : 200);
       const doc = (u, status) => ({ url: () => u, status: () => status, headers: () => ({ 'content-type': 'text/html' }), request: () => ({ isNavigationRequest: () => true, redirectedFrom: () => null }), frame: () => 'main' });
       export const chromium = { launch: async () => ({
         close: async () => {},
@@ -1511,6 +1513,10 @@ check('main: a same-origin entry redirect (/ 301 /en/) is one row; discovery sti
   // a landing that answers 200 but is a soft 404 (a small page under one "404" heading) is as dead as a 404
   const soft = entryRedirectRun(['--max', '1'], `${O}/soft/`, 'https://example.com/');
   assert.deepEqual([soft.log.crawl.redirects, soft.log.crawl.failures.map((f) => [f.url, f.errorClass, f.chain && f.chain.map((h) => h.status)])], [[], [['https://example.com/', 'RedirectBroken', [302, 301, 200]]]], soft.stderr);
+  // a landing that answers 500 once is no dead landing: it stays queued and the worker's retry captures it
+  const flaky = entryRedirectRun(['--max', '1'], `${O}/flaky/`, 'https://example.com/');
+  assert.equal(flaky.status, 0, flaky.stderr);
+  assert.deepEqual([flaky.log.crawl.failures.map((f) => f.errorClass), flaky.pages], [[], ['flaky.json']], flaky.stderr);
   // an apex entry that lands on a login screen: that one page is captured (failure-modes.md § Login wall), never broken
   const login = entryRedirectRun(['--max', '1'], `${O}/login`, 'https://example.com/');
   assert.equal(login.status, 0, login.stderr);
@@ -1553,13 +1559,32 @@ if (playwrightHere) {
     try {
       const page = await browser.newPage();
       const probeOf = async (body) => { await page.setContent(`<!doctype html><title>Hours</title>${body}`); return page.evaluate(wallProbeInPage); };
-      for (const hidden of ['<h2 style="opacity:0">404</h2>', '<h2 style="visibility:hidden">404</h2>', '<h2 aria-hidden="true">404</h2>', '<div style="opacity:0"><h2>404</h2></div>']) {
+      for (const hidden of ['<h2 style="opacity:0">404</h2>', '<h2 style="visibility:hidden">404</h2>', '<h2 aria-hidden="true">404</h2>', '<div style="opacity:0"><h2>404</h2></div>', '<h2 style="position:absolute;left:-9999px">404</h2>']) {
         const p = await probeOf(`${hidden}<p>Open Monday to Friday, 9 to 5.</p>`);
         assert.deepEqual([p.headings, p.heading, crawl.smallNotFound(p)], [0, '', false], hidden);
       }
       const shown = await probeOf('<h2>404</h2><p>Nothing here.</p>');
       assert.deepEqual([shown.headings, shown.heading, crawl.smallNotFound(shown)], [1, '404', true]);
     } finally { await browser.close(); }
+  });
+  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does', async () => {
+    const { chromium } = await import('playwright');
+    const { createServer } = await import('node:http');
+    const pages = {
+      '/hours': '<!doctype html><title>Hours</title><h2 style="opacity:0">Page not found</h2><p>Open Monday to Friday, 9 to 5.</p>',
+      '/off': '<!doctype html><title>Hours</title><h2 style="position:absolute;left:-9999px">404</h2><p>Open Monday to Friday, 9 to 5.</p>',
+      '/gone': '<!doctype html><title>Oops</title><h2>Page not found</h2><p>Nothing here.</p>',
+    };
+    const server = createServer((q, r) => { const body = pages[q.url]; r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no'); });
+    await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+    const out = mkdtempSync(join(tmpdir(), 'crawl-real-'));
+    try {
+      const context = await browser.newContext();
+      for (const path of ['/hours', '/off']) assert.equal((await capturePage(context, `${base}${path}`, path.slice(1), argsFor(out))).title, 'Hours', path);
+      await assert.rejects(capturePage(context, `${base}/gone`, 'gone', argsFor(out)), { errorClass: 'SoftNotFound' });
+    } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
   });
 }
 

@@ -585,7 +585,8 @@ export function wallProbeInPage() {
   const scriptReload = [...document.scripts].some((s) => /location\.reload\(|location\.href\s*=\s*(?:window\.)?location|window\.location\s*=\s*window\.location/.test(s.textContent || ''));
   const password = [...document.querySelectorAll('input[type="password" i]')]
     .some((i) => i.getClientRects().length && !i.closest('header, nav, footer, aside, dialog, [role="dialog"]'));
-  // capture()'s visibility test: a heading hidden by opacity, visibility, aria-hidden or a zero box is not on the page
+  // capture()'s visibility test: a heading hidden by opacity, visibility, aria-hidden, a zero box or a far off-screen
+  // position is not on the page
   const shown = (el) => {
     if (el.closest('[aria-hidden="true"],[hidden]')) return false;
     for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
@@ -593,10 +594,10 @@ export function wallProbeInPage() {
       if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false;
     }
     const r = el.getBoundingClientRect();
-    return r.width >= 2 && r.height >= 2;
+    return r.width >= 2 && r.height >= 2 && r.bottom >= -2000 && r.right >= -2000 && r.left < innerWidth + 2000;
   };
   const visible = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(shown);
-  return { title: document.title, h1: h1 ? collapse(h1.innerText) : '', headings: visible.length, heading: visible.length ? collapse(visible[0].innerText) : '', bytes: new TextEncoder().encode(text).length, selfReload: metaRefresh || scriptReload, password };
+  return { title: document.title, h1: h1 ? collapse(h1.innerText) : '', headings: visible.length, heading: visible.length ? collapse(visible[0].innerText) : '', shownHeadings: visible.slice(0, 10).map((h) => collapse(h.innerText)), bytes: new TextEncoder().encode(text).length, selfReload: metaRefresh || scriptReload, password };
 }
 /* eslint-enable no-undef */
 /** The inline wall marker of a wallProbeInPage probe, or null (pure). */
@@ -628,7 +629,12 @@ async function pageWall(page) {
     skipped = String(e && e.message ? e.message : e).split('\n')[0];
   }
   const shared = await pageDenial(page);
-  if (shared.marker && shared.errorHeading && NOT_FOUND_HEADING.test(shared.errorHeading)) return { marker: null, skipped: null, probe, notFound: shared.errorHeading };
+  // the shared reader's one-error-heading rule under a not-found heading: a soft 404 only when that heading is one a
+  // person sees (this probe's visibility test); a hidden placeholder above real content is the page
+  if (shared.marker && shared.errorHeading && NOT_FOUND_HEADING.test(shared.errorHeading)) {
+    const seen = !probe || !Array.isArray(probe.shownHeadings) || probe.shownHeadings.includes(String(shared.errorHeading).replace(/\s+/g, ' ').trim());
+    return seen ? { marker: null, skipped: null, probe, notFound: shared.errorHeading } : { marker: null, skipped: null, probe };
+  }
   if (shared.marker) return { ...shared, probe };
   // the shared rule's heading list lacks a bare "404" or "this page does not exist": a small page under one such h1 is
   // a soft 404 too (no vendor marker matched above)
@@ -2108,10 +2114,13 @@ async function main() {
   console.error(`[crawl] technique=${technique} pages=${urls.length}`);
 
   const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', source: found.source, ...(found.sitemaps.length ? { sitemaps: found.sitemaps } : {}), ...(found.linkOnly.length ? { linkOnly: found.linkOnly } : {}), ...(args.spec ? { spec: { knowledge: args.spec.dir, decision: args.spec.decision, offSitemap: args.spec.offSitemap, included: args.spec.include.length } } : {}), max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}), ...(args.discoverySkipped?.length ? { malformed: args.discoverySkipped } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], redirects: [], notFound, pageTimeoutMs: args.pageTimeoutMs } };
-  // the entry's own redirect, judged like any url's landing (entryOutcome): a live landing is a row, a dead one (an HTTP
-  // error, a soft 404, a login wall) a RedirectBroken failure. A queued entry replays the same request and the queue
-  // judges it again; the probe's row stays first (its chain may hold a hop the replay never sees: apex → www, #981)
-  const entryVerdict = entryRedirect ? entryOutcome(entryRedirect, entryLanding, args.notFound) : null;
+  // the entry's own redirect, judged like any url's landing (entryOutcome): a live landing (a login screen included: the
+  // entry's one page) is a row, a dead one (an HTTP error, a bot wall, a soft 404) a RedirectBroken failure. A queued
+  // entry replays the same request and the queue judges it again; the probe's row stays first (its chain may hold a hop
+  // the replay never sees: apex → www, #981). A transient status at the landing (5xx, 429, 408) settles nothing: the
+  // landing stays queued and the worker's own retry decides
+  const entryTransient = Boolean(entryLanding) && transient(entryLanding.status);
+  const entryVerdict = entryRedirect && !entryTransient ? entryOutcome(entryRedirect, entryLanding, args.notFound) : null;
   if (entryVerdict && entryVerdict.redirect) {
     log.crawl.redirects.push(entryVerdict.redirect);
     console.error(`[crawl] REDIR entry  ${entryRedirect.kind}${entryRedirect.status ? ` ${entryRedirect.status}` : ''} ${entryRedirect.url} -> ${entryRedirect.target}${entryRedirect.external ? ' (another origin)' : ''}`);
