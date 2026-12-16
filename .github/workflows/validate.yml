@@ -49,6 +49,14 @@ jobs:
       - name: Workflow examples start instances at /var/workflow/instances
         run: node scripts/check-workflow-endpoints.mjs
 
+      # Workflow launchers listen for JCR observation events. There is no NODE_MODIFIED
+      # constant: 2 is NODE_REMOVED and an edit is PROPERTY_CHANGED (16). A doc that pairs
+      # the wrong constant teaches a launcher that never fires.
+      - name: Launcher event constants match the JCR spec
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: node scripts/check-launcher-events.mjs "origin/$BASE_REF"
+
       # A skill that installs a package of this repository from git pins a commit. Pull
       # requests are squash-merged, so a commit of a branch is never on main: the pin must be
       # the commit of a release on the base branch, and a cache folder named after a commit

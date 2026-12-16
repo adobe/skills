@@ -22,18 +22,14 @@ The `glob` property uses a glob/regex hybrid. AEM's `WorkflowLauncherListener` m
 ### Single Event Types
 
 ```xml
-eventType="{Long}1"   <!-- NODE_ADDED only -->
-eventType="{Long}2"   <!-- NODE_MODIFIED only -->
-eventType="{Long}4"   <!-- NODE_REMOVED only -->
+eventType="{Long}1"    <!-- NODE_ADDED only -->
+eventType="{Long}2"    <!-- NODE_REMOVED only -->
+eventType="{Long}16"   <!-- PROPERTY_CHANGED only (edits) -->
 ```
 
-### Combined Event Types
+### Multiple Event Types
 
-```xml
-eventType="{Long}3"   <!-- ADD + MODIFY (1+2) -->
-eventType="{Long}6"   <!-- MODIFY + REMOVE (2+4) -->
-eventType="{Long}7"   <!-- ADD + MODIFY + REMOVE (1+2+4) -->
-```
+A launcher accepts one event type per configuration. Create separate launcher nodes with `eventType="{Long}1"` (created), `eventType="{Long}16"` (modified), and `eventType="{Long}2"` (removed) as needed.
 
 ---
 
@@ -90,7 +86,7 @@ The payload derivation logic is handled by the launcher engine, which walks up f
 ### Author Only (Most Common for Launchers)
 
 ```xml
-runModes="[author]"
+runModes="author"
 ```
 
 Launchers configured this way will not fire on publish tier, which is typical because content changes originate on Author.
@@ -104,7 +100,7 @@ Launchers configured this way will not fire on publish tier, which is typical be
 ### Publish Only (Rare)
 
 ```xml
-runModes="[publish]"
+runModes="publish"
 ```
 
 ---

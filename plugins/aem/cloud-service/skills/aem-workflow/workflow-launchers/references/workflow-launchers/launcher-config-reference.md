@@ -8,23 +8,13 @@ A launcher node at `/conf/global/settings/workflow/launcher/config/<name>` must 
 
 ### `eventType` (Long, required)
 
-Bit-field combining one or more JCR event types:
+Each launcher configuration selects exactly one triggering event. Use separate launcher nodes when the same workflow must react to multiple event types.
 
-| Value | Constant | Meaning |
+| Value | Launcher event | Use |
 |---|---|---|
-| `1` | `Event.NODE_ADDED` | A node was created |
-| `2` | `Event.NODE_MODIFIED` | Node properties or child nodes changed |
-| `4` | `Event.NODE_REMOVED` | A node was deleted |
-| `8` | `Event.PROPERTY_ADDED` | A property was added |
-| `16` | `Event.PROPERTY_CHANGED` | A property value changed |
-| `32` | `Event.PROPERTY_REMOVED` | A property was removed |
+| `16` | `Event.PROPERTY_CHANGED` | Modified, including property additions and removals |
 
-Combine with addition: `eventType="{Long}3"` listens for NODE_ADDED (1) + NODE_MODIFIED (2).
-
-Most common values:
-- `1` — fire on creation only (upload)
-- `2` — fire on modification only (edit)
-- `3` — fire on both creation and modification
+Do not use JCR's `PROPERTY_ADDED`, `PROPERTY_REMOVED`, `NODE_MOVED`, or `PERSIST` constants, or combine bit values, in a launcher configuration.
 
 ### `glob` (String, required)
 
@@ -98,7 +88,7 @@ Free-text description visible in the Launchers UI.
 
 List of workflow model IDs. If the content's `cq:lastReplicatedBy` or similar metadata indicates one of these models triggered the last change, the launcher will not re-fire.
 
-### `runModes` (String[], optional)
+### `runModes` (String, optional)
 
 Restricts the launcher to specific run modes. Leave empty to apply to all run modes.
 
@@ -112,10 +102,13 @@ Internal — do not set in custom launchers.
 
 ## Complete `.content.xml` Templates
 
+The `<!-- launcher-event: ... -->` markers below are a check of this repository: `scripts/check-launcher-events.mjs` fails CI when a marker disagrees with the template's `eventType`, so keep them in sync when you edit a template. Do not copy the markers into the `.content.xml` of a launcher you write.
+
 ### Template 1: DAM Asset Upload
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -126,30 +119,32 @@ Internal — do not set in custom launchers.
     workflow="/var/workflow/models/dam/update_asset"
     enabled="{Boolean}true"
     description="DAM Update Asset on original rendition upload"
-    runModes="[author]"/>
+    runModes="author"/>
 ```
 
 ### Template 2: Page Content Modification
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
     jcr:primaryType="cq:WorkflowLauncher"
-    eventType="{Long}2"
+    eventType="{Long}16"
     glob="/content/my-site(/.*)?/jcr:content"
     nodetype="cq:PageContent"
     workflow="/var/workflow/models/my-review-workflow"
     enabled="{Boolean}true"
     description="Request review whenever site page content is modified"
-    runModes="[author]"/>
+    runModes="author"/>
 ```
 
 ### Template 3: Disabled Overlay (suppress OOTB launcher)
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"

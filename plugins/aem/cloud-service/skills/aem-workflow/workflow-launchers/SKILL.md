@@ -26,7 +26,7 @@ The listener is managed by `WorkflowLauncherListener` (an OSGi service). It read
 ## Architecture at a Glance
 
 ```
-JCR Event (NODE_ADDED / NODE_MODIFIED / NODE_REMOVED)
+JCR Event
     ↓
 WorkflowLauncherListener (OSGi EventListener)
     ↓ matches: glob, nodetype, event type, conditions
@@ -39,7 +39,7 @@ Workflow Instance created at /var/workflow/instances/
 
 | Property | Type | Description |
 |---|---|---|
-| `eventType` | Long | `1` = NODE_ADDED, `2` = NODE_MODIFIED, `4` = NODE_REMOVED, `8` = PROPERTY_ADDED, `16` = PROPERTY_CHANGED, `32` = PROPERTY_REMOVED |
+| `eventType` | Long | One launcher trigger: `1` = Created, `16` = Modified, `2` = Removed |
 | `glob` | String | Glob pattern matched against the event node path (e.g., `/content/dam(/.*)?`) |
 | `nodetype` | String | JCR node type the event node must be (e.g., `dam:AssetContent`) |
 | `conditions` | String[] | Additional JCR property conditions on the event node |
@@ -47,7 +47,7 @@ Workflow Instance created at /var/workflow/instances/
 | `enabled` | Boolean | Whether the launcher is active |
 | `description` | String | Human-readable description |
 | `excludeList` | String[] | Workflow model IDs to exclude |
-| `runModes` | String[] | Restrict to specific run modes (e.g., `author`) |
+| `runModes` | String | Restrict to specific run modes (e.g., `author`) |
 
 ## Deploying a Custom Launcher on Cloud Service
 
@@ -71,6 +71,7 @@ Filter in `filter.xml`:
 Node structure (`.content.xml`):
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -81,7 +82,7 @@ Node structure (`.content.xml`):
     workflow="/var/workflow/models/dam/update_asset"
     enabled="{Boolean}true"
     description="Start DAM update workflow on new original rendition upload"
-    runModes="[author]"/>
+    runModes="author"/>
 ```
 
 ## Overlaying an OOTB Launcher
@@ -97,16 +98,13 @@ To disable or modify an OOTB launcher (e.g., `dam_update_asset_create`):
 | Launcher | Trigger | Workflow |
 |---|---|---|
 | `dam_update_asset_create` | NODE_ADDED on `dam:AssetContent` under `/content/dam` | DAM Update Asset |
-| `dam_update_asset_modify` | NODE_MODIFIED on asset properties | DAM Update Asset |
-| `dam_xmp_writeback` | NODE_MODIFIED on rendition | DAM Writeback |
+| `dam_update_asset_modify` | PROPERTY_CHANGED on asset properties (`eventType=16`) | DAM Update Asset |
+| `dam_xmp_writeback` | PROPERTY_CHANGED on XMP metadata (`eventType=16`) | DAM Writeback |
 | `update_page_version_*` | Node events on cq:Page jcr:content | Page Version Create |
 
-## Event Type Combinations
+## Multiple Trigger Events
 
-To listen for both ADD and MODIFY, combine event types:
-```xml
-eventType="{Long}3"  <!-- 1 (ADD) + 2 (MODIFY) = 3 -->
-```
+Each launcher configuration accepts one event type. To react to creation and modification, create two launcher nodes: one with `eventType="{Long}1"` and one with `eventType="{Long}16"`. Use `eventType="{Long}2"` for removal.
 
 ## Where-Clause Conditions
 
@@ -122,8 +120,8 @@ Condition format: `property=<name>,value=<value>,type=<JCR_TYPE>` (type is optio
 
 Use `runModes` to restrict:
 ```xml
-runModes="[author]"   <!-- only fires on Author -->
-runModes="[publish]"  <!-- only fires on Publish -->
+runModes="author"   <!-- only fires on Author -->
+runModes="publish"  <!-- only fires on Publish -->
 ```
 
 Omit `runModes` to fire on all run modes.
