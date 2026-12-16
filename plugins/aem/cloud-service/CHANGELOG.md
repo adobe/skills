@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.6](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.5...plugin/aem-cloud-service/v1.6.6) (2026-12-16)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** correct workflow-launcher JCR event constants ([#997](https://github.com/adobe/skills/issues/997)) ([c3d2030](https://github.com/adobe/skills/commit/c3d2030d9b3ccd77d3142e97faffa5d36346d0f8)), closes [#494](https://github.com/adobe/skills/issues/494)
+
 ## [1.6.5](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.4...plugin/aem-cloud-service/v1.6.5) (2026-12-16)
 
 
