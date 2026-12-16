@@ -38,7 +38,10 @@ export function checkMarkdown(text, file) {
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const markdownLine = line.replace(/^(?:\s*> ?)+/, '').trimStart();
+    const blockquote = line.match(/^(?:\s*> ?)+/);
+    const quoteDepth = blockquote ? blockquote[0].split('>').length - 1 : 0;
+    const markdownLine = line.slice(blockquote?.[0].length ?? 0).trimStart();
+    if (fence && quoteDepth < fence.quoteDepth) fence = null;
     if (fence) {
       const closing = markdownLine.match(/^(`+|~+)\s*$/);
       if (closing && closing[1][0] === fence.marker && closing[1].length >= fence.length) {
@@ -48,7 +51,7 @@ export function checkMarkdown(text, file) {
     } else {
       const opening = markdownLine.match(/^(`{3,}|~{3,})/);
       if (opening) {
-        fence = { marker: opening[1][0], length: opening[1].length };
+        fence = { marker: opening[1][0], length: opening[1].length, quoteDepth };
         continue;
       }
     }

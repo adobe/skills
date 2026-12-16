@@ -77,3 +77,18 @@ test('blockquoted comment warnings stay allowed', () => {
   ].join('\n');
   assert.deepEqual(checkMarkdown(text, 'guide.md'), []);
 });
+
+test('a blockquoted fence ends when its enclosing quote ends', () => {
+  const text = [
+    '> ```bash',
+    '> echo sample',
+    '',
+    'Prose warning: do not use /api/workflow/instances.',
+    '```',
+    'curl http://localhost:4502/api/workflow/instances',
+    '```',
+  ].join('\n');
+  const findings = checkMarkdown(text, 'guide.md');
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].line, 6);
+});
