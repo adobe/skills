@@ -1,6 +1,6 @@
 # Recipe — @Inject in Sling Models
 
-> Read this fully before editing. Control plane: [SKILL.md](SKILL.md).
+> Read this fully before editing. Control plane: [guide.md](guide.md).
 
 ## Input contract
 
@@ -17,7 +17,7 @@ Per invocation, a deduplicated list of repo-relative Java paths:
 Sources:
 
 1. **User-named** — the user names the Java file(s) directly.
-2. **Discover** — the file list is the output of the **Discovery** scan in [`SKILL.md`](SKILL.md).
+2. **Discover** — the file list is the output of the **Discovery** scan in [`guide.md`](guide.md).
 
 The decision table and skip-file policy apply identically in both sources.
 

@@ -8,36 +8,26 @@ A launcher node at `/conf/global/settings/workflow/launcher/config/<name>` must 
 
 ### `eventType` (Long, required)
 
-Exactly one of three values — the same ones the **Tools → Workflow → Launchers** wizard writes:
+Each launcher configuration selects exactly one triggering event. Use separate launcher nodes when the same workflow must react to multiple event types.
 
-| Value | Launcher UI label | JCR events that fire it |
+| Value | Launcher event | Use |
 |---|---|---|
-| `1` | Created | `Event.NODE_ADDED` |
-| `16` | Modified | `Event.PROPERTY_ADDED`, `Event.PROPERTY_CHANGED`, `Event.PROPERTY_REMOVED` (the event node is the property's parent) |
-| `2` | Removed | `Event.NODE_REMOVED` |
+| `16` | `Event.PROPERTY_CHANGED` | Modified, including property additions and removals |
 
-The launcher matches the stored value exactly; it is **not** a bit field. `3`, `6`, `7`, `17` and the raw JCR constants `4` and `8` never fire.
-
-To react to both creation and modification, deploy two launchers with the same `glob`, `nodetype` and `workflow` — one with `1`, one with `16`.
+Do not use JCR's `PROPERTY_ADDED`, `PROPERTY_REMOVED`, `NODE_MOVED`, or `PERSIST` constants, or combine bit values, in a launcher configuration.
 
 ### `glob` (String, required)
 
 A glob pattern matched against the **absolute path** of the node resolved for `nodetype`, which is also the workflow payload. See `condition-patterns.md` → Glob-to-Payload Mapping.
 
-The value is compiled as a Java regex:
-- `[^/]+` — one or more characters except `/`
-- `.*` — zero or more characters
-- `(/.*)?` — optional `/` followed by any descendant path
+The value is compiled as a Java regex, not a shell glob.
 
 Examples:
 ```
 /content/dam(/.*)?           → any path under /content/dam
-/content/dam/[^/]+/jcr:content → jcr:content of a direct child
-/content/dam/.*/jcr:content  → jcr:content of a direct or deeper descendant
-/content/my-site/en(/.*)?    → /content/my-site/en and descendants
 ```
 
-### `nodetype` (String, optional)
+### `nodetype` (String, required)
 
 JCR node type of the node resolved by the launcher. The glob and workflow payload use this resolved node; it can be an ancestor of the original event node.
 
@@ -48,15 +38,9 @@ Common node types:
 - `cq:PageContent` — a page's jcr:content
 - `nt:unstructured` — generic node (broad match)
 
-Leave empty to match any node type.
-
 ### `conditions` (String[], optional)
 
-Array of conditions that must all be true on the resolved node. Format per entry:
-
-```
-cq:type==publicationevent
-```
+Array of conditions that must all be true on the resolved node.
 
 Use `<property-name>==<regex>` or `<property-name>!=<regex>`. Use `||` for alternatives in one entry.
 
@@ -90,7 +74,7 @@ Free-text description visible in the Launchers UI.
 
 List of workflow model IDs. If the content's `cq:lastReplicatedBy` or similar metadata indicates one of these models triggered the last change, the launcher will not re-fire.
 
-### `runModes` (String[], optional)
+### `runModes` (String, optional)
 
 Restricts the launcher to specific run modes. Leave empty to apply to all run modes.
 
@@ -104,10 +88,13 @@ Internal — do not set in custom launchers.
 
 ## Complete `.content.xml` Templates
 
+The `<!-- launcher-event: ... -->` markers below are a check of this repository: `scripts/check-launcher-events.mjs` fails CI when a marker disagrees with the template's `eventType`, so keep them in sync when you edit a template. Do not copy the markers into the `.content.xml` of a launcher you write.
+
 ### Template 1: DAM Asset Upload
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -125,6 +112,7 @@ Internal — do not set in custom launchers.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -142,6 +130,7 @@ Internal — do not set in custom launchers.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"

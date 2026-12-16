@@ -27,7 +27,8 @@
  *   node stardust/scripts/replica/reference-url.mjs <slug> <live-url> [--state stardust/state.json]
  *        [--register stardust/replica/inconsistency-register.md] [--crawl-log stardust/current/_crawl-log.json]
  * One line on stdout:
- *   reference: the inventory URL <url>[ (via …)]               exit 0
+ *   reference: the inventory URL <url>[ (via …)][; lands on <finalUrl>]   exit 0
+ *     (lands on: the page record followed a redirect from <live-url>. gate.sh passes <finalUrl> as --expect-url)
  *   reference: unchecked: <why>                                exit 0 (no state.json, no row or no URL for the slug)
  *   reference: SUBSTITUTED: <alt> stands in for <url> (…), accepted by R-<nn> in the inconsistency register; …   exit 0
  *   reference: REFUSED for <slug>: …                           exit 7
@@ -37,6 +38,14 @@
 /* eslint-disable no-restricted-syntax, max-len, no-continue */
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+// The same-page rule (urlParts, renderingChanges, TRACKING) lives in the master skill's lib/same-page.mjs, behind
+// contracts.mjs: the plugin tree or the Setup step 7 copy. live-session.mjs gotoLive applies the same rule.
+const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+if (!CONTRACTS) { console.error('reference-url: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
+const { TRACKING, urlParts, renderingChanges } = await import(CONTRACTS.href);
+export { TRACKING, urlParts, renderingChanges };
 
 export const HELP = `reference-url: is the gate's reference the page as the inventory lists it?
 
@@ -48,40 +57,17 @@ with state.json pages[].url for <slug>. Same page: www., scheme, trailing slash,
 parameters (utm_*, gclid, fbclid), the redirect the record followed (url to finalUrl) and the crawl's origin redirect. Anything else (a query such as
 page-mode=static, another path, another host) is another rendering: REFUSED, exit 7, unless an inconsistency-register
 entry has a "- **Reference substitution:**" field naming both URLs: SUBSTITUTED, exit 0, and the line says a pass is
-against that rendering. One line on stdout; exit 0 same / unchecked / substituted, 7 refused, 1 a state.json that
+against that rendering. When the record followed a redirect from <live-url>, the same-page line ends
+"; lands on <finalUrl>": the URL the live instruments expect (--expect-url). One line on stdout; exit 0 same / unchecked / substituted, 7 refused, 1 a state.json that
 cannot be read (no answer, on stderr), 125 usage.
 source-fidelity-gate.md § Hardening rule 13.`;
 
 export const REFUSED_EXIT = 7;
 export const PATHS = { state: 'stardust/state.json', register: 'stardust/replica/inconsistency-register.md', crawlLog: 'stardust/current/_crawl-log.json', records: 'stardust/current/pages' };
-// migrate.mjs stripTracking's set: a tracking parameter does not change what the page renders.
-export const TRACKING = /^(utm_.*|gclid|fbclid)$/i;
 export const ADVICE = 'A static, print, AMP or no-JS mode is another rendering, not the page visitors see. Gate against the inventory URL; when stitched capture cannot measure it, record the pixel probe as gate-blocked, rely on content-diff and visual-diff against that URL and tell the user (source-fidelity-gate.md § Hardening rule 13). To accept the substitution, name both URLs in a "- **Reference substitution:**" field of an entry in stardust/replica/inconsistency-register.md';
 
 // ── pure ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** urlParts(href) → { host, path, query: Map<name, value[,value]> } with the inventory's own folds, or null. */
-export function urlParts(href) {
-  let u; try { u = new URL(String(href)); } catch { return null; }
-  if (!/^https?:$/.test(u.protocol)) return null;
-  const query = new Map();
-  for (const [k, v] of [...u.searchParams].filter(([name]) => !TRACKING.test(name)).sort(([a, x], [b, y]) => (a === b ? (x < y ? -1 : x > y ? 1 : 0) : a < b ? -1 : 1))) query.set(k, query.has(k) ? `${query.get(k)},${v}` : v);
-  return { host: u.host.toLowerCase().replace(/^www\./, ''), path: u.pathname.replace(/\/+$/, '') || '/', query };
-}
 const sameQuery = (a, b) => a.query.size === b.query.size && [...a.query].every(([k, v]) => b.query.get(k) === v);
-/** renderingChanges(inventoryUrl, url) → what differs, in words ([] = the same page). */
-export function renderingChanges(inventoryUrl, url) {
-  const a = urlParts(inventoryUrl); const b = urlParts(url);
-  if (!a || !b) return [`not an http(s) URL: ${!a ? inventoryUrl : url}`];
-  const out = [];
-  if (a.host !== b.host) out.push(`host ${b.host} instead of ${a.host}`);
-  if (a.path !== b.path) out.push(`path ${b.path} instead of ${a.path}`);
-  for (const [k, v] of b.query) {
-    if (!a.query.has(k)) out.push(`query ${k}${v ? `=${v}` : ''} added`);
-    else if (a.query.get(k) !== v) out.push(`query ${k}=${v} instead of ${k}=${a.query.get(k)}`);
-  }
-  for (const k of a.query.keys()) if (!b.query.has(k)) out.push(`query ${k} removed`);
-  return out;
-}
 /**
  * sameAsInventory(inventoryUrl, url, { record, crawlLog }) → { same, changes, via }: `url` is the inventory's page:
  * directly, through the redirect the page record followed (record.url to record.finalUrl, one of them the inventory
@@ -99,6 +85,14 @@ export function sameAsInventory(inventoryUrl, url, { record = null, crawlLog = n
   const a = urlParts(inventoryUrl); const b = urlParts(url); const from = r && urlParts(r.from); const to = r && urlParts(r.to);
   if (a && b && from && to && a.host === from.host && b.host === to.host && sameQuery(a, b) && (a.path === b.path || a.path === '/')) return { same: true, changes: [], via: 'the origin redirect the crawl adopted' };
   return { same: false, changes, via: null };
+}
+/**
+ * landingOf(url, record) → record.finalUrl when the page record followed a redirect from `url` (record.url is the same
+ * page as `url`, record.finalUrl is another one): where a live navigation of `url` is expected to land. Else null.
+ */
+export function landingOf(url, record) {
+  if (!url || !record || typeof record.url !== 'string' || typeof record.finalUrl !== 'string') return null;
+  return !renderingChanges(record.url, url).length && renderingChanges(record.url, record.finalUrl).length ? record.finalUrl : null;
 }
 const urlsIn = (s) => (String(s).match(/https?:\/\/[^\s`<>()[\]"']+/g) || []).map((u) => u.replace(/[.,;:!?]+$/, ''));
 /**
@@ -133,10 +127,10 @@ export function alternateFor(inventoryUrl, entries = []) {
 }
 /**
  * checkReference({ slug, inventoryUrl, url, record, recordFile, crawlLog, register }) → { verdict, line, substitution?,
- * refusals? }. verdict: 'unchecked' (no inventory URL) | 'same' | 'substituted' (every difference recorded in the
+ * refusals?, expectUrl? }. verdict: 'unchecked' (no inventory URL) | 'same' | 'substituted' (every difference recorded in the
  * register) | 'refused'. `url` = the URL the gate loads (null: only the record is checked); `register` = the parsed
  * entries (registerSubstitutions). substitution = { url, inventoryUrl, entry, title, changes } for the gate's URL, else
- * the record's.
+ * the record's. expectUrl (same only) = landingOf: the gate passes it to the live instruments as --expect-url.
  */
 export function checkReference({ slug, inventoryUrl = null, url = null, record = null, recordFile = null, crawlLog = null, register = [] }) {
   if (!inventoryUrl) return { verdict: 'unchecked', line: `reference: unchecked: no inventory URL for ${slug} in state.json` };
@@ -157,7 +151,8 @@ export function checkReference({ slug, inventoryUrl = null, url = null, record =
     const recordNote = substitution.record && main.what === 'url' ? `; the page record was captured from ${substitution.record}` : '';
     return { verdict: 'substituted', substitution, line: `reference: SUBSTITUTED: ${main.url} stands in for ${inventoryUrl} (${main.changes.join(', ')})${recordNote}, accepted by ${main.entry.id} in the inconsistency register. A pass is a pass against that rendering, not the page visitors see: the run report says so` };
   }
-  return { verdict: 'same', line: `reference: the inventory URL ${inventoryUrl}${vias.length ? ` (via ${[...new Set(vias)].join(', ')})` : ''}` };
+  const landing = landingOf(url || inventoryUrl, record);
+  return { verdict: 'same', expectUrl: landing, line: `reference: the inventory URL ${inventoryUrl}${vias.length ? ` (via ${[...new Set(vias)].join(', ')})` : ''}${landing ? `; lands on ${landing}` : ''}` };
 }
 /** The SUBSTITUTED line → { url, inventoryUrl, entry } (gate-evidence reads it from a gate.sh log), or null. */
 export function parseSubstituted(text) {

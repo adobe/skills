@@ -15,6 +15,7 @@ export const LIBRARIES = {
   'diff/scripts/content-inventory.mjs': 'library: the diff skill\'s copy of the inventory classifier, imported by content-diff; no CLI',
   'diff/scripts/image-signature.mjs': 'library: icon pixel signatures, imported by content-diff and chrome-parity; no CLI',
   'diff/scripts/diff-profiles.mjs': 'library: the diff skill\'s copy of the stack profiles, imported by content-diff and visual-diff; no CLI',
+  'diff/scripts/live-snapshot-capture.mjs': 'library: takes the live snapshot on a loaded page, imported by stitch-shot --snapshot; no CLI',
   'diff/scripts/measure-live.mjs': 'library: settle + rect/type measurement shared by clip-probe, content-presence, unit-geometry; no CLI',
   'dynamics/scripts/lib.mjs': 'library: shared arg/io/playwright helpers for the dynamics instruments; no CLI',
   'dynamics/scripts/martech.mjs': 'library: martech contract + hand-off for dynamics-plan --martech; no CLI',

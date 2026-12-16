@@ -1,3 +1,17 @@
+## [1.5.1](https://github.com/adobe/skills/compare/diff-v1.5.0...diff-v1.5.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate stops when the source page moved or is gone ([#879](https://github.com/adobe/skills/issues/879)) ([e777738](https://github.com/adobe/skills/commit/e777738cbbea9564287dc43567e3c018fe4ac514)), closes [#873](https://github.com/adobe/skills/issues/873)
+
+# [1.5.0](https://github.com/adobe/skills/compare/diff-v1.4.0...diff-v1.5.0) (2026-12-13)
+
+
+### Features
+
+* **stardust:** the replica gate loads the live page once, at the freeze, and every probe reads that load ([#957](https://github.com/adobe/skills/issues/957)) ([b4c0484](https://github.com/adobe/skills/commit/b4c0484e9b0bdcea43eb396d0ba1cc3f08a2e1ed))
+
 # [1.4.0](https://github.com/adobe/skills/compare/diff-v1.3.1...diff-v1.4.0) (2026-11-30)
 
 

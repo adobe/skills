@@ -8,7 +8,8 @@
  * Reads config: origin, scopePath, sitemaps? (default: robots.txt Sitemap lines, else /sitemap.xml), maxPages?.
  * Stops when the origin redirects elsewhere (set `origin` to the final one). Without sitemap URLs in scope, crawls
  * same-origin links from the scope root (breadth first, up to the cap). Above --max / maxPages, keeps an even
- * sample per first path segment (every section at least one URL).
+ * sample per first path segment (every section at least one URL). A URL whose path is itself a URL is no page: left out,
+ * named on stderr.
  * Writes <work>/inventory/urls.txt (the URLs every later stage reads, sorted), urls-all.txt (when sampled),
  * summary.json ({ total, kept, source: sitemap|crawl, sampled }), sitemaps.json (every sitemap: url count, path
  * roots, hreflang count, lastmod years), robots.txt. Exit 0; 1 on a redirected origin; 2 on usage; 3 when the origin
@@ -16,9 +17,10 @@
  * live-session.mjs): ask the user, then re-run with --headed (live-session's stealth real-Chrome tier) or --archive
  * <date> (Internet Archive captures since <date>), the same choice S2 then makes.
  */
-import { arg, flag, helpAndExit, loadBrowser, loadConfig, log, writeJSON, writeText, pool } from './lib.mjs';
+import { arg, flag, helpAndExit, loadBrowser, loadConfig, log, pathIsUrl, writeJSON, writeText, pool } from './lib.mjs';
 
 helpAndExit(import.meta.url);
+if (typeof pathIsUrl !== 'function') { console.error('spec-inventory: contracts.mjs has no pathIsUrl: the master skill\'s scripts dir is older than this script. Copy the master skill\'s scripts dir to stardust/scripts/stardust/ again (skills/stardust/SKILL.md § Setup).'); process.exit(2); }
 
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36 stardust-spec/1.0';
 
@@ -69,6 +71,12 @@ export function sampleBySection(urls, max, scopePath) {
 }
 
 const inScopeOf = (cfg) => (l) => { try { const x = new URL(l); return `${x.origin}` === cfg.origin && (x.pathname === cfg.scopePath || x.pathname.startsWith(`${cfg.scopePath.replace(/\/$/, '')}/`) || x.pathname.startsWith(cfg.scopePath)); } catch { return false; } };
+/** The sitemap URLs of the scope that are pages, and the in-scope ones dropped because their path is itself a URL
+ *  (a sitemap held `https://<host>/https%3A//<host>/<path>`: the source redirects it, EDS cannot serve it). Pure. */
+export function pagesInScope(locs, cfg) {
+  const inScope = locs.filter(inScopeOf(cfg));
+  return { pages: inScope.filter((l) => !pathIsUrl(l)), dropped: inScope.filter(pathIsUrl) };
+}
 
 /** Links that are files, not pages: the crawl reads every href, so <link> icons, fonts and manifests reach it too. */
 export const NOT_PAGE = /\.(pdf|jpe?g|png|gif|svg|webp|avif|ico|zip|docx?|xlsx?|pptx?|mp4|webm|mov|mp3|css|js|xml|json|txt|webmanifest|woff2?|ttf|otf|eot)(\?|$)/i;
@@ -79,7 +87,7 @@ async function crawl(cfg, max) {
   const skip = NOT_PAGE;
   while (frontier.length && seen.size < max * 2) {
     const pages = await pool(frontier.slice(0, 200), 4, get); const next = [];
-    pages.forEach((html, i) => { for (const m of (html || '').matchAll(/href="([^"#]+)"/g)) { let u; try { u = new URL(m[1].replace(/&amp;/g, '&'), frontier[i]); } catch { continue; } u.hash = ''; u.search = ''; const h = u.href; if (ok(h) && !skip.test(h) && !seen.has(h)) { seen.add(h); next.push(h); } } });
+    pages.forEach((html, i) => { for (const m of (html || '').matchAll(/href="([^"#]+)"/g)) { let u; try { u = new URL(m[1].replace(/&amp;/g, '&'), frontier[i]); } catch { continue; } u.hash = ''; u.search = ''; const h = u.href; if (ok(h) && !skip.test(h) && !pathIsUrl(h) && !seen.has(h)) { seen.add(h); next.push(h); } } });
     frontier = next;
   }
   return [...seen];
@@ -106,13 +114,15 @@ async function main() {
       else docs[u] = s;
     });
   }
-  const inScope = new Set(); const summary = {}; const ok = inScopeOf(cfg);
+  const inScope = new Set(); const summary = {}; const dropped = new Set();
   for (const [u, s] of Object.entries(docs)) {
     const roots2 = {}; s.locs.forEach((l) => { const r = rootOf(l); roots2[r] = (roots2[r] || 0) + 1; });
     const years = {}; s.lastmod.forEach((y) => { years[y] = (years[y] || 0) + 1; });
     summary[u] = { urls: s.locs.length, roots: roots2, hreflang: s.hreflang, lastmodYears: years };
-    s.locs.filter(ok).forEach((l) => inScope.add(l));
+    const scoped = pagesInScope(s.locs, cfg);
+    scoped.pages.forEach((l) => inScope.add(l)); scoped.dropped.forEach((l) => dropped.add(l));
   }
+  if (dropped.size) log(`left out ${dropped.size} sitemap URL(s) whose path is a URL (no page can be delivered there): ${[...dropped].join(', ')}`);
   let all = [...inScope].sort(); let source = 'sitemap';
   if (!all.length) { source = 'crawl'; all = (await crawl(cfg, max === Infinity ? 5000 : max)).sort(); }
   if (MODE.ctx) await MODE.ctx.browser().close();

@@ -144,9 +144,9 @@ node $C --url $O --max 0 --first-run-order --skip-failed $S --select-only > $X/c
   && $R select --candidates $X/candidates.txt --max <n> --out $X/urls.txt $T   # --extend-next
 ```
 
-A request a resumed pass can never meet (exit 2 on a named URL) closes the pass: `extract end`, then `$P close
---detail "rejected: <the message>; 0 pages delivered"`; the owner's corrected request opens the next pass. The
-crawler's history (`_crawl-log.json` `runs[]`, `../../extract/reference/ia-extraction.md` § `_crawl-log.json` shape)
+A request a resumed pass can never meet (exit 2 on a named URL, or the crawl's exit 3, `NoLivePages`) closes the
+pass: `extract end`, then `$P close --detail "rejected: <the message>; 0 pages delivered"`; the owner's corrected
+request opens the next pass. The crawler's history (`_crawl-log.json` `runs[]`, `../../extract/reference/ia-extraction.md` § `_crawl-log.json` shape)
 gives the order and the failures: `--first-run-order` takes the first run's order (link-first only on a recorded
 user-named cap), `--skip-failed` leaves out every page a run failed on (a page the owner names is tried); `--max 0`
 lists every candidate, so delivered destinations never take one of the `n` slots. An empty `urls.txt` ends the pass:

@@ -63,13 +63,11 @@ On a geo-redirecting site add `--locale <tag>` to all three (a live side that
 redirects to a different locale per run is a nondeterministic source); on a
 bot-managed site that exits 3, escalate with `--headed` (§ Hardening rule 1).
 
-The live capture is taken ONCE per breakpoint per full gate run and reused
-across iterations — re-take it only if it is genuinely stale (site changed,
-capture hardening changed). This is a bot-block control, not just a cost
-note: content-diff + visual-diff each navigate the live URL per run, so a
-full 3-iter, 2-breakpoint gate is already ≈12–18 live hits, and hard-CDN
-sites (recorded: an Akamai-defended luggage retailer) escalate to an IP block after a handful.
-The prototype capture is re-taken every iteration.
+Through `gate.sh` the live side is loaded ONCE per page × width — the freeze (§ Hardening rule 15):
+its pixels and every probe's live-side measurement come from that load, and no later round
+navigates the live URL. Run by hand as above, content-diff and visual-diff navigate on every run
+unless given `--live-snapshot $GATE/live-snapshot.json`; hard-CDN sites escalate to an IP
+block after a handful of hits (§ Hit minimization). The prototype capture is re-taken every iteration.
 
 ## Pass bar (all five per breakpoint, plus the content-cap row)
 
@@ -124,10 +122,11 @@ The prototype capture is re-taken every iteration.
    four numbers, none of them a new live hit:
    - `NAV_H` — the live header's bottom edge, `rect.y + rect.h` (y is 0 unless
      a strip sits above the header): `data.header.rect` in
-     `$GATE/chrome-live.json`, the live cache `gate.sh --full` and
-     `chrome-parity.mjs --live-cache` write (`json-query.mjs
-     $GATE/chrome-live.json --path data.header.rect`); no cache yet →
-     `measure.mjs "$LIVE" --selectors header --width $W` (one live hit).
+     the frozen load's chrome-parity measurement (`json-query.mjs
+     $GATE/live-snapshot.json --path probes.chromeParity.0.data.header.rect`;
+     a project gated before snapshots: `$GATE/chrome-live.json`, path
+     `data.header.rect`); neither yet → `measure.mjs "$LIVE" --selectors
+     header --width $W` (one live hit).
    - `FOOTER_H` — the `h` on the `y … h … footer` line `anchor.mjs` prints per
      side (`--json` field `footer: [y, h]`; live side cached in
      `$GATE/anchor-live.json` under `data.footer`). That line's `y` IS
@@ -150,11 +149,12 @@ The prototype capture is re-taken every iteration.
    icon). Header and footer resolve by landmark (printed per side; unresolved
    = exit 4, no verdict); `advisory` lines never fail. Fix every delta, re-run until it is quiet (exit 0), THEN
    crop-compare — a pixel loop on chrome with parity deltas outstanding is
-   wasted iterations. Each run is one live navigation (budget it like any
-   live probe); `--json` records both sides as the round's evidence.
+   wasted iterations. With `--live-snapshot $GATE/live-snapshot.json` the
+   live side is the frozen load (no navigation); without it each run is one
+   live hit. `--json` records both sides as the round's evidence.
 
    ```bash
-   node stardust/scripts/replica/chrome-parity.mjs "$LIVE" "$PROTO" --width $W   # + --region strip=<sel>|<sel>
+   node stardust/scripts/replica/chrome-parity.mjs "$LIVE" "$PROTO" --width $W --live-snapshot $GATE/live-snapshot.json   # + --region strip=<sel>|<sel>
    ```
 
    **Glyph-dense chrome has a pixel noise floor — the ONE justified way past
@@ -427,30 +427,30 @@ published): the first and two fix rounds. A round is a `gate.sh` or
   state, and exclude those from the cap, with the instrument fix named in
   the ledger. This legitimizes the exclusion without weakening the cap — an
   unnamed "the instrument felt wrong" is still a spent iteration.
-- **Hit minimization: ONE live navigation per instrument per breakpoint per
-  full gate run.** The live stitch PNG is captured once and reused across
-  iterations; only the prototype side re-captures. The two other live-side
-  instruments cache the same way: `chrome-parity.mjs --live-cache
-  <gates-dir>/chrome-live.json` and `anchor.mjs --cache
-  <gates-dir>/anchor-live.json` (live URL only) write the live measurement
-  on the first run and reuse it while URL, width and selectors match —
-  delete the file to re-probe. On hard-CDN sites
+- **Hit minimization: the live side is loaded once per page × width — the
+  freeze — and no round after it navigates the live URL** (§ Hardening rule
+  15: the pixels and every probe read that load). Instruments
+  outside the gate cache their own: `anchor.mjs --cache
+  <gates-dir>/anchor-live.json`; chrome-parity run by hand takes
+  `--live-snapshot`. Interactive probes (`chrome-explore.mjs`,
+  `motion-observe.mjs`) stay live: they act on the page. On hard-CDN sites
   (Akamai-class), take the live captures with `--headed` and treat further
   live hits as spent budget — the recorded failure mode (luggage retailer) was an
   IP-level block escalating within ~3–4 automated requests, after which
   iteration 2's numbers measure the block, not the site. A challenged
-  headless run costs exactly **1** hit: `gotoLive` throws
-  `BotChallengeError` on the first challenge-classified response (the
-  wait+reload solve window runs only under `--headed`, where clearance can
-  actually land) — so the block budget is still intact when you escalate.
+  headless run costs **1** hit (the solve window runs only under
+  `--headed`), so the block budget is still intact when you escalate.
 - **Origin reference (the default): every round gates against ONE frozen
   origin.** `gate.sh` freezes it on the page's first round
   (`reference.mjs freeze`: session primed, the page measured against itself,
   its self-varying rows masked) and never re-captures it; a page that is not
-  one page across captures ends the round with exit 5, no verdict. It holds
-  the pixel-compare's origin still and nothing else — a `--full` round's diff
-  probes still read the live page. The two `--help` texts own the opt-out,
-  the records and the exit codes.
+  one page across captures ends the round with exit 5, no verdict. The same
+  freeze writes the probes' live side (`live-snapshot.json`, rule 15), so
+  every round, pixels and probes, measures one load. A `--full` round with a
+  stale snapshot freezes again first; `GATE_DRIFT_CHECK=confirm` adds one
+  live check to the confirmation round (the served text against the frozen
+  one; changed → frozen again). The two `--help` texts own the opt-out, the
+  records and the exit codes.
 - **Instrument deadlines are the gate's, not yours.** `gate.sh` runs each
   capture under `run-capped.mjs` (stitch 300 s, compare 120 s —
   `GATE_STITCH_TIMEOUT` / `GATE_COMPARE_TIMEOUT`) and reaps this user's
@@ -608,25 +608,25 @@ rather than erroring.
     `recreation-procedure.md` § Fixed and sticky chrome.
 12. **A challenge/blocked response FAILS LOUD — it is never measured.** Every
     live instrument detects bot-management interstitials on every
-    navigation (crawl.mjs semantics: `cf-mitigated: challenge`, or
-    403/429/503 with a Cloudflare/Akamai/F5/Imperva/CloudFront-AWS WAF edge signature) and
-    exits **3** with a `BotChallengeError` naming the URL and the marker.
-    Recorded (luggage retailer): Akamai served "Access Denied" to the headless
-    instruments — which, without this rule, would have silently measured
-    the block page as the source and diffed it cleanly, wrongly. A **2xx
-    denial page** — a vendor wall answering 200 with its denial text, so no
-    header classifies it — fails the same way: after the settle `gotoLive`
-    reads the page (`pageDenial` owns what counts) and throws the
-    same error (marker `HTTP <status> denial page — …`, "origin blocked");
-    stitch-shot reads once more after its dismissal sweeps and leaves no PNG
-    and no `capture.json`. The escalation ladder: default (real Chrome, its own
-    identity + standard headers, paced) → `--headed` (the same browser plus the
-    challenge-solve window and existing launch flags, window-free; `STARDUST_STEALTH=0` disables
-    automation-signal handling, while `STARDUST_HEADED_WINDOW=1` opens a window) → if STILL
+    navigation (live-session.mjs `challengeMarker`, crawl.mjs semantics) and
+    exits **3** with a `BotChallengeError` naming the URL and the marker. A **2xx
+    denial page** (a vendor wall answering 200, so no header classifies it)
+    fails the same way: `gotoLive` reads the page after the settle
+    (`pageDenial` owns what counts), and stitch-shot reads it again after its
+    dismissal sweeps. The escalation ladder: default (real Chrome, its own
+    identity + standard headers, paced) → `--headed` (live-session.mjs header) → if STILL
     blocked, the site needs crawl.mjs-class capture and **the gate must
-    not silently degrade** — record the breakpoint as gate-blocked in the
-    ledger and surface it to the user; a gate that can't read the live
+    not silently degrade**: record the breakpoint as gate-blocked in the
+    ledger and surface it to the user. A gate that can't read the live
     source has no pass to report.
+    A source that is **no longer the page** exits **8**. The
+    live side lands on another page than expected (an HTTP, meta or script
+    redirect: `gotoLive` `expectUrl`, the record's `finalUrl` via `--expect-url`),
+    or answers 404 / 410. The instrument prints `SOURCE CHANGED: <url> now <final URL | HTTP n>`.
+    gate.sh and gate-all report it with no verdict. They read the expected URL
+    from the page record. A page that moved: re-extract it (extract `--refresh
+    <slug>`) or fix the inventory. A page that is gone: take it out of the
+    inventory. Only a single instrument takes `--expect-url`.
 13. **Inner-scroller, scroll-jacked and virtual-scroll pages fail loud, and
     no other rendering stands in for them.** When `html`/`body` are
     `overflow:hidden` and an inner container scrolls, `window.scrollTo` is a
@@ -672,6 +672,27 @@ rather than erroring.
     capture defect: fix the instrument, and the poisoned runs don't consume
     the iteration cap per § Iteration discipline); if it fails there too,
     fallback type is the truthful capture (**capture-state** — log it).
+
+15. **One load is the live side — pixels and probes alike.** Recorded on a
+    1,457-page site: one load in the brand fonts and the next in fallback
+    type; a header 82 px in one load and 155 px in the next. The
+    freeze's kept capture that becomes `baseline.png` also writes
+    `live-snapshot.json` from the same settled page (`stitch-shot.mjs
+    --snapshot`; `../../diff/scripts/live-snapshot.mjs --help` lists what it
+    holds): the DOM, every element's rect, role and type, and each probe's
+    own live-side measurement taken with its own in-page function.
+    content-diff, visual-diff, content-presence, unit-geometry and
+    chrome-parity read it with `--live-snapshot`; content-presence and
+    unit-geometry re-scope offline (another `--main`, `--variable`, a unit
+    family declared later), resolving the selector on the frozen DOM in a
+    local page with JavaScript off and every request aborted. The snapshot is
+    the held, frozen-pixels state: a probe run by hand without it (an
+    unheld load) can catch a carousel on another slide. Stale (`live-snapshot.mjs check`): missing, not the
+    baseline's load (the `snapshot` stamp in baseline.json), older than
+    `GATE_SNAPSHOT_MAX_AGE` hours, other capture settings, or not covering the
+    round's `--main` / chrome regions → the reference is frozen again. A
+    re-freeze keeps the union of what earlier freezes covered. `GATE_SNAPSHOT=0`
+    is the opt-out (the probes navigate, as before).
 
 ### Script adaptations (built-in flags first — but fail-loud outranks script immutability)
 
@@ -811,8 +832,11 @@ Element presence and legibility are checkable — so `gate-all.mjs` checks them.
 
 `node stardust/scripts/replica/gate-all.mjs` (project root; through `run-bg.mjs`) runs, for
 every `deployed` page in `stardust/state.json`, the stitched captures and pixel-compare of the
-archetype gate PLUS two DOM probes that load both pages in the same window-free real-Chrome tier
-and settle them the same way (`measure-live.mjs`), and writes
+archetype gate PLUS two DOM probes. Their origin side is the page's frozen reference's live
+snapshot (§ Hardening rule 15: no probe navigates the origin; a page's probes start when its
+freeze is done, and a reference without a fresh snapshot is frozen again first); an origin with
+no frozen reference (`--live-origin`, a crawl shot) is loaded by the probe in the same
+window-free real-Chrome tier as the served page, settled the same way (`measure-live.mjs`). It writes
 `stardust/replica/gates/all-<width>/<slug>/{origin,eds,diff}.png + pixel.json + content.json +
 clip.json [+ units.json]` and `summary.{json,md}` (a passed page keeps no PNG, #156). **Verdict, per page — all four:**
 

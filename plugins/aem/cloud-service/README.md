@@ -13,6 +13,12 @@ Skills for developing, assessing, migrating, and operating AEM as a Cloud Servic
 /plugin install aem-cloud-service@adobe-skills
 ```
 
+Copilot CLI exposes skills under their bare name, so same-named skills from two installed
+plugins are ambiguous there: `aem-cloud-service` and `aem-6-5-lts` share skill names —
+install only the plugin that matches your runtime. See the
+[root README](https://github.com/adobe/skills/blob/main/README.md) for the tested
+installation paths per client and version.
+
 ---
 
 ## Skills
@@ -59,6 +65,22 @@ Granite Workflow Engine lifecycle: design, develop, deploy, debug.
 |-------|-------------|--------|
 | [code-assessment](skills/code-assessment/SKILL.md) | Detect and fix AEM CS code-quality issues locally — Sling Model patterns (`@Inject` to injector-specific), deprecated APIs, scheduler, replication, resource listeners, unbounded queries, outbound call timeouts, event migration, asset manager API, outdated Maven dependencies. Verifies with `mvn compile`. | `Scan this AEM project for code issues` |
 | [migration](skills/migration/SKILL.md) | Migrate legacy AEM (6.x, AMS, on-prem) to AEM CS using BPA CSV/cache or CAM/MCP discovery. Covers scheduler, ResourceChangeListener, replication, EventListener, OSGi EventHandler, DAM AssetManager, HTL lint, Classic UI dialog migration, Custom Design Widgets, static to editable template modernization, DAM asset workflows to processing profiles and post-processing workflows, and OSGi config to Cloud Manager. One pattern per session; delegates refactors to `code-assessment`. Also validates migrated code on a local Cloud SDK via the AEM Quickstart MCP (Branch G, beta), and restructures a legacy project into the Cloud Service package layout (`ui.apps`, `ui.apps.structure`, `ui.config`, `ui.content`, `all`) with Adobe's Repository Modernizer (Branch I, beta). | `Review my code for AEMaaCS migration` |
+
+The Oak query/index tuning guide ships nested under `code-assessment`
+(`skills/code-assessment/tuning-oak-query-indexes/`), reached through that skill, not as an
+independently installed top-level skill.
+
+Already covered, do not rebuild: OSGi config → Cloud Manager variables and secrets
+(migration [Branch A](skills/migration/references/osgi-cfg-json-cloud-manager.md)), Repoinit and
+least-privilege service users
+([code-assessment resource-resolver-logging](skills/code-assessment/references/resource-resolver-logging.md),
+[admin-resource-resolver](skills/code-assessment/admin-resource-resolver/guide.md)), wcm.io
+`AemContext` test patterns ([create-component test-patterns](skills/create-component/references/test-patterns.md)),
+Core Component extension and template modernization
+([create-component](skills/create-component/SKILL.md),
+[migration template modernization](skills/migration/references/template-modernization/)), and Oak
+index definition conversion (migration Branch F, beta — see
+[`migration/references/oak-index.md`](skills/migration/references/oak-index.md)).
 
 ### Content distribution
 

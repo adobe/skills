@@ -62,6 +62,9 @@ curl -u admin:admin -X POST \
   --data-urlencode "payloadType=JCR_PATH" \
   --data-urlencode "payload=/content/test-page"
 
-# Confirm it is running
-curl -u admin:admin "http://localhost:4502/var/workflow/instances.RUNNING.json"
+# Follow the exact instance path from the returned <a id="Location"> link.
+INSTANCE_PATH="/var/workflow/instances/server0/<date>/<workflow-instance>"
+curl -u admin:admin "http://localhost:4502${INSTANCE_PATH}.json"
 ```
+
+Monitor at: **Tools → Workflow → Instances** → filter by model or status.

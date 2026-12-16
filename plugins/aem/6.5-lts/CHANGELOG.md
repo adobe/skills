@@ -1,5 +1,7 @@
 # Changelog
 
+## [1.0.3](https://github.com/adobe/skills/compare/plugin/aem-6-5-lts/v1.0.2...plugin/aem-6-5-lts/v1.0.3) (2026-12-16)
+
 ## [1.0.2](https://github.com/adobe/skills/compare/plugin/aem-6-5-lts/v1.0.1...plugin/aem-6-5-lts/v1.0.2) (2026-12-03)
 
 

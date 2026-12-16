@@ -3,7 +3,7 @@ name: workfront-local-testing
 description: "Use when making Workfront load your locally running App Builder extension, or when a local extension that worked before has stopped appearing. Reach for this whenever the user is: trying to preview their local build inside Workfront before deploying; setting `extensionOverride` in localStorage but Workfront still shows the published version; seeing buttons, widgets, or left-panel items not appear in Workfront even though `aio app dev` is running; hitting a cert warning on localhost that blocks Workfront from loading the extension; seeing a local extension silently break after a Chrome update (Chrome 142+ blocks localhost connections); asking what value to set `extensionOverride` to and exactly where to set it in the browser; asking whether a custom-form widget should appear in the field picker; or wondering if Workfront admin rights are needed to see locally-loaded extension points. Separate from `appbuilder-workfront` (the umbrella) and `appbuilder-project-init` (scaffolding / dev server)."
 license: Apache-2.0
 metadata:
-  version: "1.0.1"
+  version: "1.0.2"
 ---
 
 # Test a local extension inside Workfront
@@ -69,7 +69,7 @@ If you haven't already, open `https://localhost:<port>` directly → *Advanced �
 
 ## 3. Chrome 142+ Local Network Access
 
-Chrome 142+ blocks a public origin from reaching localhost and will **silently** break the override. The fix turns off a Chrome protection for every site, so the user changes it, not you, and sets it back to **Default** when done testing:
+Chrome 142+ blocks a public origin from reaching localhost and will **silently** break the override. Both fixes are the user's, not yours. First, in the Workfront tab's *Site settings*, set **Local network access** (in newer Chrome, **Loopback network**) to **Allow**. Only if the override still doesn't load: the flag turns off the protection for every site, so the user sets it back to **Default** when done testing:
 `chrome://flags/#local-network-access-check` → **Disabled** → Relaunch.
 
 ## 4. Make the app visible
@@ -92,7 +92,7 @@ Everything above (Extension Manager registration, the Enabled toggle, the entire
 ## Not showing up? Checklist
 
 - Is `aio app dev` still running, and is the exact `https://localhost:<port>` in `extensionOverride`?
-- Cert accepted? Chrome LNA flag disabled (Chrome 142+)?
+- Cert accepted? Local network access allowed for the Workfront site, or the Chrome LNA flag disabled (Chrome 142+)?
 - Are you on the **right Workfront domain's** Local Storage?
 - Registered via **Extension Manager (BYO)** instead? It defaults to **Disabled** — toggle it **on** under *Installed Extensions*.
 - Does a layout template that includes your app actually apply to you?

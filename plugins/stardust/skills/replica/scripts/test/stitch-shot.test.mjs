@@ -41,7 +41,7 @@ import { fileURLToPath } from 'node:url';
 import {
   BASELINE_JSON, BASELINE_PNG, BASELINE_SCHEMA, BASELINE_WRITER, FREEZE_CSS, HELP, LIVE_RECORD_WRITER, UsageError,
   applyFreeze, freezeLines, heightCap, heightChangeOf, heightNow, nextChunkStart, planCapture,
-  LayoutOverflowError, checkPageSize, baselineExists, baselineProvenance, baselineStatus, baselineTargets, chunkTarget, compareBaseline, deadFaceKeys, deadFontFaces, exitCodeFor, faceKey,
+  LayoutOverflowError, checkPageSize, baselineExists, baselineProvenance, baselineStatus, baselineTargets, chunkTarget, compareBaseline, deadFaceKeys, deadFontFaces, exitCodeFor, expectUrlFor, faceKey,
   fontCheckLines, fontCheckOutcome, fontFamilies, isBackdrop, layerAction, layerPassScript, liveRecord, overlayExtras, overlaySuspects,
   parseArgs, readBaselineProvenance, recheckDenial, recordCommand, scrollStalled, sidecarOf, stitchRows, writeJsonAtomic,
   HOLD_MIN_DEFAULT, installTimerHold, timerHoldScript, timersLine, timersOutcome,
@@ -206,8 +206,29 @@ await check('exitCodeFor: a BotChallengeError is 3 (blocked — escalate --heade
   assert.equal(exitCodeFor(session.botChallengeError('https://x.test/', 'HTTP 200 denial page — "System Down"', { denial: true })), 3);
   assert.equal(exitCodeFor(session.botChallengeError('https://x.test/', 'cf-mitigated: challenge')), 3);
   assert.equal(exitCodeFor(Object.assign(new Error('x'), { name: 'LiveHTTPError' })), 1);
+  assert.equal(exitCodeFor(Object.assign(new Error('x'), { name: 'LiveHTTPError', status: 500 })), 1, 'a server error is no source change');
   assert.equal(exitCodeFor(new Error('scroll stall at chunk target 900px')), 1);
   assert.equal(exitCodeFor(null), 1);
+});
+await check('exitCodeFor: the source changed is 8 — a LiveRedirectError, or a LiveHTTPError 404 / 410 on the live side; expectUrlFor: --expect-url, else the live URL, never localhost', () => {
+  assert.equal(exitCodeFor(Object.assign(new Error('x'), { name: 'LiveRedirectError' })), 8);
+  const http = (status, expected = 'https://example.com/a') => Object.assign(new Error('x'), { name: 'LiveHTTPError', status, expected });
+  assert.equal(exitCodeFor(http(404)), 8);
+  assert.equal(exitCodeFor(http(410)), 8);
+  assert.equal(exitCodeFor(http(403)), 1);
+  assert.equal(exitCodeFor(http(404, null)), 1, 'a localhost build side (no expected URL) keeps exit 1');
+  const { opts } = parseArgs(['node', 'stitch-shot.mjs', 'https://example.com/old-about', 'live.png', '--expect-url', 'https://example.com/about']);
+  assert.equal(expectUrlFor('https://example.com/old-about', opts), 'https://example.com/about');
+  assert.equal(expectUrlFor('https://example.com/a', parseArgs(['node', 's', 'https://example.com/a', 'o.png']).opts), 'https://example.com/a');
+  assert.equal(expectUrlFor('http://localhost:8791/a-proposed.html', parseArgs(['node', 's', 'http://localhost:8791/a-proposed.html', 'o.png']).opts), null);
+  assert.throws(() => parseArgs(['node', 's', 'https://example.com/a', 'o.png', '--expect-url']), /--expect-url needs a URL/);
+});
+await check('expectUrlFor: --build (gate.sh and gate-all on the build side) compares no landing: a 404 build is a capture error (exit 1), never SOURCE CHANGED', () => {
+  const build = 'https://main--site--org.aem.page/about';
+  const { opts } = parseArgs(['node', 's', build, 'build.png', '--build']);
+  assert.equal(expectUrlFor(build, opts), null);
+  assert.equal(exitCodeFor(Object.assign(new Error('x'), { name: 'LiveHTTPError', status: 404, expected: expectUrlFor(build, opts) })), 1);
+  assert.throws(() => parseArgs(['node', 's', build, 'build.png', '--build', '--expect-url', build]), /--build/);
 });
 const pageOf = (probe) => ({ evaluate: async () => probe, waitForTimeout: async () => {} });
 await check('recheckDenial (stub pages, the real pageDenial): a vendor signature → BotChallengeError naming HTTP <status>, the signature, "origin blocked", --headed — exit code 3', async () => {
@@ -631,6 +652,25 @@ await check('layerPassScript in a stub page: chunk 1 tags at scroll 0 and shows 
   assert.deepEqual([hd.style.getPropertyValue('opacity'), hd.style.getPropertyPriority('opacity')], ['0.9', 'important']);
   assert.equal(late.props.has('opacity'), false, 'no inline opacity before → none after');
   assert.equal(hd.getAttribute('data-sd-opacity-priority'), null);
+});
+await check('layerPassScript in a stub page: a pinned scroll stage tagged as a sliver at scroll 0 is kept once it is stuck over the whole viewport, and hidden again when a stuck bar is all that is left of it', () => {
+  const { win, mk, run } = stubPage();
+  // a sticky full-viewport canvas wrapper whose own place starts 10 % above the fold (a scrollytelling stage)
+  let stuck = null;
+  const stage = mk('stage', { position: 'sticky', rect: { x: 0, y: 720, w: 1000, h: 800 }, inFlowTop: 720, z: '1' });
+  stage.getBoundingClientRect = () => {
+    const top = (stage.props.get('position') || [])[0] === 'static' || stuck == null ? 720 - win.scrollY : stuck;
+    return { left: 0, top, width: 1000, height: 800, bottom: top + 800 };
+  };
+  const t0 = run(0);
+  assert.deepEqual(t0.map((l) => [l.name, l.kind, l.backdrop]), [['div#stage', 'sticky', false]], 'tagged as a sliver: not a backdrop at scroll 0');
+  win.scrollY = 2400; stuck = 0; // pinned: stuck at the top, filling the viewport, far from its own place
+  run(3);
+  assert.equal(stage.getAttribute('data-sd-opacity'), null, 'the stuck stage covers the viewport: kept, not hidden as chrome');
+  stuck = -760; // the pin is releasing: stuck but pushed up, 40 px left on screen
+  run(4);
+  assert.equal(stage.style.getPropertyValue('opacity'), '0', 'a stuck sliver is hidden as before');
+  assert.equal(stage.getAttribute('data-sd-layer'), '', 'the tag is not rewritten: the backdrop call is per chunk');
 });
 
 // ---- the timer hold (--hold-timers): the in-page wrapper on a stub window with a fake clock ---------------------------

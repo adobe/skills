@@ -1,3 +1,14 @@
+## [1.5.4](https://github.com/adobe/skills/compare/migration-v1.5.3...migration-v1.5.4) (2026-12-16)
+
+## [1.5.3](https://github.com/adobe/skills/compare/migration-v1.5.2...migration-v1.5.3) (2026-12-16)
+
+## [1.5.2](https://github.com/adobe/skills/compare/migration-v1.5.1...migration-v1.5.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** stop flagging the supported CQ Replicator API ([#892](https://github.com/adobe/skills/issues/892)) ([8e111bb](https://github.com/adobe/skills/commit/8e111bb2b3c479cc232413e94942de00ec10a7e3)), closes [#711](https://github.com/adobe/skills/issues/711) [#494](https://github.com/adobe/skills/issues/494)
+
 ## [1.5.1](https://github.com/adobe/skills/compare/migration-v1.5.0...migration-v1.5.1) (2026-12-08)
 
 

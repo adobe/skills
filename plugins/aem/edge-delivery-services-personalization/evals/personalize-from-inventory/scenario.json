@@ -1,0 +1,10 @@
+{
+  "description": "Build the personalization a detect-personalization inventory found, on a migrated DA home page (aem-boilerplate 5cea543 cloned by setup.sh, with content/index.html and personalization-detect/ overlaid)",
+  "fixtures": {
+    "project": {
+      "type": "directory",
+      "path": "./fixtures/project",
+      "installPath": "."
+    }
+  }
+}

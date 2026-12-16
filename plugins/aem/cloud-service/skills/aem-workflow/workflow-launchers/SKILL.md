@@ -26,7 +26,7 @@ The listener is managed by `WorkflowLauncherListener` (an OSGi service). It read
 ## Architecture at a Glance
 
 ```
-JCR Event (node added / property added, changed or removed / node removed)
+JCR Event
     ↓
 WorkflowLauncherListener (OSGi EventListener)
     ↓ matches: glob, nodetype, event type, conditions
@@ -39,15 +39,15 @@ Workflow Instance created at /var/workflow/instances/
 
 | Property | Type | Description |
 |---|---|---|
-| `eventType` | Long | `1` = node created, `16` = node modified (a property added, changed or removed), `2` = node removed. Matched exactly — not a bit field; no other value fires |
-| `glob` | String | Glob pattern matched against the path of the node of type `nodetype` (also the payload), not the event path (e.g., `/content/dam(/.*)?`) |
-| `nodetype` | String | JCR node type the launcher resolves the event to (also the workflow payload); see [Glob-to-Payload Mapping](references/workflow-launchers/condition-patterns.md#glob-to-payload-mapping) |
-| `conditions` | String[] | Additional JCR property conditions on the resolved node |
+| `eventType` | Long | One launcher trigger: `1` = Created, `16` = Modified, `2` = Removed |
+| `glob` | String | Java regex matched against the resolved payload node path, not necessarily the event path (e.g., `/content/dam(/.*)?`) |
+| `nodetype` | String | JCR node type the launcher resolves the event to; see [Glob-to-Payload Mapping](references/workflow-launchers/condition-patterns.md#glob-to-payload-mapping) |
+| `conditions` | String[] | JCR property conditions |
 | `workflow` | String | Runtime path of the workflow model `/var/workflow/models/<id>` |
 | `enabled` | Boolean | Whether the launcher is active |
 | `description` | String | Human-readable description |
 | `excludeList` | String[] | Workflow model IDs to exclude |
-| `runModes` | String[] | Restrict to specific run modes (e.g., `author`) |
+| `runModes` | String | Restrict to specific run modes (e.g., `author`) |
 
 ## Deploying a Custom Launcher on Cloud Service
 
@@ -71,6 +71,7 @@ Filter in `filter.xml`:
 Node structure (`.content.xml`):
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -96,25 +97,24 @@ To disable or modify an OOTB launcher (e.g., `dam_update_asset_create`):
 
 | Launcher | Trigger | Workflow |
 |---|---|---|
-| `dam_update_asset_create` | `eventType=1` (created) on `dam:AssetContent` under `/content/dam` | DAM Update Asset |
-| `dam_update_asset_modify` | `eventType=16` (modified) on asset properties | DAM Update Asset |
-| `dam_xmp_writeback` | `eventType=16` (modified) on `jcr:content/metadata` | DAM Writeback |
+| `dam_update_asset_create` | NODE_ADDED on `dam:AssetContent` under `/content/dam` | DAM Update Asset |
+| `dam_update_asset_modify` | PROPERTY_CHANGED on asset properties (`eventType=16`) | DAM Update Asset |
+| `dam_xmp_writeback` | PROPERTY_CHANGED on XMP metadata (`eventType=16`) | DAM Writeback |
 | `update_page_version_*` | Node events on cq:Page jcr:content | Page Version Create |
 
-## One Launcher per Event Type
+## Multiple Trigger Events
 
-`eventType` values do not combine: `3` (1+2) or `17` (1+16) never fires. To start the workflow on both creation and modification, deploy two launchers with the same `glob`, `nodetype` and `workflow` — one with `eventType="{Long}1"`, one with `eventType="{Long}16"`.
+Each launcher configuration accepts one event type. To react to creation and modification, create two launcher nodes: one with `eventType="{Long}1"` and one with `eventType="{Long}16"`. Use `eventType="{Long}2"` for removal.
 
 ## Where-Clause Conditions
 
-The `conditions` array lets you add JCR property conditions on the triggering node:
+The `conditions` array lets you add JCR property conditions:
 
 ```xml
 conditions="[cq:type==publicationevent]"
 ```
 
 Condition format: `<property-name>==<regex>` or `<property-name>!=<regex>`. Separate alternative values with `||`; separate AND entries with multiple array items.
-The condition is evaluated against the resolved payload node, not necessarily the original event node.
 
 ## Disabling a Launcher for a Run Mode
 

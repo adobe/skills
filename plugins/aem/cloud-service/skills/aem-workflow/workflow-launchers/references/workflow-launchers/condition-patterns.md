@@ -7,8 +7,6 @@ The `glob` property is compiled as a Java regex. AEM's `WorkflowLauncherListener
 | Pattern | Matches |
 |---|---|
 | `/content/dam(/.*)?` | `/content/dam` and all descendants |
-| `/content/dam/[^/]+/jcr:content` | `jcr:content` of a direct child of `/content/dam` |
-| `/content/dam/.*/jcr:content` | `jcr:content` of a direct or deeper descendant |
 | `/content/dam/brand1/.*` | Everything under `/content/dam/brand1` |
 | `/content/[^/]+/en(/.*)?` | `en` branch of any top-level site |
 
@@ -17,12 +15,14 @@ The `glob` property is compiled as a Java regex. AEM's `WorkflowLauncherListener
 ## Event Type Patterns
 
 ```xml
-eventType="{Long}1"    <!-- Created: node added -->
-eventType="{Long}16"   <!-- Modified: property added, changed or removed -->
-eventType="{Long}2"    <!-- Removed: node removed -->
+eventType="{Long}1"    <!-- NODE_ADDED only -->
+eventType="{Long}2"    <!-- NODE_REMOVED only -->
+eventType="{Long}16"   <!-- PROPERTY_CHANGED only (edits) -->
 ```
 
-These are the only values that fire. They are matched exactly, not as a bit field, so combined values such as `3`, `6`, `7` or `17` never start a workflow. For more than one event type, deploy one launcher per value with the same `glob`, `nodetype` and `workflow`.
+### Multiple Event Types
+
+A launcher accepts one event type per configuration. Create separate launcher nodes with `eventType="{Long}1"` (created), `eventType="{Long}16"` (modified), and `eventType="{Long}2"` (removed) as needed.
 
 ---
 
@@ -56,7 +56,6 @@ This is limited — conditions support equality only, not comparisons. For thres
 | Rendition file change | `nt:file` |
 | Page edit | `cq:PageContent` |
 | Generic content node | `nt:unstructured` |
-| Any node (no filter) | *(omit the property)* |
 
 ---
 
@@ -64,7 +63,7 @@ This is limited — conditions support equality only, not comparisons. For thres
 
 The payload is the node that matches the launcher's `nodetype`. The `glob` is matched against that node's path, not the event path.
 
-- For property events (`eventType=16`), the event node is the parent of the property. If it isn't of `nodetype`, the launcher moves to the parent of the nearest `jcr:content` ancestor, repeating until a node matches `nodetype`; no match means no launch.
+- With the default `launchForAnyJCRContentDescendent=false`, for property events (`eventType=16`) the event node is the parent of the property. If it isn't of `nodetype`, the launcher moves to the parent of the nearest `jcr:content` ancestor, repeating until a node matches `nodetype`; no match means no launch.
 
 | `nodetype` | Edit | Payload, and what `glob` must match |
 |---|---|---|
@@ -74,7 +73,7 @@ The payload is the node that matches the launcher's `nodetype`. The `glob` is ma
 | `dam:AssetContent` | `<asset>/jcr:content` | `<asset>/jcr:content` |
 
 - A `dam:AssetContent` launcher doesn't fire on a `metadata` edit: the walk-up skips from `metadata` to the `dam:Asset`.
-- A `cq:PageContent` launcher does fire on a component edit, because AEM writes `cq:lastModified` on the page's `jcr:content`.
+- A component edit can also trigger a `cq:PageContent` launcher if it updates `cq:lastModified` on the page's `jcr:content`.
 
 ---
 

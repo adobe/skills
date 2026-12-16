@@ -42,6 +42,17 @@ copilot plugin install adobe-for-developers@adobe-skills
 | `io-events-filtering` | Manage subscriber-defined filters and send or inspect sample events |
 | `search-adobe-developer-docs` | Answer questions from Adobe developer documentation |
 
+## What the server's tools can do
+
+The hosted MCP server acts on your Adobe account with the permissions you already have. Its tools can:
+
+- **Read:** search Adobe developer documentation; list your organizations, projects, workspaces, credentials, API subscriptions, and event registrations; view a credential's client secrets.
+- **Create and change:** create projects, credentials, event registrations, and subscriber filters; add or remove APIs on a credential; update projects, event registrations, subscriber filters, and enterprise credentials; accept the Adobe Developer Terms of Use on your behalf.
+- **Send:** post a sample event to a webhook URL you registered.
+- **Delete:** projects, workspaces, credentials, event registrations, and subscriber filters. Deletions cannot be undone.
+
+The server's tools cannot make payments or publish content, and they cannot reach anything your account cannot already access. The App Builder skills deploy apps with the Adobe I/O CLI on your machine, not through the server's tools, and a deploy to Production needs your explicit confirmation.
+
 ## Destructive-tool approvals
 
 Tools that delete resources, edit projects, update credentials or event configuration, or change API subscriptions ask for your approval before they run. Deletions cannot be undone; configuration changes have no automatic undo. Accepting the Adobe Developer Terms also requires explicit agreement.

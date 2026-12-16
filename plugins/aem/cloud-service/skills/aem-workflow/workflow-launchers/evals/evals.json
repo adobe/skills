@@ -25,7 +25,7 @@
     },
     {
       "id": 3,
-      "prompt": "Configure a workflow launcher that starts /var/workflow/models/cleanup when a node under /content/acme/archive is deleted.",
+      "prompt": "Assume the runtime model /var/workflow/models/cleanup exists. Configure a workflow launcher that starts it when a node under /content/acme/archive is deleted.",
       "expected_output": "A cq:WorkflowLauncher with eventType=\"{Long}2\" (Removed) and a glob on /content/acme/archive(/.*)?.",
       "assertions": [
         "The launcher sets eventType=\"{Long}2\"",
@@ -42,6 +42,16 @@
         "The answer uses /var/workflow/instances",
         "The answer includes model, payloadType=JCR_PATH, and payload parameters",
         "The answer warns against POST /api/workflow/instances"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "On AEM as a Cloud Service with default launcher settings, a property is edited at /content/site/page/jcr:content and my modified-event launcher uses nodetype cq:Page. Which path must its glob match and what is its workflow payload? How do I require cq:type to equal publicationevent on that resolved page?",
+      "expected_output": "The launcher resolves the event to /content/site/page, matches the glob against that page path and uses it as the payload. A condition on that page can be written as cq:type==publicationevent.",
+      "assertions": [
+        "The glob matches /content/site/page, not only /content/site/page/jcr:content",
+        "The payload is /content/site/page",
+        "The condition cq:type==publicationevent is evaluated on the resolved page"
       ]
     }
   ]
