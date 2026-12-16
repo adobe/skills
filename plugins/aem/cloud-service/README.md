@@ -79,7 +79,7 @@ least-privilege service users
 Core Component extension and template modernization
 ([create-component](skills/create-component/SKILL.md),
 [migration template modernization](skills/migration/references/template-modernization/)), and Oak
-query conversion (migration Branch F, beta — see
+index definition conversion (migration Branch F, beta — see
 [`migration/references/oak-index.md`](skills/migration/references/oak-index.md)).
 
 ### Content distribution

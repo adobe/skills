@@ -38,7 +38,19 @@ This skill drives migration **from legacy AEM (6.x, AMS, or on-prem) to AEM as a
 
 ## Installation
 
-Use the root [Adobe Skills README](https://github.com/adobe/skills/blob/main/README.md): install **`aem-cloud-service`** (Claude `/plugin`, Copilot CLI, `npx skills`, or `gh upskill adobe/skills --path plugins/aem/cloud-service`) — not the `migration/` or `code-assessment/` subfolders alone.
+Install the full **`aem-cloud-service`** plugin through your client (for example, Claude `/plugin` or Copilot CLI). To install that plugin with `gh upskill`, use the verified path-scoped command:
+
+```bash
+gh upskill adobe/skills --path plugins/aem/cloud-service --all
+```
+
+That installs both `migration` and `code-assessment`. `npx skills` copies individual skills instead of installing the plugin, so select both explicitly when using a skills-only setup:
+
+```bash
+npx skills add adobe/skills --skill migration --skill code-assessment
+```
+
+Do not install only the `migration/` or `code-assessment/` subfolder. See the root [Adobe Skills README](https://github.com/adobe/skills/blob/main/README.md) for the supported client paths.
 
 ## Prerequisites
 
