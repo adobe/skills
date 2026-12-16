@@ -13,7 +13,7 @@ Skills for developing and operating AEM 6.5 LTS and Adobe Managed Services (AMS)
 /plugin install aem-6-5-lts@adobe-skills
 ```
 
-> **Copilot CLI users:** skill names are loaded globally across installed plugins. `aem-6-5-lts` shares skill names with `aem-cloud-service` — see the [root README](https://github.com/adobe/skills#readme) before installing both.
+> **Copilot CLI users:** skill names are loaded globally across installed plugins. `aem-6-5-lts` shares skill names with `aem-cloud-service` — see the [root README](https://github.com/adobe/skills/blob/main/README.md) before installing both.
 
 ---
 
