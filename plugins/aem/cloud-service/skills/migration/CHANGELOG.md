@@ -1,3 +1,5 @@
+## [1.5.4](https://github.com/adobe/skills/compare/migration-v1.5.3...migration-v1.5.4) (2026-12-16)
+
 ## [1.5.3](https://github.com/adobe/skills/compare/migration-v1.5.2...migration-v1.5.3) (2026-12-16)
 
 ## [1.5.2](https://github.com/adobe/skills/compare/migration-v1.5.1...migration-v1.5.2) (2026-12-15)
