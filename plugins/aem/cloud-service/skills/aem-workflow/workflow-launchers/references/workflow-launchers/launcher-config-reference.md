@@ -14,10 +14,7 @@ Bit-field combining one or more JCR event types:
 |---|---|---|
 | `8` | `Event.PROPERTY_REMOVED` | A property was removed |
 | `16` | `Event.PROPERTY_CHANGED` | A property value changed |
-| `32` | `Event.NODE_MOVED` | A node was moved |
 | `64` | `Event.PERSIST` | Bundling marker written at a journaled event bundle boundary; its path and identifier are null |
-
-The remaining constants of `javax.jcr.observation.Event`: `NODE_ADDED` (1), `NODE_REMOVED` (2) and `PROPERTY_ADDED` (4).
 
 Combine with addition: `eventType="{Long}5"` listens for NODE_ADDED (1) + PROPERTY_ADDED (4).
 
