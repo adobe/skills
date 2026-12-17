@@ -44,10 +44,13 @@
  *
  * 429 policy for the delivered check (#163): it goes through the paced fetch for the delivery hosts
  *   (skills/stardust/scripts/lib/eds-fetch.mjs: 100 requests per second per host, STARDUST_EDS_RPS sets it; a 429
- *   holds the host, then retries). A 429 that outlasts the retries, on the already-live check or after a page's
- *   live step, halts the batch the way a 401 does, with one stderr line and exit 4:
+ *   holds the host, then retries). A 429 that outlasts the retries halts the batch the way a 401 does, with one
+ *   stderr line and exit 4:
  *     HALT <path> 429 — the delivery host answered 429 through every retry; nothing is wrong with the page. …
- *   The page keeps its ledger status (never verify-fail) and gets `verifyPending` { sha, org, repo, branch, tld }:
+ *   On the already-live check, before any page is sent, nothing is recorded: the re-run is the run that would have
+ *   been (a page edited since it went live still needs --force, as without a 429).
+ *   After a page's live step, the page keeps its ledger status (never verify-fail) and gets `verifyPending`
+ *   { sha, org, repo, branch, tld }:
  *   the re-run, with --force too, checks it again first and marks it live without sending it again. It is sent again
  *   when its file or the target (--org, --repo, --branch, --no-publish) changed, whatever its status says, or when
  *   the check fails. Wait, then re-run the same command.
@@ -393,7 +396,8 @@ async function main() {
       if (v.rateLimited) haltOn429(p.webPath);
       if (!v.ok) { todo.push(p); continue; }
       const rec = (ledger[p.webPath] = { ...disk[p.webPath], status: args.publish ? 'live' : 'previewed', verify: 'ok', ts: new Date().toISOString() });
-      delete rec.verifyPending;
+      delete rec.verifyPending; // the page is delivered: nothing is owed, a send (sendPending) included
+      delete rec.sendPending;
       resumed += 1; continue;
     }
     const rec = ledger[p.webPath];

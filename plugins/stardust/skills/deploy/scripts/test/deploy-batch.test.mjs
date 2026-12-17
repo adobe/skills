@@ -43,6 +43,7 @@ const count = { put: {}, preview: {}, live: {}, verify: {} };
 const bump = (kind, p) => { count[kind][p] = (count[kind][p] || 0) + 1; return count[kind][p]; };
 let throttled = false; // the delivered origin answers 429 to every .plain.html while set
 const throttledPaths = new Set(); // … and to these paths' .plain.html while they are listed
+const missingPaths = new Set(); // the delivered origin answers 404 to these paths' .plain.html while they are listed
 let liveFails = false; // POST /live/ answers 400 for a `-live-400` page while set
 const putOk = new Set(); // pages whose fragment landed: the delivered origin answers 200 for these only
 function parseMultipart(body, contentType) {
@@ -110,6 +111,7 @@ const server = createServer((req, res) => {
     if (req.method === 'GET' && url.endsWith('.plain.html')) {
       const p = url.slice(0, -'.plain.html'.length);
       const n = bump('verify', p);
+      if (missingPaths.has(p)) return reply(404, 'not found');
       if (throttled || throttledPaths.has(p) || /-throttled$/.test(p) || (/throttle-once$/.test(p) && n === 1)) return reply(429, '', { 'x-error': 'Too Many Requests: 0 rps', 'retry-after': '0' });
       // an older version of a `-sever` page is still live: the delivered origin answers 200 for it
       return putOk.has(p) || /-sever$/.test(p) ? reply(200, '<div><p>delivered</p></div>', { 'content-type': 'text/html' }) : reply(404, 'not found');
@@ -732,6 +734,34 @@ await check('an edited live page that --force sends, halted on a 401 before it l
   const r = await run(['--content', 'site-v2', '--concurrency', '1'], { token: FRESH_TOKEN });
   assert.equal(r.code, 0, r.out + r.err);
   assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET'], 'the edited page is sent');
+});
+await check('a recovery that succeeds leaves no marker behind: the next plain run only checks the page (#1016 round 5)', async () => {
+  site('site-u2', ['u2-dead']);
+  const fresh = { token: FRESH_TOKEN };
+  assert.equal((await run(['--content', 'site-u2', '--concurrency', '1'], fresh)).code, 0);
+  throttledPaths.add('/u2-dead');
+  assert.equal((await run(['--content', 'site-u2', '--concurrency', '1', '--force'], fresh)).code, 4, 'verifyPending, status live');
+  throttledPaths.delete('/u2-dead');
+  missingPaths.add('/u2-dead');
+  assert.equal((await run(['--content', 'site-u2', '--concurrency', '1', '--retries', '1'])).code, 3, 'the check gets 404, the resend gets 401s');
+  missingPaths.delete('/u2-dead');
+  assert.equal((await run(['--content', 'site-u2', '--concurrency', '1'], fresh)).code, 0, 'the recovery check passes');
+  const rec = ledgerOf('site-u2')['/u2-dead'];
+  assert.deepEqual([rec.status, rec.verifyPending, rec.sendPending], ['live', undefined, undefined]);
+  const from = requests.length;
+  assert.equal((await run(['--content', 'site-u2', '--concurrency', '1'], fresh)).code, 0);
+  assert.deepEqual(since(from).map((q) => `${q.method} ${q.url}`), ['GET /u2-dead.plain.html']);
+});
+await check('a 429 on the already-live check sends nothing and records nothing: the next run is the run that would have been (#1016 round 5)', async () => {
+  site('site-t2', ['t2']);
+  assert.equal((await run(['--content', 'site-t2', '--concurrency', '1'])).code, 0);
+  const before = readFileSync(join(proj, 'site-t2', '.deploy-ledger.json'), 'utf8');
+  throttledPaths.add('/t2');
+  const from = requests.length;
+  assert.equal((await run(['--content', 'site-t2', '--concurrency', '1'])).code, 4);
+  throttledPaths.delete('/t2');
+  assert.ok(since(from).every((q) => q.method === 'GET'), 'nothing sent');
+  assert.equal(readFileSync(join(proj, 'site-t2', '.deploy-ledger.json'), 'utf8'), before, 'the ledger as it was');
 });
 await check('a forced batch that halts before a page leaves that page\'s row as it was (#1016 round 4)', async () => {
   site('site-z', ['z1-held', 'z2']);
