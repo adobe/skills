@@ -26,6 +26,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as crawl from '../crawl.mjs';
+// rollout's seeder: the crawl's persisted rows, through the real seeder (TSV row versus decision). Both layouts: the
+// plugin tree (skills/<skill>/scripts/) and the project copy (stardust/scripts/<skill>/)
+const sibling = (skill, file) => ['../../../' + skill + '/scripts/' + file, '../../' + skill + '/' + file].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
+const { seedRows } = await import(sibling('rollout', 'seed-redirects.mjs').href);
+const { pathKey: seedPathKey, deliveredUrl: seedDeliveredUrl } = await import(sibling('deploy', 'eds-path.mjs').href);
 
 // the front door (browser.mjs) in either layout (plugin tree / project copy)
 const session = await import(['../../../stardust/scripts/browser.mjs', '../../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
@@ -42,7 +47,9 @@ process.env.TMPDIR = mkdtempSync(join(tmpdir(), 'crawl-live-state-')); // the sh
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'crawl.mjs');
-const ROSTER = join(HERE, '..', '..', '..', 'replica', 'scripts', 'extend-roster.mjs'); // writes the roster --pages-file replays
+const ROSTER = join(HERE, '..', '..', '..', 'replica', 'scripts', 'extend-roster.mjs');
+// lib/same-page.mjs, which the crawler's copies in the sandboxes below import: plugin tree or project copy
+const SAME_PAGE_SRC = [join(HERE, '..', '..', '..', 'stardust', 'scripts', 'lib', 'same-page.mjs'), join(HERE, '..', '..', 'stardust', 'lib', 'same-page.mjs')].find((p) => existsSync(p)); // writes the roster --pages-file replays
 let failed = 0;
 const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
 const checkAsync = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${String(e.message).split('\n').join('\n  ')}`); } };
@@ -929,6 +936,18 @@ await checkAsync('capturePage: a redirect to a 404 → RedirectBroken with the c
     await assert.rejects(capturePage(vendor.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management interstitial served as HTTP 200: denial page — "Request unsuccessful"' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
+check('settleEntry: a pending entry (transient at the probe) is the probe\'s row when the landing answered, replacing the replay\'s; a RedirectBroken when it failed again or nobody visited it (the status seen)', () => {
+  const row = { url: 'https://example.com/', kind: 'http', status: 302, chain: [{ url: 'https://example.com/', status: 302 }, { url: `${O}/`, status: 301 }, { url: `${O}/x/`, status: 500 }], target: `${O}/x/` };
+  let log = { redirects: [{ url: `${O}/`, status: 301, chain: [{ status: 301 }, { status: 200 }], target: `${O}/x/` }], failures: [] };
+  assert.equal(crawl.settleEntry(row, 500, log, true), 'redirect');
+  assert.deepEqual(log.redirects, [row], 'the replay\'s row gives way to the probe\'s');
+  log = { redirects: [], failures: [{ url: `${O}/x/`, errorClass: 'HTTPError', status: 503 }] };
+  assert.equal(crawl.settleEntry(row, 500, log, false), 'failure');
+  assert.deepEqual(log.failures.map((f) => [f.url, f.errorClass, f.status]), [[`${O}/x/`, 'HTTPError', 503], ['https://example.com/', 'RedirectBroken', 503]]);
+  log = { redirects: [], failures: [] };
+  assert.equal(crawl.settleEntry(row, 500, log, false), 'failure');
+  assert.deepEqual(log.failures.map((f) => [f.url, f.status, f.chain.map((h) => h.status)]), [['https://example.com/', 500, [302, 301, 500]]]);
+});
 check('addRedirect: a queued entry that redirects again adds no second row for its source (www. and a trailing slash are one source)', () => {
   const rows = [{ url: 'http://example.com/', target: `${O}/en/` }];
   assert.equal(crawl.addRedirect(rows, { url: `${O}`, target: `${O}/en/` }), false);
@@ -1349,7 +1368,7 @@ function entryProbeWithFrontDoor(copyDir, doorDir) {
   try {
     mkdirSync(join(root, copyDir), { recursive: true });
     mkdirSync(join(root, doorDir, 'lib'), { recursive: true });
-    writeFileSync(join(root, doorDir, 'lib', 'same-page.mjs'), readFileSync(join(HERE, '..', '..', '..', 'stardust', 'scripts', 'lib', 'same-page.mjs'), 'utf8')); // beside browser.mjs, as in every layout
+    writeFileSync(join(root, doorDir, 'lib', 'same-page.mjs'), readFileSync(SAME_PAGE_SRC, 'utf8')); // beside browser.mjs, as in every layout
     const copy = join(root, copyDir, 'crawl.mjs');
     writeFileSync(copy, readFileSync(SCRIPT, 'utf8'));
     const dependencyDir = join(root, 'node_modules', 'playwright');
@@ -1428,7 +1447,7 @@ function entryRedirectRun(args, landing, entryUrl = 'https://www.example.com/') 
   try {
     mkdirSync(join(root, 'extract'), { recursive: true });
     mkdirSync(join(root, 'stardust', 'lib'), { recursive: true });
-    writeFileSync(join(root, 'stardust', 'lib', 'same-page.mjs'), readFileSync(join(HERE, '..', '..', '..', 'stardust', 'scripts', 'lib', 'same-page.mjs'), 'utf8'));
+    writeFileSync(join(root, 'stardust', 'lib', 'same-page.mjs'), readFileSync(SAME_PAGE_SRC, 'utf8'));
     const copy = join(root, 'extract', 'crawl.mjs');
     writeFileSync(copy, readFileSync(SCRIPT, 'utf8'));
     const dependencyDir = join(root, 'node_modules', 'playwright');
@@ -1514,9 +1533,23 @@ check('main: a same-origin entry redirect (/ 301 /en/) is one row; discovery sti
   const soft = entryRedirectRun(['--max', '1'], `${O}/soft/`, 'https://example.com/');
   assert.deepEqual([soft.log.crawl.redirects, soft.log.crawl.failures.map((f) => [f.url, f.errorClass, f.chain && f.chain.map((h) => h.status)])], [[], [['https://example.com/', 'RedirectBroken', [302, 301, 200]]]], soft.stderr);
   // a landing that answers 500 once is no dead landing: it stays queued and the worker's retry captures it
+  // and the entry's outcome is settled after the queue: the probe's row, with its whole chain, which rollout lists
+  // for a decision (the apex 302), never a TSV row
   const flaky = entryRedirectRun(['--max', '1'], `${O}/flaky/`, 'https://example.com/');
   assert.equal(flaky.status, 0, flaky.stderr);
   assert.deepEqual([flaky.log.crawl.failures.map((f) => f.errorClass), flaky.pages], [[], ['flaky.json']], flaky.stderr);
+  const flakyRows = flaky.log.crawl.redirects.map((r) => [r.url, (r.chain || []).map((h) => h.status)]);
+  assert.deepEqual(flakyRows, [['https://example.com/', [302, 301, 500]]], flaky.stderr);
+  const seeded = seedRows([], [], [], { pathKey: seedPathKey, deliveredUrl: seedDeliveredUrl, crawl: flaky.log.crawl.redirects });
+  assert.deepEqual([seeded.rows, seeded.decisions.map((d) => d.why)], [[], ['302 → 301: a 302 hop']]);
+  // the www root listed too (--pages /): the replay's [301, 200] row gives way to the probe's
+  const flakyAlias = entryRedirectRun(['--pages', '/'], `${O}/flaky/`, 'https://example.com/');
+  assert.equal(flakyAlias.status, 0, flakyAlias.stderr);
+  assert.deepEqual(flakyAlias.log.crawl.redirects.map((r) => [r.url, (r.chain || []).map((h) => h.status)]), [['https://example.com/', [302, 301, 500]]], flakyAlias.stderr);
+  // an exact extend pass names neither the source nor the landing: the source is a retryable failure, never forgotten
+  const flakyExtend = entryRedirectRun(['--pages', '/contact', '--skip-captured', '@state'], `${O}/flaky/`, 'https://example.com/');
+  assert.deepEqual([flakyExtend.log.crawl.redirects, flakyExtend.log.crawl.failures.map((f) => [f.url, f.errorClass, f.status]), flakyExtend.pages],
+    [[], [['https://example.com/', 'RedirectBroken', 500]], ['contact.json']], flakyExtend.stderr);
   // an apex entry that lands on a login screen: that one page is captured (failure-modes.md § Login wall), never broken
   const login = entryRedirectRun(['--max', '1'], `${O}/login`, 'https://example.com/');
   assert.equal(login.status, 0, login.stderr);
@@ -1565,6 +1598,9 @@ if (playwrightHere) {
       }
       const shown = await probeOf('<h2>404</h2><p>Nothing here.</p>');
       assert.deepEqual([shown.headings, shown.heading, crawl.smallNotFound(shown)], [1, '404', true]);
+      // a child restores visibility under a hidden parent: shown
+      const restored = await probeOf('<div style="visibility:hidden"><h2 style="visibility:visible">404</h2></div><p>Nothing here.</p>');
+      assert.deepEqual([restored.headings, restored.heading, crawl.smallNotFound(restored)], [1, '404', true]);
     } finally { await browser.close(); }
   });
   await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does', async () => {

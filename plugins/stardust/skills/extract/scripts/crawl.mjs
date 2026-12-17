@@ -589,9 +589,12 @@ export function wallProbeInPage() {
   // position is not on the page
   const shown = (el) => {
     if (el.closest('[aria-hidden="true"],[hidden]')) return false;
+    // visibility is inherited and a child may restore it: the heading's own value decides; display and opacity of any
+    // ancestor hide it for good
+    if (getComputedStyle(el).visibility === 'hidden') return false;
     for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
       const cs = getComputedStyle(e);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) return false;
+      if (cs.display === 'none' || +cs.opacity === 0) return false;
     }
     const r = el.getBoundingClientRect();
     return r.width >= 2 && r.height >= 2 && r.bottom >= -2000 && r.right >= -2000 && r.left < innerWidth + 2000;
@@ -1686,6 +1689,27 @@ export function entryOutcome(row, landingSeen, fingerprint = null) {
   if (verdict && verdict.errorClass !== 'AuthWall') return broken(`is a soft 404: ${verdict.message.replace(/^soft 404 \(HTTP 200\): /, '')}`);
   return { redirect: row };
 }
+/**
+ * Settles an entry redirect whose landing answered a transient status (5xx, 429, 408) at the probe, once the queue has
+ * run: `log` = { redirects, failures } as the workers left them. The probe's row (`row`, its chain holding hops a
+ * replay never sees: apex → www) replaces the replay's row for the source when the landing turned out live; a landing
+ * or a source that failed again is a RedirectBroken for the source (its chain); a landing nobody visited (an exact list
+ * that names neither) stays a retryable failure of the source, recorded with the status the probe saw. Mutates `log`.
+ */
+export function settleEntry(row, probeStatus, log, landingCaptured) {
+  const key = captureKey(row.url);
+  const replay = log.redirects.findIndex((r) => captureKey(r.url) === key);
+  const failedHere = log.failures.find((f) => captureKey(f.url) === captureKey(row.target) || captureKey(f.url) === key);
+  if (landingCaptured || (replay >= 0 && !failedHere)) {
+    if (replay >= 0) log.redirects.splice(replay, 1, row); else log.redirects.push(row);
+    return 'redirect';
+  }
+  if (replay >= 0) log.redirects.splice(replay, 1);
+  log.failures = log.failures.filter((f) => captureKey(f.url) !== key);
+  const status = failedHere && failedHere.status ? failedHere.status : probeStatus;
+  log.failures.push({ url: row.url, slug: 'entry', errorClass: 'RedirectBroken', message: `redirect target ${row.target} answers HTTP ${status}`, status, finalUrl: row.target, chain: row.chain || [], at: new Date().toISOString() });
+  return 'failure';
+}
 /** Appends a redirect row unless one for its source is in `rows`. Never decides about the target's queueing. Pure. */
 export function addRedirect(rows, row) {
   if (rows.some((r) => captureKey(r.url) === captureKey(row.url))) return false;
@@ -2118,8 +2142,8 @@ async function main() {
   // the entry's own redirect, judged like any url's landing (entryOutcome): a live landing (a login screen included: the
   // entry's one page) is a row, a dead one (an HTTP error, a bot wall, a soft 404) a RedirectBroken failure. A queued
   // entry replays the same request and the queue judges it again; the probe's row stays first (its chain may hold a hop
-  // the replay never sees: apex → www, #981). A transient status at the landing (5xx, 429, 408) settles nothing: the
-  // landing stays queued and the worker's own retry decides
+  // the replay never sees: apex → www, #981). A transient status at the landing (5xx, 429, 408) is pending: the landing
+  // stays queued, the worker's own retry runs, and settleEntry decides after the queue
   const entryTransient = Boolean(entryLanding) && transient(entryLanding.status);
   const entryVerdict = entryRedirect && !entryTransient ? entryOutcome(entryRedirect, entryLanding, args.notFound) : null;
   if (entryVerdict && entryVerdict.redirect) {
@@ -2210,6 +2234,12 @@ async function main() {
   }
   await Promise.all(Array.from({ length: Math.min(args.concurrency, urls.length) }, worker));
   await browser.close();
+  // a pending entry (its landing answered a transient status at the probe): settled now, from what the queue found
+  if (entryRedirect && entryTransient) {
+    const landed = results.some((r) => r && (captureKey(r.url) === captureKey(entryRedirect.target) || (r.finalUrl && captureKey(r.finalUrl) === captureKey(entryRedirect.target))));
+    const settled = settleEntry(entryRedirect, entryLanding.status, log.crawl, landed);
+    console.error(`[crawl] ${settled === 'redirect' ? 'REDIR' : 'FAIL '} entry  ${settled === 'redirect' ? `${entryRedirect.kind}${entryRedirect.status ? ` ${entryRedirect.status}` : ''} ${entryRedirect.url} -> ${entryRedirect.target} (the landing answered on retry)` : `RedirectBroken: ${entryRedirect.url} -> ${entryRedirect.target}, still failing (retryable)`}`);
+  }
 
   // cross-page duplicate (detail == listing) detection — deterministic post-pass
   // in original queue order: canonical = earliest-QUEUED page per content hash

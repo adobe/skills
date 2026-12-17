@@ -66,8 +66,9 @@ export function decisionWhy(r) {
   if (/\?./.test(String(r.url))) return 'source has a query';
   if (r.kind !== 'http') return `${r.kind} redirect`;
   const hops = Array.isArray(r.chain) && r.chain.length > 1 ? r.chain.slice(0, -1).map((h) => h.status) : [r.status];
-  const temporary = hops.find((s) => ![301, 308].includes(s));
-  if (temporary !== undefined) return `${hops.join(' → ')}: a ${temporary ?? 'unknown'} hop`;
+  // every hop must be a 301 or 308: a hop with no status recorded proves nothing (findIndex: find would read it as none)
+  const temporary = hops.findIndex((s) => ![301, 308].includes(s));
+  if (temporary >= 0) return `${hops.map((s) => s ?? '?').join(' → ')}: ${hops[temporary] == null ? 'an unknown' : `a ${hops[temporary]}`} hop`;
   // the HTTP chain ends on one page and a script or refresh moves on to the target: that last move is no 301
   const end = Array.isArray(r.chain) && r.chain.length ? r.chain[r.chain.length - 1].url : null;
   if (end && r.target && !sameDocument(end, r.target)) return `${hops.join(' → ')} to ${pathOf(end)}, then a client redirect`;
