@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.7](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.6...plugin/aem-cloud-service/v1.6.7) (2026-12-17)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** make workflow skill discoverable ([#1012](https://github.com/adobe/skills/issues/1012)) ([0765263](https://github.com/adobe/skills/commit/07652631181505a1238384868e0ca857fa71c83c))
+
 ## [1.6.6](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.5...plugin/aem-cloud-service/v1.6.6) (2026-12-16)
 
 
