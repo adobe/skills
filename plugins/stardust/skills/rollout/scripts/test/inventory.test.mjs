@@ -227,6 +227,70 @@ check('scope: state.json site.totalDiscovered above the roster → rollout.json 
   assert.equal(none.cfg.scope, null); assert.doesNotMatch(none.r.stdout, /^Scope/m);
 });
 
+check('roster siblings use lowercase paths and do not repeat a migrated page', () => {
+  const state = join(root, 'case.json');
+  const url = 'https://example.com/News/Story.html';
+  writeFileSync(state, JSON.stringify({ pages: [
+    { slug: 'tours-bali', url: 'https://example.com/Tours/Bali/' },
+    { slug: 'Story', url },
+    { slug: 'duplicate', url: 'https://example.com/news/story.html' },
+    { url: 'https://example.com/News/Archive/' },
+  ] }));
+  const r = run('--state', state);
+  assert.equal(r.status, 0, r.stderr);
+  const siblings = json('coverage/pages.json').pages.filter((p) => !p.source.migratedHtml);
+  assert.deepEqual(siblings.map((p) => [p.slug, p.path]), [
+    ['News-Archive', '/news/archive/'], ['Story', '/news/story'],
+  ]);
+  assert.equal(siblings[1].source.sourceUrl, url);
+});
+
+check('lowercase delivery paths keep source case, fallback slugs and prior status', () => {
+  const url = 'https://example.com/News/Story.html';
+  page('News/Story.html', { slug: 'Story', source: { url } });
+  mkdirSync(join(migrated, 'News', 'Archive'));
+  writeFileSync(join(migrated, 'News/Archive/index.html'), '<h1>Archive</h1>');
+  const firstRun = run();
+  assert.equal(firstRun.status, 0, firstRun.stderr);
+  const args = ['News/Archive', '--status', 'verified', '--out', out];
+  const mark = spawnSync(process.execPath, [UPDATE, ...args], { encoding: 'utf8' });
+  assert.equal(mark.status, 0, mark.stderr);
+  const rerun = run();
+  assert.equal(rerun.status, 0, rerun.stderr);
+  const rows = json('coverage/pages.json').pages;
+  const story = rows.find((p) => p.slug === 'Story');
+  assert.equal(story.path, '/news/story');
+  assert.equal(story.source.sourceUrl, url);
+  assert.equal(story.source.migratedHtml, join(migrated, 'News/Story.html'));
+  assert.equal(story.source.metaJson, join(migrated, 'News/Story._meta.json'));
+  const folder = rows.find((p) => p.slug === 'News/Archive');
+  assert.equal(folder.path, '/news/archive');
+  assert.equal(folder.delivery.status, 'verified');
+});
+
+check('a migrated page takes precedence over an old manual row with different case', () => {
+  const file = join(out, 'coverage', 'pages.json');
+  const doc = json('coverage/pages.json');
+  const manual = (slug, path) => ({
+    slug, path, source: { migratedHtml: `manual:${slug}` },
+    blocks: [], delivery: { status: 'verified' },
+  });
+  doc.pages.push(manual('old', '/Tours/Alps'), manual('keep', '/Help'), manual('dup', '/Other'));
+  writeFileSync(file, JSON.stringify(doc));
+  const state = join(root, 'roster-manual.json');
+  const pages = [{ slug: 'sibling', url: 'https://example.com/OTHER/' }];
+  writeFileSync(state, JSON.stringify({ pages }));
+  const r = run('--state', state);
+  assert.equal(r.status, 0, r.stderr);
+  const rows = json('coverage/pages.json').pages;
+  assert.ok(!rows.some((p) => p.slug === 'old'));
+  assert.ok(!rows.some((p) => p.slug === 'dup'));
+  assert.equal(rows.find((p) => p.slug === 'sibling').path, '/other/');
+  const kept = rows.find((p) => p.slug === 'keep');
+  assert.equal(kept.path, '/help');
+  assert.equal(kept.delivery.status, 'verified');
+});
+
 rmSync(root, { recursive: true, force: true });
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
 process.exitCode = failed ? 1 : 0;

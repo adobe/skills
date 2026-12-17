@@ -46,13 +46,14 @@
  *   node skills/rollout/scripts/inventory.mjs [--migrated <dir>] [--out <rolloutDir>] [--site-url <url>] [--state <state.json>]
  *   defaults: --migrated stardust/migrated  --out stardust/rollout
  */
-import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, existsSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-// the path rules (sidecar name, a file's key path, a roster URL's key path, the slug) are the shared library's (lib/paths.mjs),
-// each pinned by skills/stardust/scripts/test/contracts-characterize.test.mjs under this script's name
-import { pageWidgets, scopeOf, scopeLine, sidecarName as sidecarFor, treePath as deliveredPath, rosterPath as urlToDeliveredPath, pathSlug as pathToSlug } from './lib.mjs';
+import {
+  coveragePath, pageWidgets, pathSlug, readCoverage, readJSON, rosterPath, scopeOf, scopeLine,
+  sidecarName, treePath,
+} from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -97,10 +98,6 @@ function walkHtml(dir, root = dir, acc = []) {
   return acc;
 }
 
-function readJSON(path, fallback = null) {
-  try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; }
-}
-
 /** The page that IS the template: migrate's Path A (fidelityTier `archetype`, renderBranch `A`). */
 const isArchetype = (meta) => meta.fidelityTier === 'archetype' || meta.renderBranch === 'A';
 
@@ -115,8 +112,8 @@ const pagesPath = join(coverageDir, 'pages.json');
 const templatesPath = join(coverageDir, 'templates.json');
 const configPath = join(OUT, 'rollout.json');
 
-const priorPages = readJSON(pagesPath, { pages: [] });
-const priorBySlug = new Map((priorPages.pages || []).map((p) => [p.slug, p]));
+const priorPages = readCoverage(pagesPath)?.pages || [];
+const priorBySlug = new Map(priorPages.map((p) => [p.slug, p]));
 
 // --- Inventory the migrated tree -----------------------------------------------
 const htmlFiles = walkHtml(MIGRATED).sort();
@@ -130,10 +127,10 @@ const pinnedChanged = []; // pinned rows whose migrated HTML changed: kept, not 
 for (const relHtml of htmlFiles) {
   const absHtml = join(MIGRATED, relHtml);
   const sourceHash = sha256(readFileSync(absHtml));
-  const sidecarRel = sidecarFor(relHtml);
+  const sidecarRel = sidecarName(relHtml);
   const meta = readJSON(join(MIGRATED, sidecarRel), {});
-  const path = deliveredPath(relHtml);
-  const slug = meta.slug || (path === '/' ? 'home' : path.replace(/^\//, ''));
+  const sourcePath = treePath(relHtml);
+  const slug = meta.slug || (sourcePath === '/' ? 'home' : sourcePath.slice(1));
 
   const prior = priorBySlug.get(slug);
   let delivery;
@@ -156,7 +153,7 @@ for (const relHtml of htmlFiles) {
 
   pages.push({
     slug,
-    path,
+    path: coveragePath(sourcePath),
     title: (meta.metadata && meta.metadata.title) || meta.slug || slug,
     templateId: meta.template || (isArchetype(meta) ? slug : null) || meta.type || null,
     source: {
@@ -177,18 +174,18 @@ for (const relHtml of htmlFiles) {
 // page (under flow: reskin, through its type's handoff archetype) joins
 // that archetype's template group as a `content-pending` sibling, inheriting blocks
 // and pushing no document of its own.
+const coveredPaths = new Set(pages.map((p) => p.path));
+const usedSlugs = new Set(pages.map((p) => p.slug));
 if (STATE) {
   for (const p of pages) p.templateId = p.slug;
   const archetypeBySlug = new Map(pages.map((p) => [p.slug, p]));
-  const coveredPaths = new Set(pages.map((p) => p.path));
-  const usedSlugs = new Set(pages.map((p) => p.slug));
   const state = readJSON(STATE, { pages: [] });
   const handoff = state.flow === 'reskin' ? (readJSON('stardust/reskin/ledger.json', { handoff: {} }).handoff || {}) : {};
   for (const sp of (state.pages || [])) {
     if (!sp || !sp.url) continue;
-    const path = urlToDeliveredPath(sp.url);
-    // the roster keeps a URL's trailing slash; a migrated tree path never has one (`/a/` is `/a`).
-    // Match on the bare form only; the row keeps the roster path so publicUrl still serves `/a/`.
+    const sourcePath = rosterPath(sp.url);
+    const path = coveragePath(sourcePath);
+    // Match the file key without the final slash, but keep the slash for the public URL.
     const key = path.replace(/\/+$/, '') || '/';
     if (coveredPaths.has(key)) continue; // the archetype itself — already inventoried
     // A roster sibling names the archetype it clones via `representative` (preferred)
@@ -198,7 +195,7 @@ if (STATE) {
       || archetypeBySlug.get(sp.representative)
       || archetypeBySlug.get(sp.type)
       || null;
-    let slug = sp.slug && !usedSlugs.has(sp.slug) ? sp.slug : pathToSlug(path);
+    let slug = sp.slug && !usedSlugs.has(sp.slug) ? sp.slug : pathSlug(sourcePath);
     while (usedSlugs.has(slug)) slug = `${slug}-x`;
     usedSlugs.add(slug);
     const csPath = sp.currentStatePath && existsSync(sp.currentStatePath) ? sp.currentStatePath : null;
@@ -227,16 +224,14 @@ if (STATE) {
 // them. A prior row with the marker whose slug has no migrated file — and whose path no migrated page
 // owns — is carried over untouched (status included); otherwise the migrated row wins.
 const isOriginMarker = (s) => typeof s === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(s);
-const migratedSlugs = new Set(pages.map((p) => p.slug));
-const migratedPaths = new Set(pages.map((p) => p.path));
 const kept = [];
-for (const prior of (priorPages.pages || [])) {
+for (const prior of priorPages) {
   if (!prior || !prior.source || !isOriginMarker(prior.source.migratedHtml)) continue;
-  if (migratedSlugs.has(prior.slug) || migratedPaths.has(prior.path)) continue;
+  if (usedSlugs.has(prior.slug) || coveredPaths.has(prior.path)) continue;
   pages.push(prior);
   kept.push(prior.slug);
-  migratedSlugs.add(prior.slug);
-  migratedPaths.add(prior.path);
+  usedSlugs.add(prior.slug);
+  coveredPaths.add(prior.path);
 }
 
 pages.sort((a, b) => a.slug.localeCompare(b.slug));

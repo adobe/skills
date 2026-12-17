@@ -35,7 +35,9 @@ await check('a verified page with only source-parity findings is optimised; an i
   const proj = mkdtempSync(join(tmpdir(), 'dashboard-'));
   const out = join(proj, 'stardust', 'rollout');
   mkdirSync(join(out, 'coverage'), { recursive: true }); mkdirSync(join(out, 'optimize'), { recursive: true });
-  const row = (slug, status) => ({ slug, path: `/${slug}`, title: slug, templateId: 'detail', delivery: { status } });
+  const row = (slug, status) => ({
+    slug, path: `/${slug.toUpperCase()}`, title: slug, templateId: 'detail', delivery: { status },
+  });
   writeFileSync(join(out, 'coverage', 'pages.json'), JSON.stringify({ pages: [row('parity-only', 'verified'), row('open-p2', 'verified'), row('hand-filed', 'verified'), row('gate-failed', 'failed')] }));
   writeFileSync(join(out, 'rollout.json'), JSON.stringify({ site: {} }));
   writeFileSync(join(out, 'optimize', 'findings.json'), JSON.stringify({ runs: [{ at: '2026-01-01T00:00:00Z' }], findings: [
@@ -46,6 +48,7 @@ await check('a verified page with only source-parity findings is optimised; an i
   assert.equal(r.code, 0, r.err);
   const data = JSON.parse(readFileSync(join(out, 'dashboard', 'data.json'), 'utf8'));
   const stage = Object.fromEntries((Array.isArray(data.pages) ? data.pages : Object.values(data.pages)).map((p) => [p.slug, p.stage]));
+  assert.equal(data.pages.find((p) => p.slug === 'parity-only').path, '/parity-only');
   assert.equal(stage['parity-only'], 'optimised');
   assert.equal(stage['open-p2'], 'deployed');
   assert.equal(stage['hand-filed'], 'deployed', 'an out-of-scope finding without source-parity evidence still holds the page');

@@ -748,6 +748,25 @@ check('selectPages — a delivered row with no deployed URL takes --eds-host + p
   const built = selectPages({ state: {}, coverage: { pages: [covRow('search', 'verified', { source: { migratedHtml: 'dynamics:search', metaJson: null } })] } });
   assert.deepEqual([built.pages, built.skipped.map((x) => [x.slug, x.noSourcePage, /built outside the migrated tree \(dynamics:search\) — no source page/.test(x.why)])], [[], [['search', true, true]]], 'a page added with update-coverage --new has no source page: named, not gated');
 });
+check('selectPages uses lowercase coverage paths before and after deployment', () => {
+  const path = '/News/Story';
+  const url = 'https://source.example/News/Story.html';
+  for (const status of ['pending', 'verified']) {
+    const coverage = [covRow('story', status, { path }, { deployedUrl: null })];
+    const state = { pages: [stRow('story', { url })] };
+    const opts = { coverage, state, only: ['story'], edsHost: 'eds.example' };
+    const [page] = selectPages(opts).pages;
+    assert.equal(page.url, url);
+    assert.equal(page.liveUrl, 'https://eds.example/news/story');
+    assert.equal(page.deployedPath, '/news/story');
+    assert.equal(coverage[0].path, path);
+  }
+  const migratedPath = 'stardust/migrated/News/Story.html';
+  const state = { pages: [stRow('story', { url, migratedPath })] };
+  const [page] = selectPages({ state, only: ['story'], edsHost: 'eds.example' }).pages;
+  assert.equal(page.liveUrl, 'https://eds.example/news/story');
+  assert.equal(page.migratedPath, migratedPath);
+});
 check('selectPages — prototype stage: the state rows with a prototypePath, served from --proto-base; the ledger is not read', () => {
   const state = { pages: [stRow('a', { prototypePath: 'stardust/prototypes/a.html' }), stRow('b')] };
   const r = selectPages({ state, coverage: { pages: [covRow('b', 'verified')] }, stage: 'prototype', protoBase: 'http://localhost:9000' });
@@ -2051,6 +2070,8 @@ check('local inputs: the shared-code digest is computed once per job and a block
     const walked = [];
     const inputsOf = localInputs({ root, snap: (r, paths) => { walked.push(paths.join(' ')); const files = {}; for (const p of paths) { const f = join(r, p); if (!existsSync(f)) continue; for (const n of (p.endsWith('/') ? readdirSync(f) : [''])) files[join(p, n)] = readFileSync(join(f, n), 'utf8'); } return files; } });
     const got = pages.map(inputsOf);
+    const coverage = [{ slug: 'p1', path: '/P1' }];
+    assert.deepEqual(localInputs({ root, coverage })(pages[1]), localInputs({ root })(pages[1]));
     assert.ok(got.every((x) => x.unresolved.length === 0 && x.content && x.shared === got[0].shared), JSON.stringify(got[0]));
     assert.deepEqual([inputsOf.stats.shared, inputsOf.stats.blocks, inputsOf.stats.content], [1, 3, 40], 'shared once, each used block once, the unused one never');
     assert.deepEqual([walked.filter((w) => w.startsWith('styles/')).length, walked.filter((w) => w === 'blocks/hero/').length, walked.includes('blocks/unused/')], [1, 1, false]);
