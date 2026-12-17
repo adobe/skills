@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // skills/extract/scripts/test/style-census.test.mjs — the style-census.mjs contract. Part (a): the pure
-// aggregate (colour parsing + clustering, roles and sources, type families/sizes/levels, motifs, hover
+// aggregate (colour parsing + clustering, roles and sources, type families/sizes/levels, motifs incl. spacing, hover
 // deltas, the logo chain, icon font, order independence), argument parsing and the page list — no
 // browser. Part (b): end-to-end against a fixture site served from this process (two pages, known
 // colours/fonts/radius/shadow/gradient/hover, a consent overlay, an inline SVG logo) — runs only where
@@ -139,6 +139,9 @@ await check('aggregate.motifs: radius mode by element count vs area mode, pill s
   assert.equal(agg.motifs.radius.values[0].count, 30);
   assert.equal(agg.motifs.shadows.length, 3); assert.equal(agg.motifs.shadows[0].value, '0px 1px 2px rgba(0, 0, 0, 0.06)'); assert.equal(agg.motifs.shadows[0].count, 27);
   assert.equal(agg.motifs.gradients.length, 1); assert.equal(agg.motifs.gradients[0].count, 4); assert.equal(agg.motifs.gradients[0].sources.length, 2, 'same url + selector at two widths is one source');
+  assert.deepEqual(agg.motifs.spacing, [], 'records without a spacing histogram (older captures) merge to none');
+  const sp = aggregate({ 'https://x.test/': { 1440: { spacing: [{ value: '24px', count: 9, sources: ['main > div'] }, { value: '8px', count: 3, sources: [] }] } }, 'https://x.test/b': { 1440: { spacing: [{ value: '24px', count: 2, sources: [] }] } } }).motifs.spacing;
+  assert.deepEqual(sp.map((x) => [x.value, x.count]), [['24px', 11], ['8px', 3]]);
 });
 await check('aggregate.hover: distinct button/link deltas, unchanged and null hovers skipped, counts across pages', () => {
   assert.equal(agg.hover.length, 2);
@@ -282,6 +285,7 @@ if (playwrightOk) {
     const cta = home().buttons.find((b) => b.text === 'Get started'); assert.equal(cta.backgroundColor, 'rgb(20, 122, 255)'); assert.equal(cta.borderRadius, '8px'); assert.match(cta.boxShadow, /rgba\(0, 0, 0, 0\.06\)/); assert.equal(cta.hover.backgroundColor, 'rgb(0, 90, 200)'); assert.equal(cta.hover.changed, true);
     const link = home().links.find((l) => l.text === 'Read more'); assert.equal(link.color, 'rgb(0, 100, 200)'); assert.equal(link.count, 3); assert.equal(link.hover.color, 'rgb(0, 60, 120)');
     assert.equal(home().surfaces.find((s) => s.matched === 'header').backgroundColor, 'rgb(11, 31, 58)'); assert.ok(home().surfaces.some((s) => s.matched === 'main > *'));
+    assert.ok(home().spacing.some((x) => x.value === '24px' && x.count >= 4), 'padding and grid gap'); assert.ok(home().spacing.every((x) => /^\d*\.?\d+px$/.test(x.value) && x.value !== '0px'));
     assert.ok(home().radii.some((x) => x.value === '8px' && x.count >= 4)); assert.ok(home().shadows.some((x) => /0\.06/.test(x.value))); assert.match(home().gradients[0].value, /^linear-gradient\(135deg, rgb\(20, 122, 255\), rgb\(107, 33, 255\)\)$/);
     assert.ok(home().bgColors.some((x) => x.value === 'rgb(240, 242, 245)' && x.count === 3)); assert.ok(home().borderColors.some((x) => x.value === 'rgb(200, 204, 210)'));
     assert.deepEqual(home().customProps['--brand'], { declared: '#147aff', computed: '#147aff' });
