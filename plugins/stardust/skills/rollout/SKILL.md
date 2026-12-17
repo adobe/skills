@@ -235,7 +235,8 @@ node skills/rollout/scripts/verify.mjs   # rollout.json site.liveHost; or --base
 ```
 
 Flips each delivered page to `verified` or `failed`
-(`reference/coverage-model.md` § Verify); exits non-zero if any page failed.
+(`reference/coverage-model.md` § Verify); exits 1 if any page failed, 3
+if the host only answered `429` (status kept).
 
 **Headless render check (per template).** A 200 `.plain.html` can still
 render blank. On the FIRST delivered page of each template (home included),

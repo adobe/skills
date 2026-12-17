@@ -1,22 +1,27 @@
 /**
  * skills/stardust/scripts/lib/eds-fetch.mjs: owns how a script sends many requests to the delivery hosts
  * (`*.aem.live`, `*.aem.page`). Edge Delivery allows 200 requests per second from one IP address to one host name and
- * answers 429 above that. A blocked host can stay blocked for many minutes (#163). Rollout's done-check (the live
- * probes) and deploy's deploy-batch (the delivered .plain.html check) send through it.
+ * answers 429 above that. A blocked host can stay blocked for many minutes (#163). Rollout's done-check and verify
+ * and deploy's deploy-batch send through it.
  *
  *   edsFetcher({ rps, fetchImpl, now, sleep, backoffMs }) returns request(url, init). `backoffMs` is the four waits
  *   (a test makes them short).
  *     Make one fetcher per process. Every request it sends shares its pace and its blocked hosts.
- *     - Pace: per host name, evenly spaced, `rps` per second. The default, EDS_RPS = 100, is half the limit, so gate
- *       browsers, hand checks and other tools keep the other half. STARDUST_EDS_RPS sets it. A value that is not a
- *       number above 0 throws, and the message names the variable.
- *     - A 429 holds the whole host for 2, 5, 15, then 30 s, or for Retry-After when that is longer. Retry-After: 0
- *       is no hint, never "retry now". The request that got it is retried after the hold.
+ *     - Pace: per host name, `rps` per second. The default, EDS_RPS = 100, is half the limit, so gate browsers, hand
+ *       checks and other tools keep the other half. STARDUST_EDS_RPS sets it. A value that is not a finite number
+ *       above 0 throws, and the message names the variable. Requests start one at a time per host, each at least one
+ *       interval after the last one started, so timers that fire late never release a burst.
+ *     - A 429 holds the whole host for 2, 5, 15, then 30 s, or until its Retry-After (seconds or an HTTP date) when
+ *       that is later. Retry-After: 0 is no hint, never "retry now". A 429 from a request sent before the hold
+ *       extends the hold to its own Retry-After and counts no strike. The request that got a 429 is retried after
+ *       the hold.
  *     - The first 429 halves the host's rate for the rest of the process. It never speeds up again.
- *     - A fifth 429 in a row blocks the host. Every request to it then returns RATE_LIMITED at once, and nothing more
- *       is sent to it. Another host is not affected. An answer that is not a 429 starts the count over.
- *     - A 503 is retried after the same waits, and a 503 that outlasts them is the response. Every other answer is the
- *       response. A network error throws.
+ *     - A fifth 429 in a row blocks the host, and so does a Retry-After more than MAX_WAIT_MS (60 s) away: waiting
+ *       that long inside a bulk check is the caller's decision, not this helper's. Every request to a blocked host
+ *       returns RATE_LIMITED at once: no wait, nothing sent. Another host is not affected. Any answer that is not a
+ *       429, a 503 included, starts the count over, unless it comes during a hold.
+ *     - A 503 is retried after the same waits, counted apart from the 429s. A 503 that outlasts them is the response.
+ *       Every other answer is the response. A network error throws.
  *   RATE_LIMITED is the result of a request the host kept refusing. Compare it by identity. It has no status, so a
  *   caller cannot read it as "not found".
  */
@@ -29,53 +34,66 @@ function rateFromEnv() {
   const raw = process.env.STARDUST_EDS_RPS;
   if (raw === undefined || raw === '') return EDS_RPS;
   const n = Number(raw);
-  if (!(n > 0)) throw new Error(`STARDUST_EDS_RPS must be a number of requests per second above 0 (got ${raw})`);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`STARDUST_EDS_RPS must be a finite number of requests per second above 0 (got ${raw})`);
   return n;
 }
 
-function retryAfterMs(res) {
-  const s = Number(res.headers && res.headers.get('retry-after'));
-  return s > 0 ? s * 1000 : 0;
+/** The time Retry-After names (seconds or an HTTP date), or 0 when it names none or names now. */
+function retryAt(res, at) {
+  const raw = res.headers && res.headers.get('retry-after');
+  if (!raw) return 0;
+  const s = Number(raw);
+  if (Number.isFinite(s)) return s > 0 ? at + s * 1000 : 0;
+  const date = Date.parse(raw);
+  return Number.isFinite(date) && date > at ? date : 0;
 }
 
 export function edsFetcher({ rps = rateFromEnv(), fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }), backoffMs = BACKOFF_MS } = {}) {
   const hosts = new Map();
   const hostOf = (url) => {
     const name = new URL(url).host;
-    if (!hosts.has(name)) hosts.set(name, { interval: 1000 / rps, next: 0, holdUntil: 0, strikes: 0, slowed: false, blocked: false });
+    if (!hosts.has(name)) hosts.set(name, { interval: 1000 / rps, lastStart: -Infinity, holdUntil: 0, strikes: 0, slowed: false, blocked: false, gate: Promise.resolve() });
     return hosts.get(name);
   };
-  // Wait for this request's slot: the pace, and any hold a 429 put on the host while it waited.
-  const paced = async (h) => {
-    for (;;) {
-      const at = Math.max(now(), h.next, h.holdUntil);
-      h.next = at + h.interval; // reserved before the wait, so concurrent callers queue behind each other
-      if (at > now()) await sleep(at - now());
-      if (h.blocked || h.holdUntil <= now()) return;
-    }
+  // One start at a time per host: each waits for the one before it, then for the pace and any hold, checked again
+  // after every wait. The start time is the real one, so a late timer delays the next start instead of bunching it.
+  const start = (h) => {
+    const turn = h.gate.then(async () => {
+      for (;;) {
+        if (h.blocked) return false;
+        const at = Math.max(h.lastStart + h.interval, h.holdUntil);
+        if (at <= now()) { h.lastStart = now(); return true; }
+        await sleep(at - now());
+      }
+    });
+    h.gate = turn.then(() => {}, () => {});
+    return turn;
   };
-  // A 429 that arrives during a hold is from a request sent before it: no new strike.
-  const strike = (h, res) => {
-    if (now() < h.holdUntil) return;
-    h.strikes += 1;
+  const block = (h) => { h.blocked = true; };
+  const on429 = (h, res) => {
     if (!h.slowed) { h.slowed = true; h.interval *= 2; }
-    if (h.strikes > backoffMs.length) { h.blocked = true; return; }
-    h.holdUntil = now() + Math.min(MAX_WAIT_MS, Math.max(backoffMs[h.strikes - 1], retryAfterMs(res)));
+    const hint = retryAt(res, now());
+    if (hint > now() + MAX_WAIT_MS) return block(h);
+    if (now() < h.holdUntil) { h.holdUntil = Math.max(h.holdUntil, hint); return undefined; } // sent before the hold
+    h.strikes += 1;
+    if (h.strikes > backoffMs.length) return block(h);
+    h.holdUntil = Math.max(now() + backoffMs[h.strikes - 1], hint);
+    return undefined;
   };
   return async function request(url, init) {
     const h = hostOf(url);
-    for (let attempt = 0; ; attempt += 1) {
-      await paced(h);
-      if (h.blocked) return RATE_LIMITED;
+    for (let fives = 0; ;) {
+      if (h.blocked || !(await start(h))) return RATE_LIMITED;
       const res = await fetchImpl(url, init);
-      if (res.status !== 429 && res.status !== 503) {
-        if (now() >= h.holdUntil) h.strikes = 0; // answered again: the next block starts over at 2 s, at the halved rate
-        return res;
-      }
+      // answered: the next block starts over at 2 s, at the halved rate. An answer to a request sent before a hold does not
+      // undo the hold's count.
+      if (res.status !== 429 && now() >= h.holdUntil) h.strikes = 0;
+      if (res.status !== 429 && res.status !== 503) return res;
       await res.body?.cancel?.();
-      if (res.status === 429) strike(h, res);
-      if (attempt === backoffMs.length) return res.status === 429 ? RATE_LIMITED : res;
-      if (res.status === 503) await sleep(backoffMs[attempt]);
+      if (res.status === 429) { on429(h, res); continue; }
+      if (fives === backoffMs.length) return res;
+      await sleep(backoffMs[fives]);
+      fives += 1;
     }
   };
 }

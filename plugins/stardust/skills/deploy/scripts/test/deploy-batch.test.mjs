@@ -42,6 +42,7 @@ const requests = [];
 const count = { put: {}, preview: {}, live: {}, verify: {} };
 const bump = (kind, p) => { count[kind][p] = (count[kind][p] || 0) + 1; return count[kind][p]; };
 let throttled = false; // the delivered origin answers 429 to every .plain.html while set
+const throttledPaths = new Set(); // … and to these paths' .plain.html while they are listed
 const putOk = new Set(); // pages whose fragment landed: the delivered origin answers 200 for these only
 function parseMultipart(body, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || ''); if (!m) return [];
@@ -104,7 +105,7 @@ const server = createServer((req, res) => {
     if (req.method === 'GET' && url.endsWith('.plain.html')) {
       const p = url.slice(0, -'.plain.html'.length);
       const n = bump('verify', p);
-      if (throttled || /-throttled$/.test(p) || (/throttle-once$/.test(p) && n === 1)) return reply(429, '', { 'x-error': 'Too Many Requests: 0 rps', 'retry-after': '0' });
+      if (throttled || throttledPaths.has(p) || /-throttled$/.test(p) || (/throttle-once$/.test(p) && n === 1)) return reply(429, '', { 'x-error': 'Too Many Requests: 0 rps', 'retry-after': '0' });
       // an older version of a `-sever` page is still live: the delivered origin answers 200 for it
       return putOk.has(p) || /-sever$/.test(p) ? reply(200, '<div><p>delivered</p></div>', { 'content-type': 'text/html' }) : reply(404, 'not found');
     }
@@ -547,6 +548,34 @@ await check('a 429 that persists on the delivered check halts: exit 4, one HALT 
   assert.equal(touching(since(from), '/u3').length, 0, 'the page after the halt was never attempted');
   const l = ledgerOf('site-u');
   assert.equal(l['/u1'].status, 'live'); assert.equal(l['/u2-throttled'].status, 'pending'); assert.equal(l['/u3'], undefined);
+});
+await check('the re-run printed after a 429 halt checks the halted page again and never re-sends it: no PUT, preview or live for it (#1016 F1)', async () => {
+  site('site-r', ['r1', 'r2-held', 'r3']);
+  throttledPaths.add('/r2-held');
+  const r = await run(['--content', 'site-r', '--concurrency', '1']);
+  throttledPaths.delete('/r2-held');
+  assert.equal(r.code, 4, r.out + r.err);
+  assert.equal(ledgerOf('site-r')['/r2-held'].status, 'pending');
+  const from = requests.length;
+  const r2 = await run(['--content', 'site-r', '--concurrency', '1']); // the command the HALT line printed
+  assert.equal(r2.code, 0, r2.out + r2.err);
+  const held = touching(since(from), '/r2-held').map((q) => `${q.method} ${q.url}`);
+  assert.deepEqual(held, ['GET /r2-held.plain.html'], 'only the delivered check');
+  assert.deepEqual(touching(since(from), '/r3').filter((q) => q.method === 'PUT').length, 1, 'the page never started is sent');
+  const l = ledgerOf('site-r');
+  assert.equal(l['/r2-held'].status, 'live'); assert.equal(l['/r2-held'].verify, 'ok'); assert.equal(l['/r2-held'].verifyPending, undefined);
+  assert.match(r2.err, /3 pages, 1 already live, 1 checked after a 429 halt, 1 to drive/);
+});
+await check('after a 429 halt, a page whose file changed is sent again on the re-run (its check stood for the old content)', async () => {
+  site('site-s', ['s1-held']);
+  throttledPaths.add('/s1-held');
+  assert.equal((await run(['--content', 'site-s', '--concurrency', '1'])).code, 4);
+  throttledPaths.delete('/s1-held');
+  writeFileSync(join(proj, 'site-s', 's1-held.html'), '<div><h1>s1</h1><p>edited</p></div>\n');
+  const from = requests.length;
+  const r = await run(['--content', 'site-s', '--concurrency', '1']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET']);
 });
 await check('the already-live check on a re-run that gets a persisting 429 halts with exit 4 before any PUT', async () => {
   site('site-v', ['v1', 'v2']);

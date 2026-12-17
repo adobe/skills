@@ -47,7 +47,9 @@
  *   holds the host, then retries). A 429 that outlasts the retries, on the already-live check or after a page's
  *   live step, halts the batch the way a 401 does, with one stderr line and exit 4:
  *     HALT <path> 429 — the delivery host answered 429 through every retry; nothing is wrong with the page. …
- *   The page keeps its ledger status (never verify-fail). Wait, then re-run the same command.
+ *   The page keeps its ledger status (never verify-fail) and gets `verifyPending` { sha, tld }: the re-run checks it
+ *   again first and marks it live without sending it again, unless its file or the target (--no-publish) changed
+ *   or the check fails. Wait, then re-run the same command.
  *
  * Token: --token-file <path>, --token-env <NAME>, else DA_TOKEN, else the file named
  * by ADOBE_IMS_TOKEN_FILE (read once at start, trimmed) — the shared rule, daTokenSource
@@ -96,6 +98,7 @@
  */
 import { readFile, appendFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { mergeLedger } from './file-lock.mjs';
@@ -220,6 +223,9 @@ async function call(method, url, { token, body } = {}, { retries = 4, backoffMs 
 }
 // A step landed only on a 2xx or 3xx: status 0 is a transport failure that outlasted its retries, not a success.
 const stepFailed = (r) => r.status === 0 || r.status >= 400;
+// What a page's delivered check stands for: its file's bytes and the tree it was published to.
+const sha = (buf) => createHash('sha256').update(buf).digest('hex');
+const pendingFor = (buf, publish) => ({ sha: sha(buf), tld: publish ? 'aem.live' : 'aem.page' });
 
 // The delivered check goes through the paced delivery-host fetch (lib/eds-fetch.mjs): one pace per host for the
 // whole batch. A 429 that outlasts its retries is `rateLimited`: the host, not the page — main halts on it.
@@ -296,10 +302,13 @@ async function deployOne(page, args, ledger, logLine) {
   // 4. verify delivery (admin 200 != delivered)
   const v = await deliveredOk({ org, repo, branch, webPath: page.webPath, tld: publish ? 'aem.live' : 'aem.page', eds: args.eds });
   if (v.rateLimited) {
-    // the delivery host's rate limit, not this page: the status is kept (never verify-fail), the batch halts
+    // the delivery host's rate limit, not this page: the status is kept (never verify-fail), the batch halts. The page
+    // was sent: verifyPending lets the re-run check it again instead of sending it again.
+    rec.verifyPending = pendingFor(buf, publish);
     await logLine({ path: page.webPath, step: 'verify', status: 429, halt: true });
     return { rec, halt: { step: 'verify', status: 429 } };
   }
+  delete rec.verifyPending;
   rec.verify = v.ok ? 'ok' : v.why;
   rec.status = v.ok ? (publish ? 'live' : 'previewed') : 'verify-fail';
   if (!v.ok) rec.lastError = v.why;
@@ -346,13 +355,23 @@ async function main() {
   // Skip pages already live AND still delivering 200 (verify, don't trust the ledger blindly).
   const todo = [];
   let skipped = 0;
+  let resumed = 0;
   for (const p of pages) {
     const rec = ledger[p.webPath];
-    if (!args.force && rec && rec.status === 'live') {
-      const v = await deliveredOk({ ...args, webPath: p.webPath });
+    // A page a 429 halted after its last step: check it again first, and send it again only when its file or its
+    // target changed or the check fails (#1016).
+    const pending = !args.force && rec && rec.verifyPending;
+    const resume = pending && pending.tld === (args.publish ? 'aem.live' : 'aem.page') && pending.sha === sha(await readFile(p.file));
+    if (!args.force && rec && (rec.status === 'live' || resume)) {
+      const v = await deliveredOk({ ...args, webPath: p.webPath, tld: resume ? pending.tld : 'aem.live' });
       if (v.rateLimited) {
         console.error(`HALT ${p.webPath} 429 — ${RATE_HINT}: ${rerunPlain()}`);
         process.exit(RATE_EXIT);
+      }
+      if (v.ok && resume) {
+        Object.assign(rec, { status: args.publish ? 'live' : 'previewed', verify: 'ok', ts: new Date().toISOString() });
+        delete rec.verifyPending;
+        resumed += 1; continue;
       }
       if (v.ok) { skipped += 1; continue; }
     }
@@ -367,7 +386,8 @@ async function main() {
   };
   const logLine = async (o) => appendFile(args.log, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);
 
-  console.error(`[deploy-batch] ${pages.length} pages, ${skipped} already live, ${todo.length} to drive (concurrency ${args.concurrency}, publish=${args.publish})`);
+  if (resumed) await persist();
+  console.error(`[deploy-batch] ${pages.length} pages, ${skipped} already live, ${resumed ? `${resumed} checked after a 429 halt, ` : ''}${todo.length} to drive (concurrency ${args.concurrency}, publish=${args.publish})`);
   let done = 0;
   let halted = null; // { path, step, attempts } — the first page whose 401 persisted through its retries
   const results = [];
