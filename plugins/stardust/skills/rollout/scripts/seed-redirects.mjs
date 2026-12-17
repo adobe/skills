@@ -34,8 +34,8 @@ const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
 
 const pathOf = (u) => { try { return new URL(u).pathname; } catch { return String(u || ''); } };
-/** A source path the EDS redirects sheet can match. Pure. */
-export const sheetMatchable = (src) => !/[^A-Za-z0-9._~/-]/.test(src);
+/** A source path the EDS redirects sheet can match (EDS lowercases incoming paths before lookup). Pure. */
+export const sheetMatchable = (src) => !/[^a-z0-9._~/-]/.test(src);
 
 /**
  * The crawl's redirect rows: state.json `site.redirects` and every run's `crawl.redirects` of the crawl log, one row per
@@ -66,10 +66,11 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     const k = pathKey(src);
     if (have.has(k) || seen.has(k)) { counts.present += 1; return; }
     if (delivered && !delivered.has(pathKey(dst))) { counts['later-wave'] += 1; return; }
-    if (src === dst) return;
+    const sheetSrc = src.toLowerCase();
+    if (sheetSrc === dst) return;
     seen.add(k);
-    if (!sheetMatchable(src)) { cdn.push([src, dst]); counts.cdn += 1; return; }
-    rows.push([src, dst]); counts[kind] += 1;
+    if (!sheetMatchable(sheetSrc)) { cdn.push([src, dst]); counts.cdn += 1; return; }
+    rows.push([sheetSrc, dst]); counts[kind] += 1;
   };
   for (const r of redirects) {
     if (r.kind === 'migration') add(r.src, r.target, 'migration');

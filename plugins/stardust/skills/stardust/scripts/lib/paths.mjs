@@ -44,6 +44,22 @@
  *   urlForm(outputPath)            migrate urlFormOf — a migrated file's URL form: `index.html` dropped, nothing else
  */
 
+function sanitizeSegment(seg) {
+  if (!seg) return '';
+  let s = seg;
+  try { s = decodeURIComponent(s); } catch { /* keep raw segment on malformed % escape */ }
+  const cleaned = s
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u2018\u2019']/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (cleaned) return cleaned;
+  // Pure non-Latin segment (e.g. CJK): preserve deterministic ASCII fold rather than emitting an empty // segment.
+  return seg.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
 /** The URL a source path is served at on EDS. Pure. */
 export function deliveredUrl(path) {
   let p = String(path || '/').split(/[?#]/)[0].replace(/\/{2,}/g, '/');
@@ -51,7 +67,7 @@ export function deliveredUrl(path) {
   if (p.endsWith('.html')) p = p.slice(0, -5);
   else if (p.endsWith('.htm')) p = p.slice(0, -4);
   if (p.endsWith('/index')) p = `${p.slice(0, -6)}/`;
-  const out = p.split('/').map((s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')).join('/');
+  const out = p.split('/').map(sanitizeSegment).join('/');
   return out.startsWith('/') ? out : `/${out}`;
 }
 
