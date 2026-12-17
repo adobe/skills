@@ -418,7 +418,11 @@ Procedure, per page:
    are the visible sections, and re-scope onto it (keeping any
    outside-the-wrapper units as extra `!` scopes). The field run
    needed three scope iterations to get from 2 slots to 11 real
-   ones.
+   ones. **Stop at the source's bands**: a scope inside one band
+   that yields 2+ slots (a wrapper band's heading, intro and card
+   row) fails reskin-parity as extra sections on every page, and the
+   capturer refuses it (exit 2, naming the band). It reads the bands
+   as the parity gate does, so pass it the same `--main`.
    The capturer downgrades two known false positives to `note:`
    lines. (a) **All-whole scopes** (every part ends in `!`, e.g. a
    chrome capture or a single-form page) are one slot per element

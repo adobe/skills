@@ -469,6 +469,36 @@ if (playwrightOk) {
   });
 }
 
+if (playwrightOk) {
+  // An AEM page: the content root's lone wrapper holds the bands; the first band's inner parsys holds its parts.
+  const BANDS = '<div class="par"><div class="band" style="background:#eee"><div class="inner"><div class="t"><h2>Band heading</h2></div><div class="t"><p>Intro copy</p></div><div class="cols"><p>Card one</p><p>Card two</p></div></div></div><div class="band"><h2>Other band</h2><p>Other copy</p></div></div>';
+
+  await check('a scope inside one source band that cuts it into slots is refused, naming the band; no model is written', () => {
+    const r = capture('band-split', page(`<main>${BANDS}</main>`), ['--scope', '.band:nth-child(1) .inner,.band:nth-child(2)!']);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /splits source band 0 .*Band heading.* into 3 slots/);
+    assert.equal(r.model, null);
+  });
+
+  await check('whole scopes on two parts of the same source band are refused too', () => {
+    const r = capture('band-split-whole', page(`<main>${BANDS}</main>`), ['--scope', '.band:nth-child(1) .t!,.band:nth-child(1) .cols!']);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /splits source band 0 .* into 2 slots/);
+  });
+
+  await check('a scope on the band wrapper keeps one slot per band and passes', () => {
+    const r = capture('band-whole', page(`<main>${BANDS}</main>`), ['--scope', '.par']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.model.sections.length, 2);
+  });
+
+  await check('--main names the source content root the bands are read from, as the parity gate does', () => {
+    const r = capture('band-split-main', page(`<div id="content">${BANDS}</div>`), ['--main', '#content', '--scope', '.band:nth-child(1) .inner']);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /splits source band 0/);
+  });
+}
+
 rmSync(scratch, { recursive: true, force: true });
 if (failed) { console.log(`${failed} check(s) failed`); process.exit(1); }
 console.log('all checks passed');

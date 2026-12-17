@@ -71,6 +71,12 @@
  *                                    order and concatenated. A trailing "!"
  *                                    keeps that scope WHOLE as one slot
  *                                    (don't descend into children).
+ *                                    A scope inside one source band that
+ *                                    yields 2+ slots is refused (exit 2).
+ *       [--main <sel>]               the source content root the bands
+ *                                    are read from — the same --main as
+ *                                    parity-gate.mjs (default main,
+ *                                    [role=main]; check skipped if absent)
  *       [--normalize <ledger.mjs>]   page normalization ledger module
  *                                    (default: the shared default ledger)
  *       [--ua <string>]              user agent (default: live-session's
@@ -106,12 +112,13 @@ if (!BROWSER) {
 const { goto, isLiveHttpUrl, loadPlaywright, newLiveContext, openBrowser, gotoLive } = await import(BROWSER.href);
 
 function parseArgs(argv) {
-  const opts = { url: null, out: null, scope: 'main', normalize: null, ua: null, waitUntil: 'domcontentloaded', headed: false, locale: null };
+  const opts = { url: null, out: null, scope: 'main', main: null, normalize: null, ua: null, waitUntil: 'domcontentloaded', headed: false, locale: null };
   for (let i = 2; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--url') opts.url = argv[++i];
     else if (a === '--out') opts.out = argv[++i];
     else if (a === '--scope') opts.scope = argv[++i];
+    else if (a === '--main') opts.main = argv[++i];
     else if (a === '--normalize') opts.normalize = argv[++i];
     else if (a === '--ua') opts.ua = argv[++i];
     else if (a === '--wait-until') opts.waitUntil = argv[++i];
@@ -125,7 +132,7 @@ function parseArgs(argv) {
 
 const opts = parseArgs(process.argv);
 if (opts.help || !opts.url || !opts.out) {
-  console.log('usage: node capture-content.mjs --url <page-url> --out <dir> [--scope sel1,sel2!] [--normalize ledger.mjs]');
+  console.log('usage: node capture-content.mjs --url <page-url> --out <dir> [--scope sel1,sel2!] [--main <sel>] [--normalize ledger.mjs]');
   console.log('         [--ua <string>] [--wait-until domcontentloaded] [--headed] [--locale <tag>]');
   console.log('Writes <dir>/content-model.json + <dir>/source-full.png.');
   console.log('The model also lists the page\'s embeds (players, by video id) and altFlags (non-descriptive alt text).');
@@ -214,7 +221,7 @@ const metadata = await page.evaluate(() => {
   };
 });
 
-const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesSrc, plainTabsSrc, embedSrc }) => {
+const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, contentImagesSrc, plainTabsSrc, embedSrc }) => {
   // A trailing "!" on a selector means: keep this scope whole as ONE slot
   // (don't descend into children). Without it, children become slots.
   const scopeDefs = scopeSelList.split(',').map((s) => s.trim()).map((s) => ({
@@ -357,6 +364,40 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
       .filter((el) => norm(el.innerText).length > 0 || el.querySelector('img') || bgPhotos(el).length > 0)
       .forEach((el) => sectionEls.push(el));
   });
+
+  // The parity gate pairs each source band with one slot. A source band is read as replica's source-spec reads it
+  // (children of the content root, lone wrappers descended): a scope inside one band that yields 2+ slots splits it,
+  // and every extra slot fails reskin-parity as an extra section.
+  const bandRoot = mainSel ? document.querySelector(mainSel) : document.querySelector('main, [role="main"]');
+  let bandCheck = null;
+  if (!bandRoot) bandCheck = `band-split check skipped: content root ${mainSel || 'main, [role="main"]'} not found — pass --main as to parity-gate.mjs`;
+  else {
+    const SKIP = /^(SCRIPT|STYLE|LINK|META|TEMPLATE|NOSCRIPT|BR|HEAD|TITLE|BASE|WBR)$/;
+    const hasBox = (el) => { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') return false; const r = el.getBoundingClientRect(); return r.width >= 1 && r.height >= 1; };
+    const bandKids = (host) => [...host.children].flatMap((c) => {
+      if (SKIP.test(c.tagName)) return [];
+      const cs = getComputedStyle(c);
+      if (cs.display === 'contents') return bandKids(c);
+      return cs.position !== 'fixed' && hasBox(c) ? [c] : [];
+    });
+    const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+    let bands = bandKids(bandRoot);
+    for (let d = 0; d < 6 && bands.length === 1; d += 1) {
+      const only = bands[0];
+      if (only.tagName === 'SECTION' || only.classList.contains('section') || ownText(only) || /^(IMG|PICTURE|VIDEO|IFRAME|CANVAS|svg)$/i.test(only.tagName)) break;
+      const inner = bandKids(only);
+      if (!inner.length) break;
+      bands = inner;
+    }
+    for (const [bi, band] of bands.entries()) {
+      const narrowed = scopes.map((s, si) => (s !== band && band.contains(s) ? si : -1)).filter((si) => si >= 0);
+      const slots = sectionEls.filter((el) => narrowed.some((si) => scopes[si] === el || scopes[si].contains(el)));
+      if (slots.length < 2) continue;
+      const hint = `${band.tagName.toLowerCase()}${band.classList[0] ? `.${band.classList[0]}` : ''}`;
+      const first = norm(band.innerText).slice(0, 40);
+      return { error: `--scope "${narrowed.map((si) => scopeDefs[si].sel).join(', ')}" splits source band ${bi} (${hint}, "${first}") into ${slots.length} slots — the parity gate pairs each source band with ONE slot, so the extra slots fail as extra sections. Scope the band itself or its parent (reference/content-model.md § Scope discovery)` };
+    }
+  }
 
   const panelOf = (t) => document.getElementById(t.getAttribute('aria-controls') || (t.getAttribute('href') || '').replace(/^#/, ''));
   // A [role=tablist] whose every tab is followed by its own panel before the next tab (a jQuery UI accordion:
@@ -997,8 +1038,9 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, contentImagesS
     },
     sections,
     embeds,
+    bandCheck,
   };
-}, { scopeSelList: opts.scope, imgVisibleSrc: IMG_VISIBLE, contentImagesSrc: CONTENT_IMAGES, plainTabsSrc: PLAIN_TABS, embedSrc: EMBED_SOURCES });
+}, { scopeSelList: opts.scope, mainSel: opts.main, imgVisibleSrc: IMG_VISIBLE, contentImagesSrc: CONTENT_IMAGES, plainTabsSrc: PLAIN_TABS, embedSrc: EMBED_SOURCES });
 
 if (model.error) {
   console.error(`[capture-content] ${model.error}`);
@@ -1015,6 +1057,9 @@ if (model.error) {
   await browser.close();
   process.exit(2);
 }
+
+if (model.bandCheck) console.log(`[capture-content] note: ${model.bandCheck}`);
+delete model.bandCheck;
 
 // embeds: one per identity (a script names a video only by provider id); altFlags: non-descriptive alt text
 const embedKeys = new Set();
