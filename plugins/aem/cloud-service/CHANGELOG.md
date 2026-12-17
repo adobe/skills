@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.8](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.7...plugin/aem-cloud-service/v1.6.8) (2026-12-17)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** correct launcher payload, glob and condition guidance ([#936](https://github.com/adobe/skills/issues/936)) ([7755fa5](https://github.com/adobe/skills/commit/7755fa5a6977bbff3c9a39ad569d03e7bb397bdc)), closes [#494](https://github.com/adobe/skills/issues/494)
+
 ## [1.6.7](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.6...plugin/aem-cloud-service/v1.6.7) (2026-12-17)
 
 
