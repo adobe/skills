@@ -53,14 +53,15 @@ Stardust's own token fields sit in `$extensions["com.stardust"]`: `role`,
     "ink": { "$value": { "colorSpace": "srgb", "components": [0.1, 0.1, 0.12], "hex": "#1a1a1f" }, "$extensions": { "com.stardust": { "role": "text-primary" } } },
     "fg": { "$value": "{color.ink}" } },
   "heading": { "xl": { "$type": "dimension", "$value": { "value": 48, "unit": "px" } },
-    "font-family": { "$type": "fontFamily", "$value": "Georgia, serif", "$extensions": { "com.stardust": { "raw": true } } } },
+    "font-family": { "$type": "fontFamily", "$value": ["Georgia", "serif"] } },
   "radius": { "primary": { "$type": "dimension", "$value": { "value": 4, "unit": "px" }, "$extensions": { "com.stardust": { "cssName": "--radius" } } } },
   "components": { "button-primary": { "backgroundColor": { "$value": "{color.fg}" } } }
 }
 ```
 
-A value DTCG cannot type (`clamp()`, `%`, a font stack, `oklch()`) is a
-string with `"raw": true`. Author the file directly; no generator.
+A value DTCG cannot type (`clamp()`, `%`, `em`) is a string with
+`"raw": true`; a font stack is a `fontFamily` array, a shadow the
+`shadow` composite. Author the file directly; no generator.
 
 Token sources:
 
@@ -77,9 +78,7 @@ Token sources:
   the deck.
 - **Radii** — `radius.*` from the captured `borderRadius.primary`
   mode, unless the direction moves distinctiveness toward `singular`
-  (then re-derive from the font deck's tonal cousins). `%` radii
-  stay out of the front matter (Stitch rejects them; the generator
-  lists them).
+  (then re-derive from the font deck's tonal cousins).
 - **Spacing** — 4pt base scale; section padding from the density tier
   stamped in Phase 1 (`skills/stardust/reference/intent-dimensions.md`
   § 4), desktop / tablet / mobile:
