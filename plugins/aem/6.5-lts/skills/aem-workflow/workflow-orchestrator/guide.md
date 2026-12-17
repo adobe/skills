@@ -74,7 +74,7 @@ workflow-orchestrator/references/workflow-foundation/quick-start-guide.md
 workflow-model-design/SKILL.md         ← for model design tasks
 workflow-development/SKILL.md          ← for Java implementation tasks
 workflow-triggering/SKILL.md           ← for start/trigger tasks
-workflow-launchers/SKILL.md            ← for launcher config tasks
+workflow-launchers/guide.md            ← for launcher config tasks
 workflow-debugging/SKILL.md            ← for production debugging tasks
 workflow-triaging/SKILL.md             ← for incident triage tasks
 ```

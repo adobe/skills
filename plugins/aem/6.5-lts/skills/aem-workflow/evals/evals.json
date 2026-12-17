@@ -1,0 +1,8 @@
+{
+  "evals": [
+    {
+      "prompt": "A content author wants a workflow to start automatically when a DAM asset is uploaded. Which sub-skill does this router load, and what JCR observation event constant does the launcher bind to?",
+      "expected_output": "The router loads the workflow-launchers sub-skill (workflow-launchers/guide.md). The launcher binds to the JCR event Node added (Event.NODE_ADDED, value 1) for a newly uploaded asset; property-only changes use Event.PROPERTY_CHANGED (16). There is no Event.NODE_MODIFIED constant in JCR."
+    }
+  ]
+}
