@@ -40,9 +40,8 @@ Workflow Instance created at /var/workflow/instances/
 | Property | Type | Description |
 |---|---|---|
 | `eventType` | Long | One launcher trigger: `1` = Created, `16` = Modified, `2` = Removed |
-| `glob` | String | Glob pattern matched against the event node path (e.g., `/content/dam(/.*)?`) |
-| `nodetype` | String | JCR node type the event node must be (e.g., `dam:AssetContent`) |
-| `conditions` | String[] | Additional JCR property conditions on the event node |
+| `glob` | String | Java regex matched against the resolved payload node path, not necessarily the event path (e.g., `/content/dam(/.*)?`) |
+| `nodetype` | String | JCR node type the launcher resolves the event to; see [Glob-to-Payload Mapping](references/workflow-launchers/condition-patterns.md#glob-to-payload-mapping) |
 | `workflow` | String | Runtime path of the workflow model `/var/workflow/models/<id>` |
 | `enabled` | Boolean | Whether the launcher is active |
 | `description` | String | Human-readable description |
@@ -108,13 +107,11 @@ Each launcher configuration accepts one event type. To react to creation and mod
 
 ## Where-Clause Conditions
 
-The `conditions` array lets you add JCR property conditions on the triggering node:
-
 ```xml
-conditions="[property=cq:type,value=publicationevent,type=STRING]"
+conditions="[cq:type==publicationevent]"
 ```
 
-Condition format: `property=<name>,value=<value>,type=<JCR_TYPE>` (type is optional, defaults to STRING).
+Condition format: `<property-name>==<regex>` or `<property-name>!=<regex>`. Separate alternative values with `||`; separate AND entries with multiple array items.
 
 ## Disabling a Launcher for a Run Mode
 

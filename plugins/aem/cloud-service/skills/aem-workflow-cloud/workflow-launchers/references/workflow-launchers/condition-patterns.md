@@ -2,24 +2,17 @@
 
 ## Glob Pattern Syntax
 
-The `glob` property uses a glob/regex hybrid. AEM's `WorkflowLauncherListener` matches the event node path against the glob using the following rules:
+The `glob` property is compiled as a Java regex. AEM's `WorkflowLauncherListener` matches the path of the node resolved for `nodetype` (see [Glob-to-Payload Mapping](#glob-to-payload-mapping)):
 
 | Pattern | Matches |
 |---|---|
 | `/content/dam(/.*)?` | `/content/dam` and all descendants |
-| `/content/dam/.*` | All direct and indirect children of `/content/dam` (regex) |
 | `/content/dam/brand1/.*` | Everything under `/content/dam/brand1` |
-| `/content/dam/*/jcr:content` | `jcr:content` of any direct child of `/content/dam` |
-| `/content/dam/**/jcr:content` | `jcr:content` at any depth under `/content/dam` |
 | `/content/[^/]+/en(/.*)?` | `en` branch of any top-level site |
-
-**Note:** The path matched is the **event node path**, not the asset or page path. For DAM assets, the event fires on `dam:AssetContent` (the `jcr:content` node of the asset), not on the `dam:Asset` node itself.
 
 ---
 
 ## Event Type Patterns
-
-### Single Event Types
 
 ```xml
 eventType="{Long}1"    <!-- NODE_ADDED only -->
@@ -37,16 +30,16 @@ A launcher accepts one event type per configuration. Create separate launcher no
 
 ### Match a Specific Property Value
 
-Fire only when the node has `cq:type = "publicationevent"`:
+Fire only when the resolved node has `cq:type = "publicationevent"`:
 ```
-property=cq:type,value=publicationevent,type=STRING
+cq:type==publicationevent
 ```
 
 ### Match a Boolean Property
 
-Fire only when `dam:sha1Changed = true`:
+Fire only when the resolved node has `dam:sha1Changed = "true"`:
 ```
-property=dam:sha1Changed,value=true,type=BOOLEAN
+dam:sha1Changed==true
 ```
 
 ### Match a Numeric Property Threshold
@@ -63,21 +56,23 @@ This is limited — conditions support equality only, not comparisons. For thres
 | Rendition file change | `nt:file` |
 | Page edit | `cq:PageContent` |
 | Generic content node | `nt:unstructured` |
-| Any node (no filter) | *(omit the property)* |
 
 ---
 
 ## Glob-to-Payload Mapping
 
-The `glob` path matches the **event node**, not the workflow payload. The workflow payload is typically set to:
-- For DAM: the `dam:Asset` path (the asset node, not `jcr:content`)
-- For Pages: the `cq:Page` path (the page node, not `jcr:content`)
+The payload is the node that matches the launcher's `nodetype`. The `glob` is matched against that node's path, not the event path.
 
-Example:
-- Event fires on: `/content/dam/brand1/hero.png/jcr:content/renditions/original`
-- Workflow payload set to: `/content/dam/brand1/hero.png` (resolved up the tree)
+- With the default `launchForAnyJCRContentDescendent=false`, for property events (`eventType=16`) the event node is the parent of the property. If it isn't of `nodetype`, the launcher moves to the parent of the nearest `jcr:content` ancestor, repeating until a node matches `nodetype`; no match means no launch.
 
-The payload derivation logic is handled by the launcher engine, which walks up from the event node to find the first `dam:Asset`, `cq:Page`, or the event node itself, depending on the configuration.
+| `nodetype` | Edit | Payload, and what `glob` must match |
+|---|---|---|
+| `cq:Page` | `<page>/jcr:content` or a component under it | `<page>` |
+| `cq:PageContent` | `<page>/jcr:content` | `<page>/jcr:content` |
+| `dam:Asset` | `<asset>/jcr:content/metadata` | `<asset>` |
+| `dam:AssetContent` | `<asset>/jcr:content` | `<asset>/jcr:content` |
+
+- A `dam:AssetContent` launcher doesn't fire on a `metadata` edit: the walk-up skips from `metadata` to the `dam:Asset`.
 
 ---
 

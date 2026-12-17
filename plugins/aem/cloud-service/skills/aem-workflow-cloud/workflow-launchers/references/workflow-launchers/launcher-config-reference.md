@@ -18,24 +18,18 @@ Do not use JCR's `PROPERTY_ADDED`, `PROPERTY_REMOVED`, `NODE_MOVED`, or `PERSIST
 
 ### `glob` (String, required)
 
-A glob pattern matched against the **absolute path** of the event node.
+A glob pattern matched against the **absolute path** of the node resolved for `nodetype`, which is also the workflow payload. See `condition-patterns.md` → Glob-to-Payload Mapping.
 
-Syntax:
-- `*` — matches any sequence of characters except `/`
-- `**` — matches any sequence of characters including `/`
-- `(/.*)?` — suffix meaning "this path or any descendant"
+The value is compiled as a Java regex, not a shell glob.
 
 Examples:
 ```
 /content/dam(/.*)?           → any path under /content/dam
-/content/dam/.*              → same (regex-style, also accepted)
-/content/dam/*/jcr:content   → jcr:content of any direct child of /content/dam
-/content/my-site/en/.*       → any path under /content/my-site/en
 ```
 
-### `nodetype` (String, optional)
+### `nodetype` (String, required)
 
-JCR node type the event node must match. The launcher fires only if the triggering node is of this type.
+JCR node type of the node resolved by the launcher. The glob and workflow payload use this resolved node; it can be an ancestor of the original event node.
 
 Common node types:
 - `dam:AssetContent` — content node of a DAM asset
@@ -44,23 +38,15 @@ Common node types:
 - `cq:PageContent` — a page's jcr:content
 - `nt:unstructured` — generic node (broad match)
 
-Leave empty to match any node type.
-
 ### `conditions` (String[], optional)
 
-Array of conditions that must all be true on the event node. Format per entry:
+Array of conditions that must all be true on the resolved node.
 
+Use `<property-name>==<regex>` or `<property-name>!=<regex>`. Use `||` for alternatives in one entry.
+
+Example — fire only if the resolved node has property `cq:type` equal to `publicationevent`:
 ```
-property=<property-name>,value=<expected-value>,type=<JCR_TYPE>
-```
-
-`type` defaults to `STRING` if omitted.
-
-JCR Types: `STRING`, `LONG`, `DOUBLE`, `DATE`, `BOOLEAN`, `NAME`, `PATH`, `REFERENCE`, `BINARY`.
-
-Example — fire only if the node has property `cq:type` equal to `publicationevent`:
-```
-property=cq:type,value=publicationevent,type=STRING
+cq:type==publicationevent
 ```
 
 Multiple conditions use multiple array entries — all must match (AND logic).
