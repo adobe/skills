@@ -73,7 +73,8 @@
  * --no-publish  preview only; do not POST /live/ (query-index won't build — see #2).
  * --force     ignore the ledger; re-drive every page. Two exceptions: a page a 429 halted
  *             after its last step, unchanged, is checked and not sent again (429 policy
- *             above); a page's row keeps its status until the page lands. A damaged
+ *             above); a page's row keeps its status until the page lands, and is
+ *             not touched when the batch halts before the page starts. A damaged
  *             ledger is read as empty, with a warning.
  *
  * Publish guard (publish-guard.mjs): while <content>/.deploy-allow exists (replica's
@@ -260,6 +261,9 @@ async function deployOne(page, args, ledger, logLine) {
   const enc = encodeURI(page.webPath);
   const rec = ledger[page.webPath] || (ledger[page.webPath] = { status: 'pending', attempts: 0 });
   rec.attempts += 1;
+  // a live row whose page is being sent again no longer vouches for it until the admin steps land: a halt on the way
+  // (401, 429 elsewhere, a failed step) leaves it owed, and the re-run sends it instead of skipping it as live
+  if (rec.status === 'live') rec.sendPending = true;
   rec.ts = new Date().toISOString();
   const tokenHalt = async (step, r) => {
     // A 401 that survived every retry is the token, not this page: the status is kept (never *-fail),
@@ -306,6 +310,7 @@ async function deployOne(page, args, ledger, logLine) {
     }
   }
 
+  delete rec.sendPending; // every admin step landed: what remains is the delivered check
   // 4. verify delivery (admin 200 != delivered)
   const v = await deliveredOk({ org, repo, branch, webPath: page.webPath, tld: publish ? 'aem.live' : 'aem.page', eds: args.eds });
   if (v.rateLimited) {
@@ -360,11 +365,13 @@ async function main() {
   const disk = args.force
     ? readLedger(args.ledger, (e) => console.error(`[deploy-batch] ledger ${args.ledger} unreadable (${e.message}) — read as empty: every page is sent`))
     : (existsSync(args.ledger) ? JSON.parse(await readFile(args.ledger, 'utf8')) : {});
-  // --force starts the row of each page it sends over, but keeps its status: a halted page never reads less than it
-  // was (live stays live). The rows of pages it does not send are not touched (mergeLedger keeps them from disk).
-  const ledger = args.force
-    ? Object.fromEntries(pages.filter((p) => disk[p.webPath]).map((p) => [p.webPath, { status: disk[p.webPath].status, attempts: 0 }]))
-    : disk;
+  // --force starts a page's row over when its worker starts (forcedRow), never before: a row of a page the batch does
+  // not reach, or does not send, is not touched (mergeLedger keeps it from disk).
+  const ledger = args.force ? {} : disk;
+  // the fresh row keeps the status: live stays live through a halt (deployOne marks it owed a send until it lands)
+  const forcedRow = (webPath) => {
+    if (!ledger[webPath] && disk[webPath]) ledger[webPath] = { status: disk[webPath].status, attempts: 0 };
+  };
 
   // Skip pages already live AND still delivering 200 (verify, don't trust the ledger blindly).
   const todo = [];
@@ -377,8 +384,9 @@ async function main() {
     const pending = disk[p.webPath] && disk[p.webPath].verifyPending;
     if (pending) {
       if (!samePending(pending, pendingFor(await readFile(p.file), args))) {
-        // stale: the page is sent again, and the record goes now, so a step that fails cannot leave it to vouch later
-        if (ledger[p.webPath]) delete ledger[p.webPath].verifyPending;
+        // stale: the record goes now, so it can never vouch for other bytes later, and the row is owed a send until the
+        // page's admin steps land, through any halt before or during its send
+        if (ledger[p.webPath]) { delete ledger[p.webPath].verifyPending; ledger[p.webPath].sendPending = true; }
         todo.push(p); continue;
       }
       const v = await deliveredOk({ ...args, webPath: p.webPath, tld: pending.tld });
@@ -389,7 +397,7 @@ async function main() {
       resumed += 1; continue;
     }
     const rec = ledger[p.webPath];
-    if (!args.force && rec && rec.status === 'live') {
+    if (!args.force && rec && rec.status === 'live' && !rec.sendPending) {
       const v = await deliveredOk({ ...args, webPath: p.webPath });
       if (v.rateLimited) haltOn429(p.webPath);
       if (v.ok) { skipped += 1; continue; }
@@ -411,6 +419,7 @@ async function main() {
   let halted = null; // { path, step, attempts } — the first page whose 401 persisted through its retries
   const results = [];
   await pool(todo, args.concurrency, async (p) => {
+    if (args.force) forcedRow(p.webPath);
     const { rec, halt } = await deployOne(p, args, ledger, logLine);
     done += 1;
     results.push({ path: p.webPath, rec, halt });
