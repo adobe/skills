@@ -1,3 +1,10 @@
+## [1.17.1](https://github.com/adobe/skills/compare/stardust-v1.17.0...stardust-v1.17.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl no longer captures a 200 edge block page as content ([#986](https://github.com/adobe/skills/issues/986)) ([3c73670](https://github.com/adobe/skills/commit/3c73670d3c26dbada9c19fa725bbfd5dd1cd2151))
+
 # [1.17.0](https://github.com/adobe/skills/compare/stardust-v1.16.2...stardust-v1.17.0) (2026-12-17)
 
 
