@@ -1,3 +1,10 @@
+## [1.2.2](https://github.com/adobe/skills/compare/qa-v1.2.1...qa-v1.2.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **stardust:** scripts run when invoked through a symlink instead of exiting silently ([#1024](https://github.com/adobe/skills/issues/1024)) ([ef3d9a4](https://github.com/adobe/skills/commit/ef3d9a452218afe2beccf8fa6140cf8c2f82ba5d))
+
 ## [1.2.1](https://github.com/adobe/skills/compare/qa-v1.2.0...qa-v1.2.1) (2026-11-23)
 
 
