@@ -11,7 +11,7 @@
  * file, never printed). Without a key the stage writes <work>/rum/rum.json with { available: false } and exits 0:
  * every later stage and every consumer treat traffic as unavailable. Hourly files (daily files are downsampled).
  */
-import { arg, helpAndExit, loadConfig, log, pool, writeJSON } from './lib.mjs';
+import { arg, helpAndExit, isMain, loadConfig, log, pool, writeJSON } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -67,4 +67,4 @@ async function main() {
   log(`${bundles.length} bundles (${agg.human} human), ${Object.keys(agg.pages).length} scope paths, ${Object.keys(agg.notFound).length} real-user 404 paths, ${failed} failed files`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e.message.replace(/domainkey=[^&\s]+/g, 'domainkey=***')); process.exit(1); });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e.message.replace(/domainkey=[^&\s]+/g, 'domainkey=***')); process.exit(1); });

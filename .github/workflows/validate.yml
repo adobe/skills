@@ -221,6 +221,9 @@ jobs:
       - name: Stardust scripts take their browser from the front door
         run: node plugins/stardust/evals/lint/browser-front-door.mjs
 
+      - name: Stardust scripts run through a symlink (the main-module check compares real paths)
+        run: node plugins/stardust/evals/lint/main-guard.mjs
+
       - name: Stardust scripts answer --help without touching a file (playwright/pngjs scripts skip without devDependencies)
         run: node plugins/stardust/evals/lint/script-help.mjs
 

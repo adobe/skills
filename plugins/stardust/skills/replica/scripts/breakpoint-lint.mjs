@@ -55,7 +55,7 @@
  */
 
 /* eslint-disable no-restricted-syntax, no-continue, max-len */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
 import { extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -297,4 +297,7 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === SELF) process.exitCode = main(process.argv.slice(2));
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMainModule()) process.exitCode = main(process.argv.slice(2));

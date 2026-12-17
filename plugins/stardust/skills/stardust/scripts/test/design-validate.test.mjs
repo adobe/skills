@@ -6,7 +6,7 @@
 // into a temp project's node_modules; YAML comes from the repo root's js-yaml. No browser. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -340,6 +340,12 @@ check('without the pinned linter (absent or another version) the Stitch lint is 
   const b = run(other, '--json');
   assert.equal(b.code, 0);
   assert.match(b.json().findings.find((f) => f.rule === 'stitch-lint-skipped').message, /0\.5\.0 found .* runs only on the pinned 0\.4\.0/);
+});
+check('CLI through a symlink (a symlinked checkout, macOS /tmp): it validates, not a silent exit 0', () => {
+  const root = project(); design(root);
+  mkdirSync(join(root, 'bin')); symlinkSync(SCRIPT, join(root, 'bin', 'design-validate.mjs'));
+  const r = spawnSync(process.execPath, [join(root, 'bin', 'design-validate.mjs'), '--json'], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr); assert.equal(JSON.parse(r.stdout).ok, true);
 });
 check('usage errors, a missing folder and no legacy pair → exit 2', () => {
   const other = project();
