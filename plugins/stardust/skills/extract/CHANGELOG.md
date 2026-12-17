@@ -1,3 +1,10 @@
+## [1.6.1](https://github.com/adobe/skills/compare/extract-v1.6.0...extract-v1.6.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl no longer captures a 200 edge block page as content ([#986](https://github.com/adobe/skills/issues/986)) ([3c73670](https://github.com/adobe/skills/commit/3c73670d3c26dbada9c19fa725bbfd5dd1cd2151))
+
 # [1.6.0](https://github.com/adobe/skills/compare/extract-v1.5.2...extract-v1.6.0) (2026-12-17)
 
 
