@@ -71,7 +71,10 @@
  * --paths     optional newline-delimited file of web paths (no extension) to
  *             restrict the run to a subset (re-drive only these).
  * --no-publish  preview only; do not POST /live/ (query-index won't build — see #2).
- * --force     ignore the ledger; re-drive every page.
+ * --force     ignore the ledger; re-drive every page. Two exceptions: a page a 429 halted
+ *             after its last step, unchanged, is checked and not sent again (429 policy
+ *             above); a page's row keeps its status until the page lands. A damaged
+ *             ledger is read as empty, with a warning.
  *
  * Publish guard (publish-guard.mjs): while <content>/.deploy-allow exists (replica's
  * extend pass writes it, `extend-roster.mjs publish`), only the documents it lists (web
@@ -102,7 +105,7 @@ import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
-import { mergeLedger } from './file-lock.mjs';
+import { mergeLedger, readLedger } from './file-lock.mjs';
 import { publishGuard } from './publish-guard.mjs';
 
 // The shared rules (contracts.mjs) live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
@@ -353,8 +356,15 @@ async function main() {
     if (held.length) console.error(`[deploy-batch] ${guard.file}: ${held.length} document(s) it does not list are held — not sent`);
     pages = pages.filter((p) => guard.allow.has(p.webPath));
   }
-  const disk = existsSync(args.ledger) ? JSON.parse(await readFile(args.ledger, 'utf8')) : {};
-  const ledger = args.force ? {} : disk;
+  // --force reads the ledger only for its verifyPending records and the rows' status: a damaged one is empty.
+  const disk = args.force
+    ? readLedger(args.ledger, (e) => console.error(`[deploy-batch] ledger ${args.ledger} unreadable (${e.message}) — read as empty: every page is sent`))
+    : (existsSync(args.ledger) ? JSON.parse(await readFile(args.ledger, 'utf8')) : {});
+  // --force starts the row of each page it sends over, but keeps its status: a halted page never reads less than it
+  // was (live stays live). The rows of pages it does not send are not touched (mergeLedger keeps them from disk).
+  const ledger = args.force
+    ? Object.fromEntries(pages.filter((p) => disk[p.webPath]).map((p) => [p.webPath, { status: disk[p.webPath].status, attempts: 0 }]))
+    : disk;
 
   // Skip pages already live AND still delivering 200 (verify, don't trust the ledger blindly).
   const todo = [];
@@ -366,7 +376,11 @@ async function main() {
     // not, the page is sent, whatever its status says (#1016).
     const pending = disk[p.webPath] && disk[p.webPath].verifyPending;
     if (pending) {
-      if (!samePending(pending, pendingFor(await readFile(p.file), args))) { todo.push(p); continue; }
+      if (!samePending(pending, pendingFor(await readFile(p.file), args))) {
+        // stale: the page is sent again, and the record goes now, so a step that fails cannot leave it to vouch later
+        if (ledger[p.webPath]) delete ledger[p.webPath].verifyPending;
+        todo.push(p); continue;
+      }
       const v = await deliveredOk({ ...args, webPath: p.webPath, tld: pending.tld });
       if (v.rateLimited) haltOn429(p.webPath);
       if (!v.ok) { todo.push(p); continue; }
@@ -432,7 +446,9 @@ async function main() {
     process.exit(TOKEN_EXIT);
   }
 
-  const fails = Object.entries(ledger).filter(([, r]) => !['live', 'previewed'].includes(r.status));
+  // this run's pages only: a row of a page outside --paths (or the publish guard) is not this run's failure (#1017)
+  const mine = new Set(pages.map((p) => p.webPath));
+  const fails = Object.entries(ledger).filter(([p, r]) => mine.has(p) && !['live', 'previewed'].includes(r.status));
   console.error(`[deploy-batch] done. ${todo.length - fails.length} ok, ${fails.length} failed.`);
   if (fails.length) {
     console.error('FAILS (re-run the same command to re-drive — succeeded pages are skipped):');

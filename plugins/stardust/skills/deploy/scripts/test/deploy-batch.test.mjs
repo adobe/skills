@@ -43,6 +43,7 @@ const count = { put: {}, preview: {}, live: {}, verify: {} };
 const bump = (kind, p) => { count[kind][p] = (count[kind][p] || 0) + 1; return count[kind][p]; };
 let throttled = false; // the delivered origin answers 429 to every .plain.html while set
 const throttledPaths = new Set(); // … and to these paths' .plain.html while they are listed
+let liveFails = false; // POST /live/ answers 400 for a `-live-400` page while set
 const putOk = new Set(); // pages whose fragment landed: the delivered origin answers 200 for these only
 function parseMultipart(body, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || ''); if (!m) return [];
@@ -61,13 +62,16 @@ function parseMultipart(body, contentType) {
   return parts;
 }
 const SRC = `/source/${ORG}/${REPO}`; const PREVIEW = `/preview/${ORG}/${REPO}/${BRANCH}`; const LIVE = `/live/${ORG}/${REPO}/${BRANCH}`;
+// another repo of the org: the fake answers it as it answers REPO (the page path is what it keys on)
+const OTHER = 'other-repo';
+const asRepo = (url) => url.replace(`/${ORG}/${OTHER}/`, `/${ORG}/${REPO}/`);
 const server = createServer((req, res) => {
-  const url = decodeURIComponent(req.url);
   const chunks = [];
   req.on('data', (c) => chunks.push(c));
   req.on('end', () => {
+    const url = asRepo(decodeURIComponent(req.url));
     const body = Buffer.concat(chunks);
-    requests.push({ method: req.method, url, headers: req.headers, body, parts: req.method === 'PUT' ? parseMultipart(body, req.headers['content-type']) : [] });
+    requests.push({ method: req.method, url: decodeURIComponent(req.url), headers: req.headers, body, parts: req.method === 'PUT' ? parseMultipart(body, req.headers['content-type']) : [] });
     const auth = req.headers.authorization;
     const valid = auth === `Bearer ${TOKEN}` || auth === `Bearer ${FRESH_TOKEN}`;
     const fresh = auth === `Bearer ${FRESH_TOKEN}`;
@@ -97,6 +101,7 @@ const server = createServer((req, res) => {
       const p = url.slice(LIVE.length);
       const n = bump('live', p);
       if (/live-sever$/.test(p)) { req.socket.destroy(); return undefined; }
+      if (/-live-400$/.test(p) && liveFails) return reply(400, 'bad', { 'x-error': 'live refused' });
       if (/dead-live$/.test(p) && !fresh) return reply(401, '');
       if (/burst-live$/.test(p) && n <= 2) return reply(401, '');
       if (!valid) return reply(401, 'bad token');
@@ -597,8 +602,11 @@ await check('after a 429 halt, a re-run to another repo sends the page, even whe
   assert.equal((await run(['--content', 'site-g', '--concurrency', '1'])).code, 4);
   throttledPaths.delete('/g1-held');
   const from = requests.length;
-  const r = await run(['--content', 'site-g', '--concurrency', '1', '--repo', 'other-repo']);
-  assert.ok(since(from).some((q) => q.method === 'PUT' && q.url.includes('/other-repo/g1-held')), r.out + r.err);
+  const r = await run(['--content', 'site-g', '--concurrency', '1', '--repo', OTHER]);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET'], 'the page is sent to the other repo, and lands');
+  assert.equal(ledgerOf('site-g')['/g1-held'].status, 'live');
+  assert.equal(ledgerOf('site-g')['/g1-held'].verifyPending, undefined);
 });
 await check('a page whose row reads live but carries a verifyPending for older bytes is sent again, never skipped as live (#1016 round 2)', async () => {
   site('site-h', ['h1']);
@@ -612,6 +620,62 @@ await check('a page whose row reads live but carries a verifyPending for older b
   assert.equal(r.code, 0, r.out + r.err);
   assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET']);
   assert.equal(ledgerOf('site-h')['/h1'].verifyPending, undefined);
+});
+await check('a page sent again after a stale verifyPending loses it at once: a failed live step never leaves it to vouch for older bytes (#1016 round 3)', async () => {
+  site('site-k', ['k1-live-400']);
+  const A = readFileSync(join(proj, 'site-k', 'k1-live-400.html'), 'utf8');
+  throttledPaths.add('/k1-live-400');
+  assert.equal((await run(['--content', 'site-k', '--concurrency', '1'])).code, 4, 'A is sent, then the check gets 429s');
+  throttledPaths.delete('/k1-live-400');
+  writeFileSync(join(proj, 'site-k', 'k1-live-400.html'), '<div><h1>k1</h1><p>B</p></div>\n');
+  liveFails = true;
+  const b = await run(['--content', 'site-k', '--concurrency', '1']);
+  liveFails = false;
+  assert.equal(b.code, 1, 'B fails at its live step');
+  assert.equal(ledgerOf('site-k')['/k1-live-400'].verifyPending, undefined, 'the record for A is gone');
+  writeFileSync(join(proj, 'site-k', 'k1-live-400.html'), A);
+  const from = requests.length;
+  const r = await run(['--content', 'site-k', '--concurrency', '1', '--force']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET'], 'A is sent again, not trusted to a check');
+});
+await check('--force reads a damaged ledger as empty, with a warning, and sends every page (#1016 round 3)', async () => {
+  site('site-m', ['m1']);
+  writeFileSync(join(proj, 'site-m', '.deploy-ledger.json'), '{"/m1": {"status": "li');
+  const r = await run(['--content', 'site-m', '--concurrency', '1', '--force']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.err, /ledger .* unreadable/);
+  assert.equal(ledgerOf('site-m')['/m1'].status, 'live');
+});
+await check('a forced batch halted by a 429 keeps a live page live in the ledger (#1016 round 3)', async () => {
+  site('site-n', ['n1']);
+  assert.equal((await run(['--content', 'site-n', '--concurrency', '1'])).code, 0);
+  throttledPaths.add('/n1');
+  const r = await run(['--content', 'site-n', '--concurrency', '1', '--force']);
+  throttledPaths.delete('/n1');
+  assert.equal(r.code, 4, r.out + r.err);
+  const rec = ledgerOf('site-n')['/n1'];
+  assert.equal(rec.status, 'live');
+  assert.ok(rec.verifyPending, 'and the check it still owes');
+});
+await check('--force --paths leaves the rows of the pages it does not send as they were (#1016 round 3)', async () => {
+  site('site-q', ['q1', 'q2']);
+  assert.equal((await run(['--content', 'site-q', '--concurrency', '1'])).code, 0);
+  const before = ledgerOf('site-q')['/q2'];
+  writeFileSync(join(proj, 'site-q', 'paths.txt'), '/q1\n');
+  const r = await run(['--content', 'site-q', '--concurrency', '1', '--force', '--paths', join(proj, 'site-q', 'paths.txt')]);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(ledgerOf('site-q')['/q2'], before);
+});
+await check('a --paths run reports and exits on its own pages: a row it did not touch, failed or pending, is not its failure (#1017 L2)', async () => {
+  site('site-p', ['p1-held', 'p2']);
+  throttledPaths.add('/p1-held');
+  assert.equal((await run(['--content', 'site-p', '--concurrency', '1'])).code, 4, '/p1-held is left pending by a 429 halt');
+  throttledPaths.delete('/p1-held');
+  writeFileSync(join(proj, 'site-p', 'only-p2.txt'), '/p2\n');
+  const r = await run(['--content', 'site-p', '--concurrency', '1', '--paths', join(proj, 'site-p', 'only-p2.txt')]);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.err, /done\. 1 ok, 0 failed\./);
 });
 await check('the already-live check on a re-run that gets a persisting 429 halts with exit 4 before any PUT', async () => {
   site('site-v', ['v1', 'v2']);

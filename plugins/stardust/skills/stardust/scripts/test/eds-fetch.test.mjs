@@ -6,7 +6,8 @@
 // Run: node --test <this file>   (or node <this file>).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { edsFetcher, RATE_LIMITED, EDS_RPS } from '../lib/eds-fetch.mjs';
+import { getEventListeners } from 'node:events';
+import { abortableSleep, edsFetcher, RATE_LIMITED, EDS_RPS } from '../lib/eds-fetch.mjs';
 
 // A fake clock: sleep(ms) waits for the clock, drive(promise) moves time to the next timer until the promise settles.
 // Nothing waits for real; concurrent requests interleave as they would on a real clock.
@@ -16,10 +17,13 @@ function fakeClock({ start = 0, stall = null } = {}) {
   const timers = [];
   return {
     now: () => t,
+    // as abortableSleep: an aborted signal ends the wait at once, before or during it, and leaves no listener behind
     sleep: (ms, signal) => new Promise((resolve) => {
-      const timer = { at: t + ms, resolve };
+      if (signal?.aborted) { resolve(); return; }
+      const onAbort = () => { const i = timers.indexOf(timer); if (i !== -1) timers.splice(i, 1); resolve(); };
+      const timer = { at: t + ms, resolve: () => { signal?.removeEventListener('abort', onAbort); resolve(); } };
       timers.push(timer);
-      signal?.addEventListener('abort', () => { const i = timers.indexOf(timer); if (i !== -1) timers.splice(i, 1); resolve(); }, { once: true });
+      signal?.addEventListener('abort', onAbort, { once: true });
     }),
     async drive(promise) {
       let settled = false;
@@ -222,6 +226,36 @@ test('a host blocked while a request waits out an earlier hold wakes that reques
   const results = await h.run(() => Promise.all([at('a'), at('c')]));
   assert.ok(results.every((r) => r === RATE_LIMITED));
   assert.deepEqual(done, { a: 50, c: 50 });
+});
+
+test('a 503 that arrives after the host was blocked returns RATE_LIMITED at once, without its backoff (#1016 round 3)', async () => {
+  // /a (sent at 0) answers 503 at 50. /b (sent at 10) answers 429 with Retry-After: 300 at 32: blocked.
+  const h = harness(async (url, n, clock) => (url.endsWith('/a') ? (await clock.sleep(50), { status: 503 }) : (await clock.sleep(22), tooMany('300'))));
+  const done = {};
+  const at = (p) => h.request(`https://main--site--org.aem.live/${p}`).then((r) => { done[p] = h.now(); return r; });
+  const results = await h.run(() => Promise.all([at('a'), at('b')]));
+  assert.ok(results.every((r) => r === RATE_LIMITED));
+  assert.deepEqual(done, { a: 50, b: 32 });
+});
+
+test('abortableSleep leaves no listener behind when its timer ends, and ends at once on a signal aborted before or during it (#1016 round 3)', async () => {
+  const c = new AbortController();
+  for (let i = 0; i < 50; i += 1) await abortableSleep(1, c.signal);
+  assert.equal(getEventListeners(c.signal, 'abort').length, 0);
+  const during = abortableSleep(60000, c.signal);
+  c.abort();
+  const t = Date.now();
+  await during;
+  await abortableSleep(60000, c.signal);
+  assert.ok(Date.now() - t < 1000);
+});
+
+test('the real timers: one path the host keeps refusing ends RATE_LIMITED while the others answer, and the host is not blocked (#1016 round 3)', async () => {
+  const request = edsFetcher({ rps: 1000, backoffMs: [1, 1, 1, 1], fetchImpl: async (url) => (url.endsWith('/bad') ? tooMany() : new Response('ok')) });
+  const results = await Promise.all(['bad', ...Array.from({ length: 50 }, (_, i) => `p${i}`)].map((p) => request(`https://main--site--org.aem.live/${p}`)));
+  assert.equal(results[0], RATE_LIMITED);
+  assert.ok(results.slice(1).every((r) => r.status === 200));
+  assert.equal((await request('https://main--site--org.aem.live/after')).status, 200);
 });
 
 test('a 503 is retried; one that persists is returned as the response, not as RATE_LIMITED', async () => {
