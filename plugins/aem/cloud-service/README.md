@@ -49,15 +49,17 @@ The entry skill is now named `aem-cloud-service-dispatcher` (formerly `dispatche
 
 Granite Workflow Engine lifecycle: design, develop, deploy, debug.
 
-| Skill | Description | Try it |
+The entry skill is [aem-workflow-cloud](skills/aem-workflow-cloud/SKILL.md) (formerly `aem-workflow`). It routes to these specialist guides:
+
+| Specialist guide | Description | Try it |
 |-------|-------------|--------|
-| [workflow-model-design](skills/aem-workflow/workflow-model-design/SKILL.md) | Design workflow models — step types, variables, OR/AND splits, deployment through Cloud Manager pipeline | `Design an approval workflow with OR split` |
-| [workflow-development](skills/aem-workflow/workflow-development/SKILL.md) | Implement custom WorkflowProcess steps, ParticipantStepChooser, OSGi DS R6 registration | `Create a custom workflow process step` |
-| [workflow-triggering](skills/aem-workflow/workflow-triggering/SKILL.md) | Start workflows via Timeline UI, WorkflowSession API, HTTP API, or Manage Publication | `How do I trigger a workflow programmatically?` |
-| [workflow-launchers](skills/aem-workflow/workflow-launchers/SKILL.md) | Configure Workflow Launchers that auto-start workflows on JCR content changes | `Set up a launcher for asset uploads` |
-| [workflow-debugging](skills/aem-workflow/workflow-debugging/SKILL.md) | Debug stuck workflows, failed steps, missing Inbox tasks, thread pool exhaustion, queue backlogs, purge failures | `My workflow is stuck — help debug` |
-| [workflow-triaging](skills/aem-workflow/workflow-triaging/SKILL.md) | Classify workflow incidents, determine required logs, and map to Splunk queries | `Triage this workflow failure from Cloud Manager logs` |
-| [workflow-orchestrator](skills/aem-workflow/workflow-orchestrator/SKILL.md) | End-to-end workflow lifecycle orchestration across all sub-skills | `Build a complete content approval workflow` |
+| [workflow-model-design](skills/aem-workflow-cloud/workflow-model-design/guide.md) | Design workflow models — step types, variables, OR/AND splits, deployment through Cloud Manager pipeline | `Design an approval workflow with OR split` |
+| [workflow-development](skills/aem-workflow-cloud/workflow-development/guide.md) | Implement custom WorkflowProcess steps, ParticipantStepChooser, OSGi DS R6 registration | `Create a custom workflow process step` |
+| [workflow-triggering](skills/aem-workflow-cloud/workflow-triggering/guide.md) | Start workflows via Timeline UI, WorkflowSession API, HTTP API, or Manage Publication | `How do I trigger a workflow programmatically?` |
+| [workflow-launchers](skills/aem-workflow-cloud/workflow-launchers/guide.md) | Configure Workflow Launchers that auto-start workflows on JCR content changes | `Set up a launcher for asset uploads` |
+| [workflow-debugging](skills/aem-workflow-cloud/workflow-debugging/guide.md) | Debug stuck workflows, failed steps, missing Inbox tasks, thread pool exhaustion, queue backlogs, purge failures | `My workflow is stuck — help debug` |
+| [workflow-triaging](skills/aem-workflow-cloud/workflow-triaging/guide.md) | Classify workflow incidents, determine required logs, and map to Splunk queries | `Triage this workflow failure from Cloud Manager logs` |
+| [workflow-orchestrator](skills/aem-workflow-cloud/workflow-orchestrator/guide.md) | End-to-end workflow lifecycle orchestration across all guides | `Build a complete content approval workflow` |
 
 ### Code quality & migration
 

@@ -183,5 +183,5 @@ Always pair log-based triage with Developer Console diagnostics and the appropri
 ## References (in repo)
 
 - **Diagnostic tool pointers and log patterns:** [`../workflow-debugging/reference.md`](../workflow-debugging/reference.md)
-- **Step-by-step runbook (per symptom):** [`../workflow-debugging/SKILL.md`](../workflow-debugging/SKILL.md)
+- **Step-by-step runbook (per symptom):** [`../workflow-debugging/guide.md`](../workflow-debugging/guide.md)
 - **Cloud Service guardrails (paths, service users, OSGi annotations):** [`../workflow-development/references/workflow-foundation/cloud-service-guardrails.md`](../workflow-development/references/workflow-foundation/cloud-service-guardrails.md)

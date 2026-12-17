@@ -1,6 +1,6 @@
 # AEM Workflow Debugging – Reference (Cloud Service)
 
-Quick pointers used by the workflow-debugging skill. Use the SKILL.md Step 1
+Quick pointers used by the workflow-debugging guide. Use guide.md Step 1
 symptom table for the symptom → first-action map; the entries below are for
 quick access to diagnostic tools, log patterns, and external documentation.
 

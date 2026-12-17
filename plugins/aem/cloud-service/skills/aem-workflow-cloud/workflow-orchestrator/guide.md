@@ -14,7 +14,7 @@ This is the **master entry point** for all AEM Workflow tasks on Cloud Service �
 
 1. Read the user's request carefully
 2. Classify it using the **Task Classifier** table below
-3. Load the identified sub-skill's `SKILL.md` and its references
+3. Load the identified specialist's `guide.md` and its references
 4. For development tasks, always load the `workflow-foundation` references alongside the sub-skill references
 5. For production-support tasks, the debugging and triaging skills are self-contained
 
@@ -66,15 +66,15 @@ workflow-orchestrator/references/workflow-foundation/cloud-service-guardrails.md
 workflow-orchestrator/references/workflow-foundation/quick-start-guide.md
 ```
 
-### Step 2: Load the sub-skill's SKILL.md
+### Step 2: Load the specialist's guide
 
 ```
-workflow-model-design/SKILL.md         ← for model design tasks
-workflow-development/SKILL.md          ← for Java implementation tasks
-workflow-triggering/SKILL.md           ← for start/trigger tasks
-workflow-launchers/SKILL.md            ← for launcher config tasks
-workflow-debugging/SKILL.md            ← for production debugging tasks
-workflow-triaging/SKILL.md             ← for incident triage tasks
+workflow-model-design/guide.md         ← for model design tasks
+workflow-development/guide.md          ← for Java implementation tasks
+workflow-triggering/guide.md           ← for start/trigger tasks
+workflow-launchers/guide.md            ← for launcher config tasks
+workflow-debugging/guide.md            ← for production debugging tasks
+workflow-triaging/guide.md             ← for incident triage tasks
 ```
 
 ### Step 3: Load the sub-skill's topic references
@@ -107,13 +107,13 @@ workflow-launchers/references/workflow-launchers/condition-patterns.md
 
 **workflow-debugging:**
 ```
-workflow-debugging/SKILL.md
+workflow-debugging/guide.md
 workflow-debugging/reference.md
 ```
 
 **workflow-triaging:**
 ```
-workflow-triaging/SKILL.md
+workflow-triaging/guide.md
 ```
 
 ---

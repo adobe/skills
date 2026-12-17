@@ -5,19 +5,19 @@
 ```
 User request
     ├── "How do I create a workflow model?"
-    │       → workflow-model-design/SKILL.md
+    │       → workflow-model-design/guide.md
     │
     ├── "How do I write a custom process step / participant chooser?"
-    │       → workflow-development/SKILL.md
+    │       → workflow-development/guide.md
     │
     ├── "How do I start a workflow programmatically / via API?"
-    │       → workflow-triggering/SKILL.md
+    │       → workflow-triggering/guide.md
     │
     ├── "How do I auto-trigger a workflow when content changes?"
-    │       → workflow-launchers/SKILL.md
+    │       → workflow-launchers/guide.md
     │
     └── "I need end-to-end help designing + building + deploying a workflow"
-            → workflow-orchestrator/SKILL.md
+            → workflow-orchestrator/guide.md
 ```
 
 ## Minimum Viable Workflow (3 steps)
