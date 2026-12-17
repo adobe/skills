@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { checkMarkdown } from './check-local-credential-boundary.mjs';
 
 const CAVEAT = '> `admin:admin` on `localhost` is for an isolated local AEM SDK only. Never use those credentials or direct repository writes on hosted AEM Cloud Service; use its supported hosted authentication and APIs.';
@@ -134,4 +136,10 @@ test('a shorter or different fence marker does not close the block', () => {
   const findings = checkMarkdown(text, 'guide.md');
   assert.equal(findings.length, 1);
   assert.equal(findings[0].line, 1);
+});
+
+test('the scoped workflow-triggering guide.md passes with its section caveat', () => {
+  const file = 'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-triggering/guide.md';
+  const text = readFileSync(join(process.cwd(), file), 'utf8');
+  assert.deepEqual(checkMarkdown(text, file), []);
 });

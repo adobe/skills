@@ -85,6 +85,10 @@ public class MyWorkflowService {
 
 ## 4. HTTP Workflow API
 
+> `admin:admin` on `localhost` is for an isolated local AEM SDK only. Never use those
+> credentials or direct repository writes on hosted AEM Cloud Service; use its supported
+> hosted authentication and APIs.
+
 The API is rooted at `/var/workflow/instances`. Do **not** POST to `/api/workflow/instances` —
 no workflow servlet is mounted there, so the Sling default POST servlet silently writes stray JCR
 nodes and returns a misleading 2xx **without starting any workflow**.

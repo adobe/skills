@@ -19,7 +19,8 @@
 // the nested `SKILL.md` files are left at their base state until the token-budget debt
 // tracked in #1000 is paid. The nested guide.md files are not fenced examples, but the
 // workflow-launchers guide carries an inline `admin:admin` verification command that also
-// gets the caveat (a standalone line, not part of a fenced block).
+// gets the caveat (a standalone line, not part of a fenced block), and the workflow-triggering
+// guide carries the fenced HTTP API examples that the scoped checker below now covers.
 //
 // Run from the repository root: node scripts/check-local-credential-boundary.mjs. It
 // exits 1 when a file contains a standalone example without the adjacent caveat.
@@ -36,6 +37,7 @@ const SCOPED = [
   'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-orchestrator/references/workflow-foundation/quick-start-guide.md',
   'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-triggering/references/workflow-foundation/quick-start-guide.md',
   'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-triggering/references/workflow-triggering/triggering-mechanisms.md',
+  'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-triggering/guide.md',
 ];
 
 // Returns findings: { file, line, detail }. Flags fenced blocks that mention
