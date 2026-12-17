@@ -1,3 +1,15 @@
+# [1.17.0](https://github.com/adobe/skills/compare/stardust-v1.16.2...stardust-v1.17.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **stardust:** scripts run when invoked through a symlink instead of exiting silently ([#1024](https://github.com/adobe/skills/issues/1024)) ([ef3d9a4](https://github.com/adobe/skills/commit/ef3d9a452218afe2beccf8fa6140cf8c2f82ba5d))
+
+
+### Features
+
+* **stardust:** design/ tokens get a complete, typed foundation (type scale, radii, spacing, shadows, colour roles) and every reference resolves ([#1023](https://github.com/adobe/skills/issues/1023)) ([55ecafc](https://github.com/adobe/skills/commit/55ecafc1a9c4ded1df3f03b165a120764aa7909b)), closes [#rgba](https://github.com/adobe/skills/issues/rgba)
+
 ## [1.16.2](https://github.com/adobe/skills/compare/stardust-v1.16.1...stardust-v1.16.2) (2026-12-15)
 
 
