@@ -185,6 +185,23 @@ await check('existing tokens win: a site typography, radius or spacing set is ne
   assert.ok(!added.some((p) => p.startsWith('typography.') || p.startsWith('spacing.')));
 });
 
+await check('a colour a mode overrides is not aliased by equal value (dark mode would change the role); a var() reference still is', () => {
+  const css = ':root { --color-bg: #fff; --color-ink: #111; } @media (prefers-color-scheme: dark) { :root { --color-bg: #111; } } body { color: var(--color-ink); } .button { background: #06c; color: #fff; }';
+  const { tree, resolver } = tokensFromCss([css]);
+  const out = completeFoundation(tree, evidenceFromCss([css]), { resolver }).tree;
+  assert.equal(out.color.background.$value.hex, '#ffffff', 'the literal, not {color.bg} (#111 in dark mode)');
+  assert.equal(out.color['on-primary'].$value, '{color.background}', 'an equal colour no mode overrides is still aliased');
+  assert.equal(out.color.text.$value, '{color.ink}');
+  assert.equal(out.components['button-primary'].textColor.$value, '{color.on-primary}');
+});
+await check('a lone % radius token is no radius scale: the px radii of the rules are derived with a primary (and never loop on a taken group name)', () => {
+  const css = ':root { --radius: 50%; } .button { border-radius: 4px; background: #06c; } .card { border-radius: 8px; } .tag { border-radius: 4px; }';
+  const out = completeFoundation(tokensFromCss([css]).tree, evidenceFromCss([css])).tree;
+  assert.equal(out.radius.$value, '50%', 'the site token stays');
+  assert.deepEqual(Object.keys(out.rounded), ['m', 'l', 'primary'], 'the scale goes under rounded, beside the radius token');
+  assert.equal(out.rounded.primary.$value, '{rounded.m}'); assert.deepEqual(out.rounded.m.$value, { value: 4, unit: 'px' });
+});
+
 // ---- the proof: CLI chain on the fixture site ---------------------------------------------------------------------
 await check('fixture site: from-css → front-matter → design-validate exits 0, every font, shadow, type level and radius typed', () => {
   const p = join(tmp, 'site'); mkdirSync(join(p, 'design'), { recursive: true });

@@ -52,16 +52,14 @@ Stardust's own token fields sit in `$extensions["com.stardust"]`: `role`,
   "color": { "$type": "color",
     "ink": { "$value": { "colorSpace": "srgb", "components": [0.1, 0.1, 0.12], "hex": "#1a1a1f" }, "$extensions": { "com.stardust": { "role": "text-primary" } } },
     "fg": { "$value": "{color.ink}" } },
-  "heading": { "xl": { "$type": "dimension", "$value": { "value": 48, "unit": "px" } },
-    "font-family": { "$type": "fontFamily", "$value": ["Georgia", "serif"] } },
+  "heading": { "xl": { "$type": "dimension", "$value": { "value": 48, "unit": "px" } } },
   "radius": { "primary": { "$type": "dimension", "$value": { "value": 4, "unit": "px" }, "$extensions": { "com.stardust": { "cssName": "--radius" } } } },
   "components": { "button-primary": { "backgroundColor": { "$value": "{color.fg}" } } }
 }
 ```
 
-A value DTCG cannot type (`clamp()`, `%`, `em`) is a string with
-`"raw": true`; a font stack is a `fontFamily` array, a shadow the
-`shadow` composite. Author the file directly; no generator.
+A value DTCG cannot type is a string with `"raw": true`. Author the
+file directly; no generator.
 
 Token sources:
 

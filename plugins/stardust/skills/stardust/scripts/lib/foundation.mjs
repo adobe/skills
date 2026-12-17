@@ -14,12 +14,13 @@
  *                                   no radius group, a spacing scale when fewer than three spacing tokens, shadows when
  *                                   none, each colour role and radius.primary when absent, components.button-primary
  *                                   when there is no components group — and aliases an existing token wherever the
- *                                   value is one (a var() reference or an equal value), so the custom properties stay
+ *                                   value is one (a var() reference, or an equal value no resolver context overrides),
+ *                                   so the custom properties stay
  *                                   the origin. A value DTCG cannot type (clamp(), em, %) becomes its own raw token
  *                                   that the composite aliases. New CSS names avoid every name in `reserved`.
  * Used by design-tokens.mjs from-css and design-seed.mjs current. Pure.
  */
-import { EXT, colorValue, cssNameOf, cssValue, flatten, fontStack, resolveAlias, shadowValue, splitTop, styleRules, tokenOf, typeOf } from './tokens.mjs';
+import { EXT, colorValue, cssNameOf, cssValue, flatten, fontStack, modesOf, resolveAlias, shadowValue, splitTop, styleRules, tokenOf, typeOf } from './tokens.mjs';
 
 export const DESKTOP_WIDTH = 1440;
 const STEPS = ['3xs', '2xs', 'xs', 's', 'm', 'l', 'xl', '2xl', '3xl', '4xl', '5xl'];
@@ -230,15 +231,17 @@ const WEIGHTS = { normal: 400, bold: 700 };
 /**
  * Add the foundation the evidence shows and the tokens lack. Returns { tree (a new tree), added: [paths], skipped:
  * [why] }. Options: reserved — CSS custom property names a new token may not take (every name the site's CSS uses);
- * defaults — when true (CSS evidence), the browser's defaults stand in for an unstyled text and background colour.
+ * defaults — when true (CSS evidence), the browser's defaults stand in for an unstyled text and background colour;
+ * resolver — the tokens' resolver.json, whose overridden tokens are never aliased by equal value.
  */
-export function completeFoundation(input, ev, { reserved = new Set(), defaults = ev?.source === 'css' } = {}) {
+export function completeFoundation(input, ev, { reserved = new Set(), defaults = ev?.source === 'css', resolver = null } = {}) {
   const tree = clone(input ?? {});
   const added = []; const skipped = [];
   let flat = flatten(tree);
   const cssNames = new Map([...flat.values()].map((t) => [cssNameOf(t), t.path]));
   const pathTaken = (path) => { const parts = path.split('.'); return flat.has(path) || hasNode(tree, path) || parts.slice(1).some((_, i) => flat.has(parts.slice(0, i + 1).join('.'))); };
-  const free = (path) => { let p = path; for (let k = 2; pathTaken(p); k += 1) p = `${path}-${k}`; return p; };
+  const prefixIsToken = (path) => { const parts = path.split('.'); return parts.slice(1).some((_, i) => flat.has(parts.slice(0, i + 1).join('.'))); };
+  const free = (path) => { if (prefixIsToken(path)) return path; let p = path; for (let k = 2; pathTaken(p); k += 1) p = `${path}-${k}`; return p; };
   // The path keeps its role name; a CSS name the site already uses moves the token to a free one (cssName).
   const put = (path, token) => {
     if (pathTaken(path)) return null;
@@ -253,6 +256,10 @@ export function completeFoundation(input, ev, { reserved = new Set(), defaults =
     flat = flatten(tree); cssNames.set(cssNameOf(flat.get(path)), path);
     return path;
   };
+  // Tokens a resolver context overrides (dark mode, a width, a section style): an equal value in the default mode is
+  // no reason to alias one, since the alias would follow the override where the site's value does not.
+  const moded = new Set(modesOf(resolver).filter((m) => !m.isDefault).flatMap((m) => [...m.tokens.keys()]));
+  const modeDependent = (path, seen = 0) => { const t = flat.get(path); if (!t || seen > 20) return false; if (moded.has(path)) return true; const a = /^\{([^{}]+)\}$/.exec(typeof t.value === 'string' ? t.value : ''); return a ? modeDependent(a[1], seen + 1) : false; };
   const cssOf = (path) => { try { const ref = (p) => { const t = resolveAlias(flat, p); return cssValue(t.value, typeOf(flat, t), ref); }; return ref(path); } catch { return null; } };
   const typed = (type) => [...flat.values()].filter((t) => t.path.split('.')[0] !== 'components' && typeOf(flat, t) === type);
   const same = (type, a, b) => {
@@ -273,7 +280,7 @@ export function completeFoundation(input, ev, { reserved = new Set(), defaults =
     if (m && cssNames.has(m[1])) return `{${cssNames.get(m[1])}}`;
     const resolved = clean(resolveVar(ev, v));
     const scope = within ?? (type === 'dimension' ? [] : null);
-    const candidates = typed(type).filter((t) => !scope || scope.includes(t.path.split('.')[0]));
+    const candidates = typed(type).filter((t) => (!scope || scope.includes(t.path.split('.')[0])) && !modeDependent(t.path));
     // A font stack aliases the token with the same stack, else the one whose first face is the same (a replica's
     // stack adds fallback faces to the source's).
     const hit = candidates.find((t) => same(type, cssOf(t.path), resolved)) ?? (type === 'fontFamily' ? candidates.find((t) => same('fontFace', cssOf(t.path), resolved)) : null);
@@ -364,13 +371,15 @@ export function completeFoundation(input, ev, { reserved = new Set(), defaults =
   }
 
   // -- radii and radius.primary ------------------------------------------------------------------------------------
-  const radiusHead = ['radius', 'rounded'].find((g) => isObj(tree[g])) ?? 'radius';
+  // a site token named just `radius` (--radius) leaves the group name to `rounded`
+  const radiusHead = ['radius', 'rounded'].find((g) => isObj(tree[g]) && !('$value' in tree[g])) ?? (flat.has('radius') ? 'rounded' : 'radius');
   const single = (rows) => rows.map((r) => ({ ...r, css: clean(resolveVar(ev, r.value)) })).filter((r) => r.css && splitTop(r.css, ' ').length === 1 && splitTop(r.css, '/').length === 1);
   const radii = single(ev.radii);
   const merged = [];
   for (const r of radii) { const hit = merged.find((m) => same('dimension', m.css, r.css)); if (hit) hit.count += r.count; else merged.push({ ...r }); }
   const isPill = (r) => pxOf(r.css) >= 999 || r.css === '50%';
-  const hasRadius = [...flat.values()].some((t) => ['radius', 'rounded'].includes(t.path.split('.')[0]));
+  // A radius scale exists when a px/rem radius token does (a lone 50% or clamp() radius is no scale).
+  const hasRadius = [...flat.values()].some((t) => ['radius', 'rounded'].includes(t.path.split('.')[0]) && /^-?\d*\.?\d+(px|rem)$/.test(cssOf(t.path) ?? ''));
   if (!hasRadius && merged.length) {
     const steps = merged.filter((r) => !isPill(r)).sort((a, b) => b.count - a.count).slice(0, 5).sort((a, b) => pxOf(a.css) - pxOf(b.css));
     const names = stepNames(steps.length);
@@ -387,7 +396,7 @@ export function completeFoundation(input, ev, { reserved = new Set(), defaults =
   }
 
   // -- spacing scale ----------------------------------------------------------------------------------------------
-  const spaceHead = ['spacing', 'space'].find((g) => isObj(tree[g])) ?? 'spacing';
+  const spaceHead = ['spacing', 'space'].find((g) => isObj(tree[g]) && !('$value' in tree[g])) ?? (flat.has('spacing') ? 'space' : 'spacing');
   const spaceCount = [...flat.values()].filter((t) => ['spacing', 'space'].includes(t.path.split('.')[0])).length;
   if (spaceCount < 3 && ev.spacing.length) {
     const rows = [];
@@ -422,7 +431,7 @@ export function completeFoundation(input, ev, { reserved = new Set(), defaults =
   // -- the primary button ----------------------------------------------------------------------------------------
   if (!isObj(tree.components) && ev.button?.background) {
     const c = {};
-    const color = (css, role) => { const p = `${colorGroup}.${role}`; const t = by(p); return t && same('color', cssOf(p), clean(resolveVar(ev, css))) ? `{${p}}` : refOrValue(css, 'color'); };
+    const color = (css, role) => { const p = `${colorGroup}.${role}`; const t = by(p); return t && !modeDependent(p) && same('color', cssOf(p), clean(resolveVar(ev, css))) ? `{${p}}` : refOrValue(css, 'color'); };
     const bg = color(ev.button.background, 'primary'); if (bg) c.backgroundColor = { ...(typeof bg === 'string' ? {} : { $type: 'color' }), $value: bg };
     const fg = ev.button.color && color(ev.button.color, 'on-primary'); if (fg) c.textColor = { ...(typeof fg === 'string' ? {} : { $type: 'color' }), $value: fg };
     if (ev.button.radius) {

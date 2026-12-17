@@ -170,7 +170,7 @@ async function main(argv) {
       const census = o.computed ? evidenceFromCensus(JSON.parse(readFileSync(o.computed, 'utf8'))) : null;
       // The census measures what renders; the rules fill what it lacks. Equal values alias the custom properties.
       const ev = mergeEvidence(census, css);
-      derived = completeFoundation(tree, ev, { reserved: cssNamesIn(texts), defaults: true });
+      derived = completeFoundation(tree, ev, { reserved: cssNamesIn(texts), defaults: true, resolver });
       tree = derived.tree;
     }
     mkdirSync(out, { recursive: true });
