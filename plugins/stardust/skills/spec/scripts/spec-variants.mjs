@@ -9,7 +9,7 @@
  * are different builds). Core = block on ≥ 50% of a variant's pages; the representative is a page with the most
  * common exact set, highest traffic first when views exist. Writes <work>/map/variants.json.
  */
-import { CODED, arg, helpAndExit, list, loadConfig, readJSON, readJSONL, writeJSON } from './lib.mjs';
+import { CODED, arg, helpAndExit, isMain, list, loadConfig, readJSON, readJSONL, writeJSON } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -65,4 +65,4 @@ function main() {
   console.error(`[spec] ${out.length} variants across ${byT.size} templates`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (isMain(import.meta.url)) main();

@@ -27,8 +27,8 @@
  * value the block is allowed to generate; its words are removed from that block's servedGap and
  * from the code denominator. Entries name a block and a string, never a page.
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 // The shared rules (contracts.mjs) live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
@@ -211,7 +211,10 @@ export async function scorePage(context, origin, path, { excludeBlocks = [], all
 }
 
 /* --------------------------------------------------------------------- CLI -- */
-const isMain = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+const isMain = isMainModule();
 if (isMain) {
   // --help prints this file's usage header, so an agent never reads the source to learn the flags.
   if (process.argv.includes('--help') || process.argv.includes('-h')) {

@@ -5,7 +5,7 @@
 // state.json, overwrite of what it generates only. No browser. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -92,6 +92,13 @@ check('CLI: writes tokens, context and contracts; keeps DESIGN.md; replaces only
   assert.equal(spawnSync(process.execPath, [SCRIPT, 'current'], { cwd: none }).status, 1);
   assert.equal(spawnSync(process.execPath, [SCRIPT, 'nope'], { cwd: none }).status, 2);
   assert.equal(spawnSync(process.execPath, [SCRIPT, '--help'], { cwd: none }).status, 0);
+});
+
+check('CLI through a symlink (a symlinked checkout, macOS /tmp): it runs, not a silent exit 0', () => {
+  const p = join(tmp, 'linked'); mkdirSync(join(p, 'bin'), { recursive: true });
+  symlinkSync(SCRIPT, join(p, 'bin', 'design-seed.mjs'));
+  const r = spawnSync(process.execPath, [join(p, 'bin', 'design-seed.mjs'), 'current'], { cwd: p, encoding: 'utf8' });
+  assert.equal(r.status, 1); assert.match(r.stderr, /no stardust\/current\/_brand-extraction\.json/);
 });
 
 rmSync(tmp, { recursive: true, force: true });

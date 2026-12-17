@@ -9,7 +9,7 @@
  */
 /* eslint-disable no-await-in-loop, no-restricted-syntax, no-continue, no-plusplus */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -44,6 +44,15 @@ export function helpAndExit(metaUrl) {
   const m = src.match(/\/\*\*[\s\S]*?\*\//);
   process.stdout.write(`${m ? m[0].replace(/^\/\*\*\s*|\s*\*\/$/g, '').replace(/^\s*\* ?/gm, '').trim() : 'usage: see source'}\n`);
   process.exit(0);
+}
+
+/**
+ * Is the module at `metaUrl` the script node was asked to run? Compared by real path: node resolves the entry's
+ * symlinks for import.meta.url, not for process.argv[1], so a symlinked checkout or temp dir (/tmp → /private/tmp)
+ * would otherwise make the CLI a silent no-op.
+ */
+export function isMain(metaUrl) {
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(metaUrl)); } catch { return false; }
 }
 
 /* ---------------------------------------------------------------- io ---- */

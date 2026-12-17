@@ -43,7 +43,7 @@
  * Needs `yaml` or `js-yaml` from the project's node_modules for front-matter (design-validate.mjs's setup line).
  * Exit: 0 written / in step, 1 out of step or invalid tokens (TokenError), 2 usage or setup.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -188,7 +188,10 @@ async function main(argv) {
   return problems.length ? 1 : 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMainModule()) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => {
     console.error(`design-tokens: ${e.message}`);
     process.exitCode = e instanceof TokenError ? 1 : e instanceof UsageError || e instanceof SetupError || e.code === 'ENOENT' ? 2 : 1;

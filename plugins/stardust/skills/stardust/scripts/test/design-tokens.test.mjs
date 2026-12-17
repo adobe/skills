@@ -7,7 +7,7 @@
 // trip on computed values at three widths and in dark mode. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -175,6 +175,15 @@ await check('CLI: from-css refuses to overwrite, css --check catches a hand edit
   assert.equal(c.code, 1); assert.match(c.err, /styles\/tokens\.css is not what the tokens generate \(line \d+: expected "  --color-bg: #ffffff;", found "  --color-bg: #fefefe;"\)/);
   assert.equal(run(p, 'front-matter').code, 2, 'no DESIGN.md and no --name');
   assert.equal(existsSync(join(p, 'design/DESIGN.md')), false);
+});
+
+await check('CLI through a symlink (a symlinked checkout, macOS /tmp): it runs and writes, not a silent exit 0', () => {
+  const p = join(tmp, 'linked'); mkdirSync(join(p, 'bin'), { recursive: true });
+  symlinkSync(SCRIPT, join(p, 'bin', 'design-tokens.mjs'));
+  writeFileSync(join(p, 'site.css'), FIXTURE_CSS);
+  const r = spawnSync(process.execPath, [join(p, 'bin', 'design-tokens.mjs'), 'from-css', 'site.css', '--out', 'design/tokens'], { cwd: p, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /13 tokens → design\/tokens\/tokens\.json/);
+  assert.ok(existsSync(join(p, 'design/tokens/tokens.json')));
 });
 
 await check('sync-root: token values copied into a page are set from the tokens; other custom properties and rules untouched; CLI --check lists stale copies', () => {

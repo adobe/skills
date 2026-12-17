@@ -15,7 +15,8 @@ script you touch — playwright scripts from a project copy, the plugin tree shi
 - **No site names anywhere**, evidence included: role names ("a commerce home page") and
   placeholders (`<site>`, `main > div.<cms-list>`). `evals/lint/site-names.mjs` fails otherwise;
   extend its allowlist only with a reason on the line.
-- **Every CLI script** answers `--help` before any I/O, has one `scripts-index.md` row and a
+- **Every CLI script** answers `--help` before any I/O, runs through a symlink (its main-module
+  check compares real paths: `evals/lint/main-guard.mjs`), has one `scripts-index.md` row and a
   `scripts/test/<name>.test.mjs` whose pure part needs no browser; resolve sibling-skill imports
   in both layouts (plugin tree, `stardust/scripts/<skill>/` copy). A pure library (exports only,
   no argv) gets no row and no `--help`: list it in `evals/lint/libraries.mjs` instead.

@@ -21,9 +21,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
-import {
-  arg, classes, componentLayout, groupRows, helpAndExit, isInside, loadConfig, log, parseHTML, profileRules, query, queryAll, readJSONL, templateOf, textLen, walk, writeText,
-} from './lib.mjs';
+import { arg, classes, componentLayout, groupRows, helpAndExit, isMain, isInside, loadConfig, log, parseHTML, profileRules, query, queryAll, readJSONL, templateOf, textLen, walk, writeText } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -162,4 +160,4 @@ async function main() {
   log(`${rows.length} pages parsed (${cfg.parser.profile}) → ${outDir}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e.stack || e.message); process.exit(1); });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e.stack || e.message); process.exit(1); });
