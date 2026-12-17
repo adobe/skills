@@ -1,3 +1,10 @@
+## [1.2.7](https://github.com/adobe/skills/compare/block-collection-and-party-v1.2.6...block-collection-and-party-v1.2.7) (2026-12-17)
+
+
+### Bug Fixes
+
+* **block-collection-and-party:** add plan-mode search fallback and search-before-custom rule ([#926](https://github.com/adobe/skills/issues/926)) ([9e316dc](https://github.com/adobe/skills/commit/9e316dc3d8cafca917aee0b2c5020226847be6fd))
+
 ## [1.2.6](https://github.com/adobe/skills/compare/block-collection-and-party-v1.2.5...block-collection-and-party-v1.2.6) (2026-11-14)
 
 ## [1.2.5](https://github.com/adobe/skills/compare/block-collection-and-party-v1.2.4...block-collection-and-party-v1.2.5) (2026-11-14)
