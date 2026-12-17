@@ -8,7 +8,7 @@ description: |
 license: Apache-2.0
 compatibility: Requires AEM as a Cloud Service. Maven project structure with core and ui.apps modules.
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
   aem_version: "Cloud Service"
 ---
 
