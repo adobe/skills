@@ -16,7 +16,11 @@ function fakeClock({ start = 0, stall = null } = {}) {
   const timers = [];
   return {
     now: () => t,
-    sleep: (ms) => new Promise((resolve) => { timers.push({ at: t + ms, resolve }); }),
+    sleep: (ms, signal) => new Promise((resolve) => {
+      const timer = { at: t + ms, resolve };
+      timers.push(timer);
+      signal?.addEventListener('abort', () => { const i = timers.indexOf(timer); if (i !== -1) timers.splice(i, 1); resolve(); }, { once: true });
+    }),
     async drive(promise) {
       let settled = false;
       promise.then(() => { settled = true; }, () => { settled = true; });
@@ -38,7 +42,7 @@ function fakeClock({ start = 0, stall = null } = {}) {
 function harness(answer, opts = {}, clockOpts = {}) {
   const clock = fakeClock(clockOpts);
   const sent = [];
-  const fetchImpl = async (url) => { sent.push({ host: new URL(url).host, at: clock.now() }); return answer(url, sent.length, clock); };
+  const fetchImpl = async (url) => { sent.push({ host: new URL(url).host, path: new URL(url).pathname, at: clock.now() }); return answer(url, sent.length, clock); };
   const request = edsFetcher({ fetchImpl, now: clock.now, sleep: clock.sleep, ...opts });
   const run = (fn) => clock.drive(fn());
   return { request, run, sent, now: clock.now, sleepUntil: (at) => clock.sleep(at - clock.now()) };
@@ -190,6 +194,34 @@ test('a host blocked while a request waits out a hold answers new requests at on
   assert.deepEqual(h.sent.map((s) => s.at), [0, 10]);
   assert.ok(results.every((r) => r === RATE_LIMITED));
   assert.equal(lateAt, 60);
+});
+
+test('one path the host keeps refusing while other paths answer: that path is RATE_LIMITED after 5 tries, the host is not blocked (#1016 round 2)', async () => {
+  const h = harness(async (url, n, clock) => { await clock.sleep(50); return url.endsWith('/bad') ? tooMany() : ok(); });
+  const urls = ['bad', ...Array.from({ length: 300 }, (_, i) => `p${i}`)].map((p) => `https://main--site--org.aem.live/${p}`);
+  const results = await h.run(() => Promise.all(urls.map((u) => h.request(u))));
+  assert.equal(results[0], RATE_LIMITED);
+  assert.equal(h.sent.filter((x) => x.path === '/bad').length, 5, 'one try and 4 retries');
+  assert.ok(results.slice(1).every((r) => r.status === 200));
+  assert.equal((await h.run(() => h.request('https://main--site--org.aem.live/after'))).status, 200, 'the host still answers');
+});
+
+test('a 503 that outlasts its retries is returned with its body unread (#1016 round 2)', async () => {
+  const h = harness(() => new Response('unavailable', { status: 503 }));
+  const res = await h.run(() => h.request('https://main--site--org.aem.live/a'));
+  assert.equal(res.status, 503);
+  assert.equal(await res.text(), 'unavailable');
+});
+
+test('a host blocked while a request waits out an earlier hold wakes that request at once (#1016 round 2)', async () => {
+  // Every answer takes 40 ms. /a (sent at 0) gets a 429 with Retry-After: 60 at 40: a hold to 60040, and /a waits.
+  // /c (sent at 10) gets a 429 with Retry-After: 300 at 50: blocked. /a returns RATE_LIMITED at 50, not at 60040.
+  const h = harness(async (url, n, clock) => { await clock.sleep(40); return tooMany(url.endsWith('/c') ? '300' : '60'); });
+  const done = {};
+  const at = (p) => h.request(`https://main--site--org.aem.live/${p}`).then((r) => { done[p] = h.now(); return r; });
+  const results = await h.run(() => Promise.all([at('a'), at('c')]));
+  assert.ok(results.every((r) => r === RATE_LIMITED));
+  assert.deepEqual(done, { a: 50, c: 50 });
 });
 
 test('a 503 is retried; one that persists is returned as the response, not as RATE_LIMITED', async () => {

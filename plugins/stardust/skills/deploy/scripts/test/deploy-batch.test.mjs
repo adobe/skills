@@ -577,6 +577,42 @@ await check('after a 429 halt, a page whose file changed is sent again on the re
   assert.equal(r.code, 0, r.out + r.err);
   assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET']);
 });
+await check('the forced command printed after a 429 halt checks the halted page again and never re-sends it (#1016 round 2)', async () => {
+  site('site-f', ['f1', 'f2-held']);
+  throttledPaths.add('/f2-held');
+  const r = await run(['--content', 'site-f', '--concurrency', '1', '--force']);
+  throttledPaths.delete('/f2-held');
+  assert.equal(r.code, 4, r.out + r.err);
+  assert.match(haltLines(r.err)[0], /--force$/, 'the printed command is the forced one');
+  const from = requests.length;
+  const r2 = await run(['--content', 'site-f', '--concurrency', '1', '--force']);
+  assert.equal(r2.code, 0, r2.out + r2.err);
+  assert.deepEqual(touching(since(from), '/f2-held').map((q) => `${q.method} ${q.url}`), ['GET /f2-held.plain.html']);
+  assert.equal(touching(since(from), '/f1').filter((q) => q.method === 'PUT').length, 1, '--force still re-sends the other pages');
+  assert.equal(ledgerOf('site-f')['/f2-held'].status, 'live');
+});
+await check('after a 429 halt, a re-run to another repo sends the page, even when that repo serves the path (#1016 round 2)', async () => {
+  site('site-g', ['g1-held']);
+  throttledPaths.add('/g1-held');
+  assert.equal((await run(['--content', 'site-g', '--concurrency', '1'])).code, 4);
+  throttledPaths.delete('/g1-held');
+  const from = requests.length;
+  const r = await run(['--content', 'site-g', '--concurrency', '1', '--repo', 'other-repo']);
+  assert.ok(since(from).some((q) => q.method === 'PUT' && q.url.includes('/other-repo/g1-held')), r.out + r.err);
+});
+await check('a page whose row reads live but carries a verifyPending for older bytes is sent again, never skipped as live (#1016 round 2)', async () => {
+  site('site-h', ['h1']);
+  assert.equal((await run(['--content', 'site-h', '--concurrency', '1'])).code, 0);
+  // the state a 429 halt leaves on a page the ledger read live: status kept, verifyPending for the bytes then sent
+  const l = ledgerOf('site-h');
+  l['/h1'].verifyPending = { sha: 'older', org: ORG, repo: REPO, branch: BRANCH, tld: 'aem.live' };
+  writeFileSync(join(proj, 'site-h', '.deploy-ledger.json'), `${JSON.stringify(l, null, 2)}\n`);
+  const from = requests.length;
+  const r = await run(['--content', 'site-h', '--concurrency', '1']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET']);
+  assert.equal(ledgerOf('site-h')['/h1'].verifyPending, undefined);
+});
 await check('the already-live check on a re-run that gets a persisting 429 halts with exit 4 before any PUT', async () => {
   site('site-v', ['v1', 'v2']);
   assert.equal((await run(['--content', 'site-v', '--concurrency', '1'])).code, 0);

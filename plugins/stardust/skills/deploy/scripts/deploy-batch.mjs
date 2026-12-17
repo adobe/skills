@@ -47,9 +47,10 @@
  *   holds the host, then retries). A 429 that outlasts the retries, on the already-live check or after a page's
  *   live step, halts the batch the way a 401 does, with one stderr line and exit 4:
  *     HALT <path> 429 — the delivery host answered 429 through every retry; nothing is wrong with the page. …
- *   The page keeps its ledger status (never verify-fail) and gets `verifyPending` { sha, tld }: the re-run checks it
- *   again first and marks it live without sending it again, unless its file or the target (--no-publish) changed
- *   or the check fails. Wait, then re-run the same command.
+ *   The page keeps its ledger status (never verify-fail) and gets `verifyPending` { sha, org, repo, branch, tld }:
+ *   the re-run, with --force too, checks it again first and marks it live without sending it again. It is sent again
+ *   when its file or the target (--org, --repo, --branch, --no-publish) changed, whatever its status says, or when
+ *   the check fails. Wait, then re-run the same command.
  *
  * Token: --token-file <path>, --token-env <NAME>, else DA_TOKEN, else the file named
  * by ADOBE_IMS_TOKEN_FILE (read once at start, trimmed) — the shared rule, daTokenSource
@@ -174,6 +175,8 @@ const shellQuote = (s) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(s) ? s : `'${s.replac
 // The rate-limit halt keeps the token as it is: the same command, nothing to refresh.
 const rerunPlain = () => `node ${process.argv.slice(1).map(shellQuote).join(' ')}`;
 const RATE_HINT = 'the delivery host answered 429 through every retry; nothing is wrong with the page. Wait 10 minutes, then re-run';
+// The halt before any page is sent (the already-live and verifyPending checks): nothing to persist yet.
+const haltOn429 = (webPath) => { console.error(`HALT ${webPath} 429 — ${RATE_HINT}: ${rerunPlain()}`); process.exit(RATE_EXIT); };
 const rerunCommand = (a) => (a.tokenFile
   ? `node ${process.argv.slice(1).map(shellQuote).join(' ')}   (after writing the fresh token to ${a.tokenFile})`
   : `${a.tokenEnv}=<fresh token> node ${process.argv.slice(1).map(shellQuote).join(' ')}`);
@@ -223,9 +226,10 @@ async function call(method, url, { token, body } = {}, { retries = 4, backoffMs 
 }
 // A step landed only on a 2xx or 3xx: status 0 is a transport failure that outlasted its retries, not a success.
 const stepFailed = (r) => r.status === 0 || r.status >= 400;
-// What a page's delivered check stands for: its file's bytes and the tree it was published to.
+// What a page's delivered check stands for: its file's bytes and where it was sent (org, repo, branch, tree).
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
-const pendingFor = (buf, publish) => ({ sha: sha(buf), tld: publish ? 'aem.live' : 'aem.page' });
+const pendingFor = (buf, { org, repo, branch, publish }) => ({ sha: sha(buf), org, repo, branch, tld: publish ? 'aem.live' : 'aem.page' });
+const samePending = (a, b) => Boolean(a && b) && ['sha', 'org', 'repo', 'branch', 'tld'].every((k) => a[k] === b[k]);
 
 // The delivered check goes through the paced delivery-host fetch (lib/eds-fetch.mjs): one pace per host for the
 // whole batch. A 429 that outlasts its retries is `rateLimited`: the host, not the page — main halts on it.
@@ -304,7 +308,7 @@ async function deployOne(page, args, ledger, logLine) {
   if (v.rateLimited) {
     // the delivery host's rate limit, not this page: the status is kept (never verify-fail), the batch halts. The page
     // was sent: verifyPending lets the re-run check it again instead of sending it again.
-    rec.verifyPending = pendingFor(buf, publish);
+    rec.verifyPending = pendingFor(buf, args);
     await logLine({ path: page.webPath, step: 'verify', status: 429, halt: true });
     return { rec, halt: { step: 'verify', status: 429 } };
   }
@@ -349,30 +353,31 @@ async function main() {
     if (held.length) console.error(`[deploy-batch] ${guard.file}: ${held.length} document(s) it does not list are held — not sent`);
     pages = pages.filter((p) => guard.allow.has(p.webPath));
   }
-  const ledger = (!args.force && existsSync(args.ledger))
-    ? JSON.parse(await readFile(args.ledger, 'utf8')) : {};
+  const disk = existsSync(args.ledger) ? JSON.parse(await readFile(args.ledger, 'utf8')) : {};
+  const ledger = args.force ? {} : disk;
 
   // Skip pages already live AND still delivering 200 (verify, don't trust the ledger blindly).
   const todo = [];
   let skipped = 0;
   let resumed = 0;
   for (const p of pages) {
+    // A page a 429 halted after its last step carries verifyPending: when it stands for this file and this target, the
+    // page is checked again and never sent again, with --force too (the same bytes to the same place). When it does
+    // not, the page is sent, whatever its status says (#1016).
+    const pending = disk[p.webPath] && disk[p.webPath].verifyPending;
+    if (pending) {
+      if (!samePending(pending, pendingFor(await readFile(p.file), args))) { todo.push(p); continue; }
+      const v = await deliveredOk({ ...args, webPath: p.webPath, tld: pending.tld });
+      if (v.rateLimited) haltOn429(p.webPath);
+      if (!v.ok) { todo.push(p); continue; }
+      const rec = (ledger[p.webPath] = { ...disk[p.webPath], status: args.publish ? 'live' : 'previewed', verify: 'ok', ts: new Date().toISOString() });
+      delete rec.verifyPending;
+      resumed += 1; continue;
+    }
     const rec = ledger[p.webPath];
-    // A page a 429 halted after its last step: check it again first, and send it again only when its file or its
-    // target changed or the check fails (#1016).
-    const pending = !args.force && rec && rec.verifyPending;
-    const resume = pending && pending.tld === (args.publish ? 'aem.live' : 'aem.page') && pending.sha === sha(await readFile(p.file));
-    if (!args.force && rec && (rec.status === 'live' || resume)) {
-      const v = await deliveredOk({ ...args, webPath: p.webPath, tld: resume ? pending.tld : 'aem.live' });
-      if (v.rateLimited) {
-        console.error(`HALT ${p.webPath} 429 — ${RATE_HINT}: ${rerunPlain()}`);
-        process.exit(RATE_EXIT);
-      }
-      if (v.ok && resume) {
-        Object.assign(rec, { status: args.publish ? 'live' : 'previewed', verify: 'ok', ts: new Date().toISOString() });
-        delete rec.verifyPending;
-        resumed += 1; continue;
-      }
+    if (!args.force && rec && rec.status === 'live') {
+      const v = await deliveredOk({ ...args, webPath: p.webPath });
+      if (v.rateLimited) haltOn429(p.webPath);
       if (v.ok) { skipped += 1; continue; }
     }
     todo.push(p);

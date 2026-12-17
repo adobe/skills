@@ -16,9 +16,11 @@
  *       extends the hold to its own Retry-After and counts no strike. The request that got a 429 is retried after
  *       the hold.
  *     - The first 429 halves the host's rate for the rest of the process. It never speeds up again.
+ *     - One request gets 4 retries after a 429: a path the host keeps refusing while it answers others is RATE_LIMITED
+ *       on its own, and the host is not blocked.
  *     - A fifth 429 in a row blocks the host, and so does a Retry-After more than MAX_WAIT_MS (60 s) away: waiting
  *       that long inside a bulk check is the caller's decision, not this helper's. Every request to a blocked host
- *       returns RATE_LIMITED at once: no wait, nothing sent. Another host is not affected. Any answer that is not a
+ *       returns RATE_LIMITED at once: no wait, nothing sent, and a request waiting out a hold wakes. Another host is not affected. Any answer that is not a
  *       429, a 503 included, starts the count over, unless it comes during a hold.
  *     - A 503 is retried after the same waits, counted apart from the 429s. A 503 that outlasts them is the response.
  *       Every other answer is the response. A network error throws.
@@ -48,11 +50,19 @@ function retryAt(res, at) {
   return Number.isFinite(date) && date > at ? date : 0;
 }
 
-export function edsFetcher({ rps = rateFromEnv(), fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => { setTimeout(r, ms); }), backoffMs = BACKOFF_MS } = {}) {
+// Resolves after ms, or at once when `signal` aborts (a host blocked while a request waits out its hold).
+function abortableSleep(ms, signal) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
+export function edsFetcher({ rps = rateFromEnv(), fetchImpl = fetch, now = Date.now, sleep = abortableSleep, backoffMs = BACKOFF_MS } = {}) {
   const hosts = new Map();
   const hostOf = (url) => {
     const name = new URL(url).host;
-    if (!hosts.has(name)) hosts.set(name, { interval: 1000 / rps, lastStart: -Infinity, holdUntil: 0, strikes: 0, slowed: false, blocked: false, gate: Promise.resolve() });
+    if (!hosts.has(name)) hosts.set(name, { interval: 1000 / rps, lastStart: -Infinity, holdUntil: 0, strikes: 0, slowed: false, blocked: false, gate: Promise.resolve(), unblock: new AbortController() });
     return hosts.get(name);
   };
   // One start at a time per host: each waits for the one before it, then for the pace and any hold, checked again
@@ -63,13 +73,13 @@ export function edsFetcher({ rps = rateFromEnv(), fetchImpl = fetch, now = Date.
         if (h.blocked) return false;
         const at = Math.max(h.lastStart + h.interval, h.holdUntil);
         if (at <= now()) { h.lastStart = now(); return true; }
-        await sleep(at - now());
+        await sleep(at - now(), h.unblock.signal);
       }
     });
     h.gate = turn.then(() => {}, () => {});
     return turn;
   };
-  const block = (h) => { h.blocked = true; };
+  const block = (h) => { h.blocked = true; h.unblock.abort(); };
   const on429 = (h, res) => {
     if (!h.slowed) { h.slowed = true; h.interval *= 2; }
     const hint = retryAt(res, now());
@@ -82,17 +92,23 @@ export function edsFetcher({ rps = rateFromEnv(), fetchImpl = fetch, now = Date.
   };
   return async function request(url, init) {
     const h = hostOf(url);
-    for (let fives = 0; ;) {
+    // Each request has its own budget of 4 retries after a 429 and 4 after a 503, apart from the host's count.
+    for (let fours = 0, fives = 0; ;) {
       if (h.blocked || !(await start(h))) return RATE_LIMITED;
       const res = await fetchImpl(url, init);
       // answered: the next block starts over at 2 s, at the halved rate. An answer to a request sent before a hold does not
       // undo the hold's count.
       if (res.status !== 429 && now() >= h.holdUntil) h.strikes = 0;
       if (res.status !== 429 && res.status !== 503) return res;
+      if (res.status === 503 && fives === backoffMs.length) return res; // its body unread: the caller may read it
       await res.body?.cancel?.();
-      if (res.status === 429) { on429(h, res); continue; }
-      if (fives === backoffMs.length) return res;
-      await sleep(backoffMs[fives]);
+      if (res.status === 429) {
+        on429(h, res);
+        if (fours === backoffMs.length) return RATE_LIMITED;
+        fours += 1;
+        continue;
+      }
+      await sleep(backoffMs[fives], h.unblock.signal);
       fives += 1;
     }
   };

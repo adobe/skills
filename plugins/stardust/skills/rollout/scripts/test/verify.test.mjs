@@ -41,6 +41,13 @@ test('a page that renders is verified, a 404 is failed (exit 1)', async () => {
   assert.deepEqual(r.after.map((p) => p.delivery.status), ['verified', 'failed']);
 });
 
+test('a host that answers 503 through every retry fails the page with HTTP 503, not a body error (#1016 round 2)', async () => {
+  const r = await verify(() => [503, 'unavailable'], [row('a')]);
+  assert.equal(r.code, 1, r.stdout + r.stderr);
+  assert.equal(r.after[0].delivery.status, 'failed');
+  assert.equal(r.after[0].delivery.error, 'HTTP 503');
+});
+
 test('a host that keeps answering 429 changes no page: the status stays, the run says rate-limited, exit 3 (#1017)', async () => {
   const r = await verify((url) => (url === '/a' ? [200, '<main><h1>A</h1></main>'] : [429]), [row('a'), row('b', 'verified'), row('c')]);
   assert.equal(r.code, 3, r.stdout + r.stderr);
