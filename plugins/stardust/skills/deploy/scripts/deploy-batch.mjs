@@ -37,10 +37,17 @@
  *       HALT, not FAIL). The same command resumes from the ledger.
  *
  * Exit codes: 0 every page live (previewed with --no-publish); 1 some pages
- *   failed for a reason other than a 401 (re-run the same command to re-drive
+ *   failed for a reason other than a 401 or a 429 (re-run the same command to re-drive
  *   them — succeeded pages are skipped); 2 usage error or fatal; 3 token halt
  *   (expired JWT before any request, or a 401 that persisted through its
- *   retries — refresh the token and re-run the same command).
+ *   retries — refresh the token and re-run the same command); 4 rate-limit halt.
+ *
+ * 429 policy for the delivered check (#163): it goes through the paced fetch for the delivery hosts
+ *   (skills/stardust/scripts/lib/eds-fetch.mjs: 100 requests per second per host, STARDUST_EDS_RPS sets it; a 429
+ *   holds the host, then retries). A 429 that outlasts the retries, on the already-live check or after a page's
+ *   live step, halts the batch the way a 401 does, with one stderr line and exit 4:
+ *     HALT <path> 429 — the delivery host answered 429 through every retry; nothing is wrong with the page. …
+ *   The page keeps its ledger status (never verify-fail). Wait, then re-run the same command.
  *
  * Token: --token-file <path>, --token-env <NAME>, else DA_TOKEN, else the file named
  * by ADOBE_IMS_TOKEN_FILE (read once at start, trimmed) — the shared rule, daTokenSource
@@ -83,6 +90,7 @@
  *   AEM_ADMIN_BASE        admin API base        (default https://admin.hlx.page)
  *   DEPLOY_VERIFY_ORIGIN  origin for the delivered .plain.html check
  *                         (default https://<branch>--<repo>--<org>.aem.live, .aem.page with --no-publish)
+ *   DEPLOY_EDS_BACKOFF_MS each of the four waits after a 429 from the delivered origin (default 2, 5, 15, 30 s)
  *
  * No external deps — uses Node's global fetch/FormData/Blob (Node 18+).
  */
@@ -100,7 +108,7 @@ if (!CONTRACTS) {
   console.error('deploy-batch: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { documentPath, daTokenSource, readDaToken, jwtExpiry } = await import(CONTRACTS.href);
+const { documentPath, daTokenSource, readDaToken, jwtExpiry, edsFetcher, RATE_LIMITED } = await import(CONTRACTS.href);
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -113,7 +121,9 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
 const DA_SRC = process.env.DA_SOURCE_BASE || 'https://admin.da.live/source';
 const ADMIN = process.env.AEM_ADMIN_BASE || 'https://admin.hlx.page';
 const VERIFY_ORIGIN = process.env.DEPLOY_VERIFY_ORIGIN || '';
+const EDS_BACKOFF_MS = Number(process.env.DEPLOY_EDS_BACKOFF_MS) || 0;
 const TOKEN_EXIT = 3;
+const RATE_EXIT = 4;
 
 function parseArgs(argv) {
   const a = { content: 'content', concurrency: 4, publish: true, force: false, retries: 4, backoffMs: 500 };
@@ -137,6 +147,8 @@ function parseArgs(argv) {
     else throw new Error(`unknown arg: ${k}`);
   }
   if (!a.org || !a.repo || !a.branch) throw new Error('--org, --repo and --branch are required');
+  // one paced fetcher for the delivered check (STARDUST_EDS_RPS); a value that is not usable is a usage error
+  a.eds = edsFetcher(EDS_BACKOFF_MS ? { backoffMs: Array(4).fill(EDS_BACKOFF_MS) } : {});
   // The token source (daTokenSource, lib/da-token.mjs — the uploader's rule): one file or one variable, never
   // both. The file is read here, once, before anything else runs; the value lives on `token` only and every
   // message names the source (tokenLabel, and readDaToken's errors), never the value.
@@ -156,6 +168,9 @@ const refreshHint = (a) => (a.tokenFile ? `write a fresh token to ${a.tokenFile}
 // never on the command line — it comes from the environment variable, or from the --token-file path).
 // Same helpers as da-media-upload.
 const shellQuote = (s) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+// The rate-limit halt keeps the token as it is: the same command, nothing to refresh.
+const rerunPlain = () => `node ${process.argv.slice(1).map(shellQuote).join(' ')}`;
+const RATE_HINT = 'the delivery host answered 429 through every retry; nothing is wrong with the page. Wait 10 minutes, then re-run';
 const rerunCommand = (a) => (a.tokenFile
   ? `node ${process.argv.slice(1).map(shellQuote).join(' ')}   (after writing the fresh token to ${a.tokenFile})`
   : `${a.tokenEnv}=<fresh token> node ${process.argv.slice(1).map(shellQuote).join(' ')}`);
@@ -206,13 +221,16 @@ async function call(method, url, { token, body } = {}, { retries = 4, backoffMs 
 // A step landed only on a 2xx or 3xx: status 0 is a transport failure that outlasted its retries, not a success.
 const stepFailed = (r) => r.status === 0 || r.status >= 400;
 
-async function deliveredOk({ org, repo, branch, webPath, tld = 'aem.live' }) {
+// The delivered check goes through the paced delivery-host fetch (lib/eds-fetch.mjs): one pace per host for the
+// whole batch. A 429 that outlasts its retries is `rateLimited`: the host, not the page — main halts on it.
+async function deliveredOk({ org, repo, branch, webPath, tld = 'aem.live', eds }) {
   // admin 200 != delivered; GET the rendered .plain.html on the delivery tree
   // (live = aem.live; preview-only = aem.page).
   const origin = VERIFY_ORIGIN || `https://${branch}--${repo}--${org}.${tld}`;
   const url = `${origin}${webPath}.plain.html`;
   try {
-    const res = await fetch(url, { headers: { 'accept-encoding': 'gzip' } });
+    const res = await eds(url, { headers: { 'accept-encoding': 'gzip' } });
+    if (res === RATE_LIMITED) return { ok: false, rateLimited: true, why: 'plain.html 429' };
     if (res.status !== 200) return { ok: false, why: `plain.html ${res.status}` };
     const html = await res.text();
     if (html.includes('about:error')) return { ok: false, why: 'about:error in delivered html' };
@@ -276,7 +294,12 @@ async function deployOne(page, args, ledger, logLine) {
   }
 
   // 4. verify delivery (admin 200 != delivered)
-  const v = await deliveredOk({ org, repo, branch, webPath: page.webPath, tld: publish ? 'aem.live' : 'aem.page' });
+  const v = await deliveredOk({ org, repo, branch, webPath: page.webPath, tld: publish ? 'aem.live' : 'aem.page', eds: args.eds });
+  if (v.rateLimited) {
+    // the delivery host's rate limit, not this page: the status is kept (never verify-fail), the batch halts
+    await logLine({ path: page.webPath, step: 'verify', status: 429, halt: true });
+    return { rec, halt: { step: 'verify', status: 429 } };
+  }
   rec.verify = v.ok ? 'ok' : v.why;
   rec.status = v.ok ? (publish ? 'live' : 'previewed') : 'verify-fail';
   if (!v.ok) rec.lastError = v.why;
@@ -327,6 +350,10 @@ async function main() {
     const rec = ledger[p.webPath];
     if (!args.force && rec && rec.status === 'live') {
       const v = await deliveredOk({ ...args, webPath: p.webPath });
+      if (v.rateLimited) {
+        console.error(`HALT ${p.webPath} 429 — ${RATE_HINT}: ${rerunPlain()}`);
+        process.exit(RATE_EXIT);
+      }
       if (v.ok) { skipped += 1; continue; }
     }
     todo.push(p);
@@ -349,7 +376,8 @@ async function main() {
     done += 1;
     results.push({ path: p.webPath, rec, halt });
     if (halt) {
-      console.error(`[${done}/${todo.length}] HALT ${p.webPath} (${halt.step} 401 after ${halt.attempts} attempt${halt.attempts === 1 ? '' : 's'} — status kept ${rec.status}, not failed)`);
+      const why = halt.status === 429 ? `${halt.step} 429: the delivery host is rate-limiting` : `${halt.step} 401 after ${halt.attempts} attempt${halt.attempts === 1 ? '' : 's'}`;
+      console.error(`[${done}/${todo.length}] HALT ${p.webPath} (${why} — status kept ${rec.status}, not failed)`);
       if (!halted) { halted = { path: p.webPath, ...halt }; await persist(); }
       return;
     }
@@ -366,10 +394,14 @@ async function main() {
     const okCount = results.filter((r) => !r.halt && isOk(r)).length;
     const failedRows = results.filter((r) => !r.halt && !isOk(r));
     const left = todo.length - okCount - failedRows.length;
-    console.error(`[deploy-batch] halted on a 401. ${okCount} ok, ${failedRows.length} failed, ${left} left for the re-run (the halted page and the pages not started keep their status; the ledger resumes them).`);
+    console.error(`[deploy-batch] halted on a ${halted.status === 429 ? '429' : '401'}. ${okCount} ok, ${failedRows.length} failed, ${left} left for the re-run (the halted page and the pages not started keep their status; the ledger resumes them).`);
     if (failedRows.length) {
-      console.error('FAILS (not the token — the same re-run re-drives them):');
+      console.error(`FAILS (not the ${halted.status === 429 ? '429' : 'token'} — the same re-run re-drives them):`);
       for (const r of failedRows) console.error(`  ${r.path}  ${r.rec.status}  ${r.rec.lastError || ''}`);
+    }
+    if (halted.status === 429) {
+      console.error(`HALT ${halted.path} 429 — ${RATE_HINT}: ${rerunPlain()}`);
+      process.exit(RATE_EXIT);
     }
     console.error(`HALT ${halted.path} 401 after ${halted.attempts} attempt${halted.attempts === 1 ? '' : 's'} — ${refreshHint(args)} and re-run: ${rerunCommand(args)}`);
     process.exit(TOKEN_EXIT);

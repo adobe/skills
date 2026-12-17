@@ -344,7 +344,7 @@ What it shows: `reference/coverage-model.md` § Dashboard stages.
 
 **Done is one verdict:** the rollout is complete when `node
 skills/rollout/scripts/done-check.mjs` exits 0; otherwise it prints one gap
-per line.
+per line. Its pace and its `429` rule: `skills/deploy/reference/da-source-api.md`.
 
 ## What rollout does NOT do
 

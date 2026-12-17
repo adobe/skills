@@ -8,7 +8,8 @@
 // any page or step halts the batch with exit 3 — nothing new starts, pages in flight finish, the ledger
 // is written, the halted page keeps its status and is never put-fail, one stderr HALT line with the
 // exact re-run command — and the same command with a fresh token resumes); a 5xx that persists is a
-// per-page FAIL with exit 1, not a halt, and so is a request that never gets an HTTP answer; usage errors exit 2; --help; and that the token value never
+// per-page FAIL with exit 1, not a halt, and so is a request that never gets an HTTP answer; the delivered
+// origin answering 429 is retried, and a 429 that persists halts with exit 4, never a verify-fail; usage errors exit 2; --help; and that the token value never
 // reaches stdout, stderr, a ledger or a log.
 // Run: node <this file>.
 import assert from 'node:assert/strict';
@@ -40,6 +41,7 @@ const allOutput = [];
 const requests = [];
 const count = { put: {}, preview: {}, live: {}, verify: {} };
 const bump = (kind, p) => { count[kind][p] = (count[kind][p] || 0) + 1; return count[kind][p]; };
+let throttled = false; // the delivered origin answers 429 to every .plain.html while set
 const putOk = new Set(); // pages whose fragment landed: the delivered origin answers 200 for these only
 function parseMultipart(body, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || ''); if (!m) return [];
@@ -101,7 +103,8 @@ const server = createServer((req, res) => {
     }
     if (req.method === 'GET' && url.endsWith('.plain.html')) {
       const p = url.slice(0, -'.plain.html'.length);
-      bump('verify', p);
+      const n = bump('verify', p);
+      if (throttled || /-throttled$/.test(p) || (/throttle-once$/.test(p) && n === 1)) return reply(429, '', { 'x-error': 'Too Many Requests: 0 rps', 'retry-after': '0' });
       // an older version of a `-sever` page is still live: the delivered origin answers 200 for it
       return putOk.has(p) || /-sever$/.test(p) ? reply(200, '<div><p>delivered</p></div>', { 'content-type': 'text/html' }) : reply(404, 'not found');
     }
@@ -122,7 +125,7 @@ const site = (dir, names) => {
   }
 };
 const run = (args, { token = TOKEN, tokenEnv = 'DA_TOKEN', imsTokenFile } = {}) => new Promise((resolve) => {
-  const env = { ...process.env, DA_SOURCE_BASE: `${BASE}/source`, AEM_ADMIN_BASE: BASE, DEPLOY_VERIFY_ORIGIN: BASE };
+  const env = { ...process.env, DA_SOURCE_BASE: `${BASE}/source`, AEM_ADMIN_BASE: BASE, DEPLOY_VERIFY_ORIGIN: BASE, DEPLOY_EDS_BACKOFF_MS: '1' };
   delete env.DA_TOKEN; delete env.ADOBE_IMS_TOKEN_FILE; if (token) env[tokenEnv] = token;
   if (imsTokenFile) env.ADOBE_IMS_TOKEN_FILE = imsTokenFile;
   const p = spawn(process.execPath, [SCRIPT, '--org', ORG, '--repo', REPO, '--branch', BRANCH, '--backoff-ms', '1', ...args], { cwd: proj, env });
@@ -521,6 +524,54 @@ await check('--token-file usage errors exit 2 with nothing sent: together with -
 });
 
 // ---- (f) the token never leaks ---------------------------------------------------------------------------
+// ---- (f) the delivered origin answers 429 -----------------------------------------------------------------
+await check('a 429 once on the delivered check is retried and the page lands (exit 0)', async () => {
+  site('site-t', ['t1', 'throttle-once']);
+  const r = await run(['--content', 'site-t', '--concurrency', '1']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(count.verify['/throttle-once'], 2);
+  assert.equal(ledgerOf('site-t')['/throttle-once'].status, 'live');
+});
+await check('a 429 that persists on the delivered check halts: exit 4, one HALT line with the re-run command and no token, the page keeps its status (never verify-fail), the pages after it are not attempted', async () => {
+  site('site-u', ['u1', 'u2-throttled', 'u3']);
+  const from = requests.length;
+  const r = await run(['--content', 'site-u', '--concurrency', '1']);
+  assert.equal(r.code, 4, r.out + r.err);
+  assert.match(r.err, /^\[1\/3\] OK {3}\/u1 \(live\)$/m);
+  assert.match(r.err, /^\[2\/3\] HALT \/u2-throttled \(verify 429: the delivery host is rate-limiting — status kept pending, not failed\)$/m);
+  assert.doesNotMatch(r.err, /FAIL|verify-fail/);
+  const halts = haltLines(r.err);
+  assert.equal(halts.length, 1, r.err);
+  assert.match(halts[0], /^HALT \/u2-throttled 429 — the delivery host answered 429 through every retry; nothing is wrong with the page\. Wait 10 minutes, then re-run: node .*deploy-batch\.mjs .*--content site-u --concurrency 1$/);
+  assert.doesNotMatch(halts[0], /fresh token/);
+  assert.equal(touching(since(from), '/u3').length, 0, 'the page after the halt was never attempted');
+  const l = ledgerOf('site-u');
+  assert.equal(l['/u1'].status, 'live'); assert.equal(l['/u2-throttled'].status, 'pending'); assert.equal(l['/u3'], undefined);
+});
+await check('the already-live check on a re-run that gets a persisting 429 halts with exit 4 before any PUT', async () => {
+  site('site-v', ['v1', 'v2']);
+  assert.equal((await run(['--content', 'site-v', '--concurrency', '1'])).code, 0);
+  throttled = true;
+  const from = requests.length;
+  const r = await run(['--content', 'site-v', '--concurrency', '1']);
+  throttled = false;
+  assert.equal(r.code, 4, r.out + r.err);
+  assert.match(haltLines(r.err)[0] || '', /^HALT \/v1 429 — /);
+  assert.equal(since(from).filter((q) => q.method !== 'GET').length, 0, 'nothing sent to the admin API');
+  assert.deepEqual(Object.values(ledgerOf('site-v')).map((x) => x.status), ['live', 'live']);
+});
+await check('a STARDUST_EDS_RPS that is not a number above 0 is a usage error (exit 2) before any request', async () => {
+  site('site-w', ['w1']);
+  const from = requests.length;
+  const saved = process.env.STARDUST_EDS_RPS;
+  process.env.STARDUST_EDS_RPS = '0';
+  const r = await run(['--content', 'site-w']);
+  if (saved === undefined) delete process.env.STARDUST_EDS_RPS; else process.env.STARDUST_EDS_RPS = saved;
+  assert.equal(r.code, 2, r.out + r.err);
+  assert.match(r.err, /STARDUST_EDS_RPS/);
+  assert.equal(since(from).length, 0);
+});
+
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {
   assert.ok(allOutput.length > 20);
   for (const s of allOutput) for (const secret of SECRETS) assert.ok(!s.includes(secret), `token leaked to output: ${s.slice(0, 200)}`);
