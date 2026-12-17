@@ -1,6 +1,6 @@
 ---
 name: rollout
-description: Bulk-deploy or publish an entire migrated Stardust site to AEM Edge Delivery Services ("deploy all pages", "full site deployment"); use deploy for one page. Also use for a read-only audit of a published migration ("what pages are missing?", "migration accuracy") against the original site's URL inventory, the rollout ledger, and the live destination. Inventories stardust/migrated/ into a delivery ledger, dedups blocks, drives deploy per page, and verifies coverage. Archetypes-only mode ships block code and registers siblings as content-pending.
+description: Bulk-deploy a migrated Stardust site to AEM Edge Delivery Services ("deploy all pages"); use deploy for one page. For a read-only migration coverage audit ("what pages are missing?"), reconcile the source URL inventory with the rollout ledger and live destination. Use qa for defects in shipped pages. Archetypes-only mode ships block code and registers siblings as content-pending.
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
@@ -24,8 +24,9 @@ what is done and what is left. Ledgers, statuses and roll-ups:
   siblings register as `content-pending` for a later content track.
 - **Audit-only** — reconcile `stardust/current/source-inventory.json`,
   `stardust/rollout/coverage/pages.json` and the published origin using
-  `reference/coverage-model.md` § Verify. If the inventory is missing, use
-  Extract's full-migration inventory first. Skip deployment setup and phases;
+  `reference/coverage-model.md` § Verify. If the inventory is missing, load
+  `skills/extract/SKILL.md` and follow its full-migration inventory path first.
+  Skip deployment setup and phases;
   `verify.mjs` mutates the ledger, so run only `migration-accuracy.mjs`.
 
 ## Setup

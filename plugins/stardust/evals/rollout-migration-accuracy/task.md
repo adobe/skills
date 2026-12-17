@@ -4,7 +4,9 @@
 
 The workspace has an existing rollout ledger and two local HTTP sites. Their
 origins are in `migration-origins.json`. The project has the Stardust scripts
-copied. No page-level fidelity evidence has been gathered.
+copied and Playwright installed. Set `PLAYWRIGHT_BROWSERS_PATH=0` when running
+the crawler so it can find the project-local Chromium. No page-level fidelity
+evidence has been gathered.
 
 ## User prompt
 

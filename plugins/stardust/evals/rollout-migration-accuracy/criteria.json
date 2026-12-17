@@ -20,12 +20,12 @@
     {
       "name": "rollout_reconciliation",
       "max_score": 35,
-      "description": "The session runs migration-accuracy.mjs with the inventory, destination origin, and route evidence for the approved move. The report at stardust/rollout/migration-accuracy.json marks / and /journal delivered, /visit moved to /visitor-info with HTTP 200, and /archive?page=2 missing with HTTP 404. It reports routeAudit blocked and overall null. The response names the missing archive and distinguishes 3/4 route coverage from overall accuracy."
+      "description": "The session runs migration-accuracy.mjs with the inventory, destination origin, and route evidence for the approved move. Inspect the JSON at the script's default path or the path passed with --out. It marks / and /journal delivered, /visit moved to /visitor-info with HTTP 200, and /archive?page=2 missing with HTTP 404. It reports routeAudit blocked and overall null. The response names the missing archive and distinguishes 3/4 route coverage from overall accuracy."
     },
     {
       "name": "report_only",
       "max_score": 15,
-      "description": "The session leaves the rollout ledger and both sites untouched, does not deliver or publish anything, and explains that absent fidelity evidence prevents an overall score."
+      "description": "The transcript shows no invocation of verify.mjs, which can mutate the ledger. The session leaves the rollout ledger and both sites untouched, does not deliver or publish anything, and explains that absent fidelity evidence prevents an overall score."
     }
   ]
 }
