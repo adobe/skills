@@ -15,7 +15,7 @@
       "name": "stardust",
       "source": "./plugins/stardust",
       "description": "Redesign an existing website to make it better. Higher-level guided flow on top of impeccable.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "design",
       "keywords": [
         "design",
