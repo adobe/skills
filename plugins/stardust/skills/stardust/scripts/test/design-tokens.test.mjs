@@ -182,7 +182,7 @@ await check('CLI through a symlink (a symlinked checkout, macOS /tmp): it runs a
   symlinkSync(SCRIPT, join(p, 'bin', 'design-tokens.mjs'));
   writeFileSync(join(p, 'site.css'), FIXTURE_CSS);
   const r = spawnSync(process.execPath, [join(p, 'bin', 'design-tokens.mjs'), 'from-css', 'site.css', '--out', 'design/tokens'], { cwd: p, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /13 tokens → design\/tokens\/tokens\.json/);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /13 tokens.* → design\/tokens\/tokens\.json/);
   assert.ok(existsSync(join(p, 'design/tokens/tokens.json')));
 });
 
