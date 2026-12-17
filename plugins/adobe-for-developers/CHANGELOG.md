@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.3](https://github.com/adobe/skills/compare/plugin/adobe-for-developers/v1.1.2...plugin/adobe-for-developers/v1.1.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **adobe-for-developers:** ask before Developer Console deletions in Google Antigravity ([#923](https://github.com/adobe/skills/issues/923)) ([e2ef2f3](https://github.com/adobe/skills/commit/e2ef2f3e760e7649203be61bf619d01767570679)), closes [#666](https://github.com/adobe/skills/issues/666)
+
 ## [1.1.2](https://github.com/adobe/skills/compare/plugin/adobe-for-developers/v1.1.1...plugin/adobe-for-developers/v1.1.2) (2026-12-17)
 
 
