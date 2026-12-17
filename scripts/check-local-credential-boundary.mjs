@@ -15,9 +15,11 @@
 // one section must not cover readers who jump to the example of another (#1001 review).
 // Comment lines stay allowed (they explain, they do not instruct) and so does prose
 // outside fences. Only the quick-start guides and the triggering mechanisms reference are
-// checked: the root `aem-workflow/SKILL.md` carries the constraint as a router line, and
+// checked: the root `aem-workflow-cloud/SKILL.md` carries the constraint as a router line, and
 // the nested `SKILL.md` files are left at their base state until the token-budget debt
-// tracked in #1000 is paid.
+// tracked in #1000 is paid. The nested guide.md files are not fenced examples, but the
+// workflow-launchers guide carries an inline `admin:admin` verification command that also
+// gets the caveat (a standalone line, not part of a fenced block).
 //
 // Run from the repository root: node scripts/check-local-credential-boundary.mjs. It
 // exits 1 when a file contains a standalone example without the adjacent caveat.
@@ -28,12 +30,12 @@ import { isMain } from './lib/is-main.mjs';
 const ROOT = process.cwd();
 const CAVEAT = 'isolated local AEM SDK only';
 const SCOPED = [
-  'plugins/aem/cloud-service/skills/aem-workflow/workflow-development/references/workflow-foundation/quick-start-guide.md',
-  'plugins/aem/cloud-service/skills/aem-workflow/workflow-launchers/references/workflow-foundation/quick-start-guide.md',
-  'plugins/aem/cloud-service/skills/aem-workflow/workflow-model-design/references/workflow-foundation/quick-start-guide.md',
-  'plugins/aem/cloud-service/skills/aem-workflow/workflow-orchestrator/references/workflow-foundation/quick-start-guide.md',
-  'plugins/aem/cloud-service/skills/aem-workflow/workflow-triggering/references/workflow-foundation/quick-start-guide.md',
-  'plugins/aem/cloud-service/skills/aem-workflow/workflow-triggering/references/workflow-triggering/triggering-mechanisms.md',
+  'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-development/references/workflow-foundation/quick-start-guide.md',
+  'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-launchers/references/workflow-foundation/quick-start-guide.md',
+  'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-model-design/references/workflow-foundation/quick-start-guide.md',
+  'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-orchestrator/references/workflow-foundation/quick-start-guide.md',
+  'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-triggering/references/workflow-foundation/quick-start-guide.md',
+  'plugins/aem/cloud-service/skills/aem-workflow-cloud/workflow-triggering/references/workflow-triggering/triggering-mechanisms.md',
 ];
 
 // Returns findings: { file, line, detail }. Flags fenced blocks that mention
