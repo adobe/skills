@@ -1,6 +1,6 @@
-# AEM Cloud Service Workflow Skills
+# AEM Cloud Service Workflow Skill
 
-This package contains workflow skills for **AEM as a Cloud Service** — covering both **development** (building workflows) and **production support** (debugging and triaging).
+This skill routes to workflow guides for **AEM as a Cloud Service** — covering both **development** (building workflows) and **production support** (debugging and triaging).
 
 "Workflow" here means the **Granite Workflow Engine** — models, process steps, participant steps, launchers, Sling Jobs, and the `WorkflowSession` API. It does not mean CI/CD pipelines.
 
@@ -22,9 +22,9 @@ This package contains workflow skills for **AEM as a Cloud Service** — coverin
 
 ## Skill Map
 
-| Skill | Category | Purpose |
+| Guide | Category | Purpose |
 |-------|----------|---------|
-| `workflow-orchestrator/` | Entry point | Classifies requests and routes to the right specialist skill |
+| `workflow-orchestrator/` | Orchestration | Classifies requests and routes to the right specialist guide |
 | `workflow-model-design/` | Development | Step types, model XML, OR/AND splits, variables, model deployment |
 | `workflow-development/` | Development | `WorkflowProcess`, `ParticipantStepChooser`, OSGi registration |
 | `workflow-triggering/` | Development | Manual, Manage Publication, programmatic API, HTTP API |
@@ -34,7 +34,7 @@ This package contains workflow skills for **AEM as a Cloud Service** — coverin
 
 ## How To Start
 
-For broad or first-time requests, start with `workflow-orchestrator/SKILL.md`.
+Start with `SKILL.md`. For broad requests spanning multiple concerns, use `workflow-orchestrator/guide.md`.
 
 ## Cloud Service Constraints
 
