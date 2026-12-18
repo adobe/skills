@@ -1,6 +1,6 @@
 ---
 name: appbuilder-workfront
-description: "Use when orienting, onboarding, or planning before a concrete task — the entry point for building a customized Workfront UI on Adobe App Builder. Reach for this whenever the user is: brand new to Workfront UI extensions and asking where to start or what the process looks like; describing a Workfront customization idea and asking how to build it; asking for the end-to-end roadmap (set up → scaffold → build → test → deploy → publish); or asking how the React/Spectrum SPA, the serverless Runtime actions, and the Workfront extension points fit together. This umbrella routes each stage to its skill: workfront-ui-extension (front-end SPA + extension points), workfront-actions (Runtime actions + Workfront Public API v21), workfront-local-testing (previewing a build inside Workfront); machine setup and aio app init live in appbuilder-project-init. Skip it and go straight to the matching sub-skill when the user already has one specific task."
+description: "Use when orienting, onboarding, or planning before a concrete task — the entry point for building a customized Workfront UI on Adobe App Builder. Reach for this whenever the user has just installed the app-builder skills and asks what they do or what to do next; is new to Workfront UI extensions and asking where to start; describes a Workfront customization idea and asks how to build it; asks for the end-to-end roadmap (set up → build → test → deploy → publish); or asks how the React/Spectrum SPA, the Runtime actions and the Workfront extension points fit together. Routes each stage to its skill: workfront-ui-extension (SPA + extension points), workfront-actions (Runtime actions + Workfront Public API v21), workfront-local-testing (previewing a build inside Workfront); machine setup and aio app init live in appbuilder-project-init. Skip it and go straight to the matching sub-skill when the user already has one specific task."
 license: Apache-2.0
 ---
 
@@ -12,6 +12,20 @@ A customized Workfront UI, built as an **App Builder** app. It has two halves:
 - a **back end** — small functions that run in Adobe's cloud (**Runtime actions**; "serverless" = you write the function, Adobe runs it, no server to manage). They hold the credentials and call the Workfront / Planning / Adobe APIs. → `workfront-actions`
 
 The front end plugs into Workfront at fixed spots called **extension points**: a **Main Menu** button, an item in an object's **left panel**, or a **widget** embedded inside a custom form.
+
+## First conversation
+
+When someone has **just installed** these skills, or asks "what now?" without an app in mind, orient them before any setup. Keep the reply short (about 200 words) and do not open with install or login commands:
+
+1. One sentence on what the skills do: they build apps that run **inside Workfront** (or other Adobe App Builder apps) from a plain-language description, and the agent asks before anything that changes their systems.
+2. Ask: **what should the app do**, is it for **Workfront or another Adobe product**, and are they comfortable running commands in a terminal?
+3. Offer three first messages they can copy, for example:
+   - "Build a Main Menu page in Workfront that shows my overdue tasks, read-only."
+   - "Add a panel on Projects that lists each task with its status and owner."
+   - "I have an HTML prototype in prototype.html. Turn it into a Workfront app."
+4. Name what usually needs **someone else**: App Builder access with the **Developer role** in their company's Adobe org (their Adobe admin), and a **Workfront admin** to register the app and place it in a layout template.
+
+Then wait for their answer. Once they describe an app, continue with the roadmap, model and tooling guidance below. A non-Workfront App Builder app goes to `appbuilder-project-init`.
 
 ## Delivery roadmap → which skill
 

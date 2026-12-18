@@ -94,6 +94,7 @@ Reopen the app (or run `/reload-plugins`) and ask again.
 
 ## 4. The start point
 
+- **Just installed and not sure what to ask?** Say *"I just installed the App Builder skills. What can they do, and where do I start?"* The umbrella asks what you want to build, offers example first messages and names the access you'll need from others.
 - **New to this, or not sure which step you're on?** Start at the **umbrella**. Just say what you want to
   build; the `appbuilder-workfront` skill maps the whole journey and routes each stage to the right
   sub-skill. This is the recommended entry point.
