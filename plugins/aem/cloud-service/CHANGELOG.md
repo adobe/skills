@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.9](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.8...plugin/aem-cloud-service/v1.6.9) (2026-12-18)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** clarify workflow API references and local auth ([#1001](https://github.com/adobe/skills/issues/1001)) ([6442f2f](https://github.com/adobe/skills/commit/6442f2f6f5274640fea3d3576f31d05dc97c071b)), closes [#1000](https://github.com/adobe/skills/issues/1000) [#494](https://github.com/adobe/skills/issues/494) [#1012](https://github.com/adobe/skills/issues/1012)
+
 ## [1.6.8](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.7...plugin/aem-cloud-service/v1.6.8) (2026-12-17)
 
 
