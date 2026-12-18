@@ -43,6 +43,6 @@ status producers above plus Cloud Manager logs.
 ## External docs
 
 - [Working with Workflows (Cloud Service)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/sites/authoring/workflows/overview)
-- [Workflow API (AEMaaCS Javadoc)](https://developer.adobe.com/experience-manager/reference-materials/cloud-service/javadoc/com/adobe/granite/workflow/exec/Workflow.html)
+- [Workflow API (AEMaaCS Javadoc)](https://javadoc.io/static/com.adobe.aem/aem-sdk-api/2026.9.28386.20260923T071724Z-260900/com/adobe/granite/workflow/exec/Workflow.html)
 - [Configuring OSGi for AEM Cloud Service](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/implementing/deploying/configuring-osgi)
 - [AEMaaCS repoinit (Deploying overview → Repoinit)](https://experienceleague.adobe.com/en/docs/experience-manager-cloud-service/content/implementing/deploying/overview#repoinit)
