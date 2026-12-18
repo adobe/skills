@@ -14,8 +14,10 @@ Skills for developing, assessing, migrating, and operating AEM as a Cloud Servic
 ```
 
 Copilot CLI exposes skills under their bare name, so same-named skills from two installed
-plugins are ambiguous there: `aem-cloud-service` and `aem-6-5-lts` share skill names —
-install only the plugin that matches your runtime. See the
+plugins are ambiguous there. No top-level skill name is shared with `aem-6-5-lts` today —
+the past collision was cleared by renaming the Cloud workflow skill in
+[#1012](https://github.com/adobe/skills/pull/1012); keep it that way: skill names are
+global. Install the plugin that matches your runtime. See the
 [root README](https://github.com/adobe/skills/blob/main/README.md) for the tested
 installation paths per client and version.
 
