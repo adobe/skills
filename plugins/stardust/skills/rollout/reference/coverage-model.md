@@ -166,6 +166,21 @@ adds no block and is always `convert: []`.
 `href="/…"` resolving to a known delivered path. Offline `--root <dir>` mode maps
 each delivered path back to a file for testing against a local export.
 
+Source-to-destination audit against the rollout ledger and live destination:
+
+```bash
+node stardust/scripts/rollout/migration-accuracy.mjs \
+  --inventory stardust/current/source-inventory.json --base <destination-origin>
+```
+
+Inspect `stardust/rollout/migration-accuracy.json` for missing, unmapped and
+unverified routes. Supply approved moves, redirects, external handoffs and
+reasoned exclusions with `--evidence` (format in `--help`). Use the same file
+for content/structure, links/interactions (including recorded fragments and
+old-origin links), visual, and metadata/accessibility results. Unknown checks
+stay unassessed; a failing critical check blocks the audit even if the weighted
+score is high.
+
 ## Optimize gate (findings lifecycle)
 
 ```

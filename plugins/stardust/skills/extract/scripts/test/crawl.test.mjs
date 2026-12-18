@@ -27,6 +27,62 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as crawl from '../crawl.mjs';
 
+{
+  const origin = 'https://source.example';
+  const xml = (tag, url) => `<${tag}><loc>${origin}${url}</loc></${tag}>`;
+  const texts = new Map([
+    ['/robots.txt', `Sitemap: ${origin}/maps/index`],
+    ['/maps/index', xml('sitemapindex', '/maps/nested')],
+    ['/maps/nested', xml('sitemapindex', '/maps/pages')],
+    ['/maps/pages', xml('urlset', '/listed')],
+  ]);
+  const pageLinks = new Map([
+    ['/', ['/entry-link', '/listed?utm_source=campaign#intro', '/alias', '/attachment.pdf']],
+    ['/entry-link', ['/level-2?page=1#items', '/level-2?page=2', 'https://outside.example/', '/https://source.example/listed']],
+    ['/level-2?page=2', ['/level-3']],
+    ['/cms-only', []], ['/listed', []], ['/level-2?page=1', []], ['/level-3', []], ['/js-only', []],
+  ]);
+  const requests = [];
+  const options = {
+    entry: `${origin}/`, seeds: ['/cms-only'],
+    read: async (url) => {
+      assert.equal(new URL(url).origin, origin);
+      requests.push(url);
+      const { pathname, search } = new URL(url);
+      const path = pathname + search;
+      if (texts.has(path)) return { status: 200, body: texts.get(path) };
+      if (pageLinks.has(path)) return { status: 200, body: path, html: true };
+      if (path === '/alias') return { status: 301, location: '/listed', html: true };
+      return { status: 404, html: false };
+    },
+    linksFromHtml: async (path) => pageLinks.get(path),
+    renderLinks: async () => ['/js-only'],
+  };
+  const result = await crawl.buildSourceInventory(options);
+  const get = (path) => result.pages.find((row) => row.url === `${origin}${path}`);
+  assert.equal(get('/listed').via.sitemap, `${origin}/maps/pages`);
+  assert.deepEqual(get('/listed').fragments, ['#intro']);
+  assert.equal(get('/alias').redirectTo, `${origin}/listed`);
+  assert.equal(get('/level-3').via.link, `${origin}/level-2?page=2`);
+  assert.ok(get('/level-2?page=1').checked && get('/cms-only').checked && get('/js-only').checked);
+  assert.deepEqual(result.exclusions, { asset: 1, offOrigin: 1, 'path-is-url': 1 });
+  assert.equal(result.frontier, 0);
+  assert.equal(new Set(requests).size, requests.length);
+  const found = await crawl.discoverPages({
+    url: `${origin}/`, origin, max: 3, linkFirst: true, sourceInventory: result,
+    spec: { include: [], known: [`${origin}/excluded`], offSitemap: 1, decision: 'exclude' },
+  }, { evaluate: async () => [`${origin}/alias`, `${origin}/level-2?page=2#items`] });
+  assert.equal(found.source, 'inventory');
+  assert.deepEqual(found.urls, [`${origin}/`, `${origin}/level-2?page=2`, `${origin}/cms-only`]);
+  assert.deepEqual(found.sitemaps, [`${origin}/maps/pages`]);
+  assert.ok(found.known.includes(`${origin}/alias`) && found.known.includes(`${origin}/excluded`));
+  const limited = await crawl.buildSourceInventory({ ...options, limit: 1 });
+  assert.equal(limited.checked, 1);
+  assert.equal(limited.frontier, limited.pages.filter((row) => !row.checked).length);
+  assert.ok(limited.frontier > 0);
+  assert.throws(() => crawl.parseArgs(['node', 'crawl', '--url', origin, '--inventory-limit', '4']), /require --inventory/);
+}
+
 // the front door (browser.mjs) in either layout (plugin tree / project copy)
 const session = await import(['../../../stardust/scripts/browser.mjs', '../../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
 

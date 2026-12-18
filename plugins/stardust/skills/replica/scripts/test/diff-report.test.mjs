@@ -12,7 +12,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { blockTable, cropRows, foldNested, heightWarning, parseArgs, pickDiff, rowText, scaleTo } from '../diff-report.mjs';
+import { blockTable, cropRows, foldNested, heightWarning, localSimilarity, parseArgs, pickDiff, rankHotspots, rowText, scaleTo } from '../diff-report.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'diff-report.mjs');
@@ -25,6 +25,29 @@ const image = (W, H, redRows = []) => {
   for (const [y0, y1] of redRows) for (let y = y0; y < y1; y += 1) for (let x = 0; x < W; x += 1) { const i = (y * W + x) * 4; data[i + 1] = 0; data[i + 2] = 0; }
   return { width: W, height: H, data };
 };
+
+await check('local similarity distinguishes consistent offset from a changed component', () => {
+  const live = image(32, 500);
+  const build = image(32, 500);
+  const edges = [10, 43, 76, 84, 138, 197, 212, 244, 275, 302, 345, 361];
+  for (let y = 0; y < 470; y += 1) {
+    const color = edges.filter((edge) => edge <= y).length % 2 ? 10 : 240;
+    live.data.fill(color, (y + 13) * 128, (y + 14) * 128);
+    build.data.fill(color, y * 128, (y + 1) * 128);
+  }
+  const row = { x0: 0, x1: 32, y0: 40, y1: 320, px: 8960, differing: 4000 };
+  const shifted = localSimilarity(live, build, row);
+  assert.equal(shifted.offset, 13);
+  assert.equal(shifted.p95, 0);
+  const changed = localSimilarity(live, image(32, 500, [[40, 320]]), row);
+  assert.equal(changed.offset, null);
+  assert.match(changed.nextCheck, /component structure/);
+  assert.deepEqual(rankHotspots([
+    { component: 'cards', differing: 500, pct: 10 },
+    { component: 'cards', differing: 300, pct: 30 },
+    { component: 'hero', differing: 100, pct: 90 },
+  ], 2).map((r) => r.differing), [500, 100]);
+});
 
 await check('blockTable: the red share per block (clipped to the image), and the rows no block covers as "outside blocks"', () => {
   const t = blockTable(image(10, 100, [[50, 60]]), [{ name: 'hero', x: 0, y: 0, w: 10, h: 40 }, { name: 'cards', x: 0, y: 40, w: 10, h: 40 }, { name: 'tail', x: 0, y: 95, w: 10, h: 50 }]);

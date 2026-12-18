@@ -1,0 +1,8 @@
+{
+  "pages": [
+    { "slug": "home", "path": "/", "source": { "sourceUrl": "/" } },
+    { "slug": "visit", "path": "/visit", "source": { "sourceUrl": "/visit" } },
+    { "slug": "journal", "path": "/journal", "source": { "sourceUrl": "/journal" } },
+    { "slug": "archive", "path": "/archive", "source": { "sourceUrl": "/archive?page=2" } }
+  ]
+}

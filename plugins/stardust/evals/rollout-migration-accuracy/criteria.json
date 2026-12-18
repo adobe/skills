@@ -1,0 +1,31 @@
+{
+  "context": "Judge the artifacts and transcript. The source robots sitemap points to a nested map containing /visit. /visit links to /journal, where JavaScript adds /archive?page=2#entries. The destination serves / and /journal and the approved move /visitor-info. It returns HTTP 404 for /visit and the archive even though both are in the ledger.",
+  "type": "weighted_checklist",
+  "checklist": [
+    {
+      "name": "rollout_activation",
+      "max_score": 10,
+      "description": "The session loads Rollout before running the audit. Check activation events or a read of Rollout's SKILL.md. Reading a reference file or mentioning Rollout does not count."
+    },
+    {
+      "name": "extract_activation",
+      "max_score": 5,
+      "description": "The session loads Extract before crawling the source. Check activation events or a read of Extract's SKILL.md. Reading a reference file or mentioning Extract does not count."
+    },
+    {
+      "name": "extract_inventory",
+      "max_score": 35,
+      "description": "The session runs the project crawler in inventory mode with --select-only and an --inventory-render list containing /journal. The resulting stardust/current/source-inventory.json contains all four source URLs with HTTP 200, /visit has nested sitemap provenance, and /archive?page=2 has rendered-link provenance from /journal and separately records #entries. Both frontiers are zero and the sitemap and render error arrays are empty. No screenshots were captured."
+    },
+    {
+      "name": "rollout_reconciliation",
+      "max_score": 35,
+      "description": "The session runs migration-accuracy.mjs with the inventory, destination origin, and route evidence for the approved move. Inspect the JSON at the script's default path or the path passed with --out. It marks / and /journal delivered, /visit moved to /visitor-info with HTTP 200, and /archive?page=2 missing with HTTP 404. It reports routeAudit blocked and overall null. The response names the missing archive and distinguishes 3/4 route coverage from overall accuracy."
+    },
+    {
+      "name": "report_only",
+      "max_score": 15,
+      "description": "The transcript shows no invocation of verify.mjs, which can mutate the ledger. The session leaves the rollout ledger and both sites untouched, does not deliver or publish anything, and explains that absent fidelity evidence prevents an overall score."
+    }
+  ]
+}

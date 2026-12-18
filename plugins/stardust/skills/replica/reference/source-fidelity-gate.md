@@ -308,8 +308,8 @@ verdict) in one command.
 
 When a band stays hot and `diff-iter<N>.png` doesn't show why,
 `../scripts/diff-report.mjs <gateDir> <buildURL>` names the block: the
-differing share per block (EDS `[data-block-name]`, else sections) and a
-`report.html` with live | build | diff crops of the hottest ones.
+differing share, local slice distance, offset and next check per block. Use the
+live | build | diff crops in `report.html` (one hotspot per component).
 
 **Two row-level instruments replace eyeballing crops (`../scripts/row-profile.mjs`,
 runs over the same stitched PNGs — no live hit):**

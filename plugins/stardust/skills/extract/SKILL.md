@@ -130,10 +130,8 @@ Additional checks for this sub-command:
 
 ### Phase 1 — Discovery
 
-Sitemaps plus the entry page's links; junk filter; apply the cap and
-**proceed silently** — do not gate on user confirmation. Writes
-`stardust/current/_crawl-log.json`. Read
-`reference/phase-1-discovery.md` before Phase 1.
+Read `reference/phase-1-discovery.md` for bounded extraction and the
+full-migration inventory. Apply the capture cap without re-confirmation.
 
 ### Phase 2 — Per-page extraction
 

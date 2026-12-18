@@ -7,6 +7,8 @@
  * BUILD page once at the same width to read its block boxes, and reports the differing-pixel share per block —
  * the block a fix belongs to — plus a self-contained HTML report: the table, a live | build | diff overview (the three
  * captures scaled side by side) and live / build / diff crops of the hottest blocks.
+ * Adds coarse local RGB slice distances and source offsets to distinguish likely vertical displacement
+ * from residual mismatch. This is diagnostic evidence; the gate still uses its pixel verdict.
  *
  * Blocks: `[data-block-name]` elements plus each `.default-content-wrapper` ("default content (section N)") when the
  * build has them (an EDS page), else `main > .section`, else the children of `main` (a prototype), or `--blocks <css>`.
@@ -92,11 +94,73 @@ export function blockTable(diff, blocks) {
         if (red(data, p * 4)) hit += 1;
       }
     }
-    return { k, name: b.name, top, bottom, y0, y1, compared, px, differing: hit, pct: compared === 'none' ? null : (px ? (100 * hit) / px : 0) };
+    return { k, name: b.name, top, bottom, x0, x1, y0, y1, compared, px, differing: hit, pct: compared === 'none' ? null : (px ? (100 * hit) / px : 0) };
   });
   let px = 0; let hit = 0;
   for (let p = 0; p < W * H; p += 1) if (!covered[p]) { px += 1; if (red(data, p * 4)) hit += 1; }
   return { blocks: rows, outside: { name: 'outside blocks', px, differing: hit, pct: px ? (100 * hit) / px : 0 } };
+}
+
+// Match short build slices against nearby live rows. All candidates use the same build samples;
+// negative offsets point higher on the source. Keep zero on ties (plain backgrounds have many matches).
+export function localSimilarity(live, build, row) {
+  if (!row.px || !row.differing || live.width !== build.width) return null;
+  const { x0, x1, y0, y1 } = row;
+  const sliceHeight = 160;
+  const starts = new Set([y0]);
+  for (let y = y0 + 120; y < y1; y += 120) starts.add(Math.min(y, Math.max(y0, y1 - sliceHeight)));
+  const slices = [...starts].map((buildY) => {
+    const height = Math.min(sliceHeight, y1 - buildY);
+    const dx = Math.max(1, Math.ceil((x1 - x0) / 48));
+    const dy = Math.max(1, Math.ceil(height / 16));
+    const samples = [];
+    for (let y = buildY + Math.floor(dy / 2); y < buildY + height; y += dy) {
+      for (let x = x0 + Math.floor(dx / 2); x < x1; x += dx) samples.push((y * build.width + x) * 4);
+    }
+    function distance(offset) {
+      if (buildY + offset < 0 || buildY + height + offset > live.height) return Infinity;
+      let sum = 0;
+      const shift = offset * live.width * 4;
+      for (const i of samples) {
+        for (let c = 0; c < 3; c += 1) sum += Math.abs(build.data[i + c] - live.data[i + shift + c]);
+      }
+      return 100 * sum / (samples.length * 3 * 255);
+    }
+    const raw = distance(0);
+    let best = raw;
+    let offset = 0;
+    function tryOffset(candidate) {
+      const residual = distance(candidate);
+      if (residual < best || (residual === best && Math.abs(candidate) < Math.abs(offset))) { best = residual; offset = candidate; }
+    }
+    for (let d = 8; d <= 128; d += 8) { tryOffset(-d); tryOffset(d); }
+    const coarse = offset;
+    for (let d = Math.max(-128, coarse - 7); d <= Math.min(128, coarse + 7); d += 1) tryOffset(d);
+    return { buildY, liveY: buildY + offset, height, offset, raw, residual: best };
+  });
+  const residuals = slices.map((s) => s.residual).sort((a, b) => a - b);
+  const p95 = residuals[Math.ceil(residuals.length * 0.95) - 1];
+  const improved = slices.filter((s) => Math.abs(s.offset) >= 3 && s.raw - s.residual >= 2 && s.residual <= 0.6 * s.raw);
+  const offsets = improved.map((s) => s.offset).sort((a, b) => a - b);
+  const median = offsets[Math.floor(offsets.length / 2)];
+  const coherent = offsets.filter((offset) => Math.abs(offset - median) <= 8).length;
+  const offset = coherent > slices.length / 2 ? median : null;
+  const nextCheck = offset !== null && p95 < 6
+    ? 'Check vertical spacing and the preceding block before editing this block.'
+    : p95 >= 6 ? 'Compare content, component structure and dynamic state in the crops before changing styles.'
+      : 'Inspect text, spacing and image geometry; coarse similarity can miss fine detail.';
+  return { p95, offset, nextCheck, slices };
+}
+
+export function rankHotspots(rows, top) {
+  const ranked = rows.filter((r) => r.differing > 0).sort((a, b) => b.differing - a.differing || b.pct - a.pct);
+  const seen = new Set();
+  const distinct = ranked.filter((row) => {
+    if (seen.has(row.component)) return false;
+    seen.add(row.component);
+    return true;
+  });
+  return distinct.slice(0, top);
 }
 
 // Pure: fold nested blocks into the outermost picked ancestor so no pixel counts twice. Each box carries
@@ -144,14 +208,14 @@ export function cropRows(img, y0, y1) {
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 export function reportHtml({ dir, build, width, diffFile, table, crops, warning = '' }) {
   const share = (r) => (r.compared === 'none' ? 'not compared' : `${r.pct.toFixed(2)} %${r.compared === 'partial' ? ` (partial, y ${r.y0}–${r.y1})` : ''}`);
-  const row = (r, i) => `<tr class="${r.pct >= 20 ? 'hot' : r.pct >= 10 ? 'warm' : ''}"><td>${i}</td><td>${esc(r.name)}</td><td>${r.top}–${r.bottom}</td><td>${share(r)}</td><td>${r.compared === 'none' ? '' : r.differing}</td></tr>`;
+  const row = (r, i) => `<tr class="${r.pct >= 20 ? 'hot' : r.pct >= 10 ? 'warm' : ''}"><td>${i}</td><td>${esc(r.name)}</td><td>${r.top}–${r.bottom}</td><td>${share(r)}</td><td>${r.compared === 'none' ? '' : r.differing}</td><td>${r.local ? `${r.local.p95.toFixed(2)}${r.local.offset === null ? '' : ` · offset ${r.local.offset}px`}` : '—'}</td></tr>`;
   return `<!doctype html><html lang="en"><meta charset="utf-8"><title>diff report — ${esc(basename(dir))}</title>
 <style>body{font:14px/1.5 -apple-system,Helvetica,Arial,sans-serif;margin:24px;color:#1c1c1c}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px;text-align:left}tr.hot td{background:#ffe5e8}tr.warm td{background:#fff4d6}.crop{display:flex;gap:8px;margin:8px 0 24px}.crop img{width:32%;border:1px solid #ccc}img.ov{max-width:100%;border:1px solid #ccc}</style>
 <h1>Where the differences are — ${esc(basename(dir))}</h1>
 <p>build ${esc(build)} @ ${width}px · diff ${esc(basename(diffFile))}</p>${warning ? `<p><strong>${esc(warning)}</strong></p>` : ''}
-<table><tr><th>#</th><th>block</th><th>rows</th><th>differing</th><th>px</th></tr>${table.blocks.map((r) => row(r, r.k + 1)).join('')}<tr><td></td><td>${table.outside.name}</td><td></td><td>${table.outside.pct.toFixed(2)} %</td><td>${table.outside.differing}</td></tr></table>
+<table><tr><th>#</th><th>block</th><th>rows</th><th>differing</th><th>px</th><th>local RGB distance p95 (0–100)</th></tr>${table.blocks.map((r) => row(r, r.k + 1)).join('')}<tr><td></td><td>${table.outside.name}</td><td></td><td>${table.outside.pct.toFixed(2)} %</td><td>${table.outside.differing}</td><td>—</td></tr></table>
 <h2>Overview — live | build | diff</h2><img class="ov" src="overview.png" alt="live, build and diff side by side">
-<h2>Hottest blocks</h2>${crops.map((c) => `<h3>#${c.k + 1} ${esc(c.name)} — ${c.pct.toFixed(2)} %</h3><div class="crop"><img src="${c.files[0]}" alt="live"><img src="${c.files[1]}" alt="build"><img src="${c.files[2]}" alt="diff"></div>`).join('')}
+<h2>Hottest blocks by differing pixels (one per component)</h2>${crops.map((c) => `<h3>#${c.k + 1} ${esc(c.name)} — ${c.pct.toFixed(2)} %</h3><p>${esc(c.local?.nextCheck || 'Compare the live and build crops.')}${c.cropOffset ? ` Live crop shifted ${c.cropOffset}px; the diff stays unaligned.` : ''}</p><div class="crop"><img src="${c.files[0]}" alt="live"><img src="${c.files[1]}" alt="build"><img src="${c.files[2]}" alt="diff"></div>`).join('')}
 </html>`;
 }
 
@@ -208,6 +272,10 @@ async function main() {
   } finally { await browser.close(); }
   if (!blocks.length) throw new Error(`no blocks on ${build} — pass --blocks <css>`);
   const table = blockTable(diff, blocks);
+  for (const row of table.blocks) {
+    row.component = blocks[row.k].name.replace(/ \(\+\d+ nested\)$/, '');
+    row.local = localSimilarity(live, buildPng, row);
+  }
   const warning = heightWarning(live.height, buildPng.height, diff.height);
   const out = opts.out || join(dir, 'report');
   mkdirSync(out, { recursive: true });
@@ -217,14 +285,22 @@ async function main() {
   const ov = new PNG({ width: 920, height: ovH }); ov.data.fill(255);
   parts.forEach((p, i) => { for (let y = 0; y < p.height; y += 1) p.data.copy(ov.data, (y * 920 + i * 310) * 4, y * 300 * 4, (y + 1) * 300 * 4); });
   writeFileSync(join(out, 'overview.png'), PNG.sync.write(ov));
-  const hottest = table.blocks.filter((r) => r.compared !== 'none' && r.differing > 0).sort((a, b) => b.pct - a.pct).slice(0, opts.top);
+  const hottest = rankHotspots(table.blocks, opts.top);
   const crops = hottest.map((r, n) => {
     const files = ['live', 'build', 'diff'].map((side) => `crop-${n + 1}-${side}.png`);
-    [live, buildPng, diff].forEach((img, i) => { const c = cropRows(img, r.y0, r.y1); const o = new PNG({ width: c.width, height: c.height }); c.data.copy(o.data); writeFileSync(join(out, files[i]), PNG.sync.write(o)); });
-    return { ...r, files };
+    const offset = r.local?.offset || 0;
+    const cropOffset = r.y0 + offset >= 0 && r.y1 + offset <= live.height ? offset : 0;
+    [live, buildPng, diff].forEach((img, i) => {
+      const shift = i === 0 ? cropOffset : 0;
+      const c = cropRows(img, r.y0 + shift, r.y1 + shift);
+      const o = new PNG({ width: c.width, height: c.height });
+      c.data.copy(o.data);
+      writeFileSync(join(out, files[i]), PNG.sync.write(o));
+    });
+    return { ...r, cropOffset, files };
   });
   writeFileSync(join(out, 'report.html'), reportHtml({ dir, build, width, diffFile, table, crops, warning }));
-  if (opts.json) { console.log(JSON.stringify({ diff: diffFile, width, warning: warning || null, liveHeight: live.height, buildHeight: buildPng.height, comparedHeight: diff.height, blocks: table.blocks, outside: table.outside, report: join(out, 'report.html') }, null, 2)); return; }
+  if (opts.json) { console.log(JSON.stringify({ diff: diffFile, width, warning: warning || null, liveHeight: live.height, buildHeight: buildPng.height, comparedHeight: diff.height, blocks: table.blocks, outside: table.outside, hotspots: crops.map(({ k, cropOffset, files }) => ({ k, cropOffset, files })), report: join(out, 'report.html') }, null, 2)); return; }
   console.log(`diff report @ ${width}px — ${basename(diffFile)}, ${table.blocks.length} blocks on ${build}`);
   if (warning) console.log(warning);
   for (const r of table.blocks) console.log(rowText(r));
