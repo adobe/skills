@@ -570,8 +570,9 @@ function gateUrl(row, state, { path, recorded, base }) {
   const file = row?.source?.migratedHtml || state.migratedPath;
   const folderIndex = isFolderIndexFile(file) || path.endsWith('/');
   if (!recorded) return base && `${base}${servedPath(path, { folderIndex })}`;
-  const url = URL.parse(recorded);
-  if (!url) return recorded;
+  let url;
+  try { url = new URL(recorded); }
+  catch { return recorded; }
   const pathname = coveragePath(url.pathname);
   if (listingKey(pathname) !== listingKey(path)) return recorded;
   url.pathname = servedPath(pathname, { folderIndex });

@@ -767,9 +767,10 @@ check('a matching state URL still wins over the ledger and custom paths stay int
   const [page] = selectPages({ state, coverage }).pages;
   assert.equal(page.liveUrl, 'https://state.example/news/post?A=B');
   assert.equal(state.pages[0].liveUrl, 'https://state.example/News/Post?A=B');
-  const custom = 'https://preview.example/Custom/Route?Lang=En#Top';
-  coverage[0].delivery.deployedUrl = custom;
-  assert.equal(selectPages({ coverage }).pages[0].liveUrl, custom);
+  for (const other of ['https://preview.example/Custom/Route?Lang=En#Top', 'not a URL']) {
+    coverage[0].delivery.deployedUrl = other;
+    assert.equal(selectPages({ coverage }).pages[0].liveUrl, other);
+  }
 });
 check('gate URLs include the folder slash while the coverage key stays bare', () => {
   const migratedHtml = 'stardust/migrated/News/index.html';
