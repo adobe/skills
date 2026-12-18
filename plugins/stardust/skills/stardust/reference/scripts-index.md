@@ -1,7 +1,8 @@
-# Scripts index — `<skill>/<script>` — what — key flags (CLIs only)
+# Scripts index (`stardust/scripts/<skill>/`)
 
-Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Full deploy/rollout/migrate calls: `../../replica/reference/handoff-contract.md` § 4.
+Read before `--help`. Handoff: `../../replica/reference/handoff-contract.md` § 4.
 
+- `decide/decide.mjs` — classify content: `facts|measure|record|check|publish` [--profile|--live|--dry-run|--write]
 - `deploy/ai-readability.mjs` — AI-readability: `--origin <o> [--paths <f> --min 98]`
 - `deploy/block-roundtrip.mjs` — round-trip + editability: `<protoURL> content/<p>.html [--blocks a,b] --ew`
 - `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`

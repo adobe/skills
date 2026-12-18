@@ -175,6 +175,17 @@ export const PHASES = {
     'local-qa': [], // ## Local QA before deploy
     '10-reconcile': [], // ## Step 10 — Reconcile on the deployed URL
   },
+  // skills/decide/SKILL.md — eight fixed workflow stages
+  decide: {
+    facts: [],
+    look: [],
+    group: [],
+    measure: [],
+    propose: [],
+    evaluate: [],
+    record: [],
+    check: [],
+  },
 };
 
 const SELF = fileURLToPath(import.meta.url);

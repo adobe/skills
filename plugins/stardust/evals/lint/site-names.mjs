@@ -29,6 +29,7 @@ const ALLOW = [
   'example.com', 'example.org', 'example.net', 'example.co', 'brand.com', 'store.com', 'vendor.com', 'site.com',
   // delivery and authoring infrastructure the skills drive
   'adobe.com', 'aem.live', 'aem.page', 'hlx.live', 'hlx.page', 'da.live', 'adobeaemcloud.com',
+  'headless.adobe.net', // hosts shared schemas for DA structured content
   // source hosting, packages, CDNs, specs
   'github.com', 'githubusercontent.com', 'github.io', 'npmjs.org', 'npmjs.com', 'jsdelivr.net', 'unpkg.com',
   'schema.org', 'json-schema.org', 'sitemaps.org', 'w3.org', 'googleapis.com', 'gstatic.com', 'fontsource.org',

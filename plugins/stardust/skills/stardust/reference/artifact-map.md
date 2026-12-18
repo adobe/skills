@@ -96,6 +96,7 @@ stardust/
 ├── dynamics/                         # dynamics working dir: generated-plan draft, parity.json (Phase 5), snapshot sync logs
 ├── redirects.tsv                     # original→normalized path pairs from the path-safety gate (rollout Phase C)
 ├── spec/                             # spec skill: config, judgement/, knowledge/ (raw material in .work/spec/)
+├── decide/                           # decide skill: facts, looks, groups, measures, proposal, evaluation, decisions, manifest, published, schemas/, content/, report.md (raw material in .work/decide/)
 ├── runtime-contract.json             # EDS runtime probe result (deploy § Runtime-detection probe)
 ├── uplift-improvements.md            # >=3 specific weaknesses (cut, not padded) — load-bearing for uplift's variant A (written by the stardust `uplift` skill Phase 2a; absent otherwise)
 ├── uplift-questions.md               # 6–8 "what if…" candidates with disqualifications (written by the stardust `uplift` skill Phase 2b; absent otherwise)
@@ -431,6 +432,7 @@ excluded folders tracked deletes that line or adds a negation below it.
 | `migrated/assets/**` | **no** | migrate | byte copy of `current/assets/media` + favicon variants |
 | `audit/**` | yes | audit | score of the original site; irreplaceable after launch |
 | `spec/**` (`spec.config.json`, `judgement/`, `knowledge/`) | yes | spec | judgement and computed knowledge; raw material stays in `.work/spec/` |
+| `decide/**` | yes | decide | stage handoffs, decision record, manifest, pure SDK schemas/documents and report; raw material stays in `.work/decide/` |
 | `eds-schema/**` | yes | deploy | small JSON |
 | `rollout/` except `qa/` | yes | rollout | `rollout.json`, `coverage/`, `optimize/`, `plan.json`, `site/`, `dashboard/` |
 | `rollout/qa/**` | **no** | rollout | screenshots of the delivered site |
