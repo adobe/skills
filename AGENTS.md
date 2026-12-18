@@ -15,7 +15,7 @@ The short list of what catches agents out here. [CONTRIBUTING.md](CONTRIBUTING.m
 - **The pull request title is the release.** Pull requests are squash-merged: `feat(<plugin>): …` is a minor release; `fix`, `docs`, `refactor`, `perf` and `style` are patches; `ci`, `test` and `chore` release nothing. Keep to one plugin per pull request.
 - **Skill names are global.** GitHub Copilot CLI loads skills by bare name, so don't reuse a name that another plugin has.
 - **Only the folders directly under `skills/` are skills.** No client loads a `SKILL.md` deeper down.
-- **Hooks need two identical copies:** `hooks/hooks.json` for Claude Code and `com.github.copilot/hooks/hooks.json` for Copilot CLI. Antigravity runs no hooks, and reads only the first 24,000 bytes of a `SKILL.md`.
+- **Hooks need two identical copies:** `hooks/hooks.json` for Claude Code and `com.github.copilot/hooks/hooks.json` for Copilot CLI. A `PreToolUse` hook needs a third, in Antigravity's own format: `hooks.json` at the plugin root, guarding the same tools. Antigravity reads only the first 24,000 bytes of a `SKILL.md`.
 - **Don't touch what is brought in from another repository.** The Commerce plugins (`adobe/aio-commerce-sdk`), `adobe-for-creativity` and the skill of `run-workflow` are copies, and don't meet the rules here on purpose. Leave them out of a change to other plugins, a refactoring or a cleanup: a pull request that changes them, by anyone but their code owners, is closed. See [CONTRIBUTING.md](CONTRIBUTING.md#brought-in-from-another-repository).
 - **A new plugin needs four entries:** a root `plugin.json` with the Tessl target `adobe/<plugin>`, a marketplace entry written by hand (`name`, `source`, `category`), a CODEOWNERS line and a row in `README.md`.
 

@@ -8,7 +8,7 @@
  *
  * Prints one block per component, most pages first; --json also writes the profile for tooling.
  */
-import { arg, helpAndExit, loadConfig, readJSONL, writeJSON } from './lib.mjs';
+import { arg, helpAndExit, isMain, loadConfig, readJSONL, writeJSON } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -54,4 +54,4 @@ function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (isMain(import.meta.url)) main();

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // skills/stardust/scripts/test/live-session.test.mjs — live-session.mjs's pure surface, no browser: the exported names
 // the instruments import; the 2xx denial page — the vendor signatures in order, normalizeDenialText, denialMarker per
-// signature, the pair rule, the 2 KB rule, the one-error-heading rule, an ordinary page (large, or small with a plain
+// signature, the pair rule, the 2 KB rule, the generic rule (one error heading, or none and an error title over an edge reference ID), an ordinary page (large, or small with a plain
 // heading) never classified; withDeadline; pageDenial on stub pages (one retry, the skipped result, the generic rule's heading, the probe
 // deadline); gotoLive on stub pages — a denial page throws BotChallengeError "origin blocked" and names --headed, an
 // ordinary page returns its response, a >= 400 is never probed, a probe that fails twice is ONE "skipped" stderr line
@@ -145,7 +145,8 @@ check('denialMarker: the generic rule — under 2048 B of text, exactly ONE head
   assert.equal(session.denialMarker(probe({ ...blocked, headings: ['Access is blocked', 'Contact us'] })), null, 'two headings');
   assert.equal(session.denialMarker(probe({ ...blocked, headings: ['Welcome'] })), null, 'one non-error heading');
   assert.equal(session.denialMarker(probe({ ...blocked, bytes: 5000 })), null, '5000 B of text');
-  assert.equal(session.denialMarker(probe({ ...blocked, headings: [] })), null, 'no heading');
+  assert.equal(session.denialMarker(probe({ ...blocked, headings: [] })), null, 'no heading and no error title');
+  assert.equal(session.denialMarker(probe({ ...blocked, title: 'Welcome', headings: [] })), null, 'no heading under a plain title');
   for (const h of ['Something went wrong', 'Are you a human?', 'Verify you are human', 'Page Not Found', 'We can’t find that page', 'Error 403', 'Please complete the security check', 'hCaptcha']) {
     assert.equal(session.denialMarker(probe({ ...blocked, headings: [h] })), `denial page — 300 B of text under one error heading "${h}"`, h);
   }
@@ -153,6 +154,47 @@ check('denialMarker: the generic rule — under 2048 B of text, exactly ONE head
   const long = `Sorry, ${'x'.repeat(100)}`;
   assert.equal(session.denialMarker(probe({ ...blocked, headings: [long] })), `denial page — 300 B of text under one error heading "${long.slice(0, 80)}"`, 'the heading is cut at 80 chars');
 });
+// an edge block page served 200 (recorded on a retail site behind a bot manager): no heading element, the title names it
+check('denialMarker: the generic rule with NO heading reads the title — under 2048 B of text, an error title → bytes and the title; a heading on the page, a plain title or a full page is no denial page', () => {
+  const edge = { title: 'Site Unavailable', bytes: 120, headings: [], text: "We're sorry! The site is currently unavailable. Please try again later. Reference #18.0a1b2c3d.1700000000.4e5f6a7b" };
+  assert.equal(session.denialMarker(probe(edge)), 'denial page — 120 B of text, no heading, under the error title "Site Unavailable"');
+  assert.equal(session.denialMarker(probe({ ...edge, headings: ['Trail Runner 7'] })), null, 'one plain heading: the heading speaks, not the title');
+  assert.equal(session.denialMarker(probe({ ...edge, title: 'Trail Runner 7 | Example Store' })), null, 'a plain title over the same words');
+  assert.equal(session.denialMarker(probe({ ...edge, bytes: 2048 })), null, '2048 B of text');
+  const long = `Error: ${'x'.repeat(100)}`;
+  assert.equal(session.denialMarker(probe({ ...edge, title: long })), `denial page — 120 B of text, no heading, under the error title "${long.slice(0, 80)}"`, 'the title is cut at 80 chars');
+});
+// Shared by every instrument (gotoLive) and the crawl. Without a heading a title alone is not enough: the page needs an
+// edge reference ID.
+const THIN_NO_HEADING_CONTENT = [
+  ['a product page whose title holds "robot"', { title: 'Robot Vacuum S7 | Example Store', text: 'Robot Vacuum S7. $299.00. Add to cart. Free shipping over $50.' }],
+  ['an age gate titled "Verify you are …"', { title: 'Verify you are 21 or older', text: 'Please confirm your age to enter. Yes / No' }],
+  ['a sold-out product titled "Sorry! …"', { title: 'Sorry! This item is sold out | Example Store', text: 'Trail Runner 7. $89.00. Sold out. Notify me when available.' }],
+  ['a size guide titled "Cannot find your size?"', { title: 'Cannot find your size? Size guide | Example Store', text: 'Size guide. Measure your foot and pick the matching size.' }],
+  ['a product page with a short model reference', { title: 'Robot Vacuum S7 | Example Store', text: 'Robot Vacuum S7. $299.00. Model reference #TR7-001. Add to cart.' }],
+  ['"Access Denied" over one apology line, no ID', { title: 'Access Denied', text: 'Sorry, you do not have access to this page.' }],
+  ['"Error 403 – Forbidden" over short text, no ID', { title: 'Error 403 – Forbidden', text: 'You are not allowed to access this resource.' }],
+];
+const THIN_NO_HEADING_WALLS = [
+  ['"Site Unavailable" over a reference token', { title: 'Site Unavailable', text: "We're sorry! The site is currently unavailable. Please try again later. Reference #18.0a1b2c3d.1700000000.4e5f6a7b" }],
+  ['"Request blocked" over a support ID', { title: 'Request blocked', text: 'Your request was blocked by our security service. Support ID: 1234567890123456789' }],
+  ['"Service Temporarily Unavailable" over an incident ID', { title: 'Service Temporarily Unavailable', text: 'The service is temporarily unavailable. Please try again later. Incident ID: 0-1234567890' }],
+  ['"Sorry, you have been blocked" over a ray ID', { title: 'Sorry, you have been blocked', text: 'You are unable to access example.com. Ray ID: 8a1b2c3d4e5f6a7b' }],
+  ['"Something went wrong" over a request ID', { title: 'Something went wrong', text: 'Something went wrong. Please try again. Request ID: 3f2a9c4e-1b2d-4e5f-8a6b-7c8d9e0f1a2b' }],
+  ['"The requested URL was rejected" over "support ID is:"', { title: 'The requested URL was rejected', text: 'The requested URL was rejected. Please consult with your administrator. Your support ID is: 18446744073709551615' }],
+];
+const thin = ({ title, text }) => probe({ title, text, bytes: Buffer.byteLength(text), headings: [] });
+for (const [name, page] of THIN_NO_HEADING_CONTENT) {
+  check(`denialMarker: a thin page with no heading stays content — ${name} → null`, () => {
+    assert.equal(session.denialMarker(thin(page)), null, page.title);
+  });
+}
+for (const [name, page] of THIN_NO_HEADING_WALLS) {
+  check(`denialMarker: a thin page with no heading is a wall — ${name} → a marker`, () => {
+    const marker = session.denialMarker(thin(page));
+    assert.ok(typeof marker === 'string' && marker.startsWith('denial page — '), `${page.title}: ${marker}`);
+  });
+}
 check('denialMarker: an ordinary page is never a denial page — large with several headings, small with a plain heading, a tiny teaser, a small page with two headings one of which reads like an error', () => {
   assert.equal(session.denialMarker(CLEAN_PROBE), null, 'a full page');
   assert.equal(session.denialMarker(probe({ title: 'Coming soon', bytes: 120, headings: ['Coming soon'], text: 'Coming soon. Our new site launches in May. Follow us for updates.' })), null, 'a small page under one plain heading');
@@ -202,12 +244,18 @@ await checkAsync('pageDenial: a readable page → its marker (or null); a read t
   assert.deepEqual(await session.pageDenial(clean), { marker: null, skipped: null });
   const notFound = pageWith(() => ({ title: 'Page not found', text: 'Page not found. Try the home page.', bytes: 34, headings: ['Page not found'], frames: [] }));
   assert.deepEqual(await session.pageDenial(notFound), { marker: 'denial page — 34 B of text under one error heading "Page not found"', skipped: null, errorHeading: 'Page not found' }, 'the generic rule names its heading');
+  const titled = pageWith(() => ({ title: 'Site Unavailable', text: "We're sorry! The site is currently unavailable. Reference #18.0a1b2c3d", bytes: 70, headings: [], frames: [] }));
+  assert.deepEqual(await session.pageDenial(titled), { marker: 'denial page — 70 B of text, no heading, under the error title "Site Unavailable"', skipped: null, errorHeading: 'Site Unavailable' }, 'with no heading the title is the one it read');
   const flaky = pageWith((n) => { if (n === 1) throw new Error('Execution context was destroyed, most likely because of a navigation\n    at denialProbeInPage'); return SIGNATURE_PAGES['system-down']; });
   assert.deepEqual(await session.pageDenial(flaky), { marker: 'denial page — "System Down"', skipped: null }, 'the retry reads the page');
   assert.deepEqual([flaky.calls.evaluate, flaky.calls.waits], [2, [500]]);
   const broken = pageWith(() => { throw new Error('Execution context was destroyed, most likely because of a navigation\n    at denialProbeInPage'); });
   assert.deepEqual(await session.pageDenial(broken), { marker: null, skipped: 'Execution context was destroyed, most likely because of a navigation' });
   assert.deepEqual([broken.calls.evaluate, broken.calls.waits], [2, [500]]);
+});
+await checkAsync('pageDenial: a thin, headingless page titled "Page not found" with no reference ID → no marker', async () => {
+  const soft404 = pageWith(() => ({ title: 'Page not found', text: 'We could not find that page. Try the home page.', bytes: 48, headings: [], frames: [] }));
+  assert.deepEqual(await session.pageDenial(soft404), { marker: null, skipped: null });
 });
 await checkAsync('pageDenial forwards the capture-only stylesheet to the in-page probe', async () => {
   const captureStyle = {};

@@ -4,7 +4,7 @@ description: Build the pre-migration spec of a website — pages, redirects, 404
 license: Apache-2.0
 compatibility: Requires Node 20+, and Playwright with Chromium resolvable from the project for the capture stages. Real-user data needs an AEM Operational Telemetry domain key.
 metadata:
-  version: "1.1.1"
+  version: "1.1.2"
 ---
 
 # stardust:spec — the migration spec, before the migration

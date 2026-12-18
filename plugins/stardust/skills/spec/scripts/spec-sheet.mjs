@@ -11,7 +11,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { arg, helpAndExit, loadBrowser, loadConfig, log, readJSONL, urlKey } from './lib.mjs';
+import { arg, helpAndExit, isMain, loadBrowser, loadConfig, log, readJSONL, urlKey } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -52,4 +52,4 @@ async function main() {
   log(`${tiles.length} crops → ${out}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e.message); process.exit(1); });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e.message); process.exit(1); });

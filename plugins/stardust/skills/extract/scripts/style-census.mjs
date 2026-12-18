@@ -57,10 +57,13 @@
  *   <out>   { _provenance: { writtenBy, writtenAt, readArtifacts[], widths[], synthesizedInputs: [],
  *                            failed[] },
  *             pages: { [url]: { [width]: { headings[], text[], buttons[], links[], surfaces[],
- *                                          radii[], shadows[], gradients[], bgColors[], textColors[],
+ *                                          radii[], shadows[], gradients[], spacing[], bgColors[], textColors[],
  *                                          borderColors[], customProps, fonts[], logoCandidates[],
  *                                          iconFont, occluders[], consent } } },
- *             aggregate: { colors[], type, motifs, hover[], logo, iconFont, counts } }
+ *             aggregate: { colors[], type, motifs (radius, shadows, gradients, spacing), hover[], logo,
+ *                          iconFont, counts } }
+ *           spacing[] counts the px paddings, vertical margins and flex/grid gaps in use; with the type, radii and
+ *           shadows it is what design-seed / design-tokens --computed turn into the foundation tokens.
  *           `aggregate` is null when no page could be measured.
  *
  * Output: one progress line per page on stderr; the summary on stdout
@@ -333,7 +336,7 @@ function census({ coverage }) {
     if (row.sources.length < 3) row.sources.push(cssPath(el));
     map.set(value, row);
   };
-  const radii = hist(); const shadows = hist(); const gradients = hist(); const bgColors = hist(); const textColors = hist(); const borderColors = hist();
+  const radii = hist(); const shadows = hist(); const gradients = hist(); const bgColors = hist(); const textColors = hist(); const borderColors = hist(); const spacing = hist();
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'PATH', 'G', 'USE', 'DEFS', 'CLIPPATH', 'LINEARGRADIENT', 'STOP', 'BR']);
   let visibleCount = 0;
   const all = [document.documentElement, document.body, ...document.body.querySelectorAll('*')]; // querySelectorAll('*') excludes body itself — the page's own background
@@ -344,6 +347,9 @@ function census({ coverage }) {
     const r = el.getBoundingClientRect(); const area = Math.round(r.width * r.height);
     if (cs.borderRadius && cs.borderRadius !== '0px') bump(radii, cs.borderRadius, el, area);
     if (cs.boxShadow && cs.boxShadow !== 'none') bump(shadows, cut(cs.boxShadow, 200), el);
+    // spacing: the paddings, vertical margins and flex/grid gaps in use (the design system's spacing scale)
+    for (const p of ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'marginTop', 'marginBottom']) if (/^\d*\.?\d+px$/.test(cs[p]) && cs[p] !== '0px') bump(spacing, cs[p], el);
+    if (/flex|grid/.test(cs.display)) for (const p of ['rowGap', 'columnGap']) if (/^\d*\.?\d+px$/.test(cs[p]) && cs[p] !== '0px') bump(spacing, cs[p], el);
     if (cs.backgroundImage && cs.backgroundImage.includes('gradient(')) bump(gradients, cut(cs.backgroundImage, 240), el, area);
     if (painted(cs.backgroundColor)) bump(bgColors, cs.backgroundColor, el, area);
     if ([...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) bump(textColors, cs.color, el);
@@ -397,7 +403,7 @@ function census({ coverage }) {
   return {
     title: document.title || null, viewport: { width: vw, height: vh }, elements: { total: all.length, visible: visibleCount }, occluders,
     headings, text: textRows, buttons, links, surfaces,
-    radii: top(radii, 40), shadows: top(shadows, 40), gradients: top(gradients, 40), bgColors: top(bgColors, 60), textColors: top(textColors, 60), borderColors: top(borderColors, 40),
+    radii: top(radii, 40), shadows: top(shadows, 40), gradients: top(gradients, 40), spacing: top(spacing, 40), bgColors: top(bgColors, 60), textColors: top(textColors, 60), borderColors: top(borderColors, 40),
     customProps, fonts, logoCandidates, iconFont,
   };
 }
@@ -689,6 +695,7 @@ function aggregateMotifs(pages) {
     },
     shadows: mergeHistograms(pages, 'shadows', 40).slice(0, 3),
     gradients: mergeHistograms(pages, 'gradients', 40),
+    spacing: mergeHistograms(pages, 'spacing', 20),
   };
 }
 
