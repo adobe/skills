@@ -1,3 +1,10 @@
+## [1.5.1](https://github.com/adobe/skills/compare/diff-v1.5.0...diff-v1.5.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate stops when the source page moved or is gone ([#879](https://github.com/adobe/skills/issues/879)) ([e777738](https://github.com/adobe/skills/commit/e777738cbbea9564287dc43567e3c018fe4ac514)), closes [#873](https://github.com/adobe/skills/issues/873)
+
 # [1.5.0](https://github.com/adobe/skills/compare/diff-v1.4.0...diff-v1.5.0) (2026-12-13)
 
 

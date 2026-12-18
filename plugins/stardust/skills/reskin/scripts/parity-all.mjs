@@ -8,8 +8,8 @@
 // Writes <dir>/reskin/gates/parity-summary.md (| page | verdict | blocking | first finding |), except with --capture-only.
 // Exit 0 every page PASS (or captured), 2 any FAIL or NOT-RUN, 1 usage.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reportDir, sectionCell } from './parity-gate.mjs';
 
@@ -108,5 +108,5 @@ export async function main(argv, { log = console.log, err = (m) => console.error
   return code;
 }
 
-const invoked = (() => { try { return !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();
+const invoked = (() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();
 if (invoked) main(process.argv.slice(2)).then((code) => { process.exitCode = code; }).catch((e) => { console.error(`[parity-all] error: ${String(e.message).split('\n')[0]}`); process.exitCode = 1; });

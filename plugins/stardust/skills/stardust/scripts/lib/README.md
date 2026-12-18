@@ -1,7 +1,7 @@
 # Shared script library
 
-One copy of every rule more than one stardust skill's scripts apply: EDS paths, names and the widget contract, kinds,
-the dynamics taxonomy, the DA token source, the measured sizing model, the design tokens, the design files' readers, the reskin publish rule, and the resolver that finds a sibling skill's script in either layout. Pure ESM, no I/O at import.
+One copy of every rule more than one stardust skill's scripts apply (the table below names each). Pure ESM, no I/O at
+import.
 Consumers import it through `../contracts.mjs`, which re-exports every file here.
 Each file's header says what it owns and which consumers it replaced; the characterization test
 (`../test/contracts-characterize.test.mjs`) pins every variant's output and the golden chain (`evals/golden/`) pins the
@@ -15,8 +15,10 @@ pipeline's bytes, so a change here is visible before it ships.
 | `taxonomy.mjs` | dynamics `TAXONOMY` and the single `CLASS_NAMES` |
 | `resolve.mjs` | `layout`, `siblingCandidates`, `sibling`/`siblingPath`/`loadSibling` |
 | `sizing.mjs` | the measured sizing model's file (`SIZING_FILE`, `stardust/replica/sizing.json`), `readSizing` (missing model = `SizingError` naming the capture, never a default width), `mergeSizing`; used by replica's `cap-probe`/`gate-all`/`breakpoint-lint`, deploy's `qa-gate`, reskin's deployed parity |
-| `tokens.mjs` | the design tokens (`design/tokens/`, DTCG 2025.10): `flatten`, CSS names and values, `tokensCss` (the generated `styles/tokens.css`), `frontMatterTokens` (the Stitch front matter of the default mode), `impeccableSidecar`, the reverse reader `tokensFromCss`; used by `design-tokens.mjs` and `design-validate.mjs` |
+| `tokens.mjs` | the design tokens (`design/tokens/`, DTCG 2025.10): `flatten`, CSS names and values, `tokensCss` (the generated `styles/tokens.css`), `frontMatterTokens` (the Stitch front matter of the default mode), `impeccableSidecar`, the reverse reader `tokensFromCss`, `unresolvedAliases`; used by `design-tokens.mjs` and `design-validate.mjs` |
+| `foundation.mjs` | the foundation the tokens lack, from how the site renders; used by `design-tokens.mjs from-css`, `design-seed.mjs current` |
 | `design-files.mjs` | the optional Stitch linter (`loadLinter`: `@google/design.md` 0.4.0 when the project has it, else the lint is skipped with a note), `loadYaml` (with a built-in front-matter reader as the last fallback), `splitFrontMatter`, `toYaml`; used by `design-validate.mjs` and `design-tokens.mjs` |
+| `same-page.mjs` | when two URLs are one page (`reference-url.mjs`, gotoLive `expectUrl`); when a URL is a site's page (`sitePage`, `pathIsUrl`: crawl, spec-inventory) |
 | `da-token.mjs` | where a DA/admin script finds its IMS token (`daTokenSource` — the order is stated in its header), `readDaToken`, `jwtExpiry`; used by deploy's `da-media-upload`/`deploy-batch`, rollout's `da-library`, dynamics' `sync-sheets` |
 | `publish.mjs` | `reskinPublishable(ledger, state, slug, {codeStamp, previewPending})`: under `flow: reskin` a page publishes only when its own sibling gate (`migratedStatus`) and its type's archetype (`status`) are `gated`; under a Figma donor also its own preview evidence (`migratedPreview` PASS for the current `codeStamp`; `previewPending` defers that to `reskin-publish`, which measures it on upload); used by reskin's `reskin-preflight --publish` and `reskin-publish` |
 

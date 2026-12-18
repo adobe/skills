@@ -64,7 +64,7 @@ one optional top-level key, `handsOff` (after `direction`; see
 § Flow keys). `site.captureGaps` (optional, written by `extract --prep`
 from `_crawl-log.json#captureGaps`): `[{ root, slug, linked, uncaptured:
 [<path>…] }]` per captured locale root — uncaptured targets never become
-`pages[]` rows.
+`pages[]` rows. Nor do `site.redirects` (from `crawl.redirects`).
 
 ---
 

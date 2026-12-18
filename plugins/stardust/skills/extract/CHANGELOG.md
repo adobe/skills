@@ -1,3 +1,45 @@
+## [1.6.1](https://github.com/adobe/skills/compare/extract-v1.6.0...extract-v1.6.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl no longer captures a 200 edge block page as content ([#986](https://github.com/adobe/skills/issues/986)) ([3c73670](https://github.com/adobe/skills/commit/3c73670d3c26dbada9c19fa725bbfd5dd1cd2151))
+
+# [1.6.0](https://github.com/adobe/skills/compare/extract-v1.5.2...extract-v1.6.0) (2026-12-17)
+
+
+### Features
+
+* **stardust:** design/ tokens get a complete, typed foundation (type scale, radii, spacing, shadows, colour roles) and every reference resolves ([#1023](https://github.com/adobe/skills/issues/1023)) ([55ecafc](https://github.com/adobe/skills/commit/55ecafc1a9c4ded1df3f03b165a120764aa7909b)), closes [#rgba](https://github.com/adobe/skills/issues/rgba)
+
+## [1.5.2](https://github.com/adobe/skills/compare/extract-v1.5.1...extract-v1.5.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** extract stops with exit 3 when no page of a --pages list is live ([#977](https://github.com/adobe/skills/issues/977)) ([39c2164](https://github.com/adobe/skills/commit/39c21648493f677c2e385e6487165daaf674b978))
+
+## [1.5.1](https://github.com/adobe/skills/compare/extract-v1.5.0...extract-v1.5.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** extract no longer turns a sitemap <loc> whose path is a whole URL into a page ([#976](https://github.com/adobe/skills/issues/976)) ([9b71314](https://github.com/adobe/skills/commit/9b713149640a578fc7dcfcdd93fafe3e1dea58a9)), closes [#969](https://github.com/adobe/skills/issues/969)
+
+# [1.5.0](https://github.com/adobe/skills/compare/extract-v1.4.2...extract-v1.5.0) (2026-12-15)
+
+
+### Features
+
+* **stardust:** extract finds pages its sitemap misses ([#978](https://github.com/adobe/skills/issues/978)) ([71a9b1b](https://github.com/adobe/skills/commit/71a9b1b697e0b07db0e9609aac00ed6d84de0ec3)), closes [_crawl-log.json#discoveryGaps](https://github.com/_crawl-log.json/issues/discoveryGaps)
+
+## [1.4.2](https://github.com/adobe/skills/compare/extract-v1.4.1...extract-v1.4.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl records redirects, login walls and soft 404s as such, not as pages ([#968](https://github.com/adobe/skills/issues/968)) ([9d26c3d](https://github.com/adobe/skills/commit/9d26c3d20e26970beed57417bf6f5f49cfb3cedc)), closes [#873](https://github.com/adobe/skills/issues/873)
+
 ## [1.4.1](https://github.com/adobe/skills/compare/extract-v1.4.0...extract-v1.4.1) (2026-12-13)
 
 

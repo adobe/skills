@@ -15,7 +15,12 @@
  *                             `stitch-lint-skipped`, and every other check still runs).
  *   PRODUCT.md                expected (warning when absent).
  *   context.json              required; schemas/context.schema.json; page types unique, their components resolve.
- *   tokens/tokens.json        required, JSON; tokens/resolver.json optional, JSON. No `_provenance` anywhere.
+ *   tokens/tokens.json        required, JSON; tokens/resolver.json optional, JSON. No `_provenance` anywhere. Every
+ *                             `{alias}` (composite parts too, and each resolver context's) names a token — an error
+ *                             per alias with its path and the missing name; DESIGN.md's colors, typography, rounded,
+ *                             spacing and components equal what the tokens generate; a foundation without
+ *                             typography, a radius group or a spacing group is a warning (`foundation`).
+ *   DESIGN.md references      every `{group.key}` in its front matter names a value of that front matter.
  *   components/<block>.json   schemas/component.schema.json; name = file stem; unique parts, looks, look classes and
  *                             fields; list fields need `of`, select fields need `options`; a field's `part` and every
  *                             `related.uses` / `slots[].accepts` name resolve.
@@ -49,7 +54,7 @@
  *                 components{<block>: {requirements, open, review}}, legacyShape? }.
  * Exit: 0 no errors (warnings allowed), 1 errors, 2 usage.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -57,7 +62,7 @@ import {
   INSTALL_LINE, LINTER_PACKAGE, LINTER_VERSION, STITCH_KEYS, SetupError, findPackage, loadLinter, loadYaml, parseYamlSubset, splitFrontMatter,
 } from './lib/design-files.mjs';
 import { headerOf, lookClassesOf } from './lib/blocks.mjs';
-import { GENERATED_FRONT_MATTER_KEYS, TokenError, frontMatterTokens, readTokens, tokensCss, typeOf as typeOfToken } from './lib/tokens.mjs';
+import { GENERATED_FRONT_MATTER_KEYS, TokenError, defaultTokens, frontMatterTokens, readTokens, resolveAlias, tokensCss, typeOf as typeOfToken, unresolvedAliases } from './lib/tokens.mjs';
 
 export { INSTALL_LINE, LINTER_PACKAGE, LINTER_VERSION, STITCH_KEYS, findPackage, loadLinter, loadYaml, parseYamlSubset, splitFrontMatter };
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -211,7 +216,26 @@ function schemaFindings(report, file, value, schema) {
   for (const f of checkSchema(value, schema)) report.error(file, 'schema', f.message, f.path);
 }
 
-/** DESIGN.md: front matter, `name`, the Stitch keys only, then the pinned linter. */
+/**
+ * The `{group.key}` references of a front matter that resolve to nothing: [{ path, ref, name }]. A reference is a whole
+ * string value; it names a value of the front matter (a composite only from `components`).
+ */
+export function frontMatterRefs(data) {
+  const out = [];
+  const walk = (v, path) => {
+    if (typeof v === 'string') {
+      const m = /^\{([^{}]+)\}$/.exec(v.trim());
+      if (!m) return;
+      let node = data;
+      for (const part of m[1].split('.')) node = node && typeof node === 'object' && !Array.isArray(node) ? node[part] : undefined;
+      if (node === undefined || node === null || (typeof node === 'object' && path[0] !== 'components')) out.push({ path: `/${path.join('/')}`, ref: v.trim(), name: m[1] });
+    } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, [...path, k]);
+  };
+  for (const k of ['colors', 'typography', 'rounded', 'spacing', 'components']) if (data[k] !== undefined) walk(data[k], [k]);
+  return out;
+}
+
+/** DESIGN.md: front matter, `name`, the Stitch keys only, every `{reference}` resolves, then the pinned linter. */
 export function checkDesignMd(report, abs, file, { lint, lintNote, parseYaml }) {
   const text = readFileSync(abs, 'utf8');
   const fm = splitFrontMatter(text);
@@ -226,6 +250,7 @@ export function checkDesignMd(report, abs, file, { lint, lintNote, parseYaml }) 
         for (const key of Object.keys(data)) {
           if (!STITCH_KEYS.includes(key)) report.error(file, 'stitch-keys', `"${key}" is not a Stitch ${LINTER_VERSION} key (${STITCH_KEYS.join(', ')})`, `/${key}`);
         }
+        for (const r of frontMatterRefs(data)) report.error(file, 'front-matter-ref', `${r.ref} names nothing in the front matter (no ${r.name})`, r.path);
       }
     }
   }
@@ -344,11 +369,29 @@ const sortKeys = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Objec
  * tokens/: a valid DTCG 2025.10 set the generator can turn into CSS (every token typed, or raw by its extension; aliases
  * resolve, no cycles; resolver version and modes valid), and DESIGN.md's token keys exactly what it generates.
  */
+function foundationGaps(tokens, resolver) {
+  const all = defaultTokens(tokens, resolver);
+  const heads = new Set([...all.values()].map((t) => t.path.split('.')[0]));
+  const gaps = [];
+  if (![...all.values()].some((t) => typeOfToken(all, t) === 'typography')) gaps.push('no typography token (the type scale)');
+  if (!heads.has('radius') && !heads.has('rounded')) gaps.push('no radius group');
+  if (!heads.has('spacing') && !heads.has('space')) gaps.push('no spacing group');
+  return gaps;
+}
+
 function checkTokens(report, root, { parseYaml }) {
   let set;
   try {
     set = readTokens(join(root, 'tokens'));
-    const untyped = [...set.tokens.values()].filter((t) => !t.raw && !typeOfToken(set.tokens, t));
+    const dangling = unresolvedAliases(set.tokens, set.resolver);
+    for (const a of dangling) {
+      const where = `${a.path}${a.at ? `.${a.at}` : ''}`;
+      report.error(a.mode ? 'tokens/resolver.json' : 'tokens/tokens.json', 'alias', `${where}${a.mode ? ` (${a.mode})` : ''}: {${a.name}} names no token`, `/${a.path.split('.').join('/')}/$value${a.at ? `/${a.at.split('.').join('/')}` : ''}`);
+    }
+    if (dangling.length) return;
+    // typed, raw, or an alias whose target is raw (its CSS is the target's text)
+    const rawTarget = (t) => { try { return /^\{[^{}]+\}$/.test(t.value) && resolveAlias(set.tokens, t.value.slice(1, -1)).raw; } catch { return false; } };
+    const untyped = [...set.tokens.values()].filter((t) => !t.raw && !typeOfToken(set.tokens, t) && !rawTarget(t));
     for (const t of untyped) report.error('tokens/tokens.json', 'tokens', `${t.path} has no $type (and is not marked raw)`);
     if (untyped.length) return;
     tokensCss(set.tokens, set.resolver);
@@ -356,13 +399,13 @@ function checkTokens(report, root, { parseYaml }) {
     if (!(e instanceof TokenError)) throw e;
     report.error('tokens/', 'tokens', e.message); return;
   }
+  for (const g of foundationGaps(set.tokens, set.resolver)) report.warn('tokens/tokens.json', 'foundation', `${g}: a consumer drawing the foundation gets nothing there (design-tokens.mjs from-css and design-seed.mjs current derive it from the site)`);
   const md = join(root, 'DESIGN.md');
   const fm = existsSync(md) ? splitFrontMatter(readFileSync(md, 'utf8')) : null;
   if (!fm) return;
   let own; try { own = parseYaml(fm.yaml) ?? {}; } catch { return; }
   const { data } = frontMatterTokens(set.tokens, set.resolver);
   for (const k of GENERATED_FRONT_MATTER_KEYS) {
-    if (k === 'components' && !data.components) continue;
     if (JSON.stringify(sortKeys(own[k] ?? null)) !== JSON.stringify(sortKeys(data[k] ?? null))) {
       report.error('DESIGN.md', 'front-matter-generated', `front matter ${k} differs from what design/tokens generates — the tokens are the origin: run design-tokens.mjs front-matter`, `/${k}`);
     }
@@ -581,4 +624,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMainModule()) await main();

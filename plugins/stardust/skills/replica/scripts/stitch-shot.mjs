@@ -191,7 +191,7 @@ if (!BROWSER) {
   process.exit(1);
 }
 const liveSession = await import(BROWSER.href);
-const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, pageSizeInPage, layoutOverflow } = liveSession;
+const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, pageSizeInPage, layoutOverflow, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = liveSession;
 
 const HELP = `stitch-shot — scroll-and-stitch full-page screenshot (symmetric capture instrument)
 
@@ -210,6 +210,11 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
   --ua <string>     user agent (default: the browser's own — real Chrome's; the standard headers ride either way)
   --wait <ms>       initial post-load wait (default 1200; 3000 with --settle)
   --timeout <ms>    goto timeout (default 60000)
+  --expect-url <u>  the page <url> must land on, checked after the load and again before the capture (live-session
+                    checkLanding). Default <url> itself on a live http(s) URL, nothing on localhost. Pass the page
+                    record's finalUrl when <url> is a recorded redirect source (gate.sh and gate-all do)
+  --build           <url> is the build, not the source: no landing compared, an HTTP error is exit 1 (gate.sh and gate-all
+                    pass it on the build capture)
   --hold-timers     hold autoplay-class timers from document start, in every document (a reload included); default OFF.
                     A setInterval of --hold-min ms or more never ticks. A setTimeout of that length fires once; the next
                     link of a chain (armed inside such a callback, or the same callback code and delay as one that fired) is held —
@@ -266,7 +271,9 @@ Run the SAME command shape against the live page and the served prototype.
 Exit codes: 0 written, 1 error (also a layout overflow: the page's own CSS at Chrome's layout maximum, refused before
 the settle pass, no PNG), 2 baseline refusal, 3 bot challenge (live side blocked — an edge interstitial or a
 2xx denial page, read by live-session's pageDenial at the entry and after the dismissal sweeps; fail loud, never
-captured: no PNG, no capture.json; escalate --headed).`;
+captured: no PNG, no capture.json; escalate --headed), 8 the source changed (never with --build): <url> lands on another page than
+--expect-url, or answers HTTP 404 / 410 (the last stderr line is \`stitch-shot: SOURCE CHANGED: <url> now <final URL |
+HTTP n>\`, no PNG, nothing to retry).`;
 export { HELP };
 if (process.argv.includes('--help') || process.argv.includes('-h')) { console.log(HELP); process.exit(0); }
 export class UsageError extends Error { constructor(msg) { super(msg); this.name = 'UsageError'; } }
@@ -274,7 +281,7 @@ export class UsageError extends Error { constructor(msg) { super(msg); this.name
 export function parseArgs(argv) {
   const rest = argv.slice(2);
   const pos = [];
-  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false, snapshot: null, snapshotSpec: null };
+  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, expectUrl: null, build: false, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false, snapshot: null, snapshotSpec: null };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--width') { opts.width = Number(rest[i += 1]); }
@@ -289,6 +296,8 @@ export function parseArgs(argv) {
     else if (a === '--ua') { opts.ua = rest[i += 1]; }
     else if (a === '--wait') { opts.wait = Number(rest[i += 1]); }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
+    else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; if (!opts.expectUrl) throw new UsageError('--expect-url needs a URL'); }
+    else if (a === '--build') { opts.build = true; }
     else if (a === '--hold-timers') { opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
     else if (a === '--hold-min') { opts.holdTimers = holdMinOf(rest[i += 1]); }
     else if (a === '--freeze-baseline') { opts.freezeBaseline = true; }
@@ -302,6 +311,7 @@ export function parseArgs(argv) {
   const [url, out] = pos;
   if (!url || !out) { throw new UsageError('need <url> and <out.png>'); }
   if (opts.wait == null) opts.wait = opts.settle ? 3000 : 1200;
+  if (opts.build && opts.expectUrl) throw new UsageError('--build compares no landing: drop --expect-url');
   return { url, out, opts };
 }
 
@@ -775,9 +785,11 @@ export async function recheckDenial(session, page, url, status, { captureStyle =
   return skipped ? `skipped: ${skipped}` : 'ok';
 }
 
-// exit 3 = bot challenge on the live side — an edge interstitial or a 2xx denial page (distinct from generic errors,
-// so a gate runner can tell "blocked — escalate with --headed" from "capture broke").
-export const exitCodeFor = (e) => (e && e.name === 'BotChallengeError' ? 3 : 1);
+// exit 3 = bot challenge on the live side (an edge interstitial or a 2xx denial page). exit 8 = the source changed
+// (live-session isSourceChange). A gate runner tells both apart from a broken capture (exit 1).
+export const exitCodeFor = (e) => (e && e.name === 'BotChallengeError' ? 3 : isSourceChange(e) ? SOURCE_CHANGED_EXIT : 1);
+// The page a navigation must land on: --expect-url, else the URL itself on the live side (never localhost, never --build).
+export const expectUrlFor = (url, opts) => (opts.build ? null : opts.expectUrl || (isLiveHttpUrl(url) ? url : null));
 
 // --snapshot: the snapshot library sits in the diff skill's scripts dir (either layout); chrome-parity's measurement
 // beside this file. Loaded only when a snapshot is asked for. The fixed layers the chunk loop made transparent are
@@ -840,7 +852,8 @@ async function main() {
     // challenge page must never be stitched as if it were the source.
     // solveWindow only under --headed: headless clearance never lands, and
     // the solve loop would spend the Akamai block budget (1 hit vs up to 4).
-    const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed });
+    const expectUrl = expectUrlFor(url, opts);
+    const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed, expectUrl });
     // --snapshot: the served HTML, read now (the drift check hashes the same text later)
     const entryHtml = opts.snapshot ? await entry.text().catch(() => null) : null;
     // One rule per selector, so an invalid one drops only itself; a stylesheet rule also covers elements
@@ -878,6 +891,9 @@ async function main() {
 
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.
     const denialCheck = await recheckDenial(liveSession, page, url, entry.status(), { captureStyle: hideStyle });
+    // A meta refresh or a script redirect lands after the load: the page is checked again before it is captured, after
+    // the denial probe (a vendor wall reached through a redirect is blocked, exit 3, not a moved page).
+    await liveSession.checkLanding(page, url, expectUrl, entry, { denial: false });
 
     // --hold-timers: what the hold did on the document that is captured (a reload starts a new count). Fails closed.
     const timers = opts.holdTimers ? timersOutcome(await page.evaluate(() => { const s = window.__sdTimerHold; return s ? { min: s.min, held: s.held, intervals: s.intervals, chains: s.chains, delays: s.delays } : null; }), opts.holdTimers) : null;
@@ -1072,6 +1088,8 @@ function safeRealpath(p) { try { return realpathSync(p); } catch { return p; } }
 if (process.argv[1] && fileURLToPath(import.meta.url) === safeRealpath(process.argv[1])) {
   main().catch((e) => {
     if (e instanceof UsageError) { console.error(`${e.message}\n\n${HELP}`); process.exit(1); }
-    console.error(`stitch-shot error: ${e.message}`); process.exit(exitCodeFor(e));
+    console.error(`stitch-shot error: ${e.message}`);
+    if (isSourceChange(e)) console.error(`stitch-shot: ${sourceChangedLine(e)}`);
+    process.exit(exitCodeFor(e));
   });
 }

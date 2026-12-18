@@ -11,7 +11,7 @@
 // Writes <dir>/reskin/gates/<slug>/parity-gate.md (the fix list, **Overall: PASS|FAIL|NOT-RUN**) and parity-gate.json.
 // Exit 0 PASS, 2 FAIL, 3 source blocked (bot challenge: rerun with --headed), 1 NOT-RUN or error.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { specPath, chromeCachePath, captureArgs, exitToVerdict, resolveReplica } from './parity/source.mjs';
@@ -227,5 +227,5 @@ export async function main(argv, { log = console.log, err = (m) => console.error
   } catch (e) { notRun(`error: ${String(e.message).split('\n')[0]}`); throw e; } finally { await src.close(); await rnd?.close(); }
 }
 
-const invoked = (() => { try { return !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();
+const invoked = (() => { try { return !!process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } })();
 if (invoked) main(process.argv.slice(2)).then((code) => { process.exitCode = code; }).catch((e) => { console.error(`[parity-gate] error: ${String(e.message).split('\n')[0]}`); process.exitCode = 1; });

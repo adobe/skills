@@ -175,7 +175,8 @@ own sections regardless of count (they are always interesting signals).
 ## Phase 4 — Generate HTML Report
 
 Generate the movers report inline and write to
-`/tmp/cja_top_movers_report_<YYYY-MM-DD_HHMMSS>.html`.
+`<report_dir>/cja_top_movers_report_<YYYY-MM-DD_HHMMSS>.html`.
+`<report_dir>` is a new private directory from `mktemp -d`, never a fixed `/tmp` path.
 
 
 ### Rendering rules — apply consistently across runs
@@ -232,8 +233,8 @@ blocks its comments mark, once per item.
 3. Run `runReport` for Period B with same parameters.
 4. Join on dimension value; compute delta, pctChange, and status.
 5. Sort into: Top 10 Gainers, Top 10 Decliners, New Entries, Disappeared.
-6. Generate HTML report inline, write to `/tmp/cja_top_movers_report_<YYYY-MM-DD_HHMMSS>.html`.
-7. Open with `open /tmp/cja_top_movers_report_<YYYY-MM-DD_HHMMSS>.html`.
+6. Generate HTML report inline, write to `<report_dir>/cja_top_movers_report_<YYYY-MM-DD_HHMMSS>.html`.
+7. Open with `open <report_dir>/cja_top_movers_report_<YYYY-MM-DD_HHMMSS>.html`.
 8. Deliver a 3-line inline summary: "Top gainer: X (+Y%), Top decliner: Z (−W%).
    N new items entered the top 50; M items disappeared."
 

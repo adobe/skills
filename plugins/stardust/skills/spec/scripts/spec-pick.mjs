@@ -9,7 +9,7 @@
  * Reads <work>/map/variants.json + map/page-blocks.jsonl (unless --components-only) and parse/components.jsonl.
  * Writes <work>/capture-urls.txt (or --out).
  */
-import { CODED, arg, flag, helpAndExit, loadConfig, log, readJSON, readJSONL, writeText } from './lib.mjs';
+import { CODED, arg, flag, helpAndExit, isMain, loadConfig, log, readJSON, readJSONL, writeText } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -47,4 +47,4 @@ function main() {
   log(`${urls.size} pages to capture`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (isMain(import.meta.url)) main();

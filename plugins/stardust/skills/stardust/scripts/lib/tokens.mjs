@@ -5,9 +5,13 @@
  * each type, styles/tokens.css (re-declared under each mode's condition), the Stitch DESIGN.md front matter for the
  * default mode, and the reverse reader CSS custom properties → tokens for existing sites.
  *
- * Values DTCG 2025.10 has no type for (clamp(), calc(), %, em, vw, named or functional colours, font stacks) are kept
- * verbatim as `$value` strings marked `$extensions["com.stardust"].raw: true`, so CSS → JSON → CSS is lossless.
- * Pure: file I/O happens only in readTokens.
+ * The reader types every value DTCG 2025.10 has a type for — hex and rgb() colours, px/rem dimensions, durations,
+ * numbers, cubic-bezier(), font stacks (fontFamily: an array, generic families kept) and box shadows (shadow: the
+ * composite, one object per layer) — and keeps what has none (clamp(), calc(), var() chains, %, em, vw, named and
+ * other functional colours) verbatim as `$value` strings marked `$extensions["com.stardust"].raw: true` (with the
+ * $type its name gives, font or shadow, when it has one), so CSS → JSON → CSS is lossless (the generated value
+ * computes the same). `unresolvedAliases` lists every `{alias}`,
+ * composite parts included, that names no token. Pure: file I/O happens only in readTokens.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -55,6 +59,27 @@ export function resolveAlias(tokens, path, seen = new Set()) {
   return next ? resolveAlias(tokens, next, seen) : t;
 }
 
+/** Every `{alias}` in a token value, composite parts and shadow layers included: [{ at: 'fontSize' | '1.color' | '', name }]. */
+export function aliasesIn(value, at = '') {
+  const a = aliasOf(value);
+  if (a) return [{ at, name: a }];
+  if (Array.isArray(value)) return value.flatMap((v, i) => aliasesIn(v, at ? `${at}.${i}` : String(i)));
+  if (isObj(value)) return Object.entries(value).flatMap(([k, v]) => aliasesIn(v, at ? `${at}.${k}` : k));
+  return [];
+}
+
+/**
+ * The aliases that name no token: [{ path, at, name, mode }] — in the base set (mode null) and in each resolver
+ * context (a context may alias a base token or one of its own). Unlike resolveAlias it reports all of them.
+ */
+export function unresolvedAliases(tokens, resolver = null) {
+  const out = [];
+  const scan = (set, known, mode) => { for (const t of set.values()) for (const { at, name } of aliasesIn(t.value)) if (!known.has(name)) out.push({ path: t.path, at, name, mode }); };
+  scan(tokens, tokens, null);
+  for (const m of modesOf(resolver)) scan(m.tokens, new Map([...tokens, ...m.tokens]), `${m.modifier}.${m.context}`);
+  return out;
+}
+
 /** The type of a token, an alias taking its target's. Untyped non-raw tokens are invalid. */
 export function typeOf(tokens, t) {
   if (t.raw) return t.type ?? null;
@@ -64,6 +89,12 @@ export function typeOf(tokens, t) {
 
 const num = (n) => String(Math.round(n * 10000) / 10000);
 const hex2 = (x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0');
+const byte = (x) => { const v = Math.max(0, Math.min(1, x)) * 255; return Math.abs(v - Math.round(v)) < 0.02 ? String(Math.round(v)) : num(Math.round(v * 100) / 100); };
+// CSS generic families and the system keywords written unquoted; a quoted name stays quoted.
+export const GENERIC_FAMILIES = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'math', 'emoji', 'fangsong']);
+const UNQUOTED_FAMILY = /^-?[A-Za-z_][A-Za-z0-9_-]*$/;
+const CSS_WIDE = new Set(['inherit', 'initial', 'unset', 'revert', 'revert-layer', 'default']);
+const familyCss = (f) => (GENERIC_FAMILIES.has(f.toLowerCase()) || (UNQUOTED_FAMILY.test(f) && !CSS_WIDE.has(f.toLowerCase())) ? f : `"${f}"`);
 
 /** A value of a known type as CSS text. `ref` maps an alias path to its CSS (var(--x)). */
 export function cssValue(value, type, ref) {
@@ -76,7 +107,11 @@ export function cssValue(value, type, ref) {
       if (typeof value.hex === 'string' && (value.alpha === undefined || value.alpha === 1)) return value.hex;
       if (value.colorSpace === 'srgb' && Array.isArray(value.components)) {
         const [r, g, b] = value.components;
-        return `#${hex2(r)}${hex2(g)}${hex2(b)}${value.alpha !== undefined && value.alpha !== 1 ? hex2(value.alpha) : ''}`;
+        const alpha = value.alpha ?? 1;
+        if (alpha === 1) return `#${hex2(r)}${hex2(g)}${hex2(b)}`;
+        // #rrggbbaa only when the alpha is a whole byte (it came from one); 0.1 stays 0.1, not 0x1a = 0.102.
+        if (Math.abs(alpha * 255 - Math.round(alpha * 255)) < 0.02) return `#${hex2(r)}${hex2(g)}${hex2(b)}${hex2(alpha)}`;
+        return `rgb(${[r, g, b].map(byte).join(' ')} / ${num(alpha)})`;
       }
       // CSS has functional forms for these spaces (color() accepts only the rgb-family and xyz spaces).
       const a = value.alpha !== undefined && value.alpha !== 1 ? ` / ${num(value.alpha)}` : '';
@@ -95,10 +130,12 @@ export function cssValue(value, type, ref) {
       if (Array.isArray(value)) return `cubic-bezier(${value.map(num).join(', ')})`;
       break;
     case 'fontFamily':
-      if (Array.isArray(value)) return value.map((f) => (/^[a-z-]+$/i.test(f) ? f : `"${f}"`)).join(', ');
+      if (Array.isArray(value)) return value.map(familyCss).join(', ');
       break;
     case 'shadow': {
-      const one = (s) => [s.inset ? 'inset' : null, ...['offsetX', 'offsetY', 'blur', 'spread'].map((k) => cssValue(s[k], 'dimension', ref)), cssValue(s.color, 'color', ref)].filter(Boolean).join(' ');
+      // A zero spread is left out, so the value also works as a text-shadow (which has no spread).
+      const zero = (d) => isObj(d) && d.value === 0;
+      const one = (s) => [s.inset ? 'inset' : null, ...['offsetX', 'offsetY', 'blur', 'spread'].map((k) => (k === 'spread' && (s[k] === undefined || zero(s[k])) ? null : cssValue(s[k] ?? { value: 0, unit: 'px' }, 'dimension', ref))), cssValue(s.color, 'color', ref)].filter(Boolean).join(' ');
       if (Array.isArray(value)) return value.map((s) => (aliasOf(s) ? ref(aliasOf(s)) : one(s))).join(', ');
       if (isObj(value)) return one(value);
       break;
@@ -202,6 +239,7 @@ export function syncRoot(text, tokens, resolver) {
 }
 
 // ---- Stitch front matter (default mode) ------------------------------------------------------------------------
+const STITCH_DIMENSION = /^(-?\d*\.?\d+(px|rem|em)|0)$/;
 const STITCH_GROUPS = { rounded: ['rounded', 'radius'], spacing: ['spacing', 'space'] };
 const stitchKey = (path, drop) => { const parts = path.split('.'); return (drop.includes(parts[0]) && parts.length > 1 ? parts.slice(1) : parts).join('-'); };
 
@@ -224,14 +262,22 @@ export function frontMatterTokens(tokens, resolver) {
       else if (type === 'typography') {
         const v = resolveAlias(all, t.path).value;
         const ty = {};
-        for (const [k, sub] of Object.entries(v)) ty[k] = cssValue(sub, { fontFamily: 'fontFamily', fontSize: 'dimension', letterSpacing: 'dimension', lineHeight: typeof sub === 'number' ? 'number' : 'dimension', fontWeight: 'fontWeight' }[k] ?? null, ref);
+        for (const [k, sub] of Object.entries(v)) {
+          let css = cssValue(sub, { fontFamily: 'fontFamily', fontSize: 'dimension', letterSpacing: 'dimension', lineHeight: typeof sub === 'number' ? 'number' : 'dimension', fontWeight: 'fontWeight' }[k] ?? null, ref);
+          // Stitch 0.4.0 takes a Dimension (px, em, rem) for these: a fluid size shows its largest (desktop) bound,
+          // clamp(48px, 5vw, 64px) → 64px; anything else without one is left out and listed.
+          const fluid = /^clamp\(.*,\s*([^,()]+)\)$/.exec(css);
+          if (k === 'fontSize' && fluid && STITCH_DIMENSION.test(fluid[1].trim())) css = fluid[1].trim();
+          if (['fontSize', 'letterSpacing', 'lineHeight'].includes(k) && !STITCH_DIMENSION.test(css) && !(k === 'lineHeight' && /^\d*\.?\d+$/.test(css))) { skipped.push({ path: `${t.path}.${k}`, why: `${css} is not px, rem or em (Stitch 0.4.0)` }); continue; }
+          ty[k] = css;
+        }
         if (ty.fontWeight !== undefined && /^\d+$/.test(ty.fontWeight)) ty.fontWeight = Number(ty.fontWeight);
         if (ty.lineHeight !== undefined && /^\d+(\.\d+)?$/.test(ty.lineHeight)) ty.lineHeight = Number(ty.lineHeight);
         data.typography[stitchKey(t.path, ['typography', 'type'])] = ty;
       } else for (const [key, heads] of Object.entries(STITCH_GROUPS)) {
         if (!heads.includes(head)) continue;
         const v = ref(t.path);
-        if (key === 'rounded' && !/^-?\d*\.?\d+(px|rem|em)$/.test(v) && v !== '0') { skipped.push({ path: t.path, why: `${v} is not px, rem or em (Stitch 0.4.0)` }); continue; }
+        if (key === 'rounded' && !STITCH_DIMENSION.test(v)) { skipped.push({ path: t.path, why: `${v} is not px, rem or em (Stitch 0.4.0)` }); continue; }
         data[key][stitchKey(t.path, heads)] = v;
       }
     } catch (e) { skipped.push({ path: t.path, why: e.message }); }
@@ -300,8 +346,33 @@ function lastStatement(prefix) {
   return prefix.slice(start);
 }
 
-/** Custom-property blocks of a stylesheet: [{ condition, selector, decls: [[name, value]] }]. :root and class rules. */
-export function customPropertyBlocks(css) {
+/** The declarations of a rule body: [[property, value]] in order, nested rule blocks skipped, quotes and parentheses respected. */
+export function declarationsOf(body) {
+  const out = []; let cur = ''; let paren = 0; let brace = 0; let quote = null;
+  const flush = () => {
+    const at = cur.indexOf(':');
+    if (at > 0) { const prop = cur.slice(0, at).trim(); const value = cur.slice(at + 1).replace(/\s+/g, ' ').trim(); if (/^(--[A-Za-z0-9_-]+|-?[A-Za-z][A-Za-z0-9-]*)$/.test(prop)) out.push([prop.startsWith('--') ? prop : prop.toLowerCase(), value]); }
+    cur = '';
+  };
+  for (const ch of String(body)) {
+    if (quote) { cur += ch; if (ch === quote) quote = null; continue; }
+    if (brace) { if (ch === '{') brace += 1; else if (ch === '}') brace -= 1; continue; }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') paren += 1;
+    else if (ch === ')') paren = Math.max(0, paren - 1);
+    else if (ch === '{' && !paren) { brace = 1; cur = ''; continue; }
+    else if (ch === ';' && !paren) { flush(); continue; }
+    cur += ch;
+  }
+  flush();
+  return out;
+}
+
+/**
+ * The style rules of a stylesheet: [{ condition, selector, decls: [[property, value]] }] in source order. `condition`
+ * is the innermost `@media` / `@supports` prelude (`@layer` is transparent), null at the top level.
+ */
+export function styleRules(css) {
   const src = stripComments(css);
   const out = [];
   const walk = (text, atPrefix) => {
@@ -315,7 +386,7 @@ export function customPropertyBlocks(css) {
       const body = text.slice(open + 1, j - 1);
       if (head.startsWith('@media') || head.startsWith('@supports') || head.startsWith('@layer')) walk(body, head.startsWith('@layer') ? atPrefix : head);
       else if (!head.startsWith('@')) {
-        const decls = [...body.matchAll(/(--[A-Za-z0-9_-]+)\s*:\s*([^;]*?)\s*(?:;|$)/g)].map((m) => [m[1], m[2].replace(/\s+/g, ' ').trim()]);
+        const decls = declarationsOf(body);
         if (decls.length) out.push({ condition: atPrefix, selector: head.replace(/\s+/g, ' '), decls });
       }
       i = j;
@@ -325,27 +396,131 @@ export function customPropertyBlocks(css) {
   return out;
 }
 
+/** Custom-property blocks of a stylesheet: [{ condition, selector, decls: [[name, value]] }]. :root and class rules. */
+export function customPropertyBlocks(css) {
+  return styleRules(css).map((r) => ({ ...r, decls: r.decls.filter(([n]) => n.startsWith('--')) })).filter((r) => r.decls.length);
+}
+
 const DIM = /^(-?\d*\.?\d+)(px|rem)$/;
 const DUR = /^(-?\d*\.?\d+)(ms|s)$/;
 const NUM = /^-?\d*\.?\d+$/;
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const BEZ = /^cubic-bezier\(\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\)$/;
 const VAR = /^var\(\s*(--[A-Za-z0-9_-]+)\s*\)$/;
+const RGB = /^rgba?\(\s*([-\d.]+%?)\s*(?:,\s*|\s+)([-\d.]+%?)\s*(?:,\s*|\s+)([-\d.]+%?)\s*(?:(?:,|\/)\s*([\d.]+%?)\s*)?\)$/i;
+const r4 = (n) => Math.round(n * 10000) / 10000;
 
-/** One CSS value → a DTCG token ({ $type, $value } or a raw string token). `pathOf` maps a CSS name to a token path. */
-export function tokenOf(value, pathOf) {
+/** Split a CSS value at its top-level `sep` (a comma, or whitespace with sep = ' '): quotes and parentheses respected. */
+export function splitTop(value, sep = ',') {
+  const out = []; let cur = ''; let depth = 0; let quote = null;
+  for (const ch of String(value)) {
+    if (quote) { cur += ch; if (ch === quote) quote = null; continue; }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth += 1;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0 && (sep === ' ' ? /\s/.test(ch) : ch === sep)) { if (cur.trim()) out.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/** A hex or rgb()/rgba() colour → its DTCG srgb value ({ colorSpace, components, alpha?, hex }); null otherwise. */
+export function colorValue(css) {
+  const v = String(css ?? '').trim();
+  let m; let rgb; let alpha = 1;
+  if ((m = HEX.exec(v))) {
+    let h = m[1].toLowerCase();
+    if (h.length <= 4) h = h.split('').map((c) => c + c).join('');
+    rgb = [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16));
+    if (h.length === 8) alpha = r4(parseInt(h.slice(6, 8), 16) / 255);
+  } else if ((m = RGB.exec(v))) {
+    const ch = (x) => (x.endsWith('%') ? parseFloat(x) * 2.55 : Number(x));
+    rgb = [m[1], m[2], m[3]].map(ch);
+    if (rgb.some((c) => !Number.isFinite(c) || c < 0 || c > 255)) return null;
+    if (m[4] !== undefined) alpha = r4(m[4].endsWith('%') ? parseFloat(m[4]) / 100 : Number(m[4]));
+    if (!(alpha >= 0 && alpha <= 1)) return null;
+  } else if (v.toLowerCase() === 'transparent') { rgb = [0, 0, 0]; alpha = 0; } else return null;
+  const hex = `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, '0')).join('')}`;
+  return { colorSpace: 'srgb', components: rgb.map((c) => r4(c / 255)), ...(alpha !== 1 ? { alpha } : {}), hex };
+}
+
+/**
+ * A font stack → its family names, generic families kept (`"Open Sans", arial, sans-serif` → ['Open Sans', 'arial',
+ * 'sans-serif']); null when an item is not a family name (var(), a keyword, a quoted generic, an escape).
+ */
+export function fontStack(css) {
+  const items = splitTop(css, ',');
+  if (!items.length) return null;
+  const out = [];
+  for (const it of items) {
+    const q = /^(["'])(.*)\1$/.exec(it);
+    if (q) {
+      if (/["'\\]/.test(q[2]) || !q[2].trim() || GENERIC_FAMILIES.has(q[2].toLowerCase())) return null;
+      out.push(q[2]); continue;
+    }
+    const words = it.split(/\s+/);
+    if (!words.every((w) => UNQUOTED_FAMILY.test(w)) || (words.length === 1 && CSS_WIDE.has(words[0].toLowerCase()))) return null;
+    out.push(words.join(' '));
+  }
+  return out;
+}
+
+const isShadowName = (name) => /shadow|elevation/i.test(name ?? '');
+const isFontName = (name) => /font|family|typeface|(^|-)ff(-|$)/i.test(name ?? '') && !/size|weight|height|spacing|style|variant|feature|variation/i.test(name ?? '');
+
+/**
+ * A box-shadow (or text-shadow) → its DTCG shadow value: one object per layer ({ color, offsetX, offsetY, blur,
+ * spread, inset? }); null when a part has no DTCG type (em, var(), currentcolor, a named colour) or the value is not a
+ * shadow. `hinted` (the name says shadow) lets a two-length layer through; otherwise three lengths are needed.
+ */
+export function shadowValue(css, { hinted = false } = {}) {
+  const layers = splitTop(css, ',');
+  if (!layers.length) return null;
+  const out = [];
+  for (const layer of layers) {
+    const lengths = []; let color = null; let inset = false;
+    for (const part of splitTop(layer, ' ')) {
+      if (part === 'inset' && !inset) { inset = true; continue; }
+      if (part === '0') { lengths.push({ value: 0, unit: 'px' }); continue; }
+      const d = DIM.exec(part);
+      if (d) { lengths.push({ value: Number(d[1]), unit: d[2] }); continue; }
+      const c = colorValue(part);
+      if (c && !color) { color = c; continue; }
+      return null;
+    }
+    if (!color || lengths.length < 2 || lengths.length > 4 || (lengths.length < 3 && !hinted && layers.length === 1)) return null;
+    const [offsetX, offsetY, blur = { value: 0, unit: 'px' }, spread = { value: 0, unit: 'px' }] = lengths;
+    out.push({ color, offsetX, offsetY, blur, spread, ...(inset ? { inset: true } : {}) });
+  }
+  return out.length === 1 ? out[0] : out;
+}
+
+/**
+ * One CSS value → a DTCG token ({ $type, $value } or a raw string token). `pathOf` maps a CSS name to a token path;
+ * `name` (the custom property's name, optional) tells a font stack without a generic family, a two-length shadow and
+ * a font weight from look-alikes.
+ */
+export function tokenOf(value, pathOf, name = null) {
   let m;
   if ((m = VAR.exec(value)) && pathOf(m[1])) return { $value: `{${pathOf(m[1])}}` };
-  if ((m = HEX.exec(value)) && value.length !== 5 && value.length !== 9) {
-    let h = m[1].toLowerCase();
-    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-    return { $type: 'color', $value: { colorSpace: 'srgb', components: [0, 2, 4].map((k) => Math.round(parseInt(h.slice(k, k + 2), 16) / 255 * 10000) / 10000), hex: `#${h}` } };
-  }
+  const color = colorValue(value);
+  if (color && value.toLowerCase() !== 'transparent') return { $type: 'color', $value: color };
   if ((m = DIM.exec(value))) return { $type: 'dimension', $value: { value: Number(m[1]), unit: m[2] } };
   if ((m = DUR.exec(value))) return { $type: 'duration', $value: { value: Number(m[1]), unit: m[2] } };
-  if (NUM.test(value)) return { $type: 'number', $value: Number(value) };
+  if (NUM.test(value)) {
+    const n = Number(value);
+    return /weight/i.test(name ?? '') && Number.isInteger(n) && n >= 1 && n <= 1000 ? { $type: 'fontWeight', $value: n } : { $type: 'number', $value: n };
+  }
   if ((m = BEZ.exec(value)) && Number(m[1]) >= 0 && Number(m[1]) <= 1 && Number(m[3]) >= 0 && Number(m[3]) <= 1) return { $type: 'cubicBezier', $value: [1, 2, 3, 4].map((k) => Number(m[k])) };
-  return { $value: value, $extensions: { [EXT]: { raw: true } } };
+  const shadow = shadowValue(value, { hinted: isShadowName(name) });
+  if (shadow) return { $type: 'shadow', $value: shadow };
+  const stack = fontStack(value);
+  if (stack && (stack.some((f) => GENERIC_FAMILIES.has(f.toLowerCase())) || (isFontName(name) && (stack.length > 1 || /^["']/.test(value.trim()) || !/^\d/.test(value))))) return { $type: 'fontFamily', $value: stack };
+  // Kept verbatim, typed when the name says what it is (a stack with a quoted generic, a shadow in em), so an alias
+  // to it is typed too.
+  const hinted = !VAR.test(value) && (isFontName(name) && !/^\d|^var\(/.test(value) ? 'fontFamily' : isShadowName(name) ? 'shadow' : null);
+  return { ...(hinted ? { $type: hinted } : {}), $value: value, $extensions: { [EXT]: { raw: true } } };
 }
 
 /** A CSS name → its token path: `--color-bg` → `color.bg` (first dash splits group and name). */
@@ -384,7 +559,7 @@ export function tokensFromCss(cssTexts) {
   for (const v of names.values()) if ([...all].some((o) => o.startsWith(`${v.path}.`))) { v.path = `${v.path}.default`; v.override = true; }
   const pathOf = (name) => names.get(name)?.path ?? null;
   const mk = (name, value) => {
-    const t = tokenOf(value, pathOf);
+    const t = tokenOf(value, pathOf, name);
     const { override } = names.get(name);
     if (override) t.$extensions = { ...(t.$extensions ?? {}), [EXT]: { ...(t.$extensions?.[EXT] ?? {}), cssName: name } };
     return t;

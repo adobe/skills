@@ -7,7 +7,7 @@
  *
  * Writes: report.html next to the --report file (the only flag); one line on stdout.
  */
-import { writeFileSync, readFileSync } from 'node:fs';
+import { writeFileSync, readFileSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -156,7 +156,10 @@ export function htmlReport(report) {
 }
 
 // standalone: regenerate report.html next to a report.json
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+const isMain = isMainModule();
 if (isMain) {
   // --help prints this file's usage header, so an agent never reads the source to learn the flags.
   if (process.argv.includes('--help') || process.argv.includes('-h')) {

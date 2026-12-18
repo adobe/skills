@@ -14,7 +14,7 @@
  * Writes <work>/map/page-blocks.jsonl (or --out): { url, final_url, template, blocks: [{ pos, kind, block, variant, aem[], path, nested_in?, section? }] };
  * stderr lists unmapped components (kind "unmapped") with instance counts — iterate until it is empty.
  */
-import { CODED, arg, helpAndExit, loadConfig, log, readJSON, readJSONL, writeText } from './lib.mjs';
+import { CODED, arg, helpAndExit, isMain, loadConfig, log, readJSON, readJSONL, writeText } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -126,4 +126,4 @@ function main() {
   log(`${rows.length} pages mapped; unmapped components: ${u.length ? u.map(([k, v]) => `${k}:${v}`).join(', ') : 'none'}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+if (isMain(import.meta.url)) main();

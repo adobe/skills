@@ -2,7 +2,7 @@
 // skills/reskin/scripts/foundation-css.mjs — the base rules deployed-gate tokens asserts, written from the donor token
 // sheet into the EDS project's styles/styles.css at C0, before the foundation freeze. Hand-authored base CSS drifted
 // from the sheet in recorded runs (a white heading, a 12px 24px button padding) and, frozen, stayed that way.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rootTokens } from './render/root-tokens.mjs';
@@ -102,4 +102,7 @@ export function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMainModule()) process.exitCode = main(process.argv.slice(2));

@@ -348,7 +348,8 @@ check('tokens: colours with hex, display name and roles; typography, radii, spac
   assert.equal(dt.color['rgb-255-212-0'].$extensions['com.stardust'].role, 'unassigned');
   assert.equal(dt.typography.display.$description, 'page headlines');
   assert.deepEqual(Object.keys(dt.typography), ['display', 'headline', 'body']);
-  assert.deepEqual(dt.shadow.cardResting, { $type: 'shadow', $value: 'rgba(0, 0, 0, 0.12) 0px 4px 12px 0px', $extensions: { 'com.stardust': { raw: true } } });
+  assert.deepEqual(dt.shadow.cardResting, { $type: 'shadow', $value: { color: { colorSpace: 'srgb', components: [0, 0, 0], alpha: 0.12, hex: '#000000' }, offsetX: { value: 0, unit: 'px' }, offsetY: { value: 4, unit: 'px' }, blur: { value: 12, unit: 'px' }, spread: { value: 0, unit: 'px' } } }, 'a shadow is the typed composite');
+  assert.deepEqual(dt.typography.display.$value.fontFamily, ['Inter'], 'a family is a typed fontFamily');
   assert.deepEqual(dt.components['button-primary'].backgroundColor, { $value: '{color.brand-navy}' });
   assert.deepEqual(ctx, { $schema: 'https://stardust/schema/context/1', schemaVersion: 1, pageTypes: [] });
   assert.ok(!JSON.stringify(dt).includes('_provenance'), 'no provenance inside design/');

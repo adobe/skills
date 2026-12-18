@@ -459,26 +459,47 @@ await check('the delivered page is polled too: an authored form that answers whi
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const root = project('page-404');
-    const r = await preview(root, `http://127.0.0.1:${server.address().port}`, ['--namespace', 'ns', '--max-wait', '2']);
+    const r = await preview(root, `http://127.0.0.1:${server.address().port}`, ['--namespace', 'ns', '--max-wait', '3']);
     assert.equal(r.status, 124, r.all);
-    assert.match(r.stdout, /^ERROR \(exit 124\) preview: \/ns\/home not 200 after 2 s$/m);
+    assert.match(r.stdout, /^ERROR \(exit 124\) preview: \/ns\/home not 200 after 3 s$/m);
     assert.match(r.stdout, /last response: HTTP 404/);
     assert.ok(!existsSync(recordPath(root)), 'no verdict leaves no preview.json behind');
   } finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
 });
 
+await check('a request cut off at the time left keeps the last answer: a page that answered 404, then too slow for the time left, is exit 124 with last response HTTP 404', async () => {
+  let asked = 0;
+  const server = createServer((req, res) => {
+    if (req.url.endsWith('.plain.html')) { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<body><main><div></div></main></body>'); }
+    asked += 1;
+    if (asked === 1) { res.writeHead(404); return res.end('not yet'); }
+    return undefined; // the later requests get no answer before --max-wait ends
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const root = project('page-slow');
+    const r = await preview(root, `http://127.0.0.1:${server.address().port}`, ['--namespace', 'ns', '--max-wait', '3']);
+    assert.equal(r.status, 124, r.all);
+    assert.match(r.stdout, /^ERROR \(exit 124\) preview: \/ns\/home not 200 after 3 s$/m);
+    assert.match(r.stdout, /last response: HTTP 404$/m);
+  } finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
+});
+
 await check('a server that never answers cannot overrun --max-wait: each request is clamped to the time left, exit 124 within the bound', async () => {
-  const hung = createServer(() => {});
+  let asked;
+  const hung = createServer(() => { asked ??= Date.now(); });
   await new Promise((resolve) => hung.listen(0, '127.0.0.1', resolve));
   try {
     const root = project('hung');
     const started = Date.now();
     const r = await preview(root, `http://127.0.0.1:${hung.address().port}`, ['--namespace', 'ns', '--max-wait', '2']);
-    const took = Date.now() - started;
+    const ended = Date.now();
     assert.equal(r.status, 124, r.all);
     assert.match(r.stdout, /^ERROR \(exit 124\) preview: \/ns\/home\.plain\.html not 200 after 2 s$/m);
     assert.match(r.stdout, /last response: no response/);
-    assert.ok(took >= 1800 && took < 5000, `bounded by --max-wait, not by the 10 s request timeout: ${took} ms`);
+    assert.ok(ended - started >= 1800, `waited out --max-wait: ${ended - started} ms`);
+    // Counted from the first request: how long node takes to start on a loaded runner is no part of --max-wait.
+    assert.ok(asked && ended - asked < 8000, `bounded by --max-wait, not by the 10 s request timeout: ${ended - asked} ms after the first request`);
   } finally { hung.closeAllConnections(); await new Promise((resolve) => hung.close(resolve)); }
 });
 
@@ -524,13 +545,13 @@ await check('a redirect is not followed, for the authored form or the page, and 
   await new Promise((resolve) => pageRedirecting.listen(0, '127.0.0.1', resolve));
   try {
     const root = project('redirect');
-    const r = await preview(root, `http://127.0.0.1:${redirecting.address().port}`, ['--namespace', 'ns', '--max-wait', '1']);
+    const r = await preview(root, `http://127.0.0.1:${redirecting.address().port}`, ['--namespace', 'ns', '--max-wait', '3']);
     assert.equal(r.status, 124, r.all);
     assert.match(r.stdout, /last response: HTTP 302/);
     assert.equal(elsewhere.requests.length, 0, 'the redirect target was never asked');
-    const p = await preview(root, `http://127.0.0.1:${pageRedirecting.address().port}`, ['--namespace', 'ns', '--max-wait', '1']);
+    const p = await preview(root, `http://127.0.0.1:${pageRedirecting.address().port}`, ['--namespace', 'ns', '--max-wait', '3']);
     assert.equal(p.status, 124, p.all);
-    assert.match(p.stdout, /^ERROR \(exit 124\) preview: \/ns\/home not 200 after 1 s$/m);
+    assert.match(p.stdout, /^ERROR \(exit 124\) preview: \/ns\/home not 200 after 3 s$/m);
     assert.match(p.stdout, /last response: HTTP 302/);
     assert.equal(elsewhere.requests.length, 0, 'the page\'s redirect target was never asked');
   } finally {

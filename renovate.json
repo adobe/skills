@@ -47,6 +47,11 @@
       "automerge": false
     },
     {
+      "description": "Claude Code publishes one package per platform as its optionalDependencies, and win32-arm64 has come out up to two days after the others (#971, #990). npm locks with --before set to minimumReleaseAge ago and leaves out a platform package published after that, so npm ci fails. Renovate waits minimumReleaseAge plus this buffer before it raises the update, while npm's cutoff stays at minimumReleaseAge: platform packages published up to three days after the main one are in the lock.",
+      "matchPackageNames": ["@anthropic-ai/claude-code"],
+      "minimumReleaseAgeBuffer": "3 days"
+    },
+    {
       "description": "Tooling updates within a major version merge by themselves, also below 1.0.",
       "matchDepTypes": ["devDependencies"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],

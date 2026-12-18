@@ -3,7 +3,7 @@
 // styles/styles.css: what deployed-gate tokens asserts, replaced in place on a re-run, --check. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +29,13 @@ const project = (name, tokens = TOKENS) => {
   return root;
 };
 
+await check('through a symlink (a symlinked checkout, macOS /tmp) it writes, not a silent exit 0', () => {
+  const root = project('linked');
+  mkdirSync(join(root, 'bin')); symlinkSync(SCRIPT, join(root, 'bin', 'foundation-css.mjs'));
+  const r = spawnSync(process.execPath, [join(root, 'bin', 'foundation-css.mjs')], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^written: /);
+  assert.match(readFileSync(join(root, 'styles', 'styles.css'), 'utf8'), /#002f6c/);
+});
 await check('every value the tokens gate asserts gets a rule on its own selector; the boilerplate is kept; a re-run replaces the block in place', () => {
   const root = project('write');
   const css = join(root, 'styles', 'styles.css');

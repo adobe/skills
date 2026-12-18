@@ -14,9 +14,9 @@
  * Served URLs come from the shared path contract (lib/paths.mjs deliveredUrl / pathKey, through ./lib.mjs). Exit 1 when the knowledge
  * folder is missing.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { deliveredUrl, pathKey } from './lib.mjs';
 
 const argv = process.argv.slice(2);
@@ -74,4 +74,7 @@ async function main() {
   console.log(`from-knowledge: ${pages} page(s) in ${Object.keys(map.templates).length} layout variant(s)${delivered ? ` (delivered only, ${coverage})` : ''}; ${added.length} source-inherited 404 allowlist entr${added.length === 1 ? 'y' : 'ies'}${argv.includes('--dry-run') ? ' [dry run]' : ` → ${mapFile}, ${allowFile}`}`);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) main().catch((e) => { console.error(e.message); process.exit(1); });
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMainModule()) main().catch((e) => { console.error(e.message); process.exit(1); });

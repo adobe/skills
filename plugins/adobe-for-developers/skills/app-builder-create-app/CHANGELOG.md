@@ -1,3 +1,10 @@
+## [1.0.1](https://github.com/adobe/skills/compare/app-builder-create-app-v1.0.0...app-builder-create-app-v1.0.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **adobe-for-developers:** use force login in case of org mismatch between connector and aio-cli ([#1007](https://github.com/adobe/skills/issues/1007)) ([04cf10d](https://github.com/adobe/skills/commit/04cf10d988e1da82d9a6ced2a82f9a08fac9e5e2))
+
 # 1.0.0 (2026-11-29)
 
 

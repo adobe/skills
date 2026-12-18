@@ -6,7 +6,7 @@
 // into a temp project's node_modules; YAML comes from the repo root's js-yaml. No browser. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,10 +42,18 @@ function project({ linter = '0.4.0' } = {}) {
   }
   return root;
 }
-const DESIGN_MD = '---\nname: Site\ncolors:\n  primary: "#112233"\nrounded:\n  sm: 4px\n---\n# Site\n\n## Overview\nCalm.\n';
+const DESIGN_MD = '---\nname: Site\ncolors:\n  primary: "#112233"\n  paper: "#ffffff"\n  text: "#112233"\n  background: "#ffffff"\n  link: "#112233"\ntypography:\n  body:\n    fontFamily: "\\"Body Serif\\", serif"\n    fontSize: 16px\n    lineHeight: 1.5\nrounded:\n  sm: 4px\nspacing:\n  m: 16px\n---\n# Site\n\n## Overview\nCalm.\n';
 const TOKENS = {
-  color: { $type: 'color', primary: { $value: { colorSpace: 'srgb', components: [0.0667, 0.1333, 0.2], hex: '#112233' } } },
+  color: {
+    $type: 'color',
+    primary: { $value: { colorSpace: 'srgb', components: [0.0667, 0.1333, 0.2], hex: '#112233' } },
+    paper: { $value: { colorSpace: 'srgb', components: [1, 1, 1], hex: '#ffffff' } },
+    text: { $value: '{color.primary}' }, background: { $value: '{color.paper}' }, link: { $value: '{color.primary}' },
+  },
+  font: { body: { $type: 'fontFamily', $value: ['Body Serif', 'serif'] } },
+  typography: { body: { $type: 'typography', $value: { fontFamily: '{font.body}', fontSize: { value: 16, unit: 'px' }, lineHeight: 1.5 } } },
   radius: { $type: 'dimension', sm: { $value: { value: 4, unit: 'px' } } },
+  spacing: { $type: 'dimension', m: { $value: { value: 16, unit: 'px' } } },
 };
 const CARDS = {
   $schema: 'https://stardust/schema/component/1', name: 'cards', title: 'Cards',
@@ -281,6 +289,8 @@ check('tokens: the set must generate (aliases resolve, every token typed or raw)
   assert.match(run(cyc, '--json').json().findings.find((x) => x.rule === 'tokens').message, /alias cycle/);
   const untyped = project(); design(untyped, { tokens: { ...TOKENS, misc: { n: { $value: 3 } } } });
   assert.match(run(untyped, '--json').json().findings.find((x) => x.rule === 'tokens').message, /misc\.n has no \$type/);
+  const viaRaw = project(); design(viaRaw, { tokens: { ...TOKENS, misc: { fluid: { $value: 'clamp(1rem, 2vw, 2rem)', $extensions: { 'com.stardust': { raw: true } } }, gap: { $value: '{misc.fluid}' } } } });
+  assert.equal(run(viaRaw, '--json').json().findings.filter((x) => x.rule === 'tokens').length, 0, 'an alias of a raw token is raw too');
 });
 check('section style: a look class declared by 3+ contracts is a warning', () => {
   const root = project();
@@ -340,6 +350,12 @@ check('without the pinned linter (absent or another version) the Stitch lint is 
   const b = run(other, '--json');
   assert.equal(b.code, 0);
   assert.match(b.json().findings.find((f) => f.rule === 'stitch-lint-skipped').message, /0\.5\.0 found .* runs only on the pinned 0\.4\.0/);
+});
+check('CLI through a symlink (a symlinked checkout, macOS /tmp): it validates, not a silent exit 0', () => {
+  const root = project(); design(root);
+  mkdirSync(join(root, 'bin')); symlinkSync(SCRIPT, join(root, 'bin', 'design-validate.mjs'));
+  const r = spawnSync(process.execPath, [join(root, 'bin', 'design-validate.mjs'), '--json'], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr); assert.equal(JSON.parse(r.stdout).ok, true);
 });
 check('usage errors, a missing folder and no legacy pair → exit 2', () => {
   const other = project();

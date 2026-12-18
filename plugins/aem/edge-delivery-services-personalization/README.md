@@ -38,12 +38,14 @@ Then, in an EDS project:
 ```
 /aem-eds-personalization:personalize geo hero on /home: India, US, Europe; TODO copy
 /aem-eds-personalization:personalize A/B test the closing CTA section on /home 50/50
+/aem-eds-personalization:detect-personalization what does https://www.example.com/ personalize?
 ```
 
 ## Skills
 
 | Skill | Description |
 |-------|-------------|
+| `detect-personalization` | Before a migration: finds what a source site personalizes, server-side (the HTML differs per visitor) and client-side (a vendor or site script changes the page), by loading each page as several visitors with curl and a browser, subtracting noise and explaining every difference: which region, on what criterion, through which vendor, edge or script. Writes `personalization-inventory.json` with each region's proposed `Personalization` Section Metadata rows and its source variant copy for `personalize`. Read-only toward the site; robots.txt honoured. |
 | `personalize` | Installs the client runtime and `scripts.js` hooks, records and wires consent, authors Section Metadata and variant fragments, validates (JSON Schemas, simulator, project lint, Playwright checks for outcomes, events, re-evaluation, consent changes, faults, splits, popups, page speed and the pilot scenarios) and delivers to DA only on confirmation: the push, the DA upload and preview, and the publish each ask first, and publishing waits until no copy is `TODO:` and `main` serves this runtime. Optional Cloudflare edge worker that decides `rules`, `split` and `api` sections before the HTML leaves the CDN (applied / selected / left, LCP-safe) and hosts the engine's server route. |
 
 ## Scope

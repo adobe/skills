@@ -24,13 +24,13 @@ Run copies in `stardust/scripts/<skill>/`; read before `--help`. Deploy/rollout/
 - `diff/live-snapshot.mjs` — probes' frozen live side: `check|info|html|drift <f>`
 - `diff/unit-geometry.mjs` — unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`; 2 = unit off
 - `diff/visual-diff.mjs` — screenshot diff + flags: `<protoURL> <edsURL> [--out <dir> --main <sel>]`
-- `dynamics/dynamics-check.mjs` — replay parity (query count, titles): `--origin <h> [--parity <json> --out stardust/qa]`
+- `dynamics/dynamics-check.mjs` — replay parity: `--origin <h> [--parity <json> --out stardust/qa]`
 - `dynamics/dynamics-detect.mjs` — detect dynamic features: `--urls a,b [--from-state stardust/state.json]`
 - `dynamics/dynamics-plan.mjs` — triage draft: `[--in <json> --out <dir> --target-origin <h> --martech [dir] --knowledge]`
-- `dynamics/snapshot-api.mjs` — record same-origin API calls: `--origin <h> --calls calls.json [--out <dir>]`
-- `dynamics/snapshot-forms.mjs` — record live forms: `--urls a,b [--out data/forms]`
+- `dynamics/snapshot-api.mjs` — same-origin API calls: `--origin <h> --calls calls.json [--out <dir>]`
+- `dynamics/snapshot-forms.mjs` — live forms: `--urls a,b [--out data/forms]`
 - `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview: `--source <o> --org --repo --paths a.json,b.json`
-- `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics --page-timeout 60]`
+- `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics --page-timeout 60 --knowledge <dir>]`; 3 = no live page
 - `extract/style-census.mjs` — computed-style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`
 - `extract/thumb.mjs` — thumbnails: `<png|dir…> [--width 480 --max-height <px> --max-bytes 150000 --min-share 60 --offset <px>]`
 - `migrate/migrate.mjs` — per-page render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
@@ -90,14 +90,14 @@ Run copies in `stardust/scripts/<skill>/`; read before `--help`. Deploy/rollout/
 - `rollout/da-library.mjs` — DA library: `[--dry-run]`
 - `rollout/dashboard.mjs` — progress dashboard: `[--out <dir>]`
 - `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `--file <html> [--path </da/path> --content <dir> --json]`
-- `rollout/done-check.mjs` — run complete? 0 = yes, 3 = incomplete: `[--live-host <h>|--offline --json]`
+- `rollout/done-check.mjs` — run complete? 0 = yes, 3 = no: `[--live-host <h>|--offline --json]`
 - `rollout/findings.mjs` — record/resolve findings: `record --source --layer --check --severity`; `resolve <id> --status`
 - `rollout/inventory.mjs` — coverage from migrated tree; keeps `--new` rows: `[--migrated <dir> --site-url <u> --state <f>]`
 - `rollout/media-reconcile.mjs` — per-image decision: `--file <html> --deploy-host <h> [--media-ledger <file> --apply]`
 - `rollout/optimize.mjs` — quality findings + gate: `[--base <u>|--root <dir> --all --current <dir>]`
 - `rollout/plan.mjs` — conversion plan: `[--out <dir> --pending-only]`
 - `rollout/section-fidelity.mjs` — authored vs source outline: `--file <html> --source <u>|--source-file <p>`
-- `rollout/seed-redirects.mjs` — knowledge → redirects.tsv: `[--dry-run]`
+- `rollout/seed-redirects.mjs` — spec + crawl → redirects.tsv: `[--dry-run]`
 - `rollout/site-index.mjs` — page blocks: `[--pages-using <b> --slugs]`
 - `rollout/update-coverage.mjs` — status: `<slug> --status <s> [--url]`; `--block <id> --status <s>`; `--gate <table> [--pin]`
 - `rollout/verify.mjs` — full-site verify: `[--base <u>|--root <dir> --all --h1-counts <f>]`

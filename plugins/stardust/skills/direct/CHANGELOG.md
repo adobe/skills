@@ -1,3 +1,10 @@
+# [1.3.0](https://github.com/adobe/skills/compare/direct-v1.2.0...direct-v1.3.0) (2026-12-17)
+
+
+### Features
+
+* **stardust:** design/ tokens get a complete, typed foundation (type scale, radii, spacing, shadows, colour roles) and every reference resolves ([#1023](https://github.com/adobe/skills/issues/1023)) ([55ecafc](https://github.com/adobe/skills/commit/55ecafc1a9c4ded1df3f03b165a120764aa7909b)), closes [#rgba](https://github.com/adobe/skills/issues/rgba)
+
 # [1.2.0](https://github.com/adobe/skills/compare/direct-v1.1.0...direct-v1.2.0) (2026-12-02)
 
 

@@ -15,14 +15,14 @@ description: |
   layout (ui.apps, ui.config, ui.content, all; beta).
 license: Apache-2.0
 metadata:
-  version: "1.5.1"
+  version: "1.5.4"
 ---
 
 # AEM as a Cloud Service — Code Migration
 
 **Source → target:** Legacy **AEM 6.x / AMS / on-prem** → **AEM as a Cloud Service**. Scoped under `plugins/aem/cloud-service/skills/migration/` so this is not confused with Edge Delivery or 6.5 LTS.
 
-This skill drives the **migration workflow**: BPA data, CAM/MCP, **one pattern per session**, and target discovery. **Transformation rules and steps** live in the **`code-assessment`** skill — once a finding's pattern is identified, hand off to `{code-assessment}/<pattern>/SKILL.md` (or the relevant shared reference under `{code-assessment}/references/`).
+This skill drives the **migration workflow**: BPA data, CAM/MCP, **one pattern per session**, and target discovery. **Transformation rules and steps** live in the **`code-assessment`** skill — once a finding's pattern is identified, hand off to `{code-assessment}/<pattern>/guide.md` (or the relevant shared reference under `{code-assessment}/references/`).
 
 **Setup:** Use the **`aem-cloud-service`** install (see repository root **README**) so both **migration** and **code-assessment** paths are available. If you already have the monorepo open with resolvable `{code-assessment}` paths, no separate install step is required.
 
@@ -36,7 +36,7 @@ Relative to this skill's folder (the folder of this `SKILL.md`), in a checkout a
 |--------|------|
 | **`{code-assessment}`** | `../code-assessment/` |
 
-Examples: `{code-assessment}/SKILL.md`, `{code-assessment}/scheduler/SKILL.md`, `{code-assessment}/references/scr-to-osgi-ds.md`.
+Examples: `{code-assessment}/SKILL.md`, `{code-assessment}/scheduler/guide.md`, `{code-assessment}/references/scr-to-osgi-ds.md`.
 
 ## Workspace scope (IDE) — user code only
 
@@ -69,11 +69,11 @@ Find the branch for the request and read its file before anything else. Each of 
 
 1. Read **`{code-assessment}/SKILL.md`** — critical rules, Java baseline links, **Pattern Guides** table, **Manual Pattern Hints**.
 2. Read the **pattern guide** (or reference) for the **single** active pattern:
-   - `scheduler` → **`{code-assessment}/scheduler/SKILL.md`** *(pattern guide)*
-   - `resourceChangeListener` → **`{code-assessment}/resource-change-listener/SKILL.md`** *(pattern guide)*
-   - `replication` → **`{code-assessment}/replication/SKILL.md`** *(pattern guide)*
-   - `eventListener` / `eventHandler` → **`{code-assessment}/event-migration/SKILL.md`** *(pattern guide — both JCR and OSGi Event Admin paths)*
-   - `assetApi` → **`{code-assessment}/asset-manager/SKILL.md`** *(pattern guide)*
+   - `scheduler` → **`{code-assessment}/scheduler/guide.md`** *(pattern guide)*
+   - `resourceChangeListener` → **`{code-assessment}/resource-change-listener/guide.md`** *(pattern guide)*
+   - `replication` → **`{code-assessment}/replication/guide.md`** *(pattern guide)*
+   - `eventListener` / `eventHandler` → **`{code-assessment}/event-migration/guide.md`** *(pattern guide — both JCR and OSGi Event Admin paths)*
+   - `assetApi` → **`{code-assessment}/asset-manager/guide.md`** *(pattern guide)*
    - `admin-resource-resolver` → **`{code-assessment}/admin-resource-resolver/guide.md`** *(pattern guide)*
    - `htlLint` → **`{code-assessment}/references/data-sly-test-redundant-constant.md`** *(reference — HTL lint is a single shared reference, not a dedicated pattern guide)*
    - `vault-package-dependencies` → **[references/vault-package-dependencies.md](references/vault-package-dependencies.md)** *(reference — heuristic `pom.xml` scan)*
