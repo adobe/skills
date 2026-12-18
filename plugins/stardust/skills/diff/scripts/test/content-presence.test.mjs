@@ -5,12 +5,14 @@
 // button served as a link is not missing), session-variable regions compared as counts (never MISSING) while
 // HIDDEN still counts, CONTROL STATE for a sort trigger, HEADING AS TEXT when the text survives as plain
 // text, scope = whole page when one side lacks <main>, chrome items excluded by default; formatReport lines;
-// --help in an empty cwd. Run: node <this file>.
+// --help in an empty cwd; --folded (collapsed disclosures + media URLs present) pure and, where playwright is
+// importable, end to end. Run: node <this file>.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { alignHeadings, diffPresence, formatReport, separateHosts } from '../content-presence.mjs';
 
@@ -81,6 +83,23 @@ check('scope: whole page when one side has no root; chrome items excluded unless
   assert.equal(diffPresence(o, e).findings.length, 0);
   assert.equal(diffPresence(o, e, { chrome: true }).totals.missing, 1);
 });
+check('folded: a served item collapsed in a closed accordion / tab panel is present; without folded it stays MISSING; an absent link is MISSING either way', () => {
+  const o = inv([it('heading', 'H', 10, { level: 1 }), it('heading', 'Panel two', 50, { level: 3 }), it('link', 'Supplier A', 100, { href: '/a' }), it('link', 'Gone', 120, { href: '/g' })]);
+  const e = inv([it('heading', 'H', 10, { level: 1 }), it('heading', 'Panel two', 50, { level: 3, state: 'collapsed' }), it('link', 'Supplier A', 60, { href: '/a', state: 'collapsed' })]);
+  const plain = diffPresence(o, e);
+  assert.equal(plain.totals.missingLinks, 2, JSON.stringify(plain.findings)); assert.equal(plain.totals.missingHeadings, 1);
+  const r = diffPresence(o, e, { folded: true });
+  assert.deepEqual(r.findings.filter((x) => x.sev === '🔴').map((x) => `${x.kind} ${x.text}`), ['MISSING LINK Gone']);
+  assert.equal(r.totals.collapsed, 2);
+});
+check('folded: an origin media link whose URL the served page carries (video src, embed, data-*) is present; another media URL is not', () => {
+  const vid = (t, u) => it('link', t, 100, { href: new URL(`https://${u}`).pathname, url: u, media: true });
+  const o = inv([it('heading', 'H', 10, { level: 1 }), vid('https://cdn.example/p/1/a.mp4', 'cdn.example/p/1/a.mp4'), vid('Watch', 'cdn.example/p/1/b.mp4')]);
+  const e = { ...inv([it('heading', 'H', 10, { level: 1 })]), media: ['cdn.example/p/1/a.mp4'] };
+  assert.equal(diffPresence(o, e).totals.missingLinks, 2);
+  const r = diffPresence(o, e, { folded: true });
+  assert.deepEqual(r.findings.filter((x) => x.kind === 'MISSING LINK').map((x) => x.text), ['Watch']); assert.equal(r.totals.mediaMatched, 1);
+});
 check('formatReport: band table + Content/Findings lines', () => {
   const o = inv([it('heading', 'H', 10, { level: 1 }), it('link', 'A', 20, { href: '/a' })]);
   const r = diffPresence(o, inv([it('heading', 'H', 10, { level: 1 })]));
@@ -110,5 +129,30 @@ await check('a copy without the master scripts answers --help, no stack trace', 
     assert.ok(!r.stderr.includes('    at '), r.stderr);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+let playwright = true;
+try { await import('playwright'); } catch { playwright = false; }
+if (!playwright) console.log('skip  e2e --folded (playwright not importable here)');
+else {
+  const V = 'https://media.example/p/1/playManifest/entryId/0_ab/a.mp4';
+  const V2 = 'https://media.example/p/1/b.mp4';
+  const ORIGIN = `<main><h1>Title</h1><a href="/a">Supplier A</a><h3>Panel two</h3><a href="/t">Tab link</a><a href="${V}">${V}</a><a href="/g">Gone</a><a href="/s">Still gone</a><a href="/c">Classed</a><a href="${V2}">Watch</a></main>`;
+  const SERVED = `<style>details:not([open]) > :not(summary){display:none}</style><main><h1>Title</h1>
+    <details><summary>Group</summary><a href="/a">Supplier A</a></details>
+    <div class="tabs"><button role="tab" aria-selected="true" aria-controls="p1">One</button><button role="tab" aria-controls="p2">Two</button><div id="p1" role="tabpanel">first</div><div id="p2" role="tabpanel" hidden><h3>Panel two</h3><a href="/t">Tab link</a></div></div>
+    <div class="video"><video src="${V}"></video></div><div style="display:none"><a href="/g">Gone</a><video src="${V2}"></video></div>
+    <details><summary>More</summary><div hidden><a href="/s">Still gone</a></div></details><div class="tabs-panel" hidden><a href="/c">Classed</a></div></main>`;
+  const server = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(req.url.startsWith('/served') ? SERVED : ORIGIN); });
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const run = (extra) => new Promise((r) => { const c = spawn(process.execPath, [SCRIPT, `${base}/origin`, `${base}/served`, '--plain', '--settle-passes', '1', '--json', ...extra]); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.on('close', (code) => r({ code, json: JSON.parse(out) })); });
+  const [folded, plain] = [await run(['--folded']), await run([])];
+  server.close();
+  check('e2e --folded: a closed <details>, a hidden tab panel and a <video src> carry the origin content; still MISSING (exit 2): a link in a plain display:none box, one hidden even with its <details> open, one in a tab-classed box no control opens, a media URL only on a hidden player; without --folded all eight are 🔴', () => {
+    const red = (r) => r.json.findings.filter((f) => f.sev === '🔴').map((f) => `${f.kind} ${f.text}`);
+    assert.deepEqual(red(folded), ['MISSING LINK gone', 'MISSING LINK still gone', 'MISSING LINK classed', 'MISSING LINK watch']); assert.equal(folded.code, 2);
+    assert.equal(folded.json.totals.collapsed, 3); assert.equal(folded.json.totals.mediaMatched, 1);
+    assert.equal(red(plain).length, 8, red(plain).join('; ')); assert.equal(plain.json.eds.media, undefined);
+  });
+}
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);

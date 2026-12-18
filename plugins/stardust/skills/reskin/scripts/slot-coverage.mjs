@@ -19,6 +19,8 @@
  *                     An in-page link (href "#id") matches any link to
  *                     the rendered page itself with its text: render
  *                     points it at the heading id EDS generates.
+ *                     An <a> with no href (an older model's) is text:
+ *                     the text check covers it.
  *   (3) IMAGES      — each captured image src is present, URL-normalized
  *                     to host+path. A localized image (stream-render
  *                     --localize-images) is matched by its data-source-src.
@@ -78,7 +80,8 @@
  *                                  `images total` check compares every visible image in scope
  *                                  with the model's, so extras anywhere fail; (3b) paint stays;
  *                                  links.localize also accepts a CTA's href as deploy
- *                                  localizes it onto the --rendered origin; metadata.ignore
+ *                                  localizes it onto the --rendered origin (through
+ *                                  links.localize.redirects when declared); metadata.ignore
  *                                  keys skip their check, jsonLd "ignore" the count,
  *                                  metadata.absent keys are asserted NOT carried. The report
  *                                  gains a "Declared deltas" section (applied with counts,
@@ -170,7 +173,7 @@ try {
 }
 const { edsSettle, isEdsHost } = eds;
 const { goto, isLiveHttpUrl, loadPlaywright, newLiveContext, openBrowser, gotoLive } = live;
-const { measurePrep, measureRestore, IMG_GROUP, groupRanges, alignOptional, keptItems, EMBED_SOURCES, embedIdentity } = normalizeLib;
+const { measurePrep, measureRestore, IMG_GROUP, groupRanges, alignOptional, keptItems, EMBED_SOURCES, embedIdentity, PLAIN_TABS } = normalizeLib;
 
 try { await loadPlaywright(); } catch (e) {
   console.error(`[slot-coverage] ${e.message}`);
@@ -259,7 +262,7 @@ const R = (gate, check, pass, detail = '') => results.push({ gate, check, pass, 
 // source-normalize.mjs IMG_VISIBLE, the same code dom-equality runs); otherwise every <img> in scope, as before.
 // Text is read twice: as the page shows it, then after measurement normalisation (both kept; see the header).
 const shownText = await page.evaluate((sel) => (document.querySelector(sel)?.innerText || '').replace(/\s+/g, ' ').trim(), args['rendered-scope']);
-const prep = await page.evaluate(measurePrep, { scopes: args['rendered-scope'], resolve: true });
+const prep = await page.evaluate(measurePrep, { scopes: args['rendered-scope'], resolve: true, plainTabs: PLAIN_TABS });
 const rendered = await page.evaluate(({ scopeSel, imgVisibleSrc: visibleSrc, imgGroupSrc, embedSrc }) => {
   const norm = (t) => (t || '').replace(/[\uFDD0\uFDD1]/g, '').replace(/\s+/g, ' ').trim();
   const scope = document.querySelector(scopeSel);
@@ -318,13 +321,14 @@ const paintCheck = (label, painted) => {
 // them), the CTA hrefs' localization onto the rendered origin, and the images taken slot by slot in document order.
 const textsOf = (s) => [s.visibleText, ...s.ctas.map((c) => c.text)];
 const textDeltas = deltas ? deltasLib.applyTexts(model.sections.flatMap(textsOf), deltas) : null;
-const localize = deltas?.links.localize && /^https?:/.test(renderedUrl) ? { sourceHost: deltas.links.localize.sourceHost, renderedOrigin: new URL(renderedUrl).origin } : null;
+const localize = deltas?.links.localize && /^https?:/.test(renderedUrl) ? { sourceHost: deltas.links.localize.sourceHost, renderedOrigin: new URL(renderedUrl).origin, redirects: deltas.links.localize.redirects ?? null } : null;
 let nextImg = 0; let nextText = 0;
 for (const s of model.sections) {
   const [text, ...ctaTexts] = textDeltas ? textDeltas.texts.slice(nextText, nextText + 1 + s.ctas.length).map(squash) : textsOf(s);
   nextText += 1 + s.ctas.length;
   R('slot-coverage', `${s.slot} text present`, shownText.includes(text) || rendered.text.includes(text), text.slice(0, 50));
   for (const [ci, c] of s.ctas.entries()) {
+    if (!(c.href || '').trim()) continue; // an <a> with no href is text, not a link (a model from an older capture)
     const hrefs = localize ? [c.absHref, deltasLib.normalizeHref(c.absHref, localize)] : [c.absHref];
     // An in-page link (#id) stays on the rendered page, pointed at the heading id EDS generates (stream-render), so
     // any same-page #href with its text is the CTA.
@@ -435,7 +439,7 @@ const unused = deltas ? [...textDeltas.unused, ...[...plan.ignore].filter((k) =>
 if (deltas) {
   const notes = [];
   if (deltas.images) notes.push(`Images: ${deltas.images} over the visible images in scope (as the model capture counts them): per slot, positional by cumulative count (slot s takes the next k), plus one total over every image. An image moved across a slot boundary with the document order kept, or replaced by one with the same alt, is not detected`);
-  if (deltas.links.localize) notes.push(localize ? `Links: CTA hrefs on \`${deltas.links.localize.sourceHost}\` also match as localized onto \`${localize.renderedOrigin}\`` : 'Links: localize not applied (the rendered target is not an http(s) origin)');
+  if (deltas.links.localize) notes.push(localize ? `Links: CTA hrefs on \`${deltas.links.localize.sourceHost}\` also match as localized onto \`${localize.renderedOrigin}\`${localize.redirects ? `, through ${localize.redirects.size} declared redirect(s)` : ''}` : 'Links: localize not applied (the rendered target is not an http(s) origin)');
   if (deltas.metadata.jsonLd === 'count-only') notes.push('JSON-LD: count-only (the block count is compared, not the content)');
   if (advisory) md += `\n${deltasLib.ADVISORY}: the failed checks above are reported, the exit code is 0\n`;
   md += `\n${deltasLib.reportSection(deltas, { file: args.deltas, applied, unused, ignored: ignoredKeys, notes })}`;

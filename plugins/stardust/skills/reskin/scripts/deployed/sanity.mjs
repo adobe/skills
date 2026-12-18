@@ -9,7 +9,10 @@
 //   page errors    no `pageerror` event from the navigation until after the settle
 // and, once, at 1440, as shipped (child processes of the diff skill, the bundled Chromium, a bot challenge is exit 3):
 //   clip-probe         the clipped or hidden text and controls of the preview: count 0
-//   content-presence   the reskin page against the preview: HIDDEN + MISSING headings and links 0
+//   content-presence   the reskin page against the preview: HIDDEN + MISSING headings and links 0 (--folded: an
+//                      item in a closed accordion / tab panel, a media URL as a src / href / data, is present)
+//   table stripes      with palette.tableStripeBg in donor-tokens.json: every second body row of each main table (the
+//                      2nd, 4th …) has that background, on the row or its first cell, and the others do not
 // The reskin page is served by serve.mjs, never file://.
 //   runSanity({ dir, slug, preview, reskinPage, widths, tools, env, edsTimeoutMs })  writes sanity.json
 //        ({ verdict, hard: true, rows }) and returns { verdict: 'PASS' | 'FAIL' | 'ERROR', exit, hard, rows }.
@@ -20,7 +23,7 @@
 //        to script paths (default: diffTools()), for tests; edsTimeoutMs bounds the settle (default 20000).
 //   diffTools(from)    the two instruments in either layout of the scripts, or a UsageError naming what is missing
 //   sanityLines(result)  the lines the CLI prints
-// Evidence: <deployed>/sanity/ (clip-probe-1440.json, content-presence-1440.json) and <deployed>/sanity.json.
+// Evidence: <deployed>/sanity/ and <deployed>/sanity.json; publishCheck keeps both under <deployed>/publish/.
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +50,7 @@ const BAR_OF = {
   'page errors': '0',
   'clip-probe': '0',
   'content-presence': '0',
+  'table stripes': '0 rows off',
 };
 const BROWSER_CHECKS = ['overflow', 'decoration', 'broken images', 'page errors'];
 const WIDE = 1440;
@@ -110,6 +114,27 @@ const brokenImagesIn = () => [...document.images].filter((im) => {
   return r.width > 0 || r.height > 0 || inViewport;
 }).map((im) => (im.currentSrc || im.src || '(no src)').slice(0, 300));
 
+// The body rows of each main table off the stripe: a 2nd, 4th … row without the stripe colour, or a 1st, 3rd … one with
+// it. The colour is the row's or, when its first cell paints one, the cell's; the token is resolved by the browser.
+const stripesIn = (token) => {
+  const probe = document.createElement('div');
+  probe.style.backgroundColor = token;
+  document.body.append(probe);
+  const want = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  const clear = (c) => !c || c === 'transparent' || /^rgba\(.*,\s*0\)$/.test(c);
+  const off = [];
+  const tables = [...document.querySelectorAll('main table')];
+  tables.forEach((table, t) => {
+    [...table.querySelectorAll(':scope > tbody > tr')].forEach((tr, i) => {
+      const cell = tr.querySelector(':scope > td, :scope > th');
+      const bg = cell && !clear(getComputedStyle(cell).backgroundColor) ? getComputedStyle(cell).backgroundColor : getComputedStyle(tr).backgroundColor;
+      if ((bg === want) !== (i % 2 === 1)) off.push(`table ${t + 1} row ${i + 1}: ${clear(bg) ? 'no background' : bg}, ${i % 2 ? 'wants' : 'must not have'} the stripe ${want}`);
+    });
+  });
+  return { tables: tables.length, off };
+};
+
 // ---- rows ----------------------------------------------------------------------------------------------------------
 
 const row = (check, width, status, value, { artifact = null, detail = null } = {}) => ({ check, width, value, bar: BAR_OF[check], status, artifact, detail });
@@ -121,7 +146,7 @@ const stallOnly = (e) => { if (e?.name !== 'TimeoutError') throw e; };
 // The four rows of one width. A challenge is thrown (code 3); an HTTP status of 400 or more (an error page measures
 // nothing about the page) and any other failure to load or read the page make the four rows "ERROR (exit 124)" with
 // "HTTP <n> at <url>" or the first line of the failure.
-async function measureWidth({ browser, openPage, gotoLive, width, url, edsTimeoutMs }) {
+async function measureWidth({ browser, openPage, gotoLive, width, url, edsTimeoutMs, stripe = null }) {
   const { ctx, page } = await openPage(browser, { width, height: VIEWPORT_HEIGHT });
   try {
     const errors = [];
@@ -133,27 +158,30 @@ async function measureWidth({ browser, openPage, gotoLive, width, url, edsTimeou
     await page.evaluate(scrollThrough, { dwell: SCROLL_DWELL_MS, maxSteps: MAX_SCROLL_STEPS });
     await page.waitForFunction(imagesDone, null, { timeout: IMAGES_TIMEOUT_MS, polling: 100 }).catch(stallOnly);
     const broken = await page.evaluate(brokenImagesIn);
+    const stripes = stripe ? await page.evaluate(stripesIn, stripe) : null;
     return [
       row('overflow', width, overflow > MAX_OVERFLOW_PX ? 'FAIL' : 'PASS', `${overflow}px`),
       row('decoration', width, eds.stalled.length ? 'FAIL' : 'PASS', eds.stalled.length ? eds.stalled.join(', ') : 'loaded'),
       row('broken images', width, broken.length ? 'FAIL' : 'PASS', String(broken.length), { detail: listed(broken) }),
       row('page errors', width, pageErrors.length ? 'FAIL' : 'PASS', String(pageErrors.length), { detail: listed(pageErrors) }),
+      ...(stripes ? [row('table stripes', width, stripes.off.length ? 'FAIL' : 'PASS', stripes.tables ? `${stripes.off.length} rows off` : 'no tables', { detail: listed(stripes.off) })] : []),
     ];
   } catch (e) {
     if (e?.name === 'BotChallengeError') throw coded(3, e.message);
     const why = e?.name === 'LiveHTTPError' ? `HTTP ${e.status} at ${url}` : firstLine(String(e?.message ?? e)) || 'the page could not be read';
-    return BROWSER_CHECKS.map((check) => errorRow(check, width, EXIT.ERROR, why));
+    return [...BROWSER_CHECKS, ...(stripe ? ['table stripes'] : [])].map((check) => errorRow(check, width, EXIT.ERROR, why));
   } finally { await ctx.close(); }
 }
 
 // { [width]: the four rows }, in one browser: the bundled Chromium, the preview is not bot-managed.
-async function browserRows({ widths, url, edsTimeoutMs }) {
+// stripe: palette.tableStripeBg, checked at 1440 only (a stripe does not change with the width).
+async function browserRows({ widths, url, edsTimeoutMs, stripe }) {
   const { openBrowser, openPage } = await loadMeasureLive();
   const { gotoLive } = await loadLiveSession();
   const browser = await openBrowser({ mode: 'plain' });
   const rows = {};
   try {
-    for (const width of widths) rows[width] = await measureWidth({ browser, openPage, gotoLive, width, url, edsTimeoutMs });
+    for (const width of widths) rows[width] = await measureWidth({ browser, openPage, gotoLive, width, url, edsTimeoutMs, stripe: width === WIDE ? stripe : null });
   } finally { await browser.close(); }
   return rows;
 }
@@ -172,9 +200,11 @@ async function clipRow({ urls, out, tools, env }) {
 }
 
 // content-presence of the served reskin page against the preview at 1440: HIDDEN + MISSING headings and links.
+// --folded: what the preview folds into a closed accordion / tab panel, or a video block's link turned into a
+// <video src>, is in the preview's DOM and present; a link absent from the DOM still fails.
 async function presenceRow({ urls, out, tools, env }) {
   const file = join(out, `content-presence-${WIDE}.json`);
-  const r = await callTool('content-presence', tools.presence, [urls.reskin, urls.preview, '--width', String(WIDE), '--plain', '--json', file], env);
+  const r = await callTool('content-presence', tools.presence, [urls.reskin, urls.preview, '--width', String(WIDE), '--plain', '--folded', '--json', file], env);
   const json = counted(r) ? readJsonFile(file) : null;
   const totals = json?.totals;
   if (!Number.isFinite(totals?.missing) || !Number.isFinite(totals?.hidden)) return toolError('content-presence', WIDE, 'content-presence', r);
@@ -194,10 +224,11 @@ async function instrumentRows({ dir, reskinPage, preview, out, tools, env }) {
 
 // preview is the record of `deployed-gate preview`; reskinPage the file of the local reskin page (default
 // <dir>/reskin/pages/<slug>.html).
-export async function runSanity({ dir, slug, preview, reskinPage = join(dir, 'reskin', 'pages', `${slug}.html`), widths = [1440, 360], tools = null, env = process.env, edsTimeoutMs = EDS_TIMEOUT_MS }) {
+export async function runSanity({ dir, slug, preview, reskinPage = join(dir, 'reskin', 'pages', `${slug}.html`), widths = [1440, 360], tools = null, env = process.env, edsTimeoutMs = EDS_TIMEOUT_MS, publishCheck = false }) {
   const deployed = deployedDir(dir, slug);
-  const out = join(deployed, 'sanity');
-  const record = join(deployed, 'sanity.json');
+  const evidence = publishCheck ? join(deployed, 'publish') : deployed;
+  const out = join(evidence, 'sanity');
+  const record = join(evidence, 'sanity.json');
   for (const stale of [record, out]) rmSync(stale, { recursive: true, force: true });
   const seal = (rows) => {
     const verdict = verdictOf(rows);
@@ -210,13 +241,14 @@ export async function runSanity({ dir, slug, preview, reskinPage = join(dir, 're
   const instruments = tools ? checkTools(tools) : diffTools();
   mkdirSync(out, { recursive: true });
 
-  const measured = await browserRows({ widths, url: preview.url, edsTimeoutMs });
+  const stripe = readJsonFile(join(dir, 'reskin', 'donor-tokens.json'))?.palette?.tableStripeBg;
+  const measured = await browserRows({ widths, url: preview.url, edsTimeoutMs, stripe: typeof stripe === 'string' && stripe ? stripe : null });
   const wide = widths.includes(WIDE) ? await instrumentRows({ dir, reskinPage, preview: preview.url, out, tools: instruments, env }) : [];
   return seal(widths.flatMap((width) => [...measured[width], ...(width === WIDE ? wide : [])]));
 }
 
 // What a failing row says: the value against its bar ("overflow 240px > 4px @360"), the stalled parts for decoration.
-const failure = (r) => (r.check === 'decoration' ? `decoration: ${r.value} @${r.width}` : `${r.check} ${r.value} > ${r.bar.replace(/^≤ /, '')} @${r.width}`);
+const failure = (r) => (r.check === 'decoration' || r.check === 'table stripes' ? `${r.check}: ${r.value} @${r.width}` : `${r.check} ${r.value} > ${r.bar.replace(/^≤ /, '')} @${r.width}`);
 
 // The lines the CLI prints: a line for the checks that gave no verdict, the verdict line, one indented line per failing
 // row (its findings below), and one n/a line per distinct reason.

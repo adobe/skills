@@ -6,7 +6,9 @@
 //     "blocking": false,                                  absent = true: a failed check fails the run
 //     "text":   { "allow": [ { "id", "from", "to", "why" } ] },   literal source text → rendered text; `to` may be ""
 //     "images": "count+alt+width",                        replaces the host+path image comparison
-//     "links":  { "localize": { "sourceHost": "<host>" } },       slot-coverage: CTA hrefs also match as localized
+//     "links":  { "localize": { "sourceHost": "<host>", "redirects": "<file>" } },   slot-coverage: CTA hrefs also
+//                                                         match as localized; `redirects` (optional, a path from the
+//                                                         project root) maps a source path to the page it redirects to
 //     "metadata": { "ignore": ["canonical", "og:url", …], "jsonLd": "count-only" | "ignore", "absent": [ … ] } }
 //
 //   loadDeltas(path)                    read and validate; a UsageError (exit 2) lists every problem at once
@@ -16,13 +18,14 @@
 //   applyTexts(texts, deltas)           the same over several texts, each entry counted once across all of them
 //   compareImages(src, rendered, mode)  count+alt+width over [{ alt, width }]: same count, same alt in order, every
 //                                       rendered width above 0 → { pass, detail }
-//   normalizeHref(href, { sourceHost, renderedOrigin })   a source-host link as deploy delivers it on the preview
+//   normalizeHref(href, { sourceHost, renderedOrigin, redirects })   a source-host link as deploy delivers it on the
+//                                       preview, through the redirects map when the source path is in it
 //   metadataPlan(deltas)                { ignore: Set, jsonLd, absent: Set }
 //   reportSection(deltas, usage), warningLines(deltas, unused), ADVISORY   what both gates print about deltas
 // eds-path.mjs (deploy's delivered-path contract) is looked up when this module loads, in both layouts, and only
 // normalizeHref needs it: without it everything else works and normalizeHref throws a UsageError naming where it looked.
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
 
@@ -32,6 +35,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const EDS_PATH = ['../../../deploy/scripts/eds-path.mjs', '../../deploy/eds-path.mjs'];
 const edsPathFile = EDS_PATH.map((p) => resolve(HERE, p)).find((p) => existsSync(p));
 const edsPath = edsPathFile ? await import(pathToFileURL(edsPathFile).href) : null;
+// localize-links.mjs sits beside eds-path.mjs in both layouts: its redirectPairs reads every redirects format deploy reads.
+const localizeLinksFile = edsPathFile ? join(dirname(edsPathFile), 'localize-links.mjs') : null;
+const localizeLinks = localizeLinksFile && existsSync(localizeLinksFile) ? await import(pathToFileURL(localizeLinksFile).href) : null;
 
 export const IMAGES_MODE = 'count+alt+width';
 export const ADVISORY = 'ADVISORY (deltas.blocking false)';
@@ -86,10 +92,25 @@ export function loadDeltas(path) {
 
   let localize = null;
   if (raw.links !== undefined && nested(raw.links, 'links', ['localize']) && raw.links.localize !== undefined
-    && nested(raw.links.localize, 'links.localize', ['sourceHost'])) {
+    && nested(raw.links.localize, 'links.localize', ['sourceHost', 'redirects'])) {
     const host = raw.links.localize.sourceHost;
     if (typeof host !== 'string' || !host.trim() || /[/\s]/.test(host)) problems.push('links.localize.sourceHost must be a bare host such as "src.test" (no scheme, no path)');
     else localize = { sourceHost: host };
+    const file = raw.links.localize.redirects;
+    if (file !== undefined) {
+      // <root>/<dir>/reskin/deltas/<slug>.json: the project root is three levels up.
+      const at = resolve(dirname(resolve(path)), '..', '..', '..', String(file));
+      if (typeof file !== 'string' || !file.trim()) problems.push('links.localize.redirects must be a path from the project root, such as "stardust/redirects.tsv"');
+      else if (!existsSync(at)) problems.push(`links.localize.redirects: ${at} not found`);
+      else if (!localizeLinks || !edsPath) problems.push('links.localize.redirects needs deploy\'s localize-links.mjs and eds-path.mjs beside the reskin scripts (stardust/scripts/deploy/)');
+      else if (localize) {
+        let pairs = [];
+        try { pairs = localizeLinks.redirectPairs(readFileSync(at, 'utf8'), at); } catch (e) { problems.push(`links.localize.redirects: ${at} is not readable (${e.message})`); }
+        if (!pairs.length && problems.every((x) => !x.includes(at))) problems.push(`links.localize.redirects: no redirect pairs read from ${at}`);
+        const strip = (u) => u.replace(/^https?:\/\/[^/]+/i, '');
+        localize.redirects = new Map(pairs.map(([s, d]) => [edsPath.pathKey(strip(s)), strip(d)]));
+      }
+    }
   }
 
   let ignore = []; let absent = []; let jsonLd = null;
@@ -147,13 +168,15 @@ export function compareImages(sourceImgs, renderedImgs, mode) {
 
 // deploy's localize-links keeps ?query and #fragment and matches the host with or without www., any scheme.
 const bareHost = (h) => h.toLowerCase().replace(/^www\./, '');
-export function normalizeHref(href, { sourceHost, renderedOrigin }) {
+export function normalizeHref(href, { sourceHost, renderedOrigin, redirects = null }) {
   let u;
   try { u = new URL(href, 'https://relative.invalid'); } catch { return href; }
   if (!/^https?:$/.test(u.protocol) || u.hostname === 'relative.invalid' || bareHost(u.host) !== bareHost(sourceHost)) return href;
   // URL percent-encodes the path ("/About Us/" → "%20"); deliveredUrl sanitises the source path as authored
   let path = u.pathname;
   try { path = decodeURIComponent(path); } catch { /* a malformed escape stays as it is */ }
+  const moved = redirects?.get(requireEdsPath().pathKey(path));
+  if (moved !== undefined) path = moved;
   return `${renderedOrigin.replace(/\/+$/, '')}${requireEdsPath().deliveredUrl(path)}${u.search}${u.hash}`;
 }
 

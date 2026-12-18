@@ -45,6 +45,18 @@ check('no widgets/ in the code tree: the existence check is skipped, the stem ru
   assert.deepEqual(fs, { '/widgets/search/widget.html': 'P1 widget-name', '/widgets/search/results-wrapper.html': 'P1 widget-name' });
   rmSync(other, { recursive: true });
 });
+const h1Root = mkdtempSync(join(tmpdir(), 'delivery-lint-h1-'));
+const h1Page = join(h1Root, 'page.html');
+writeFileSync(h1Page, '<body><header></header><main><div><h1>T</h1></div></main><footer></footer></body>');
+check('h1: a page is held to --h1 (the source\'s count), one by default', () => {
+  const h1 = (...extra) => JSON.parse(spawnSync(process.execPath, [join(HERE, '..', 'delivery-lint.mjs'), '--file', h1Page, '--json', ...extra], { cwd: h1Root, encoding: 'utf8' }).stdout)
+    .findings.filter((f) => f.rule === 'h1').map((f) => `${f.sev} ${f.msg}`);
+  assert.deepEqual(h1(), []);
+  assert.deepEqual(h1('--h1', '1'), []);
+  assert.match(h1('--h1', '2')[0], /^P1 expected 2 <h1>, found 1/);
+  assert.match(h1('--h1', '0')[0], /^P1 expected 0 <h1>, found 1/);
+});
+rmSync(h1Root, { recursive: true });
 check('--help prints usage before any I/O', () => { const r = spawnSync(process.execPath, [join(HERE, '..', 'delivery-lint.mjs'), '--help'], { encoding: 'utf8' }); assert.equal(r.status, 0); assert.match(r.stdout, /delivery-lint/); });
 rmSync(root, { recursive: true });
 process.exit(failed ? 1 : 0);

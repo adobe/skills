@@ -82,14 +82,22 @@ export const DEFAULT_NORMALIZE = `(() => {
       if (NAME.test(name) && overlay(el)) el.remove();
     }
   }
-  // N-D2 — de-carousel
+  // N-D2 — de-carousel. Each track is marked first (data-sd-carousel = its real slide count, data-sd-slide = a real
+  // slide's index), so capture can record the carousel the render keeps (content-model.md § Behaviour).
+  const CLONE = '.slick-cloned, .swiper-slide-duplicate, .splide__slide--clone, .glide__slide--clone';
+  document.querySelectorAll('.slick-track, .swiper-wrapper, .splide__list, .glide__slides').forEach((t) => {
+    const real = [...t.querySelectorAll('.slick-slide, .swiper-slide, .splide__slide, .glide__slide')].filter((s) => !s.matches(CLONE) && s.parentElement.closest('.slick-track, .swiper-wrapper, .splide__list, .glide__slides') === t);
+    t.setAttribute('data-sd-carousel', String(real.length));
+    real.forEach((s, i) => s.setAttribute('data-sd-slide', String(i)));
+  });
   document.querySelectorAll('.slick-cloned, .swiper-slide-duplicate, .splide__slide--clone, .glide__slide--clone')
     .forEach((e) => e.remove());
   document.querySelectorAll('.slick-track, .swiper-wrapper, .splide__list, .glide__slides').forEach((t) => {
     t.style.transform = 'none'; t.style.width = 'auto';
   });
   document.querySelectorAll('.slick-slide, .swiper-slide, .splide__slide, .glide__slide').forEach((s) => {
-    s.style.display = 'block'; s.style.width = 'auto';
+    // A slide that paints a background photo keeps the track's width: a floated empty slide at width auto is 0px wide.
+    s.style.display = 'block'; s.style.width = getComputedStyle(s).backgroundImage === 'none' ? 'auto' : '100%';
     s.removeAttribute('aria-hidden');
     s.style.position = 'static'; s.style.opacity = '1'; s.style.visibility = 'visible';
   });
@@ -117,6 +125,94 @@ export const IMG_VISIBLE = `((img) => {
   const r = img.getBoundingClientRect();
   if (r.width > 1 && r.height > 1) return true;
   return img.loading === 'lazy';
+})`;
+
+/**
+ * Shared detector of tabs with no tab markup — runs inside page.evaluate in the capture and in measurePrep.
+ * (root) → [{ tabs, panels, list }]: two or more in-page controls in one list (a[href="#id"], or a control naming its
+ * target by aria-controls / data-target / data-bs-target; never a [role=tab], which the ARIA path reads, nor an
+ * [aria-expanded] disclosure) in a shown list, every one naming its own target, the targets parallel (each on its own
+ * branch of their nearest common container: siblings, or a wrapper apiece) and outside the list, at most one shown. A table of contents whose targets the page shows is no tabs. Call it before revealing.
+ */
+export const PLAIN_TABS = `((root) => {
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const sel = 'a[href^="#"]:not([href="#"]), [aria-controls], [data-target^="#"], [data-bs-target^="#"]';
+  const idOf = (c) => {
+    const ref = c.getAttribute('aria-controls') || c.getAttribute('data-bs-target') || c.getAttribute('data-target') || c.getAttribute('href') || '';
+    try { return decodeURIComponent(ref.trim().replace(/^#/, '')); } catch { return ''; }
+  };
+  const groups = new Map();
+  for (const c of root.querySelectorAll(sel)) {
+    if (c.closest('[role="tab"], [role="tablist"]') || c.matches('[aria-expanded], [aria-haspopup]:not([aria-haspopup="false"])')) continue;
+    const list = c.closest('ul, ol') || c.parentElement;
+    if (!list || !root.contains(list)) continue;
+    if (!groups.has(list)) groups.set(list, []);
+    groups.get(list).push(c);
+  }
+  const out = [];
+  for (const [list, tabs] of groups) {
+    if (tabs.length < 2 || tabs.length !== list.querySelectorAll(sel).length || !shown(list)) continue;
+    const panels = tabs.map((c) => document.getElementById(idOf(c)));
+    if (!panels.every(Boolean) || new Set(panels).size !== panels.length) continue;
+    // parallel panels: each on its own branch of the panels' nearest common container (an AEM tabItem wrapper apiece)
+    let box = panels[0].parentElement;
+    while (box && !panels.every((p) => box.contains(p))) box = box.parentElement;
+    if (!box || !root.contains(box)) continue;
+    const branch = (p) => { let e = p; while (e.parentElement !== box) e = e.parentElement; return e; };
+    if (new Set(panels.map(branch)).size !== panels.length || panels.some((p) => p.contains(list) || list.contains(p))) continue;
+    if (panels.filter(shown).length > 1) continue;
+    out.push({ tabs, panels, list });
+  }
+  return out;
+})`;
+
+/**
+ * Shared content-image collector — runs inside page.evaluate on both ends, like IMG_VISIBLE, which it embeds.
+ * (roots, { backgrounds }) → [{ el, src, background }] in document order. Every visible <img> is an entry. With
+ * backgrounds, so is a photo drawn as a CSS background (a hero, a feature band, a tile): an element, or its
+ * absolutely positioned ::before/::after, painting a raster url() at 200×100 or larger. A repeating natural-size
+ * texture, an SVG or data: url, an image a visible <img> inside it already shows, and a url its ancestor already
+ * paints are no entries. The capture collects backgrounds on the source; the gate collects them on the source only,
+ * since a rendered EDS page authors every content image as <img> (reference/gates.md § dom-equality).
+ */
+export const CONTENT_IMAGES = `((roots, { backgrounds = false } = {}) => {
+  const imgVisible = ${IMG_VISIBLE};
+  const abs = (u) => { try { return new URL(u, location.href).href; } catch { return u; } };
+  const bgOf = (el) => {
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden') return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 200 || r.height < 100) return null;
+    const layers = [st];
+    for (const p of ['::before', '::after']) {
+      const ps = getComputedStyle(el, p);
+      if (ps.content !== 'none' && /^(absolute|fixed)$/.test(ps.position)) layers.push(ps);
+    }
+    for (const s of layers) {
+      const m = /url\\(\\s*(["']?)(.*?)\\1\\s*\\)/.exec(s.backgroundImage || '');
+      if (!m || /^data:/i.test(m[2])) continue;
+      const src = abs(m[2]);
+      if (/\\.svg(\\?|#|$)/i.test(src)) continue;
+      if (/^auto( auto)?$/.test(s.backgroundSize) && !/no-repeat/.test(s.backgroundRepeat)) continue;
+      return src;
+    }
+    return null;
+  };
+  const out = []; const bgSrc = new Map();
+  for (const root of roots) {
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      if (el.tagName === 'IMG') { if (imgVisible(el)) out.push({ el, src: el.currentSrc || el.src || '', background: false }); continue; }
+      if (!backgrounds || el.closest('svg')) continue;
+      const src = bgOf(el);
+      if (!src) continue;
+      let dup = false;
+      for (let a = el.parentElement; a && !dup; a = a.parentElement) dup = bgSrc.get(a) === src;
+      if (dup || [...el.querySelectorAll('img')].some((i) => imgVisible(i) && abs(i.currentSrc || i.src) === src)) continue;
+      bgSrc.set(el, src);
+      out.push({ el, src, background: true });
+    }
+  }
+  return out;
 })`;
 
 /**
@@ -263,7 +359,8 @@ export function compareRegions(source, rendered, { tolerance = 0.1 } = {}) {
 /* global document, window, location, getComputedStyle, fetch, DOMParser, AbortController, setTimeout, clearTimeout */
 /**
  * MEASUREMENT NORMALISATION (reference/gates.md § dom-equality): content a page keeps behind a behaviour — a closed
- * <details>, a <dialog> not open, an aria-expanded="false" trigger's hidden aria-controls panel, and on the RENDERED
+ * <details>, a <dialog> not open, an aria-expanded="false" trigger's or a [role=tab]'s hidden panel, a hidden panel of tabs
+ * with no tab markup (PLAIN_TABS, when the caller passes it as `plainTabs`), and on the RENDERED
  * side an EDS fragment or modal (a same-origin link whose path holds /fragments/ or /modals/, loaded from
  * <path>.plain.html at runtime) or EDS content loaded outside main and the header/footer (a sticky tray) — is
  * revealed for the measurement only, wrapped in MARKS, and counted as OPTIONAL: it counts where the other side has
@@ -275,7 +372,7 @@ export function compareRegions(source, rendered, { tolerance = 0.1 } = {}) {
  * resolved fragment whose text the scope already shows is not spliced again (deduped).
  */
 export const MARKS = ['\uFDD0', '\uFDD1'];
-export async function measurePrep({ scopes: scopeList, resolve = false, timeoutMs = 10000 }) {
+export async function measurePrep({ scopes: scopeList, resolve = false, timeoutMs = 10000, plainTabs = null }) {
   const [OPEN, CLOSE] = ['\uFDD0', '\uFDD1'];
   const undo = []; window.__stardustMeasureUndo = undo;
   // A rendered page's kept behaviour (stream-render: pinned tray, tab panels, scroll box) shows its docked,
@@ -313,21 +410,22 @@ export async function measurePrep({ scopes: scopeList, resolve = false, timeoutM
     undo.push(() => dl.removeAttribute('open'));
   }
   const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-  for (const t of all('[aria-expanded="false"][aria-controls]')) {
-    for (const id of t.getAttribute('aria-controls').split(/\s+/).filter(Boolean)) {
-      const p = document.getElementById(id);
-      if (!p || !inScope(p) || p.hasAttribute('data-stardust-opt') || shown(p)) continue;
-      const before = { hidden: p.getAttribute('hidden'), style: p.getAttribute('style') };
-      const put = () => {
-        if (before.hidden !== null) p.setAttribute('hidden', before.hidden);
-        if (before.style === null) p.removeAttribute('style'); else p.setAttribute('style', before.style);
-      };
-      p.removeAttribute('hidden');
-      if (getComputedStyle(p).display === 'none') p.style.setProperty('display', 'block', 'important');
-      if (getComputedStyle(p).visibility === 'hidden') p.style.setProperty('visibility', 'visible', 'important');
-      if (!shown(p)) { put(); continue; } // an ancestor hides it: not a collapsed panel of this scope
-      mark(p); stats.panels += 1; undo.push(put);
-    }
+  const targets = all('[aria-expanded="false"][aria-controls], [role="tab"][aria-controls], [role="tab"][href^="#"]')
+    .flatMap((t) => (t.getAttribute('aria-controls') || t.getAttribute('href').slice(1)).split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)));
+  // tabs with no tab markup (PLAIN_TABS, passed as source: this function runs self-contained in the page)
+  if (plainTabs) for (const s of scopes) for (const g of (0, eval)(plainTabs)(s)) targets.push(...g.panels);
+  for (const p of targets) {
+    if (!p || !inScope(p) || p.hasAttribute('data-stardust-opt') || shown(p)) continue;
+    const before = { hidden: p.getAttribute('hidden'), style: p.getAttribute('style') };
+    const put = () => {
+      if (before.hidden !== null) p.setAttribute('hidden', before.hidden);
+      if (before.style === null) p.removeAttribute('style'); else p.setAttribute('style', before.style);
+    };
+    p.removeAttribute('hidden');
+    if (getComputedStyle(p).display === 'none') p.style.setProperty('display', 'block', 'important');
+    if (getComputedStyle(p).visibility === 'hidden') p.style.setProperty('visibility', 'visible', 'important');
+    if (!shown(p)) { put(); continue; } // an ancestor hides it: not a collapsed panel of this scope
+    mark(p); stats.panels += 1; undo.push(put);
   }
   if (resolve) {
     const baseline = norm(scopes.map((s) => s.innerText).join(' '));
@@ -548,7 +646,7 @@ export const EMBED_SOURCES = `((root, opts = {}) => {
 /**
  * An embed's identity: { provider, id, key } — YouTube, Vimeo, Wistia and Brightcove by video id (a player script
  * names Wistia's), anything else by host + path (provider 'url'). null when the src names no video (a provider's
- * API script, a bare host).
+ * API script, a bare host) or is a captcha widget (reCAPTCHA, hCaptcha, Turnstile).
  */
 export function embedIdentity(src) {
   if (!src) return null;
@@ -564,6 +662,7 @@ export function embedIdentity(src) {
   if (/(^|\.)wistia\.(com|net)$/.test(host) || host === 'wi.st') return vid('wistia', (/\/(?:medias|iframe)\/([a-z0-9]{6,})/i.exec(p) || /^\/embed\/([a-z0-9]{6,})\.js$/i.exec(p))?.[1]);
   if (/(^|\.)brightcove\.(net|com)$/.test(host)) return vid('brightcove', u.searchParams.get('videoId'));
   if (u.hostname === 'x.invalid') return null;
+  if (/^\/recaptcha\//.test(p) || /(^|\.)hcaptcha\.com$/.test(host) || host === 'challenges.cloudflare.com') return null;
   return { provider: 'url', id: null, key: `url:${u.hostname}${p}` };
 }
 
@@ -617,7 +716,7 @@ if (isMainModule()) {
   if (arg === '--help' || arg === '-h') {
     console.log('source-normalize.mjs — shared executable normalization ledger (reskin).');
     console.log('Usage: node source-normalize.mjs        # print default ledger entries + script');
-    console.log('As a module: import { DEFAULT_NORMALIZE, DEFAULT_LEDGER, loadNormalize, IMG_VISIBLE, IMG_CROP, visibleFraction, visibleRegion, compareCrops, compareRegions,');
+    console.log('As a module: import { DEFAULT_NORMALIZE, DEFAULT_LEDGER, loadNormalize, IMG_VISIBLE, CONTENT_IMAGES, PLAIN_TABS, IMG_CROP, visibleFraction, visibleRegion, compareCrops, compareRegions,');
     console.log('  measurePrep, measureRestore, IMG_GROUP, parseMarked, flattenSegments, groupRanges, alignOptional, keptItems, EMBED_SOURCES, embedIdentity, altFlags } from it.');
     console.log('Page ledgers: export NORMALIZE (string) and LEDGER; pass via --normalize to');
     console.log('capture-content.mjs and dom-equality.mjs — the SAME file to both.');

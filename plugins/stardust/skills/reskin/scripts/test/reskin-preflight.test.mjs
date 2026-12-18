@@ -2,7 +2,8 @@
 // skills/reskin/scripts/test/reskin-preflight.test.mjs — reskin → migrate readiness. Pure part: a ready
 // project passes, each FAIL check trips on its own (flow, archetype per type, canon :root, canon tokens, donor design/,
 // canon record drift, direction, dispositions), stale / untyped / awaiting rows only warn. CLI part:
-// --help before any I/O, exit 2 on usage errors, exit 0 / 1 on a temp project. Run: node <this file>.
+// --help before any I/O, exit 2 on usage errors, exit 0 / 1 on a temp project. Hands-off: an item waiting for the
+// owner is a left: row, not a FAIL. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -10,7 +11,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { preflight } from '../reskin-preflight.mjs';
+import { preflight as runPreflight } from '../reskin-preflight.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'reskin-preflight.mjs');
 let failed = 0;
@@ -22,6 +23,8 @@ const HEADER = '<header class="site-header"></header>';
 const DYN = '| # | feature | disposition | status |\n|---|---|---|---|\n| 1 | search | rebuild | confirmed |\n';
 const PASS = { verdict: 'PASS' };
 const gated = (extra = {}) => ({ status: 'gated', gates: { 'reskin-dom-equality': PASS, 'reskin-slot-coverage': PASS, 'reskin-donor-probe': PASS, 'mobile-adapt-static': PASS }, eyeball: { verdict: 'pass' }, residuals: [], ...extra });
+const MODULES = '| # | Module | EDS block | Disposition | Where seen | Description |\n|---|---|---|---|---|---|\n| M1 | Card row | cards | block | s.png | a |\n| M2 | Breadcrumb | default content | feature: trail from the page path (scripts/) | s.png | a |\n';
+const CRUMBS = '// stardust-module: M2 nav.breadcrumbs\nexport function crumbs(main) { main.prepend(document.createElement(\'nav\')); }\n';
 const LEDGER = JSON.stringify({ pages: { login: gated() }, handoff: { form: { archetype: 'login', gates: { login: { 'reskin-dom-equality': 'PASS' } } } } });
 function project(over = {}) {
   const files = {
@@ -33,14 +36,27 @@ function project(over = {}) {
     'stardust/direction.md': '# Direction\n\n## Active\n\nDonor reskin.\n',
     'stardust/dynamic-features.md': DYN,
     'stardust/reskin/ledger.json': LEDGER,
+    'stardust/reskin/donor-modules.md': MODULES,
+    'blocks/cards/cards.js': 'export default function decorate() {}',
+    'scripts/crumbs.js': CRUMBS,
     ...over,
   };
   return (rel) => (files[rel] ?? null);
 }
+const FILES = ['blocks/cards/cards.js', 'scripts/crumbs.js'];
+// The fixture project's scripts/ blocks/ paths (main lists them from disk).
+const preflight = (read, o = {}) => runPreflight(read, { files: FILES, ...o });
 const levels = (res, check) => res.filter((r) => r.check === check).map((r) => r.level);
 const fails = (res) => res.filter((r) => r.level === 'fail').map((r) => r.check);
 
 check('a ready project has no failing check', () => assert.deepEqual(fails(preflight(project())), []));
+check('vocabulary: every donor module built before scaling; a feature with only a why, an unbuilt block or no donor-modules.md fails', () => {
+  assert.deepEqual(levels(preflight(project()), 'vocabulary'), ['ok']);
+  const noCode = preflight(project(), { files: ['blocks/cards/cards.js'] }).find((r) => r.check === 'vocabulary');
+  assert.equal(noCode.level, 'fail'); assert.match(noCode.detail, /M2 Breadcrumb .*no code carries "stardust-module: M2"/);
+  assert.match(preflight(project({ 'blocks/cards/cards.js': null })).find((r) => r.check === 'vocabulary').detail, /M1 Card row .*blocks\/cards\/cards\.js does not exist/);
+  assert.match(preflight(project({ 'stardust/reskin/donor-modules.md': null })).find((r) => r.check === 'vocabulary').detail, /donor-modules\.md is missing/);
+});
 check('flow other than reskin fails', () => {
   const st = JSON.stringify({ flow: 'redesign', pages: [{ slug: 'login', type: 'form', status: 'approved' }] });
   assert.deepEqual(fails(preflight(project({ 'stardust/state.json': st }))), ['flow']);
@@ -120,6 +136,16 @@ check('the reskin predicate: missing ledger, failing gate, open residual, no eye
   assert.match(ag(L(failing)).detail, /reskin-slot-coverage FAIL/);
   assert.equal(ag(L({ ...failing, residuals: [{ gate: 'reskin-slot-coverage', verdict: 'accepted' }], status: 'gated' })).level, 'ok');
   assert.match(ag(L(gated({ residuals: [{ gate: 'x', verdict: 'needs-owner' }] }))).detail, /x needs-owner/);
+  const stale = [{ gate: 'reskin-donor-probe', verdict: 'needs-owner' }, { gate: 'reskin-slot-coverage', verdict: 'blocked' }];
+  assert.equal(ag(L(gated({ residuals: stale }))).level, 'ok', 'retired: every gate it covers passes now');
+  const still = gated({ status: 'failing', gates: { ...gated().gates, 'reskin-donor-probe': { verdict: 'FAIL' } }, residuals: stale });
+  assert.match(ag(L(still)).detail, /reskin-donor-probe needs-owner/, 'open while its gate still fails');
+  assert.doesNotMatch(ag(L(still)).detail, /reskin-slot-coverage blocked/);
+  const sanity = [{ gate: 'sanity.page', verdict: 'needs-owner' }];
+  assert.equal(ag(L(gated({ residuals: sanity, migratedGates: { 'sanity.page': { verdict: 'PASS' } } }))).level, 'ok', 'retired by the migrated sibling gate');
+  assert.match(ag(L(gated({ residuals: sanity, migratedGates: { 'sanity.page': { verdict: 'FAIL' } } }))).detail, /sanity\.page needs-owner/);
+  const protoFail = gated({ status: 'failing', gates: { ...gated().gates, 'reskin-donor-probe': { verdict: 'FAIL' } }, residuals: stale.slice(0, 1), migratedGates: { 'reskin-donor-probe': { verdict: 'PASS' } } });
+  assert.match(ag(L(protoFail)).detail, /reskin-donor-probe FAIL/, 'a migrated PASS never hides a failing prototype gate');
   assert.match(ag(L(gated({ eyeball: undefined }))).detail, /no eyeball/);
   assert.match(ag(L(gated({ eyeball: { verdict: 'fail' } }))).detail, /eyeball fail/);
   const st = JSON.stringify({ flow: 'reskin', pages: [{ slug: 'login', type: 'form', status: 'approved', prototypePath: 'stardust/prototypes/login-proposed.html' }] });
@@ -142,15 +168,13 @@ check('the reskin predicate reads M2 fragments: figma B0/B1/B3, deployed A1–A5
   assert.equal(ag(gated({ gates: { figma: fig, deployed: dep } })).level, 'ok');
   assert.match(ag(gated({ gates: { figma: { ...fig, geometry: 'FAIL 3/12' } } })).detail, /figma\.geometry FAIL/);
   assert.match(ag(gated({ gates: { figma: { missing: 'figma-gate all not run' } } })).detail, /figma\.join NOT-RUN/);
-  assert.equal(ag(gated({ gates: { figma: { ...fig, ramp: 'FAIL 1/4' } }, residuals: [{ gate: 'figma.ramp', verdict: 'accepted', by: 'user' }] })).level, 'ok');
-  // an agent-accepted (or legacy, no by) owner-only residual does not cover the gate
+  assert.match(ag(gated({ gates: { figma: { ...fig, ramp: 'FAIL 1/4' } }, residuals: [{ gate: 'figma.ramp', verdict: 'accepted', by: 'user' }] })).detail, /figma\.ramp FAIL/);
   assert.match(ag(gated({ gates: { figma: { ...fig, ramp: 'FAIL 1/4' } }, residuals: [{ gate: 'figma.ramp', verdict: 'accepted', by: 'hands-off' }] })).detail, /figma\.ramp FAIL/);
   assert.match(ag(gated({ gates: { figma: { ...fig, ramp: 'FAIL 1/4' } }, residuals: [{ gate: 'figma.ramp', verdict: 'accepted' }] })).detail, /figma\.ramp FAIL/);
-  // a hands-off fallback covers figma.ramp; on a section's join it does not
-  assert.equal(ag(gated({ gates: { figma: { ...fig, ramp: 'FAIL 1/4' } }, residuals: [{ gate: 'figma.ramp', verdict: 'fallback', by: 'hands-off', note: 'source --brand-red' }] })).level, 'ok');
+  assert.match(ag(gated({ gates: { figma: { ...fig, ramp: 'FAIL 1/4' } }, residuals: [{ gate: 'figma.ramp', verdict: 'fallback', by: 'hands-off', note: 'source --brand-red' }] })).detail, /figma\.ramp FAIL/);
   assert.match(ag(gated({ gates: { figma: { ...fig, join: 'FAIL 1/5' } }, residuals: [{ gate: 'figma.join', verdict: 'fallback' }] })).detail, /figma\.join FAIL.*figma\.join fallback/);
   assert.match(ag(gated({ gates: { deployed: { ...dep, figma: { ...fig, join: 'FAIL 1/5' } } } })).detail, /deployed\.figma\.join FAIL/);
-  assert.equal(ag(gated({ gates: { deployed: { ...dep, figma: { ...fig, join: 'FAIL 1/5' } } }, residuals: [{ gate: 'figma.join', verdict: 'accepted', by: 'user' }] })).level, 'ok');
+  assert.match(ag(gated({ gates: { deployed: { ...dep, figma: { ...fig, join: 'FAIL 1/5' } } }, residuals: [{ gate: 'figma.join', verdict: 'accepted', by: 'user' }] })).detail, /deployed\.figma\.join FAIL/);
   assert.match(ag(gated({ gates: { deployed: { ...dep, sanity: 'FAIL 1/9' } }, residuals: [{ gate: 'deployed.sanity', verdict: 'accepted' }] })).detail, /deployed\.sanity FAIL/);
 });
 check('approval: an agent approval fails unless the run is hands-off and says so', () => {
@@ -164,6 +188,62 @@ check('a migrated page without a passing sibling gate warns', () => {
   const led = JSON.parse(LEDGER); led.pages.login.migratedStatus = 'gated';
   const r = preflight(project({ 'stardust/state.json': st, 'stardust/reskin/ledger.json': JSON.stringify(led) })).find((x) => x.check === 'sibling-gates');
   assert.equal(r.level, 'warn'); assert.match(r.detail, /registration/); assert.doesNotMatch(r.detail, /login/);
+});
+check('publish: a migrated page that is not publishable (no gate, failing, archetype not gated) fails sibling-gates; a held one warns', () => {
+  const pages = ['login', 'a', 'b', 'c'].map((slug) => ({ slug, type: 'form', status: 'migrated' }));
+  const sg = (mig, archStatus = 'gated') => {
+    const L = JSON.parse(LEDGER); L.pages.login.status = archStatus; L.pages.login.migratedStatus = 'gated';
+    for (const [s, v] of Object.entries(mig)) L.pages[s] = { migratedStatus: v, ...(v === 'held' ? { migratedHeld: { reason: '5 fix rounds' } } : {}) };
+    return preflight(project({ 'stardust/state.json': JSON.stringify({ flow: 'reskin', pages }), 'stardust/reskin/ledger.json': JSON.stringify(L) }), { publish: true }).filter((x) => x.check === 'sibling-gates');
+  };
+  let r = sg({ a: 'gated', b: 'failing' });
+  const f = r.find((x) => x.level === 'fail');
+  assert.ok(f, 'fails'); assert.match(f.detail, /b: sibling gate failing/); assert.match(f.detail, /c: no sibling gate/); assert.doesNotMatch(f.detail, /\ba:|login:/);
+  r = sg({ a: 'gated', b: 'held', c: 'gated' });
+  assert.deepEqual(r.map((x) => x.level), ['warn']); assert.match(r[0].detail, /b: held: 5 fix rounds/);
+  r = sg({ a: 'gated', b: 'gated', c: 'gated' }, 'failing');
+  assert.match(r.find((x) => x.level === 'fail').detail, /a: archetype login of type form is failing/);
+  assert.deepEqual(sg({ a: 'gated', b: 'gated', c: 'gated' }).map((x) => x.level), ['ok']);
+});
+check('hands-off: a gate failing only behind an owner residual is left, not a FAIL; the agent\'s own failures and interactive runs still fail', () => {
+  const owner = [{ gate: 'reskin-donor-probe', verdict: 'needs-owner', cause: 'off by 3px' }];
+  const waiting = gated({ status: 'failing', gates: { ...gated().gates, 'reskin-donor-probe': { verdict: 'FAIL' } }, residuals: owner, migratedStatus: 'gated' });
+  const pages = ['login', 'a', 'b'].map((slug) => ({ slug, type: 'form', status: 'migrated' }));
+  const run = (login, { handsOff = true, publish = false, extra = {} } = {}) => {
+    const L = { pages: { login, a: { migratedStatus: 'gated' }, b: { migratedStatus: 'failing' }, ...extra }, handoff: { form: { archetype: 'login', gates: {} } } };
+    return preflight(project({ 'stardust/state.json': JSON.stringify({ flow: 'reskin', handsOff, pages }), 'stardust/reskin/ledger.json': JSON.stringify(L) }), { publish });
+  };
+  const r = run(waiting);
+  assert.deepEqual(levels(r, 'archetype-gates'), ['left']);
+  assert.equal(r.find((x) => x.level === 'left').detail, 'login reskin-donor-probe — needs-owner: off by 3px');
+  assert.match(run(waiting, { handsOff: false }).find((x) => x.check === 'archetype-gates' && x.level === 'fail').detail, /reskin-donor-probe FAIL.*reskin-donor-probe needs-owner/, 'interactive: unchanged');
+  const real = { ...waiting, gates: { ...waiting.gates, 'reskin-slot-coverage': { verdict: 'FAIL' } } };
+  const f = run(real).find((x) => x.check === 'archetype-gates' && x.level === 'fail');
+  assert.match(f.detail, /reskin-slot-coverage FAIL/); assert.doesNotMatch(f.detail, /donor-probe/, 'a FAIL with no owner residual is the agent\'s');
+  assert.match(run({ ...waiting, eyeball: undefined }).find((x) => x.level === 'fail' && x.check === 'archetype-gates').detail, /no eyeball/);
+  const pub = run(waiting, { publish: true }).filter((x) => x.check === 'sibling-gates');
+  assert.deepEqual(pub.map((x) => x.level), ['fail', 'left', 'left']);
+  assert.match(pub[0].detail, /1 migrated page\(s\) not publishable: b: sibling gate failing/);
+  assert.deepEqual(pub.slice(1).map((x) => x.detail), ['login unpublished — waits for the owner: reskin-donor-probe FAIL', 'a unpublished — archetype login of type form waits for the owner: reskin-donor-probe FAIL']);
+  assert.match(run(waiting, { publish: true, handsOff: false }).find((x) => x.check === 'sibling-gates').detail, /3 migrated page\(s\) not publishable/, 'interactive: unchanged');
+  const noArch = preflight(project({
+    'stardust/state.json': JSON.stringify({ flow: 'reskin', handsOff: true, pages: [{ slug: 'login', type: 'form', status: 'directed' }, ...pages.slice(1, 2).map((p) => ({ ...p, type: 'doc', status: 'approved' }))] }),
+    'stardust/reskin/ledger.json': JSON.stringify({ pages: { login: { ...waiting, status: 'failing' }, a: gated() }, handoff: { doc: { archetype: 'a', gates: {} } } }),
+  }));
+  assert.deepEqual(levels(noArch, 'archetypes'), ['ok', 'left'], 'a type whose approval the agent was refused waits for the owner');
+  assert.equal(noArch.find((x) => x.check === 'archetypes' && x.level === 'left').detail, 'login approval — waits for the owner: reskin-donor-probe FAIL');
+  assert.deepEqual(levels(noArch, 'archetype-gates'), ['ok'], 'the other types are still checked');
+});
+check('publish: deployed-coverage fails below max(2, 10%); a sibling\'s preview evidence in migratedGates counts (either mode)', () => {
+  const pages = [{ slug: 'login', type: 'form', status: 'approved' }, ...Array.from({ length: 5 }, (_, i) => ({ slug: `f${i}`, type: 'form', status: 'migrated' }))];
+  const L = JSON.parse(LEDGER);
+  for (let i = 0; i < 5; i++) L.pages[`f${i}`] = { migratedStatus: 'gated' };
+  L.pages.f0.migratedGates = { deployed: { regime: 'preview', content: 'PASS' } };
+  const dc = (led, publish) => preflight(project({ 'stardust/state.json': JSON.stringify({ flow: 'reskin', pages }), 'stardust/reskin/ledger.json': JSON.stringify(led) }), { publish }).filter((x) => x.check === 'deployed-coverage');
+  assert.deepEqual(dc(L, true).map((x) => x.level), ['fail']); assert.match(dc(L, true)[0].detail, /1 of 5 .* want 2/);
+  assert.deepEqual(dc(L, false).map((x) => x.level), ['warn']);
+  L.pages.f1.migratedGates = { deployed: { regime: 'preview', content: 'PASS' } };
+  assert.deepEqual(dc(L, true), []);
 });
 
 const run = (args, cwd) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8' });
@@ -198,7 +278,7 @@ check('usage errors exit 2', () => {
 check('CLI exits 0 on a ready project and 1 after breaking it', () => {
   const root = mkdtempSync(join(tmpdir(), 'rp-'));
   const read = project();
-  for (const rel of ['stardust/state.json', 'stardust/canon/canon.css', 'stardust/canon/header.html', 'design/DESIGN.md', 'stardust/migration.json', 'stardust/direction.md', 'stardust/dynamic-features.md', 'stardust/reskin/ledger.json']) {
+  for (const rel of ['stardust/state.json', 'stardust/canon/canon.css', 'stardust/canon/header.html', 'design/DESIGN.md', 'stardust/migration.json', 'stardust/direction.md', 'stardust/dynamic-features.md', 'stardust/reskin/ledger.json', 'stardust/reskin/donor-modules.md', 'blocks/cards/cards.js', 'scripts/crumbs.js']) {
     mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), read(rel));
   }
   const ok = run(['--root', root, '--json']);
@@ -206,7 +286,34 @@ check('CLI exits 0 on a ready project and 1 after breaking it', () => {
   writeFileSync(join(root, 'stardust/canon/canon.css'), '.a{}');
   const bad = run(['--root', root]);
   assert.equal(bad.status, 1); assert.match(bad.stdout, /FAIL canon/); assert.match(bad.stdout, /not ready/);
+  writeFileSync(join(root, 'stardust/canon/canon.css'), read('stardust/canon/canon.css'));
+  writeFileSync(join(root, 'scripts/crumbs.js'), '// M2 lives in the why only\n');
+  const vocab = run(['--root', root]);
+  assert.equal(vocab.status, 1, vocab.stdout); assert.match(vocab.stdout, /FAIL vocabulary .*M2/);
+  writeFileSync(join(root, 'scripts/crumbs.js'), CRUMBS);
+  writeFileSync(join(root, 'stardust/state.json'), JSON.stringify({ flow: 'reskin', pages: [{ slug: 'login', type: 'form', status: 'approved' }, { slug: 'registration', type: 'form', status: 'migrated' }] }));
+  assert.equal(run(['--root', root]).status, 0, 'without --publish an ungated sibling only warns');
+  const pub = run(['--root', root, '--publish']);
+  assert.equal(pub.status, 1, pub.stdout); assert.match(pub.stdout, /FAIL sibling-gates .*registration: no sibling gate/); assert.match(pub.stdout, /not ready to publish/);
 });
 
+check('hands-off CLI: owner items print as left: lines, exit 0, the run ends incomplete', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rp-'));
+  const read = project();
+  for (const rel of ['stardust/canon/canon.css', 'stardust/canon/header.html', 'design/DESIGN.md', 'stardust/migration.json', 'stardust/direction.md', 'stardust/dynamic-features.md', 'stardust/reskin/donor-modules.md', 'blocks/cards/cards.js', 'scripts/crumbs.js']) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), read(rel));
+  }
+  const L = { pages: { login: gated({ status: 'failing', gates: { ...gated().gates, 'reskin-donor-probe': { verdict: 'FAIL' } }, residuals: [{ gate: 'reskin-donor-probe', verdict: 'needs-owner', cause: 'off by 3px' }] }) }, handoff: { form: { archetype: 'login', gates: {} } } };
+  mkdirSync(join(root, 'stardust/reskin'), { recursive: true });
+  writeFileSync(join(root, 'stardust/reskin/ledger.json'), JSON.stringify(L));
+  const st = (handsOff) => writeFileSync(join(root, 'stardust/state.json'), JSON.stringify({ flow: 'reskin', handsOff, pages: [{ slug: 'login', type: 'form', status: 'approved' }] }));
+  st(true);
+  const r = run(['--root', root]);
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /^left: login reskin-donor-probe — needs-owner: off by 3px$/m);
+  assert.match(r.stdout, /1 item\(s\) wait for the owner/);
+  st(false);
+  assert.equal(run(['--root', root]).status, 1, 'interactive: unchanged');
+});
 if (failed) { console.log(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nall checks passed');

@@ -125,7 +125,7 @@ const derivePlain = (page) => {
   return main ? `<body>\n<header></header>\n<main>${main[1]}</main>\n<footer></footer>\n</body>\n` : null;
 };
 
-export async function startPreviewServer({ token = null, decorateDelayMs = 200, stallBlock = null, pages = { '/ns/home': 'home.html' } } = {}) {
+export async function startPreviewServer({ token = null, decorateDelayMs = 200, stallBlock = null, pages = { '/ns/home': 'home.html' }, decorateHtml = (page) => page } = {}) {
   const served = new Map();
   for (const [path, file] of Object.entries(pages)) {
     served.set(path, { file: fixturePath(file), plain: false });
@@ -137,7 +137,7 @@ export async function startPreviewServer({ token = null, decorateDelayMs = 200, 
     const entry = served.get(path);
     if (!entry || !existsSync(entry.file)) return notFound(res);
     const page = readFileSync(entry.file, 'utf8');
-    if (!entry.plain) return html(res, withDecorate(page, decorateScript(decorateDelayMs, stallBlock)).replaceAll('__ORIGIN__', server.origin));
+    if (!entry.plain) return html(res, withDecorate(decorateHtml(page), decorateScript(decorateDelayMs, stallBlock)).replaceAll('__ORIGIN__', server.origin));
     const sibling = entry.file.replace(/\.html$/, '.plain.html');
     const plain = existsSync(sibling) ? readFileSync(sibling, 'utf8') : derivePlain(page);
     return plain === null ? notFound(res) : html(res, plain);

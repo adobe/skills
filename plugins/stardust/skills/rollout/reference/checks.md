@@ -79,6 +79,14 @@ capture, a changed title) routes normally again. A recorded hands-off run
 accepted 63 of these by hand — every JSON-LD, title-length, meta-description and
 duplicate-title finding of a faithful migration.
 
+**Source drift while the run is going.** A content gate (`deployed.content`,
+a byte gate) that fails because the live source changed — a rotated featured
+item, a new news entry — is a stale capture, not a defect
+(`../../reskin/reference/gates.md` § Failure modes). Re-capture the page once,
+re-render and re-gate. If it drifts again, the page stays unpublished, a
+report row names the drifting region, and the run carries on with the other
+pages; a page goes live only when every gate passes.
+
 ## Scope & loop semantics
 
 - A page-level finding is `id`-keyed by `layer|check|page-slug`; site-level by

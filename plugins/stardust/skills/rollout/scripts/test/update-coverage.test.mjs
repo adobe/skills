@@ -6,7 +6,7 @@
 // block roll-up, whatever its status, and a blocks.mjs re-run keeps the mapping. And `--new`: a page
 // built outside the migrated tree (a D2 search page) enters coverage as a schema-shaped row with its
 // origin in source.migratedHtml, joins its template, is idempotent, refuses captured slugs and taken
-// paths, and lands under the lock beside concurrent page updates.
+// paths, and lands under the lock beside concurrent page updates. `--status redirected` needs a redirects.tsv row to a delivered row.
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -345,6 +345,26 @@ await check('--gate --pin (first page first): a passing row matched by PATH (the
   const u = await run(['page-2', '--status', 'stale'], proj); assert.equal(u.code, 0, u.err);
   assert.equal(by()['page-2'].pinned, undefined, 'asking for re-delivery unpins');
   const plain = await run(['--gate', table], proj); assert.equal(plain.code, 0); assert.doesNotMatch(plain.out, /pinned/, 'without --pin nothing is pinned');
+});
+
+await check('--status redirected: recorded only when redirects.tsv sends the row\'s path to a delivered row; refused otherwise, nothing written', async () => {
+  const { proj, out } = fixture();
+  const pj = join(out, 'coverage', 'pages.json');
+  const doc = JSON.parse(readFileSync(pj, 'utf8'));
+  doc.pages.forEach((p, i) => { p.path = `/p${i}`; }); doc.pages[1].delivery.status = 'verified';
+  writeFileSync(pj, JSON.stringify(doc));
+  writeFileSync(join(proj, 'stardust', 'redirects.tsv'), '# old\tnew\n/p0\t/p1\n/p2\t/p3\n');
+  const before = readFileSync(pj, 'utf8');
+  const notDelivered = await run(['page-2', '--status', 'redirected'], proj);
+  assert.equal(notDelivered.code, 1); assert.match(notDelivered.err, /target \/p3 is pending, not delivered/);
+  const noRow = await run(['page-4', '--status', 'redirected'], proj);
+  assert.equal(noRow.code, 1); assert.match(noRow.err, /no stardust\/redirects\.tsv row from its path \/p4/);
+  assert.equal(readFileSync(pj, 'utf8'), before, 'nothing written on a refusal');
+  const ok = await run(['page-0', '--status', 'redirected'], proj); assert.equal(ok.code, 0, ok.err);
+  const row = JSON.parse(readFileSync(pj, 'utf8')).pages[0].delivery;
+  assert.deepEqual([row.status, row.redirectedTo], ['redirected', '/p1']);
+  assert.equal((await run(['page-0', '--status', 'pending'], proj)).code, 0);
+  assert.equal(JSON.parse(readFileSync(pj, 'utf8')).pages[0].delivery.redirectedTo, undefined, 'another status drops the target');
 });
 
 console.log(failed ? `update-coverage: ${failed} check(s) failed` : 'update-coverage: all checks passed');

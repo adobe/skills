@@ -1,7 +1,7 @@
 # The reskin gates — commands, pass bars, tolerances, failure modes
 
-Three gate families per page, plus (d) for a Figma donor and (e) for a
-deployed page, run in Phase 5 after the programmatic render. All scripts
+Three gate families per page, plus (d) for a Figma donor, (e) for a
+deployed page and (f) source parity when the page has a source URL, run in Phase 5 after the programmatic render. All scripts
 are run as project-local copies
 (`stardust/scripts/reskin/`, § Project copies) — never from the
 plugin tree (ESM playwright resolution). `--rendered` accepts a URL or
@@ -9,7 +9,7 @@ a file path (auto-converted to `file://`).
 
 Run order: content gate first (a design-adopted page with dropped
 content is worthless), then design adoption, then sanity, then (d),
-then (e) once the page is deployed. Two fix iterations per gate family
+then (f), then (e) once the page is deployed. Five fix iterations per gate family
 (§ below); (e) has its own budget (`deployed-leg.md` § The fix budget).
 
 ## Install
@@ -44,7 +44,7 @@ siblings of `../reskin/`.
   `stream-render --register` and the canon bridge write through `state.mjs`).
 - `skills/diff/scripts/` → `diff/`, all of it (`figma-gate` and `deployed-gate` measure through `measure-live.mjs`).
 - `skills/replica/scripts/` → `replica/`: `pixel-compare.mjs`, `run-capped.mjs`, `run-bg.mjs`, `stitch-shot.mjs`,
-  `crop-compare.mjs`, `chrome-parity.mjs`, `cap-probe.mjs` (`pixel-compare` and `run-bg` import `run-capped`;
+  `crop-compare.mjs`, `chrome-parity.mjs`, `cap-probe.mjs`, `source-spec.mjs` (`pixel-compare` and `run-bg` import `run-capped`;
   `stitch-shot`, `chrome-parity` and `cap-probe` need `stardust/browser.mjs`).
 - `skills/deploy/scripts/` → `deploy/`: `eds-path.mjs`, `qa-gate.mjs` (finds `replica/cap-probe.mjs`),
   `ai-readability.mjs`: what `deployed-gate.mjs` resolves.
@@ -83,7 +83,10 @@ on both sides). "Visible" for images is the **single shared
 predicate** exported by `source-normalize.mjs` (`IMG_VISIBLE`) and
 executed identically by `capture-content.mjs` and this gate: hidden
 by style → out; rendered above 1×1px → in (tracking pixels are not
-content); `loading="lazy"` and still zero-size → in. One definition,
+content); `loading="lazy"` and still zero-size → in. The source side also
+counts each photo it paints as a CSS background (`CONTENT_IMAGES`;
+content-model.md § images); the rendered side counts `<img>` only,
+so a hero the render draws as block CSS fails. One definition,
 two callers — capture and gate cannot drift on image counts.
 (3) **image crop** (§ Image crop below): every rendered image shows
 the area of it the source shows: at most `--crop-tolerance` (default
@@ -92,7 +95,8 @@ off-centre anchor the source sets is kept.
 **Measured with behaviour kept** (`measurePrep` in
 `source-normalize.mjs`, both gates, page restored after): closed
 `<details>`, closed dialogs and `aria-controls` panels are opened on
-both sides; on the rendered side a `/fragments/` or `/modals/` link is
+both sides, as are the panels of tabs with no tab markup (`PLAIN_TABS`:
+a strip of `#id` links to parallel panels, at most one shown); on the rendered side a `/fragments/` or `/modals/` link is
 resolved as EDS `fragment.js` does, and EDS sections outside `main`
 (a sticky tray) join the scope. Revealed content is optional: it
 counts only where the other side has the same words or images there,
@@ -313,7 +317,8 @@ real button still fails.
 One default-spec blind spot: when the source's only heading is visually
 hidden (an sr-only landmark), the display-weight assertion (the first
 `h1`–`h3` in `main`; the heading colour takes the first heading of any
-level, since form pages often carry no h1/h2) holds a token on an
+level outside a block or card, since form pages often carry no h1/h2, and
+fails when every heading sits in one) holds a token on an
 **invisible** element and says nothing about the page's display face.
 Add a `--spec` entry asserting the display tokens on the element that
 renders as the display headline (the hero h2, typically).
@@ -361,9 +366,11 @@ exit 0. It reads the whole page, header and footer included: no text,
 link or image the source doesn't have; the page's language is the
 source's; tables stay tables; footnote markers stay inline and raised;
 a source sentence stays in one block; items that open and close stay
-so; headings
+so; each source tab's label, clicked, shows its own panel; headings
 are not hyphenated or broken; no empty grid cells; no clipped or broken
-media. `text over image` lines are advisory: confirm the image holds no
+media. A link to either path of a redirect pair matches a source link
+to the other (`stardust/redirects.tsv` and the capture records' `url` →
+`finalUrl`, plus any `--redirects <tsv>`). `text over image` lines are advisory: confirm the image holds no
 baked-in text. A failure left after the fix iterations is a residual,
 `--gate sanity.page`, which only the owner accepts. Exit 3 (bot
 challenge) and 124 (timeout) are no verdict, never a pass.
@@ -395,7 +402,9 @@ before `all`. It writes each Type entry's style from its Figma text node to
 render, and deploy lifts each section's rules into that block's CSS. Never
 hand-tune a Figma type value in page CSS. A B3 type FAIL after `type-css` is
 an inline or `!important` rule outranking it, or an entry whose selector
-misses the element: fix that, then re-run `type-css`.
+misses the element: fix that, then re-run `type-css`. A body-copy entry
+excludes the source-sized quotes the renderer marks `emphasis-large`
+(`p.lead:not(.emphasis-large)`), or its rule shrinks them to body size.
 
 **The checks file.** `stardust/reskin/figma-checks/<slug>.json` is the
 agent's reading of the frames, taken from `figma-gate.mjs boxes
@@ -431,6 +440,23 @@ phone width such as 360), and some root is checked wider than 480. Only
 lowers it: `node` on a frame drops that subtree (a documentation panel), on a
 TEXT node waives its style, on an image node its size; the widths waive the
 mobile or the desktop root.
+Two layout floors hold the shape too, outside a `skip`. A root that is FIXED
+in height in Figma (its `layoutSizingVertical`, else the sizing of the
+auto-layout axis that runs vertically) needs a `height` entry on the root at
+the base width: B1 holds it to `max(Figma height, the content's natural
+height)`, measured with `height: auto`, so a hero padded out past its 480px or
+clipped below it fails, and that entry's `tolerancePx` stays at 8 or under.
+Every HORIZONTAL auto-layout row with 2 or more items that hold text (an icon
+beside its label is one item) needs, at that root's width, a `gapX` entry
+whose two nodes sit in two different items: a page that stacks a desktop row
+(link-list columns, nav items) fails. A waiver or `absent` on the row or an
+ancestor drops it. Only the items not waived or `absent` count: a source with
+fewer items than the Figma row (one card on a 3-card row) keeps its module,
+lists each item it does not fill as `absent`, and has its filled items
+checked against the Figma items; one item left needs no `gapX`. Two or more
+filled items share the Figma row out between them: B1 holds each item's
+`width`, and an image's inside it, to its share (2 tiles on a 3-card row are
+each half the row, not one card wide), so never snap them to the card width.
 `absent: [{ node, why }]` names a module part the slot's content does not
 fill (a subhead the source lacks): it is not rendered, no content is written
 for it, and its subtree leaves the floor without spending the waiver budget.
@@ -440,6 +466,14 @@ The register names each absent part in its section's row.
 A miss is exit 2, every one listed, in `floor-problems.txt` too (the error's
 last line, for `run-bg wait`). A `boxes` TEXT line prints the colour and
 letter spacing a style is keyed by.
+
+**Capacity.** A root with exactly one title (a text of weight 600 or more,
+or larger than the root's smallest text) holds one module instance. A slot
+whose content model has two or more headings at one level, mapped to such a
+root, is a floor problem: split it into atomic slots
+(`mapping-brief.md` § Slot splitting) or map it to a module that repeats.
+Absent and waived texts are not counted; a split sub-slot with no model
+entry passes.
 
 **Chrome.** A `chrome` row of `mapping.md` that names an included module
 (the page's header or footer drawn from the kit's Header / Footer component)
@@ -455,12 +489,8 @@ section's, and its `skip` spends the waiver budget. A part the page lacks, a
 module that is not included or two rows mapping one part are section drift.
 A chrome row naming no module (`—`) needs nothing, as before.
 
-**Waiver budget.** Per checks file, waivers and skips may excuse at most 25%
-of the floor's items (each root's text styles and the base root's image
-sizes, plus a waived mobile or
-desktop root's and a skipped section's), and never every mobile root the
-floor requires. Over it is a floor problem (exit 2). `--waiver-budget <pct>`
-raises the share; `summary.json` and the fragment record it.
+Waivers and skips may not excuse any floor item. Measure the required
+item or fix the mapping. `summary.json` records the coverage counts.
 
 | Step | Class | Asserts | Tolerance |
 |---|---|---|---|
@@ -481,20 +511,20 @@ raises the share; `summary.json` and the fragment record it.
   case ignored). Reskin keeps the *source's* bytes, so a section
   whose copy differs is n/a; geometry and ramp carry it. A `fixture`
   pixel mode screenshots a hand-made stand-in with the frame's copy.
-- **Fonts are recorded, not failed — and never passed unserved.** B2
+- **An unserved font fails the ramp.** B2
   names each font a section uses that the page does not render; B3
   compares the first family of the computed `font-family` and, when it
   matches Figma's, whether the page serves it (a loaded `@font-face` of
   that family covering the element's weight and style, an installed
   family, or a generic one). A declared family rendered from a fallback is
-  `UNSERVED` (`declared Inter, served fallback`): no PASS, no FAIL, left
-  out of `ramp PASS n/n` and counted as `(j unserved)`. First serve
-  it: when the family's licence is open (OFL or Apache, from the
-  Google Fonts metadata or the donor's licence file), self-host it and
-  re-run the gate. Otherwise log a `font.unserved` residual
-  (`accepted` when a licensed face's files aren't supplied,
-  `needs-owner` when it is meant to be served or the licence is
-  unknown).
+  `UNSERVED`. Serve the licensed face when available. If no licensed file can be
+  served, substitute without asking: choose the closest redistributable face against
+  the pinned Figma frames: compare letterforms, weights, and heading wraps on
+  desktop and mobile at the donor's size and tracking. Self-host it under its
+  real family name; record the original → substitute in `familyEquivalence`
+  with the license and comparison evidence in `why`. Re-curate and re-run the
+  local and preview gates. Hold the page if no suitable face can be served;
+  never pass a generic fallback in place of the donor.
 - **Conflicts.** `conflict` is a Figma text colour below WCAG contrast (4.5, 3
   for large text) in a root the section's checks name, its alpha composited over
   the solid ground behind it; gradient and image grounds are skipped. A
@@ -534,11 +564,11 @@ fetches `.plain.html` without a browser.
 
 | Step | Class | Asserts | Bar |
 |---|---|---|---|
-| `content` A1 | blocks; advisory while the delta file says `"blocking": false` (dom-equality and slot-coverage only) | `dom-equality` and `slot-coverage` on the preview, through `--deltas`; `page-sanity --checks tables,footnotes,split,accordion` at 1440 | all three exit 0; unused deltas warn |
-| `tokens` A2 | blocks | `donor-probe`: palette and type on `body`, `main h1`, `main h2`, the primary button on `main a.button.primary`, `layout.sectionPaddingY` on every non-empty `main > .section` (top and bottom; with the page's Figma checks file a kit pads per module, so those rows are a SKIP and the `figma` step's geometry holds each section to its module), every `:root` token verbatim, with the optional `--card-bg`, `--card-radius`, `--card-padding`, `--card-title-color`, `--button-height`, `--section-padding-mobile`, `--gutter-mobile` when the sheet carries `cards.primary.*`, `buttons.primary.height`, `layout.mobile.*` (the probe runs at 1440 only: the mobile ones are asserted as `:root` values) | exact, first font family only (a font declared but not served is an `ADVISORY tokens font.unserved` line, left out of n, never a FAIL); sections ±16px; container width is `parity`'s cap row |
+| `content` A1 | blocks; advisory while the delta file says `"blocking": false` (dom-equality and slot-coverage only) | `dom-equality` and `slot-coverage` on the preview, through `--deltas`; `page-sanity --checks tables,footnotes,split,beside,accordion,tabs` at 1440; completeness: every heading and link text of `stardust/current/pages/<slug>.html` (hidden ones included; `#` links left out) in the preview's text after it settles and scrolls, inline tags joined without a space; and every `#id` href in the preview's `<main>` (but `#`, `#top`) resolves to an element there, as DA drops authored ids (stream-render points them at the heading id EDS makes from its text) | the first three exit 0, unused deltas warn; completeness: 0 missing, each miss named; a `stardust/reskin/completeness-waivers.json` entry `{text, reason, slug?}` with a reason excuses one; 0 dead `#` hrefs, never waived; n/a without the saved page |
+| `tokens` A2 | blocks | `donor-probe`: body, heading and button tokens (the h2 row is a SKIP when the page's content model has no h2; the heading colour is the first page-level h2, one in a block or a card setting its own colour left out, a FAIL when there is none), section padding (Figma measures it per module instead), and every `:root` token | exact; unserved first font family fails on Figma pages; sections ±16px; container width is `parity`'s cap row |
 | `parity` A3 | blocks | at 1440 and 360 the preview against the reskin page (replica's instruments); at 1440 also `chrome-parity` and `cap-probe` | pixels ≤ 10% and Δh ≤ 5% of the reskin page's height; per section (`section[data-slot]` paired in order with non-empty `main > .section`) the worst Δh ≤ 10% of its height, n/a when the counts differ; a header or footer the reskin page lacks left out of the preview's capture; on a `--sandbox` preview a header or footer `mapping.md` maps no chrome row to is the boilerplate's own: hidden on both sides, its crop n/a and recorded (`parity.json` `ignored`); header and footer crops ≤ 2%; caps ±20px, a missing cap fails; `chrome-parity` advisory |
-| `sanity` A4 | **hard**: no delta file or residual waives it | at 1440 and 360 overflow, decoration, images, page errors; at 1440 `clip-probe` and `content-presence` | overflow ≤ 4px; every `data-section-status` and `data-block-status` `loaded`; broken images 0; page errors 0; `clip-probe` 0; HIDDEN + MISSING 0; a page answering HTTP 400 or more is no verdict (exit 124), never a pass |
-| `inherited` A5 | blocks | `.plain.html`, `ai-readability`, `qa-gate` (with `eds-schema/<slug>.json` and parity's `sizing.json`) | `.plain.html` 200, one `<h1>`, no `about:error`, no `/img/` src, a top-level `<div>`; `ai-readability` ≥ 98; `qa-gate` exit 0 on the inputs there are, a missing one (`eds-schema/<slug>.json`, `sizing.json`) being a FAIL row `incomplete: no …`, never `n/a`. `localize-links --check`, `davids-model-lint` and `block-roundtrip --ew` ran in `deploy`'s loop: "by deploy", not in the verdict |
+| `sanity` A4 | **hard**: no delta file or residual waives it | at 1440 and 360 overflow, decoration, images, page errors; at 1440 `clip-probe`, `content-presence` and, with `palette.tableStripeBg`, table stripes | overflow ≤ 4px; every `data-section-status` and `data-block-status` `loaded`; broken images 0; page errors 0; `clip-probe` 0; HIDDEN + MISSING 0 (`--folded`: an item in a closed accordion or tab panel, or a video address the preview carries as a `src`, `href` or `data`, is present; a link absent from the DOM still fails); table stripes 0 rows off (even body rows have the stripe, odd rows not); a page answering HTTP 400 or more is no verdict (exit 124), never a pass |
+| `inherited` A5 | blocks | `.plain.html`, `ai-readability`, `qa-gate` (with `eds-schema/<slug>.json` and parity's `sizing.json`) | `.plain.html` 200, the source's `<h1>` count (the `<h1>` tags in `stardust/current/pages/<slug>.html`, one in `<header>` or visually hidden included; 1 without it), no `about:error`, no `/img/` src, a top-level `<div>`; `ai-readability` ≥ 98; `qa-gate --h1 <the source's count>` exit 0 on the inputs there are (per `data-slot` no fewer photos than the reskin page, an `<img>` or a CSS background photo; where it sets units side by side the same units per row and each row's height within 10%; repeat units counted only for groups of items — cards, list items, members with a heading, image or link — never a run of bare prose paragraphs; a block in a closed tab panel is not held to the non-empty check; with `figma-preview/join.json` there and written for this preview's URL, `--join` holds each repeat group to the block in its joined section, not the block at its order; `all` runs the figma leg before `inherited`, so the join is this deploy's), a missing one (`eds-schema/<slug>.json`, `sizing.json`) being a FAIL row `incomplete: no …`, never `n/a`; `block css` (reskin's own `deployed/block-css.mjs` over the project's `blocks/`, header and footer left out): 0 problems — no literal `font-weight` (a `var(--type-<role>-font-weight)` token passes) and every selector inside its block (`.<name>`, `.<name>-wrapper` or `.<name>-container`), each problem named `blocks/<n>/<n>.css:<line>`. `localize-links --check`, `davids-model-lint` and `block-roundtrip --ew` ran in `deploy`'s loop: "by deploy", not in the verdict |
 | figma B | as (d) | `figma-gate all --target preview`, when `figma-checks/<slug>.json` exists | as (d) |
 
 - **Protected preview.** Out of scope: the preview must be reachable without
@@ -564,21 +594,90 @@ fetches `.plain.html` without a browser.
   hold the EDS block its module maps to (deploy Step 2,
   [`../../deploy/SKILL.md` § 2](../../deploy/SKILL.md#2-decide-names--reuse--lock-before-writing-any-code),
   applied by `scripts/figma/eds-map.mjs`; a default-content module holds
-  none) gets an advisory `naming` line, never a FAIL. An entry is measured by its
+  none; a `hero` module may be the first section's default content with a
+  picture, which the stock `buildHeroBlock` turns into the hero) is a FAIL,
+  a `block naming:` problem: fix the authored block, or name the right one
+  in `curation-rules.json` `modules[].eds`. An entry is measured by its
   `previewSelector`, else one derived from its text on the reskin page
   (`preview-selectors.json`, a `warn:` line per miss), else its
   `selector`; no match is "unmeasurable", a FAIL. Evidence goes to `gates/<slug>/figma-preview/`, so a local run's
   `figma/` survives it.
 - **No verdict, exit 3.** As (d); the budget is in `deployed-leg.md`.
 
-## Two fix iterations per gate family, then residuals
+## (f) Source parity
 
-The budget is **two fix iterations per gate family**: two for the
-content gate (dom-equality + slot-coverage, and page-sanity on a preview), two for
-design-adoption/sanity (donor-probe + overflow), and for a Figma donor
-two for (d) (B0, B1, B3 failures). On a failure: diagnose, fix, and
+`parity-gate.mjs` holds the render to its **source page**: layout,
+readability and the header/footer items. Fonts, colours and spacing are
+the donor's and never judged. It captures the source once per width
+(replica `source-spec.mjs`, cached at `reskin/spec/<slug>-<w>.json`, captured
+again when `--source`, `--main` or `--locale` change) and compares the
+render locally, then runs `chrome-parity.mjs` on header and footer.
+
+```bash
+node stardust/scripts/reskin/parity-gate.mjs <slug> --source <url> \
+  --rendered stardust/reskin/pages/<slug>.html [--main '#main'] [--widths 1440,360]
+```
+
+`--main` is the **source** content root (the content model's `scope`
+root when the source has no `<main>`); the render is always measured at
+its own `<main>`. Writes `gates/<slug>/parity-gate.md`, which
+`reskin-ledger.mjs record` reads as `reskin-parity`. It blocks.
+
+**Every page.** Capture first, so the renderer can read the source's
+layout hints (`stream-render.mjs --spec-dir stardust/reskin/spec`), then
+render, then gate every page:
+
+```bash
+node stardust/scripts/reskin/parity-all.mjs --capture-only [--main '#main']
+# render every page, then
+node stardust/scripts/reskin/parity-all.mjs [--main '#main'] [--concurrency 3]
+```
+
+`parity-gate --capture-only` captures the source spec and stops: no
+render, no report. `parity-all` takes each page's source from its content
+model's `_provenance.url` (none is NOT-RUN), runs `parity-gate` per page
+and writes `gates/parity-summary.md` (`| page | verdict | blocking | first
+finding |`). Exit 0 only when every page passes; 2 on any FAIL or NOT-RUN.
+
+| check | blocks when | fix |
+|---|---|---|
+| `missing-section` / `extra-section` / `order` | a source band is not rendered, added, or out of order | content-model scope, mapping order |
+| `columns` | ≥ 900px: fewer across than the source; < 900px: more (n/a for a source accordion); blocks ≥ 16px apart are columns | map `tiles`, `grid-2`, `cards` or `split`; stack at 360 |
+| `height`, `page-height`, `header-height` | band content height (padding out) outside 0.5–2× and whole band outside 0.8–1.25×, page outside 0.6–1.6×, header > 1.5× | stacked vs side-by-side, image size; the first band with a height finding |
+| `missing-image`, `image-size`, `image-icon`, `image-side` | an image is dropped (a background with no URL is none), resized past 0.25–4× area, shrunk to an icon, or moved sides | media vs icon, split side |
+| `button-line` | source buttons in 2+ columns share a bottom edge (±6px); the render's don't | the band's card hint `ctaFloor`: each card a flex column, actions at `margin-top: auto` |
+| `emphasis` | source text ≥ 1.6× body renders < 1.3× | display heading or `emphasis-large` |
+| `tone` | a band flips dark ↔ light | drop the mapping `tone` (the capture's applies) or set it |
+| `text-on-image` | text over an image below WCAG contrast | scrim, panel or move the text |
+| `behaviour` | a source carousel or dialog the render does not keep (its slot lacks `data-behaviour`) | map behaviour `carousel` / `dialog` |
+| `chrome-missing`, `chrome-position` | a source header/footer item is lost; a fixed/sticky header is not (other position changes are advisory) | map the item; keep the positioning |
+
+`chrome-extra` (render text the source lacks) is **advisory**: listed,
+never blocking. Icon-only links and collapsed mobile lists read as extra
+without being wrong; drop a donor placeholder you find there anyway.
+
+- **n/a.** An empty band (spacer, anchor: no text, no node, no background image) is skipped on
+  either side; an image rendered from another rendition of the same asset
+  is not missing, nor is an unnamed background image when the band renders
+  an image at least a quarter of its area. A band shorter than 100px is not judged for height. A band
+  the content model marks as carousel, tabs or accordion is listed as
+  height `n/a`, and its height change is taken out of `page-height`.
+- **Fail closed.** A source root or render root not found, a failed
+  compare, or an unreadable chrome record is NOT-RUN (exit 1), and the
+  ledger holds the page. A run that stops early leaves NOT-RUN, never an
+  earlier PASS. Exit 3 is a bot wall: re-run with `--headed`.
+- **Exits.** 0 PASS, 2 FAIL (fix the first row first), 1 NOT-RUN, 3 blocked.
+
+## Five fix iterations per gate family, then residuals
+
+The budget is **five fix iterations per gate family**: five for the
+content gate (dom-equality + slot-coverage, and page-sanity on a preview), five for
+design-adoption/sanity (donor-probe + overflow), five for (f) source parity,
+and for a Figma donor five for (d) (B0, B1, B3 failures). On a failure: diagnose, fix, and
 **re-run every gate family** after each fix (a fix for one gate can break another).
-When a family's two iterations are spent and it still fails, stop iterating
+A gate is never relaxed to pass; the fix goes in the output. When a family's
+five iterations are spent, or an iteration left its failures unchanged (the
+same fix will not land a second time), and it still fails, stop iterating
 that family and log. On the preview each round costs a push and a Code
 Sync, so (e) re-runs a matrix instead (`deployed-leg.md`).
 
@@ -619,11 +718,8 @@ no module fits, never for a check that still misses. No gate is lowered:
 each step renders the new mapping and re-runs every gate. A step is not a
 fix iteration.
 
-- A section whose module fits its content (`mapping-brief.md` § Content
-  fit) but still fails (d) `figma.geometry` or `figma.ramp` after its two
-  fix iterations **keeps its module**: record a fallback residual (below)
-  naming each slot and what still misses. Its layout may differ from the
-  source's to fit the content.
+- A fitting module that still fails `figma.geometry` or `figma.ramp`
+  after repair stays on preview. No residual turns a Figma failure into a pass.
 - A section failing `figma.join`, or whose content fits no part of its
   module (every text part `absent`), is remapped:
 
@@ -649,17 +745,13 @@ A header or footer failing (d) takes the kit's other Header / Footer
 module if there is one, then a `chrome` row naming no module (`—`): the
 source's own header or footer, restyled with donor tokens.
 
-A section failing (a) after its two fix iterations takes step 2 directly:
+A section failing (a) after its fix iterations takes step 2 directly:
 the source's block, its text carried verbatim.
 
 What no section remap fixes takes a recorded fallback,
 `reskin-ledger.mjs residual <slug> --gate <g> --cause "…" --verdict fallback --note "<what was used>"`
 (hands-off only; the script refuses any other gate):
 
-- **`figma.geometry`**: the fitting module is kept; the note names each
-  slot and the entries that still miss after two fix iterations.
-- **`figma.ramp`** on a `:root` token or a font: that one token takes
-  the source page's computed value; the note names the token and both values.
 - **`exact`**: the section carries the source's text verbatim, never
   donor or filler copy.
 - **`step10`**: re-run `step10` once after a fix; if it still fails or

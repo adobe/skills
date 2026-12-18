@@ -8,10 +8,8 @@
 //                  top, no fixed bar repeated in each viewport slice, no footer at the bottom), so both rows compare
 //                  `main` to `main`; their detail says "preview header/footer excluded: reskin page renders none".
 //                  A part the reskin page does render stays in both captures
-//   section-height the reskin page's `main section[data-slot]` paired in document order with the preview's non-empty
-//                  `main > .section`: the worst |Δh| as % of the reskin section's height ≤ 10%, naming its slot;
-//                  "n/a: section counts differ (reskin N, preview M)" when the counts differ. Measured in the same
-//                  browser pass as the header and footer heights
+//   section-height Figma pairs sections by their authored slot IDs. Site donors without slot IDs compare in order.
+//                  The worst |Δh| is ≤ 10% of the reskin section's height, naming its slot.
 //   header crop    crop-compare of the header band ≤ 2%, from the top of both captures
 //   footer crop    crop-compare of the footer band ≤ 2%, from the bottom of both captures
 //                  the band is the reskin page's measured header / footer height, measured in a browser at that
@@ -188,10 +186,27 @@ export function sandboxChrome({ preview, mapping }) {
   return ['header', 'footer'].filter((part) => !mapped.has(part));
 }
 
-// section-height at one width: the sections paired in document order, the worst |Δh| against the reskin section's height.
-export function sectionRow(width, chrome) {
+export function sectionRow(width, chrome, { requireSlots = false } = {}) {
   const reskin = chrome.reskin.sections ?? [];
-  const preview = chrome.preview.sections ?? [];
+  let preview = chrome.preview.sections ?? [];
+  if (requireSlots || preview.some((p) => p.slot)) {
+    const bad = (side, sections) => {
+      if (!sections.length || sections.some((s) => !s.slot)) return `${side} has sections without a slot ID or no sections`;
+      if (new Set(sections.map((s) => s.slot)).size !== sections.length) return `${side} has duplicate slot IDs`;
+      return null;
+    };
+    const invalid = bad('reskin', reskin) ?? bad('preview', preview);
+    if (invalid) return row('section-height', width, 'FAIL', invalid);
+    const bySlot = new Map(preview.map((s) => [s.slot, s]));
+    const expected = new Set(reskin.map((s) => s.slot));
+    const missing = reskin.filter((s) => !bySlot.has(s.slot));
+    const extra = preview.filter((s) => !expected.has(s.slot));
+    if (missing.length || extra.length) {
+      const details = [missing.length && `missing ${missing.map((s) => s.slot).join(', ')}`, extra.length && `unexpected ${extra.map((s) => s.slot).join(', ')}`];
+      return row('section-height', width, 'FAIL', `preview slot IDs: ${details.filter(Boolean).join('; ')}`);
+    }
+    preview = reskin.map((s) => bySlot.get(s.slot));
+  }
   if (reskin.length !== preview.length) return naRow('section-height', width, `section counts differ (reskin ${reskin.length}, preview ${preview.length})`);
   if (!reskin.length) return naRow('section-height', width, 'no sections to pair');
   const pct = (r, p) => (r.height ? (Math.abs(p.height - r.height) / r.height) * 100 : (p.height ? Infinity : 0));
@@ -205,7 +220,7 @@ export function sectionRow(width, chrome) {
 
 // The rows of one width: pixel, height (the two stitched captures), section-height (the measured sections), header crop,
 // footer crop.
-async function captureRows({ width, urls, out, chrome, tools, env, ignored = [] }) {
+async function captureRows({ width, urls, out, chrome, tools, env, ignored = [], requireSlots }) {
   const png = { reskin: join(out, `reskin-${width}.png`), preview: join(out, `preview-${width}.png`) };
   const excluded = previewExclusion(chrome, ignored);
   let broken = null;
@@ -237,7 +252,7 @@ async function captureRows({ width, urls, out, chrome, tools, env, ignored = [] 
     const over = Math.abs(delta) * 100 > BARS.height * reskinH;
     rows.push(row('height', width, over ? 'FAIL' : 'PASS', `Δh ${delta > 0 ? '+' : ''}${delta}px (${((Math.abs(delta) / reskinH) * 100).toFixed(1)}% of ${reskinH}px)`, { detail: excluded.detail }));
   }
-  rows.push(sectionRow(width, chrome));
+  rows.push(sectionRow(width, chrome, { requireSlots }));
 
   for (const part of ['header', 'footer']) {
     const check = `${part} crop`;
@@ -314,7 +329,8 @@ export async function runParity({ dir, slug, preview, reskinPage = join(dir, 're
   const server = await serveReskinPage(reskinPage, { root: dirname(resolve(dir)) });
   try {
     const urls = { reskin: server.url, preview: preview.url };
-    const run = { urls, out, tools: instruments, env: childEnv(env), ignored };
+    const requireSlots = existsSync(join(dir, 'reskin', 'figma-checks', `${slug}.json`));
+    const run = { urls, out, tools: instruments, env: childEnv(env), ignored, requireSlots };
     const chrome = await measureChrome({ widths, urls });
     const rows = [];
     for (const width of widths) {

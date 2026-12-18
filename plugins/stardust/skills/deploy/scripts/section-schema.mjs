@@ -9,7 +9,9 @@
  * ordered role-classified content inventory (heading / eyebrow / cta+href / body
  * — the SAME classifier content-diff and block-roundtrip use, from
  * skills/deploy/scripts/content-inventory.mjs) plus the repeating-unit groups
- * (count + per-unit composition). Both sides are then written FROM the schema:
+ * (count + per-unit composition; only groups of items — qa-gate's isItemGroup:
+ * cards, list items, members with a heading, image or link — a run of
+ * bare prose paragraphs is no repeat unit). Both sides are then written FROM the schema:
  *   - ENCODE: one row per repeat unit, fields in schema order; every schema item
  *     appears in the authored content (an item with no row is a drop you chose).
  *   - DECODE: the block classifies exactly the roles the schema lists; the
@@ -25,6 +27,10 @@
  * `--ew` gate (block-roundtrip / ew-editability-probe) must find the same number
  * of surviving instrumented elements — fewer means authored elements were rebuilt,
  * merged or synthesized (EW1), and the block is not editable in the workspace.
+ *
+ * `photos` and `rows` (qa-gate's measureSection) are what qa-gate holds the preview's section with the same
+ * data-slot to: no fewer photos (an <img> or a painted background photo), and the same units per row at a card
+ * height within 10%.
  *
  * Usage:
  *   node skills/deploy/scripts/section-schema.mjs <prototypeURL> [options]
@@ -45,6 +51,7 @@ import fs from 'fs';
 import path from 'path';
 import { resolveProfile } from './diff-profiles.mjs';
 import { inventory, editableInventory } from './content-inventory.mjs';
+import { isItemGroup, measureSection } from './qa-gate.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -119,11 +126,12 @@ function mapSections() {
           count: members.length,
           unit: units[0],
           uniform: units.every((u) => sig(u) === sig(units[0])),
+          members: units,
         });
         reported.push(...members);
       }
     }
-    out.push({ idx, section: name, repeats: groups });
+    out.push({ idx, section: name, slot: sec.getAttribute('data-slot'), repeats: groups });
   });
   return out;
 }
@@ -155,12 +163,16 @@ async function main() {
     for (const m of mapped) {
       const inv = await page.evaluate(inventory, [`[data-ss-idx="${m.idx}"]`, prof.eyebrow]);
       const editable = await page.evaluate(editableInventory, [`[data-ss-idx="${m.idx}"]`]);
+      const measured = await page.evaluate(measureSection, `[data-ss-idx="${m.idx}"]`);
       sections.push({
         section: m.section,
+        ...(m.slot ? { slot: m.slot } : {}),
         items: inv.items.map(({ role, order, text, href }) => (href !== undefined ? { role, order, text, href } : { role, order, text })),
         imgCount: inv.imgCount,
+        photos: measured.photos,
+        rows: measured.rows,
         editableTexts: editable.count,
-        repeats: m.repeats,
+        repeats: m.repeats.filter(isItemGroup).map(({ members, ...g }) => g),
       });
     }
   } finally {

@@ -58,7 +58,7 @@ export function shadowCss(effects) {
 }
 
 export function lineHeightCss(style, unitless = false) {
-  if (!style || style.lineHeightUnit === 'INTRINSIC_%' || typeof style.lineHeightPx !== 'number') return 'normal';
+  if (!Number.isFinite(style?.lineHeightPx)) return 'normal';
   return unitless ? num(style.lineHeightPx / style.fontSize, 3) : px(style.lineHeightPx);
 }
 

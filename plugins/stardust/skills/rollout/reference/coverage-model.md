@@ -163,7 +163,9 @@ adds no block and is always `convert: []`.
 
 `verify.mjs` flips delivered pages to `verified` or `failed` based on: reachable
 (HTTP 200 / file present), no `about:error` in the body, and every internal
-`href="/…"` resolving to a known delivered path. Offline `--root <dir>` mode maps
+`href="/…"` resolving to a known delivered path. A page renders one `<h1>`;
+`--h1-counts <json>` (slug → count, written by `reskin`) holds a listed page to its
+source's count instead. Offline `--root <dir>` mode maps
 each delivered path back to a file for testing against a local export.
 
 ## Optimize gate (findings lifecycle)

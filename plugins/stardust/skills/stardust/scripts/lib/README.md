@@ -20,6 +20,7 @@ pipeline's bytes, so a change here is visible before it ships.
 | `design-files.mjs` | the optional Stitch linter (`loadLinter`: `@google/design.md` 0.4.0 when the project has it, else the lint is skipped with a note), `loadYaml` (with a built-in front-matter reader as the last fallback), `splitFrontMatter`, `toYaml`; used by `design-validate.mjs` and `design-tokens.mjs` |
 | `same-page.mjs` | when two URLs are one page (`reference-url.mjs`, gotoLive `expectUrl`); when a URL is a site's page (`sitePage`, `pathIsUrl`: crawl, spec-inventory) |
 | `da-token.mjs` | where a DA/admin script finds its IMS token (`daTokenSource` — the order is stated in its header), `readDaToken`, `jwtExpiry`; used by deploy's `da-media-upload`/`deploy-batch`, rollout's `da-library`, dynamics' `sync-sheets` |
+| `publish.mjs` | `reskinPublishable(ledger, state, slug, {codeStamp, previewPending})`: under `flow: reskin` a page publishes only when its own sibling gate (`migratedStatus`) and its type's archetype (`status`) are `gated`; under a Figma donor also its own preview evidence (`migratedPreview` PASS for the current `codeStamp`; `previewPending` defers that to `reskin-publish`, which measures it on upload); used by reskin's `reskin-preflight --publish` and `reskin-publish` |
 
 Centralise first, converge later: a variant keeps its consumer's current output until a deliberate commit removes its
 `KNOWN_DIVERGENCE` rows from the characterization test and says why.

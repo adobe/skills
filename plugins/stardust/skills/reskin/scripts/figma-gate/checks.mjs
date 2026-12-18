@@ -4,7 +4,9 @@
 // carry previewSelector, the selector of the deployed DOM (selectorFor picks it on a preview). The coverage floor
 // is computed from Figma, not from the file: every text style of a root needs a type entry at that width, every image
 // size of the base root (an IMAGE-filled box at least 32px a side) a width entry on an image node of that size, a module
-// that documents a mobile variant needs a mobile root, and only a waiver (node or width "mobile", with a why)
+// that documents a mobile variant needs a mobile root, a root FIXED in height in Figma a height entry at the base width
+// (marked fixedHeight, tolerance at most FIXED_HEIGHT_TOL), every HORIZONTAL row of 2+ text-holding items a gapX entry
+// between two of them at that root's width, and only a waiver (node or width "mobile", with a why)
 // or a skip lowers it; validateChecks returns the per-section coverage that floor left. The waiver budget holds per
 // file: waivers and skips excuse at most WAIVER_BUDGET_PCT% of the floor's items (text styles per root and image sizes,
 // those of a waived mobile or desktop root and of a skipped section included; waiverBudget raises it), and never every
@@ -14,6 +16,7 @@ import { findBox, hexOf, round1 } from './boxes.mjs';
 
 export const MEASURES = ['width', 'left', 'right', 'top', 'height', 'gapX', 'gapY', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'];
 const CONTENT_DEPENDENT = new Set(['top', 'height']);
+const FIXED_HEIGHT_TOL = 8;
 const PADDING = { paddingTop: 0, paddingRight: 1, paddingBottom: 2, paddingLeft: 3 };
 const PIXEL_MODES = ['auto', 'fixture', 'off'];
 const PX = /^-?\d+(\.\d+)?px$/;
@@ -296,6 +299,37 @@ function floorOf({ slot, roots, rootBox, type, waivedIds, absentIds = [], enforc
   return { covered, total, excused };
 }
 
+// The rows a root lays out: HORIZONTAL auto-layout frames with 2+ children that hold text (an icon beside a label is
+// one item), outside the skipped subtrees → [{ row, items }].
+const holdsText = (box) => box.type === 'TEXT' || box.children.some(holdsText);
+export function rowsOf(rootBox, skip = []) {
+  const rows = [];
+  const walk = (box) => {
+    if (skip.includes(box.id)) return;
+    const items = box.layout?.mode === 'HORIZONTAL' ? box.children.filter((c) => !skip.includes(c.id) && holdsText(c)) : [];
+    if (items.length >= 2) rows.push({ row: box, items });
+    box.children.forEach(walk);
+  };
+  if (rootBox) walk(rootBox);
+  return rows;
+}
+
+// Capacity: a root with exactly one title (a TEXT node bolder than 500 or larger than the root's smallest text) holds one
+// item; a slot whose largest group of same-level headings has 2+ over-fills it → { level, headings } or null. A root with
+// 2+ titles repeats (rows, a grid) and is not judged; a split sub-slot has no model entry and is not judged either.
+export function capacityOf(headings, root, skip = []) {
+  if (!Array.isArray(headings) || !root) return null;
+  const texts = [];
+  const walk = (b) => { if (skip.includes(b.id)) return; if (b.text) texts.push(b.text); b.children.forEach(walk); };
+  walk(root);
+  const smallest = Math.min(...texts.map((t) => t.fontSize ?? Infinity));
+  if (texts.filter((t) => (t.fontWeight ?? 400) >= 600 || (t.fontSize ?? 0) > smallest).length !== 1) return null;
+  const byLevel = new Map();
+  for (const h of headings) if (h?.level) byLevel.set(h.level, [...(byLevel.get(h.level) ?? []), h.text]);
+  const [level, list] = [...byLevel].sort((a, b) => b[1].length - a[1].length)[0] ?? [];
+  return list?.length > 1 ? { level, headings: list } : null;
+}
+
 // The image floor of one section, at its base width: each image size of the root (less the waived) needs a width
 // entry at that width on an image node of that size, so a page that renders the image smaller fails geometry.
 // → { covered, total, excused } over sizes, as floorOf counts styles.
@@ -349,7 +383,8 @@ function validatePixel(slot, pixel, problems) {
 
 // waiverBudget: the share of the floor (percent, 0–100) waivers may excuse, WAIVER_BUDGET_PCT unless raised. → also budget:
 // { limitPct, required, excused, mobileRequired, mobileExcused }.
-export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAIVER_BUDGET_PCT }) {
+// model (content-model.json, optional) adds the capacity check: a slot's headings against its root's titles.
+export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAIVER_BUDGET_PCT, model = null }) {
   const problems = [];
   const sections = {};
   const coverage = {};
@@ -460,6 +495,20 @@ export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAI
     if (!skipped && geometry.length === 0) problems.push(`${slot} has no geometry checks: add one or "skip": "<why>"`);
     if (!skipped && type.length === 0) problems.push(`${slot} has no type checks: add one or "skip": "<why>"`);
 
+    // A root FIXED in height in Figma holds that height: a height entry on the root is marked fixedHeight (geometry lets
+    // it grow only to its content's natural height, so its tolerance stays small), and the base width needs one.
+    for (const e of geometry) {
+      const node = roots[e.width];
+      const box = node && e.measure === 'height' && e.node === node ? rootBox(node) : null;
+      if (box?.sizeV !== 'FIXED') continue;
+      e.fixedHeight = true;
+      if (typeof e.tolerancePx === 'number' && e.tolerancePx > FIXED_HEIGHT_TOL) problems.push(`${e.id}: ${node} is fixed at ${box.h}px high in Figma: tolerancePx ${e.tolerancePx} is over ${FIXED_HEIGHT_TOL} (the gate already lets it grow to its content's natural height)`);
+    }
+    const baseBox = rootBox(roots[width]);
+    if (!skipped && baseBox?.sizeV === 'FIXED' && !geometry.some((e) => e.fixedHeight && String(e.width) === String(width))) {
+      problems.push(`${slot} @${width}: root ${roots[width]} (${baseBox.name}) is fixed at ${baseBox.h}px high in Figma and has no height entry: add { "measure": "height", "node": "${roots[width]}", "tolerancePx", "why" } on the element that holds the module (the gate lets it grow only to its content's natural height)`);
+    }
+
     const inRoots = (id) => Object.values(roots).some((node) => findBox(rootBox(node), id));
     const waive = readWaivers(slot, section.waive, inRoots, problems);
     const frame = !j.node || j.node === root ? base : rootBox(j.node);
@@ -478,6 +527,18 @@ export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAI
         if (a) problems.push(`${e.id}: ${nodeId} is in absent part ${a.node}: drop the entry or the absent part`);
       }
     }
+    if (!skipped) {
+      for (const [w, node] of Object.entries(roots)) {
+        for (const { row, items } of rowsOf(rootBox(node), [...waivedIds, ...absentIds])) {
+          const itemOf = (id) => items.findIndex((it) => findBox(it, id));
+          const held = geometry.some((e) => e.measure === 'gapX' && String(e.width) === w && Array.isArray(e.nodes) && e.nodes.length === 2
+            && itemOf(e.nodes[0]) >= 0 && itemOf(e.nodes[1]) >= 0 && itemOf(e.nodes[0]) !== itemOf(e.nodes[1]));
+          if (!held) problems.push(`${slot} @${w}: row ${row.id} (${row.name}) sets ${items.length} items side by side in Figma and has no gapX entry between two of them: add { "measure": "gapX", "nodes": [a, b] } on two of ${items.map((it) => it.id).join(', ')} (a page that stacks them fails), or, when the source has fewer items than Figma, list each item it does not fill in absent (one item left: no gap to measure)`);
+        }
+      }
+    }
+    const over = capacityOf(model?.sections?.find((m) => m.slot === slot)?.headings, rootBox(roots[width]), [...waivedIds, ...absentIds]);
+    if (over) problems.push(`${slot}: holds ${over.headings.length} ${over.level} headings (${over.headings.map((h) => `"${h}"`).join(', ')}) but its Figma root ${roots[width]} (${rootBox(roots[width]).name}) has one title: split the slot into atomic slots, one module each (mapping-brief.md § Slot splitting), or map it to a module that repeats`);
     const { excused, ...styles } = floorOf({ slot, roots, rootBox, type, waivedIds, absentIds, enforce: !skipped, problems, baseWidth: String(width), hint });
     budget.required += styles.total;
     budget.excused += skipped ? styles.total : excused;

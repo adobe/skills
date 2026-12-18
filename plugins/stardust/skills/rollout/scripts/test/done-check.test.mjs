@@ -4,7 +4,8 @@
 // live host does not serve, open P1 findings the optimize gate would count, a rollout whose last I-dashboard
 // line is not an `end`, delivered pages without a published DA library, source URL forms the live host 404s); a clean run is complete; the live probe keeps input order and treats non-200 and
 // network errors as not live; a migration project's header must be proven (header_parity: contract, comparison,
-// profile by flow, widths, live host, undecided errors); the CLI exits 0 / 1 / 2 and --offline says the probe was skipped. Offline: the
+// profile by flow, widths, live host, undecided errors); a row redirects.tsv sends to a delivered row is handled; a hands-off reskin
+// run lists what waits for the owner and ends incomplete; the CLI exits 0 / 1 / 2 / 3 and --offline says the probe was skipped. Offline: the
 // probe runs against a stub fetch. --help writes nothing.
 // Run: node plugins/stardust/skills/rollout/scripts/test/done-check.test.mjs
 import assert from 'node:assert/strict';
@@ -13,7 +14,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { doneGaps, deliveredPaths, siteIndexGap, headerGap, openP1, probeLive, probeSourceForms, readGateTables, readWideTables, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
+import { doneGaps, deliveredPaths, siteIndexGap, headerGap, openP1, parseRedirects, probeLive, probeSourceForms, readGateTables, readWideTables, redirectedRows, redirectOf, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
 import { SOURCE_PARITY_PREFIX, libraryGap, publicUrl } from '../lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -284,6 +285,71 @@ check('CLI: gaps exit 1, one line each, then the summary line', () => {
   const r = run(proj, ['--offline']);
   assert.equal(r.status, 1);
   assert.deepEqual(r.stdout.trim().split('\n'), ['pages_unfinished:1', 'rollout_incomplete', '✗ 2 gap(s) (live probe skipped: --offline)']);
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('redirects: a row whose path redirects to a delivered row is handled, not unfinished; to an undelivered target it stays unfinished', () => {
+  const pages = [...CLEAN_PAGES, row('old', '/old', 'pending'), row('moved', '/moved', 'redirected'), row('lost', '/lost', 'pending'), row('next', '/next', 'pending')];
+  const redirects = parseRedirects('# old\tnew\n/old\t/about\n/moved.html\t/\n/lost\t/next\n');
+  assert.deepEqual(redirectOf(pages[2], pages, redirects), { to: '/about', handled: true, why: 'redirected to /about' });
+  assert.deepEqual(redirectOf(pages[4], pages, redirects), { to: '/next', handled: false, why: 'target /next is pending, not delivered' });
+  assert.equal(redirectOf(pages[5], pages, redirects), null);
+  assert.deepEqual(redirectedRows(pages, redirects).map((p) => p.slug), ['old', 'moved']);
+  assert.deepEqual(doneGaps({ pages, ledgerLines: ENDED, redirects }).gaps, ['pages_unfinished:2']);
+  assert.deepEqual(doneGaps({ pages: pages.slice(0, 4), ledgerLines: ENDED, redirects }), { complete: true, gaps: [], liveChecked: false });
+  assert.deepEqual(doneGaps({ pages: pages.slice(0, 4), ledgerLines: ENDED }).gaps, ['pages_unfinished:2'], 'no redirects.tsv: a redirected row is unfinished');
+});
+
+check('CLI: a redirected row is listed as redirected, not counted unfinished', () => {
+  const proj = project({ pages: [...CLEAN_PAGES, row('old', '/old', 'redirected')] });
+  writeFileSync(join(proj, 'stardust', 'redirects.tsv'), '/old\t/about\n');
+  const r = run(proj, ['--offline']);
+  assert.equal(r.status, 0, r.stdout);
+  assert.deepEqual(r.stdout.trim().split('\n'), ['✓ complete (live probe skipped: --offline)', 'redirected: /old → /about']);
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('hands-off: a row waiting for the owner is left, not a gap; incomplete only when nothing else is open; no handsOff, no new keys', () => {
+  const pages = [...CLEAN_PAGES, row('b', '/b', 'pending'), row('c', '/c', 'failed')];
+  const handsOff = { waiting: { b: 'archetype a of type article waits for the owner: figma.geometry FAIL' }, items: [{ slug: 'a', item: 'figma.geometry', reason: 'needs-owner: off by 3px' }, { slug: 'b', item: 'held', reason: 'out of fix rounds' }] };
+  const v = doneGaps({ pages, ledgerLines: ENDED, handsOff });
+  assert.deepEqual(v.gaps, ['pages_failed:1: /c'], 'a row nobody waits on stays a gap');
+  assert.equal(v.status, 'gaps'); assert.equal(v.complete, false);
+  assert.deepEqual(v.left, ['/b unpublished — archetype a of type article waits for the owner: figma.geometry FAIL', 'a figma.geometry — needs-owner: off by 3px'], 'a held item whose row is listed is not repeated');
+  const inc = doneGaps({ pages: pages.slice(0, 3), ledgerLines: ENDED, handsOff });
+  assert.deepEqual([inc.complete, inc.status, inc.gaps], [false, 'incomplete', []]);
+  assert.deepEqual(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, handsOff: { waiting: {}, items: [] } }), { complete: true, status: 'complete', gaps: [], left: [], liveChecked: false });
+  assert.deepEqual(doneGaps({ pages, ledgerLines: ENDED, handsOff: { waiting: {}, items: [], unreadable: 'no ledger' } }).gaps.at(-1), 'reskin_ledger_unreadable: no ledger — the hands-off run cannot list what is left for the owner');
+  assert.deepEqual(Object.keys(doneGaps({ pages, ledgerLines: ENDED })), ['complete', 'gaps', 'liveChecked'], 'an interactive run: today\'s verdict');
+});
+
+check('CLI hands-off reskin: pages waiting for the owner end the run incomplete (exit 3) with one left: line each; interactive is unchanged', () => {
+  const pages = [...CLEAN_PAGES, row('a', '/a', 'pending'), row('b', '/b', 'pending')];
+  const proj = project({ pages });
+  const sd = join(proj, 'stardust');
+  const state = (handsOff) => writeFileSync(join(sd, 'state.json'), JSON.stringify({ flow: 'reskin', handsOff, pages: [{ slug: 'a', type: 'article' }, { slug: 'b', type: 'article' }] }));
+  mkdirSync(join(sd, 'chrome'), { recursive: true }); mkdirSync(join(sd, 'reskin'), { recursive: true });
+  writeFileSync(join(sd, 'chrome', 'header-contract.json'), JSON.stringify({ url: 'https://example.com/', at: '2026-01-01T00:00:00Z', widths: { 1440: {} } }));
+  writeFileSync(join(sd, 'chrome', 'header-parity.json'), JSON.stringify({ source: 'https://example.com/', at: '2026-01-02T00:00:00Z', profile: 'functional', widths: [1440], findings: [] }));
+  writeFileSync(join(sd, 'reskin', 'ledger.json'), JSON.stringify({ pages: { a: { status: 'failing', gates: { figma: { join: 'PASS', geometry: 'FAIL 2/9', ramp: 'PASS' } }, residuals: [{ gate: 'figma.geometry', verdict: 'needs-owner', by: 'hands-off', cause: 'off by 3px' }] } } }));
+  state(true);
+  const r = run(proj, ['--offline']);
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.deepEqual(r.stdout.trim().split('\n'), [
+    'left: /a unpublished — waits for the owner: figma.geometry FAIL',
+    'left: /b unpublished — archetype a of type article waits for the owner: figma.geometry FAIL',
+    'left: a figma.geometry — needs-owner: off by 3px',
+    'incomplete (hands-off): 3 item(s) wait for the owner (live probe skipped: --offline)',
+  ]);
+  const j = JSON.parse(run(proj, ['--offline', '--json']).stdout);
+  assert.deepEqual([j.complete, j.status, j.left.length], [false, 'incomplete', 3]);
+  rmSync(join(sd, 'reskin', 'ledger.json'));
+  const gone = run(proj, ['--offline']); assert.equal(gone.status, 1, 'no ledger: fail closed');
+  assert.match(gone.stdout, /^reskin_ledger_unreadable: /m); assert.match(gone.stdout, /^pages_unfinished:2$/m);
+  state(false);
+  const inter = run(proj, ['--offline']);
+  assert.equal(inter.status, 1);
+  assert.deepEqual(inter.stdout.trim().split('\n'), ['pages_unfinished:2', '✗ 1 gap(s) (live probe skipped: --offline)']);
   rmSync(proj, { recursive: true, force: true });
 });
 

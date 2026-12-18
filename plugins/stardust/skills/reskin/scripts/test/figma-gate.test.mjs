@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeCurrent } from '../figma/cache.mjs';
 import { main } from '../figma-gate.mjs';
 import { VERDICT_RE } from '../../../replica/scripts/run-bg.mjs';
-import { makeProject, KEY, VERSION } from './fixtures/figma-gate/setup.mjs';
+import { makeProject, KEY, VERSION, withServedFont } from './fixtures/figma-gate/setup.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'figma-gate.mjs');
@@ -245,7 +245,11 @@ if (playwrightOk && pngOk) {
     } finally { await browser.close(); }
     return p;
   };
-  const framed = async () => withFrameImage(project());
+  const framed = async () => {
+    const p = project();
+    writeFileSync(p.page, withServedFont(readFileSync(p.page, 'utf8')));
+    return withFrameImage(p);
+  };
   const edit = (p, from, to) => writeFileSync(p.page, readFileSync(p.page, 'utf8').replace(from, to));
   const sectionsOf = (html) => [...html.matchAll(/ {2}<section[\s\S]*?<\/section>\n/g)].map((m) => m[0]);
 
@@ -256,13 +260,14 @@ if (playwrightOk && pngOk) {
     for (const re of [/^PASS join/m, /^geometry PASS \d+\/\d+$/m, /^ramp PASS \d+\/\d+/m, /^pixel advisory/m, /^register written: /m]) assert.match(r.stdout, re);
     const s = summaryOf(p);
     assert.deepEqual(Object.keys(s), ['_provenance', 'page', 'url', 'regime', 'figma', 'steps', 'waiverBudget', 'ledgerFragment', 'invocation']);
-    assert.deepEqual(s.waiverBudget, { limitPct: 25, required: 8, excused: 0, mobileRequired: 0, mobileExcused: 0, raised: false });
+    assert.deepEqual(s.waiverBudget, { limitPct: 0, required: 8, excused: 0, mobileRequired: 0, mobileExcused: 0, raised: false });
     assert.equal(s._provenance.writtenBy, 'stardust:reskin/figma-gate.mjs');
     assert.deepEqual([s.page, s.url, s.regime, s.figma], ['home', p.page, 'local', { version: VERSION }]);
     assert.deepEqual(Object.entries(s.steps).map(([k, v]) => [k, v.verdict, v.exit]), [['join', 'PASS', 0], ['geometry', 'PASS', 0], ['ramp', 'PASS', 0], ['pixel', 'advisory', 0], ['register', 'written', 0]]);
     assert.ok(Array.isArray(s.steps.geometry.detail));
     const f = s.ledgerFragment;
-    assert.deepEqual(Object.keys(f), ['regime', 'figmaVersion', 'join', 'geometry', 'ramp', 'pixel', 'register', 'coverage', 'literals', 'invocation']);
+    assert.deepEqual(Object.keys(f).sort(), ['coverage', 'coverageExcused', 'figmaVersion', 'geometry', 'invocation', 'join', 'literals', 'pixel', 'ramp', 'regime', 'register']);
+    assert.equal(f.coverageExcused, 0);
     assert.deepEqual([f.regime, f.figmaVersion, f.join], ['local', VERSION, 'PASS']);
     assert.match(f.geometry, /^PASS (\d+)\/\1$/);
     assert.match(f.ramp, /^PASS (\d+)\/\1/);
@@ -298,7 +303,7 @@ if (playwrightOk && pngOk) {
     writeFileSync(file, `${JSON.stringify(checks, null, 2)}\n`);
   };
 
-  queue('chrome: a footer chrome row mapped to M3 and a checks file without a footer entry is a coverage gap (exit 2, "footer has no geometry checks"); a skip is budgeted like any section', async () => {
+  queue('chrome: a footer mapped to M3 needs coverage; omitting it or explicitly skipping it fails', async () => {
     const p = await withFooter();
     const r = await runAll(p);
     assert.equal(r.status, 2, r.stdout + r.stderr);
@@ -310,8 +315,8 @@ if (playwrightOk && pngOk) {
     checks.sections.footer = { skip: 'not drawn yet' };
     writeFileSync(file, `${JSON.stringify(checks, null, 2)}\n`);
     const skipped = await runAll(p);
-    assert.equal(skipped.status, 0, skipped.stdout + skipped.stderr);
-    assert.deepEqual(summaryOf(p).waiverBudget, { limitPct: 25, required: 9, excused: 1, mobileRequired: 0, mobileExcused: 0, raised: false });
+    assert.equal(skipped.status, 2, skipped.stdout + skipped.stderr);
+    assert.match(skipped.stderr, /waivers and skips excuse 1 of 9 floor items .*over the 0%/);
   });
 
   queue('chrome: with a footer entry, geometry and ramp measure the page footer against M3, the floor counts its style, the register mandates it; a footer padding off Figma fails geometry', async () => {
@@ -394,7 +399,7 @@ if (playwrightOk && pngOk) {
     assert.match(w.detail, /^"lead copy is long-form": drops 1 text style \(1 text node\) at 1440px/);
   });
 
-  queue('waiver budget: waivers that excuse 3 of 8 floor items are over 25% (exit 2, listed); --waiver-budget 50 allows them and is recorded in summary.json, the fragment and the invocation; a budget outside 0–100 is a usage error', async () => {
+  queue('no coverage-floor waiver can make the Figma gate pass', async () => {
     const p = await framed();
     const file = join(p.dir, 'reskin', 'figma-checks', 'home.json');
     const checksFile = JSON.parse(readFileSync(file, 'utf8'));
@@ -404,19 +409,10 @@ if (playwrightOk && pngOk) {
     writeFileSync(file, JSON.stringify(checksFile));
     const refused = await runAll(p);
     assert.equal(refused.status, 2, refused.stdout + refused.stderr);
-    assert.match(refused.stderr, /waiver budget: waivers and skips excuse 3 of 8 floor items \(37\.5%\), over the 25% a checks file may waive: .*--waiver-budget <pct>/);
-    const args = ['all', '--page', p.slug, '--url', p.page, '--waiver-budget', '50', '--dir', p.dir];
-    const raised = await runAsync(args, p.root);
-    assert.equal(raised.status, 0, raised.stdout + raised.stderr);
-    const s = summaryOf(p);
-    assert.deepEqual(s.waiverBudget, { limitPct: 50, required: 8, excused: 3, mobileRequired: 0, mobileExcused: 0, raised: true });
-    assert.equal(s.ledgerFragment.waiverBudget, 50);
-    assert.equal(s.invocation, `figma-gate.mjs all --page home --url ${p.page} --waiver-budget 50 --dir ${p.dir}`);
-    for (const bad of ['101', '-5', 'half']) {
-      const r = await runAsync(['all', '--page', p.slug, '--url', p.page, '--waiver-budget', bad, '--dir', p.dir], p.root);
-      assert.equal(r.status, 2, `${bad}: ${r.stdout}${r.stderr}`);
-      assert.match(r.stderr, /--waiver-budget is a percentage from 0 to 100/);
-    }
+    assert.match(refused.stderr, /waivers and skips excuse 3 of 8 floor items .*over the 0%/);
+    const raised = await runAsync(['all', '--page', p.slug, '--url', p.page, '--waiver-budget', '50', '--dir', p.dir], p.root);
+    assert.equal(raised.status, 2, raised.stdout + raised.stderr);
+    assert.match(raised.stderr, /cannot waive required Figma coverage/);
   });
 
   queue('all with a checks file the floor refuses: exit 2, the whole problem list is in floor-problems.txt beside the evidence and the error ends with its path; a valid file removes it', async () => {
@@ -454,12 +450,11 @@ if (playwrightOk && pngOk) {
     const file = join(p.dir, 'reskin', 'figma-checks', 'home.json');
     const fixture = readFileSync(file, 'utf8');
     const first = JSON.parse(fixture);
-    first.sections.s01.type = first.sections.s01.type.filter((t) => t.id !== 't2');
-    first.sections.s01.waive = [{ node: '1:20', why: 'documentation button' }];
+    first.sections.s01.type.find((t) => t.id === 't2').id = 't-original';
     writeFileSync(file, JSON.stringify(first));
     assert.equal((await runAll(p)).status, 0);
-    assert.match(summaryOf(p).ledgerFragment.register, /^mandated 1 · waived 1 · unmandated 0 /);
-    // The waiver is removed and the entry it excused is written; the geometry and ramp files are still the first run's.
+    assert.match(summaryOf(p).ledgerFragment.register, /^mandated 2 · waived 0 · unmandated 0 /);
+    // The check ID changes while the geometry and ramp files still describe the first run.
     writeFileSync(file, fixture);
     const alone = await runAsync(['register', '--page', p.slug, '--dir', p.dir], p.root);
     assert.equal(alone.status, 0, alone.stdout + alone.stderr);

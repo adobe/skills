@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeCurrent } from '../figma/cache.mjs';
-import { buildBoxes, findBox, loadBoxes, outline } from '../figma-gate/boxes.mjs';
+import { boxTree, buildBoxes, findBox, loadBoxes, outline } from '../figma-gate/boxes.mjs';
 import { makeProject, KEY, VERSION } from './fixtures/figma-gate/setup.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -34,6 +34,17 @@ check('auto layout: mode, padding [t, r, b, l] and gap; omitted paddings are 0',
   assert.deepEqual(f.box.layout, { mode: 'VERTICAL', padding: [80, 120, 80, 120], gap: 32 });
   assert.deepEqual(findBox(roots['1:2'].box, '1:4').layout.padding, [0, 0, 0, 0]);
   assert.equal(f.box.text, null);
+});
+
+check('sizeV: the vertical sizing, from layoutSizingVertical, else the auto-layout axis that runs vertically; null when unknown', () => {
+  const at = (extra) => boxTree({ id: 'z', name: 'z', type: 'FRAME', absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 480 }, ...extra }).sizeV;
+  assert.equal(at({ layoutSizingVertical: 'FIXED', layoutMode: 'VERTICAL', primaryAxisSizingMode: 'AUTO' }), 'FIXED', 'layoutSizingVertical wins');
+  assert.equal(at({ layoutSizingVertical: 'FILL' }), 'FILL');
+  assert.equal(at({ layoutMode: 'VERTICAL', primaryAxisSizingMode: 'FIXED' }), 'FIXED');
+  assert.equal(at({ layoutMode: 'VERTICAL', primaryAxisSizingMode: 'AUTO' }), 'HUG');
+  assert.equal(at({ layoutMode: 'HORIZONTAL', counterAxisSizingMode: 'FIXED', primaryAxisSizingMode: 'AUTO' }), 'FIXED');
+  assert.equal(at({ layoutMode: 'HORIZONTAL', counterAxisSizingMode: 'AUTO' }), 'HUG');
+  assert.equal(at({}), null, 'a frame without auto layout or sizing says nothing');
 });
 
 check('boxes are relative to the root, nested instance ids included', () => {

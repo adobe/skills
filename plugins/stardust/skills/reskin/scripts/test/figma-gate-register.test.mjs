@@ -654,17 +654,16 @@ check('register run on its own after the checks file changed since the run: the 
   const p = project();
   const file = join(p.dir, 'reskin', 'figma-checks', 'home.json');
   const fixture = readFileSync(file, 'utf8');
-  // The run is made while a container waiver stands in for most of s01's type entries.
+  // The run is made while s01's button text is entry t9 (no waiver: the budget is 0).
   const first = JSON.parse(fixture);
-  first.sections.s01.type = first.sections.s01.type.filter((t) => t.id !== 't2');
-  first.sections.s01.waive = [{ node: '1:20', why: 'documentation button' }];
+  first.sections.s01.type = first.sections.s01.type.map((t) => (t.id === 't2' ? { ...t, id: 't9' } : t));
   writeFileSync(file, JSON.stringify(first));
   seed(p, { fail: {} });
   const registerOf = () => JSON.parse(readFileSync(join(workDir(p.dir, p.slug), 'register.json'), 'utf8'));
   let r = run(['register', '--page', 'home'], p.root);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /mandated 1 · waived 1 · unmandated 0 /);
-  // The author removes the waiver and adds the entries the floor wants, then runs register without a new run.
+  assert.match(r.stdout, /mandated 2 · waived 0 · unmandated 0 /);
+  // The author renames the entry back to t2, then runs register without a new run.
   writeFileSync(file, fixture);
   r = run(['register', '--page', 'home'], p.root);
   assert.equal(r.status, 0, r.stderr);

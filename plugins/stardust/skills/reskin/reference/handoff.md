@@ -42,8 +42,9 @@ page type, a donor-sourced canon, and a ledger; `migrate`, `deploy` and
    the default `--proto-dir`; no `--proto-dir` / `--current` override.
 7. Sibling gate per migrated page (§ Sibling gate) →
    `reskin-ledger.mjs record <slug> --stage migrated`.
-8. `deploy` / `rollout`, unchanged; `rollout` over the whole migrated site
-   (§ Full inventory) re-checks the predicate.
+8. Run `reskin-preflight.mjs --publish` to identify holds. Deploy/rollout
+   only eligible pages (§ Sibling gate); keep held pages in the full inventory.
+   Publish only with `reskin-publish.mjs` (§ Publish).
 
 ## The predicate (`flow: reskin`)
 
@@ -55,7 +56,7 @@ the archetype (`ledger.handoff.<type>.archetype`, else the type's first
 | condition | ledger field |
 |---|---|
 | every gate PASS, or a residual on that gate with verdict `accepted` | `pages[a].gates`, `pages[a].residuals[]` |
-| no residual `needs-owner` or `blocked` | `pages[a].residuals[]` |
+| no residual `needs-owner` or `blocked` on a gate still failing (one whose gates now PASS is retired) | `pages[a].residuals[]` |
 | the side-by-side eyeball recorded and `pass` | `pages[a].eyeball` |
 | the prototype on disk is the one that was gated | `pages[a].prototypeSha` vs the file |
 | Figma donors: `figma.join`, `figma.geometry`, `figma.ramp` PASS (M2b B0/B1/B3; B2 pixel is advisory, B4 register informational) | `pages[a].gates.figma` |
@@ -82,11 +83,12 @@ record drift, active direction, dynamics dispositions, canon skeleton per
 mapped module, approval honesty). A failing predicate blocks the type in
 `migrate` (sibling tier) and `rollout`; hands-off is not a bypass.
 
-Coverage of the deployed leg is a warning, not yet a condition: per type,
-`deployed-coverage` warns when fewer than max(2, ⌈10 %⌉) of its `migrated`
+Coverage of the deployed leg: per type, `deployed-coverage` warns when fewer
+than max(2, ⌈10 %⌉) of its `migrated`
 pages (all of them when it has fewer than 2) carry preview evidence in the
-ledger (`pages.<slug>.gates.deployed`, regime `preview`) — one gated
-archetype does not show the blocks hold across the type. It names the count
+ledger (`pages.<slug>.gates.deployed` or `migratedGates.deployed`, regime
+`preview`) — one gated archetype does not show the blocks hold across the
+type; with `--publish` it fails. It names the count
 and the pages to run the leg on (`deployed-leg.md`, then `reskin-ledger.mjs
 record <slug>`).
 
@@ -101,6 +103,10 @@ Preflight fails `approval` on `approvedBy` `hands-off` / `autopilot` /
 `agent` / `auto` without `handsOff: true`, and on any agent label other than
 `hands-off` even with it. An "auto mode" request from the user is the
 hands-off opt-in; record it as `handsOff: true` before approving.
+
+A refused agent approval, or a residual only the owner can accept, never
+makes a hands-off run wait: the page and its type's siblings stay unpublished,
+the run carries on with the other types, and it ends incomplete (§ Run end).
 
 ## Tier record (D4)
 
@@ -160,8 +166,60 @@ gates against the source URL (page-sanity included), reports in
 `stardust/reskin/gates/<slug>/migrated/{dom-equality,slot-coverage,donor-probe,page-sanity}.md`
 — and recorded with `reskin-ledger.mjs record <slug> --stage migrated`
 (`pages[slug].migratedStatus`, `handoff.<type>.siblings`). Preflight warns
-(`sibling-gates`) on migrated pages without a passing one; rollout does not
-publish them.
+(`sibling-gates`) on migrated pages without a passing one.
+
+**Publish rule** (`reskinPublishable`, `skills/stardust/scripts/lib/publish.mjs`):
+a migrated page publishes only when its own `migratedStatus` is `gated` AND its
+type's archetype is `gated`. A failing sibling is fixed and re-gated, not
+waived: each `record --stage migrated` after the first is a fix round; after
+5 (`MIGRATED_FIX_ROUNDS`) still failing, or a fix round that left the failures
+unchanged, the page is `held` (`migratedHeld`, exit 3) and stays unpublished,
+the owner's. No residual waives a sibling check. Figma reskins require passing
+local and deployed archetype evidence for the same design version, and each
+page (archetype or sibling) needs its own preview evidence:
+`pages.<slug>.migratedPreview` with verdict `PASS` and the current EDS
+`codeStamp`. After each upload, `reskin-publish` runs deployed sanity on that
+page's own preview and records the result in the ledger, under the ledger lock. A `FAIL` counts as a fix round, like
+`record --stage migrated`; the same failure twice holds the page. A check that
+cannot finish, or whose code or content changes during the check, records
+nothing and keeps the page unpublished. A code change makes the evidence stale:
+deploy the page again. Repair loop: fix the page → `record --stage migrated`
+(clears the old preview evidence) → `reskin-publish` again, which measures it again. Enforced by
+`reskin-preflight.mjs --publish` (FAIL `sibling-gates`; held pages WARN) and `reskin-publish.mjs`
+(previews, never publishes; `HELD`, exit 1). Rollout's `update-coverage` doesn't read the reskin
+ledger: run `reskin-preflight.mjs --publish` and get exit 0 before
+`update-coverage.mjs --status deployed|verified` and before `done-check.mjs`. In a hands-off run
+preflight prints items waiting for the owner as `left:` lines, not FAIL (§ Run end). Holding never
+unpublishes: when an earlier run published the page, `HELD` says that copy is still live, and
+unpublishing it is the owner's decision, asked every time.
+
+## Run end (hands-off)
+
+A hands-off run does not wait for the owner. `reskin-preflight.mjs` prints a
+failing gate covered by an open `needs-owner` / `blocked` residual, a type whose
+approval waits for the owner, and a gated sibling behind such an archetype as
+`left:` lines and exits 0; any other FAIL still exits 1. When every page is delivered,
+held, or waiting only on owner-only items (a `needs-owner` / `blocked`
+residual, a refused approval), `done-check.mjs` reads `reskin/ledger.json`,
+prints a `left:` line per unpublished page and per open item (with its reason) and
+`incomplete (hands-off): N item(s) wait for the owner`, and exits 3. Report
+the run as incomplete with that list, never as done. Any other gap still exits
+1: the agent's own work is not finished. The agent still never accepts an
+owner-only residual, waives a strict or Figma gate, or approves for the user;
+it only stops waiting. Interactive runs are unchanged: they stop for the user.
+
+## Publish
+
+`reskin-publish.mjs` (deploy-batch's flags, without `--no-publish` and `--force`) is the only way
+a reskin page goes live — never `deploy-batch` with publish on, never the admin API. It previews
+every document, measures each Figma page on its own preview, then publishes the pages the publish
+rule admits and the documents that are not state pages (nav, footer); held pages stay on preview.
+`reskin-publish.mjs --h1-counts-only`, run before the first `delivery-lint`, writes
+`stardust/reskin/h1-counts.json` (slug → the source page's `<h1>` count); every publish run
+rewrites it. Pass a
+page's count to `delivery-lint.mjs --h1 <n>` and `qa-gate.mjs --h1 <n>`, and the file to
+`verify.mjs --h1-counts stardust/reskin/h1-counts.json`: without them rollout holds every page to
+one `<h1>`.
 
 When `state.json` `site.deployUrl` is set, `migrate` rewrites the page's
 `canonical` and `og:url` to the deploy host, so the source's values no longer

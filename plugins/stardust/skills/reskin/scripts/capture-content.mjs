@@ -9,8 +9,11 @@
  *
  * Captures, per section slot (children of the declared content-root scope):
  *   headings (level + rendered text), body paragraphs, list items,
- *   CTAs (text + href + ABSOLUTE href + classes), ordered VISIBLE images
- *   (currentSrc + alt + intrinsic size), form controls (select with ordered
+ *   CTAs (text + href + ABSOLUTE href + classes; an <a> with no href is
+ *   text, a tab a control), ordered VISIBLE images
+ *   (currentSrc + alt + intrinsic size; a photo the source paints as a CSS
+ *   background is one too, `background: true`, sized by its box —
+ *   source-normalize.mjs CONTENT_IMAGES), form controls (select with ordered
  *   option texts, input value/placeholder, textarea — their text is part of
  *   innerText and therefore of the byte-gate reference, F-R3), "leftovers"
  *   — text nodes not inside h1..h6, p, li, or a (eyebrows, spans,
@@ -68,6 +71,12 @@
  *                                    order and concatenated. A trailing "!"
  *                                    keeps that scope WHOLE as one slot
  *                                    (don't descend into children).
+ *                                    A scope inside one source band that
+ *                                    yields 2+ slots is refused (exit 2).
+ *       [--main <sel>]               the source content root the bands
+ *                                    are read from — the same --main as
+ *                                    parity-gate.mjs (default main,
+ *                                    [role=main]; check skipped if absent)
  *       [--normalize <ledger.mjs>]   page normalization ledger module
  *                                    (default: the shared default ledger)
  *       [--ua <string>]              user agent (default: live-session's
@@ -86,7 +95,7 @@
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve as resolvePath } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadNormalize, IMG_VISIBLE, EMBED_SOURCES, embedIdentity, altFlags } from './source-normalize.mjs';
+import { loadNormalize, IMG_VISIBLE, CONTENT_IMAGES, PLAIN_TABS, EMBED_SOURCES, embedIdentity, altFlags } from './source-normalize.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
 // the plugin tree (skills/reskin/scripts ↔ skills/stardust/scripts) and the
@@ -103,12 +112,13 @@ if (!BROWSER) {
 const { goto, isLiveHttpUrl, loadPlaywright, newLiveContext, openBrowser, gotoLive } = await import(BROWSER.href);
 
 function parseArgs(argv) {
-  const opts = { url: null, out: null, scope: 'main', normalize: null, ua: null, waitUntil: 'domcontentloaded', headed: false, locale: null };
+  const opts = { url: null, out: null, scope: 'main', main: null, normalize: null, ua: null, waitUntil: 'domcontentloaded', headed: false, locale: null };
   for (let i = 2; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--url') opts.url = argv[++i];
     else if (a === '--out') opts.out = argv[++i];
     else if (a === '--scope') opts.scope = argv[++i];
+    else if (a === '--main') opts.main = argv[++i];
     else if (a === '--normalize') opts.normalize = argv[++i];
     else if (a === '--ua') opts.ua = argv[++i];
     else if (a === '--wait-until') opts.waitUntil = argv[++i];
@@ -122,7 +132,7 @@ function parseArgs(argv) {
 
 const opts = parseArgs(process.argv);
 if (opts.help || !opts.url || !opts.out) {
-  console.log('usage: node capture-content.mjs --url <page-url> --out <dir> [--scope sel1,sel2!] [--normalize ledger.mjs]');
+  console.log('usage: node capture-content.mjs --url <page-url> --out <dir> [--scope sel1,sel2!] [--main <sel>] [--normalize ledger.mjs]');
   console.log('         [--ua <string>] [--wait-until domcontentloaded] [--headed] [--locale <tag>]');
   console.log('Writes <dir>/content-model.json + <dir>/source-full.png.');
   console.log('The model also lists the page\'s embeds (players, by video id) and altFlags (non-descriptive alt text).');
@@ -211,7 +221,7 @@ const metadata = await page.evaluate(() => {
   };
 });
 
-const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) => {
+const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, contentImagesSrc, plainTabsSrc, embedSrc }) => {
   // A trailing "!" on a selector means: keep this scope whole as ONE slot
   // (don't descend into children). Without it, children become slots.
   const scopeDefs = scopeSelList.split(',').map((s) => s.trim()).map((s) => ({
@@ -294,12 +304,20 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
   // time (source-normalize.mjs IMG_VISIBLE), so capture and gate can never
   // drift on which images count as content.
   const imgVisible = (0, eval)(imgVisibleSrc);
+  // The same collector, with CSS background photos: dom-equality counts them on the source too.
+  const contentImages = (0, eval)(contentImagesSrc);
+  // Tabs with no tab markup (source-normalize.mjs PLAIN_TABS, the detector measurePrep runs at gate time too).
+  const plainTabs = (0, eval)(plainTabsSrc);
+  // A link is an <a> with an href; one without is inline text. A tab (role=tab, or a control PLAIN_TABS found) is
+  // a control, not a link: the slot's tabs behaviour carries its label (content-model.md § ctas).
+  const tabControls = new Set();
+  const isLink = (a) => /\S/.test(a.getAttribute('href') || '') && !a.matches('[role="tab"]') && !tabControls.has(a);
   const kindOf = (el) => {
     const t = el.tagName.toLowerCase();
     if (/^h[1-6]$/.test(t)) return 'heading';
     if (t === 'p') return 'paragraph';
     if (t === 'li') return 'listItem';
-    if (t === 'a') return 'cta';
+    if (t === 'a') return isLink(el) ? 'cta' : null;
     if (t === 'img') return 'image';
     // Form controls are stream nodes (F-R3): a <select>'s option text is
     // part of innerText — the byte-gate reference — but getComputedStyle on
@@ -331,34 +349,91 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
   // children as content blocks — unless the scope is marked whole ("!").
   // Never content: a JSON-LD <script> (its text is its innerText) in the scope would be a slot of its own.
   const contentKids = (el) => Array.from(el.children).filter((k) => !['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(k.tagName));
+  // A background photo counts as content: a band that holds only one is a slot, and a wrapper that paints one is
+  // kept whole rather than descended through (its photo would be lost with it).
+  const bgPhotos = (el) => contentImages([el], { backgrounds: true }).filter((e) => e.background);
   const sectionEls = [];
   scopes.forEach((scope, si) => {
     if (scopeDefs[si].whole) { sectionEls.push(scope); return; }
     let root = scope;
-    while (contentKids(root).length === 1) [root] = contentKids(root);
+    while (contentKids(root).length === 1) {
+      [root] = contentKids(root);
+      if (bgPhotos(root).some((e) => e.el === root)) { sectionEls.push(root); return; }
+    }
     contentKids(root)
-      .filter((el) => norm(el.innerText).length > 0 || el.querySelector('img'))
+      .filter((el) => norm(el.innerText).length > 0 || el.querySelector('img') || bgPhotos(el).length > 0)
       .forEach((el) => sectionEls.push(el));
   });
 
-  // An accordion in a slot (content-model.md § Behaviour): two or more disclosure items —
-  // <details>/<summary>, or a control naming its panel with aria-controls (not a tab, a popup, or
-  // navigation). Its closed panels are page content: open for the slot's capture, restored after.
+  // The parity gate pairs each source band with one slot. A source band is read as replica's source-spec reads it
+  // (children of the content root, lone wrappers descended): a scope inside one band that yields 2+ slots splits it,
+  // and every extra slot fails reskin-parity as an extra section.
+  const bandRoot = mainSel ? document.querySelector(mainSel) : document.querySelector('main, [role="main"]');
+  let bandCheck = null;
+  if (!bandRoot) bandCheck = `band-split check skipped: content root ${mainSel || 'main, [role="main"]'} not found — pass --main as to parity-gate.mjs`;
+  else {
+    const SKIP = /^(SCRIPT|STYLE|LINK|META|TEMPLATE|NOSCRIPT|BR|HEAD|TITLE|BASE|WBR)$/;
+    const hasBox = (el) => { const cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') return false; const r = el.getBoundingClientRect(); return r.width >= 1 && r.height >= 1; };
+    const bandKids = (host) => [...host.children].flatMap((c) => {
+      if (SKIP.test(c.tagName)) return [];
+      const cs = getComputedStyle(c);
+      if (cs.display === 'contents') return bandKids(c);
+      return cs.position !== 'fixed' && hasBox(c) ? [c] : [];
+    });
+    const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+    let bands = bandKids(bandRoot);
+    for (let d = 0; d < 6 && bands.length === 1; d += 1) {
+      const only = bands[0];
+      if (only.tagName === 'SECTION' || only.classList.contains('section') || ownText(only) || /^(IMG|PICTURE|VIDEO|IFRAME|CANVAS|svg)$/i.test(only.tagName)) break;
+      const inner = bandKids(only);
+      if (!inner.length) break;
+      bands = inner;
+    }
+    for (const [bi, band] of bands.entries()) {
+      const narrowed = scopes.map((s, si) => (s !== band && band.contains(s) ? si : -1)).filter((si) => si >= 0);
+      const slots = sectionEls.filter((el) => narrowed.some((si) => scopes[si] === el || scopes[si].contains(el)));
+      if (slots.length < 2) continue;
+      const hint = `${band.tagName.toLowerCase()}${band.classList[0] ? `.${band.classList[0]}` : ''}`;
+      const first = norm(band.innerText).slice(0, 40);
+      return { error: `--scope "${narrowed.map((si) => scopeDefs[si].sel).join(', ')}" splits source band ${bi} (${hint}, "${first}") into ${slots.length} slots — the parity gate pairs each source band with ONE slot, so the extra slots fail as extra sections. Scope the band itself or its parent (reference/content-model.md § Scope discovery)` };
+    }
+  }
+
+  const panelOf = (t) => document.getElementById(t.getAttribute('aria-controls') || (t.getAttribute('href') || '').replace(/^#/, ''));
+  // A [role=tablist] whose every tab is followed by its own panel before the next tab (a jQuery UI accordion:
+  // header, panel, header, panel) is an accordion, not tabs.
+  const stacked = new Map();
+  const accordionList = (list) => {
+    if (!list) return false;
+    if (!stacked.has(list)) {
+      const tabs = [...list.querySelectorAll('[role="tab"]')].filter((t) => t.closest('[role="tablist"]') === list);
+      const panels = tabs.map(panelOf);
+      const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      stacked.set(list, tabs.length > 0 && panels.every(Boolean)
+        && tabs.every((t, k) => before(t, panels[k]) && (k === tabs.length - 1 || before(panels[k], tabs[k + 1]))));
+    }
+    return stacked.get(list);
+  };
+  // An accordion in a slot (content-model.md § Behaviour): disclosure items — <details>/<summary>, or a control
+  // naming its panel with aria-controls (not a tab, a popup, or navigation; a tab of a stacked tablist is one).
+  // Two or more items, or one <details>, stacked tab or [aria-expanded] control. Its closed panels are page
+  // content: open for the slot's capture, restored after.
   const accordionOf = (sec) => {
     const inside = (el, sel) => { const n = el.closest(sel); return n && sec.contains(n); };
     const items = [];
     for (const d of sec.querySelectorAll('details')) {
       const head = d.querySelector(':scope > summary');
-      if (head) items.push({ head, panel: d, details: d });
+      if (head) items.push({ head, panel: d, details: d, one: true });
     }
     for (const c of sec.querySelectorAll('[aria-controls]')) {
-      if (c.matches('[role="tab"], [aria-haspopup]:not([aria-haspopup="false"])')) continue;
-      if (inside(c, 'nav, header, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"]')) continue;
+      const tab = c.matches('[role="tab"]') && accordionList(c.closest('[role="tablist"]'));
+      if (tabControls.has(c) || (!tab && c.matches('[role="tab"], [aria-haspopup]:not([aria-haspopup="false"])'))) continue;
+      if (inside(c, 'nav, header, [role="navigation"], [role="menu"], [role="menubar"]') || (!tab && inside(c, '[role="tablist"]'))) continue;
       const panel = document.getElementById(c.getAttribute('aria-controls'));
       if (!panel || !sec.contains(panel) || panel.contains(c)) continue;
-      items.push({ head: c.closest('h1,h2,h3,h4,h5,h6') || c, panel });
+      items.push({ head: c.closest('h1,h2,h3,h4,h5,h6') || c, panel, one: tab || c.hasAttribute('aria-expanded') });
     }
-    return items.length > 1 ? items : null;
+    return items.length > 1 || items[0]?.one ? items : null;
   };
   const openAccordion = (items) => {
     const undo = [];
@@ -372,6 +447,38 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       undo.push(() => { panel.hidden = was.hidden; if (was.style === null) panel.removeAttribute('style'); else panel.setAttribute('style', was.style); });
     }
     return () => undo.reverse().forEach((f) => f());
+  };
+  // Tabs in a slot (content-model.md § Behaviour): the first [role=tablist] that is not stacked, else the first
+  // strip PLAIN_TABS finds (run before anything opens). Every panel is page content: hidden panels open for the
+  // slot's capture like an accordion's and close again after.
+  const tabsOf = (sec) => {
+    const plain = plainTabs(sec).filter((g) => g.panels.every((p) => sec.contains(p)));
+    plain.forEach((g) => g.tabs.forEach((t) => tabControls.add(t)));
+    const list = [...sec.querySelectorAll('[role="tablist"]')].find((l) => !accordionList(l));
+    const tabs = [...(list?.querySelectorAll('[role="tab"]') || [])];
+    return { first: list ? { list, tabs, panels: tabs.map(panelOf) } : plain[0] || null, plain };
+  };
+  const hiddenTabPanels = (sec, { first, plain }) => [...(first?.panels || []), ...plain.flatMap((g) => g.panels)]
+    .filter((panel, k, all) => panel && all.indexOf(panel) === k && sec.contains(panel) && !isVisible(panel)).map((panel) => ({ panel }));
+
+  // Band tone: the band's effective background (its first opaque ancestor's colour) by WCAG luminance, dark below 0.25,
+  // light above 0.85. Set only where the band stands apart from the page's own colour: by tone class, or as a visibly
+  // darker light band (over 0.06 below the page) — a band in the page colour is the page, not a toned band.
+  const opaqueBg = (el) => {
+    for (let e = el; e; e = e.parentElement) {
+      const m = getComputedStyle(e).backgroundColor.match(/rgba?\(([^)]+)\)/);
+      const c = m ? m[1].split(/[\s,/]+/).filter(Boolean).map(Number) : null;
+      if (c && (c.length < 4 || c[3] === 1)) return c.slice(0, 3);
+    }
+    return [255, 255, 255];
+  };
+  const lum = ([r, g, b]) => [r, g, b].map((x) => { const c = x / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; })
+    .reduce((a, c, k) => a + c * [0.2126, 0.7152, 0.0722][k], 0);
+  const toneOfLum = (l) => (l < 0.25 ? 'dark' : l > 0.85 ? 'light' : null);
+  const pageLum = lum(opaqueBg(document.body));
+  const toneOf = (sec) => {
+    const l = lum(opaqueBg(sec)); const t = toneOfLum(l);
+    return t && (t !== toneOfLum(pageLum) || pageLum - l > 0.06) ? t : null;
   };
 
   // The body copy size: the font size that sets the most visible paragraph text in the scopes.
@@ -400,8 +507,10 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
   const anchored = new Set();
 
   const sections = sectionEls.map((sec, i) => {
+    const tabSet = tabsOf(sec);
     const accordion = accordionOf(sec);
     const closeAccordion = accordion ? openAccordion(accordion) : () => {};
+    const closeTabs = openAccordion(hiddenTabPanels(sec, tabSet));
     // querySelectorAll never matches the root element itself — a slot root
     // that IS an h1..h6/p/li/a (an sr-only h2 scoped with "!") must be
     // classified as that kind, not fall through to leftovers.
@@ -411,7 +520,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       .map((h) => ({ level: h.tagName.toLowerCase(), text: norm(h.innerText) }))
       .filter((h) => h.text);
     const ctas = q('a')
-      .filter(isVisible)
+      .filter((a) => isLink(a) && isVisible(a))
       .map((a) => ({
         text: norm(a.innerText),
         href: a.getAttribute('href') || '',
@@ -427,13 +536,17 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       .filter(isVisible)
       .map((li) => norm(li.innerText))
       .filter(Boolean);
-    const images = q('img')
-      .filter(imgVisible)
-      .map((img) => ({
-        currentSrc: img.currentSrc || img.src || '',
-        alt: img.getAttribute('alt') || '',
-        w: img.naturalWidth, h: img.naturalHeight,
-      }));
+    // A background photo is an image node like an <img>: its alt is the aria-label of a role="img" host, its
+    // size the host box (content-model.md § images).
+    const secImages = contentImages([sec], { backgrounds: true });
+    const bgNodes = new Map(secImages.filter((e) => e.background).map((e) => [e.el, {
+      kind: 'image', currentSrc: e.src, alt: e.el.getAttribute('role') === 'img' ? (e.el.getAttribute('aria-label') || '') : '', background: true,
+    }]));
+    const images = secImages.map(({ el, src, background }) => {
+      if (!background) return { currentSrc: src, alt: el.getAttribute('alt') || '', w: el.naturalWidth, h: el.naturalHeight };
+      const r = el.getBoundingClientRect();
+      return { currentSrc: src, alt: bgNodes.get(el).alt, w: Math.round(r.width), h: Math.round(r.height), background: true };
+    });
     // Form controls (F-R3) — visibility is tested on the CONTROL, not its
     // options (options compute display:none); input[type=hidden] is excluded
     // by the same predicate.
@@ -443,7 +556,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     // Text nodes not inside h*/p/li/a — leftovers (eyebrows, spans, button
     // labels, figcaptions…). These carry real content; never drop them.
     const covered = new Set();
-    q('h1,h2,h3,h4,h5,h6,p,li,a').forEach((el) => {
+    q('h1,h2,h3,h4,h5,h6,p,li').concat(q('a').filter(isLink)).forEach((el) => {
       el.querySelectorAll('*').forEach((c) => covered.add(c)); covered.add(el);
     });
     const leftovers = [];
@@ -515,7 +628,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       const kind = kindOf(el);
       if (kind === 'image') {
         if (!imgVisible(el)) return null;
-        return { kind: 'image', currentSrc: el.currentSrc || el.src || '', alt: el.getAttribute('alt') || '' };
+        const rw = Math.round(el.getBoundingClientRect().width);
+        return { kind: 'image', currentSrc: el.currentSrc || el.src || '', alt: el.getAttribute('alt') || '', ...(rw ? { rw } : {}) };
       }
       if (kind === 'formControl') {
         if (!isVisible(el)) return null;
@@ -531,6 +645,8 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       if (kind === 'heading') n.level = el.tagName.toLowerCase();
       // Small print (references, abbreviations, footnotes): a paragraph or list item set clearly below the body copy.
       if ((kind === 'paragraph' || kind === 'listItem') && bodyPx() && parseFloat(getComputedStyle(el).fontSize) < bodyPx() * 0.9) n.small = true;
+      // A large stat (72%, $45bn): copy set at 1.6x the body copy or more. Headings are display type already.
+      if (kind === 'paragraph' && bodyPx() && parseFloat(getComputedStyle(el).fontSize) >= bodyPx() * 1.6) n.emphasis = 'large';
       // A list item names its list and that list's vertical box: a header with a utility list above the logo
       // row keeps it as its own tier (render.md § Header tiers).
       if (kind === 'listItem' && el.parentElement && /^(UL|OL)$/.test(el.parentElement.tagName)) {
@@ -598,6 +714,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
                 // An icon button's label sits in a nested span (often sr-only): the node is still the button.
                 ...(el.tagName !== 'BUTTON' && el.closest('button') ? { inButton: true } : {}),
                 ...(marks.length ? { marks } : {}),
+                ...(bodyPx() && parseFloat(getComputedStyle(el).fontSize) >= bodyPx() * 1.6 && !el.closest('h1,h2,h3,h4,h5,h6,[role="heading"]') ? { emphasis: 'large' } : {}),
               }, clamp);
               push(tn, el, cell);
             }
@@ -606,6 +723,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
           if (node.nodeType !== Node.ELEMENT_NODE) continue;
           if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(node.tagName)) continue;
           if (node.tagName === 'BR') { if (out.length) br = true; continue; }
+          if (bgNodes.has(node)) push({ ...bgNodes.get(node) }, node, cell);
           if (kindOf(node)) {
             const n = nodeFor(node, clamp, marks);
             if (n) push(n, node, cell);
@@ -620,19 +738,26 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     }
     // The side an image sits on beside its text: the text runs level with it (their boxes overlap it by
     // half their height) all lie on one side. Text over or under the image, or none level with it: null.
+    // besideEls keeps, per image with a side, the text elements level with it.
+    const besideEls = new Map();
     function sideOf(imgEl, texts) {
       const R = imgEl.getBoundingClientRect();
       if (R.width < 2 || R.height < 2) return null;
-      let left = 0; let right = 0;
+      let left = 0; let right = 0; const level = [];
       for (const el of texts) {
         if (el.contains(imgEl)) continue;
         const rg = document.createRange(); rg.selectNodeContents(el);
         const T = rg.getBoundingClientRect();
         if (T.width < 1 || T.height < 1) continue;
         if (Math.min(T.bottom, R.bottom) - Math.max(T.top, R.top) <= Math.min(T.height, R.height) / 2) continue;
-        if (T.left >= R.right - 1) right += 1; else if (T.right <= R.left + 1) left += 1; else return null;
+        if (T.left >= R.right - 1) right += 1; else if (T.right <= R.left + 1) left += 1;
+        // A button set on the image (its panel overlapping a corner) leaves the image beside the prose around it.
+        else if (el.closest('a,button')) continue; else return null;
+        level.push(el);
       }
-      return right && !left ? 'left' : left && !right ? 'right' : null;
+      const side = right && !left ? 'left' : left && !right ? 'right' : null;
+      if (side) besideEls.set(imgEl, level);
+      return side;
     }
     const painted = (e) => {
       const st = getComputedStyle(e);
@@ -640,15 +765,56 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       const alpha = a ? a[1].split(/[\s,/]+/).filter(Boolean)[3] : undefined;
       return (a && (alpha === undefined || parseFloat(alpha) > 0)) || st.backgroundImage !== 'none';
     };
+    // A translucent layer over most of the image: a gradient on the image host, a positioned ::before or
+    // ::after of the host, or an absolutely positioned sibling, painting a colour with alpha below 1.
+    const translucent = (st) => /rgba?\([^)]*[,/]\s*0?\.\d+\s*\)|gradient\(/.test(`${st.backgroundColor} ${st.backgroundImage}`);
+    function scrimOf(imgEl, R) {
+      const covers = (r) => r.width * r.height >= (R.width * R.height) / 2;
+      const host = getComputedStyle(imgEl);
+      if (/gradient\(/.test(host.backgroundImage)) return true;
+      for (const p of ['::before', '::after']) {
+        const st = getComputedStyle(imgEl, p);
+        if (st.content !== 'none' && /absolute|fixed/.test(st.position) && translucent(st)) return true;
+      }
+      for (const s of imgEl.parentElement ? imgEl.parentElement.children : []) {
+        if (s === imgEl) continue;
+        const st = getComputedStyle(s);
+        if (/absolute|fixed/.test(st.position) && translucent(st) && covers(s.getBoundingClientRect())) return true;
+      }
+      return false;
+    }
+    // Where box B sits on image R: x and y by the smaller gap (center when the gaps differ by under 10%),
+    // width as a share of the image.
+    const placeOf = (B, R) => {
+      const axis = (lo, hi, size, a, b) => (Math.abs(lo - hi) < size * 0.1 ? 'center' : lo < hi ? a : b);
+      return {
+        x: axis(B.left - R.left, R.right - B.right, R.width, 'start', 'end'),
+        y: axis(B.top - R.top, R.bottom - B.bottom, R.height, 'top', 'bottom').replace('center', 'middle'),
+        width: Math.round((B.width / R.width) * 100) / 100,
+      };
+    };
     // Text over an image: runs that the image covers by half their own area. backdrop is panel when a
     // box between such a run and the image paints a background (a cta's own fill is its button, not a
-    // backdrop), else bare; bleed is whether the image spans the viewport; height is its rendered height.
+    // backdrop), else bare; bleed is whether the image spans the viewport; height is its rendered height;
+    // place is where the panel (else the runs' union) sits on the image; scrim is whether a translucent
+    // layer darkens it.
     function overOf(n, imgEl, texts) {
       const R = imgEl.getBoundingClientRect();
       if (R.width < 2 || R.height < 2) return;
-      let found = false; let panel = false;
+      let found = false; let panel = null; let veil = false;
+      // A box that paints only a translucent gradient over most of the image darkens it: a scrim, not a panel.
+      const gradientVeil = (a) => {
+        const st = getComputedStyle(a);
+        if (!/gradient\(/.test(st.backgroundImage) || /url\(/.test(st.backgroundImage)) return false;
+        const c = st.backgroundColor.match(/rgba?\(([^)]*)\)/);
+        if (c && parseFloat(c[1].split(/[\s,/]+/).filter(Boolean)[3] ?? '1') > 0) return false;
+        const A = a.getBoundingClientRect();
+        return (Math.min(A.right, R.right) - Math.max(A.left, R.left)) * (Math.min(A.bottom, R.bottom) - Math.max(A.top, R.top)) >= (R.width * R.height) / 2;
+      };
+      const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
       for (const [t, el] of texts) {
-        if (el.contains(imgEl)) continue;
+        // An image beside its text (side) is no backdrop to a button set on it.
+        if (el.contains(imgEl) || (n.side && el.closest('a,button'))) continue;
         const rg = document.createRange(); rg.selectNodeContents(el);
         const T = rg.getBoundingClientRect();
         if (T.width < 1 || T.height < 1) continue;
@@ -656,14 +822,19 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
         const iy = Math.min(T.bottom, R.bottom) - Math.max(T.top, R.top);
         if (ix <= 0 || iy <= 0 || ix * iy < (T.width * T.height) / 2) continue;
         found = true;
+        box.left = Math.min(box.left, T.left); box.top = Math.min(box.top, T.top);
+        box.right = Math.max(box.right, T.right); box.bottom = Math.max(box.bottom, T.bottom);
         for (let a = t.kind === 'cta' ? el.parentElement : el; a && !a.contains(imgEl); a = a.parentElement) {
-          if (painted(a)) { panel = true; break; }
+          if (painted(a)) { if (gradientVeil(a)) { veil = true; continue; } panel = panel || a; break; }
         }
       }
       if (!found) return;
       n.backdrop = panel ? 'panel' : 'bare';
       n.bleed = R.width >= document.documentElement.clientWidth * 0.98;
       n.height = Math.round(R.height);
+      const P = panel ? panel.getBoundingClientRect() : box;
+      n.place = placeOf({ left: P.left, top: P.top, right: P.right, bottom: P.bottom, width: P.right - P.left }, R);
+      n.scrim = veil || scrimOf(imgEl, R);
     }
     function assignSides(ordered) {
       const all = []; (function flat(ns) { for (const n of ns) { all.push(n); if (n.children) flat(n.children); } })(ordered);
@@ -703,6 +874,7 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     }
     const visibleText = norm(sec.innerText);
     const ordered = kindOf(sec) ? [nodeFor(sec)].filter(Boolean) : streamOf(sec, clampOf(sec));
+    if (bgNodes.has(sec)) { const n = { ...bgNodes.get(sec) }; ordered.unshift(n); nodeEl.set(n, sec); }
     const orderedVerified = assignSeps(visibleText, ordered);
     assignSides(ordered);
     for (const id of linkedIds) {
@@ -711,9 +883,38 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       const n = ordered.find((o) => { const el = nodeEl.get(o); return el && (el === target || target.contains(el) || (target.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)); });
       if (n && !n.anchor) { n.anchor = id; anchored.add(id); }
     }
+    // The slot's components (its children past single-child wrappers, as slots are found): per top-level stream
+    // node, the component holding it; per image beside its text, the components from the image to that text.
+    // stream-render's slotParts turns them into `parts`, so a split puts only that pair beside each other.
+    let croot = sec; while (contentKids(croot).length === 1) [croot] = contentKids(croot);
+    const kids = contentKids(croot);
+    const kidOf = (el) => (el ? kids.findIndex((k) => k.contains(el)) : -1);
+    const media = [...besideEls].map(([imgEl, els]) => [imgEl, ...els].map(kidOf).filter((k) => k >= 0))
+      .filter((ks) => ks.length).map((ks) => [Math.min(...ks), Math.max(...ks)]);
+    const partInfo = kids.length > 1 && media.length ? { childOf: ordered.map((n) => kidOf(nodeEl.get(n))), media } : null;
+    // Tiles: components set side by side, a row or more of them (a hero's columns, a mosaic). Per visible component in
+    // stream order, its run of top-level nodes, its row (by top) and its width as a share of the slot's. A node outside
+    // every component joins the one before it. Absent when the components stack, a run splits, or the stream opens outside one.
+    const tiles = (() => {
+      const W = croot.getBoundingClientRect().width;
+      const rs = kids.map((k) => k.getBoundingClientRect());
+      const runs = [];
+      for (const [k, n] of ordered.entries()) {
+        const c = kidOf(nodeEl.get(n));
+        if (c < 0 || c === runs.at(-1)?.kid) { if (!runs.length) return null; runs.at(-1).range[1] = k + 1; continue; }
+        if (runs.some((r) => r.kid === c)) return null;
+        runs.push({ kid: c, range: [k, k + 1] });
+      }
+      const box = runs.map((r) => rs[r.kid]);
+      if (runs.length < 2 || box.some((r) => r.width < 2 || r.height < 2) || !(W > 0)) return null;
+      const level = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.height, b.height) / 2 && (a.right <= b.left + 1 || b.right <= a.left + 1);
+      if (!box.some((a, x) => box.some((b, y) => x < y && level(a, b)))) return null;
+      const tops = [...new Set(box.map((r) => Math.round(r.top)))].sort((a, b) => a - b).reduce((acc, t) => (acc.length && t - acc.at(-1) < 4 ? acc : [...acc, t]), []);
+      return runs.map((r, x) => ({ range: r.range, row: tops.findLastIndex((t) => box[x].top >= t - 4), width: Math.round((box[x].width / W) * 100) / 100 }));
+    })();
     // Behaviour the source gives this slot (content-model.md § Behaviour): a tray pinned to the
     // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), an
-    // accordion (each item's header and panel runs), a scroll box. The mapping keeps or drops each one
+    // accordion (each item's header and panel runs), a carousel (each real slide's run), a dialog (its trigger and content), a scroll box. The mapping keeps or drops each one
     // with a why (mapping-json.md `behaviour`).
     const behaviour = {};
     const range = (box, not = null) => {
@@ -731,13 +932,13 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       }
       break;
     }
-    const tabEls = [...(sec.querySelector('[role="tablist"]')?.querySelectorAll('[role="tab"]') || [])];
+    const tabEls = tabSet.first?.tabs || [];
     if (tabEls.length > 1) {
-      const byRef = tabEls.map((t) => document.getElementById(t.getAttribute('aria-controls') || (t.getAttribute('href') || '').replace(/^#/, '')));
+      const byRef = tabSet.first.panels;
       const panels = byRef.every(Boolean) ? byRef : [...sec.querySelectorAll('[role="tabpanel"]')];
       if (panels.length === tabEls.length) {
         const rects = panels.map((p) => p.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
-        const list = sec.querySelector('[role="tablist"]');
+        const { list } = tabSet.first;
         behaviour.tabs = {
           labels: tabEls.map((t) => norm(t.textContent)),
           visible: isVisible(list),
@@ -752,23 +953,65 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
       const items = accordion.map(({ head, panel }) => ({ head: range(head), panel: range(panel, head) }))
         .filter((it) => it.head && it.panel).sort((a, b) => a.head[0] - b.head[0]);
       const apart = items.every((it, k) => it.head[1] <= it.panel[0] && (k === 0 || items[k - 1].panel[1] <= it.head[0]));
-      if (items.length > 1 && apart) behaviour.accordion = { items };
+      // One item only when the source holds a one-item accordion (`one`), not one left of several.
+      const one = accordion.length === 1 && accordion[0].one;
+      if (apart && (items.length > 1 || (items.length && one))) behaviour.accordion = one ? { items, one: true } : { items };
     }
+    // A carousel the normalize step marked (N-D2): each real slide's run of stream nodes, clones already gone.
+    const track = sec.querySelector('[data-sd-carousel]');
+    if (track) {
+      const slides = [...track.querySelectorAll('[data-sd-slide]')].filter((e) => e.closest('[data-sd-carousel]') === track).map((e) => range(e));
+      if (slides.length > 1 && slides.every(Boolean)) behaviour.carousel = { slides };
+    }
+    // A dialog the slot opens (a modal, a bio popup): the trigger's top-level stream index and the hidden target's
+    // content, captured with the same walker while it is opened for a moment. A target that is missing or already
+    // shown records nothing (it is no dialog, or its text is already the slot's).
+    const dialogs = [];
+    for (const t of sec.querySelectorAll('[aria-haspopup="dialog"], [data-bs-toggle="modal"], [data-toggle="modal"], a[href^="#"]')) {
+      const ref = t.getAttribute('data-bs-target') || t.getAttribute('data-target') || (t.getAttribute('aria-controls') ? `#${t.getAttribute('aria-controls')}` : null) || t.getAttribute('href') || '';
+      const id = (ref.match(/^#([\w-]+)$/) || [])[1];
+      const target = id ? document.getElementById(id) : null;
+      if (!target || dialogs.some((d) => d.id === id) || isVisible(target) || target.contains(t)) continue;
+      if (!t.matches('[aria-haspopup="dialog"], [data-bs-toggle="modal"], [data-toggle="modal"]') && !target.matches('dialog, [role="dialog"], [role="alertdialog"], .modal')) continue;
+      const trigger = ordered.findIndex((n) => { const el = nodeEl.get(n); return el && (el === t || el.contains(t) || t.contains(el)); });
+      if (trigger < 0) continue;
+      const shut = openAccordion([{ panel: target }]);
+      const parts = streamOf(target);
+      shut();
+      const headOf = (ns) => { for (const n of ns) { if (n.kind === 'heading') return n.text; const h = headOf(n.children || []); if (h) return h; } return null; };
+      if (parts.length) dialogs.push({ trigger, id, title: headOf(parts) || norm(target.getAttribute('aria-label') || '') || norm(t.innerText), parts });
+    }
+    if (dialogs.length) behaviour.dialog = { items: dialogs };
     const box = [sec, ...sec.querySelectorAll('*')].find((e) => {
       const st = getComputedStyle(e);
       return e !== pinned && /^(auto|scroll)$/.test(st.overflowY) && e.clientHeight > 0 && e.scrollHeight > e.clientHeight + 1 && norm(e.innerText).length > 0;
     });
     if (box) behaviour.scroll = { maxHeight: box.clientHeight };
+    closeTabs();
     closeAccordion();
     const align = alignOf(ordered);
+    // The slot's layout on the source: measure, the horizontal span of its visible content (text by its line boxes; an
+    // image its text sits on excluded: the band carries it); row, the most headings side by side at one top (a card grid's columns).
+    const flatAll = []; (function flat(ns) { for (const n of ns) { flatAll.push(n); if (n.children) flat(n.children); } })(ordered);
+    const lineBox = (n) => { const el = nodeEl.get(n); if (!el) return null; if (n.kind === 'image') return el.getBoundingClientRect(); const rg = document.createRange(); rg.selectNodeContents(el); return rg.getBoundingClientRect(); };
+    const rects = flatAll.filter((n) => !n.backdrop).map(lineBox).filter((r) => r && r.width > 0 && r.height > 0);
+    const measure = rects.length ? Math.round(Math.max(...rects.map((r) => r.right)) - Math.min(...rects.map((r) => r.left))) : 0;
+    const tops = flatAll.filter((n) => n.kind === 'heading').map((n) => nodeEl.get(n)?.getBoundingClientRect()).filter((r) => r && r.width > 0).map((r) => r.top);
+    const row = Math.max(0, ...tops.map((t) => tops.filter((u) => Math.abs(u - t) < 4).length));
     return {
       slot: `s${String(i + 1).padStart(2, '0')}`,
       rootTag: sec.tagName.toLowerCase(),
       rootClass: (typeof sec.className === 'string' ? sec.className : ''),
+      ...(norm(sec.getAttribute('aria-label') || '') ? { rootLabel: norm(sec.getAttribute('aria-label')) } : {}),
       visibleText,
       headings, paragraphs, listItems, ctas, images, formControls, leftovers,
       ordered, orderedVerified,
+      ...(partInfo ? { partInfo } : {}),
+      ...(tiles ? { tiles } : {}),
       ...(align ? { align } : {}),
+      ...(measure ? { measure } : {}),
+      ...(row > 1 ? { row } : {}),
+      ...(toneOf(sec) ? { tone: toneOf(sec) } : {}),
       ...(Object.keys(behaviour).length ? { behaviour } : {}),
     };
   });
@@ -795,8 +1038,9 @@ const model = await page.evaluate(({ scopeSelList, imgVisibleSrc, embedSrc }) =>
     },
     sections,
     embeds,
+    bandCheck,
   };
-}, { scopeSelList: opts.scope, imgVisibleSrc: IMG_VISIBLE, embedSrc: EMBED_SOURCES });
+}, { scopeSelList: opts.scope, mainSel: opts.main, imgVisibleSrc: IMG_VISIBLE, contentImagesSrc: CONTENT_IMAGES, plainTabsSrc: PLAIN_TABS, embedSrc: EMBED_SOURCES });
 
 if (model.error) {
   console.error(`[capture-content] ${model.error}`);
@@ -814,6 +1058,9 @@ if (model.error) {
   process.exit(2);
 }
 
+if (model.bandCheck) console.log(`[capture-content] note: ${model.bandCheck}`);
+delete model.bandCheck;
+
 // embeds: one per identity (a script names a video only by provider id); altFlags: non-descriptive alt text
 const embedKeys = new Set();
 model.embeds = model.embeds.flatMap((e) => {
@@ -823,6 +1070,12 @@ model.embeds = model.embeds.flatMap((e) => {
   return [{ ...e, ...id }];
 });
 model.altFlags = altFlags(model.sections.flatMap((sec) => sec.images.map((im) => ({ slot: sec.slot, src: im.currentSrc, alt: im.alt }))));
+const { captureSmells, slotParts } = await import(pathToFileURL(resolvePath(dirname(fileURLToPath(import.meta.url)), 'stream-render.mjs')).href);
+for (const sec of model.sections) {
+  const parts = sec.partInfo ? slotParts(sec.partInfo.childOf, sec.partInfo.media) : null;
+  delete sec.partInfo;
+  if (parts) sec.parts = parts;
+}
 
 const shot = `${opts.out.replace(/\/$/, '')}/source-full.png`;
 await page.screenshot({ path: shot, fullPage: true });
@@ -863,7 +1116,6 @@ console.log(`[capture-content] coverage: scope ${model.coverage.scopeTextLen} / 
 const largestSlot = model.sections.reduce((m, s) => Math.max(m, s.visibleText.length), 0);
 const largestShare = model.visibleTextNormalized.length ? largestSlot / model.visibleTextNormalized.length : 0;
 console.log(`[capture-content] granularity: ${model.sections.length} slots — largest slot carries ${Math.round(largestShare * 100)}% of scope text`);
-const { captureSmells } = await import(pathToFileURL(resolvePath(dirname(fileURLToPath(import.meta.url)), 'stream-render.mjs')).href);
 const smells = captureSmells(model);
 for (const w of smells.warnings) console.log(`[capture-content] WARNING: ${w}`);
 for (const n of smells.notes) console.log(`[capture-content] note: ${n}`);

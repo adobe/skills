@@ -14,9 +14,10 @@ styles/styles.css under the project root, the parent of --dir), replacing the bl
   :root            every token render/root-tokens.mjs derives (the :root rows deployed-gate tokens asserts)
   body             background-color palette.pageBg, color palette.bodyFg, font-family type.family,
                    font-size type.body.fontSize, line-height type.body.lineHeight
-  main h1          font-weight type.display.fontWeight
-  main h2          color palette.headingFg
+  main headings    donor type ramp (h1–h4) and heading color, by tag or explicit ARIA heading level
+  main > .section > div   layout.containerMaxWidth
   main a.button.primary  background-color, color, border-radius, padding, font-size of buttons.primary.*
+  main .table      alternate body rows use palette.tableStripeBg
 A value the sheet does not carry is left out. The block sits last, so it wins over the boilerplate's rules of the
 same specificity; a block's own scoped rule still wins over it. Run it at C0, before foundation-freeze.mjs freeze;
 afterwards a change is a foundation request, never a second run.
@@ -25,11 +26,17 @@ Exit: 0 written or current · 1 --check found a difference · 2 usage or setup (
 
 const START = '/* stardust:foundation-css start: generated from donor-tokens.json by foundation-css.mjs; edit the sheet */';
 const END = '/* stardust:foundation-css end */';
+const typeRamp = (role) => [['font-size', 'fontSize'], ['line-height', 'lineHeight'], ['font-weight', 'fontWeight']]
+  .map(([css, key]) => [css, `type.${role}.${key}`]);
 const RULES = [
   ['body', [['background-color', 'palette.pageBg'], ['color', 'palette.bodyFg'], ['font-family', 'type.family'], ['font-size', 'type.body.fontSize'], ['line-height', 'type.body.lineHeight']]],
-  ['main h1', [['font-weight', 'type.display.fontWeight']]],
-  ['main h2', [['color', 'palette.headingFg']]],
+  ['main :is(h1, :where([role="heading"][aria-level="1"]))', typeRamp('display')],
+  ['main :is(h2, :where([role="heading"][aria-level="2"]))', [['color', 'palette.headingFg'], ...typeRamp('h2')]],
+  ['main :is(h3, :where([role="heading"][aria-level="3"]))', typeRamp('h3')],
+  ['main :is(h4, :where([role="heading"][aria-level="4"]))', typeRamp('h4')],
+  ['main > .section > div', [['max-width', 'layout.containerMaxWidth']]],
   ['main a.button.primary', [['background-color', 'buttons.primary.background'], ['color', 'buttons.primary.color'], ['border-radius', 'buttons.primary.borderRadius'], ['padding', 'buttons.primary.padding'], ['font-size', 'buttons.primary.fontSize']]],
+  ['main .table table > tbody > tr:nth-child(even)', [['background-color', 'palette.tableStripeBg']]],
 ];
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -48,6 +55,12 @@ export function foundationBlock(tokens) {
     }
     if (lines.length) parts.push(`${selector} {\n${lines.join('\n')}\n}`);
   }
+  parts.push(`@media (max-width: 480px) {
+  main :is(p, li, a, button, td, th) { overflow-wrap: anywhere; }
+  main :is(h1, h2, h3, h4, h5, h6, [role="heading"]) { overflow-wrap: break-word; }
+  main :is(h1, h2, h3, h4, h5, h6, [role="heading"]) a { overflow-wrap: normal; }
+  main :is(a.button, button) { max-width: 100%; white-space: normal; }
+}`);
   return `${START}\n${parts.join('\n\n')}\n${END}\n`;
 }
 

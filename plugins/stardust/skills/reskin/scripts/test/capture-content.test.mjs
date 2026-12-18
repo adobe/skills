@@ -3,7 +3,8 @@
 // slots of a scope never include a <script>, <style>, <noscript> or <template> child (a JSON-LD <script> in `main` is
 // metadata, not a section), though JSON-LD still reaches metadata.jsonLd; a source-clamped feed card body keeps its
 // line clamp (capture's lineClamp/clampGroup → stream-render's .clamp box, measured in Chromium); the model's embeds
-// inventory and altFlags. The page cases run the CLI on a local file in
+// inventory and altFlags; links with no href, tabs vs accordions (a stacked tablist, tabs with no tab markup, one
+// item). The page cases run the CLI on a local file in
 // plain Chromium (needs playwright; prints a skip line otherwise). Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -60,6 +61,31 @@ if (playwrightOk) {
     assert.equal(by('Ref one').small, true);
     assert.equal(by('More body copy.').small, undefined);
     assert.equal(by('Near body size').small, undefined, 'a size within 10% of the body copy is body copy');
+  });
+
+  await check('band tone: a dark band on a white page is dark, a pale band on a dark page is light, a band in the page colour has none', () => {
+    const body = (bg) => `<main><section style="background:${bg};color:#888"><h2>Dark band</h2><p>Copy in the dark band.</p></section><section style="background:#fafafa"><h2>Pale band</h2><p>Copy in the pale band.</p></section><section><h2>Page band</h2><p>Copy on the page colour.</p></section></main>`;
+    const r = capture('tone', page(body('#111')));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const tone = (m, h) => m.sections.find((s) => s.ordered.some((n) => n.text === h)).tone;
+    assert.equal(tone(r.model, 'Dark band'), 'dark');
+    assert.equal(tone(r.model, 'Pale band'), undefined, 'a near-white band on a white page is the page colour');
+    assert.equal(tone(r.model, 'Page band'), undefined);
+    const d = capture('tone-dark-page', page(body('#111')).replace('<body>', '<body style="background:#000">'));
+    assert.equal(tone(d.model, 'Pale band'), 'light');
+    assert.equal(tone(d.model, 'Page band'), undefined, 'a band in the page colour has no tone, even on a dark page');
+  });
+
+  await check('a large stat: copy at 1.6× the body size or more carries emphasis large; headings and body copy do not', () => {
+    const r = capture('emphasis', page('<main><section><h2>Results</h2><p>Body copy that runs long enough to be the page size.</p><p>More body copy here.</p><p style="font-size:64px">72%</p><div><span style="font-size:48px">$45bn</span></div><p style="font-size:20px">Near body</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const nodes = r.model.sections.flatMap((s) => s.ordered);
+    const by = (t) => nodes.find((n) => n.text === t);
+    assert.equal(by('72%').emphasis, 'large');
+    assert.equal(by('$45bn')?.emphasis, 'large');
+    assert.equal(by('More body copy here.').emphasis, undefined);
+    assert.equal(by('Near body').emphasis, undefined);
+    assert.equal(by('Results').emphasis, undefined, 'a heading is already large');
   });
 
   await check('a script beside a single wrapper does not stop the descent into it: the wrapper\'s sections are the slots', () => {
@@ -144,6 +170,37 @@ if (playwrightOk) {
     assert.deepEqual(tabs.panels.map(([a, b]) => isi.ordered.slice(a, b).map((n) => n.text)), [['Alpha safety', 'Alpha text'], ['Beta safety', 'Beta text']]);
   });
 
+  await check('behaviour: a swiper carousel records its real slides as stream ranges, each slide once; its clones are not content', () => {
+    const sl = (k, dup) => `<div class="swiper-slide${dup ? ' swiper-slide-duplicate' : ''}"><h3>Slide ${k}</h3><p>Copy ${k}</p></div>`;
+    const r = capture('carousel', page('<main><section><h2>Intro</h2><p>Copy</p></section><section><h2>Stories</h2><div class="swiper"><div class="swiper-wrapper">'
+      + `${sl(3, true)}${sl(1)}${sl(2)}${sl(3)}${sl(1, true)}</div><div class="swiper-pagination"></div></div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[1];
+    assert.equal(s.behaviour.carousel.slides.length, 3);
+    assert.deepEqual(s.behaviour.carousel.slides.map((x) => s.ordered.slice(...x).map((n) => n.text)), [['Slide 1', 'Copy 1'], ['Slide 2', 'Copy 2'], ['Slide 3', 'Copy 3']]);
+    assert.equal((s.visibleText.match(/Slide 1/g) || []).length, 1);
+    assert.equal(r.model.sections[0].behaviour, undefined);
+  });
+
+  await check('behaviour: a dialog trigger records its hidden target\'s title and content; a trigger whose target is missing records nothing', () => {
+    const r = capture('dialog', page('<main><section><h2>Intro</h2><p>Copy <a href="#m1" aria-haspopup="dialog">More</a></p></section>'
+      + '<section><h2>Team</h2><button data-bs-toggle="modal" data-bs-target="#m2">Bio</button></section>'
+      + '<section><h2>Lost</h2><a href="#gone" aria-haspopup="dialog">Open</a></section></main>'
+      + '<div id="m1" role="dialog" hidden><h2>Title</h2><p>Body</p></div>'
+      + '<div id="m2" class="modal" style="display:none"><div class="modal-dialog"><h3>Ann Lee</h3><p>Ann leads research.</p></div></div>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [intro, team, lost] = r.model.sections;
+    const [it] = intro.behaviour.dialog.items;
+    assert.equal(it.id, 'm1'); assert.equal(it.title, 'Title');
+    assert.equal(intro.ordered[it.trigger].kind, 'paragraph');
+    assert.ok(JSON.stringify(it.parts).includes('Body'));
+    const [bio] = team.behaviour.dialog.items;
+    assert.equal(bio.id, 'm2'); assert.equal(bio.title, 'Ann Lee');
+    assert.ok(JSON.stringify(bio.parts).includes('Ann leads research.'));
+    assert.equal(lost.behaviour, undefined);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Body|Ann leads/, 'the dialogs stay closed for the text');
+  });
+
   await check('behaviour: an accordion\'s closed panels are captured as content, each item a header run then a panel run; a nav disclosure is not one', () => {
     const item = (n, hidden) => `<div class="item"><h3><button aria-controls="pa${n}">Question ${n}</button></h3>`
       + `<div id="pa${n}" class="${hidden ? 'shut' : ''}"><p>Answer ${n}</p></div></div>`;
@@ -160,6 +217,66 @@ if (playwrightOk) {
     assert.doesNotMatch(r.model.visibleTextNormalized, /Answer 1/, 'the panels close again after the capture');
     assert.deepEqual(runs(more), [['Why', 'Because'], ['How', 'Thus']]);
     assert.equal(menu.behaviour, undefined);
+  });
+
+  await check('behaviour: tabs whose inactive panels are hidden are captured whole, every panel a stream range, and closed again after', () => {
+    const tab = (n, on) => `<li role="tab" aria-selected="${on}" aria-controls="tp${n}">Area ${n}</li>`;
+    const panel = (n, on) => `<div id="tp${n}" role="tabpanel" class="${on ? '' : 'off'}"><h4>Product ${n}</h4><p>Use ${n}</p></div>`;
+    const r = capture('hidden-tabs', page('<style>.off{display:none}</style><main><section><h2>Intro</h2><p>Copy</p></section><section><h2>Products</h2>'
+      + `<ol role="tablist">${tab(1, true)}${tab(2, false)}${tab(3, false)}</ol>${panel(1, true)}${panel(2, false)}${panel(3, false)}</section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[1];
+    assert.match(s.visibleText, /Product 2 Use 2 Product 3 Use 3/);
+    assert.deepEqual(s.behaviour.tabs.panels.map((p) => p && s.ordered.slice(...p).map((n) => n.text)), [['Product 1', 'Use 1'], ['Product 2', 'Use 2'], ['Product 3', 'Use 3']]);
+    assert.equal(s.behaviour.tabs.columns, 1);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Product 2/, 'the panels close again after the capture');
+  });
+
+  await check('links: an <a> with no href is inline text, never a CTA, and a loose one is a leftover', () => {
+    const r = capture('no-href', page('<main><section><h2>In <a>oncology</a></h2><p>See <a>this</a> and <a href="/x">More</a></p><div><a href=" ">Loose</a></div></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const all = (k) => r.model.sections.flatMap((s) => s[k]);
+    assert.deepEqual(all('ctas').map((c) => c.text), ['More']);
+    const flat = []; (function walk(ns) { for (const n of ns) { flat.push(n); if (n.children) walk(n.children); } })(all('ordered'));
+    assert.deepEqual(flat.filter((n) => n.kind === 'cta').map((n) => n.text), ['More']);
+    assert.ok(all('leftovers').some((l) => l.text === 'Loose'), JSON.stringify(all('leftovers')));
+  });
+
+  await check('behaviour: role=tab headers interleaved with their panels (a jQuery UI accordion) are an accordion, one item too; a single <details> is one; tab links are no CTAs', () => {
+    const jq = (n) => `<h3 role="tab" id="h${n}" aria-controls="j${n}" aria-expanded="false" aria-selected="false">Ask ${n}</h3><div id="j${n}" role="tabpanel" aria-hidden="true" style="display:none"><p>Reply ${n}</p></div>`;
+    const r = capture('jq-accordion', page('<main>'
+      + `<section><h2>FAQ</h2><div role="tablist">${jq(1)}${jq(2)}</div></section>`
+      + `<section><h2>Once</h2><div role="tablist">${jq(3)}</div></section>`
+      + '<section><h2>Why</h2><details><summary>Single</summary><p>Only answer</p></details></section>'
+      + '<section><h2>Tabs</h2><ul role="tablist"><li><a role="tab" href="#t1" aria-controls="t1">One</a></li><li><a role="tab" href="#t2" aria-controls="t2">Two</a></li></ul>'
+      + '<div id="t1" role="tabpanel"><p>First</p></div><div id="t2" role="tabpanel" hidden><p>Second</p></div></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [faq, once, why, tabs] = r.model.sections;
+    const runs = (s) => s.behaviour.accordion.items.map(({ head, panel }) => [s.ordered.slice(...head).map((n) => n.text).join('|'), s.ordered.slice(...panel).map((n) => n.text).join('|')]);
+    assert.equal(faq.behaviour.tabs, undefined, 'an accordion is not tabs');
+    assert.deepEqual(runs(faq), [['Ask 1', 'Reply 1'], ['Ask 2', 'Reply 2']]);
+    assert.deepEqual(runs(once), [['Ask 3', 'Reply 3']]);
+    assert.deepEqual(runs(why), [['Single', 'Only answer']]);
+    assert.ok(once.behaviour.accordion.one && why.behaviour.accordion.one && !faq.behaviour.accordion.one, 'a one-item accordion is marked');
+    assert.deepEqual(tabs.behaviour.tabs.labels, ['One', 'Two']);
+    assert.match(tabs.visibleText, /Second/);
+    assert.deepEqual(tabs.ctas, [], 'a tab is a control, not a link');
+  });
+
+  await check('behaviour: a strip of #links to sibling panels, all but one hidden, is tabs and every panel is captured; a table of contents to shown sections is not', () => {
+    const r = capture('plain-tabs', page('<style>.off{display:none}</style><main>'
+      + '<section><h2>Areas</h2><ul class="strip"><li><a href="#q1">Heart</a></li><li><a href="#q2">Lungs</a></li><li><a href="#q3">Kidney</a></li></ul>'
+      + '<div><div id="q1"><p>Panel heart</p></div><div id="q2" class="off"><p>Panel lungs</p></div><div id="q3" class="off"><p>Panel kidney</p></div></div></section>'
+      + '<section><h2>Contents</h2><ul><li><a href="#c1">Go one</a></li><li><a href="#c2">Go two</a></li></ul><div><h3 id="c1">Chapter one</h3><h3 id="c2">Chapter two</h3></div></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [areas, toc] = r.model.sections;
+    const { tabs } = areas.behaviour;
+    assert.deepEqual(tabs.labels, ['Heart', 'Lungs', 'Kidney']);
+    assert.deepEqual(tabs.panels.map((p) => areas.ordered.slice(...p).map((n) => n.text)), [['Panel heart'], ['Panel lungs'], ['Panel kidney']]);
+    assert.deepEqual(areas.ctas, []);
+    assert.doesNotMatch(r.model.visibleTextNormalized, /Panel lungs/, 'the panels close again after the capture');
+    assert.equal(toc.behaviour, undefined);
+    assert.deepEqual(toc.ctas.map((c) => c.text), ['Go one', 'Go two']);
   });
 
   await check('header tiers: each list item names its list and the list\'s page box', () => {
@@ -222,6 +339,12 @@ if (playwrightOk) {
     assert.deepEqual(nodes.filter((n) => n.anchor).map((n) => [n.text, n.anchor]), [['Questions', 'faq']]);
   });
 
+  await check('a labelled chrome root: its aria-label is the section rootLabel; an unlabelled root has none', () => {
+    const r = capture('root-label', page('<nav id="navigation" aria-label="main navigation"><ul><li><a href="/a">Alpha</a></li></ul></nav><main><section><h2>Body</h2><p>Copy</p></section></main><footer id="footer"><a href="/b">Beta</a></footer>'), ['--scope', '#navigation!,#footer!']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.rootLabel), ['main navigation', undefined]);
+  });
+
   await check('small print: body size counts list text too, so 16px list body beside one large intro is not small', () => {
     const items = Array.from({ length: 6 }, (_, i) => `<li>Body list item ${i} with enough words to weigh in on the body size.</li>`).join('');
     const r = capture('small-li', page(`<main><section><h2>COPD</h2><p style="font-size:24px">A large intro paragraph that is the only p on the page.</p><ul style="font-size:16px">${items}</ul><p style="font-size:12px">Ref one</p></section></main>`));
@@ -237,6 +360,20 @@ if (playwrightOk) {
     const r = capture('side', page(`<main>${row('row')}${row('row-reverse')}<section><h2>Card</h2><div style="width:400px">${pic}<p>Text below the image</p></div></section></main>`));
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.deepEqual(r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image').side), ['left', 'right', null]);
+    assert.equal(r.model.sections[2].parts, undefined, 'no image beside its text, no parts');
+  });
+
+  await check('a slot holding one image-and-text component among full-width ones records parts: the component is the media part, the rest flow', () => {
+    const pic = '<img width="400" height="300" alt="Symptoms" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E">';
+    const r = capture('parts', page(`<main><section><h2>Breast cancer</h2><p>Intro copy</p>
+      <div class="teaser" style="display:flex;gap:40px;width:1000px"><div><h4>Symptoms</h4><p>Lumps and changes</p></div>${pic}</div>
+      <p>Spread to other organs</p><h3>Risk factors</h3><p>Age and genes</p></section></main>`), ['--scope', 'section!']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [s] = r.model.sections;
+    assert.equal(s.partInfo, undefined, 'the raw component map stays in the browser');
+    assert.deepEqual(s.parts.map((p) => [p.kind, s.ordered.slice(...p.range).map((n) => n.text || n.alt)]), [
+      ['flow', ['Breast cancer', 'Intro copy']], ['media', ['Symptoms', 'Lumps and changes', 'Symptoms']], ['flow', ['Spread to other organs', 'Risk factors', 'Age and genes']],
+    ]);
   });
 
   await check('a slot whose every heading and paragraph is centered names align center; one left-aligned paragraph names none', () => {
@@ -252,6 +389,113 @@ if (playwrightOk) {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     const facts = r.model.sections.map((s) => s.ordered.find((n) => n.kind === 'image')).map((n) => [n.backdrop ?? null, n.bleed ?? null, n.height ?? null]);
     assert.deepEqual(facts, [['bare', false, 300], ['panel', false, 300], ['bare', true, 200], [null, null, null]]);
+  });
+
+  await check('an image beside its text whose only overlap is a button panel stays beside it: side named, no backdrop', () => {
+    const src = 'data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'4\' height=\'3\'/%3E';
+    const r = capture('cta-over-beside', page(`<style>body{margin:0}</style><main><section><h2>Collaborating</h2><div style="display:flex;gap:26px;width:1240px"><div style="width:600px"><p>Text beside the image</p></div>`
+      + `<div style="position:relative;width:607px;height:263px"><img alt="Team" src="${src}" style="display:block;width:100%;height:263px"><a href="#p" style="position:absolute;left:0;bottom:0;display:block;width:240px;background:#003865;color:#fff;padding:20px"><h3>Partner with us</h3></a></div></div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const im = r.model.sections.flatMap((x) => x.ordered).find((n) => n.kind === 'image');
+    assert.deepEqual([im.side, im.backdrop ?? null], ['right', null]);
+  });
+
+  await check('a translucent gradient over most of the image between it and its text is a scrim, not a panel: bare, placed by the text', () => {
+    const r = capture('gradient-scrim', page('<style>body{margin:0}</style><main><section><div style="width:1000px;height:300px;background:url(hero.jpg) center/cover">'
+      + '<div style="height:100%;background-image:linear-gradient(to right,rgba(27,27,27,.7),rgba(27,27,27,0) 60%)"><div style="padding:40px;width:400px"><h2>Investors</h2><p>Results</p></div></div></div></section><section><h2>Next</h2><p>More copy</p></section></main>'));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const im = r.model.sections[0].ordered.find((n) => n.kind === 'image');
+    assert.deepEqual([im.backdrop, im.scrim, im.place.x], ['bare', true, 'start']);
+  });
+
+  // A hero painted as a CSS background (role="img" names it), a band painted by a positioned ::before, a tile whose
+  // background repeats an <img> inside it, a small icon, a repeating texture, an SVG wash and an <img> card.
+  const BG_STYLE = '<style>body{margin:0} .band{position:relative;width:600px;height:200px} .band::before{content:"";position:absolute;inset:0;background:url(band.jpg) center/cover}</style>';
+  const BG_MAIN = '<main><section><div role="img" aria-label="Lab team" style="width:800px;height:300px;background:url(hero.jpg) center/cover"><h1>Hero</h1></div>'
+    + '<div style="width:40px;height:40px;background:url(icon.jpg) center/cover"></div><div style="width:800px;height:200px;background:url(texture.png)"></div></section>'
+    + '<section><div style="width:400px;height:300px;background:url(card.jpg) center/cover"><img alt="Card" src="card.jpg" width="400" height="300"></div><h2>Tile</h2></section>'
+    + '<section><div class="band"><h2>Band</h2></div><div style="width:800px;height:200px;background:url(wave.svg) center/cover"></div></section>'
+    + '<section><h2>Photo</h2><img alt="Photo" src="photo.jpg" width="300" height="200"></section></main>';
+  const bgPage = (main) => page(`${BG_STYLE}${main}`);
+  const fileOf = (u) => u.split('/').pop();
+
+  await check('a photo painted as a CSS background is an image: in images and first in the stream, with its backdrop; icons, textures, SVG washes and a background an <img> repeats are not', () => {
+    const r = capture('bg-images', bgPage(BG_MAIN));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.images.map((im) => [fileOf(im.currentSrc), im.alt, im.background ?? false])),
+      [[['hero.jpg', 'Lab team', true]], [['card.jpg', 'Card', false]], [['band.jpg', '', true]], [['photo.jpg', 'Photo', false]]]);
+    const [hero] = r.model.sections[0].ordered;
+    assert.deepEqual([hero.kind, fileOf(hero.currentSrc), hero.background, hero.backdrop], ['image', 'hero.jpg', true, 'bare']);
+    assert.equal(r.model.sections[0].ordered[1].kind, 'heading');
+    assert.deepEqual(r.model.sections[0].images.map((im) => [im.w, im.h]), [[800, 300]], 'a background is sized by its box');
+  });
+
+  await check('dom-equality counts the source\'s background photos: a render showing them as <img> passes the image check, one that drops them fails', () => {
+    const write = (name, html) => { const f = join(scratch, `${name}.html`); writeFileSync(f, html); return f; };
+    const src = write('bg-src', bgPage(BG_MAIN));
+    const asImg = BG_MAIN.replace('<div role="img" aria-label="Lab team" style="width:800px;height:300px;background:url(hero.jpg) center/cover">', '<div><img alt="Lab team" src="hero.jpg" width="800" height="300">')
+      .replace('<div class="band">', '<div><img alt="" src="band.jpg" width="600" height="200">');
+    const dropped = BG_MAIN.replace(/background:url\((hero|band)\.jpg\)[^"]*/g, '').replace('class="band"', '');
+    const gate = (rendered, name) => spawnSync(process.execPath, [join(HERE, '..', 'dom-equality.mjs'), '--source', src, '--rendered', write(name, page(`<style>body{margin:0}</style>${rendered}`)), '--report', join(scratch, `${name}.md`)], { encoding: 'utf8', cwd: scratch });
+    const row = (name) => readFileSync(join(scratch, `${name}.md`), 'utf8').split('\n').find((l) => /^\| Visible image srcs/.test(l));
+    gate(asImg, 'bg-as-img');
+    assert.match(row('bg-as-img'), /\| 4 \| 4 \| PASS/);
+    const r = gate(dropped, 'bg-dropped');
+    assert.match(row('bg-dropped'), /\| 4 \| 2 \| FAIL/);
+    assert.notEqual(r.status, 0);
+  });
+
+  await check('a band that holds only a background photo is a slot, and a wrapper that paints one is kept whole: capture and dom-equality agree', () => {
+    const write = (name, html) => { const f = join(scratch, `${name}.html`); writeFileSync(f, html); return f; };
+    const lone = '<main><section style="width:800px;height:300px;background:url(hero.jpg) center/cover"></section><section><h2>After</h2><p>Text</p></section></main>';
+    const r = capture('bg-only', page(`<style>body{margin:0}</style>${lone}`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections.map((s) => s.images.map((im) => fileOf(im.currentSrc))), [['hero.jpg'], []]);
+    const wrapped = '<main><div style="width:800px;height:300px;background:url(wrap.jpg) center/cover"><div><h2>One</h2><p>A</p><h2>Two</h2></div></div></main>';
+    const w = capture('bg-wrap', page(`<style>body{margin:0}</style>${wrapped}`));
+    assert.deepEqual(w.model.sections.flatMap((s) => s.images.map((im) => fileOf(im.currentSrc))), ['wrap.jpg']);
+    const src = write('bg-only-src', page(`<style>body{margin:0}</style>${lone}`));
+    const rendered = write('bg-only-out', page(`<style>body{margin:0}</style><main><section><img alt="" src="hero.jpg" width="800" height="300"></section><section><h2>After</h2><p>Text</p></section></main>`));
+    spawnSync(process.execPath, [join(HERE, '..', 'dom-equality.mjs'), '--source', src, '--rendered', rendered, '--report', join(scratch, 'bg-only.md')], { encoding: 'utf8', cwd: scratch });
+    assert.match(readFileSync(join(scratch, 'bg-only.md'), 'utf8').split('\n').find((l) => /^\| Visible image srcs/.test(l)), /\| 1 \| 1 \| PASS/);
+  });
+
+  await check('a carousel slide that is only a background photo keeps its width after de-carousel: its photo is captured', () => {
+    const slide = (f, cls = '') => `<div class="slick-slide${cls}" style="float:left;height:400px;width:1200px;background-image:url(${f});background-size:cover"></div>`;
+    const html = page(`<style>body{margin:0}.slick-track{width:3600px}</style><main><section class="carousel"><div class="slick-list"><div class="slick-track" style="transform:translate3d(-1200px,0,0)">${slide('slide-a.jpg')}${slide('slide-b.jpg')}${slide('slide-a.jpg', ' slick-cloned')}</div></div><h3>Slide title</h3><p>Slide copy</p></section><section><h2>After</h2><p>Text</p></section></main>`);
+    const r = capture('bg-carousel', html);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.deepEqual(r.model.sections[0].images.map((im) => im.currentSrc.split('/').pop()), ['slide-a.jpg', 'slide-b.jpg']);
+  });
+}
+
+if (playwrightOk) {
+  // An AEM page: the content root's lone wrapper holds the bands; the first band's inner parsys holds its parts.
+  const BANDS = '<div class="par"><div class="band" style="background:#eee"><div class="inner"><div class="t"><h2>Band heading</h2></div><div class="t"><p>Intro copy</p></div><div class="cols"><p>Card one</p><p>Card two</p></div></div></div><div class="band"><h2>Other band</h2><p>Other copy</p></div></div>';
+
+  await check('a scope inside one source band that cuts it into slots is refused, naming the band; no model is written', () => {
+    const r = capture('band-split', page(`<main>${BANDS}</main>`), ['--scope', '.band:nth-child(1) .inner,.band:nth-child(2)!']);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /splits source band 0 .*Band heading.* into 3 slots/);
+    assert.equal(r.model, null);
+  });
+
+  await check('whole scopes on two parts of the same source band are refused too', () => {
+    const r = capture('band-split-whole', page(`<main>${BANDS}</main>`), ['--scope', '.band:nth-child(1) .t!,.band:nth-child(1) .cols!']);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /splits source band 0 .* into 2 slots/);
+  });
+
+  await check('a scope on the band wrapper keeps one slot per band and passes', () => {
+    const r = capture('band-whole', page(`<main>${BANDS}</main>`), ['--scope', '.par']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.model.sections.length, 2);
+  });
+
+  await check('--main names the source content root the bands are read from, as the parity gate does', () => {
+    const r = capture('band-split-main', page(`<div id="content">${BANDS}</div>`), ['--main', '#content', '--scope', '.band:nth-child(1) .inner']);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /splits source band 0/);
   });
 }
 
