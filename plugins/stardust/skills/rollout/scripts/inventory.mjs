@@ -168,14 +168,22 @@ for (const relHtml of htmlFiles) {
   });
 }
 
-// --- Archetypes-only mode: merge content-pending siblings from state.json -------
-// In --state mode each migrated archetype is keyed by its own fine slug (the
-// archetypes are genuinely distinct templates that share only chrome). A roster
-// page (under flow: reskin, through its type's handoff archetype) joins
-// that archetype's template group as a `content-pending` sibling, inheriting blocks
-// and pushing no document of its own.
+// Reserve manual pages before the roster. Only a migrated document can replace one.
 const coveredPaths = new Set(pages.map((p) => p.path));
 const usedSlugs = new Set(pages.map((p) => p.slug));
+const barePath = (path) => path.replace(/\/+$/, '') || '/';
+const isOriginMarker = (s) => typeof s === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(s);
+const kept = [];
+for (const prior of priorPages) {
+  if (!isOriginMarker(prior.source?.migratedHtml)) continue;
+  const key = prior.path && barePath(prior.path);
+  if (usedSlugs.has(prior.slug) || coveredPaths.has(key)) continue;
+  kept.push(prior);
+  usedSlugs.add(prior.slug);
+  coveredPaths.add(key);
+}
+
+// Only migrated pages can serve as archetypes for roster siblings.
 if (STATE) {
   for (const p of pages) p.templateId = p.slug;
   const archetypeBySlug = new Map(pages.map((p) => [p.slug, p]));
@@ -186,8 +194,8 @@ if (STATE) {
     const sourcePath = rosterPath(sp.url);
     const path = coveragePath(sourcePath);
     // Match the file key without the final slash, but keep the slash for the public URL.
-    const key = path.replace(/\/+$/, '') || '/';
-    if (coveredPaths.has(key)) continue; // the archetype itself — already inventoried
+    const key = barePath(path);
+    if (coveredPaths.has(key)) continue;
     // A roster sibling names the archetype it clones via `representative` (preferred)
     // or its `type`; that archetype supplies the template grouping + block set.
     // Under flow: reskin the type's handoff archetype (reskin/ledger.json) wins.
@@ -219,21 +227,7 @@ if (STATE) {
   }
 }
 
-// --- Keep the rows update-coverage.mjs --new added (pages built outside the migrated tree) ---
-// The origin marker in source.migratedHtml (`<origin>:<slug>`, never a path with a slash) identifies
-// them. A prior row with the marker whose slug has no migrated file — and whose path no migrated page
-// owns — is carried over untouched (status included); otherwise the migrated row wins.
-const isOriginMarker = (s) => typeof s === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(s);
-const kept = [];
-for (const prior of priorPages) {
-  if (!prior || !prior.source || !isOriginMarker(prior.source.migratedHtml)) continue;
-  if (usedSlugs.has(prior.slug) || coveredPaths.has(prior.path)) continue;
-  pages.push(prior);
-  kept.push(prior.slug);
-  usedSlugs.add(prior.slug);
-  coveredPaths.add(prior.path);
-}
-
+pages.push(...kept);
 pages.sort((a, b) => a.slug.localeCompare(b.slug));
 
 // --- Derive the template grouping ----------------------------------------------
@@ -312,7 +306,11 @@ console.log(`Pages       ${counts.total} total · ${counts.verified} verified ·
 if (config.scope) console.log(`Scope       ${scopeLine(config.scope)}`);
 console.log(`Templates   ${templates.length} (${templates.map((t) => `${t.id}:${t.pageCount}`).join(', ')})`);
 if (pinnedChanged.length) console.log(`Pinned      ${pinnedChanged.length} row(s) whose migrated HTML changed kept their delivery (delivered on their own track; \`update-coverage.mjs <slug> --status stale\` re-delivers): ${pinnedChanged.join(', ')}`);
-if (kept.length) console.log(`Kept        ${kept.length} row(s) built outside the migrated tree (update-coverage.mjs --new), status untouched: ${kept.join(', ')}`);
+if (kept.length) {
+  const slugs = kept.map((p) => p.slug).join(', ');
+  console.log(`Kept        ${kept.length} row(s) built outside the migrated tree`
+    + ` (update-coverage.mjs --new), status untouched: ${slugs}`);
+}
 const blockless = pages.filter((p) => p.source.metaJson && !p.blocks.length).length;
 if (blockless) console.log(`Blocks      modules[] empty on ${blockless}/${pages.length} sidecars — Phase B (blocks.mjs) dedups from them: fill each page's block ids (composite sections; title, text, image, button, separator are default content) and re-run the inventory`);
 const widgetIds = new Set(pages.flatMap((p) => (p.widgets || []).map((w) => w.id)));

@@ -29,22 +29,43 @@ function fixture(t) {
   return { cwd, page, read: () => JSON.parse(readFileSync(file, 'utf8')).pages[0] };
 }
 
-test('verify checks the lowercase URL and saves it without changing the source', async (t) => {
+test('gates, sitemap and verification agree on old folder and leaf URLs', async (t) => {
   const { cwd, page, read } = fixture(t);
+  const folder = {
+    slug: 'News', path: '/News', delivery: { status: 'verified' },
+    source: {
+      sourceUrl: 'https://example.com/News/', migratedHtml: 'stardust/migrated/News/index.html',
+    },
+  };
+  const file = join(cwd, 'stardust/rollout/coverage/pages.json');
+  const pages = [page, folder];
+  writeFileSync(file, JSON.stringify({ pages }));
+  const paths = ['/news/story', '/news/'];
   const server = createServer((req, res) => {
-    res.statusCode = req.url === '/news/story' ? 200 : 404;
+    res.statusCode = paths.includes(req.url) ? 200 : 404;
     res.end(html);
   });
   t.after(() => server.close());
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}`;
+  const gate = join(dirname(dirname(scripts)), 'replica', 'scripts', 'gate-all.mjs');
+  const { selectPages } = await import(pathToFileURL(gate));
+  const selected = selectPages({ coverage: pages, edsHost: base });
+  assert.deepEqual(selected.pages.map((p) => p.liveUrl), paths.map((p) => base + p));
+  await promisify(execFile)(process.execPath, [join(scripts, 'assemble.mjs')], { cwd });
+  const sitemap = readFileSync(join(cwd, 'stardust/rollout/site/sitemap.xml'), 'utf8');
+  assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]), paths);
+  assert.equal(readFileSync(file, 'utf8'), JSON.stringify({ pages }));
   await promisify(execFile)(process.execPath, [verify, '--base', base], { cwd });
   const saved = read();
   assert.equal(saved.delivery.status, 'verified');
   assert.equal(saved.path, '/news/story');
   assert.equal(saved.slug, page.slug);
   assert.deepEqual(saved.source, page.source);
+  const savedFolder = JSON.parse(readFileSync(file, 'utf8')).pages[1];
+  assert.equal(savedFolder.path, '/news');
+  assert.deepEqual(savedFolder.source, folder.source);
 });
 
 test('offline verification finds mixed-case files only under the requested root', (t) => {

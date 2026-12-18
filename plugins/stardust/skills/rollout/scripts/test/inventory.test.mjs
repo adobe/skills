@@ -268,27 +268,35 @@ check('lowercase delivery paths keep source case, fallback slugs and prior statu
   assert.equal(folder.delivery.status, 'verified');
 });
 
-check('a migrated page takes precedence over an old manual row with different case', () => {
+check('only a migrated document can replace a manual page, not a roster sibling', () => {
   const file = join(out, 'coverage', 'pages.json');
   const doc = json('coverage/pages.json');
   const manual = (slug, path) => ({
-    slug, path, source: { migratedHtml: `manual:${slug}` },
-    blocks: [], delivery: { status: 'verified' },
+    slug, path, templateId: 'utility', source: { migratedHtml: `manual:${slug}` }, blocks: [],
+    delivery: { status: 'verified', gate: { pass: true, pct: 2 }, verifiedAt: '2026-01-01' },
   });
-  doc.pages.push(manual('old', '/Tours/Alps'), manual('keep', '/Help'), manual('dup', '/Other'));
+  const owner = manual('owner', '/Other');
+  const keep = manual('keep', '/Help');
+  doc.pages.push(manual('old', '/Tours/Alps'), keep, owner);
   writeFileSync(file, JSON.stringify(doc));
   const state = join(root, 'roster-manual.json');
-  const pages = [{ slug: 'sibling', url: 'https://example.com/OTHER/' }];
+  const pages = [
+    { slug: 'sibling', url: 'https://example.com/OTHER/' },
+    { slug: 'keep', url: 'https://example.com/extra', representative: 'owner' },
+  ];
   writeFileSync(state, JSON.stringify({ pages }));
   const r = run('--state', state);
   assert.equal(r.status, 0, r.stderr);
   const rows = json('coverage/pages.json').pages;
   assert.ok(!rows.some((p) => p.slug === 'old'));
-  assert.ok(!rows.some((p) => p.slug === 'dup'));
-  assert.equal(rows.find((p) => p.slug === 'sibling').path, '/other/');
-  const kept = rows.find((p) => p.slug === 'keep');
-  assert.equal(kept.path, '/help');
-  assert.equal(kept.delivery.status, 'verified');
+  assert.deepEqual(rows.filter((p) => p.path === '/other' || p.path === '/other/'), [
+    { ...owner, path: '/other' },
+  ]);
+  assert.deepEqual(rows.find((p) => p.slug === 'keep'), { ...keep, path: '/help' });
+  const extra = rows.find((p) => p.path === '/extra');
+  assert.equal(extra.slug, 'extra');
+  assert.equal(extra.delivery.status, 'content-pending');
+  assert.equal(extra.representative, null);
 });
 
 rmSync(root, { recursive: true, force: true });

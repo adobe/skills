@@ -195,8 +195,10 @@ import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInven
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const { SIZING_FILE, SizingError, coveragePath, readSizing, siblingPath } =
-  await import(CONTRACTS.href);
+const {
+  SIZING_FILE, SizingError, coveragePath, isFolderIndexFile, listingKey, readSizing, servedPath,
+  siblingPath,
+} = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
 export const BATCH = 25;
@@ -561,6 +563,21 @@ const isDelivered = (d) => !!d && (DELIVERED.includes(d.status) || (d.status ===
 const originOf = (u) => { try { return new URL(u).origin; } catch { return null; } };
 const rowPath = (row) => (typeof row?.path === 'string' && row.path.startsWith('/')
   ? coveragePath(row.path) : null);
+
+// A different route is an override. Correct only a URL for the same coverage key.
+function gateUrl(row, state, { path, recorded, base }) {
+  if (!path) return recorded;
+  const file = row?.source?.migratedHtml || state.migratedPath;
+  const folderIndex = isFolderIndexFile(file) || path.endsWith('/');
+  if (!recorded) return base && `${base}${servedPath(path, { folderIndex })}`;
+  const url = URL.parse(recorded);
+  if (!url) return recorded;
+  const pathname = coveragePath(url.pathname);
+  if (listingKey(pathname) !== listingKey(path)) return recorded;
+  url.pathname = servedPath(pathname, { folderIndex });
+  return url.href;
+}
+
 /**
  * selectPages({ state, coverage, stage, protoBase, edsHost, only }) → { pages, skipped, from: { state, coverage } }.
  * Prototype stage: the state rows with a prototypePath (liveUrl = the served prototype). Published stage: the state
@@ -582,10 +599,18 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     const pages = statePages.filter((p) => p.url && protoOf(p)).map((p) => ({ ...p, prototypePath: protoOf(p), liveUrl: `${protoBase || 'http://localhost:8791'}/${basename(protoOf(p))}` })).filter(keep);
     return { pages, skipped: [], from: { state: pages.length, coverage: 0 } };
   }
-  const fromState = statePages.filter((p) => p.status === 'deployed' && p.liveUrl && p.url);
+  const input = Array.isArray(coverage) ? coverage : coverage?.pages;
+  const rows = Array.isArray(input) ? input.filter((r) => r?.slug) : [];
+  const allCov = new Map(rows.map((r) => [r.slug, r]));
+  const fromState = statePages.filter((p) => p.status === 'deployed' && p.liveUrl && p.url)
+    .map((p) => {
+      const row = allCov.get(p.slug);
+      const liveUrl = gateUrl(row, p, { path: rowPath(row), recorded: p.liveUrl });
+      return { ...p, liveUrl };
+    });
   const named = new Set(fromState.map((p) => p.slug));
   const bySlug = new Map(statePages.map((p) => [p.slug, p]));
-  const covRows = (Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug && isDelivered(r.delivery));
+  const covRows = rows.filter((r) => isDelivered(r.delivery));
   const tally = new Map();
   for (const r of covRows) { const o = originOf(r.delivery.deployedUrl); if (o) tally.set(o, (tally.get(o) || 0) + 1); }
   const base = (hostOrigin(edsHost) || [...tally.entries()].sort((a, b) => b[1] - a[1]).map(([o]) => o)[0] || '').replace(/\/$/, '') || null;
@@ -596,7 +621,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     const st = bySlug.get(r.slug) || {};
     const url = st.url || (r.source && r.source.sourceUrl) || null;
     const path = rowPath(r);
-    const liveUrl = r.delivery.deployedUrl || (base && path ? `${base}${path}` : null);
+    const liveUrl = gateUrl(r, st, { path, recorded: r.delivery.deployedUrl, base });
     const built = r.source && typeof r.source.migratedHtml === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(r.source.migratedHtml); // update-coverage --new's origin marker
     if (!url) skipped.push({ slug: r.slug, noSourcePage: !!built, why: built ? `built outside the migrated tree (${r.source.migratedHtml}) — no source page to compare it with` : 'delivered in the rollout ledger, but no source URL (no state.json row with a url, no source.sourceUrl)' });
     else if (!liveUrl) skipped.push({ slug: r.slug, why: 'delivered in the rollout ledger, but no build URL (no delivery.deployedUrl, and no --eds-host or sibling deployed origin to join its path to)' });
@@ -607,7 +632,6 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
   // selected nothing). Path = the ledger row's (any status), else the migrated file's.
   const fromNamed = [];
   if (only && edsHost) {
-    const allCov = new Map((Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug).map((r) => [r.slug, r]));
     for (const slug of only) {
       if (named.has(slug) || skipped.some((x) => x.slug === slug)) continue;
       const st = bySlug.get(slug); if (!st || !st.url) continue;
@@ -615,7 +639,8 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
       const path = rowPath(cov) || migratedPathOf(st.migratedPath);
       if (!path) { skipped.push({ slug, why: 'named with --only, but no path: no rollout ledger row and no migratedPath in state.json' }); continue; }
       named.add(slug);
-      fromNamed.push({ ...st, slug, liveUrl: `${hostOrigin(edsHost)}${path}`, deployedPath: path });
+      const liveUrl = gateUrl(cov, st, { path, base });
+      fromNamed.push({ ...st, slug, liveUrl, deployedPath: path });
     }
   }
   return { pages: [...fromState, ...fromCoverage, ...fromNamed].filter(keep), skipped: skipped.filter(keep), from: { state: fromState.filter(keep).length, coverage: fromCoverage.filter(keep).length, ...(fromNamed.length ? { named: fromNamed.length } : {}) } };

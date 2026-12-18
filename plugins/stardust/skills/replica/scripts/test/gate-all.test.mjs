@@ -748,6 +748,47 @@ check('selectPages — a delivered row with no deployed URL takes --eds-host + p
   const built = selectPages({ state: {}, coverage: { pages: [covRow('search', 'verified', { source: { migratedHtml: 'dynamics:search', metaJson: null } })] } });
   assert.deepEqual([built.pages, built.skipped.map((x) => [x.slug, x.noSourcePage, /built outside the migrated tree \(dynamics:search\) — no source page/.test(x.why)])], [[], [['search', true, true]]], 'a page added with update-coverage --new has no source page: named, not gated');
 });
+check('a saved build URL keeps its host, query and fragment, not the old path case', () => {
+  const deployedUrl = 'https://preview.example:8443/News/?lang=En%2BUS#Top';
+  const source = { sourceUrl: 'https://source.example/News/index.html' };
+  const row = covRow('news', 'verified', { path: '/News', source }, { deployedUrl });
+  const original = structuredClone(row);
+  const [page] = selectPages({ coverage: [row] }).pages;
+  assert.equal(page.liveUrl, 'https://preview.example:8443/news/?lang=En%2BUS#Top');
+  assert.equal(page.deployedPath, '/news');
+  assert.equal(page.url, source.sourceUrl);
+  assert.deepEqual(row, original);
+});
+check('a matching state URL still wins over the ledger and custom paths stay intact', () => {
+  const coverage = [covRow('post', 'deployed', { path: '/News/Post' })];
+  const state = { pages: [stRow('post', {
+    status: 'deployed', liveUrl: 'https://state.example/News/Post?A=B',
+  })] };
+  const [page] = selectPages({ state, coverage }).pages;
+  assert.equal(page.liveUrl, 'https://state.example/news/post?A=B');
+  assert.equal(state.pages[0].liveUrl, 'https://state.example/News/Post?A=B');
+  const custom = 'https://preview.example/Custom/Route?Lang=En#Top';
+  coverage[0].delivery.deployedUrl = custom;
+  assert.equal(selectPages({ coverage }).pages[0].liveUrl, custom);
+});
+check('gate URLs include the folder slash while the coverage key stays bare', () => {
+  const migratedHtml = 'stardust/migrated/News/index.html';
+  const state = { pages: [stRow('news')] };
+  const opts = { state, edsHost: 'build.example', only: ['news'] };
+  for (const status of ['pending', 'verified']) {
+    const fields = { path: '/News', source: { migratedHtml } };
+    const coverage = [covRow('news', status, fields, { deployedUrl: null })];
+    const [page] = selectPages({ ...opts, coverage }).pages;
+    assert.equal(page.deployedPath, '/news');
+    assert.equal(page.liveUrl, 'https://build.example/news/');
+  }
+  const deployedUrl = 'https://preview.example/News?View=Small#Title';
+  const coverage = [covRow('news', 'verified', { path: '/news' }, { deployedUrl })];
+  const migrated = { pages: [stRow('news', { migratedPath: migratedHtml })] };
+  const [page] = selectPages({ state: migrated, coverage }).pages;
+  assert.equal(page.liveUrl, 'https://preview.example/news/?View=Small#Title');
+  assert.equal(coverage[0].delivery.deployedUrl, deployedUrl);
+});
 check('selectPages uses lowercase coverage paths before and after deployment', () => {
   const path = '/News/Story';
   const url = 'https://source.example/News/Story.html';
@@ -1157,7 +1198,13 @@ check('selectPages — a page named with --only and given --eds-host is selected
   const state = { pages: [{ slug: 'a', url: 'https://origin.example/a/', status: 'migrated', migratedPath: 'stardust/migrated/a/index.html' }, { slug: 'home', url: 'https://origin.example/', status: 'migrated', migratedPath: 'stardust/migrated/index.html' }, { slug: 'b', url: 'https://origin.example/b.html', status: 'migrated', migratedPath: 'stardust/migrated/b.html' }, { slug: 'nopath', url: 'https://origin.example/n', status: 'migrated' }] };
   const coverage = { pages: [{ slug: 'b', path: '/bee', delivery: { status: 'pending' } }] };
   const sel = (only, edsHost) => selectPages({ state, coverage, edsHost, only });
-  assert.deepEqual(sel(['a', 'home', 'b'], 'main--x--y.aem.page').pages.map((p) => [p.slug, p.liveUrl]), [['a', 'https://main--x--y.aem.page/a'], ['home', 'https://main--x--y.aem.page/'], ['b', 'https://main--x--y.aem.page/bee']]);
+  const named = sel(['a', 'home', 'b'], 'main--x--y.aem.page').pages;
+  assert.deepEqual(named.map((p) => [p.slug, p.liveUrl]), [
+    ['a', 'https://main--x--y.aem.page/a/'],
+    ['home', 'https://main--x--y.aem.page/'],
+    ['b', 'https://main--x--y.aem.page/bee'],
+  ]);
+  assert.equal(named[0].deployedPath, '/a');
   assert.deepEqual(sel(['a'], 'https://h.example/').from, { state: 0, coverage: 0, named: 1 });
   assert.deepEqual(sel(['a'], null).pages, [], 'no build host: nothing to join the path to');
   assert.deepEqual(sel(null, 'https://h.example').pages, [], 'without --only nothing is assumed delivered');
