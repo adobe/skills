@@ -38,8 +38,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  readJSON, writeJSON, loadPageHTML, computeScorecard, autofixFor, ASSESSED_BY_BASELINE,
-  markSourceParity, isSourceParity, sourceParityCounts,
+  readCoverage, readJSON, writeJSON, loadPageHTML, computeScorecard, autofixFor,
+  ASSESSED_BY_BASELINE, markSourceParity, isSourceParity, sourceParityCounts,
 } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -63,7 +63,7 @@ const PHASE_FOR = { 'platform-migration': 'deploy', 'design-pass': 'migrate', 'o
 
 const config = readJSON(join(OUT, 'rollout.json'), {});
 const BASE = arg('base', (config.site && config.site.liveHost) ? `https://${config.site.liveHost}` : null);
-const pagesDoc = readJSON(join(OUT, 'coverage', 'pages.json'));
+const pagesDoc = readCoverage(join(OUT, 'coverage', 'pages.json'));
 if (!pagesDoc) { console.error('rollout optimize: run inventory.mjs first.'); process.exit(1); }
 if (!ROOT && !BASE) { console.error('rollout optimize: need --base <url> or --root <dir> (or set site.liveHost).'); process.exit(2); }
 const pages = pagesDoc.pages || [];

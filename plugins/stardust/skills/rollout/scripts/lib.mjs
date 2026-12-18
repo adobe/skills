@@ -14,7 +14,10 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
 if (!CONTRACTS) throw Object.assign(new Error('rollout/lib.mjs: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'), { code: 'FRONT_DOOR_MISSING' });
 const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
-export const { pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey, servedPath, isFolderIndexFile, deliveredUrl } = C;
+export const {
+  coveragePath, pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey,
+  servedPath, isFolderIndexFile, deliveredUrl,
+} = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
 
 /**
@@ -52,6 +55,16 @@ export function libraryGap(marker, { da = {}, delivered = [] } = {}) {
 
 export function readJSON(path, fallback = null) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; }
+}
+
+/** Read old coverage in memory. Only a normal page write saves the corrected paths. */
+export function readCoverage(file) {
+  const doc = readJSON(file);
+  if (!Array.isArray(doc?.pages)) return doc;
+  for (const page of doc.pages) {
+    if (typeof page?.path === 'string') page.path = coveragePath(page.path);
+  }
+  return doc;
 }
 
 /** Whole-file write through a sibling tmp file + rename: a reader never sees a half-written file. */
@@ -163,26 +176,39 @@ export function rollupConfig(config, pages, blocks, now) {
   };
 }
 
-/**
- * The URL EDS serves a page at: its path, plus `/` when the page is a folder index (its migrated file is
- * `…/index.html`; `/a` 404s on a plain EDS site). `path` stays the page's key (lib/paths.mjs servedPath). Pure.
- */
+/** A folder index needs a final slash on EDS, but not in the file key. */
 export function publicUrl(page) {
-  const p = page.path || `/${page.slug}`;
-  return servedPath(p, { folderIndex: isFolderIndexFile((page.source && page.source.migratedHtml) || '') });
+  const path = coveragePath(page.path || `/${page.slug}`);
+  return servedPath(path, { folderIndex: isFolderIndexFile(page.source?.migratedHtml) });
 }
 
-/** Map a delivered (extensionless) path to a file under root (migrated-tree shape). */
-export function resolveLocalFile(root, p) {
-  const candidates = p === '/' ? ['index.html'] : [`${p.slice(1)}.html`, `${p.slice(1)}/index.html`, p.slice(1)];
-  for (const c of candidates) { const f = join(root, c); if (existsSync(f) && statSync(f).isFile()) return f; }
+function localCandidates(path, migratedHtml) {
+  if (path === '/') return ['index.html'];
+  const key = path.slice(1);
+  const leaf = `${key}.html`;
+  const index = `${key}/index.html`;
+  const candidates = [leaf, index, key];
+  if (typeof migratedHtml !== 'string') return candidates;
+  // A copied tree can have a different root. Take only the matching filename and directories.
+  const target = isFolderIndexFile(migratedHtml) ? index : leaf;
+  const original = migratedHtml.split(/[/\\]/).slice(-target.split('/').length).join('/');
+  if (original !== target && coveragePath(original) === target) candidates.unshift(original);
+  return candidates;
+}
+
+/** Find the delivered page or its original mixed-case file under root. */
+export function resolveLocalFile(root, path, migratedHtml) {
+  for (const candidate of localCandidates(path, migratedHtml)) {
+    const file = join(root, candidate);
+    if (existsSync(file) && statSync(file).isFile()) return file;
+  }
   return null;
 }
 
 /** Load a page's HTML by HTTP (base) or from a local root. Returns {ok, body, reason}. */
 export async function loadPageHTML(page, { root, base }) {
   if (root) {
-    const f = resolveLocalFile(root, page.path);
+    const f = resolveLocalFile(root, page.path, page.source?.migratedHtml);
     if (!f) return { ok: false, reason: `not found under ${root}` };
     return { ok: true, body: readFileSync(f, 'utf8') };
   }

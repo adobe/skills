@@ -52,8 +52,10 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, mkdirSync, writeFileSync, rmSync, openSync, closeSync, utimesSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { treePath, servedPath, isFolderIndexFile } from './lib.mjs'; // the shared path rules (lib/paths.mjs)
-import { daTokenSource, readDaToken, jwtExpiry, libraryMarkerPath } from './lib.mjs'; // lib/da-token.mjs; the marker path
+import {
+  daTokenSource, isFolderIndexFile, jwtExpiry, libraryMarkerPath, readCoverage, readDaToken,
+  readJSON, servedPath, treePath,
+} from './lib.mjs';
 
 // ---- pure part ------------------------------------------------------------------------------------------------
 
@@ -225,7 +227,6 @@ function parseArgs(argv) {
   return a;
 }
 
-const readJSON = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } };
 const write = (p, s) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, s); };
 function walk(dir) {
   const out = [];
@@ -243,7 +244,7 @@ function walk(dir) {
  * from coverage when present, else from the content tree.
  */
 function sources(a) {
-  const pagesDoc = readJSON(join(a.coverage, 'pages.json'));
+  const pagesDoc = readCoverage(join(a.coverage, 'pages.json'));
   const tplDoc = readJSON(join(a.coverage, 'templates.json'));
   const pages = []; const templates = []; const missing = [];
   if (pagesDoc && Array.isArray(pagesDoc.pages)) {

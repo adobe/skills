@@ -21,11 +21,10 @@
  *   pathKey(path)            — the lookup key for matching links to pages (no query, `.html`, `/index` or trailing slash)
  *
  * Named variants (each line names the consumer whose output it reproduces and what it keeps that pathKey drops):
- *   treePath(relHtml)              rollout inventory deliveredPath, replica gate-evidence daPath — a migrated file's key path;
- *                                  keeps case, query-like characters; strips only a lowercase `.html` and `/index`
- *   rosterPath(url)                rollout inventory urlToDeliveredPath (archetypes-only roster) — URL pathname; keeps a
- *                                  trailing slash, case, query/hash of a non-URL string; strips lowercase `.html`, `/index`
- *   pathSlug(path)                 rollout inventory pathToSlug — `/de/x/y` → `de-x-y`, `/` → `home`
+ *   treePath(relHtml)              File key for inventory and gate evidence. It keeps case.
+ *   rosterPath(url)                Roster key for inventory. It keeps case and a final slash.
+ *   coveragePath(path)             Lowercase either key for coverage, not for the source slug.
+ *   pathSlug(path)                 Roster fallback: `/de/x/y` → `de-x-y`, `/` → `home`.
  *   sidecarName(relHtml, {loose})  rollout inventory sidecarFor (strict: `.html` only) and migrate sidecarFor
  *                                  (loose: `.htm`/`.html`, any case) — `index.html` → `_meta.json`, `x.html` → `x._meta.json`
  *   sitemapKey(path)               rollout assemble normPath — served-vs-expected sitemap comparison key; no query/hash,
@@ -71,7 +70,10 @@ export function pathKey(p) {
 
 // ------------------------------------------------------------------------------------------------ named variants --
 
-/** rollout inventory deliveredPath / replica gate-evidence daPath: the key path of a migrated file (`a/index.html` → `/a`). Pure. */
+/** Coverage uses lowercase paths. Keep the source spelling for files and slugs. */
+export const coveragePath = (path) => path.toLowerCase();
+
+/** The key for a migrated file keeps its case and drops a final index. */
 export function treePath(relHtml) {
   const noExt = String(relHtml).replace(/\.html$/, '');
   if (noExt === 'index') return '/';
@@ -79,7 +81,7 @@ export function treePath(relHtml) {
   return `/${noExt}`;
 }
 
-/** rollout inventory urlToDeliveredPath: the key path of a roster URL (archetypes-only mode). Pure. */
+/** A roster URL gives the original spelling for the default slug. */
 export function rosterPath(url) {
   let p;
   try { p = new URL(url).pathname; } catch { p = String(url); }

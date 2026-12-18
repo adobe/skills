@@ -168,9 +168,10 @@ export function referenceContext({ state = PATHS.state, register = PATHS.registe
   const present = existsSync(state); const parsed = present ? readJson(state) : null;
   return { state: parsed, statePath: state, stateUnreadable: present && !parsed, register: registerSubstitutions(readText(register)), crawlLog: existsSync(crawlLog) ? readJson(crawlLog) : null };
 }
-/** pageRecord(row) → { record, recordFile }: the page record a state.json row names (currentStatePath), else the conventional one. */
-export function pageRecord(row) {
-  const recordFile = (row && typeof row.currentStatePath === 'string' && row.currentStatePath) || (row && row.slug ? `${PATHS.records}/${row.slug}.json` : null);
+/** Read the page record from currentStatePath or the crawl directory. */
+export function pageRecord(row, pagesDir = PATHS.records) {
+  const recordFile = (typeof row?.currentStatePath === 'string' && row.currentStatePath)
+    || (row?.slug ? `${pagesDir}/${row.slug}.json` : null);
   return { record: recordFile && existsSync(recordFile) ? readJson(recordFile) : null, recordFile };
 }
 /** check(slug, url, ctx) → checkReference's answer for one state.json slug and the URL a gate loads. */

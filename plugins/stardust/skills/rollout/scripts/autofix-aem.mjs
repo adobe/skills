@@ -23,9 +23,9 @@
  * (a new history snapshot). The per-finding outcome table goes to stdout. Exit 2 without --project,
  * 1 when findings.json is missing.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
-import { readJSON, writeJSON, computeScorecard, resolveLocalFile } from './lib.mjs';
+import { readCoverage, readJSON, writeJSON, computeScorecard, resolveLocalFile } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -46,7 +46,7 @@ if (!PROJECT) { console.error('autofix-aem: --project <eds-root> required (the A
 const findingsPath = join(OUT, 'optimize', 'findings.json');
 const scorecardPath = join(OUT, 'optimize', 'scorecard.json');
 const doc = readJSON(findingsPath);
-const pagesDoc = readJSON(join(OUT, 'coverage', 'pages.json'));
+const pagesDoc = readCoverage(join(OUT, 'coverage', 'pages.json'));
 if (!doc) { console.error('autofix-aem: no findings.json — run optimize first.'); process.exit(1); }
 const pageBySlug = new Map(((pagesDoc && pagesDoc.pages) || []).map((p) => [p.slug, p]));
 const contentRoot = join(PROJECT, 'content');

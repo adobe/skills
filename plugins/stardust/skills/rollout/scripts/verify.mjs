@@ -24,9 +24,11 @@
  * coverage/templates.json (roll-up) and rollout.json (lastRun) when they exist. The per-page
  * result lines go to stdout.
  */
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl } from './lib.mjs';
+import {
+  loadPageHTML, readCoverage, readJSON, rollupConfig, rollupTemplates, writeJSON,
+} from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -44,7 +46,7 @@ const ALL = process.argv.includes('--all');
 
 const pagesPath = join(OUT, 'coverage', 'pages.json');
 const config = readJSON(join(OUT, 'rollout.json'), {});
-const pagesDoc = readJSON(pagesPath);
+const pagesDoc = readCoverage(pagesPath);
 if (!pagesDoc) { console.error('rollout verify: run inventory.mjs first.'); process.exit(1); }
 const pages = pagesDoc.pages || [];
 const BASE = arg('base', (config.site && config.site.liveHost) ? `https://${config.site.liveHost}` : null);
@@ -53,29 +55,6 @@ if (!ROOT && !BASE) { console.error('rollout verify: need --base <url> or --root
 
 const knownPaths = new Set(pages.map((p) => (p.path || '/').replace(/\/$/, '') || '/'));
 const norm = (p) => (p.split(/[?#]/)[0].replace(/\/$/, '') || '/');
-
-function resolveLocal(p) {
-  // map a delivered extensionless path to a file under ROOT (migrated tree shape)
-  const candidates = p === '/'
-    ? ['index.html']
-    : [`${p.slice(1)}.html`, `${p.slice(1)}/index.html`, p.slice(1)];
-  for (const c of candidates) { const f = join(ROOT, c); if (existsSync(f) && statSync(f).isFile()) return f; }
-  return null;
-}
-
-async function fetchPage(p) {
-  if (ROOT) {
-    const f = resolveLocal(p.path);
-    if (!f) return { ok: false, reason: `not found under ${ROOT}` };
-    return { ok: true, body: readFileSync(f, 'utf8') };
-  }
-  try {
-    const res = await fetch(`${BASE}${publicUrl(p)}`);
-    const body = await res.text();
-    if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
-    return { ok: true, body };
-  } catch (e) { return { ok: false, reason: `fetch error: ${e.message}` }; }
-}
 
 function checkLinks(body) {
   const broken = [];
@@ -131,7 +110,7 @@ const target = pages.filter((p) => {
 const now = new Date().toISOString();
 const results = [];
 for (const p of target) {
-  const r = await fetchPage(p);
+  const r = await loadPageHTML(p, { root: ROOT, base: BASE });
   const type = artifactType(p);
   let status = 'verified'; let reason = null;
   if (!r.ok) { status = 'failed'; reason = r.reason; }

@@ -111,7 +111,7 @@ try {
   writeFileSync(join(dir, "content", "nav.html"), `<body><main><div><div class="cards"><div><div>nav</div></div></div></div></main></body>`);
   writeFileSync(join(dir, "stardust", "rollout", "rollout.json"), JSON.stringify({ site: { da: { org: "o", site: "s", ref: "main" } } }));
   writeFileSync(join(dir, "stardust", "rollout", "coverage", "pages.json"), JSON.stringify({ pages: [
-    { slug: "about", path: "/about", templateId: "about-html", delivery: { status: "verified" } },
+    { slug: "about", path: "/About", templateId: "about-html", delivery: { status: "verified" } },
     { slug: "index", path: "/", templateId: "index", delivery: { status: "deployed" } },
     { slug: "later", path: "/later", templateId: "index", delivery: { status: "pending" } }] }));
   writeFileSync(join(dir, "stardust", "rollout", "coverage", "templates.json"), JSON.stringify({ templates: [{ id: "index", representativeSlug: "index", pages: ["index"] }] }));
