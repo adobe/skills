@@ -14,6 +14,19 @@ import { fetchUrl, pMap, finding, pageUrl, plainUrl, listingKey, listingUrl } fr
 /** An inventory row served as a folder index: its URL keeps the listing's trailing slash where its key does not (root excepted). Pure. */
 export const isFolderIndex = (p) => { const u = p.url || p.path || ''; return listingUrl(u) !== listingKey(u); };
 
+/** Validate 404.html accessibility basics (html lang and h1). Pure. */
+export function check404Html(body) {
+  const html = String(body || '').replace(/<!--[\s\S]*?-->/g, '');
+  const issues = [];
+  if (!/<html\b[^>]*?(?<![-\w])lang\s*=\s*(?:["'][^"']+["']|[^\s>"']+)/i.test(html)) {
+    issues.push({ id: '404-missing-lang', msg: '404.html is missing a <html lang="..."> attribute (WCAG 3.1.1)' });
+  }
+  if (!/<h1(?:\s[^>]*)?>/i.test(html)) {
+    issues.push({ id: '404-missing-h1', msg: '404.html is missing an <h1> landmark heading' });
+  }
+  return issues;
+}
+
 /** The expected redirects: stardust/redirects.tsv (`source<TAB>destination`, `#` comments). */
 function readExpected(file) {
   if (!file || !existsSync(file)) return [];
@@ -96,14 +109,26 @@ export async function run(ctx) {
     }
   }
 
-  // a garbage path must 404 with a real error page
+  // a garbage path must 404 with a real, accessible error page
   const bogus = await fetchUrl(pageUrl(base, '/stardust-qa-definitely-not-a-page'));
   if (bogus.status !== 404) {
     findings.push(finding('routing', '404-not-404', 'error', '',
       `unknown path returned ${bogus.status} instead of 404`));
-  } else if ((bogus.body || '').length < 200) {
-    findings.push(finding('routing', '404-page-empty', 'warn', '',
-      '404 responses serve a near-empty body (no styled error page)'));
+  } else {
+    if ((bogus.body || '').length < 200) {
+      findings.push(finding('routing', '404-page-empty', 'warn', '',
+        '404 responses serve a near-empty body (no styled error page)'));
+    }
+    for (const issue of check404Html(bogus.body)) {
+      findings.push(finding('routing', issue.id, 'error', '/404.html', issue.msg));
+    }
+  }
+
+  // repo-internal metadata.json must be excluded via .hlxignore (do not follow redirects to HTML pages)
+  const metaJson = await fetchUrl(pageUrl(base, '/metadata.json'), { redirect: 'manual' });
+  if (metaJson.status === 200 && /json/i.test(metaJson.headers['content-type'] || '')) {
+    findings.push(finding('routing', 'metadata-json-exposed', 'error', '/metadata.json',
+      '/metadata.json is publicly served (200) — add **/metadata.json to .hlxignore'));
   }
 
   // sitemap parity (inventory.sitemapPaths is null when sitemap.xml is missing)

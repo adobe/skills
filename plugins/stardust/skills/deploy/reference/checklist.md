@@ -60,3 +60,4 @@ The text of this part of `skills/deploy/SKILL.md`, which keeps the heading and p
 - [ ] Each `<brand>-fallback` `@font-face` declares `size-adjust` / `ascent-override` / `descent-override` (calibration per anti-pattern 11) — zero CLS on font swap.
 - [ ] No per-block `font-family: var(--body-font-family)` declarations. Brand font flows from `body` via inheritance. Only display/mono/serif families are explicitly set per-block via their `:root` tokens.
 - [ ] The `body { display: none }` / `body.appear` gate and the `header { height: var(--nav-height) }` reservation from the stock `styles.css` are INTACT (never removed by the foundation rebrand).
+- [ ] `404.html` carries `<html lang="en">`, an `<h1>` heading, and `aria-hidden="true"` on decorative SVGs; `.hlxignore` excludes `**/metadata.json`; mobile interactive controls (including the header hamburger button) meet `>= 44×44px` tap targets.

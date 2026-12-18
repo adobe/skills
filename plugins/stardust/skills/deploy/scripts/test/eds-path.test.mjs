@@ -8,7 +8,23 @@ let failed = 0;
 const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split("\n").join("\n  ")}`); } };
 
 check("deliveredUrl: leaf without slash, folder index with it, .html dropped, segments sanitised, // collapsed", () => {
-  const cases = { "/a/B_c.html": "/a/b-c", "/a/index.html": "/a/", "/index.html": "/", "/": "/", "/a/b.c/": "/a/b-c/", "/a//b": "/a/b", "/About Us/Foo--Bar_": "/about-us/foo-bar", "/en/home.html?x=1#y": "/en/home", "/a/b.htm": "/a/b" };
+  const cases = {
+    "/a/B_c.html": "/a/b-c",
+    "/a/index.html": "/a/",
+    "/index.html": "/",
+    "/": "/",
+    "/a/b.c/": "/a/b-c/",
+    "/a//b": "/a/b",
+    "/About Us/Foo--Bar_": "/about-us/foo-bar",
+    "/en/home.html?x=1#y": "/en/home",
+    "/a/b.htm": "/a/b",
+    "/news/doesn%E2%80%99t-stop": "/news/doesnt-stop",
+    "/news/paul-o%E2%80%99grady": "/news/paul-ogrady",
+    "/news/caf%C3%A9%C2%A0menu": "/news/cafe-menu",
+    "/news/legacy%C2%A0": "/news/legacy",
+    "/news/bad%ZZescape": "/news/bad-zzescape",
+    "/docs/%E6%96%B0%E8%81%9E/today": "/docs/e6-96-b0-e8-81-9e/today",
+  };
   for (const [i, o] of Object.entries(cases)) assert.equal(deliveredUrl(i), o, i);
 });
 check("daPath: a folder index is the folder's index document", () => { assert.equal(daPath("/a/"), "/a/index"); assert.equal(daPath("/"), "/index"); assert.equal(daPath("/a/b"), "/a/b"); });
