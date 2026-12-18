@@ -564,6 +564,33 @@ const originOf = (u) => { try { return new URL(u).origin; } catch { return null;
 const rowPath = (row) => (typeof row?.path === 'string' && row.path.startsWith('/')
   ? coveragePath(row.path) : null);
 
+// Inventory can give a roster page a new slug when a manual page owns the old one.
+const isManual = (row) => /^[a-z][a-z0-9-]*:[^/]+$/.test(row?.source?.migratedHtml ?? '');
+
+function publishedRoster(pages, coverage) {
+  const bySlug = new Map(pages.map((p) => [p.slug, p]));
+  const byUrl = new Map(pages.map((p) => [p.url, p]));
+  for (const row of coverage) {
+    if (isManual(row)) bySlug.delete(row.slug);
+    const { source, slug } = row;
+    if (source?.migratedHtml !== null || !source.sourceUrl) continue;
+    const page = byUrl.get(source.sourceUrl);
+    if (!page || page.slug === slug) continue;
+    // Another reassigned page can already own this slug.
+    if (bySlug.get(page.slug) === page) bySlug.delete(page.slug);
+    bySlug.set(slug, { ...page, slug });
+  }
+  return bySlug;
+}
+
+function missingSource(row) {
+  const noSourcePage = isManual(row);
+  const why = noSourcePage
+    ? `built outside the migrated tree (${row.source.migratedHtml}) — no source page`
+    : 'no source URL in state.json or source.sourceUrl in the rollout ledger';
+  return { slug: row.slug, noSourcePage, why };
+}
+
 // A different route is an override. Correct only a URL for the same coverage key.
 function gateUrl(row, state, { path, recorded, base }) {
   if (!path) return recorded;
@@ -603,14 +630,15 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
   const input = Array.isArray(coverage) ? coverage : coverage?.pages;
   const rows = Array.isArray(input) ? input.filter((r) => r?.slug) : [];
   const allCov = new Map(rows.map((r) => [r.slug, r]));
-  const fromState = statePages.filter((p) => p.status === 'deployed' && p.liveUrl && p.url)
+  const bySlug = publishedRoster(statePages, rows);
+  const fromState = [...bySlug.values()]
+    .filter((p) => p.status === 'deployed' && p.liveUrl && p.url)
     .map((p) => {
       const row = allCov.get(p.slug);
       const liveUrl = gateUrl(row, p, { path: rowPath(row), recorded: p.liveUrl });
       return { ...p, liveUrl };
     });
   const named = new Set(fromState.map((p) => p.slug));
-  const bySlug = new Map(statePages.map((p) => [p.slug, p]));
   const covRows = rows.filter((r) => isDelivered(r.delivery));
   const tally = new Map();
   for (const r of covRows) { const o = originOf(r.delivery.deployedUrl); if (o) tally.set(o, (tally.get(o) || 0) + 1); }
@@ -623,8 +651,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     const url = st.url || (r.source && r.source.sourceUrl) || null;
     const path = rowPath(r);
     const liveUrl = gateUrl(r, st, { path, recorded: r.delivery.deployedUrl, base });
-    const built = r.source && typeof r.source.migratedHtml === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(r.source.migratedHtml); // update-coverage --new's origin marker
-    if (!url) skipped.push({ slug: r.slug, noSourcePage: !!built, why: built ? `built outside the migrated tree (${r.source.migratedHtml}) — no source page to compare it with` : 'delivered in the rollout ledger, but no source URL (no state.json row with a url, no source.sourceUrl)' });
+    if (!url) skipped.push(missingSource(r));
     else if (!liveUrl) skipped.push({ slug: r.slug, why: 'delivered in the rollout ledger, but no build URL (no delivery.deployedUrl, and no --eds-host or sibling deployed origin to join its path to)' });
     else fromCoverage.push({ ...st, slug: r.slug, url, liveUrl, deployedPath: st.deployedPath || path || undefined, template: st.template ?? r.templateId });
   }
@@ -635,8 +662,9 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
   if (only && edsHost) {
     for (const slug of only) {
       if (named.has(slug) || skipped.some((x) => x.slug === slug)) continue;
-      const st = bySlug.get(slug); if (!st || !st.url) continue;
       const cov = allCov.get(slug);
+      if (isManual(cov)) { skipped.push(missingSource(cov)); continue; }
+      const st = bySlug.get(slug); if (!st || !st.url) continue;
       const path = rowPath(cov) || migratedPathOf(st.migratedPath);
       if (!path) { skipped.push({ slug, why: 'named with --only, but no path: no rollout ledger row and no migratedPath in state.json' }); continue; }
       named.add(slug);
@@ -1064,12 +1092,15 @@ export function passInputs(d, inputs) {
  * the page selectPages hands a gate run that names it (--only <slug> with a build host), so its path resolves as the
  * run resolved it: a deployed state row as it is, a delivered ledger row's path, else any ledger row's path or the
  * migrated file's (a unit's first gate, before update-coverage). The host is a placeholder: localInputs reads paths.
- * A page no run would select: its state row.
+ * For a manual page, use only its slug. Other unselected pages fall back to state.
  */
 const UNIT_HOST = 'https://unit-check.invalid';
 export function inputsPage(slug, { state = null, coverage = null } = {}) {
-  const [page] = selectPages({ state, coverage, stage: 'published', only: [slug], edsHost: UNIT_HOST }).pages;
-  return page || { ...((state && Array.isArray(state.pages) ? state.pages : []).find((x) => x && x.slug === slug) || {}), slug };
+  const { pages, skipped } = selectPages({ state, coverage, only: [slug], edsHost: UNIT_HOST });
+  if (pages.length) return pages[0];
+  if (skipped[0]?.noSourcePage) return { slug };
+  const rows = Array.isArray(state?.pages) ? state.pages : [];
+  return rows.find((p) => p?.slug === slug) || { slug };
 }
 // The recorded PIXEL pass --compare-only takes instead of the PNGs it no longer has: null when nothing was dropped, a
 // record is gone, or the masks or eds URL differ from the ones the pass was measured with (--skip-existing: recordedPass).

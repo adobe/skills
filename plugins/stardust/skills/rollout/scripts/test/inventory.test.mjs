@@ -13,10 +13,12 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'inventory.mjs');
+const gate = join(HERE, '..', '..', '..', 'replica', 'scripts', 'gate-all.mjs');
+const { selectPages } = await import(pathToFileURL(gate));
 const root = mkdtempSync(join(tmpdir(), 'rollout-inventory-test-'));
 const migrated = join(root, 'migrated');
 const out = join(root, 'rollout');
@@ -268,13 +270,14 @@ check('lowercase delivery paths keep source case, fallback slugs and prior statu
   assert.equal(folder.delivery.status, 'verified');
 });
 
+const manual = (slug, path) => ({
+  slug, path, templateId: 'utility', source: { migratedHtml: `manual:${slug}` }, blocks: [],
+  delivery: { status: 'verified', gate: { pass: true, pct: 2 }, verifiedAt: '2026-01-01' },
+});
+
 check('only a migrated document can replace a manual page, not a roster sibling', () => {
   const file = join(out, 'coverage', 'pages.json');
   const doc = json('coverage/pages.json');
-  const manual = (slug, path) => ({
-    slug, path, templateId: 'utility', source: { migratedHtml: `manual:${slug}` }, blocks: [],
-    delivery: { status: 'verified', gate: { pass: true, pct: 2 }, verifiedAt: '2026-01-01' },
-  });
   const owner = manual('owner', '/Other');
   const keep = manual('keep', '/Help');
   doc.pages.push(manual('old', '/Tours/Alps'), keep, owner);
@@ -297,6 +300,47 @@ check('only a migrated document can replace a manual page, not a roster sibling'
   assert.equal(extra.slug, 'extra');
   assert.equal(extra.delivery.status, 'content-pending');
   assert.equal(extra.representative, null);
+
+  const opts = { state: { pages }, edsHost: 'build.example', only: ['keep', 'extra'] };
+  const named = selectPages({ ...opts, coverage: rows });
+  assert.deepEqual(named.pages.map((p) => [p.slug, p.url, p.liveUrl]), [
+    ['extra', 'https://example.com/extra', 'https://build.example/extra'],
+  ]);
+  assert.deepEqual(named.skipped.map((p) => [p.slug, p.noSourcePage]), [['keep', true]]);
+
+  const update = (...args) => {
+    const argv = [UPDATE, ...args, '--out', out];
+    const result = spawnSync(process.execPath, argv, { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  update('extra', '--status', 'deployed');
+  const coverage = json('coverage/pages.json');
+  const selected = selectPages({ ...opts, coverage });
+  const verdicts = selected.pages.map((p) => ({
+    slug: p.slug, path: p.deployedPath, pass: false, pct: 42, reasons: ['pixel'],
+  }));
+  const table = join(root, 'gate.json');
+  writeFileSync(table, JSON.stringify({ rows: verdicts }));
+  update('--gate', table);
+  const after = json('coverage/pages.json').pages;
+  assert.deepEqual(after.find((p) => p.slug === 'keep').delivery, keep.delivery);
+  assert.equal(after.find((p) => p.slug === 'extra').delivery.status, 'failed');
+});
+
+check('inventory stops before writing when two manual slugs share a lowercase path', () => {
+  const pending = manual('draft', '/News');
+  pending.delivery = { status: 'pending' };
+  const verified = manual('live', '/news');
+  const files = ['coverage/pages.json', 'coverage/templates.json', 'rollout.json'];
+  const snapshot = () => files.map((path) => readFileSync(join(out, path), 'utf8'));
+  for (const pages of [[pending, verified], [verified, pending]]) {
+    writeFileSync(join(out, files[0]), JSON.stringify({ pages }));
+    const before = snapshot();
+    const r = run();
+    assert.equal(r.status, 1, r.stdout);
+    for (const value of ['/news', 'draft', 'live']) assert.ok(r.stderr.includes(value), r.stderr);
+    assert.deepEqual(snapshot(), before);
+  }
 });
 
 rmSync(root, { recursive: true, force: true });

@@ -174,9 +174,17 @@ const usedSlugs = new Set(pages.map((p) => p.slug));
 const barePath = (path) => path.replace(/\/+$/, '') || '/';
 const isOriginMarker = (s) => typeof s === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(s);
 const kept = [];
+const manualOwners = new Map();
 for (const prior of priorPages) {
   if (!isOriginMarker(prior.source?.migratedHtml)) continue;
   const key = prior.path && barePath(prior.path);
+  const owner = manualOwners.get(key);
+  if (owner && owner !== prior.slug) {
+    console.error(`rollout inventory: manual pages "${owner}" and "${prior.slug}" both own ${key}. `
+      + 'Give each page a distinct path with update-coverage.mjs --new. No files changed.');
+    process.exit(1);
+  }
+  if (key) manualOwners.set(key, prior.slug);
   if (usedSlugs.has(prior.slug) || coveredPaths.has(key)) continue;
   kept.push(prior);
   usedSlugs.add(prior.slug);
