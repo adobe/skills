@@ -578,10 +578,12 @@ function publishedRoster(pages, coverage) {
     if (!page || page.slug === slug) continue;
     // Another reassigned page can already own this slug.
     if (bySlug.get(page.slug) === page) bySlug.delete(page.slug);
-    bySlug.set(slug, { ...page, slug });
+    bySlug.set(slug, { ...page, slug, crawlSlug: page.slug });
   }
   return bySlug;
 }
+
+const crawlPage = (p) => ({ slug: p.crawlSlug || p.slug, currentStatePath: p.currentStatePath });
 
 function missingSource(row) {
   const noSourcePage = isManual(row);
@@ -1132,13 +1134,11 @@ function forgetDroppedPass(d) {
 
 // ---- --sample: the risk-ranked pages a delivery unit gates now ---------------------------------------------------
 /**
- * sampleSignals(slug, { pagesDir, schemaDir }) → { words, longestBlock, repeats, known } — what the risk ranking reads,
- * from artifacts stardust already wrote: the captured page JSON (extract's stats.wordCount; the longest section by
- * landmarks[].children[].wordCount; the longest list or Q/A set of a section) and the EDS schema's repeat counts.
- * A page with neither file reads 0s (known false). No browser.
+ * Read word counts and lists from the crawl record. The EDS schema uses the delivery slug.
+ * If neither file exists, return zero counts and known: false.
  */
-export function sampleSignals(slug, { pagesDir = 'stardust/current/pages', schemaDir = SCHEMA_DIR } = {}) {
-  const page = readJsonSafe(join(pagesDir, `${slug}.json`)) || {};
+export function sampleSignals(slug, { pagesDir, schemaDir = SCHEMA_DIR, crawl = { slug } } = {}) {
+  const page = pageRecord(crawl, pagesDir).record || {};
   const sections = (Array.isArray(page.landmarks) ? page.landmarks : []).flatMap((l) => (l && Array.isArray(l.children) ? l.children : [])).filter((x) => x && typeof x === 'object');
   const count = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
   const longestBlock = sections.reduce((m, x) => Math.max(m, count(x.wordCount)), 0);
@@ -1148,6 +1148,7 @@ export function sampleSignals(slug, { pagesDir = 'stardust/current/pages', schem
   const repeated = schema && Array.isArray(schema.sections) ? schema.sections.reduce((m, x) => Math.max(m, ...(x && Array.isArray(x.repeats) ? x.repeats : []).map((r) => count(r && r.count))), 0) : 0;
   return { words, longestBlock, repeats: Math.max(listed, repeated), known: !!(page.stats || sections.length || schema) };
 }
+const pageSignals = (p) => sampleSignals(p.slug, { crawl: crawlPage(p) });
 export const SAMPLE_SIGNALS = [['words', 'longest page', ' words'], ['repeats', 'most repeated units', ''], ['longestBlock', 'longest block text', ' words']];
 /**
  * pickSample(pages, n, signalsOf) → [{ slug, template, why: [..], words, longestBlock, repeats }] — one page per
@@ -1247,7 +1248,8 @@ async function main() {
     const st = readJsonSafe(opts.state);
     if (!st) { console.error(`gate-all: ${opts.state} not found or unreadable — no deadline hint`); process.exit(1); }
     const sel = selectPages({ state: st, coverage: opts.stage === 'prototype' ? null : readJsonSafe(opts.coverage), stage: opts.stage, protoBase: opts.protoBase, edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
-    console.log(String(deadlineHint(opts.sample ? pickSample(sel.pages, opts.sample, (p) => sampleSignals(p.slug)).length : sel.pages.length, opts)));
+    const pages = opts.sample ? pickSample(sel.pages, opts.sample, pageSignals) : sel.pages;
+    console.log(String(deadlineHint(pages.length, opts)));
     return;
   }
   const ignoreNote = referenceIgnoreNote(readTextSafe('stardust/.gitignore'));
@@ -1275,7 +1277,10 @@ async function main() {
   const refused = new Map();
   let pages = selected.pages.map((p) => {
     const alt = alternateFor(p.url, refCtx.register);
-    const c = checkReference({ slug: p.slug, inventoryUrl: p.url, url: alt ? alt.url : null, ...pageRecord(p), crawlLog: refCtx.crawlLog, register: refCtx.register });
+    const c = checkReference({
+      slug: p.slug, inventoryUrl: p.url, url: alt ? alt.url : null,
+      ...pageRecord(crawlPage(p)), crawlLog: refCtx.crawlLog, register: refCtx.register,
+    });
     if (c.verdict === 'refused') { refused.set(p.slug, `reference-refused: ${c.line.replace(/^reference: REFUSED for [^:]*: /, '')}`); console.error(`gate-all: ${p.slug}: ${c.line}`); return p; }
     // a record redirected from the inventory URL: the origin capture expects its landing (stitch-shot --expect-url)
     if (c.verdict !== 'substituted') return c.expectUrl ? { ...p, expectUrl: c.expectUrl } : p;
@@ -1287,7 +1292,7 @@ async function main() {
   // stays in this run and gate-evidence --unit holds the unit on it now, not after the all-pages run.
   let sample = null;
   if (opts.sample) {
-    const picked = pickSample(pages.filter((p) => !refused.has(p.slug)), opts.sample, (p) => sampleSignals(p.slug));
+    const picked = pickSample(pages.filter((p) => !refused.has(p.slug)), opts.sample, pageSignals);
     sample = { n: opts.sample, from: pages.map((p) => p.slug), picked };
     for (const x of picked) console.error(`gate-all: sample ${x.slug} — ${x.why.join('; ')}`);
     const keep = new Set([...picked.map((x) => x.slug), ...refused.keys()]);
@@ -1384,7 +1389,7 @@ async function main() {
     const recSnapStale = needsSnapshot(p) && recRef && recRef.dir ? snapshotStale(SNAPSHOT_LIB, recRef.dir, p.url, opts.width, { maxAgeHours: snapMaxAge }) : null;
     if (opts.skip && !opts.recaptureOrigin && !recSnapStale && reusable(p, 'origin', out, meta) && !(await referenceMoved(readJsonSafe(meta)))) { rec(p, 'origin', readJson(meta)); return; }
     forgetCapture(d, out); // and a copied origin carries its source's record, or none
-    const crawlShot = join(opts.crawlShots, `${p.slug}.png`);
+    const crawlShot = join(opts.crawlShots, `${crawlPage(p).slug}.png`);
     const gateDir = join('stardust/replica/gates', `${p.slug}-${opts.width}`);
     const cachedLive = join(gateDir, 'live.png');
     const blocked = opts.blocked && opts.blocked.test(p.url) && !opts.tryBlocked;

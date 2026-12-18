@@ -485,8 +485,11 @@ function sandbox(slugs, { probes = false, units = false, inputs = true } = {}) {
   copyFileSync(SCRIPT, join(rep, 'gate-all.mjs')); copyFileSync(join(HERE, '..', 'foundation-freeze.mjs'), join(rep, 'foundation-freeze.mjs')); copyFileSync(join(HERE, '..', 'reference-url.mjs'), join(rep, 'reference-url.mjs'));
   // the project a page is built from (its local build inputs): a content file per page (`a` and `good` use the cards
   // block, every page the teaser block), two more blocks, the shared code and the header fragment
+  const put = (f, body) => {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), body);
+  };
   if (inputs) {
-    const put = (f, body) => { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), body); };
     for (const s of slugs) put(`content/${s}.html`, `<main><div><h1>${s}</h1><div class="teaser"><div>t</div></div>${['a', 'good'].includes(s) ? '<div class="cards wide"><div>c</div></div>' : ''}</div></main>`);
     for (const b of ['cards', 'teaser', 'quote', 'header']) { put(`blocks/${b}/${b}.js`, `export default function decorate() {} // ${b}\n`); put(`blocks/${b}/${b}.css`, `.${b} { color: red; }\n`); }
     put('styles/styles.css', 'body { margin: 0; }\n'); put('scripts/scripts.js', '// aem\n'); put('head.html', '<meta name="viewport" content="width=device-width">\n');
@@ -589,7 +592,7 @@ else { const counts = { total: 0, textClipped: 0, textHidden: 0, controlHidden: 
   const timesLog = join(root, 'times.log');
   const gateAll = (args = [], env = {}) => { writeFileSync(log, ''); writeFileSync(argvLog, ''); writeFileSync(pxLog, ''); writeFileSync(timesLog, ''); return spawnSync(process.execPath, [join(rep, 'gate-all.mjs'), ...(probes ? [] : ['--no-probes']), ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GATE_REFERENCE: 'live', GATE_SNAPSHOT: '0', STUB_LOG: log, STUB_ARGV: argvLog, STUB_PX_ARGV: pxLog, STUB_TIMES: timesLog, ...env } }); };
   return {
-    root, out, gateAll,
+    root, out, gateAll, put,
     times: () => readFileSync(timesLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)),
     compares: () => Object.fromEntries(readFileSync(pxLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((a) => [a[0].split('/').slice(-2)[0], a])),
     files: (d) => (existsSync(join(root, d)) ? readdirSync(join(root, d)).sort() : []),
@@ -771,7 +774,7 @@ check('a deployed state page uses the coverage slug for its own source, not a ma
   assert.deepEqual(named.pages, []);
   assert.equal(named.skipped[0]?.noSourcePage, true);
 });
-check('a reassigned slug does not take another roster source with that slug', () => {
+function reassignedRoster() {
   const state = { pages: [
     stRow('keep', { url: 'https://source.example/first' }),
     stRow('first', { url: 'https://source.example/second' }),
@@ -782,12 +785,54 @@ check('a reassigned slug does not take another roster source with that slug', ()
       source: { migratedHtml: null, sourceUrl: 'https://source.example/' + slug },
     })),
   ];
+  return { state, coverage };
+}
+check('a reassigned slug does not take another roster source with that slug', () => {
+  const { state, coverage } = reassignedRoster();
   for (const rows of [coverage, [...coverage].reverse()]) {
     const { pages } = selectPages({ state, coverage: rows });
     assert.deepEqual(pages.map((p) => [p.slug, p.url]).sort(), [
       ['first', 'https://source.example/first'], ['second', 'https://source.example/second'],
     ]);
   }
+});
+check('the gate reads crawl evidence by the original slug and reports coverage slugs', () => {
+  const { out, gateAll, put, rows, done } = sandbox(['first', 'second']);
+  try {
+    const { state, coverage } = reassignedRoster();
+    const [first, second] = state.pages;
+    second.currentStatePath = 'second-capture.json';
+    put('stardust/state.json', JSON.stringify(state));
+    put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: coverage }));
+    const record = (url, wordCount) => JSON.stringify({ url, stats: { wordCount } });
+    put('stardust/current/pages/keep.json', record(first.url, 900));
+    put('stardust/current/pages/first.json', record(`${second.url}?old`, 100));
+    put(second.currentStatePath, record(second.url, 500));
+    const schema = { sections: [{ repeats: [{ count: 7 }] }] };
+    put('stardust/eds-schema/first.json', JSON.stringify(schema));
+    put('stardust/current/assets/screenshots/keep.png', 'first capture');
+    put('stardust/current/assets/screenshots/first.png', 'second capture');
+
+    const blocked = ['--blocked', 'source.example'];
+    // Fail the pixel check so the gate keeps both screenshots.
+    const r = gateAll([...blocked, '--threshold', '0', '--only', 'first,second', '--sample', '2']);
+    assert.equal(r.status, 2, r.stderr);
+    const [file] = readdirSync(join(out, 'runs'));
+    const run = JSON.parse(readFileSync(join(out, 'runs', file), 'utf8'));
+    assert.equal(run.totals.error, 0, r.stderr);
+    assert.deepEqual(run.rows.map((p) => p.slug), ['first', 'second']);
+    assert.equal(readFileSync(join(out, 'first/origin.png'), 'utf8'), 'first capture');
+    assert.equal(readFileSync(join(out, 'second/origin.png'), 'utf8'), 'second capture');
+    const picks = run._provenance.sample.picked;
+    assert.deepEqual(picks.map((p) => [p.slug, p.words, p.repeats]).sort(), [
+      ['first', 900, 7], ['second', 500, 0],
+    ]);
+
+    put('stardust/current/pages/keep.json', record(second.url, 100));
+    assert.equal(gateAll(blocked).status, 2);
+    assert.match(rows().first.error, /reference-refused:.*keep\.json/);
+    assert.equal(rows().second.pass, true);
+  } finally { done(); }
 });
 check('an exact source match owns the fallback slug regardless of state order', () => {
   const url = 'https://source.example/first';
