@@ -7,6 +7,8 @@ description: >
   change might explain a marketing KPI movement. For ordinary KPI updates or
   funnel reports without configuration evidence, use the existing CJA skills.
 license: Apache-2.0
+metadata:
+  version: "1.0.0"
 ---
 
 # Graph-grounded CJA investigation
