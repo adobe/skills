@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.5](https://github.com/adobe/skills/compare/plugin/aem-6-5-lts/v1.0.4...plugin/aem-6-5-lts/v1.0.5) (2026-12-18)
+
+## [1.0.4](https://github.com/adobe/skills/compare/plugin/aem-6-5-lts/v1.0.3...plugin/aem-6-5-lts/v1.0.4) (2026-12-18)
+
+
+### Bug Fixes
+
+* **aem-6-5-lts:** correct workflow-launcher JCR event constants ([#998](https://github.com/adobe/skills/issues/998)) ([81b4c31](https://github.com/adobe/skills/commit/81b4c319dfdbb8c0d323f04e053faa55322c2fe3)), closes [#494](https://github.com/adobe/skills/issues/494)
+
+## [1.0.3](https://github.com/adobe/skills/compare/plugin/aem-6-5-lts/v1.0.2...plugin/aem-6-5-lts/v1.0.3) (2026-12-16)
+
 ## [1.0.2](https://github.com/adobe/skills/compare/plugin/aem-6-5-lts/v1.0.1...plugin/aem-6-5-lts/v1.0.2) (2026-12-03)
 
 

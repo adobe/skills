@@ -1,3 +1,50 @@
+# [1.16.0](https://github.com/adobe/skills/compare/replica-v1.15.3...replica-v1.16.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **stardust:** scripts run when invoked through a symlink instead of exiting silently ([#1024](https://github.com/adobe/skills/issues/1024)) ([ef3d9a4](https://github.com/adobe/skills/commit/ef3d9a452218afe2beccf8fa6140cf8c2f82ba5d))
+
+
+### Features
+
+* **stardust:** design/ tokens get a complete, typed foundation (type scale, radii, spacing, shadows, colour roles) and every reference resolves ([#1023](https://github.com/adobe/skills/issues/1023)) ([55ecafc](https://github.com/adobe/skills/commit/55ecafc1a9c4ded1df3f03b165a120764aa7909b)), closes [#rgba](https://github.com/adobe/skills/issues/rgba)
+
+## [1.15.3](https://github.com/adobe/skills/compare/replica-v1.15.2...replica-v1.15.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** extract stops with exit 3 when no page of a --pages list is live ([#977](https://github.com/adobe/skills/issues/977)) ([39c2164](https://github.com/adobe/skills/commit/39c21648493f677c2e385e6487165daaf674b978))
+
+## [1.15.2](https://github.com/adobe/skills/compare/replica-v1.15.1...replica-v1.15.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate's moved-page check stops firing on client redirects, bot walls, SPAs and the build side ([#980](https://github.com/adobe/skills/issues/980)) ([a5781e8](https://github.com/adobe/skills/commit/a5781e8cb3475ce668c8c4eba3d24225100dec9f))
+
+## [1.15.1](https://github.com/adobe/skills/compare/replica-v1.15.0...replica-v1.15.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate stops when the source page moved or is gone ([#879](https://github.com/adobe/skills/issues/879)) ([e777738](https://github.com/adobe/skills/commit/e777738cbbea9564287dc43567e3c018fe4ac514)), closes [#873](https://github.com/adobe/skills/issues/873)
+
+# [1.15.0](https://github.com/adobe/skills/compare/replica-v1.14.1...replica-v1.15.0) (2026-12-13)
+
+
+### Features
+
+* **stardust:** the replica gate loads the live page once, at the freeze, and every probe reads that load ([#957](https://github.com/adobe/skills/issues/957)) ([b4c0484](https://github.com/adobe/skills/commit/b4c0484e9b0bdcea43eb396d0ba1cc3f08a2e1ed))
+
+## [1.14.1](https://github.com/adobe/skills/compare/replica-v1.14.0...replica-v1.14.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **stardust:** keep a pinned scroll stage in the stitched reference ([#949](https://github.com/adobe/skills/issues/949)) ([acb2fa7](https://github.com/adobe/skills/commit/acb2fa7e5da35db1d5309aef8f92014096f36bc6))
+
 # [1.14.0](https://github.com/adobe/skills/compare/replica-v1.13.0...replica-v1.14.0) (2026-12-02)
 
 

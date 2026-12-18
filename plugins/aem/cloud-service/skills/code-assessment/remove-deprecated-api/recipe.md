@@ -1,6 +1,6 @@
 # Recipe — Remove Deprecated API
 
-> Read this fully before editing. Control plane: [SKILL.md](SKILL.md).
+> Read this fully before editing. Control plane: [guide.md](guide.md).
 >
 > **Detection is plugin-driven**: the AEM Analyser Maven Plugin
 > (`com.adobe.aem:aemanalyser-maven-plugin`, latest release on Maven Central) is the
@@ -80,7 +80,7 @@ Sources:
    Phase 1 preflight (`detect.sh`) so the analyzer has a fresh rules cache to
    consume.
 2. **Discover** — run Phase 1 then Phase 2 per the Discovery section in
-   [`SKILL.md`](SKILL.md).
+   [`guide.md`](guide.md).
 
 ---
 

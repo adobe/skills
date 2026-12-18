@@ -14,9 +14,11 @@ Empty project; no `stardust/` folder. Impeccable installed in
 The stardust `extract` skill is invoked. It:
 
 1. Runs the master skill setup (impeccable dep check, target-state file check).
-2. **Discovers** the page inventory before crawling: tries
-   `sitemap.xml`, then `sitemap_index.xml`, then `robots.txt`
-   `Sitemap:` directives, then BFS crawl.
+2. **Discovers** the page inventory before crawling: `sitemap.xml`
+   and the `robots.txt` `Sitemap:` directives united, plus the entry
+   page's links the sitemaps lack (`sitemap_index.xml` only when no
+   sitemap has a page; the entry page's links alone without one), and
+   reports the discovery gaps after the capture.
 3. Applies the **default page cap of 5**, prints an informational
    summary of the discovered list, the kept list, and the cut list,
    and **proceeds without asking for confirmation** (silent-proceed

@@ -9,7 +9,7 @@
  */
 /* eslint-disable no-await-in-loop, no-restricted-syntax, no-continue, no-plusplus */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -22,6 +22,8 @@ const { CHROME_IDS } = C;
 /** The kinds a component maps to that need code (lib/kinds.mjs CODED); a sibling skill's script module in either layout
  *  (lib/resolve.mjs loadSibling); the dynamics vocabulary and class labels, the delivered URL and the redirect key spec-knowledge applies. */
 export const { CODED, loadSibling, CLASS_NAMES, TAXONOMY, deliveredUrl, redirectKey } = C;
+/** A path that is itself a URL (lib/same-page.mjs pathIsUrl): spec-inventory leaves it out. */
+export const { pathIsUrl } = C;
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -42,6 +44,15 @@ export function helpAndExit(metaUrl) {
   const m = src.match(/\/\*\*[\s\S]*?\*\//);
   process.stdout.write(`${m ? m[0].replace(/^\/\*\*\s*|\s*\*\/$/g, '').replace(/^\s*\* ?/gm, '').trim() : 'usage: see source'}\n`);
   process.exit(0);
+}
+
+/**
+ * Is the module at `metaUrl` the script node was asked to run? Compared by real path: node resolves the entry's
+ * symlinks for import.meta.url, not for process.argv[1], so a symlinked checkout or temp dir (/tmp → /private/tmp)
+ * would otherwise make the CLI a silent no-op.
+ */
+export function isMain(metaUrl) {
+  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(metaUrl)); } catch { return false; }
 }
 
 /* ---------------------------------------------------------------- io ---- */

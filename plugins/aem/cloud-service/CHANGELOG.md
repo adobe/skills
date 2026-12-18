@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.6.10](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.9...plugin/aem-cloud-service/v1.6.10) (2026-12-18)
+
+## [1.6.9](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.8...plugin/aem-cloud-service/v1.6.9) (2026-12-18)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** clarify workflow API references and local auth ([#1001](https://github.com/adobe/skills/issues/1001)) ([6442f2f](https://github.com/adobe/skills/commit/6442f2f6f5274640fea3d3576f31d05dc97c071b)), closes [#1000](https://github.com/adobe/skills/issues/1000) [#494](https://github.com/adobe/skills/issues/494) [#1012](https://github.com/adobe/skills/issues/1012)
+
+## [1.6.8](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.7...plugin/aem-cloud-service/v1.6.8) (2026-12-17)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** correct launcher payload, glob and condition guidance ([#936](https://github.com/adobe/skills/issues/936)) ([7755fa5](https://github.com/adobe/skills/commit/7755fa5a6977bbff3c9a39ad569d03e7bb397bdc)), closes [#494](https://github.com/adobe/skills/issues/494)
+
+## [1.6.7](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.6...plugin/aem-cloud-service/v1.6.7) (2026-12-17)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** make workflow skill discoverable ([#1012](https://github.com/adobe/skills/issues/1012)) ([0765263](https://github.com/adobe/skills/commit/07652631181505a1238384868e0ca857fa71c83c))
+
+## [1.6.6](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.5...plugin/aem-cloud-service/v1.6.6) (2026-12-16)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** correct workflow-launcher JCR event constants ([#997](https://github.com/adobe/skills/issues/997)) ([c3d2030](https://github.com/adobe/skills/commit/c3d2030d9b3ccd77d3142e97faffa5d36346d0f8)), closes [#494](https://github.com/adobe/skills/issues/494)
+
+## [1.6.5](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.4...plugin/aem-cloud-service/v1.6.5) (2026-12-16)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** start test workflows at /var/workflow/instances everywhere ([#996](https://github.com/adobe/skills/issues/996)) ([40e7969](https://github.com/adobe/skills/commit/40e79693a1c5ecce4d83fb71f2e3baeb21556236)), closes [#494](https://github.com/adobe/skills/issues/494)
+
+## [1.6.4](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.3...plugin/aem-cloud-service/v1.6.4) (2026-12-16)
+
+## [1.6.3](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.2...plugin/aem-cloud-service/v1.6.3) (2026-12-16)
+
+## [1.6.2](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.1...plugin/aem-cloud-service/v1.6.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **aem-cloud-service:** stop flagging the supported CQ Replicator API ([#892](https://github.com/adobe/skills/issues/892)) ([8e111bb](https://github.com/adobe/skills/commit/8e111bb2b3c479cc232413e94942de00ec10a7e3)), closes [#711](https://github.com/adobe/skills/issues/711) [#494](https://github.com/adobe/skills/issues/494)
+
 ## [1.6.1](https://github.com/adobe/skills/compare/plugin/aem-cloud-service/v1.6.0...plugin/aem-cloud-service/v1.6.1) (2026-12-08)
 
 

@@ -14,17 +14,16 @@ mechanical layers; the agent writes only prose.
   --out stardust/current/design`) writes `tokens/tokens.json` from
   `_brand-extraction.json` (palette with roles, font stacks,
   typography per level, spacing, radii, shadows, the observed button /
-  card / input styles as the `components` token group),
+  card / input styles as the `components` token group; what it lacks
+  from the census `_computed-styles.json`),
   `context.json` (the page types of `state.json`) and, after `--prep`,
   one `components/<id>.json` per `stardust/migration.json` module
   (its slots as author fields). It overwrites what it generates and
   lists every value it left out; never hand-edit those files — fix the
   capture and reseed.
 - `design-tokens.mjs front-matter … --name "<site>"` creates
-  `DESIGN.md` with the Stitch front matter generated from the tokens.
-  Rounded values that are not px/rem/em (`%` radii) are left out and
-  listed — Stitch 0.4.0 rejects them; describe them in § Shapes, never
-  add them to the front matter.
+  `DESIGN.md` with the Stitch front matter generated from the tokens;
+  describe a value it lists as left out (a `%` radius) in § Shapes.
 
 ## The prose the agent writes
 

@@ -112,11 +112,12 @@ assert_contains "ExternalRclListener flagged"              "$OUT" 'ExternalRclLi
 assert_contains "resource-change-listener pattern present" "$OUT" '"pattern":"resource-change-listener"'
 assert_absent  "CollisionRcl (non-Sling RCL) not flagged"  "$OUT" 'CollisionRcl.java'
 
-echo "[replication] CQ Replicator import detected; modern Distributor not flagged"
+echo "[replication] Sling Replication Agent detected; supported CQ Replicator and Distributor not flagged"
 OUT="$(run "$FIX/replication")"
-assert_contains "LegacyReplicator flagged"           "$OUT" 'LegacyReplicator.java'
-assert_contains "replication pattern present"        "$OUT" '"pattern":"replication"'
-assert_absent  "CleanDistributor not flagged"        "$OUT" 'CleanDistributor.java'
+assert_contains "LegacySlingReplicationAgent flagged"   "$OUT" 'LegacySlingReplicationAgent.java'
+assert_contains "replication pattern present"           "$OUT" '"pattern":"replication"'
+assert_absent  "SupportedReplicator (CQ Replicator) not flagged" "$OUT" 'SupportedReplicator.java'
+assert_absent  "CleanDistributor not flagged"           "$OUT" 'CleanDistributor.java'
 
 echo "[event-migration] OSGi EventHandler + legacy JCR EventListener detected, collisions skipped"
 OUT="$(run "$FIX/event-migration")"
@@ -163,10 +164,9 @@ assert_absent  "clean file not flagged"                 "$OUT" 'Clean.java'
 assert_absent  "near-miss names not flagged"            "$OUT" 'Negatives.java'
 
 echo "[wiring] each registered detector has a pattern guide + ready/analyzer catalog row"
-# A pattern guide is <slug>/guide.md; patterns added before guide.md keep <slug>/SKILL.md.
 PATTERNS_MD="$SKILL_ROOT/references/patterns.md"
 for slug in $(bash "$ANALYZE" --list-patterns); do
-  if [ -f "$SKILL_ROOT/$slug/guide.md" ] || [ -f "$SKILL_ROOT/$slug/SKILL.md" ]; then
+  if [ -f "$SKILL_ROOT/$slug/guide.md" ]; then
     echo "  PASS: $slug has a pattern guide"; PASS=$((PASS+1))
   else
     echo "  FAIL: $slug missing $SKILL_ROOT/$slug/guide.md"; FAIL=$((FAIL+1))

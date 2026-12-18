@@ -1,3 +1,10 @@
+## [1.9.1](https://github.com/adobe/skills/compare/deploy-v1.9.0...deploy-v1.9.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **stardust:** scripts run when invoked through a symlink instead of exiting silently ([#1024](https://github.com/adobe/skills/issues/1024)) ([ef3d9a4](https://github.com/adobe/skills/commit/ef3d9a452218afe2beccf8fa6140cf8c2f82ba5d))
+
 # [1.9.0](https://github.com/adobe/skills/compare/deploy-v1.8.0...deploy-v1.9.0) (2026-12-02)
 
 

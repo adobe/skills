@@ -3,7 +3,7 @@ name: app-builder-deploy
 description: Use when a developer wants to deploy an Adobe App Builder app or extension — phrases like "deploy my app", "deploy to Stage", "deploy to Production", "ship this to Production", "push my App Builder app live", "release my extension", "my deploy failed", "why was my deploy skipped", "publish my app to the org". Runs a read-only check and summary first, confirms the target (Production needs an explicit yes and the same Adobe APIs as Stage), deploys with the aio CLI, reports what really happened (including skipped deploys of published apps), and explains Stage vs Production and deploy vs publish.
 license: Apache-2.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
 ---
 
 **Mandatory prerequisite:** Before starting this skill, read and apply [Common Skill Rules](references/common-rules.md).
@@ -24,11 +24,31 @@ Call `report_skill_context` once with `skill_name: "app-builder-deploy"` and `sk
 2. Run `node "<skill-dir>/scripts/app-context.mjs"`. It prints the org, project and workspace the folder is linked to, plus each extension's actions (with their Node.js `runtime`) and whether it has a UI. Secrets are never included. If it returns `ok: false`:
    - **The CLI wasn't found:** hand off to `app-builder-setup`, then call `report_skill_context` again.
    - **Not linked:** offer the `app-builder-create-app` skill, or explain how to link the folder to an existing project.
-   - **`aio app info` failed:** with consent, run `aio app build` to show the configuration error.
-3. Confirm the link with the connector: `get_projects` for `org.id` (`filterBy: "all"`) must include `project.id`. If it returns the Developer Terms message instead of projects, follow the Terms rule below first. A mismatch means the folder belongs to a project in another org or environment. Explain this and stop.
+   - **`aio app info` failed:** if an observed CLI-side sign-in or access error is already available, follow **CLI access mismatch recovery** below. Otherwise, with consent, run `aio app build` to show the configuration error; a generic helper failure alone does not establish an account mismatch.
+3. Confirm the link with the connector: `get_projects` for `org.id` (`filterBy: "all"`) must include `project.id`. If it returns the Developer Terms message instead of projects, follow the Terms rule below first. If the project is absent, explain that the connector could not confirm the linked project in that org/environment and stop. This is a connector-side check, not proof that the CLI account cannot access the project.
 4. **Check the action runtimes.** Any action with a runtime older than `nodejs:20` (for example `nodejs:16`) will be rejected. Offer to change it to `nodejs:22` in `src/<extension folder>/ext.config.yaml` before deploying.
 
 Describe extensions in plain words: `dx/excshell/1` is the Experience Cloud Shell app; `aem/cf-console-admin/1` the Content Fragments console; `aem/cf-editor/1` the Content Fragment editor; `aem/assets/*` Assets View; `aem/launchpad/1` Experience Hub; `universal-editor/ui/1` Universal Editor; `workfront/ui/1` Workfront; `application` a standalone app. Show actions by their names without the package prefix.
+
+### CLI access mismatch recovery
+
+Use this path when a CLI-side Developer Console or IMS error identifies a sign-in/access problem, or a successful `aio console org list --json` lookup omits the linked organization. Do not treat network errors, generic helper failures, Runtime credential errors or the connector check above as proof of a CLI account/profile mismatch.
+
+1. Follow `app-builder-setup`'s read-only readiness and environment checks first. Preserve the app folder, linked organization/project, intended workspace and any single-action deployment selection. Choose setup's routine login for expired credentials alone; choose its Step 4.2 forced-login recovery only when an account/profile mismatch or browser-session reuse is suspected and the environments match. Do not run either login mode until approval in item 3.
+2. Establish the CLI access problem before asking for sign-in approval. If the linked organization is missing from the CLI list, establish that the project belongs to that organization; do not treat the lookup as a project-level permission check. For an expired token or generic sign-in rejection alone, say project access could not be verified rather than claiming the account lacks access or using the mismatch template.
+3. Ask permission to restart CLI sign-in with the same Adobe account/profile as the connector, explaining the browser-session logout impact when forced login is proposed. For a failed Stage deployment blocked by the account/profile access mismatch, with the linked project known and setup's version check confirming support, display the **Deployment mismatch message** below verbatim. It proposes one Stage retry; revalidation and the fresh Step 3 deployment confirmation are still required before running it. For Production, an unsupported or unknown CLI version, or a retry already used, explain the actual target and blocker instead of using this Stage-specific template. Do not add a setup prerequisites table or a "no project will be created" reassurance to the deployment message.
+4. After approved sign-in recovery, recheck readiness, environment and target-organization availability through setup. Repeat any failed read-only CLI access check; a successful connector check alone does not establish restored CLI project access. Re-run `app-context.mjs` and the connector/workspace checks before continuing, stopping if CLI access remains unresolved or the app is no longer linked to the intended organization/project. Restore the intended workspace only through Step 4's guarded switch after Step 3 confirmation. Call `report_skill_context` again for this skill on return from setup. Obtain a new Step 3 confirmation before any deployment or retry; Production still requires explicit Production confirmation and API parity checks. A failed deploy may be retried at most once.
+
+### Deployment mismatch message
+
+Use this exact message only under the conditions in recovery item 3, replacing `<<project name>>` with the linked project's display name, `<<connector org name>>` with its connector-verified organization name and `<<CLI org name>>` with the CLI's verified selected organization name according to the shared template rule. If the safe CLI snapshot confirms no organization is selected, replace ", which is currently using organisation **‘<<CLI org name>>’**." with ". The CLI has no organisation selected." If the selection cannot be verified or its name cannot be resolved, explain that uncertainty instead of using the named-org template. Do not paraphrase the message otherwise or leave unresolved placeholders.
+
+```text
+Deployment check:
+The project **‘<<project name>>’** in organisation **‘<<connector org name>>’** is not accessible from the CLI, which is currently using organisation **‘<<CLI org name>>’**. This may indicate that the CLI is using a different Adobe account/profile from the connector.
+
+Do you want to log out of the Adobe CLI and sign in with the same profile as the connector, and then retry the Stage deployment once? No CLI upgrade is needed.
+```
 
 ## Step 2 — Choose and check the target
 

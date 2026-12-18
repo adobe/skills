@@ -16,9 +16,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import {
-  arg, flag, helpAndExit, list, loadConfig, loadSibling, log, parseHTML, pool, readJSONL, writeJSON,
-} from './lib.mjs';
+import { arg, flag, helpAndExit, isMain, list, loadConfig, loadSibling, log, parseHTML, pool, readJSONL, writeJSON } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -233,4 +231,4 @@ async function main() {
   log(`${vendors.length} third-party/first-party hosts; Launch ${launch ? `${launch.rules.length} rules, ${launch.dataElements.length} data elements` : 'not found'}; ${tags.length} other tag-manager librar${tags.length === 1 ? 'y' : 'ies'} saved; OneTrust ${onetrust.length} domain script(s)`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e.stack || e.message); process.exit(1); });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e.stack || e.message); process.exit(1); });

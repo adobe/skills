@@ -7,12 +7,12 @@
 // trip on computed values at three widths and in dark mode. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  EXT, cssNameOf, cssValue, flatten, frontMatterTokens, impeccableSidecar, modesOf, pathOfName, resolveAlias, syncRoot, tokenOf, tokensCss, tokensFromCss,
+  EXT, cssNameOf, cssValue, flatten, frontMatterTokens, impeccableSidecar, modesOf, pathOfName, resolveAlias, styleRules, syncRoot, tokenOf, tokensCss, tokensFromCss, unresolvedAliases,
 } from '../lib/tokens.mjs';
 import { regenerateFrontMatter } from '../design-tokens.mjs';
 
@@ -60,13 +60,16 @@ await check('css names and values: derived name or override; colour, dimension, 
   assert.equal(cssNameOf({ path: 'radius.default', cssName: '--radius' }), '--radius');
   const ref = (p) => `var(--${p.replace('.', '-')})`;
   assert.equal(cssValue({ colorSpace: 'srgb', components: [1, 0, 0], hex: '#ff0000' }, 'color', ref), '#ff0000');
-  assert.equal(cssValue({ colorSpace: 'srgb', components: [1, 0, 0], alpha: 0.5 }, 'color', ref), '#ff000080');
+  assert.equal(cssValue({ colorSpace: 'srgb', components: [1, 0, 0], alpha: 0.5 }, 'color', ref), 'rgb(255 0 0 / 0.5)', 'an alpha that is no whole byte is kept exactly');
+  assert.equal(cssValue({ colorSpace: 'srgb', components: [1, 0, 0], alpha: 0.502 }, 'color', ref), '#ff000080', 'a byte alpha (from #rrggbbaa) stays hex');
   assert.equal(cssValue({ value: 1.5, unit: 'rem' }, 'dimension', ref), '1.5rem');
   assert.equal(cssValue({ value: 200, unit: 'ms' }, 'duration', ref), '200ms');
   assert.equal(cssValue(1.25, 'number', ref), '1.25');
   assert.equal(cssValue([0.4, 0, 0.2, 1], 'cubicBezier', ref), 'cubic-bezier(0.4, 0, 0.2, 1)');
   assert.equal(cssValue(['Open Sans', 'sans-serif'], 'fontFamily', ref), '"Open Sans", sans-serif');
-  assert.equal(cssValue({ color: '{color.fg}', offsetX: { value: 0, unit: 'px' }, offsetY: { value: 4, unit: 'px' }, blur: { value: 24, unit: 'px' }, spread: { value: 0, unit: 'px' } }, 'shadow', ref), '0px 4px 24px 0px var(--color-fg)');
+  assert.equal(cssValue({ color: '{color.fg}', offsetX: { value: 0, unit: 'px' }, offsetY: { value: 4, unit: 'px' }, blur: { value: 24, unit: 'px' }, spread: { value: 0, unit: 'px' } }, 'shadow', ref), '0px 4px 24px var(--color-fg)', 'a zero spread is left out (valid as a text-shadow too)');
+  assert.equal(cssValue([{ color: '{color.fg}', offsetX: { value: 0, unit: 'px' }, offsetY: { value: 1, unit: 'px' }, blur: { value: 2, unit: 'px' }, spread: { value: 1, unit: 'px' }, inset: true }, '{shadow.m}'], 'shadow', ref), 'inset 0px 1px 2px 1px var(--color-fg), var(--shadow-m)');
+  assert.equal(cssValue(['Open Sans', 'Arial', 'sans-serif', 'inherit', 'Font 2'], 'fontFamily', ref), '"Open Sans", Arial, sans-serif, "inherit", "Font 2"');
   assert.equal(cssValue('{color.fg}', 'color', ref), 'var(--color-fg)');
   assert.throws(() => cssValue({ value: 1 }, 'gradient', ref), /no CSS form/);
 });
@@ -159,6 +162,83 @@ await check('impeccable sidecar: schemaVersion 2, colour meta from description a
   assert.deepEqual(s.extensions.motion.map((m) => m.value), ['700ms', 'cubic-bezier(0.16, 1, 0.3, 1)']);
   assert.deepEqual(s.extensions.breakpoints, [{ name: 'md', value: '768px' }]);
 });
+await check('reverse reader types: rgb()/rgba() and #rgba colours, font stacks (generic or by name), shadows (layers, inset, by name), font weights by name; the rest raw', () => {
+  const none = () => null;
+  assert.deepEqual(tokenOf('rgba(0, 0, 0, .1)', none).$value, { colorSpace: 'srgb', components: [0, 0, 0], alpha: 0.1, hex: '#000000' });
+  assert.deepEqual(tokenOf('rgb(10 20 30 / 50%)', none).$value.alpha, 0.5);
+  assert.equal(tokenOf('#0008', none).$value.alpha, 0.5333);
+  assert.equal(tokenOf('hsl(10 20% 30%)', none).$extensions[EXT].raw, true, 'other colour functions stay raw');
+  assert.deepEqual(tokenOf('"Open Sans", arial, sans-serif', none), { $type: 'fontFamily', $value: ['Open Sans', 'arial', 'sans-serif'] });
+  assert.deepEqual(tokenOf('Brand Grotesk', none, '--font-display'), { $type: 'fontFamily', $value: ['Brand Grotesk'] }, 'a single family by its name');
+  assert.equal(tokenOf('Brand Grotesk', none).$extensions[EXT].raw, true, 'without a generic family or a font name it is not a stack');
+  assert.equal(tokenOf('"serif", sans-serif', none).$extensions[EXT].raw, true, 'a quoted generic is a family name; unquoting it would change it');
+  assert.equal(tokenOf('var(--x), sans-serif', none).$extensions[EXT].raw, true);
+  assert.deepEqual(tokenOf('0 2px 8px rgba(0,0,0,.12)', none), { $type: 'shadow', $value: { color: { colorSpace: 'srgb', components: [0, 0, 0], alpha: 0.12, hex: '#000000' }, offsetX: { value: 0, unit: 'px' }, offsetY: { value: 2, unit: 'px' }, blur: { value: 8, unit: 'px' }, spread: { value: 0, unit: 'px' } } });
+  const layers = tokenOf('rgba(0, 0, 0, 0.1) 0px 1px 2px 0px, inset 0 0 0 1px #ddd', none).$value;
+  assert.equal(layers.length, 2); assert.equal(layers[1].inset, true); assert.deepEqual(layers[1].spread, { value: 1, unit: 'px' });
+  assert.equal(tokenOf('1px 1px #000', none).$extensions?.[EXT]?.raw, true, 'two lengths and a colour are a shadow only by name');
+  assert.equal(tokenOf('1px 1px #000', none, '--text-shadow').$type, 'shadow');
+  assert.equal(tokenOf('0 0 1em #000', none, '--shadow').$extensions[EXT].raw, true, 'em has no DTCG type: raw (typed shadow by its name)');
+  assert.equal(tokenOf('0 2px 4px currentcolor', none, '--shadow').$extensions[EXT].raw, true);
+  assert.deepEqual(tokenOf('600', none, '--heading-font-weight'), { $type: 'fontWeight', $value: 600 });
+  assert.deepEqual(tokenOf('600', none), { $type: 'number', $value: 600 });
+  assert.deepEqual(tokenOf('inter, "system-ui", sans-serif', none, '--font-inter'), { $type: 'fontFamily', $value: 'inter, "system-ui", sans-serif', $extensions: { [EXT]: { raw: true } } }, 'kept verbatim, typed by its name');
+  assert.equal(tokenOf('0 0 1em #000', none, '--card-shadow').$type, 'shadow');
+  for (const raw of ['clamp(1rem, 2vw, 2rem)', 'calc(100% - 2rem)', 'var(--a, var(--b))', '1.5em', '50%', 'red']) assert.equal(tokenOf(raw, none).$extensions[EXT].raw, true, raw);
+});
+await check('round trip with fonts, shadows and rgba colours: CSS → tokens → CSS → tokens is stable, every name kept', () => {
+  const css = `:root { --body-font-family: "Source Sans", helvetica, sans-serif; --mono: menlo, monospace; --card-shadow: 0 2px 8px rgba(0, 0, 0, 0.12); --deep-shadow: 0 1px 2px #0000001a, 0 12px 32px rgb(0 0 0 / 20%); --scrim: rgba(17, 34, 51, .65); --weight-bold: 700; --gutter: clamp(1rem, 3vw, 2rem); }`;
+  const { tree, resolver } = tokensFromCss([css]);
+  const t = flatten(tree);
+  assert.deepEqual([...t.values()].map((x) => `${x.path}:${x.type ?? 'raw'}`), ['body.font-family:fontFamily', 'mono:fontFamily', 'card.shadow:shadow', 'deep.shadow:shadow', 'scrim:color', 'weight.bold:fontWeight', 'gutter:raw']);
+  const out = tokensCss(t, resolver);
+  assert.match(out, /--body-font-family: "Source Sans", helvetica, sans-serif;/);
+  assert.match(out, /--card-shadow: 0px 2px 8px rgb\(0 0 0 \/ 0\.12\);/);
+  assert.match(out, /--deep-shadow: 0px 1px 2px #0000001a, 0px 12px 32px #00000033;/);
+  assert.match(out, /--scrim: rgb\(17 34 51 \/ 0\.65\);/);
+  const again = tokensFromCss([out]);
+  assert.deepEqual(again.tree, tree);
+  assert.equal(tokensCss(flatten(again.tree), again.resolver), out);
+});
+await check('unresolved aliases: every one listed with its path, composite part and context, not only the first', () => {
+  const tree = {
+    color: { $type: 'color', ink: { $value: { colorSpace: 'srgb', components: [0, 0, 0], hex: '#000000' } }, primary: { $value: '{color.brand}' } },
+    typography: { body: { $type: 'typography', $value: { fontFamily: '{font.body}', fontSize: { value: 16, unit: 'px' } } } },
+    shadow: { m: { $type: 'shadow', $value: [{ color: '{color.shade}', offsetX: { value: 0, unit: 'px' }, offsetY: { value: 1, unit: 'px' }, blur: { value: 2, unit: 'px' }, spread: { value: 0, unit: 'px' } }] } },
+  };
+  const resolver = { version: '2025.10', modifiers: { theme: { contexts: { light: [], dark: [{ color: { ink: { $value: '{color.night}' } } }] }, default: 'light', $extensions: { [EXT]: { conditions: { dark: '@media (prefers-color-scheme: dark)' } } } } } };
+  assert.deepEqual(unresolvedAliases(flatten(tree), resolver), [
+    { path: 'color.primary', at: '', name: 'color.brand', mode: null },
+    { path: 'typography.body', at: 'fontFamily', name: 'font.body', mode: null },
+    { path: 'shadow.m', at: '0.color', name: 'color.shade', mode: null },
+    { path: 'color.ink', at: '', name: 'color.night', mode: 'theme.dark' },
+  ]);
+});
+await check('front matter: a fluid font size shows its largest bound, an em letter spacing stays, a size with no bound is left out and listed', () => {
+  const tree = {
+    fs: { $type: 'dimension', d: { $value: 'clamp(2rem, 5vw, 4rem)', $extensions: { [EXT]: { raw: true } } }, v: { $value: '5vw', $extensions: { [EXT]: { raw: true } } } },
+    typography: {
+      display: { $type: 'typography', $value: { fontFamily: ['Serif Display', 'serif'], fontSize: '{fs.d}', letterSpacing: '-0.02em', lineHeight: 1.1 } },
+      poster: { $type: 'typography', $value: { fontFamily: ['Serif Display', 'serif'], fontSize: '{fs.v}' } },
+    },
+  };
+  const { data, skipped } = frontMatterTokens(flatten(tree), null);
+  assert.deepEqual(data.typography.display, { fontFamily: '"Serif Display", serif', fontSize: '4rem', letterSpacing: '-0.02em', lineHeight: 1.1 });
+  assert.deepEqual(data.typography.poster, { fontFamily: '"Serif Display", serif' });
+  assert.deepEqual(skipped.map((x) => x.path), ['typography.poster.fontSize']);
+});
+await check('front matter regenerated: a components key the tokens no longer generate is removed, not kept', () => {
+  const parse = () => ({ name: 'Site', components: { 'button-primary': { rounded: '{rounded.primary}' } } });
+  const out = regenerateFrontMatter('---\nname: "Site"\ncomponents:\n  button-primary:\n    rounded: "{rounded.primary}"\n---\nProse.\n', { colors: { ink: '#000000' } }, parse);
+  assert.equal(out, '---\nname: "Site"\ncolors:\n  ink: "#000000"\n---\n\nProse.\n');
+});
+await check('style rules: every declaration in order, nested blocks skipped, a ; inside url() or quotes kept', () => {
+  const r = styleRules('@layer base { h1 { font: 700 3rem/1.1 "A;B", serif; &:hover { color: red } letter-spacing: -.01em } } @media (min-width: 900px) { .x { background: url(data:a;b) } }');
+  assert.deepEqual(r, [
+    { condition: null, selector: 'h1', decls: [['font', '700 3rem/1.1 "A;B", serif'], ['letter-spacing', '-.01em']] },
+    { condition: '@media (min-width: 900px)', selector: '.x', decls: [['background', 'url(data:a;b)']] },
+  ]);
+});
 await check('CLI: from-css refuses to overwrite, css --check catches a hand edit, front-matter needs a file or --name, usage errors exit 2', () => {
   const p = join(tmp, 'cli'); mkdirSync(p);
   writeFileSync(join(p, 'site.css'), FIXTURE_CSS);
@@ -166,15 +246,29 @@ await check('CLI: from-css refuses to overwrite, css --check catches a hand edit
   assert.equal(run(p, 'bogus').code, 2);
   assert.equal(run(p, 'css').code, 2, 'no tokens yet');
   const r = run(p, 'from-css', 'site.css', '--out', 'design/tokens');
-  assert.equal(r.code, 0, r.err); assert.match(r.out, /13 tokens → design\/tokens\/tokens\.json \+ design\/tokens\/resolver\.json \(modifiers: theme, media, scope\)/);
+  assert.equal(r.code, 0, r.err); assert.match(r.out, /13 tokens \+ 5 derived → design\/tokens\/tokens\.json \+ design\/tokens\/resolver\.json \(modifiers: theme, media, scope\)/);
+  assert.match(r.out, /derived: color\.text, color\.background, color\.primary, color\.link, radius\.primary/);
   assert.match(r.err, /skipped main \.card/);
   assert.equal(run(p, 'from-css', 'site.css', '--out', 'design/tokens').code, 2);
+  const vars = run(p, 'from-css', 'site.css', '--out', 'vars', '--vars-only');
+  assert.equal(vars.code, 0, vars.err); assert.match(vars.out, /^design-tokens: 13 tokens → vars\/tokens\.json/, '--vars-only derives nothing');
+  assert.equal(run(p, 'from-css', 'site.css', '--out', 'x', '--computed', 'missing.json').code, 2);
+  assert.equal(run(p, 'css', '--computed', 'c.json').code, 2, '--computed belongs to from-css');
   assert.equal(run(p, 'css').code, 0); assert.equal(run(p, 'css', '--check').code, 0);
   writeFileSync(join(p, 'styles/tokens.css'), readFileSync(join(p, 'styles/tokens.css'), 'utf8').replace('#ffffff', '#fefefe'));
   const c = run(p, 'css', '--check');
   assert.equal(c.code, 1); assert.match(c.err, /styles\/tokens\.css is not what the tokens generate \(line \d+: expected "  --color-bg: #ffffff;", found "  --color-bg: #fefefe;"\)/);
   assert.equal(run(p, 'front-matter').code, 2, 'no DESIGN.md and no --name');
   assert.equal(existsSync(join(p, 'design/DESIGN.md')), false);
+});
+
+await check('CLI through a symlink (a symlinked checkout, macOS /tmp): it runs and writes, not a silent exit 0', () => {
+  const p = join(tmp, 'linked'); mkdirSync(join(p, 'bin'), { recursive: true });
+  symlinkSync(SCRIPT, join(p, 'bin', 'design-tokens.mjs'));
+  writeFileSync(join(p, 'site.css'), FIXTURE_CSS);
+  const r = spawnSync(process.execPath, [join(p, 'bin', 'design-tokens.mjs'), 'from-css', 'site.css', '--out', 'design/tokens'], { cwd: p, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /13 tokens.* → design\/tokens\/tokens\.json/);
+  assert.ok(existsSync(join(p, 'design/tokens/tokens.json')));
 });
 
 await check('sync-root: token values copied into a page are set from the tokens; other custom properties and rules untouched; CLI --check lists stale copies', () => {

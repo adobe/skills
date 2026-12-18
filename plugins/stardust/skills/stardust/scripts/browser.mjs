@@ -5,10 +5,12 @@
  * make contexts and pages, navigate. The live-site rules (identity, pacing, overlays) stay in live-session.mjs,
  * re-exported here, so a script needs only this file. A library: no CLI.
  */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { launchLiveBrowser, launchStealthHeaded } from './live-session.mjs';
+import { isInstalledChrome, launchLiveBrowser, launchStealthHeaded, withInstalledChromeFlags } from './live-session.mjs';
 
 export * from './live-session.mjs';
 
@@ -52,18 +54,49 @@ export function loadPlaywright() {
   return playwrightModule;
 }
 
+const probes = new WeakMap();
+/**
+ * The --disable-features list this Playwright passes Chrome by default, read from the arguments of one launch whose
+ * executable is a script that writes its argv to a file and exits (no browser starts, ~0.3 s, once per `chromium`).
+ * Public API only, so it holds across Playwright versions and bundle layouts. [] when Playwright passes no such switch;
+ * undefined, with one stderr line, when it cannot be read (the launches then keep Playwright's options as they are).
+ * POSIX shell: openBrowser calls it on macOS only, where the code-sign clone exists.
+ */
+export function playwrightDisabledFeatures(chromium) {
+  if (!probes.has(chromium)) probes.set(chromium, (async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'stardust-pw-args-'));
+    try {
+      const out = join(dir, 'argv'); const exe = join(dir, 'argv-probe');
+      writeFileSync(exe, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > '${out}'\nexit 1\n`, { mode: 0o755 });
+      await chromium.launch({ executablePath: exe, headless: true, timeout: 15000 }).then((b) => b.close(), () => {});
+      const argv = readFileSync(out, 'utf8').split('\n');
+      const arg = argv.find((a) => a.startsWith('--disable-features='));
+      return arg ? arg.slice('--disable-features='.length).split(',').filter(Boolean) : [];
+    } catch (error) {
+      console.error(`[browser] WARNING: Playwright's default --disable-features could not be read (${firstLine(error)}) — Chrome starts without MacAppCodeSignClone and may leave a copy of itself in the temp folder`);
+      return undefined;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  })());
+  return probes.get(chromium);
+}
+
 /**
  * Open a browser. `mode`: 'chrome' (default, real Chrome headless), 'headed' (the stealth escalation tier) or
  * 'plain' (`chromium.launch(launchOptions)`, tagged `tier`, default 'chromium'). `launchOptions` and `tier` belong
- * to 'plain' only. `playwright` is a stub module for tests.
+ * to 'plain' only. `playwright` is a stub module for tests. On macOS every start of the installed Chrome, 'plain'
+ * with a chrome channel included, carries withInstalledChromeFlags (live-session.mjs) with this Playwright's own list.
  */
 export async function openBrowser({ mode = 'chrome', launchOptions, tier, playwright } = {}) {
   if (!['chrome', 'headed', 'plain'].includes(mode)) throw new Error(`openBrowser: unknown mode '${mode}' (chrome, headed or plain)`);
   if (mode !== 'plain' && (launchOptions !== undefined || tier !== undefined)) throw new Error(`openBrowser: launchOptions and tier are for mode 'plain' only, not '${mode}'`);
   const { chromium } = playwright ?? await loadPlaywright();
-  if (mode === 'chrome') return launchLiveBrowser(chromium);
-  if (mode === 'headed') return launchStealthHeaded(chromium);
-  const browser = await chromium.launch(launchOptions ?? {});
+  const pwDisabled = process.platform === 'darwin' && !playwright ? await playwrightDisabledFeatures(chromium) : undefined;
+  if (mode === 'chrome') return launchLiveBrowser(chromium, { playwrightDisabled: pwDisabled });
+  if (mode === 'headed') return launchStealthHeaded(chromium, { playwrightDisabled: pwDisabled });
+  const options = launchOptions ?? {};
+  const browser = await chromium.launch(isInstalledChrome(options) ? withInstalledChromeFlags(options, pwDisabled) : options);
   browser.stardustTier = tier || 'chromium';
   return browser;
 }

@@ -5,18 +5,17 @@ Consumed by SKILL.md § Phase 1 — Discovery.
 Discover the page inventory before crawling. Procedure in
 `ia-extraction.md`. In summary:
 
-1. Fetch `<origin>/sitemap.xml`, then `<origin>/sitemap_index.xml`,
-   then check `robots.txt` for `Sitemap:` directives.
-2. If no sitemap is reachable, run a same-origin BFS crawl from
-   `<url>`, depth-limited to 3, link-extracting from rendered HTML.
-3. Filter the discovered URL list: same origin only, exclude
+1. Sitemaps (`robots.txt` ones included) united with the entry
+   page's links; the entry page's links alone without a sitemap
+   (`ia-extraction.md` § Discovery order).
+2. Filter the discovered URL list: same origin only, exclude
    `mailto:`, `tel:`, anchor-only links, query-only variations,
    common asset paths (`.css`, `.js`, `.pdf`, image extensions).
-4. De-duplicate trailing-slash variations.
-5. Apply the junk-page filter (`ia-extraction.md` §
+3. De-duplicate trailing-slash variations.
+4. Apply the junk-page filter (`ia-extraction.md` §
    Junk-page filter) unless `--no-junk-filter` is set. Surface the
    filtered list to the user as overridable.
-6. Apply the cap (default 5, or `--cap`, or `--all` for no cap)
+5. Apply the cap (default 5, or `--cap`, or `--all` for no cap)
    and **proceed silently**. Print an informational summary of
    what was kept and what was cut — but do **not** gate on user
    confirmation. Users who want different scope set it
@@ -57,7 +56,7 @@ Discover the page inventory before crawling. Procedure in
    then score-based ranking. See `ia-extraction.md` § Page
    selection and § Priority for the cap.
 
-7. Write the discovered list to `stardust/current/_crawl-log.json`
+6. Write the discovered list to `stardust/current/_crawl-log.json`
    (created if absent) with `_provenance` and the full discovery
    reasoning, including `filteredAsJunk[]` and `userChoice`. This is
    an audit trail, not a state file.

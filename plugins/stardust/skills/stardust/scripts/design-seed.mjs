@@ -10,14 +10,18 @@
  *
  *   current   writes, from the extraction:
  *               tokens/tokens.json   colours from `_brand-extraction.json` palette (`color.<role>`, role kept in
- *                                    $extensions["com.stardust"].role), font stacks (`font.heading|body|mono`),
- *                                    typography per heading level and body (`typography.h1…`, `typography.body`),
- *                                    the spacing scale, section padding and grid gap (`spacing.*`), radii
- *                                    (`radius.primary|secondary|pill`), shadows (`shadow.<uses>`) and the observed
- *                                    component styles (`components.button-primary`, `card`, `input`: background
- *                                    and text colours as aliases of the palette where they match, radius, padding).
- *                                    Only values that parse are kept (a colour, a px/rem/em length, a number);
- *                                    every value left out is listed.
+ *                                    $extensions["com.stardust"].role), font stacks (`font.heading|body|mono`,
+ *                                    typed fontFamily), section padding and grid gap (`spacing.section|gap`), radii
+ *                                    (`radius.primary|secondary|pill`), shadows (`shadow.<uses>`, the shadow
+ *                                    composite) and the observed component styles (`components.button-primary`,
+ *                                    `card`, `input`: background and text colours as aliases of the palette where
+ *                                    they match, radius, padding). Then, by lib/foundation.mjs, what that leaves
+ *                                    out, from the brand surface's type levels and spacing scale, else from the
+ *                                    census `<from>/_computed-styles.json` when it exists: the type scale by role
+ *                                    (`typography.display|headline|title|subtitle|body|caption|label`), the
+ *                                    spacing scale (`spacing.xs…xl`), and the colour roles `color.primary`,
+ *                                    `on-primary`, `text`, `background`, `link` as aliases of the palette.
+ *                                    Only values that parse are kept; every value left out is listed.
  *               context.json         schemaVersion 1 and the page types of `state.json` pages[].type.
  *               components/<id>.json one contract per module of `stardust/migration.json` modules[] (prep): its
  *                                    slots as author fields, no instances (where a module is used is derived).
@@ -34,8 +38,8 @@
  *             compares looks and CSS.
  * Exit: 0 written, 1 nothing to seed from (no _brand-extraction.json), 2 usage.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -45,6 +49,7 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
 }
 
 const { EXT, tokenOf } = await import('./lib/tokens.mjs');
+const { completeFoundation, evidenceFromBrand, evidenceFromCensus, mergeEvidence } = await import('./lib/foundation.mjs');
 const { headerOf, lookClassesOf } = await import('./lib/blocks.mjs');
 export { headerOf, lookClassesOf };
 
@@ -72,8 +77,13 @@ export function lengthToken(value) {
   return t.$type === 'dimension' ? t : { $type: 'dimension', $value: v, $extensions: { [EXT]: { raw: true } } };
 }
 
-/** tokens.json from a _brand-extraction.json. Returns { tree, skipped: [string] }. */
-export function tokensFromBrand(brand) {
+/**
+ * tokens.json from a _brand-extraction.json and, when given, extract's computed-style census (`_computed-styles.json`):
+ * the palette, fonts, radii, shadows and component styles from the brand surface, then the foundation it lacks (the
+ * type scale named by role, the spacing scale, the colour roles) from lib/foundation.mjs. Returns { tree, skipped:
+ * [string], derived: [path] }.
+ */
+export function tokensFromBrand(brand, { census = null } = {}) {
   const tree = {}; const skipped = [];
   const put = (group, name, token, why) => { if (token) (tree[group] ??= {})[name] = token; else if (why) skipped.push(why); };
   const colorByValue = new Map();
@@ -91,27 +101,13 @@ export function tokensFromBrand(brand) {
   // A family is { stack } or a bare name; older captures list `families[]` (role heading/body/text).
   const families = Array.isArray(type.families) ? type.families.filter((f) => f?.family && f.family !== 'null') : [];
   const famOf = (fam, role) => (typeof fam === 'string' ? fam : fam?.stack ?? fam?.name ?? families.find((f) => String(f.role ?? '').includes(role))?.family ?? families[0]?.family ?? null);
-  for (const [key, fam] of [['heading', famOf(type.headingFamily, 'heading')], ['body', famOf(type.bodyFamily, 'body')], ['mono', typeof type.monoFamily === 'string' ? type.monoFamily : type.monoFamily?.stack]]) {
-    if (fam) put('font', key, { $type: 'fontFamily', $value: fam, $extensions: { [EXT]: { raw: true } } });
-  }
-  const typo = (fam, level) => {
-    const v = { fontFamily: fam === 'body' ? '{font.body}' : '{font.heading}' };
-    const size = lengthToken(level.fontSize ?? level.size); if (size) v.fontSize = size.$value;
-    const weight = Number(level.fontWeight ?? level.weight); if (Number.isFinite(weight) && weight > 0) v.fontWeight = weight;
-    const lh = Number(level.lineHeight); const lhLen = lengthToken(level.lineHeight);
-    if (Number.isFinite(lh)) v.lineHeight = lh; else if (lhLen) v.lineHeight = lhLen.$value;
-    const ls = lengthToken(level.letterSpacing); if (ls) v.letterSpacing = ls.$value;
-    return v;
-  };
-  if (tree.font?.heading) for (const [lvl, level] of Object.entries(type.headingFamily?.sizesByLevel ?? type.levels ?? {})) {
-    if (/^h[1-6]$/.test(lvl) && level) put('typography', lvl, { $type: 'typography', $value: typo('heading', level) });
-  }
-  if (tree.font?.body && type.bodyFamily && typeof type.bodyFamily === 'object') {
-    const b = type.bodyFamily;
-    put('typography', 'body', { $type: 'typography', $value: typo('body', { fontSize: b.sizes?.[0], fontWeight: b.weights?.[0], lineHeight: b.lineHeights?.[0], letterSpacing: b.letterSpacing?.[0] }) });
+  const stacks = { heading: famOf(type.headingFamily, 'heading'), body: famOf(type.bodyFamily, 'body'), mono: typeof type.monoFamily === 'string' ? type.monoFamily : type.monoFamily?.stack };
+  for (const [key, fam] of Object.entries(stacks)) {
+    if (!fam) continue;
+    const t = tokenOf(String(fam).trim(), () => null, 'font-family');
+    put('font', key, t.$type === 'fontFamily' ? t : { $type: 'fontFamily', $value: fam, $extensions: { [EXT]: { raw: true } } });
   }
   const sp = brand.spacing ?? {};
-  for (const px of Array.isArray(sp.scale) ? sp.scale : []) put('spacing', String(px), lengthToken(`${px}px`));
   put('spacing', 'section', lengthToken(sp.sectionPadding), sp.sectionPadding != null ? `spacing.section: ${JSON.stringify(sp.sectionPadding)} is not one length` : null);
   put('spacing', 'gap', lengthToken(sp.gridGap), sp.gridGap != null ? `spacing.gap: ${JSON.stringify(sp.gridGap)} is not one length` : null);
   const rad = brand.motifs?.borderRadius ?? brand.motifs?.radius ?? {};
@@ -123,7 +119,11 @@ export function tokensFromBrand(brand) {
     else if (/^\s*-?\d*\.?\d+%\s*$/.test(String(br[k]))) put('radius', k, { $type: 'dimension', $value: String(br[k]).trim(), $extensions: { [EXT]: { raw: true } } });
     else skipped.push(`radius.${k}: ${JSON.stringify(br[k])} is not one length`);
   }
-  (brand.motifs?.shadows ?? []).forEach((s, i) => { if (s?.value) put('shadow', kebab(s.uses ?? `s${i + 1}`), { $type: 'shadow', $value: s.value, $extensions: { [EXT]: { raw: true } } }); });
+  (brand.motifs?.shadows ?? []).forEach((s, i) => {
+    if (!s?.value) return;
+    const t = tokenOf(String(s.value).trim(), () => null, 'shadow');
+    put('shadow', kebab(s.uses ?? `s${i + 1}`), t.$type === 'shadow' ? t : { $type: 'shadow', $value: s.value, $extensions: { [EXT]: { raw: true } } });
+  });
   const cs = brand.componentStyle ?? {};
   const colorRef = (v) => { const k = String(v ?? '').toLowerCase(); return colorByValue.has(k) ? { $value: `{${colorByValue.get(k)}}` } : colorToken(v); };
   const radiusRef = (v) => { const hit = Object.entries(tree.radius ?? {}).find(([, t]) => JSON.stringify(t) === JSON.stringify(lengthToken(v))); return hit ? { $value: `{radius.${hit[0]}}` } : lengthToken(v); };
@@ -138,7 +138,10 @@ export function tokensFromBrand(brand) {
   };
   for (const [k, s] of Object.entries(cs.buttons ?? {})) comp(`button-${kebab(k)}`, s);
   comp('card', cs.cards); comp('input', cs.inputs);
-  return { tree, skipped };
+  // The foundation the brand surface leaves out: the type scale (by role), the spacing scale, the colour roles.
+  const ev = mergeEvidence(evidenceFromBrand(brand, (role) => stacks[role] ?? null), census ? evidenceFromCensus(census) : null);
+  const done = completeFoundation(tree, ev, { defaults: false });
+  return { tree: done.tree, skipped: [...skipped, ...done.skipped], derived: done.added };
 }
 
 const FIELD_TYPES = new Set(['text', 'richtext', 'image', 'link', 'boolean', 'select', 'number', 'date', 'list']);
@@ -224,7 +227,7 @@ function main(argv) {
   if (o.cmd === 'blocks') return seedBlocks(o);
   const brand = readJson(join(o.from, '_brand-extraction.json'));
   if (!brand) { console.error(`design-seed: no ${join(o.from, '_brand-extraction.json')} — run extract Phase 3 first`); return 1; }
-  const { tree, skipped } = tokensFromBrand(brand);
+  const { tree, skipped } = tokensFromBrand(brand, { census: readJson(join(o.from, '_computed-styles.json')) });
   mkdirSync(join(o.out, 'tokens'), { recursive: true });
   writeFileSync(join(o.out, 'tokens', 'tokens.json'), `${JSON.stringify(tree, null, 2)}\n`);
   writeFileSync(join(o.out, 'context.json'), `${JSON.stringify(contextFromState(readJson(o.state)), null, 2)}\n`);
@@ -243,7 +246,10 @@ function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMainModule()) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (e) {
     console.error(`design-seed: ${e.message}`); process.exitCode = e instanceof UsageError ? 2 : 1;
   }

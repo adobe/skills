@@ -8,19 +8,13 @@ A launcher node stored at `/conf/global/settings/workflow/launcher/config/<name>
 
 ### `eventType` (Long, required)
 
-Bit-field combining one or more JCR event types:
+Each launcher configuration selects exactly one triggering event. Use separate launcher nodes when the same workflow must react to multiple event types.
 
-| Value | Constant | Meaning |
+| Value | Launcher event | Use |
 |---|---|---|
-| `1` | `Event.NODE_ADDED` | A node was created |
-| `2` | `Event.NODE_MODIFIED` | Node properties or child nodes changed |
-| `4` | `Event.NODE_REMOVED` | A node was deleted |
-| `8` | `Event.PROPERTY_ADDED` | A property was added |
-| `16` | `Event.PROPERTY_CHANGED` | A property value changed |
-| `32` | `Event.PROPERTY_REMOVED` | A property was removed |
+| `16` | `Event.PROPERTY_CHANGED` | Modified, including property additions and removals |
 
-Combine with addition: `eventType="{Long}3"` listens for NODE_ADDED (1) + NODE_MODIFIED (2).
-
+Do not use JCR's `PROPERTY_ADDED`, `PROPERTY_REMOVED`, `NODE_MOVED`, or `PERSIST` constants, or combine bit values, in a launcher configuration.
 ### `glob` (String, required)
 
 A glob pattern matched against the **absolute path** of the event node.
@@ -91,7 +85,7 @@ Example from an OOTB launcher:
 excludeList="lastTransferredForTagging,jcr:lastModified,dc:format,event-user-data:changedByWorkflowProcess,event-user-data:changedByPageManagerCopy"
 ```
 
-### `runModes` (String[], optional)
+### `runModes` (String, optional)
 
 Restricts the launcher to specific run modes: `author`, `publish`. Leave empty for all run modes.
 
@@ -111,12 +105,15 @@ When `true`, the launcher matches events but does not start the configured workf
 
 ## Complete `.content.xml` Templates
 
-> **Run-mode restriction:** these templates intentionally omit `runModes="[author]"` because that property's honoring is unreliable on `cq:WorkflowLauncher` in 6.5 LTS (see the property reference above). For author-only restriction, package the launcher's `.content.xml` under a `config.author/` folder in your content package — Sling's run-mode-aware OSGi config handling will keep it off publish reliably.
+> **Run-mode restriction:** these templates intentionally omit `runModes` because that property's honoring is unreliable on `cq:WorkflowLauncher` in 6.5 LTS (see the property reference above). For author-only restriction, package the launcher's `.content.xml` under a `config.author/` folder in your content package — Sling's run-mode-aware OSGi config handling will keep it off publish reliably.
+
+The `<!-- launcher-event: ... -->` markers below are a check of this repository: `scripts/check-launcher-events.mjs` fails CI when a marker disagrees with the template's `eventType`, so keep them in sync when you edit a template. Do not copy the markers into the `.content.xml` of a launcher you write.
 
 ### Template 1: DAM Asset Upload
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -133,11 +130,12 @@ When `true`, the launcher matches events but does not start the configured workf
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 16 (PROPERTY_CHANGED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
     jcr:primaryType="cq:WorkflowLauncher"
-    eventType="{Long}2"
+    eventType="{Long}16"
     glob="/content/my-site(/.*)?/jcr:content"
     nodetype="cq:PageContent"
     workflow="/var/workflow/models/my-review-workflow"
@@ -151,6 +149,7 @@ For projects that have not migrated to `/conf`:
 ```xml
 <!-- Location: /etc/workflow/launcher/config/my-old-launcher/.content.xml -->
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -166,6 +165,7 @@ For projects that have not migrated to `/conf`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"

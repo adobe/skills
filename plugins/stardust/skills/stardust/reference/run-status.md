@@ -61,15 +61,17 @@ so a skill's final phase must appear exactly as listed.
 - **Failures still emit.** A phase that halts appends
   `event: "blocked"` with the reason in `detail` *before* stopping —
   the ledger never goes silent on the failure path.
+- **`NoLivePages:` is terminal.** A `blocked` line whose `detail`
+  starts `NoLivePages:` lists page URLs with no live page, each with
+  its class. The same request never succeeds: whoever named the URLs
+  replaces them.
 - **One line per phase start, one per end.** No intermediate spam;
   per-page progress lives in each phase's own ledgers (e.g., rollout's
   `coverage/pages.json`).
 - **The `start` line is the FIRST command of a phase** — written
   before any script of the phase runs, never beside `end` once the
-  work is done (a recorded hands-off run wrote a phase's `start` and
-  `end` one second apart after 109 minutes of work, so a supervisor
-  tailing the ledger saw an idle run the whole time). `ledger.mjs`
-  warns on an `end` with no open `start` — no earlier `start` for the
+  work is done, or a supervisor tailing the ledger sees an idle run
+  (`ledger.mjs` keeps the recorded case). `ledger.mjs` warns on an `end` with no open `start` — no earlier `start` for the
   same skill + phase without a later `end` — and refuses it under
   `--strict` (exit 2, nothing written, one stderr line naming the
   missing start command).
