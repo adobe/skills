@@ -114,6 +114,19 @@ const configPath = join(OUT, 'rollout.json');
 
 const priorPages = readCoverage(pagesPath)?.pages || [];
 const priorBySlug = new Map(priorPages.map((p) => [p.slug, p]));
+const priorRoster = new Map(priorPages
+  .filter((p) => p.source?.migratedHtml === null && p.source.sourceUrl)
+  .map((p) => [p.source.sourceUrl, p]));
+const isOriginMarker = (s) => typeof s === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(s);
+const barePath = (path) => path.replace(/\/+$/, '') || '/';
+
+function rosterHistory(slug, sourcePath, url) {
+  const prior = priorRoster.get(url) || priorBySlug.get(slug);
+  if (!prior?.path || isOriginMarker(prior.source?.migratedHtml)) return null;
+  const sourceUrl = prior.source?.sourceUrl;
+  if (url && sourceUrl && url !== sourceUrl) return null;
+  return barePath(prior.path) === barePath(coveragePath(sourcePath)) ? prior : null;
+}
 
 // --- Inventory the migrated tree -----------------------------------------------
 const htmlFiles = walkHtml(MIGRATED).sort();
@@ -132,7 +145,10 @@ for (const relHtml of htmlFiles) {
   const sourcePath = treePath(relHtml);
   const slug = meta.slug || (sourcePath === '/' ? 'home' : sourcePath.slice(1));
 
-  const prior = priorBySlug.get(slug);
+  const sourceUrl = meta.source?.url || meta.sourceUrl || stateUrls.get(slug) || null;
+  const sameSlug = priorBySlug.get(slug);
+  const prior = sameSlug && sameSlug.source?.migratedHtml !== null
+    ? sameSlug : rosterHistory(slug, sourcePath, sourceUrl);
   let delivery;
   if (prior && prior.delivery) {
     const changed = prior.source && prior.source.sourceHash !== sourceHash;
@@ -160,7 +176,7 @@ for (const relHtml of htmlFiles) {
       migratedHtml: join(MIGRATED, relHtml),
       metaJson: existsSync(join(MIGRATED, sidecarRel)) ? join(MIGRATED, sidecarRel) : null,
       sourceHash,
-      sourceUrl: (meta.source && meta.source.url) || meta.sourceUrl || stateUrls.get(slug) || null,
+      sourceUrl,
     },
     blocks: Array.isArray(meta.modules) ? meta.modules : [],
     widgets: pageWidgets(meta),
@@ -171,8 +187,6 @@ for (const relHtml of htmlFiles) {
 // Reserve manual pages before the roster. Only a migrated document can replace one.
 const coveredPaths = new Set(pages.map((p) => p.path));
 const usedSlugs = new Set(pages.map((p) => p.slug));
-const barePath = (path) => path.replace(/\/+$/, '') || '/';
-const isOriginMarker = (s) => typeof s === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(s);
 const kept = [];
 const manualOwners = new Map();
 for (const prior of priorPages) {
@@ -195,10 +209,12 @@ for (const prior of priorPages) {
 if (STATE) {
   for (const p of pages) p.templateId = p.slug;
   const archetypeBySlug = new Map(pages.map((p) => [p.slug, p]));
-  const state = readJSON(STATE, { pages: [] });
-  const handoff = state.flow === 'reskin' ? (readJSON('stardust/reskin/ledger.json', { handoff: {} }).handoff || {}) : {};
-  for (const sp of (state.pages || [])) {
-    if (!sp || !sp.url) continue;
+  const handoff = stateDoc.flow === 'reskin'
+    ? readJSON('stardust/reskin/ledger.json')?.handoff || {} : {};
+  // Give a returning source its path before a new spelling can claim it.
+  const roster = (stateDoc.pages || []).filter((p) => p?.url);
+  const rank = (p) => priorRoster.has(p.url) ? 0 : 1;
+  for (const sp of roster.sort((a, b) => rank(a) - rank(b))) {
     const sourcePath = rosterPath(sp.url);
     const path = coveragePath(sourcePath);
     // Match the file key without the final slash, but keep the slash for the public URL.
@@ -211,15 +227,18 @@ if (STATE) {
       || archetypeBySlug.get(sp.representative)
       || archetypeBySlug.get(sp.type)
       || null;
-    let slug = sp.slug && !usedSlugs.has(sp.slug) ? sp.slug : pathSlug(sourcePath);
-    while (usedSlugs.has(slug)) slug = `${slug}-x`;
+    // After a page leaves the roster, saved gate results still name its slug.
+    const prior = rosterHistory(sp.slug, sourcePath, sp.url);
+    const free = (slug) => slug && !usedSlugs.has(slug)
+      && (!priorBySlug.has(slug) || slug === prior?.slug);
+    let slug = [prior?.slug, sp.slug].find(free) || pathSlug(sourcePath);
+    while (!free(slug)) slug = `${slug}-x`;
     usedSlugs.add(slug);
     const csPath = sp.currentStatePath && existsSync(sp.currentStatePath) ? sp.currentStatePath : null;
     const sourceHash = csPath ? sha256(readFileSync(csPath)) : sha256(Buffer.from(String(sp.url)));
-    const prior = priorBySlug.get(slug);
-    const delivery = (prior && prior.delivery)
-      ? prior.delivery
-      : { status: 'content-pending', deployedUrl: null, deployedAt: null, verifiedAt: null, error: null };
+    const delivery = prior?.delivery || {
+      status: 'content-pending', deployedUrl: null, deployedAt: null, verifiedAt: null, error: null,
+    };
     pages.push({
       slug,
       path,
