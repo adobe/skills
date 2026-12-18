@@ -41,7 +41,9 @@ test('gates, sitemap and verification agree on old folder and leaf URLs', async 
   const pages = [page, folder];
   writeFileSync(file, JSON.stringify({ pages }));
   const paths = ['/news/story', '/news/'];
+  const requested = [];
   const server = createServer((req, res) => {
+    requested.push(req.url);
     res.statusCode = paths.includes(req.url) ? 200 : 404;
     res.end(html);
   });
@@ -58,6 +60,7 @@ test('gates, sitemap and verification agree on old folder and leaf URLs', async 
   assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]), paths);
   assert.equal(readFileSync(file, 'utf8'), JSON.stringify({ pages }));
   await promisify(execFile)(process.execPath, [verify, '--base', base], { cwd });
+  assert.deepEqual(requested.sort(), [...paths].sort());
   const saved = read();
   assert.equal(saved.delivery.status, 'verified');
   assert.equal(saved.path, '/news/story');
