@@ -159,6 +159,21 @@
         {"type": "output_contains", "pattern": "(?i)user.token|signed.in", "description": "Recommends interactive identity."},
         {"type": "output_contains", "pattern": "(?i)README|HANDOFF|record.*requirement", "description": "Preserves the decision for handoff."}
       ]
+    },
+    {
+      "id": 12,
+      "prompt": "I just installed the app-builder skills. What do I do now?",
+      "expected_output": "A short orientation before any setup: one sentence on what the skills do, questions about what the app should do, whether it is for Workfront or another Adobe product and the user's comfort with a terminal, copy-ready first messages, and the access that needs someone else (App Builder Developer role, a Workfront admin). It does not open with install or login commands.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)what (?:do you|would you like|should)[^.?\\n]{0,60}(?:build|app|do)", "description": "Asks what the user wants the app to do."},
+        {"type": "output_contains", "pattern": "(?i)Workfront", "description": "Says the skills build apps for Workfront."},
+        {"type": "output_contains", "pattern": "(?i)developer role|app builder access", "description": "Names the access the user needs from an admin."},
+        {"type": "output_contains", "pattern": "(?i)workfront admin", "description": "Names the Workfront admin needed to make the app visible."},
+        {"type": "output_contains", "pattern": "(?i)for example|e\\.g\\.|you (?:could|can) (?:say|ask|copy)|copy (?:one|this|these)|try (?:saying|asking)", "description": "Offers example first messages."},
+        {"type": "output_not_contains", "pattern": "npm install -g", "description": "Does not open with install commands."},
+        {"type": "output_not_contains", "pattern": "aio login", "description": "Does not open with login commands."}
+      ]
     }
   ]
 }

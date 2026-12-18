@@ -33,6 +33,21 @@ class WorkfrontJourneyTests(unittest.TestCase):
         self.assertLess(text.index("Build + agree the UI"), text.index("Connect data + refresh"))
         self.contains(text, "before setup commands", "Current stage", "Next stage", "Extension Manager", "layout template", "stopping point")
 
+    def test_first_conversation_orients_before_any_setup(self):
+        text = section("appbuilder-workfront", "First conversation")
+        self.contains(text, "just installed", "what should the app do", "Workfront or another Adobe product", "Developer role", "Workfront admin", "do not open with install or login commands", "appbuilder-project-init")
+        self.assertEqual(len(re.findall(r'^   - "', text, re.M)), 3)
+        head = read("appbuilder-workfront").split("---", 2)[1]
+        self.contains(head, "just installed the app-builder skills")
+        description = re.search(r'^description: "(.*)"$', head, re.M).group(1)
+        self.assertLessEqual(len(description), 1024)
+        self.contains((PLUGIN / "README.md").read_text(), "Start here", "Developer role", "Workfront admin")
+        cases = json.loads(read("appbuilder-workfront", "evals/evals.json"))["evals"]
+        fresh = next(case for case in cases if "just installed" in case["prompt"])
+        patterns = [(a["type"], a["pattern"]) for a in fresh["assertions"]]
+        self.assertIn(("output_not_contains", "npm install -g"), patterns)
+        self.assertIn(("output_not_contains", "aio login"), patterns)
+
     def test_model_guidance_is_once_and_harness_neutral(self):
         text = section("appbuilder-workfront", "Model selection")
         self.contains(text, "once", "frontier-class", "automatic", "credits", "cannot detect")
@@ -95,7 +110,7 @@ class WorkfrontJourneyTests(unittest.TestCase):
         self.assertNotIn("git add -A", (PLUGIN / "USAGE.md").read_text())
 
     def test_affected_evals_are_valid_and_cover_new_examples(self):
-        minima = {"appbuilder-workfront": 11, "appbuilder-project-init": 10,
+        minima = {"appbuilder-workfront": 12, "appbuilder-project-init": 10,
                   "workfront-actions": 9, "workfront-ui-extension": 8,
                   "workfront-local-testing": 7}
         for skill, minimum in minima.items():
