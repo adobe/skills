@@ -42,6 +42,68 @@
         {"type": "output_contains", "pattern": "require-adobe-auth", "description": "Addresses the auth annotation."},
         {"type": "output_contains", "pattern": "default", "description": "Notes it is off by default / a deliberate per-action choice."}
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "Users must only edit Planning records they can edit in Workfront. Should my interactive app use a generic account or the signed-in user? Describe the implementation and checks without making calls.",
+      "expected_output": "User-token pass-through is the default for interactive calls, using sharedContext through Runtime actions. Capture the per-user permission requirement, let downstream API authorization enforce it, test permitted and denied writes and attribution on approved data. Never use a technical account as fallback on 401/403. No claim of testing without calls.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)user.token|signed.in", "description": "Recommends per-user auth."},
+        {"type": "output_contains", "pattern": "(?i)permission", "description": "Preserves caller permissions."},
+        {"type": "output_contains", "pattern": "(?i)denied|forbidden|403", "description": "Includes rejection coverage."},
+        {"type": "output_contains", "pattern": "(?i)history|audit|attribution", "description": "Checks whose identity is recorded."},
+        {"type": "output_contains", "pattern": "(?i)never.*fallback|not.*fallback|no.*fallback", "description": "No privileged fallback."}
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "This Planning update is an overnight background job with no user present. May I use server-to-server? Explain the consequences; don't provision credentials.",
+      "expected_output": "Allows a deliberate technical-account background integration with least privilege; calls follow that account permissions and audit attribution, not an interactive viewer. It is not automatically an admin; an elevated grant may exceed viewer access. No provisioning or auth disabling is implied.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)technical account|service account", "description": "Names acting identity."},
+        {"type": "output_contains", "pattern": "(?i)least.privilege", "description": "Requires constrained grants."},
+        {"type": "output_contains", "pattern": "(?i)audit|history|attribution", "description": "Explains attribution."},
+        {"type": "output_contains", "pattern": "(?i)permission", "description": "Explains access scope."}
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "I want record history, per-user permissions and a shared category vocabulary in my Planning app. Should we create our own tables? Include when a separate store is justified.",
+      "expected_output": "Native record history, sharing/inheritance and connected taxonomy record types first, with current capability/API confirmation through Workfront MCP. Notes limitations instead of claiming universal audit coverage. Separate store only for a stated gap such as cross-app analytics or data Planning does not hold; never bypass source permissions.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)history", "description": "Native audit first."},
+        {"type": "output_contains", "pattern": "(?i)sharing", "description": "Native access first."},
+        {"type": "output_contains", "pattern": "(?i)taxonomy|connected.*record", "description": "Native reusable vocabulary."},
+        {"type": "output_contains", "pattern": "(?i)cross.app analytics|does not hold", "description": "Explains justified exceptions."},
+        {"type": "output_contains", "pattern": "(?i)limitation|not.*all|not.*universal", "description": "Does not promise complete audit coverage."}
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "A user entered 25/12/2026 15:30 in en-GB, Europe/London for a Planning timestamp field. What value should the action send, and how should errors be handled? Don't call the API.",
+      "expected_output": "Parse dd/MM/yyyy HH:mm with explicit Europe/London semantics, validate, send 2026-12-25T15:30:00.000Z as ISO UTC. Do not parse the localized string implicitly. Confirm field schema using Workfront MCP; check response/read-back before reporting saved; invalid input preserves the error rather than showing success.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "2026-12-25T15:30:00(?:\\.000)?Z", "description": "Uses the correct UTC instant."},
+        {"type": "output_contains", "pattern": "(?i)explicit|dd/MM/yyyy", "description": "Specifies parsing."},
+        {"type": "output_contains", "pattern": "(?i)error|validat", "description": "Handles failures."},
+        {"type": "output_contains", "pattern": "(?i)read.back|refresh", "description": "Does not trust a submitted request as proof."}
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "The Planning field is date-only, but someone proposed converting every date to UTC midnight. Another edit returned 403. How should this action behave? No requests or code execution.",
+      "expected_output": "Preserve the intended date-only calendar value according to the live field schema rather than shift the day across timezones. Return the permission denial without retrying as a technical user. Do not generalize timestamp serialization to all field types.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)date.only|calendar", "description": "Keeps calendar semantics."},
+        {"type": "output_contains", "pattern": "(?i)schema|field.*contract|MCP", "description": "Confirms actual representation."},
+        {"type": "output_contains", "pattern": "(?i)denied|denial|403", "description": "Preserves access denial."},
+        {"type": "output_contains", "pattern": "(?i)never.*fallback|not.*retry|no.*retry", "description": "No technical-account escalation."}
+      ]
     }
   ]
 }

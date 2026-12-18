@@ -51,6 +51,7 @@ Hard-won fixes from building a Workfront UI extension end-to-end. Read the row t
 |---|---|---|
 | `401 "Org Id undefined is not in the list of user org Ids"` | The SPA sent an **empty** `x-gw-ims-org-id`; Fetch coerces `undefined` to the string `"undefined"`, which is forwarded as the org id | Read the org from `sharedContext.get('auth').imsOrgID` (capital ID) and pass it; only set the header when a real value exists; the action rejects `"undefined"`/empty |
 | `cannot validate token` / 401 before your code runs | `require-adobe-auth: true` but no valid IMS token + `x-gw-ims-org-id` header was sent | Send valid headers, or set `require-adobe-auth: false` when the downstream API does its own authorization |
+| Date edit fails or changes the wrong day for a non-US user | A locale-formatted display string was sent as a payload, or a date-only value was treated as an instant | Parse an explicit format and timezone; send ISO-8601 UTC timestamps with `Z` only for timestamp fields. Preserve date-only calendar values under the actual field schema. Read back the saved value and test a non-US locale/timezone (`workfront-actions`, `workfront-ui-extension`, `workfront-local-testing`). |
 | Action can't read a secret/API key once deployed | Reading `process.env` at runtime (empty when deployed) | Flow `.env → action inputs → params`; read from `params` |
 | Where do I get the IMS org id? | It's in `sharedContext` under a **capital-ID** key | `sharedContext.get('auth').imsOrgID` (not `imsOrgId`/`imsOrg`). It's *not* in the IMS token, and a `currentUser` fetch from the SPA is CORS-blocked. |
 | Planning data won't load / `404` / response shape looks wrong | You called the **classic** Public API (`/attask/api/v21.0`) for **Planning** data | Planning is a **separate** API: `https://{host}/maestro/api/v2/…` (resources: `workspaces`, `record-types`, `records`, `views`) — target **v2**. Workspaces/record-types are **cursor-paged**; record search is **page-based** (`page`/`size`). Confirmed: `GET /workspaces?limit=50&cursor=` → `{content,cursor}`, `GET /workspaces/{id}`. |
@@ -75,7 +76,7 @@ Hard-won fixes from building a Workfront UI extension end-to-end. Read the row t
 
 ## The two-halves security model — don't break it (`appbuilder-workfront`, `workfront-actions`)
 
-- Auth comes from `sharedContext`; the browser never holds credentials, and you never build a custom login.
+- Auth comes from `sharedContext`; the SPA forwards the host-provided short-lived user token, but long-lived service credentials stay server-side. Never log/persist tokens or build a custom login.
 - **Data** goes through Runtime actions (`actionWebInvoke`) — never a direct SPA→Workfront call (it's CORS-blocked anyway). Auth + org come from `sharedContext` (`auth.imsToken`, `auth.imsOrgID`), not a WF call.
 - Actions are **CommonJS**, return `{ data, error }`, get secrets via **inputs** (not `process.env`), and declare a `runtime` kind.
 - `require-adobe-auth` is a per-action choice (off by default) — on when the action is the security boundary, off when the downstream API authorizes.
