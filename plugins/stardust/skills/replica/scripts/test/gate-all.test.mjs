@@ -507,7 +507,15 @@ if (url === process.env.STUB_STALE) { console.error('STALE EDS: wrong CSS'); pro
 if (url === process.env.STUB_KILL) { process.kill(process.ppid, 'SIGKILL'); process.exit(1); }
 if (url === process.env.STUB_FAIL) { console.error('capture failed'); process.exit(1); }
 const hold = process.argv.includes('--hold-min') ? Number(process.argv[process.argv.indexOf('--hold-min') + 1]) : null; // the timer hold, as stitch-shot records it
-writeFileSync(out, 'png'); writeFileSync(out.replace(/\\.png$/, '.capture.json'), JSON.stringify({ fixedLayers: { capture: 'once', count: 0 }, fontsFailed: [], ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}) }));\n`);
+const bytes = process.env.STUB_IMAGE || 'png';
+const { createHash } = await import('node:crypto');
+const imageHash = process.argv.includes('--expect-css')
+  ? createHash('sha256').update(bytes).digest('hex') : undefined;
+writeFileSync(out, bytes);
+writeFileSync(out.replace(/[.]png$/, '.capture.json'), JSON.stringify({
+  imageHash, fixedLayers: { capture: 'once', count: 0 }, fontsFailed: [],
+  ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}),
+}));\n`);
   // pixel-compare: `/bad/` pages read 30 %, the rest 1 %; STUB_PX = { "<slug>": { pct, aligned: { used, pct, steps } } } gives
   // a page an aligned summary (and heightDelta) (totalShift = the sum of |shift|); STUB_PX_ARGV logs each call's argv (apart from STUB_ARGV: the captures and probes).
   writeFileSync(join(rep, 'pixel-compare.mjs'), `export * from ${JSON.stringify(REAL_PIXEL)};
@@ -654,6 +662,179 @@ check('stale CSS blocks even a saved pass on the effective EDS host, never an ov
     assert.match(rows().a.error, /STALE EDS: wrong CSS/);
     assert.deepEqual([rows().a.pct, rows().a.passWithOverride], [null, false]);
     assert.equal(readFileSync(ledger, 'utf8'), confirmed);
+  } finally { done(); }
+});
+
+check('a CSS edit invalidates failed EDS shots and passes, not other pages or the source', () => {
+  const { root, gateAll, rows, spawned, shots, done } = sandbox(['a', 'b'], { probes: true });
+  try {
+    const env = { ...edgeFixture(root), ...REF };
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
+    const fail = { ...env, STUB_PX: JSON.stringify({ a: { pct: 12.18 } }) };
+    assert.equal(gateAll(args, fail).status, 2);
+    assert.equal(rows().a.pct, 12.18);
+    const ledger = join(root, 'stardust/replica/gates/a-1440/rounds.json');
+    const spent = readFileSync(ledger, 'utf8');
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 24px; }');
+    for (const extra of [['--compare-only'], [], ['--recapture-origin']]) {
+      const result = gateAll([...args, ...extra], env);
+      assert.equal(result.status, 2, result.stdout);
+      assert.equal(rows().a.pct, null, 'no old measurement');
+      assert.match(rows().a.error, /--recapture-eds/);
+      assert.equal(rows().b.pass, true);
+      assert.ok(!spawned().some((a) => a[1].endsWith('/a')), 'no browser for the stale page');
+    }
+    assert.equal(readFileSync(ledger, 'utf8'), spent);
+    const redo = [...args, '--only', 'a', '--recapture-eds'];
+    assert.equal(gateAll(redo, env).status, 0);
+    assert.deepEqual(shots(), [env.STUB_EDGE + '/a']);
+    assert.equal(gateAll([...args, '--compare-only'], env).status, 0);
+    assert.deepEqual([spawned(), rows().a.pass, rows().b.pass], [[], true, true]);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 16px; }');
+    assert.equal(gateAll(args, env).status, 2, 'do not silently reuse a pass either');
+    assert.deepEqual([shots(), rows().a.pct, rows().b.pass], [[], null, true]);
+  } finally { done(); }
+});
+
+check('a repeated deploy of the same bytes needs a new EDS capture, including on resume', () => {
+  const { root, gateAll, rows, shots, done } = sandbox(['a', 'b']);
+  try {
+    const env = { ...edgeFixture(root), ...REF };
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
+    assert.equal(gateAll(args, env).status, 0);
+    assert.equal(gateAll(args, env).status, 0);
+    assert.deepEqual(shots(), [], 'an ordinary resume reuses both');
+    const now = () => new Date().toISOString();
+    const ledger = join(root, 'stardust/deploy/ledger-news.json');
+    mkdirSync(dirname(ledger), { recursive: true });
+    writeFileSync(ledger, JSON.stringify({ '/a': { status: 'live', ts: now() } }));
+    assert.equal(gateAll(args, env).status, 2);
+    assert.deepEqual([shots(), rows().a.pct, rows().b.pass], [[], null, true]);
+    assert.match(rows().a.error, /--recapture-eds/);
+    assert.equal(gateAll([...args, '--only', 'a', '--recapture-eds'], env).status, 0);
+    assert.deepEqual(shots(), [env.STUB_EDGE + '/a']);
+    assert.equal(gateAll(args, env).status, 0);
+    assert.deepEqual(shots(), []);
+    const coverage = join(root, 'stardust/rollout/coverage/pages.json');
+    mkdirSync(dirname(coverage), { recursive: true });
+    const b = { slug: 'b', path: '/b', delivery: { status: 'deployed', deployedAt: now() } };
+    writeFileSync(coverage, JSON.stringify({ pages: [b] }));
+    assert.equal(gateAll(args, env).status, 2);
+    assert.deepEqual([shots(), rows().a.pass, rows().b.pct], [[], true, null]);
+    const again = gateAll([...args, '--recapture-eds', '--compare-only'], env);
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /--compare-only.*--recapture-eds/);
+  } finally { done(); }
+});
+
+check('a stale edge cannot later yield its saved pass through an offline compare', () => {
+  const { root, gateAll, rows, shots, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
+    assert.equal(gateAll(args, env).status, 0);
+    const old = { ...env, STUB_OLD: 'blocks/cards/cards.css' };
+    assert.equal(gateAll([...args, '--recapture-eds'], old).status, 2);
+    assert.equal(gateAll([...args, '--compare-only'], env).status, 2);
+    assert.deepEqual([shots(), rows().a.pct], [[], null]);
+    assert.equal(gateAll(args, env).status, 2);
+    assert.equal(gateAll([...args, '--recapture-eds'], env).status, 0);
+  } finally { done(); }
+});
+
+check('a saved failure on preview is not a screenshot of the live host', () => {
+  const { root, gateAll, shots, rows, done } = sandbox(['bad']);
+  try {
+    const env = { ...edgeFixture(root), ...REF };
+    const run = (host) => gateAll(['--eds-host', host, '--skip-existing'],
+      { ...env, STUB_EDGE: host });
+    assert.equal(run(env.STUB_EDGE.replace('.live', '.page')).status, 2);
+    assert.equal(run(env.STUB_EDGE).status, 2);
+    assert.equal(rows().bad.pct, 30);
+    assert.deepEqual(shots(), [env.STUB_EDGE + '/bad']);
+  } finally { done(); }
+});
+
+check('a project copy without CSS capture proof needs a fresh shot, never --compare-only', () => {
+  const { root, out, gateAll, shots, rows, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
+    assert.equal(gateAll(args, env).status, 0);
+    const file = join(out, 'a/eds.json');
+    const old = { instrument: 'stitch-live', url: env.STUB_EDGE + '/a', at: new Date() };
+    writeFileSync(file, JSON.stringify(old));
+    assert.equal(gateAll([...args, '--compare-only'], env).status, 2);
+    assert.match(rows().a.error, /--recapture-eds/);
+    assert.equal(gateAll(args, env).status, 2);
+    assert.deepEqual(shots(), []);
+    assert.equal(gateAll([...args, '--recapture-eds'], env).status, 0);
+  } finally { done(); }
+});
+
+check('unresolved inputs cannot certify a saved build after an edit', () => {
+  const { root, gateAll, rows, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    for (const path of ['styles', 'scripts', 'blocks/header', 'head.html']) {
+      rmSync(join(root, path), { recursive: true });
+    }
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
+    const fail = { ...env, STUB_PX: JSON.stringify({ a: { pct: 15 } }) };
+    assert.equal(gateAll(args, fail).status, 2);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { color: blue; }');
+    assert.equal(gateAll(args, env).status, 2);
+    assert.equal(rows().a.pct, null);
+    assert.match(rows().a.error, /--recapture-eds/);
+  } finally { done(); }
+});
+
+check('a CSS edit still needs --recapture-eds when --skip-existing is absent', () => {
+  const { root, gateAll, shots, rows, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE];
+    assert.equal(gateAll(args, env).status, 0);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 8px; }');
+    assert.equal(gateAll(args, env).status, 2);
+    assert.deepEqual(shots(), []);
+    assert.match(rows().a.error, /--recapture-eds/);
+    assert.equal(gateAll([...args, '--recapture-eds'], env).status, 0);
+  } finally { done(); }
+});
+
+check('an unreadable deploy ledger never lets --skip-existing return a saved pass', () => {
+  const { root, gateAll, spawned, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE];
+    assert.equal(gateAll(args, env).status, 0);
+    writeFileSync(join(root, 'content/.deploy-ledger.json'), '{');
+    const r = gateAll([...args, '--skip-existing'], env);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /deploy-ledger[.]json/);
+    assert.deepEqual(spawned(), []);
+  } finally { done(); }
+});
+
+check('a changed roster input cannot reuse an offline capture as a pass', () => {
+  const { root, gateAll, shots, rows, done } = sandbox(['a']);
+  try {
+    assert.equal(gateAll().status, 0);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 12px; }');
+    assert.equal(gateAll(['--compare-only']).status, 2);
+    assert.deepEqual([rows().a.pct, shots()], [null, []]);
+    assert.match(rows().a.error, /--recapture-eds/);
+  } finally { done(); }
+});
+
+check('an edit after a failed capture cannot reuse the PNG on a custom host', () => {
+  const { root, gateAll, shots, done } = sandbox(['bad']);
+  try {
+    assert.equal(gateAll().status, 2);
+    writeFileSync(join(root, 'blocks/teaser/teaser.css'), '.teaser { gap: 24px; }');
+    assert.equal(gateAll(['--skip-existing']).status, 2);
+    assert.deepEqual(shots(), ['https://eds.example/bad']);
   } finally { done(); }
 });
 

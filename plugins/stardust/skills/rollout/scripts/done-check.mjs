@@ -41,6 +41,7 @@
  *                                  after it ran (lib.mjs libraryGap)
  *   site_index_missing[:stale]     pages were delivered but site-index.mjs has not indexed them
  *                                  (stardust/site-index.json), or it ran before the last page was (re-)delivered
+ *   stale_eds:N: <w>px: <slugs>    block CSS or capture still stale at this width
  *   rollout_incomplete             the last stardust:rollout I-dashboard ledger line (of --track, when given) is not
  *                                  an `end`
  *
@@ -57,7 +58,8 @@
 import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap } from './lib.mjs';
+import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
+  loadSibling } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
 const DELIVERED = new Set(['deployed', 'verified']);
@@ -286,8 +288,16 @@ async function main() {
   const delivered = pages.filter((p) => DELIVERED.has(statusOf(p)) && p.path).map((p) => ({ path: p.path, deployedAt: p.delivery && p.delivery.deployedAt }));
   const library = libraryGap(readJSON(libraryMarkerPath(OUT)), { da: (config.site && config.site.da) || {}, delivered });
   const siteIndex = siteIndexGap(readJSON(arg('site-index', 'stardust/site-index.json')), pages);
-  const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, header, library, siteIndex, track: TRACK });
   const GATES = arg('gates', 'stardust/replica/gates');
+  const verdict = doneGaps({
+    pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404,
+    header, library, siteIndex, track: TRACK,
+  });
+  if (existsSync(GATES)) {
+    const { staleGates } = await loadSibling('replica', 'gate-evidence.mjs');
+    verdict.gaps.push(...staleGates(GATES, pages));
+    verdict.complete = verdict.gaps.length === 0;
+  }
   const advisories = [...wideAdvisories(readWideTables(GATES)), ...unitsAdvisories(readGateTables(GATES))];
 
   if (JSON_OUT) console.log(JSON.stringify({ ...verdict, ...(config.scope ? { scope: config.scope } : {}), ...(advisories.length ? { advisories } : {}) }));

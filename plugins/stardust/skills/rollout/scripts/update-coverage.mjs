@@ -9,15 +9,11 @@
  * Page:   node update-coverage.mjs <slug>  --status <s> [--url <deployedUrl>] [--error <msg>]
  * Block:  node update-coverage.mjs --block <id> --status <s> [--eds-name <name>]
  * Gate:   node update-coverage.mjs --gate stardust/replica/gates/all-<w>/summary.json [--pin]
- *   writes each row's verdict into the page's `delivery.gate` {pass, pct, heightDelta, clipped, content,
- *   reasons, table, at} and flips a failing page (no documented override) from deployed / verified to
- *   `failed` (error `gate: <reasons>`), a passing one out of that failure back to `deployed`; verify.mjs
- *   never marks a page `verified` while its `delivery.gate.pass` is false (#125 — completion derives
- *   from one place: a page the pixel table failed cannot read as verified). A row whose pixel step
- *   errored (`error` set, no percentage — a capture that never happened, an unstable reference) and whose
- *   other criteria (clip, content, units) measured no failure is not a verdict: it changes no status, keeps
- *   a measured verdict already recorded (adding only the error), else records `delivery.gate.pass: null`;
- *   a page such a row failed earlier (its `gate: …` error names only capture errors) returns to `deployed`.
+ *   A stale EDS row blocks verification until that width has a fresh measurement.
+ *   Record each verdict in delivery.gate. A failure changes verified or deployed to failed.
+ *   A later pass clears a gate failure and returns the page to deployed (#125).
+ *   A capture error alone keeps the last measurement. Without one, gate.pass is null.
+ *   If an old capture error alone failed the page, restore its deployed status.
  *   --pin (replica's first page first: a page delivered by its own track before rollout ran): each
  *   matched row that passes is also pinned — `delivery.pinned` {by: 'first-page', table, at} — and a
  *   pending / content-pending / stale one moves to `deployed` (deployedUrl from the table's eds
@@ -214,16 +210,37 @@ if (gateFile) {
     // gate-all decides whether the override covers every failing criterion (overrideScope); a table from before
     // passWithOverride existed keeps the old reading. An errored capture is no verdict (null): never a failure.
     const pass = gateRowVerdict(r);
-    // A no-verdict row never erases a measured verdict: keep the previous pass / pct / reasons, record the error. A
-    // previous `false` whose reasons are capture errors only (what an errored row recorded before this rule) is no
-    // measured verdict and is replaced.
     const prev = p.delivery.gate;
+    const width = String(table._provenance?.breakpoint ?? gateFile);
+    const pending = new Set(prev?.staleWidths);
+    if (r.staleEds) pending.add(width);
+    else if (r.pct != null && !r.probeErrors?.length) pending.delete(width);
+    if (prev?.pass === false && pass !== false && prev.width && prev.width !== width) {
+      if (pending.size) prev.staleWidths = [...pending];
+      else delete prev.staleWidths;
+      continue;
+    }
+    if (pending.size && pass !== false) {
+      p.delivery.gate = {
+        pass: null, staleWidths: [...pending], table: gateFile, at: now,
+        error: 'STALE EDS: run --recapture-eds at ' + [...pending].join(', '),
+      };
+      if (p.delivery.status === 'verified') {
+        p.delivery.status = 'deployed';
+        p.delivery.verifiedAt = null;
+        flipped += 1;
+      }
+      continue;
+    }
+    // An unrelated capture error preserves a measured verdict.
     const prevMeasured = !!prev && typeof prev.pass === 'boolean' && !(prev.pass === false && gateFailureIsCaptureErrorOnly(`gate: ${(prev.reasons || []).join('; ')}`));
     p.delivery.gate = pass === null && prevMeasured
       ? { ...prev, error: r.error, table: gateFile, at: now }
       : { pass, pct: r.pct, heightDelta: r.heightDelta, clipped: r.clipped ?? null, content: r.content || null, reasons: r.reasons || [], override: r.override ? r.override.verdict : null, ...(pass === null ? { error: r.error } : {}), table: gateFile, at: now };
     if (pass === false && ['deployed', 'verified'].includes(p.delivery.status)) { p.delivery.status = 'failed'; p.delivery.error = `gate: ${(r.reasons || []).join('; ') || 'FAIL'}`; flipped += 1; }
     else if (p.delivery.status === 'failed' && (pass === true ? /^gate: /.test(p.delivery.error || '') : pass === null && gateFailureIsCaptureErrorOnly(p.delivery.error))) { p.delivery.status = 'deployed'; p.delivery.error = null; flipped += 1; }
+    if (pass === false && table._provenance?.breakpoint != null) p.delivery.gate.width = width;
+    if (pending.size) p.delivery.gate.staleWidths = [...pending];
     if (PIN && pass) {
       p.delivery.pinned = { by: 'first-page', table: gateFile, at: now };
       if (['pending', 'content-pending', 'stale'].includes(p.delivery.status)) {
@@ -253,6 +270,10 @@ if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs
 const page = (doc.pages || []).find((p) => p.slug === slug);
 if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exit(1); }
 
+if (status === 'verified' && page.delivery?.gate?.staleWidths?.length) {
+  console.error('rollout: ' + slug + ': ' + page.delivery.gate.error);
+  process.exit(1);
+}
 const url = arg('url', null);
 page.delivery = page.delivery || {};
 page.delivery.status = status;

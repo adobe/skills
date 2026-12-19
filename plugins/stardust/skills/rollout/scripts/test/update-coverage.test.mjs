@@ -259,6 +259,45 @@ await check('--gate writes delivery.gate from a gate-all summary; a failing veri
   assert.equal(bad.code, 1, 'a file without rows[] is refused');
 });
 
+await check('stale EDS reopens a pass until the affected width gets a fresh verdict', async () => {
+  const { proj, out } = fixture();
+  const path = join(out, 'coverage/pages.json');
+  const slug = 'page-0';
+  const doc = JSON.parse(readFileSync(path, 'utf8'));
+  doc.pages[0].path = '/page-0';
+  doc.pages[0].delivery = { status: 'verified', gate: { pass: true, pct: 1 } };
+  writeFileSync(path, JSON.stringify(doc));
+  writeFileSync(join(proj, slug + '.html'), '<main><h1>Current page</h1></main>');
+  const get = () => readPages(out)[0].delivery;
+  const table = join(proj, 'summary.json');
+  const ingest = async (width, row) => {
+    const summary = { _provenance: { breakpoint: width }, rows: [{ slug, ...row }] };
+    writeFileSync(table, JSON.stringify(summary));
+    const r = await run(['--gate', table], proj);
+    assert.equal(r.code, 0, r.err);
+  };
+  const verify = () => runScript(join(HERE, '..', 'verify.mjs'), ['--root', proj], proj);
+  const stale = { error: 'STALE EDS: cards.css', pct: null, staleEds: true, pass: false };
+  await ingest(1440, { ...stale, clipPass: false });
+  assert.deepEqual([get().status, get().gate.pass], ['deployed', null]);
+  await ingest(360, { pass: true, pct: 1.2 });
+  assert.equal((await verify()).code, 1);
+  assert.deepEqual([get().status, get().gate.pass], ['deployed', null]);
+  assert.equal((await run([slug, '--status', 'verified'], proj)).code, 1);
+  await ingest(1440, { error: 'missing capture', pass: false, pct: null });
+  assert.equal((await verify()).code, 1);
+  await ingest(1440, { pass: true, pct: 1.4 });
+  assert.equal((await verify()).code, 0);
+  assert.deepEqual([get().status, get().gate.pass], ['verified', true]);
+  await ingest(1440, { pass: false, pct: 20, reasons: ['failed pixel gate'] });
+  await ingest(360, stale);
+  assert.equal(get().gate.pass, false, 'a stale width cannot erase a failed measurement');
+  await ingest(360, { pass: true, pct: 2 });
+  assert.equal(get().status, 'failed', 'a fresh 360 does not fix a failed 1440');
+  await ingest(1440, { pass: true, pct: 1 });
+  assert.equal(get().status, 'deployed');
+});
+
 await check('--gate: a row whose pixel step errored (error, no percentage) is no verdict — pass null, the error kept, no status flip; a failure only capture errors recorded goes back to deployed, a measured one stays', async () => {
   const { proj, out } = fixture();
   for (const r of await Promise.all([

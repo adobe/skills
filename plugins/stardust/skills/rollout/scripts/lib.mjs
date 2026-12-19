@@ -15,7 +15,7 @@ if (!CONTRACTS) throw Object.assign(new Error('rollout/lib.mjs: contracts.mjs no
 const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
 export const { pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey, servedPath, isFolderIndexFile, deliveredUrl } = C;
-export const { daTokenSource, readDaToken, jwtExpiry } = C;
+export const { daTokenSource, readDaToken, jwtExpiry, loadSibling } = C;
 
 /**
  * The block library's proof of publication (#160): da-library.mjs writes it once every DA write of a run succeeded and
@@ -252,7 +252,7 @@ export const blocksOptimised = (f) => !!f && (f.status === 'open' || f.status ==
  * measured failure beside a capture error is still false; an override still decides. Pure.
  */
 export function gateRowVerdict(r) {
-  if (!r) return null;
+  if (!r || r.staleEds) return null;
   if (r.pass || ('passWithOverride' in r ? r.passWithOverride : r.override)) return true;
   if (r.error && (r.pct === null || r.pct === undefined)) {
     const measured = Array.isArray(r.failing) ? r.failing.some((c) => c !== 'capture') : [r.clipPass, r.contentPass, r.unitPass].includes(false);

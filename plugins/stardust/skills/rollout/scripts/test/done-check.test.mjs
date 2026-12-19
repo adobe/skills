@@ -226,6 +226,49 @@ check('CLI: a clean offline run exits 0 and the JSON says the probe was skipped'
   rmSync(proj, { recursive: true, force: true });
 });
 
+check('a stale EDS row blocks completion, even after a pass or a partial gate', () => {
+  const proj = project();
+  try {
+    const root = join(proj, 'stardust/replica/gates/all-360');
+    mkdirSync(join(root, 'runs'), { recursive: true });
+    const write = (file, day, row) => {
+      const writtenAt = '2026-02-0' + day + 'T12:00:00Z';
+      const _provenance = { writtenAt, breakpoint: 360 };
+      const data = { _provenance, rows: [{ slug: 'home', ...row }] };
+      writeFileSync(join(root, file), JSON.stringify(data));
+    };
+    const checkDone = () => run(proj, ['--offline', '--json']);
+    const stale = { staleEds: true, pct: null, pass: false, error: 'STALE EDS: cards.css' };
+    write('summary.json', 1, { pass: true, pct: 0 });
+    write('runs/second.json', 2, stale);
+    const blocked = checkDone();
+    assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
+    assert.match(JSON.parse(blocked.stdout).gaps[0], /stale_eds:.*360.*home/);
+    const noShot = { pct: null, error: 'missing capture', pass: false };
+    write('runs/failed.json', 3, noShot);
+    assert.equal(checkDone().status, 1, 'a failed capture cannot clear a stale width');
+    write('summary.json', 4, { pass: true, pct: 2 });
+    assert.equal(checkDone().status, 0, 'a fresh measurement clears the hold');
+    write('summary.json', 5, stale);
+    assert.equal(checkDone().status, 1);
+    write('runs/new.json', 6, { pass: true, pct: 3 });
+    assert.equal(checkDone().status, 0);
+  } finally { rmSync(proj, { recursive: true, force: true }); }
+});
+
+check('a stale width keeps the page open even after the final report', () => {
+  const proj = project();
+  try {
+    const root = join(proj, 'stardust/replica/gates/all-1440');
+    mkdirSync(root, { recursive: true });
+    const row = { slug: 'home', pass: false, staleEds: true, error: 'STALE EDS: cards.css' };
+    writeFileSync(join(root, 'summary.json'), JSON.stringify({ rows: [row] }));
+    const result = run(proj, ['--offline']);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stdout, /stale_eds.*1440.*home/);
+  } finally { rmSync(proj, { recursive: true, force: true }); }
+});
+
 check('CLI --track: an earlier untracked I-dashboard end and none for the open pass — x1 is incomplete (exit 1); a missing, blank or flag-shaped name exits 2, never the untracked verdict', () => {
   const proj = project({ ledger: [...ENDED, { skill: 'stardust:replica', phase: 'extend', event: 'start', track: 'x1' }] });
   assert.equal(run(proj, ['--offline']).status, 0, 'untracked: the first pass is complete');

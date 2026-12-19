@@ -98,7 +98,8 @@
  *                and --coverage, as gate-all reads them). Else the cell is `stale`, NOT gated, naming what changed;
  *                so is a pass row whose page dir holds no pass with a key of this version (captured again since, an
  *                older version's record, a --compare-only pass). `gate-all.mjs --only <slugs> --skip-existing`
- *                gates exactly those again. A pass by override and a FAIL are not checked against the inputs, nor
+ *                resumes an unchanged deploy. After a redeploy add --recapture-eds.
+ *                A pass by override and a FAIL are not checked against the inputs, nor
  *                is a page gate-all cannot key (no content file or migrated HTML, no blocks/, no shared code: its
  *                passes are recorded without a key, and the table row stands alone). A row gate-all measured
  *                against a reference the inconsistency register substituted (`referenceSubstitution`) counts, and
@@ -437,6 +438,10 @@ export function derive(page, jobs, o, ctx) {
       // the table rule: the row decides; no row = ungated, whatever a log says
       const row = (t.published && t.published[page.slug]) || (t.prototype && t.prototype[page.slug]) || null;
       if (!row) { open(`pixel-gate-${w}`, `no row in the pixel table (${[t.published && 'all', t.prototype && 'prototypes'].filter(Boolean).map((n) => `${n}-${w}`).join(', ')}) — run gate-all.mjs${t.published ? '' : ' --stage prototype'} so the page is measured`); continue; }
+      if (row.pct == null) {
+        open(`pixel-gate-${w}`, row.error || 'no pixel measurement');
+        continue;
+      }
       const regime = t.published && t.published[page.slug] ? 'published' : 'prototype';
       const sub = row.referenceSubstitution || null;
       facts.pixel[w] = { pct: row.pct, px: null, heightDelta: row.heightDelta, overflowX: null, clipped: row.clipped ?? null, content: row.content || null, verdict: row.pass ? 'PASS' : 'FAIL', label: 'table', regime, ...(sub ? { referenceSubstitution: sub } : {}) };
@@ -616,6 +621,19 @@ export function collect(o) {
 // ---- --unit: the delivery unit's close check -----------------------------------------------------
 // The published table of one width as gate-all writes it: summary.json plus every runs/*.json (--only, --sample).
 // → { rows: Map<slug, { row, at, file }> (the newest by _provenance.writtenAt), samples: [{ from, picked, at, file }] }.
+function mergeRow(rows, row, at, file) {
+  const prev = rows.get(row.slug);
+  const current = row.staleEds || (row.pct != null && !row.probeErrors?.length);
+  const freshAt = current ? at : 0;
+  const newer = !prev || at >= prev.at;
+  const hit = newer ? { row, at, file } : prev;
+  if (!prev || (current && freshAt >= prev.freshAt)) {
+    rows.set(row.slug, { ...hit, freshAt, staleEds: Boolean(row.staleEds) });
+  } else if (newer) {
+    rows.set(row.slug, { ...hit, freshAt: prev.freshAt, staleEds: prev.staleEds });
+  }
+}
+
 export function publishedRuns(dir, width) {
   const base = join(dir, `all-${width}`);
   const files = [join(base, 'summary.json')];
@@ -626,14 +644,31 @@ export function publishedRuns(dir, width) {
     const prov = (data && data._provenance) || {}; const at = Date.parse(prov.writtenAt || '') || 0;
     for (const row of Array.isArray(data && data.rows) ? data.rows : []) {
       if (!row || !row.slug) continue;
-      const prev = rows.get(row.slug);
-      if (!prev || at >= prev.at) rows.set(row.slug, { row, at, file });
+      mergeRow(rows, row, at, file);
     }
     const smp = prov.sample;
     if (smp && Array.isArray(smp.from) && Array.isArray(smp.picked)) samples.push({ from: new Set(smp.from), picked: new Set(smp.picked.map((x) => (x && typeof x === 'object' ? x.slug : x))), at, file });
   }
   return { rows, samples };
 }
+/** A stale build stays open at its width until a new row replaces it. */
+export function staleGates(gates, pages) {
+  if (!existsSync(gates)) return [];
+  const widths = readdirSync(gates).filter((name) => /^all-[0-9]+$/.test(name));
+  const slugs = new Set(pages.map((p) => p.slug));
+  const gaps = [];
+  for (const name of widths) {
+    const width = name.slice(4);
+    const { rows } = publishedRuns(gates, width);
+    const stale = [...rows].filter(([slug, hit]) => slugs.has(slug) && hit.staleEds);
+    if (stale.length) {
+      const list = stale.map(([slug]) => slug).slice(0, 20).join(', ');
+      gaps.push(`stale_eds:${stale.length}: ${width}px: ${list}. Use --recapture-eds`);
+    }
+  }
+  return gaps;
+}
+
 // unitCheck(slugs, { tables, widths, runs, verify }) → { pages: [{ slug, widths: { <w>: { state, pct, why } } }], ungated, pending, failing, substituted }.
 // state: pass | fail (a measured row) | sweep (sampled out by a --sample run) | stale (a pass row `verify(slug, w)`
 // answers a reason for: its recorded pass no longer holds) | error (a row without a percentage) | none.
@@ -654,7 +689,12 @@ export function unitCheck(slugs, { tables = DEFAULTS.tables, widths = DEFAULTS.w
       const sampledOut = samples.some((x) => x.from.has(slug) && !x.picked.has(slug) && (!hit || x.at > hit.at));
       let cell;
       const stale = measured && row.pass && verify ? verify(slug, w) : null; // a pass by override has no record to check
-      if (stale) cell = { state: 'stale', pct: row.pct, why: `the pass in ${hit.file} no longer holds: ${stale}` };
+      if (hit?.staleEds || row?.staleEds) {
+        cell = { state: 'stale', pct: null, why: row.error || 'STALE EDS: use --recapture-eds' };
+      } else if (stale) {
+        cell = { state: 'stale', pct: row.pct, why: 'the pass in ' + hit.file
+          + ' no longer holds: ' + stale };
+      }
       else if (measured) cell = { state: row.pass || row.passWithOverride ? 'pass' : 'fail', pct: row.pct, why: (row.reasons || []).join('; ') || null, file: hit.file };
       else if (sampledOut) cell = { state: 'sweep', pct: null, why: 'sampled out — pending the all-pages run' };
       else if (row) cell = { state: 'error', pct: row.pct ?? null, why: `row without a measurement (${row.error || (probeErrors.length ? `probe-error: ${probeErrors.map((e) => (e && e.probe) || e).join(', ')}` : 'no percentage')}) in ${hit.file}` };

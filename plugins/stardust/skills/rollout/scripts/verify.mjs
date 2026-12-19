@@ -19,6 +19,7 @@
  *
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
  *   --out defaults to stardust/rollout
+ *   A stale EDS gate keeps a page open until a fresh capture. Exit 1 while any page is open.
  *
  * Writes (under <out>/): coverage/pages.json (each checked page flipped to verified | failed),
  * coverage/templates.json (roll-up) and rollout.json (lastRun) when they exist. The per-page
@@ -131,6 +132,11 @@ const target = pages.filter((p) => {
 const now = new Date().toISOString();
 const results = [];
 for (const p of target) {
+  if (p.delivery?.gate?.staleWidths?.length) {
+    results.push({ slug: p.slug, type: artifactType(p), status: 'open',
+      reason: p.delivery.gate.error || 'STALE EDS: use --recapture-eds' });
+    continue;
+  }
   const r = await fetchPage(p);
   const type = artifactType(p);
   let status = 'verified'; let reason = null;
@@ -158,7 +164,12 @@ const bad = results.filter((r) => r.status === 'failed');
 const byType = results.reduce((a, r) => { a[r.type] = (a[r.type] || 0) + 1; return a; }, {});
 console.log(`rollout verify (${ROOT ? `root:${ROOT}` : BASE})`);
 console.log('='.repeat(60));
-console.log(`Checked ${results.length} · ${ok} verified · ${bad.length} failed · types: ${Object.entries(byType).map(([k, v]) => `${k}:${v}`).join(' ')}`);
-for (const r of bad) console.log(`  ✗ ${r.slug} (${r.type}): ${r.reason}`);
+const open = results.length - ok - bad.length;
+const types = Object.entries(byType).map(([key, count]) => key + ':' + count).join(' ');
+console.log('Checked ' + results.length + ' · ' + ok + ' verified · ' + bad.length + ' failed'
+  + (open ? ' · ' + open + ' open' : '') + ' · types: ' + types);
+for (const r of results.filter((r) => r.status !== 'verified')) {
+  console.log('  ✗ ' + r.slug + ' (' + r.type + '): ' + r.reason);
+}
 if (!target.length) console.log('Nothing to verify (no deployed pages). Deliver pages first, or pass --all.');
-process.exit(bad.length ? 1 : 0);
+process.exit(ok !== results.length ? 1 : 0);

@@ -61,7 +61,7 @@
  * is gated again, reusing only its finished captures. A page whose local inputs cannot be resolved is never reused
  * (`… cannot be resolved: …`) — there is no weaker key. The key is LOCAL: a file changed in the working tree gates
  * its pages again whether or not it was pushed; a change made on the content source or the CDN without touching a
- * local file is not seen, nor is one of the source site — gate those pages without --skip-existing.
+ * local file or a deploy record still needs --recapture-eds.
  * summary.* is written once, at the end: a killed job leaves the previous one (or none), never a partial one.
  *
  * VERDICT (all four): the PIXEL CRITERION (pixel-compare.mjs --offset-max owns the rule, `pixelVerdict`: the compare
@@ -190,7 +190,7 @@ import { freemem } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
-import { blockNames, checkEdge, deliveredFile } from './edge-freshness.mjs';
+import { blockNames, checkEdge, deliveredFile, isEdge } from './edge-freshness.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
 
@@ -198,7 +198,7 @@ import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInven
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const { SIZING_FILE, SizingError, readSizing, siblingPath } = await import(CONTRACTS.href);
+const { SIZING_FILE, SizingError, readSizing, siblingPath, pathKey } = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
 export const BATCH = 25;
@@ -292,7 +292,7 @@ Usage: node gate-all.mjs [options]   (from the project root)
                             taken before fixed layers were captured once — is retaken, as is such a cached live.png),
                             and a passed page's recorded pass — its whole verdict: no capture, no probe, no compare —
                             while everything it was measured with is unchanged (§ Reuse below)
-  --recapture-eds           (with --skip-existing) re-shoot eds.png only
+  --recapture-eds           required after redeploy on EDS. With --skip-existing, keep the origin.
   --recapture-origin        delete the page's frozen reference and freeze it again, in the same place (the previous
                             origin.png is removed first: a failed or unstable freeze is an error row; never --force)
   --live-origin             the origin as it was before the frozen reference: a fresh stitch on every run (prototype
@@ -399,9 +399,8 @@ Reuse (--skip-existing): a page's pass is recorded the moment its verdict is kno
   Anything else: "<slug> → recorded pass not reused (<what> changed) — gated again"; so is a record from an older
   version or from --compare-only, and a page whose local inputs cannot be resolved ("page content cannot be
   resolved: …" — no content file and no migrated HTML, no blocks/ directory, none of the shared paths): never a
-  weaker key. The key is local: a file changed in the working tree gates its pages again, pushed or not; a change
-  made directly on the content source or the CDN, with no local file touched, is NOT seen — gate those pages
-  without --skip-existing, or with --recapture-eds (reuses no pass).
+  weaker key. A new delivery or changed local input on EDS requires --recapture-eds, not
+  --compare-only. Use it too after a remote deploy that left no local record.
   summary.* is written at the end only: a killed job leaves the previous one, never a partial one.
 Deadline hint (--deadline-hint): the larger of ${HINT.floor} and ${HINT.fixed} + B × pages ÷ c seconds, at most ${HINT.ceiling} (4 h).
   pages = the pages this run selects (state + ledger, after --only and --sample); B = ${HINT.perPage.published} s a page at the published stage
@@ -468,6 +467,10 @@ export function parseArgs(argv) {
   if (holdOff && (holdOn || holdMin != null)) { console.error('gate-all: --no-hold-timers contradicts --hold-timers / --hold-min — drop one (see --help)'); process.exit(1); }
   if (holdOff || holdOn || holdMin != null) { o.holdTimers = holdOff ? null : holdMin ?? o.holdTimers ?? HOLD_DEFAULT; o.holdGiven = true; }
   if (o.holdTimers != null && !(Number.isFinite(o.holdTimers) && o.holdTimers >= 2000)) { console.error(`--hold-min / GATE_HOLD_TIMERS needs a number of ms, at least 2000\n\n${HELP}`); process.exit(1); }
+  if (o.compareOnly && o.recaptureEds) {
+    console.error('gate-all: --compare-only cannot take a new shot. Drop it for --recapture-eds');
+    process.exit(1);
+  }
   const mb = maxBrowsersOf(maxFlag);
   if (mb.error) { console.error(`gate-all: ${mb.error}\n\n${HELP}`); process.exit(1); }
   o.maxBrowsers = mb.max; o.maxBrowsersFrom = mb.from;
@@ -930,10 +933,41 @@ export function passKey({ build, source, masks = null, presence = null, clipAllo
 /** The local-build-input entries of a pass key ('page content', 'shared code', 'block <name>'), from localInputs' answer. */
 export const inputEntries = (inputs) => ({ 'page content': inputs.content, ...(inputs.shared ? { 'shared code': inputs.shared } : {}), ...Object.fromEntries(Object.entries(inputs.blocks || {}).map(([name, d]) => [`block ${name}`, d])) });
 const isInputEntry = (k) => k === 'page content' || k === 'shared code' || k.startsWith('block ');
+/** Resolve delivery times once per run. A repeat PUT can serve the same local bytes. */
+function deployTimes(contentDir, root) {
+  const dir = join(root, 'stardust/deploy');
+  const ledgers = existsSync(dir) ? readdirSync(dir).filter((f) => /^ledger-.*[.]json$/.test(f))
+    : [];
+  const files = ledgers.map((name) => join(dir, name));
+  const standard = join(contentDir, '.deploy-ledger.json');
+  if (existsSync(standard)) files.push(standard);
+  const times = new Map();
+  for (const file of files) {
+    for (const [path, rec] of Object.entries(deployLedger(file))) {
+      if (!['live', 'previewed'].includes(rec?.status)) continue;
+      const key = pathKey(path);
+      const at = Date.parse(rec.ts);
+      if (!Number.isFinite(at)) throw new Error('Missing deploy time for ' + path + ' in ' + file);
+      times.set(key, Math.max(times.get(key) || 0, at));
+    }
+  }
+  return times;
+}
+
+function deployLedger(file) {
+  let ledger;
+  try { ledger = JSON.parse(readFileSync(file, 'utf8')); }
+  catch (e) { throw new Error('Cannot read deploy ledger ' + file + ': ' + e.message); }
+  if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger)) {
+    throw new Error('Invalid deploy ledger ' + file + ': expected a map of paths');
+  }
+  return ledger;
+}
+
 /**
  * THE PAGE'S LOCAL BUILD INPUTS (header § REUSE): what the page is built from in the project's working tree, by
  * content — never an mtime, never a fetch. localInputs({ root, contentDir, stage, coverage }) → inputsOf(page) →
- * { content, blocks: { <name>: digest }, shared, unresolved: [why, …] }; `unresolved` non-empty = no key.
+ * { content, blocks: { <name>: digest }, shared, unresolved: [why, …], deployedAt (published) }.
  * Published stage — page content: the delivered content file (`<contentDir>/<path>.html`, else `<path>/index.html`,
  * the root page `index.html` — the deploy tree, as rollout's da-library and gate-evidence resolve it) and the
  * migrated HTML it is rendered from (the ledger row's source.migratedHtml, else the state row's migratedPath) — the
@@ -951,6 +985,7 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
   const stats = { shared: 0, blocks: 0, content: 0 };
   const rows = new Map((Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug).map((r) => [r.slug, r]));
   const at = (f) => (isAbsolute(f) ? f : join(root, f));
+  const deliveries = stage === 'published' ? deployTimes(at(contentDir), root) : null;
   const isFile = (f) => { try { return statSync(at(f)).isFile(); } catch { return false; } };
   const isDir = (f) => { try { return statSync(at(f)).isDirectory(); } catch { return false; } };
   const of = (paths) => { const files = snap(root, paths); return Object.keys(files).length ? digest(files) : null; };
@@ -980,6 +1015,8 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     }
     const row = rows.get(p.slug) || {};
     let path; try { path = p.deployedPath || row.path || new URL(p.liveUrl).pathname; } catch { path = null; }
+    const deployedAt = Math.max(deliveries.get(pathKey(path)) || 0,
+      Date.parse(row.delivery?.deployedAt) || 0, Date.parse(p.deployedAt) || 0);
     const delivered = path == null ? null : deliveredFile(path, contentDir, isFile);
     const migrated = [row.source && row.source.migratedHtml, p.migratedPath].find((f) => typeof f === 'string' && f.includes('/') && isFile(f)) || null;
     const files = [delivered, migrated].filter(Boolean);
@@ -987,12 +1024,15 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     if (!isDir('blocks')) unresolved.push('blocks cannot be resolved: no blocks/ directory in the project');
     const sharedD = sharedDigest();
     if (!sharedD) unresolved.push(`shared code cannot be resolved: none of ${FOUNDATION_PATHS.join(' ')} in the project`);
-    if (unresolved.length) return { content: null, blocks: {}, shared: null, unresolved };
+    if (unresolved.length) {
+      return { content: null, blocks: {}, shared: null, unresolved, deployedAt };
+    }
     const named = [...(Array.isArray(row.blocks) ? row.blocks : []),
       ...(delivered ? blockNames(readFileSync(at(delivered), 'utf8')) : [])];
     const blocks = {};
     for (const name of [...new Set(named.filter((n) => typeof n === 'string' && /^[A-Za-z0-9_-]+$/.test(n)))].sort()) { if (name !== 'header' && name !== 'footer' && isDir(`blocks/${name}`)) { const d = blockDigest(name); if (d) blocks[name] = d; } }
-    return { content: digest(files.map((f) => [f, fileDigest(at(f))])), blocks, shared: sharedD, unresolved };
+    const content = digest(files.map((f) => [f, fileDigest(at(f))]));
+    return { content, blocks, shared: sharedD, unresolved, deployedAt };
   }, { stats });
 }
 /**
@@ -1026,6 +1066,11 @@ export function recordedPass(d, key) {
 export function passInputs(d, inputs) {
   const drop = (readJsonSafe(join(d, 'pixel.json')) || {}).capturesDropped;
   if (!drop) return { miss: `no recorded pass in ${d} (captured again since, or never recorded)` };
+  const started = readJsonSafe(join(d, 'eds.json'));
+  if (started?.error?.startsWith('STALE EDS:')) return { miss: started.error };
+  if (inputs?.deployedAt > (Date.parse(started?.at || drop.at) || 0)) {
+    return { miss: 'page redeployed after capture. Run with --recapture-eds' };
+  }
   if (!drop.key || typeof drop.key !== 'object' || drop.key.v !== PASS_FORMAT) {
     // a page gate-all cannot key (§ Reuse: its inputs unresolvable) records its passes without one: nothing to check
     if (inputs && (inputs.unresolved || []).length) return { at: drop.at || null, changed: [], unkeyed: inputs.unresolved };
@@ -1186,15 +1231,45 @@ function run(cmd, args, { timeoutMs = 480000 } = {}) {
 async function pool(items, n, fn) { const q = [...items]; const workers = []; for (let i = 0; i < Math.max(1, n); i += 1) workers.push((async () => { while (q.length) await fn(q.shift()); })()); await Promise.all(workers); }
 const lastLine = (s) => (s || '').trim().split('\n').filter(Boolean).pop() || '';
 
-async function checkPublished(pages, options) {
-  const { refused, edsUrl, contentDir } = options;
+function buildError(shot, css, record) {
+  const message = lastLine(shot.err);
+  if (shot.code === 9) return message || 'STALE EDS: CSS check failed';
+  if (shot.code !== 0) return 'stitch exit ' + shot.code + ': ' + message;
+  if (css && !record?.imageHash) return 'STALE EDS: missing CSS capture proof. Recopy stitch-shot';
+  return null;
+}
+
+function needsRecapture(previous, url, inputs, key) {
+  if (!previous || previous.url !== url) return null;
+  if (previous.error?.startsWith('STALE EDS:')) return 'last freshness check failed';
+  if (previous.error) return null;
+  if (inputs.deployedAt > (Date.parse(previous.at) || 0)) return 'page redeployed';
+  if (!key || previous.build !== key || (isEdge(url) && !previous.imageHash)) {
+    return 'build changed or capture predates the CSS check';
+  }
+  return null;
+}
+
+async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor }) {
   const cache = new Map();
   const expected = new Map();
   await pool(pages, 4, async (p) => {
     if (refused.has(p.slug)) return;
+    const url = edsUrl(p);
+    const edge = isEdge(url);
+    if (!edge && !opts.compareOnly) return;
     try {
-      const css = await checkEdge(edsUrl(p), { contentDir, cache });
-      if (css) expected.set(p.slug, css);
+      const old = readJsonSafe(join(dir(p), 'eds.json'));
+      const why = needsRecapture(old, url, inputsFor(p), buildFor(p));
+      const unknown = opts.compareOnly && edge && (!old || old.url !== url || old.error);
+      if (!opts.recaptureEds && (why || unknown)) {
+        const { changed } = passInputs(dir(p), inputsFor(p));
+        const reason = changed?.join(', ') || why || 'no current capture';
+        throw new Error(reason + '. Run again with --recapture-eds');
+      }
+      if (opts.compareOnly) return;
+      const css = await checkEdge(url, { contentDir: opts.contentDir, cache });
+      expected.set(p.slug, css);
     } catch (error) {
       const reason = 'STALE EDS: ' + error.message;
       refused.set(p.slug, reason);
@@ -1218,7 +1293,7 @@ async function main() {
   if (!existsSync(opts.state)) { console.error(`gate-all: ${opts.state} not found — run from the project root or pass --state`); process.exit(1); }
   if ((opts.clip || opts.content) && !DIFF_DIR) { console.error('gate-all: the diff skill\'s scripts dir was not found next to this one (../../diff/scripts or ../diff) — copy it (replica SKILL.md § Setup) or pass --no-probes'); process.exit(1); }
   const state = readJson(opts.state);
-  const coverage = opts.stage === 'prototype' ? null : readJsonSafe(opts.coverage);
+  const coverage = opts.stage === 'prototype' ? null : readJson(opts.coverage);
   const selected = selectPages({ state, coverage, stage: opts.stage, protoBase: opts.protoBase, edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
   const { skipped, from } = selected;
   if (opts.stage === 'prototype' && !opts.protoBase) console.error('gate-all: --stage prototype without --proto-base — assuming http://localhost:8791 (serve the prototypes dir there, replica SKILL.md § Phase 4)');
@@ -1303,7 +1378,14 @@ async function main() {
   // (staleCapture): retaken, one log line, so both sides of the compare capture alike.
   const reusable = (p, side, png, meta, quiet = false) => {
     if (!existsSync(png) || !existsSync(meta)) return false;
-    const stale = (readJsonSafe(meta) || {}).instrument === 'stitch-live' ? staleReason(png, optsFor(p).holdTimers) : null;
+    const record = readJsonSafe(meta);
+    if (!record || record.error) return false;
+    if (side === 'eds' && opts.stage === 'published') {
+      if (record.url !== edsUrl(p) || !record.build || record.build !== buildFor(p)) return false;
+      if (inputsFor(p).deployedAt > (Date.parse(record.at) || 0)) return false;
+    }
+    const stale = record.instrument === 'stitch-live'
+      ? staleReason(png, optsFor(p).holdTimers) : null;
     if (!stale) return true;
     if (!quiet) log(`${side} ${p.slug}: ${png} ${stale} — retaking it`);
     return false;
@@ -1445,21 +1527,26 @@ async function main() {
   async function captureEds(p) {
     const d = dir(p); mkdirSync(d, { recursive: true });
     const out = join(d, 'eds.png'); const meta = join(d, 'eds.json');
-    if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) { rec(p, 'eds', readJson(meta)); return; }
+    if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) {
+      rec(p, 'eds', readJson(meta));
+      return;
+    }
     forgetCapture(d, out);
+    rmSync(meta, { force: true });
     const css = expected.get(p.slug);
     const args = css ? ['--build', '--expect-css', JSON.stringify(css)] : ['--build'];
+    const at = new Date().toISOString();
+    const build = opts.stage === 'published' ? buildFor(p) : undefined;
     const s = await stitch('eds', edsUrl(p), out, args, optsFor(p));
-    if (s.code !== 0) rmSync(out, { force: true });
-    const error = s.code === 9 ? lastLine(s.err) : 'stitch exit ' + s.code + ': ' + lastLine(s.err);
-    const r = s.code === 0
-      ? { instrument: 'stitch-live', url: edsUrl(p),
-        ...shotFonts(readJsonSafe(captureRecordOf(out))) }
-      : { instrument: 'none', url: edsUrl(p), error };
-    r.at = new Date().toISOString();
+    const shot = readJsonSafe(captureRecordOf(out));
+    const error = buildError(s, css, shot);
+    if (error) rmSync(out, { force: true });
+    const r = { at, url: edsUrl(p), build, ...(error
+      ? { instrument: 'none', error }
+      : { instrument: 'stitch-live', ...shotFonts(shot), imageHash: shot?.imageHash }) };
     writeFileSync(meta, JSON.stringify(r, null, 2));
     rec(p, 'eds', r);
-    log(`eds ${p.slug} → ${r.instrument}${r.error ? ` ERROR ${r.error}` : ''}`);
+    log('eds ' + p.slug + ' → ' + r.instrument + (error ? ' ERROR ' + error : ''));
   }
   // The probe processes in flight, across the pages of the job (--probe-concurrency), each inside the browser budget.
   const probeLimit = limiter(opts.pc);
@@ -1617,10 +1704,25 @@ async function main() {
       ...(opts.stage === 'prototype' ? { prototype: p.prototypePath ? fileDigest(p.prototypePath) : null } : {}) });
   };
   const referenceRefused = refused.size;
-  const expected = opts.stage === 'published' && !opts.compareOnly
-    ? await checkPublished(pages, { refused, edsUrl, contentDir: opts.contentDir }) : new Map();
-  // A refused page has no measurement. Do not reuse its earlier pass.
-  for (const p of pages) if (refused.has(p.slug)) { rec(p, 'origin', { instrument: 'none', error: refused.get(p.slug) }); rec(p, 'pixel', { error: refused.get(p.slug) }); }
+  const buildFor = (p) => {
+    const inputs = inputsFor(p);
+    return inputs.unresolved.length ? null : digest(inputEntries(inputs));
+  };
+  const expected = opts.stage === 'published'
+    ? await checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor }) : new Map();
+  for (const p of pages) {
+    const error = refused.get(p.slug);
+    if (!error) continue;
+    const blocked = { instrument: 'none', error };
+    if (error.startsWith('STALE EDS:')) {
+      rec(p, 'eds', blocked);
+      if (!opts.compareOnly) {
+        mkdirSync(dir(p), { recursive: true });
+        writeFileSync(join(dir(p), 'eds.json'), JSON.stringify({ ...blocked, url: edsUrl(p) }));
+      }
+    } else rec(p, 'origin', blocked);
+    rec(p, 'pixel', { error });
+  }
   const reused = new Set();
   if (opts.compareOnly && !opts.recaptureEds && !opts.recaptureOrigin) {
     for (const p of pages) {
