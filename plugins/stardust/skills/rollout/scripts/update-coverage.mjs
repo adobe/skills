@@ -212,18 +212,24 @@ if (gateFile) {
     const pass = gateRowVerdict(r);
     const prev = p.delivery.gate;
     const width = String(table._provenance?.breakpoint ?? gateFile);
-    const pending = new Set(prev?.staleWidths);
-    if (r.staleEds) pending.add(width);
-    else if (r.pct != null && !r.probeErrors?.length) pending.delete(width);
+    const origin = r.edsOrigin || eds;
+    const key = origin ? width + 'px on ' + origin : width;
+    const pending = new Map(Object.entries(prev?.staleEds || {}));
+    const at = Date.parse(table._provenance?.writtenAt || now);
+    if (!Number.isFinite(at)) throw new Error(gateFile + ': invalid writtenAt');
+    if (r.staleEds) pending.set(key, Math.max(pending.get(key) || 0, at));
+    else if (r.pct != null && !r.probeErrors?.length && at >= (pending.get(key) ?? 0)) {
+      pending.delete(key);
+    }
     if (prev?.pass === false && pass !== false && prev.width && prev.width !== width) {
-      if (pending.size) prev.staleWidths = [...pending];
-      else delete prev.staleWidths;
+      if (pending.size) prev.staleEds = Object.fromEntries(pending);
+      else delete prev.staleEds;
       continue;
     }
     if (pending.size && pass !== false) {
       p.delivery.gate = {
-        pass: null, staleWidths: [...pending], table: gateFile, at: now,
-        error: 'STALE EDS: run --recapture-eds at ' + [...pending].join(', '),
+        pass: null, staleEds: Object.fromEntries(pending), table: gateFile, at: now,
+        error: 'STALE EDS: run --recapture-eds at ' + [...pending.keys()].join(', '),
       };
       if (p.delivery.status === 'verified') {
         p.delivery.status = 'deployed';
@@ -240,7 +246,7 @@ if (gateFile) {
     if (pass === false && ['deployed', 'verified'].includes(p.delivery.status)) { p.delivery.status = 'failed'; p.delivery.error = `gate: ${(r.reasons || []).join('; ') || 'FAIL'}`; flipped += 1; }
     else if (p.delivery.status === 'failed' && (pass === true ? /^gate: /.test(p.delivery.error || '') : pass === null && gateFailureIsCaptureErrorOnly(p.delivery.error))) { p.delivery.status = 'deployed'; p.delivery.error = null; flipped += 1; }
     if (pass === false && table._provenance?.breakpoint != null) p.delivery.gate.width = width;
-    if (pending.size) p.delivery.gate.staleWidths = [...pending];
+    if (pending.size) p.delivery.gate.staleEds = Object.fromEntries(pending);
     if (PIN && pass) {
       p.delivery.pinned = { by: 'first-page', table: gateFile, at: now };
       if (['pending', 'content-pending', 'stale'].includes(p.delivery.status)) {
@@ -270,7 +276,7 @@ if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs
 const page = (doc.pages || []).find((p) => p.slug === slug);
 if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exit(1); }
 
-if (status === 'verified' && page.delivery?.gate?.staleWidths?.length) {
+if (status === 'verified' && page.delivery?.gate?.staleEds) {
   console.error('rollout: ' + slug + ': ' + page.delivery.gate.error);
   process.exit(1);
 }

@@ -684,6 +684,7 @@ check('only identical verified EDS failures save a roster round', () => {
     assert.deepEqual(shots(), [env.STUB_EDGE + '/a']);
     assert.deepEqual(rounds(), ['first', 'unchanged']);
     assert.equal(rows().a.pass, false);
+    assert.equal(rows().a.edsOrigin, env.STUB_EDGE);
     assert.match(again.stdout, /unchanged.*FAIL/);
     const different = { STUB_IMAGE: 'different pixels, same percentage' };
     assert.equal(run(different).status, 2);
@@ -718,6 +719,166 @@ check('a replaced PNG cannot become a verified repeat or a pass', () => {
     assert.deepEqual([rows().bad.pct, rows().bad.staleEds], [null, true]);
     const ledger = join(dirname(out), 'bad-1440/rounds.json');
     assert.equal(JSON.parse(readFileSync(ledger)).stages['all-pages'].rounds.length, 1);
+  } finally { done(); }
+});
+
+check('a full sweep cannot erase a stale host with another host or a capture error', () => {
+  const { root, gateAll, done } = sandbox(['a']);
+  try {
+    const env = { ...edgeFixture(root), ...REF };
+    const live = env.STUB_EDGE;
+    const preview = live.replace('.live', '.page');
+    const run = (host, extra) => gateAll(['--eds-host', host, '--recapture-eds'],
+      { ...env, STUB_EDGE: host, ...extra });
+    const check = () => spawnSync(process.execPath, [join(HERE, '..', 'gate-evidence.mjs'),
+      '--unit', 'a', '--widths', '1440'], { cwd: root, encoding: 'utf8' });
+    assert.equal(run(live, { STUB_OLD: 'blocks/cards/cards.css' }).status, 2);
+    assert.equal(run(preview).status, 0);
+    assert.match(check().stdout, /1440=stale/);
+    assert.equal(run(live, { STUB_FAIL: live + '/a' }).status, 2);
+    assert.match(check().stdout, /1440=stale/);
+    assert.equal(run(live).status, 0);
+    assert.equal(check().status, 0);
+    assert.equal(run(preview).status, 0);
+    assert.equal(check().status, 0, 'a resolved hold must not come back');
+  } finally { done(); }
+});
+
+check('a second width cannot use the first source image in a shared output directory', () => {
+  const { root, out, gateAll, shots, done } = sandbox(['bad']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE, '--out', out, '--skip-existing'];
+    assert.equal(gateAll(args, env).status, 2);
+    assert.equal(gateAll([...args, '--width', '360'], env).status, 2);
+    assert.deepEqual(shots(), [env.STUB_EDGE + '/bad', 'https://origin.example/bad']);
+  } finally { done(); }
+});
+
+check('closing a rollout checks the saved build at each width, not the old summary pass', () => {
+  const { root, gateAll, done } = sandbox(['a']);
+  try {
+    const env = { ...edgeFixture(root), ...REF };
+    const write = (file, data) => {
+      const f = join(root, 'stardust', file);
+      mkdirSync(dirname(f), { recursive: true });
+      writeFileSync(f, JSON.stringify(data));
+    };
+    const delivery = { status: 'verified', gate: { pass: true } };
+    const pages = [{ slug: 'a', path: '/a', delivery }];
+    write('rollout/coverage/pages.json', { pages });
+    write('rollout/library/published.json', { pages: ['/a'] });
+    write('site-index.json', { _provenance: { writtenAt: new Date() } });
+    write('status.jsonl', { skill: 'stardust:rollout', phase: 'I-dashboard', event: 'end' });
+    const script = join(HERE, '../../../rollout/scripts/done-check.mjs');
+    const close = () => spawnSync(process.execPath, [script, '--offline'],
+      { cwd: root, encoding: 'utf8' });
+    const gate = (width) => gateAll(['--eds-host', env.STUB_EDGE, '--width', width,
+      '--skip-existing', '--recapture-eds'], env);
+    for (const width of ['1440', '360']) assert.equal(gate(width).status, 0);
+    assert.equal(close().status, 0);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { color: blue; }');
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(gate('1440').status, 0);
+    const partial = close();
+    assert.match(partial.stdout, /stale_eds:.*360.*a/);
+    assert.doesNotMatch(partial.stdout, /stale_eds:.*1440/);
+    assert.equal(gate('360').status, 0);
+    assert.equal(close().status, 0);
+    write('deploy/ledger-redo.json', { '/a': { status: 'live', ts: new Date() } });
+    assert.equal(close().status, 1, 'another PUT, even with the same local files');
+  } finally { done(); }
+});
+
+check('an override cannot carry a measurement past a deploy or a CSS change', () => {
+  const { root, out, gateAll, done } = sandbox(['bad']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing', '--recapture-eds'];
+    mkdirSync(out, { recursive: true });
+    const override = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ bad: override }));
+    const check = () => spawnSync(process.execPath, [join(HERE, '..', 'gate-evidence.mjs'),
+      '--unit', 'bad', '--widths', '1440'], { cwd: root, encoding: 'utf8' });
+    assert.equal(gateAll(args, env).status, 0);
+    assert.equal(check().status, 0);
+    const put = { status: 'live', ts: new Date() };
+    writeFileSync(join(root, 'content/.deploy-ledger.json'), JSON.stringify({ '/bad': put }));
+    assert.match(check().stdout, /1440=stale/);
+    assert.equal(gateAll(args, env).status, 0);
+    assert.equal(check().status, 0);
+    writeFileSync(join(root, 'blocks/teaser/teaser.css'), '.teaser { color: blue; }');
+    assert.match(check().stdout, /1440=stale/);
+  } finally { done(); }
+});
+
+check('a capture override cannot turn a failed EDS recapture into a pass', () => {
+  const { root, out, gateAll, rows, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing', '--recapture-eds'];
+    assert.equal(gateAll(args, env).status, 0);
+    const override = { waives: ['capture'], verdict: 'PASS', reason: 'source unavailable' };
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ a: override }));
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 4px; }');
+    const failed = gateAll(args, { ...env, STUB_FAIL: env.STUB_EDGE + '/a' });
+    assert.equal(failed.status, 2);
+    const row = rows().a;
+    assert.deepEqual([row.pct, row.passWithOverride, row.staleEds], [null, false, true]);
+    assert.match(row.error, /capture failed/);
+    assert.equal(gateAll(args, env).status, 0);
+  } finally { done(); }
+});
+
+check('the EDS guard only holds pages that actually use the changed block', () => {
+  const { root, gateAll, rows, shots, done } = sandbox(['a', 'b']);
+  try {
+    const env = { ...edgeFixture(root), ...REF };
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
+    const coverage = join(root, 'stardust/rollout/coverage/pages.json');
+    mkdirSync(dirname(coverage), { recursive: true });
+    const pages = [{ slug: 'b', path: '/b', blocks: ['cards'], delivery: { status: 'deployed' } }];
+    writeFileSync(coverage, JSON.stringify({ pages }));
+    assert.equal(gateAll(args, env).status, 0);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 24px; }');
+    assert.equal(gateAll([...args, '--only', 'a', '--recapture-eds'], env).status, 0);
+    assert.equal(gateAll(args, env).status, 0, rows().b.error);
+    assert.deepEqual([shots(), rows().a.pass, rows().b.pass], [[], true, true]);
+  } finally { done(); }
+});
+
+check('custom hosts cannot reuse a pass after a new deploy or compare the wrong host', () => {
+  const { root, gateAll, rows, shots, done } = sandbox(['a', 'bad']);
+  try {
+    assert.equal(gateAll().status, 2);
+    const ts = new Date().toISOString();
+    writeFileSync(join(root, 'content/.deploy-ledger.json'),
+      JSON.stringify({ '/a': { status: 'live', ts } }));
+    assert.equal(gateAll(['--skip-existing']).status, 2);
+    assert.equal(rows().a.pct, null);
+    assert.match(rows().a.error, /--recapture-eds/);
+    const other = ['--eds-host', 'other.example', '--compare-only'];
+    const r = gateAll(other, { STUB_PX: '{"bad":{"pct":1}}' });
+    assert.equal(r.status, 2);
+    assert.deepEqual([rows().bad.pct, shots()], [null, []]);
+    assert.match(rows().bad.error, /--recapture-eds/);
+  } finally { done(); }
+});
+
+check('a custom output directory cannot carry a saved pass across widths', () => {
+  const { root, out, gateAll, shots, rows, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE, '--out', out];
+    assert.equal(gateAll([...args, '--width', '1440'], env).status, 0);
+    assert.equal(gateAll([...args, '--width', '360', '--compare-only'], env).status, 2);
+    assert.deepEqual([rows().a.pct, shots()], [null, []]);
+    const file = join(out, 'a/eds.json');
+    const shot = JSON.parse(readFileSync(file));
+    delete shot.width;
+    writeFileSync(file, JSON.stringify(shot));
+    assert.equal(gateAll([...args, '--width', '360', '--compare-only'], env).status, 2);
+    assert.equal(rows().a.pct, null);
   } finally { done(); }
 });
 
@@ -820,6 +981,15 @@ check('a project copy without CSS capture proof needs a fresh shot, never --comp
     const file = join(out, 'a/eds.json');
     const old = { instrument: 'stitch-live', url: env.STUB_EDGE + '/a', at: new Date() };
     writeFileSync(file, JSON.stringify(old));
+    const manifest = join(out, 'summary.json');
+    const summary = JSON.parse(readFileSync(manifest));
+    delete summary.rows[0].edsOrigin;
+    writeFileSync(manifest, JSON.stringify(summary));
+    const cli = join(HERE, '..', 'gate-evidence.mjs');
+    const unit = spawnSync(process.execPath, [cli, '--unit', 'a', '--widths', '1440'],
+      { cwd: root, encoding: 'utf8' });
+    assert.equal(unit.status, 2, unit.stdout);
+    assert.match(unit.stdout, /1440=stale/);
     assert.equal(gateAll([...args, '--compare-only'], env).status, 2);
     assert.match(rows().a.error, /--recapture-eds/);
     assert.equal(gateAll(args, env).status, 2);
@@ -856,6 +1026,21 @@ check('a CSS edit still needs --recapture-eds when --skip-existing is absent', (
     assert.deepEqual(shots(), []);
     assert.match(rows().a.error, /--recapture-eds/);
     assert.equal(gateAll([...args, '--recapture-eds'], env).status, 0);
+  } finally { done(); }
+});
+
+check('offline comparison cannot use a failed build record beside an old PNG', () => {
+  const { root, out, gateAll, rows, done } = sandbox(['bad']);
+  try {
+    const env = edgeFixture(root);
+    const flags = ['--eds-host', env.STUB_EDGE];
+    assert.equal(gateAll(flags, env).status, 2);
+    const file = join(out, 'bad/eds.json');
+    const shot = JSON.parse(readFileSync(file));
+    writeFileSync(file, JSON.stringify({ ...shot, error: 'stitch exit 1' }));
+    const next = { ...env, STUB_PX: '{"bad":{"pct":1}}' };
+    assert.equal(gateAll([...flags, '--compare-only'], next).status, 2);
+    assert.deepEqual([rows().bad.pct, rows().bad.staleEds], [null, true]);
   } finally { done(); }
 });
 
@@ -2292,7 +2477,8 @@ check('local inputs: editing the page\'s content file, a file of a block it uses
     // an mtime alone is not a change: the same bytes written again
     writeFileSync(join(root, 'styles/styles.css'), readFileSync(join(root, 'styles/styles.css')));
     assert.deepEqual(run() && probed(), [], 'contents, not mtimes');
-    // the ledger: its row's blocks and migrated HTML join the page's inputs
+    // With no delivered file, the ledger and migrated HTML are the only local inputs.
+    rmSync(join(root, 'content/b.html'));
     mkdirSync(join(root, 'stardust/migrated'), { recursive: true }); writeFileSync(join(root, 'stardust/migrated/b.html'), '<main>b</main>');
     mkdirSync(join(root, 'stardust/rollout/coverage'), { recursive: true });
     writeFileSync(join(root, 'stardust/rollout/coverage/pages.json'), JSON.stringify({ pages: [{ slug: 'b', path: '/b', blocks: ['quote'], source: { migratedHtml: 'stardust/migrated/b.html' }, delivery: { status: 'deployed', deployedUrl: 'https://eds.example/b' } }] }));

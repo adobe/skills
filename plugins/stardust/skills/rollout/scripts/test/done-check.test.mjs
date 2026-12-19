@@ -256,6 +256,47 @@ check('a stale EDS row blocks completion, even after a pass or a partial gate', 
   } finally { rmSync(proj, { recursive: true, force: true }); }
 });
 
+check('preview or a failing live recheck cannot close stale live evidence', () => {
+  const proj = project();
+  try {
+    const root = join(proj, 'stardust/replica/gates/all-360');
+    mkdirSync(join(root, 'runs'), { recursive: true });
+    const live = 'https://main--site--org.aem.live';
+    const write = (day, origin, row) => {
+      const _provenance = { breakpoint: 360, writtenAt: '2026-02-0' + day + 'T12:00:00Z' };
+      const entry = { slug: 'home', edsOrigin: origin, ...row };
+      const file = day === 1 ? 'summary.json' : 'runs/' + day + '.json';
+      writeFileSync(join(root, file), JSON.stringify({ _provenance, rows: [entry] }));
+    };
+    const result = () => run(proj, ['--offline']);
+    write(1, live, { pass: true, pct: 0 });
+    write(2, live, { staleEds: true, pct: null, pass: false });
+    write(3, live.replace('.live', '.page'), { pass: true, pct: 0 });
+    assert.match(result().stdout, /stale_eds:.*360.*home/);
+    write(4, live, { pass: false, passWithOverride: false, pct: 14 });
+    assert.equal(result().status, 1, 'the saved coverage pass predates a real failure');
+    write(5, live, { pass: true, pct: 2 });
+    assert.match(result().stdout, /stale_eds:.*360.*home/, 'no capture record for the pass');
+    const url = live + '/';
+    const shot = { url, width: 360, imageHash: 'a'.repeat(64), at: '2026-02-05T11:00:00Z' };
+    const pixel = { pct: 2, pass: true, capturesDropped: { edsUrl: url, masks: [] } };
+    mkdirSync(join(root, 'home'));
+    writeFileSync(join(root, 'home/eds.json'), JSON.stringify(shot));
+    writeFileSync(join(root, 'home/pixel.json'), JSON.stringify(pixel));
+    const fresh = result();
+    assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
+  } finally { rmSync(proj, { recursive: true, force: true }); }
+});
+
+check('a verified status cannot hide an unresolved stale width in coverage', () => {
+  const pages = [{ slug: 'a', path: '/a', delivery: {
+    status: 'verified', gate: { pass: null, staleEds: { 360: 100 } },
+  } }];
+  const result = doneGaps({ pages, ledgerLines: ENDED });
+  assert.equal(result.complete, false);
+  assert.match(result.gaps.join(', '), /pages_unfinished:1/);
+});
+
 check('a stale width keeps the page open even after the final report', () => {
   const proj = project();
   try {

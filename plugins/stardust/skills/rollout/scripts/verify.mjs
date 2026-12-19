@@ -132,7 +132,7 @@ const target = pages.filter((p) => {
 const now = new Date().toISOString();
 const results = [];
 for (const p of target) {
-  if (p.delivery?.gate?.staleWidths?.length) {
+  if (p.delivery?.gate?.staleEds) {
     results.push({ slug: p.slug, type: artifactType(p), status: 'open',
       reason: p.delivery.gate.error || 'STALE EDS: use --recapture-eds' });
     continue;

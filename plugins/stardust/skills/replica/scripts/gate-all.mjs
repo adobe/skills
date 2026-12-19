@@ -396,7 +396,7 @@ Reuse (--skip-existing): a page's pass is recorded the moment its verdict is kno
   families; the verdict and capture options of the run; its frozen reference; its capture records; the instrument
   files; the prototype file (prototype stage); and the page's LOCAL build inputs, by content: "page content" (its
   file under --content-dir and its migrated HTML; a prototype and the local files it links), "block <name>" (every
-  file of each block it uses: the ledger row's blocks and the block classes of its content file) and "shared code"
+  file of each block in the delivered content, else the coverage plan) and "shared code"
   (styles/ fonts/ blocks/header/ blocks/footer/ head.html scripts/, nav.html and footer.html of the content dir).
   Anything else: "<slug> → recorded pass not reused (<what> changed) — gated again"; so is a record from an older
   version or from --compare-only, and a page whose local inputs cannot be resolved ("page content cannot be
@@ -973,8 +973,8 @@ function deployLedger(file) {
  * Published stage — page content: the delivered content file (`<contentDir>/<path>.html`, else `<path>/index.html`,
  * the root page `index.html` — the deploy tree, as rollout's da-library and gate-evidence resolve it) and the
  * migrated HTML it is rendered from (the ledger row's source.migratedHtml, else the state row's migratedPath) — the
- * files that exist; neither = unresolved. Blocks: the ledger row's `blocks` and the first class of every
- * `<div class>` of the content file, kept when `blocks/<name>/` exists — every file under it; no `blocks/` directory
+ * files that exist. Use the block names in delivered content, or the ledger if it is absent.
+ * Include each block directory and its files. No blocks/ directory
  * = unresolved. Shared code: foundation-freeze's file set (styles/, fonts/, blocks/header/, blocks/footer/,
  * head.html, scripts/) plus the header and footer fragments (`nav.html`, `footer.html` in the content dir and one
  * level down); none of them in the project = unresolved. Prototype stage — page content: the prototype file and
@@ -1029,8 +1029,8 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     if (unresolved.length) {
       return { content: null, blocks: {}, shared: null, unresolved, deployedAt };
     }
-    const named = [...(Array.isArray(row.blocks) ? row.blocks : []),
-      ...(delivered ? blockNames(readFileSync(at(delivered), 'utf8')) : [])];
+    const named = delivered ? blockNames(readFileSync(at(delivered), 'utf8'))
+      : Array.isArray(row.blocks) ? row.blocks : [];
     const blocks = {};
     for (const name of [...new Set(named.filter((n) => typeof n === 'string' && /^[A-Za-z0-9_-]+$/.test(n)))].sort()) { if (name !== 'header' && name !== 'footer' && isDir(`blocks/${name}`)) { const d = blockDigest(name); if (d) blocks[name] = d; } }
     const content = digest(files.map((f) => [f, fileDigest(at(f))]));
@@ -1056,31 +1056,53 @@ export function recordedPass(d, key) {
   if (!origin || !eds || origin.error || eds.error) return { miss: ['a capture record is gone or holds an error'] };
   return { origin, eds, pixel, probes: drop.probes };
 }
+const buildDigest = (inputs) => inputs.unresolved.length ? null : digest(inputEntries(inputs));
+
+function captureIssue(shot, inputs, origin, width, drop) {
+  if (shot?.error) return shot.error;
+  if (inputs?.deployedAt > (Date.parse(shot?.at || drop?.at) || 0)) {
+    return 'page redeployed after capture. Run with --recapture-eds';
+  }
+  if (!origin) return null;
+  if (shot?.width !== Number(width) || originOf(shot.url) !== origin
+      || (drop && shot.url !== drop.edsUrl) || (isEdge(origin) && !shot.imageHash)) {
+    return 'no checked capture for this host and width. Run with --recapture-eds';
+  }
+  return null;
+}
+
 /**
- * passInputs(d, inputs) → { at, changed: [why, …] } | { miss: why }: whether the recorded pass in the page dir `d`
- * still describes the page's local build: its key's local-input entries (inputEntries) against `inputs`, localInputs'
- * answer now. changed [] = unchanged; the unresolved reasons when `inputs` has any. `miss`: the dir holds no pass, or
- * one without a key of this format (an older version's, a --compare-only pass), unless the page's inputs cannot be
- * resolved at all: gate-all records such a page's passes without a key, so `unkeyed` (the reasons), changed [].
- * The unit check's half of § REUSE (gate-evidence.mjs --unit): options, sidecars and instruments stay the gate run's
- * to judge. No browser.
+ * Check a published pass against the current inputs without a browser.
+ * An override accepts a measured failure, not a change of build.
+ *
+ * Returns:
+ *   The capture time and changed inputs, or a reason the record is unusable.
  */
-export function passInputs(d, inputs) {
-  const drop = (readJsonSafe(join(d, 'pixel.json')) || {}).capturesDropped;
-  if (!drop) return { miss: `no recorded pass in ${d} (captured again since, or never recorded)` };
-  const started = readJsonSafe(join(d, 'eds.json'));
-  if (started?.error?.startsWith('STALE EDS:')) return { miss: started.error };
-  if (inputs?.deployedAt > (Date.parse(started?.at || drop.at) || 0)) {
-    return { miss: 'page redeployed after capture. Run with --recapture-eds' };
+export function passInputs(d, inputs, { origin, width, override } = {}) {
+  const shot = readJsonSafe(join(d, 'eds.json'));
+  const drop = readJsonSafe(join(d, 'pixel.json'))?.capturesDropped;
+  const miss = captureIssue(shot, inputs, origin, width, drop);
+  if (miss) return { miss };
+  if (override) {
+    if (!shot?.build || shot.build !== buildDigest(inputs)) return { miss: 'build changed' };
+    return { at: shot.at, changed: [] };
   }
-  if (!drop.key || typeof drop.key !== 'object' || drop.key.v !== PASS_FORMAT) {
-    // a page gate-all cannot key (§ Reuse: its inputs unresolvable) records its passes without one: nothing to check
-    if (inputs && (inputs.unresolved || []).length) return { at: drop.at || null, changed: [], unkeyed: inputs.unresolved };
-    return { miss: `the recorded pass in ${d} has no key of this version (an older version's, or a --compare-only pass)` };
+  if (!drop) {
+    return { miss: 'no recorded pass in ' + d + ' (captured again since, or never recorded)' };
   }
-  if (!inputs || (inputs.unresolved || []).length) return { at: drop.at || null, changed: inputs ? inputs.unresolved : ['the local build inputs cannot be resolved'] };
+  const at = drop.at || null;
+  const unresolved = inputs?.unresolved || [];
+  if (drop.key?.v !== PASS_FORMAT) {
+    if (unresolved.length) return { at, changed: [], unkeyed: unresolved };
+    return { miss: 'the recorded pass in ' + d + ' has no key of this version'
+      + " (an older version's, or a --compare-only pass)" };
+  }
+  if (!inputs) return { at, changed: ['the local build inputs cannot be resolved'] };
+  if (unresolved.length) return { at, changed: unresolved };
   const now = inputEntries(inputs);
-  return { at: drop.at || null, changed: [...new Set([...Object.keys(drop.key).filter(isInputEntry), ...Object.keys(now)])].filter((k) => drop.key[k] !== now[k]).map((k) => `${k} changed`) };
+  const names = new Set([...Object.keys(drop.key).filter(isInputEntry), ...Object.keys(now)]);
+  const changed = [...names].filter((k) => drop.key[k] !== now[k]).map((k) => k + ' changed');
+  return { at, changed };
 }
 /**
  * inputsPage(slug, { state, coverage }) → the page as localInputs reads it outside a gate run (gate-evidence --unit):
@@ -1235,21 +1257,54 @@ const lastLine = (s) => (s || '').trim().split('\n').filter(Boolean).pop() || ''
 
 function buildError(shot, css, record) {
   const message = lastLine(shot.err);
-  if (shot.code === 9) return message || 'STALE EDS: CSS check failed';
-  if (shot.code !== 0) return 'stitch exit ' + shot.code + ': ' + message;
+  if (shot.code === 9 && message.startsWith('STALE EDS:')) return message;
+  if (shot.code !== 0) {
+    const error = 'stitch exit ' + shot.code + ': ' + message;
+    return css || shot.code === 9 ? 'STALE EDS: ' + error : error;
+  }
   if (css && !record?.imageHash) return 'STALE EDS: missing CSS capture proof. Recopy stitch-shot';
   return null;
 }
 
-function needsRecapture(previous, url, inputs, key) {
-  if (!previous || previous.url !== url) return null;
-  if (previous.error?.startsWith('STALE EDS:')) return 'last freshness check failed';
-  if (previous.error) return null;
-  if (inputs.deployedAt > (Date.parse(previous.at) || 0)) return 'page redeployed';
-  if (!key || previous.build !== key || (isEdge(url) && !previous.imageHash)) {
+function needsRecapture(old, url, inputs, key, opts) {
+  if (opts.recaptureEds) return null;
+  const edge = isEdge(url);
+  const wrongWidth = old?.width != null && old.width !== opts.width;
+  if (old?.url !== url || wrongWidth) {
+    const known = edge || old?.url || wrongWidth || inputs.deployedAt;
+    return opts.compareOnly && known ? 'no capture for this URL and width' : null;
+  }
+  if (old.error?.startsWith('STALE EDS:')) return 'last freshness check failed';
+  if (old.error) return opts.compareOnly ? 'last capture failed' : null;
+  if (inputs.deployedAt > (Date.parse(old.at) || 0)) return 'page redeployed';
+  if (!opts.compareOnly && !edge) return null;
+  if (old.width !== opts.width) return 'capture width unknown';
+  if (!key || old.build !== key || (edge && !old.imageHash)) {
     return 'build changed or capture predates the CSS check';
   }
   return null;
+}
+
+function writeRun(out, name, data) {
+  const stamp = data._provenance.writtenAt.replace(/[:.]/g, '-');
+  const path = join(out, 'runs', stamp + '-' + name + '.json');
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(data, null, 2));
+  return path;
+}
+
+// A preview sweep or a missing capture must not erase the last check on the live host.
+function keepOtherChecks(out, rows) {
+  const previous = readJson(join(out, 'summary.json'));
+  if (!previous?._provenance?.writtenAt) return;
+  const next = new Map(rows.map((row) => [row.slug, row]));
+  const keep = previous.rows.filter((row) => {
+    if (!row.edsOrigin || (isErrorRow(row) && !row.staleEds)) return false;
+    const now = next.get(row.slug);
+    if (!now) return row.staleEds;
+    return now.edsOrigin !== row.edsOrigin || (isErrorRow(now) && !now.staleEds);
+  });
+  if (keep.length) writeRun(out, 'prior', { _provenance: previous._provenance, rows: keep });
 }
 
 async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor }) {
@@ -1258,18 +1313,15 @@ async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, bu
   await pool(pages, 4, async (p) => {
     if (refused.has(p.slug)) return;
     const url = edsUrl(p);
-    const edge = isEdge(url);
-    if (!edge && !opts.compareOnly) return;
     try {
       const old = readJsonSafe(join(dir(p), 'eds.json'));
-      const why = needsRecapture(old, url, inputsFor(p), buildFor(p));
-      const unknown = opts.compareOnly && edge && (!old || old.url !== url || old.error);
-      if (!opts.recaptureEds && (why || unknown)) {
+      const why = needsRecapture(old, url, inputsFor(p), buildFor(p), opts);
+      if (why) {
         const { changed } = passInputs(dir(p), inputsFor(p));
-        const reason = changed?.join(', ') || why || 'no current capture';
+        const reason = changed?.join(', ') || why;
         throw new Error(reason + '. Run again with --recapture-eds');
       }
-      if (opts.compareOnly) return;
+      if (opts.compareOnly || !isEdge(url)) return;
       const css = await checkEdge(url, { contentDir: opts.contentDir, cache });
       expected.set(p.slug, css);
     } catch (error) {
@@ -1382,8 +1434,10 @@ async function main() {
     if (!existsSync(png) || !existsSync(meta)) return false;
     const record = readJsonSafe(meta);
     if (!record || record.error) return false;
+    if (record.width != null && record.width !== opts.width) return false;
     if (side === 'eds' && opts.stage === 'published') {
-      if (record.url !== edsUrl(p) || !record.build || record.build !== buildFor(p)) return false;
+      if (record.url !== edsUrl(p)) return false;
+      if (!record.build || record.build !== buildFor(p)) return false;
       if (inputsFor(p).deployedAt > (Date.parse(record.at) || 0)) return false;
     }
     const stale = record.instrument === 'stitch-live'
@@ -1521,7 +1575,10 @@ async function main() {
       else if (existsSync(crawlShot)) { copyFileSync(crawlShot, out); r = { instrument: 'crawl-fullpage', asymmetric: true, note: `stitch exit ${s.code}: ${lastLine(s.err)} — crawl screenshot used` }; }
       else r = { instrument: 'none', error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     }
-    r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'origin', r);
+    r.at = new Date().toISOString();
+    r.width = opts.width;
+    writeFileSync(meta, JSON.stringify(r, null, 2));
+    rec(p, 'origin', r);
     log(`origin ${p.slug} → ${r.instrument}${r.reference ? ` (frozen reference ${r.reference.dir}${r.reference.noiseFloor != null ? `, noise floor ${r.reference.noiseFloor}%, ${r.reference.variableRows} self-varying rows masked` : ', noise floor not measured'})` : ''}${r.error ? ` ERROR ${r.error}` : ''}`);
     const hint = (r.reference && r.reference.hint) || r.hint || null;
     if (hint) log(`origin ${p.slug}: hint: ${hint}`);
@@ -1543,7 +1600,7 @@ async function main() {
     const shot = readJsonSafe(captureRecordOf(out));
     const error = buildError(s, css, shot);
     if (error) rmSync(out, { force: true });
-    const r = { at, url: edsUrl(p), build, ...(error
+    const r = { at, url: edsUrl(p), width: opts.width, build, ...(error
       ? { instrument: 'none', error }
       : { instrument: 'stitch-live', ...shotFonts(shot), imageHash: shot?.imageHash }) };
     writeFileSync(meta, JSON.stringify(r, null, 2));
@@ -1676,6 +1733,7 @@ async function main() {
     if (r.repeat) v.notes.push(r.repeat);
     return {
       ...(stale ? { staleEds: true } : {}),
+      ...(opts.stage === 'published' ? { edsOrigin: originOf(edsUrl(p)) } : {}),
       slug: p.slug, path: p.deployedPath || new URL(p.liveUrl).pathname,
       template: p.template, tier: p.fidelityTier, origin: r.origin?.instrument,
       originAsymmetric: !!r.origin?.asymmetric, eds: r.eds?.instrument,
@@ -1711,10 +1769,7 @@ async function main() {
       ...(opts.stage === 'prototype' ? { prototype: p.prototypePath ? fileDigest(p.prototypePath) : null } : {}) });
   };
   const referenceRefused = refused.size;
-  const buildFor = (p) => {
-    const inputs = inputsFor(p);
-    return inputs.unresolved.length ? null : digest(inputEntries(inputs));
-  };
+  const buildFor = (p) => buildDigest(inputsFor(p));
   const expected = opts.stage === 'published'
     ? await checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor }) : new Map();
   for (const p of pages) {
@@ -1855,8 +1910,19 @@ async function main() {
   const originHost = (() => { try { return new URL(pages[0].url).origin; } catch { return null; } })();
   const summary = { _provenance: { writtenBy: 'gate-all.mjs', writtenAt: new Date().toISOString(), stage: opts.stage, breakpoint: opts.width, ...(opts.wide ? { wide: true, report: 'not a delivery criterion — exit 0 whatever the rows say' } : {}), threshold: opts.threshold, offsetMax: opts.offsetMax ?? (opts.stage === 'prototype' ? `${OFFSETS.px}px` : `the larger of ${OFFSETS.px}px and ${OFFSETS.share * 100}% of the origin height; roster tolerance: ${opts.heightTol * 100}% of the origin height with no step over ${ROSTER_OFFSETS.step}px`), originReference: opts.liveOrigin ? 'live' : 'frozen', heightTolerance: opts.heightTol, clipMax: opts.clipMax, unitTol: opts.unitTol, criteria: { pixel: true, height: true, clip: opts.clip, content: opts.content }, verdict: `pixel criterion (aligned % ≤ ${opts.threshold} AND total offset ≤ the bound; alignment not used: unaligned % ≤ ${opts.threshold}) AND |Δh| ≤ ${Math.round(opts.heightTol * 100)}% of origin height${opts.clip ? ` AND clipped ≤ ${opts.clipMax} (+ documented allowance)` : ''}${opts.content ? ' AND content MISSING + HIDDEN links/headings = 0' : ''}`, origin: originHost, eds: opts.edsHost || (() => { try { return new URL(pages[0].liveUrl).origin; } catch { return null; } })(), edsHostOverride: opts.edsHost || null, only: opts.only, ...(sample ? { sample } : {}) }, totals, ...(opts.wide ? { wide: { line: flaggedLine, pages: flagged } } : {}), rows };
   const md = formatSummary(summary);
-  if (opts.only || sample) { mkdirSync(join(opts.out, 'runs'), { recursive: true }); const f = join(opts.out, 'runs', `${new Date().toISOString().replace(/[:.]/g, '-')}-${sample ? 'sample-' : ''}${(opts.only || pages.map((p) => p.slug))[0]}.json`); writeFileSync(f, JSON.stringify(summary, null, 2)); console.log(md); console.log(`run → ${f}`); }
-  else { writeFileSync(join(opts.out, 'summary.json'), JSON.stringify(summary, null, 2)); writeFileSync(join(opts.out, 'summary.md'), md); console.log(md.split('\n').slice(0, 7).join('\n')); console.log(`summary → ${join(opts.out, 'summary.md')}`); }
+  if (opts.only || sample) {
+    const name = (sample ? 'sample-' : '') + (opts.only?.[0] || pages[0].slug);
+    const file = writeRun(opts.out, name, summary);
+    console.log(md);
+    console.log('run → ' + file);
+  } else {
+    if (opts.stage === 'published' && !opts.wide) keepOtherChecks(opts.out, rows);
+    writeFileSync(join(opts.out, 'summary.json'), JSON.stringify(summary, null, 2));
+    const file = join(opts.out, 'summary.md');
+    writeFileSync(file, md);
+    console.log(md.split('\n').slice(0, 7).join('\n'));
+    console.log('summary → ' + file);
+  }
   console.log(JSON.stringify(totals));
   if (flaggedLine) console.log(flaggedLine); // last, where a log tail is read
   process.exitCode = opts.wide || totals.pass + totals.overridePass === totals.pages ? 0 : 2;

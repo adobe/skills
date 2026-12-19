@@ -259,6 +259,24 @@ await check('--gate writes delivery.gate from a gate-all summary; a failing veri
   assert.equal(bad.code, 1, 'a file without rows[] is refused');
 });
 
+await check('only a later measurement on the same host clears stale coverage', async () => {
+  const { proj, out } = fixture();
+  const live = 'https://main--site--org.aem.live';
+  const file = join(proj, 'summary.json');
+  const ingest = async (edsOrigin, day, row) => {
+    const _provenance = { breakpoint: 360, writtenAt: '2026-02-0' + day + 'T12:00:00Z' };
+    const entry = { slug: 'page-0', edsOrigin, ...row };
+    writeFileSync(file, JSON.stringify({ _provenance, rows: [entry] }));
+    assert.equal((await run(['--gate', file], proj)).code, 0);
+    return readPages(out)[0].delivery.gate.pass;
+  };
+  const pass = { pass: true, pct: 1 };
+  assert.equal(await ingest(live, 2, { pass: false, staleEds: true, pct: null }), null);
+  assert.equal(await ingest(live, 1, pass), null, 'an old summary cannot clear a hold');
+  assert.equal(await ingest(live.replace('.live', '.page'), 3, pass), null);
+  assert.equal(await ingest(live, 4, pass), true);
+});
+
 await check('stale EDS reopens a pass until the affected width gets a fresh verdict', async () => {
   const { proj, out } = fixture();
   const path = join(out, 'coverage/pages.json');

@@ -42,6 +42,7 @@
  *   site_index_missing[:stale]     pages were delivered but site-index.mjs has not indexed them
  *                                  (stardust/site-index.json), or it ran before the last page was (re-)delivered
  *   stale_eds:N: <w>px: <slugs>    block CSS or capture still stale at this width
+ *   gate_failed:N: <w>px: <slugs>  a published recheck failed at this width
  *   rollout_incomplete             the last stardust:rollout I-dashboard ledger line (of --track, when given) is not
  *                                  an `end`
  *
@@ -134,7 +135,7 @@ export function siteIndexGap(index, pages = []) {
 /** `sourceUrl404` is the list of source URL forms the live host does not answer (probeSourceForms), or null when not probed. */
 export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, header = null, library = null, siteIndex = null, track = null }) {
   const gaps = [];
-  const unfinished = pages.filter((p) => UNFINISHED.has(statusOf(p)));
+  const unfinished = pages.filter((p) => UNFINISHED.has(statusOf(p)) || p.delivery?.gate?.staleEds);
   if (unfinished.length) gaps.push(`pages_unfinished:${unfinished.length}`);
   const failed = pages.filter((p) => statusOf(p) === 'failed' || (p.delivery && p.delivery.gate && p.delivery.gate.pass === false));
   if (failed.length) gaps.push(`pages_failed:${failed.length}: ${listed(failed.map(pathOf))}`);
@@ -279,7 +280,8 @@ async function main() {
 
   const pages = pagesDoc.pages || [];
   const findings = (readJSON(join(OUT, 'optimize', 'findings.json'), {}) || {}).findings || [];
-  const flow = (readJSON(arg('state', 'stardust/state.json'), {}) || {}).flow || null;
+  const state = arg('state', 'stardust/state.json');
+  const flow = readJSON(state)?.flow || null;
   const notLive = OFFLINE ? null : await probeLive(host, deliveredPaths(pages));
   const sourceUrl404 = OFFLINE ? null : await probeSourceForms(host, pages, { flow });
   const chrome = arg('chrome', 'stardust/chrome');
@@ -295,7 +297,7 @@ async function main() {
   });
   if (existsSync(GATES)) {
     const { staleGates } = await loadSibling('replica', 'gate-evidence.mjs');
-    verdict.gaps.push(...staleGates(GATES, pages));
+    verdict.gaps.push(...await staleGates(GATES, pages, state));
     verdict.complete = verdict.gaps.length === 0;
   }
   const advisories = [...wideAdvisories(readWideTables(GATES)), ...unitsAdvisories(readGateTables(GATES))];

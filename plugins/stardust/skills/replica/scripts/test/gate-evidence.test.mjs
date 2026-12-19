@@ -422,6 +422,59 @@ check('a --full round whose clip line counts > 0 is FAIL: clipped — over a PAS
   assert.match(home.gateEvidence['pixel-gate-1440'], /^FAIL: clipped 7 on the build \(clip-probe\)/);
   rmSync(join(BG, 'home-1440-clip.json')); rmSync(join(BG, 'home-1440-clip.log'));
 });
+check('a stale live result stays open even if the gate runs on preview', () => {
+  const dir = join(root, 'stardust/replica/gates/all-360');
+  const write = (file, day, row) => {
+    const _provenance = { writtenAt: '2026-03-0' + day + 'T10:00:00Z' };
+    const data = { _provenance, rows: [{ slug: 'home', ...row }] };
+    writeFileSync(join(dir, file), JSON.stringify(data));
+  };
+  mkdirSync(join(dir, 'runs'), { recursive: true });
+  try {
+    const live = PUBLISHED.replace('.page', '.live');
+    write('summary.json', 1, { staleEds: true, pct: null, edsOrigin: live });
+    write('runs/preview.json', 2, { pass: true, pct: 1, edsOrigin: PUBLISHED });
+    const { published } = loadTables(dirname(dir), [360])[360];
+    assert.equal(published.home.staleEds, true);
+    write('runs/live.json', 3, { pass: true, pct: 1.5, edsOrigin: live });
+    const result = loadTables(dirname(dir), [360])[360];
+    assert.equal(result.published.home.pct, 1.5);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+check('a new partial run takes priority over a saved pass on the sidecar', () => {
+  const dir = join(root, 'stardust/replica/gates/all-1440');
+  mkdirSync(join(dir, 'runs'), { recursive: true });
+  const write = (file, day, row) => {
+    const _provenance = { writtenAt: '2026-02-0' + day + 'T10:00:00Z' };
+    const rows = [{ slug: 'home', ...row }];
+    writeFileSync(join(dir, file), JSON.stringify({ _provenance, rows }));
+  };
+  const evidence = () => JSON.parse(run('--dry-run', '--json', '--slug', 'home').out)[0]
+    .gateEvidence['pixel-gate-1440'];
+  try {
+    const edsOrigin = 'https://main--site--org.aem.live';
+    write('summary.json', 1, { pass: true, pct: 2, edsOrigin });
+    write('runs/old.json', 2, { staleEds: true, pct: null, error: 'STALE EDS: cards', edsOrigin });
+    assert.match(evidence(), /^OPEN: STALE EDS/);
+    write('runs/preview.json', 3, { pass: true, pct: 3, edsOrigin: PUBLISHED });
+    assert.match(evidence(), /^OPEN: STALE EDS/);
+    write('runs/fresh.json', 4, { pass: false, pct: 15, reasons: ['pixel 15%'], edsOrigin });
+    assert.match(evidence(), /^FAIL: pixel 15%.*runs\/fresh[.]json/);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+check('an empty published summary never falls back to a passing log', () => {
+  const dir = join(root, 'stardust/replica/gates/all-360');
+  mkdirSync(dir, { recursive: true });
+  try {
+    writeFileSync(join(dir, 'summary.json'), JSON.stringify({ rows: [] }));
+    const res = run('--dry-run', '--json', '--slug', 'tours-north');
+    const [page] = JSON.parse(res.out);
+    assert.match(page.gateEvidence['pixel-gate-360'], /^OPEN: no row/);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 check('a stale published row leaves the page open without a pixel verdict', () => {
   const dir = join(root, 'stardust/replica/gates/all-1440');
   mkdirSync(dir, { recursive: true });
@@ -550,6 +603,41 @@ check('a redeploy holds the unit even if the last pass has the same local files'
     assert.match(res.out, /stale.*|NOT gated/);
     assert.match(res.out, /--recapture-eds/);
   } finally { rmSync(ledger); }
+});
+
+check('a sidecar cannot close the page on a pass from before another deployment', () => {
+  const dir = join(root, 'stardust/replica/gates/all-1440');
+  const page = join(MIG, 'p1._meta.json');
+  const ledger = join(CONTENT, '.deploy-ledger.json');
+  try {
+    standing(dirname(dir), 1440, 'p1');
+    writeFileSync(page, JSON.stringify({ slug: 'p1', gatesPassed: ['pixel-gate-1440'] }));
+    const rows = [{ slug: 'p1', pass: true, pct: 2, edsOrigin: PUBLISHED }];
+    writeFileSync(join(dir, 'summary.json'), JSON.stringify({ rows }));
+    const proof = { at: '2026-01-01T00:00:00Z', width: 1440, url: PUBLISHED + '/p1' };
+    const file = join(dir, 'p1/eds.json');
+    const shot = { ...proof, imageHash: '1'.repeat(64) };
+    const report = () => JSON.parse(run('--dry-run', '--json', '--slug', 'p1').out)[0];
+    const unit = () => run('--unit', 'p1', '--widths', '1440');
+    writeFileSync(file, JSON.stringify(shot));
+    assert.match(report().gateEvidence['pixel-gate-1440'], /published regime/);
+    assert.equal(unit().code, 0);
+    const url = proof.url.replace('.page', '.live');
+    for (const changed of [{ url }, { width: 360 }, { imageHash: null }]) {
+      writeFileSync(file, JSON.stringify({ ...shot, ...changed }));
+      assert.equal(unit().code, 2, 'capture proof no longer matches the row');
+    }
+    writeFileSync(file, JSON.stringify(shot));
+    const record = { status: 'previewed', ts: '2026-02-01T00:00:00Z' };
+    writeFileSync(ledger, JSON.stringify({ '/p1': record }));
+    const stale = report();
+    assert.match(stale.gateEvidence['pixel-gate-1440'], /^OPEN: .*redeploy/);
+    assert.equal(stale.pixel[1440], undefined);
+  } finally {
+    rmSync(dir, { recursive: true });
+    rmSync(page, { force: true });
+    rmSync(ledger, { force: true });
+  }
 });
 
 check('stale results cannot hide inside a later sample', () => {

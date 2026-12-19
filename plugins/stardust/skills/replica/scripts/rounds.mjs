@@ -16,7 +16,7 @@
  *   kind    first      the first verdict for this page, width and stage
  *           confirm    a PASS directly after a PASS, free
  *           unchanged  the same verified EDS failure twice, free on the repeat
- *           fix        every other round, including a FAIL after a PASS
+ *           fix        every other round. A FAIL after a PASS counts.
  *   cap     3 counted rounds per triple: the first round and two fix rounds. Confirmations are
  *           free. At the cap the next round is refused (exit 6) unless the last round passed (the
  *           round would be its confirmation) or a decision is recorded:

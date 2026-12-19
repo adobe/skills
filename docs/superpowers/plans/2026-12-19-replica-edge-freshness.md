@@ -34,13 +34,13 @@ Keep the frozen source, local gates, disk budget and normal resumes. No dependen
 **Interfaces:** `checkEdge(url, options)` returns a map of CSS paths to hashes or null outside EDS.
 `--expect-css` passes the map to the build shot. Its record includes a hash of the new image.
 
-- [ ] Test stale and current bodies, timeouts, redirects, host selection and a browser mismatch.
+- [x] Test stale and current bodies, timeouts, redirects, host selection and a browser mismatch.
       For an old file assert `shots().length === 0` and no new round, pass or override.
-- [ ] Run `node $R/test/edge-freshness.test.mjs` and the gate tests. Expect a missing guard.
-- [ ] Check CSS for delivered blocks on the preview or live host before reuse or capture.
+- [x] Run `node $R/test/edge-freshness.test.mjs` and the gate tests. Expect a missing guard.
+- [x] Check CSS for delivered blocks on the preview or live host before reuse or capture.
       Share requests per URL. Stop after three minutes. Check browser responses before saving the PNG.
-- [ ] Run `node $R/test/edge-freshness.test.mjs` and each changed script test. Expect exit 0.
-- [ ] Commit the guard and its tests.
+- [x] Run `node $R/test/edge-freshness.test.mjs` and each changed script test. Expect exit 0.
+- [x] Commit the guard and its tests.
 
 ### Task 2: Protect EDS reuse and delivery
 
@@ -49,14 +49,14 @@ Keep the frozen source, local gates, disk budget and normal resumes. No dependen
 **Interfaces:** Compare the build URL, input digest and deployment records with `eds.json`.
 A freshness error has no percentage. It blocks completion until the next valid measurement.
 
-- [ ] Test passes and failed shots across edits, host changes and a new deploy of the same bytes.
+- [x] Test passes and failed shots across edits, host changes and a new deploy of the same bytes.
       Check `row.pct === null` on refusal, no browser for offline comparison and reuse elsewhere.
-- [ ] Run `node $R/test/gate-all.test.mjs`. Expect reuse of an old shot.
-- [ ] Require `--recapture-eds` for affected pages. Keep the source and unaffected pages reusable.
+- [x] Run `node $R/test/gate-all.test.mjs`. Expect reuse of an old shot.
+- [x] Require `--recapture-eds` for affected pages. Keep the source and unaffected pages reusable.
       Check delivery timestamps in coverage and deployment ledgers. Keep blocked pages open.
-- [ ] Run `node $R/test/gate-all.test.mjs && node $R/test/gate-evidence.test.mjs && node $O/test/done-check.test.mjs`.
+- [x] Run `node $R/test/gate-all.test.mjs && node $R/test/gate-evidence.test.mjs && node $O/test/done-check.test.mjs`.
       Expect exit 0.
-- [ ] Commit the reuse and delivery checks.
+- [x] Commit the reuse and delivery checks.
 
 ### Task 3: Recognize verified repeats
 
@@ -65,13 +65,13 @@ A freshness error has no percentage. It blocks completion until the next valid m
 **Interfaces:** Supply the ledger with a digest of the verified image, target and measurement.
 Keep the verdict. A matching result can report `unchanged` without a new charge.
 
-- [ ] Test two equal failures, a fresh pass and a rounded tie with different pixels.
+- [x] Test two equal failures, a fresh pass and a rounded tie with different pixels.
       Vary probes, width and host. Rebuild the ledger. Only a repeat keeps `tally(ledger, stage).counted === 1`.
-- [ ] Run `node $R/test/rounds.test.mjs`. Expect the second failure to cost a round.
-- [ ] Compare consecutive verified measurements within a stage. Preserve overflow and the cap.
-- [ ] Run `node $R/test/rounds.test.mjs && node $R/test/gate.test.mjs && node $R/test/gate-all.test.mjs`.
+- [x] Run `node $R/test/rounds.test.mjs`. Expect the second failure to cost a round.
+- [x] Compare consecutive verified measurements within a stage. Preserve overflow and the cap.
+- [x] Run `node $R/test/rounds.test.mjs && node $R/test/gate.test.mjs && node $R/test/gate-all.test.mjs`.
       Expect exit 0.
-- [ ] Commit the ledger change.
+- [x] Commit the ledger change.
 
 ### Task 4: Make the handoff match the gates
 
@@ -80,10 +80,10 @@ Keep the verdict. A matching result can report `unchanged` without a new charge.
 
 **Interfaces:** Use the new check and the existing `--only`, `--skip-existing` and `--recapture-eds` flags.
 
-- [ ] Test the existing scenario against an old pass under deadline pressure. Expect a missing recapture.
-- [ ] Put the rule at the published gate. Point affected commands there. Cut the duplicate advice.
-- [ ] Check the scenario, run `npm run lint:stardust` and check skill budgets. Expect no new failures.
-- [ ] Commit the skill and eval.
+- [x] Test the existing scenario against an old pass under deadline pressure. Expect a missing recapture.
+- [x] Put the rule at the published gate. Point affected commands there. Cut the duplicate advice.
+- [x] Check the scenario, run `npm run lint:stardust` and check skill budgets. Expect no new failures.
+- [x] Commit the skill and eval.
 
 ## Final verification
 

@@ -29,16 +29,12 @@
  *                       archetype's; siblings are gated in the published regime only (#126); it never replaces the published-origin gate
  *                       (gate.sh header: "the published-origin gate is the same command with the
  *                       preview URL") — a reader who needs the published verdict looks for that word.
- *                       A --full round's element lines outrank its pixel PASS the way the overflow
- *                       assert does (#125): `clip-probe: Clipped: <n>` with n > 0 or `content-
- *                       presence: Content: MISSING <n> … HIDDEN <n>` with a count > 0 → FAIL. THE
- *                       PIXEL TABLE IS THE SOURCE OF RECORD (#125 rule: every crafted prototype and
- *                       every deployed page is a row in `<tables>/prototypes-<w>/summary.json` or
- *                       `<tables>/all-<w>/summary.json`, written by gate-all.mjs): when a table
- *                       exists for the width, the page's row decides the gate (published row first)
- *                       and a page WITHOUT a row is OPEN: no table row — whatever a gate.sh log
- *                       says. Without any table the log rule above stands and one note names the
- *                       missing table.
+ *                       With --full, a pixel PASS cannot waive clipped, missing or hidden
+ *                       items (#125). Read the clip-probe and content-presence lines.
+ *                       The pixel table decides the gate (#125): prototypes-<w>/summary.json
+ *                       or all-<w>/summary.json and runs/*.json. The latest published check
+ *                       takes priority. With a table for that width, a page without a row
+ *                       stays OPEN. With no table, use the gate.sh log and note the missing table.
  *   content-count       latest content-diff.mjs job for the page (`Findings: none …` or
  *                       `Findings: N (0 structural 🔴)` and nothing-lost 🟡 0); when no such job exists, the
  *                       newest gate.sh --full round's `content-diff:` line; structural 🔴 or nothing-lost > 0 → OPEN:
@@ -99,12 +95,10 @@
  *                so is a pass row whose page dir holds no pass with a key of this version (captured again since, an
  *                older version's record, a --compare-only pass). `gate-all.mjs --only <slugs> --skip-existing`
  *                resumes an unchanged deploy. After a redeploy add --recapture-eds.
- *                A pass by override and a FAIL are not checked against the inputs, nor
- *                is a page gate-all cannot key (no content file or migrated HTML, no blocks/, no shared code: its
- *                passes are recorded without a key, and the table row stands alone). A row gate-all measured
- *                against a reference the inconsistency register substituted (`referenceSubstitution`) counts, and
- *                gets one `<slug>: gated at <w> against a substituted reference [SUBSTITUTED …]` line; a refused
- *                reference is an error row (a --sample run keeps it, so it holds the unit at once).
+ *                A measured override still needs a current build. A failure stays a failure.
+ *                When no local key is possible, a fresh capture can still count.
+ *                A substituted reference counts. The report names it (referenceSubstitution).
+ *                A refusal holds the unit open even in a sample.
  *                Exit 2 when a page is NOT gated at a width.
  *
  *   --tables <dir>  where gate-all.mjs writes the pixel tables (`prototypes-<w>/`, `all-<w>/`); when
@@ -352,8 +346,13 @@ export function parseElements(text) {
 export function loadTables(dir, widths) {
   const out = {};
   for (const w of widths) {
-    const read = (name) => { const f = join(dir, `${name}-${w}`, 'summary.json'); if (!existsSync(f)) return null; try { return Object.fromEntries((JSON.parse(readFileSync(f, 'utf8')).rows || []).map((r) => [r.slug, { ...r, file: f }])); } catch { return null; } };
-    const published = read('all'); const prototype = read('prototypes');
+    const file = join(dir, 'prototypes-' + w, 'summary.json');
+    const prototype = existsSync(file) ? Object.fromEntries((readJson(file).data.rows || [])
+      .map((row) => [row.slug, { ...row, file }])) : null;
+    const { rows, present } = publishedRuns(dir, w);
+    const published = present ? Object.fromEntries([...rows].map(([slug, hit]) => [slug, {
+      ...hit.row, file: hit.file,
+    }])) : null;
     out[w] = { published, prototype, any: !!(published || prototype) };
   }
   return out;
@@ -438,14 +437,25 @@ export function derive(page, jobs, o, ctx) {
       // the table rule: the row decides; no row = ungated, whatever a log says
       const row = (t.published && t.published[page.slug]) || (t.prototype && t.prototype[page.slug]) || null;
       if (!row) { open(`pixel-gate-${w}`, `no row in the pixel table (${[t.published && 'all', t.prototype && 'prototypes'].filter(Boolean).map((n) => `${n}-${w}`).join(', ')}) — run gate-all.mjs${t.published ? '' : ' --stage prototype'} so the page is measured`); continue; }
-      if (row.pct == null) {
-        open(`pixel-gate-${w}`, row.error || 'no pixel measurement');
+      const stale = row.pass && row.edsOrigin && ctx.verify?.(page.slug, w, row);
+      if (row.pct == null || stale) {
+        const why = stale ? 'STALE EDS: ' + stale : row.error || 'no pixel measurement';
+        open('pixel-gate-' + w, why);
         continue;
       }
       const regime = t.published && t.published[page.slug] ? 'published' : 'prototype';
       const sub = row.referenceSubstitution || null;
       facts.pixel[w] = { pct: row.pct, px: null, heightDelta: row.heightDelta, overflowX: null, clipped: row.clipped ?? null, content: row.content || null, verdict: row.pass ? 'PASS' : 'FAIL', label: 'table', regime, ...(sub ? { referenceSubstitution: sub } : {}) };
-      const line = `${row.alignedUsed && row.alignedPct != null ? `aligned ${fmtPct(row.alignedPct)} (unaligned ${fmtPct(row.pct)}), offsets ${row.totalShift}px` : fmtPct(row.pct)}, height delta ${row.heightDelta ?? '?'}px, clipped ${row.clipped ?? 'n/a'}, content ${row.contentNA ? 'n/a' : row.content ? `MISSING ${row.content.missing} / HIDDEN ${row.content.hidden}` : 'n/a'} (${relative(process.cwd(), row.file).replace(/\.json$/, '.md')}) [${regime} regime]${substitutedNote(sub)}`;
+      const name = relative(process.cwd(), row.file);
+      const report = basename(row.file) === 'summary.json' ? name.slice(0, -4) + 'md' : name;
+      const pct = row.alignedUsed && row.alignedPct != null
+        ? 'aligned ' + fmtPct(row.alignedPct) + ' (unaligned ' + fmtPct(row.pct)
+          + '), offsets ' + row.totalShift + 'px' : fmtPct(row.pct);
+      const content = row.contentNA ? 'n/a (' + row.contentNA + ')' : row.content
+        ? 'MISSING ' + row.content.missing + ' / HIDDEN ' + row.content.hidden : 'n/a';
+      const line = pct + ', height delta ' + (row.heightDelta ?? '?') + 'px, clipped '
+        + (row.clipped ?? 'n/a') + ', content ' + content + ' (' + report + ') [' + regime
+        + ' regime]' + substitutedNote(sub);
       if (row.pass) pass(`pixel-gate-${w}`, line); else open(`pixel-gate-${w}`, `${(row.reasons || []).join('; ') || 'FAIL'} — ${line}`, 'FAIL');
       continue;
     }
@@ -567,7 +577,7 @@ function resolveLint(o) {
   return o.lintGiven ? null : siblingPath('rollout', 'delivery-lint.mjs');
 }
 
-export function collect(o) {
+export function collect(o, verify) {
   const migrated = resolve(o.migrated);
   const notes = [];
   const pages = findSidecars(migrated).filter((s) => { if (s.slug) return true; notes.push(`${relative(process.cwd(), s.file)}: no slug — skipped`); return false; });
@@ -580,7 +590,13 @@ export function collect(o) {
   const contentDir = resolve(o.content);
   const tables = loadTables(o.tables, o.widths);
   if (o.check) for (const w of o.widths) if (!tables[w].any) notes.push(`no pixel table for ${w} under ${o.tables}/ (prototypes-${w} or all-${w}/summary.json) — the #125 rule wants every prototype and deployed page as a row: run gate-all.mjs [--stage prototype]; the gate.sh logs stand in until then`);
-  const ctx = { tables, migrated, pages, slugs: pages.map((p) => p.slug), lint, contentFile: (page) => { const c = contentFileFor(contentDir, page.outputPath); return { ...c, file: relative(process.cwd(), c.file).split(sep).join('/') }; } };
+  const ctx = {
+    verify, tables, migrated, pages, slugs: pages.map((p) => p.slug), lint,
+    contentFile: (page) => {
+      const c = contentFileFor(contentDir, page.outputPath);
+      return { ...c, file: relative(process.cwd(), c.file).split(sep).join('/') };
+    },
+  };
   const acceptance = acceptanceFor(o.widths);
   // The ledger is parsed before any sidecar is touched: a malformed progress.json aborts with nothing written.
   const prior = existsSync(o.progress) ? readJson(o.progress) : { data: {}, indent: 2, eol: true };
@@ -619,52 +635,66 @@ export function collect(o) {
 }
 
 // ---- --unit: the delivery unit's close check -----------------------------------------------------
-// The published table of one width as gate-all writes it: summary.json plus every runs/*.json (--only, --sample).
-// → { rows: Map<slug, { row, at, file }> (the newest by _provenance.writtenAt), samples: [{ from, picked, at, file }] }.
-function mergeRow(rows, row, at, file) {
-  const prev = rows.get(row.slug);
-  const current = row.staleEds || (row.pct != null && !row.probeErrors?.length);
-  const freshAt = current ? at : 0;
-  const newer = !prev || at >= prev.at;
-  const hit = newer ? { row, at, file } : prev;
-  if (!prev || (current && freshAt >= prev.freshAt)) {
-    rows.set(row.slug, { ...hit, freshAt, staleEds: Boolean(row.staleEds) });
-  } else if (newer) {
-    rows.set(row.slug, { ...hit, freshAt: prev.freshAt, staleEds: prev.staleEds });
-  }
+// The latest attempt drives the unit. Only a new measurement on the same host clears stale CSS.
+function collectRow(rows, unresolved, hit) {
+  const { row } = hit;
+  const key = row.slug + '@' + (row.edsOrigin || '');
+  rows.set(row.slug, hit);
+  if (row.staleEds) unresolved.set(key, hit);
+  else if (row.pct != null && !row.probeErrors?.length) unresolved.delete(key);
 }
 
+/** Merge published results from the roster and targeted runs in time order. */
 export function publishedRuns(dir, width) {
-  const base = join(dir, `all-${width}`);
-  const files = [join(base, 'summary.json')];
-  try { files.push(...readdirSync(join(base, 'runs')).filter((f) => f.endsWith('.json')).sort().map((f) => join(base, 'runs', f))); } catch { /* no runs */ }
-  const rows = new Map(); const samples = [];
-  for (const file of files) {
-    let data; try { data = JSON.parse(readFileSync(file, 'utf8')); } catch { continue; }
-    const prov = (data && data._provenance) || {}; const at = Date.parse(prov.writtenAt || '') || 0;
-    for (const row of Array.isArray(data && data.rows) ? data.rows : []) {
-      if (!row || !row.slug) continue;
-      mergeRow(rows, row, at, file);
+  const base = join(dir, 'all-' + width);
+  const runDir = join(base, 'runs');
+  const files = existsSync(runDir) ? readdirSync(runDir).filter((f) => f.endsWith('.json')) : [];
+  const summary = join(base, 'summary.json');
+  const tables = files.map((name) => join(runDir, name));
+  if (existsSync(summary)) tables.unshift(summary);
+  const rows = new Map(); const unresolved = new Map(); const samples = [];
+  const records = tables.map((file) => {
+    const { data } = readJson(file);
+    const at = Date.parse(data._provenance?.writtenAt || '') || 0;
+    return { file, at, data };
+  });
+  for (const { file, at, data } of records.sort((a, b) => a.at - b.at)) {
+    for (const row of data.rows || []) {
+      if (!row?.slug) continue;
+      if (data._provenance?.eds) row.edsOrigin ??= data._provenance.eds;
+      collectRow(rows, unresolved, { row, at, file });
     }
-    const smp = prov.sample;
-    if (smp && Array.isArray(smp.from) && Array.isArray(smp.picked)) samples.push({ from: new Set(smp.from), picked: new Set(smp.picked.map((x) => (x && typeof x === 'object' ? x.slug : x))), at, file });
+    const sample = data._provenance?.sample;
+    if (Array.isArray(sample?.from) && Array.isArray(sample.picked)) {
+      const picked = new Set(sample.picked.map((x) => x?.slug || x));
+      samples.push({ from: new Set(sample.from), picked, at, file });
+    }
   }
-  return { rows, samples };
+  for (const hit of unresolved.values()) rows.set(hit.row.slug, hit);
+  return { rows, samples, present: tables.length > 0 };
 }
-/** A stale build stays open at its width until a new row replaces it. */
-export function staleGates(gates, pages) {
-  if (!existsSync(gates)) return [];
+/** Check the latest published measurements, including partial runs and later deployments. */
+export async function staleGates(gates, pages, state = 'stardust/state.json') {
   const widths = readdirSync(gates).filter((name) => /^all-[0-9]+$/.test(name));
+  if (!widths.length) return [];
   const slugs = new Set(pages.map((p) => p.slug));
+  const verify = await passVerifier({ tables: gates, state }, pages);
   const gaps = [];
   for (const name of widths) {
     const width = name.slice(4);
     const { rows } = publishedRuns(gates, width);
-    const stale = [...rows].filter(([slug, hit]) => slugs.has(slug) && hit.staleEds);
-    if (stale.length) {
-      const list = stale.map(([slug]) => slug).slice(0, 20).join(', ');
-      gaps.push(`stale_eds:${stale.length}: ${width}px: ${list}. Use --recapture-eds`);
+    const stale = []; const failed = [];
+    for (const [slug, { row }] of rows) {
+      if (!slugs.has(slug)) continue;
+      if (row.staleEds) stale.push(slug);
+      else if (row.edsOrigin && row.pct != null) {
+        if (!row.pass && !row.passWithOverride) failed.push(slug);
+        else if (verify(slug, width, row)) stale.push(slug);
+      }
     }
+    const list = (items) => items.length + ': ' + width + 'px: ' + items.slice(0, 20).join(', ');
+    if (stale.length) gaps.push('stale_eds:' + list(stale) + '. Use --recapture-eds');
+    if (failed.length) gaps.push('gate_failed:' + list(failed));
   }
   return gaps;
 }
@@ -688,14 +718,18 @@ export function unitCheck(slugs, { tables = DEFAULTS.tables, widths = DEFAULTS.w
       // sampled out only by a sample run NEWER than the page's newest row: a later error row is not hidden by an older pick
       const sampledOut = samples.some((x) => x.from.has(slug) && !x.picked.has(slug) && (!hit || x.at > hit.at));
       let cell;
-      const stale = measured && row.pass && verify ? verify(slug, w) : null; // a pass by override has no record to check
-      if (hit?.staleEds || row?.staleEds) {
+      const passed = row?.pass || row?.passWithOverride;
+      const stale = measured && (row.pass || (passed && row.edsOrigin)) && verify?.(slug, w, row);
+      if (row?.staleEds) {
         cell = { state: 'stale', pct: null, why: row.error || 'STALE EDS: use --recapture-eds' };
       } else if (stale) {
         cell = { state: 'stale', pct: row.pct, why: 'the pass in ' + hit.file
           + ' no longer holds: ' + stale };
       }
-      else if (measured) cell = { state: row.pass || row.passWithOverride ? 'pass' : 'fail', pct: row.pct, why: (row.reasons || []).join('; ') || null, file: hit.file };
+      else if (measured) cell = {
+        state: passed ? 'pass' : 'fail', pct: row.pct,
+        why: (row.reasons || []).join('; ') || null, file: hit.file,
+      };
       else if (sampledOut) cell = { state: 'sweep', pct: null, why: 'sampled out — pending the all-pages run' };
       else if (row) cell = { state: 'error', pct: row.pct ?? null, why: `row without a measurement (${row.error || (probeErrors.length ? `probe-error: ${probeErrors.map((e) => (e && e.probe) || e).join(', ')}` : 'no percentage')}) in ${hit.file}` };
       else cell = { state: 'none', pct: null, why: `no row in ${join(tables, `all-${w}`)} (summary.json or runs/)` };
@@ -709,19 +743,32 @@ export function unitCheck(slugs, { tables = DEFAULTS.tables, widths = DEFAULTS.w
   }
   return { pages, ungated, pending, failing, substituted };
 }
-// The unit check's view of gate-all's § REUSE (passInputs): a pass row stands while its page's recorded pass matches the
-// page's local build inputs now. gate-all.mjs is imported here only, so the sidecar run never loads it.
-async function passVerifier(o) {
+// Read the build once per page. Each width still needs its own capture.
+async function passVerifier(o, pages) {
   const { inputsPage, localInputs, passInputs } = await import('./gate-all.mjs');
-  const quiet = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
-  const state = quiet(o.state); const coverage = quiet(o.coverage);
-  const inputsOf = localInputs({ contentDir: o.content, stage: 'published', coverage });
+  const optional = (file) => file && existsSync(file) ? readJson(file).data : null;
+  const state = optional(o.state);
+  const coverage = pages || optional(o.coverage);
+  const bySlug = (rows) => new Map((rows || []).filter((p) => p?.slug).map((p) => [p.slug, p]));
+  const stateBySlug = bySlug(state?.pages);
+  const ledger = bySlug(Array.isArray(coverage) ? coverage : coverage?.pages);
   const seen = new Map();
-  return (slug, w) => {
-    if (!seen.has(slug)) seen.set(slug, inputsOf(inputsPage(slug, { state, coverage })));
-    const r = passInputs(join(o.tables, `all-${w}`, slug), seen.get(slug));
+  let inputsOf;
+  return (slug, width, row) => {
+    inputsOf ??= localInputs({ contentDir: o.content, coverage });
+    if (!seen.has(slug)) {
+      const page = inputsPage(slug, {
+        state: { pages: [stateBySlug.get(slug)] }, coverage: [ledger.get(slug)],
+      });
+      seen.set(slug, inputsOf(page));
+    }
+    const dir = join(o.tables, 'all-' + width, slug);
+    const r = passInputs(dir, seen.get(slug), {
+      origin: row.edsOrigin, width, override: !row.pass && row.passWithOverride,
+    });
     if (r.miss) return r.miss;
-    return r.changed.length ? `${r.changed.join(', ')} since the pass${r.at ? ` of ${r.at}` : ''}` : null;
+    const at = r.at ? ' of ' + r.at : '';
+    return r.changed.length ? r.changed.join(', ') + ' since the pass' + at : null;
   };
 }
 async function unitCli(o) {
@@ -738,7 +785,8 @@ async function unitCli(o) {
       : '';
     const failing = r.failing.length
       ? ' (' + r.failing.length + ' failing: ' + r.failing.slice(0, 8).join(', ')
-        + (r.failing.length > 8 ? ', …' : '') + ' — fix within the round cap or record the decision)'
+        + (r.failing.length > 8 ? ', …' : '')
+        + ' — fix within the round cap or record the decision)'
       : '';
     const replaced = new Set(r.substituted.map((x) => x.slug)).size;
     console.log('gate-evidence --unit: ' + r.pages.length + ' page(s) — ' + gated
@@ -751,11 +799,11 @@ async function unitCli(o) {
 }
 
 // ---- cli ---------------------------------------------------------------------------------------
-function cli(argv) {
+async function cli(argv) {
   if (argv.includes('--help') || argv.includes('-h')) { console.log(help()); return 0; }
   const o = parseArgs(argv);
   if (o.unit) return unitCli(o);
-  const r = collect(o);
+  const r = collect(o, await passVerifier(o));
   for (const n of r.notes) console.error(`gate-evidence: ${n}`);
   if (!r.rows.length) { console.log(`gate-evidence: no _meta.json sidecars${o.slugs.length ? ` for --slug ${o.slugs.join(', ')}` : ''} under ${o.migrated} — nothing to collect`); return 0; }
   const short = r.rows.filter((row) => row.missing.length);
@@ -775,6 +823,5 @@ function cli(argv) {
 function safeRealpath(p) { try { return realpathSync(p); } catch { return p; } }
 if (process.argv[1] && SELF === safeRealpath(process.argv[1])) {
   const fail = (e) => { console.error(e instanceof UsageError ? e.message : `gate-evidence: ${e.stack || e.message}`); process.exitCode = 1; };
-  try { const code = cli(process.argv.slice(2)); if (code instanceof Promise) code.then((c) => { process.exitCode = c; }, fail); else process.exitCode = code; } // --unit answers a promise
-  catch (e) { fail(e); }
+  cli(process.argv.slice(2)).then((code) => { process.exitCode = code; }, fail);
 }

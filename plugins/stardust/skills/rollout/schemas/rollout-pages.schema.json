@@ -76,11 +76,10 @@
               "properties": {
                 "pass": { "type": ["boolean", "null"] },
                 "width": { "type": "string" },
-                "staleWidths": {
-                  "type": "array",
-                  "description": "Widths that still need a fresh EDS measurement.",
-                  "items": { "type": "string" },
-                  "uniqueItems": true
+                "staleEds": {
+                  "type": "object",
+                  "description": "Last stale check in epoch milliseconds for each width and host.",
+                  "additionalProperties": { "type": "integer" }
                 }
               }
             },
