@@ -40,6 +40,29 @@ test('help works through a symlink and touches no project files', (t) => {
   assert.deepEqual(readdirSync(root), ['check.mjs']);
 });
 
+test('a shot must match its capture record, and different source images never tie', (t) => {
+  const root = project(t);
+  const run = () => spawnSync(process.execPath, [tool.pathname, '--capture', root],
+    { cwd: root, encoding: 'utf8' });
+  const live = join(root, 'live.png');
+  const build = join(root, 'build.png');
+  writeFileSync(live, 'source');
+  writeFileSync(build, 'shot');
+  const imageHash = createHash('sha256').update('shot').digest('hex');
+  writeFileSync(join(root, 'build.capture.json'), JSON.stringify({ imageHash }));
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout.trim(), /^[0-9a-f]{64}$/);
+  writeFileSync(live, 'another source');
+  const next = run();
+  assert.equal(next.status, 0, next.stderr);
+  assert.notEqual(first.stdout, next.stdout);
+  writeFileSync(build, 'old');
+  const changed = run();
+  assert.equal(changed.status, 9);
+  assert.match(changed.stderr, /STALE EDS/);
+});
+
 test('an old 200 and a 404 do not end the wait. Share one check per CSS URL', async (t) => {
   const root = project(t);
   const { checkEdge } = await import(tool);

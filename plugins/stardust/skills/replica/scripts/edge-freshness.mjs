@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const HELP = `Usage: node edge-freshness.mjs <build-url>
+       node edge-freshness.mjs --capture <gate-dir>    Verify build.png and hash the pair.
 Check the block CSS for this delivered page on its AEM preview or live host.
 Print the expected SHA-256 hashes by path, or null for a non-EDS URL.
 GATE_EDGE_TIMEOUT bounds the wait in seconds (default 180). Exit 9: no verdict.`;
@@ -115,13 +116,27 @@ export function watchCss(page, url, expected) {
   };
 }
 
+/** Verify the recorded build image before comparing this pair or reusing a result. */
+export function capturePair(dir, imageHash, build = 'eds', source = 'origin') {
+  const current = sha256(readFileSync(join(dir, build + '.png')));
+  if (current !== imageHash) throw new Error('build PNG differs from the checked capture');
+  const origin = sha256(readFileSync(join(dir, source + '.png')));
+  return sha256(origin + current);
+}
+
+function main(args) {
+  if (args.includes('--help') || args.includes('-h')) { console.log(HELP); return; }
+  if (args.length === 2 && args[0] === '--capture') {
+    const record = JSON.parse(readFileSync(join(args[1], 'build.capture.json'), 'utf8'));
+    console.log(capturePair(args[1], record.imageHash, 'build', 'live'));
+    return;
+  }
+  if (args.length !== 1) { console.error(HELP); process.exitCode = 125; return; }
+  return checkEdge(args[0]).then((css) => console.log(JSON.stringify(css)));
+}
+
 if (process.argv[1] && existsSync(process.argv[1])
     && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2);
-  if (args.includes('--help') || args.includes('-h')) console.log(HELP);
-  else if (args.length !== 1) { console.error(HELP); process.exitCode = 125; }
-  else {
-    try { console.log(JSON.stringify(await checkEdge(args[0]))); }
-    catch (error) { console.error(`STALE EDS: ${error.message}`); process.exitCode = 9; }
-  }
+  try { await main(process.argv.slice(2)); }
+  catch (error) { console.error('STALE EDS: ' + error.message); process.exitCode = 9; }
 }

@@ -251,7 +251,8 @@
 #   `rounds.mjs check` reads <evidence dir>/rounds.json for this stage (§ Stage); at the cap, or after a recorded
 #   decision closed the triple, the round ends with rounds.mjs's one line on stderr (it names
 #   the `rounds.mjs decide` command) and exit 6 — no curl, no capture. A round that ends with
-#   a verdict (exit 0 or 2) is recorded by `rounds.mjs record`; 1, 3, 4, 5, 8, 124 and 125 never are.
+#   a verdict (exit 0 or 2) is recorded by rounds.mjs. No other exit counts.
+#   A repeat with verified CSS, identical images and the same checks is free.
 #   A round that failed the overflow assert is recorded with --overflow: its re-run is not refused.
 #   STARDUST_ROUND_CAP=0 turns the refusal off (rounds are still recorded) — for a project
 #   mid-run when this check arrives. The guard fails closed: without rounds.mjs beside this
@@ -780,6 +781,13 @@ capture_build() {
 retry_once "build capture" capture_build
 rc=$?
 [ $rc -ne 0 ] && capture_failed build "$rc"
+CAPTURE_PAIR=""
+if [ -n "${EDGE_CSS:-}" ] && [ "$EDGE_CSS" != null ]; then
+  CAPTURE_PAIR=$(node "$HERE/edge-freshness.mjs" --capture "$DIR") || {
+    echo 'gate.sh: cannot verify the EDS capture. No verdict or counted round.' >&2
+    exit 9
+  }
+fi
 # Timer hold (header --hold-timers): both sides were captured under the same hold, or nothing is compared — a held
 # origin against an unheld build (or the reverse) is two instruments. The origin's record is the frozen baseline's
 # on a frozen round, the live capture's otherwise.
@@ -872,6 +880,9 @@ case "$PIXEL_RC" in 0|2) ROUND_VERDICT=1 ;; esac
 # Written for every round that reached a pixel verdict (0 or 2); a --full round writes it again with its probes.
 write_verdict() { # $@: probe triples (name rc evidence-file; an empty file = the probe did not run)
   [ "$ROUND_VERDICT" = 1 ] || return 0
+  G_PAIR="$CAPTURE_PAIR" G_BUILD="$BUILD_URL" G_SOURCE="$LIVE_URL" G_OVER="${OVER:-0}" \
+  G_CLIP="${CLIPPED:-}" G_CONTENT="${PRESENCE:-}" G_UNITS="${UNITS:-}" G_CHROME="${CHROME:-}" \
+  G_OVERFLOW="${ROUND_OVERFLOW:-}" \
   G_LIVE_SIDE="${LIVE_SIDE:-}" G_SNAP="$SNAP" G_PENDING="${VERDICT_PENDING:-}" G_PIXEL_RC="$PIXEL_RC" G_DIFF="$DIR/diff-$LBL.png" G_PXJ="$PXJ" G_BASE="$DIR/baseline.json" G_ORIGIN="$ORIGIN" G_STAGE="$REGIME" G_STRUCTURAL="${STRUCTURAL:-0}" G_LOST="${LOST:-0}" G_SUB="$REF_SUB" \
   node -e 'const [out, round, width, ...a] = process.argv.slice(1); const fs = require("fs"); const e = process.env; const n = (k) => Number(e[k] || 0);
     const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
@@ -882,7 +893,22 @@ write_verdict() { # $@: probe triples (name rc evidence-file; an empty file = th
     const reference = { ...(b ? { origin: "frozen", capturedAt: b.capturedAt ?? null, primed: b.primed === true, stable: b.stable !== false, maskArg: b.maskArg || "" } : { origin: "live" }), ...(e.G_SUB ? { substitution: e.G_SUB } : {}) };
     const st = b && b.snapshot ? b.snapshot : null;
     const liveSide = e.G_LIVE_SIDE === "snapshot" ? { source: "snapshot", file: e.G_SNAP, capturedAt: st ? st.capturedAt : null, contentHash: st ? st.contentHash : null } : e.G_LIVE_SIDE === "live" ? { source: "live" } : undefined;
-    fs.writeFileSync(out, JSON.stringify({ round, width: Number(width), stage: e.G_STAGE, pixel, reference, probes, ...(liveSide ? { liveSide } : {}), ...(e.G_PENDING ? { pending: "probes" } : {}), structural: n("G_STRUCTURAL"), nothingLost: n("G_LOST"), at: new Date().toISOString() }, null, 2) + "\n");' \
+    const result = {
+      round, width: Number(width), stage: e.G_STAGE, pixel, reference, probes,
+      ...(liveSide ? { liveSide } : {}), ...(e.G_PENDING ? { pending: "probes" } : {}),
+      structural: n("G_STRUCTURAL"), nothingLost: n("G_LOST"), at: new Date().toISOString(),
+    };
+    if (e.G_OVERFLOW) result.overflow = true;
+    if (e.G_PAIR && !e.G_PENDING && pixel.pct != null) {
+      const checks = Object.entries(probes).map(([name, p]) => [name, p.rc]);
+      const values = [e.G_PAIR, e.G_BUILD, e.G_SOURCE, width, pixel.rc, pixel.pct,
+        j.differingPixels, j.aligned?.differingPixels, pixel.alignedPct, pixel.steps, j.masks,
+        result.structural, result.nothingLost, checks, n("G_OVER"), e.G_CLIP, e.G_CONTENT,
+        e.G_CHROME, e.G_UNITS];
+      result.measurement = require("node:crypto").createHash("sha256")
+        .update(JSON.stringify(values)).digest("hex");
+    }
+    fs.writeFileSync(out, JSON.stringify(result, null, 2) + "\n");' \
     "$DIR/verdict-$LBL.json" "$LBL" "$W" "$@" 2>/dev/null || true
 }
 # Under --full the probes have not run yet: the record says so (pending), and nothing reads it as a verdict —

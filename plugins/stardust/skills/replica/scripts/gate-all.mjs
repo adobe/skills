@@ -190,7 +190,8 @@ import { freemem } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
-import { blockNames, checkEdge, deliveredFile, isEdge } from './edge-freshness.mjs';
+import { blockNames, capturePair, checkEdge, deliveredFile, isEdge, sha256 }
+  from './edge-freshness.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
 
@@ -387,6 +388,7 @@ without --skip-existing, shoots it again. Pages go through in batches of ${BATCH
 EDS freshness: the gate checks the block CSS on the selected build host before capture or reuse.
   GATE_EDGE_TIMEOUT bounds the wait in seconds (default and maximum 180). The build screenshot
   must load that CSS too. STALE EDS means no verdict or counted round. Retry with --recapture-eds.
+  If the images and checks match the last verified result, unchanged keeps that verdict for free.
 Reuse (--skip-existing): a page's pass is recorded the moment its verdict is known (pixel.json capturesDropped: the
   probe results and a key), so a killed job keeps every page that finished and the re-run gates only the others —
   a page that failed, or had a capture or probe in flight, is gated again (finished captures reused). The key: build
@@ -1625,18 +1627,22 @@ async function main() {
   async function compare(p) {
     const d = dir(p);
     const originMeta = (results[p.slug] || {}).origin || {};
-    const buildError = results[p.slug]?.eds?.error;
-    if (buildError?.startsWith('STALE EDS:')) {
-      writeFileSync(join(d, 'pixel.json'), JSON.stringify({ error: buildError }));
-      rec(p, 'pixel', { error: buildError });
-      return;
-    }
+    const eds = results[p.slug]?.eds;
+    const stale = (error) => {
+      writeFileSync(join(d, 'pixel.json'), JSON.stringify({ error }));
+      rec(p, 'pixel', { error });
+    };
+    if (eds?.error?.startsWith('STALE EDS:')) return stale(eds.error);
     if (!existsSync(join(d, 'origin.png')) || !existsSync(join(d, 'eds.png'))) {
       // pruned, then measured under other masks or another eds URL: an error row now, the recorded measurement kept on disk
       const pruned = opts.compareOnly && (readJsonSafe(join(d, 'pixel.json')) || {}).capturesPruned;
       const px = { error: asStated(originMeta.error || '') ? originMeta.error : pruned ? 'missing capture — pruned (--prune-captures) and the masks or eds URL changed since; re-capture (run without --compare-only)' : 'missing capture' };
       if (!pruned) { mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'pixel.json'), JSON.stringify(px, null, 2)); }
       rec(p, 'pixel', px); return;
+    }
+    if (eds?.imageHash && opts.stage === 'published' && isEdge(edsUrl(p))) {
+      try { rec(p, 'pair', capturePair(d, eds.imageHash)); }
+      catch (error) { return stale('STALE EDS: ' + error.message + '. Use --recapture-eds'); }
     }
     // the two sides stitched under different timer holds are two instruments: an error row, nothing compared
     const hm = holdMismatch(readJsonSafe(captureRecordOf(join(d, 'origin.png'))), readJsonSafe(captureRecordOf(join(d, 'eds.png'))));
@@ -1667,6 +1673,7 @@ async function main() {
       },
     }, VERDICT_OPTS);
     const ref = (r.origin && r.origin.reference) || null;
+    if (r.repeat) v.notes.push(r.repeat);
     return {
       ...(stale ? { staleEds: true } : {}),
       slug: p.slug, path: p.deployedPath || new URL(p.liveUrl).pathname,
@@ -1775,22 +1782,35 @@ async function main() {
     if (!plan.fits) process.exit(4);
   }
   let dropped = 0; let pruned = 0;
-  const measured = [];
-  const stamp = new Date().toISOString(); // one round label for the job, whenever each page's round is written
-  // A page's verdict is known: a pass is on disk NOW — its round, then its record (key + probe results) and its PNGs
-  // gone — so a job killed later keeps it. A failing page keeps its captures and its records, as it has them already;
-  // with --prune-captures a measured one loses its PNGs here too (capturesPruned: a measurement, never a pass to reuse).
+  const overCap = [];
+  const stamp = new Date().toISOString();
   const settle = async (p) => {
+    const r = results[p.slug];
     const row = rowOf(p);
-    if (!row.pass) { if (opts.prune && row.pct != null) pruned += dropPassedCaptures(dir(p), measuredWith(p), 'capturesPruned'); return; }
-    if (!opts.wide) await recordRounds([row], opts, { now: () => stamp });
-    const r = results[p.slug] || {}; const key = keyOf(p, r.origin);
+    if (!opts.wide && !isErrorRow(row)) {
+      const measurement = r.pair && sha256(JSON.stringify([
+        r.pair, edsUrl(p), p.url, opts.width, r.pixel, row,
+      ]));
+      const repeated = () => {
+        const note = 'unchanged ' + (row.pass ? 'PASS' : 'FAIL') + ', no charge';
+        rec(p, 'repeat', note);
+        log('gate-all: ' + p.slug + ' ' + note);
+      };
+      const proof = { now: () => stamp, measurement, repeated };
+      overCap.push(...await recordRounds([row], opts, proof));
+    }
+    if (!row.pass) {
+      if (opts.prune && row.pct != null) {
+        pruned += dropPassedCaptures(dir(p), measuredWith(p), 'capturesPruned');
+      }
+      return;
+    }
+    const key = keyOf(p, r.origin);
     dropped += dropPassedCaptures(dir(p), { ...measuredWith(p), key, probes: Object.fromEntries(['content', 'clip', 'units'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]])) });
   };
   for (let i = 0; i < pages.length; i += BATCH) {
     const batch = pages.slice(i, i + BATCH);
     const shoot = batch.filter((p) => toGate.includes(p));
-    if (!opts.compareOnly) measured.push(...shoot);
     if (!opts.compareOnly) for (const p of shoot) forgetDroppedPass(dir(p)); // nothing is re-captured under --compare-only
     if (!opts.compareOnly) {
       // the probes read no capture: they start with the batch's captures, under their own limit and the browser budget; a page is
@@ -1822,7 +1842,6 @@ async function main() {
   if (pruned) log(`pruned ${pruned} PNG(s) of measured failing pages — their records stay (--prune-captures); re-gate a fixed page with --only, or crop its band after a re-capture`);
   const rows = pages.map(rowOf);
   const n = (f) => rows.filter(f).length;
-  const overCap = opts.wide ? [] : await recordRounds(measured.map((p) => rowOf(p)).filter((r) => !r.pass), opts, { now: () => stamp }); // a report records no round; a pass has its round already (settle)
   if (overCap.length) log(`round cap (source-fidelity-gate.md § Iteration discipline) reached or passed on ${overCap.length} page(s): ${overCap.slice(0, 8).join(', ')}${overCap.length > 8 ? ', …' : ''} — fix per § What a failing row means, or record the decision: rounds.mjs decide ${join(dirname(opts.out), `<slug>-${opts.width}`)} --stage all-pages --decision accept-residual|re-prototype --reason "<why>" (a closed page is not listed again)`);
   const totals = { pages: rows.length, pass: n((r) => r.pass), pixelOnlyPass: n((r) => r.pixelOnlyPass), overridePass: n((r) => !r.pass && r.passWithOverride), fail: n((r) => !r.pass && !isErrorRow(r)), error: n(isErrorRow), probeErrors: n((r) => r.probeErrors.length > 0),
     failPixel: n((r) => r.pct != null && !r.pixelPass), failHeight: n((r) => r.pct != null && !r.heightPass), failClip: n((r) => r.clipPass === false), failContent: n((r) => r.contentPass === false), failUnits: n((r) => r.unitPass === false), unitsNotDeclared: n((r) => r.unitsDeclared === 0), unitsRecordedNotDeclared: n((r) => r.unitsDeclared === 0 && r.unitsRecorded > 0), fontsNotLoaded: n((r) => r.fontsNotLoaded.some(fontFails)), fontsDeadOnSource: n((r) => r.fontsNotLoaded.some((f) => !fontFails(f))), fontChecksSkipped: n((r) => r.fontChecksSkipped && r.fontChecksSkipped.length > 0), contentNA: n((r) => r.contentNA), asymmetricOrigins: n((r) => r.originAsymmetric), degradedTier: n((r) => r.browser && r.browser !== 'chrome'),
@@ -1850,7 +1869,9 @@ async function main() {
  * roster run must not stop on one page's budget. → the slugs at or over the cap with no closing decision
  * (`rounds.mjs decide … --stage all-pages`). Never throws.
  */
-export async function recordRounds(rows, opts, { rounds = null, now = () => new Date().toISOString() } = {}) {
+export async function recordRounds(rows, opts, {
+  rounds = null, now = () => new Date().toISOString(), measurement, repeated,
+} = {}) {
   if (opts.stage !== 'published' || !rows.length) return [];
   const over = [];
   try {
@@ -1860,7 +1881,9 @@ export async function recordRounds(rows, opts, { rounds = null, now = () => new 
       if (!r || isErrorRow(r)) continue;
       const d = join(root, `${r.slug}-${opts.width}`); mkdirSync(d, { recursive: true });
       const { ledger } = R.load(d);
-      R.record(ledger, R.ROSTER_STAGE, label, r.pass ? 'pass' : 'fail');
+      const round = R.record(ledger, R.ROSTER_STAGE, label, r.pass ? 'pass' : 'fail',
+        { measurement });
+      if (round.unchanged) repeated?.();
       R.save(d, ledger);
       const t = R.tally(ledger, R.ROSTER_STAGE);
       if (!r.pass && !t.closed && t.counted >= t.allowance) over.push(r.slug);

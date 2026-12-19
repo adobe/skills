@@ -665,6 +665,62 @@ check('stale CSS blocks even a saved pass on the effective EDS host, never an ov
   } finally { done(); }
 });
 
+check('only identical verified EDS failures save a roster round', () => {
+  const { root, out, gateAll, rows, shots, done } = sandbox(['a'], { probes: true });
+  try {
+    const env = { ...edgeFixture(root), ...REF, STUB_PX: JSON.stringify({ a: { pct: 12.18 } }) };
+    const args = ['--skip-existing', '--recapture-eds'];
+    const run = (extra = {}, flags = []) => gateAll([
+      ...args, '--eds-host', extra.STUB_EDGE || env.STUB_EDGE, ...flags,
+    ], { ...env, ...extra });
+    const rounds = (width = 1440) => {
+      const file = join(dirname(out), 'a-' + width, 'rounds.json');
+      return JSON.parse(readFileSync(file, 'utf8')).stages['all-pages'].rounds.map((x) => x.kind);
+    };
+    assert.equal(run().status, 2);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { color: blue; }');
+    const again = run();
+    assert.equal(again.status, 2);
+    assert.deepEqual(shots(), [env.STUB_EDGE + '/a']);
+    assert.deepEqual(rounds(), ['first', 'unchanged']);
+    assert.equal(rows().a.pass, false);
+    assert.match(again.stdout, /unchanged.*FAIL/);
+    const different = { STUB_IMAGE: 'different pixels, same percentage' };
+    assert.equal(run(different).status, 2);
+    assert.equal(rounds().at(-1), 'fix');
+    const probe = { ...different, STUB_BY_SLUG: '{"a":{"content-presence":{"missing":1}}}' };
+    assert.equal(run(probe).status, 2);
+    assert.equal(rows().a.content.missing, 1);
+    assert.equal(rounds().at(-1), 'fix', 'the content check changed');
+    const preview = { ...probe, STUB_EDGE: env.STUB_EDGE.replace('.live', '.page') };
+    assert.equal(run(preview).status, 2);
+    assert.equal(rounds().at(-1), 'fix', 'another host');
+    assert.equal(run(preview, ['--width', '360']).status, 2);
+    assert.deepEqual(rounds(360), ['first']);
+    const pass = { STUB_PX: '{"a":{"pct":1}}' };
+    assert.equal(run(pass).status, 0);
+    const confirm = run(pass);
+    assert.equal(confirm.status, 0);
+    assert.match(confirm.stdout, /unchanged.*PASS/);
+    assert.deepEqual(rounds().slice(-2), ['fix', 'confirm']);
+  } finally { done(); }
+});
+
+check('a replaced PNG cannot become a verified repeat or a pass', () => {
+  const { root, out, gateAll, rows, done } = sandbox(['bad']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--skip-existing', '--eds-host', env.STUB_EDGE];
+    assert.equal(gateAll(args, env).status, 2);
+    writeFileSync(join(out, 'bad/eds.png'), 'old image');
+    const changed = gateAll(args, { ...env, STUB_PX: '{"bad":{"pct":1}}' });
+    assert.equal(changed.status, 2);
+    assert.deepEqual([rows().bad.pct, rows().bad.staleEds], [null, true]);
+    const ledger = join(dirname(out), 'bad-1440/rounds.json');
+    assert.equal(JSON.parse(readFileSync(ledger)).stages['all-pages'].rounds.length, 1);
+  } finally { done(); }
+});
+
 check('a CSS edit invalidates failed EDS shots and passes, not other pages or the source', () => {
   const { root, gateAll, rows, spawned, shots, done } = sandbox(['a', 'b'], { probes: true });
   try {

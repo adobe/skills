@@ -89,13 +89,22 @@ stub(replica, 'stitch-shot.mjs', `
   if (once && !existsSync(once)) { writeFileSync(once, '1'); console.error('stitch-shot error: Target page, context or browser has been closed'); process.exit(1); }
   const rc = Number(process.env['STUB_STITCH_RC_' + side] || 0);
   if (rc) { console.error('stitch-shot error: stub exit ' + rc); if (rc === 8) console.error('stitch-shot: SOURCE CHANGED: ' + url + ' now HTTP 404'); process.exit(rc); }
-  writeFileSync(out, 'png');
+  const bytes = process.env.STUB_IMAGE || 'png';
+  const { createHash } = await import('node:crypto');
+  const imageHash = process.argv.includes('--expect-css') && !process.env.STUB_NO_HASH
+    ? createHash('sha256').update(bytes).digest('hex') : undefined;
+  writeFileSync(out, bytes);
   const json = out.replace(/\\.png$/i, '') + '.capture.json';
   const fonts = process.env['STUB_FONTS_NULL_' + side] ? { fontsFailed: null, fontCheck: 'failed: Execution context was destroyed' }
     : { fontsFailed: (process.env['STUB_FONTS_' + side] || '').split(',').filter(Boolean) };
   const hold = process.argv.includes('--hold-min') && !process.env['STUB_NO_HOLD_' + side] ? Number(process.argv[process.argv.indexOf('--hold-min') + 1]) : null; // the timer hold, as stitch-shot records it
   if (json && process.env['STUB_BAD_JSON_' + side]) writeFileSync(json, '{ "url": ');
-  else if (json && !process.env['STUB_NO_JSON_' + side]) writeFileSync(json, JSON.stringify({ url, out, width: 1440, vh: 900, settle: process.argv.includes('--settle'), ...fonts, fixedLayers: { capture: 'once', count: 0, late: 0 }, ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}), height: 2000 }, null, 2) + '\\n');
+  else if (json && !process.env['STUB_NO_JSON_' + side]) writeFileSync(json, JSON.stringify({
+    imageHash, url, out, width: 1440, vh: 900, settle: process.argv.includes('--settle'), ...fonts,
+    fixedLayers: { capture: 'once', count: 0, late: 0 },
+    ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}),
+    height: 2000,
+  }, null, 2) + '\\n');
   console.log('stitched ' + out);`);
 stub(replica, 'measure.mjs', `
   import { appendFileSync } from 'node:fs';
@@ -776,6 +785,30 @@ const stageRounds = (slug, stage) => { try { return JSON.parse(readFileSync(join
   check('only the build sees the checked preview CSS', r.status === 0
     && /^BUILD .*--expect-css .*cards[.]css/m.test(lines(log).join('\n'))
     && !/^LIVE .*--expect-css/m.test(lines(log).join('\n')), r.stderr);
+  const run = (label, extra = {}) => gate([...args, label, '--marker', 'identity', '--full'], {
+    ...env, STUB_CSS: '.cards { color: red; }', STUB_PIXEL_JSON: '{"pct":12.18}', ...extra,
+  });
+  r = await run('repeat1');
+  check('a fresh failure after a pass costs a round', r.status === 2, r.stderr);
+  r = await run('repeat2');
+  check('a repeat with verified CSS and the same image remains FAIL and is free',
+    r.status === 2 && /unchanged/.test(r.stdout)
+      && stageRounds('news', 'published').at(-1)?.kind === 'unchanged', r.stdout);
+  r = await run('changed', { STUB_HIDDEN: '2' });
+  check('a changed probe still counts at the same percentage',
+    r.status === 2 && stageRounds('news', 'published').at(-1)?.kind === 'fix', r.stdout);
+  r = await run('capped');
+  check('the fourth counted round is still refused at the cap', r.status === 6, r.stdout);
+  const g = join(root, gdir('news'));
+  unlinkSync(join(g, 'rounds.json'));
+  const rebuilt = await run('reconstruct');
+  check('reconstruction retains the free repeat and the three counted rounds',
+    rebuilt.status === 6 && stageRounds('news', 'published').map((x) => x.kind).join()
+      === 'first,fix,unchanged,fix', rebuilt.stdout + rebuilt.stderr);
+  const noProof = await run('missing', { STUB_NO_HASH: 'yes', STARDUST_ROUND_CAP: '0' });
+  check('the build must report proof before comparison', noProof.status === 9
+    && !verdictJson('news', 'missing') && stageRounds('news', 'published').length === 4,
+    noProof.stdout + noProof.stderr);
 }
 const lbRound = (label, url, env = {}, extra = []) => gate(['lb', 'https://live.example/lb', url, '1440', label, '--marker', 'home-proposed', ...extra], { GATE_REGIME: '', STARDUST_ROUND_CAP: '', STUB_PIXEL_ARGS: pixelArgsFile, ...env }); // the cap is on here: rounds.mjs is in the sandbox
 const FAIL = { STUB_PIXEL_RC: '2' };
