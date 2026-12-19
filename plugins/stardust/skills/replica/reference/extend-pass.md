@@ -244,10 +244,11 @@ The units:
   `deploy-batch.mjs --force --ledger
   stardust/deploy/ledger-x<N>-final.json`, once: it sends every document of the guard again. A later cluster's
   localizer can change a pass page after its PUT, and a plain re-run skips a page its ledger reads live. Then the
-  final units exactly as `handoff-contract.md` § 3, row C (C-final), names them, each name suffixed:
-  `gate-all-1440-x<N>`, `gate-all-360-x<N>`, `gate-all-wide-x<N>`, then `update-coverage.mjs --gate` per width. Over
-  every delivered page with `--skip-existing`, the new pages are gated, and an earlier page too when an input of its
-  reuse key changed (#793); the others' verdicts are reused, and each summary stays complete.
+  final units from `handoff-contract.md` § 3, row C (C-final), with the pass suffix:
+  `gate-all-1440-x<N>`, `gate-all-360-x<N>`, `gate-all-wide-x<N>`, then `update-coverage.mjs --gate`
+  per width. First run `--only <affected slugs> --skip-existing --recapture-eds` for the repeat PUT
+  and any shared fixes (#163). Then run `--skip-existing` on the whole roster for a complete
+  summary at each width (#793).
 - **D, D2:** the served sitemap count grows by the pass's pages (`D-site end` names it); every parity row replays.
 - **E2:** `localize-links.mjs --source-host <host> --json` names in `held` each document it left alone though a
   link in it can now be localized. Write to `$X/relink-pending.txt` the entries that `$X/opening.paths` lists: the

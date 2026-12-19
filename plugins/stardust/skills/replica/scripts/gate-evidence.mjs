@@ -732,7 +732,20 @@ async function unitCli(o) {
     for (const g of r.ungated) console.log(`${g.slug}: NOT gated at ${g.width} — ${g.why}`);
     for (const x of r.substituted) console.log(`${x.slug}: gated at ${x.width} against a substituted reference${substitutedNote(x.substitution)}`);
     const gated = r.pages.length - new Set(r.ungated.map((g) => g.slug)).size;
-    console.log(`gate-evidence --unit: ${r.pages.length} page(s) — ${gated} with a row or sampled out at every width${r.failing.length ? ` (${r.failing.length} failing: ${r.failing.slice(0, 8).join(', ')}${r.failing.length > 8 ? ', …' : ''} — fix within the round cap or record the decision)` : ''}, ${r.pending.length} pending the all-pages run, ${r.substituted.length ? `${new Set(r.substituted.map((x) => x.slug)).size} against a substituted reference, ` : ''}${new Set(r.ungated.map((g) => g.slug)).size} NOT gated${r.ungated.length ? ' — the unit is not done: gate them (gate-all.mjs --only <slugs> --eds-host <host>, both widths; --skip-existing gates again only what is not a standing pass), or run the unit with --sample' : ''}`);
+    const next = r.ungated.length
+      ? ' — the unit is not done: gate-all.mjs --only <slugs> --eds-host <host> --recapture-eds'
+        + ' at each width. Use --skip-existing alone only to resume the same deploy.'
+      : '';
+    const failing = r.failing.length
+      ? ' (' + r.failing.length + ' failing: ' + r.failing.slice(0, 8).join(', ')
+        + (r.failing.length > 8 ? ', …' : '') + ' — fix within the round cap or record the decision)'
+      : '';
+    const replaced = new Set(r.substituted.map((x) => x.slug)).size;
+    console.log('gate-evidence --unit: ' + r.pages.length + ' page(s) — ' + gated
+      + ' with a row or sampled out at every width' + failing + ', ' + r.pending.length
+      + ' pending the all-pages run, '
+      + (replaced ? replaced + ' against a substituted reference, ' : '')
+      + (r.pages.length - gated) + ' NOT gated' + next);
   }
   return r.ungated.length ? 2 : 0;
 }

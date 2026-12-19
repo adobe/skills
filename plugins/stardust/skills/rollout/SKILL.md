@@ -157,16 +157,16 @@ where the design says so, the CTA/button classes are styled; and `qa.mjs
 --checks metadata` on the origin (`favicon-default` = the site's icon never
 shipped).
 
-**Archetype first, per template (#126).** A template's archetype is deployed
-and passes its full gate row on the preview URL (`gate-all.mjs --only`) before
-any of its siblings is rendered or converted — the recorded unit `C-archetype`
-(`skills/replica/reference/handoff-contract.md` § 3, row C). Fix rounds follow
-`skills/replica/reference/source-fidelity-gate.md` § Iteration discipline:
-three counted rounds per page, width and stage; `gate.sh` exits 6 past them until `rounds.mjs decide` records a
-decision, and a `gate-all.mjs` round is decided with `--stage all-pages`.
+**Archetype first (#126).** The archetype must pass on preview before any sibling renders
+(`skills/replica/reference/handoff-contract.md` § 3, row C, `C-archetype`).
+Use `skills/replica/reference/source-fidelity-gate.md` § Iteration discipline for the cap.
+Use `rounds.mjs decide <gate-dir> --stage all-pages` for a table row.
 
-**Pages to re-gate after a block edit:** `gate-all.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block> --slugs)"`
-(read from the delivered `content/`; coverage's `blocks` is the template's plan).
+**After a block push** use the project copies. Read `content/`, not the coverage plan:
+`node stardust/scripts/rollout/site-index.mjs --pages-using <block> --slugs`.
+Use that comma-separated list in `gate-all.mjs --only <slugs> --recapture-eds` at each width.
+For the full command and verdicts see
+`skills/replica/reference/source-fidelity-gate.md` § The published-origin gate (#163).
 
 **Execution model: waves** (`reference/delivery-gates.md` § Batched delivery
 at scale; replica's fan-out and its discipline:
@@ -246,13 +246,10 @@ count > 0, zero `pageerror` events, zero broken images, and every
 least a quarter visible is playing (`currentTime` advancing), a rotating
 carousel advances untouched.
 
-**Published-origin gate over the roster (#125).** The DELIVERY verdict is
-replica's `gate-all.mjs`
-(`skills/replica/reference/source-fidelity-gate.md` § The all-pages
-published-origin gate). `update-coverage.mjs --gate
-stardust/replica/gates/all-<w>/summary.json` writes each row into
-`delivery.gate` and flips a failing page to `failed`; `verify` never marks it
-`verified` while the gate fails.
+**Published-origin gate (#125).** Use `gate-all.mjs` for delivery
+(`skills/replica/reference/source-fidelity-gate.md` § The all-pages published-origin gate).
+`update-coverage.mjs --gate stardust/replica/gates/all-<w>/summary.json` records each verdict.
+A failure or stale width blocks verification.
 
 ### Phase E2 — Link-audit completeness
 
@@ -327,8 +324,8 @@ pixel-table line comes from the two `summary.json` totals (`pass`,
 `all-1440/summary.json` is ungated and belongs in that list (#125). Include
 the dynamic parity table (`stardust/qa/dynamics-report.md`).
 
-**Then refresh the site index and guide:** `node skills/rollout/scripts/site-index.mjs` (what it writes:
-its `--help`). It quotes the Owner actions above, so keep them as `## Owner actions` bullets in `report.md`.
+**Refresh the site index and guide:** `node stardust/scripts/rollout/site-index.mjs`.
+Keep `## Owner actions` bullets in `report.md` for the guide.
 
 **Also write/refresh `stardust/learnings.md`** per
 `skills/stardust/reference/learnings.md`: one entry per failure class this

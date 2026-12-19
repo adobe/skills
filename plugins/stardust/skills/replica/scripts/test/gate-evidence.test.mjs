@@ -642,7 +642,8 @@ check('--unit × gate-all\'s recorded passes (§ REUSE): a pass row stands only 
   assert.match(r.out, /^p4: NOT gated at 1440 — .*no longer holds: page content changed, block hero changed since the pass of 2026-01-01T00:00:00\.000Z$/m, 'the edited page names both; a block it no longer uses is a change too');
   assert.match(r.out, /^p5: NOT gated at 1440 — .*no longer holds: block hero changed since the pass/m);
   assert.match(r.out, /^p1: NOT gated at 1440 — .*runs\/2026-02-02-p1\.json no longer holds: block hero changed/m, 'a reused pass row is held to its record like a fresh one');
-  assert.match(r.out, /3 NOT gated — the unit is not done: .*--skip-existing gates again only what is not a standing pass/);
+  assert.match(r.out, /3 NOT gated .*the unit is not done: .*--recapture-eds/);
+  assert.doesNotMatch(r.out, /--skip-existing gates again only/);
   const j = JSON.parse(run('--unit', 'p5,p6', '--tables', t, '--widths', '1440', '--json').out);
   assert.deepEqual([j.pages.map((x) => x.widths[1440].state), j.ungated.map((g) => g.slug)], [['stale', 'pass'], ['p5']]);
   standing(t, 1440, 'p5', { at: '2026-02-03T00:00:00.000Z' }); // gated again on the edited block: a new record
