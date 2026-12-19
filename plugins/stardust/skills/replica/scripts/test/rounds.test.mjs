@@ -227,7 +227,8 @@ check('count --json parses', r.status === 0 && Array.isArray(JSON.parse(r.stdout
 // ── gate.sh wiring (stub instruments, no browser) ─────────────────────────────────────────────────────────────
 const replica = join(root, 'stardust/scripts/replica');
 mkdirSync(replica, { recursive: true });
-for (const f of ['gate.sh', 'run-capped.mjs', 'rounds.mjs', 'reference-url.mjs']) cpSync(join(scripts, f), join(replica, f));
+const gateFiles = ['gate.sh', 'run-capped.mjs', 'rounds.mjs', 'reference-url.mjs'];
+for (const f of [...gateFiles, 'edge-freshness.mjs']) cpSync(join(scripts, f), join(replica, f));
 cpSync(join(scripts, '../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: contracts.mjs
 chmodSync(join(replica, 'gate.sh'), 0o755);
 const calls = join(root, 'calls.txt');

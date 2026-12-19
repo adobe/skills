@@ -34,6 +34,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { runInNewContext } from 'node:vm';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -63,6 +64,17 @@ const stderrOf = async (fn) => {
 };
 
 const argv = (...a) => ['node', SCRIPT, ...a];
+await check('expected CSS only applies to a build and needs a map of block hashes', () => {
+  const link = '/blocks/cards/cards.css';
+  const expected = { [link]: 'a'.repeat(64) };
+  const args = ['u', 'o', '--expect-css', JSON.stringify(expected)];
+  assert.deepEqual(parseArgs(argv(...args, '--build')).opts.expectCss, expected);
+  assert.throws(() => parseArgs(argv(...args)), /--build/);
+  for (const bad of ['null', '[]', '{', '{"/bad":"abc"}', '{"/blocks/cards/cards.css":1}']) {
+    assert.throws(() => parseArgs(argv('u', 'o', '--build', '--expect-css', bad)), /--expect-css/);
+  }
+});
+
 await check('parseArgs: positional url + out, defaults (1440×900, no settle, wait 1200, timeout 60000, dismissal on)', () => {
   const { url, out, opts } = parseArgs(argv('https://a/', 'o.png'));
   assert.equal(url, 'https://a/'); assert.equal(out, 'o.png');
@@ -838,8 +850,16 @@ if (pwProbe.status !== 0) {
   pages['/carousel-interval'] = hero('setInterval(next, 5000);');
   pages['/carousel-chain'] = hero('const tick = () => { next(); setTimeout(tick, 3000); }; setTimeout(tick, 3000);');
   pages['/late-content'] = html('Late', '<div id="a" style="height:100px"></div><div id="b" style="height:100px"></div><div id="c" style="height:100px"></div><section></section><script>const paint = (id, c) => () => { document.getElementById(id).style.background = c; }; setTimeout(paint("a", "#ff0000"), 2500); setTimeout(paint("b", "#00ff00"), 2500); setTimeout(paint("c", "#0000ff"), 3000);</script>');
+  const cardStyle = '.cards { color: red; }';
+  pages['/cards'] = html('Cards', '<link rel="stylesheet" href="/blocks/cards/cards.css?x=1">'
+    + '<section class="cards">One</section>');
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1/').pathname;
+    if (path === '/blocks/cards/cards.css') {
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.end(cardStyle);
+      return;
+    }
     const body = pages[path];
     if (!body) { res.writeHead(404); res.end('not here'); return; }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...(path === '/csp' ? { 'content-security-policy': CSP } : {}) });
@@ -857,6 +877,23 @@ if (pwProbe.status !== 0) {
     child.on('close', (status) => resolveRun({ status, stdout, stderr, out, sidecar: sidecarOf(out), cap: existsSync(sidecarOf(out)) ? JSON.parse(readFileSync(sidecarOf(out), 'utf8')) : null }));
   });
   try {
+    await check('e2e: verify the build CSS before saving its image and hash', async () => {
+      const path = '/blocks/cards/cards.css';
+      const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+      const capture = (name, css, route = '/cards') => stitch(route, name, [
+        '--build', '--expect-css', JSON.stringify({ [path]: hash(css) }),
+      ]);
+      const fresh = await capture('current', cardStyle);
+      assert.equal(fresh.status, 0, fresh.stderr);
+      assert.equal(fresh.cap.imageHash, hash(readFileSync(fresh.out)));
+      const old = await capture('old', 'new css');
+      for (const stale of [old, await capture('absent', cardStyle, '/ok')]) {
+        assert.equal(stale.status, 9, stale.stderr);
+        assert.match(stale.stderr, /STALE EDS:.*cards[.]css/);
+        assert.equal(existsSync(stale.out), false);
+        assert.equal(stale.cap, null);
+      }
+    });
     const pngSize = (f) => { const b = readFileSync(f); return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }; };
     writeFileSync(join(work, 'failed.capture.json'), '{ "stale": true }\n');
     const [ok, article, consent, noDismiss, allowAll, fixed, late, hiddenFirst, unlisted, fonts, unread, failedCap, ...denied] = await Promise.all([stitch('/ok', 'ok'), stitch('/article', 'article'), stitch('/consent', 'consent', ['--consent', '#yes']), stitch('/consent', 'nodismiss', ['--no-dismiss']), stitch('/cmp-allow-all', 'allow-all'), stitch('/fixed', 'fixed'), stitch('/late', 'late'), stitch('/cmp-hidden-first', 'hidden-first'), stitch('/cmp-unlisted', 'unlisted'), stitch('/fonts', 'fonts'), stitch('/fonts-unreadable', 'unread'), stitch('/nope', 'failed'), stitch('/denied', 'denied'), stitch('/denied-late', 'denied-late'), stitch('/denied-heading', 'denied-heading')]);

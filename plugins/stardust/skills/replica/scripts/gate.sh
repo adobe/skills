@@ -235,7 +235,10 @@
 # server), 5 origin reference UNSTABLE — nothing frozen, no verdict, not a counted
 # round (§ Origin reference), 124 instrument deadline exceeded (not a measurement —
 # see below), 125 unknown argument (usage), 6 round refused by the cap, 7 another rendering than
-# the inventory's page (§ Reference URL), 8 SOURCE CHANGED (below).
+# the inventory's page (§ Reference URL), 8 SOURCE CHANGED (below), 9 STALE EDS.
+# For published AEM hosts, edge-freshness checks the block CSS before capture.
+# GATE_EDGE_TIMEOUT: seconds to wait for Code Sync (default and maximum 180).
+# Exit 9 means no verdict. Check the branch and retry after the CSS reaches this host.
 #
 # Source changed (exit 8, source-fidelity-gate.md § Hardening rule 12): a live step (the reference freeze, a live
 #   capture, a --full probe) found <live-url> on another page than expected, or answering 404 / 410. The round prints
@@ -659,6 +662,19 @@ if ! printf '%s' "$PAGE" | grep -qiF -- "$MARKER"; then
   exit 4
 fi
 
+EDGE_OPTS=()
+if [ "$REGIME" = published ]; then
+  EDGE_CSS=$(node "$HERE/edge-freshness.mjs" "$BUILD_URL") || {
+    echo "gate.sh: cannot confirm EDS freshness. No verdict or counted round." >&2
+    exit 9
+  }
+  case "$EDGE_CSS" in
+    null) ;;
+    '{'*'}') EDGE_OPTS=(--expect-css "$EDGE_CSS") ;;
+    *) echo "gate.sh: edge-freshness returned no answer. No verdict." >&2; exit 9 ;;
+  esac
+fi
+
 # Live side: captured once per breakpoint per full gate run and reused
 # (--settle: live JS-heavy pages need the lazyload pass; STITCH_OPTS: the
 # round's overlay dismissal, header § Overlay dismissal). Never swallow the
@@ -756,7 +772,11 @@ fi
 # Build side: re-captured every iteration; exit 1 retried once (header § Capture retry); the same --settle pass and
 # overlay flags as the live side — a symmetric instrument, as gate-all's (the build has nothing to dismiss, so those
 # flags are no-ops there; an unsettled build against a settled origin measured 6 points apart on one deployed page).
-capture_build() { capped "$STITCH_TIMEOUT" "stitch-shot build $SLUG@$W" node "$HERE/stitch-shot.mjs" "$BUILD_URL" "$DIR/build.png" --build --width "$W" --settle ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"}; }
+capture_build() {
+  capped "$STITCH_TIMEOUT" "stitch-shot build $SLUG@$W" node "$HERE/stitch-shot.mjs" \
+    "$BUILD_URL" "$DIR/build.png" --build --width "$W" --settle \
+    ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"} ${EDGE_OPTS[@]+"${EDGE_OPTS[@]}"}
+}
 retry_once "build capture" capture_build
 rc=$?
 [ $rc -ne 0 ] && capture_failed build "$rc"

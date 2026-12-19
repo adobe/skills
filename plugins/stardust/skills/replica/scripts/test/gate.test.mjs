@@ -52,6 +52,7 @@ const diff = join(root, 'stardust/scripts/diff');
 mkdirSync(replica, { recursive: true });
 mkdirSync(diff, { recursive: true });
 cpSync(join(scripts, 'gate.sh'), join(replica, 'gate.sh'));
+cpSync(join(scripts, 'edge-freshness.mjs'), join(replica, 'edge-freshness.mjs'));
 chmodSync(join(replica, 'gate.sh'), 0o755);
 cpSync(join(scripts, 'run-capped.mjs'), join(replica, 'run-capped.mjs'));
 // The reference URL guard (gate.sh § Reference URL) is real in every section: without it a round does not run.
@@ -740,6 +741,42 @@ check('--help documents the three stages, the -proposed.html rule and GATE_REGIM
 
 // local-build rounds: their own budget in the same gate dir, the prototype stage's offset bound, stage in the verdict file.
 const stageRounds = (slug, stage) => { try { return JSON.parse(readFileSync(join(root, gdir(slug), 'rounds.json'), 'utf8')).stages[stage]?.rounds || []; } catch { return []; } };
+{
+  const host = 'https://main--site--org.aem.page';
+  const edge = join(root, 'edge.mjs');
+  const bin = join(root, 'bin');
+  for (const d of [bin, join(root, 'blocks/cards'), join(root, 'content')]) {
+    mkdirSync(d, { recursive: true });
+  }
+  const curl = '#!/bin/bash\nset -euo pipefail\necho identity\n';
+  writeFileSync(join(bin, 'curl'), curl, { mode: 0o755 });
+  writeFileSync(join(root, 'content/news.html'), '<main><div class="cards"></div></main>');
+  writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { color: red; }');
+  writeFileSync(edge, `globalThis.fetch = async url => {
+    const ok = String(url) === '${host}/blocks/cards/cards.css';
+    return new Response(process.env.STUB_CSS, {
+      status: ok ? 200 : 403, headers: { 'content-type': 'text/css' },
+    });
+  };`);
+  const args = ['news', 'https://live.example/news', host + '/news', '1440'];
+  const env = {
+    NODE_OPTIONS: '--import=' + edge, PATH: bin + ':' + process.env.PATH,
+    GATE_EDGE_TIMEOUT: '1', STUB_STITCH_COUNT: countFile, STARDUST_ROUND_CAP: '',
+  };
+  resetCount();
+  r = await gate([...args, 'old', '--marker', 'identity'], { ...env, STUB_CSS: 'old' });
+  check('stale published CSS blocks both captures and spends no round',
+    r.status === 9 && /STALE EDS:.*cards[.]css/.test(r.stderr) && attempts().length === 0
+      && !verdictJson('news', 'old') && !stageRounds('news', 'published').length,
+    'status ' + r.status + ' ' + r.stderr);
+  const log = join(root, 'edge-shot.log');
+  r = await gate([...args, 'fresh', '--marker', 'identity'], {
+    ...env, STUB_CSS: '.cards { color: red; }', STUB_STITCH_ARGS: log,
+  });
+  check('only the build sees the checked preview CSS', r.status === 0
+    && /^BUILD .*--expect-css .*cards[.]css/m.test(lines(log).join('\n'))
+    && !/^LIVE .*--expect-css/m.test(lines(log).join('\n')), r.stderr);
+}
 const lbRound = (label, url, env = {}, extra = []) => gate(['lb', 'https://live.example/lb', url, '1440', label, '--marker', 'home-proposed', ...extra], { GATE_REGIME: '', STARDUST_ROUND_CAP: '', STUB_PIXEL_ARGS: pixelArgsFile, ...env }); // the cap is on here: rounds.mjs is in the sandbox
 const FAIL = { STUB_PIXEL_RC: '2' };
 for (const l of ['iter1', 'iter2', 'iter3']) await lbRound(l, buildUrl, FAIL);

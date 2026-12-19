@@ -37,6 +37,8 @@
  * RECORDED PASS (§ REUSE). Pages go through in batches of BATCH, a passed page's PNGs gone as soon as it passes; a page
  * captured again loses its recorded pass first, and a missing capture is written to pixel.json — a failed or
  * interrupted re-capture never leaves the old pass to be reused.
+ * On a published EDS host the block CSS must match before capture or reuse (#163).
+ * A stale edge gives no measurement. --no-preflight disables only the disk check.
  * REUSE (--skip-existing): a recorded pass is the page's WHOLE verdict — pixel.json `capturesDropped` { masks, edsUrl,
  * key, probes, at }: the probe results the verdict read, and `key` (`passKey`), one digest per thing the verdict or an
  * instrument reads that can change while the build URL stays: the build and source URLs; the page's entries in
@@ -185,9 +187,10 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { freemem } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
+import { blockNames, checkEdge, deliveredFile } from './edge-freshness.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
 
@@ -381,6 +384,9 @@ Sidecars in <out>/: masks.json, overrides.json, clip-allow.json, presence.json, 
   waives only what it names; no "waives" = capture, pixel, height, fonts; clip, content and units only by name.
 A page that passes keeps its records, not its PNGs (#156): --recapture-eds / --recapture-origin, or a run
 without --skip-existing, shoots it again. Pages go through in batches of ${BATCH}; a page's PNGs are deleted when it passes.
+EDS freshness: the gate checks the block CSS on the selected build host before capture or reuse.
+  GATE_EDGE_TIMEOUT bounds the wait in seconds (default and maximum 180). The build screenshot
+  must load that CSS too. STALE EDS means no verdict or counted round. Retry with --recapture-eds.
 Reuse (--skip-existing): a page's pass is recorded the moment its verdict is known (pixel.json capturesDropped: the
   probe results and a key), so a killed job keeps every page that finished and the re-run gates only the others —
   a page that failed, or had a capture or probe in flight, is gated again (finished captures reused). The key: build
@@ -793,7 +799,8 @@ export function verdict({ pixel = {}, clip = null, content = null, units = null,
 export const UNSTABLE = /^reference-unstable: /;
 // The source changed (stitch-shot / reference.mjs exit 8, header § ORIGIN): the instrument's line, the same way.
 export const SOURCE_CHANGED = /^SOURCE CHANGED: /;
-const asStated = (error) => UNSTABLE.test(error) || SOURCE_CHANGED.test(error);
+const asStated = (error) => UNSTABLE.test(error) || SOURCE_CHANGED.test(error)
+  || error.startsWith('STALE EDS:');
 /** The last `SOURCE CHANGED: <url> now …` line of an instrument's output, or null. */
 export const sourceChangedIn = (text) => (String(text || '').match(/SOURCE CHANGED: .*/g) || []).pop() || null;
 /** stitch-shot / reference.mjs --expect-url for a page whose record followed a redirect (pages[].expectUrl), else nothing. */
@@ -973,8 +980,7 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     }
     const row = rows.get(p.slug) || {};
     let path; try { path = p.deployedPath || row.path || new URL(p.liveUrl).pathname; } catch { path = null; }
-    const rel = path == null ? null : (path.replace(/^\/+|\/+$/g, '').replace(/\.html$/, '') || 'index');
-    const delivered = rel == null ? null : [`${rel}.html`, `${rel}/index.html`].map((c) => join(contentDir, c)).find(isFile) || null;
+    const delivered = path == null ? null : deliveredFile(path, contentDir, isFile);
     const migrated = [row.source && row.source.migratedHtml, p.migratedPath].find((f) => typeof f === 'string' && f.includes('/') && isFile(f)) || null;
     const files = [delivered, migrated].filter(Boolean);
     if (!files.length) unresolved.push(`page content cannot be resolved: no content file for ${path || p.slug} under ${contentDir}/ and no migrated HTML`);
@@ -982,7 +988,8 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     const sharedD = sharedDigest();
     if (!sharedD) unresolved.push(`shared code cannot be resolved: none of ${FOUNDATION_PATHS.join(' ')} in the project`);
     if (unresolved.length) return { content: null, blocks: {}, shared: null, unresolved };
-    const named = [...(Array.isArray(row.blocks) ? row.blocks : []), ...(delivered ? [...readFileSync(at(delivered), 'utf8').matchAll(/<div[^>]*\bclass\s*=\s*["']\s*([A-Za-z0-9_-]+)/g)].map((m) => m[1]) : [])];
+    const named = [...(Array.isArray(row.blocks) ? row.blocks : []),
+      ...(delivered ? blockNames(readFileSync(at(delivered), 'utf8')) : [])];
     const blocks = {};
     for (const name of [...new Set(named.filter((n) => typeof n === 'string' && /^[A-Za-z0-9_-]+$/.test(n)))].sort()) { if (name !== 'header' && name !== 'footer' && isDir(`blocks/${name}`)) { const d = blockDigest(name); if (d) blocks[name] = d; } }
     return { content: digest(files.map((f) => [f, fileDigest(at(f))])), blocks, shared: sharedD, unresolved };
@@ -1178,6 +1185,24 @@ function run(cmd, args, { timeoutMs = 480000 } = {}) {
 }
 async function pool(items, n, fn) { const q = [...items]; const workers = []; for (let i = 0; i < Math.max(1, n); i += 1) workers.push((async () => { while (q.length) await fn(q.shift()); })()); await Promise.all(workers); }
 const lastLine = (s) => (s || '').trim().split('\n').filter(Boolean).pop() || '';
+
+async function checkPublished(pages, options) {
+  const { refused, edsUrl, contentDir } = options;
+  const cache = new Map();
+  const expected = new Map();
+  await pool(pages, 4, async (p) => {
+    if (refused.has(p.slug)) return;
+    try {
+      const css = await checkEdge(edsUrl(p), { contentDir, cache });
+      if (css) expected.set(p.slug, css);
+    } catch (error) {
+      const reason = 'STALE EDS: ' + error.message;
+      refused.set(p.slug, reason);
+      console.error('gate-all: ' + p.slug + ': ' + reason);
+    }
+  });
+  return expected;
+}
 
 async function main() {
   const opts = parseArgs(process.argv);
@@ -1422,10 +1447,18 @@ async function main() {
     const out = join(d, 'eds.png'); const meta = join(d, 'eds.json');
     if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) { rec(p, 'eds', readJson(meta)); return; }
     forgetCapture(d, out);
-    const s = await stitch('eds', edsUrl(p), out, ['--build'], optsFor(p));
-    if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
-    const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
-    r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'eds', r);
+    const css = expected.get(p.slug);
+    const args = css ? ['--build', '--expect-css', JSON.stringify(css)] : ['--build'];
+    const s = await stitch('eds', edsUrl(p), out, args, optsFor(p));
+    if (s.code !== 0) rmSync(out, { force: true });
+    const error = s.code === 9 ? lastLine(s.err) : 'stitch exit ' + s.code + ': ' + lastLine(s.err);
+    const r = s.code === 0
+      ? { instrument: 'stitch-live', url: edsUrl(p),
+        ...shotFonts(readJsonSafe(captureRecordOf(out))) }
+      : { instrument: 'none', url: edsUrl(p), error };
+    r.at = new Date().toISOString();
+    writeFileSync(meta, JSON.stringify(r, null, 2));
+    rec(p, 'eds', r);
     log(`eds ${p.slug} → ${r.instrument}${r.error ? ` ERROR ${r.error}` : ''}`);
   }
   // The probe processes in flight, across the pages of the job (--probe-concurrency), each inside the browser budget.
@@ -1505,6 +1538,12 @@ async function main() {
   async function compare(p) {
     const d = dir(p);
     const originMeta = (results[p.slug] || {}).origin || {};
+    const buildError = results[p.slug]?.eds?.error;
+    if (buildError?.startsWith('STALE EDS:')) {
+      writeFileSync(join(d, 'pixel.json'), JSON.stringify({ error: buildError }));
+      rec(p, 'pixel', { error: buildError });
+      return;
+    }
     if (!existsSync(join(d, 'origin.png')) || !existsSync(join(d, 'eds.png'))) {
       // pruned, then measured under other masks or another eds URL: an error row now, the recorded measurement kept on disk
       const pruned = opts.compareOnly && (readJsonSafe(join(d, 'pixel.json')) || {}).capturesPruned;
@@ -1532,9 +1571,20 @@ async function main() {
   function withinTolerance(px) { return verdict({ pixel: px }, VERDICT_OPTS).offsetsWithinTolerance; }
   const rowOf = (p) => {
     const r = results[p.slug] || {}; const px = r.pixel || {};
-    const v = verdict({ pixel: px, clip: r.clip || null, content: r.content || null, units: r.units || null, override: OVERRIDES[p.slug] || null, allowance: (CLIP_ALLOW[p.slug] || {}).max || 0, capture: { fonts: fontsNotLoaded(r.origin, r.eds), fontsSkipped: fontChecksSkipped(r.origin, r.eds) } }, VERDICT_OPTS);
+    const stale = px.error?.startsWith('STALE EDS:');
+    const v = verdict({
+      pixel: px, clip: r.clip || null, content: r.content || null, units: r.units || null,
+      override: stale ? null : OVERRIDES[p.slug] || null, allowance: CLIP_ALLOW[p.slug]?.max || 0,
+      capture: {
+        fonts: fontsNotLoaded(r.origin, r.eds), fontsSkipped: fontChecksSkipped(r.origin, r.eds),
+      },
+    }, VERDICT_OPTS);
     const ref = (r.origin && r.origin.reference) || null;
-    return { slug: p.slug, path: p.deployedPath || new URL(p.liveUrl).pathname, template: p.template, tier: p.fidelityTier, origin: r.origin && r.origin.instrument, originAsymmetric: !!(r.origin && r.origin.asymmetric), eds: r.eds && r.eds.instrument,
+    return {
+      ...(stale ? { staleEds: true } : {}),
+      slug: p.slug, path: p.deployedPath || new URL(p.liveUrl).pathname,
+      template: p.template, tier: p.fidelityTier, origin: r.origin?.instrument,
+      originAsymmetric: !!r.origin?.asymmetric, eds: r.eds?.instrument,
       pct: px.pct ?? null, textPct: px.textPct ?? null, heightDelta: px.heightDelta ?? null, ...v,
       clipGroups: r.clip && r.clip.groups ? r.clip.groups.filter((g) => !g.advisory).slice(0, 6) : [], clipAllowReason: (CLIP_ALLOW[p.slug] || {}).reason || null,
       content: r.content && r.content.totals ? { missing: r.content.totals.missing, hidden: r.content.totals.hidden, controlState: r.content.totals.controlState, missingButtons: r.content.totals.missingButtons, hiddenButtons: r.content.totals.hiddenButtons, findings: r.content.totals.findings, scope: r.content.scope, variable: r.content.variable } : null,
@@ -1548,7 +1598,11 @@ async function main() {
   };
   // The reuse key of a page's pass (passKey; header § REUSE), from what this run would gate it with and the capture
   // metas on disk — computed alike when the pass is written and when a later run asks whether it still stands.
-  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, STITCH, REFERENCE, ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs', 'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : [])].map(fileDigest);
+  const INSTRUMENTS = [
+    fileURLToPath(import.meta.url), PIXEL, STITCH, REFERENCE, join(HERE, 'edge-freshness.mjs'),
+    ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs',
+      'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : []),
+  ].map(fileDigest);
   const inputsOf = localInputs({ contentDir: opts.contentDir, stage: opts.stage, coverage });
   const inputsSeen = new Map(); // once per page and job: the key written is the one the run started with
   const inputsFor = (p) => { if (!inputsSeen.has(p.slug)) inputsSeen.set(p.slug, inputsOf(p)); return inputsSeen.get(p.slug); };
@@ -1562,7 +1616,10 @@ async function main() {
       captures: [fileDigest(join(d, 'origin.json')), fileDigest(join(d, 'eds.json'))], instruments: INSTRUMENTS, inputs: inputsFor(p),
       ...(opts.stage === 'prototype' ? { prototype: p.prototypePath ? fileDigest(p.prototypePath) : null } : {}) });
   };
-  // A refused reference is an error row: nothing captured, probed, compared or reused for it.
+  const referenceRefused = refused.size;
+  const expected = opts.stage === 'published' && !opts.compareOnly
+    ? await checkPublished(pages, { refused, edsUrl, contentDir: opts.contentDir }) : new Map();
+  // A refused page has no measurement. Do not reuse its earlier pass.
   for (const p of pages) if (refused.has(p.slug)) { rec(p, 'origin', { instrument: 'none', error: refused.get(p.slug) }); rec(p, 'pixel', { error: refused.get(p.slug) }); }
   const reused = new Set();
   if (opts.compareOnly && !opts.recaptureEds && !opts.recaptureOrigin) {
@@ -1667,7 +1724,9 @@ async function main() {
   if (overCap.length) log(`round cap (source-fidelity-gate.md § Iteration discipline) reached or passed on ${overCap.length} page(s): ${overCap.slice(0, 8).join(', ')}${overCap.length > 8 ? ', …' : ''} — fix per § What a failing row means, or record the decision: rounds.mjs decide ${join(dirname(opts.out), `<slug>-${opts.width}`)} --stage all-pages --decision accept-residual|re-prototype --reason "<why>" (a closed page is not listed again)`);
   const totals = { pages: rows.length, pass: n((r) => r.pass), pixelOnlyPass: n((r) => r.pixelOnlyPass), overridePass: n((r) => !r.pass && r.passWithOverride), fail: n((r) => !r.pass && !isErrorRow(r)), error: n(isErrorRow), probeErrors: n((r) => r.probeErrors.length > 0),
     failPixel: n((r) => r.pct != null && !r.pixelPass), failHeight: n((r) => r.pct != null && !r.heightPass), failClip: n((r) => r.clipPass === false), failContent: n((r) => r.contentPass === false), failUnits: n((r) => r.unitPass === false), unitsNotDeclared: n((r) => r.unitsDeclared === 0), unitsRecordedNotDeclared: n((r) => r.unitsDeclared === 0 && r.unitsRecorded > 0), fontsNotLoaded: n((r) => r.fontsNotLoaded.some(fontFails)), fontsDeadOnSource: n((r) => r.fontsNotLoaded.some((f) => !fontFails(f))), fontChecksSkipped: n((r) => r.fontChecksSkipped && r.fontChecksSkipped.length > 0), contentNA: n((r) => r.contentNA), asymmetricOrigins: n((r) => r.originAsymmetric), degradedTier: n((r) => r.browser && r.browser !== 'chrome'),
-    ...(n((r) => r.referenceSubstitution) ? { referenceSubstituted: n((r) => r.referenceSubstitution) } : {}), ...(refused.size ? { referenceRefused: refused.size } : {}),
+    ...(n((r) => r.referenceSubstitution)
+      ? { referenceSubstituted: n((r) => r.referenceSubstitution) } : {}),
+    ...(referenceRefused ? { referenceRefused } : {}),
     alignedOnlyPass: n((r) => r.pixelPass && r.pct > opts.threshold), failOffsets: n((r) => r.pct != null && !r.pixelPass && r.alignedPct <= opts.threshold), offsetsWithinTolerance: n((r) => r.offsetsWithinTolerance), referenceUnstable: n((r) => UNSTABLE.test(r.error || '')),
     ...(opts.wide ? { overThreshold: n((r) => r.alignedPct != null && r.alignedPct > opts.threshold), heightOff: n((r) => r.pct != null && !r.heightPass) } : {}) };
   const flagged = opts.wide ? wideFlagged(rows, opts) : []; const flaggedLine = wideLine(flagged, opts);

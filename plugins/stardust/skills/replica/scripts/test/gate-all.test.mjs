@@ -286,6 +286,7 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gate-all-run-')));
   const replica = join(root, 'stardust/scripts/replica');
   mkdirSync(replica, { recursive: true });
+  cpSync(join(HERE, '..', 'edge-freshness.mjs'), join(replica, 'edge-freshness.mjs'));
   cpSync(SCRIPT, join(replica, 'gate-all.mjs')); chmodSync(join(replica, 'gate-all.mjs'), 0o755); cpSync(join(HERE, '..', 'foundation-freeze.mjs'), join(replica, 'foundation-freeze.mjs')); cpSync(join(HERE, '..', 'reference-url.mjs'), join(replica, 'reference-url.mjs'));
   cpSync(join(HERE, '../../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: the shared contracts
   const stub = (name, body) => writeFileSync(join(replica, name), `#!/usr/bin/env node\n${body}\n`);
@@ -482,6 +483,7 @@ function sandbox(slugs, { probes = false, units = false, inputs = true } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'gate-all-run-')));
   const rep = join(root, 'stardust/scripts/replica');
   mkdirSync(rep, { recursive: true });
+  copyFileSync(join(HERE, '..', 'edge-freshness.mjs'), join(rep, 'edge-freshness.mjs'));
   copyFileSync(SCRIPT, join(rep, 'gate-all.mjs')); copyFileSync(join(HERE, '..', 'foundation-freeze.mjs'), join(rep, 'foundation-freeze.mjs')); copyFileSync(join(HERE, '..', 'reference-url.mjs'), join(rep, 'reference-url.mjs'));
   // the project a page is built from (its local build inputs): a content file per page (`a` and `good` use the cards
   // block, every page the teaser block), two more blocks, the shared code and the header fragment
@@ -501,6 +503,7 @@ const t0 = Date.now(); if (process.env.STUB_SHOT_MS) Atomics.wait(new Int32Array
 if (process.env.STUB_TIMES) appendFileSync(process.env.STUB_TIMES, JSON.stringify({ kind: 'stitch-shot', slug: url.split('/').pop(), t0, t1: Date.now() }) + '\\n');
 if (process.env.STUB_ARGV) appendFileSync(process.env.STUB_ARGV, JSON.stringify(['stitch-shot', ...process.argv.slice(2)]) + '\\n');
 if (process.env.STUB_PNGS) appendFileSync(process.env.STUB_PNGS, readdirSync('stardust/replica/gates', { recursive: true }).filter((f) => f.endsWith('.png')).length + '\\n');
+if (url === process.env.STUB_STALE) { console.error('STALE EDS: wrong CSS'); process.exit(9); }
 if (url === process.env.STUB_KILL) { process.kill(process.ppid, 'SIGKILL'); process.exit(1); }
 if (url === process.env.STUB_FAIL) { console.error('capture failed'); process.exit(1); }
 const hold = process.argv.includes('--hold-min') ? Number(process.argv[process.argv.indexOf('--hold-min') + 1]) : null; // the timer hold, as stitch-shot records it
@@ -602,6 +605,58 @@ else { const counts = { total: 0, textClipped: 0, textHidden: 0, controlHidden: 
     done: () => rmSync(root, { recursive: true, force: true }),
   };
 }
+function edgeFixture(root) {
+  const preload = join(root, 'edge.mjs');
+  writeFileSync(preload, `import { readFileSync } from 'node:fs';
+    globalThis.fetch = async url => {
+      const { origin, pathname } = new URL(url);
+      const path = pathname.slice(1);
+      const stale = path === process.env.STUB_OLD;
+      return new Response(stale ? 'old' : readFileSync(path), {
+        status: origin === process.env.STUB_EDGE ? 200 : 403,
+        headers: { 'content-type': 'text/css' },
+      });
+    };`);
+  copyFileSync(join(HERE, '..', 'rounds.mjs'), join(root, 'stardust/scripts/replica/rounds.mjs'));
+  return {
+    NODE_OPTIONS: '--import=' + preload, GATE_EDGE_TIMEOUT: '1',
+    STUB_EDGE: 'https://main--site--org.aem.live',
+  };
+}
+
+check('stale CSS blocks even a saved pass on the effective EDS host, never an override', () => {
+  const { root, out, gateAll, rows, spawned, done } = sandbox(['a'], { probes: true });
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing', '--no-preflight'];
+    const staleOnLoad = { ...env, STUB_STALE: env.STUB_EDGE + '/a' };
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ a: { waives: ['capture'] } }));
+    const ledger = join(root, 'stardust/replica/gates/a-1440/rounds.json');
+    let r = gateAll(args, env);
+    assert.equal(r.status, 0, r.stderr);
+    const spent = readFileSync(ledger, 'utf8');
+    r = gateAll(args, { ...env, STUB_OLD: 'blocks/cards/cards.css' });
+    assert.equal(r.status, 2, r.stdout);
+    assert.deepEqual(spawned(), []);
+    assert.deepEqual([rows().a.pct, rows().a.passWithOverride], [null, false]);
+    assert.match(rows().a.error, /STALE EDS:.*aem[.]live\/blocks\/cards\/cards[.]css/);
+    assert.equal(readFileSync(ledger, 'utf8'), spent);
+    r = gateAll([...args, '--recapture-eds'], env);
+    assert.equal(r.status, 0, r.stderr);
+    const build = spawned().find((a) => a[0] === 'stitch-shot' && a.includes('--build'));
+    assert.match(build[build.indexOf('--expect-css') + 1], /cards[.]css/);
+    const others = spawned().filter((a) => !a.includes('--build'));
+    assert.ok(others.every((a) => !a.includes('--expect-css')));
+    const confirmed = readFileSync(ledger, 'utf8');
+    r = gateAll([...args, '--recapture-eds'], staleOnLoad);
+    assert.equal(r.status, 2, r.stdout);
+    assert.match(rows().a.error, /STALE EDS: wrong CSS/);
+    assert.deepEqual([rows().a.pct, rows().a.passWithOverride], [null, false]);
+    assert.equal(readFileSync(ledger, 'utf8'), confirmed);
+  } finally { done(); }
+});
+
 check('a run with stub instruments: the passed page loses its PNGs, the failed one keeps them; --skip-existing and --compare-only reuse the recorded pass without a capture; a changed mask re-captures', () => {
   const { out, gateAll, shots, pngs, rows, done } = sandbox(['good', 'bad']);
   try {

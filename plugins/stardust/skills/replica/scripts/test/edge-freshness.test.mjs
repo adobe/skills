@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const tool = new URL('../edge-freshness.mjs', import.meta.url);
+const page = 'https://main--site--org.aem.live/news/';
+const path = '/blocks/cards/cards.css';
+const css = '.cards { gap: 12px; }\n';
+const hash = createHash('sha256').update(css).digest('hex');
+const response = (body, status = 200) => new Response(body, {
+  status, headers: { 'content-type': 'text/css; charset=utf-8' },
+});
+
+function project(t) {
+  const root = mkdtempSync(join(tmpdir(), 'edge-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ['content/news', 'blocks/cards', 'blocks/unused']) {
+    mkdirSync(join(root, dir), { recursive: true });
+  }
+  writeFileSync(join(root, path), css);
+  writeFileSync(join(root, 'blocks/unused/unused.css'), '.unused {}');
+  writeFileSync(join(root, 'content/news/index.html'),
+    '<main><div class="cards wide"></div><div class="cards"></div></main>');
+  return root;
+}
+
+test('help works through a symlink and touches no project files', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'edge-cli-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const link = join(root, 'check.mjs');
+  symlinkSync(tool, link);
+  const r = spawnSync(process.execPath, [link, '--help'], { cwd: root, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Usage:.*edge-freshness/);
+  assert.deepEqual(readdirSync(root), ['check.mjs']);
+});
+
+test('an old 200 and a 404 do not end the wait. Share one check per CSS URL', async (t) => {
+  const root = project(t);
+  const { checkEdge } = await import(tool);
+  const calls = [];
+  const replies = [response('old'), response('not yet', 404), response(css)];
+  const fetchImpl = async (url, options) => {
+    calls.push([String(url), options.redirect]);
+    return replies.shift() ?? response(css);
+  };
+  const opts = { root, fetchImpl, pollMs: 1, timeoutMs: 500, cache: new Map() };
+  const checks = [checkEdge(page, opts), checkEdge(page + '?v=42', opts)];
+  assert.deepEqual(await Promise.all(checks), [{ [path]: hash }, { [path]: hash }]);
+  const get = ['https://main--site--org.aem.live' + path, 'manual'];
+  assert.deepEqual(calls, [get, get, get]);
+  await checkEdge(page.replace('.live', '.page'), opts);
+  assert.equal(calls[3][0], 'https://main--site--org.aem.page' + path);
+});
+
+test('do not accept redirects, stale bodies, network errors or an unknown page', async (t) => {
+  const root = project(t);
+  const { checkEdge } = await import(tool);
+  for (const fetchImpl of [async () => response(css, 302), async () => response('old'),
+    async () => { throw new Error('offline'); }, async () => response(css, 403)]) {
+    await assert.rejects(checkEdge(page, { root, fetchImpl, timeoutMs: 20, pollMs: 1 }),
+      /main--site--org[.]aem[.]live\/blocks\/cards\/cards[.]css/);
+  }
+  await assert.rejects(checkEdge(page + 'unknown', { root }), /content.*unknown/);
+  for (const url of ['https://other.example/', 'https://aem.live.example/', 'http://localhost/']) {
+    assert.equal(await checkEdge(url, { root }), null);
+  }
+});
+
+test('match the delivered page, not unused blocks or the other index file', async (t) => {
+  const root = project(t);
+  const { checkEdge } = await import(tool);
+  writeFileSync(join(root, 'content/news.html'), '<div class="unused"></div>');
+  writeFileSync(join(root, 'content/index.html'), "<div class='cards'></div>");
+  const fetchImpl = async () => response(css);
+  for (const url of [page, new URL('/', page).href]) {
+    assert.deepEqual(await checkEdge(url, { root, fetchImpl, timeoutMs: 100 }), { [path]: hash });
+  }
+  const opts = { root, fetchImpl, timeoutMs: 100 };
+  await assert.rejects(checkEdge(page.slice(0, -1), opts), /unused[.]css/);
+});
+
+test('check shared header and footer on the same host, even outside main', async (t) => {
+  const root = project(t);
+  const { checkEdge } = await import(tool);
+  const paths = [path];
+  for (const name of ['header', 'footer']) {
+    const sheet = '/blocks/' + name + '/' + name + '.css';
+    mkdirSync(join(root, 'blocks', name));
+    writeFileSync(join(root, sheet), css);
+    paths.push(sheet);
+  }
+  const sent = [];
+  const fetchImpl = async (url) => {
+    sent.push(new URL(url).pathname);
+    return response(css);
+  };
+  await checkEdge(page, { root, fetchImpl, timeoutMs: 200 });
+  assert.deepEqual(sent.sort(), paths.sort());
+});
+
+test('missing blocks and invalid wait bounds stop before any request', async (t) => {
+  const root = project(t);
+  const { checkEdge } = await import(tool);
+  const fetchImpl = async () => response(css);
+  for (const timeoutMs of [0, NaN, 180001]) {
+    await assert.rejects(checkEdge(page, { root, fetchImpl, timeoutMs }), /GATE_EDGE_TIMEOUT/);
+  }
+  rmSync(join(root, 'blocks'), { recursive: true });
+  await assert.rejects(checkEdge(page, { root, fetchImpl }), /blocks/);
+});
+
+test('a JS-only block does not require a CSS request', async (t) => {
+  const root = project(t);
+  const { checkEdge } = await import(tool);
+  rmSync(join(root, path));
+  writeFileSync(join(root, 'blocks/cards/cards.js'), 'export default () => {};');
+  const fetchImpl = () => { throw new Error('unexpected request'); };
+  assert.deepEqual(await checkEdge(page, { root, fetchImpl, timeoutMs: 30 }), {});
+});
+
+test('a stalled CSS request cannot outlive the check', async (t) => {
+  const root = project(t);
+  const { checkEdge } = await import(tool);
+  const fetchImpl = async (_, { signal }) => new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(response(css)), 500);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(response('old')); });
+  });
+  await assert.rejects(checkEdge(page, { root, fetchImpl, timeoutMs: 25 }), /cards[.]css/);
+});
