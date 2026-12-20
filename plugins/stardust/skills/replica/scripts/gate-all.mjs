@@ -1738,7 +1738,8 @@ async function main() {
   function withinTolerance(px) { return verdict({ pixel: px }, VERDICT_OPTS).offsetsWithinTolerance; }
   const rowOf = (p) => {
     const r = results[p.slug] || {}; const px = r.pixel || {};
-    const stale = px.error?.startsWith('STALE EDS:');
+    const recheck = opts.stage === 'published' && opts.recaptureEds;
+    const stale = px.error?.startsWith('STALE EDS:') || (recheck && px.pct == null);
     const v = verdict({
       pixel: px, clip: r.clip || null, content: r.content || null, units: r.units || null,
       override: stale ? null : OVERRIDES[p.slug] || null, allowance: CLIP_ALLOW[p.slug]?.max || 0,
@@ -1749,7 +1750,7 @@ async function main() {
     const ref = (r.origin && r.origin.reference) || null;
     if (r.repeat) v.notes.push(r.repeat);
     return {
-      ...(stale ? { staleEds: true } : {}),
+      ...(stale || (recheck && v.probeErrors.length) ? { staleEds: true } : {}),
       ...(opts.stage === 'published' ? { edsOrigin: originOf(edsUrl(p)) } : {}),
       slug: p.slug, path: p.deployedPath || new URL(p.liveUrl).pathname,
       template: p.template, tier: p.fidelityTier, origin: r.origin?.instrument,

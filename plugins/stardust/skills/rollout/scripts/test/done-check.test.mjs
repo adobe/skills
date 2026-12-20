@@ -298,6 +298,26 @@ check('a verified status cannot hide an unresolved stale width in coverage', () 
   assert.match(result.gaps.join(', '), /pages_unfinished:1/);
 });
 
+check('an error after a recorded pass keeps the original host open', () => {
+  const proj = project();
+  try {
+    const root = join(proj, 'stardust/replica/gates/all-360');
+    mkdirSync(join(root, 'runs'), { recursive: true });
+    const live = 'https://main--site--org.aem.live';
+    const write = (day, edsOrigin, row) => {
+      const _provenance = { writtenAt: new Date(Date.UTC(2026, 2, day)), breakpoint: 360 };
+      const rows = [{ slug: 'home', edsOrigin, ...row }];
+      writeFileSync(join(root, 'runs', day + '.json'), JSON.stringify({ _provenance, rows }));
+    };
+    const verdict = () => run(proj, ['--offline']).stdout;
+    write(1, live, { pass: true, pct: 2 });
+    write(2, live, { pass: false, pct: null, error: 'missing capture' });
+    assert.match(verdict(), /stale_eds:.*360.*home/);
+    write(3, live.replace('.live', '.page'), { pass: true, pct: 1 });
+    assert.match(verdict(), /stale_eds:.*360.*home/);
+  } finally { rmSync(proj, { recursive: true, force: true }); }
+});
+
 check('a stale width keeps the page open even after the final report', () => {
   const proj = project();
   try {

@@ -528,6 +528,7 @@ writeFileSync(out.replace(/[.]png$/, '.capture.json'), JSON.stringify({
   writeFileSync(join(rep, 'pixel-compare.mjs'), `export * from ${JSON.stringify(REAL_PIXEL)};
 import { appendFileSync, writeFileSync } from 'node:fs';
 ${MAIN_ONLY} {
+if (process.env.STUB_COMPARE_ERROR) { console.error('compare failed'); process.exit(1); }
 const a = process.argv.slice(2); writeFileSync(a[a.indexOf('--out') + 1], 'png');
 if (process.env.STUB_PX_ARGV) appendFileSync(process.env.STUB_PX_ARGV, JSON.stringify(a) + '\\n');
 const slug = a[0].split('/').slice(-2)[0]; const given = (JSON.parse(process.env.STUB_PX || '{}'))[slug] || {};
@@ -780,6 +781,59 @@ check('a preview pass cannot verify a live failure in a full roster', () => {
     assert.equal(run(live), 0);
     assert.doesNotMatch(check(), /gate_failed:|stale_eds:/);
     assert.equal(rollout('verify', '--slug', 'a', '--root', 'content').status, 0);
+  } finally { done(); }
+});
+
+check('an inconclusive recheck cannot close a page after a CSS edit', () => {
+  const { root, out, gateAll, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
+    const coverage = join(root, 'stardust/rollout/coverage/pages.json');
+    mkdirSync(dirname(coverage), { recursive: true });
+    const pages = [{ slug: 'a', path: '/a', delivery: { status: 'verified' } }];
+    writeFileSync(coverage, JSON.stringify({ pages }));
+    const rollout = (name, ...flags) => spawnSync(process.execPath,
+      [join(HERE, '../../../rollout/scripts', name + '.mjs'), ...flags],
+      { cwd: root, encoding: 'utf8' });
+    const close = () => rollout('done-check', '--offline').stdout;
+    const ingest = (file) => {
+      const res = rollout('update-coverage', '--gate', file);
+      assert.equal(res.status, 0, res.stderr);
+      return JSON.parse(readFileSync(coverage)).pages[0].delivery;
+    };
+    const summary = join(out, 'summary.json');
+    assert.equal(gateAll(args, env).status, 0);
+    assert.equal(ingest(summary).status, 'verified');
+    const rounds = join(dirname(out), 'a-1440/rounds.json');
+    const spent = readFileSync(rounds, 'utf8');
+    const redo = [...args, '--recapture-eds'];
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 27px; }');
+    assert.match(close(), /stale_eds:.*1440.*a/);
+    const override = { waives: ['capture'], verdict: 'PASS', reason: 'old site unavailable' };
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ a: override }));
+    const fail = { ...env, STUB_FAIL: 'https://origin.example/a' };
+    const retry = gateAll([...redo, '--only', 'a'], fail);
+    assert.equal(retry.status, 2, retry.stdout + retry.stderr);
+    const dir = join(out, 'runs');
+    const run = join(dir, readdirSync(dir)[0]);
+    const [row] = JSON.parse(readFileSync(run)).rows;
+    assert.deepEqual([row.pct, row.staleEds, row.passWithOverride], [null, true, false]);
+    assert.match(row.error, /missing capture/);
+    assert.match(close(), /stale_eds:.*1440.*a/, 'the old pass still has no replacement');
+    const delivery = ingest(run);
+    assert.deepEqual([delivery.status, delivery.gate.pass], ['deployed', null]);
+    assert.equal(rollout('verify', '--root', 'content', '--slug', 'a').status, 1);
+    assert.equal(gateAll(redo, { ...env, STUB_COMPARE_ERROR: 'yes' }).status, 2);
+    assert.match(close(), /stale_eds:.*1440.*a/);
+    const [compare] = JSON.parse(readFileSync(summary)).rows;
+    assert.match(compare.error, /compare failed/);
+    assert.equal(ingest(summary).gate.pass, null);
+    assert.equal(readFileSync(rounds, 'utf8'), spent);
+    assert.equal(gateAll(redo, env).status, 0);
+    assert.equal(ingest(summary).gate.pass, true);
+    assert.equal(rollout('verify', '--root', 'content', '--slug', 'a').status, 0);
+    assert.doesNotMatch(close(), /stale_eds:|gate_failed:/);
   } finally { done(); }
 });
 

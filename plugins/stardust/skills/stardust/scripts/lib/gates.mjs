@@ -22,7 +22,10 @@ export function recordGate(targets, width, hit) {
   if (last && at < (last.stale || last.measured).at) return false;
   if (row.staleEds) targets.set(key, { measured: last?.measured, stale: hit });
   else if (row.pct != null && !row.probeErrors?.length) targets.set(key, { measured: hit });
-  else return null;
+  else if (row.edsOrigin && !last?.stale && gateRowVerdict(last?.measured?.row) === true) {
+    const stale = { ...hit, row: { ...row, pass: null, pct: null, staleEds: true } };
+    targets.set(key, { measured: last.measured, stale });
+  } else return null;
   return true;
 }
 

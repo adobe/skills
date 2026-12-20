@@ -438,7 +438,7 @@ export function derive(page, jobs, o, ctx) {
       const row = (t.published && t.published[page.slug]) || (t.prototype && t.prototype[page.slug]) || null;
       if (!row) { open(`pixel-gate-${w}`, `no row in the pixel table (${[t.published && 'all', t.prototype && 'prototypes'].filter(Boolean).map((n) => `${n}-${w}`).join(', ')}) — run gate-all.mjs${t.published ? '' : ' --stage prototype'} so the page is measured`); continue; }
       const stale = row.pass && row.edsOrigin && ctx.verify?.(page.slug, w, row);
-      if (row.pct == null || stale) {
+      if (row.staleEds || row.pct == null || stale) {
         const why = stale ? 'STALE EDS: ' + stale : row.error || 'no pixel measurement';
         open('pixel-gate-' + w, why);
         continue;

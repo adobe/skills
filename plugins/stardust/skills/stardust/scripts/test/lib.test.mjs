@@ -282,6 +282,10 @@ check('gates: only a newer verdict from the same host and width can clear a hold
   assert.equal(record(360, live, 7, { staleEds: true }).staleEds, true);
   assert.equal(record(360, live, 8, { passWithOverride: true }).staleEds, true);
   assert.equal(record(360, live, 9, pass), undefined);
+  const error = { error: 'pixel comparison failed', pct: null };
+  assert.equal(record(360, live, 10, error).staleEds, true);
+  assert.equal(record(360, preview, 11, pass).staleEds, true);
+  assert.equal(record(360, live, 12, pass), undefined);
 });
 
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
