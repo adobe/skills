@@ -27,7 +27,8 @@
  */
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl } from './lib.mjs';
+import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl,
+  overrideChecker, staleOverride } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -131,10 +132,13 @@ const target = pages.filter((p) => {
 
 const now = new Date().toISOString();
 const results = [];
+const checkOverride = overrideChecker(pages);
 for (const p of target) {
-  if (p.delivery?.gate?.staleEds) {
+  const gate = p.delivery?.gate;
+  const mismatch = await staleOverride(gate, checkOverride);
+  if (gate?.staleEds || mismatch) {
     results.push({ slug: p.slug, type: artifactType(p), status: 'open',
-      reason: p.delivery.gate.error || 'STALE EDS: use --recapture-eds' });
+      reason: mismatch || gate.error || 'STALE EDS: use --recapture-eds' });
     continue;
   }
   const r = await fetchPage(p);

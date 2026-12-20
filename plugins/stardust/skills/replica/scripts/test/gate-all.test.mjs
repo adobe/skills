@@ -528,6 +528,7 @@ writeFileSync(out.replace(/[.]png$/, '.capture.json'), JSON.stringify({
   writeFileSync(join(rep, 'pixel-compare.mjs'), `export * from ${JSON.stringify(REAL_PIXEL)};
 import { appendFileSync, writeFileSync } from 'node:fs';
 ${MAIN_ONLY} {
+if (process.env.STUB_KILL_BEFORE_COMPARE) { process.kill(process.ppid, 'SIGKILL'); process.exit(); }
 if (process.env.STUB_COMPARE_ERROR) { console.error('compare failed'); process.exit(1); }
 const a = process.argv.slice(2); writeFileSync(a[a.indexOf('--out') + 1], 'png');
 if (process.env.STUB_PX_ARGV) appendFileSync(process.env.STUB_PX_ARGV, JSON.stringify(a) + '\\n');
@@ -902,6 +903,157 @@ check('an override cannot carry a measurement past a deploy or a CSS change', ()
     assert.equal(check().status, 0);
     writeFileSync(join(root, 'blocks/teaser/teaser.css'), '.teaser { color: blue; }');
     assert.match(check().stdout, /1440=stale/);
+  } finally { done(); }
+});
+
+check('an interrupted capture cannot inherit the last override, even for identical pixels', () => {
+  const { root, out, gateAll, shots, rows, done } = sandbox(['bad'], { probes: true });
+  try {
+    const env = edgeFixture(root);
+    const flags = ['--eds-host', env.STUB_EDGE];
+    const recapture = [...flags, '--skip-existing', '--recapture-eds'];
+    const coverage = join(root, 'stardust/rollout/coverage/pages.json');
+    mkdirSync(dirname(coverage), { recursive: true });
+    const pages = [{ slug: 'bad', path: '/bad', delivery: { status: 'verified' } }];
+    writeFileSync(coverage, JSON.stringify({ pages }));
+    mkdirSync(out, { recursive: true });
+    const override = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ bad: override }));
+    const exec = (script, ...args) => spawnSync(process.execPath, [script, ...args],
+      { cwd: root, encoding: 'utf8' });
+    const unit = () => exec(join(HERE, '..', 'gate-evidence.mjs'),
+      '--unit', 'bad', '--widths', '1440');
+    const rollout = (tool, ...args) => exec(join(HERE, '../../../rollout/scripts', tool), ...args);
+    const close = () => rollout('done-check.mjs', '--offline').stdout;
+    const summary = join(out, 'summary.json');
+    const pixel = join(out, 'bad/pixel.json');
+    const shot = join(out, 'bad/eds.json');
+    const read = (file) => readFileSync(file, 'utf8');
+    const ingest = () => {
+      const result = rollout('update-coverage.mjs', '--gate', summary);
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(read(coverage)).pages[0].delivery.gate.pass;
+    };
+    assert.equal(gateAll(recapture, env).status, 0);
+    assert.equal(rows().bad.passWithOverride, true);
+    assert.equal(unit().status, 0);
+    assert.equal(ingest(), true);
+    const previous = [read(summary), read(pixel)];
+    const original = JSON.parse(read(shot));
+    writeFileSync(join(root, 'blocks/teaser/teaser.css'), '.teaser { gap: 7px; }');
+    assert.equal(unit().status, 2);
+    assert.equal(rollout('verify.mjs', '--root', 'content', '--slug', 'bad').status, 1,
+      'the old override does not cover an edit');
+    const interrupted = gateAll(recapture, { ...env, STUB_KILL_BEFORE_COMPARE: 'yes' });
+    assert.equal(interrupted.signal, 'SIGKILL');
+    const latest = JSON.parse(read(shot));
+    assert.notEqual(latest.build, original.build);
+    assert.equal(latest.imageHash, original.imageHash);
+    assert.deepEqual([read(summary), read(pixel)], previous);
+    assert.equal(unit().status, 2, 'new capture without a new measurement');
+    assert.match(close(), /stale_eds:.*1440.*bad/);
+    assert.equal(rollout('update-coverage.mjs', 'bad', '--status', 'verified').status, 1);
+    assert.equal(rollout('verify.mjs', '--root', 'content', '--slug', 'bad').status, 1,
+      'new metadata alone cannot verify the previous override');
+    assert.equal(ingest(), null, 'coverage cannot consume the old override');
+    assert.equal(rollout('verify.mjs', '--root', 'content', '--slug', 'bad').status, 1);
+    assert.equal(gateAll([...flags, '--compare-only'], env).status, 2);
+    assert.equal(rows().bad.passWithOverride, false, 'offline cannot finish a partial recheck');
+    assert.equal(gateAll([...flags, '--skip-existing', '--prune-captures'], env).status, 0);
+    assert.deepEqual(shots(), [], 'the interrupted job finished both captures');
+    assert.equal(unit().status, 0);
+    assert.equal(ingest(), true);
+    assert.equal(rollout('verify.mjs', '--root', 'content', '--slug', 'bad').status, 0);
+    assert.doesNotMatch(close(), /stale_eds:|gate_failed:/);
+    assert.equal(gateAll([...flags, '--compare-only'], env).status, 0);
+    assert.equal(unit().status, 0, 'pruned measurement with the matching override');
+    const measured = read(pixel);
+    writeFileSync(pixel, previous[1]);
+    assert.equal(unit().status, 2, 'a different measurement is not this pass');
+    writeFileSync(pixel, measured);
+    const current = JSON.parse(read(summary));
+    writeFileSync(summary, previous[0]);
+    assert.equal(unit().status, 2, 'a prior table cannot claim the current measurement');
+    writeFileSync(summary, JSON.stringify(current));
+    assert.equal(unit().status, 0);
+    rmSync(pixel);
+    assert.equal(unit().status, 2, 'a missing measurement must not pass');
+  } finally { done(); }
+});
+
+check('a pruned override cannot use a changed shot, pixel result or probe record', () => {
+  const { root, out, gateAll, rows, done } = sandbox(['bad'], { probes: true });
+  try {
+    const env = edgeFixture(root);
+    const flags = ['--eds-host', env.STUB_EDGE];
+    const override = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ bad: override }));
+    const unit = () => spawnSync(process.execPath, [join(HERE, '..', 'gate-evidence.mjs'),
+      '--unit', 'bad', '--widths', '1440'], { cwd: root, encoding: 'utf8' });
+    assert.equal(gateAll([...flags, '--prune-captures'], env).status, 0);
+    assert.equal(unit().status, 0);
+    const replace = (file, change) => {
+      const name = join(out, 'bad', file);
+      const original = readFileSync(name, 'utf8');
+      writeFileSync(name, JSON.stringify(change(JSON.parse(original))));
+      assert.equal(unit().status, 2, file);
+      writeFileSync(name, original);
+      assert.equal(unit().status, 0);
+    };
+    replace('eds.json', (shot) => ({ ...shot, at: new Date() }));
+    replace('origin.json', (shot) => ({ ...shot, at: new Date() }));
+    replace('probes.json', (probes) => ({ ...probes, content: null }));
+    replace('pixel.json', (pixel) => ({ ...pixel, differingPixels: 121801 }));
+    const pixel = join(out, 'bad/pixel.json');
+    const old = JSON.parse(readFileSync(pixel));
+    writeFileSync(pixel, JSON.stringify({ ...old, pct: 42 }));
+    assert.equal(gateAll([...flags, '--compare-only'], env).status, 2);
+    assert.equal(rows().bad.passWithOverride, false);
+  } finally { done(); }
+});
+
+check('a targeted override can verify through its run file, not through a different run', () => {
+  const { root, out, gateAll, done } = sandbox(['story.v2']);
+  try {
+    const env = { ...edgeFixture(root), STUB_PX: '{"story.v2":{"pct":14}}' };
+    const args = ['--eds-host', env.STUB_EDGE, '--only', 'story.v2', '--recapture-eds'];
+    const file = join(root, 'stardust/rollout/coverage/pages.json');
+    mkdirSync(dirname(file), { recursive: true });
+    const pages = [{ slug: 'story.v2', path: '/story.v2', delivery: { status: 'deployed' } }];
+    writeFileSync(file, JSON.stringify({ pages }));
+    mkdirSync(out, { recursive: true });
+    const override = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ 'story.v2': override }));
+    const latest = () => join(out, 'runs', readdirSync(join(out, 'runs')).sort().at(-1));
+    const update = join(HERE, '../../../rollout/scripts/update-coverage.mjs');
+    const ingest = (table) => {
+      const result = spawnSync(process.execPath, [update, '--gate', table],
+        { cwd: root, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(readFileSync(file)).pages[0].delivery.gate.pass;
+    };
+    assert.equal(gateAll(args, env).status, 0);
+    const first = latest();
+    assert.equal(ingest(first), true);
+    assert.equal(gateAll(args, env).status, 0);
+    assert.equal(ingest(first), null);
+    assert.equal(ingest(latest()), true);
+  } finally { done(); }
+});
+
+check('an override proof does not change repeat accounting', () => {
+  const { root, out, gateAll, done } = sandbox(['bad']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE, '--recapture-eds', '--skip-existing'];
+    mkdirSync(out, { recursive: true });
+    const override = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ bad: override }));
+    assert.equal(gateAll(args, env).status, 0);
+    const second = gateAll(args, env);
+    assert.equal(second.status, 0, second.stderr);
+    assert.match(second.stdout, /unchanged FAIL, no charge/);
   } finally { done(); }
 });
 

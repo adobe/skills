@@ -1064,6 +1064,24 @@ export function recordedPass(d, key) {
 }
 const buildDigest = (inputs) => inputs.unresolved.length ? null : digest(inputEntries(inputs));
 
+// Unlike repeat accounting, this proof must change even when a new shot looks identical.
+function measurementId(dir, pixel) {
+  const origin = fileDigest(join(dir, 'origin.json'));
+  const eds = fileDigest(join(dir, 'eds.json'));
+  if (!origin || !eds || pixel?.pct == null) return null;
+  const result = { ...pixel };
+  delete result.measurementId;
+  delete result.capturesPruned;
+  delete result.capturesDropped;
+  return sha256(JSON.stringify([origin, eds, fileDigest(join(dir, 'probes.json')), result]));
+}
+
+/** Return the measurement ID only while both captures, probes and pixel result match. */
+function recordedMeasurementId(dir, pixel = readJsonSafe(join(dir, 'pixel.json'))) {
+  if (!pixel?.measurementId) return null;
+  return pixel.measurementId === measurementId(dir, pixel) ? pixel.measurementId : null;
+}
+
 function captureIssue(shot, inputs, origin, width, drop) {
   if (shot?.error) return shot.error;
   if (inputs?.deployedAt > (Date.parse(shot?.at || drop?.at) || 0)) {
@@ -1084,13 +1102,17 @@ function captureIssue(shot, inputs, origin, width, drop) {
  * Returns:
  *   The capture time and changed inputs, or a reason the record is unusable.
  */
-export function passInputs(d, inputs, { origin, width, override } = {}) {
+export function passInputs(d, inputs, { origin, width, override, proof } = {}) {
   const shot = readJsonSafe(join(d, 'eds.json'));
-  const drop = readJsonSafe(join(d, 'pixel.json'))?.capturesDropped;
+  const pixel = readJsonSafe(join(d, 'pixel.json'));
+  const drop = pixel?.capturesDropped;
   const miss = captureIssue(shot, inputs, origin, width, drop);
   if (miss) return { miss };
   if (override) {
     if (!shot?.build || shot.build !== buildDigest(inputs)) return { miss: 'build changed' };
+    if (!proof || proof !== recordedMeasurementId(d, pixel)) {
+      return { miss: 'override does not match the measured capture. Run with --recapture-eds' };
+    }
     return { at: shot.at, changed: [] };
   }
   if (!drop) {
@@ -1319,7 +1341,8 @@ function keepOtherChecks(out, rows) {
   if (keep.length) writeRun(out, 'prior', { _provenance: previous._provenance, rows: keep });
 }
 
-async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor }) {
+async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor,
+  overrides }) {
   const cache = new Map();
   const expected = new Map();
   await pool(pages, 4, async (p) => {
@@ -1332,6 +1355,9 @@ async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, bu
         const { changed } = passInputs(dir(p), inputsFor(p));
         const reason = changed?.join(', ') || why;
         throw new Error(reason + '. Run again with --recapture-eds');
+      }
+      if (opts.compareOnly && overrides[p.slug] && !recordedMeasurementId(dir(p))) {
+        throw new Error('override has no matching measurement. Run with --recapture-eds');
       }
       if (opts.compareOnly || !isEdge(url)) return;
       const observed = old?.url === url && old.width === opts.width
@@ -1728,7 +1754,13 @@ async function main() {
     const r = await run('node', args);
     let px; try { px = JSON.parse(r.out); } catch { px = { error: lastLine(r.err) || `exit ${r.code}` }; }
     if (masks.length && !px.error) px.maskReason = [mk && mk.masks && mk.masks.length ? mk.reason || null : null, ref && ref.maskArg ? `self-varying rows of the frozen reference${ref.noiseFloor != null ? ` (noise floor ${ref.noiseFloor}%)` : ''}` : null].filter(Boolean).join('; ') || null;
-    writeFileSync(join(d, 'pixel.json'), JSON.stringify(px, null, 2)); rec(p, 'pixel', px);
+    const saved = { ...px };
+    if (opts.stage === 'published' && px.pct != null) {
+      saved.measurementId = measurementId(d, px);
+      rec(p, 'measurementId', saved.measurementId);
+    }
+    writeFileSync(join(d, 'pixel.json'), JSON.stringify(saved, null, 2));
+    rec(p, 'pixel', px);
     log(`pixel ${p.slug} → ${px.error ? `ERROR ${px.error}` : `${px.aligned && px.aligned.used ? `aligned ${px.aligned.pct}% (unaligned ${px.pct}%), ${px.aligned.steps.length} offset step(s) ${px.aligned.totalShift}px` : `${px.pct}%`} Δh ${px.heightDelta}${px.textPct != null ? ` text ${px.textPct}%` : ''} ${px.pass ? 'PASS' : 'FAIL'}${!px.pass && withinTolerance(px) ? ' (strict bound; offsets within the roster tolerance — the row decides)' : ''}${px.maskedRows ? ` [MASKED ${px.maskedRows} rows: ${px.maskReason}]` : ''}`}`);
   }
 
@@ -1787,7 +1819,8 @@ async function main() {
   const referenceRefused = refused.size;
   const buildFor = (p) => buildDigest(inputsFor(p));
   const expected = opts.stage === 'published'
-    ? await checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor }) : new Map();
+    ? await checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor,
+      overrides: OVERRIDES }) : new Map();
   for (const p of pages) {
     const error = refused.get(p.slug);
     if (!error) continue;
@@ -1914,7 +1947,14 @@ async function main() {
   }
   if (dropped) log(`dropped ${dropped} PNG(s) of passed pages — their records stay (#156)`);
   if (pruned) log(`pruned ${pruned} PNG(s) of measured failing pages — their records stay (--prune-captures); re-gate a fixed page with --only, or crop its band after a re-capture`);
-  const rows = pages.map(rowOf);
+  const rows = pages.map((p) => {
+    const row = rowOf(p);
+    if (row.edsOrigin && !row.pass && row.passWithOverride && !isErrorRow(row)) {
+      const result = results[p.slug];
+      row.measurementId = result.measurementId || result.pixel.measurementId;
+    }
+    return row;
+  });
   const n = (f) => rows.filter(f).length;
   if (overCap.length) log(`round cap (source-fidelity-gate.md § Iteration discipline) reached or passed on ${overCap.length} page(s): ${overCap.slice(0, 8).join(', ')}${overCap.length > 8 ? ', …' : ''} — fix per § What a failing row means, or record the decision: rounds.mjs decide ${join(dirname(opts.out), `<slug>-${opts.width}`)} --stage all-pages --decision accept-residual|re-prototype --reason "<why>" (a closed page is not listed again)`);
   const totals = { pages: rows.length, pass: n((r) => r.pass), pixelOnlyPass: n((r) => r.pixelOnlyPass), overridePass: n((r) => !r.pass && r.passWithOverride), fail: n((r) => !r.pass && !isErrorRow(r)), error: n(isErrorRow), probeErrors: n((r) => r.probeErrors.length > 0),

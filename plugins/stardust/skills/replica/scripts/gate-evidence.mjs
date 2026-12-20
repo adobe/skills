@@ -437,7 +437,8 @@ export function derive(page, jobs, o, ctx) {
       // the table rule: the row decides; no row = ungated, whatever a log says
       const row = (t.published && t.published[page.slug]) || (t.prototype && t.prototype[page.slug]) || null;
       if (!row) { open(`pixel-gate-${w}`, `no row in the pixel table (${[t.published && 'all', t.prototype && 'prototypes'].filter(Boolean).map((n) => `${n}-${w}`).join(', ')}) — run gate-all.mjs${t.published ? '' : ' --stage prototype'} so the page is measured`); continue; }
-      const stale = row.pass && row.edsOrigin && ctx.verify?.(page.slug, w, row);
+      const passed = row.pass || row.passWithOverride;
+      const stale = passed && row.edsOrigin && ctx.verify?.(page.slug, w, row);
       if (row.staleEds || row.pct == null || stale) {
         const why = stale ? 'STALE EDS: ' + stale : row.error || 'no pixel measurement';
         open('pixel-gate-' + w, why);
@@ -741,8 +742,8 @@ export function unitCheck(slugs, { tables = DEFAULTS.tables, widths = DEFAULTS.w
   }
   return { pages, ungated, pending, failing, substituted };
 }
-// Read the build once per page. Each width still needs its own capture.
-async function passVerifier(o, pages) {
+/** Resolve the build once per page. Verify each width against its own capture. */
+export async function passVerifier(o, pages) {
   const { inputsPage, localInputs, passInputs } = await import('./gate-all.mjs');
   const optional = (file) => file && existsSync(file) ? readJson(file).data : null;
   const state = optional(o.state);
@@ -752,7 +753,7 @@ async function passVerifier(o, pages) {
   const ledger = bySlug(Array.isArray(coverage) ? coverage : coverage?.pages);
   const seen = new Map();
   let inputsOf;
-  return (slug, width, row) => {
+  return (slug, width, row, tableDir) => {
     inputsOf ??= localInputs({ contentDir: o.content, coverage });
     if (!seen.has(slug)) {
       const page = inputsPage(slug, {
@@ -760,9 +761,10 @@ async function passVerifier(o, pages) {
       });
       seen.set(slug, inputsOf(page));
     }
-    const dir = join(o.tables, 'all-' + width, slug);
+    const dir = join(tableDir || join(o.tables, 'all-' + width), slug);
     const r = passInputs(dir, seen.get(slug), {
       origin: row.edsOrigin, width, override: !row.pass && row.passWithOverride,
+      proof: row.measurementId,
     });
     if (r.miss) return r.miss;
     const at = r.at ? ' of ' + r.at : '';

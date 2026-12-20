@@ -54,7 +54,8 @@
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict,
-  gateFailureIsCaptureErrorOnly, gateHolds, recordGate } from './lib.mjs';
+  gateFailureIsCaptureErrorOnly, gateHolds, recordGate, overrideChecker, staleOverride,
+} from './lib.mjs';
 import { readFileSync } from 'node:fs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -198,6 +199,7 @@ function coverageRow(row, origin) {
   return {
     pass: gateRowVerdict(row), edsOrigin: row.edsOrigin || origin,
     passWithOverride: row.passWithOverride,
+    ...(row.measurementId ? { measurementId: row.measurementId, slug: row.slug } : {}),
     pct: row.pct, heightDelta: row.heightDelta, clipped: row.clipped ?? null,
     content: row.content || null, reasons: row.reasons || [],
     override: row.override?.verdict || null,
@@ -266,13 +268,17 @@ if (gateFile) {
   const at = Date.parse(table._provenance?.writtenAt || now);
   if (!Number.isFinite(at)) throw new Error(gateFile + ': invalid writtenAt');
   const source = { origin: eds, width, at, file: gateFile };
+  const checkOverride = overrideChecker(doc.pages);
   let matched = 0; let flipped = 0; const pinned = [];
   for (const r of table.rows) {
     const p = (doc.pages || []).find((x) => x.slug === r.slug || (r.path && x.path === r.path));
     if (!p) continue;
     matched += 1;
     p.delivery = p.delivery || {};
-    const gate = mergeGate(p.delivery.gate, r, source);
+    const override = !r.pass && r.passWithOverride && r.pct != null && (r.edsOrigin || eds);
+    const invalid = override && await checkOverride(r, width, gateFile);
+    const row = invalid ? { ...r, staleEds: true, pct: null } : r;
+    const gate = mergeGate(p.delivery.gate, row, source);
     if (gate === p.delivery.gate) continue;
     if (applyGate(p.delivery, gate)) flipped += 1;
     if (PIN && gate.pass) {
@@ -305,8 +311,10 @@ const page = (doc.pages || []).find((p) => p.slug === slug);
 if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exit(1); }
 
 const gate = page.delivery?.gate;
-if (status === 'verified' && (gate?.staleEds || gate?.pass === false)) {
-  console.error('rollout: ' + slug + ': ' + (gate.error || page.delivery.error || 'gate failed'));
+const mismatch = status === 'verified' && await staleOverride(gate, overrideChecker(doc.pages));
+if (status === 'verified' && (gate?.staleEds || gate?.pass === false || mismatch)) {
+  const issue = mismatch || gate.error || page.delivery.error || 'gate failed';
+  console.error('rollout: ' + slug + ': ' + issue);
   process.exit(1);
 }
 const url = arg('url', null);

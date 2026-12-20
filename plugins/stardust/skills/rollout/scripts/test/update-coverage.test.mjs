@@ -316,7 +316,8 @@ await check('only the same target can clear a failed measurement, even with mult
     const missing = { pct: null, error: 'missing capture', passWithOverride: true };
     assert.equal((await ingest(live, 360, 8, missing)).status, 'failed');
     const override = { ...fail, passWithOverride: true, override: { waives: ['pixel'] } };
-    assert.equal((await ingest(live, 360, 9, override)).status, 'deployed');
+    assert.equal((await ingest(live, 360, 9, override)).status, 'failed', 'no measurement proof');
+    assert.equal((await ingest(live, 360, 10, pass)).status, 'deployed');
     assert.equal((await ingest(live, 360, 3, fail)).gate.pass, true, 'ignore obsolete runs');
   });
 

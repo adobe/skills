@@ -6,7 +6,7 @@
  * re-exported, so the rollout scripts keep importing them from ./lib.mjs.
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, renameSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 // The shared rules live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
@@ -247,6 +247,40 @@ export const isSourceParity = (f) => !!(f && f.fixability === 'out-of-scope' && 
 export const blocksOptimised = (f) => !!f && (f.status === 'open' || f.status === 'in-progress') && !isSourceParity(f);
 
 export const { gateHolds, gateRowVerdict, recordGate } = C;
+
+/** Check an override against the page records beside a full or partial table. */
+export function overrideChecker(pages) {
+  let verify;
+  return async (row, width, file) => {
+    const slug = row.slug;
+    if (!row.measurementId || !slug || basename(slug) !== slug || slug === '.' || slug === '..') {
+      return 'override lacks a measured capture';
+    }
+    if (!verify) {
+      const { passVerifier } = await loadSibling('replica', 'gate-evidence.mjs');
+      verify = await passVerifier({ state: 'stardust/state.json' }, pages);
+    }
+    const base = dirname(file);
+    const dir = basename(base) === 'runs' ? dirname(base) : base;
+    return verify(slug, width, { ...row, pass: false, passWithOverride: true }, dir);
+  };
+}
+
+/** One capture directory per width, even when the operator switches hosts. */
+export async function staleOverride(gate, check) {
+  const latest = new Map();
+  for (const { measured } of Object.values(gate?.targets || {})) {
+    if (!measured) continue;
+    const previous = latest.get(measured.width);
+    if (!previous || previous.at <= measured.at) latest.set(measured.width, measured);
+  }
+  for (const { row, width, file } of latest.values()) {
+    if (!row.measurementId) continue;
+    const why = await check(row, width, file);
+    if (why) return 'STALE EDS: ' + why;
+  }
+  return null;
+}
 
 /** True when a page's `gate: …` failure text names only capture errors (no measured criterion). Pure. */
 export const gateFailureIsCaptureErrorOnly = (error) => {
