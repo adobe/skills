@@ -466,6 +466,15 @@ if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileU
 let liveSessionModule;
 // the loaded document's URL (live-session documentUrl, #980), else the address bar: a front door older than it lacks it
 const docUrlOf = async () => { const m = await liveSession(); return typeof m.documentUrl === 'function' ? m.documentUrl : async (page) => page.url(); };
+// where a page is: its loaded document, or the address a script moved to another path of that origin with the history
+// API (a client router's redirect: React Router <Navigate>, #981). A query or fragment rewrite is the same page.
+// `before` = { doc, address } read before the scroll: while the document is the same, that address counts, as a page
+// that rewrites it while scrolling (infinite scroll) has not moved
+async function pageAt(page, before = null) {
+  const doc = await (await docUrlOf())(page);
+  const address = before && landedOn(before.doc, doc) ? before.address : page.url();
+  try { return new URL(address).origin === new URL(doc).origin && !landedOn(doc, address) ? address : doc; } catch { return doc; }
+}
 async function liveSession() {
   if (liveSessionModule === undefined) {
     if (!BROWSER) {
@@ -1636,13 +1645,13 @@ function watchDocuments(page) {
  * The outcome of a settled page that answered 2xx → null (a page), { errorClass, message, finalUrl, chain? } (AuthWall,
  * SoftNotFound, RedirectBroken) or { redirect: { url, kind, status, chain, target, external? } }, by the table of
  * playwright-recipe.md § Response validation step 3, checked in its order: login wall, soft 404, redirect. The entry
- * page is no login wall and is not compared with the fingerprint. Pure.
+ * page is not compared with the fingerprint; it and the entry redirect's landing (`login`) are no login wall. Pure.
  */
-export function landing({ url, finalUrl, chain = [], client = null, entry = false, probe = {}, fingerprint = null, notFoundHeading = null }) {
+export function landing({ url, finalUrl, chain = [], client = null, entry = false, login = entry, probe = {}, fingerprint = null, notFoundHeading = null }) {
   const moved = !landedOn(url, finalUrl);
   if (AUTH_PATH.test(new URL(finalUrl).pathname) || probe.password) {
-    // the entry page's login screen is captured as the one page (failure-modes.md § Login wall)
-    return entry ? null : { errorClass: 'AuthWall', message: `login wall at ${finalUrl}${probe.password ? ' (a password field)' : ''}`, finalUrl };
+    // the entry's login screen is captured as the one page (failure-modes.md § Login wall)
+    return login ? null : { errorClass: 'AuthWall', message: `login wall at ${finalUrl}${probe.password ? ' (a password field)' : ''}`, finalUrl };
   }
   const fingerprinted = !entry && Boolean(fingerprint && fingerprint.h1) && probe.title === fingerprint.title && probe.h1 === fingerprint.h1;
   if (notFoundHeading || fingerprinted) {
@@ -1661,11 +1670,12 @@ export function landing({ url, finalUrl, chain = [], client = null, entry = fals
 /**
  * The entry page's redirect row, or null: `requested` (the entry url as given) and `landed` (where the entry probe
  * ended) are not the same page (landedOn). `docs` = the probe's main-frame document responses, oldest first: the
- * statuses of the hops (a client redirect has none: kind 'js'). Pure.
+ * statuses of the hops (a client redirect has none: kind 'js'). A url loaded again at once (a challenge solved by a
+ * reload, a retry) keeps only its latest answer. Pure.
  */
 export function entryRedirectRow(requested, landed, docs = []) {
   if (!requested || !landed || landedOn(requested, landed)) return null;
-  const chain = docs.map((d) => ({ url: d.url, status: d.status }));
+  const chain = docs.filter((d, i) => !docs[i + 1] || docs[i + 1].url !== d.url).map((d) => ({ url: d.url, status: d.status }));
   const hops = chain.filter((h) => h.status >= 300 && h.status < 400);
   const external = !sameSite(landed, requested);
   return { url: requested, kind: hops.length ? 'http' : 'js', status: hops.length ? hops[0].status : null, chain, target: landed, ...(external ? { external: true } : {}) };
@@ -1688,33 +1698,6 @@ export function entryOutcome(row, landingSeen, fingerprint = null) {
   const verdict = landing({ url: row.target, finalUrl: row.target, probe, fingerprint, notFoundHeading: wall.notFound || null });
   if (verdict && verdict.errorClass !== 'AuthWall') return broken(`is a soft 404: ${verdict.message.replace(/^soft 404 \(HTTP 200\): /, '')}`);
   return { redirect: row };
-}
-/**
- * Settles an entry redirect whose landing answered a transient status (5xx, 429, 408) at the probe, once the queue has
- * run: `log` = { redirects, failures } as the workers left them. The probe's row (`row`, its chain holding hops a
- * replay never sees: apex → www) replaces the replay's row for the source when the landing turned out live; a landing
- * or a source that failed again is a RedirectBroken for the source (its chain); a landing nobody visited (an exact list
- * that names neither) stays a retryable failure of the source, recorded with the status the probe saw. Mutates `log`.
- */
-export function settleEntry(row, probeStatus, log, landingCaptured) {
-  const key = captureKey(row.url);
-  const replay = log.redirects.findIndex((r) => captureKey(r.url) === key);
-  const failedHere = log.failures.find((f) => captureKey(f.url) === captureKey(row.target) || captureKey(f.url) === key);
-  if (landingCaptured || (replay >= 0 && !failedHere)) {
-    if (replay >= 0) log.redirects.splice(replay, 1, row); else log.redirects.push(row);
-    return 'redirect';
-  }
-  if (replay >= 0) log.redirects.splice(replay, 1);
-  log.failures = log.failures.filter((f) => captureKey(f.url) !== key);
-  const status = failedHere && failedHere.status ? failedHere.status : probeStatus;
-  log.failures.push({ url: row.url, slug: 'entry', errorClass: 'RedirectBroken', message: `redirect target ${row.target} answers HTTP ${status}`, status, finalUrl: row.target, chain: row.chain || [], at: new Date().toISOString() });
-  return 'failure';
-}
-/** Appends a redirect row unless one for its source is in `rows`. Never decides about the target's queueing. Pure. */
-export function addRedirect(rows, row) {
-  if (rows.some((r) => captureKey(r.url) === captureKey(row.url))) return false;
-  rows.push(row);
-  return true;
 }
 /**
  * The url a redirect row's target joins the queue under (tracking parameters and fragment dropped), or null: an
@@ -1872,11 +1855,13 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   await recordSuccess(resolvedUrl).catch(() => {});
   await persistState(page, resolvedUrl).catch(() => {});
   await page.waitForTimeout(WAIT_MS[args.wait] || WAIT_MS.medium);
-  // the page as it is now → its outcome: a client redirect to a failing document, a vendor wall, then landing's table.
-  // Run after the settle, and again right before the capture when the page moved during the scroll (a late meta refresh).
+  // the page as it is right before the capture → its outcome: a client redirect to a failing document, a vendor wall,
+  // then landing's table. Judged once, after the scroll and the reveal settle: a meta refresh or a script that fires
+  // during the scroll, and a not-found heading that fades in (#981), are what the capture would see.
   const entry = Boolean(args.url) && captureKey(url) === captureKey(args.url);
-  const docUrl = await docUrlOf();
-  // which page this is: the loaded document's URL (a history-API rewrite of the address is not a move), its status the
+  // the entry redirect's live landing (the probe judged it): a login screen there is the one page to capture
+  const login = entry || (Boolean(args.entryLanding) && captureKey(url) === captureKey(args.entryLanding));
+  // which page this is: pageAt (the document, or the path a client router moved to before the scroll), its status the
   // latest main-frame response's
   const judge = async () => {
     // a document the page loaded after the response validated above (a script, a refresh): its own headers and status,
@@ -1896,18 +1881,15 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     if (wall.marker) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge' });
     // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
     const outcome = landing({
-      url: resolvedUrl, finalUrl: await docUrl(page), chain, client: client.kind, entry,
+      url: resolvedUrl, finalUrl: await pageAt(page, routed), chain, client: client.kind, entry, login,
       probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
     });
     if (outcome && !outcome.redirect) throw Object.assign(new Error(outcome.message), outcome, { status });
     return outcome;
   };
-  const judgedAt = await docUrl(page);
-  const judgedDoc = docs.last;
-  let outcome = await judge();
-  if (outcome) return { _redirect: outcome.redirect };
+  const routed = { doc: await (await docUrlOf())(page), address: page.url() }; // after the settle, before the scroll
   // 4-step scroll to trigger lazy content
-  // (a navigation that starts meanwhile destroys the context: the scroll stops, and the page is judged again below)
+  // (a navigation that starts meanwhile destroys the context: the scroll stops, and the page is judged below)
   for (let y = 0; y <= 1; y += 0.34) {
     await page.evaluate((f) => window.scrollTo(0, document.body.scrollHeight * f), y).catch(() => {});
     await page.waitForTimeout(400);
@@ -1921,12 +1903,9 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // JS-delayed reveal has no running animation at check time, so the gate
   // resolves before the reveal even starts. The 800ms floor is load-bearing.
   await page.waitForTimeout(800);
-  // the page moved after the first judgement (a meta refresh or a script that fired during the scroll): judge it again
-  if (docs.last !== judgedDoc || !landedOn(judgedAt, await docUrl(page))) {
-    if (typeof page.waitForLoadState === 'function') await page.waitForLoadState('domcontentloaded').catch(() => {});
-    outcome = await judge();
-    if (outcome) return { _redirect: outcome.redirect };
-  }
+  if (typeof page.waitForLoadState === 'function') await page.waitForLoadState('domcontentloaded').catch(() => {});
+  const outcome = await judge();
+  if (outcome) return { _redirect: outcome.redirect };
 
   const rec = await page.evaluate(capture);
   // dynamic surface (opt-in): network recorder + DOM-side evidence → one `dynamic` section
@@ -2090,7 +2069,7 @@ async function main() {
   let originRedirect = null; let entryRedirect = null;
   try {
     const requested = args.url;
-    const landed = new URL(await (await docUrlOf())(probe));
+    const landed = new URL(await pageAt(probe));
     if (landed.origin !== args.origin) {
       originRedirect = { from: args.origin, to: landed.origin };
       console.error(`[crawl] origin redirect ${args.origin} -> ${landed.origin} — adopting post-redirect origin`);
@@ -2100,6 +2079,13 @@ async function main() {
     // the entry moved to another page too (apex / → www /en/): its redirect row, as an inner url's (the origin alone,
     // scheme or www., is the same page and stays discovery.originRedirect only)
     entryRedirect = entryRedirectRow(requested, landed.href, entryDocs.all);
+    // a transient status at the landing (5xx, 429, 408) says nothing yet: one retry, as a worker's, before it is judged
+    if (entryRedirect && entryDocs.last && transient(entryDocs.last.status())) {
+      const { goto } = await liveSession();
+      await probe.waitForTimeout(RETRY_5XX_MS);
+      await sharedNavigate(probe, entryRedirect.target, () => goto(probe, entryRedirect.target, { waitUntil: 'domcontentloaded', timeout: 30000 })).catch(() => null);
+      entryRedirect = entryRedirectRow(requested, landed.href, entryDocs.all);
+    }
   } catch { /* keep declared origin */ }
   // what the entry landed on, read now (the not-found probe navigates the probe page away): a broken entry redirect is
   // no row, but a RedirectBroken failure, judged below with the origin's not-found fingerprint
@@ -2131,7 +2117,8 @@ async function main() {
   if (favicon) console.error(`[crawl] favicon captured: ${favicon.file} (${favicon.url})`);
   else console.error('[crawl] WARN no favicon captured — no link[rel~=icon] and /favicon.ico unreachable; deploy will ship the default icon unless one is provided');
   // the soft-404 fingerprint: one request for a path that cannot exist, before the queue starts
-  const entryProbe = await probe.evaluate(wallProbeInPage).catch(() => null); // the probe page is on the entry
+  // the probe page is on the entry; a moved entry's landing is no entry page (it may be the not-found template itself)
+  const entryProbe = entryRedirect ? null : await probe.evaluate(wallProbeInPage).catch(() => null);
   const notFound = await notFoundFingerprint(probe, args.origin, { entry: entryProbe });
   args.notFound = notFound.fingerprint;
   console.error(`[crawl] not-found probe ${notFound.url}: ${notFound.fingerprint ? `HTTP ${notFound.status} "${notFound.title}" / "${notFound.h1}", a page with this title and h1 is SoftNotFound` : `HTTP ${notFound.status ?? notFound.error}${notFound.redirectsTo ? ` to ${notFound.redirectsTo}` : ''}${notFound.sameAsEntry ? ', the entry page\'s title and h1' : ''}, no soft-404 fingerprint`}`);
@@ -2139,17 +2126,18 @@ async function main() {
   console.error(`[crawl] technique=${technique} pages=${urls.length}`);
 
   const log = { discovery: { fetchTechnique: technique, count: urls.length, selection: args.pages ? 'pages' : args.linkFirst ? 'link-first' : 'discovered', source: found.source, ...(found.sitemaps.length ? { sitemaps: found.sitemaps } : {}), ...(found.linkOnly.length ? { linkOnly: found.linkOnly } : {}), ...(args.spec ? { spec: { knowledge: args.spec.dir, decision: args.spec.decision, offSitemap: args.spec.offSitemap, included: args.spec.include.length } } : {}), max: Number.isFinite(args.max) ? args.max : 0, concurrency: args.concurrency, ...(botBlock ? { botBlock: botBlock.kind, botMarker: botBlock.marker } : {}), ...(originRedirect ? { originRedirect } : {}), ...(args.discoverySkipped?.length ? { malformed: args.discoverySkipped } : {}) }, consent: { method: args.consent ? 'auto' : 'skipped' }, favicon: favicon || null, crawl: { failures: [], degraded: [], redirects: [], notFound, pageTimeoutMs: args.pageTimeoutMs } };
-  // the entry's own redirect, judged like any url's landing (entryOutcome): a live landing (a login screen included: the
-  // entry's one page) is a row, a dead one (an HTTP error, a bot wall, a soft 404) a RedirectBroken failure. A queued
-  // entry replays the same request and the queue judges it again; the probe's row stays first (its chain may hold a hop
-  // the replay never sees: apex → www, #981). A transient status at the landing (5xx, 429, 408) is pending: the landing
-  // stays queued, the worker's own retry runs, and settleEntry decides after the queue
-  const entryTransient = Boolean(entryLanding) && transient(entryLanding.status);
-  const entryVerdict = entryRedirect && !entryTransient ? entryOutcome(entryRedirect, entryLanding, args.notFound) : null;
+  // the entry's own redirect: the probe alone judges it (entryOutcome, with the origin's not-found fingerprint), and the
+  // queue never loads its source (#981). A live landing (a login screen included: the entry's one page) is a row, and
+  // the queue's entry page on a discovery run; a dead one (an HTTP error, a bot wall, a soft 404) a RedirectBroken
+  const entryVerdict = entryRedirect ? entryOutcome(entryRedirect, entryLanding, args.notFound) : null;
+  if (entryRedirect) for (let i = urls.length - 1; i >= 0; i -= 1) if (captureKey(urls[i]) === captureKey(entryRedirect.url)) urls.splice(i, 1);
   if (entryVerdict && entryVerdict.redirect) {
     log.crawl.redirects.push(entryVerdict.redirect);
-    console.error(`[crawl] REDIR entry  ${entryRedirect.kind}${entryRedirect.status ? ` ${entryRedirect.status}` : ''} ${entryRedirect.url} -> ${entryRedirect.target}${entryRedirect.external ? ' (another origin)' : ''}`);
-  } else if (entryVerdict && !urls.some((u) => captureKey(u) === captureKey(entryRedirect.url))) {
+    args.entryLanding = entryRedirect.target; // captureOnPage: a login screen there is no AuthWall
+    const next = queueRedirectTarget(entryRedirect, urls, args.captured, { exact: Boolean(args.pages) });
+    if (next) urls.push(next);
+    console.error(`[crawl] REDIR entry  ${entryRedirect.kind}${entryRedirect.status ? ` ${entryRedirect.status}` : ''} ${entryRedirect.url} -> ${entryRedirect.target}${entryRedirect.external ? ' (another origin)' : ''}${next ? ', queued' : ''}`);
+  } else if (entryVerdict) {
     log.crawl.failures.push(failureRow(entryRedirect.url, 'entry', entryVerdict));
     console.error(`[crawl] FAIL entry  ${entryVerdict.errorClass}: ${entryVerdict.message}`);
     // the landing is dead: an unlisted landing (the adopted entry of another origin) is not captured again as its own
@@ -2172,7 +2160,7 @@ async function main() {
   // (past --max: the page the url named lives there) unless it is captured or queued. assignSlugs gives it a slug no
   // other page holds. An exact list (--pages, --pages-file) queues nothing (queueRedirectTarget).
   const redirected = (row, slug) => {
-    addRedirect(log.crawl.redirects, row); // one row per source; the target is still the queue's question below
+    log.crawl.redirects.push(row);
     let queued = '';
     const next = queueRedirectTarget(row, urls, args.captured, { exact: Boolean(args.pages) });
     if (next) {
@@ -2234,12 +2222,6 @@ async function main() {
   }
   await Promise.all(Array.from({ length: Math.min(args.concurrency, urls.length) }, worker));
   await browser.close();
-  // a pending entry (its landing answered a transient status at the probe): settled now, from what the queue found
-  if (entryRedirect && entryTransient) {
-    const landed = results.some((r) => r && (captureKey(r.url) === captureKey(entryRedirect.target) || (r.finalUrl && captureKey(r.finalUrl) === captureKey(entryRedirect.target))));
-    const settled = settleEntry(entryRedirect, entryLanding.status, log.crawl, landed);
-    console.error(`[crawl] ${settled === 'redirect' ? 'REDIR' : 'FAIL '} entry  ${settled === 'redirect' ? `${entryRedirect.kind}${entryRedirect.status ? ` ${entryRedirect.status}` : ''} ${entryRedirect.url} -> ${entryRedirect.target} (the landing answered on retry)` : `RedirectBroken: ${entryRedirect.url} -> ${entryRedirect.target}, still failing (retryable)`}`);
-  }
 
   // cross-page duplicate (detail == listing) detection — deterministic post-pass
   // in original queue order: canonical = earliest-QUEUED page per content hash

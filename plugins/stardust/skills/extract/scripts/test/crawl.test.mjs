@@ -963,41 +963,32 @@ await checkAsync('capturePage: a redirect to a 404 → RedirectBroken with the c
     await assert.rejects(capturePage(vendor.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management interstitial served as HTTP 200: denial page — "Request unsuccessful"' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
-check('settleEntry: a pending entry (transient at the probe) is the probe\'s row when the landing answered, replacing the replay\'s; a RedirectBroken when it failed again or nobody visited it (the status seen)', () => {
-  const row = { url: 'https://example.com/', kind: 'http', status: 302, chain: [{ url: 'https://example.com/', status: 302 }, { url: `${O}/`, status: 301 }, { url: `${O}/x/`, status: 500 }], target: `${O}/x/` };
-  let log = { redirects: [{ url: `${O}/`, status: 301, chain: [{ status: 301 }, { status: 200 }], target: `${O}/x/` }], failures: [] };
-  assert.equal(crawl.settleEntry(row, 500, log, true), 'redirect');
-  assert.deepEqual(log.redirects, [row], 'the replay\'s row gives way to the probe\'s');
-  log = { redirects: [], failures: [{ url: `${O}/x/`, errorClass: 'HTTPError', status: 503 }] };
-  assert.equal(crawl.settleEntry(row, 500, log, false), 'failure');
-  assert.deepEqual(log.failures.map((f) => [f.url, f.errorClass, f.status]), [[`${O}/x/`, 'HTTPError', 503], ['https://example.com/', 'RedirectBroken', 503]]);
-  log = { redirects: [], failures: [] };
-  assert.equal(crawl.settleEntry(row, 500, log, false), 'failure');
-  assert.deepEqual(log.failures.map((f) => [f.url, f.status, f.chain.map((h) => h.status)]), [['https://example.com/', 500, [302, 301, 500]]]);
-});
-check('addRedirect: a queued entry that redirects again adds no second row for its source (www. and a trailing slash are one source)', () => {
-  const rows = [{ url: 'http://example.com/', target: `${O}/en/` }];
-  assert.equal(crawl.addRedirect(rows, { url: `${O}`, target: `${O}/en/` }), false);
-  assert.equal(crawl.addRedirect(rows, { url: `${O}/old`, target: `${O}/new` }), true);
-  assert.deepEqual(rows.map((r) => r.url), ['http://example.com/', `${O}/old`]);
-});
 check('entryRedirectRow: an entry that lands on another page is a redirect row (the requested url, the first hop\'s status, the chain); the same page on another scheme or www. is none', () => {
   const docs = [{ url: 'http://example.com/', status: 301 }, { url: 'https://www.example.com/en/', status: 200 }];
   assert.deepEqual(crawl.entryRedirectRow('http://example.com/', 'https://www.example.com/en/', docs), { url: 'http://example.com/', kind: 'http', status: 301, chain: docs, target: 'https://www.example.com/en/' });
   assert.equal(crawl.entryRedirectRow('http://example.com/', 'https://www.example.com/', docs.slice(0, 1)), null, 'an origin redirect alone: discovery.originRedirect');
   assert.equal(crawl.entryRedirectRow(`${O}/`, `${O}/en/`, [{ url: `${O}/`, status: 200 }]).kind, 'js', 'no 3xx: a client redirect');
   assert.equal(crawl.entryRedirectRow(`${O}/`, 'https://shop.example.org/', [{ url: `${O}/`, status: 302 }]).external, true);
+  // a landing loaded again at once (a challenge cleared by a reload, a retry of a 500) is one hop: its latest answer
+  const again = [{ url: `${O}/`, status: 301 }, { url: `${O}/en/`, status: 403 }, { url: `${O}/en/`, status: 200 }];
+  assert.deepEqual(crawl.entryRedirectRow(`${O}/`, `${O}/en/`, again).chain.map((h) => h.status), [301, 200]);
 });
-await checkAsync('capturePage: an address the page rewrites with the history API (replaceState during the scroll) is the same document, so a page; a script redirect to an edge challenge (cf-mitigated) is BotChallenge, never RedirectBroken', async () => {
+await checkAsync('capturePage: a client router that moves the address to another path with the history API at load is a js redirect, never that page\'s content under this slug; a query it adds, or a path it writes during the scroll (infinite scroll), is the same page; a script redirect to an edge challenge (cf-mitigated) is BotChallenge, never RedirectBroken', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   try {
-    const spa = stubPage();
-    let steps = 0;
-    spa.page.url = () => (steps >= 3 ? `${O}/en/spa` : URL_); // the address bar moves, the loaded document does not
-    spa.page.documentUrl = URL_;
-    const eva = spa.page.evaluate;
-    spa.page.evaluate = async (fn, arg) => { if (typeof fn === 'function' && fn.name === '' && typeof arg === 'number') steps += 1; return eva(fn, arg); };
-    assert.equal((await capturePage(spa.context, URL_, 'spa', argsFor(out))).title, 'Home');
+    const spaAt = (moved, atStep = 0) => {
+      const spa = stubPage();
+      let steps = 0;
+      spa.page.url = () => (steps >= atStep && spa.page.calls.goto.length ? moved : URL_); // the address bar moves, the loaded document does not
+      spa.page.documentUrl = URL_;
+      const eva = spa.page.evaluate;
+      spa.page.evaluate = async (fn, arg) => { if (typeof fn === 'function' && fn.name === '' && typeof arg === 'number') steps += 1; return eva(fn, arg); };
+      return spa;
+    };
+    const router = await capturePage(spaAt(`${O}/pricing`).context, URL_, 'spa', argsFor(out));
+    assert.deepEqual(router._redirect && [router._redirect.kind, router._redirect.target], ['js', `${O}/pricing`]);
+    assert.equal((await capturePage(spaAt(`${URL_}?tab=2`).context, URL_, 'spa', argsFor(out))).title, 'Home');
+    assert.equal((await capturePage(spaAt(`${O}/en/spa`, 3).context, URL_, 'spa', argsFor(out))).title, 'Home');
     const walled = stubPage({ clientReason: 'scriptInitiated', finalUrl: `${O}/challenge` });
     let onResponse = null;
     walled.page.on = (ev, fn) => { if (ev === 'response') onResponse = fn; };
@@ -1485,7 +1476,9 @@ function entryRedirectRun(args, landing, entryUrl = 'https://www.example.com/') 
       const landing = process.env.TEST_LANDING;
       // /flaky/ answers 500 to its first request only (a transient error at the landing), then 200
       let flakyHits = 0;
-      const statusOf = (u) => (u.startsWith(O + '/stardust-404-') || u === O + '/missing/' ? 404 : u === O + '/flaky/' ? (flakyHits++ === 0 ? 500 : 200) : 200);
+      const statusOf = (u) => (u.startsWith(O + '/stardust-404-') ? (landing === O + '/gone/' ? 200 : 404) : u === O + '/missing/' ? 404 : u === O + '/down/' ? 503 : u === O + '/flaky/' ? (flakyHits++ === 0 ? 500 : 200) : 200);
+      // /gone/: the origin's not-found template, a full page (navigation, footer) under "Page not found"
+      const notFoundTemplate = { title: 'Oops', h1: 'Page not found', headings: 4, heading: 'Page not found', bytes: 9000, selfReload: false, password: false };
       const doc = (u, status) => ({ url: () => u, status: () => status, headers: () => ({ 'content-type': 'text/html' }), request: () => ({ isNavigationRequest: () => true, redirectedFrom: () => null }), frame: () => 'main' });
       export const chromium = { launch: async () => ({
         close: async () => {},
@@ -1507,7 +1500,7 @@ function entryRedirectRun(args, landing, entryUrl = 'https://www.example.com/') 
               },
               reload: async () => doc(at, statusOf(at)), waitForTimeout: async () => {}, waitForLoadState: async () => {},
               evaluate: async (fn) => (fn.name === 'capture' ? { finalUrl: at, title: 'T', headings: ['Captured'], links: [], _contentHash: at, _signals: { mainTextLen: 8, realImageCount: 0 } }
-                : fn.name === 'wallProbeInPage' ? (at === O + '/soft/' ? { title: 'Oops', h1: '', headings: 1, heading: '404', bytes: 20, selfReload: false, password: false }
+                : fn.name === 'wallProbeInPage' ? (at === O + '/gone/' || at.startsWith(O + '/stardust-404-') && landing === O + '/gone/' ? notFoundTemplate : at === O + '/soft/' ? { title: 'Oops', h1: '', headings: 1, heading: '404', bytes: 20, selfReload: false, password: false }
                   : at === O + '/login' ? { title: 'Sign in', h1: 'Sign in', headings: 1, heading: 'Sign in', bytes: 300, selfReload: false, password: true }
                   : { title: 'Home', h1: 'Home', headings: 2, heading: 'Home', bytes: 8000, selfReload: false, password: false }) : fn.name === 'documentUrlInPage' ? at : fn.name === 'pageSizeInPage' ? null : String(fn).includes('a[href]') ? [] : String(fn).includes('fetch(') ? '' : null),
               content: async () => '<main>Captured</main>', screenshot: async () => {}, close: async () => {},
@@ -1541,51 +1534,55 @@ function entryRedirectRun(args, landing, entryUrl = 'https://www.example.com/') 
     return { status: result.status, stderr: result.stderr, log, pages };
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
-check('main: a same-origin entry redirect (/ 301 /en/) is one row; discovery still captures the landing (replica\'s first-page --max 1), an exact list records it and captures no unlisted target, a landing that answers 404 is a failure and never a row', () => {
+check('main: the probe alone judges a moved entry (#981): a live landing is one row and the queue never loads the source; discovery captures the landing (replica\'s first-page --max 1), an exact list records it and captures no unlisted target; a dead landing (404, the not-found template, a 503 that stays) is a RedirectBroken and never a row', () => {
   const O = 'https://www.example.com';
+  const rows = (run) => run.log.crawl.redirects.map((r) => [r.url, r.target, (r.chain || []).map((h) => h.status)]);
+  const failures = (run) => run.log.crawl.failures.map((f) => [f.url, f.errorClass, f.status ?? null]);
   const disc = entryRedirectRun(['--max', '1'], `${O}/en/`);
   assert.equal(disc.status, 0, disc.stderr);
-  assert.deepEqual([disc.log.crawl.redirects.map((r) => [r.url, r.target]), disc.pages], [[[`${O}/`, `${O}/en/`]], ['en.json']], disc.stderr);
+  assert.deepEqual([rows(disc), disc.pages], [[[`${O}/`, `${O}/en/`, [301, 200]]], ['en.json']], disc.stderr);
   const exact = entryRedirectRun(['--pages', '/about'], `${O}/en/`);
   assert.equal(exact.status, 0, exact.stderr);
   assert.deepEqual([exact.log.crawl.redirects.map((r) => r.url), exact.pages], [[`${O}/`], ['about.json']], exact.stderr);
   const broken = entryRedirectRun(['--max', '1'], `${O}/missing/`);
-  assert.deepEqual([broken.log.crawl.redirects, broken.log.crawl.failures.map((f) => [f.url, f.errorClass]), broken.pages], [[], [[`${O}/`, 'RedirectBroken']], []], broken.stderr);
+  assert.deepEqual([rows(broken), failures(broken), broken.pages], [[], [[`${O}/`, 'RedirectBroken', 404]], []], broken.stderr);
   // an extend pass never queues the entry: a live landing is a row, a 404 landing none (a later pass tries it again)
   const extendLive = entryRedirectRun(['--pages', '/contact', '--skip-captured', '@state'], `${O}/en/`);
-  assert.deepEqual(extendLive.log.crawl.redirects.map((r) => r.url), [`${O}/`], extendLive.stderr);
+  assert.deepEqual([extendLive.log.crawl.redirects.map((r) => r.url), extendLive.pages], [[`${O}/`], ['contact.json']], extendLive.stderr);
   const extendBroken = entryRedirectRun(['--pages', '/contact', '--skip-captured', '@state'], `${O}/missing/`);
   assert.deepEqual(extendBroken.log.crawl.redirects, [], extendBroken.stderr);
   // a landing that answers 200 but is a soft 404 (a small page under one "404" heading) is as dead as a 404
   const soft = entryRedirectRun(['--max', '1'], `${O}/soft/`, 'https://example.com/');
-  assert.deepEqual([soft.log.crawl.redirects, soft.log.crawl.failures.map((f) => [f.url, f.errorClass, f.chain && f.chain.map((h) => h.status)])], [[], [['https://example.com/', 'RedirectBroken', [302, 301, 200]]]], soft.stderr);
-  // a landing that answers 500 once is no dead landing: it stays queued and the worker's retry captures it
-  // and the entry's outcome is settled after the queue: the probe's row, with its whole chain, which rollout lists
-  // for a decision (the apex 302), never a TSV row
+  assert.deepEqual([rows(soft), soft.log.crawl.failures.map((f) => [f.url, f.errorClass, f.chain && f.chain.map((h) => h.status)]), soft.pages], [[], [['https://example.com/', 'RedirectBroken', [302, 301, 200]]], []], soft.stderr);
+  // a root that 301s to the origin's not-found template (a full page): the 404 probe is not compared with the landing,
+  // so the fingerprint holds and the landing is dead; rollout gets nothing to write
+  const gone = entryRedirectRun(['--max', '1'], `${O}/gone/`);
+  assert.equal(gone.log.crawl.notFound.fingerprint?.h1, 'Page not found', gone.stderr);
+  assert.deepEqual([rows(gone), failures(gone), gone.pages], [[], [[`${O}/`, 'RedirectBroken', 200]], []], gone.stderr);
+  // a landing that answers 500 once: the probe's own retry decides, the queue never revisits the source. The row keeps
+  // the apex 302 (rollout lists it for a decision, never a TSV row), and the landing is loaded once in the chain
   const flaky = entryRedirectRun(['--max', '1'], `${O}/flaky/`, 'https://example.com/');
   assert.equal(flaky.status, 0, flaky.stderr);
-  assert.deepEqual([flaky.log.crawl.failures.map((f) => f.errorClass), flaky.pages], [[], ['flaky.json']], flaky.stderr);
-  const flakyRows = flaky.log.crawl.redirects.map((r) => [r.url, (r.chain || []).map((h) => h.status)]);
-  assert.deepEqual(flakyRows, [['https://example.com/', [302, 301, 500]]], flaky.stderr);
+  assert.deepEqual([rows(flaky), failures(flaky), flaky.pages], [[['https://example.com/', `${O}/flaky/`, [302, 301, 200]]], [], ['flaky.json']], flaky.stderr);
   const seeded = seedRows([], [], [], { pathKey: seedPathKey, deliveredUrl: seedDeliveredUrl, crawl: flaky.log.crawl.redirects });
   assert.deepEqual([seeded.rows, seeded.decisions.map((d) => d.why)], [[], ['302 → 301: a 302 hop']]);
-  // the www root listed too (--pages /): the replay's [301, 200] row gives way to the probe's
-  const flakyAlias = entryRedirectRun(['--pages', '/'], `${O}/flaky/`, 'https://example.com/');
-  assert.equal(flakyAlias.status, 0, flakyAlias.stderr);
-  assert.deepEqual(flakyAlias.log.crawl.redirects.map((r) => [r.url, (r.chain || []).map((h) => h.status)]), [['https://example.com/', [302, 301, 500]]], flakyAlias.stderr);
-  // an exact extend pass names neither the source nor the landing: the source is a retryable failure, never forgotten
+  // an exact extend pass that names neither: the row all the same, from the probe's retry
   const flakyExtend = entryRedirectRun(['--pages', '/contact', '--skip-captured', '@state'], `${O}/flaky/`, 'https://example.com/');
-  assert.deepEqual([flakyExtend.log.crawl.redirects, flakyExtend.log.crawl.failures.map((f) => [f.url, f.errorClass, f.status]), flakyExtend.pages],
-    [[], [['https://example.com/', 'RedirectBroken', 500]], ['contact.json']], flakyExtend.stderr);
-  // an apex entry that lands on a login screen: that one page is captured (failure-modes.md § Login wall), never broken
-  const login = entryRedirectRun(['--max', '1'], `${O}/login`, 'https://example.com/');
-  assert.equal(login.status, 0, login.stderr);
-  assert.deepEqual([login.log.crawl.failures.map((f) => f.errorClass), login.pages], [[], ['login.json']], login.stderr);
-  // apex / → 302 www / → 301 www /en/, with the www root also in the list: one source (www. folded), and its row is the
-  // probe's, with the 302 hop the replay of the www root never sees (rollout lists it for a decision)
+  assert.deepEqual([rows(flakyExtend), failures(flakyExtend), flakyExtend.pages], [[['https://example.com/', `${O}/flaky/`, [302, 301, 200]]], [], ['contact.json']], flakyExtend.stderr);
+  // a landing that stays 503: a RedirectBroken with its transient status, which a later pass retries (noLivePages)
+  const down = entryRedirectRun(['--pages', '/contact', '--skip-captured', '@state'], `${O}/down/`, 'https://example.com/');
+  assert.deepEqual([rows(down), failures(down), down.pages], [[], [['https://example.com/', 'RedirectBroken', 503]], ['contact.json']], down.stderr);
+  // a root that 302s to a login screen: one row, and the login screen captured under its own url (failure-modes.md
+  // § Login wall), never as the root's index record
+  for (const from of [`${O}/`, 'https://example.com/']) {
+    const login = entryRedirectRun(['--max', '1'], `${O}/login`, from);
+    assert.equal(login.status, 0, login.stderr);
+    assert.deepEqual([login.log.crawl.redirects.map((r) => [r.url, r.target]), failures(login), login.pages], [[[from, `${O}/login`]], [], ['login.json']], login.stderr);
+  }
+  // apex / → 302 www / → 301 www /en/, with the www root also in the list: one source (www. folded), the probe's row
   const alias = entryRedirectRun(['--pages', '/'], `${O}/en/`, 'https://example.com/');
   assert.equal(alias.status, 0, alias.stderr);
-  assert.deepEqual(alias.log.crawl.redirects.map((r) => [r.url, r.status, (r.chain || []).map((h) => h.status)]), [['https://example.com/', 302, [302, 301, 200]]], alias.stderr);
+  assert.deepEqual([alias.log.crawl.redirects.map((r) => [r.url, r.status, (r.chain || []).map((h) => h.status)]), alias.pages], [[['https://example.com/', 302, [302, 301, 200]]], ['en.json']], alias.stderr);
 });
 check('entry probe: rejecting shared hooks still finish discovery, challenge clearing and capture once', () => {
   entryProbeWithFrontDoor('extract', 'stardust');
@@ -1630,7 +1627,7 @@ if (playwrightHere) {
       assert.deepEqual([restored.headings, restored.heading, crawl.smallNotFound(restored)], [1, '404', true]);
     } finally { await browser.close(); }
   });
-  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does', async () => {
+  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a client router\'s replaceState to another path is a js redirect', async () => {
     const { chromium } = await import('playwright');
     const { createServer } = await import('node:http');
     const pages = {
@@ -1638,6 +1635,9 @@ if (playwrightHere) {
       '/off': '<!doctype html><title>Hours</title><h2 style="position:absolute;left:-9999px">404</h2><p>Open Monday to Friday, 9 to 5.</p>',
       '/gone': '<!doctype html><title>Oops</title><h2>Page not found</h2><p>Nothing here.</p>',
       '/aria': '<!doctype html><title>Oops</title><div role="heading" aria-level="1">Page not found</div><p>Nothing here.</p>',
+      // shown 1.5 s after load: after the fast settle (1.2 s), before the scroll and the reveal settle end
+      '/fade': '<!doctype html><title>Oops</title><h1 id="t" style="opacity:0">Page not found</h1><p>Nothing here.</p><script>setTimeout(() => { document.getElementById("t").style.opacity = 1; }, 1500)</script>',
+      '/old-pricing': '<!doctype html><title>Pricing</title><h1>Pricing</h1><p>Plans.</p><script>history.replaceState(null, "", "/pricing")</script>',
     };
     const server = createServer((q, r) => { const body = pages[q.url]; r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no'); });
     await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
@@ -1647,7 +1647,9 @@ if (playwrightHere) {
     try {
       const context = await browser.newContext();
       for (const path of ['/hours', '/off']) assert.equal((await capturePage(context, `${base}${path}`, path.slice(1), argsFor(out))).title, 'Hours', path);
-      for (const path of ['/gone', '/aria']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
+      for (const path of ['/gone', '/aria', '/fade']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
+      const router = await capturePage(context, `${base}/old-pricing`, 'old-pricing', argsFor(out));
+      assert.deepEqual(router._redirect && [router._redirect.kind, router._redirect.target], ['js', `${base}/pricing`]);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
   });
 }

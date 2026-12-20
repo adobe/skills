@@ -157,6 +157,9 @@ check("a target the knowledge knows by another URL (final_url) takes its page's 
   const served = new Map([[pathKey("/en/b"), "/en/b"]]);
   const r = seedRows([], urls2, [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old`, kind: "http", status: 301, target: `${O}/es/b.html` }], served }, new Set([pathKey("/en/b")]));
   assert.deepEqual([r.rows, r.counts["later-wave"]], [[["/old", "/en/b"]], 0]);
+  // no coverage: the page migrate renders is the knowledge page's own url (/en/b.html → /en/b), not the alias's
+  const bare = seedRows([], urls2, [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old`, kind: "http", status: 301, target: `${O}/es/b.html` }] });
+  assert.deepEqual(bare.rows, [["/old", "/en/b"]]);
   assert.equal(servedUrlOf("/docs/index"), "/docs/index/", "migrate writes docs/index/index.html");
 });
 check("CLI: a relative source in state.json site.redirects is listed against the site origin, after the rows are written, exit 0", () => {

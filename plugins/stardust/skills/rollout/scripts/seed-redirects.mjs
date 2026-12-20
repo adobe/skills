@@ -93,8 +93,8 @@ export function servedUrlOf(path, deliveredUrlFn = deliveredUrl) {
  */
 export function seedRows(redirects, urls, existingSources, { pathKey, deliveredUrl, crawl = [], pages = null, served = null }, delivered = null) {
   const have = new Set([...existingSources].map(pathKey));
-  const pageAt = new Map();
-  for (const u of urls) if (u.outcome === 'page' && u.eds_path) { pageAt.set(u.url, u.eds_path); if (u.final_url) pageAt.set(u.final_url, u.eds_path); }
+  const pageAt = new Map(); const sourceOf = new Map(); // a knowledge page's url or final_url → its eds_path, its url
+  for (const u of urls) if (u.outcome === 'page' && u.eds_path) for (const k of [u.url, u.final_url].filter(Boolean)) { pageAt.set(k, u.eds_path); sourceOf.set(k, u.url); }
   const counts = { migration: 0, legacy: 0, crawl: 0, present: 0, external: 0, 'not-a-page': 0, loop: 0, cdn: 0, 'later-wave': 0, decision: 0 };
   const rows = []; const cdn = []; const seen = new Set(); const decisions = [];
   const add = (src, dst, kind) => {
@@ -125,10 +125,10 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     // the target's coverage row: by its own path, or by the knowledge page it is a URL of (url or final_url → eds_path)
     else if (served && coverageKey(r.target)) add(src, served.get(coverageKey(r.target)), 'crawl');
     else if (pages && !pageAt.has(r.target) && !pages.has(pathKey(pathOf(r.target)))) counts['not-a-page'] += 1;
-    // no coverage: the URL migrate serves the target at (the knowledge's eds_path says which page, migrate where), never
-    // a passthrough file migrate does not render
-    else if (!servedUrlOf(pathOf(r.target), deliveredUrl)) counts['not-a-page'] += 1;
-    else add(src, servedUrlOf(pathOf(r.target), deliveredUrl), 'crawl');
+    // no coverage: the URL migrate serves the target's page at, from that page's own url (a knowledge page the target is
+    // another URL of: /es/b.html → the page /en/b.html → /en/b), never a passthrough file migrate does not render
+    else if (!servedUrlOf(pathOf(sourceOf.get(r.target) || r.target), deliveredUrl)) counts['not-a-page'] += 1;
+    else add(src, servedUrlOf(pathOf(sourceOf.get(r.target) || r.target), deliveredUrl), 'crawl');
   }
   return { rows, cdn, counts, decisions };
 }
