@@ -855,13 +855,28 @@ if (pwProbe.status !== 0) {
   pages['/carousel-chain'] = hero('const tick = () => { next(); setTimeout(tick, 3000); }; setTimeout(tick, 3000);');
   pages['/late-content'] = html('Late', '<div id="a" style="height:100px"></div><div id="b" style="height:100px"></div><div id="c" style="height:100px"></div><section></section><script>const paint = (id, c) => () => { document.getElementById(id).style.background = c; }; setTimeout(paint("a", "#ff0000"), 2500); setTimeout(paint("b", "#00ff00"), 2500); setTimeout(paint("c", "#0000ff"), 3000);</script>');
   const cardStyle = '.cards { color: red; }';
+  const blue = '.cards { background: rgb(0, 0, 255); }';
+  const inject = (query) => 'const sheet = document.createElement("link");'
+    + 'sheet.rel = "stylesheet";sheet.href = "/blocks/cards/cards.css?' + query + '";'
+    + 'document.head.append(sheet);';
+  const body = '<style>body{background:red;height:3600px}</style><main>Test</main>'
+    + '<script>document.body.className = "cards";';
+  pages['/delayed-css'] = html('Delayed CSS', body + inject('slow') + '</script>');
+  pages['/slow-headers'] = html('Late headers', body + inject('headers') + '</script>');
+  pages['/late-css'] = html('Late CSS', body + inject('fast')
+    + 'addEventListener("scroll", () => { if (scrollY > 0) {' + inject('late')
+    + '} }, {once:true});</script>');
   pages['/cards'] = html('Cards', '<link rel="stylesheet" href="/blocks/cards/cards.css?x=1">'
     + '<section class="cards">One</section>');
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1/').pathname;
     if (path === '/blocks/cards/cards.css') {
       res.writeHead(200, { 'content-type': 'text/css' });
-      res.end(cardStyle);
+      if (req.url.endsWith('?slow') || req.url.endsWith('?headers')) {
+        if (req.url.endsWith('?slow')) res.flushHeaders();
+        setTimeout(() => res.end(blue), 2700);
+      } else if (req.url.endsWith('?late') || req.url.endsWith('?fast')) res.end(blue);
+      else res.end(cardStyle);
       return;
     }
     const body = pages[path];
@@ -881,6 +896,37 @@ if (pwProbe.status !== 0) {
     child.on('close', (status) => resolveRun({ status, stdout, stderr, out, sidecar: sidecarOf(out), cap: existsSync(sidecarOf(out)) ? JSON.parse(readFileSync(sidecarOf(out), 'utf8')) : null }));
   });
   try {
+    const colored = (route, name = route, extra = []) => stitch('/' + route, name, [
+      '--build', '--wait', '50', '--no-dismiss', '--expect-css', JSON.stringify({
+        '/blocks/cards/cards.css': createHash('sha256').update(blue).digest('hex'),
+      }), ...extra,
+    ]);
+    for (const route of ['delayed-css', 'slow-headers']) {
+      await check('e2e: ' + route + ' paints the first chunk as well as the last', async () => {
+        const result = await colored(route);
+        assert.equal(result.status, 0, result.stderr);
+        const { PNG } = await import('pngjs');
+        const { data, width } = PNG.sync.read(readFileSync(result.out));
+        for (const y of [220, 3300]) {
+          const start = (y * width + 255) * 4;
+          assert.equal(data.toString('hex', start, start + 3), '0000ff', 'row ' + y);
+        }
+      });
+    }
+    await check('e2e: timeout while waiting for CSS gives no screenshot', async () => {
+      const result = await colored('slow-headers', 'timeout', ['--timeout', '1000']);
+      assert.equal(result.status, 9, result.stderr);
+      assert.match(result.stderr, /STALE EDS:/);
+      assert.equal(existsSync(result.out), false);
+      assert.equal(result.cap, null);
+    });
+    await check('e2e: reject a stylesheet reload during the stitch', async () => {
+      const result = await colored('late-css');
+      assert.equal(result.status, 9, result.stderr);
+      assert.match(result.stderr, /STALE EDS:.*cards[.]css/);
+      assert.equal(existsSync(result.out), false);
+      assert.equal(result.cap, null);
+    });
     await check('e2e: verify the build CSS before saving its image and hash', async () => {
       const path = '/blocks/cards/cards.css';
       const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');

@@ -828,6 +828,23 @@ async function takeSnapshot(page, url, opts, { html, status, tier }) {
   return snap;
 }
 
+async function loadedStyles(page, checks, timeout) {
+  const styles = await checks.ready();
+  const paths = Object.keys(styles);
+  if (paths.length) {
+    // The response body can finish before Chrome attaches the sheet to the document.
+    await page.waitForFunction((wanted) => {
+      const loaded = new Set([...document.styleSheets].filter((s) => s.href && !s.disabled)
+        .map((s) => new URL(s.href)).filter((u) => u.origin === location.origin)
+        .map((u) => u.pathname));
+      return wanted.every((path) => loaded.has(path));
+    }, paths, { timeout }).catch((error) => {
+      throw new Error('STALE EDS: stylesheet not ready: ' + error.message.split('\n')[0]);
+    });
+  }
+  return styles;
+}
+
 async function main() {
   // The browserless subcommands gate.sh calls (HELP § Origin baseline) — before parseArgs, which needs <url> <out.png>.
   const sub = process.argv[2];
@@ -962,6 +979,12 @@ async function main() {
     });
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(800);
+    let css;
+    if (checkCss) {
+      const timeout = Math.min(opts.timeout > 0 ? opts.timeout : Infinity, edge.cssTimeout());
+      css = await liveSession.withDeadline(loadedStyles(page, checkCss, timeout), timeout,
+        'STALE EDS: browser stylesheet check');
+    }
 
     // Font-load assertion (F-B2 companion — header § FONT-LOAD, deadFontFaces): a face that failed to load
     // renders the ENTIRE capture in fallback type — wrong wraps, wrong
@@ -1063,7 +1086,7 @@ async function main() {
     const heightChange = heightChangeOf(initialH, totalH, capped);
     if (heightChange) console.error(`stitch-shot WARNING: the document's height changed during the capture (${initialH}px → ${totalH}px${capped ? `, still growing: followed up to the cap of ${heightCap(initialH, opts.vh)}px — an endless feed?` : ''}) — captured to ${capped ? 'the cap' : 'the settled height'}; the record says heightChange.`);
 
-    const css = await checkCss?.();
+    checkCss?.finish();
     const outPng = new PNG({ width: opts.width, height: totalH });
     outPng.data = stitchRows(chunks.map(({ y: cy, buf }) => ({ y: cy, img: PNG.sync.read(buf) })), opts.width, totalH);
     mkdirSync(dirname(out), { recursive: true });

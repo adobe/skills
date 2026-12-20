@@ -111,14 +111,19 @@ async function waitForCss(url, expected, { fetchImpl = fetch, pollMs = 3000, tim
   throw new Error(`${url}: ${why}. Check the branch and Code Sync, then retry`);
 }
 
+/** The upper bound for the edge and browser checks, in milliseconds. */
+export function cssTimeout(ms = Number(process.env.GATE_EDGE_TIMEOUT ?? 180) * 1000) {
+  if (!Number.isSafeInteger(ms) || ms < 1 || ms > 180000) {
+    throw new Error('GATE_EDGE_TIMEOUT must be positive and at most 180 seconds');
+  }
+  return ms;
+}
+
 /** Check each block once per host and job, even when pages share a block. */
 export async function checkEdge(url, options = {}) {
   if (!isEdge(url)) return null;
   const { cache = new Map() } = options;
-  const timeoutMs = options.timeoutMs ?? Number(process.env.GATE_EDGE_TIMEOUT ?? 180) * 1000;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 180000) {
-    throw new Error('GATE_EDGE_TIMEOUT must be positive and at most 180 seconds');
-  }
+  const timeoutMs = cssTimeout(options.timeoutMs);
   const expected = expectedCss(url, options);
   // Preflight known paths, but do not require a new render to load obsolete sheets.
   const prior = localStyles(options.observed || [], options.root);
@@ -131,11 +136,13 @@ export async function checkEdge(url, options = {}) {
   return expected;
 }
 
-async function checkResponse(response, path, styles, root) {
+async function checkResponse(request, path, expected, styles, root) {
   try {
+    const response = await request.response();
+    if (!response) return path;
     const file = join(root, path);
-    if (!styles[path] && response.status() === 404 && !existsSync(file)) return null;
-    const hash = styles[path] ?? sha256(readFileSync(file));
+    if (!expected[path] && response.status() === 404 && !existsSync(file)) return null;
+    const hash = expected[path] ?? sha256(readFileSync(file));
     if (response.status() !== 200 || sha256(await response.body()) !== hash) return path;
     styles[path] = hash;
     return null;
@@ -144,29 +151,39 @@ async function checkResponse(response, path, styles, root) {
   }
 }
 
-/** Verify each stylesheet the build loaded. Return the hashes for the next check. */
+/** Check pending requests before capture. A later stylesheet invalidates the whole stitch. */
 export function watchCss(page, url, expected, { root = '.' } = {}) {
   const { origin } = new URL(url);
-  const styles = { ...expected };
-  const seen = new Set();
+  const styles = {};
   const checks = [];
-  const watch = (response) => {
-    const { origin: host, pathname } = new URL(response.url());
+  let sealed = false;
+  let late;
+  const watch = (request) => {
+    if (request.resourceType() !== 'stylesheet') return;
+    const { origin: host, pathname } = new URL(request.url());
     if (host !== origin || !isProjectCss(pathname)) return;
-    if (response.request().resourceType() !== 'stylesheet') return;
-    seen.add(pathname);
-    checks.push(checkResponse(response, pathname, styles, root));
+    if (sealed) late = pathname;
+    else checks.push(checkResponse(request, pathname, expected, styles, root));
   };
-  page.on('response', watch);
-  return async () => {
-    page.off('response', watch);
-    const problem = (await Promise.all(checks)).find(Boolean);
-    const missing = Object.keys(expected).find((path) => !seen.has(path));
-    if (problem || missing || new URL(page.url()).origin !== origin) {
-      throw new Error('STALE EDS: browser did not load the checked CSS from ' + origin
-        + (problem || missing || ''));
-    }
-    return styles;
+  page.on('request', watch);
+  return {
+    async ready() {
+      // A stylesheet can start another request while its body loads.
+      for (const check of checks) {
+        const problem = await check;
+        if (problem) throw new Error('STALE EDS: browser CSS differs at ' + origin + problem);
+      }
+      const missing = Object.keys(expected).find((path) => styles[path] !== expected[path]);
+      if (missing) throw new Error('STALE EDS: browser did not load ' + origin + missing);
+      sealed = true;
+      return styles;
+    },
+    finish() {
+      page.off('request', watch);
+      if (late || !sealed || new URL(page.url()).origin !== origin) {
+        throw new Error('STALE EDS: CSS changed during capture at ' + origin + (late || ''));
+      }
+    },
   };
 }
 

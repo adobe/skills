@@ -142,18 +142,20 @@ test('the browser must check project styles that only the runtime discovers', as
   const root = project(t);
   const { watchCss } = await import(tool);
   const { EventEmitter } = await import('node:events');
-  const capture = (bytes) => {
+  const capture = async (bytes) => {
     const tab = new EventEmitter();
     tab.url = () => page;
-    const verify = watchCss(tab, page, {}, { root });
-    const reply = (url, body) => tab.emit('response', {
-      url: () => url, request: () => ({ resourceType: () => 'stylesheet' }),
-      body: async () => Buffer.from(body), status: () => 200,
+    const checks = watchCss(tab, page, {}, { root });
+    const reply = (url, body) => tab.emit('request', {
+      url: () => url, resourceType: () => 'stylesheet',
+      response: async () => ({ body: async () => Buffer.from(body), status: () => 200 }),
     });
     reply('https://cdn.example/blocks/cards/cards.css', 'external');
     reply(new URL('/styles/styles.css', page).href, 'foundation');
     reply(new URL(path + '?v=3', page).href, bytes);
-    return verify();
+    const css = await checks.ready();
+    checks.finish();
+    return css;
   };
   await assert.rejects(capture('old'), /STALE EDS:.*cards[.]css/);
   assert.deepEqual(await capture(css), { [path]: hash });
