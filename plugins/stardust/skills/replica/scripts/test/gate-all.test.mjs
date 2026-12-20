@@ -1050,6 +1050,52 @@ check('a CSS edit invalidates failed EDS shots and passes, not other pages or th
   } finally { done(); }
 });
 
+check('record the cluster deployment before both widths and detect the next PUT', () => {
+  const { root, gateAll, shots, done } = sandbox(['a']);
+  try {
+    const env = { ...edgeFixture(root), ...REF };
+    env.STUB_EDGE = env.STUB_EDGE.replace('.live', '.page');
+    const write = (file, data) => {
+      const f = join(root, 'stardust', file);
+      mkdirSync(dirname(f), { recursive: true });
+      writeFileSync(f, JSON.stringify(data));
+    };
+    write('state.json', { pages: [{ slug: 'a', url: 'https://origin.example/a' }] });
+    const pages = [{ slug: 'a', path: '/a', delivery: { status: 'pending' } }];
+    write('rollout/coverage/pages.json', { pages });
+    const put = () => write('deploy/ledger-news.json', {
+      '/a': { status: 'live', ts: new Date() },
+    });
+    const run = (script, ...args) => spawnSync(process.execPath, [script, ...args],
+      { cwd: root, encoding: 'utf8' });
+    const update = join(HERE, '../../../rollout/scripts/update-coverage.mjs');
+    const record = () => run(update, 'a', '--status', 'deployed', '--url', env.STUB_EDGE + '/a');
+    const evidence = join(HERE, '..', 'gate-evidence.mjs');
+    const finish = () => run(evidence, '--unit', 'a');
+    const gate = (width, ...flags) => gateAll(['--eds-host', env.STUB_EDGE, '--only', 'a',
+      '--width', width, '--skip-existing', ...flags], env);
+    const widths = ['1440', '360'];
+    put();
+    assert.equal(record().status, 0);
+    for (const width of widths) assert.equal(gate(width).status, 0);
+    const first = finish();
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    for (const width of widths) {
+      assert.equal(gate(width).status, 0);
+      assert.deepEqual(shots(), []);
+    }
+    put();
+    assert.equal(finish().status, 2, 'a later PUT must invalidate both widths');
+    assert.equal(record().status, 0);
+    for (const width of widths) {
+      assert.equal(gate(width).status, 2);
+      assert.equal(gate(width, '--recapture-eds').status, 0);
+      assert.deepEqual(shots(), [env.STUB_EDGE + '/a']);
+    }
+    assert.equal(finish().status, 0);
+  } finally { done(); }
+});
+
 check('a repeated deploy of the same bytes needs a new EDS capture, including on resume', () => {
   const { root, gateAll, rows, shots, done } = sandbox(['a', 'b']);
   try {

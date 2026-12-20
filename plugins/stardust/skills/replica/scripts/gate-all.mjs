@@ -611,9 +611,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     else if (!liveUrl) skipped.push({ slug: r.slug, why: 'delivered in the rollout ledger, but no build URL (no delivery.deployedUrl, and no --eds-host or sibling deployed origin to join its path to)' });
     else fromCoverage.push({ ...st, slug: r.slug, url, liveUrl, deployedPath: st.deployedPath || path || undefined, template: st.template ?? r.templateId });
   }
-  // A page named with --only and given a build host is gated although no ledger calls it delivered yet: the
-  // delivery unit gates its page BEFORE update-coverage writes the row (recorded: every unit's first call
-  // selected nothing). Path = the ledger row's (any status), else the migrated file's.
+  // --only with a host also works outside rollout. Use the ledger path or the migrated file.
   const fromNamed = [];
   if (only && edsHost) {
     const allCov = new Map((Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug).map((r) => [r.slug, r]));
@@ -1116,7 +1114,7 @@ export function passInputs(d, inputs, { origin, width, override } = {}) {
  * inputsPage(slug, { state, coverage }) → the page as localInputs reads it outside a gate run (gate-evidence --unit):
  * the page selectPages hands a gate run that names it (--only <slug> with a build host), so its path resolves as the
  * run resolved it: a deployed state row as it is, a delivered ledger row's path, else any ledger row's path or the
- * migrated file's (a unit's first gate, before update-coverage). The host is a placeholder: localInputs reads paths.
+ * migrated file's. The host is a placeholder because localInputs only reads paths.
  * A page no run would select: its state row.
  */
 const UNIT_HOST = 'https://unit-check.invalid';
