@@ -1,5 +1,19 @@
 # Changelog
 
+# [1.1.0](https://github.com/adobe/skills/compare/plugin/adobe-cja/v1.0.5...plugin/adobe-cja/v1.1.0) (2026-12-18)
+
+
+### Features
+
+* **adobe-cja:** add optional graph-grounded customer journey investigation skill ([#1038](https://github.com/adobe/skills/issues/1038)) ([297be66](https://github.com/adobe/skills/commit/297be667743513fbaea63d9c5d0d95da79b7f71d))
+
+## [1.0.5](https://github.com/adobe/skills/compare/plugin/adobe-cja/v1.0.4...plugin/adobe-cja/v1.0.5) (2026-12-16)
+
+
+### Bug Fixes
+
+* **adobe-cja:** escape script JSON, keep the input file, no fixed /tmp paths ([#921](https://github.com/adobe/skills/issues/921)) ([b8671da](https://github.com/adobe/skills/commit/b8671daf2d6710f0131a7901bceb107857ccb98e)), closes [#871](https://github.com/adobe/skills/issues/871) [#869](https://github.com/adobe/skills/issues/869) [#871](https://github.com/adobe/skills/issues/871)
+
 ## [1.0.4](https://github.com/adobe/skills/compare/plugin/adobe-cja/v1.0.3...plugin/adobe-cja/v1.0.4) (2026-12-14)
 
 

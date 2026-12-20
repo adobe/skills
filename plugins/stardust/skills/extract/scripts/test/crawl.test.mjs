@@ -800,6 +800,33 @@ await checkAsync('capturePage: a 2xx "One moment, please…" interstitial on an 
     assert.ok(!page.calls.evaluate.includes('capture'), 'the content is never captured');
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
+// An edge block page served as HTTP 200 (recorded on a retail site behind Akamai: both pages of a bounded crawl were
+// this page and the run said "2/2 captured, 0 failed"): a "Site Unavailable" title, no heading element, one short
+// apology and the edge's reference number. The control is a small product page that says "unavailable" and
+// "reference #" in its own text: a keyword alone is no wall.
+const blockText = "We're sorry! The site is currently unavailable. Please try again later. Reference #18.0a1b2c3d.1700000000.4e5f6a7b";
+const BLOCK_200_PROBE = { title: 'Site Unavailable', text: blockText, bytes: new TextEncoder().encode(blockText).length, headings: [], frames: [] };
+const productText = 'Trail Runner 7 $139.99 Color: Slate Size: 9 9.5 10 10.5 (unavailable) 11 Width: D - Medium Add to cart Size 10.5 unavailable in this color. Model reference #TR7-001. Free shipping on orders over $49.';
+const SMALL_PRODUCT_PROBE = { title: 'Trail Runner 7 | Example Store', text: productText, bytes: new TextEncoder().encode(productText).length, headings: ['Trail Runner 7', 'Reviews'], frames: [] };
+await checkAsync('a 200 edge block page ("Site Unavailable", no heading, a reference number) is a wall: probeEntry → interstitial, capturePage → BotChallenge, nothing captured; a small product page saying "unavailable" and "reference #" is the page', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    assert.ok(BLOCK_200_PROBE.bytes < WALL_TEXT_MAX_BYTES && SMALL_PRODUCT_PROBE.bytes < WALL_TEXT_MAX_BYTES, 'both fixtures are small pages');
+    // the control: the page, at the entry and inside the crawl
+    assert.equal(await probeEntry(stubPage({ probes: [SMALL_PRODUCT_PROBE] }).page, URL_), null, 'a product page is no wall at the entry');
+    assert.equal((await capturePage(stubPage({ probes: [SMALL_PRODUCT_PROBE] }).context, URL_, 'pdp', argsFor(out))).title, 'Home', 'a product page is captured');
+    // the block page: a wall at the entry (the escalation trigger) and never a record
+    const entry = await probeEntry(stubPage({ probes: [BLOCK_200_PROBE] }).page, URL_);
+    assert.equal(entry && entry.kind, 'interstitial', `the entry probe must name the block page as a wall, got ${JSON.stringify(entry)}`);
+    const { page, context } = stubPage({ probes: [BLOCK_200_PROBE] });
+    await assert.rejects(capturePage(context, URL_, 'blocked', argsFor(out)), (e) => {
+      assert.equal(e.errorClass, 'BotChallenge');
+      assert.match(e.message, /^bot-management interstitial served as HTTP 200: /);
+      return true;
+    }, 'the block page must not be captured as content');
+    assert.deepEqual([page.calls.screenshots, page.calls.closed], [0, 1]);
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
 await checkAsync('capturePage: a 403 challenge on an inner page gets the solve window (3 × wait 4 s + reload), then BotChallenge naming the signature — Cloudflare and CloudFront alike; a challenge that clears on reload is captured; a bare 403 stays HTTPError', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   try {

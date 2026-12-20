@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.7.5](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.7.4...plugin/aem-edge-delivery-services/v1.7.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** update dependency playwright to v1.66.0 ([#1029](https://github.com/adobe/skills/issues/1029)) ([078c399](https://github.com/adobe/skills/commit/078c399054d0107d97f39ba03a42fea05917e5b4))
+
+## [1.7.4](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.7.3...plugin/aem-edge-delivery-services/v1.7.4) (2026-12-17)
+
+
+### Bug Fixes
+
+* **block-collection-and-party:** add plan-mode search fallback and search-before-custom rule ([#926](https://github.com/adobe/skills/issues/926)) ([9e316dc](https://github.com/adobe/skills/commit/9e316dc3d8cafca917aee0b2c5020226847be6fd))
+
+## [1.7.3](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.7.2...plugin/aem-edge-delivery-services/v1.7.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pnpm to v12.29.0 ([#1015](https://github.com/adobe/skills/issues/1015)) ([0659c1d](https://github.com/adobe/skills/commit/0659c1d892bfb64bd154f29bb1b550db615bd838))
+
 ## [1.7.2](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.7.1...plugin/aem-edge-delivery-services/v1.7.2) (2026-12-15)
 
 

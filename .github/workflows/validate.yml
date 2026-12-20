@@ -44,6 +44,25 @@ jobs:
       - name: Trigger queries name skills that exist
         run: node scripts/check-trigger-queries.mjs
 
+      # Workflow instances are served at /var/workflow/instances. A POST example on
+      # /api/workflow/instances silently writes stray JCR nodes and returns a 2xx.
+      - name: Workflow examples start instances at /var/workflow/instances
+        run: node scripts/check-workflow-endpoints.mjs
+
+      # Workflow launchers listen for JCR observation events. There is no NODE_MODIFIED
+      # constant: 2 is NODE_REMOVED and an edit is PROPERTY_CHANGED (16). A doc that pairs
+      # the wrong constant teaches a launcher that never fires.
+      - name: Launcher event constants match the JCR spec
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: node scripts/check-launcher-events.mjs "origin/$BASE_REF"
+
+      # admin:admin on localhost is for an isolated local AEM SDK only. A workflow quick-start
+      # example that uses it without the adjacent local-SDK-only caveat reads as an
+      # instruction for hosted Cloud too (#494, CS-11).
+      - name: Local credential examples carry the local-SDK-only caveat
+        run: node scripts/check-local-credential-boundary.mjs
+
       # A skill that installs a package of this repository from git pins a commit. Pull
       # requests are squash-merged, so a commit of a branch is never on main: the pin must be
       # the commit of a release on the base branch, and a cache folder named after a commit
@@ -108,7 +127,7 @@ jobs:
       - uses: tesslio/setup-tessl@25ec223fc0da33b41b8044ff5ab2b85235f4f91e  # v2
         with:
           # renovate: datasource=npm depName=@tessl/cli
-          version: '0.128.0'
+          version: '0.129.0'
 
       - uses: ai-ecoverse/boy-scout@beb07aa7b5a822f1e36f0eb593af6df3931f3256  # v1.1.0
 
@@ -135,7 +154,7 @@ jobs:
       - uses: tesslio/setup-tessl@25ec223fc0da33b41b8044ff5ab2b85235f4f91e  # v2
         with:
           # renovate: datasource=npm depName=@tessl/cli
-          version: '0.128.0'
+          version: '0.129.0'
 
       - name: What is brought in from another repository meets the rules of this one
         env:
@@ -207,6 +226,9 @@ jobs:
 
       - name: Stardust scripts take their browser from the front door
         run: node plugins/stardust/evals/lint/browser-front-door.mjs
+
+      - name: Stardust scripts run through a symlink (the main-module check compares real paths)
+        run: node plugins/stardust/evals/lint/main-guard.mjs
 
       - name: Stardust scripts answer --help without touching a file (playwright/pngjs scripts skip without devDependencies)
         run: node plugins/stardust/evals/lint/script-help.mjs

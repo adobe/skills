@@ -38,7 +38,8 @@
  *
  * Run directly to print the default ledger:  node source-normalize.mjs
  */
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 export const DEFAULT_LEDGER = [
@@ -608,7 +609,10 @@ export async function loadNormalize(ledgerPath) {
 }
 
 // Direct invocation: print the default ledger (handy for authoring page ledgers).
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMainModule()) {
   const arg = process.argv[2];
   if (arg === '--help' || arg === '-h') {
     console.log('source-normalize.mjs — shared executable normalization ledger (reskin).');

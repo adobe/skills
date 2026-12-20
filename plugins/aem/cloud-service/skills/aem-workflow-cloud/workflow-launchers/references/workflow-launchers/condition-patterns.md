@@ -1,0 +1,123 @@
+# Launcher Condition Patterns — AEM Cloud Service
+
+## Glob Pattern Syntax
+
+The `glob` property is compiled as a Java regex. AEM's `WorkflowLauncherListener` matches the path of the node resolved for `nodetype` (see [Glob-to-Payload Mapping](#glob-to-payload-mapping)):
+
+| Pattern | Matches |
+|---|---|
+| `/content/dam(/.*)?` | `/content/dam` and all descendants |
+| `/content/dam/brand1/.*` | Everything under `/content/dam/brand1` |
+| `/content/[^/]+/en(/.*)?` | `en` branch of any top-level site |
+
+---
+
+## Event Type Patterns
+
+```xml
+eventType="{Long}1"    <!-- NODE_ADDED only -->
+eventType="{Long}2"    <!-- NODE_REMOVED only -->
+eventType="{Long}16"   <!-- PROPERTY_CHANGED only (edits) -->
+```
+
+### Multiple Event Types
+
+A launcher accepts one event type per configuration. Create separate launcher nodes with `eventType="{Long}1"` (created), `eventType="{Long}16"` (modified), and `eventType="{Long}2"` (removed) as needed.
+
+---
+
+## Common Condition Patterns
+
+### Match a Specific Property Value
+
+Fire only when the resolved node has `cq:type = "publicationevent"`:
+```
+cq:type==publicationevent
+```
+
+### Match a Boolean Property
+
+Fire only when the resolved node has `dam:sha1Changed = "true"`:
+```
+dam:sha1Changed==true
+```
+
+### Match a Numeric Property Threshold
+
+This is limited — conditions support equality only, not comparisons. For threshold logic, implement a `WorkflowProcess` step that validates and terminates early if the condition is not met.
+
+---
+
+## Common Node Type Patterns
+
+| Use Case | `nodetype` |
+|---|---|
+| DAM asset upload | `dam:AssetContent` |
+| Rendition file change | `nt:file` |
+| Page edit | `cq:PageContent` |
+| Generic content node | `nt:unstructured` |
+
+---
+
+## Glob-to-Payload Mapping
+
+The payload is the node that matches the launcher's `nodetype`. The `glob` is matched against that node's path, not the event path.
+
+- With the default `launchForAnyJCRContentDescendent=false`, for property events (`eventType=16`) the event node is the parent of the property. If it isn't of `nodetype`, the launcher moves to the parent of the nearest `jcr:content` ancestor, repeating until a node matches `nodetype`; no match means no launch.
+
+| `nodetype` | Edit | Payload, and what `glob` must match |
+|---|---|---|
+| `cq:Page` | `<page>/jcr:content` or a component under it | `<page>` |
+| `cq:PageContent` | `<page>/jcr:content` | `<page>/jcr:content` |
+| `dam:Asset` | `<asset>/jcr:content/metadata` | `<asset>` |
+| `dam:AssetContent` | `<asset>/jcr:content` | `<asset>/jcr:content` |
+
+- A `dam:AssetContent` launcher doesn't fire on a `metadata` edit: the walk-up skips from `metadata` to the `dam:Asset`.
+
+---
+
+## Run Mode Patterns
+
+### Author Only (Most Common for Launchers)
+
+```xml
+runModes="author"
+```
+
+Launchers configured this way will not fire on publish tier, which is typical because content changes originate on Author.
+
+### Both Author and Publish
+
+```xml
+<!-- omit runModes entirely -->
+```
+
+### Publish Only (Rare)
+
+```xml
+runModes="publish"
+```
+
+---
+
+## Avoiding Infinite Loops
+
+A launcher can cause a loop if:
+1. Workflow step A modifies content at path X
+2. The launcher watches path X and fires again
+3. New workflow instance starts → modifies X again → loop
+
+**Prevention strategies:**
+
+1. **Add the workflow model to `excludeList`:** The launcher will not re-fire if the last write was by the same workflow model
+2. **Set user data on the JCR session:** Use `session.setUserData(WorkflowLauncherListener.GLOBALLY_EXCLUDED_EVENT_USER_DATA)` in your process step to mark the session so the launcher ignores events from it
+3. **Use a condition** to check a flag set by the workflow step that prevents re-triggering
+
+```java
+// In WorkflowProcess.execute() — mark this session so launchers ignore it
+Session jcrSession = resolver.adaptTo(Session.class);
+jcrSession.getWorkspace().getObservationManager()
+    .setUserData("workflowmanager");
+```
+
+The string `"workflowmanager"` is the value of `WorkflowLauncherListener.GLOBALLY_EXCLUDED_EVENT_USER_DATA`.

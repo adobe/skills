@@ -29,9 +29,9 @@
  * after each wave.
  * Exit 1 when there is nothing to seed from: no knowledge, no state.json site.redirects and no crawl log.
  */
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { deliveredUrl, isFolderIndexFile, outputPathFor, pathKey, publicUrl, servedPath } from './lib.mjs'; // the path rules (lib/paths.mjs)
 
 const argv = process.argv.slice(2);
@@ -175,4 +175,7 @@ async function main() {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) main().catch((e) => { console.error(e.message); process.exit(1); });
+// Run as a CLI by real path: node resolves the entry's symlinks for import.meta.url, not for process.argv[1], so a
+// symlinked checkout or temp dir (/tmp → /private/tmp) would otherwise make the CLI a silent no-op.
+const isMainModule = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMainModule()) main().catch((e) => { console.error(e.message); process.exit(1); });

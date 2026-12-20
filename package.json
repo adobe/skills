@@ -11,10 +11,10 @@
     "plugins:build": "x927 build --all",
     "plugins:check": "node scripts/check-generated.mjs",
     "plugins:rebuild": "node scripts/rebuild-plugins.mjs",
-    "lint:stardust": "node plugins/stardust/evals/lint/harness-neutral.mjs && node plugins/stardust/evals/lint/script-paths.mjs && node plugins/stardust/evals/lint/scripts-index.mjs && node plugins/stardust/evals/lint/script-help.mjs && node plugins/stardust/evals/lint/site-names.mjs && node plugins/stardust/evals/lint/prose-delta.mjs && node plugins/stardust/evals/lint/browser-front-door.mjs && node scripts/plugin-version.mjs plugins/stardust"
+    "lint:stardust": "node plugins/stardust/evals/lint/harness-neutral.mjs && node plugins/stardust/evals/lint/script-paths.mjs && node plugins/stardust/evals/lint/scripts-index.mjs && node plugins/stardust/evals/lint/script-help.mjs && node plugins/stardust/evals/lint/site-names.mjs && node plugins/stardust/evals/lint/prose-delta.mjs && node plugins/stardust/evals/lint/browser-front-door.mjs && node plugins/stardust/evals/lint/main-guard.mjs && node scripts/plugin-version.mjs plugins/stardust"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-code": "2.1.339",
+    "@anthropic-ai/claude-code": "2.1.341",
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/commit-analyzer": "^13.0.1",
     "@semantic-release/exec": "^7.0.3",

@@ -11,7 +11,7 @@
  * --urls <work>/links/pages.txt --out <work>/links/pages.jsonl to fetch the discovered pages).
  */
 import { existsSync } from 'node:fs';
-import { appendJSONL, arg, blockedBy, helpAndExit, loadConfig, log, pool, readJSONL, writeText } from './lib.mjs';
+import { appendJSONL, arg, blockedBy, helpAndExit, isMain, loadConfig, log, pool, readJSONL, writeText } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -65,4 +65,4 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e.message); process.exit(1); });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e.message); process.exit(1); });

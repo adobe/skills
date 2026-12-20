@@ -13,6 +13,14 @@ Skills for developing, assessing, migrating, and operating AEM as a Cloud Servic
 /plugin install aem-cloud-service@adobe-skills
 ```
 
+Copilot CLI exposes skills under their bare name, so same-named skills from two installed
+plugins are ambiguous there. No top-level skill name is shared with `aem-6-5-lts` today —
+the past collision was cleared by renaming the Cloud workflow skill in
+[#1012](https://github.com/adobe/skills/pull/1012); keep it that way: skill names are
+global. Install the plugin that matches your runtime. See the
+[root README](https://github.com/adobe/skills/blob/main/README.md) for the tested
+installation paths per client and version.
+
 ---
 
 ## Skills
@@ -43,15 +51,17 @@ The entry skill is now named `aem-cloud-service-dispatcher` (formerly `dispatche
 
 Granite Workflow Engine lifecycle: design, develop, deploy, debug.
 
-| Skill | Description | Try it |
+The entry skill is [aem-workflow-cloud](skills/aem-workflow-cloud/SKILL.md) (formerly `aem-workflow`). It routes to these specialist guides:
+
+| Specialist guide | Description | Try it |
 |-------|-------------|--------|
-| [workflow-model-design](skills/aem-workflow/workflow-model-design/SKILL.md) | Design workflow models — step types, variables, OR/AND splits, deployment through Cloud Manager pipeline | `Design an approval workflow with OR split` |
-| [workflow-development](skills/aem-workflow/workflow-development/SKILL.md) | Implement custom WorkflowProcess steps, ParticipantStepChooser, OSGi DS R6 registration | `Create a custom workflow process step` |
-| [workflow-triggering](skills/aem-workflow/workflow-triggering/SKILL.md) | Start workflows via Timeline UI, WorkflowSession API, HTTP API, or Manage Publication | `How do I trigger a workflow programmatically?` |
-| [workflow-launchers](skills/aem-workflow/workflow-launchers/SKILL.md) | Configure Workflow Launchers that auto-start workflows on JCR content changes | `Set up a launcher for asset uploads` |
-| [workflow-debugging](skills/aem-workflow/workflow-debugging/SKILL.md) | Debug stuck workflows, failed steps, missing Inbox tasks, thread pool exhaustion, queue backlogs, purge failures | `My workflow is stuck — help debug` |
-| [workflow-triaging](skills/aem-workflow/workflow-triaging/SKILL.md) | Classify workflow incidents, determine required logs, and map to Splunk queries | `Triage this workflow failure from Cloud Manager logs` |
-| [workflow-orchestrator](skills/aem-workflow/workflow-orchestrator/SKILL.md) | End-to-end workflow lifecycle orchestration across all sub-skills | `Build a complete content approval workflow` |
+| [workflow-model-design](skills/aem-workflow-cloud/workflow-model-design/guide.md) | Design workflow models — step types, variables, OR/AND splits, deployment through Cloud Manager pipeline | `Design an approval workflow with OR split` |
+| [workflow-development](skills/aem-workflow-cloud/workflow-development/guide.md) | Implement custom WorkflowProcess steps, ParticipantStepChooser, OSGi DS R6 registration | `Create a custom workflow process step` |
+| [workflow-triggering](skills/aem-workflow-cloud/workflow-triggering/guide.md) | Start workflows via Timeline UI, WorkflowSession API, HTTP API, or Manage Publication | `How do I trigger a workflow programmatically?` |
+| [workflow-launchers](skills/aem-workflow-cloud/workflow-launchers/guide.md) | Configure Workflow Launchers that auto-start workflows on JCR content changes | `Set up a launcher for asset uploads` |
+| [workflow-debugging](skills/aem-workflow-cloud/workflow-debugging/guide.md) | Debug stuck workflows, failed steps, missing Inbox tasks, thread pool exhaustion, queue backlogs, purge failures | `My workflow is stuck — help debug` |
+| [workflow-triaging](skills/aem-workflow-cloud/workflow-triaging/guide.md) | Classify workflow incidents, determine required logs, and map to Splunk queries | `Triage this workflow failure from Cloud Manager logs` |
+| [workflow-orchestrator](skills/aem-workflow-cloud/workflow-orchestrator/guide.md) | End-to-end workflow lifecycle orchestration across all guides | `Build a complete content approval workflow` |
 
 ### Code quality & migration
 
@@ -59,6 +69,22 @@ Granite Workflow Engine lifecycle: design, develop, deploy, debug.
 |-------|-------------|--------|
 | [code-assessment](skills/code-assessment/SKILL.md) | Detect and fix AEM CS code-quality issues locally — Sling Model patterns (`@Inject` to injector-specific), deprecated APIs, scheduler, replication, resource listeners, unbounded queries, outbound call timeouts, event migration, asset manager API, outdated Maven dependencies. Verifies with `mvn compile`. | `Scan this AEM project for code issues` |
 | [migration](skills/migration/SKILL.md) | Migrate legacy AEM (6.x, AMS, on-prem) to AEM CS using BPA CSV/cache or CAM/MCP discovery. Covers scheduler, ResourceChangeListener, replication, EventListener, OSGi EventHandler, DAM AssetManager, HTL lint, Classic UI dialog migration, Custom Design Widgets, static to editable template modernization, DAM asset workflows to processing profiles and post-processing workflows, and OSGi config to Cloud Manager. One pattern per session; delegates refactors to `code-assessment`. Also validates migrated code on a local Cloud SDK via the AEM Quickstart MCP (Branch G, beta), and restructures a legacy project into the Cloud Service package layout (`ui.apps`, `ui.apps.structure`, `ui.config`, `ui.content`, `all`) with Adobe's Repository Modernizer (Branch I, beta). | `Review my code for AEMaaCS migration` |
+
+The Oak query/index tuning guide ships nested under `code-assessment`
+(`skills/code-assessment/tuning-oak-query-indexes/`), reached through that skill, not as an
+independently installed top-level skill.
+
+Already covered, do not rebuild: OSGi config → Cloud Manager variables and secrets
+(migration [Branch A](skills/migration/references/osgi-cfg-json-cloud-manager.md)), Repoinit and
+least-privilege service users
+([code-assessment resource-resolver-logging](skills/code-assessment/references/resource-resolver-logging.md),
+[admin-resource-resolver](skills/code-assessment/admin-resource-resolver/guide.md)), wcm.io
+`AemContext` test patterns ([create-component test-patterns](skills/create-component/references/test-patterns.md)),
+Core Component extension and template modernization
+([create-component](skills/create-component/SKILL.md),
+[migration template modernization](skills/migration/references/template-modernization/)), and Oak
+index definition conversion (migration Branch F, beta — see
+[`migration/references/oak-index.md`](skills/migration/references/oak-index.md)).
 
 ### Content distribution
 

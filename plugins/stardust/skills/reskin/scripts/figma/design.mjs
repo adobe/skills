@@ -84,7 +84,7 @@ export function buildDesign({ foundation, moduleCandidates, rules, manifest, don
   for (const [name, t] of [['display', typo.display], ['headline', typo.h2], ['title', typo.h3], ['body', typo.body]]) {
     if (!t) continue;
     const v = {};
-    if (t.fontFamily) v.fontFamily = t.fontFamily;
+    if (t.fontFamily) { const f = tokenOf(String(t.fontFamily), () => null, 'font-family'); v.fontFamily = f.$type === 'fontFamily' ? f.$value : t.fontFamily; }
     if (t.fontSize) v.fontSize = value(t.fontSize, 'dimension').$value;
     if (t.fontWeight) v.fontWeight = /^\d+$/.test(String(t.fontWeight)) ? Number(t.fontWeight) : t.fontWeight;
     if (t.lineHeight) v.lineHeight = /^-?\d+(\.\d+)?$/.test(String(t.lineHeight)) ? Number(t.lineHeight) : value(t.lineHeight, 'dimension').$value;
@@ -93,7 +93,7 @@ export function buildDesign({ foundation, moduleCandidates, rules, manifest, don
   for (const [k, v] of Object.entries(donorTokens.radii || {})) (tokens.radius ??= {})[k] = value(v, 'dimension');
   if (donorTokens.layout?.sectionPaddingY) (tokens.spacing ??= {}).section = value(donorTokens.layout.sectionPaddingY, 'dimension');
   if (donorTokens.layout?.containerMaxWidth) (tokens.spacing ??= {}).container = value(donorTokens.layout.containerMaxWidth, 'dimension');
-  for (const [name, v] of Object.entries(donorTokens.shadows || {})) (tokens.shadow ??= {})[name] = { $type: 'shadow', $value: String(v), ...ext({ raw: true }) };
+  for (const [name, v] of Object.entries(donorTokens.shadows || {})) { const t = tokenOf(String(v), () => null, 'shadow'); (tokens.shadow ??= {})[name] = t.$type === 'shadow' ? t : { $type: 'shadow', $value: String(v), ...ext({ raw: true }) }; }
   const ref = (v) => (colorKeyOf.has(v) ? { $value: `{color.${colorKeyOf.get(v)}}` } : value(v, 'color'));
   const comp = (name, src, map) => {
     const c = {};

@@ -619,8 +619,8 @@ export function inlineWallMarker(probe) {
 const WALL_PROBE_MS = 10000;
 // → { marker, skipped, probe, notFound }: this script's own rule first (wallProbeInPage + inlineWallMarker — a wall named
 // by its title or h1 on a small or self-reloading page), then the shared reader (live-session pageDenial: the vendor
-// signature list and the one-error-heading rule). A page no reader could read is `skipped` with the error's first line
-// (the caller logs it — never a silent pass, never a false wall). A page whose only signal is the one-error-heading
+// signature list and the error-heading rule). A page no reader could read is `skipped` with the error's first line
+// (the caller logs it — never a silent pass, never a false wall). A page whose only signal is the error-heading
 // rule under a not-found heading is no wall: `notFound` holds that heading (a soft 404). `probe` = the title probe.
 async function pageWall(page) {
   const { withDeadline, pageDenial } = await liveSession();

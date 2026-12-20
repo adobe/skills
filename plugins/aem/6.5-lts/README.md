@@ -13,6 +13,8 @@ Skills for developing and operating AEM 6.5 LTS and Adobe Managed Services (AMS)
 /plugin install aem-6-5-lts@adobe-skills
 ```
 
+> **Copilot CLI users:** skill names are loaded globally across installed plugins. No top-level skill name is shared with `aem-cloud-service` today (the past collision was cleared in [#1012](https://github.com/adobe/skills/pull/1012)) — keep it that way — and see the [root README](https://github.com/adobe/skills/blob/main/README.md) before installing both.
+
 ---
 
 ## Skills
@@ -49,10 +51,16 @@ Granite Workflow Engine lifecycle with JMX, Felix Console, and direct log access
 | [workflow-model-design](skills/aem-workflow/workflow-model-design/SKILL.md) | Design workflow models — step types, variables, OR/AND splits | `Design an approval workflow with OR split` |
 | [workflow-development](skills/aem-workflow/workflow-development/SKILL.md) | Implement custom WorkflowProcess steps, ParticipantStepChooser, OSGi service registration | `Create a custom workflow process step` |
 | [workflow-triggering](skills/aem-workflow/workflow-triggering/SKILL.md) | Start workflows via Timeline UI, WorkflowSession API, HTTP API, Manage Publication, or replication triggers | `How do I trigger a workflow on content activation?` |
-| [workflow-launchers](skills/aem-workflow/workflow-launchers/SKILL.md) | Configure Workflow Launchers that auto-start workflows on JCR content changes | `Set up a launcher for asset uploads` |
+| [workflow-launchers](skills/aem-workflow/workflow-launchers/guide.md) | Configure Workflow Launchers that auto-start workflows on JCR content changes | `Set up a launcher for asset uploads` |
 | [workflow-debugging](skills/aem-workflow/workflow-debugging/SKILL.md) | Debug stuck workflows, failed steps, missing Inbox tasks, thread pool exhaustion, queue backlogs — with JMX and direct log access | `My workflow is stuck — help debug` |
 | [workflow-triaging](skills/aem-workflow/workflow-triaging/SKILL.md) | Classify workflow incidents, gather JMX/Splunk data, and map to runbooks | `Triage this workflow failure` |
-| [workflow-orchestrator](skills/aem-workflow/workflow-orchestrator/SKILL.md) | End-to-end workflow lifecycle orchestration across all sub-skills | `Build a complete content approval workflow` |
+| [workflow-orchestrator](skills/aem-workflow/workflow-orchestrator/guide.md) | End-to-end workflow lifecycle orchestration across all sub-skills | `Build a complete content approval workflow` |
+
+### Query & indexing
+
+| Skill | Description | Try it |
+|-------|-------------|--------|
+| [tuning-oak-query-indexes](skills/tuning-oak-query-indexes/SKILL.md) | Diagnose and tune Oak query performance with property and Lucene index definitions, plus query plans from `explain` or the AEM Query Performance tool | `Why is this query slow in my AEM 6.5 author?` |
 
 ### Replication
 

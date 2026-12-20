@@ -303,7 +303,8 @@ Examples of well-written bullets:
 
 ## Phase 6 — Generate the HTML Briefing Document
 
-Generate the briefing inline. Write to `/tmp/cja_executive_briefing_<YYYY-MM-DD_HHMMSS>.html`.
+Generate the briefing inline. Write to `<report_dir>/cja_executive_briefing_<YYYY-MM-DD_HHMMSS>.html`.
+`<report_dir>` is a new private directory from `mktemp -d`, never a fixed `/tmp` path.
 This document should look polished enough to share with leadership — not a
 developer tool output.
 
@@ -324,8 +325,8 @@ blocks its comments mark, once per item.
 
 ## Phase 7 — Deliver the Briefing
 
-1. Write the HTML to `/tmp/cja_executive_briefing_<YYYY-MM-DD_HHMMSS>.html`
-2. Open with `open /tmp/cja_executive_briefing_<YYYY-MM-DD_HHMMSS>.html`
+1. Write the HTML to `<report_dir>/cja_executive_briefing_<YYYY-MM-DD_HHMMSS>.html`
+2. Open with `open <report_dir>/cja_executive_briefing_<YYYY-MM-DD_HHMMSS>.html`
 3. Output the narrative bullets directly in chat so the user can copy-paste
    them into an email or slide deck immediately — the HTML is the "appendix."
 
@@ -340,7 +341,7 @@ Performance Briefing — Last Week vs Prior Week
 📈 Orders: 11,340 (+6.7%) — Product page improvements appear to be contributing.
 ⚠️  Bounce Rate: 43% (+2pp) — No clear driver identified; monitor next week.
 
-Full briefing document: /tmp/cja_executive_briefing_<YYYY-MM-DD_HHMMSS>.html
+Full briefing document: <report_dir>/cja_executive_briefing_<YYYY-MM-DD_HHMMSS>.html
 ```
 
 ---

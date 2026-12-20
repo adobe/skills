@@ -14,6 +14,7 @@ This folder contains the Adobe Customer Journey Analytics agent skills shipped w
 | cja-dimension-analysis | Cardinality, distribution, trends, anomalies, and data quality for a dimension. | Active |
 | cja-segment-performance-comparator | Side-by-side KPI comparison across two or more audience segments. | Active |
 | cja-executive-briefing | Narrative performance summary ready for leadership or QBR. | Active |
+| cja-graph-investigation | KPI change investigation with optional, user-supplied configuration graph evidence; read-only, with a CJA-only fallback. | Active |
 
 ## Architecture
 
