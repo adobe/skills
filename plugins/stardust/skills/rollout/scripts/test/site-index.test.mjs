@@ -166,6 +166,26 @@ check('pagesUsing: any of the named blocks, in content order', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+check('page selection includes link-generated and observed blocks, not other links', () => {
+  const root = project({ ...FULL,
+    'content/index.html': '<p><a href="https://player.vimeo.com/video/123">Clip</a></p>'
+      + '<p><a href="/widgets/a/b.html">Search</a></p>',
+    'content/about.html': '<p>Also watch <a href="https://youtu.be/other">this</a></p>',
+    'blocks/widget/widget.js': '', 'blocks/embed/embed.js': '', 'blocks/banner/banner.js': '',
+    'stardust/replica/gates/all-360/about/eds.json': {
+      css: { '/blocks/banner/banner.css': 'a'.repeat(64) },
+    },
+  });
+  try {
+    const model = collect(root);
+    const slugs = (name) => pagesUsing(model, [name]).map((p) => p.slug);
+    assert.deepEqual(slugs('embed'), ['home']);
+    assert.deepEqual(slugs('widget'), ['home']);
+    assert.deepEqual(slugs('banner'), ['about']);
+    assert.deepEqual(slugs('cards'), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 check('CLI --pages-using: paths, or gate-all --only slugs; unknown block exits 2; writes nothing', () => {
   const root = project(FULL);
   try {

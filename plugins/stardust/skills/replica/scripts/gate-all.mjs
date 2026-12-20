@@ -190,7 +190,8 @@ import { freemem } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
-import { blockNames, capturePair, checkEdge, deliveredFile, isEdge, sha256 }
+import { blockNames, capturePair, checkEdge, cssIssue, deliveredFile, isEdge, sha256,
+  widgetStyles }
   from './edge-freshness.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
@@ -1029,10 +1030,17 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     if (unresolved.length) {
       return { content: null, blocks: {}, shared: null, unresolved, deployedAt };
     }
-    const named = delivered ? blockNames(readFileSync(at(delivered), 'utf8'))
-      : Array.isArray(row.blocks) ? row.blocks : [];
+    const html = delivered ? readFileSync(at(delivered), 'utf8') : '';
+    const named = delivered ? blockNames(html, root) : row.blocks;
+    for (const sheet of widgetStyles(html)) files.push(sheet.slice(1));
     const blocks = {};
-    for (const name of [...new Set(named.filter((n) => typeof n === 'string' && /^[A-Za-z0-9_-]+$/.test(n)))].sort()) { if (name !== 'header' && name !== 'footer' && isDir(`blocks/${name}`)) { const d = blockDigest(name); if (d) blocks[name] = d; } }
+    const names = Array.isArray(named) ? named : [];
+    for (const name of [...new Set(names)].sort()) {
+      if (typeof name !== 'string' || !/^[A-Za-z0-9_-]+$/.test(name)) continue;
+      if (name === 'header' || name === 'footer' || !isDir('blocks/' + name)) continue;
+      const d = blockDigest(name);
+      if (d) blocks[name] = d;
+    }
     const content = digest(files.map((f) => [f, fileDigest(at(f))]));
     return { content, blocks, shared: sharedD, unresolved, deployedAt };
   }, { stats });
@@ -1068,7 +1076,7 @@ function captureIssue(shot, inputs, origin, width, drop) {
       || (drop && shot.url !== drop.edsUrl) || (isEdge(origin) && !shot.imageHash)) {
     return 'no checked capture for this host and width. Run with --recapture-eds';
   }
-  return null;
+  return isEdge(origin) ? cssIssue(shot.css) : null;
 }
 
 /**
@@ -1262,7 +1270,13 @@ function buildError(shot, css, record) {
     const error = 'stitch exit ' + shot.code + ': ' + message;
     return css || shot.code === 9 ? 'STALE EDS: ' + error : error;
   }
-  if (css && !record?.imageHash) return 'STALE EDS: missing CSS capture proof. Recopy stitch-shot';
+  if (css) {
+    const problem = cssIssue(record?.css);
+    if (problem) return 'STALE EDS: ' + problem;
+    if (!record.imageHash || Object.keys(css).some((path) => css[path] !== record.css[path])) {
+      return 'STALE EDS: missing CSS capture proof. Recopy stitch-shot';
+    }
+  }
   return null;
 }
 
@@ -1282,7 +1296,7 @@ function needsRecapture(old, url, inputs, key, opts) {
   if (!key || old.build !== key || (edge && !old.imageHash)) {
     return 'build changed or capture predates the CSS check';
   }
-  return null;
+  return edge ? cssIssue(old.css) : null;
 }
 
 function writeRun(out, name, data) {
@@ -1322,7 +1336,9 @@ async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, bu
         throw new Error(reason + '. Run again with --recapture-eds');
       }
       if (opts.compareOnly || !isEdge(url)) return;
-      const css = await checkEdge(url, { contentDir: opts.contentDir, cache });
+      const observed = old?.url === url && old.width === opts.width
+        ? Object.keys(old.css || {}) : [];
+      const css = await checkEdge(url, { contentDir: opts.contentDir, cache, observed });
       expected.set(p.slug, css);
     } catch (error) {
       const reason = 'STALE EDS: ' + error.message;
@@ -1602,7 +1618,8 @@ async function main() {
     if (error) rmSync(out, { force: true });
     const r = { at, url: edsUrl(p), width: opts.width, build, ...(error
       ? { instrument: 'none', error }
-      : { instrument: 'stitch-live', ...shotFonts(shot), imageHash: shot?.imageHash }) };
+      : { instrument: 'stitch-live', ...shotFonts(shot), imageHash: shot?.imageHash,
+        css: shot?.css }) };
     writeFileSync(meta, JSON.stringify(r, null, 2));
     rec(p, 'eds', r);
     log('eds ' + p.slug + ' → ' + r.instrument + (error ? ' ERROR ' + error : ''));
@@ -1780,7 +1797,10 @@ async function main() {
       rec(p, 'eds', blocked);
       if (!opts.compareOnly) {
         mkdirSync(dir(p), { recursive: true });
-        writeFileSync(join(dir(p), 'eds.json'), JSON.stringify({ ...blocked, url: edsUrl(p) }));
+        const file = join(dir(p), 'eds.json');
+        const old = readJsonSafe(file);
+        const css = old?.url === edsUrl(p) && old.width === opts.width ? old.css : undefined;
+        writeFileSync(file, JSON.stringify({ ...blocked, url: edsUrl(p), width: opts.width, css }));
       }
     } else rec(p, 'origin', blocked);
     rec(p, 'pixel', { error });

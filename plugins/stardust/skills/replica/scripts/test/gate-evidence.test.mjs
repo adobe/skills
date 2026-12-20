@@ -616,14 +616,14 @@ check('a sidecar cannot close the page on a pass from before another deployment'
     writeFileSync(join(dir, 'summary.json'), JSON.stringify({ rows }));
     const proof = { at: '2026-01-01T00:00:00Z', width: 1440, url: PUBLISHED + '/p1' };
     const file = join(dir, 'p1/eds.json');
-    const shot = { ...proof, imageHash: '1'.repeat(64) };
+    const shot = { ...proof, imageHash: '1'.repeat(64), css: {} };
     const report = () => JSON.parse(run('--dry-run', '--json', '--slug', 'p1').out)[0];
     const unit = () => run('--unit', 'p1', '--widths', '1440');
     writeFileSync(file, JSON.stringify(shot));
     assert.match(report().gateEvidence['pixel-gate-1440'], /published regime/);
     assert.equal(unit().code, 0);
     const url = proof.url.replace('.page', '.live');
-    for (const changed of [{ url }, { width: 360 }, { imageHash: null }]) {
+    for (const changed of [{ url }, { width: 360 }, { imageHash: null }, { css: null }]) {
       writeFileSync(file, JSON.stringify({ ...shot, ...changed }));
       assert.equal(unit().code, 2, 'capture proof no longer matches the row');
     }

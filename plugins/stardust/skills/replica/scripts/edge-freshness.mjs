@@ -13,9 +13,39 @@ GATE_EDGE_TIMEOUT bounds the wait in seconds (default 180). Exit 9: no verdict.`
 
 export const isEdge = (url) => /\.(?:aem|hlx)\.(?:page|live)$/i.test(new URL(url).hostname);
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-export const blockNames = (html) => Array.from(
-  html.matchAll(/<div\b[^>]*?\sclass\s*=\s*["']\s*([a-z0-9_-]+)/gi), (m) => m[1],
-);
+const contracts = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
+  .map((p) => new URL(p, import.meta.url)).find((url) => existsSync(url));
+if (!contracts) throw new Error('Copy the master scripts to stardust/scripts/stardust/');
+const { linkedBlocks, widgetLinks, isProjectCss } = await import(contracts.href);
+
+/** Include blocks that scripts build from links, not only explicit block tables. */
+export function blockNames(html, root = '.') {
+  const known = (name) => existsSync(join(root, 'blocks', name));
+  const names = Array.from(
+    html.matchAll(/<div\b[^>]*?\sclass\s*=\s*["']\s*([a-z0-9_-]+)/gi), (m) => m[1],
+  );
+  return names.concat(linkedBlocks(html, known));
+}
+
+/** Validate saved paths before opening files or contacting the edge. */
+export function validCss(map) {
+  return !!map && typeof map === 'object' && !Array.isArray(map)
+    && Object.entries(map).every(([path, hash]) => isProjectCss(path)
+      && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash));
+}
+
+/** Check styles from the browser, even those that do not appear in the markup. */
+export function cssIssue(map, root = '.') {
+  if (!validCss(map)) return 'missing CSS capture proof';
+  for (const [path, hash] of Object.entries(map)) {
+    const file = join(root, path);
+    if (!existsSync(file) || sha256(readFileSync(file)) !== hash) {
+      const label = path.startsWith('/blocks/') ? 'block ' + path.split('/')[2] : path;
+      return label + ' changed';
+    }
+  }
+  return null;
+}
 
 /** Find the delivered file. A folder URL and a leaf can both exist. */
 export function deliveredFile(path, contentDir, isFile = existsSync) {
@@ -25,20 +55,31 @@ export function deliveredFile(path, contentDir, isFile = existsSync) {
   return names.map((f) => join(contentDir, f)).find(isFile);
 }
 
+/** Styles beside the widget code, distinct from the shared widget loader. */
+export function widgetStyles(html, base) {
+  return widgetLinks(html, { mount: 'any', base, dedupeBy: 'path' })
+    .map(({ path }) => path.replace(/[.]html?$/i, '') + '.css').filter(isProjectCss);
+}
+
+function localStyles(paths, root = '.') {
+  const styles = {};
+  for (const path of paths) {
+    const file = join(root, path);
+    if (isProjectCss(path) && existsSync(file)) styles[path] = sha256(readFileSync(file));
+  }
+  return styles;
+}
+
 /** Read the blocks the delivered document uses, not the template plan. */
 export function expectedCss(url, { root = '.', contentDir = 'content' } = {}) {
   const { pathname } = new URL(url);
   const file = deliveredFile(pathname, resolve(root, contentDir));
   if (!file) throw new Error(`no delivered file in ${contentDir} for ${pathname}`);
   if (!existsSync(join(root, 'blocks'))) throw new Error('missing project blocks/ directory');
-  const names = new Set([...blockNames(readFileSync(file, 'utf8')), 'header', 'footer']);
-  const expected = {};
-  for (const name of names) {
-    const path = `/blocks/${name}/${name}.css`;
-    const css = join(root, path);
-    if (existsSync(css)) expected[path] = sha256(readFileSync(css));
-  }
-  return expected;
+  const html = readFileSync(file, 'utf8');
+  const names = new Set([...blockNames(html, root), 'header', 'footer']);
+  const paths = [...names].map((name) => '/blocks/' + name + '/' + name + '.css');
+  return localStyles([...paths, ...widgetStyles(html, url)], root);
 }
 
 async function readEdge(url, expected, signal, fetchImpl) {
@@ -79,7 +120,9 @@ export async function checkEdge(url, options = {}) {
     throw new Error('GATE_EDGE_TIMEOUT must be positive and at most 180 seconds');
   }
   const expected = expectedCss(url, options);
-  await Promise.all(Object.entries(expected).map(([path, hash]) => {
+  // Preflight known paths, but do not require a new render to load obsolete sheets.
+  const prior = localStyles(options.observed || [], options.root);
+  await Promise.all(Object.entries({ ...prior, ...expected }).map(([path, hash]) => {
     const asset = new URL(url).origin + path;
     const key = `${asset}#${hash}`;
     if (!cache.has(key)) cache.set(key, waitForCss(asset, hash, { ...options, timeoutMs }));
@@ -88,21 +131,31 @@ export async function checkEdge(url, options = {}) {
   return expected;
 }
 
-/** Only the responses from this build can prove which CSS the screenshot used. */
-export function watchCss(page, url, expected) {
+async function checkResponse(response, path, styles, root) {
+  try {
+    const file = join(root, path);
+    if (!styles[path] && response.status() === 404 && !existsSync(file)) return null;
+    const hash = styles[path] ?? sha256(readFileSync(file));
+    if (response.status() !== 200 || sha256(await response.body()) !== hash) return path;
+    styles[path] = hash;
+    return null;
+  } catch (error) {
+    return path + ': ' + error.message;
+  }
+}
+
+/** Verify each stylesheet the build loaded. Return the hashes for the next check. */
+export function watchCss(page, url, expected, { root = '.' } = {}) {
   const { origin } = new URL(url);
+  const styles = { ...expected };
   const seen = new Set();
   const checks = [];
   const watch = (response) => {
-    const asset = new URL(response.url());
-    const path = asset.pathname;
-    if (asset.origin !== origin || !Object.hasOwn(expected, path)) return;
+    const { origin: host, pathname } = new URL(response.url());
+    if (host !== origin || !isProjectCss(pathname)) return;
     if (response.request().resourceType() !== 'stylesheet') return;
-    seen.add(path);
-    checks.push(response.body().then(
-      (body) => response.status() === 200 && sha256(body) === expected[path] ? null : path,
-      (error) => path + ': ' + error.message,
-    ));
+    seen.add(pathname);
+    checks.push(checkResponse(response, pathname, styles, root));
   };
   page.on('response', watch);
   return async () => {
@@ -113,6 +166,7 @@ export function watchCss(page, url, expected) {
       throw new Error('STALE EDS: browser did not load the checked CSS from ' + origin
         + (problem || missing || ''));
     }
+    return styles;
   };
 }
 
@@ -128,6 +182,8 @@ function main(args) {
   if (args.includes('--help') || args.includes('-h')) { console.log(HELP); return; }
   if (args.length === 2 && args[0] === '--capture') {
     const record = JSON.parse(readFileSync(join(args[1], 'build.capture.json'), 'utf8'));
+    const problem = cssIssue(record.css);
+    if (problem) throw new Error(problem);
     console.log(capturePair(args[1], record.imageHash, 'build', 'live'));
     return;
   }

@@ -98,6 +98,26 @@ check('names: pageWidgets — stem id, explicit id wins, no href or a page-link 
   assert.deepEqual(names.pageWidgets({ widgets: [{ id: 'given', href: '/widgets/a/b.html' }, { id: 'site-search' }, { href: '/a/b.html' }, { href: '/nav' }, null, 'x'] }), [{ id: 'given', href: '/widgets/a/b.html' }]);
   assert.deepEqual(names.pageWidgets({}), []); assert.deepEqual(names.pageWidgets(null), []);
 });
+check('link blocks: use the runtime loader and only standalone media links', () => {
+  const movie = '<p><a href="https://youtu.be/clip">Clip</a></p>';
+  const doc = movie + '<p><a href="/widgets/books/find.html?q=fiction">Search</a></p>';
+  const known = new Set(['video', 'widget']);
+  assert.deepEqual(names.linkedBlocks(doc, (name) => known.has(name)), ['video', 'widget']);
+  assert.deepEqual(names.linkedBlocks('<p>See <a href="/movie.mp4">more</a></p>', () => true), []);
+  assert.deepEqual(names.linkedBlocks('<p><a href="/fragments/help">Help</a></p>', () => true),
+    ['fragment']);
+});
+
+check('names: recognize project stylesheet paths, never arbitrary files', () => {
+  for (const path of ['/blocks/news/news.css', '/widgets/tools/calc.css']) {
+    assert.equal(names.isProjectCss(path), true, path);
+  }
+  for (const path of ['/blocks/../x.css', '/widgets/%2E%2E/x.css', '/styles/styles.css',
+    'https://elsewhere.example/blocks/news/news.css', '/blocks/news/news.js']) {
+    assert.equal(names.isProjectCss(path), false, path);
+  }
+});
+
 check('names: widgetLinks — lone-paragraph (deploy), any (qa, with origin filter and path dedupe), data-widget (migrate)', () => {
   const p = (h) => `<p><a href="${h}">x</a></p>`;
   assert.deepEqual(names.widgetLinks(p('/widgets/search/site-search.html?q=docs')), [{ name: 'site-search', href: '/widgets/search/site-search.html?q=docs', path: '/widgets/search/site-search.html' }]);

@@ -191,6 +191,7 @@ if (!BROWSER) {
   process.exit(1);
 }
 const liveSession = await import(BROWSER.href);
+const edge = await import('./edge-freshness.mjs');
 const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, pageSizeInPage, layoutOverflow, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = liveSession;
 
 const HELP = `stitch-shot — scroll-and-stitch full-page screenshot (symmetric capture instrument)
@@ -284,9 +285,7 @@ function parseExpectedCss(value) {
   let map;
   try { map = JSON.parse(value); }
   catch (error) { throw new UsageError('--expect-css needs JSON: ' + error.message); }
-  const valid = ([path, hash]) => /^\/blocks\/([a-z0-9_-]+)\/\1\.css$/i.test(path)
-    && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash);
-  if (!map || Array.isArray(map) || typeof map !== 'object' || !Object.entries(map).every(valid)) {
+  if (!edge.validCss(map)) {
     throw new UsageError('--expect-css needs a map of block CSS paths to SHA-256 hashes');
   }
   return map;
@@ -864,8 +863,7 @@ async function main() {
     // --hold-timers: on the context, so every document of every page gets it before its own scripts (a reload too).
     if (opts.holdTimers) await ctx.addInitScript({ content: timerHoldScript(opts.holdTimers) });
     const page = await ctx.newPage();
-    const edge = opts.expectCss ? await import('./edge-freshness.mjs') : null;
-    const checkCss = edge?.watchCss(page, url, opts.expectCss);
+    const checkCss = opts.expectCss ? edge.watchCss(page, url, opts.expectCss) : null;
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
     // challenge page must never be stitched as if it were the source.
     // solveWindow only under --headed: headless clearance never lands, and
@@ -1065,7 +1063,7 @@ async function main() {
     const heightChange = heightChangeOf(initialH, totalH, capped);
     if (heightChange) console.error(`stitch-shot WARNING: the document's height changed during the capture (${initialH}px → ${totalH}px${capped ? `, still growing: followed up to the cap of ${heightCap(initialH, opts.vh)}px — an endless feed?` : ''}) — captured to ${capped ? 'the cap' : 'the settled height'}; the record says heightChange.`);
 
-    await checkCss?.();
+    const css = await checkCss?.();
     const outPng = new PNG({ width: opts.width, height: totalH });
     outPng.data = stitchRows(chunks.map(({ y: cy, buf }) => ({ y: cy, img: PNG.sync.read(buf) })), opts.width, totalH);
     mkdirSync(dirname(out), { recursive: true });
@@ -1088,7 +1086,7 @@ async function main() {
     if (sidecar) writeJsonAtomic(sidecar, {
       writtenBy: 'skills/replica/scripts/stitch-shot.mjs', url, width: opts.width, vh: opts.vh,
       height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts,
-      ...(edge ? { imageHash: edge.sha256(pngBuf) } : {}),
+      ...(css ? { imageHash: edge.sha256(pngBuf), css } : {}),
       fixedLayers: { capture: 'once', count: layers.length, late: lateLayers },
       ...(heightChange ? { heightChange } : {}), ...(timers ? { timers } : {}),
       ...(snapshot ? { snapshot } : {}), at: new Date().toISOString(),

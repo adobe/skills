@@ -511,9 +511,16 @@ const bytes = process.env.STUB_IMAGE || 'png';
 const { createHash } = await import('node:crypto');
 const imageHash = process.argv.includes('--expect-css')
   ? createHash('sha256').update(bytes).digest('hex') : undefined;
+const css = imageHash ? JSON.parse(process.argv[process.argv.indexOf('--expect-css') + 1])
+  : undefined;
+const extra = process.env.STUB_EXTRA_CSS;
+if (css && extra && url.endsWith('/a')) {
+  const { readFileSync } = await import('node:fs');
+  css[extra] = createHash('sha256').update(readFileSync(extra.slice(1))).digest('hex');
+}
 writeFileSync(out, bytes);
 writeFileSync(out.replace(/[.]png$/, '.capture.json'), JSON.stringify({
-  imageHash, fixedLayers: { capture: 'once', count: 0 }, fontsFailed: [],
+  imageHash, css, fixedLayers: { capture: 'once', count: 0 }, fontsFailed: [],
   ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}),
 }));\n`);
   // pixel-compare: `/bad/` pages read 30 %, the rest 1 %; STUB_PX = { "<slug>": { pct, aligned: { used, pct, steps } } } gives
@@ -830,6 +837,50 @@ check('a capture override cannot turn a failed EDS recapture into a pass', () =>
   } finally { done(); }
 });
 
+check('link-generated and runtime CSS invalidate only the affected captures', () => {
+  const { root, gateAll, rows, shots, done } = sandbox(['a', 'b']);
+  try {
+    const env = { ...edgeFixture(root), STUB_EXTRA_CSS: '/blocks/quote/quote.css' };
+    const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
+    const html = '<p><a href="https://media.example/embed/1">Film</a></p>'
+      + '<p><a href="/widgets/calc.html">Total</a></p>';
+    writeFileSync(join(root, 'content/a.html'), html);
+    for (const name of ['embed', 'widget']) {
+      mkdirSync(join(root, 'blocks', name));
+      writeFileSync(join(root, 'blocks', name, name + '.css'), '.block {}');
+    }
+    const unit = () => spawnSync(process.execPath, [join(HERE, '..', 'gate-evidence.mjs'),
+      '--unit', 'a', '--widths', '1440'], { cwd: root, encoding: 'utf8' });
+    assert.equal(gateAll(args, env).status, 0);
+    assert.equal(gateAll(args, env).status, 0);
+    assert.deepEqual(shots(), []);
+    for (const name of ['embed', 'widget', 'quote']) {
+      const path = 'blocks/' + name + '/' + name + '.css';
+      writeFileSync(join(root, path), '.block { color: blue; }');
+      assert.equal(unit().status, 2, name + ' edit invalidates completion');
+      for (const flags of [['--compare-only'], []]) {
+        assert.equal(gateAll([...args, ...flags], env).status, 2, name);
+        assert.deepEqual([rows().a.pct, rows().b.pass, shots()], [null, true, []]);
+        assert.match(rows().a.error, /--recapture-eds/);
+      }
+      assert.equal(gateAll([...args, '--only', 'a', '--recapture-eds'], env).status, 0);
+      assert.equal(unit().status, 0, name + ' rechecked');
+    }
+    mkdirSync(join(root, 'widgets'));
+    writeFileSync(join(root, 'widgets/calc.css'), '.calc { padding: 1px; }');
+    assert.equal(unit().status, 2, 'new stylesheet for an existing widget');
+    assert.equal(gateAll(args, env).status, 2);
+    assert.deepEqual([rows().a.pct, rows().b.pass, shots()], [null, true, []]);
+    assert.equal(gateAll([...args, '--only', 'a', '--recapture-eds'], env).status, 0);
+    const old = { ...env, STUB_OLD: 'blocks/quote/quote.css' };
+    assert.equal(gateAll(args, old).status, 2, 'check the observed sheet before reuse');
+    assert.deepEqual([rows().a.staleEds, rows().b.pass, shots()], [true, true, []]);
+    assert.equal(gateAll([...args, '--only', 'a', '--recapture-eds'], old).status, 2,
+      'a retry must still preflight an observed stylesheet');
+    assert.deepEqual(shots(), []);
+  } finally { done(); }
+});
+
 check('the EDS guard only holds pages that actually use the changed block', () => {
   const { root, gateAll, rows, shots, done } = sandbox(['a', 'b']);
   try {
@@ -979,6 +1030,11 @@ check('a project copy without CSS capture proof needs a fresh shot, never --comp
     const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
     assert.equal(gateAll(args, env).status, 0);
     const file = join(out, 'a/eds.json');
+    const missingCss = JSON.parse(readFileSync(file));
+    delete missingCss.css;
+    writeFileSync(file, JSON.stringify(missingCss));
+    assert.equal(gateAll([...args, '--compare-only'], env).status, 2);
+    assert.equal(rows().a.staleEds, true);
     const old = { instrument: 'stitch-live', url: env.STUB_EDGE + '/a', at: new Date() };
     writeFileSync(file, JSON.stringify(old));
     const manifest = join(out, 'summary.json');

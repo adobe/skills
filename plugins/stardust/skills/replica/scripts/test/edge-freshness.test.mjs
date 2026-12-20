@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 const tool = new URL('../edge-freshness.mjs', import.meta.url);
@@ -49,7 +49,10 @@ test('a shot must match its capture record, and different source images never ti
   writeFileSync(live, 'source');
   writeFileSync(build, 'shot');
   const imageHash = createHash('sha256').update('shot').digest('hex');
-  writeFileSync(join(root, 'build.capture.json'), JSON.stringify({ imageHash }));
+  const record = join(root, 'build.capture.json');
+  writeFileSync(record, JSON.stringify({ imageHash }));
+  assert.equal(run().status, 9, 'pre-upgrade shot has no stylesheet evidence');
+  writeFileSync(record, JSON.stringify({ imageHash, css: {} }));
   const first = run();
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout.trim(), /^[0-9a-f]{64}$/);
@@ -106,6 +109,54 @@ test('match the delivered page, not unused blocks or the other index file', asyn
   }
   const opts = { root, fetchImpl, timeoutMs: 100 };
   await assert.rejects(checkEdge(page.slice(0, -1), opts), /unused[.]css/);
+});
+
+test('link-generated blocks and widget styles must reach the selected host', async (t) => {
+  const root = project(t);
+  const { checkEdge } = await import(tool);
+  const html = [
+    '<p><a href="https://www.youtube.com/watch?v=1">Clip</a></p>',
+    '<p><a href="/media/story.mp4?version=2">Story</a></p>',
+    '<p><a href="/widgets/tools/calc.html?mode=1">Total</a></p>',
+  ].join('');
+  writeFileSync(join(root, 'content/news/index.html'), html);
+  const sheets = ['/blocks/embed/embed.css', '/blocks/video/video.css',
+    '/blocks/widget/widget.css', '/widgets/tools/calc.css'];
+  for (const sheet of sheets) {
+    mkdirSync(dirname(join(root, sheet)), { recursive: true });
+    writeFileSync(join(root, sheet), css);
+  }
+  const sent = [];
+  const fetchImpl = async (url) => {
+    sent.push(url);
+    return response(css);
+  };
+  await checkEdge(page, { root, fetchImpl, timeoutMs: 100 });
+  assert.deepEqual(sent.sort(), sheets.map((p) => new URL(page).origin + p).sort());
+  await assert.rejects(checkEdge(page, { root, timeoutMs: 20,
+    fetchImpl: async (url) => response(url.endsWith('/calc.css') ? 'old' : css),
+  }), /calc[.]css/);
+});
+
+test('the browser must check project styles that only the runtime discovers', async (t) => {
+  const root = project(t);
+  const { watchCss } = await import(tool);
+  const { EventEmitter } = await import('node:events');
+  const capture = (bytes) => {
+    const tab = new EventEmitter();
+    tab.url = () => page;
+    const verify = watchCss(tab, page, {}, { root });
+    const reply = (url, body) => tab.emit('response', {
+      url: () => url, request: () => ({ resourceType: () => 'stylesheet' }),
+      body: async () => Buffer.from(body), status: () => 200,
+    });
+    reply('https://cdn.example/blocks/cards/cards.css', 'external');
+    reply(new URL('/styles/styles.css', page).href, 'foundation');
+    reply(new URL(path + '?v=3', page).href, bytes);
+    return verify();
+  };
+  await assert.rejects(capture('old'), /STALE EDS:.*cards[.]css/);
+  assert.deepEqual(await capture(css), { [path]: hash });
 });
 
 test('check shared header and footer on the same host, even outside main', async (t) => {

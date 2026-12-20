@@ -278,7 +278,8 @@ check('preview or a failing live recheck cannot close stale live evidence', () =
     write(5, live, { pass: true, pct: 2 });
     assert.match(result().stdout, /stale_eds:.*360.*home/, 'no capture record for the pass');
     const url = live + '/';
-    const shot = { url, width: 360, imageHash: 'a'.repeat(64), at: '2026-02-05T11:00:00Z' };
+    const shot = { url, width: 360, css: {}, imageHash: 'a'.repeat(64),
+      at: '2026-02-05T11:00:00Z' };
     const pixel = { pct: 2, pass: true, capturesDropped: { edsUrl: url, masks: [] } };
     mkdirSync(join(root, 'home'));
     writeFileSync(join(root, 'home/eds.json'), JSON.stringify(shot));

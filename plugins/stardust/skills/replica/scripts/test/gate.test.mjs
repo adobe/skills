@@ -101,6 +101,8 @@ stub(replica, 'stitch-shot.mjs', `
   if (json && process.env['STUB_BAD_JSON_' + side]) writeFileSync(json, '{ "url": ');
   else if (json && !process.env['STUB_NO_JSON_' + side]) writeFileSync(json, JSON.stringify({
     imageHash, url, out, width: 1440, vh: 900, settle: process.argv.includes('--settle'), ...fonts,
+    css: imageHash && !process.env.STUB_NO_CSS
+      ? JSON.parse(process.argv[process.argv.indexOf('--expect-css') + 1]) : undefined,
     fixedLayers: { capture: 'once', count: 0, late: 0 },
     ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}),
     height: 2000,
@@ -805,6 +807,11 @@ const stageRounds = (slug, stage) => { try { return JSON.parse(readFileSync(join
   check('reconstruction retains the free repeat and the three counted rounds',
     rebuilt.status === 6 && stageRounds('news', 'published').map((x) => x.kind).join()
       === 'first,fix,unchanged,fix', rebuilt.stdout + rebuilt.stderr);
+  const noCss = await run('nocss', { STUB_NO_CSS: 'yes', STARDUST_ROUND_CAP: '0' });
+  check('an old build record without observed styles is not proof', noCss.status === 9
+    && !verdictJson('news', 'nocss') && stageRounds('news', 'published').length === 4,
+    noCss.stdout + noCss.stderr);
+
   const noProof = await run('missing', { STUB_NO_HASH: 'yes', STARDUST_ROUND_CAP: '0' });
   check('the build must report proof before comparison', noProof.status === 9
     && !verdictJson('news', 'missing') && stageRounds('news', 'published').length === 4,

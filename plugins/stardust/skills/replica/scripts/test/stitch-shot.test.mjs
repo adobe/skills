@@ -69,6 +69,10 @@ await check('expected CSS only applies to a build and needs a map of block hashe
   const expected = { [link]: 'a'.repeat(64) };
   const args = ['u', 'o', '--expect-css', JSON.stringify(expected)];
   assert.deepEqual(parseArgs(argv(...args, '--build')).opts.expectCss, expected);
+  const widget = { '/widgets/tools/calc.css': 'b'.repeat(64) };
+  const build = (map) => parseArgs(argv('u', 'o', '--build', '--expect-css', JSON.stringify(map)));
+  assert.deepEqual(build(widget).opts.expectCss, widget);
+  assert.throws(() => build({ '/widgets/../other.css': 'b'.repeat(64) }), /--expect-css/);
   assert.throws(() => parseArgs(argv(...args)), /--build/);
   for (const bad of ['null', '[]', '{', '{"/bad":"abc"}', '{"/blocks/cards/cards.css":1}']) {
     assert.throws(() => parseArgs(argv('u', 'o', '--build', '--expect-css', bad)), /--expect-css/);
@@ -886,6 +890,7 @@ if (pwProbe.status !== 0) {
       const fresh = await capture('current', cardStyle);
       assert.equal(fresh.status, 0, fresh.stderr);
       assert.equal(fresh.cap.imageHash, hash(readFileSync(fresh.out)));
+      assert.deepEqual(fresh.cap.css, { [path]: hash(cardStyle) });
       const old = await capture('old', 'new css');
       for (const stale of [old, await capture('absent', cardStyle, '/ok')]) {
         assert.equal(stale.status, 9, stale.stderr);
