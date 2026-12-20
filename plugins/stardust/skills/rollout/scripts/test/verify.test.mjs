@@ -12,7 +12,7 @@ import { promisify } from 'node:util';
 const scripts = dirname(import.meta.dirname);
 const { resolveLocalFile } = await import(pathToFileURL(join(scripts, 'lib.mjs')));
 const verify = join(scripts, 'verify.mjs');
-const html = '<h1>Story</h1><a href="/news/story">Read</a>';
+const html = '<h1>Story</h1><a href="/News/Story">Read</a>';
 
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'verify-coverage-'));
@@ -83,6 +83,16 @@ test('offline verification finds mixed-case files only under the requested root'
   assert.equal(check('stardust/migrated').status, 0);
   assert.equal(check('empty-export').status, 1);
   assert.match(read().delivery.error, /not found under empty-export/);
+});
+
+test('verification reports only the missing link and keeps its spelling', (t) => {
+  const { cwd, read } = fixture(t);
+  mkdirSync(join(cwd, 'content/news'), { recursive: true });
+  const links = '<a href="/NEWS/Story/?id=1#top">Story</a><a href="/News/Missing">Missing</a>';
+  writeFileSync(join(cwd, 'content/news/story.html'), html + links);
+  const result = spawnSync(process.execPath, [verify, '--root', 'content'], { cwd });
+  assert.equal(result.status, 1);
+  assert.equal(read().delivery.error, 'broken internal links: /News/Missing');
 });
 
 test('a local export keeps the original file spelling under its own root', (t) => {

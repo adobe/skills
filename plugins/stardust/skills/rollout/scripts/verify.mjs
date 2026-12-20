@@ -27,7 +27,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  loadPageHTML, readCoverage, readJSON, rollupConfig, rollupTemplates, writeJSON,
+  coveragePath, loadPageHTML, readCoverage, readJSON, rollupConfig, rollupTemplates, writeJSON,
 } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -62,7 +62,7 @@ function checkLinks(body) {
     const target = norm(m[1]);
     if (target.startsWith('//')) continue; // protocol-relative external
     if (/\.(css|js|png|jpe?g|gif|webp|avif|svg|ico|woff2?|xml|txt|json|pdf|mp4|webm|mov|zip)$/i.test(target)) continue; // assets
-    if (!knownPaths.has(target)) broken.push(target);
+    if (!knownPaths.has(coveragePath(target))) broken.push(target);
   }
   return [...new Set(broken)];
 }
