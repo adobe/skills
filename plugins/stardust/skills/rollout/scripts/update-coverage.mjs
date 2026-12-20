@@ -9,9 +9,9 @@
  * Page:   node update-coverage.mjs <slug>  --status <s> [--url <deployedUrl>] [--error <msg>]
  * Block:  node update-coverage.mjs --block <id> --status <s> [--eds-name <name>]
  * Gate:   node update-coverage.mjs --gate stardust/replica/gates/all-<w>/summary.json [--pin]
- *   A stale EDS row blocks verification until that width has a fresh measurement.
+ *   A stale EDS row needs a fresh measurement at the same width and host.
  *   Record each verdict in delivery.gate. A failure changes verified or deployed to failed.
- *   A later pass clears a gate failure and returns the page to deployed (#125).
+ *   Each failed host and width must pass before verification (#125).
  *   A capture error alone keeps the last measurement. Without one, gate.pass is null.
  *   If an old capture error alone failed the page, restore its deployed status.
  *   --pin (replica's first page first: a page delivered by its own track before rollout ran): each
@@ -53,7 +53,8 @@
  */
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict, gateFailureIsCaptureErrorOnly } from './lib.mjs';
+import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict,
+  gateFailureIsCaptureErrorOnly, gateHolds, recordGate } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -192,6 +193,66 @@ if (blockId) {
   process.exit(0);
 }
 
+// Store only the fields coverage reports, not the full gate table or its probes.
+function coverageRow(row, origin) {
+  return {
+    pass: gateRowVerdict(row), edsOrigin: row.edsOrigin || origin,
+    passWithOverride: row.passWithOverride,
+    pct: row.pct, heightDelta: row.heightDelta, clipped: row.clipped ?? null,
+    content: row.content || null, reasons: row.reasons || [],
+    override: row.override?.verdict || null,
+    ...(row.staleEds ? { staleEds: true } : {}),
+  };
+}
+
+function mergeGate(prev, raw, source) {
+  const { origin, width, at, file } = source;
+  const row = coverageRow(raw, origin);
+  const targets = new Map(Object.entries(prev?.targets || {}));
+  const hit = { at, file, row, width };
+  if (raw.probeErrors?.length) row.probeErrors = raw.probeErrors;
+  if (recordGate(targets, width, hit) === false) return prev;
+  const { stale, failure } = gateHolds(targets);
+  const held = failure || stale;
+  if (held) {
+    const gate = { ...held.row, width: held.width, table: held.file, at: now };
+    if (stale) {
+      const pending = [...targets].filter(([, t]) => t.stale);
+      gate.staleEds = Object.fromEntries(pending.map(([key, t]) => [key, t.stale.at]));
+      gate.error = 'STALE EDS: run --recapture-eds at ' + Object.keys(gate.staleEds).join(', ');
+    } else if (row.pass === null && raw.error) {
+      gate.error = raw.error;
+      gate.table = file;
+    }
+    return { ...gate, targets: Object.fromEntries(targets) };
+  }
+  const captureOnly = gateFailureIsCaptureErrorOnly('gate: ' + (prev?.reasons || []).join('; '));
+  if (row.pass === null && typeof prev?.pass === 'boolean' && !captureOnly) {
+    return { ...prev, error: raw.error, table: file, at: now };
+  }
+  return { ...row, table: file, at: now, targets: Object.fromEntries(targets),
+    ...(row.pass === null ? { error: raw.error } : {}) };
+}
+
+function applyGate(delivery, gate) {
+  delivery.gate = gate;
+  const previous = delivery.status;
+  const failedGate = previous === 'failed' && delivery.error?.startsWith('gate: ');
+  if (gate.pass === false) {
+    if (failedGate || ['deployed', 'verified'].includes(previous)) {
+      delivery.status = 'failed';
+      delivery.error = 'gate: ' + (gate.reasons?.join('; ') || 'FAIL');
+    }
+  } else if (gate.staleEds && previous === 'verified') {
+    delivery.status = 'deployed';
+    delivery.verifiedAt = null;
+  } else if (failedGate && (gate.pass || gateFailureIsCaptureErrorOnly(delivery.error))) {
+    delivery.status = 'deployed';
+    delivery.error = null;
+  }
+  return previous !== delivery.status;
+}
+
 // Gate ingest (#125): the pixel table's rows into delivery.gate
 const gateFile = arg('gate', null);
 if (gateFile) {
@@ -200,54 +261,21 @@ if (gateFile) {
   const doc = readJSON(pagesPath);
   if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs first.`); process.exit(1); }
   const PIN = process.argv.includes('--pin');
-  const eds = (table._provenance && table._provenance.eds) || null;
+  const eds = table._provenance?.eds || null;
+  const width = String(table._provenance?.breakpoint ?? 'unknown');
+  const at = Date.parse(table._provenance?.writtenAt || now);
+  if (!Number.isFinite(at)) throw new Error(gateFile + ': invalid writtenAt');
+  const source = { origin: eds, width, at, file: gateFile };
   let matched = 0; let flipped = 0; const pinned = [];
   for (const r of table.rows) {
     const p = (doc.pages || []).find((x) => x.slug === r.slug || (r.path && x.path === r.path));
     if (!p) continue;
     matched += 1;
     p.delivery = p.delivery || {};
-    // gate-all decides whether the override covers every failing criterion (overrideScope); a table from before
-    // passWithOverride existed keeps the old reading. An errored capture is no verdict (null): never a failure.
-    const pass = gateRowVerdict(r);
-    const prev = p.delivery.gate;
-    const width = String(table._provenance?.breakpoint ?? gateFile);
-    const origin = r.edsOrigin || eds;
-    const key = origin ? width + 'px on ' + origin : width;
-    const pending = new Map(Object.entries(prev?.staleEds || {}));
-    const at = Date.parse(table._provenance?.writtenAt || now);
-    if (!Number.isFinite(at)) throw new Error(gateFile + ': invalid writtenAt');
-    if (r.staleEds) pending.set(key, Math.max(pending.get(key) || 0, at));
-    else if (r.pct != null && !r.probeErrors?.length && at >= (pending.get(key) ?? 0)) {
-      pending.delete(key);
-    }
-    if (prev?.pass === false && pass !== false && prev.width && prev.width !== width) {
-      if (pending.size) prev.staleEds = Object.fromEntries(pending);
-      else delete prev.staleEds;
-      continue;
-    }
-    if (pending.size && pass !== false) {
-      p.delivery.gate = {
-        pass: null, staleEds: Object.fromEntries(pending), table: gateFile, at: now,
-        error: 'STALE EDS: run --recapture-eds at ' + [...pending.keys()].join(', '),
-      };
-      if (p.delivery.status === 'verified') {
-        p.delivery.status = 'deployed';
-        p.delivery.verifiedAt = null;
-        flipped += 1;
-      }
-      continue;
-    }
-    // An unrelated capture error preserves a measured verdict.
-    const prevMeasured = !!prev && typeof prev.pass === 'boolean' && !(prev.pass === false && gateFailureIsCaptureErrorOnly(`gate: ${(prev.reasons || []).join('; ')}`));
-    p.delivery.gate = pass === null && prevMeasured
-      ? { ...prev, error: r.error, table: gateFile, at: now }
-      : { pass, pct: r.pct, heightDelta: r.heightDelta, clipped: r.clipped ?? null, content: r.content || null, reasons: r.reasons || [], override: r.override ? r.override.verdict : null, ...(pass === null ? { error: r.error } : {}), table: gateFile, at: now };
-    if (pass === false && ['deployed', 'verified'].includes(p.delivery.status)) { p.delivery.status = 'failed'; p.delivery.error = `gate: ${(r.reasons || []).join('; ') || 'FAIL'}`; flipped += 1; }
-    else if (p.delivery.status === 'failed' && (pass === true ? /^gate: /.test(p.delivery.error || '') : pass === null && gateFailureIsCaptureErrorOnly(p.delivery.error))) { p.delivery.status = 'deployed'; p.delivery.error = null; flipped += 1; }
-    if (pass === false && table._provenance?.breakpoint != null) p.delivery.gate.width = width;
-    if (pending.size) p.delivery.gate.staleEds = Object.fromEntries(pending);
-    if (PIN && pass) {
+    const gate = mergeGate(p.delivery.gate, r, source);
+    if (gate === p.delivery.gate) continue;
+    if (applyGate(p.delivery, gate)) flipped += 1;
+    if (PIN && gate.pass) {
       p.delivery.pinned = { by: 'first-page', table: gateFile, at: now };
       if (['pending', 'content-pending', 'stale'].includes(p.delivery.status)) {
         p.delivery.status = 'deployed'; p.delivery.deployedAt = now; p.delivery.error = null; flipped += 1;
@@ -276,8 +304,9 @@ if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs
 const page = (doc.pages || []).find((p) => p.slug === slug);
 if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exit(1); }
 
-if (status === 'verified' && page.delivery?.gate?.staleEds) {
-  console.error('rollout: ' + slug + ': ' + page.delivery.gate.error);
+const gate = page.delivery?.gate;
+if (status === 'verified' && (gate?.staleEds || gate?.pass === false)) {
+  console.error('rollout: ' + slug + ': ' + (gate.error || page.delivery.error || 'gate failed'));
   process.exit(1);
 }
 const url = arg('url', null);

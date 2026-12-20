@@ -22,6 +22,16 @@
         "stardustVersion": { "type": "string" }
       }
     },
+    "check": {
+      "type": "object",
+      "required": ["at", "file", "width", "row"],
+      "properties": {
+        "at": { "type": "integer" },
+        "file": { "type": "string" },
+        "width": { "type": "string" },
+        "row": { "type": "object" }
+      }
+    },
     "page": {
       "type": "object",
       "required": ["slug", "source", "delivery"],
@@ -76,6 +86,18 @@
               "properties": {
                 "pass": { "type": ["boolean", "null"] },
                 "width": { "type": "string" },
+                "targets": {
+                  "type": "object",
+                  "description": "Latest result and stale check per width and host.",
+                  "additionalProperties": {
+                    "type": "object",
+                    "anyOf": [{ "required": ["measured"] }, { "required": ["stale"] }],
+                    "properties": {
+                      "measured": { "$ref": "#/$defs/check" },
+                      "stale": { "$ref": "#/$defs/check" }
+                    }
+                  }
+                },
                 "staleEds": {
                   "type": "object",
                   "description": "Last stale check in epoch milliseconds for each width and host.",

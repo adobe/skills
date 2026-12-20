@@ -751,6 +751,38 @@ check('a full sweep cannot erase a stale host with another host or a capture err
   } finally { done(); }
 });
 
+check('a preview pass cannot verify a live failure in a full roster', () => {
+  const { root, out, gateAll, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const live = env.STUB_EDGE;
+    const preview = live.replace('.live', '.page');
+    const coverage = join(root, 'stardust/rollout/coverage/pages.json');
+    mkdirSync(dirname(coverage), { recursive: true });
+    const pages = [{ slug: 'a', path: '/a', delivery: { status: 'verified' } }];
+    writeFileSync(coverage, JSON.stringify({ pages }));
+    const rollout = (name, ...args) => spawnSync(process.execPath,
+      [join(HERE, '../../../rollout/scripts', name + '.mjs'), ...args],
+      { cwd: root, encoding: 'utf8' });
+    const run = (host, extra) => {
+      const rc = gateAll(['--recapture-eds', '--eds-host', host], { ...env, STUB_EDGE: host,
+        ...extra });
+      const update = rollout('update-coverage', '--gate', join(out, 'summary.json'));
+      assert.equal(update.status, 0, update.stderr);
+      return rc.status;
+    };
+    const check = () => rollout('done-check', '--offline').stdout;
+    assert.equal(run(live, { STUB_OLD: 'blocks/cards/cards.css' }), 2);
+    assert.equal(run(live, { STUB_PX: '{"a":{"pct":14}}' }), 2);
+    assert.equal(run(preview), 0);
+    assert.match(check(), /gate_failed:.*1440.*a/);
+    assert.equal(rollout('verify', '--slug', 'a', '--root', 'content').status, 1);
+    assert.equal(run(live), 0);
+    assert.doesNotMatch(check(), /gate_failed:|stale_eds:/);
+    assert.equal(rollout('verify', '--slug', 'a', '--root', 'content').status, 0);
+  } finally { done(); }
+});
+
 check('a second width cannot use the first source image in a shared output directory', () => {
   const { root, out, gateAll, shots, done } = sandbox(['bad']);
   try {

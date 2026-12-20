@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import * as paths from '../lib/paths.mjs';
 import * as names from '../lib/names.mjs';
 import * as kinds from '../lib/kinds.mjs';
+import * as gates from '../lib/gates.mjs';
 import * as taxonomy from '../lib/taxonomy.mjs';
 import * as resolve from '../lib/resolve.mjs';
 import * as daToken from '../lib/da-token.mjs';
@@ -32,7 +33,11 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 
 check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs and design-files.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'foundation.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'same-page.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
+  assert.deepEqual(files, [
+    'blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'foundation.mjs', 'gates.mjs',
+    'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'same-page.mjs',
+    'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs',
+  ]);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);
@@ -254,12 +259,42 @@ check('same-page: sitePage keeps an absolute URL of the origin whose path is not
   assert.equal(samePage.pathIsUrl('not a url'), false);
 });
 
+check('gates: only a newer verdict from the same host and width can clear a hold', () => {
+  const targets = new Map();
+  const record = (width, edsOrigin, at, row) => {
+    const hit = { at, row: { edsOrigin, ...row } };
+    contracts.recordGate(targets, width, hit);
+    const { stale, failure } = contracts.gateHolds(targets);
+    return (stale || failure)?.row;
+  };
+  const fail = { pass: false, pct: 15 };
+  const pass = { pass: true, pct: 1 };
+  const live = 'https://main--site--org.aem.live';
+  const preview = live.replace('.live', '.page');
+  assert.equal(record(360, live, 2, fail).pct, 15);
+  assert.equal(record(360, live, 1, pass).pct, 15);
+  assert.equal(record(360, preview, 3, pass).pct, 15);
+  assert.equal(record(1440, live, 4, pass).pct, 15);
+  assert.equal(record(360, live, 5, { ...pass, probeErrors: ['clip'] }).pct, 15);
+  record(360, live, 5, { staleEds: true });
+  assert.equal(contracts.gateHolds(targets).failure?.row.pct, 15);
+  assert.equal(record(360, live, 6, { ...fail, passWithOverride: true }), undefined);
+  assert.equal(record(360, live, 7, { staleEds: true }).staleEds, true);
+  assert.equal(record(360, live, 8, { passWithOverride: true }).staleEds, true);
+  assert.equal(record(360, live, 9, pass), undefined);
+});
+
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {
-  const all = [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage].flatMap((m) => Object.keys(m));
+  const libs = [paths, names, kinds, gates, taxonomy, resolve, daToken, sizing, tokens,
+    designFiles, samePage];
+  const all = libs.flatMap((m) => Object.keys(m));
   assert.equal(new Set(all).size, all.length, 'two lib files export the same name');
   assert.deepEqual(Object.keys(contracts).sort(), [...all].sort());
-  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
+  const bindings = new Map(Object.entries(contracts));
+  for (const m of libs) {
+    for (const [key, value] of Object.entries(m)) assert.equal(bindings.get(key), value, key);
+  }
 });
 
 console.log(`\n${failed ? `${failed} check(s) failed` : 'all checks passed'}`);

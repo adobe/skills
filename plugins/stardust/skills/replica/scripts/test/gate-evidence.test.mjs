@@ -640,6 +640,31 @@ check('a sidecar cannot close the page on a pass from before another deployment'
   }
 });
 
+check('a live failure survives preview until a measured live pass or override', () => {
+  const dir = join(root, 'target-gates/all-360');
+  mkdirSync(join(dir, 'runs'), { recursive: true });
+  const write = (day, edsOrigin, row) => {
+    const _provenance = { writtenAt: new Date(Date.UTC(2026, 2, day)), breakpoint: 360 };
+    const rows = [{ slug: 'a', edsOrigin, ...row }];
+    const path = join(dir, day === 1 ? 'summary.json' : 'runs/' + day + '.json');
+    writeFileSync(path, JSON.stringify({ _provenance, rows }));
+  };
+  const cell = () => unitCheck(['a'], { widths: [360], tables: dirname(dir) })
+    .pages[0].widths[360];
+  const live = PUBLISHED.replace('.page', '.live');
+  const fail = { pass: false, passWithOverride: false, pct: 14, reasons: ['live failure'] };
+  const pass = { pass: true, pct: 3 };
+  write(1, live, { staleEds: true, pct: null });
+  write(2, live, fail);
+  write(3, PUBLISHED, pass);
+  assert.deepEqual([cell().state, cell().pct], ['fail', 14]);
+  write(4, PUBLISHED, { ...fail, pct: 18 });
+  write(5, PUBLISHED, pass);
+  assert.deepEqual([cell().state, cell().pct], ['fail', 14]);
+  write(6, live, { ...fail, passWithOverride: true, override: { waives: ['pixel'] } });
+  assert.equal(cell().state, 'pass');
+});
+
 check('stale results cannot hide inside a later sample', () => {
   const stale = { row: { slug: 'a', staleEds: true, pct: null }, at: 1, file: 'old.json' };
   const rows = new Map([['a', stale]]);

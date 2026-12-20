@@ -246,21 +246,7 @@ export const isSourceParity = (f) => !!(f && f.fixability === 'out-of-scope' && 
  */
 export const blocksOptimised = (f) => !!f && (f.status === 'open' || f.status === 'in-progress') && !isSourceParity(f);
 
-/**
- * The verdict a gate-all row carries for update-coverage --gate: true / false, or null for NO verdict — a row
- * whose pixel step errored (`error`, no percentage: a capture that never happened, an unstable reference) and
- * whose other criteria (clip, content, units — probed independently of the capture) measured no failure. A
- * measured failure beside a capture error is still false; an override still decides. Pure.
- */
-export function gateRowVerdict(r) {
-  if (!r || r.staleEds) return null;
-  if (r.pass || ('passWithOverride' in r ? r.passWithOverride : r.override)) return true;
-  if (r.error && (r.pct === null || r.pct === undefined)) {
-    const measured = Array.isArray(r.failing) ? r.failing.some((c) => c !== 'capture') : [r.clipPass, r.contentPass, r.unitPass].includes(false);
-    return measured ? false : null;
-  }
-  return false;
-}
+export const { gateHolds, gateRowVerdict, recordGate } = C;
 
 /** True when a page's `gate: …` failure text names only capture errors (no measured criterion). Pure. */
 export const gateFailureIsCaptureErrorOnly = (error) => {

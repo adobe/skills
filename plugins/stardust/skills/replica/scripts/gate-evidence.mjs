@@ -156,7 +156,7 @@ import { parseSubstituted } from './reference-url.mjs';
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-evidence: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const { treePath, siblingPath } = await import(CONTRACTS.href);
+const { treePath, siblingPath, gateHolds, recordGate } = await import(CONTRACTS.href);
 
 export const DEFAULTS = { tables: 'stardust/replica/gates', migrated: 'stardust/migrated', bg: 'stardust/.work/replica/bg', progress: 'stardust/replica/progress.json', lint: 'stardust/scripts/rollout/delivery-lint.mjs', content: 'content', widths: [1440, 360], heightTolerance: 8 };
 // The sibling acceptance set for one --widths list: a pixel gate per width, in the order given. Every reader of the set
@@ -635,14 +635,6 @@ export function collect(o, verify) {
 }
 
 // ---- --unit: the delivery unit's close check -----------------------------------------------------
-// The latest attempt drives the unit. Only a new measurement on the same host clears stale CSS.
-function collectRow(rows, unresolved, hit) {
-  const { row } = hit;
-  const key = row.slug + '@' + (row.edsOrigin || '');
-  rows.set(row.slug, hit);
-  if (row.staleEds) unresolved.set(key, hit);
-  else if (row.pct != null && !row.probeErrors?.length) unresolved.delete(key);
-}
 
 /** Merge published results from the roster and targeted runs in time order. */
 export function publishedRuns(dir, width) {
@@ -652,7 +644,7 @@ export function publishedRuns(dir, width) {
   const summary = join(base, 'summary.json');
   const tables = files.map((name) => join(runDir, name));
   if (existsSync(summary)) tables.unshift(summary);
-  const rows = new Map(); const unresolved = new Map(); const samples = [];
+  const rows = new Map(); const targets = new Map(); const samples = [];
   const records = tables.map((file) => {
     const { data } = readJson(file);
     const at = Date.parse(data._provenance?.writtenAt || '') || 0;
@@ -662,7 +654,10 @@ export function publishedRuns(dir, width) {
     for (const row of data.rows || []) {
       if (!row?.slug) continue;
       if (data._provenance?.eds) row.edsOrigin ??= data._provenance.eds;
-      collectRow(rows, unresolved, { row, at, file });
+      const hit = { row, at, file };
+      rows.set(row.slug, hit);
+      if (!targets.has(row.slug)) targets.set(row.slug, new Map());
+      recordGate(targets.get(row.slug), width, hit);
     }
     const sample = data._provenance?.sample;
     if (Array.isArray(sample?.from) && Array.isArray(sample.picked)) {
@@ -670,7 +665,10 @@ export function publishedRuns(dir, width) {
       samples.push({ from: new Set(sample.from), picked, at, file });
     }
   }
-  for (const hit of unresolved.values()) rows.set(hit.row.slug, hit);
+  for (const [slug, history] of targets) {
+    const { stale, failure } = gateHolds(history);
+    if (stale || failure) rows.set(slug, stale || failure);
+  }
   return { rows, samples, present: tables.length > 0 };
 }
 /** Check the latest published measurements, including partial runs and later deployments. */

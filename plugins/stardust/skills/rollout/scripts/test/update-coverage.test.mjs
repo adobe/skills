@@ -277,6 +277,49 @@ await check('only a later measurement on the same host clears stale coverage', a
   assert.equal(await ingest(live, 4, pass), true);
 });
 
+await check('only the same target can clear a failed measurement, even with multiple holds',
+  async () => {
+    const { proj, out } = fixture();
+    const slug = 'page-0';
+    const live = 'https://main--site--org.aem.live';
+    const preview = live.replace('.live', '.page');
+    const update = (...args) => run([slug, '--status', ...args], proj);
+    assert.equal((await update('verified')).code, 0);
+    const file = join(proj, 'summary.json');
+    const ingest = async (edsOrigin, breakpoint, day, row) => {
+      const writtenAt = new Date(Date.UTC(2026, 1, day));
+      const _provenance = { breakpoint, writtenAt };
+      const rows = [{ slug, edsOrigin, ...row }];
+      writeFileSync(file, JSON.stringify({ _provenance, rows }));
+      const result = await run(['--gate', file], proj);
+      assert.equal(result.code, 0, result.err);
+      return readPages(out)[0].delivery;
+    };
+    const fail = { pass: false, pct: 14, reasons: ['pixel 14%'] };
+    const pass = { pass: true, pct: 2 };
+    await ingest(live, 360, 1, { staleEds: true, pct: null });
+    await ingest(live, 360, 3, fail);
+    const other = await ingest(preview, 360, 4, pass);
+    assert.equal(other.status, 'failed');
+    assert.deepEqual([other.gate.pass, other.gate.pct], [false, 14]);
+    assert.equal((await update('verified')).code, 1);
+    assert.equal((await ingest(live, 360, 2, pass)).gate.pass, false, 'older live pass');
+    await ingest(preview, 360, 5, { ...fail, pct: 16, reasons: ['preview'] });
+    await ingest(live, 1440, 5, { ...fail, pct: 20, reasons: ['desktop'] });
+    assert.equal((await ingest(live, 1440, 6, pass)).status, 'failed');
+    const after = await ingest(preview, 360, 7, pass);
+    assert.deepEqual([after.status, after.gate.pct, after.error],
+      ['failed', 14, 'gate: pixel 14%']);
+    const stale = await ingest(live, 360, 8, { staleEds: true, pct: null });
+    assert.deepEqual([stale.gate.pass, stale.gate.pct], [false, 14]);
+    assert.match(stale.gate.error, /STALE EDS/);
+    const missing = { pct: null, error: 'missing capture', passWithOverride: true };
+    assert.equal((await ingest(live, 360, 8, missing)).status, 'failed');
+    const override = { ...fail, passWithOverride: true, override: { waives: ['pixel'] } };
+    assert.equal((await ingest(live, 360, 9, override)).status, 'deployed');
+    assert.equal((await ingest(live, 360, 3, fail)).gate.pass, true, 'ignore obsolete runs');
+  });
+
 await check('stale EDS reopens a pass until the affected width gets a fresh verdict', async () => {
   const { proj, out } = fixture();
   const path = join(out, 'coverage/pages.json');
