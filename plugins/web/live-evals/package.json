@@ -8,7 +8,7 @@
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.10.0",
-    "promptfoo": "0.127.0",
+    "promptfoo": "0.128.0",
     "yaml": "2.9.1"
   }
 }
