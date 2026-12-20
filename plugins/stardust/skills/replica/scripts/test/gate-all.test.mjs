@@ -751,6 +751,38 @@ check('selectPages — a delivered row with no deployed URL takes --eds-host + p
   const built = selectPages({ state: {}, coverage: { pages: [covRow('search', 'verified', { source: { migratedHtml: 'dynamics:search', metaJson: null } })] } });
   assert.deepEqual([built.pages, built.skipped.map((x) => [x.slug, x.noSourcePage, /built outside the migrated tree \(dynamics:search\) — no source page/.test(x.why)])], [[], [['search', true, true]]], 'a page added with update-coverage --new has no source page: named, not gated');
 });
+check('a manual row at the same path keeps the state page in the gate', () => {
+  const url = 'https://src.example/About.html';
+  const liveUrl = 'https://build.example/about';
+  const state = { pages: [stRow('about', { url, status: 'deployed', liveUrl })] };
+  const source = { migratedHtml: 'dynamics:about' };
+  const manual = covRow('about', 'verified', { source });
+  const coverage = [manual];
+  const result = selectPages({ state, coverage });
+  assert.deepEqual(result.pages.map((p) => [p.slug, p.url, p.liveUrl]), [['about', url, liveUrl]]);
+  assert.deepEqual(result.skipped, []);
+  assert.equal(inputsPage('about', { state, coverage }).url, url);
+
+  const moved = covRow('other', 'verified', { source: { migratedHtml: null, sourceUrl: url } });
+  for (const rows of [[manual, moved], [moved, manual]]) {
+    const gate = selectPages({ state, coverage: rows });
+    assert.deepEqual(gate.pages.map((p) => p.slug), ['other']);
+    assert.deepEqual(gate.skipped.map((p) => p.slug), ['about']);
+  }
+});
+check('a named manual page needs a matching state path before deployment', () => {
+  const source = { migratedHtml: 'dynamics:about' };
+  const coverage = [covRow('about', 'pending', { source })];
+  const page = stRow('about', { url: 'https://src.example/About.html' });
+  const opts = { state: { pages: [page] }, coverage, only: ['about'], edsHost: 'build.example' };
+  const { pages } = selectPages(opts);
+  assert.deepEqual(pages.map((p) => [p.url, p.liveUrl]), [
+    [page.url, 'https://build.example/about'],
+  ]);
+  page.url = 'https://src.example/Other.html';
+  assert.deepEqual(selectPages(opts).pages, []);
+  assert.equal(inputsPage('about', opts).url, undefined);
+});
 check('a deployed state page uses the coverage slug for its own source, not a manual slug', () => {
   const url = 'https://source.example/More';
   const liveUrl = 'https://build.example/more';

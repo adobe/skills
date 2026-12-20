@@ -196,8 +196,8 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
 const {
-  SIZING_FILE, SizingError, coveragePath, isFolderIndexFile, listingKey, readSizing, servedPath,
-  siblingPath,
+  SIZING_FILE, SizingError, coveragePath, isFolderIndexFile, listingKey, readSizing, rosterPath,
+  servedPath, siblingPath,
 } = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
@@ -567,12 +567,19 @@ const rowPath = (row) => (typeof row?.path === 'string' && row.path.startsWith('
 // Inventory can give a roster page a new slug when a manual page owns the old one.
 const isManual = (row) => /^[a-z][a-z0-9-]*:[^/]+$/.test(row?.source?.migratedHtml ?? '');
 
+function matchesManualPath(row, page) {
+  const path = rowPath(row);
+  if (!path || !page?.url) return false;
+  const route = page.deployedPath || page.liveUrl || migratedPathOf(page.migratedPath) || page.url;
+  return listingKey(coveragePath(rosterPath(route))) === listingKey(path);
+}
+
 function publishedRoster(pages, coverage) {
   const bySlug = new Map(pages.map((p) => [p.slug, p]));
   const byUrl = new Map(pages.map((p) => [p.url, p]));
   for (const row of coverage) {
-    if (isManual(row)) bySlug.delete(row.slug);
     const { source, slug } = row;
+    if (isManual(row) && !matchesManualPath(row, bySlug.get(slug))) bySlug.delete(slug);
     if (source?.migratedHtml !== null || !source.sourceUrl) continue;
     const page = byUrl.get(source.sourceUrl);
     if (!page || page.slug === slug) continue;
@@ -665,8 +672,11 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     for (const slug of only) {
       if (named.has(slug) || skipped.some((x) => x.slug === slug)) continue;
       const cov = allCov.get(slug);
-      if (isManual(cov)) { skipped.push(missingSource(cov)); continue; }
-      const st = bySlug.get(slug); if (!st || !st.url) continue;
+      const st = bySlug.get(slug);
+      if (!st?.url) {
+        if (isManual(cov)) skipped.push(missingSource(cov));
+        continue;
+      }
       const path = rowPath(cov) || migratedPathOf(st.migratedPath);
       if (!path) { skipped.push({ slug, why: 'named with --only, but no path: no rollout ledger row and no migratedPath in state.json' }); continue; }
       named.add(slug);
