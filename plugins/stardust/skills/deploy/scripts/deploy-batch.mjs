@@ -41,6 +41,8 @@
  *   them — succeeded pages are skipped); 2 usage error or fatal; 3 token halt
  *   (expired JWT before any request, or a 401 that persisted through its
  *   retries — refresh the token and re-run the same command); 4 rate-limit halt.
+ *   A batch halted by both a 401 and a 429 exits 3: both HALT lines are printed, the
+ *   token one last.
  *
  * 429 policy for the delivered check (#163): it goes through the paced fetch for the delivery hosts
  *   (skills/stardust/scripts/lib/eds-fetch.mjs: 100 requests per second per host, STARDUST_EDS_RPS sets it; a 429
@@ -420,7 +422,9 @@ async function main() {
   if (resumed) await persist();
   console.error(`[deploy-batch] ${pages.length} pages, ${skipped} already live, ${resumed ? `${resumed} checked after a 429 halt, ` : ''}${todo.length} to drive (concurrency ${args.concurrency}, publish=${args.publish})`);
   let done = 0;
-  let halted = null; // { path, step, attempts } — the first page whose 401 persisted through its retries
+  // the first page of each kind of halt: a 401 that persisted through its retries (token), a 429 that did (rate)
+  const halted = { token: null, rate: null };
+  const isHalted = () => Boolean(halted.token || halted.rate);
   const results = [];
   await pool(todo, args.concurrency, async (p) => {
     if (args.force) forcedRow(p.webPath);
@@ -430,32 +434,35 @@ async function main() {
     if (halt) {
       const why = halt.status === 429 ? `${halt.step} 429: the delivery host is rate-limiting` : `${halt.step} 401 after ${halt.attempts} attempt${halt.attempts === 1 ? '' : 's'}`;
       console.error(`[${done}/${todo.length}] HALT ${p.webPath} (${why} — status kept ${rec.status}, not failed)`);
-      if (!halted) { halted = { path: p.webPath, ...halt }; await persist(); }
+      const kind = halt.status === 429 ? 'rate' : 'token';
+      if (!halted[kind]) { const first = !isHalted(); halted[kind] = { path: p.webPath, ...halt }; if (first) await persist(); }
       return;
     }
     const ok = rec.status === 'live' || rec.status === 'previewed';
     console.error(`[${done}/${todo.length}] ${ok ? 'OK  ' : 'FAIL'} ${p.webPath} (${rec.status})`);
     if (done % 5 === 0) await persist();
-  }, () => halted !== null);
+  }, isHalted);
   await persist();
 
-  if (halted) {
-    // The token halt: pages that finished are in the ledger (ok or failed on their own account), the
+  if (isHalted()) {
+    // A halt: pages that finished are in the ledger (ok or failed on their own account), the
     // halted page(s) and the pages never started keep their status — the same command resumes them.
+    // Both kinds in one batch: the token halt decides (exit 3, refresh first), and the 429 line is printed before
+    // it, so the one re-run after the refresh finds the host answering again or halts on its 429 then.
     const isOk = (r) => r.rec.status === 'live' || r.rec.status === 'previewed';
     const okCount = results.filter((r) => !r.halt && isOk(r)).length;
     const failedRows = results.filter((r) => !r.halt && !isOk(r));
     const left = todo.length - okCount - failedRows.length;
-    console.error(`[deploy-batch] halted on a ${halted.status === 429 ? '429' : '401'}. ${okCount} ok, ${failedRows.length} failed, ${left} left for the re-run (the halted page and the pages not started keep their status; the ledger resumes them).`);
+    const kinds = [halted.token && '401', halted.rate && '429'].filter(Boolean).join(' and a ');
+    console.error(`[deploy-batch] halted on a ${kinds}. ${okCount} ok, ${failedRows.length} failed, ${left} left for the re-run (the halted page and the pages not started keep their status; the ledger resumes them).`);
     if (failedRows.length) {
-      console.error(`FAILS (not the ${halted.status === 429 ? '429' : 'token'} — the same re-run re-drives them):`);
+      console.error(`FAILS (not the ${halted.token ? 'token' : '429'} — the same re-run re-drives them):`);
       for (const r of failedRows) console.error(`  ${r.path}  ${r.rec.status}  ${r.rec.lastError || ''}`);
     }
-    if (halted.status === 429) {
-      console.error(`HALT ${halted.path} 429 — ${RATE_HINT}: ${rerunPlain()}`);
-      process.exit(RATE_EXIT);
-    }
-    console.error(`HALT ${halted.path} 401 after ${halted.attempts} attempt${halted.attempts === 1 ? '' : 's'} — ${refreshHint(args)} and re-run: ${rerunCommand(args)}`);
+    if (halted.rate) console.error(`HALT ${halted.rate.path} 429 — ${RATE_HINT}: ${rerunPlain()}`);
+    if (!halted.token) process.exit(RATE_EXIT);
+    const t = halted.token;
+    console.error(`HALT ${t.path} 401 after ${t.attempts} attempt${t.attempts === 1 ? '' : 's'} — ${refreshHint(args)} and re-run: ${rerunCommand(args)}`);
     process.exit(TOKEN_EXIT);
   }
 

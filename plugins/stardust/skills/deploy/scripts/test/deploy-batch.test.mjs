@@ -82,6 +82,7 @@ const server = createServer((req, res) => {
       const n = bump('put', p);
       if (/put-sever$/.test(p)) { req.socket.destroy(); return undefined; } // the connection drops: no HTTP status at all
       if (/-dead$/.test(p) && !fresh) return reply(401, ''); // the token is dead until refreshed
+      if (/-dead-slow$/.test(p) && !fresh) { setTimeout(() => reply(401, ''), 400); return undefined; } // dead, and slow to say so
       if (/burst$/.test(p) && n <= 2) return reply(401, ''); // a valid token answered 401 under a burst, then accepted
       if (/flaky$/.test(p)) return reply(503, 'unavailable');
       if (/recover$/.test(p) && n <= 2) return reply(503, 'unavailable');
@@ -771,6 +772,37 @@ await check('a forced batch that halts before a page leaves that page\'s row as 
   assert.equal((await run(['--content', 'site-z', '--concurrency', '1', '--force'])).code, 4);
   throttledPaths.delete('/z1-held');
   assert.deepEqual(ledgerOf('site-z')['/z2'], before);
+});
+await check('a 429 and a 401 in the same batch: the token halt wins (exit 3, the refresh hint), and the 429 line is printed too (#1016 review)', async () => {
+  // /a-held lands, then its check gets 429s; /b-dead-slow is in flight and its PUT gets 401s, after /a-held halted
+  site('site-ab', ['a-held', 'b-dead-slow']);
+  throttledPaths.add('/a-held');
+  const r = await run(['--content', 'site-ab', '--concurrency', '2', '--retries', '1']);
+  throttledPaths.delete('/a-held');
+  assert.equal(r.code, 3, r.out + r.err);
+  const halts = haltLines(r.err);
+  assert.equal(halts.length, 2, r.err);
+  assert.match(halts[0], /^HALT \/a-held 429 — /, 'the 429 line, first');
+  assert.match(halts[1], /^HALT \/b-dead-slow 401 after 2 attempts — refresh DA_TOKEN and re-run: /, 'the token line, last: it decides the exit');
+  assert.match(r.err, /halted on a 401 and a 429\./);
+  const l = ledgerOf('site-ab');
+  assert.ok(l['/a-held'].verifyPending, 'the 429 page still gets its check on the re-run');
+  assert.equal(l['/b-dead-slow'].status, 'pending');
+  const from = requests.length;
+  const r2 = await run(['--content', 'site-ab', '--concurrency', '2'], { token: FRESH_TOKEN });
+  assert.equal(r2.code, 0, r2.out + r2.err);
+  assert.deepEqual(touching(since(from), '/a-held').map((q) => q.method), ['GET'], 'the re-run only checks the 429 page');
+  assert.equal(touching(since(from), '/b-dead-slow').filter((q) => q.method === 'PUT').length, 1);
+});
+await check('a 401 first, then a 429 from a page already in flight: still exit 3, both HALT lines, the token one last (#1016 review)', async () => {
+  // /a-dead gets 401s at once; /b-held-slow is in flight (slow PUT), lands, then its check gets 429s
+  site('site-ba', ['a-dead', 'b-held-slow']);
+  throttledPaths.add('/b-held-slow');
+  const r = await run(['--content', 'site-ba', '--concurrency', '2', '--retries', '1']);
+  throttledPaths.delete('/b-held-slow');
+  assert.equal(r.code, 3, r.out + r.err);
+  const halts = haltLines(r.err);
+  assert.deepEqual(halts.map((h) => h.split(' ').slice(0, 3).join(' ')), ['HALT /b-held-slow 429', 'HALT /a-dead 401']);
 });
 await check('the already-live check on a re-run that gets a persisting 429 halts with exit 4 before any PUT', async () => {
   site('site-v', ['v1', 'v2']);
