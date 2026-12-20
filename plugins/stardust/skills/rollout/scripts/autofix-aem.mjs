@@ -139,7 +139,7 @@ for (const f of candidates) {
   let file = null; let html = null;
   if (isPage) {
     if (!page) { results.push({ f, outcome: 'no-page' }); continue; }
-    file = resolveLocalFile(contentRoot, page.path);
+    file = resolveLocalFile(contentRoot, page.path, page.source?.migratedHtml);
     if (!file) { f.autofix = { ...f.autofix, status: 'failed', appliedBy: 'autofix-aem', at: now, detail: `content page not found under ${contentRoot}` }; results.push({ f, outcome: 'no-file' }); continue; }
     html = fileCache.has(file) ? fileCache.get(file) : readFileSync(file, 'utf8');
   }

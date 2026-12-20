@@ -42,6 +42,16 @@ check('every lib file opens with a header that names what it owns and has no Nod
 });
 
 // ---- paths.mjs -----------------------------------------------------------------------------------------------------
+check('content filenames use the original spelling only for the same coverage path', () => {
+  const source = 'stardust/migrated/News/Story.html';
+  const files = ['news/story.html', 'news/story/index.html'];
+  assert.deepEqual(paths.contentCandidates('/news/story', source), [
+    ...files, 'News/Story.html', 'News/Story/index.html',
+  ]);
+  assert.deepEqual(paths.contentCandidates('/news/story/', 'migrated/Other/Story.html'), files);
+  assert.deepEqual(paths.contentCandidates('/news/story', 'dynamics:Story'), files);
+  assert.deepEqual(paths.contentCandidates('/', source), ['index.html']);
+});
 check('paths: canonical rules unchanged from deploy eds-path.mjs', () => {
   assert.equal(paths.pathKey('/A/index.html?x#f'), '/a'); assert.equal(paths.pathKey('/a/b/'), '/a/b'); assert.equal(paths.pathKey('/widgets/search/site-search.htm'), '/widgets/search/site-search'); assert.equal(paths.pathKey(''), '/');
   assert.equal(paths.deliveredUrl('/a/index.html'), '/a/'); assert.equal(paths.deliveredUrl('/A B/c.html'), '/a-b/c'); assert.equal(paths.deliveredUrl('https://HOST.example/a/b.html?q'), '/https/host-example/a/b');

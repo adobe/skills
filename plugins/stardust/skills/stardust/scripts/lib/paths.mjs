@@ -81,6 +81,20 @@ export function treePath(relHtml) {
   return `/${noExt}`;
 }
 
+/** Look for the delivered HTML first. A local copy can keep the original spelling. */
+export function contentCandidates(path, migratedHtml) {
+  const key = path.replace(/^\/+|\/+$/g, '');
+  if (!key) return ['index.html'];
+  const files = [`${key}.html`, `${key}/index.html`];
+  if (typeof migratedHtml !== 'string' || !migratedHtml.endsWith('.html')) return files;
+  const source = treePath(migratedHtml.replaceAll('\\', '/'));
+  const original = source.split('/').slice(-key.split('/').length).join('/');
+  if (original !== key && coveragePath(original) === key) {
+    files.push(`${original}.html`, `${original}/index.html`);
+  }
+  return files;
+}
+
 /** A roster URL gives the original spelling for the default slug. */
 export function rosterPath(url) {
   let p;

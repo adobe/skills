@@ -196,8 +196,8 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
 const {
-  SIZING_FILE, SizingError, coveragePath, isFolderIndexFile, listingKey, readSizing, rosterPath,
-  servedPath, siblingPath,
+  SIZING_FILE, SizingError, contentCandidates, coveragePath, isFolderIndexFile, listingKey,
+  readSizing, rosterPath, servedPath, siblingPath,
 } = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
@@ -1044,9 +1044,12 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     let path;
     try { path = p.deployedPath || rowPath(row) || new URL(p.liveUrl).pathname; }
     catch { path = null; }
-    const rel = path == null ? null : (path.replace(/^\/+|\/+$/g, '').replace(/\.html$/, '') || 'index');
-    const delivered = rel == null ? null : [`${rel}.html`, `${rel}/index.html`].map((c) => join(contentDir, c)).find(isFile) || null;
-    const migrated = [row.source && row.source.migratedHtml, p.migratedPath].find((f) => typeof f === 'string' && f.includes('/') && isFile(f)) || null;
+    const sources = [row.source?.migratedHtml, p.migratedPath]
+      .filter((f) => typeof f === 'string' && /[/\\]/.test(f));
+    const migrated = sources.find(isFile);
+    const key = path?.replace(/\/$/, '').replace(/\.html$/, '');
+    const delivered = key == null ? null : contentCandidates(key, migrated || sources[0])
+      .map((file) => join(contentDir, file)).find(isFile);
     const files = [delivered, migrated].filter(Boolean);
     if (!files.length) unresolved.push(`page content cannot be resolved: no content file for ${path || p.slug} under ${contentDir}/ and no migrated HTML`);
     if (!isDir('blocks')) unresolved.push('blocks cannot be resolved: no blocks/ directory in the project');

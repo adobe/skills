@@ -2188,6 +2188,32 @@ check('without --skip-existing nothing is reused: every page is captured, probed
     assert.deepEqual([calls()[0].length, shots().filter((u) => u.includes('eds.example')).length, calls()[2].length], [6, 3, 3], '--recapture-eds reuses no pass: every build shot, probed and compared again');
   } finally { done(); }
 });
+check('edits to mixed-case content invalidate the gate even with a migrated copy', () => {
+  const { root, put, done } = sandbox([]);
+  try {
+    const migratedHtml = 'stardust/migrated/News/Story.html';
+    const content = 'content/News/Story.html';
+    const page = { slug: 'Story', deployedPath: '/news/story' };
+    const coverage = [{ slug: page.slug, path: page.deployedPath, source: { migratedHtml } }];
+    put(migratedHtml, '<main>Original</main>');
+    put(content, '<main><div class="cards">First</div></main>');
+    const before = localInputs({ root, coverage })(page);
+    assert.deepEqual(before.unresolved, []);
+    assert.deepEqual(Object.keys(before.blocks), ['cards']);
+    put(content, '<main>Edited</main>');
+    const after = localInputs({ root, coverage })(page);
+    assert.notEqual(before.content, after.content);
+    const stateOnly = localInputs({ root })({ ...page, migratedPath: migratedHtml });
+    assert.equal(stateOnly.content, after.content);
+    rmSync(join(root, migratedHtml));
+    const exported = localInputs({ root })({
+      ...page, migratedPath: migratedHtml.replaceAll('/', '\\'),
+    });
+    assert.deepEqual(exported.unresolved, []);
+    assert.notEqual(exported.content, stateOnly.content);
+  } finally { done(); }
+});
+
 // ---- reuse: the page's local build inputs are in the key — a build that changed in the working tree is gated again ----
 check('local inputs: editing the page\'s content file, a file of a block it uses, a shared style or the header fragment gates the page again and names the group (page content, block <name>, shared code); a file of a block it does NOT use leaves it reused; so does its migrated HTML once the ledger names it', () => {
   const { root, gateAll, spawned, rows, done } = sandbox(['a', 'b'], { probes: true, units: true });

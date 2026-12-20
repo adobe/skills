@@ -16,7 +16,7 @@ const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
 export const {
   coveragePath, pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey,
-  servedPath, isFolderIndexFile, deliveredUrl, renderingChanges,
+  servedPath, isFolderIndexFile, deliveredUrl, renderingChanges, contentCandidates,
 } = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
 
@@ -182,23 +182,11 @@ export function publicUrl(page) {
   return servedPath(path, { folderIndex: isFolderIndexFile(page.source?.migratedHtml) });
 }
 
-function localCandidates(path, migratedHtml) {
-  if (path === '/') return ['index.html'];
-  const key = path.slice(1);
-  const leaf = `${key}.html`;
-  const index = `${key}/index.html`;
-  const candidates = [leaf, index, key];
-  if (typeof migratedHtml !== 'string') return candidates;
-  // A copied tree can have a different root. Take only the matching filename and directories.
-  const target = isFolderIndexFile(migratedHtml) ? index : leaf;
-  const original = migratedHtml.split(/[/\\]/).slice(-target.split('/').length).join('/');
-  if (original !== target && coveragePath(original) === target) candidates.unshift(original);
-  return candidates;
-}
-
-/** Find the delivered page or its original mixed-case file under root. */
+/** Find a page under the requested root. Local exports can omit the file extension. */
 export function resolveLocalFile(root, path, migratedHtml) {
-  for (const candidate of localCandidates(path, migratedHtml)) {
+  const candidates = contentCandidates(path, migratedHtml);
+  if (path !== '/') candidates.push(path.slice(1));
+  for (const candidate of candidates) {
     const file = join(root, candidate);
     if (existsSync(file) && statSync(file).isFile()) return file;
   }

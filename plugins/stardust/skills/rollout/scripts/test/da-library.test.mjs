@@ -102,6 +102,29 @@ check("mergeLibraryConfig: a single-sheet config keeps its sheet under its name"
   assert.equal(m.permissions[":type"], undefined);
 });
 
+check("a mixed-case content file supplies both the block and the template", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "da-library-case-"));
+  try {
+    const out = join(cwd, "stardust/rollout");
+    mkdirSync(join(out, "coverage"), { recursive: true });
+    mkdirSync(join(cwd, "content/News"), { recursive: true });
+    writeFileSync(join(cwd, "content/News/Story.html"), about);
+    const source = { migratedHtml: "stardust/migrated/News/Story.html" };
+    const pages = [
+      { slug: "Story", path: "/news/story", source, delivery: { status: "verified" } },
+    ];
+    const templates = [{ id: "detail", representativeSlug: "Story" }];
+    writeFileSync(join(out, "coverage/pages.json"), JSON.stringify({ pages }));
+    writeFileSync(join(out, "coverage/templates.json"), JSON.stringify({ templates }));
+    const args = [join(HERE, "..", "da-library.mjs"), "--dry-run", "--org", "o", "--site", "s"];
+    const r = spawnSync(process.execPath, args, { cwd, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const library = join(out, "library");
+    assert.ok(readFileSync(join(library, "blocks/cards.html"), "utf8").includes("/news/story"));
+    assert.match(readFileSync(join(library, "templates/detail.html"), "utf8"), /Second dark/);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
 // CLI: --dry-run from coverage, no network
 const dir = mkdtempSync(join(tmpdir(), "da-library-"));
 try {

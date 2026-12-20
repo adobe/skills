@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -102,9 +102,18 @@ test('a local export keeps the original file spelling under its own root', (t) =
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, html);
   const source = join(cwd, page.source.migratedHtml);
-  assert.equal(resolveLocalFile(root, '/news/story', source), file);
+  const actual = (path, hint) => {
+    const local = resolveLocalFile(root, path, hint);
+    return local && realpathSync.native(local);
+  };
+  assert.equal(actual('/news/story', source), realpathSync.native(file));
   assert.equal(resolveLocalFile(root, '/missing', source), null);
   const index = join(root, 'News', 'index.html');
   writeFileSync(index, html);
-  assert.equal(resolveLocalFile(root, '/news', 'migrated/News/index.html'), index);
+  assert.equal(actual('/news', 'migrated/News/index.html'), realpathSync.native(index));
+  assert.equal(actual('/news/', 'migrated/News/index.html'), realpathSync.native(index));
+  const delivered = join(root, 'news', 'story.html');
+  mkdirSync(dirname(delivered), { recursive: true });
+  writeFileSync(delivered, '<h1>Delivered</h1>');
+  assert.equal(actual('/news/story', source), realpathSync.native(delivered));
 });

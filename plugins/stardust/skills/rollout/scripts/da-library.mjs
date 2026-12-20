@@ -53,8 +53,8 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync, mkdirSyn
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  daTokenSource, isFolderIndexFile, jwtExpiry, libraryMarkerPath, readCoverage, readDaToken,
-  readJSON, servedPath, treePath,
+  contentCandidates, daTokenSource, isFolderIndexFile, jwtExpiry, libraryMarkerPath,
+  readCoverage, readDaToken, readJSON, servedPath, treePath,
 } from './lib.mjs';
 
 // ---- pure part ------------------------------------------------------------------------------------------------
@@ -203,10 +203,12 @@ export function mergeLibraryConfig(existing, rows) {
   return multi;
 }
 
-/** Content file of a delivered path under the content dir (`/` → index.html). Pure path logic, checks existence. */
-export function contentFile(root, p) {
-  const rel = p === '/' || p === '' ? 'index' : p.replace(/^\/|\/$/g, '');
-  for (const c of [`${rel}.html`, `${rel}/index.html`]) { const f = join(root, c); if (existsSync(f) && statSync(f).isFile()) return f; }
+/** Find the HTML file for a delivered path under the content directory. */
+export function contentFile(root, path, migratedHtml) {
+  for (const candidate of contentCandidates(path, migratedHtml)) {
+    const file = join(root, candidate);
+    if (existsSync(file) && statSync(file).isFile()) return file;
+  }
   return null;
 }
 
@@ -254,7 +256,11 @@ function sources(a) {
     for (const x of all) if (!x.page) console.error(`da-library: template ${templateName(x.t)}: representative ${x.t.representativeSlug || '(none)'} not delivered yet — skipped; re-run after it is`);
     const reps = all.filter((x) => x.page);
     const order = [...reps.map((x) => x.page), ...delivered.filter((p) => !reps.some((x) => x.page === p))];
-    for (const p of order) { const f = contentFile(a.content, p.path); if (f) pages.push({ path: p.path, file: f }); else missing.push(p.path); }
+    for (const p of order) {
+      const file = contentFile(a.content, p.path, p.source?.migratedHtml);
+      if (file) pages.push({ path: p.path, file });
+      else missing.push(p.path);
+    }
     for (const { t, page } of reps) templates.push({ name: templateName(t), path: page.path });
   } else if (existsSync(a.content)) {
     const files = walk(a.content).sort().map((f) => ({ f, rel: relative(a.content, f).replace(/\\/g, '/').replace(/\.html$/, '') }));
@@ -364,7 +370,7 @@ async function main() {
   for (const b of blocks) docs.push({ path: `library/blocks/${docName(b.name)}`, html: blockDoc(b) });
   const tplRows = [];
   for (const t of templates) {
-    const f = contentFile(a.content, t.path);
+    const f = pages.find((p) => p.path === t.path)?.file || contentFile(a.content, t.path);
     if (!f) { console.error(`da-library: template ${t.name}: no content file for ${t.path} — skipped`); continue; }
     docs.push({ path: `library/templates/${docName(t.name)}`, html: templateDoc(readFileSync(f, 'utf8')) });
     tplRows.push({ key: t.name, value: `${base}/templates/${docName(t.name)}` });
