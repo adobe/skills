@@ -16,7 +16,7 @@ const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
 export const {
   coveragePath, pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey,
-  servedPath, isFolderIndexFile, deliveredUrl,
+  servedPath, isFolderIndexFile, deliveredUrl, renderingChanges,
 } = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
 

@@ -51,8 +51,8 @@ import { createHash } from 'node:crypto';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  coveragePath, pageWidgets, pathSlug, readCoverage, readJSON, rosterPath, scopeOf, scopeLine,
-  sidecarName, treePath,
+  coveragePath, pageWidgets, pathSlug, readCoverage, readJSON, renderingChanges, rosterPath,
+  scopeOf, scopeLine, sidecarName, treePath,
 } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -114,18 +114,46 @@ const configPath = join(OUT, 'rollout.json');
 
 const priorPages = readCoverage(pagesPath)?.pages || [];
 const priorBySlug = new Map(priorPages.map((p) => [p.slug, p]));
-const priorRoster = new Map(priorPages
-  .filter((p) => p.source?.migratedHtml === null && p.source.sourceUrl)
-  .map((p) => [p.source.sourceUrl, p]));
+const rosterOwners = new Map();
 const isOriginMarker = (s) => typeof s === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(s);
 const barePath = (path) => path.replace(/\/+$/, '') || '/';
 
-function rosterHistory(slug, sourcePath, url) {
-  const prior = priorRoster.get(url) || priorBySlug.get(slug);
-  if (!prior?.path || isOriginMarker(prior.source?.migratedHtml)) return null;
+function recordOwner(owners, page, kind) {
+  const key = page.path && barePath(page.path);
+  if (!key) return key;
+  const owner = owners.get(key);
+  if (owner && owner.slug !== page.slug) {
+    const fix = kind === 'manual' ? 'Give each page a distinct path with update-coverage.mjs --new.'
+      : 'Resolve the conflicting roster paths in saved coverage.';
+    console.error(`rollout inventory: ${kind} pages "${owner.slug}" and "${page.slug}" `
+      + `both own ${key}. ${fix} No files changed.`);
+    process.exit(1);
+  }
+  owners.set(key, page);
+  return key;
+}
+
+for (const page of priorPages) {
+  if (page.source?.migratedHtml === null) recordOwner(rosterOwners, page, 'roster');
+}
+
+function rosterHistory(slug, key, url) {
+  const prior = rosterOwners.get(key) || priorBySlug.get(slug);
+  if (!prior?.path || barePath(prior.path) !== key) return null;
+  if (isOriginMarker(prior.source?.migratedHtml)) return null;
   const sourceUrl = prior.source?.sourceUrl;
-  if (url && sourceUrl && url !== sourceUrl) return null;
-  return barePath(prior.path) === barePath(coveragePath(sourcePath)) ? prior : null;
+  if (!url || !sourceUrl) return prior.slug === slug ? prior : null;
+  if (url === sourceUrl) return prior;
+  return renderingChanges(sourceUrl, url).length ? null : prior;
+}
+
+function fileHistory(slug, key, url) {
+  const prior = priorBySlug.get(slug);
+  const file = prior?.source?.migratedHtml;
+  if (isOriginMarker(file)) {
+    if (prior.path && barePath(prior.path) === key) return prior;
+  } else if (file) return prior;
+  return rosterHistory(slug, key, url);
 }
 
 // --- Inventory the migrated tree -----------------------------------------------
@@ -146,9 +174,7 @@ for (const relHtml of htmlFiles) {
   const slug = meta.slug || (sourcePath === '/' ? 'home' : sourcePath.slice(1));
 
   const sourceUrl = meta.source?.url || meta.sourceUrl || stateUrls.get(slug) || null;
-  const sameSlug = priorBySlug.get(slug);
-  const prior = sameSlug && sameSlug.source?.migratedHtml !== null
-    ? sameSlug : rosterHistory(slug, sourcePath, sourceUrl);
+  const prior = fileHistory(slug, coveragePath(sourcePath), sourceUrl);
   let delivery;
   if (prior && prior.delivery) {
     const changed = prior.source && prior.source.sourceHash !== sourceHash;
@@ -191,14 +217,7 @@ const kept = [];
 const manualOwners = new Map();
 for (const prior of priorPages) {
   if (!isOriginMarker(prior.source?.migratedHtml)) continue;
-  const key = prior.path && barePath(prior.path);
-  const owner = manualOwners.get(key);
-  if (owner && owner !== prior.slug) {
-    console.error(`rollout inventory: manual pages "${owner}" and "${prior.slug}" both own ${key}. `
-      + 'Give each page a distinct path with update-coverage.mjs --new. No files changed.');
-    process.exit(1);
-  }
-  if (key) manualOwners.set(key, prior.slug);
+  const key = recordOwner(manualOwners, prior, 'manual');
   if (usedSlugs.has(prior.slug) || coveredPaths.has(key)) continue;
   kept.push(prior);
   usedSlugs.add(prior.slug);
@@ -211,14 +230,17 @@ if (STATE) {
   const archetypeBySlug = new Map(pages.map((p) => [p.slug, p]));
   const handoff = stateDoc.flow === 'reskin'
     ? readJSON('stardust/reskin/ledger.json')?.handoff || {} : {};
-  // Give a returning source its path before a new spelling can claim it.
-  const roster = (stateDoc.pages || []).filter((p) => p?.url);
-  const rank = (p) => priorRoster.has(p.url) ? 0 : 1;
-  for (const sp of roster.sort((a, b) => rank(a) - rank(b))) {
+  // Prefer the saved URL, then an equivalent URL, then a new source for the same path.
+  const roster = (stateDoc.pages || []).filter((p) => p?.url).map((sp) => {
     const sourcePath = rosterPath(sp.url);
     const path = coveragePath(sourcePath);
-    // Match the file key without the final slash, but keep the slash for the public URL.
     const key = barePath(path);
+    const prior = rosterHistory(sp.slug, key, sp.url);
+    const rank = !prior ? 2 : prior.source?.sourceUrl === sp.url ? 0 : 1;
+    return { sp, sourcePath, path, key, prior, rank };
+  });
+  roster.sort((a, b) => a.rank - b.rank);
+  for (const { sp, sourcePath, path, key, prior } of roster) {
     if (coveredPaths.has(key)) continue;
     // A roster sibling names the archetype it clones via `representative` (preferred)
     // or its `type`; that archetype supplies the template grouping + block set.
@@ -228,7 +250,6 @@ if (STATE) {
       || archetypeBySlug.get(sp.type)
       || null;
     // After a page leaves the roster, saved gate results still name its slug.
-    const prior = rosterHistory(sp.slug, sourcePath, sp.url);
     const free = (slug) => slug && !usedSlugs.has(slug)
       && (!priorBySlug.has(slug) || slug === prior?.slug);
     let slug = [prior?.slug, sp.slug].find(free) || pathSlug(sourcePath);

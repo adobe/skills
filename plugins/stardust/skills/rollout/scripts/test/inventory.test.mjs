@@ -372,11 +372,40 @@ check('a new crawl slug and a case variant cannot displace the original source',
   }
 });
 
-check('a matching path and slug do not prove that the source URL stayed the same', () => {
-  const rows = resumeRoster([{ ...existing, url: 'https://other.example/second' }]);
-  const added = rows.find((p) => p.path === '/second');
-  assert.equal(added.delivery.status, 'content-pending');
-  assert.equal(added.delivery.gate, undefined);
+check('a roster refresh keeps the gate slug and delivery when tracking changes', () => {
+  const source = { migratedHtml: null, sourceUrl: existing.url + '?utm_source=mail' };
+  const renamed = { slug: 'renamed', url: 'http://www.example.com/second/#top' };
+  const other = { slug: 'variant', url: 'https://example.com/Second' };
+  for (const pages of [[existing], [renamed], [other, renamed], [renamed, other]]) {
+    const rows = resumeRoster(pages, source);
+    const current = pages.includes(renamed) ? renamed : existing;
+    const saved = rows.filter((p) => p.source.migratedHtml === null);
+    assert.deepEqual(saved.map((p) => [p.slug, p.source.sourceUrl, p.delivery]), [
+      ['first', current.url, verifiedDelivery],
+    ]);
+    const gate = selectPages({ state: { pages }, coverage: rows });
+    assert.deepEqual(gate.pages.map((p) => [p.slug, p.url]), [['first', current.url]]);
+  }
+});
+
+check('an exact source match wins over a tracking variant in either order', () => {
+  const variant = { slug: 'variant', url: existing.url + '?utm_source=mail' };
+  for (const pages of [[variant, existing], [existing, variant]]) {
+    const rows = resumeRoster(pages);
+    const saved = rows.find((p) => p.slug === 'first');
+    assert.equal(saved.source.sourceUrl, existing.url);
+    assert.deepEqual(saved.delivery, verifiedDelivery);
+  }
+});
+
+check('a different host, path or rendering never inherits a matching slug and path', () => {
+  for (const url of ['https://other.example/second', 'https://example.com/Second',
+    existing.url + '?page-mode=static']) {
+    const rows = resumeRoster([{ ...existing, url }]);
+    const added = rows.find((p) => p.path === '/second');
+    assert.equal(added.delivery.status, 'content-pending');
+    assert.equal(added.delivery.gate, undefined);
+  }
 });
 
 check('a page that returns to the roster keeps its delivery after migration', () => {
@@ -416,27 +445,86 @@ check('a migrated page can claim a roster slug but not the delivery for another 
   }
 });
 
+check('migration takes the matching roster history, not the manual slug owner', () => {
+  const state = join(root, 'promotion.json');
+  const pages = [{ slug: 'keep', url: 'https://example.com/Extra.html' }];
+  writeFileSync(state, JSON.stringify({ pages }));
+  const help = manual('keep', '/help');
+  help.delivery.deployedUrl = 'https://build.example/help';
+  const file = join(out, 'coverage/pages.json');
+  writeFileSync(file, JSON.stringify({ pages: [help] }));
+  const initial = run('--state', state);
+  assert.equal(initial.status, 0, initial.stderr);
+  const pending = readFileSync(file, 'utf8');
+  const liveUrl = 'https://build.example/extra';
+  update('Extra', '--status', 'verified', '--url', liveUrl);
+  const table = join(root, 'extra-gate.json');
+  writeFileSync(table, JSON.stringify({ rows: [{ slug: 'Extra', pass: true, pct: 1 }] }));
+  update('--gate', table);
+  const verified = readFileSync(file, 'utf8');
+
+  page('Extra.html', { slug: 'keep', sourceUrl: pages[0].url });
+  try {
+    for (const [before, status] of [[pending, 'pending'], [verified, 'stale']]) {
+      writeFileSync(file, before);
+      const rerun = run('--state', state);
+      assert.equal(rerun.status, 0, rerun.stderr);
+      const row = json('coverage/pages.json').pages.find((p) => p.slug === 'keep');
+      const old = JSON.parse(before).pages.find((p) => p.slug === 'Extra');
+      assert.equal(row.path, '/extra');
+      assert.deepEqual(row.delivery, { ...old.delivery, status });
+      update('keep', '--status', 'deployed');
+      const coverage = json('coverage/pages.json');
+      const opts = { state: { pages }, coverage, only: ['keep'], edsHost: 'build.example' };
+      const gate = selectPages(opts);
+      assert.deepEqual(gate.pages.map((p) => [p.url, p.liveUrl]), [[pages[0].url, liveUrl]]);
+    }
+  } finally {
+    rmSync(join(migrated, 'Extra.html'));
+    rmSync(join(migrated, 'Extra._meta.json'));
+  }
+});
+
 check('a roster page cannot take the delivery of a manual page that migration replaced', () => {
   page('manual-replacement.html', { slug: 'keep' });
   const rows = resumeRoster([{ slug: 'keep', url: 'https://example.com/help' }]);
+  const replacement = rows.find((p) => p.slug === 'keep');
+  assert.equal(replacement.delivery.status, 'pending');
+  assert.equal(replacement.delivery.gate, undefined);
   const added = rows.find((p) => p.path === '/help');
   assert.equal(added.delivery.status, 'content-pending');
   assert.equal(added.delivery.gate, undefined);
 });
 
+function assertConflict(pages, ...args) {
+  const files = ['coverage/pages.json', 'coverage/templates.json', 'rollout.json'];
+  const snapshot = () => files.map((path) => readFileSync(join(out, path), 'utf8'));
+  writeFileSync(join(out, files[0]), JSON.stringify({ pages }));
+  const before = snapshot();
+  const r = run(...args);
+  assert.equal(r.status, 1, r.stdout);
+  for (const value of ['/news', 'draft', 'live']) assert.ok(r.stderr.includes(value), r.stderr);
+  assert.deepEqual(snapshot(), before);
+}
+
 check('inventory stops before writing when two manual slugs share a lowercase path', () => {
   const pending = manual('draft', '/News');
   pending.delivery = { status: 'pending' };
   const verified = manual('live', '/news');
-  const files = ['coverage/pages.json', 'coverage/templates.json', 'rollout.json'];
-  const snapshot = () => files.map((path) => readFileSync(join(out, path), 'utf8'));
-  for (const pages of [[pending, verified], [verified, pending]]) {
-    writeFileSync(join(out, files[0]), JSON.stringify({ pages }));
-    const before = snapshot();
-    const r = run();
-    assert.equal(r.status, 1, r.stdout);
-    for (const value of ['/news', 'draft', 'live']) assert.ok(r.stderr.includes(value), r.stderr);
-    assert.deepEqual(snapshot(), before);
+  assertConflict([pending, verified]);
+  assertConflict([verified, pending]);
+});
+
+check('legacy roster owners of one lowercase path stop inventory in either order', () => {
+  const state = join(root, 'roster-conflict.json');
+  const saved = [['draft', '/News/'], ['live', '/news']].map(([slug, path]) => ({
+    slug, path, source: { migratedHtml: null, sourceUrl: 'https://example.com' + path },
+    delivery: slug === 'draft' ? { status: 'content-pending' } : verifiedDelivery,
+  }));
+  for (const order of [saved, [...saved].reverse()]) {
+    const pages = order.map((p) => ({ slug: p.slug, url: p.source.sourceUrl }));
+    writeFileSync(state, JSON.stringify({ pages }));
+    assertConflict(saved, '--state', state);
   }
 });
 
