@@ -60,7 +60,7 @@ import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
-  loadSibling } from './lib.mjs';
+  loadSibling, gatePassChecker, coveragePasses } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
 const DELIVERED = new Set(['deployed', 'verified']);
@@ -179,6 +179,46 @@ export function unitsAdvisories(tables = []) {
   }
   return lines;
 }
+
+async function gateIssue(hit, page, check) {
+  const { row, width, file } = hit;
+  if (row.staleEds) return 'stale';
+  if (!row.edsOrigin || row.pct == null) return null;
+  if (!row.pass && !row.passWithOverride) return 'failed';
+  const reason = await check(row, width, file, row.firstPage && page);
+  return reason ? 'stale' : null;
+}
+
+async function gateGaps(gates, pages, state) {
+  const names = existsSync(gates) ? readdirSync(gates) : [];
+  const widths = new Set(names.filter((n) => /^all-[0-9]+$/.test(n)).map((n) => n.slice(4)));
+  const coverage = new Map();
+  for (const page of pages) {
+    const passes = coveragePasses(page);
+    coverage.set(page, passes);
+    for (const width of passes.keys()) widths.add(width);
+  }
+  if (!widths.size) return [];
+  const { publishedRuns } = await loadSibling('replica', 'gate-evidence.mjs');
+  const check = gatePassChecker(pages, state);
+  const gaps = [];
+  for (const width of widths) {
+    const { rows } = publishedRuns(gates, width);
+    const issues = { stale: [], failed: [] };
+    for (const [page, passes] of coverage) {
+      const hit = rows.get(page.slug) || passes.get(width);
+      if (!hit) continue;
+      const issue = await gateIssue({ ...hit, width }, page, check);
+      if (issue) issues[issue].push(page.slug);
+    }
+    const { stale, failed } = issues;
+    const list = (items) => items.length + ': ' + width + 'px: ' + listed(items);
+    if (stale.length) gaps.push('stale_eds:' + list(stale) + '. Use --recapture-eds');
+    if (failed.length) gaps.push('gate_failed:' + list(failed));
+  }
+  return gaps;
+}
+
 /** The published-gate tables under a gates dir, by width (none when the dir or the table is absent). */
 export function readGateTables(gates) {
   let names = [];
@@ -295,11 +335,8 @@ async function main() {
     pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404,
     header, library, siteIndex, track: TRACK,
   });
-  if (existsSync(GATES)) {
-    const { staleGates } = await loadSibling('replica', 'gate-evidence.mjs');
-    verdict.gaps.push(...await staleGates(GATES, pages, state));
-    verdict.complete = verdict.gaps.length === 0;
-  }
+  verdict.gaps.push(...await gateGaps(GATES, pages, state));
+  verdict.complete = verdict.gaps.length === 0;
   const advisories = [...wideAdvisories(readWideTables(GATES)), ...unitsAdvisories(readGateTables(GATES))];
 
   if (JSON_OUT) console.log(JSON.stringify({ ...verdict, ...(config.scope ? { scope: config.scope } : {}), ...(advisories.length ? { advisories } : {}) }));

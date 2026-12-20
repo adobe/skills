@@ -54,7 +54,7 @@
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict,
-  gateFailureIsCaptureErrorOnly, gateHolds, recordGate, overrideChecker, staleOverride,
+  gateFailureIsCaptureErrorOnly, gateHolds, recordGate, gatePassChecker, stalePass,
 } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -197,8 +197,8 @@ if (blockId) {
 // Store only the fields coverage reports, not the full gate table or its probes.
 function coverageRow(row, origin) {
   return {
-    pass: gateRowVerdict(row), edsOrigin: row.edsOrigin || origin,
-    passWithOverride: row.passWithOverride,
+    pass: row.pass, edsOrigin: row.edsOrigin || origin,
+    passWithOverride: row.passWithOverride ?? !!row.override,
     ...(row.measurementId ? { measurementId: row.measurementId, slug: row.slug } : {}),
     pct: row.pct, heightDelta: row.heightDelta, clipped: row.clipped ?? null,
     content: row.content || null, reasons: row.reasons || [],
@@ -209,7 +209,9 @@ function coverageRow(row, origin) {
 
 function mergeGate(prev, raw, source) {
   const { origin, width, at, file } = source;
+  const pass = gateRowVerdict(raw);
   const row = coverageRow(raw, origin);
+  if (source.pin && row.measurementId) row.firstPage = true;
   const targets = new Map(Object.entries(prev?.targets || {}));
   const hit = { at, file, row, width };
   if (raw.probeErrors?.length) row.probeErrors = raw.probeErrors;
@@ -217,23 +219,24 @@ function mergeGate(prev, raw, source) {
   const { stale, failure } = gateHolds(targets);
   const held = failure || stale;
   if (held) {
-    const gate = { ...held.row, width: held.width, table: held.file, at: now };
+    const gate = { ...held.row, width: held.width, table: held.file, at: now,
+      pass: failure ? false : null };
     if (stale) {
       const pending = [...targets].filter(([, t]) => t.stale);
       gate.staleEds = Object.fromEntries(pending.map(([key, t]) => [key, t.stale.at]));
       gate.error = 'STALE EDS: run --recapture-eds at ' + Object.keys(gate.staleEds).join(', ');
-    } else if (row.pass === null && raw.error) {
+    } else if (pass === null && raw.error) {
       gate.error = raw.error;
       gate.table = file;
     }
     return { ...gate, targets: Object.fromEntries(targets) };
   }
   const captureOnly = gateFailureIsCaptureErrorOnly('gate: ' + (prev?.reasons || []).join('; '));
-  if (row.pass === null && typeof prev?.pass === 'boolean' && !captureOnly) {
+  if (pass === null && typeof prev?.pass === 'boolean' && !captureOnly) {
     return { ...prev, error: raw.error, table: file, at: now };
   }
-  return { ...row, table: file, at: now, targets: Object.fromEntries(targets),
-    ...(row.pass === null ? { error: raw.error } : {}) };
+  return { ...row, pass, table: file, at: now, targets: Object.fromEntries(targets),
+    ...(pass === null ? { error: raw.error } : {}) };
 }
 
 function applyGate(delivery, gate) {
@@ -267,16 +270,18 @@ if (gateFile) {
   const width = String(table._provenance?.breakpoint ?? 'unknown');
   const at = Date.parse(table._provenance?.writtenAt || now);
   if (!Number.isFinite(at)) throw new Error(gateFile + ': invalid writtenAt');
-  const source = { origin: eds, width, at, file: gateFile };
-  const checkOverride = overrideChecker(doc.pages);
+  const source = { origin: eds, width, at, file: gateFile, pin: PIN };
+  const check = gatePassChecker(doc.pages);
   let matched = 0; let flipped = 0; const pinned = [];
   for (const r of table.rows) {
     const p = (doc.pages || []).find((x) => x.slug === r.slug || (r.path && x.path === r.path));
     if (!p) continue;
     matched += 1;
     p.delivery = p.delivery || {};
-    const override = !r.pass && r.passWithOverride && r.pct != null && (r.edsOrigin || eds);
-    const invalid = override && await checkOverride(r, width, gateFile);
+    const edsOrigin = r.edsOrigin || eds;
+    const proof = r.pass ? r.measurementId : r.passWithOverride;
+    const invalid = edsOrigin && proof && r.pct != null
+      && await check({ ...r, edsOrigin }, width, gateFile, PIN && p);
     const row = invalid ? { ...r, staleEds: true, pct: null } : r;
     const gate = mergeGate(p.delivery.gate, row, source);
     if (gate === p.delivery.gate) continue;
@@ -284,7 +289,10 @@ if (gateFile) {
     if (PIN && gate.pass) {
       p.delivery.pinned = { by: 'first-page', table: gateFile, at: now };
       if (['pending', 'content-pending', 'stale'].includes(p.delivery.status)) {
-        p.delivery.status = 'deployed'; p.delivery.deployedAt = now; p.delivery.error = null; flipped += 1;
+        // The first page already shipped. Only a new PUT advances deployedAt.
+        p.delivery.status = 'deployed';
+        p.delivery.error = null;
+        flipped += 1;
         if (eds && (r.path || p.path)) p.delivery.deployedUrl = `${eds.replace(/\/$/, '')}${r.path || p.path}`;
       }
       pinned.push(p.slug);
@@ -311,9 +319,9 @@ const page = (doc.pages || []).find((p) => p.slug === slug);
 if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exit(1); }
 
 const gate = page.delivery?.gate;
-const mismatch = status === 'verified' && await staleOverride(gate, overrideChecker(doc.pages));
+const mismatch = status === 'verified' && await stalePass(page, gatePassChecker(doc.pages));
 if (status === 'verified' && (gate?.staleEds || gate?.pass === false || mismatch)) {
-  const issue = mismatch || gate.error || page.delivery.error || 'gate failed';
+  const issue = mismatch || gate?.error || page.delivery.error || 'gate failed';
   console.error('rollout: ' + slug + ': ' + issue);
   process.exit(1);
 }

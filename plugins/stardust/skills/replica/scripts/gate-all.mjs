@@ -1077,7 +1077,7 @@ function measurementId(dir, pixel) {
 }
 
 /** Return the measurement ID only while both captures, probes and pixel result match. */
-function recordedMeasurementId(dir, pixel = readJsonSafe(join(dir, 'pixel.json'))) {
+function recordedMeasurementId(dir, pixel) {
   if (!pixel?.measurementId) return null;
   return pixel.measurementId === measurementId(dir, pixel) ? pixel.measurementId : null;
 }
@@ -1108,11 +1108,11 @@ export function passInputs(d, inputs, { origin, width, override, proof } = {}) {
   const drop = pixel?.capturesDropped;
   const miss = captureIssue(shot, inputs, origin, width, drop);
   if (miss) return { miss };
+  if ((override || proof) && (!proof || proof !== recordedMeasurementId(d, pixel))) {
+    return { miss: 'verdict does not match the measured capture. Run with --recapture-eds' };
+  }
   if (override) {
     if (!shot?.build || shot.build !== buildDigest(inputs)) return { miss: 'build changed' };
-    if (!proof || proof !== recordedMeasurementId(d, pixel)) {
-      return { miss: 'override does not match the measured capture. Run with --recapture-eds' };
-    }
     return { at: shot.at, changed: [] };
   }
   if (!drop) {
@@ -1321,7 +1321,7 @@ function needsRecapture(old, url, inputs, key, opts) {
 
 function writeRun(out, name, data) {
   const stamp = data._provenance.writtenAt.replace(/[:.]/g, '-');
-  const path = join(out, 'runs', stamp + '-' + name + '.json');
+  const path = join(out, 'runs', stamp + '-' + encodeURIComponent(name) + '.json');
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify(data, null, 2));
   return path;
@@ -1335,10 +1335,20 @@ function keepOtherChecks(out, rows) {
   const keep = previous.rows.filter((row) => {
     if (!row.edsOrigin || (isErrorRow(row) && !row.staleEds)) return false;
     const now = next.get(row.slug);
-    if (!now) return row.staleEds;
+    if (!now) return row.staleEds || (!row.pass && !row.passWithOverride);
     return now.edsOrigin !== row.edsOrigin || (isErrorRow(now) && !now.staleEds);
   });
   if (keep.length) writeRun(out, 'prior', { _provenance: previous._provenance, rows: keep });
+}
+
+function checkSavedMeasurement(dir, url, opts, override) {
+  const resume = opts.skip && !opts.recaptureEds && !opts.recaptureOrigin;
+  if (!opts.compareOnly && !resume) return;
+  const pixel = readJsonSafe(join(dir, 'pixel.json'));
+  const saved = isEdge(url) && (pixel?.capturesDropped || pixel?.capturesPruned);
+  if ((saved || (opts.compareOnly && override)) && !recordedMeasurementId(dir, pixel)) {
+    throw new Error('no matching measurement. Run with --recapture-eds');
+  }
 }
 
 async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor,
@@ -1356,9 +1366,7 @@ async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, bu
         const reason = changed?.join(', ') || why;
         throw new Error(reason + '. Run again with --recapture-eds');
       }
-      if (opts.compareOnly && overrides[p.slug] && !recordedMeasurementId(dir(p))) {
-        throw new Error('override has no matching measurement. Run with --recapture-eds');
-      }
+      checkSavedMeasurement(dir(p), url, opts, overrides[p.slug]);
       if (opts.compareOnly || !isEdge(url)) return;
       const observed = old?.url === url && old.width === opts.width
         ? Object.keys(old.css || {}) : [];
@@ -1949,7 +1957,8 @@ async function main() {
   if (pruned) log(`pruned ${pruned} PNG(s) of measured failing pages — their records stay (--prune-captures); re-gate a fixed page with --only, or crop its band after a re-capture`);
   const rows = pages.map((p) => {
     const row = rowOf(p);
-    if (row.edsOrigin && !row.pass && row.passWithOverride && !isErrorRow(row)) {
+    const needsProof = row.edsOrigin && (!row.pass || isEdge(row.edsOrigin));
+    if (needsProof && row.passWithOverride && !isErrorRow(row)) {
       const result = results[p.slug];
       row.measurementId = result.measurementId || result.pixel.measurementId;
     }

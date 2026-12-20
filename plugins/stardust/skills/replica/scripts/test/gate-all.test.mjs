@@ -610,6 +610,14 @@ else { const counts = { total: 0, textClipped: 0, textHidden: 0, controlHidden: 
   const gateAll = (args = [], env = {}) => { writeFileSync(log, ''); writeFileSync(argvLog, ''); writeFileSync(pxLog, ''); writeFileSync(timesLog, ''); return spawnSync(process.execPath, [join(rep, 'gate-all.mjs'), ...(probes ? [] : ['--no-probes']), ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GATE_REFERENCE: 'live', GATE_SNAPSHOT: '0', STUB_LOG: log, STUB_ARGV: argvLog, STUB_PX_ARGV: pxLog, STUB_TIMES: timesLog, ...env } }); };
   return {
     root, out, gateAll,
+    write(file, value) {
+      const target = join(root, 'stardust', file);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, JSON.stringify(value));
+    },
+    rollout: (tool, ...args) => spawnSync(process.execPath,
+      [join(HERE, '../../../rollout/scripts', tool + '.mjs'), ...args],
+      { cwd: root, encoding: 'utf8' }),
     times: () => readFileSync(timesLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)),
     compares: () => Object.fromEntries(readFileSync(pxLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((a) => [a[0].split('/').slice(-2)[0], a])),
     files: (d) => (existsSync(join(root, d)) ? readdirSync(join(root, d)).sort() : []),
@@ -754,18 +762,13 @@ check('a full sweep cannot erase a stale host with another host or a capture err
 });
 
 check('a preview pass cannot verify a live failure in a full roster', () => {
-  const { root, out, gateAll, done } = sandbox(['a']);
+  const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {
     const env = edgeFixture(root);
     const live = env.STUB_EDGE;
     const preview = live.replace('.live', '.page');
-    const coverage = join(root, 'stardust/rollout/coverage/pages.json');
-    mkdirSync(dirname(coverage), { recursive: true });
     const pages = [{ slug: 'a', path: '/a', delivery: { status: 'verified' } }];
-    writeFileSync(coverage, JSON.stringify({ pages }));
-    const rollout = (name, ...args) => spawnSync(process.execPath,
-      [join(HERE, '../../../rollout/scripts', name + '.mjs'), ...args],
-      { cwd: root, encoding: 'utf8' });
+    write('rollout/coverage/pages.json', { pages });
     const run = (host, extra) => {
       const rc = gateAll(['--recapture-eds', '--eds-host', host], { ...env, STUB_EDGE: host,
         ...extra });
@@ -785,18 +788,35 @@ check('a preview pass cannot verify a live failure in a full roster', () => {
   } finally { done(); }
 });
 
+check('omitting a failed page from a full roster does not resolve its failure', () => {
+  const { root, gateAll, write, rollout, done } = sandbox(['bad', 'a']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE];
+    const file = join(root, 'stardust/state.json');
+    const state = JSON.parse(readFileSync(file));
+    const pages = [{ slug: 'bad', path: '/bad', delivery: { status: 'verified' } }];
+    write('rollout/coverage/pages.json', { pages });
+    const check = () => rollout('done-check', '--offline').stdout;
+    assert.equal(gateAll(args, env).status, 2);
+    assert.match(check(), /gate_failed:.*1440.*bad/);
+    write('state.json', { pages: [state.pages[1]] });
+    assert.equal(gateAll(args, env).status, 0);
+    assert.match(check(), /gate_failed:.*1440.*bad/, 'the newer sweep skipped this page');
+    write('state.json', state);
+    assert.equal(gateAll(args, { ...env, STUB_PX: '{"bad":{"pct":1}}' }).status, 0);
+    assert.doesNotMatch(check(), /gate_failed:|stale_eds:/);
+  } finally { done(); }
+});
+
 check('an inconclusive recheck cannot close a page after a CSS edit', () => {
-  const { root, out, gateAll, done } = sandbox(['a']);
+  const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {
     const env = edgeFixture(root);
     const args = ['--eds-host', env.STUB_EDGE, '--skip-existing'];
     const coverage = join(root, 'stardust/rollout/coverage/pages.json');
-    mkdirSync(dirname(coverage), { recursive: true });
     const pages = [{ slug: 'a', path: '/a', delivery: { status: 'verified' } }];
-    writeFileSync(coverage, JSON.stringify({ pages }));
-    const rollout = (name, ...flags) => spawnSync(process.execPath,
-      [join(HERE, '../../../rollout/scripts', name + '.mjs'), ...flags],
-      { cwd: root, encoding: 'utf8' });
+    write('rollout/coverage/pages.json', { pages });
     const close = () => rollout('done-check', '--offline').stdout;
     const ingest = (file) => {
       const res = rollout('update-coverage', '--gate', file);
@@ -811,6 +831,8 @@ check('an inconclusive recheck cannot close a page after a CSS edit', () => {
     const redo = [...args, '--recapture-eds'];
     writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 27px; }');
     assert.match(close(), /stale_eds:.*1440.*a/);
+    assert.equal(rollout('verify', '--root', 'content', '--slug', 'a').status, 1,
+      'do not verify a stale published pass before the retry');
     const override = { waives: ['capture'], verdict: 'PASS', reason: 'old site unavailable' };
     writeFileSync(join(out, 'overrides.json'), JSON.stringify({ a: override }));
     const fail = { ...env, STUB_FAIL: 'https://origin.example/a' };
@@ -850,23 +872,16 @@ check('a second width cannot use the first source image in a shared output direc
 });
 
 check('closing a rollout checks the saved build at each width, not the old summary pass', () => {
-  const { root, gateAll, done } = sandbox(['a']);
+  const { root, gateAll, write, rollout, done } = sandbox(['a']);
   try {
     const env = { ...edgeFixture(root), ...REF };
-    const write = (file, data) => {
-      const f = join(root, 'stardust', file);
-      mkdirSync(dirname(f), { recursive: true });
-      writeFileSync(f, JSON.stringify(data));
-    };
     const delivery = { status: 'verified', gate: { pass: true } };
     const pages = [{ slug: 'a', path: '/a', delivery }];
     write('rollout/coverage/pages.json', { pages });
     write('rollout/library/published.json', { pages: ['/a'] });
     write('site-index.json', { _provenance: { writtenAt: new Date() } });
     write('status.jsonl', { skill: 'stardust:rollout', phase: 'I-dashboard', event: 'end' });
-    const script = join(HERE, '../../../rollout/scripts/done-check.mjs');
-    const close = () => spawnSync(process.execPath, [script, '--offline'],
-      { cwd: root, encoding: 'utf8' });
+    const close = () => rollout('done-check', '--offline');
     const gate = (width) => gateAll(['--eds-host', env.STUB_EDGE, '--width', width,
       '--skip-existing', '--recapture-eds'], env);
     for (const width of ['1440', '360']) assert.equal(gate(width).status, 0);
@@ -907,30 +922,28 @@ check('an override cannot carry a measurement past a deploy or a CSS change', ()
 });
 
 check('an interrupted capture cannot inherit the last override, even for identical pixels', () => {
-  const { root, out, gateAll, shots, rows, done } = sandbox(['bad'], { probes: true });
+  const { root, out, gateAll, shots, rows, write, rollout, done } = sandbox(['bad'], {
+    probes: true,
+  });
   try {
     const env = edgeFixture(root);
     const flags = ['--eds-host', env.STUB_EDGE];
     const recapture = [...flags, '--skip-existing', '--recapture-eds'];
     const coverage = join(root, 'stardust/rollout/coverage/pages.json');
-    mkdirSync(dirname(coverage), { recursive: true });
     const pages = [{ slug: 'bad', path: '/bad', delivery: { status: 'verified' } }];
-    writeFileSync(coverage, JSON.stringify({ pages }));
+    write('rollout/coverage/pages.json', { pages });
     mkdirSync(out, { recursive: true });
     const override = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
     writeFileSync(join(out, 'overrides.json'), JSON.stringify({ bad: override }));
-    const exec = (script, ...args) => spawnSync(process.execPath, [script, ...args],
-      { cwd: root, encoding: 'utf8' });
-    const unit = () => exec(join(HERE, '..', 'gate-evidence.mjs'),
-      '--unit', 'bad', '--widths', '1440');
-    const rollout = (tool, ...args) => exec(join(HERE, '../../../rollout/scripts', tool), ...args);
-    const close = () => rollout('done-check.mjs', '--offline').stdout;
+    const unit = () => spawnSync(process.execPath, [join(HERE, '..', 'gate-evidence.mjs'),
+      '--unit', 'bad', '--widths', '1440'], { cwd: root, encoding: 'utf8' });
+    const close = () => rollout('done-check', '--offline').stdout;
     const summary = join(out, 'summary.json');
     const pixel = join(out, 'bad/pixel.json');
     const shot = join(out, 'bad/eds.json');
     const read = (file) => readFileSync(file, 'utf8');
     const ingest = () => {
-      const result = rollout('update-coverage.mjs', '--gate', summary);
+      const result = rollout('update-coverage', '--gate', summary);
       assert.equal(result.status, 0, result.stderr);
       return JSON.parse(read(coverage)).pages[0].delivery.gate.pass;
     };
@@ -942,7 +955,7 @@ check('an interrupted capture cannot inherit the last override, even for identic
     const original = JSON.parse(read(shot));
     writeFileSync(join(root, 'blocks/teaser/teaser.css'), '.teaser { gap: 7px; }');
     assert.equal(unit().status, 2);
-    assert.equal(rollout('verify.mjs', '--root', 'content', '--slug', 'bad').status, 1,
+    assert.equal(rollout('verify', '--root', 'content', '--slug', 'bad').status, 1,
       'the old override does not cover an edit');
     const interrupted = gateAll(recapture, { ...env, STUB_KILL_BEFORE_COMPARE: 'yes' });
     assert.equal(interrupted.signal, 'SIGKILL');
@@ -952,18 +965,18 @@ check('an interrupted capture cannot inherit the last override, even for identic
     assert.deepEqual([read(summary), read(pixel)], previous);
     assert.equal(unit().status, 2, 'new capture without a new measurement');
     assert.match(close(), /stale_eds:.*1440.*bad/);
-    assert.equal(rollout('update-coverage.mjs', 'bad', '--status', 'verified').status, 1);
-    assert.equal(rollout('verify.mjs', '--root', 'content', '--slug', 'bad').status, 1,
+    assert.equal(rollout('update-coverage', 'bad', '--status', 'verified').status, 1);
+    assert.equal(rollout('verify', '--root', 'content', '--slug', 'bad').status, 1,
       'new metadata alone cannot verify the previous override');
     assert.equal(ingest(), null, 'coverage cannot consume the old override');
-    assert.equal(rollout('verify.mjs', '--root', 'content', '--slug', 'bad').status, 1);
+    assert.equal(rollout('verify', '--root', 'content', '--slug', 'bad').status, 1);
     assert.equal(gateAll([...flags, '--compare-only'], env).status, 2);
     assert.equal(rows().bad.passWithOverride, false, 'offline cannot finish a partial recheck');
     assert.equal(gateAll([...flags, '--skip-existing', '--prune-captures'], env).status, 0);
     assert.deepEqual(shots(), [], 'the interrupted job finished both captures');
     assert.equal(unit().status, 0);
     assert.equal(ingest(), true);
-    assert.equal(rollout('verify.mjs', '--root', 'content', '--slug', 'bad').status, 0);
+    assert.equal(rollout('verify', '--root', 'content', '--slug', 'bad').status, 0);
     assert.doesNotMatch(close(), /stale_eds:|gate_failed:/);
     assert.equal(gateAll([...flags, '--compare-only'], env).status, 0);
     assert.equal(unit().status, 0, 'pruned measurement with the matching override');
@@ -1014,31 +1027,149 @@ check('a pruned override cannot use a changed shot, pixel result or probe record
 });
 
 check('a targeted override can verify through its run file, not through a different run', () => {
-  const { root, out, gateAll, done } = sandbox(['story.v2']);
+  const { root, out, gateAll, write, rollout, done } = sandbox(['news/story.v2']);
   try {
     const env = { ...edgeFixture(root), STUB_PX: '{"story.v2":{"pct":14}}' };
-    const args = ['--eds-host', env.STUB_EDGE, '--only', 'story.v2', '--recapture-eds'];
+    const slug = 'news/story.v2';
+    const args = ['--eds-host', env.STUB_EDGE, '--only', slug, '--recapture-eds'];
     const file = join(root, 'stardust/rollout/coverage/pages.json');
-    mkdirSync(dirname(file), { recursive: true });
-    const pages = [{ slug: 'story.v2', path: '/story.v2', delivery: { status: 'deployed' } }];
-    writeFileSync(file, JSON.stringify({ pages }));
+    const pages = [{ slug, path: '/' + slug, delivery: { status: 'deployed' } }];
+    write('rollout/coverage/pages.json', { pages });
     mkdirSync(out, { recursive: true });
     const override = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
-    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ 'story.v2': override }));
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ [slug]: override }));
     const latest = () => join(out, 'runs', readdirSync(join(out, 'runs')).sort().at(-1));
-    const update = join(HERE, '../../../rollout/scripts/update-coverage.mjs');
     const ingest = (table) => {
-      const result = spawnSync(process.execPath, [update, '--gate', table],
-        { cwd: root, encoding: 'utf8' });
+      const result = rollout('update-coverage', '--gate', table);
       assert.equal(result.status, 0, result.stderr);
       return JSON.parse(readFileSync(file)).pages[0].delivery.gate.pass;
     };
     assert.equal(gateAll(args, env).status, 0);
     const first = latest();
+    const evidence = join(HERE, '..', 'gate-evidence.mjs');
+    const unit = spawnSync(process.execPath, [evidence, '--unit', slug,
+      '--widths', '1440'], { cwd: root, encoding: 'utf8' });
+    assert.equal(unit.status, 0, unit.stdout + unit.stderr);
     assert.equal(ingest(first), true);
     assert.equal(gateAll(args, env).status, 0);
     assert.equal(ingest(first), null);
     assert.equal(ingest(latest()), true);
+  } finally { done(); }
+});
+
+check('a stored pass cannot reuse a new capture or an edited pixel result', () => {
+  const { root, out, gateAll, rows, shots, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const args = ['--eds-host', env.STUB_EDGE];
+    const pixel = join(out, 'a/pixel.json');
+    assert.equal(gateAll(args, env).status, 0);
+    const first = readFileSync(pixel);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 9px; }');
+    const next = [...args, '--recapture-eds'];
+    assert.equal(gateAll(next, env).status, 0);
+    const current = JSON.parse(readFileSync(pixel));
+    writeFileSync(pixel, first);
+    assert.equal(gateAll([...args, '--compare-only'], env).status, 2, 'previous measurement');
+    assert.deepEqual([rows().a.pct, rows().a.staleEds, shots()], [null, true, []]);
+    writeFileSync(pixel, JSON.stringify({ ...current, pct: 4 }));
+    assert.equal(gateAll([...args, '--skip-existing'], env).status, 2, 'edited measurement');
+    assert.deepEqual([rows().a.pct, rows().a.staleEds, shots()], [null, true, []]);
+    assert.equal(gateAll(next, env).status, 0);
+    assert.equal(gateAll([...args, '--compare-only'], env).status, 0);
+  } finally { done(); }
+});
+
+check('a saved page pass cannot claim a different measurement of the same build', () => {
+  const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
+  try {
+    const env = edgeFixture(root);
+    const pages = [{ slug: 'a', path: '/a', delivery: { status: 'deployed' } }];
+    write('rollout/coverage/pages.json', { pages });
+    const args = ['--eds-host', env.STUB_EDGE, '--only', 'a', '--recapture-eds'];
+    const dir = join(out, 'runs');
+    const run = () => {
+      assert.equal(gateAll(args, env).status, 0);
+      return join(dir, readdirSync(dir).sort().at(-1));
+    };
+    const first = run();
+    const second = run();
+    const verify = (table) => {
+      assert.equal(rollout('update-coverage', '--gate', table).status, 0);
+      return rollout('verify', '--root', 'content', '--slug', 'a').status;
+    };
+    assert.equal(verify(first), 1, 'a new capture invalidates the earlier table');
+    assert.equal(verify(second), 0);
+  } finally { done(); }
+});
+
+check('pinning an override preserves both first-page captures until the next PUT', () => {
+  const { root, gateAll, write, rollout: run, done } = sandbox(['bad']);
+  try {
+    const env = edgeFixture(root);
+    const track = 'stardust/first-page/state.json';
+    const state = JSON.parse(readFileSync(join(root, 'stardust/state.json')));
+    write('first-page/state.json', state);
+    const override = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
+    const tables = ['1440', '360'].map((width) => {
+      const dir = 'first-page/gates/all-' + width;
+      write(dir + '/overrides.json', { bad: override });
+      const result = gateAll(['--state', track, '--eds-host', env.STUB_EDGE,
+        '--out', 'stardust/' + dir, '--width', width], env);
+      assert.equal(result.status, 0, result.stderr);
+      return 'stardust/' + dir + '/summary.json';
+    });
+    const coverage = 'rollout/coverage/pages.json';
+    for (const slug of ['bad', 'inventory']) {
+      if (slug === 'inventory') {
+        mkdirSync(join(root, 'stardust/migrated'), { recursive: true });
+        writeFileSync(join(root, 'stardust/migrated/bad.html'), '<h1>New inventory copy</h1>');
+      }
+      write('state.json', { pages: [{ slug, url: 'https://origin.example/bad' }] });
+      const source = { migratedHtml: 'stardust/migrated/bad.html' };
+      write(coverage, { pages: [{ slug, path: '/bad', source, delivery: { status: 'pending' } }] });
+      for (const table of tables) {
+        const pin = run('update-coverage', '--gate', table, '--pin');
+        assert.equal(pin.status, 0, pin.stderr);
+        assert.match(pin.stdout, /pinned 1:/, slug + ': ' + pin.stdout);
+      }
+      const verify = () => run('verify', '--root', 'content', '--slug', slug);
+      const handoff = verify();
+      assert.equal(handoff.status, 0, handoff.stdout + handoff.stderr);
+      assert.equal(run('update-coverage', slug, '--status', 'deployed').status, 0);
+      assert.match(verify().stdout, /redeployed after capture/);
+    }
+  } finally { done(); }
+});
+
+check('a first-page pass or override cannot hide later edits from rollout', () => {
+  const { root, gateAll, write, rollout, done } = sandbox(['bad', 'good']);
+  try {
+    const env = edgeFixture(root);
+    const pages = ['bad', 'good'].map((slug) => ({
+      slug, path: '/' + slug, delivery: { status: 'verified' },
+    }));
+    write('rollout/coverage/pages.json', { pages });
+    write('rollout/library/published.json', { pages: ['/bad', '/good'] });
+    write('site-index.json', { _provenance: { writtenAt: new Date() } });
+    write('status.jsonl', { skill: 'stardust:rollout', phase: 'I-dashboard', event: 'end' });
+    const out = 'first-page/gates/all-1440';
+    const override = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
+    write(out + '/overrides.json', { bad: override });
+    const flags = ['--eds-host', env.STUB_EDGE, '--out', 'stardust/' + out];
+    assert.equal(gateAll(flags, env).status, 0);
+    const table = 'stardust/' + out + '/summary.json';
+    const pin = () => rollout('update-coverage', '--gate', table, '--pin');
+    assert.match(pin().stdout, /pinned 2:/);
+    const close = () => rollout('done-check', '--offline');
+    assert.equal(close().status, 0);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 7px; }');
+    assert.match(close().stdout, /stale_eds:.*1440.*good/);
+    assert.equal(rollout('verify', '--root', 'content', '--slug', 'good').status, 1);
+    assert.equal(rollout('update-coverage', 'good', '--status', 'verified').status, 1);
+    writeFileSync(join(root, 'blocks/teaser/teaser.css'), '.teaser { gap: 7px; }');
+    assert.match(close().stdout, /stale_eds:.*1440.*bad/);
+    assert.match(pin().stdout, /pinned 0:/, 'no pin can revive either verdict');
   } finally { done(); }
 });
 
@@ -1203,27 +1334,21 @@ check('a CSS edit invalidates failed EDS shots and passes, not other pages or th
 });
 
 check('record the cluster deployment before both widths and detect the next PUT', () => {
-  const { root, gateAll, shots, done } = sandbox(['a']);
+  const { root, gateAll, shots, write, rollout, done } = sandbox(['a']);
   try {
     const env = { ...edgeFixture(root), ...REF };
     env.STUB_EDGE = env.STUB_EDGE.replace('.live', '.page');
-    const write = (file, data) => {
-      const f = join(root, 'stardust', file);
-      mkdirSync(dirname(f), { recursive: true });
-      writeFileSync(f, JSON.stringify(data));
-    };
     write('state.json', { pages: [{ slug: 'a', url: 'https://origin.example/a' }] });
     const pages = [{ slug: 'a', path: '/a', delivery: { status: 'pending' } }];
     write('rollout/coverage/pages.json', { pages });
     const put = () => write('deploy/ledger-news.json', {
       '/a': { status: 'live', ts: new Date() },
     });
-    const run = (script, ...args) => spawnSync(process.execPath, [script, ...args],
-      { cwd: root, encoding: 'utf8' });
-    const update = join(HERE, '../../../rollout/scripts/update-coverage.mjs');
-    const record = () => run(update, 'a', '--status', 'deployed', '--url', env.STUB_EDGE + '/a');
+    const record = () => rollout('update-coverage', 'a', '--status', 'deployed',
+      '--url', env.STUB_EDGE + '/a');
     const evidence = join(HERE, '..', 'gate-evidence.mjs');
-    const finish = () => run(evidence, '--unit', 'a');
+    const finish = () => spawnSync(process.execPath, [evidence, '--unit', 'a'],
+      { cwd: root, encoding: 'utf8' });
     const gate = (width, ...flags) => gateAll(['--eds-host', env.STUB_EDGE, '--only', 'a',
       '--width', width, '--skip-existing', ...flags], env);
     const widths = ['1440', '360'];

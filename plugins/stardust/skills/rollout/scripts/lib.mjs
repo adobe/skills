@@ -248,35 +248,48 @@ export const blocksOptimised = (f) => !!f && (f.status === 'open' || f.status ==
 
 export const { gateHolds, gateRowVerdict, recordGate } = C;
 
-/** Check an override against the page records beside a full or partial table. */
-export function overrideChecker(pages) {
+/** Check a published pass against the records beside its full or partial table. */
+export function gatePassChecker(pages, state = 'stardust/state.json') {
+  let replica;
   let verify;
-  return async (row, width, file) => {
+  return async (row, width, file, firstPage) => {
     const slug = row.slug;
-    if (!row.measurementId || !slug || basename(slug) !== slug || slug === '.' || slug === '..') {
-      return 'override lacks a measured capture';
+    if (typeof slug !== 'string'
+        || slug.split('/').some((s) => !s || s === '.' || s === '..' || s.includes('\\'))) {
+      return 'invalid capture slug';
     }
-    if (!verify) {
-      const { passVerifier } = await loadSibling('replica', 'gate-evidence.mjs');
-      verify = await passVerifier({ state: 'stardust/state.json' }, pages);
+    replica ??= await loadSibling('replica', 'gate-evidence.mjs');
+    let check;
+    if (firstPage) {
+      // Track A predates the inventory slug and migrated HTML. Later PUTs still count.
+      const page = { slug, path: firstPage.path, delivery: firstPage.delivery };
+      check = await replica.passVerifier({ state: 'stardust/first-page/state.json' }, [page]);
+    } else {
+      verify ??= await replica.passVerifier({ state }, pages);
+      check = verify;
     }
     const base = dirname(file);
     const dir = basename(base) === 'runs' ? dirname(base) : base;
-    return verify(slug, width, { ...row, pass: false, passWithOverride: true }, dir);
+    return check(slug, width, row, dir);
   };
 }
 
-/** One capture directory per width, even when the operator switches hosts. */
-export async function staleOverride(gate, check) {
+/** The latest measurement owns the capture directory for that width, across hosts. */
+export function coveragePasses(page) {
   const latest = new Map();
-  for (const { measured } of Object.values(gate?.targets || {})) {
+  for (const { measured } of Object.values(page.delivery?.gate?.targets || {})) {
     if (!measured) continue;
     const previous = latest.get(measured.width);
     if (!previous || previous.at <= measured.at) latest.set(measured.width, measured);
   }
-  for (const { row, width, file } of latest.values()) {
-    if (!row.measurementId) continue;
-    const why = await check(row, width, file);
+  for (const [width, { row }] of latest) if (!row.measurementId) latest.delete(width);
+  return latest;
+}
+
+/** Reject an old table after a new capture, edit or deployment. */
+export async function stalePass(page, check) {
+  for (const { row, width, file } of coveragePasses(page).values()) {
+    const why = await check(row, width, file, row.firstPage && page);
     if (why) return 'STALE EDS: ' + why;
   }
   return null;

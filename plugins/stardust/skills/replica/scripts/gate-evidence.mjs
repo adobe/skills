@@ -672,31 +672,6 @@ export function publishedRuns(dir, width) {
   }
   return { rows, samples, present: tables.length > 0 };
 }
-/** Check the latest published measurements, including partial runs and later deployments. */
-export async function staleGates(gates, pages, state = 'stardust/state.json') {
-  const widths = readdirSync(gates).filter((name) => /^all-[0-9]+$/.test(name));
-  if (!widths.length) return [];
-  const slugs = new Set(pages.map((p) => p.slug));
-  const verify = await passVerifier({ tables: gates, state }, pages);
-  const gaps = [];
-  for (const name of widths) {
-    const width = name.slice(4);
-    const { rows } = publishedRuns(gates, width);
-    const stale = []; const failed = [];
-    for (const [slug, { row }] of rows) {
-      if (!slugs.has(slug)) continue;
-      if (row.staleEds) stale.push(slug);
-      else if (row.edsOrigin && row.pct != null) {
-        if (!row.pass && !row.passWithOverride) failed.push(slug);
-        else if (verify(slug, width, row)) stale.push(slug);
-      }
-    }
-    const list = (items) => items.length + ': ' + width + 'px: ' + items.slice(0, 20).join(', ');
-    if (stale.length) gaps.push('stale_eds:' + list(stale) + '. Use --recapture-eds');
-    if (failed.length) gaps.push('gate_failed:' + list(failed));
-  }
-  return gaps;
-}
 
 // unitCheck(slugs, { tables, widths, runs, verify }) → { pages: [{ slug, widths: { <w>: { state, pct, why } } }], ungated, pending, failing, substituted }.
 // state: pass | fail (a measured row) | sweep (sampled out by a --sample run) | stale (a pass row `verify(slug, w)`
