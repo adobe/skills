@@ -1,3 +1,10 @@
+## [1.16.1](https://github.com/adobe/skills/compare/replica-v1.16.0...replica-v1.16.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **stardust:** pace aem.live/aem.page requests and report 429 as rate-limited ([#1016](https://github.com/adobe/skills/issues/1016)) ([fe90a5d](https://github.com/adobe/skills/commit/fe90a5deda7079aaf167ed190a19b1d660e31413)), closes [#1013](https://github.com/adobe/skills/issues/1013) [#1017](https://github.com/adobe/skills/issues/1017) [#1017](https://github.com/adobe/skills/issues/1017)
+
 # [1.16.0](https://github.com/adobe/skills/compare/replica-v1.15.3...replica-v1.16.0) (2026-12-17)
 
 
