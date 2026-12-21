@@ -281,6 +281,28 @@ await check('coverage keeps a clip failure without pixels across widths and host
   assert.equal((await ingest(live, 360, pass)).status, 'deployed');
 });
 
+await check('the first pin needs pixels and completed probes in either order', async () => {
+  const { proj, out } = fixture();
+  const slug = 'page-0';
+  const table = join(proj, 'summary.json');
+  const pin = async (breakpoint, row) => {
+    const _provenance = { breakpoint, eds: 'https://host.example' };
+    writeFileSync(table, JSON.stringify({ _provenance, rows: [{ slug, ...row }] }));
+    const result = await run(['--gate', table, '--pin'], proj);
+    assert.equal(result.code, 0, result.err);
+    return result.out;
+  };
+  const pass = { pass: true, pct: 2 };
+  assert.match(await pin(360, { pct: null, passWithOverride: true }), /pinned 0:/);
+  assert.match(await pin(1440, pass), /pinned 0:/);
+  assert.match(await pin(360, { ...pass, probeErrors: ['clip'] }), /pinned 0:/);
+  const pending = readPages(out)[0].delivery;
+  assert.equal(pending.pinned, undefined);
+  assert.equal(pending.gate.pass, null);
+  assert.match(await pin(360, pass), /pinned 1:/);
+  assert.equal(readPages(out)[0].delivery.status, 'deployed');
+});
+
 await check('only a later measurement on the same host clears stale coverage', async () => {
   const { proj, out } = fixture();
   const live = 'https://main--site--org.aem.live';

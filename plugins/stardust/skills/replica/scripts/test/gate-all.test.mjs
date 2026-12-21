@@ -973,6 +973,33 @@ check('a failed units check stands even when the content probe errors', () => {
   } finally { project.done(); }
 });
 
+check('an initial mobile error cannot use the desktop pin', () => {
+  const project = deliveryProject({ probes: true });
+  const { live, gate, write, ingest, delivery, verify, close, rollout, done } = project;
+  try {
+    const pages = [{ slug: 'a', path: '/a', delivery: { status: 'pending' } }];
+    write('rollout/coverage/pages.json', { pages });
+    const dir = (width) => 'stardust/first-page/gates/all-' + width;
+    const table = (width) => dir(width) + '/summary.json';
+    const run = (width, extra = {}) => gate(live, ['--out', dir(width), '--width', width], extra);
+    const pin = (width) => ingest(table(width), '--pin');
+    assert.equal(run('1440').status, 0);
+    assert.match(pin('1440'), /pinned 1:/);
+    assert.equal(run('360', { STUB_COMPARE_ERROR: 'yes' }).status, 2);
+    assert.match(pin('360'), /pinned 0:/);
+    assert.equal(delivery().pinned.table, table('1440'));
+    assert.equal(delivery().gate.pass, null);
+    assert.equal(verify().status, 1);
+    assert.equal(rollout('update-coverage', 'a', '--status', 'verified').status, 1);
+    assert.match(close().stdout, /stale_eds:.*360.*a/);
+    assert.match(pin('1440'), /pinned 0:/, 'repeating desktop cannot clear mobile');
+    assert.equal(run('360').status, 0);
+    assert.match(pin('360'), /pinned 1:/);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

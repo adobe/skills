@@ -282,14 +282,16 @@ if (gateFile) {
     const proof = r.pass ? r.measurementId : r.passWithOverride;
     const invalid = edsOrigin && proof && r.pct != null
       && await check({ ...r, edsOrigin }, width, gateFile, PIN && p);
-    const row = invalid ? { ...r, staleEds: true, pct: null } : r;
+    const measured = Number.isFinite(r.pct) && !r.probeErrors?.length;
+    const missing = PIN && !measured && gateRowVerdict(r) !== false;
+    const row = invalid || missing ? { ...r, staleEds: true, pct: null } : r;
     const gate = mergeGate(p.delivery.gate, row, source);
     if (gate === p.delivery.gate) continue;
     const before = p.delivery.status;
     applyGate(p.delivery, gate);
     await stalePass(p, check);
     if (before !== p.delivery.status) flipped += 1;
-    if (PIN && gate.pass) {
+    if (PIN && measured && gateRowVerdict(row) && gate.pass) {
       p.delivery.pinned = { by: 'first-page', table: gateFile, at: now };
       if (['pending', 'content-pending', 'stale'].includes(p.delivery.status)) {
         // The first page already shipped. Only a new PUT advances deployedAt.
