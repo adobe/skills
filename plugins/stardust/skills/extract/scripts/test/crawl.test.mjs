@@ -20,7 +20,7 @@
 // a login wall, a soft 404 by heading or by the origin's not-found fingerprint (never a bot wall), the 5xx retry, the
 // queue rule for a redirect target, and a redirect source an earlier run recorded counts as captured. Run: node <this file>.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -894,6 +894,7 @@ check('landing: a page → null; an HTTP, meta or script redirect → a redirect
   assert.equal(crawl.landing({ url: `${O}/soft-big`, finalUrl: `${O}/soft-big`, probe: { title: 'Oops', h1: 'Page not found' }, fingerprint }).errorClass, 'SoftNotFound');
   assert.equal(crawl.landing({ url: `${O}/a`, finalUrl: `${O}/a`, probe: { title: 'Oops', h1: 'Other' }, fingerprint }), null, 'title and h1 both match, or no soft 404');
   assert.equal(crawl.landing({ url: `${O}/a`, finalUrl: `${O}/a`, probe: { title: 'Shop', h1: '' }, fingerprint: { title: 'Shop', h1: '' } }), null, 'a fingerprint without an h1 matches nothing');
+  assert.equal(crawl.landing({ url: `${O}/`, finalUrl: `${O}/en/`, entry: true, chain: [{ url: `${O}/`, status: 301 }, { url: `${O}/en/`, status: 200 }], probe: { title: 'Oops', h1: 'Page not found' }, fingerprint }).errorClass, 'RedirectBroken', 'an entry that moved to the not-found template is a broken redirect');
   assert.equal(crawl.landing({ url: `${O}/`, finalUrl: `${O}/`, entry: true, probe: { title: 'Oops', h1: 'Page not found' }, fingerprint }), null, 'the entry page is never matched with the fingerprint');
   const gone = crawl.landing({ url: `${O}/old`, finalUrl: `${O}/missing`, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/missing`, status: 200 }], notFoundHeading: '404' });
   assert.deepEqual([gone.errorClass, gone.finalUrl, gone.chain.length], ['RedirectBroken', `${O}/missing`, 2]);
@@ -1528,6 +1529,28 @@ if (playwrightHere) {
       for (const path of ['/spa-login', '/members']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'AuthWall' }, path);
       for (const path of ['/gone', '/aria', '/fade', '/bare', '/decor']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
+  });
+  await checkAsync('main on a real site: a root that 301s to the site\'s not-found template keeps the fingerprint, and its landing is a RedirectBroken, never a page or a redirect row; a root that 301s to a real page is still a row and that page', async () => {
+    const { createServer } = await import('node:http');
+    const notFound = `<!doctype html><title>Oops</title><nav>${'<a href="/">Home</a> '.repeat(20)}</nav><h1>Page not found</h1><p>${'Try the search or browse our products. '.repeat(60)}</p>`;
+    const crawlOf = async (landing) => {
+      const server = createServer((q, r) => {
+        if (q.url === '/') { r.writeHead(301, { location: '/en/' }); r.end(); return; }
+        const body = q.url === '/en/' && landing === 'page' ? `<!doctype html><title>Home</title><h1>Welcome</h1><p>${'Our products. '.repeat(60)}</p>` : notFound;
+        r.writeHead(200, { 'content-type': 'text/html' }); r.end(body);
+      });
+      await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
+      const out = mkdtempSync(join(tmpdir(), 'crawl-entry-404-'));
+      try {
+        const run = spawn(process.execPath, [SCRIPT, '--url', `http://127.0.0.1:${server.address().port}/`, '--max', '1', '--out', out, '--no-consent-dismiss', '--wait', 'fast'], { stdio: 'ignore' });
+        assert.equal(await new Promise((ok) => { run.on('exit', ok); }), 0);
+        const log = JSON.parse(readFileSync(join(out, '_crawl-log.json'), 'utf8'));
+        const path = (u) => new URL(u).pathname;
+        return { fingerprint: log.crawl.notFound.fingerprint, rows: log.crawl.redirects.map((r) => [path(r.url), path(r.target)]), failures: log.crawl.failures.map((f) => [path(f.url), f.errorClass]), pages: readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')) };
+      } finally { server.close(); rmSync(out, { recursive: true, force: true }); }
+    };
+    assert.deepEqual(await crawlOf('not-found'), { fingerprint: { title: 'Oops', h1: 'Page not found' }, rows: [], failures: [['/', 'RedirectBroken']], pages: [] });
+    assert.deepEqual(await crawlOf('page'), { fingerprint: { title: 'Oops', h1: 'Page not found' }, rows: [['/', '/en/']], failures: [], pages: ['en.json'] });
   });
 }
 

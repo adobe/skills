@@ -1637,7 +1637,7 @@ function watchDocuments(page) {
  * The outcome of a settled page that answered 2xx → null (a page), { errorClass, message, finalUrl, chain? } (AuthWall,
  * SoftNotFound, RedirectBroken) or { redirect: { url, kind, status, chain, target, external? } }, by the table of
  * playwright-recipe.md § Response validation step 3, checked in its order: login wall, soft 404, redirect. The entry
- * page is no login wall and is not compared with the fingerprint. Pure.
+ * page is no login wall, and is not compared with the fingerprint unless it moved to another page. Pure.
  */
 export function landing({ url, finalUrl, chain = [], client = null, entry = false, probe = {}, fingerprint = null, notFoundHeading = null }) {
   const moved = !landedOn(url, finalUrl);
@@ -1645,7 +1645,8 @@ export function landing({ url, finalUrl, chain = [], client = null, entry = fals
     // the entry page's login screen is captured as the one page (failure-modes.md § Login wall)
     return entry ? null : { errorClass: 'AuthWall', message: `login wall at ${finalUrl}${probe.password ? ' (a password field)' : ''}`, finalUrl };
   }
-  const fingerprinted = !entry && Boolean(fingerprint && fingerprint.h1) && probe.title === fingerprint.title && probe.h1 === fingerprint.h1;
+  // an entry that moved (/ → /en/) landed on another page, which may be the not-found template itself
+  const fingerprinted = (!entry || moved) && Boolean(fingerprint && fingerprint.h1) && probe.title === fingerprint.title && probe.h1 === fingerprint.h1;
   if (notFoundHeading || fingerprinted) {
     const why = notFoundHeading ? `a small page under the heading "${notFoundHeading}"` : `the origin's not-found page ("${fingerprint.title}" / "${fingerprint.h1}")`;
     return moved
@@ -2030,6 +2031,7 @@ async function main() {
   // sitemap fetch must use where the site actually lives, or discovery silently
   // collapses to 1 page (agency-site e2e finding).
   let originRedirect = null;
+  const requested = new URL(args.url);
   try {
     const landed = new URL(probe.url());
     if (landed.origin !== args.origin) {
@@ -2066,7 +2068,10 @@ async function main() {
   if (favicon) console.error(`[crawl] favicon captured: ${favicon.file} (${favicon.url})`);
   else console.error('[crawl] WARN no favicon captured — no link[rel~=icon] and /favicon.ico unreachable; deploy will ship the default icon unless one is provided');
   // the soft-404 fingerprint: one request for a path that cannot exist, before the queue starts
-  const entryProbe = await probe.evaluate(wallProbeInPage).catch(() => null); // the probe page is on the entry
+  // the probe page is on the entry, unless the entry moved to another path (/ → /en/), which may be the not-found
+  // template itself: then it is no baseline to compare with
+  const entryMoved = !landedOn(new URL(requested.pathname + requested.search, probe.url()).href, probe.url());
+  const entryProbe = entryMoved ? null : await probe.evaluate(wallProbeInPage).catch(() => null);
   const notFound = await notFoundFingerprint(probe, args.origin, { entry: entryProbe });
   args.notFound = notFound.fingerprint;
   console.error(`[crawl] not-found probe ${notFound.url}: ${notFound.fingerprint ? `HTTP ${notFound.status} "${notFound.title}" / "${notFound.h1}", a page with this title and h1 is SoftNotFound` : `HTTP ${notFound.status ?? notFound.error}${notFound.redirectsTo ? ` to ${notFound.redirectsTo}` : ''}${notFound.sameAsEntry ? ', the entry page\'s title and h1' : ''}, no soft-404 fingerprint`}`);
