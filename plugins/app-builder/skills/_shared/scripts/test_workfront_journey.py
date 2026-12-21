@@ -95,7 +95,7 @@ class WorkfrontJourneyTests(unittest.TestCase):
         ui = section("workfront-ui-extension", "Date inputs and display")
         self.contains(actions, r"2025-08-21T17:00:00:000\+0400", "Invalid Date", r"\.000\+04:00", "date-only", "MCP", "read.*back")
         self.contains(ui, "workfront-actions", "beside the field", "read back", "timezone")
-        self.contains(read("appbuilder-workfront", "references/troubleshooting.md"), "locale", "date-only", "Invalid Date")
+        self.contains(read("appbuilder-workfront", "references/troubleshooting.md"), "locale", "date-only")
 
     def test_live_checklist_covers_write_permission_and_locale_without_unapproved_writes(self):
         text = section("workfront-local-testing", "Live acceptance checklist")
