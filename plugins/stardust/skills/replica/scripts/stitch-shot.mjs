@@ -834,10 +834,21 @@ async function loadedStyles(page, checks, timeout) {
   if (paths.length) {
     // The response body can finish before Chrome attaches the sheet to the document.
     await page.waitForFunction((wanted) => {
-      const loaded = new Set([...document.styleSheets].filter((s) => s.href && !s.disabled)
-        .map((s) => new URL(s.href)).filter((u) => u.origin === location.origin)
-        .map((u) => u.pathname));
-      return wanted.every((path) => loaded.has(path));
+      const missing = new Set(wanted);
+      const sheets = new Set(document.styleSheets);
+      for (const sheet of sheets) {
+        if (sheet.disabled) continue;
+        if (sheet.href) {
+          const url = new URL(sheet.href);
+          if (url.origin !== location.origin) continue;
+          missing.delete(url.pathname);
+        }
+        if (!missing.size) return true;
+        for (const rule of sheet.cssRules) {
+          if (rule.type === CSSRule.IMPORT_RULE && rule.styleSheet) sheets.add(rule.styleSheet);
+        }
+      }
+      return false;
     }, paths, { timeout }).catch((error) => {
       throw new Error('STALE EDS: stylesheet not ready: ' + error.message.split('\n')[0]);
     });

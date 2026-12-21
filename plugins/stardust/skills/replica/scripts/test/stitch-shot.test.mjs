@@ -862,6 +862,9 @@ if (pwProbe.status !== 0) {
     + 'document.head.append(sheet);';
   const body = '<style>body{background:red;height:3600px}</style><main>Test</main>'
     + '<script>document.body.className = "cards";';
+  const theme = '@import url("/blocks/cards/cards.css?fast");';
+  pages['/imports'] = html('Imports', '<style>@import url("/blocks/theme/theme.css");</style>'
+    + '<main class="cards" style="height:1200px"><h1>Imports</h1></main>');
   pages['/no-css'] = html('No CSS', '<link rel="stylesheet" href="/blocks/banner/banner.css">'
     + '<main><h1>Banner</h1></main>');
   pages['/delayed-css'] = html('Delayed CSS', body + inject('slow') + '</script>');
@@ -873,6 +876,11 @@ if (pwProbe.status !== 0) {
     + '<section class="cards">One</section>');
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1/').pathname;
+    if (path === '/blocks/theme/theme.css') {
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.end(theme);
+      return;
+    }
     if (path === '/blocks/cards/cards.css') {
       res.writeHead(200, { 'content-type': 'text/css' });
       if (req.url.endsWith('?slow') || req.url.endsWith('?headers')) {
@@ -929,6 +937,25 @@ if (pwProbe.status !== 0) {
       assert.match(result.stderr, /STALE EDS:.*cards[.]css/);
       assert.equal(existsSync(result.out), false);
       assert.equal(result.cap, null);
+    });
+    await check('e2e: wait for nested CSS imports and verify their bytes', async () => {
+      const hash = (text) => createHash('sha256').update(text).digest('hex');
+      const capture = (name, expected) => stitch('/imports', name, [
+        '--build', '--no-dismiss', '--wait', '50', '--timeout', '4000',
+        '--expect-css', JSON.stringify({
+          '/blocks/theme/theme.css': hash(theme), '/blocks/cards/cards.css': hash(expected),
+        }),
+      ]);
+      const stale = await capture('imports-old', cardStyle);
+      assert.equal(stale.status, 9, stale.stderr);
+      assert.match(stale.stderr, /browser CSS differs.*cards[.]css/);
+      assert.equal(existsSync(stale.out), false);
+      const result = await capture('imports', blue);
+      assert.equal(result.status, 0, result.stderr);
+      const { PNG } = await import('pngjs');
+      const { data, width } = PNG.sync.read(readFileSync(result.out));
+      const offset = (width * 215 + 180) * 4;
+      assert.equal(data.toString('hex', offset, offset + 3), '0000ff');
     });
     await check('e2e: record absent project CSS without waiting for a missing sheet', async () => {
       const args = ['--build', '--wait', '50', '--timeout', '3000', '--no-dismiss',
