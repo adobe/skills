@@ -200,8 +200,8 @@ import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInven
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const { SIZING_FILE, SizingError, readSizing, siblingPath, pathKey, gateTarget } =
-  await import(CONTRACTS.href);
+const { SIZING_FILE, SizingError, readSizing, siblingPath, pathKey, gateTarget,
+  failedCriterion, gateRowVerdict } = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
 export const BATCH = 25;
@@ -1373,10 +1373,12 @@ function keepOtherChecks(out, rows) {
   if (!previous?._provenance?.writtenAt) return;
   const next = new Map(rows.map((row) => [row.slug, row]));
   const keep = previous.rows.filter((row) => {
-    if (!row.edsOrigin || (isErrorRow(row) && !row.staleEds)) return false;
+    if (!row.edsOrigin) return false;
+    const failed = gateRowVerdict(row) === false;
+    if (isErrorRow(row) && !failed && !row.staleEds) return false;
     const now = next.get(row.slug);
-    if (!now) return row.staleEds || (!row.pass && !row.passWithOverride);
-    return now.edsOrigin !== row.edsOrigin || (isErrorRow(now) && !now.staleEds);
+    if (!now) return row.staleEds || failed;
+    return now.edsOrigin !== row.edsOrigin || (isErrorRow(now) && (failed || !now.staleEds));
   });
   if (keep.length) writeRun(out, 'prior', { _provenance: previous._provenance, rows: keep });
 }
@@ -1824,18 +1826,21 @@ async function main() {
   const rowOf = (p) => {
     const r = results[p.slug] || {}; const px = r.pixel || {};
     const recheck = opts.stage === 'published' && opts.recaptureEds;
-    const stale = px.error?.startsWith('STALE EDS:') || (recheck && px.pct == null);
+    const stale = px.error?.startsWith('STALE EDS:');
+    const missing = recheck && px.pct == null;
     const v = verdict({
       pixel: px, clip: r.clip || null, content: r.content || null, units: r.units || null,
-      override: stale ? null : OVERRIDES[p.slug] || null, allowance: CLIP_ALLOW[p.slug]?.max || 0,
+      override: stale || missing ? null : OVERRIDES[p.slug] || null,
+      allowance: CLIP_ALLOW[p.slug]?.max || 0,
       capture: {
         fonts: fontsNotLoaded(r.origin, r.eds), fontsSkipped: fontChecksSkipped(r.origin, r.eds),
       },
     }, VERDICT_OPTS);
     const ref = (r.origin && r.origin.reference) || null;
     if (r.repeat) v.notes.push(r.repeat);
+    const inconclusive = recheck && (missing || v.probeErrors.length) && !failedCriterion(v);
     return {
-      ...(stale || (recheck && v.probeErrors.length) ? { staleEds: true } : {}),
+      ...(stale || inconclusive ? { staleEds: true } : {}),
       ...(opts.stage === 'published' ? { edsOrigin: originOf(edsUrl(p)) } : {}),
       slug: p.slug, path: p.deployedPath || new URL(p.liveUrl).pathname,
       template: p.template, tier: p.fidelityTier, origin: r.origin?.instrument,

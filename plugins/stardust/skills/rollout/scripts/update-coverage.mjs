@@ -199,6 +199,8 @@ function coverageRow(row, origin) {
   return {
     pass: row.pass, edsOrigin: row.edsOrigin || origin,
     passWithOverride: row.passWithOverride ?? !!row.override,
+    failing: row.failing, clipPass: row.clipPass, contentPass: row.contentPass,
+    unitPass: row.unitPass, heightPass: row.heightPass,
     ...(row.measurementId ? { measurementId: row.measurementId, slug: row.slug } : {}),
     pct: row.pct, heightDelta: row.heightDelta, clipped: row.clipped ?? null,
     content: row.content || null, reasons: row.reasons || [],

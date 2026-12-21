@@ -259,6 +259,28 @@ await check('--gate writes delivery.gate from a gate-all summary; a failing veri
   assert.equal(bad.code, 1, 'a file without rows[] is refused');
 });
 
+await check('coverage keeps a clip failure without pixels across widths and hosts', async () => {
+  const { proj, out } = fixture();
+  const live = 'https://live.example';
+  const file = join(proj, 'summary.json');
+  const slug = 'page-0';
+  await run([slug, '--status', 'deployed'], proj);
+  const ingest = async (edsOrigin, breakpoint, row) => {
+    const table = { _provenance: { breakpoint }, rows: [{ slug, edsOrigin, ...row }] };
+    writeFileSync(file, JSON.stringify(table));
+    const result = await run(['--gate', file], proj);
+    assert.equal(result.code, 0, result.err);
+    return readPages(out)[0].delivery;
+  };
+  const pass = { pass: true, pct: 1 };
+  const fail = { pass: false, pct: null, clipPass: false, reasons: ['clipped 3'] };
+  assert.equal((await ingest(live, 360, fail)).status, 'failed');
+  assert.equal((await ingest(live, 1440, pass)).gate.pass, false);
+  assert.equal((await ingest('https://preview.example', 360, pass)).gate.pass, false);
+  assert.equal((await ingest(live, 360, { pct: null, error: 'no image' })).gate.pass, false);
+  assert.equal((await ingest(live, 360, pass)).status, 'deployed');
+});
+
 await check('only a later measurement on the same host clears stale coverage', async () => {
   const { proj, out } = fixture();
   const live = 'https://main--site--org.aem.live';

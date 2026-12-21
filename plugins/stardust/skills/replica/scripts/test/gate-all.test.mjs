@@ -925,6 +925,54 @@ check('keep every fresh host but never revive a replaced capture on return', () 
   } finally { done(); }
 });
 
+check('a live content failure survives a pixel error and a passing preview', () => {
+  const project = deliveryProject({ probes: true });
+  const { live, preview, gate, ingest, delivery, verify, close, rows, unit } = project;
+  try {
+    const missing = { STUB_COMPARE_ERROR: 'yes',
+      STUB_BY_SLUG: '{"a":{"content-presence":{"missing":3}}}' };
+    assert.equal(gate(live, [], missing).status, 2);
+    assert.equal(rows().a.pct, null);
+    assert.equal(rows().a.content.missing, 3);
+    ingest();
+    assert.equal(delivery().status, 'failed');
+    assert.equal(gate(preview).status, 0);
+    assert.match(close().stdout, /gate_failed:.*1440.*a/, 'before ingesting preview');
+    assert.equal(unit().status, 2, 'no pixel measurement for live');
+    ingest();
+    assert.equal(delivery().gate.pass, false);
+    assert.match(delivery().error, /MISSING 3/);
+    assert.equal(verify().status, 1);
+    assert.equal(gate(live, ['--recapture-eds'], missing).status, 2);
+    ingest();
+    assert.equal(delivery().gate.pass, false);
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('a failed units check stands even when the content probe errors', () => {
+  const project = deliveryProject({ probes: true, units: true });
+  const { live, preview, gate, ingest, delivery, verify, close, rows } = project;
+  try {
+    const extra = { STUB_CONTENT_RC: '1', STUB_BY_SLUG: '{"a":{"unit-geometry":{"off":2}}}' };
+    assert.equal(gate(live, [], extra).status, 2);
+    assert.equal(rows().a.unitPass, false);
+    assert.equal(rows().a.probeErrors.length, 1);
+    ingest();
+    assert.equal(gate(preview).status, 0);
+    ingest();
+    assert.equal(verify().status, 1);
+    assert.equal(delivery().gate.pass, false);
+    assert.match(close().stdout, /gate_failed:.*1440.*a/);
+    assert.equal(gate(live).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+  } finally { project.done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

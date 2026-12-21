@@ -3,15 +3,20 @@
  * Owns the published gate history for replica and rollout. No I/O.
  */
 
-/** A capture error has no verdict unless another check failed or an override applies. */
+/** Check the criteria that ran, even when the comparison or another probe failed. */
+export function failedCriterion(row) {
+  if (Array.isArray(row.failing)) {
+    return row.failing.some((name) => name !== 'capture' && name !== 'probe');
+  }
+  return [row.clipPass, row.contentPass, row.unitPass, row.heightPass].includes(false);
+}
+
+/** A capture or probe error alone gives no verdict. */
 export function gateRowVerdict(row) {
   if (!row || row.staleEds) return null;
+  if (row.probeErrors?.length) return failedCriterion(row) ? false : null;
   if (row.pass || ('passWithOverride' in row ? row.passWithOverride : row.override)) return true;
-  if (row.pct != null) return false;
-  const failed = Array.isArray(row.failing)
-    ? row.failing.some((c) => c !== 'capture' && c !== 'probe')
-    : [row.clipPass, row.contentPass, row.unitPass].includes(false);
-  return failed ? false : null;
+  return row.pct != null || failedCriterion(row) ? false : null;
 }
 
 /** A page can have independent live and preview results at the same width. */
@@ -27,8 +32,9 @@ export function recordGate(targets, width, hit) {
     return false;
   }
   if (row.staleEds) targets.set(key, { measured: last?.measured, stale: hit });
-  else if (row.pct != null && !row.probeErrors?.length) targets.set(key, { measured: hit });
-  else if (row.edsOrigin && !last?.stale && gateRowVerdict(last?.measured?.row) === true) {
+  else if (gateRowVerdict(row) === false || (row.pct != null && !row.probeErrors?.length)) {
+    targets.set(key, { measured: hit });
+  } else if (row.edsOrigin && !last?.stale && gateRowVerdict(last?.measured?.row) === true) {
     const stale = { ...hit, row: { ...row, pass: null, pct: null, staleEds: true } };
     targets.set(key, { measured: last.measured, stale });
   } else return null;

@@ -270,6 +270,26 @@ check('gates: another table with the same capture cannot clear a stale result', 
   assert.equal(contracts.gateHolds(targets).stale, undefined);
 });
 
+check('gates: a partial failure is decisive but a probe timeout alone is not', () => {
+  const targets = new Map();
+  const record = (at, row) => {
+    contracts.recordGate(targets, 360, { at, row });
+    return contracts.gateHolds(targets).failure?.row;
+  };
+  const error = { pass: false, pct: null, failing: ['capture', 'probe'], probeErrors: ['clip'] };
+  assert.equal(record(1, error), undefined);
+  assert.equal(record(2, { ...error, pct: 1 }), undefined);
+  const failure = { ...error, failing: ['capture', 'content', 'probe'] };
+  assert.deepEqual(record(3, failure), failure);
+  assert.deepEqual(record(4, { pct: null, passWithOverride: true }), failure);
+  assert.deepEqual(record(5, error), failure);
+  assert.equal(record(6, { pct: 1, pass: true }), undefined);
+  for (const key of ['contentPass', 'clipPass', 'unitPass']) {
+    const row = { pass: false, pct: null, [key]: false };
+    assert.deepEqual(record(7, row), row);
+  }
+});
+
 check('gates: only a newer verdict from the same host and width can clear a hold', () => {
   const targets = new Map();
   const record = (width, edsOrigin, at, row) => {

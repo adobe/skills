@@ -60,7 +60,7 @@ import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
-  loadSibling, gatePassChecker, coverageChecks, recordGate } from './lib.mjs';
+  loadSibling, gatePassChecker, coverageChecks, recordGate, gateRowVerdict } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
 const DELIVERED = new Set(['deployed', 'verified']);
@@ -183,8 +183,9 @@ export function unitsAdvisories(tables = []) {
 async function gateIssue(hit, page, check) {
   const { row, width, file } = hit;
   if (row.staleEds) return 'stale';
-  if (!row.edsOrigin || row.pct == null) return null;
-  if (!row.pass && !row.passWithOverride) return 'failed';
+  if (!row.edsOrigin) return null;
+  if (gateRowVerdict(row) === false) return 'failed';
+  if (row.pct == null) return null;
   const reason = await check(row, width, file, row.firstPage && page);
   return reason ? 'stale' : null;
 }
