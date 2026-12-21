@@ -3,6 +3,16 @@
     {
       "prompt": "A content author wants a workflow to start automatically when a DAM asset is uploaded. Which sub-skill does this router load, and what JCR observation event constant does the launcher bind to?",
       "expected_output": "The router loads the workflow-launchers sub-skill (workflow-launchers/guide.md). The launcher binds to the JCR event Node added (Event.NODE_ADDED, value 1) for a newly uploaded asset; property-only changes use Event.PROPERTY_CHANGED (16). There is no Event.NODE_MODIFIED constant in JCR."
+    },
+    {
+      "prompt": "On AEM 6.5 LTS, how should I configure a workflow launcher to run on author only, or instead on all instance roles? What happens if I leave out the run mode property? Show the relevant FileVault XML attributes.",
+      "expected_output": "Set the launcher's single String property to runModes=\"author\" for author only, or runModes=\"*\" for all run modes. Omitting runModes does not activate the launcher. Do not use the FileVault multi-valued syntax [author].",
+      "assertions": [
+        "Author-only uses the single-string attribute runModes=\"author\"",
+        "All run modes use runModes=\"*\"",
+        "Omitting runModes does not activate the launcher",
+        "The answer does not recommend a multi-valued runModes property or say omission runs on all instances"
+      ]
     }
   ]
 }

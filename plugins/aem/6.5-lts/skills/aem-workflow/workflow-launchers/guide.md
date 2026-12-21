@@ -141,7 +141,7 @@ Node structure (`.content.xml`):
     description="Start DAM update workflow on new original rendition upload"/>
 ```
 
-`runModes` is a single String, not a multi-valued property: use `runModes="author"`, not the FileVault array syntax `[author]`. A `config.author/` or `config.publish/` folder under the launcher configuration path does not gate launchers by run mode.
+`runModes` is a single String, not a multi-valued property: use `runModes="author"`, not the FileVault array syntax `[author]`.
 
 Filter in `filter.xml`:
 ```xml
@@ -186,7 +186,7 @@ Launchers are the surface where workflow load is *automated*. A single bad glob 
 - **Watch multi-event amplification.** A single DAM asset upload fires multiple events — the asset node, each rendition, the metadata node. Without narrowing, one upload starts N workflows. Pin the glob to a specific descendant (e.g., `/jcr:content/renditions/original`) when you only want one trigger per upload.
 - **Avoid infinite loops.** A workflow whose process step writes to a path the launcher watches will re-trigger itself. **Default strategy: tag the JCR `Session` with `setUserData("changedByWorkflowProcess")` before the write so `WorkflowLauncherListener` ignores the resulting events.** The `session` parameter on `WorkflowProcess.execute()` is a `WorkflowSession`, **not** a JCR `Session` — adapt it first: `javax.jcr.Session jcrSession = session.adaptTo(javax.jcr.Session.class); jcrSession.getWorkspace().getObservationManager().setUserData("changedByWorkflowProcess");`. If you write through a service-user `ResourceResolver` instead, tag that resolver's underlying `Session` — it is a different `Session` instance and the flag does not propagate. This is the most robust pattern (works across model changes, no static config to keep in sync). Use the launcher's `excludeList` only when you can statically name every model that might re-trigger; use a JCR property flag when the workflow writes to a different node than the launcher watches. See `condition-patterns.md` for code.
 - **Use transient workflows for high-volume launchers.** Set `transient="true"` on the workflow model (see [workflow-model-design Architecture Considerations](../workflow-model-design/SKILL.md)). Persistent workflows in this regime bloat `/var/workflow/instances` quickly.
-- **Disable broad launchers in lower environments.** A broad-match OOTB or custom launcher active in dev/stage with the same content as prod can fire on every content sync, masking real prod-vs-dev behavior. Disable it in lower envs (`enabled={Boolean}false` overlay), or restrict it with conditions tied to a prod-only marker. Use `runModes="author"` to restrict by instance role, not by environment.
+- **Disable broad launchers in lower environments.** A broad-match OOTB or custom launcher active in dev/stage with the same content as prod can fire on every content sync, masking real prod-vs-dev behavior. Disable it in lower envs (`enabled={Boolean}false` overlay), or restrict it with conditions tied to a prod-only marker.
 - **Stack mechanisms cautiously.** Pairing a Workflow Launcher with a Replication Trigger on the same content fires *two* workflows per content change. Pick one mechanism per content event.
 
 ## Debugging Launchers (6.5 LTS)
