@@ -63,7 +63,7 @@ check('the exported surface the instruments import, the denial-page names includ
   for (const name of ['CONSENT_CANDIDATES', 'isLiveHttpUrl', 'defaultWaitUntil', 'standardHeaders', 'contextOptions', 'newLiveContext', 'resolveSiteAuth', 'attachOriginAuth', 'challengeMarker', 'isChallengeResponse', 'gotoLive', 'launchLiveBrowser', 'launchStealthHeaded', 'browserTier', 'acceptConsent', 'dismissOverlays',
     'stealthEnabled', 'platformLabel', 'chromeMajor', 'browserIdentity', 'LIVE_PACE_MS_DEFAULT', 'LIVE_MAX_PARALLEL_DEFAULT', 'LIVE_MAX_WAIT_MS_DEFAULT', 'LIVE_LEASE_MS_DEFAULT', 'LIVE_WAITER_STALE_MS', 'LIVE_STATE_TTL_MS_DEFAULT', 'LIVE_RETRY_AFTER_MAX_MS', 'LIVE_BOOKKEEPING_WAIT_MS',
     'livePaceMs', 'liveMaxParallel', 'liveMaxWaitMs', 'liveStateTtlMs', 'liveStateEnabled', 'liveStateRoot', 'liveHostStateDir', 'paceSlot', 'liveThrottleDecision',
-    'tryAcquireLiveLock', 'paceLiveNavigation', 'runLiveNavigation', 'isTransportError', 'recordLiveBotSignal', 'recordLiveNavigationSuccess', 'persistLiveStorageState', 'resetLivePacing',
+    'tryAcquireLiveLock', 'paceLiveNavigation', 'runLiveNavigation', 'isTransportError', 'recordLiveBotSignal', 'recordLiveNavigationSuccess', 'persistLiveStorageState', 'dropLiveStorageState', 'resetLivePacing',
     'browserUserAgent', 'DENIAL_TEXT_MAX_BYTES', 'DENIAL_PROBE_MS', 'DENIAL_SIGNATURES', 'DENIAL_ERROR_HEADING', 'normalizeDenialText', 'denialProbeInPage', 'denialMarker', 'withDeadline', 'pageDenial', 'botChallengeError', 'LAYOUT_MAX_PX', 'SHOT_MAX_HEIGHT', 'pageSizeInPage', 'layoutOverflow', 'shotPlan', 'SOURCE_CHANGED_EXIT', 'isSourceChange', 'sourceChangedLine', 'redirectChain', 'checkLanding']) assert.ok(name in session, `${name} exported`);
   for (const name of ['normalizeDenialText', 'denialProbeInPage', 'denialMarker', 'withDeadline', 'pageDenial', 'botChallengeError', 'launchLiveBrowser', 'launchStealthHeaded', 'browserIdentity', 'browserUserAgent', 'challengeMarker']) assert.equal(typeof session[name], 'function', name);
   assert.ok(!('REAL_CHROME_UA' in session), 'no hard-coded user agent is exported any more — the browser presents its own');
@@ -1960,6 +1960,10 @@ await checkAsync('shared storage state: host jars stay isolated and private, a f
   assert.deepEqual(hostState.cookies.map((c) => c.name), ['session']);
   assert.deepEqual(hostState.origins.map((o) => o.origin), ['https://www.example.com']);
   assert.equal(statSync(stateFile).mode & 0o777, 0o600, 'state file is private');
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), true, 'a walled host\'s jar entry is dropped (#1050)');
+  assert.equal(fs.existsSync(stateFile), false);
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), false, 'nothing to drop');
+  assert.equal(await session.persistLiveStorageState(ctx, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true);
   assert.equal(statSync(session.liveHostStateDir(LIVE_URL, { stateRoot })).mode & 0o777, 0o700, 'host directory is private');
 
   const browser = stubBrowser({ tier: 'chrome' });

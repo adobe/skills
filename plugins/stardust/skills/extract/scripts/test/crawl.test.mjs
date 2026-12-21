@@ -31,7 +31,7 @@ import * as crawl from '../crawl.mjs';
 const session = await import(['../../../stardust/scripts/browser.mjs', '../../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
 
 const {
-  captureGaps, clearChallenge, crawlerLiveBindings, localeRootPath, maxPages, selectPages, parseArgs, discover, pageTimeoutMs, PAGE_TIMEOUT_MS_DEFAULT, challengeMarker, isChallengeResponse, isFingerprintBlock, WALL_TITLE, WALL_TEXT_MAX_BYTES, wallProbeInPage, inlineWallMarker, probeEntry, capturePage, screenshotPage,
+  captureGaps, clearChallenge, crawlerLiveBindings, localeRootPath, maxPages, selectPages, parseArgs, discover, pageTimeoutMs, PAGE_TIMEOUT_MS_DEFAULT, challengeMarker, isChallengeResponse, isFingerprintBlock, WALL_TITLE, WALL_TEXT_MAX_BYTES, wallProbeInPage, inlineWallMarker, probeEntry, capturePage, retryWalled, WALL_COOLDOWN_MS, screenshotPage,
 } = crawl;
 
 // the stub pages below navigate one host back-to-back; live-session's per-host pacing has its own tests
@@ -953,6 +953,36 @@ await checkAsync('capturePage: a redirect to a 404 → RedirectBroken with the c
     const vendor = stubPage({ probes: [{ title: 'Not found', text: 'Request unsuccessful. Not found.', bytes: 32, headings: ['Not found'], frames: [] }] });
     await assert.rejects(capturePage(vendor.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management interstitial served as HTTP 200: denial page — "Request unsuccessful"' });
   } finally { rmSync(out, { recursive: true, force: true }); }
+});
+await checkAsync('capturePage (#1050): a 2xx vendor denial on an inner page is one bot signal, never a success, its cookie is dropped from the shared jar, never saved; a clean page is a success and saved', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  const hooks = () => {
+    const calls = [];
+    return { calls, runLiveNavigation: async (_p, _u, navigate) => navigate(), liveResponseSignalRecorded: () => false,
+      recordLiveBotSignal: async () => { calls.push('signal'); return { paceMs: 8000 }; },
+      recordLiveNavigationSuccess: async () => { calls.push('success'); },
+      persistLiveStorageState: async () => { calls.push('persist'); },
+      dropLiveStorageState: async () => { calls.push('drop'); } };
+  };
+  try {
+    const denied = hooks();
+    const wall = stubPage({ probes: [{ title: '', text: 'Request unsuccessful. Incapsula incident ID: 123-456', bytes: 52, headings: [], frames: [] }] });
+    await assert.rejects(capturePage(wall.context, `${O}/a`, 'a', argsFor(out), denied), { errorClass: 'BotChallenge', walled: true, paceMs: 8000 });
+    assert.deepEqual(denied.calls, ['signal', 'drop']);
+    const clean = hooks();
+    await capturePage(stubPage().context, URL_, 'index', argsFor(out), clean);
+    assert.deepEqual(clean.calls, ['success', 'persist']);
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+await checkAsync('retryWalled (#1050): the walled pages are retried once, in order, only after the cool-down; a page still walled stops the pass (the rest stay denied), another error is that page\'s new failure', async () => {
+  const events = [];
+  const wallErr = Object.assign(new Error('wall'), { walled: true, paceMs: 15000 });
+  const other = new Error('HTTP 500');
+  const outcome = { a: null, b: other, c: wallErr, d: null };
+  const r = await retryWalled(['a', 'b', 'c', 'd'], async (item) => { events.push(item); if (outcome[item]) throw outcome[item]; }, { wait: async (ms) => { events.push(ms); } });
+  assert.deepEqual(events, [WALL_COOLDOWN_MS, 'a', 'b', 'c']);
+  assert.deepEqual(r, { recovered: ['a'], failed: [{ item: 'b', err: other }], denied: ['c', 'd'], paceMs: 15000 });
+  assert.equal(WALL_COOLDOWN_MS, 180000);
 });
 await checkAsync('capturePage: a 500 is retried once after 2 s, then HTTPError, a 500 then a 200 is captured, a 503 with Retry-After is not retried', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));

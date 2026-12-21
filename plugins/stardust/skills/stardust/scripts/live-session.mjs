@@ -791,6 +791,25 @@ export async function persistLiveStorageState(pageOrContext, url, options = {}) 
   }
 }
 
+/**
+ * Drop a host's jar entry: a page that answered a denial holds a flagged cookie, and a later process must not start
+ * with it. Returns true when a file was removed.
+ */
+export async function dropLiveStorageState(url, options = {}) {
+  const host = liveHost(url);
+  if (!host) return false;
+  try {
+    await (stateWriteQueueByHost.get(host) || Promise.resolve()).catch(() => {}); // a write in flight lands first
+    const file = path.join(liveHostStateDir(url, { stateRoot: options.stateRoot }), 'storage-state.json');
+    if (!existsSync(file)) return false;
+    rmSync(file, { force: true });
+    return true;
+  } catch (error) {
+    warnStateSave(host, error);
+    return false;
+  }
+}
+
 // ---- identity: what the browser is, said once, derived never invented ----------------------------------------------
 /** Whether the existing automation-signal handling is active; only STARDUST_STEALTH=0 disables it. */
 export const stealthEnabled = () => process.env.STARDUST_STEALTH !== '0';
