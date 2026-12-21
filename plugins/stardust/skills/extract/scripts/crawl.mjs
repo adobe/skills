@@ -1817,7 +1817,9 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // the page as it is right before the capture → its outcome: a client redirect to a failing document, a vendor wall,
   // then landing's table. Judged once, after the scroll and the reveal settle: a meta refresh or a script that fires
   // during the scroll, and a not-found heading that fades in (#981), are what the capture would see.
-  const entry = Boolean(args.url) && captureKey(url) === captureKey(args.url);
+  // the entry page, unless the entry moved to another path: its landing (args.url once another origin is adopted) is a
+  // page like any other, compared with the fingerprint (a not-found template there is no page to capture)
+  const entry = !args.entryMoved && Boolean(args.url) && captureKey(url) === captureKey(args.url);
   const docUrl = await docUrlOf();
   // where the page is: the address after the settle (page.url(), as on main: a client router's move counts), unless a
   // new document loaded during the scroll (a late meta refresh); an address the scroll rewrites is the same page
@@ -2070,8 +2072,8 @@ async function main() {
   // the soft-404 fingerprint: one request for a path that cannot exist, before the queue starts
   // the probe page is on the entry, unless the entry moved to another path (/ → /en/), which may be the not-found
   // template itself: then it is no baseline to compare with
-  const entryMoved = !landedOn(new URL(requested.pathname + requested.search, probe.url()).href, probe.url());
-  const entryProbe = entryMoved ? null : await probe.evaluate(wallProbeInPage).catch(() => null);
+  args.entryMoved = !landedOn(new URL(requested.pathname + requested.search, probe.url()).href, probe.url());
+  const entryProbe = args.entryMoved ? null : await probe.evaluate(wallProbeInPage).catch(() => null);
   const notFound = await notFoundFingerprint(probe, args.origin, { entry: entryProbe });
   args.notFound = notFound.fingerprint;
   console.error(`[crawl] not-found probe ${notFound.url}: ${notFound.fingerprint ? `HTTP ${notFound.status} "${notFound.title}" / "${notFound.h1}", a page with this title and h1 is SoftNotFound` : `HTTP ${notFound.status ?? notFound.error}${notFound.redirectsTo ? ` to ${notFound.redirectsTo}` : ''}${notFound.sameAsEntry ? ', the entry page\'s title and h1' : ''}, no soft-404 fingerprint`}`);

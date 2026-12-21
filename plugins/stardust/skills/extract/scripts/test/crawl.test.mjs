@@ -1530,12 +1530,13 @@ if (playwrightHere) {
       for (const path of ['/gone', '/aria', '/fade', '/bare', '/decor']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
   });
-  await checkAsync('main on a real site: a root that 301s to the site\'s not-found template keeps the fingerprint, and its landing is a RedirectBroken, never a page or a redirect row; a root that 301s to a real page is still a row and that page', async () => {
+  await checkAsync('main on a real site: a root that 301s to the site\'s not-found template keeps the fingerprint, and its landing is a RedirectBroken, never a page or a redirect row (a SoftNotFound when the origin moves too); a root that 301s to a real page is still a row and that page', async () => {
     const { createServer } = await import('node:http');
     const notFound = `<!doctype html><title>Oops</title><nav>${'<a href="/">Home</a> '.repeat(20)}</nav><h1>Page not found</h1><p>${'Try the search or browse our products. '.repeat(60)}</p>`;
-    const crawlOf = async (landing) => {
+    const crawlOf = async (landing, host = '127.0.0.1') => {
       const server = createServer((q, r) => {
-        if (q.url === '/') { r.writeHead(301, { location: '/en/' }); r.end(); return; }
+        // the root moves to /en/, on another origin too (127.0.0.1 → localhost) when `host` is localhost
+        if (q.url === '/') { r.writeHead(301, { location: `http://${host}:${server.address().port}/en/` }); r.end(); return; }
         const body = q.url === '/en/' && landing === 'page' ? `<!doctype html><title>Home</title><h1>Welcome</h1><p>${'Our products. '.repeat(60)}</p>` : notFound;
         r.writeHead(200, { 'content-type': 'text/html' }); r.end(body);
       });
@@ -1551,6 +1552,9 @@ if (playwrightHere) {
     };
     assert.deepEqual(await crawlOf('not-found'), { fingerprint: { title: 'Oops', h1: 'Page not found' }, rows: [], failures: [['/', 'RedirectBroken']], pages: [] });
     assert.deepEqual(await crawlOf('page'), { fingerprint: { title: 'Oops', h1: 'Page not found' }, rows: [['/', '/en/']], failures: [], pages: ['en.json'] });
+    // the origin moves too: the crawl adopts it and starts on /en/, a page like any other (a SoftNotFound, never captured)
+    const moved = await crawlOf('not-found', 'localhost');
+    assert.deepEqual([moved.fingerprint, moved.failures.map((f) => f[1]), moved.pages], [{ title: 'Oops', h1: 'Page not found' }, ['SoftNotFound'], []]);
   });
 }
 
