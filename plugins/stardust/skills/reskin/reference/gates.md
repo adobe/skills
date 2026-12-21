@@ -495,7 +495,7 @@ item or fix the mapping. `summary.json` records the coverage counts.
 | Step | Class | Asserts | Tolerance |
 |---|---|---|---|
 | B0 join | blocks | `mapping.md`'s rendered rows are exactly the page's top-level `section[data-slot]`s, in order, with the mapped `data-module` and the slot's first heading; a `chrome` row whose Donor module is an included module joins the page's header or footer as section `header` / `footer` | exact; drift names the slot |
-| B1 geometry | blocks | width, height, left, right, top, gaps, paddings of page boxes against Figma nodes (relative to the module root) or a token; an entry on an image node measures the `img`, `picture`, `video`, `svg` or `canvas`, or the element painting its own `background-image`: a wrapper is unmeasurable | ±1px (Figma has half pixels, `measure-live` rounds) unless an entry says why |
+| B1 geometry | blocks | width, height, left, right, top, gaps, paddings of page boxes against Figma nodes (relative to the module root) or a token; an entry on an image node measures the `img`, `picture`, `video`, `svg` or `canvas`, or the element painting its own `background-image`: a wrapper is unmeasurable. On a preview, an entry measured by a stand-in (`previewSelector` or a derived selector) whose Figma node paints nothing (no fill, stroke or effect) is held by the stand-in's content box for width, left and right; a painted frame keeps the border box | ±1px (Figma has half pixels, `measure-live` rounds) unless an entry says why |
 | B3 ramp | blocks | the `:root` block `donor-tokens.json` yields, and per type entry fontSize, fontWeight, lineHeight, letterSpacing, first fontFamily, color against the Figma text node | exact; lineHeight and letterSpacing ±0.1px |
 | B2 pixel | advisory | the section's slice of the frame image against the section's screenshot | none: orientation only; reference classes (light text 3%, inverted 3.5%, raster ground 4%) are uncalibrated |
 | B4 register | informational | `mandated` (passes on results of this checks file, every text style and image size covered, no waiver; results of an older file give a `stale` row: re-run `all`), `waived` (one row per waiver), `unmandated`, `out-of-kit`, `conflict` and `pre-existing`, with Figma node links | none |
@@ -642,7 +642,7 @@ finding |`). Exit 0 only when every page passes; 2 on any FAIL or NOT-RUN.
 | check | blocks when | fix |
 |---|---|---|
 | `missing-section` / `extra-section` / `order` | a source band is not rendered, added, or out of order | content-model scope, mapping order |
-| `columns` | ≥ 900px: fewer across than the source; < 900px: more (n/a for a source accordion); blocks ≥ 16px apart are columns | map `tiles`, `grid-2`, `cards` or `split`; stack at 360 |
+| `columns` | ≥ 900px: fewer across than the source; < 900px: more (n/a for a source accordion); blocks ≥ 16px apart are columns (≥ 15px as recorded: compare keeps whole pixels, so a 16px gutter can read 15px) | map `tiles`, `grid-2`, `cards` or `split`; stack at 360 |
 | `height`, `page-height`, `header-height` | band content height (padding out) outside 0.5–2× and whole band outside 0.8–1.25×, page outside 0.6–1.6×, header > 1.5× | stacked vs side-by-side, image size; the first band with a height finding |
 | `missing-image`, `image-size`, `image-icon`, `image-side` | an image is dropped (a background with no URL is none), resized past 0.25–4× area, shrunk to an icon, or moved sides | media vs icon, split side |
 | `button-line` | source buttons in 2+ columns share a bottom edge (±6px); the render's don't | the band's card hint `ctaFloor`: each card a flex column, actions at `margin-top: auto` |
@@ -666,9 +666,16 @@ without being wrong; drop a donor placeholder you find there anyway.
   Figma join requires, where the source wraps the slots in one band) is judged whole: an unpaired
   section right after the band's own folds into it when at least half of its text and image nodes are
   the band's missing nodes, by text or image asset. Every check then runs on the group (its span, all
-  its nodes, each member's tone) at the same thresholds. A source spacer paired by position with a
-  content section is no pair. A section without that evidence stays `extra-section`. The report lists
-  each fold.
+  its nodes, each member's tone, its content height less every member's padding) at the same
+  thresholds. Three pairings compare makes by position are corrected on the same evidence:
+  - a source spacer paired with a section that has text or unpaired nodes is no pair;
+  - a section paired by position (`order`) with a band that has none of its nodes goes to the band
+    before, and that band is judged on its own;
+  - a band no section is paired with takes the unpaired section right after it, or the one right
+    before it that did not fold into the band before.
+
+  A section without that evidence stays `extra-section`, a band without it `missing-section`. The
+  report lists each fold.
 - **Fail closed.** A source root or render root not found, a failed
   compare, or an unreadable chrome record is NOT-RUN (exit 1), and the
   ledger holds the page. A run that stops early leaves NOT-RUN, never an

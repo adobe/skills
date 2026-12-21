@@ -41,7 +41,11 @@ export function luminance(css) {
 // A link whose box is no taller than its lines is running text; a padded link is a button.
 const textLink = (n) => n.kind === 'control' && n.role === 'link' && n.lines > 0 && n.h <= n.lines * (num(n.lineHeight) || num(n.fontSize) * 1.2 || 24) + 4;
 
-/** The most columns any horizontal run of the band has: text, text-link and image nodes ≥ colMinW wide, x-intervals merged under colGap. */
+/**
+ * The most columns any horizontal run of the band has: text, text-link and image nodes ≥ colMinW wide, x-intervals
+ * merged under colGap. compare records whole pixels, so a gap is read 1px short (a 16px gutter between 382.67px
+ * cards reads 15px): a gap within 1px of colGap counts as colGap.
+ */
 export function columns(nodes, width) {
   const minW = RULES.colMinW[width] ?? (width >= 900 ? RULES.colMinW[1440] : RULES.colMinW[360]);
   const ns = nodes.filter((n) => (n.kind === 'text' || n.kind === 'image' || textLink(n)) && n.w >= minW && n.h > 0);
@@ -50,7 +54,7 @@ export function columns(nodes, width) {
     const row = ns.filter((m) => m.y < n.y + n.h && n.y < m.y + m.h).sort((a, b) => a.x - b.x);
     const inline = (p, m) => p && p.lines === 1 && m.lines === 1 && (textLink(p) || textLink(m)) && Math.abs(p.y - m.y) <= 4;
     let count = 0; let end = -Infinity; let prev = null;
-    for (const m of row) { if (m.x >= end + (inline(prev, m) ? RULES.inlineGap : RULES.colGap)) { count += 1; end = m.x + m.w; } else end = Math.max(end, m.x + m.w); prev = m; }
+    for (const m of row) { if (m.x + 1 >= end + (inline(prev, m) ? RULES.inlineGap : RULES.colGap)) { count += 1; end = m.x + m.w; } else end = Math.max(end, m.x + m.w); prev = m; }
     best = Math.max(best, count);
   }
   return best;
@@ -90,42 +94,68 @@ const nodeKey = (n) => (n.kind === 'image' && n.src ? `img:${assetKey(n.src)}` :
  * paired sections, so the band's other content reads as missing and the sections holding it as extra. An unpaired
  * build section right after a paired one folds into it when at least half of its text and image nodes are the
  * band's missing nodes, by text or image asset; those nodes are paired again, and the band is judged whole against
- * the group (span, nodes, every member's tone). A section without that evidence stays `extra-section`. Pure:
- * returns { cmp, folded: [{ section, build: [i…] }] } without changing the input.
+ * the group (span, nodes, every member's tone, content height less every member's padding). A section paired by
+ * position only (how `order`) with a band of none of its nodes goes to the band before on the same evidence; its
+ * band is then judged on its own. A band no section is paired with takes the unpaired section right after it on the
+ * same evidence. A section without that evidence stays `extra-section`. Pure: returns
+ * { cmp, folded: [{ section, build: [i…] }] } without changing the input.
  */
 export function foldSplitBands(cmp) {
   const missing = [...(cmp.missing || [])]; const extra = [...(cmp.extra || [])]; const nodes = [...(cmp.nodes || [])];
+  const main = (b) => (b.region || 'main') === 'main';
   // A source spacer (no text, node or background image) paired by position with a build section is no pair: the
   // spacer stays n/a as an empty band does, and the section is unpaired, so it folds on evidence or stays extra.
   const live = [...nodes.map((p) => p.live), ...missing].filter(Boolean);
   const spacer = (b) => !norm(b.firstText) && !/image\(|gradient/i.test(b.background || '') && !live.some((n) => n.section === b.i);
-  const rows = (cmp.sections || []).flatMap((r) => (r.live && r.build && (r.live.region || 'main') === 'main' && spacer(r.live) && norm(r.build.firstText)
+  const rows = (cmp.sections || []).flatMap((r) => (r.live && r.build && main(r.live) && spacer(r.live) && (norm(r.build.firstText) || extra.some((n) => n.section === r.build.i))
     ? [{ ...r, build: null }, { ...r, live: null }] : [r]));
+  const keyed = (E) => extra.filter((n) => n.section === E && nodeKey(n));
+  const wanted = (L) => { const w = new Map(); for (const m of missing.filter((n) => n.section === L && nodeKey(n))) { const q = w.get(nodeKey(m)) || []; q.push(m); w.set(nodeKey(m), q); } return w; };
+  const hits = (E, L) => { const w = wanted(L); return keyed(E).filter((n) => w.get(nodeKey(n))?.length).length; };
+  // At least half of section E's unpaired text and image nodes are band L's missing nodes.
+  const evidence = (E, L) => { const n = keyed(E).length; return n > 0 && hits(E, L) * 2 >= n; };
+  // An `order` row's section that holds band L's content and none of its own band's.
+  const claims = (x, L) => x.how === 'order' && main(x.live) && main(x.build) && evidence(x.build.i, L)
+    && !hits(x.build.i, x.live.i) && !nodes.some((p) => p.build?.section === x.build.i && p.live?.section === x.live.i);
+  // Section E's unpaired nodes move to section B; those that are band L's missing nodes are paired with them.
+  const absorb = (E, L, B) => {
+    const w = wanted(L);
+    for (const n of extra.filter((x) => x.section === E)) {
+      const at = extra.indexOf(n); const q = nodeKey(n) && w.get(nodeKey(n));
+      const moved = { ...n, section: B };
+      if (q?.length) { const m = q.shift(); missing.splice(missing.indexOf(m), 1); extra.splice(at, 1); nodes.push({ section: L, live: m, build: moved, how: 'fold', status: 'ok' }); }
+      else extra[at] = moved;
+    }
+  };
   const out = []; const folded = [];
   for (let k = 0; k < rows.length; k += 1) {
-    const r = rows[k];
-    if (!r.live || !r.build || (r.live.region || 'main') !== 'main') { out.push(r); continue; }
+    let r = rows[k]; let adopted = false;
+    if (!r.live || !main(r.live)) { out.push(r); continue; }
+    if (!r.build) {
+      const free = (x) => x && !x.live && x.build && main(x.build) && evidence(x.build.i, r.live.i);
+      if (spacer(r.live)) { out.push(r); continue; }
+      let p = out.length - 1; while (out[p]?.live && !out[p].build && spacer(out[p].live)) p -= 1;
+      let n = k + 1; while (rows[n]?.live && !rows[n].build && spacer(rows[n].live)) n += 1;
+      if (free(out[p])) { const [x] = out.splice(p, 1); absorb(x.build.i, r.live.i, x.build.i); r = { ...r, build: x.build, how: 'fold' }; }
+      else if (free(rows[n])) { const x = rows[n]; absorb(x.build.i, r.live.i, x.build.i); out.push(...rows.slice(k + 1, n)); r = { ...r, build: x.build, how: 'fold' }; k = n; }
+      else { out.push(r); continue; }
+      adopted = true;
+    }
     const L = r.live.i; const B = r.build.i; const members = [r.build]; const passed = [];
     for (let j = k + 1; j < rows.length; j += 1) {
-      if (rows[j].live && !rows[j].build && spacer(rows[j].live)) { passed.push(rows[j]); continue; }
-      if (rows[j].live || !rows[j].build || (rows[j].build.region || 'main') !== 'main') break;
-      const E = rows[j].build.i;
-      const own = extra.filter((n) => n.section === E && nodeKey(n));
-      const want = new Map(); for (const m of missing.filter((n) => n.section === L && nodeKey(n))) { const q = want.get(nodeKey(m)) || []; q.push(m); want.set(nodeKey(m), q); }
-      const hits = own.filter((n) => want.get(nodeKey(n))?.length);
-      if (!own.length || hits.length * 2 < own.length) break;
-      for (const n of extra.filter((x) => x.section === E)) {
-        const at = extra.indexOf(n); const q = nodeKey(n) && want.get(nodeKey(n));
-        const moved = { ...n, section: B };
-        if (q?.length) { const m = q.shift(); missing.splice(missing.indexOf(m), 1); extra.splice(at, 1); nodes.push({ section: L, live: m, build: moved, how: 'fold', status: 'ok' }); }
-        else extra[at] = moved;
+      const x = rows[j];
+      if (x.live && !x.build && spacer(x.live)) { passed.push(x); continue; }
+      if (x.live && x.build && claims(x, L)) {
+        absorb(x.build.i, L, B); members.push(x.build); out.push(...passed.splice(0));
+        rows[j] = { ...x, build: null }; k = j - 1; break; // its band is judged next, on its own
       }
-      members.push(rows[j].build); out.push(...passed.splice(0)); k = j;
+      if (x.live || !x.build || !main(x.build) || !evidence(x.build.i, L)) break;
+      absorb(x.build.i, L, B); members.push(x.build); out.push(...passed.splice(0)); k = j;
     }
-    if (members.length === 1) { out.push(r); continue; }
+    if (members.length === 1) { out.push(r); if (adopted) folded.push({ section: L, build: [B] }); continue; }
     const top = Math.min(...members.map((b) => b.y)); const end = Math.max(...members.map((b) => b.y + b.h));
-    const first = members[0]; const last = members.reduce((a, b) => (b.y + b.h > a.y + a.h ? b : a));
-    out.push({ ...r, build: { ...first, y: top, h: end - top, paddingTop: first.paddingTop, paddingBottom: last.paddingBottom, members } });
+    const pad = (side) => members.reduce((a, b) => a + (num(b[side]) || 0), 0);
+    out.push({ ...r, build: { ...members[0], y: top, h: end - top, paddingTop: pad('paddingTop'), paddingBottom: pad('paddingBottom'), members } });
     folded.push({ section: L, build: members.map((b) => b.i) });
   }
   return { cmp: { ...cmp, sections: out, nodes, missing, extra }, folded };

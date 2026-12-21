@@ -322,6 +322,76 @@ await check('fold: every member\'s tone is judged — a dark source band with on
   cmp.sections[0].live.background = dark; cmp.sections[0].build.background = dark; cmp.sections[1].build.background = 'rgb(250, 250, 250)';
   assert.equal(only(judgeLayout(cmp), 'tone').length, 1);
 });
+await check('columns: whole-pixel rounding — 383px cards with a 16px gutter recorded 15px apart are 3 across; 14px apart is still one column', () => {
+  assert.equal(columns([130, 529, 927].map((x) => txt(0, { x, w: 383 })), 1440), 3);
+  assert.equal(columns([txt(0, { x: 0, w: 400 }), txt(0, { x: 414, w: 400 })], 1440), 1);
+});
+// A band of `n` cards: the heading section paired with it, then one section per card, each with the given padding.
+const perCard = ({ n = 4, h = 300, pad = 0, liveH = 400 } = {}) => {
+  const head = txt(1, { text: 'Heading', y: 1010, w: 900 });
+  const rows = [row(sec(1, { y: 1000, h: liveH, firstText: 'Heading' }), sec(1, { y: 1000, h, paddingTop: pad, paddingBottom: pad, firstText: 'Heading' }))];
+  const live = []; const build = [];
+  for (let i = 1; i < n; i += 1) {
+    rows.push(row(null, sec(1 + i, { y: 1000 + i * h, h, paddingTop: pad, paddingBottom: pad, firstText: `Card ${i}` })));
+    live.push(txt(1, { text: `Card ${i}`, y: 1100 + i * 20 })); build.push(txt(1 + i, { text: `Card ${i}`, y: 1000 + i * h + pad }));
+  }
+  return cmpOf({ rows, pairs: [pair(head, { ...head })], missing: live, extra: build, page: { live: liveH, build: n * h } });
+};
+await check('fold: content height subtracts every member\'s padding, not only the first\'s top and the last\'s bottom', () => {
+  // 4 sections of 300px with 110px padding each: 1200px, 320px of it content, against a 400px source band.
+  const r = judgeLayout(perCard({ pad: 110 }));
+  assert.deepEqual(r.folded, [{ section: 1, build: [1, 2, 3, 4] }]);
+  assert.deepEqual(only(r, 'height'), []);
+  assert.equal(only(judgeLayout(perCard({ pad: 0 })), 'height').length, 1, 'unpadded 1200px is still 3× the band');
+});
+// Band 1: a heading and three cards; band 2: an image only. compare pairs band 2 by position with the cards' section.
+const orderPair = ({ ownImage = false } = {}) => {
+  const head = txt(1, { text: 'Heading', y: 1010, w: 900 });
+  const live = [0, 460, 920].map((x) => card(1, x)); const build = [0, 460, 920].map((x) => card(2, x));
+  const photo = img(2, { y: 2300, src: 'https://x/photo.jpg' });
+  const rows = [row(sec(1, { y: 1000, h: 1200, firstText: 'Heading' }), sec(1, { y: 1000, h: 200, firstText: 'Heading' })),
+    row(sec(2, { y: 2200, h: 500, firstText: '' }), sec(2, { y: 1200, h: 900, firstText: 'Card 0' }), { how: 'order' }),
+    row(null, sec(3, { y: 2100, h: 500, firstText: '' }))];
+  const pairs = [pair(head, { ...head })];
+  if (ownImage) pairs.push(pair(photo, { ...photo, section: 2 }));
+  return cmpOf({ rows, pairs, missing: [...live, ...(ownImage ? [] : [photo])], extra: [...build, ...(ownImage ? [] : [{ ...photo, section: 3, y: 2150 }])], page: { live: 1700, build: 1600 } });
+};
+await check('fold: a section paired by position (order) with a band of none of its nodes goes to the band before; that band takes its own section', () => {
+  const r = judgeLayout(orderPair());
+  assert.deepEqual(r.folded, [{ section: 1, build: [1, 2] }, { section: 2, build: [3] }]);
+  assert.deepEqual(blocking(r), []);
+});
+await check('fold: an order pair that shares a node with its own band stays a pair', () => {
+  assert.deepEqual(judgeLayout(orderPair({ ownImage: true })).folded, []);
+});
+// Band 2 (a heading and its copy) has no section paired with it; the render holds it in an unpaired section.
+const lonely = ({ before = false } = {}) => {
+  const head = txt(1, { text: 'Intro', y: 1010, w: 900 });
+  const own = ['Band two', 'Copy one', 'Copy two'].map((text, i) => txt(2, { text, y: 2010 + i * 40 }));
+  const b2 = sec(2, { y: 1400, h: 380, firstText: 'Band two' });
+  const rows = [row(sec(1, { y: 1000, h: 400, firstText: 'Intro' }), sec(1, { y: 1000, h: 400, firstText: 'Intro' })),
+    ...(before ? [row(null, b2), row(sec(2, { y: 2000, h: 400, firstText: 'Band two' }), null)] : [row(sec(2, { y: 2000, h: 400, firstText: 'Band two' }), null), row(null, b2)])];
+  return cmpOf({ rows, pairs: [pair(head, { ...head })], missing: own, extra: own.map((n, i) => ({ ...n, y: 1410 + i * 40 })), page: { live: 800, build: 780 } });
+};
+await check('fold: a band no section is paired with takes the unpaired section right after it (no missing-section, no extra-section)', () => {
+  const r = judgeLayout(lonely());
+  assert.deepEqual(r.folded, [{ section: 2, build: [2] }]);
+  assert.deepEqual(blocking(r), []);
+});
+await check('fold: … or the unpaired section right before it, which did not fold into the band before', () => {
+  const r = judgeLayout(lonely({ before: true }));
+  assert.deepEqual(r.folded, [{ section: 2, build: [2] }]);
+  assert.deepEqual(blocking(r), []);
+});
+await check('fold: a source spacer paired by position with an image-only section (no first text) is no pair either', () => {
+  const photo = img(2, { y: 2300, src: 'https://x/photo.jpg' });
+  const rows = [row(sec(1, { y: 1000, h: 400, firstText: 'Intro' }), sec(1, { y: 1000, h: 400, firstText: 'Intro' })),
+    row(sec(2, { y: 1400, h: 500, firstText: '' }), null),
+    row(sec(3, { y: 1900, h: 40, firstText: '' }), sec(2, { y: 1400, h: 500, firstText: '' }), { how: 'order' })];
+  const r = judgeLayout(cmpOf({ rows, missing: [photo], extra: [{ ...photo, y: 1450 }], page: { live: 940, build: 900 } }));
+  assert.deepEqual(r.folded, [{ section: 2, build: [2] }]);
+  assert.deepEqual(blocking(r), []);
+});
 await check('fold: the input record is not changed', () => {
   const cmp = splitBand(); const before = JSON.stringify(cmp);
   judgeLayout(cmp);
