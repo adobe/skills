@@ -161,6 +161,35 @@ test('the browser must check project styles that only the runtime discovers', as
   assert.deepEqual(await capture(css), { [path]: hash });
 });
 
+test('a missing runtime stylesheet stays valid only while it is absent', async (t) => {
+  const root = project(t);
+  const { watchCss, cssIssue, validCss } = await import(tool);
+  const { EventEmitter } = await import('node:events');
+  const sheet = '/blocks/banner/banner.css';
+  const capture = async (expected = {}, status = 404) => {
+    const tab = new EventEmitter();
+    tab.url = () => page;
+    const check = watchCss(tab, page, expected, { root });
+    tab.emit('request', {
+      url: () => new URL(sheet, page).href, resourceType: () => 'stylesheet',
+      response: async () => ({ status: () => status }),
+    });
+    const proof = await check.ready();
+    check.finish();
+    return proof;
+  };
+  const proof = await capture();
+  assert.equal(cssIssue(proof, root), null);
+  assert.equal(validCss({ [sheet]: null }), false, 'expected hashes can never be null');
+  assert.match(cssIssue({ '/other.css': null }, root), /missing CSS/);
+  await assert.rejects(capture({ [sheet]: hash }), /STALE EDS/);
+  await assert.rejects(capture({}, 403), /STALE EDS/);
+  mkdirSync(join(root, 'blocks/banner'));
+  writeFileSync(join(root, sheet), css);
+  assert.match(cssIssue(proof, root), /banner changed/);
+  await assert.rejects(capture(), /STALE EDS/);
+});
+
 test('check shared header and footer on the same host, even outside main', async (t) => {
   const root = project(t);
   const { checkEdge } = await import(tool);

@@ -830,7 +830,7 @@ async function takeSnapshot(page, url, opts, { html, status, tier }) {
 
 async function loadedStyles(page, checks, timeout) {
   const styles = await checks.ready();
-  const paths = Object.keys(styles);
+  const paths = Object.keys(styles).filter((path) => styles[path] !== null);
   if (paths.length) {
     // The response body can finish before Chrome attaches the sheet to the document.
     await page.waitForFunction((wanted) => {

@@ -73,6 +73,7 @@ await check('expected CSS only applies to a build and needs a map of block hashe
   const build = (map) => parseArgs(argv('u', 'o', '--build', '--expect-css', JSON.stringify(map)));
   assert.deepEqual(build(widget).opts.expectCss, widget);
   assert.throws(() => build({ '/widgets/../other.css': 'b'.repeat(64) }), /--expect-css/);
+  assert.throws(() => build({ [link]: null }), /--expect-css/);
   assert.throws(() => parseArgs(argv(...args)), /--build/);
   for (const bad of ['null', '[]', '{', '{"/bad":"abc"}', '{"/blocks/cards/cards.css":1}']) {
     assert.throws(() => parseArgs(argv('u', 'o', '--build', '--expect-css', bad)), /--expect-css/);
@@ -861,6 +862,8 @@ if (pwProbe.status !== 0) {
     + 'document.head.append(sheet);';
   const body = '<style>body{background:red;height:3600px}</style><main>Test</main>'
     + '<script>document.body.className = "cards";';
+  pages['/no-css'] = html('No CSS', '<link rel="stylesheet" href="/blocks/banner/banner.css">'
+    + '<main><h1>Banner</h1></main>');
   pages['/delayed-css'] = html('Delayed CSS', body + inject('slow') + '</script>');
   pages['/slow-headers'] = html('Late headers', body + inject('headers') + '</script>');
   pages['/late-css'] = html('Late CSS', body + inject('fast')
@@ -926,6 +929,13 @@ if (pwProbe.status !== 0) {
       assert.match(result.stderr, /STALE EDS:.*cards[.]css/);
       assert.equal(existsSync(result.out), false);
       assert.equal(result.cap, null);
+    });
+    await check('e2e: record absent project CSS without waiting for a missing sheet', async () => {
+      const args = ['--build', '--wait', '50', '--timeout', '3000', '--no-dismiss',
+        '--expect-css', '{}'];
+      const result = await stitch('/no-css', 'missing-css', args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.cap.css['/blocks/banner/banner.css'], null);
     });
     await check('e2e: verify the build CSS before saving its image and hash', async () => {
       const path = '/blocks/cards/cards.css';

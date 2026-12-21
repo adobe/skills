@@ -515,8 +515,9 @@ const css = imageHash ? JSON.parse(process.argv[process.argv.indexOf('--expect-c
   : undefined;
 const extra = process.env.STUB_EXTRA_CSS;
 if (css && extra && url.endsWith('/a')) {
-  const { readFileSync } = await import('node:fs');
-  css[extra] = createHash('sha256').update(readFileSync(extra.slice(1))).digest('hex');
+  const { existsSync, readFileSync } = await import('node:fs');
+  css[extra] = existsSync(extra.slice(1))
+    ? createHash('sha256').update(readFileSync(extra.slice(1))).digest('hex') : null;
 }
 writeFileSync(out, bytes);
 writeFileSync(out.replace(/[.]png$/, '.capture.json'), JSON.stringify({
@@ -1128,6 +1129,39 @@ check('a legacy table without a breakpoint clears after rechecking its actual wi
     const args = ['--out', 'stardust/' + dir, '--width', '360', '--recapture-eds'];
     assert.equal(gate(live, args).status, 0);
     assert.match(ingest(table, '--pin'), /pinned 1:/);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { done(); }
+});
+
+check('a new runtime stylesheet requires a new shot, even without a block in the markup', () => {
+  const project = deliveryProject();
+  const { root, live, gate, ingest, unit, verify, close, shots, rollout, done } = project;
+  try {
+    const path = '/blocks/banner/banner.css';
+    const extra = { STUB_EXTRA_CSS: path };
+    const css = join(root, path);
+    mkdirSync(dirname(css));
+    writeFileSync(join(root, 'blocks/banner/banner.js'), 'export default () => {};');
+    assert.equal(gate(live, [], extra).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(gate(live, ['--skip-existing'], extra).status, 0);
+    assert.deepEqual(shots(), []);
+    writeFileSync(css, '.banner { color: red; }');
+    assert.equal(unit().status, 2);
+    assert.equal(verify().status, 1);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    const index = rollout('site-index', '--pages-using', 'banner', '--slugs');
+    assert.equal(index.stdout.trim(), 'a');
+    assert.equal(gate(live, ['--compare-only'], extra).status, 2);
+    assert.equal(gate(live, ['--skip-existing'], extra).status, 2);
+    assert.deepEqual(shots(), []);
+    const old = { ...extra, STUB_OLD: path.slice(1) };
+    assert.equal(gate(live, ['--recapture-eds'], old).status, 2);
+    assert.deepEqual(shots(), [], 'check newly present CSS before capture');
+    assert.equal(gate(live, ['--recapture-eds'], extra).status, 0);
+    ingest();
     assert.equal(verify().status, 0);
     assert.equal(close().status, 0);
   } finally { done(); }

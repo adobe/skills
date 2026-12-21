@@ -27,18 +27,22 @@ export function blockNames(html, root = '.') {
 }
 
 /** Validate saved paths before opening files or contacting the edge. */
-export function validCss(map) {
-  return !!map && typeof map === 'object' && !Array.isArray(map)
-    && Object.entries(map).every(([path, hash]) => isProjectCss(path)
-      && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash));
+export function validCss(map, { observed = false } = {}) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return false;
+  return Object.entries(map).every(([path, hash]) => {
+    if (!isProjectCss(path)) return false;
+    if (hash === null) return observed;
+    return typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash);
+  });
 }
 
 /** Check styles from the browser, even those that do not appear in the markup. */
 export function cssIssue(map, root = '.') {
-  if (!validCss(map)) return 'missing CSS capture proof';
+  if (!validCss(map, { observed: true })) return 'missing CSS capture proof';
   for (const [path, hash] of Object.entries(map)) {
     const file = join(root, path);
-    if (!existsSync(file) || sha256(readFileSync(file)) !== hash) {
+    const current = existsSync(file) ? sha256(readFileSync(file)) : null;
+    if (current !== hash) {
       const label = path.startsWith('/blocks/') ? 'block ' + path.split('/')[2] : path;
       return label + ' changed';
     }
@@ -140,7 +144,11 @@ async function checkResponse(request, path, expected, styles, root) {
     const response = await request.response();
     if (!response) return path;
     const file = join(root, path);
-    if (!expected[path] && response.status() === 404 && !existsSync(file)) return null;
+    if (!expected[path] && response.status() === 404 && !existsSync(file)) {
+      // A JS-only block can gain a stylesheet after this capture.
+      styles[path] = null;
+      return null;
+    }
     const hash = expected[path] ?? sha256(readFileSync(file));
     if (response.status() !== 200 || sha256(await response.body()) !== hash) return path;
     styles[path] = hash;
