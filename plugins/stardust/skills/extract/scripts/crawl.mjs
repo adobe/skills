@@ -1823,8 +1823,11 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const settled = { doc: await docUrl(page), at: page.url() };
   const judge = async () => {
     const at = landedOn(settled.doc, await docUrl(page)) ? settled.at : page.url();
-    // another site's page is no page of this crawl to judge: landing gives its redirect-external row (#981)
-    if (!sameSite(at, resolvedUrl)) return landing({ url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry });
+    // another site's page is no page of this crawl to judge: landing gives its redirect-external row (#981), or an
+    // AuthWall when that site's page is a login path (an SSO screen: main's verdict)
+    const outcome = !sameSite(at, resolvedUrl) ? landing({ url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry }) : null;
+    if (outcome && !outcome.redirect) throw Object.assign(new Error(outcome.message), outcome, { status });
+    if (outcome) return outcome;
     // a document the page loaded after the response validated above (a script, a refresh): its own headers and status,
     // wherever it is. landedOn only says whether that is a move (RedirectBroken) or the same page (HTTPError)
     const doc = docs.last && !(docs.last.url() === resp.url() && docs.last.status() === resp.status()) ? docs.last : null;
@@ -1843,12 +1846,12 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
     if (wall.marker) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge' });
     // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
-    const outcome = landing({
+    const verdict = landing({
       url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry,
       probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
     });
-    if (outcome && !outcome.redirect) throw Object.assign(new Error(outcome.message), outcome, { status });
-    return outcome;
+    if (verdict && !verdict.redirect) throw Object.assign(new Error(verdict.message), verdict, { status });
+    return verdict;
   };
   // 4-step scroll to trigger lazy content
   // (a navigation that starts meanwhile destroys the context: the scroll stops, and the page is judged below)

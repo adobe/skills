@@ -1479,7 +1479,7 @@ if (playwrightHere) {
       assert.deepEqual([restored.headings, restored.heading, crawl.smallNotFound(restored)], [1, '404', true]);
     } finally { await browser.close(); }
   });
-  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a small page with no heading under a not-found title stays one, and a decorative aria-hidden one on screen; a client router\'s move at load is a js redirect (an AuthWall at /login), a path the scroll writes is the same page, a script move to another site behind a challenge is its external row; a 301 to a page whose script moves to a 404 is RedirectBroken with the whole chain', async () => {
+  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a small page with no heading under a not-found title stays one, and a decorative aria-hidden one on screen; a client router\'s move at load is a js redirect (an AuthWall at /login), a path the scroll writes is the same page, a script move to another site behind a challenge is its external row, to that site\'s /login an AuthWall; a 301 to a page whose script moves to a 404 is RedirectBroken with the whole chain', async () => {
     const { chromium } = await import('playwright');
     const { createServer } = await import('node:http');
     const pages = {
@@ -1503,8 +1503,10 @@ if (playwrightHere) {
     const server = createServer((q, r) => {
       // partner.localhost: another site behind an edge challenge, which a script on /partner moves to
       if (q.url === '/old') { r.writeHead(301, { location: '/middle' }); r.end(); return; }
+      if (q.headers.host.startsWith('partner.') && q.url === '/login') { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>Sign in</title><h1>Sign in</h1><form><input type="password"></form>'); return; }
       if (q.headers.host.startsWith('partner.')) { r.writeHead(403, { 'content-type': 'text/html', 'cf-mitigated': 'challenge', server: 'cloudflare' }); r.end('<title>Just a moment...</title>'); return; }
-      const body = q.url === '/partner' ? `<!doctype html><title>Partner</title><h1>Partner</h1><p>${'Text '.repeat(60)}</p><script>setTimeout(() => location.replace('http://partner.localhost:${server.address().port}/'), 300)</script>` : pages[q.url];
+      const to = { '/partner': '/', '/members': '/login' }[q.url];
+      const body = to ? `<!doctype html><title>Partner</title><h1>Partner</h1><p>${'Text '.repeat(60)}</p><script>setTimeout(() => location.replace('http://partner.localhost:${server.address().port}${to}'), 300)</script>` : pages[q.url];
       r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no');
     });
     await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
@@ -1523,7 +1525,7 @@ if (playwrightHere) {
         assert.deepEqual([e.errorClass, e.status, crawl.failureRow(`${base}/old`, 'old', e).chain.map((h) => `${h.status} ${new URL(h.url).pathname}`)], ['RedirectBroken', 404, ['301 /old', '200 /middle', '404 /broken']]);
         return true;
       });
-      await assert.rejects(capturePage(context, `${base}/spa-login`, 'spa-login', argsFor(out)), { errorClass: 'AuthWall' });
+      for (const path of ['/spa-login', '/members']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'AuthWall' }, path);
       for (const path of ['/gone', '/aria', '/fade', '/bare', '/decor']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
   });
