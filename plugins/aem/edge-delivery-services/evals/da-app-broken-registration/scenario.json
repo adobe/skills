@@ -1,5 +1,5 @@
 {
-  "description": "da-app checkpoint: diagnose four problems with a deployed Experience Workspace app, answers written to ANSWER.md (no network needed)",
+  "description": "da-app checkpoint: diagnose five problems with a deployed Experience Workspace app, answers written to ANSWER.md (no network needed)",
   "fixture": {
     "repoUrl": "https://github.com/adobe/aem-boilerplate.git",
     "ref": "5cea543707db900c92014b0bba93564fe325b9e4"

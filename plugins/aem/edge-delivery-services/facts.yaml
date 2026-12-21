@@ -1925,7 +1925,8 @@
     `DA_SDK` without importing it in its own module. `await DA_SDK` gives the
     shell's ready payload plus `actions`: `context` (`org`, `repo` = the site,
     `ref`, `path`, `search`, `hash`, `daOrigin`, `imsOrigin`), `token` (the
-    user's IMS access token), `email` and, in plugin hosts, `capabilities`.
+    user's IMS access token), `email` and, when the shell has panels (full-page apps too),
+    `capabilities`.
   question: >-
     How does code in an Experience Workspace (da.live) app get the App SDK,
     and what does the resolved SDK object contain?
@@ -2016,17 +2017,17 @@
 - id: da-app-dafetch-any-host
   claim: >-
     `actions.daFetch(url, opts)` adds `Authorization: Bearer <IMS token>` to
-    whatever URL it is given (plus `x-content-source-authorization` for
-    admin.hlx.page); it checks no host. On 401 it starts sign-in and returns
+    whatever URL it is given; it checks no host. On 401 it starts sign-in and returns
     the 401 without retrying. `resp.permissions` is the `x-da-actions` value
-    after `=`, split on commas (e.g. `['read','write']`).
+    after `=`, split on commas (e.g. `['read','write']`), or `undefined`
+    when the header is absent.
   question: >-
     In a da.live app, what does actions.daFetch add to a request, which hosts
     does it send the token to, what happens on a 401, and how can the app
     tell whether the user may write?
   source: >-
     https://da.live/nx/utils/daFetch.js (daFetch); adobe/da-nx@84e6918
-    nx/utils/daFetch.js; adobe/da-nx#1138 (open)
+    nx/utils/daFetch.js
   used_by:
     - skills/da-app/SKILL.md
     - skills/da-app/references/sdk.md
@@ -2107,6 +2108,7 @@
   used_by:
     - skills/da-app/SKILL.md
     - evals/da-app-build-tool/criteria.json
+    - evals/da-app-broken-registration/criteria.json
 
 - id: da-app-library-plugin-row
   claim: >-

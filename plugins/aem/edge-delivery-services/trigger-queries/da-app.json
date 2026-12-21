@@ -1,6 +1,6 @@
 {
   "name": "da-app trigger queries",
-  "description": "Should trigger when building, testing, registering or debugging a page that runs inside da.live / Experience Workspace with the App SDK: a full-page app (apps sheet) or a library plugin (library sheet), the SDK handshake, user, token and daFetch, ?ref= testing, the trust dialog, and the app's own data in DA. Near misses are page HTML (da-content), tokens for scripts outside da.live (da-auth), block library entries (aem-block-library), layout view editability (aem-layout-view), Universal Editor models (ue-component-model), App Builder actions and Sidekick plugins, which are a different extension point.",
+  "description": "Should trigger when building, testing, registering or debugging a page that runs inside da.live / Experience Workspace with the App SDK: a full-page app (apps sheet) or a library plugin (library sheet), the SDK handshake, user, token and daFetch, ?ref= testing, the trust dialog, and the app's own data in DA. Near misses are page HTML (da-content), tokens for scripts outside da.live (da-auth), block library entries (aem-block-library), layout view editability (aem-layout-view), page metadata (da-content), DA permissions (ops) and Sidekick plugins, which are a different extension point.",
   "fixture": {
     "repoUrl": "https://github.com/adobe/aem-boilerplate.git",
     "ref": "5cea543707db900c92014b0bba93564fe325b9e4"
@@ -15,21 +15,21 @@
     },
     {
       "id": "y-sdk-hangs-locally",
-      "query": "My tools/report.html awaits the SDK from da.live and works there, but opened from aem up it just spins forever. Why?",
+      "query": "My tools/report.html works when I open it from the Apps page in DA, but under aem up on localhost it sits on its spinner forever with no console error. Why?",
       "should_trigger": true,
       "skill": "da-app",
       "split": "train"
     },
     {
       "id": "y-apps-card-404",
-      "query": "I added our tool to the apps sheet of the site config. The card appears but Open goes to a 404 page on da.live.",
+      "query": "I put our tool in the config so it shows as a card on the DA Apps page. The card is there, but clicking it lands on a 404 at da.live/tools/report.",
       "should_trigger": true,
       "skill": "da-app",
       "split": "train"
     },
     {
       "id": "y-ref-branch",
-      "query": "How do I try my Experience Workspace app from a feature branch before merging it to main?",
+      "query": "How can I open the version of our internal authoring tool that's on my feature branch inside DA before I merge it to main?",
       "should_trigger": true,
       "skill": "da-app",
       "split": "train"
@@ -50,7 +50,7 @@
     },
     {
       "id": "y-library-plugin",
-      "query": "I want a button in the editor's library panel that inserts a product card into the document. How do I register and build that plugin?",
+      "query": "I want authors to click something in the editor's side panel that drops a pre-filled product card into the page they're editing. How do I build and hook that up?",
       "should_trigger": true,
       "skill": "da-app",
       "split": "test"
@@ -64,7 +64,7 @@
     },
     {
       "id": "y-store-app-data",
-      "query": "Where should a da.live app keep its own JSON data so it survives reloads, without committing it to GitHub?",
+      "query": "Our internal tool inside DA needs to save a small JSON file of settings that survives reloads, without committing it to GitHub. Where should it put it?",
       "should_trigger": true,
       "skill": "da-app",
       "split": "test"
@@ -98,15 +98,15 @@
       "split": "train"
     },
     {
-      "id": "n-ue-model",
-      "query": "Define the Universal Editor component model for our promo banner block.",
+      "id": "n-metadata-ignored",
+      "query": "The metadata block on our DA page sets a template, but the previewed page ignores it. What's wrong with the page content?",
       "should_trigger": false,
       "skill": "da-app",
       "split": "test"
     },
     {
-      "id": "n-app-builder-action",
-      "query": "Scaffold an Adobe App Builder action that receives a webhook from Workfront.",
+      "id": "n-permissions-row",
+      "query": "Give the translation team's group write access to /fr in our DA site's permissions sheet.",
       "should_trigger": false,
       "skill": "da-app",
       "split": "test"

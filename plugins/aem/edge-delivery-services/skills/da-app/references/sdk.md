@@ -36,19 +36,20 @@ There is no timeout in `sdk.js`: opened anywhere else, `await DA_SDK` waits fore
 
 | Action | Where it works | Notes |
 |---|---|---|
-| `daFetch(url, opts)` | everywhere | Adds `Authorization: Bearer`, and `x-content-source-authorization` for `admin.hlx.page`. No host check. 401 starts sign-in and returns the 401. `resp.permissions` from `x-da-actions` (value after `=`, split on `,`). A network error becomes a 500 response. |
+| `daFetch(url, opts)` | everywhere | Adds `Authorization: Bearer` (and today `x-content-source-authorization` for `admin.hlx.page`, which open [adobe/da-nx#1138](https://github.com/adobe/da-nx/pull/1138) would remove). No host check. 401 starts sign-in and returns the 401. `resp.permissions` from `x-da-actions` (value after `=`, split on `,`; `undefined` without the header). A network error becomes a 500 response. |
 | `setTitle(text)` | full page | Sets the da.live tab title. |
 | `setHash(hash)` | full page | Sets the shell's `location.hash`. Nothing sends a later shell hash change back to the app. |
-| `setPrompt(text, {autoSend})`, `showPanel(name)` | full page, when the site runs nx2 with Experience Workspace chat on | Hands a prompt to the assistant. Does nothing when chat is off (`flags` sheet: `ew.enabled`, `ew.disableChat`, `ew.coworker`; `nx2/utils/ewFlags.js`). Not tried on a live site. |
+| `setPrompt(text, {autoSend})`, `showPanel(name)` | full page, on `nx-shell` with `?nxver=2` and Experience Workspace chat on (da-nx `docs/sdk-messaging.md`) | Hands a prompt to the assistant. Does nothing when chat is off (`flags` sheet: `ew.enabled`, `ew.disableChat`, `ew.coworker`; `nx2/utils/ewFlags.js`). Not tried on a live site. |
 | `sendText`, `sendHTML(html)`, `closeLibrary`, `setHref`, `getSelection` | library plugins | Insert into the open document. |
-| `sendHTML(html, {replace: true, expected})`, `subscribeLiveDocument`, `saveDocument`, `openComparison({candidate, baseline})`, `closeComparison`, `makeDraggable`, `subscribeChatTurnCompleted` | canvas plugins, per `capabilities` | `capabilities` has `liveDocument`, `sendHTMLReplace`, `chatTurnCompleted`, `dragDrop`. `openComparison` takes `candidate` `document`, `preview` or a `/org/site/path`, and `baseline` `live` or a path. |
+| `sendHTML(html, {replace: true, expected})`, `subscribeLiveDocument`, `saveDocument`, `openComparison({candidate, baseline})`, `closeComparison`, `makeDraggable` | canvas plugins, per `capabilities` | `capabilities` has `liveDocument`, `sendHTMLReplace`, `chatTurnCompleted`, `dragDrop`. `openComparison` takes `candidate` `document`, `preview` or a `/org/site/path`, and `baseline` `live` or a path. |
+| `subscribeChatTurnCompleted(callback)` | canvas plugins, and full-page nx2 apps, when `capabilities.chatTurnCompleted === 1` | da-nx `docs/sdk-messaging.md`. |
 
-Every action is present in `actions` whatever the host. In a full-page app the plugin actions post to a port nobody handles: they fail silently.
+The shell sends `capabilities` in the ready payload whenever it has panels, for full-page apps too (`nx/blocks/shell/shell.js`). Every action is present in `actions` whatever the host. In a full-page app the plugin actions post to a port nobody handles: they fail silently.
 
 ## Calling admin APIs
 
 - `admin.da.live` (source, list, versions, config): use `daFetch` or a plain `fetch` with `Authorization: Bearer ${token}`. Both were confirmed from a full-page app.
-- `admin.hlx.page` (preview, publish, status): `daFetch` sends the headers, but a call from a full-page app was not tried. Adobe's Request Publish runs publish under the approver's own session from its app.
+- `admin.hlx.page` (preview, publish, status): `daFetch` sends the headers, but a call from a full-page app was not tried.
 - `api.aem.live` (Source Bus sites): see **da-content** and **da-auth** for which API a site uses.
 - Read `resp.permissions` from a `list` call on the folder the app writes to, so read-only users see no Save button. A 403 there also means read-only.
 
