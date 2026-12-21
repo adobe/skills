@@ -246,7 +246,7 @@ export const isSourceParity = (f) => !!(f && f.fixability === 'out-of-scope' && 
  */
 export const blocksOptimised = (f) => !!f && (f.status === 'open' || f.status === 'in-progress') && !isSourceParity(f);
 
-export const { gateHolds, gateRowVerdict, recordGate } = C;
+export const { gateHolds, gateRowVerdict, recordGate, needsGateProof } = C;
 
 /** Check a published pass against the records beside its full or partial table. */
 export function gatePassChecker(pages, state = 'stardust/state.json') {
@@ -274,12 +274,30 @@ export function gatePassChecker(pages, state = 'stardust/state.json') {
   };
 }
 
+/** The table directory identifies the breakpoint when older reports omit it. */
+export const gateWidth = (file, width) =>
+  String(width ?? file.match(/all-([0-9]+)/)?.[1] ?? 'unknown');
+
+/** An older pin names its table but has no proof. Require a fresh check at that width. */
+export function gateTargets(delivery) {
+  const gate = delivery?.gate;
+  if (gate?.targets) return new Map(Object.entries(gate.targets));
+  const targets = new Map();
+  const file = gate?.table || delivery?.pinned?.table;
+  const url = gate?.edsOrigin || delivery?.deployedUrl;
+  if (!gate?.pass || !file || !url || !C.isEdge(url)) return targets;
+  const width = gateWidth(file, gate.width);
+  const row = { edsOrigin: new URL(url).origin, pct: null, staleEds: true };
+  recordGate(targets, width, { width, file, row, at: 0 });
+  return targets;
+}
+
 /** A host switch moves the capture files, not the obligation to check the previous host. */
-export function coverageChecks(page) {
+export function coverageChecks(targets) {
   const checks = [];
-  for (const target of Object.values(page.delivery?.gate?.targets || {})) {
+  for (const target of targets.values()) {
     const hit = target.stale || target.measured;
-    if (hit?.row.staleEds || hit?.row.measurementId) checks.push(hit);
+    if (hit && (hit.row.staleEds || needsGateProof(hit.row))) checks.push(hit);
   }
   return checks;
 }
@@ -287,12 +305,15 @@ export function coverageChecks(page) {
 /** Hold a stale measurement until that target gets a different, verified result. */
 export async function stalePass(page, check) {
   const gate = page.delivery?.gate;
-  if (!gate?.targets) return null;
-  const targets = new Map(Object.entries(gate.targets));
+  if (!gate) return null;
+  const targets = gateTargets(page.delivery);
   let issue;
-  for (const hit of coverageChecks(page)) {
+  for (const hit of coverageChecks(targets)) {
     const { row, width, file } = hit;
-    if (row.staleEds) continue;
+    if (row.staleEds) {
+      if (!gate.staleEds) issue = 'STALE EDS: missing measurement. Run with --recapture-eds';
+      continue;
+    }
     const why = await check(row, width, file, row.firstPage && page);
     if (!why) continue;
     issue = 'STALE EDS: ' + row.edsOrigin + ': ' + why;

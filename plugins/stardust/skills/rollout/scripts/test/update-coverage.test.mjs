@@ -305,7 +305,7 @@ await check('the first pin needs pixels and completed probes in either order', a
 
 await check('only a later measurement on the same host clears stale coverage', async () => {
   const { proj, out } = fixture();
-  const live = 'https://main--site--org.aem.live';
+  const live = 'https://live.example';
   const file = join(proj, 'summary.json');
   const ingest = async (edsOrigin, day, row) => {
     const _provenance = { breakpoint: 360, writtenAt: '2026-02-0' + day + 'T12:00:00Z' };
@@ -317,7 +317,7 @@ await check('only a later measurement on the same host clears stale coverage', a
   const pass = { pass: true, pct: 1 };
   assert.equal(await ingest(live, 2, { pass: false, staleEds: true, pct: null }), null);
   assert.equal(await ingest(live, 1, pass), null, 'an old summary cannot clear a hold');
-  assert.equal(await ingest(live.replace('.live', '.page'), 3, pass), null);
+  assert.equal(await ingest('https://preview.example', 3, pass), null);
   assert.equal(await ingest(live, 4, pass), true);
 });
 
@@ -325,8 +325,8 @@ await check('only the same target can clear a failed measurement, even with mult
   async () => {
     const { proj, out } = fixture();
     const slug = 'page-0';
-    const live = 'https://main--site--org.aem.live';
-    const preview = live.replace('.live', '.page');
+    const live = 'https://live.example';
+    const preview = 'https://preview.example';
     const update = (...args) => run([slug, '--status', ...args], proj);
     assert.equal((await update('verified')).code, 0);
     const file = join(proj, 'summary.json');
@@ -475,7 +475,8 @@ await check('--gate --pin (first page first): a passing row matched by PATH (the
   doc.pages[0].path = '/'; doc.pages[1].path = '/about'; doc.pages[2].path = '/contact'; doc.pages[2].delivery.status = 'verified';
   writeFileSync(pj, JSON.stringify(doc));
   const table = join(proj, 'summary.json');
-  writeFileSync(table, JSON.stringify({ _provenance: { eds: 'https://main--site--org.aem.live' }, rows: [
+  const eds = 'https://delivery.example';
+  writeFileSync(table, JSON.stringify({ _provenance: { eds }, rows: [
     { slug: 'index', path: '/', pct: 2.1, heightDelta: 4, clipped: 0, pass: true, reasons: [] },
     { slug: 'about-us', path: '/about', pct: 22, heightDelta: 0, clipped: 0, pass: false, reasons: ['pixel 22% > 10%'] },
     { slug: 'contact-us', path: '/contact', pct: 1, heightDelta: 0, clipped: 0, pass: true, reasons: [] },
@@ -485,7 +486,10 @@ await check('--gate --pin (first page first): a passing row matched by PATH (the
   const by = () => Object.fromEntries(JSON.parse(readFileSync(pj, 'utf8')).pages.map((p) => [p.slug, p.delivery]));
   const d = by();
   assert.ok(!d['page-0'].deployedAt, 'pinning an existing delivery is not a PUT');
-  assert.equal(d['page-0'].status, 'deployed'); assert.equal(d['page-0'].deployedUrl, 'https://main--site--org.aem.live/'); assert.equal(d['page-0'].pinned.by, 'first-page'); assert.equal(d['page-0'].gate.pass, true);
+  assert.equal(d['page-0'].status, 'deployed');
+  assert.equal(d['page-0'].deployedUrl, eds + '/');
+  assert.equal(d['page-0'].pinned.by, 'first-page');
+  assert.equal(d['page-0'].gate.pass, true);
   assert.equal(d['page-1'].status, 'pending', 'a failing row is neither pinned nor moved'); assert.equal(d['page-1'].pinned, undefined);
   assert.equal(d['page-2'].status, 'verified', 'a verified row stays verified'); assert.ok(d['page-2'].pinned);
   const u = await run(['page-2', '--status', 'stale'], proj); assert.equal(u.code, 0, u.err);

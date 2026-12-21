@@ -605,10 +605,9 @@ check('a redeploy holds the unit even if the last pass has the same local files'
   } finally { rmSync(ledger); }
 });
 
-check('a sidecar cannot close the page on a pass from before another deployment', () => {
+check('a legacy AEM sidecar needs measurement proof even with a stored shot', () => {
   const dir = join(root, 'stardust/replica/gates/all-1440');
   const page = join(MIG, 'p1._meta.json');
-  const ledger = join(CONTENT, '.deploy-ledger.json');
   try {
     standing(dirname(dir), 1440, 'p1');
     writeFileSync(page, JSON.stringify({ slug: 'p1', gatesPassed: ['pixel-gate-1440'] }));
@@ -620,23 +619,13 @@ check('a sidecar cannot close the page on a pass from before another deployment'
     const report = () => JSON.parse(run('--dry-run', '--json', '--slug', 'p1').out)[0];
     const unit = () => run('--unit', 'p1', '--widths', '1440');
     writeFileSync(file, JSON.stringify(shot));
-    assert.match(report().gateEvidence['pixel-gate-1440'], /published regime/);
-    assert.equal(unit().code, 0);
-    const url = proof.url.replace('.page', '.live');
-    for (const changed of [{ url }, { width: 360 }, { imageHash: null }, { css: null }]) {
-      writeFileSync(file, JSON.stringify({ ...shot, ...changed }));
-      assert.equal(unit().code, 2, 'capture proof no longer matches the row');
-    }
-    writeFileSync(file, JSON.stringify(shot));
-    const record = { status: 'previewed', ts: '2026-02-01T00:00:00Z' };
-    writeFileSync(ledger, JSON.stringify({ '/p1': record }));
     const stale = report();
-    assert.match(stale.gateEvidence['pixel-gate-1440'], /^OPEN: .*redeploy/);
+    assert.match(stale.gateEvidence['pixel-gate-1440'], /^OPEN: .*measurement/);
     assert.equal(stale.pixel[1440], undefined);
+    assert.equal(unit().code, 2);
   } finally {
     rmSync(dir, { recursive: true });
     rmSync(page, { force: true });
-    rmSync(ledger, { force: true });
   }
 });
 

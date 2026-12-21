@@ -259,6 +259,17 @@ check('same-page: sitePage keeps an absolute URL of the origin whose path is not
   assert.equal(samePage.pathIsUrl('not a url'), false);
 });
 
+check('gate proof applies to preview and live, not custom hosts or a hostname suffix', () => {
+  const pass = { pass: true, pct: 0 };
+  const required = (edsOrigin) => gates.needsGateProof({ ...pass, edsOrigin });
+  for (const tld of ['aem.live', 'aem.page', 'hlx.live', 'hlx.page']) {
+    assert.equal(required('https://main--site--org.' + tld), true);
+  }
+  for (const url of [null, 'https://site.aem.live.example', 'https://web.example']) {
+    assert.equal(required(url), false);
+  }
+});
+
 check('gates: another table with the same capture cannot clear a stale result', () => {
   const targets = new Map();
   const row = { pass: true, pct: 1, measurementId: 'one', edsOrigin: 'https://example.test' };

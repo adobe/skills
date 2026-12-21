@@ -19,6 +19,14 @@ export function gateRowVerdict(row) {
   return row.pct != null || failedCriterion(row) ? false : null;
 }
 
+/** Previews and live AEM builds need CSS proof. Local and custom hosts do not. */
+export const isEdge = (url) => /\.(?:aem|hlx)\.(?:page|live)$/i.test(new URL(url).hostname);
+
+/** Both regular AEM passes and published overrides need a measured capture. */
+export function needsGateProof(row) {
+  return !!row.edsOrigin && gateRowVerdict(row) === true && (!row.pass || isEdge(row.edsOrigin));
+}
+
 /** A page can have independent live and preview results at the same width. */
 export const gateTarget = (width, origin) => origin ? width + 'px on ' + origin : String(width);
 

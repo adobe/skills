@@ -156,7 +156,8 @@ import { parseSubstituted } from './reference-url.mjs';
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-evidence: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const { treePath, siblingPath, gateHolds, recordGate } = await import(CONTRACTS.href);
+const { treePath, siblingPath, gateHolds, recordGate, needsGateProof } =
+  await import(CONTRACTS.href);
 
 export const DEFAULTS = { tables: 'stardust/replica/gates', migrated: 'stardust/migrated', bg: 'stardust/.work/replica/bg', progress: 'stardust/replica/progress.json', lint: 'stardust/scripts/rollout/delivery-lint.mjs', content: 'content', widths: [1440, 360], heightTolerance: 8 };
 // The sibling acceptance set for one --widths list: a pixel gate per width, in the order given. Every reader of the set
@@ -679,7 +680,7 @@ export function publishedRuns(dir, width, verify) {
 
 function staleHost(history, current, verify) {
   for (const { measured } of history.values()) {
-    if (!measured || measured === current || !measured.row.measurementId) continue;
+    if (!measured || measured === current || !needsGateProof(measured.row)) continue;
     const { row, width } = measured;
     const why = verify(row.slug, width, row);
     if (why) {

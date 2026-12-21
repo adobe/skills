@@ -1000,6 +1000,139 @@ check('an initial mobile error cannot use the desktop pin', () => {
   } finally { done(); }
 });
 
+check('legacy AEM passes cannot pin a first page or mark a delivery verified', () => {
+  const project = deliveryProject();
+  const { live, preview, gate, write, ingest, delivery, verify, close, rollout, done } = project;
+  try {
+    for (const eds of [live, preview, live.replace('.aem.', '.hlx.')]) {
+      const pages = [{ slug: 'a', path: '/a', delivery: { status: 'pending' } }];
+      write('rollout/coverage/pages.json', { pages });
+      const dir = 'first-page/gates/all-360';
+      const table = 'stardust/' + dir + '/summary.json';
+      const rows = [{ slug: 'a', path: '/a', pass: true, pct: 1 }];
+      const _provenance = { eds, breakpoint: 360, writtenAt: new Date() };
+      write(dir + '/summary.json', { _provenance, rows });
+      assert.match(ingest(table, '--pin'), /pinned 0:/, eds);
+      assert.equal(delivery().pinned, undefined);
+      assert.equal(delivery().gate.pass, null);
+      assert.equal(verify().status, 1);
+      assert.equal(rollout('update-coverage', 'a', '--status', 'verified').status, 1);
+      assert.match(close().stdout, /stale_eds:.*360.*a/);
+      const args = ['--out', 'stardust/' + dir, '--width', '360', '--recapture-eds'];
+      assert.equal(gate(eds, args).status, 0);
+      assert.match(ingest(table, '--pin'), /pinned 1:/);
+      assert.equal(verify().status, 0);
+      assert.equal(close().status, 0);
+    }
+  } finally { done(); }
+});
+
+check('an AEM row without its measurement ID cannot borrow matching on-disk proof', () => {
+  const project = deliveryProject();
+  const { out, live, preview, gate, write, ingest, unit, evidence, verify, close } = project;
+  try {
+    write('migrated/a._meta.json', { slug: 'a', gatesPassed: ['pixel-gate-1440'] });
+    const report = () => JSON.parse(evidence('--dry-run', '--json', '--slug', 'a').stdout)[0];
+    assert.equal(gate(live).status, 0);
+    const table = join(out, 'summary.json');
+    const summary = JSON.parse(readFileSync(table));
+    assert.equal(unit().status, 0);
+    assert.match(report().gateEvidence['pixel-gate-1440'], /published regime/);
+    delete summary.rows[0].measurementId;
+    writeFileSync(table, JSON.stringify(summary));
+    assert.equal(unit().status, 2);
+    assert.match(report().gateEvidence['pixel-gate-1440'], /^OPEN: .*measurement/);
+    ingest();
+    assert.equal(verify().status, 1);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(gate(preview).status, 0);
+    assert.equal(unit().status, 2, 'preview cannot supply the missing live proof');
+    ingest();
+    assert.equal(verify().status, 1);
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('coverage from an older AEM gate stays open without the original table', () => {
+  const { live, write, verify, close, done } = deliveryProject();
+  try {
+    const row = { edsOrigin: live, pass: true, pct: 1 };
+    const measured = { row, width: '360', file: 'first/summary.json', at: 1 };
+    const gate = { pass: true, targets: { ['360px on ' + live]: { measured } } };
+    const pages = [{ slug: 'a', path: '/a', delivery: { status: 'verified', gate } }];
+    write('rollout/coverage/pages.json', { pages });
+    assert.match(close().stdout, /stale_eds:.*360.*a/);
+    assert.equal(verify().status, 1);
+  } finally { done(); }
+});
+
+check('a pre-upgrade first-page pin cannot verify without a measured target', () => {
+  const project = deliveryProject();
+  const { live, gate, ingest, write, verify, close, done } = project;
+  try {
+    const dir = 'stardust/first-page/gates/all-360';
+    const table = dir + '/summary.json';
+    const delivery = { status: 'verified', deployedUrl: live + '/a',
+      pinned: { by: 'first-page', table }, gate: { pass: true, pct: 1, table } };
+    write('rollout/coverage/pages.json', { pages: [{ slug: 'a', path: '/a', delivery }] });
+    assert.match(close().stdout, /stale_eds:.*360.*a/);
+    const preview = live.replace('.live', '.page');
+    const options = ['--out', 'stardust/replica/gates/all-360', '--width', '360'];
+    assert.equal(gate(preview, options).status, 0);
+    ingest('stardust/replica/gates/all-360/summary.json');
+    assert.equal(verify().status, 1, 'preview cannot replace the old live pin');
+    assert.equal(gate(live, ['--out', dir, '--width', '360', '--recapture-eds']).status, 0);
+    assert.match(ingest(table, '--pin'), /pinned 1:/);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { done(); }
+});
+
+check('a fresh AEM sidecar requires a matching host, width, stylesheet proof and PUT time', () => {
+  const project = deliveryProject();
+  const { live, gate, out, evidence, unit, write, done } = project;
+  try {
+    write('migrated/a._meta.json', { slug: 'a', gatesPassed: ['pixel-gate-1440'] });
+    assert.equal(gate(live).status, 0);
+    const report = () => JSON.parse(evidence('--dry-run', '--json', '--slug', 'a').stdout)[0];
+    const file = join(out, 'a/eds.json');
+    const original = readFileSync(file);
+    const shot = JSON.parse(original);
+    assert.equal(unit().status, 0);
+    assert.match(report().gateEvidence['pixel-gate-1440'], /published regime/);
+    const url = shot.url.replace('.live', '.page');
+    for (const change of [{ url }, { width: 360 }, { imageHash: null }, { css: null }]) {
+      writeFileSync(file, JSON.stringify({ ...shot, ...change }));
+      assert.equal(unit().status, 2, 'capture no longer matches the row');
+    }
+    writeFileSync(file, original);
+    write('deploy/ledger-redo.json', { '/a': { status: 'previewed', ts: new Date() } });
+    const stale = report();
+    assert.match(stale.gateEvidence['pixel-gate-1440'], /^OPEN: .*redeploy/);
+    assert.equal(stale.pixel[1440], undefined);
+  } finally { done(); }
+});
+
+check('a legacy table without a breakpoint clears after rechecking its actual width', () => {
+  const { live, gate, ingest, write, delivery, verify, close, done } = deliveryProject();
+  try {
+    const dir = 'first-page/gates/all-360';
+    const table = 'stardust/' + dir + '/summary.json';
+    const rows = [{ slug: 'a', path: '/a', pass: true, pct: 1 }];
+    write(dir + '/summary.json', { _provenance: { eds: live }, rows });
+    assert.match(ingest(table, '--pin'), /pinned 0:/);
+    assert.ok(delivery().gate.staleEds['360px on ' + live]);
+    const args = ['--out', 'stardust/' + dir, '--width', '360', '--recapture-eds'];
+    assert.equal(gate(live, args).status, 0);
+    assert.match(ingest(table, '--pin'), /pinned 1:/);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

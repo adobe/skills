@@ -60,7 +60,8 @@ import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
-  loadSibling, gatePassChecker, coverageChecks, recordGate, gateRowVerdict } from './lib.mjs';
+  loadSibling, gatePassChecker, coverageChecks, gateTargets, recordGate, gateRowVerdict,
+} from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
 const DELIVERED = new Set(['deployed', 'verified']);
@@ -203,7 +204,7 @@ async function gateGaps(gates, pages, state) {
   const widths = new Set(names.filter((n) => /^all-[0-9]+$/.test(n)).map((n) => n.slice(4)));
   const coverage = new Map();
   for (const page of pages) {
-    const checks = coverageChecks(page);
+    const checks = coverageChecks(gateTargets(page.delivery));
     coverage.set(page, checks);
     for (const hit of checks) widths.add(hit.width);
   }

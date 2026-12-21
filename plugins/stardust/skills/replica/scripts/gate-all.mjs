@@ -190,9 +190,8 @@ import { freemem } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
-import { blockNames, capturePair, checkEdge, cssIssue, deliveredFile, isEdge, sha256,
-  widgetStyles }
-  from './edge-freshness.mjs';
+import { blockNames, capturePair, checkEdge, cssIssue, deliveredFile, sha256,
+  widgetStyles } from './edge-freshness.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
 
@@ -201,7 +200,7 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
 const { SIZING_FILE, SizingError, readSizing, siblingPath, pathKey, gateTarget,
-  failedCriterion, gateRowVerdict } = await import(CONTRACTS.href);
+  failedCriterion, gateRowVerdict, isEdge, needsGateProof } = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
 export const BATCH = 25;
@@ -1134,13 +1133,16 @@ function captureIssue(shot, inputs, origin, width, drop) {
  *   The capture time and changed inputs, or a reason the record is unusable.
  */
 export function passInputs(d, inputs, { origin, width, override, proof } = {}) {
+  if (!proof && (override || (origin && isEdge(origin)))) {
+    return { miss: 'missing measurement proof. Run with --recapture-eds' };
+  }
   if (heldMeasurement(inputs, origin, width, proof)) return { miss: 'stale measurement' };
   const shot = readJsonSafe(join(d, 'eds.json'));
   if (origin && isEdge(origin) && originOf(shot?.url) !== origin) {
     const saved = otherHost(d, origin);
     const miss = captureIssue(saved, inputs, origin, width);
     if (miss) return { miss };
-    if (!proof || proof !== saved.measurementId) return { miss: 'no matching host measurement' };
+    if (proof !== saved.measurementId) return { miss: 'no matching host measurement' };
     if (!saved.build || saved.build !== buildDigest(inputs)) return { miss: 'build changed' };
     return { at: saved.at, changed: [] };
   }
@@ -1148,7 +1150,7 @@ export function passInputs(d, inputs, { origin, width, override, proof } = {}) {
   const drop = pixel?.capturesDropped;
   const miss = captureIssue(shot, inputs, origin, width, drop);
   if (miss) return { miss };
-  if ((override || proof) && (!proof || proof !== recordedMeasurementId(d, pixel))) {
+  if (proof && proof !== recordedMeasurementId(d, pixel)) {
     return { miss: 'verdict does not match the measured capture. Run with --recapture-eds' };
   }
   if (override) {
@@ -2015,8 +2017,7 @@ async function main() {
   if (pruned) log(`pruned ${pruned} PNG(s) of measured failing pages — their records stay (--prune-captures); re-gate a fixed page with --only, or crop its band after a re-capture`);
   const rows = pages.map((p) => {
     const row = rowOf(p);
-    const needsProof = row.edsOrigin && (!row.pass || isEdge(row.edsOrigin));
-    if (needsProof && row.passWithOverride && !isErrorRow(row)) {
+    if (needsGateProof(row) && !isErrorRow(row)) {
       const result = results[p.slug];
       row.measurementId = result.measurementId || result.pixel.measurementId;
     }

@@ -55,6 +55,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict,
   gateFailureIsCaptureErrorOnly, gateHolds, recordGate, gatePassChecker, stalePass, staleTargets,
+  needsGateProof, gateTargets, gateWidth,
 } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -209,12 +210,13 @@ function coverageRow(row, origin) {
   };
 }
 
-function mergeGate(prev, raw, source) {
+function mergeGate(delivery, raw, source) {
+  const prev = delivery.gate;
   const { origin, width, at, file } = source;
   const pass = gateRowVerdict(raw);
   const row = coverageRow(raw, origin);
   if (source.pin && row.measurementId) row.firstPage = true;
-  const targets = new Map(Object.entries(prev?.targets || {}));
+  const targets = gateTargets(delivery);
   const hit = { at, file, row, width };
   if (raw.probeErrors?.length) row.probeErrors = raw.probeErrors;
   if (recordGate(targets, width, hit) === false) return prev;
@@ -267,7 +269,7 @@ if (gateFile) {
   if (!doc) { console.error(`rollout: ${pagesPath} not found — run inventory.mjs first.`); process.exit(1); }
   const PIN = process.argv.includes('--pin');
   const eds = table._provenance?.eds || null;
-  const width = String(table._provenance?.breakpoint ?? 'unknown');
+  const width = gateWidth(gateFile, table._provenance?.breakpoint);
   const at = Date.parse(table._provenance?.writtenAt || now);
   if (!Number.isFinite(at)) throw new Error(gateFile + ': invalid writtenAt');
   const source = { origin: eds, width, at, file: gateFile, pin: PIN };
@@ -278,14 +280,12 @@ if (gateFile) {
     if (!p) continue;
     matched += 1;
     p.delivery = p.delivery || {};
-    const edsOrigin = r.edsOrigin || eds;
-    const proof = r.pass ? r.measurementId : r.passWithOverride;
-    const invalid = edsOrigin && proof && r.pct != null
-      && await check({ ...r, edsOrigin }, width, gateFile, PIN && p);
+    const entry = { ...r, edsOrigin: r.edsOrigin || eds };
+    const invalid = needsGateProof(entry) && await check(entry, width, gateFile, PIN && p);
     const measured = Number.isFinite(r.pct) && !r.probeErrors?.length;
     const missing = PIN && !measured && gateRowVerdict(r) !== false;
     const row = invalid || missing ? { ...r, staleEds: true, pct: null } : r;
-    const gate = mergeGate(p.delivery.gate, row, source);
+    const gate = mergeGate(p.delivery, row, source);
     if (gate === p.delivery.gate) continue;
     const before = p.delivery.status;
     applyGate(p.delivery, gate);

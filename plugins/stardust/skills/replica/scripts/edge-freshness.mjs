@@ -11,12 +11,11 @@ Check the block CSS for this delivered page on its AEM preview or live host.
 Print the expected SHA-256 hashes by path, or null for a non-EDS URL.
 GATE_EDGE_TIMEOUT bounds the wait in seconds (default 180). Exit 9: no verdict.`;
 
-export const isEdge = (url) => /\.(?:aem|hlx)\.(?:page|live)$/i.test(new URL(url).hostname);
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const contracts = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((url) => existsSync(url));
 if (!contracts) throw new Error('Copy the master scripts to stardust/scripts/stardust/');
-const { linkedBlocks, widgetLinks, isProjectCss } = await import(contracts.href);
+const { linkedBlocks, widgetLinks, isProjectCss, isEdge } = await import(contracts.href);
 
 /** Include blocks that scripts build from links, not only explicit block tables. */
 export function blockNames(html, root = '.') {
