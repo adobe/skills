@@ -33,6 +33,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync } from
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deliveredUrl, isFolderIndexFile, outputPathFor, pathKey, publicUrl, servedPath } from './lib.mjs'; // the path rules (lib/paths.mjs)
+if (typeof outputPathFor !== 'function') { console.error('seed-redirects: contracts.mjs has no outputPathFor: the master skill\'s scripts dir is older than this script. Copy the master skill\'s scripts dir to stardust/scripts/stardust/ again (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
 
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(`--${k}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
@@ -125,10 +126,11 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     // the target's coverage row: by its own path, or by the knowledge page it is a URL of (url or final_url → eds_path)
     else if (served && coverageKey(r.target)) add(src, served.get(coverageKey(r.target)), 'crawl');
     else if (pages && !pageAt.has(r.target) && !pages.has(pathKey(pathOf(r.target)))) counts['not-a-page'] += 1;
-    // no coverage: the URL migrate serves the target's page at, from that page's own url (a knowledge page the target is
-    // another URL of: /es/b.html → the page /en/b.html → /en/b), never a passthrough file migrate does not render
-    else if (!servedUrlOf(pathOf(sourceOf.get(r.target) || r.target), deliveredUrl)) counts['not-a-page'] += 1;
-    else add(src, servedUrlOf(pathOf(sourceOf.get(r.target) || r.target), deliveredUrl), 'crawl');
+    // no coverage: a knowledge page's eds_path, with the `/` of a folder index (migrate's rule on the page's own url);
+    // a target the knowledge does not know, the URL migrate serves it at, never a passthrough file it does not render
+    else if (pageAt.has(r.target)) add(src, servedPath(pageAt.get(r.target), { folderIndex: isFolderIndexFile(outputPathFor(pathOf(sourceOf.get(r.target))).outputPath) }), 'crawl');
+    else if (!servedUrlOf(pathOf(r.target), deliveredUrl)) counts['not-a-page'] += 1;
+    else add(src, servedUrlOf(pathOf(r.target), deliveredUrl), 'crawl');
   }
   return { rows, cdn, counts, decisions };
 }

@@ -3,7 +3,7 @@
 // Run: node plugins/stardust/skills/rollout/scripts/test/seed-redirects.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -157,9 +157,12 @@ check("a target the knowledge knows by another URL (final_url) takes its page's 
   const served = new Map([[pathKey("/en/b"), "/en/b"]]);
   const r = seedRows([], urls2, [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old`, kind: "http", status: 301, target: `${O}/es/b.html` }], served }, new Set([pathKey("/en/b")]));
   assert.deepEqual([r.rows, r.counts["later-wave"]], [[["/old", "/en/b"]], 0]);
-  // no coverage: the page migrate renders is the knowledge page's own url (/en/b.html → /en/b), not the alias's
-  const bare = seedRows([], urls2, [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old`, kind: "http", status: 301, target: `${O}/es/b.html` }] });
-  assert.deepEqual(bare.rows, [["/old", "/en/b"]]);
+  // no coverage: the knowledge page's eds_path (the alias /es/b.html is the page /en/b.html), with migrate's folder `/`
+  // for a page whose own url is a folder index; a .aspx page the knowledge maps is a page, never a passthrough
+  const pages = [...urls2, { url: `${O}/About_Us.aspx`, outcome: "page", eds_path: "/about-us" }];
+  const to = (t) => ({ url: `${O}/old${t.replace(/\W/g, "")}`, kind: "http", status: 301, target: `${O}${t}` });
+  const bare = seedRows([], pages, [], { pathKey, deliveredUrl, crawl: ["/es/b.html", "/About_Us.aspx"].map(to) });
+  assert.deepEqual(bare.rows, [["/oldesbhtml", "/en/b"], ["/oldAbout_Usaspx", "/about-us"]]);
   assert.equal(servedUrlOf("/docs/index"), "/docs/index/", "migrate writes docs/index/index.html");
 });
 check("CLI: a relative source in state.json site.redirects is listed against the site origin, after the rows are written, exit 0", () => {
@@ -174,6 +177,21 @@ check("CLI: a relative source in state.json site.redirects is listed against the
   assert.match(r.stdout, /^ {2}\/promo\?id=1\thttps:\/\/example\.com\/about\.html\tsource has a query$/m);
   assert.match(readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8"), /\n\/old\t\/about\n$/);
   rmSync(cwd, { recursive: true });
+});
+check("a project copy whose master scripts are older than outputPathFor: migrate and seed-redirects stop with the copy-again message, never a TypeError", () => {
+  const root = mkdtempSync(join(tmpdir(), "seed-redirects-old-copy-"));
+  try {
+    const skills = join(HERE, "..", "..", "..");
+    for (const s of ["rollout", "migrate", "stardust"]) cpSync(join(skills, s, "scripts"), join(root, "stardust", "scripts", s), { recursive: true });
+    // the master's paths rule before outputPathFor moved there
+    const paths = join(root, "stardust", "scripts", "stardust", "lib", "paths.mjs");
+    writeFileSync(paths, readFileSync(paths, "utf8").replace(/export function outputPathFor\(/, "function outputPathFor("));
+    for (const script of [["rollout", "seed-redirects.mjs"], ["migrate", "migrate.mjs"]]) {
+      const r = spawnSync(process.execPath, [join(root, "stardust", "scripts", ...script), "--help"], { cwd: root, encoding: "utf8" });
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr, /contracts\.mjs has no outputPathFor: the master skill's scripts dir is older than this script\. Copy the master skill's scripts dir to stardust\/scripts\/stardust\/ again/);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 check("CLI without knowledge: seeds the crawl log's 301 rows and lists the 302 for a decision", () => {
   const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-crawl-"));
