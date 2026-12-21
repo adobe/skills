@@ -20,7 +20,7 @@
 // a login wall, a soft 404 by heading or by the origin's not-found fingerprint (never a bot wall), the 5xx retry, the
 // queue rule for a redirect target, and a redirect source an earlier run recorded counts as captured. Run: node <this file>.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -898,7 +898,7 @@ check('landing: a page → null; an HTTP, meta or script redirect → a redirect
   const gone = crawl.landing({ url: `${O}/old`, finalUrl: `${O}/missing`, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/missing`, status: 200 }], notFoundHeading: '404' });
   assert.deepEqual([gone.errorClass, gone.finalUrl, gone.chain.length], ['RedirectBroken', `${O}/missing`, 2]);
 });
-check('queueRedirectTarget: a new same-origin target is queued (tracking and fragment dropped) under a slug no page holds; a target already queued (query order, www., trailing slash, a server query) or captured, and an external row, queue nothing', () => {
+check('queueRedirectTarget: a new same-origin target is queued (tracking and fragment dropped) under a slug no page holds; a target already queued (query order, www., trailing slash, a server query) or captured, an external row, and the move of a page that was itself a redirect target, queue nothing', () => {
   const urls = [`${O}/`, `${O}/old-about`, `${O}/p?a=1&b=2`, `${O}/docs/`];
   const row = (target, extra = {}) => ({ url: `${O}/x`, kind: 'http', status: 301, chain: [], target, ...extra });
   assert.equal(crawl.queueRedirectTarget(row(`${O}/about?utm_source=x#team`), urls), `${O}/about`);
@@ -906,6 +906,10 @@ check('queueRedirectTarget: a new same-origin target is queued (tracking and fra
   const captured = { keys: new Set([crawl.captureKey(`${O}/about`)]), slugs: new Set(['about']) };
   assert.equal(crawl.queueRedirectTarget(row('https://example.com/about/'), urls, captured), null, 'captured by an earlier pass');
   assert.equal(crawl.queueRedirectTarget(row('https://shop.example.org/', { external: true }), urls), null, 'an external row');
+  // a source queued as a redirect target that moves again (an app writing a new path on every load): never queued again
+  const followed = new Set([crawl.captureKey(`${O}/x`)]);
+  assert.equal(crawl.queueRedirectTarget(row(`${O}/x/s-2`), urls, null, followed), null, 'a redirect target that moves again');
+  assert.equal(crawl.queueRedirectTarget(row(`${O}/x/s-2`), urls, null, new Set()), `${O}/x/s-2`);
   const next = crawl.queueRedirectTarget(row(`${O}/about-us`), [...urls, `${O}/about/us`]);
   const slugs = crawl.assignSlugs([...urls, `${O}/about/us`, next], new Set(['about']));
   assert.equal(new Set(slugs).size, slugs.length, `no slug collides: ${slugs}`);
@@ -1528,6 +1532,24 @@ if (playwrightHere) {
       for (const path of ['/spa-login', '/members']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'AuthWall' }, path);
       for (const path of ['/gone', '/aria', '/fade', '/bare', '/decor']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
+  });
+  await checkAsync('main on a real site: an app that writes a new path on every load (history API) is one redirect past --max, then the crawl stops, never a queue that grows forever', async () => {
+    const { createServer } = await import('node:http');
+    const app = '<!doctype html><title>App</title><h1>App</h1><p>Welcome to the app.</p><script>history.replaceState(null, "", "/app/s-" + Math.random().toString(36).slice(2, 8))</script>';
+    const server = createServer((q, r) => {
+      const body = q.url === '/' ? '<!doctype html><title>Home</title><h1>Home</h1><p>Welcome.</p>' : q.url === '/app' || q.url.startsWith('/app/s-') ? app : null;
+      r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no');
+    });
+    await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
+    const out = mkdtempSync(join(tmpdir(), 'crawl-app-'));
+    try {
+      const run = spawn(process.execPath, [SCRIPT, '--url', `http://127.0.0.1:${server.address().port}/`, '--pages', '/app', '--out', out, '--no-consent-dismiss', '--wait', 'fast', '--concurrency', '1'], { stdio: 'ignore' });
+      const code = await Promise.race([new Promise((ok) => { run.on('exit', ok); }), new Promise((ok) => { setTimeout(() => ok('timeout'), 90000); })]);
+      if (code === 'timeout') run.kill();
+      assert.equal(code, 0, 'the crawl ends');
+      const rows = JSON.parse(readFileSync(join(out, '_crawl-log.json'), 'utf8')).crawl.redirects.map((r) => new URL(r.url).pathname.replace(/s-\w+$/, 's-*'));
+      assert.deepEqual(rows, ['/app', '/app/s-*']);
+    } finally { server.close(); rmSync(out, { recursive: true, force: true }); }
   });
 }
 

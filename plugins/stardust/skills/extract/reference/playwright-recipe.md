@@ -814,8 +814,8 @@ Capture the navigation response and apply these checks in order:
    | Outcome | Rule | Result |
    |---|---|---|
    | `page` | 2xx, the same page | the page record |
-   | `redirect` | HTTP 3xx, meta refresh or script, to another same-origin page | a `crawl.redirects[]` row `{ url, kind, status, chain, target }`, no record; the target is queued past `--max` |
-   | `redirect-external` | the final URL on another origin | the same row, `external: true` |
+   | `redirect` | HTTP 3xx, meta refresh or script, to another same-origin page | a `crawl.redirects[]` row `{ url, kind, status, chain, target }`, no record; the target is queued past `--max`, once |
+   | `redirect-external` | the final URL on another origin | that row, `external: true` |
    | `redirect-broken` | the target (a script's too) fails, or is a soft 404 | `RedirectBroken` |
    | `auth-wall` | a login path, or a password field outside the chrome | `AuthWall`, never on the entry page |
    | `soft-404` | 200, a small page under one visible not-found heading, or the not-found title and h1 of `/stardust-404-<hex>` | `SoftNotFound`, never `BotChallenge` |

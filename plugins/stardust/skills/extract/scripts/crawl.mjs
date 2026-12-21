@@ -1661,11 +1661,13 @@ export function landing({ url, finalUrl, chain = [], client = null, entry = fals
 }
 /**
  * The url a redirect row's target joins the queue under (tracking parameters and fragment dropped), or null: an
- * external row, or a target that is the same page as a queued url (landedOn) or a captured one (`captured.keys`, the
- * --skip-captured set). The caller appends it and gives it a slug with assignSlugs. Pure.
+ * external row, a source that was itself queued as a redirect target (`followed`, capture keys: a page that moves again,
+ * such as an app that writes a new path on every load, would grow the queue forever), or a target that is the same
+ * page as a queued url (landedOn) or a captured one (`captured.keys`, the --skip-captured set). The caller appends it
+ * and gives it a slug with assignSlugs. Pure.
  */
-export function queueRedirectTarget(row, urls, captured = null) {
-  if (!row || row.external) return null;
+export function queueRedirectTarget(row, urls, captured = null, followed = new Set()) {
+  if (!row || row.external || followed.has(captureKey(row.url))) return null;
   const next = normalizeUrl(withoutTracking(row.target));
   if (captured?.keys?.has(captureKey(next)) || urls.some((u) => landedOn(u, next))) return null;
   return next;
@@ -2086,16 +2088,19 @@ async function main() {
   const dynamicRollup = newDynamicRollup();
   let slugs = assignSlugs(urls, args.captured?.slugs);
   // a redirect writes no page: a crawl.redirects[] row, and its same-origin target joins the queue (past --max: the page
-  // the url named lives there) unless it is captured or queued. assignSlugs gives it a slug no other page holds.
+  // the url named lives there) unless it is captured or queued, or the source was such a target itself (one hop past
+  // --max, never a chain). assignSlugs gives it a slug no other page holds.
+  const followed = new Set();
   const redirected = (row, slug) => {
     log.crawl.redirects.push(row);
     let queued = '';
-    const next = queueRedirectTarget(row, urls, args.captured);
+    const next = queueRedirectTarget(row, urls, args.captured, followed);
     if (next) {
       urls.push(next);
+      followed.add(captureKey(next));
       slugs = assignSlugs(urls, args.captured?.slugs);
       queued = `, queued as ${slugs[slugs.length - 1]}`;
-    }
+    } else if (followed.has(captureKey(row.url))) queued = ', not queued (the source was a redirect target itself)';
     console.error(`[crawl] REDIR ${slug}  ${row.kind}${row.status ? ` ${row.status}` : ''} -> ${row.target}${row.external ? ' (another origin)' : ''}${queued}`);
   };
   let nextIdx = 0;
