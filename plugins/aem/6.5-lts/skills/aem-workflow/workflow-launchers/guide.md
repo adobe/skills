@@ -91,7 +91,7 @@ Workflow Instance created at /var/workflow/instances/
 | `enabled` | Boolean | Whether the launcher is active |
 | `description` | String | Human-readable description |
 | `excludeList` | String | Comma-separated list of entries that suppress the launcher for matching events. Two entry formats can be mixed: bare JCR property names (skip events whose only changed property matches, e.g. `jcr:lastModified`) and `event-user-data:<value>` (skip events tagged with that JCR observation `userData`, e.g. `event-user-data:changedByWorkflowProcess`). |
-| `runModes` | String | Restrict to specific run modes — **honoring is unreliable on 6.5 LTS; prefer `config.author/` packaging** |
+| `runModes` | String | Set `author`, `publish`, or `*` (all run modes); do not omit it |
 | `transient` | Boolean | Run the launched workflow as transient — no `/var/workflow/instances/` node unless persistence is forced. Use for high-volume launchers |
 | `noProcess` | Boolean | Match events but do not start the workflow — silence a launcher without removing it |
 
@@ -137,11 +137,11 @@ Node structure (`.content.xml`):
     nodetype="nt:file"
     workflow="/var/workflow/models/dam/update_asset"
     enabled="{Boolean}true"
+    runModes="author"
     description="Start DAM update workflow on new original rendition upload"/>
-<!-- For author-only restriction, package this .content.xml under config.author/.
-     The runModes property on cq:WorkflowLauncher is unreliable on 6.5 LTS. -->
-
 ```
+
+`runModes` is a single String, not a multi-valued property: use `runModes="author"`, not the FileVault array syntax `[author]`. A `config.author/` or `config.publish/` folder under the launcher configuration path does not gate launchers by run mode.
 
 Filter in `filter.xml`:
 ```xml
@@ -186,7 +186,7 @@ Launchers are the surface where workflow load is *automated*. A single bad glob 
 - **Watch multi-event amplification.** A single DAM asset upload fires multiple events — the asset node, each rendition, the metadata node. Without narrowing, one upload starts N workflows. Pin the glob to a specific descendant (e.g., `/jcr:content/renditions/original`) when you only want one trigger per upload.
 - **Avoid infinite loops.** A workflow whose process step writes to a path the launcher watches will re-trigger itself. **Default strategy: tag the JCR `Session` with `setUserData("changedByWorkflowProcess")` before the write so `WorkflowLauncherListener` ignores the resulting events.** The `session` parameter on `WorkflowProcess.execute()` is a `WorkflowSession`, **not** a JCR `Session` — adapt it first: `javax.jcr.Session jcrSession = session.adaptTo(javax.jcr.Session.class); jcrSession.getWorkspace().getObservationManager().setUserData("changedByWorkflowProcess");`. If you write through a service-user `ResourceResolver` instead, tag that resolver's underlying `Session` — it is a different `Session` instance and the flag does not propagate. This is the most robust pattern (works across model changes, no static config to keep in sync). Use the launcher's `excludeList` only when you can statically name every model that might re-trigger; use a JCR property flag when the workflow writes to a different node than the launcher watches. See `condition-patterns.md` for code.
 - **Use transient workflows for high-volume launchers.** Set `transient="true"` on the workflow model (see [workflow-model-design Architecture Considerations](../workflow-model-design/SKILL.md)). Persistent workflows in this regime bloat `/var/workflow/instances` quickly.
-- **Disable broad launchers in lower environments.** A broad-match OOTB or custom launcher active in dev/stage with the same content as prod can fire on every content sync, masking real prod-vs-dev behavior. Either disable in lower envs (`enabled={Boolean}false` overlay), package the launcher under `config.author/` for run-mode restriction, or restrict with conditions tied to a prod-only marker.
+- **Disable broad launchers in lower environments.** A broad-match OOTB or custom launcher active in dev/stage with the same content as prod can fire on every content sync, masking real prod-vs-dev behavior. Disable it in lower envs (`enabled={Boolean}false` overlay), or restrict it with conditions tied to a prod-only marker. Use `runModes="author"` to restrict by instance role, not by environment.
 - **Stack mechanisms cautiously.** Pairing a Workflow Launcher with a Replication Trigger on the same content fires *two* workflows per content change. Pick one mechanism per content event.
 
 ## Debugging Launchers (6.5 LTS)
@@ -216,6 +216,7 @@ If the event happens but no instance appears:
 
 - **Most common:** the glob doesn't match the actual event node path. The event for a DAM asset upload fires on the `dam:AssetContent` node (`/content/dam/.../jcr:content`), not on `dam:Asset` itself. Inspect the event node path in CRXDE before tuning the glob.
 - **Node type mismatch:** the `nodetype=` doesn't match the event node's primary type. Confirm in CRXDE.
+- **Run mode mismatch:** check that `runModes` is a single String matching an active run mode, or `*` for all modes. An omitted property does not activate the launcher.
 - **Path resolution:** a same-named launcher node at higher-priority `/conf/global` may shadow the one you deployed at `/apps/`. Check the resolution order in Launcher Storage Paths above.
 - **Globally excluded path:** events under specific paths are ignored regardless of launcher config — see `condition-patterns.md`.
 
