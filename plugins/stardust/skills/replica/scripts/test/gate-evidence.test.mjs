@@ -460,6 +460,8 @@ check('a new partial run takes priority over a saved pass on the sidecar', () =>
     write('runs/preview.json', 3, { pass: true, pct: 3, edsOrigin: PUBLISHED });
     assert.match(evidence(), /^OPEN: STALE EDS/);
     write('runs/fresh.json', 4, { pass: false, pct: 15, reasons: ['pixel 15%'], edsOrigin });
+    assert.match(evidence(), /^OPEN: STALE EDS: .*measurement/, 'preview lacks proof');
+    rmSync(join(dir, 'runs/preview.json'));
     assert.match(evidence(), /^FAIL: pixel 15%.*runs\/fresh[.]json/);
   } finally { rmSync(dir, { recursive: true }); }
 });

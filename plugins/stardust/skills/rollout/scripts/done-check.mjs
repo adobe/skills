@@ -201,11 +201,13 @@ async function gateIssue(hit, page, check) {
 }
 
 async function historyIssue(history, page, check) {
+  let failure = null;
   for (const { stale, measured } of history.values()) {
     const issue = await gateIssue(stale || measured, page, check);
-    if (issue) return issue;
+    if (issue === 'stale') return issue;
+    if (issue) failure = issue;
   }
-  return null;
+  return failure;
 }
 
 async function gateGaps(gates, pages, state) {

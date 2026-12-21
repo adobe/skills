@@ -1279,6 +1279,46 @@ check('a host switch preserves rejected pass keys and valid pruned overrides', (
   } finally { project.done(); }
 });
 
+check('a preview failure cannot count a stale live result as gated', () => {
+  const project = deliveryProject();
+  const { root, live, preview, gate, unit, ingest, verify, close, evidence, write } = project;
+  try {
+    write('migrated/a._meta.json', { slug: 'a', gatesPassed: ['pixel-gate-1440'] });
+    assert.equal(gate(live).status, 0);
+    ingest();
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 11px; }');
+    assert.equal(verify().status, 1);
+    const fail = { STUB_PX: '{"a":{"pct":20}}' };
+    assert.equal(gate(preview, ['--recapture-eds'], fail).status, 2);
+    ingest();
+    assert.equal(unit().status, 2);
+    assert.match(unit().stdout, /1440=stale/);
+    const report = evidence('--dry-run', '--json', '--slug', 'a');
+    assert.match(JSON.parse(report.stdout)[0].gateEvidence['pixel-gate-1440'], /^OPEN:/);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    const measured = unit();
+    assert.equal(measured.status, 0, measured.stdout);
+    assert.match(measured.stdout, /1440=fail 20%/);
+    assert.match(close().stdout, /gate_failed:.*1440.*a/);
+  } finally { project.done(); }
+});
+
+check('a newer pass must still match local inputs beside an earlier failure', () => {
+  const project = deliveryProject();
+  const { root, live, preview, gate, unit, close } = project;
+  try {
+    assert.equal(gate(preview, [], { STUB_PX: '{"a":{"pct":17}}' }).status, 2);
+    assert.equal(gate(live).status, 0);
+    assert.match(unit().stdout, /1440=fail 17%/);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 21px; }');
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(unit().status, 2);
+    assert.match(unit().stdout, /1440=stale/);
+  } finally { project.done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

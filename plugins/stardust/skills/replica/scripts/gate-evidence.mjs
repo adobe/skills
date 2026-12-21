@@ -669,11 +669,9 @@ export function publishedRuns(dir, width, verify) {
   }
   for (const [slug, history] of targets) {
     const { stale, failure } = gateHolds(history);
-    if (stale || failure) rows.set(slug, stale || failure);
-    else if (verify) {
-      const prior = staleHost(history, rows.get(slug), verify);
-      if (prior) rows.set(slug, prior);
-    }
+    const current = failure || rows.get(slug);
+    const hold = stale || (verify && staleHost(history, current, verify)) || failure;
+    if (hold) rows.set(slug, hold);
   }
   return { rows, targets, samples, present: tables.length > 0 };
 }
