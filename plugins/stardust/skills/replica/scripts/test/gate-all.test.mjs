@@ -1225,6 +1225,60 @@ check('a first mobile probe timeout cannot inherit a desktop pass', () => {
   } finally { project.done(); }
 });
 
+check('a host switch cannot validate an offline pass without a reuse key', () => {
+  const project = deliveryProject();
+  const { live, preview, gate, unit, close, out, ingest, verify } = project;
+  try {
+    const killed = gate(live, [], { STUB_KILL_BEFORE_COMPARE: 'yes' });
+    assert.equal(killed.signal, 'SIGKILL');
+    assert.equal(gate(live, ['--compare-only']).status, 0);
+    assert.match(unit().stdout, /no key of this version/);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(gate(preview).status, 0);
+    assert.equal(unit().status, 2, 'moving the live record cannot give it a key');
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    const runs = join(out, 'runs');
+    ingest(join(runs, readdirSync(runs)[0]));
+    ingest();
+    assert.equal(verify().status, 1);
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(unit().status, 0);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('a host switch preserves rejected pass keys and valid pruned overrides', () => {
+  const project = deliveryProject();
+  const { live, preview, gate, unit, close, out, ingest, verify, rows } = project;
+  try {
+    for (const field of ['v', 'page content', 'edsUrl']) {
+      assert.equal(gate(live, ['--recapture-eds']).status, 0);
+      const file = join(out, 'a/pixel.json');
+      const pixel = JSON.parse(readFileSync(file));
+      const drop = pixel.capturesDropped;
+      if (field === 'edsUrl') drop.edsUrl = preview + '/a';
+      else delete drop.key[field];
+      writeFileSync(file, JSON.stringify(pixel));
+      assert.equal(unit().status, 2, 'active: ' + field);
+      assert.equal(gate(preview).status, 0);
+      assert.equal(unit().status, 2, 'previous host: ' + field);
+    }
+    const a = { waives: ['pixel'], verdict: 'PASS', reason: 'accepted difference' };
+    writeFileSync(join(out, 'overrides.json'), JSON.stringify({ a }));
+    const flags = ['--recapture-eds', '--prune-captures'];
+    assert.equal(gate(live, flags, { STUB_PX: '{"a":{"pct":15}}' }).status, 0);
+    assert.deepEqual([rows().a.pass, rows().a.passWithOverride], [false, true]);
+    ingest();
+    assert.equal(gate(preview).status, 0);
+    ingest();
+    assert.equal(unit().status, 0);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

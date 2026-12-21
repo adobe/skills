@@ -1099,12 +1099,24 @@ function switchHost(dir, url) {
     const pixel = readJsonSafe(join(dir, 'pixel.json'));
     const measurementId = recordedMeasurementId(dir, pixel);
     const { at, width, build, css, imageHash, error } = shot;
-    hosts[before] = { at, url: shot.url, width, build, css, imageHash, error, measurementId };
+    const prior = pixel?.capturesDropped;
+    const drop = prior && { at: prior.at, edsUrl: prior.edsUrl, key: prior.key };
+    hosts[before] = { at, url: shot.url, width, build, css, imageHash, error, measurementId, drop };
   } else if (!hosts[after]) return;
   delete hosts[after];
   const temp = file + '.' + process.pid + '.tmp';
   writeFileSync(temp, JSON.stringify(hosts, null, 2));
   renameSync(temp, file);
+}
+
+function passEvidence(dir, origin) {
+  const shot = readJsonSafe(join(dir, 'eds.json'));
+  if (origin && isEdge(origin) && originOf(shot?.url) !== origin) {
+    const saved = otherHost(dir, origin);
+    return { shot: saved, drop: saved?.drop, id: saved?.measurementId };
+  }
+  const pixel = readJsonSafe(join(dir, 'pixel.json'));
+  return { shot, drop: pixel?.capturesDropped, id: recordedMeasurementId(dir, pixel) };
 }
 
 function heldMeasurement(inputs, origin, width, proof) {
@@ -1137,20 +1149,10 @@ export function passInputs(d, inputs, { origin, width, override, proof } = {}) {
     return { miss: 'missing measurement proof. Run with --recapture-eds' };
   }
   if (heldMeasurement(inputs, origin, width, proof)) return { miss: 'stale measurement' };
-  const shot = readJsonSafe(join(d, 'eds.json'));
-  if (origin && isEdge(origin) && originOf(shot?.url) !== origin) {
-    const saved = otherHost(d, origin);
-    const miss = captureIssue(saved, inputs, origin, width);
-    if (miss) return { miss };
-    if (proof !== saved.measurementId) return { miss: 'no matching host measurement' };
-    if (!saved.build || saved.build !== buildDigest(inputs)) return { miss: 'build changed' };
-    return { at: saved.at, changed: [] };
-  }
-  const pixel = readJsonSafe(join(d, 'pixel.json'));
-  const drop = pixel?.capturesDropped;
+  const { shot, drop, id } = passEvidence(d, origin);
   const miss = captureIssue(shot, inputs, origin, width, drop);
   if (miss) return { miss };
-  if (proof && proof !== recordedMeasurementId(d, pixel)) {
+  if (proof && proof !== id) {
     return { miss: 'verdict does not match the measured capture. Run with --recapture-eds' };
   }
   if (override) {
