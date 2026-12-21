@@ -141,7 +141,8 @@
  * challenge-solve window, then a fatal `bot-management … not cleared` error naming the wall; on an
  * inner page → one shared bot signal, its cookie dropped from the shared jar, and ONE retry after the main pass (a
  * 180 s cool-down, then one page at a time): a rate limit lifts on its own. A page still denied is recorded as
- * failed with errorClass BotChallenge, the marker and the pace tried; `crawl.walls` in _crawl-log.json has the counts. Live
+ * failed with errorClass BotChallenge, the marker and the pace tried, the pages after it are not requested again;
+ * `crawl.walls` in _crawl-log.json has the counts. Live
  * navigations to one host are paced across processes — STARDUST_LIVE_PACE_MS apart (default 1000; 0 disables),
  * at most STARDUST_LIVE_MAX_PARALLEL in flight (default 2), backing off on bot signals — by the shared throttle
  * (runLiveNavigation) in stardust/scripts/browser.mjs.
@@ -664,15 +665,25 @@ export async function probeEntry(page, url, { timeout = 30000, solve = false } =
 }
 
 // ---- the per-page deadline (--page-timeout): a page that never settles is a TimeoutError, not the run's cap ----
-async function withPageDeadline(promise, ms) {
-  if (!(ms > 0)) return promise;
-  const { withDeadline } = await liveSession();
-  try {
-    return await withDeadline(promise, ms, 'page capture');
-  } catch (e) {
-    if (e && e.name === 'DeadlineError') throw Object.assign(new Error(`page deadline ${ms / 1000} s exceeded (--page-timeout)`), { errorClass: 'TimeoutError' });
-    throw e;
-  }
+// The clock stops while the page waits for a shared navigation slot: after a bot signal the throttle lets one page
+// start per 15 s, and with four workers that wait alone would use up a 60 s deadline. The throttle bounds its own
+// wait (STARDUST_LIVE_MAX_WAIT_MS).
+const MAX_TIMER_MS = 2 ** 31 - 1;
+function pageDeadline(ms) {
+  if (!(ms > 0 && ms <= MAX_TIMER_MS)) return { race: (promise) => promise, pause() {}, resume() {} };
+  let left = ms; let startedAt = Date.now(); let timer = null; let expire; let over = false;
+  const expired = new Promise((_, reject) => { expire = reject; });
+  expired.catch(() => {});
+  const arm = () => { timer = setTimeout(() => expire(Object.assign(new Error(`page deadline ${ms / 1000} s exceeded (--page-timeout)`), { errorClass: 'TimeoutError' })), Math.max(0, left)); };
+  arm();
+  return {
+    race(promise) {
+      promise.catch(() => {}); // abandoned at the deadline: its late rejection is not an unhandled rejection
+      return Promise.race([promise, expired]).finally(() => { over = true; clearTimeout(timer); });
+    },
+    pause() { if (over || timer === null) return; clearTimeout(timer); timer = null; left -= Date.now() - startedAt; },
+    resume() { if (over || timer !== null) return; startedAt = Date.now(); arm(); },
+  };
 }
 // Cloudflare's non-interactive managed challenge serves the 403/503 interstitial,
 // runs its JS, sets a clearance cookie, then the real page becomes reachable.
@@ -1636,23 +1647,28 @@ export function queueRedirectTarget(row, urls, captured = null) {
 export const WALL_COOLDOWN_MS = 180000;
 /**
  * The one retry of the walled pages: `wait(cooldownMs)`, then `capture(item)` for each, in order, one at a time (the
- * shared throttle sets the pace). A page walled again stops the pass: it and the rest are `denied`. Any other error is
- * that page's failure. → { recovered, failed: [{ item, err }], denied, paceMs } (paceMs = the pace at the last denial).
+ * shared throttle sets the pace). A page that meets a wall again (a 2xx wall or an edge challenge: BotChallenge) stops
+ * the pass: it is `denied`, the rest are `skipped`, never requested. Any other error is that page's failure.
+ * → { recovered, failed: [{ item, err }], denied: { item, err } | null, skipped, paceMs }, paceMs = the measured time
+ * per page tried.
  */
-export async function retryWalled(items, capture, { wait, cooldownMs = WALL_COOLDOWN_MS }) {
-  const out = { recovered: [], failed: [], denied: [], paceMs: null };
+export async function retryWalled(items, capture, { wait, cooldownMs = WALL_COOLDOWN_MS, now = Date.now }) {
+  const out = { recovered: [], failed: [], denied: null, skipped: [], paceMs: null };
   await wait(cooldownMs);
-  for (let i = 0; i < items.length; i += 1) {
+  const startedAt = now();
+  let tried = 0;
+  for (; tried < items.length && !out.denied; tried += 1) {
+    const item = items[tried];
     try {
-      await capture(items[i]);
-      out.recovered.push(items[i]);
+      await capture(item);
+      out.recovered.push(item);
     } catch (err) {
-      if (!err.walled) { out.failed.push({ item: items[i], err }); continue; }
-      out.paceMs = err.paceMs ?? null;
-      out.denied = items.slice(i);
-      break;
+      if (err.errorClass === 'BotChallenge') out.denied = { item, err };
+      else out.failed.push({ item, err });
     }
   }
+  out.skipped = items.slice(tried);
+  out.paceMs = Math.round((now() - startedAt) / tried);
   return out;
 }
 /** The crawl.failures[] row of a url whose capture threw `err`: the final `status` when the crawl read one. */
@@ -1730,16 +1746,22 @@ export async function notFoundFingerprint(page, origin, { settleMs = ENTRY_SETTL
 export async function capturePage(context, url, slug, args, sharedBindings = null) {
   const page = await context.newPage();
   try {
-    return await withPageDeadline(captureOnPage(page, url, slug, args, sharedBindings, context), args.pageTimeoutMs);
+    const deadline = pageDeadline(args.pageTimeoutMs);
+    return await deadline.race(captureOnPage(page, url, slug, args, sharedBindings, context, deadline));
   } finally {
     // every exit path — success, validation throw, goto error, the deadline — releases the
     // page, or failure-heavy crawls accumulate open tabs in the long-lived worker context.
     await page.close().catch(() => {});
   }
 }
-async function captureOnPage(page, url, slug, args, sharedBindings = null, context = null) {
+async function captureOnPage(page, url, slug, args, sharedBindings = null, context = null, deadline = pageDeadline(0)) {
   const live = sharedBindings ? crawlerLiveBindings(sharedBindings) : null;
-  const navigateLive = live ? live.runLiveNavigation : sharedNavigate;
+  const paced = live ? live.runLiveNavigation : sharedNavigate;
+  // the wait for a slot is not the page's time: the deadline runs again once the navigation itself starts
+  const navigateLive = async (p, u, navigate) => {
+    deadline.pause();
+    try { return await paced(p, u, () => { deadline.resume(); return navigate(); }); } finally { deadline.resume(); }
+  };
   const recordSuccess = live ? live.recordLiveNavigationSuccess : recordSharedSuccess;
   const persistState = live ? live.persistLiveStorageState : persistSharedState;
   const dropState = live ? live.dropLiveStorageState : dropSharedState;
@@ -1756,6 +1778,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // a challenge that does not clear is recorded as BotChallenge naming the
   // signature, never as a bare HTTPError (a 403 under cf-mitigated on every inner
   // page after a clean entry — recorded on a Cloudflare-managed site).
+  const challenged = isChallengeResponse(resp); // its signal is counted in the challenge window, or by the transport layer
   resp = await clearChallenge(page, resp, {
     recordBotSignal, navigate: navigateLive, signalRecorded: live && live.liveResponseSignalRecorded,
   });
@@ -1802,10 +1825,10 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const wall = await pageWall(page);
   if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
   if (wall.marker) {
-    // no header layer counted a 2xx wall: one shared bot signal (the pace backs off), and its flagged cookie leaves the jar
-    const throttle = await recordBotSignal(resolvedUrl, resp).catch(() => null);
+    // no header layer counted a 2xx wall: one shared bot signal per capture (the pace backs off), and its flagged cookie leaves the jar
+    if (!challenged) await recordBotSignal(resolvedUrl, resp).catch(() => {});
     await dropState(resolvedUrl).catch(() => {});
-    throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge', walled: true, paceMs: (throttle && throttle.paceMs) || null });
+    throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge', walled: true });
   }
   // only a page that is no wall counts as a clean navigation and saves its cookies
   await recordSuccess(resolvedUrl).catch(() => {});
@@ -2102,6 +2125,7 @@ async function main() {
     console.error(`[crawl] FAIL ${slugs[idx]}  ${err.errorClass || 'Error'}: ${err.message}`);
   };
   const walled = new Map(); // queue index → the wall's error: retried once after the main pass
+  let walls = null; // the crawl.walls row, once the retry has started: a wall after that is final
   let nextIdx = 0;
   async function worker() {
     const ctx = await newContext(browser, stealth, args.url);
@@ -2111,32 +2135,46 @@ async function main() {
       try {
         await captureOne(ctx, idx);
       } catch (err) {
-        if (!err.walled) { fail(idx, err); continue; }
-        walled.set(idx, err);
-        console.error(`[crawl] WALL ${slugs[idx]}  ${err.message} (one retry after the main pass)`);
+        if (err.walled && !walls) {
+          walled.set(idx, err);
+          console.error(`[crawl] WALL ${slugs[idx]}  ${err.message} (one retry after the main pass)`);
+          continue;
+        }
+        if (err.walled) { walls.pages += 1; walls.denied += 1; }
+        fail(idx, err);
       }
     }
     await ctx.close();
   }
   await Promise.all(Array.from({ length: Math.min(args.concurrency, urls.length) }, worker));
   if (walled.size) {
-    const first = new Map(walled);
-    walled.clear();
-    const pages = [...first.keys()].sort((a, b) => a - b);
-    console.error(`[crawl] ${pages.length} page(s) answered a denial page after ${ok} loaded: a rate limit. One retry, one page at a time, after a ${WALL_COOLDOWN_MS / 1000} s cool-down`);
+    const pages = [...walled.keys()].sort((a, b) => a - b);
+    const cooldown = `${WALL_COOLDOWN_MS / 1000} s cool-down`;
+    walls = { kind: 'rate-limit', pages: pages.length, cooldownMs: WALL_COOLDOWN_MS, paceMs: null, recovered: 0, denied: 0, skipped: 0 };
+    log.crawl.walls = [walls];
+    console.error(`[crawl] ${pages.length} page(s) answered a denial page after ${ok} loaded: likely a rate limit. One retry, one page at a time, after a ${cooldown}`);
     const ctx = await newContext(browser, stealth, args.url);
     const retry = await retryWalled(pages, (idx) => captureOne(ctx, idx), { wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }) });
     await ctx.close();
+    walls.paceMs = retry.paceMs;
+    walls.recovered = retry.recovered.length;
     for (const { item, err } of retry.failed) fail(item, err);
-    const pace = retry.paceMs ? `one page per ${retry.paceMs / 1000} s` : 'one page at a time';
-    for (const idx of retry.denied) {
-      const err = first.get(idx);
-      err.message += ` — denied again after a ${WALL_COOLDOWN_MS / 1000} s cool-down at ${pace} (${ok} page(s) loaded this run): the site rate-limits by cookie or session. Crawl slower (STARDUST_LIVE_PACE_MS), or ask the site's owner to allow the crawler`;
+    if (retry.denied) {
+      const { item, err } = retry.denied;
+      walls.denied += 1;
+      // the first page retried has no pace to name: the cool-down came before it
+      const tried = pages.length - retry.skipped.length;
+      const pace = tried > 1 ? `, ${tried} page(s) into the retry at about one page per ${Math.round(retry.paceMs / 1000)} s` : '';
+      err.message += ` — denied again after a ${cooldown}${pace} (${ok} page(s) loaded this run): likely a rate limit by cookie or session. Crawl slower (STARDUST_LIVE_PACE_MS); a site that denies a slower crawl too blocks the crawler, and its owner must allow it`;
+      fail(item, err);
+    }
+    for (const idx of retry.skipped) {
+      const err = walled.get(idx);
+      walls.skipped += 1;
+      err.message += ` — not retried: the retry after a ${cooldown} stopped at ${slugs[retry.denied.item]}, denied again`;
       fail(idx, err);
     }
-    log.crawl.walls = [{ kind: 'rate-limit', pages: pages.length, cooldownMs: WALL_COOLDOWN_MS, paceMs: retry.paceMs, recovered: retry.recovered.length, denied: retry.denied.length }];
     if (nextIdx < urls.length) await worker(); // a retried page's redirect target joined the queue
-    for (const [idx, err] of walled) fail(idx, err); // walled in that last pass: no second cool-down
   }
   await browser.close();
 

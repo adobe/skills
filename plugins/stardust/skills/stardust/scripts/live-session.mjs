@@ -799,6 +799,7 @@ export async function dropLiveStorageState(url, options = {}) {
   const host = liveHost(url);
   if (!host) return false;
   try {
+    if (!liveStateEnabled(options.env)) return false;
     await (stateWriteQueueByHost.get(host) || Promise.resolve()).catch(() => {}); // a write in flight lands first
     const file = path.join(liveHostStateDir(url, { stateRoot: options.stateRoot }), 'storage-state.json');
     if (!existsSync(file)) return false;
