@@ -1969,8 +1969,27 @@ await checkAsync('shared storage state: host jars stay isolated and private, a f
   assert.equal(await session.persistLiveStorageState(cleared, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true);
   assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), true);
   assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), { cookies: [{ name: 'cf_clearance', value: 'earned', domain: '.example.com', path: '/' }], origins: [] }, 'a clearance cookie the browser earned stays, the rest goes');
-  rmSync(stateFile);
-  assert.equal(await session.persistLiveStorageState(ctx, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true);
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), false, 'a jar of clearance cookies only is not rewritten');
+  const aged = new Date(Date.now() - 3600000);
+  fs.utimesSync(stateFile, aged, aged);
+  assert.equal(await session.persistLiveStorageState(cleared, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), false, 'a context made before a drop never saves again');
+  writeFileSync(stateFile, JSON.stringify(await cleared.storageState()));
+  fs.utimesSync(stateFile, aged, aged);
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), true);
+  assert.equal(statSync(stateFile).mtimeMs, aged.getTime(), 'the kept cookies keep the jar\'s age: the TTL still counts from there');
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot, ttlMs: 60000 }), true, 'a jar past its TTL keeps nothing');
+  assert.equal(fs.existsSync(stateFile), false);
+  // two workers of one crawl: both contexts made before the wall, a third (the retry's) after it
+  const worker = stubBrowser({ tier: 'chrome' });
+  const before = await session.newLiveContext(worker, { stateUrl: LIVE_URL, stateRoot });
+  before.storageState = async () => stored;
+  await session.dropLiveStorageState(LIVE_URL, { stateRoot });
+  assert.equal(await session.persistLiveStorageState(before, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), false, 'another worker\'s context, made before the wall, does not write the dropped cookies back');
+  assert.equal(await session.persistLiveStorageState({ context: () => before, url: () => LIVE_URL }, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), false, 'nor does one of its pages (the consent pass saves through the page)');
+  assert.equal(fs.existsSync(stateFile), false);
+  const after = await session.newLiveContext(stubBrowser({ tier: 'chrome' }), { stateUrl: LIVE_URL, stateRoot });
+  after.storageState = async () => stored;
+  assert.equal(await session.persistLiveStorageState(after, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true, 'a context made after the drop saves');
   assert.equal(statSync(session.liveHostStateDir(LIVE_URL, { stateRoot })).mode & 0o777, 0o700, 'host directory is private');
 
   const browser = stubBrowser({ tier: 'chrome' });

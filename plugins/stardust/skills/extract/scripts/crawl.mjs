@@ -140,11 +140,12 @@
  * the existing launch flags and webdriver spoof stay on, STARDUST_STEALTH=0 turns them off;
  * STARDUST_HEADED_WINDOW=1 is not read here) with the
  * challenge-solve window, then a fatal `bot-management … not cleared` error naming the wall; on an
- * inner page → one shared bot signal, the host's cookies dropped from the shared jar (a Cloudflare clearance cookie
- * stays) and not saved again by that browser context, and ONE retry after the main pass (a
- * 180 s cool-down, then one page at a time): a rate limit lifts on its own. A page still denied is recorded as
- * failed with errorClass BotChallenge, the marker and the pace tried, the pages after it are not requested again;
- * `crawl.walls` in _crawl-log.json has the counts. Live
+ * inner page → the page is recorded as failed with errorClass BotChallenge and the marker. A 2xx interstitial on
+ * an inner page (not an edge challenge) is also one shared bot signal, the host's cookies leave the shared jar (a
+ * Cloudflare clearance cookie stays) and no browser context made before that saves again, and the page gets ONE
+ * retry after the main pass (a 180 s cool-down, then one page at a time): a rate limit lifts on its own. A wall of
+ * either kind in that retry ends it: that page fails with the pace tried, the pages after it are not requested
+ * again; `crawl.walls` in _crawl-log.json has the counts. Live
  * navigations to one host are paced across processes — STARDUST_LIVE_PACE_MS apart (default 1000; 0 disables),
  * at most STARDUST_LIVE_MAX_PARALLEL in flight (default 2), backing off on bot signals — by the shared throttle
  * (runLiveNavigation) in stardust/scripts/browser.mjs.
@@ -1760,9 +1761,6 @@ export async function capturePage(context, url, slug, args, sharedBindings = nul
     await page.close().catch(() => {});
   }
 }
-// The browser contexts that met a 2xx wall: they still hold the denied cookies, so they never save to the shared jar
-// again. Their cookies are not cleared either: a fresh cookie would get around a limit the site sets on purpose.
-const walledContexts = new WeakSet();
 async function captureOnPage(page, url, slug, args, sharedBindings = null, context = null, deadline = pageDeadline(0)) {
   const live = sharedBindings ? crawlerLiveBindings(sharedBindings) : null;
   const paced = live ? live.runLiveNavigation : sharedNavigate;
@@ -1835,15 +1833,15 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
   if (wall.marker) {
     // no header layer counted a 2xx wall: one shared bot signal per capture (the pace backs off), and the host's cookies
-    // leave the jar for good: this context does not write them back
-    if (context) walledContexts.add(context);
+    // leave the jar for good: no context made before the drop writes them back. Their own cookies are not cleared: a
+    // fresh cookie would get around a limit the site sets on purpose.
     if (!challenged) await recordBotSignal(resolvedUrl, resp).catch(() => {});
     await dropState(resolvedUrl).catch(() => {});
     throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge', walled: true });
   }
   // only a page that is no wall counts as a clean navigation and saves its cookies
   await recordSuccess(resolvedUrl).catch(() => {});
-  if (!walledContexts.has(context)) await persistState(page, resolvedUrl).catch(() => {});
+  await persistState(page, resolvedUrl).catch(() => {});
   // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
   const outcome = landing({
     url: resolvedUrl, finalUrl: page.url(), chain, client: client.kind, entry: Boolean(args.url) && captureKey(url) === captureKey(args.url),

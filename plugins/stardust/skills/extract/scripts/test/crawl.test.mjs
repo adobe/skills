@@ -954,7 +954,7 @@ await checkAsync('capturePage: a redirect to a 404 → RedirectBroken with the c
     await assert.rejects(capturePage(vendor.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management interstitial served as HTTP 200: denial page — "Request unsuccessful"' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
-await checkAsync('capturePage (#1050): a 2xx vendor denial on an inner page is one bot signal, never a success, its cookie is dropped from the shared jar, never saved; a challenge that reloads into a 2xx denial is still one signal; a clean page is a success and saved, but never by a browser context that met a wall', async () => {
+await checkAsync('capturePage (#1050): a 2xx vendor denial on an inner page is one bot signal, never a success, its cookie is dropped from the shared jar, never saved; a challenge that reloads into a 2xx denial is still one signal; a clean page is a success and saved', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   const hooks = () => {
     const calls = [];
@@ -969,11 +969,6 @@ await checkAsync('capturePage (#1050): a 2xx vendor denial on an inner page is o
     const denied = hooks();
     await assert.rejects(capturePage(stubPage({ probes: [DENIAL] }).context, `${O}/a`, 'a', argsFor(out), denied), { errorClass: 'BotChallenge', walled: true });
     assert.deepEqual(denied.calls, ['signal', 'drop']);
-    const same = hooks();
-    const flagged = stubPage({ probes: [DENIAL, CLEAN_PROBE] });
-    await assert.rejects(capturePage(flagged.context, `${O}/a`, 'a', argsFor(out), same), { walled: true });
-    await capturePage(flagged.context, URL_, 'index', argsFor(out), same);
-    assert.deepEqual(same.calls, ['signal', 'drop', 'success'], 'the walled context holds the denied cookies: its next clean page does not write them back');
     const mixed = hooks();
     await assert.rejects(capturePage(stubPage({ responses: [CF_403], reload: { status: 200, headers: HTML }, probes: [DENIAL] }).context, `${O}/a`, 'a', argsFor(out), mixed), { errorClass: 'BotChallenge', walled: true });
     assert.deepEqual(mixed.calls, ['signal', 'drop'], 'the challenge window counted this capture\'s signal');
