@@ -187,7 +187,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { freemem } from 'node:os';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
 import { blockNames, capturePair, checkEdge, cssIssue, deliveredFile, sha256,
@@ -863,6 +863,20 @@ const SNAPSHOT_FILE = 'live-snapshot.json';
 const readJson = (p, d = null) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : d);
 const readJsonSafe = (p) => { try { return readJson(p); } catch { return null; } };
 
+/** Track A uses its own roster and HTML. Keep later deployments and holds from inventory. */
+export function gateCoverage(opts, state, read = readJson) {
+  if (opts.stage === 'prototype' || !opts.coverage) return null;
+  const coverage = read(opts.coverage);
+  const track = resolve('stardust/first-page/state.json');
+  if (!coverage || !opts.state || resolve(opts.state) !== track) return coverage;
+  const first = state?.pages?.[0];
+  if (!first?.liveUrl) return [];
+  const path = first.deployedPath || new URL(first.liveUrl).pathname;
+  const pages = Array.isArray(coverage) ? coverage : coverage.pages || [];
+  const row = pages.find((p) => p.slug === first.slug || p.path === path);
+  return row ? [{ slug: first.slug, path: row.path, delivery: row.delivery }] : [];
+}
+
 // The staleness rule gate.sh applies to a cached live.png, for any stitched capture gate-all would reuse: one taken
 // before fixed / sticky layers were captured once has no fixedLayers in its capture record (<stem>.capture.json,
 // stitch-shot's sidecar) and repeats a sticky header at every seam — compared with a side captured the new way, an
@@ -1439,7 +1453,9 @@ async function main() {
   if (opts.deadlineHint) { // run-bg.mjs's question: one integer, no capture, no file written
     const st = readJsonSafe(opts.state);
     if (!st) { console.error(`gate-all: ${opts.state} not found or unreadable — no deadline hint`); process.exit(1); }
-    const sel = selectPages({ state: st, coverage: opts.stage === 'prototype' ? null : readJsonSafe(opts.coverage), stage: opts.stage, protoBase: opts.protoBase, edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
+    const coverage = gateCoverage(opts, st, readJsonSafe);
+    const sel = selectPages({ state: st, coverage, stage: opts.stage, protoBase: opts.protoBase,
+      edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
     console.log(String(deadlineHint(opts.sample ? pickSample(sel.pages, opts.sample, (p) => sampleSignals(p.slug)).length : sel.pages.length, opts)));
     return;
   }
@@ -1448,7 +1464,7 @@ async function main() {
   if (!existsSync(opts.state)) { console.error(`gate-all: ${opts.state} not found — run from the project root or pass --state`); process.exit(1); }
   if ((opts.clip || opts.content) && !DIFF_DIR) { console.error('gate-all: the diff skill\'s scripts dir was not found next to this one (../../diff/scripts or ../diff) — copy it (replica SKILL.md § Setup) or pass --no-probes'); process.exit(1); }
   const state = readJson(opts.state);
-  const coverage = opts.stage === 'prototype' ? null : readJson(opts.coverage);
+  const coverage = gateCoverage(opts, state);
   const selected = selectPages({ state, coverage, stage: opts.stage, protoBase: opts.protoBase, edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
   const { skipped, from } = selected;
   if (opts.stage === 'prototype' && !opts.protoBase) console.error('gate-all: --stage prototype without --proto-base — assuming http://localhost:8791 (serve the prototypes dir there, replica SKILL.md § Phase 4)');

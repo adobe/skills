@@ -735,10 +735,10 @@ export function unitCheck(slugs, { tables = DEFAULTS.tables, widths = DEFAULTS.w
 }
 /** Resolve the build once per page. Verify each width against its own capture. */
 export async function passVerifier(o, pages) {
-  const { inputsPage, localInputs, passInputs } = await import('./gate-all.mjs');
+  const { gateCoverage, inputsPage, localInputs, passInputs } = await import('./gate-all.mjs');
   const optional = (file) => file && existsSync(file) ? readJson(file).data : null;
   const state = optional(o.state);
-  const coverage = pages || optional(o.coverage);
+  const coverage = pages || gateCoverage(o, state, optional);
   const bySlug = (rows) => new Map((rows || []).filter((p) => p?.slug).map((p) => [p.slug, p]));
   const stateBySlug = bySlug(state?.pages);
   const ledger = bySlug(Array.isArray(coverage) ? coverage : coverage?.pages);

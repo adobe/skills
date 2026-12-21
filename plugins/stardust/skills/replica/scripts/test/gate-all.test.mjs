@@ -1378,6 +1378,72 @@ check('offline retries cannot revive a rejected measurement after a CSS revert',
   } finally { project.done(); }
 });
 
+check('a first-page retry after inventory pins the delivered page, not its later copy', () => {
+  const project = deliveryProject();
+  const { root, write, live, gate, ingest, verify, close, rollout, evidence, shots } = project;
+  try {
+    const state = 'stardust/first-page/state.json';
+    const dir = 'stardust/first-page/gates/all-1440';
+    write('first-page/state.json', JSON.parse(readFileSync(join(root, 'stardust/state.json'))));
+    write('rollout/coverage/pages.json', { pages: [] });
+    const run = (flag) => gate(live, ['--state', state, '--out', dir, flag]);
+    const pin = () => ingest(dir + '/summary.json', '--pin');
+    const unit = () => evidence('--unit', 'a', '--state', state, '--tables', dirname(dir));
+    const inventory = (text) => {
+      write('migrated/a._meta.json', { slug: 'a' });
+      writeFileSync(join(root, 'stardust/migrated/a.html'), text);
+      const result = rollout('inventory');
+      assert.equal(result.status, 0, result.stderr);
+    };
+    assert.equal(run('--recapture-eds').status, 0);
+    inventory('<h1>Inventory</h1>');
+    assert.match(pin(), /pinned 1: a/);
+    assert.equal(verify().status, 0);
+    assert.equal(unit().status, 0, 'inventory did not change the first-page delivery');
+    assert.equal(run('--recapture-eds').status, 0);
+    assert.match(pin(), /pinned 1: a/, 'fresh retry after inventory');
+    inventory('<h1>Regenerated</h1>');
+    assert.equal(run('--skip-existing').status, 0);
+    assert.deepEqual(shots(), []);
+    assert.equal(unit().status, 0);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+    writeFileSync(join(root, 'content/a.html'), '<main><h1>Changed delivery</h1></main>');
+    assert.equal(unit().status, 2);
+    assert.equal(verify().status, 1);
+    assert.match(pin(), /pinned 0:/);
+    assert.equal(close().status, 1);
+  } finally { project.done(); }
+});
+
+check('a first-page retry follows the delivery path without gating the inventory twice', () => {
+  const project = deliveryProject();
+  const { root, write, live, gate, ingest, rollout, close } = project;
+  try {
+    const dir = 'stardust/first-page/gates/all-360';
+    const state = join(root, 'stardust/first-page/state.json');
+    write('first-page/state.json', JSON.parse(readFileSync(join(root, 'stardust/state.json'))));
+    write('migrated/a._meta.json', { slug: 'inventory', sourceUrl: 'https://origin.example/a' });
+    writeFileSync(join(root, 'stardust/migrated/a.html'), '<h1>Inventory</h1>');
+    assert.equal(rollout('inventory').status, 0);
+    const run = (flag) => gate(live, ['--state', state, '--out', dir, '--width', '360', flag]);
+    const table = dir + '/summary.json';
+    const pin = () => ingest(table, '--pin');
+    const verify = () => rollout('verify', '--root', 'content', '--slug', 'inventory');
+    assert.equal(run('--recapture-eds').status, 0);
+    assert.match(pin(), /pinned 1: inventory/);
+    assert.equal(verify().status, 0);
+    assert.equal(rollout('update-coverage', 'inventory', '--status', 'deployed').status, 0);
+    assert.equal(run('--skip-existing').status, 2, 'the later PUT needs a new capture');
+    assert.equal(run('--recapture-eds').status, 0);
+    const { rows } = JSON.parse(readFileSync(join(root, table)));
+    assert.deepEqual(rows.map((row) => row.slug), ['a']);
+    assert.match(pin(), /pinned 1: inventory/);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {
