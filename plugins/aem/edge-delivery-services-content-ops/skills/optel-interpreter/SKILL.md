@@ -3,7 +3,7 @@ name: optel-interpreter
 description: "Interprets Operational Telemetry (OpTel, formerly RUM) data of an AEM Edge Delivery Services site. Loads the bundles with @adobe/rum-distiller, reports traffic and Core Web Vitals at p75 with their sample counts, splits them by device, names the LCP elements visitors saw, ranks the pages to fix first by traffic, and compares two periods. Use when Core Web Vitals changed after a deploy, to decide which pages to fix first, to read values from the OpTel Explorer, to answer a question about traffic, visits, clicks or errors from real-user data, or to write code against @adobe/rum-distiller. To fix what it finds, use cwv-optimizer."
 license: Apache-2.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
 ---
 
 # OpTel Interpreter for AEM Edge Delivery Services
