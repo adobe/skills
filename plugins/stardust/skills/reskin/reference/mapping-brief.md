@@ -127,6 +127,11 @@ accordion, a data grid to its table, even when no archetype uses that
 module (`canon-from-reskin.mjs` renders its skeleton from this page,
 `handoff.md` step 3). `stream-render --check` refuses a slot holding a
 source table on any module whose EDS block is not `table`. Never remap a slot to clear a missing skeleton.
+A slot whose content model has `tiles` keeps `layout: tiles` (the
+default when the mapping names none): its intro, the tiles at their
+source widths and rows, its outro. `heading` sets the slot's leading
+title only; tile titles keep their own level. Re-map after a re-capture:
+a scope kept whole changes slot ids and tiles.
 
 A slot's `behaviour` in the content model (a pinned tray, tabs, a
 scroll box) is kept in `mapping.json` (`behaviour`) or dropped with a

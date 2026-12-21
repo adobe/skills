@@ -208,6 +208,31 @@ if (playwrightOk) {
     assert.deepEqual(s.tiles.map((t) => t.row), [0, 0, 0, 0]);
   });
 
+  await check('tiles: an intro above a row of cards in one band (a band kept whole) is the intro plus one tile per card; an intro above a text beside its image gets none', () => {
+    const card = (k) => `<div class="c"><div class="im"><img src="k${k}.jpg" alt="Card ${k}" width="280" height="160"></div><div class="tx"><h3>Card ${k}</h3><p>Copy ${k}</p></div><div class="cta"><a class="button" href="/k${k}">Learn more</a></div></div>`;
+    const css = '<style>.four{display:flex;gap:26px;width:1240px}.c{width:290px}.c img{display:block;width:280px}.two{display:flex;gap:40px;width:1240px}.two>div{width:600px}</style>';
+    const intro = '<div class="intro"><div class="t"><h2>Our catalysts</h2></div><div class="t"><p>Explore the drivers</p></div></div><div class="spacer"></div>';
+    const split = '<div class="two"><div><h3>Beside</h3><p>Copy</p></div><div><img src="s.jpg" alt="Side" width="600" height="300"></div></div>';
+    const r = capture('intro-cards', page(`${css}<main><section><div class="wrap">${intro}<div class="four">${[1, 2, 3, 4].map(card).join('')}</div></div></section>`
+      + `<section><div class="wrap">${intro}${split}</div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [cards, pair] = r.model.sections;
+    assert.deepEqual(cards.tiles?.map((t) => t.range), [[2, 6], [6, 10], [10, 14], [14, 18]], JSON.stringify(cards.tiles));
+    assert.deepEqual(cards.tiles.map((t) => t.row), [0, 0, 0, 0]);
+    assert.deepEqual(cards.ordered.slice(0, 2).map((n) => n.text), ['Our catalysts', 'Explore the drivers'], 'the intro stays outside every tile');
+    assert.equal(pair.tiles, undefined, 'a text beside its image under an intro is a split, not tiles');
+  });
+
+  await check('tiles: rows stacked in one band (a heading, a row of three, the next heading, its row) are each row\'s tiles with every heading a full-width tile on its own row', () => {
+    const col = (c, k) => `<div class="col"><h3>${c} ${k}</h3><p>Report ${c} ${k}</p></div>`;
+    const css = '<style>.three{display:flex;gap:26px;width:1240px}.col{width:396px}</style>';
+    const block = (c) => `<div class="h"><h2>${c}</h2></div><div class="three">${[1, 2, 3].map((k) => col(c, k)).join('')}</div>`;
+    const r = capture('stacked-rows', page(`${css}<main><section><div class="wrap">${block('Austria')}${block('Belgium')}</div></section></main>`), ['--scope', 'main > section!']);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [s] = r.model.sections;
+    assert.deepEqual(s.tiles?.map((t) => [t.range, t.row]), [[[0, 1], 0], [[1, 3], 1], [[3, 5], 1], [[5, 7], 1], [[7, 8], 2], [[8, 10], 3], [[10, 12], 3], [[12, 14], 3]], JSON.stringify(s.tiles));
+  });
+
   await check('behaviour: a dialog trigger records its hidden target\'s title and content; a trigger whose target is missing records nothing', () => {
     const r = capture('dialog', page('<main><section><h2>Intro</h2><p>Copy <a href="#m1" aria-haspopup="dialog">More</a></p></section>'
       + '<section><h2>Team</h2><button data-bs-toggle="modal" data-bs-target="#m2">Bio</button></section>'

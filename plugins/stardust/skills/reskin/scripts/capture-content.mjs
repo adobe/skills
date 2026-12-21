@@ -943,9 +943,10 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
     // stream order, its run of top-level nodes, its row (by top) and its width as a share of the slot's. A node outside
     // every component joins the one before it. Absent when the components stack, a run splits, or the stream opens outside one.
     // The components are found below any child that holds the whole stream (a row of columns beside an empty spacer).
-    const tiles = (() => {
-      let troot = croot; let tkids = kids;
-      const els = ordered.map((n) => nodeEl.get(n)).filter(Boolean);
+    // tilesUnder(root, a, b): the tiles of ordered[a, b) by root's components, ranges in the slot's stream.
+    const tilesUnder = (root, a, b) => {
+      let troot = root; let tkids = contentKids(root);
+      const els = ordered.slice(a, b).map((n) => nodeEl.get(n)).filter(Boolean);
       for (let d = 0; d < 8; d += 1) {
         const holder = tkids.find((k) => els.every((el) => k.contains(el)));
         if (!holder || holder === els[0] && els.length === 1) break;
@@ -955,19 +956,71 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
       const W = troot.getBoundingClientRect().width;
       const rs = tkids.map((k) => k.getBoundingClientRect());
       const runs = [];
-      for (const [k, n] of ordered.entries()) {
-        const c = tkidOf(nodeEl.get(n));
+      for (let k = a; k < b; k += 1) {
+        const c = tkidOf(nodeEl.get(ordered[k]));
         if (c < 0 || c === runs.at(-1)?.kid) { if (!runs.length) return null; runs.at(-1).range[1] = k + 1; continue; }
         if (runs.some((r) => r.kid === c)) return null;
         runs.push({ kid: c, range: [k, k + 1] });
       }
       const box = runs.map((r) => rs[r.kid]);
       if (runs.length < 2 || box.some((r) => r.width < 2 || r.height < 2) || !(W > 0)) return null;
-      const level = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > Math.min(a.height, b.height) / 2 && (a.right <= b.left + 1 || b.right <= a.left + 1);
-      if (!box.some((a, x) => box.some((b, y) => x < y && level(a, b)))) return null;
-      const tops = [...new Set(box.map((r) => Math.round(r.top)))].sort((a, b) => a - b).reduce((acc, t) => (acc.length && t - acc.at(-1) < 4 ? acc : [...acc, t]), []);
+      const level = (p, q) => Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > Math.min(p.height, q.height) / 2 && (p.right <= q.left + 1 || q.right <= p.left + 1);
+      if (!box.some((p, x) => box.some((q, y) => x < y && level(p, q)))) return null;
+      const tops = [...new Set(box.map((r) => Math.round(r.top)))].sort((p, q) => p - q).reduce((acc, t) => (acc.length && t - acc.at(-1) < 4 ? acc : [...acc, t]), []);
       return runs.map((r, x) => ({ range: r.range, row: tops.findLastIndex((t) => box[x].top >= t - 4), width: Math.round((box[x].width / W) * 100) / 100 }));
-    })();
+    };
+    // A slot whose stream opens (or closes) outside its row of components (an intro heading and copy above a row of
+    // cards, a band kept whole): the tiles of the largest run of top-level nodes one element holds alone, the nodes
+    // before it the intro and after it the outro. Only a row of like components: every tile has a heading, or every
+    // tile has the same node kinds — a text beside its image is a split, not tiles.
+    const like = (ts) => ts.every((t) => ordered.slice(...t.range).some((n) => n.kind === 'heading'))
+      || new Set(ts.map((t) => ordered.slice(...t.range).map((n) => n.kind).join())).size === 1;
+    const innerTiles = () => {
+      const at = new Map();
+      ordered.forEach((n, k) => {
+        for (let e = nodeEl.get(n)?.parentElement; e && e !== croot && croot.contains(e); e = e.parentElement) at.set(e, [...(at.get(e) || []), k]);
+      });
+      let best = null;
+      for (const [el, ks] of at) {
+        const [a] = ks; const b = ks.at(-1) + 1;
+        if (b - a < 2 || ks.length !== b - a || (a === 0 && b === ordered.length) || (best && b - a <= best.n)) continue;
+        const ts = tilesUnder(el, a, b);
+        if (ts && like(ts)) best = { n: b - a, ts };
+      }
+      return best?.ts || null;
+    };
+    // Rows stacked in one band (a heading, a row of three, the next heading, its row): each component of the slot
+    // whose own components are a row of like ones gives that row's tiles; any other component is one full-width tile
+    // on its own row. Only with two such rows or more; one row is the intro, its tiles and the outro (innerTiles).
+    const stackedRows = () => {
+      let troot = croot;
+      const els = ordered.map((n) => nodeEl.get(n)).filter(Boolean);
+      for (let d = 0; d < 8; d += 1) { const h = contentKids(troot).find((k) => els.every((el) => k.contains(el))); if (!h) break; troot = h; }
+      const comps = contentKids(troot);
+      const W = troot.getBoundingClientRect().width;
+      const runs = [];
+      for (const [k, n] of ordered.entries()) {
+        const c = comps.findIndex((e) => e.contains(nodeEl.get(n) || null));
+        if (c < 0 || c === runs.at(-1)?.c) { if (!runs.length) return null; runs.at(-1).range[1] = k + 1; continue; }
+        if (runs.some((r) => r.c === c)) return null;
+        runs.push({ c, range: [k, k + 1] });
+      }
+      if (!(W > 0) || runs.length < 3) return null;
+      const out = []; let row = 0; let rowsOf = 0;
+      for (const r of runs) {
+        const sub = r.range[1] - r.range[0] > 1 ? tilesUnder(comps[r.c], ...r.range) : null;
+        if (sub && like(sub)) {
+          rowsOf += 1;
+          const base = row; for (const t of sub) out.push({ ...t, row: base + t.row });
+          row = base + Math.max(...sub.map((t) => t.row)) + 1;
+        } else {
+          const w = comps[r.c].getBoundingClientRect().width;
+          out.push({ range: r.range, row, width: Math.round((Math.min(w, W) / W) * 100) / 100 }); row += 1;
+        }
+      }
+      return rowsOf >= 2 ? out : null;
+    };
+    const tiles = tilesUnder(croot, 0, ordered.length) || stackedRows() || innerTiles();
     // Behaviour the source gives this slot (content-model.md § Behaviour): a tray pinned to the
     // viewport's bottom edge, tabs (their labels and each panel's run of top-level stream nodes), an
     // accordion (each item's header and panel runs), a carousel (each real slide's run), a dialog (its trigger and content), a scroll box. The mapping keeps or drops each one

@@ -146,7 +146,15 @@ When the slot's components sit side by side (a mosaic, two columns),
 `ordered`) records each component's run, its row (from the top), and
 its share of the slot width; absent when they stack. The components
 are read below any child holding the whole stream (a row of columns
-beside an empty spacer). When the
+beside an empty spacer). A stream that opens or closes outside its row
+(an intro above a row of cards, a band kept whole) takes the tiles of
+the largest run of top-level nodes one element holds alone: the nodes
+before it are the intro, after it the outro. Only a row of like
+components counts (every tile has a heading, or every tile the same
+node kinds): a text beside its image is a split. Rows stacked in one
+band (a heading, a row of three, the next heading, its row) give each
+row's tiles, every other component a full-width tile on its own row,
+with two such rows or more. When the
 components give none but headings sit side by side (`row` > 1: a stats
 row, a phase per column), each top-level heading of that level starts
 a tile (with the visually hidden labels right before it), up to the
