@@ -1348,6 +1348,36 @@ check('a preview sweep cannot erase a pre-upgrade live failure', () => {
   } finally { project.done(); }
 });
 
+check('offline retries cannot revive a rejected measurement after a CSS revert', () => {
+  const project = deliveryProject();
+  const { root, live, gate, ingest, verify, unit, close, shots, delivery, out } = project;
+  try {
+    assert.equal(gate(live).status, 0);
+    ingest();
+    const file = join(root, 'blocks/cards/cards.css');
+    const css = readFileSync(file);
+    writeFileSync(file, '.cards { gap: 17px; }');
+    assert.equal(verify().status, 1);
+    writeFileSync(file, css);
+    const ledger = join(dirname(out), 'a-1440/rounds.json');
+    const rounds = readFileSync(ledger, 'utf8');
+    for (let retry = 1; retry <= 2; retry += 1) {
+      assert.equal(gate(live, ['--compare-only']).status, 2, 'offline retry ' + retry);
+      assert.deepEqual(shots(), []);
+      ingest();
+      assert.equal(delivery().gate.pass, null);
+      assert.equal(verify().status, 1);
+      assert.equal(unit().status, 2);
+      assert.equal(close().status, 1);
+      assert.equal(readFileSync(ledger, 'utf8'), rounds);
+    }
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

@@ -30,6 +30,14 @@ export function needsGateProof(row) {
 /** A page can have independent live and preview results at the same width. */
 export const gateTarget = (width, origin) => origin ? width + 'px on ' + origin : String(width);
 
+function staleCheck(hit, last) {
+  const measured = last?.measured;
+  const measurementId = hit.row.measurementId || last?.stale?.row.measurementId
+    || measured?.row.measurementId;
+  const row = { ...hit.row, staleEds: true, measurementId };
+  return { measured, stale: { ...hit, row } };
+}
+
 /** Store the last decisive check for one page at each width and origin. */
 export function recordGate(targets, width, hit) {
   const { row, at } = hit;
@@ -39,12 +47,12 @@ export function recordGate(targets, width, hit) {
   if (!row.staleEds && row.measurementId && last?.stale?.row.measurementId === row.measurementId) {
     return false;
   }
-  if (row.staleEds) targets.set(key, { measured: last?.measured, stale: hit });
+  if (row.staleEds) targets.set(key, staleCheck(hit, last));
   else if (gateRowVerdict(row) === false || (row.pct != null && !row.probeErrors?.length)) {
     targets.set(key, { measured: hit });
   } else if (row.edsOrigin && !last?.stale && gateRowVerdict(last?.measured?.row) !== false) {
-    const stale = { ...hit, row: { ...row, pass: null, pct: null, staleEds: true } };
-    targets.set(key, { measured: last?.measured, stale });
+    const stale = { ...hit, row: { ...row, pass: null, pct: null } };
+    targets.set(key, staleCheck(stale, last));
   } else return null;
   return true;
 }

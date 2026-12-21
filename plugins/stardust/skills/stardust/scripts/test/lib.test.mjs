@@ -297,7 +297,24 @@ check('gates: another table with the same capture cannot clear a stale result', 
   contracts.recordGate(targets, 360, { row: { ...row, staleEds: true, pct: null }, at: 2 });
   contracts.recordGate(targets, 360, { row, at: 3 });
   assert.ok(contracts.gateHolds(targets).stale);
-  contracts.recordGate(targets, 360, { row: { ...row, measurementId: 'two' }, at: 4 });
+  const retry = { staleEds: true, edsOrigin: row.edsOrigin, error: 'offline retry' };
+  contracts.recordGate(targets, 360, { row: retry, at: 4 });
+  contracts.recordGate(targets, 360, { row, at: 5 });
+  assert.equal(contracts.gateHolds(targets).stale?.row.error, 'offline retry');
+  contracts.recordGate(targets, 360, { row: { ...row, measurementId: 'two' }, at: 6 });
+  assert.equal(contracts.gateHolds(targets).stale, undefined);
+});
+
+check('gates: an offline hold rejects the last pass even without proof on the error row', () => {
+  const targets = new Map();
+  const edsOrigin = 'https://main--site--org.aem.live';
+  const row = { pass: true, pct: 2, measurementId: 'old', edsOrigin };
+  const retry = { pct: null, staleEds: true, edsOrigin };
+  contracts.recordGate(targets, 360, { row, at: 1 });
+  contracts.recordGate(targets, 360, { row: retry, at: 2 });
+  contracts.recordGate(targets, 360, { row, at: 3 });
+  assert.ok(contracts.gateHolds(targets).stale);
+  contracts.recordGate(targets, 360, { row: { ...row, measurementId: 'new' }, at: 4 });
   assert.equal(contracts.gateHolds(targets).stale, undefined);
 });
 
