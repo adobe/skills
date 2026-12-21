@@ -16,7 +16,8 @@
 //   all    join → geometry → ramp → pixel → register in one run, with summary.json and the ledger fragment.
 //   type-css  the CSS of every Type entry from its Figma text node (figma-gate/type-css.mjs), written to
 //          <dir>/reskin/figma-type/<slug>.css and into the reskin page, so B3 passes by construction.
-// Writes go only under <dir>/.work/reskin/gates/ (type-css: also reskin/figma-type/ and the page). Under a sticky --confidential capture, every
+// Writes go only under <dir>/.work/reskin/gates/ (type-css: also reskin/figma-type/ and the page; a valid checks file:
+// its slot stamp reskin/figma-checks/<slug>.slots.json, figma-gate/fingerprint.mjs). Under a sticky --confidential capture, every
 // subcommand first checks that .work/ and reskin/figma-checks/ are git-ignored.
 // --help answers before any helper import, so it works even from a partial copy of the scripts.
 // Exit codes: 0 pass · 1 a blocking check failed · 2 usage or setup · 3 bot challenge on a live target
@@ -265,8 +266,18 @@ Checks file <dir>/reskin/figma-checks/<slug>.json (written by the agent from the
   does not fill or render; its subtree leaves the floor, but styles it shares with a filled part stay. A root
   whose every text part is absent does not fit the content.
   A module frame that is itself the root holds its documentation frames and every variant: name the desktop instance
-  in "node".
-Writes go only under <dir>/.work/reskin/gates/. After a capture --confidential, every subcommand first
+  in "node". A root FIXED in height in Figma, at any width it is checked at (its root and each roots entry, a mobile
+  variant included unless waived mobile), needs a height entry on that root at that width ({ "measure": "height",
+  "selector": ":scope", "node": "<root>", "width": <w>, "tolerancePx" ≤ 8, "why" }): parity reads it (gates.md § (f))
+  as the band height the design asserts at that width.
+Slot fingerprints: a slot's first heading in content-model.json (else the start of its text). type-css writes the
+  fingerprints of the slots it styles into the CSS; beside the checks file figma-gate keeps
+  reskin/figma-checks/<slug>.slots.json (per section: the sha of its entries and the fingerprint they were validated
+  for). A section whose entries are unchanged while its slot now holds other content (a re-scoped capture renumbers
+  slots), or a type CSS styling such a slot, is exit 2 naming the slots: regenerate the checks file, then re-run
+  type-css. A first run without the stamp records it ("note: no slot stamp …"); a type CSS without fingerprints is a
+  "warn:" line.
+Writes go only under <dir>/.work/reskin/gates/ (and the slot stamp). After a capture --confidential, every subcommand first
 asserts that <dir>/.work/ and <dir>/reskin/figma-checks/ are git-ignored (exit 2 with the lines to add).
 Exit codes: 0 pass · 1 a blocking check failed · 2 usage or setup (missing input or capture)
             · 3 bot challenge on a live target · 124 no verdict: a step crashed or timed out; re-run once, the
@@ -457,7 +468,8 @@ async function typeCssStep({ dir, opts, log, UsageError }) {
   const [{ prepare }, { typeCss, typeCssPath, injectTypeCss, typeSelectors }, { parseNormalizations }, { rootTokens }, { openPlain }] = await Promise.all([
     helper('prepare'), helper('type-css'), helper('rules', 'figma'), helper('root-tokens', 'render'), helper('target'),
   ]);
-  const ready = await prepare({ dir, slug: opts.page, url: opts.url, target: await targetFor(opts), waiverBudget: opts.waiverBudget });
+  // typeCss false: this step rewrites the type CSS, so one written for other slots is replaced, not refused.
+  const ready = await prepare({ dir, slug: opts.page, url: opts.url, target: await targetFor(opts), waiverBudget: opts.waiverBudget, typeCss: false });
   if (ready.drift) {
     logDrift(ready.join, log);
     return 1;
@@ -471,7 +483,7 @@ async function typeCssStep({ dir, opts, log, UsageError }) {
     const page = await ready.target.open(browser, 1440);
     matches = new Map(await page.evaluate((sels) => sels.map((s) => { try { return [s, [...document.querySelectorAll(s)].map((el) => el.tagName.toLowerCase())]; } catch { return [s, []]; } }), selectors));
   } finally { await browser.close(); }
-  const out = typeCss({ join: ready.join, checks: ready.checks, boxes: ready.boxes, norm, rootEntries: rootTokens(ready.tokens).entries, slug: opts.page, matches });
+  const out = typeCss({ join: ready.join, checks: ready.checks, boxes: ready.boxes, norm, rootEntries: rootTokens(ready.tokens).entries, slug: opts.page, matches, fingerprints: ready.fingerprints });
   for (const c of out.conflicts) log(`FAIL type-css conflict ${c.width} ${c.selector}: ${c.a} vs ${c.b} (give them distinct selectors)`);
   for (const n of out.narrowed) log(`type-css ${n.label}: its selector also reaches ${n.others.join(', ')}; one Figma text node is one heading level, so those keep their own type`);
   const file = typeCssPath(dir, opts.page);
@@ -639,6 +651,8 @@ async function allStep({ dir, opts, env, log, warn, UsageError, steps }) {
     ready = await prepare({ dir, slug: opts.page, url: opts.url, target, waiverBudget: opts.waiverBudget });
     const detail = [];
     logJoin(ready.join, (m) => { detail.push(m); log(m); });
+    if (ready.stamp === 'new') log(`note: no slot stamp beside the checks file before: recorded now (reskin/figma-checks/${opts.page}.slots.json), so a later capture that renumbers the slots is caught; this run could not verify the checks were written for the current slots`);
+    if (ready.typeCss === 'unverified') log(`warn: reskin/figma-type/${opts.page}.css has no slot fingerprints (written before them): re-run type-css so a re-scoped capture cannot leave its rules on other slots`);
     logSelectors(ready, log);
     record('join', ready.join.pass ? 'PASS' : 'FAIL', ready.join.pass ? 0 : 1, detail);
   } catch (e) {

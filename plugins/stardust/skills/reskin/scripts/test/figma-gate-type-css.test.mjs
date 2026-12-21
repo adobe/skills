@@ -118,6 +118,34 @@ if (playwrightOk) {
     assert.equal(run('type-css').status, 0);
     assert.equal(readFileSync(p.page, 'utf8').split('<style data-figma-type>').length, 2, 'a second run replaces, never stacks');
   });
+
+  // A re-scoped capture renumbers slots; the page and the mapping are re-rendered for the new slots (the join passes),
+  // while the checks file and the type CSS stay as they were: simulated by recording older content for s02.
+  await check('Figma inputs written for slots that now hold other content: the checks file, then the type CSS, are refused (exit 2) naming the slot; type-css records the slots it styles', () => {
+    const p = makeProject(join(scratch, 'renumbered'));
+    const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args, '--page', p.slug, '--url', p.page, '--dir', p.dir], { cwd: p.root, encoding: 'utf8' });
+    // ramp's own verdict on this page is not under test (its font is not served here): only whether the inputs are refused.
+    const accepted = (r) => r.status !== 2 && !/written for other content|now hold other content/.test(r.stdout + r.stderr);
+    const made = run('type-css');
+    assert.equal(made.status, 0, made.stdout + made.stderr);
+    const cssFile = join(p.dir, 'reskin', 'figma-type', 'home.css');
+    assert.match(readFileSync(cssFile, 'utf8'), /\/\* stardust:figma-slots \{"s01":"welcome to the kit","s02":"everything in one place"\} \*\//);
+    const stampFile = join(p.dir, 'reskin', 'figma-checks', 'home.slots.json');
+    const stamp = JSON.parse(readFileSync(stampFile, 'utf8'));
+    assert.equal(stamp.sections.s02.fingerprint, 'everything in one place');
+    assert.ok(accepted(run('ramp')), 'current inputs are not refused');
+    writeFileSync(stampFile, JSON.stringify({ ...stamp, sections: { ...stamp.sections, s02: { ...stamp.sections.s02, fingerprint: 'putting patients first in r&d' } } }));
+    const checksRefused = run('ramp');
+    assert.equal(checksRefused.status, 2, checksRefused.stdout + checksRefused.stderr);
+    assert.match(checksRefused.stdout + checksRefused.stderr, /figma-checks\/home\.json was written for other content: s02 \(written for "putting patients first in r&d", now "everything in one place"\)/);
+    writeFileSync(stampFile, JSON.stringify(stamp));
+    writeFileSync(cssFile, readFileSync(cssFile, 'utf8').replace('"s02":"everything in one place"', '"s02":"putting patients first in r&d"'));
+    const cssRefused = run('ramp');
+    assert.equal(cssRefused.status, 2, cssRefused.stdout + cssRefused.stderr);
+    assert.match(cssRefused.stdout + cssRefused.stderr, /home\.css styles slots that now hold other content: s02 .* re-run figma-gate\.mjs type-css/);
+    assert.equal(run('type-css').status, 0, 'type-css rewrites a stale type CSS instead of refusing it');
+    assert.ok(accepted(run('ramp')));
+  });
 }
 
 rmSync(scratch, { recursive: true, force: true });

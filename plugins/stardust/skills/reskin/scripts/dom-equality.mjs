@@ -296,7 +296,7 @@ await browser.close();
 const widgetsNa = src.widgets.length > 0 && rnd.widgets.length === src.widgets.length && rnd.widgets.every((w) => w.found) && !!src.without && !!rnd.without;
 const widgetRows = src.widgets.map((w, k) => ({ ...w, slot: rnd.widgets[k]?.slot ?? null, found: !!rnd.widgets[k]?.found, why: rnd.widgets[k]?.why ?? null }));
 if (widgetsNa) { src = { ...src.without, widgets: src.widgets }; rnd = { ...rnd.without, widgets: rnd.widgets }; }
-if (args.report) writeWidgets(args.report, args.rendered, { at: new Date().toISOString(), source: args.source, widgets: widgetsNa ? widgetRows.map(({ slot, fields, charts, canvas, lead, labels, chars }) => ({ slot, fields, charts, canvas, lead, labels, sourceChars: chars })) : [] });
+if (args.report) writeWidgets(args.report, args.rendered, { at: new Date().toISOString(), source: args.source, widgets: widgetsNa ? widgetRows.map(({ slot, fields, charts, canvas, lead, after, labels, chars }) => ({ slot, fields, charts, canvas, lead, after, labels, sourceChars: chars })) : [] });
 
 // --deltas: a text delta maps the source's text to what the preview renders, so it rewrites the SOURCE side before
 // the comparison (everything below, the report's source length and divergence snippet included, reads that text).

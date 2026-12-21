@@ -9,6 +9,7 @@
 import { join } from 'node:path';
 import { findBox } from './boxes.mjs';
 import { scopeSelector, selectorBranches } from './checks.mjs';
+import { slotsComment } from './fingerprint.mjs';
 import { normalizeColor, textExpect } from './ramp.mjs';
 
 export const typeCssPath = (dir, slug) => join(dir, 'reskin', 'figma-type', `${slug}.css`);
@@ -57,8 +58,10 @@ export function narrowHeadings(selector, tags = []) {
 // → { css, rules, entries, families: [first family …], conflicts: [{ width, selector, a, b }], narrowed: [{ label, others }] }.
 // join: the local join (its sections' selectors); checks: prepare's validated sections; boxes: the Figma boxes;
 // norm: parseNormalizations(rules.normalizations); rootEntries: rootTokens(tokens).entries; matches (optional): Map of
-// scoped selector → the tag names it matches on the page, in document order (narrowHeadings).
-export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], slug = null, matches = null }) {
+// scoped selector → the tag names it matches on the page, in document order (narrowHeadings). fingerprints (optional,
+// slotFingerprints of the content model): the CSS records those of the slots it styles, so a later capture that puts
+// other content in a slot is caught (prepare.mjs typeCssCurrent, reskin-preflight) instead of styled by these rules.
+export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], slug = null, matches = null, fingerprints = null }) {
   const colorVar = new Map();
   for (const e of rootEntries) {
     const c = normalizeColor(e.value);
@@ -118,7 +121,9 @@ export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], s
     return rank ? `@media (max-width: ${breakpoint(w, widths[rank - 1])}px) {\n${lines.join('\n')}\n}` : lines.join('\n');
   });
   const head = `/* stardust:figma-type${slug ? ` ${slug}` : ''}: written by figma-gate.mjs type-css from the Figma text node of each Type entry of the checks file. Do not edit: fix the checks file and re-run type-css. */`;
-  return { css: `${[head, ...blocks].join('\n')}\n`, rules, entries, families: [...families].sort(), conflicts, narrowed };
+  const styled = [...new Set(joined.sections.filter((x) => checks[x.slot]?.type?.length).map((x) => x.slot))];
+  const slots = fingerprints ? [slotsComment(Object.fromEntries(styled.map((s) => [s, fingerprints[s] ?? null])))] : [];
+  return { css: `${[head, ...slots, ...blocks].join('\n')}\n`, rules, entries, families: [...families].sort(), conflicts, narrowed };
 }
 
 const TYPE_STYLE = /[ \t]*<style data-figma-type>[\s\S]*?<\/style>\n?/gi;

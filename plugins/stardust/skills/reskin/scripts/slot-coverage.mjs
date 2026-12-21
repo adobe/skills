@@ -265,14 +265,17 @@ const notApplicable = []; // { check, why }: listed, never counted
 // Text is read twice: as the page shows it, then after measurement normalisation (both kept; see the header).
 const shownText = await page.evaluate((sel) => (document.querySelector(sel)?.innerText || '').replace(/\s+/g, ' ').trim(), args['rendered-scope']);
 const prep = await page.evaluate(measurePrep, { scopes: args['rendered-scope'], resolve: true, plainTabs: PLAIN_TABS });
-// Live data widgets (live-widget.mjs): dom-equality's evidence for this render, beside the report. A slot's text and
-// images are n/a only when this page still shows that counterpart (the same fields and first text, no heading).
-const naSlots = new Map();
+// Live data widgets (live-widget.mjs): dom-equality's evidence for this render, beside the report. Only the
+// counterpart's own text and images are n/a, only when this page still shows it (the same fields and first text, no
+// heading); the rest of its slot (heading, intro, other images) stays judged.
+const naSlots = new Map(); // slot -> { why, text, srcs }
 const evidence = args.report ? widgetLib.readWidgets(args.report, args.rendered) : null;
 if (evidence?.widgets.length) {
   const seen = await page.evaluate(widgetLib.findRenderedWidgets, { scope: args['rendered-scope'], wants: evidence.widgets.map((w, i) => ({ ...w, i })) });
+  const held = await page.evaluate(widgetLib.renderedWidgetContent);
   evidence.widgets.forEach((w, i) => {
-    if (w.slot && seen[i]?.found && seen[i].slot === w.slot) naSlots.set(w.slot, `live data widget (${Object.entries(w.fields).map(([k, n]) => `${n} ${k}`).join(', ')}, ${w.charts} svg chart(s), ${w.canvas} canvas on the source): its text and charts change at run time — the dynamics owner's (evidence ${evidence.file.split('/').pop()}, ${evidence.at})`);
+    const c = held.find((h) => h.i === i);
+    if (w.slot && seen[i]?.found && seen[i].slot === w.slot && c) naSlots.set(w.slot, { whole: c.whole, text: c.text, lead: w.lead, after: w.after, srcs: c.srcs, why: `live data widget (${Object.entries(w.fields).map(([k, n]) => `${n} ${k}`).join(', ')}, ${w.charts} svg chart(s), ${w.canvas} canvas on the source): its text and charts change at run time — the dynamics owner's (evidence ${evidence.file.split('/').pop()}, ${evidence.at})` });
   });
 }
 const rendered = await page.evaluate(({ scopeSel, imgVisibleSrc: visibleSrc, imgGroupSrc, embedSrc }) => {
@@ -339,8 +342,17 @@ for (const s of model.sections) {
   const [text, ...ctaTexts] = textDeltas ? textDeltas.texts.slice(nextText, nextText + 1 + s.ctas.length).map(squash) : textsOf(s);
   nextText += 1 + s.ctas.length;
   const na = naSlots.get(s.slot);
-  if (na) notApplicable.push({ check: `${s.slot} text present`, why: na });
-  else R('slot-coverage', `${s.slot} text present`, shownText.includes(text) || rendered.text.includes(text), text.slice(0, 50));
+  // a live widget's own text is n/a; the slot's text around it (heading, intro, notes) must still be shown. A widget
+  // that is its whole section leaves nothing around it; one whose text is not in the slot's leaves the slot judged.
+  const around = na && !na.whole ? widgetLib.aroundWidget(text, { lead: na.lead, after: na.after, widgetText: na.text }) : null;
+  if (na?.whole) notApplicable.push({ check: `${s.slot} text present`, why: na.why });
+  else if (around) {
+    notApplicable.push({ check: `${s.slot} live data widget text`, why: na.why });
+    const shown = [shownText, rendered.text].map((t) => t.replace(/\s+/g, ''));
+    const lost = around.filter((p) => !shown.some((t) => t.includes(p)));
+    R('slot-coverage', `${s.slot} text present (outside the live data widget)`, !lost.length, (lost[0] ?? around[0] ?? '').slice(0, 50));
+  } else R('slot-coverage', `${s.slot} text present`, shownText.includes(text) || rendered.text.includes(text), text.slice(0, 50));
+  const inWidget = (src) => !!na && (na.whole || na.srcs.some((x) => normPath(x) === normPath(src)));
   for (const [ci, c] of s.ctas.entries()) {
     if (!(c.href || '').trim()) continue; // an <a> with no href is text, not a link (a model from an older capture)
     const hrefs = localize ? [c.absHref, deltasLib.normalizeHref(c.absHref, localize)] : [c.absHref];
@@ -356,18 +368,20 @@ for (const s of model.sections) {
     // visible rendered images, so a missing, extra or reordered image fails the slot where the page diverges, but
     // an image moved across a slot boundary with the document order kept, or replaced by one with the same alt,
     // is not detected. The total check below covers everything after the last owned image.
-    const owned = rendered.imgs.slice(nextImg, nextImg + s.images.length);
+    const all = rendered.imgs.slice(nextImg, nextImg + s.images.length);
     nextImg += s.images.length;
-    if (s.images.length && na) notApplicable.push({ check: `${s.slot} images (${deltas.images})`, why: na });
-    else if (s.images.length) {
-      const cmp = deltasLib.compareImages(s.images, owned, deltas.images);
+    // a live widget's own images are n/a on both sides; the slot's other images are compared as usual
+    const mine = s.images.filter((im) => !inWidget(im.currentSrc)); const owned = all.filter((r2) => !inWidget(r2.src));
+    if (mine.length < s.images.length) notApplicable.push({ check: `${s.slot} live data widget images (${s.images.length - mine.length})`, why: na.why });
+    if (mine.length) {
+      const cmp = deltasLib.compareImages(mine, owned, deltas.images);
       R('slot-coverage', `${s.slot} images (${deltas.images})`, cmp.pass, cmp.detail);
-      owned.forEach((r2, i) => paintCheck(`${s.slot} image ${s.images[i].alt ? JSON.stringify(s.images[i].alt.slice(0, 40)) : `#${i + 1}`}`, r2.painted));
+      owned.forEach((r2, i) => paintCheck(`${s.slot} image ${mine[i]?.alt ? JSON.stringify(mine[i].alt.slice(0, 40)) : `#${i + 1}`}`, r2.painted));
     }
     continue;
   }
   for (const im of s.images) {
-    if (na) { notApplicable.push({ check: `${s.slot} image …${normPath(im.currentSrc).slice(-50)}`, why: na }); continue; }
+    if (inWidget(im.currentSrc)) { notApplicable.push({ check: `${s.slot} image …${normPath(im.currentSrc).slice(-50)}`, why: na.why }); continue; }
     const matches = rendered.imgs.filter((r2) => normPath(r2.src) === normPath(im.currentSrc));
     R('slot-coverage', `${s.slot} image …${normPath(im.currentSrc).slice(-50)}`, matches.length > 0);
     if (matches.length > 0) paintCheck(`${s.slot} image …${normPath(im.currentSrc).slice(-50)}`, matches.some((r2) => r2.painted));

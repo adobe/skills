@@ -161,6 +161,44 @@ export function foldSplitBands(cmp) {
   return { cmp: { ...cmp, sections: out, nodes, missing, extra }, folded };
 }
 
+/**
+ * The slots whose band height a page's Figma geometry checks (stardust/reskin/figma-checks/<slug>.json, figma-gate)
+ * assert at the frame `width` is judged against: [{ slot, id }] for every `height` entry on the slot's root
+ * (selector `:scope`). An entry without its own width belongs to the section's frame (its `width`, else the desktop
+ * frame); a frame under 900px is the phone frame parity measures at 360, one at 900 or more the desktop frame. Pure.
+ */
+export function figmaHeights(checks, width) {
+  const phone = (w) => Number.isFinite(w) && w < 900;
+  const out = [];
+  for (const [slot, sec] of Object.entries(checks?.sections || {})) {
+    for (const e of sec?.geometry || []) {
+      if (e?.measure !== 'height' || String(e.selector || '').trim() !== ':scope') continue;
+      const w = Number(e.width ?? sec.width ?? NaN);
+      if (phone(w) === (width < 900)) out.push({ slot, id: e.id });
+    }
+  }
+  return out;
+}
+
+/**
+ * figmaHeights' slots on the compare record's rendered bands: Map<build section index, "<slot> <id>">. `boxes`: the
+ * render's top-level section[data-slot] boxes at this width ([{ slot, y, h, firstText }], parity-gate's probe). A slot
+ * is its band when the band's top and height are within 4px, else the one band with its first text; a slot with no
+ * such band stays judged. Pure.
+ */
+export function assertedBands(heights, boxes, cmp) {
+  const builds = (cmp.sections || []).map((r) => r.build).filter((b) => b && (b.region || 'main') === 'main');
+  const out = new Map();
+  for (const { slot, id } of heights) {
+    const box = (boxes || []).find((x) => x.slot === slot);
+    if (!box) continue;
+    let b = builds.find((x) => Math.abs(x.y - box.y) <= 4 && Math.abs(x.h - box.h) <= 4);
+    if (!b && norm(box.firstText)) { const by = builds.filter((x) => key(x.firstText) === key(box.firstText)); if (by.length === 1) [b] = by; }
+    if (b) out.set(b.i, `${slot} ${id}`);
+  }
+  return out;
+}
+
 const NA_HEIGHT = { carousel: 'carousel slides', 'carousel-flat': 'carousel flattened', accordion: 'accordion panels open', tabs: 'tab panels open' };
 // Source behaviours the render must keep (the spec: carousels and modals always kept).
 const KEEP = ['carousel', 'dialog'];
@@ -172,10 +210,13 @@ const KEEP = ['carousel', 'dialog'];
  * data widgets (live-widget.mjs) dom-equality found on the source whose counterpart this render still shows —
  * { fields, charts, canvas }: in the one band holding at least that many source form fields (a phone layout may show
  * more), as many missing svg / canvas nodes as the widget draws charts are n/a (drawn at run time), never more.
+ * `asserted`: Map<build section index, "<slot> <entry id>"> — the rendered bands whose height a Figma geometry check
+ * asserts at this width's frame (figmaHeights, matched to the render by parity-gate): their band height is n/a
+ * (figma.geometry holds it, the donor's design), listed and taken out of page-height; every other check still runs.
  * Returns { pass, findings: Finding[], na: [{ section, firstText, check, why }] }.
  * Finding = { section, firstText, check, live, build, hint, blocking }.
  */
-export function judgeLayout(input, { width = input.width, behaviours, renderBehaviours, widgets = [] } = {}) {
+export function judgeLayout(input, { width = input.width, behaviours, renderBehaviours, widgets = [], asserted = new Map() } = {}) {
   const { cmp, folded } = foldSplitBands(input);
   const findings = []; const na = [];
   const openWidgets = widgets.map((w) => ({ fields: Object.values(w.fields || {}).reduce((a, n) => a + n, 0), left: (w.charts || 0) + (w.canvas || 0) })).filter((w) => w.fields > 0 && w.left > 0);
@@ -210,7 +251,9 @@ export function judgeLayout(input, { width = input.width, behaviours, renderBeha
       const kept = behaviourOf(renderBehaviours, b.firstText, l.firstText);
       for (const k of KEEP.filter((x) => kinds.includes(x) && !kept.includes(x))) add(l.i, l.firstText, 'behaviour', k, 'none', `source ${k} not kept: map behaviour "${k}"`);
     }
+    const pinned = (b.members || [b]).map((m) => asserted.get(m.i)).find(Boolean);
     if (naKind) { na.push({ section: l.i, firstText: clip(l.firstText), check: 'height', why: NA_HEIGHT[naKind] }); naDh += b.h - l.h; }
+    else if (pinned) { na.push({ section: l.i, firstText: clip(l.firstText), check: 'height', why: `height asserted by figma.geometry ${pinned}` }); naDh += b.h - l.h; }
     else if (l.h >= RULES.minSectionH) {
       // Content height: the source spaces bands with spacer rows (not judged), the build with band padding.
       const inner = (x) => x.h - (num(x.paddingTop) || 0) - (num(x.paddingBottom) || 0);

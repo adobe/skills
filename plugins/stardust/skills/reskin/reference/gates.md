@@ -111,15 +111,24 @@ with ≥ 10 shapes, both ≥ 10000px²) — a dashboard — changes its text at
 run time, so no capture holds it. The widget is the smallest element
 holding the fields and charts, grown only while its parent adds no
 visible heading, paragraph, list item, quote, image, media or link. Its
-counterpart is the one headingless `section[data-slot]` (an EDS
-`.section`) with the same fields by type and the same first 24
-characters of text, whitespace aside. With a counterpart for every
-widget, both pages are measured without the pair (listed as n/a, the
-dynamics owner's: `stardust/dynamic-features.md`); without one, both are
-measured whole. dom-equality writes the evidence beside its report
+counterpart sits inside one top-level `section[data-slot]` (an EDS
+`.section`): the smallest headingless element there with the same fields
+by type and the same first 24 characters of text, whitespace aside,
+grown the same way. When the render lays the widget's nodes into the
+slot's flow beside its heading (no element of its own), the counterpart
+is the run of sibling elements that starts with those characters, holds
+exactly those fields and no heading, and is followed by the same first
+24 characters the source shows after the widget. Exactly one counterpart
+on the page, or none. With a counterpart for every widget, both pages
+are measured without the pair (listed as n/a, the dynamics owner's:
+`stardust/dynamic-features.md`); without one, both are measured whole.
+dom-equality writes the evidence beside its report
 (`live-widgets-<hash>.json`, empty when nothing is n/a); slot-coverage's
-slot text and images and parity's charts are n/a only on that evidence,
-while the render still shows the counterpart. No evidence, nothing is n/a.
+and parity's n/a rest only on that evidence, while the render still
+shows the counterpart: the counterpart's own text and images, and as
+many charts as the widget draws. The rest of its slot (the text before
+the widget's first characters and from the text after it on) is judged.
+No evidence, nothing is n/a.
 **Informational only:** element count and tag+class
 sequence — a reskin re-structures markup by design; a tag-sequence
 divergence at position 0 is expected and healthy.
@@ -433,6 +442,17 @@ agent's reading of the frames, taken from `figma-gate.mjs boxes
 node each is measured against (geometry) or whose text style it must
 match (type).
 
+**Both are keyed by slot id**, and a re-scoped capture renumbers slots. A
+slot's fingerprint is its first heading in `content-model.json` (else the
+start of its text): `type-css` writes those of the slots it styles into the
+CSS, and figma-gate keeps `figma-checks/<slug>.slots.json` beside the checks
+file (per section, the sha of its entries and the fingerprint they were
+validated for). A section left unchanged while its slot now holds other
+content, or a type CSS styling such a slot, is exit 2 naming the slots, and
+`reskin-preflight` FAILs `figma-inputs`: regenerate the checks file for the
+current content model, then re-run `type-css`. A file without fingerprints
+is a WARN.
+
 In a component kit the curated module frame is usually a documentation
 frame (title block, notation, the module at desktop, tablet and mobile
 widths) and the module instance in it is content-width: point `node` at
@@ -463,10 +483,12 @@ TEXT node waives its style, on an image node its size; the widths waive the
 mobile or the desktop root.
 Two layout floors hold the shape too, outside a `skip`. A root that is FIXED
 in height in Figma (its `layoutSizingVertical`, else the sizing of the
-auto-layout axis that runs vertically) needs a `height` entry on the root at
-the base width: B1 holds it to `max(Figma height, the content's natural
+auto-layout axis that runs vertically) needs a `height` entry on the root
+(`"selector": ":scope"`) at every width it is checked at, the phone root
+too unless the section waives mobile: B1 holds it to `max(Figma height, the content's natural
 height)`, measured with `height: auto`, so a hero padded out past its 480px or
 clipped below it fails, and that entry's `tolerancePx` stays at 8 or under.
+The phone entry is what parity's height at 360 defers to (§ (f) n/a).
 Every HORIZONTAL auto-layout row with 2 or more items that hold text (an icon
 beside its label is one item) needs, at that root's width, a `gapX` entry
 whose two nodes sit in two different items: a page that stacks a desktop row
@@ -683,7 +705,13 @@ without being wrong; drop a donor placeholder you find there anyway.
   is not missing, nor is an unnamed background image when the band renders
   an image at least a quarter of its area. A band shorter than 100px is not judged for height. A band
   the content model marks as carousel, tabs or accordion is listed as
-  height `n/a`, and its height change is taken out of `page-height`.
+  height `n/a`, and its height change is taken out of `page-height`. So is
+  a band whose height the page's Figma geometry checks assert
+  (`figma-checks/<slug>.json`: a `height` entry on the slot root,
+  `:scope`, for this width's frame — an entry without a width is the
+  desktop frame's, a frame under 900px the phone's), listed as `height
+  asserted by figma.geometry <slot> <id>`: figma.geometry holds it to the
+  donor. Its other checks still run; without such an entry it is judged.
 - **Split bands.** A source band the render splits over several sections (one section per slot, as the
   Figma join requires, where the source wraps the slots in one band) is judged whole: an unpaired
   section right after the band's own folds into it when at least half of its text and image nodes are

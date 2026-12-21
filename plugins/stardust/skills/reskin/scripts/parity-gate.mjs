@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { specPath, chromeCachePath, captureArgs, exitToVerdict, resolveReplica } from './parity/source.mjs';
-import { judgeLayout } from './parity/layout.mjs';
+import { assertedBands, figmaHeights, judgeLayout } from './parity/layout.mjs';
 import { judgeContrast, probeReadability } from './parity/readability.mjs';
 import { judgeChrome } from './parity/chrome.mjs';
 import { serveReskinPage } from './deployed/serve.mjs';
@@ -133,14 +133,16 @@ async function probeRender(url, width, wants = []) {
     const slots = await page.evaluate(() => [...document.querySelectorAll('main [data-behaviour]')].map((s) => ({ firstText: (s.innerText || '').trim().split('\n')[0].trim(), kinds: s.dataset.behaviour.split(/\s+/).filter(Boolean) })));
     const seen = wants.length ? await page.evaluate(findRenderedWidgets, { scope: 'main', wants: wants.map((x, i) => ({ ...x, i })) }) : [];
     const widgets = wants.filter((x, i) => x.slot && seen[i]?.found && seen[i].slot === x.slot);
-    return { findings: judgeContrast(await probeReadability(page, { plain: true })), renderBehaviours: renderBehavioursOf(slots), widgets };
+    // the slots' own boxes, for the Figma geometry checks that assert a band's height (assertedBands)
+    const boxes = await page.evaluate(() => [...document.querySelectorAll('main section[data-slot]')].filter((s) => !s.parentElement.closest('section[data-slot]')).map((s) => { const r = s.getBoundingClientRect(); return { slot: s.dataset.slot, y: Math.round(r.top + window.scrollY), h: Math.round(r.height), firstText: (s.innerText || '').trim().split('\n')[0].trim() }; }));
+    return { findings: judgeContrast(await probeReadability(page, { plain: true })), renderBehaviours: renderBehavioursOf(slots), widgets, boxes };
   } finally { await browser.close().catch(() => {}); }
 }
 
 // --main names the source's content root only: the render's is always its own <main> (stream-render writes one).
 export const compareArgs = (sourceSpec, spec, renderUrl, cmpFile) => [sourceSpec, 'compare', spec, renderUrl, '--json', cmpFile, '--main', 'main'];
 
-async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, sourceSpec, chromeParity, wants = [] }) {
+async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, sourceSpec, chromeParity, wants = [], figmaChecks = null }) {
   const spec = JSON.parse(readFileSync(specPath(o.dir, o.slug, w), 'utf8'));
   if (spec.page?.rootFallback) return { verdict: 'NOT-RUN', detail: `content root "${spec._provenance?.main || o.main || 'main'}" not found on the source — measured ${spec.page.root}; pass --main` };
   const cmpFile = join(work, `compare-${w}.json`);
@@ -152,7 +154,9 @@ async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, source
   // One render visit reads its contrast and its kept behaviours (data-behaviour), which the layout check needs.
   let probe = null; let probeErr = null;
   try { probe = await probeRender(renderUrl, w, wants); } catch (e) { probeErr = e; }
-  const layout = judgeLayout(cmp, { width: w, behaviours, renderBehaviours: probe?.renderBehaviours, widgets: probe?.widgets });
+  // a band whose height the page's Figma geometry checks assert at this width's frame: figma.geometry holds it
+  const asserted = figmaChecks && probe ? assertedBands(figmaHeights(figmaChecks, w), probe.boxes, cmp) : new Map();
+  const layout = judgeLayout(cmp, { width: w, behaviours, renderBehaviours: probe?.renderBehaviours, widgets: probe?.widgets, asserted });
   const findings = [...layout.findings];
   if (probe) findings.push(...probe.findings);
   else { const e = probeErr; findings.push({ section: 'page', firstText: '', check: 'readability', verdict: 'NOT-RUN', live: '—', build: '—', hint: `readability probe failed: ${String(e.message).split('\n')[0]}`, blocking: false }); }
@@ -222,7 +226,10 @@ export async function main(argv, { log = console.log, err = (m) => console.error
     const widths = {};
     // dom-equality's live widget evidence for this render, beside this report (none: nothing is n/a)
     const wants = readWidgets(join(work, 'parity-gate.md'), renderTarget)?.widgets ?? [];
-    for (const w of o.widths) widths[w] = await judgeWidth(w, { o, sourceUrl: src.url, renderUrl: rnd.url, work, behaviours, sourceSpec, chromeParity, wants });
+    // the page's Figma geometry checks (figma-gate), when it has them: a band height they assert is figma.geometry's
+    const checksFile = join(o.dir, 'reskin', 'figma-checks', `${o.slug}.json`);
+    let figmaChecks = null; try { if (existsSync(checksFile)) figmaChecks = JSON.parse(readFileSync(checksFile, 'utf8')); } catch { figmaChecks = null; }
+    for (const w of o.widths) widths[w] = await judgeWidth(w, { o, sourceUrl: src.url, renderUrl: rnd.url, work, behaviours, sourceSpec, chromeParity, wants, figmaChecks });
     const verdict = overallOf(widths);
     report(widths, verdict, src.url, rnd.url);
     for (const [w, r] of Object.entries(widths)) {

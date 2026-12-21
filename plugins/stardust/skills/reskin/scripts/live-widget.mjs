@@ -8,12 +8,13 @@
  *     least one visible chart (a canvas, or an svg with ≥ CHART_SHAPES shapes), both at least CHART_AREA px²;
  *   - the widget is the smallest element holding the fields and the charts, grown only while its parent adds no
  *     visible heading, paragraph, list item, quote, image, media or link: it never holds content around it;
- *   - the render has exactly one counterpart: a section[data-slot] (an EDS .section) with no heading, the same
- *     number of each field type, and the same first LEAD characters of text (compared without whitespace: inline
- *     controls read with or without a space between them).
+ *   - the render has exactly one counterpart: an element inside one top-level section (section[data-slot], an EDS
+ *     .section) holding no heading, the same number of each field type, and the same first LEAD characters of text
+ *     (compared without whitespace: inline controls read with or without a space between them) — the smallest such
+ *     element, grown as the source widget is; the section's heading and intro are not part of it.
  * dom-equality then measures both pages without the widget and its counterpart, lists them as n/a, and writes the
- * evidence (widgetFile beside its report); slot-coverage and parity read it and hold the same slot n/a only when
- * the rendered page still shows that counterpart. No evidence file, nothing is n/a.
+ * evidence (widgetFile beside its report); slot-coverage and parity read it and hold only that counterpart's text,
+ * images and charts n/a, only when the rendered page still shows it. No evidence file, nothing is n/a.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -84,10 +85,17 @@ export function findSourceWidgets({ scopes, area, shapes, lead }) {
       taken.push(w);
       const fields = {}; for (const f of fieldsIn(w)) { const k = f.tagName === 'INPUT' ? `input:${(f.type || 'text').toLowerCase()}` : f.tagName.toLowerCase(); fields[k] = (fields[k] || 0) + 1; }
       const cs = chartsIn(w);
+      // the first `lead` visible characters after the widget in its scope (whitespace dropped): where its counterpart ends
+      let after = '';
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let t = walk.nextNode(); t && after.length < lead; t = walk.nextNode()) {
+        if (w.contains(t) || !(w.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING) || !t.parentElement || !vis(t.parentElement)) continue;
+        after += t.textContent.replace(/\s+/g, '');
+      }
       const i = out.length; w.setAttribute('data-live-widget', String(i));
       out.push({ i, fields, charts: cs.filter((c) => c.tagName !== 'CANVAS').length, canvas: cs.filter((c) => c.tagName === 'CANVAS').length,
         labels: cs.map((c) => (c.getAttribute('aria-label') || c.querySelector('title')?.textContent || '').trim()),
-        lead: (w.innerText || '').replace(/\s+/g, ' ').trim().slice(0, lead), chars: (w.innerText || '').replace(/\s+/g, ' ').trim().length });
+        lead: (w.innerText || '').replace(/\s+/g, ' ').trim().slice(0, lead), after: after.slice(0, lead), chars: (w.innerText || '').replace(/\s+/g, ' ').trim().length });
     }
   }
   return out;
@@ -95,7 +103,11 @@ export function findSourceWidgets({ scopes, area, shapes, lead }) {
 
 /**
  * In the page: the rendered counterpart of each source widget (`wants`, findSourceWidgets' records) inside `scope` —
- * [{ i, slot, found }], each counterpart marked data-live-widget="<i>". Exactly one candidate or none.
+ * [{ i, slot, found }], each counterpart marked data-live-widget="<i>". The counterpart is an element inside one
+ * top-level section (section[data-slot], an EDS .section): the smallest one holding no visible heading, the same
+ * number of each field type and the same first LEAD characters, grown as the source widget is (while its parent
+ * adds no visible content and stays in the section). The section's heading and intro around it stay judged. Exactly
+ * one candidate across the page, or none.
  */
 export function findRenderedWidgets({ scope, wants }) {
   const root = document.querySelector(scope) || document.body;
@@ -104,14 +116,98 @@ export function findRenderedWidgets({ scope, wants }) {
   const fieldsOf = (el) => { const m = {}; for (const f of el.querySelectorAll('input, select, textarea')) { if (!vis(f) || (f.tagName === 'INPUT' && NOT_FIELD.test(f.type))) continue; const k = f.tagName === 'INPUT' ? `input:${(f.type || 'text').toLowerCase()}` : f.tagName.toLowerCase(); m[k] = (m[k] || 0) + 1; } return m; };
   const same = (a, b) => { const ka = Object.keys(a).sort(); const kb = Object.keys(b).sort(); return ka.length === kb.length && ka.every((k, j) => k === kb[j] && a[k] === b[k]); };
   const bare = (t) => String(t || '').replace(/\s+/g, '');
-  const candidates = [...root.querySelectorAll('section[data-slot], .section')].filter((s) => vis(s) && !s.parentElement.closest('section[data-slot], .section'));
+  const CONTENT = 'h1, h2, h3, h4, h5, h6, p, li, blockquote, img, picture, figure, video, iframe, a[href]';
+  const headingFree = (e) => ![...e.querySelectorAll('h1, h2, h3, h4, h5, h6')].some(vis);
+  const sections = [...root.querySelectorAll('section[data-slot], .section')].filter((s) => vis(s) && !s.parentElement.closest('section[data-slot], .section'));
   return wants.map((w) => {
     const lead = bare(w.lead);
-    const hits = candidates.filter((c) => !c.hasAttribute('data-live-widget') && ![...c.querySelectorAll('h1, h2, h3, h4, h5, h6')].some(vis) && same(fieldsOf(c), w.fields) && lead && bare(c.innerText).slice(0, lead.length) === lead);
-    if (hits.length !== 1) return { i: w.i, slot: null, found: false, why: hits.length ? `${hits.length} rendered sections match` : 'no rendered section with the same fields and first text' };
-    hits[0].setAttribute('data-live-widget', String(w.i));
-    return { i: w.i, slot: hits[0].getAttribute('data-slot'), found: true };
+    const fits = (e) => vis(e) && !e.closest('[data-live-widget]') && headingFree(e) && same(fieldsOf(e), w.fields) && lead && bare(e.innerText).slice(0, lead.length) === lead;
+    const hits = [];
+    for (const s of sections) {
+      const all = [s, ...s.querySelectorAll('*')].filter(fits);
+      for (const m of all.filter((e) => !all.some((o) => o !== e && e.contains(o)))) {
+        let c = m;
+        for (let p = c.parentElement; p && s.contains(p); p = p.parentElement) {
+          if ([...p.querySelectorAll(CONTENT)].some((x) => vis(x) && !c.contains(x)) || !fits(p)) break;
+          c = p;
+        }
+        if (!hits.some((h) => h.el === c)) hits.push({ el: c, slot: s.getAttribute('data-slot') });
+      }
+    }
+    // A renderer that lays the widget's nodes into the slot's flow (beside its heading and intro) leaves no element
+    // of its own: then the counterpart is a run of sibling elements — it starts where the lead starts, holds exactly
+    // the widget's fields and no heading, and the visible text right after it is the text after the widget on the
+    // source (`after`, its evidence; none recorded, no run).
+    if (!hits.length && typeof w.after === 'string') {
+      const after = bare(w.after);
+      const following = (el) => {
+        let t = ''; const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n && t.length < after.length + 1; n = walk.nextNode()) {
+          if (el.contains(n) || !(el.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) || !n.parentElement || !vis(n.parentElement)) continue;
+          t += bare(n.textContent);
+        }
+        return t;
+      };
+      for (const s of sections) {
+        const fs = [...s.querySelectorAll('input, select, textarea')].filter(vis);
+        if (!fs.length) continue;
+        let c = fs[0].parentElement; while (c && !fs.every((f) => c.contains(f))) c = c.parentElement;
+        if (!c || !s.contains(c)) continue;
+        const kids = [...c.children].filter(vis);
+        for (let k = 0; k < kids.length; k += 1) {
+          if (!bare(kids[k].innerText) || !bare(kids.slice(k).map((x) => x.innerText).join('')).startsWith(lead)) continue;
+          for (let e = k; e < kids.length; e += 1) {
+            const run = kids.slice(k, e + 1);
+            if (run.some((x) => x.matches('h1, h2, h3, h4, h5, h6') || !headingFree(x))) break;
+            const f = {}; for (const x of run) for (const [n, v] of Object.entries(fieldsOf(x))) f[n] = (f[n] || 0) + v;
+            const next = following(run.at(-1));
+            if (same(f, w.fields) && (after ? next.startsWith(after) : next === '')) { hits.push({ run, slot: s.getAttribute('data-slot') }); break; }
+          }
+        }
+      }
+      if (hits.length === 1) { for (const x of hits[0].run) x.setAttribute('data-live-widget', String(w.i)); return { i: w.i, slot: hits[0].slot, found: true }; }
+    }
+    if (hits.length !== 1) return { i: w.i, slot: null, found: false, why: hits.length ? `${hits.length} rendered elements match` : 'no rendered element with the same fields and first text' };
+    hits[0].el.setAttribute('data-live-widget', String(w.i));
+    return { i: w.i, slot: hits[0].slot, found: true };
   });
+}
+
+/**
+ * The parts of a slot's text (the content model's) a live widget leaves to judge, compared without whitespace (inline
+ * controls read with or without a space) — [part…], or null when the widget cannot be placed in it (the whole slot is
+ * then judged as is). Placed by the source evidence when the slot text holds the widget's `lead`: the text before it,
+ * and the text from `after` on (none when `after` is not in the slot: the widget ends it). Else by the counterpart's
+ * own `widgetText` when the slot text holds it whole. Pure.
+ */
+export function aroundWidget(text, { lead = '', after = '', widgetText = '' } = {}) {
+  const bare = (t) => String(t || '').replace(/\s+/g, '');
+  const t = bare(text); const l = bare(lead); const a = bare(after); const w = bare(widgetText);
+  const at = l ? t.indexOf(l) : -1;
+  if (at >= 0 && (!l || t.indexOf(l, at + 1) < 0)) {
+    const end = a ? t.indexOf(a, at + l.length) : -1;
+    return [t.slice(0, at), end >= 0 ? t.slice(end) : ''].filter(Boolean);
+  }
+  if (!w || !t.includes(w)) return null;
+  return t.split(w).filter(Boolean);
+}
+
+/**
+ * In the page: what each marked counterpart (data-live-widget) holds — [{ i, whole, text, srcs }]: whether it is its
+ * whole section, its text (whitespace squashed) and its images' sources (data-source-src, else currentSrc).
+ * slot-coverage takes exactly that out of the slot it judges; the rest of the slot stays judged.
+ */
+export function renderedWidgetContent() {
+  const by = new Map(); // a run of siblings is one counterpart: its elements' text and images together, in order
+  for (const e of document.querySelectorAll('[data-live-widget]')) {
+    const i = Number(e.getAttribute('data-live-widget'));
+    const c = by.get(i) || { i, whole: false, parts: [], srcs: [] };
+    c.whole = c.whole || e.matches('section[data-slot], .section');
+    c.parts.push((e.innerText || '').replace(/\s+/g, ' ').trim());
+    c.srcs.push(...[...e.querySelectorAll('img')].map((im) => im.dataset.sourceSrc || im.currentSrc || im.src));
+    by.set(i, c);
+  }
+  return [...by.values()].map(({ parts, ...c }) => ({ ...c, text: parts.filter(Boolean).join(' ') }));
 }
 
 /** In the page: hide (true) or show again (false) every element marked data-live-widget, keeping its own style. */

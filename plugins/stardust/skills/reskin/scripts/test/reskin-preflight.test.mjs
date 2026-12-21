@@ -279,6 +279,30 @@ check('deployed-coverage: warns when a type\'s migrated pages lack preview-deplo
   assert.match(run(3, 0, { f0: { gates: { deployed: { regime: 'local' } } } })[0].detail, /0 of 3 .* want 2/, 'only regime preview counts');
   assert.deepEqual(run(0, 0), [], 'no migrated pages: nothing to cover');
 });
+check('figma-inputs: a type CSS or checks file written for slots that now hold other content fails naming the slot; one without fingerprints warns; current ones are ok; none, no line', () => {
+  const MODEL = 'stardust/reskin/content-model/login/content-model.json';
+  const model = (h) => JSON.stringify({ sections: [{ slot: 's01', headings: [{ level: 'h1', text: 'Sign in' }] }, { slot: 's02', headings: [{ level: 'h2', text: h }] }] });
+  const css = (fp) => `/* stardust:figma-type login */\n/* stardust:figma-slots ${JSON.stringify(fp)} */\nh1 {}\n`;
+  const checks = JSON.stringify({ version: 1, page: 'login', sections: { s02: { type: [{ id: 't1', selector: 'h2', node: '1:2' }] } } });
+  const sectionSha = createHash('sha1').update(JSON.stringify({ type: [{ id: 't1', selector: 'h2', node: '1:2' }] })).digest('hex').slice(0, 12);
+  const stamp = (fp) => JSON.stringify({ version: 1, sections: { s02: { sha: sectionSha, fingerprint: fp } } });
+  const line = (over) => preflight(project({ [MODEL]: model('Forgot your password?'), ...over })).filter((r) => r.check === 'figma-inputs');
+  assert.deepEqual(line({}), [], 'no Figma inputs: no line');
+  assert.deepEqual(line({ 'stardust/reskin/figma-type/login.css': css({ s01: 'sign in', s02: 'forgot your password?' }) }).map((r) => r.level), ['ok']);
+  const staleCss = line({ 'stardust/reskin/figma-type/login.css': css({ s02: 'create an account' }) });
+  assert.deepEqual(staleCss.map((r) => r.level), ['fail']);
+  assert.match(staleCss[0].detail, /figma-type\/login\.css: s02 \(written for "create an account", now "forgot your password\?"\).*regenerate the checks file .*type-css/);
+  const oldCss = line({ 'stardust/reskin/figma-type/login.css': '/* stardust:figma-type login */\nh1 {}\n' });
+  assert.deepEqual(oldCss.map((r) => r.level), ['warn']);
+  assert.match(oldCss[0].detail, /login type CSS \(re-run figma-gate\.mjs type-css --page login\)/);
+  assert.deepEqual(line({ 'stardust/reskin/figma-checks/login.json': checks, 'stardust/reskin/figma-checks/login.slots.json': stamp('forgot your password?') }).map((r) => r.level), ['ok']);
+  const staleChecks = line({ 'stardust/reskin/figma-checks/login.json': checks, 'stardust/reskin/figma-checks/login.slots.json': stamp('create an account') });
+  assert.deepEqual(staleChecks.map((r) => r.level), ['fail']);
+  assert.match(staleChecks[0].detail, /figma-checks\/login\.json: s02 \(written for "create an account"/);
+  const unstamped = line({ 'stardust/reskin/figma-checks/login.json': checks });
+  assert.deepEqual(unstamped.map((r) => r.level), ['warn']);
+  assert.match(unstamped[0].detail, /login checks file \(no login\.slots\.json: figma-gate\.mjs all records it\)/);
+});
 check('--help prints usage and exits 0 without reading the project', () => {
   const r = run(['--help'], mkdtempSync(join(tmpdir(), 'rp-')));
   assert.equal(r.status, 0); assert.match(r.stdout, /usage: node reskin-preflight\.mjs/);

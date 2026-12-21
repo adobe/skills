@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findRenderedWidgets, findSourceWidgets, readWidgets, renderedKey, setWidgetsHidden, widgetFile, writeWidgets, CHART_AREA, CHART_SHAPES, LEAD } from '../live-widget.mjs';
+import { aroundWidget, findRenderedWidgets, findSourceWidgets, readWidgets, renderedKey, renderedWidgetContent, setWidgetsHidden, widgetFile, writeWidgets, CHART_AREA, CHART_SHAPES, LEAD } from '../live-widget.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 let failed = 0;
@@ -33,6 +33,15 @@ await check('writeWidgets / readWidgets: the evidence for one render; another re
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+await check('aroundWidget: the slot text before the widget\'s lead and from the text after it on; else without the counterpart\'s text; null when neither places it', () => {
+  const slot = 'Dashboard Intro 40 Substances Aquatic No Detect 50.48% Explore the latest data';
+  assert.deepEqual(aroundWidget(slot, { lead: '40 Substances Aquatic', after: 'Explore the latest' }), ['DashboardIntro', 'Explorethelatestdata']);
+  assert.deepEqual(aroundWidget(slot, { lead: '40 Substances Aquatic', after: 'Next section' }), ['DashboardIntro'], 'the text after the widget is in a later slot: the widget ends this one');
+  assert.deepEqual(aroundWidget(slot, { lead: '41 Substances', widgetText: '40 Substances  Aquatic No Detect 50.48%' }), ['DashboardIntro', 'Explorethelatestdata'], 'a lead the slot lacks: placed by the counterpart\'s own text');
+  assert.equal(aroundWidget(slot, { lead: '41 Substances', widgetText: 'xaxis yaxis' }), null);
+  assert.equal(aroundWidget('Dashboard Intro', {}), null);
+});
+
 const rects = (n) => Array.from({ length: n }, (_, i) => `<rect x="${i * 20}" y="0" width="10" height="${50 + i}"/>`).join('');
 const widget = (lead = '40 Substances') => `<div class="embed"><div class="app"><button>${lead}</button><button>Aquatic</button><input type="text" value="40"><input type="text" value="231">
   <svg width="300" height="234" aria-label="A chart.">${rects(12)}</svg><canvas width="300" height="200" style="width:300px;height:200px"></canvas><table><tr><td>No Detect 50.48%</td></tr></table></div></div>`;
@@ -41,6 +50,9 @@ const DECOR = `<main id="main"><form><input type="search" name="q"></form><svg w
 const HEADED = `<main id="main"><div class="card"><h3>Calculator</h3><input type="text"><svg width="300" height="234">${rects(12)}</svg></div></main>`;
 const RENDERED = (body) => `<!doctype html><html><head><title>t</title></head><body><main><section data-slot="s01"><h2>EcoPharmacoVigilance Dashboard</h2><p>Due to data capacity limitations</p></section>${body}<section data-slot="s03"><p>Explore the latest data</p></section></main></body></html>`;
 const FLAT = '<section data-slot="s02"><div><button>40 Substances</button><button>Aquatic</button><input type="text"><input type="text"><p>No Detect 50.482 xaxis yaxis</p></div></section>';
+// a merged slot (re-scoped capture): the heading and intro sit in the widget's section, around its counterpart
+const MERGED = '<section data-slot="s02"><h2>EcoPharmacoVigilance Dashboard</h2><p>Due to data capacity limitations</p><div class="app"><button>40 Substances</button><button>Aquatic</button><input type="text"><input type="text"><table><tr><td>No Detect 50.482 xaxis yaxis</td></tr></table></div></section>';
+const RENDERED_MERGED = (body = MERGED) => `<!doctype html><html><head><title>t</title></head><body><main>${body}<section data-slot="s03"><p>Explore the latest data</p></section></main></body></html>`;
 const ARGS = { scopes: ['#main'], area: CHART_AREA, shapes: CHART_SHAPES, lead: LEAD };
 
 let playwright = null;
@@ -66,6 +78,22 @@ if (playwright) {
       assert.equal(r.slot, slot, body.slice(0, 60));
       await p.close();
     }
+  });
+  await check('findRenderedWidgets: in a section with a heading and intro, the counterpart is the element holding the fields — not the section; two such elements are no match', async () => {
+    const want = [{ i: 0, fields: { 'input:text': 2 }, lead: '40 Substances' }];
+    let p = await at(RENDERED_MERGED());
+    const [r] = await p.evaluate(findRenderedWidgets, { scope: 'main', wants: want });
+    assert.equal(r.slot, 's02');
+    assert.deepEqual(await p.evaluate(renderedWidgetContent), [{ i: 0, whole: false, text: '40 SubstancesAquatic No Detect 50.482 xaxis yaxis', srcs: [] }]);
+    assert.equal(await p.evaluate(() => document.querySelector('[data-live-widget]').className), 'app');
+    await p.close();
+    p = await at(RENDERED_MERGED(MERGED.replace('</section>', '<div class="app"><button>40 Substances</button><input type="text"><input type="text"></div></section>')));
+    assert.equal((await p.evaluate(findRenderedWidgets, { scope: 'main', wants: want }))[0].found, false, 'two candidates: none');
+    await p.close();
+    p = await at(RENDERED(FLAT));
+    await p.evaluate(findRenderedWidgets, { scope: 'main', wants: want });
+    assert.equal((await p.evaluate(renderedWidgetContent))[0].whole, true, 'a headingless section is its whole section, as before');
+    await p.close();
   });
   await check('setWidgetsHidden: hides the marked elements and gives back their own style', async () => {
     const p = await at('<main><div data-live-widget="0" style="color: red">x</div><div data-live-widget="1">y</div></main>');
@@ -116,6 +144,25 @@ if (playwright) {
       assert.match(withEv, /- \[x\] s01 text present/); assert.match(withEv, /- \[x\] s03 text present/);
       rmSync(widgetFile(join(d, 'dom-equality.md'), join(d, 'rendered.html')));
       assert.match(cover(), /- \[ \] s02 text present/);
+    });
+    await check('merged slot: dom-equality judges the heading and intro around the widget and passes; slot-coverage holds only the widget\'s text n/a and fails when the intro is dropped', async () => {
+      writeFileSync(join(d, 'source.html'), `<!doctype html><html><body>${SOURCE}</body></html>`);
+      const de = (html) => { writeFileSync(join(d, 'rendered.html'), html); return spawnSync(process.execPath, [domEq, '--source', join(d, 'source.html'), '--source-scope', '#main', '--rendered', join(d, 'rendered.html'), '--report', join(d, 'dom-equality.md')], { encoding: 'utf8' }); };
+      const ok = de(RENDERED_MERGED());
+      const md = readFileSync(join(d, 'dom-equality.md'), 'utf8');
+      assert.match(md, /\| Visible text \(normalized chars\) \| (\d+) \| \1 \| PASS \|/, ok.stderr);
+      assert.deepEqual(readWidgets(join(d, 'dom-equality.md'), join(d, 'rendered.html')).widgets.map((w) => w.slot), ['s02']);
+      const sc = join(HERE, '..', 'slot-coverage.mjs');
+      writeFileSync(join(d, 'model.json'), JSON.stringify({ metadata: { title: 't', description: '', canonical: '', ogTags: {}, twitterTags: {}, jsonLd: [] }, sections: [{ slot: 's02', visibleText: 'EcoPharmacoVigilance Dashboard Due to data capacity limitations 40 Substances Aquatic No Detect 50.482 xaxis yaxis', ctas: [], images: [] }, { slot: 's03', visibleText: 'Explore the latest data', ctas: [], images: [] }] }));
+      const cover = () => { spawnSync(process.execPath, [sc, '--model', join(d, 'model.json'), '--rendered', join(d, 'rendered.html'), '--report', join(d, 'slot-coverage.md')], { encoding: 'utf8' }); return readFileSync(join(d, 'slot-coverage.md'), 'utf8'); };
+      const good = cover();
+      assert.match(good, /- n\/a s02 live data widget text — live data widget/);
+      assert.match(good, /- \[x\] s02 text present \(outside the live data widget\)/);
+      // the render drops the intro: the widget is still n/a, the intro is not
+      const evFile = widgetFile(join(d, 'dom-equality.md'), join(d, 'rendered.html')); const ev = readFileSync(evFile, 'utf8');
+      writeFileSync(join(d, 'rendered.html'), RENDERED_MERGED(MERGED.replace('<p>Due to data capacity limitations</p>', '')));
+      writeFileSync(widgetFile(join(d, 'dom-equality.md'), join(d, 'rendered.html')), ev);
+      assert.match(cover(), /- \[ \] s02 text present \(outside the live data widget\)/);
     });
   } finally { rmSync(d, { recursive: true, force: true }); }
 }

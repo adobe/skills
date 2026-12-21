@@ -30,6 +30,9 @@
  *   WARN  deployed-coverage: a type whose migrated pages with preview-deployed evidence (ledger
  *         pages.<slug>.gates.deployed or migratedGates.deployed, regime preview) number fewer than max(2, ceil(10% of
  *         them)) — all of them when the type has fewer than 2 migrated pages; FAIL with --publish
+ *   FAIL  figma-inputs: a reskin/figma-type/<slug>.css or figma-checks/<slug>.json written for slots that now hold
+ *         other content (figma-gate/fingerprint.mjs: a re-scoped capture renumbers slots); WARN for one without slot
+ *         fingerprints (no CSS fingerprints, no <slug>.slots.json stamp)
  *   WARN  pages without a type (migrate renders them Path A, never from an archetype)
  *   WARN  stale pages (re-approve / re-migrate them, or migrate stale output knowingly)
  *   WARN  feature rows still awaiting an owner decision
@@ -46,6 +49,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { codeStamp } from './deployed/stamp.mjs';
+import { checkChecks, cssFingerprints, slotFingerprints, staleList, staleSlots } from './figma-gate/fingerprint.mjs';
 import { WAITING, fallbackGate, gateVerdicts, openGates, passing, residualAccepted, residualCovers, residualRetired, waitingOnly, waitingReason } from './reskin-ledger.mjs';
 import { MARKUP_VARS } from './stream-render.mjs';
 import { checkVocabulary, parseModulesMd, projectBlocks, projectFiles } from './vocabulary-check.mjs';
@@ -206,6 +210,38 @@ export function preflight(read, { dir = 'stardust', stamp = null, publish = fals
     const without = migrated.filter((p) => { const e = ledger?.pages?.[p.slug]; return (e?.gates?.deployed ?? e?.migratedGates?.deployed)?.regime !== 'preview'; });
     const have = migrated.length - without.length;
     if (have < need) (publish ? fail : warn)('deployed-coverage', `${t}: ${have} of ${migrated.length} migrated page(s) have preview-deployed evidence, want ${need} — run the deployed leg (reference/deployed-leg.md: deployed-gate.mjs all --page <slug>, then reskin-ledger.mjs record <slug> [--stage migrated]) on ${need - have} more, e.g. ${without.slice(0, need - have).map((p) => p.slug).join(', ')}`);
+  }
+
+  // Per-slot Figma inputs (figma-gate/fingerprint.mjs): the type CSS and the checks file are keyed by slot id, and a
+  // re-scoped capture renumbers slots. One written for slots that now hold other content is a FAIL naming them; one
+  // that records no fingerprints (written before them) is a WARN — it may style or measure other content.
+  {
+    const stale = []; const unverified = []; let current = 0;
+    for (const p of state.pages) {
+      const css = read(`${dir}/reskin/figma-type/${p.slug}.css`);
+      const checks = json(`${dir}/reskin/figma-checks/${p.slug}.json`);
+      if (css == null && checks === undefined) continue;
+      const model = json(`${dir}/reskin/content-model/${p.slug}/content-model.json`);
+      if (!model) continue;
+      const now = slotFingerprints(model);
+      if (css != null) {
+        const recorded = cssFingerprints(css);
+        const off = recorded ? staleSlots(recorded, now) : null;
+        if (!recorded) unverified.push(`${p.slug} type CSS (re-run figma-gate.mjs type-css --page ${p.slug})`);
+        else if (off.length) stale.push(`${dir}/reskin/figma-type/${p.slug}.css: ${staleList(off)}`);
+        else current += 1;
+      }
+      if (checks) {
+        const stamp = json(`${dir}/reskin/figma-checks/${p.slug}.slots.json`);
+        const off = stamp ? checkChecks(checks, stamp, now).stale : null;
+        if (!stamp) unverified.push(`${p.slug} checks file (no ${p.slug}.slots.json: figma-gate.mjs all records it)`);
+        else if (off.length) stale.push(`${dir}/reskin/figma-checks/${p.slug}.json: ${staleList(off)}`);
+        else current += 1;
+      }
+    }
+    if (stale.length) fail('figma-inputs', `written for other content (the capture's slots changed): ${stale.join('; ')} — regenerate the checks file for the current content model and mapping, then re-run figma-gate.mjs type-css`);
+    if (unverified.length) warn('figma-inputs', `no slot fingerprints, so a re-scoped capture could leave them on other slots: ${unverified.join('; ')}`);
+    if (!stale.length && current) ok('figma-inputs', `${current} Figma input file(s) match their slots`);
   }
 
   const untyped = state.pages.filter((p) => !p.type);

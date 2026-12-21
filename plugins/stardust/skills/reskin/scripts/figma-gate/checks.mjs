@@ -4,7 +4,7 @@
 // carry previewSelector, the selector of the deployed DOM (selectorFor picks it on a preview). The coverage floor
 // is computed from Figma, not from the file: every text style of a root needs a type entry at that width, every image
 // size of the base root (an IMAGE-filled box at least 32px a side) a width entry on an image node of that size, a module
-// that documents a mobile variant needs a mobile root, a root FIXED in height in Figma a height entry at the base width
+// that documents a mobile variant needs a mobile root, a root FIXED in height in Figma a height entry at each width it is checked at
 // (marked fixedHeight, tolerance at most FIXED_HEIGHT_TOL), every HORIZONTAL row of 2+ text-holding items a gapX entry
 // between two of them at that root's width, and only a waiver (node or width "mobile", with a why)
 // or a skip lowers it; validateChecks returns the per-section coverage that floor left. The waiver budget holds per
@@ -496,7 +496,9 @@ export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAI
     if (!skipped && type.length === 0) problems.push(`${slot} has no type checks: add one or "skip": "<why>"`);
 
     // A root FIXED in height in Figma holds that height: a height entry on the root is marked fixedHeight (geometry lets
-    // it grow only to its content's natural height, so its tolerance stays small), and the base width needs one.
+    // it grow only to its content's natural height, so its tolerance stays small), and every width the section is
+    // checked at whose root is fixed needs one — the phone root too (unless the section waives mobile): the design's
+    // phone band height is what parity's height at that width defers to (gates.md § (f)), never assumed.
     for (const e of geometry) {
       const node = roots[e.width];
       const box = node && e.measure === 'height' && e.node === node ? rootBox(node) : null;
@@ -504,9 +506,13 @@ export function validateChecks(checks, { join, boxes, tokens, waiverBudget = WAI
       e.fixedHeight = true;
       if (typeof e.tolerancePx === 'number' && e.tolerancePx > FIXED_HEIGHT_TOL) problems.push(`${e.id}: ${node} is fixed at ${box.h}px high in Figma: tolerancePx ${e.tolerancePx} is over ${FIXED_HEIGHT_TOL} (the gate already lets it grow to its content's natural height)`);
     }
-    const baseBox = rootBox(roots[width]);
-    if (!skipped && baseBox?.sizeV === 'FIXED' && !geometry.some((e) => e.fixedHeight && String(e.width) === String(width))) {
-      problems.push(`${slot} @${width}: root ${roots[width]} (${baseBox.name}) is fixed at ${baseBox.h}px high in Figma and has no height entry: add { "measure": "height", "node": "${roots[width]}", "tolerancePx", "why" } on the element that holds the module (the gate lets it grow only to its content's natural height)`);
+    const waivesMobile = entries(section.waive).some((w) => isObject(w) && w.width === 'mobile');
+    for (const [w, node] of skipped ? [] : Object.entries(roots)) {
+      const box = rootBox(node);
+      if (box?.sizeV !== 'FIXED' || (Number(w) <= 480 && waivesMobile)) continue;
+      if (geometry.some((e) => e.fixedHeight && String(e.width) === String(w))) continue;
+      const at = String(w) === String(width) ? '' : `"width": ${w}, `;
+      problems.push(`${slot} @${w}: root ${node} (${box.name}) is fixed at ${box.h}px high in Figma and has no height entry: add { "measure": "height", "selector": ":scope", "node": "${node}", ${at}"tolerancePx", "why" } on the element that holds the module (the gate lets it grow only to its content's natural height)`);
     }
 
     const inRoots = (id) => Object.values(roots).some((node) => findBox(rootBox(node), id));

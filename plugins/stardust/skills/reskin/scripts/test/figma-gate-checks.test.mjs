@@ -705,7 +705,7 @@ check('fixed-height floor: a root FIXED in height in Figma needs a height entry 
   const type = [{ id: 't1', selector: 'h1', node: 'Q:3' }];
   const width = { id: 'g1', selector: 'h1', node: 'Q:3', measure: 'width' };
   const height = { id: 'g2', selector: ':scope', node: 'Q:2', measure: 'height', tolerancePx: 4, why: 'grows only for longer copy' };
-  const LINE = 's06 @1440: root Q:2 (Hero) is fixed at 480px high in Figma and has no height entry: add { "measure": "height", "node": "Q:2", "tolerancePx", "why" } on the element that holds the module (the gate lets it grow only to its content\'s natural height)';
+  const LINE = 's06 @1440: root Q:2 (Hero) is fixed at 480px high in Figma and has no height entry: add { "measure": "height", "selector": ":scope", "node": "Q:2", "tolerancePx", "why" } on the element that holds the module (the gate lets it grow only to its content\'s natural height)';
   assert.deepEqual(run('FIXED', { node: 'Q:2', geometry: [width], type }).problems, [LINE]);
   const ok = run('FIXED', { node: 'Q:2', geometry: [width, height], type });
   assert.deepEqual(ok.problems, []);
@@ -714,6 +714,27 @@ check('fixed-height floor: a root FIXED in height in Figma needs a height entry 
   assert.deepEqual(run('FIXED', { node: 'Q:2', geometry: [width, { ...height, tolerancePx: 40 }], type }).problems, ['g2: Q:2 is fixed at 480px high in Figma: tolerancePx 40 is over 8 (the gate already lets it grow to its content\'s natural height)']);
   assert.deepEqual(run('AUTO', { node: 'Q:2', geometry: [width], type }).problems, [], 'a HUG root grows with its content: no floor');
   assert.deepEqual(run('FIXED', { node: 'Q:2', skip: 'not on this page', geometry: [], type: [] }).problems, []);
+});
+
+check('fixed-height floor at the phone root: a mobile root FIXED in height needs its own height entry at its width (what parity defers to at 360); a HUG mobile root or a mobile waiver needs none', () => {
+  const kit = (mobileSizing) => ({ nodes: { 'P:0': { document: shape('P:0', 'Page', 'FRAME', 1440, 1200, [
+    shape('P:1', 'Hero module', 'FRAME', 1440, 1000, [
+      { ...shape('P:2', 'Hero', 'INSTANCE', 1440, 480, [words('P:3', 'Hero title', 'Inter Display', 48, 700, 56, WHITE)]), layoutMode: 'VERTICAL', primaryAxisSizingMode: 'FIXED' },
+      { ...shape('P:4', 'Hero mobile', 'INSTANCE', 375, 390, [words('P:5', 'Hero title', 'Inter Display', 32, 700, 40, WHITE)]), layoutMode: 'VERTICAL', primaryAxisSizingMode: mobileSizing },
+    ]),
+  ]) } } });
+  const run = (mobileSizing, section) => validateChecks({ version: 1, page: 'home', sections: { s01: section } }, { join: { sections: [{ slot: 's01', module: 'M1', node: 'P:1' }] }, boxes: buildBoxes({ nodes: kit(mobileSizing), roots: ['P:1', 'P:2', 'P:4'] }), tokens: {}, waiverBudget: 100 });
+  const type = [{ id: 't1', selector: 'h1', node: 'P:3' }, { id: 't2', selector: 'h1', node: 'P:5', width: 375 }];
+  const desk = { id: 'g1', selector: ':scope', node: 'P:2', measure: 'height', tolerancePx: 8, why: 'the kit hero is fixed-height' };
+  const phone = { id: 'g2', selector: ':scope', node: 'P:4', measure: 'height', width: 375, tolerancePx: 8, why: 'the kit phone hero is fixed-height' };
+  const LINE = 's01 @375: root P:4 (Hero mobile) is fixed at 390px high in Figma and has no height entry: add { "measure": "height", "selector": ":scope", "node": "P:4", "width": 375, "tolerancePx", "why" } on the element that holds the module (the gate lets it grow only to its content\'s natural height)';
+  const section = (geometry, extra = {}) => ({ node: 'P:2', roots: { 375: 'P:4' }, geometry, type, ...extra });
+  assert.deepEqual(run('FIXED', section([desk])).problems, [LINE]);
+  const ok = run('FIXED', section([desk, phone]));
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.sections.s01.geometry.find((g) => g.id === 'g2').fixedHeight, true, 'the phone entry is the fixed height parity reads at 360');
+  assert.deepEqual(run('AUTO', section([desk])).problems, [], 'a HUG phone root grows with its content: no floor');
+  assert.ok(!run('FIXED', section([desk], { waive: [{ width: 'mobile', why: 'no phone design for this page' }] })).problems.includes(LINE), 'a mobile waiver takes the phone root out of the floor');
 });
 
 check('row floor: a HORIZONTAL auto-layout row of 2+ items that hold text needs a gapX entry between two of its items at that width; a button\'s icon and label, a waived row or a skip need none', () => {

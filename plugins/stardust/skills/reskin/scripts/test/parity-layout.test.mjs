@@ -4,7 +4,7 @@
 // icon / side / missing, large text, band tone, page and header height; carousel and accordion bands are n/a for
 // height; an image-only band is still judged. Run: node <this file>.
 import assert from 'node:assert/strict';
-import { RULES, columns, bodySize, luminance, judgeLayout } from '../parity/layout.mjs';
+import { RULES, columns, bodySize, luminance, judgeLayout, figmaHeights, assertedBands } from '../parity/layout.mjs';
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
@@ -422,6 +422,34 @@ await check('widgets: in the band holding the live widget\'s fields, its charts 
   assert.equal(only(judgeLayout(band([...all, photo]), { widgets: w }), 'missing-image').length, 1, 'a dropped photo is no chart');
   assert.equal(only(judgeLayout(band(all, []), { widgets: w }), 'missing-image').length, 3, 'a band without the fields holds no widget');
   assert.equal(only(judgeLayout(band(all)), 'missing-image').length, 3, 'no evidence, nothing is n/a');
+});
+
+// ---- a band height a Figma geometry check asserts (the donor's design) ---------------------------------------
+const CHECKS = { sections: {
+  s01: { geometry: [{ id: 'g1', selector: ':scope img', measure: 'width' }, { id: 'g2', selector: ':scope', measure: 'height' }], roots: { 375: 'm' } },
+  s02: { geometry: [{ id: 'g3', selector: ':scope', measure: 'height', width: 375 }, { id: 'g4', selector: ':scope .card', measure: 'height', width: 375 }] },
+} };
+await check('figmaHeights: only height entries on the slot root, for the frame the width is judged against (no width: the desktop frame)', () => {
+  assert.deepEqual(figmaHeights(CHECKS, 1440), [{ slot: 's01', id: 'g2' }]);
+  assert.deepEqual(figmaHeights(CHECKS, 360), [{ slot: 's02', id: 'g3' }]);
+  assert.deepEqual(figmaHeights(null, 360), []);
+});
+await check('assertedBands: a slot is its band by top and height (±4px), else by its one band with the same first text; none, it stays judged', () => {
+  const cmp = cmpOf({ rows: [row(sec(1, { y: 100, h: 390, firstText: 'Hero' }), sec(1, { y: 102, h: 392, firstText: 'Hero' })), row(sec(2, { y: 500 }), sec(2, { y: 600, firstText: 'Band 2' }))] });
+  assert.deepEqual([...assertedBands([{ slot: 's01', id: 'g2' }], [{ slot: 's01', y: 100, h: 390, firstText: 'Hero' }], cmp)], [[1, 's01 g2']]);
+  assert.deepEqual([...assertedBands([{ slot: 's02', id: 'g3' }], [{ slot: 's02', y: 0, h: 10, firstText: 'Band 2' }], cmp)], [[2, 's02 g3']]);
+  assert.deepEqual([...assertedBands([{ slot: 's09', id: 'g9' }], [{ slot: 's01', y: 100, h: 390, firstText: 'Hero' }], cmp)], []);
+});
+await check('asserted height: the band\'s height is n/a naming the entry and leaves page-height; an unasserted band is still judged', () => {
+  // the donor's hero is 390px where the source's is 180px: a height finding unless figma.geometry asserts it
+  const hero = () => cmpOf({ width: 360, rows: [row(sec(1, { h: 180, firstText: 'Hero' }), sec(1, { h: 390, firstText: 'Hero' }))], page: { live: 1000, build: 1700 } });
+  const judged = judgeLayout(hero(), { width: 360 });
+  assert.equal(only(judged, 'height').length, 1);
+  const held = judgeLayout(hero(), { width: 360, asserted: new Map([[1, 's01 g2']]) });
+  assert.deepEqual(only(held, 'height'), []);
+  assert.deepEqual(held.na.filter((n) => n.check === 'height').map((n) => n.why), ['height asserted by figma.geometry s01 g2']);
+  assert.deepEqual(only(held, 'page-height'), [], 'its height change is out of page-height');
+  assert.equal(only(judged, 'page-height').length, 1, 'without the entry the page is 1.7× and fails');
 });
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');
