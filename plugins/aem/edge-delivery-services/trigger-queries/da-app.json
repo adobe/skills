@@ -1,0 +1,122 @@
+{
+  "name": "da-app trigger queries",
+  "description": "Should trigger when building, testing, registering or debugging a page that runs inside da.live / Experience Workspace with the App SDK: a full-page app (apps sheet) or a library plugin (library sheet), the SDK handshake, user, token and daFetch, ?ref= testing, the trust dialog, and the app's own data in DA. Near misses are page HTML (da-content), tokens for scripts outside da.live (da-auth), block library entries (aem-block-library), layout view editability (aem-layout-view), Universal Editor models (ue-component-model), App Builder actions and Sidekick plugins, which are a different extension point.",
+  "fixture": {
+    "repoUrl": "https://github.com/adobe/aem-boilerplate.git",
+    "ref": "5cea543707db900c92014b0bba93564fe325b9e4"
+  },
+  "queries": [
+    {
+      "id": "y-new-tool-page",
+      "query": "Our editors want a page inside da.live that lists every draft with its owner. How do I build that in our site repo so it opens from the Apps page?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-sdk-hangs-locally",
+      "query": "My tools/report.html awaits the SDK from da.live and works there, but opened from aem up it just spins forever. Why?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-apps-card-404",
+      "query": "I added our tool to the apps sheet of the site config. The card appears but Open goes to a 404 page on da.live.",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-ref-branch",
+      "query": "How do I try my Experience Workspace app from a feature branch before merging it to main?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-email-of-user",
+      "query": "Inside our da.live app I need the signed-in editor's email to record who approved a page. Where do I get it?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-hide-save",
+      "query": "Our custom da.live tool should hide the Save button for people who can only read the folder. How can the tool know?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "y-library-plugin",
+      "query": "I want a button in the editor's library panel that inserts a product card into the document. How do I register and build that plugin?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "y-trust-warning",
+      "query": "When colleagues open our custom app in da.live they get a warning that it may delete content. Can we get rid of it, and why does it come back on another branch?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "y-store-app-data",
+      "query": "Where should a da.live app keep its own JSON data so it survives reloads, without committing it to GitHub?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "n-page-html-dropped",
+      "query": "I uploaded a page to admin.da.live and the section-metadata style is missing in preview. What's wrong with my HTML?",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "n-script-token",
+      "query": "My Node script gets 401 from admin.da.live/list. How do I authenticate it from my laptop?",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "n-block-library-entry",
+      "query": "The new tabs block is finished. Add it to the block library so authors in Experience Workspace can insert it.",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "n-layout-view",
+      "query": "Authors can't edit the text of our hero block in layout view. What in the block code breaks it?",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "n-ue-model",
+      "query": "Define the Universal Editor component model for our promo banner block.",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "n-app-builder-action",
+      "query": "Scaffold an Adobe App Builder action that receives a webhook from Workfront.",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "n-sidekick-plugin",
+      "query": "How do I add a custom button to the AEM Sidekick toolbar for our Google Docs authors?",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "test"
+    }
+  ]
+}
