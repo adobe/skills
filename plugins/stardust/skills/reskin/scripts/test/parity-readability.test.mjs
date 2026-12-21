@@ -34,6 +34,12 @@ await check('judgeContrast: dark text is judged against the darkest quarter', ()
   assert.equal(judgeContrast([sample(0, { color: 'rgb(0, 0, 0)', bgLuminances: new Array(10).fill(0.95) })]).length, 0);
 });
 
+await check('judgeContrast: a plain-band sample (on: plain) is the text-contrast check, same thresholds', () => {
+  const f = judgeContrast([sample(0.84, { on: 'plain', text: 'Helping redefine the future of medicines', fontSize: 32 })]);
+  assert.deepEqual(f.map((x) => [x.check, x.blocking]), [['text-contrast', true]]);
+  assert.match(f[0].build, /needs 3:1/);
+  assert.equal(judgeContrast([sample(0.01, { on: 'plain' })]).length, 0, 'white on a dark band reads');
+});
 let playwrightOk = false;
 try { await import('playwright'); playwrightOk = true; } catch { console.log('skip  probe against a page (playwright not importable here)'); }
 if (playwrightOk) {
@@ -62,6 +68,27 @@ if (playwrightOk) {
       const before = await page.evaluate(() => [...document.querySelectorAll('img, h3')].map((e) => Math.round(e.getBoundingClientRect().top)));
       assert.ok(before[0] <= before[1] + 20, `the hidden image's box overlaps the next heading (${before})`);
       assert.deepEqual((await probeReadability(page)).map((s) => s.text), []);
+    } finally { await browser.close(); }
+  });
+  await check('probeReadability plain: white on a light band fails; a dark ::before panel, dark text on white and covered text do not; off by default', async () => {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 360, height: 800 } });
+      await page.setContent(`<main>
+        <section style="background:#ebefee;padding:20px"><h1 id="pale" style="color:#fff;margin:0;font-size:32px">White on a light band</h1></section>
+        <section style="background:#ebefee;padding:20px;position:relative"><div style="position:relative;padding:12px"><style>.tone::before{content:'';position:absolute;inset:0;background:#003865;z-index:0}</style><div class="tone" style="position:relative;padding:12px"><p style="position:relative;z-index:1;color:#fff;margin:0">White on a dark panel</p></div></div></section>
+        <section style="background:#fff;padding:20px"><p style="color:#222;margin:0">Dark on white</p></section>
+        <section style="background:#ebefee;padding:20px;position:relative"><p style="color:#fff;margin:0">Covered white text</p><div style="position:absolute;inset:0;background:#003865"></div></section>
+      </main>`);
+      assert.deepEqual(await probeReadability(page), [], 'without plain: only text over images, as before');
+      const samples = await probeReadability(page, { plain: true });
+      const flagged = judgeContrast(samples);
+      assert.deepEqual(flagged.map((x) => [x.check, x.firstText]), [['text-contrast', 'White on a light band']]);
+      assert.ok(!samples.some((x) => x.text === 'Covered white text'), 'covered text is not sampled');
+      assert.ok(!samples.some((x) => x.text === 'Dark on white'), 'a pair that passes on its computed colours is not measured');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#pale')).color), 'rgb(255, 255, 255)', 'the text colour is restored');
+      assert.equal(await page.evaluate(() => document.querySelectorAll('[data-parity-ro], [data-parity-style]').length), 0, 'no probe marks left behind');
     } finally { await browser.close(); }
   });
 }

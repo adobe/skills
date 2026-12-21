@@ -160,11 +160,12 @@ if (Object.hasOwn(args, 'eds-timeout') && !/^[1-9]\d*$/.test(args['eds-timeout']
 // Siblings are imported here, after the --help guard: --help answers from a directory holding only this script.
 // browser.mjs lives in the master skill's scripts dir (two layouts, resolved by eds.mjs: the plugin tree and
 // the documented project copy stardust/scripts/reskin ↔ stardust/scripts/stardust).
-let eds; let live; let normalizeLib;
+let eds; let live; let normalizeLib; let widgetLib;
 try {
   eds = await import('./deployed/eds.mjs');
   live = await eds.loadLiveSession();
   normalizeLib = await import('./source-normalize.mjs');
+  widgetLib = await import('./live-widget.mjs');
 } catch (e) {
   if (e.name !== 'UsageError' && e.code !== 'ERR_MODULE_NOT_FOUND') throw e;
   console.error(`[slot-coverage] ${e.message.split('\n')[0]}`);
@@ -256,6 +257,7 @@ const normPath = (u) => { try { const x = new URL(u, 'http://x'); return x.hostn
 const squash = (t) => t.replace(/\s+/g, ' ').trim();
 const results = []; // { gate, check, pass, detail }
 const R = (gate, check, pass, detail = '') => results.push({ gate, check, pass, detail });
+const notApplicable = []; // { check, why }: listed, never counted
 
 // ---- (1)(2)(3) slot coverage ------------------------------------------------
 // With `images` declared, only the images the model capture counts as content are measured (imgVisibleSrc is
@@ -263,6 +265,16 @@ const R = (gate, check, pass, detail = '') => results.push({ gate, check, pass, 
 // Text is read twice: as the page shows it, then after measurement normalisation (both kept; see the header).
 const shownText = await page.evaluate((sel) => (document.querySelector(sel)?.innerText || '').replace(/\s+/g, ' ').trim(), args['rendered-scope']);
 const prep = await page.evaluate(measurePrep, { scopes: args['rendered-scope'], resolve: true, plainTabs: PLAIN_TABS });
+// Live data widgets (live-widget.mjs): dom-equality's evidence for this render, beside the report. A slot's text and
+// images are n/a only when this page still shows that counterpart (the same fields and first text, no heading).
+const naSlots = new Map();
+const evidence = args.report ? widgetLib.readWidgets(args.report, args.rendered) : null;
+if (evidence?.widgets.length) {
+  const seen = await page.evaluate(widgetLib.findRenderedWidgets, { scope: args['rendered-scope'], wants: evidence.widgets.map((w, i) => ({ ...w, i })) });
+  evidence.widgets.forEach((w, i) => {
+    if (w.slot && seen[i]?.found && seen[i].slot === w.slot) naSlots.set(w.slot, `live data widget (${Object.entries(w.fields).map(([k, n]) => `${n} ${k}`).join(', ')}, ${w.charts} svg chart(s), ${w.canvas} canvas on the source): its text and charts change at run time — the dynamics owner's (evidence ${evidence.file.split('/').pop()}, ${evidence.at})`);
+  });
+}
 const rendered = await page.evaluate(({ scopeSel, imgVisibleSrc: visibleSrc, imgGroupSrc, embedSrc }) => {
   const norm = (t) => (t || '').replace(/[\uFDD0\uFDD1]/g, '').replace(/\s+/g, ' ').trim();
   const scope = document.querySelector(scopeSel);
@@ -326,7 +338,9 @@ let nextImg = 0; let nextText = 0;
 for (const s of model.sections) {
   const [text, ...ctaTexts] = textDeltas ? textDeltas.texts.slice(nextText, nextText + 1 + s.ctas.length).map(squash) : textsOf(s);
   nextText += 1 + s.ctas.length;
-  R('slot-coverage', `${s.slot} text present`, shownText.includes(text) || rendered.text.includes(text), text.slice(0, 50));
+  const na = naSlots.get(s.slot);
+  if (na) notApplicable.push({ check: `${s.slot} text present`, why: na });
+  else R('slot-coverage', `${s.slot} text present`, shownText.includes(text) || rendered.text.includes(text), text.slice(0, 50));
   for (const [ci, c] of s.ctas.entries()) {
     if (!(c.href || '').trim()) continue; // an <a> with no href is text, not a link (a model from an older capture)
     const hrefs = localize ? [c.absHref, deltasLib.normalizeHref(c.absHref, localize)] : [c.absHref];
@@ -344,7 +358,8 @@ for (const s of model.sections) {
     // is not detected. The total check below covers everything after the last owned image.
     const owned = rendered.imgs.slice(nextImg, nextImg + s.images.length);
     nextImg += s.images.length;
-    if (s.images.length) {
+    if (s.images.length && na) notApplicable.push({ check: `${s.slot} images (${deltas.images})`, why: na });
+    else if (s.images.length) {
       const cmp = deltasLib.compareImages(s.images, owned, deltas.images);
       R('slot-coverage', `${s.slot} images (${deltas.images})`, cmp.pass, cmp.detail);
       owned.forEach((r2, i) => paintCheck(`${s.slot} image ${s.images[i].alt ? JSON.stringify(s.images[i].alt.slice(0, 40)) : `#${i + 1}`}`, r2.painted));
@@ -352,6 +367,7 @@ for (const s of model.sections) {
     continue;
   }
   for (const im of s.images) {
+    if (na) { notApplicable.push({ check: `${s.slot} image …${normPath(im.currentSrc).slice(-50)}`, why: na }); continue; }
     const matches = rendered.imgs.filter((r2) => normPath(r2.src) === normPath(im.currentSrc));
     R('slot-coverage', `${s.slot} image …${normPath(im.currentSrc).slice(-50)}`, matches.length > 0);
     if (matches.length > 0) paintCheck(`${s.slot} image …${normPath(im.currentSrc).slice(-50)}`, matches.some((r2) => r2.painted));
@@ -423,6 +439,11 @@ for (const [gate, rs] of Object.entries(byGate)) {
   for (const r of rs) md += `- [${r.pass ? 'x' : ' '}] ${r.check}${r.detail ? ` — ${r.detail}` : ''}\n`;
   md += `\n`;
 }
+if (notApplicable.length) {
+  md += `## n/a — ${notApplicable.length} check(s), live data widgets (the dynamics owner's, stardust/dynamic-features.md)\n\n`;
+  for (const n of notApplicable) md += `- n/a ${n.check} — ${n.why}\n`;
+  md += `\n`;
+}
 const altFlags = model.altFlags ?? [];
 if (altFlags.length) {
   md += `## alt-text (advisory) — ${altFlags.length} flagged\n\nNon-descriptive alt text on the source, carried as is: a residual to fix with the client, not a failure.\n\n`;
@@ -453,6 +474,7 @@ console.log(`[slot-coverage] ${allPass ? 'PASS' : 'FAIL'} — ${results.length -
 // stdout names the normalisation only when it revealed or resolved something (the line format is otherwise unchanged)
 if (prep.details + prep.dialogs + prep.panels + prep.fragments.length + prep.modals.length + prep.outside + prep.failed.length) console.log(`  ${normalisationLine}`);
 for (const f of failLines.slice(0, 15)) console.log(`  FAIL ${f.gate}: ${f.check}${f.detail ? ` — ${f.detail}` : ''}`);
+for (const n of notApplicable.slice(0, 15)) console.log(`  n/a ${n.check} — live data widget, the dynamics owner's`);
 for (const f of altFlags.slice(0, 15)) console.log(`  ADVISORY alt: ${f.slot ?? 'page'} ${JSON.stringify(f.alt)} (${f.reason}) — ${f.src}`);
 if (deltas) {
   console.log(`  deltas applied: ${applied.length ? applied.map((a) => `${a.id} ×${a.count}`).join(', ') : 'none'}`);

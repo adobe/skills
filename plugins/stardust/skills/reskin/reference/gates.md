@@ -105,6 +105,21 @@ was normalised (one line). An accordion hidden only by `display:none`
 is not opened. `measurePrep` also sets `data-stardust-measure` on
 `<html>`, which docks a kept tray, shows every tab panel and unclamps a
 scroll box (`render.md` § Behaviour); `figma-gate` sets it too.
+**Live data widgets** (`live-widget.mjs`): a source region holding
+visible form fields AND a chart its scripts draw (a canvas, or an svg
+with ≥ 10 shapes, both ≥ 10000px²) — a dashboard — changes its text at
+run time, so no capture holds it. The widget is the smallest element
+holding the fields and charts, grown only while its parent adds no
+visible heading, paragraph, list item, quote, image, media or link. Its
+counterpart is the one headingless `section[data-slot]` (an EDS
+`.section`) with the same fields by type and the same first 24
+characters of text, whitespace aside. With a counterpart for every
+widget, both pages are measured without the pair (listed as n/a, the
+dynamics owner's: `stardust/dynamic-features.md`); without one, both are
+measured whole. dom-equality writes the evidence beside its report
+(`live-widgets-<hash>.json`, empty when nothing is n/a); slot-coverage's
+slot text and images and parity's charts are n/a only on that evidence,
+while the render still shows the counterpart. No evidence, nothing is n/a.
 **Informational only:** element count and tag+class
 sequence — a reskin re-structures markup by design; a tag-sequence
 divergence at position 0 is expected and healthy.
@@ -336,6 +351,9 @@ renders as the display headline (the hero h2, typically).
 | Container max-width | ±20px | donors mix `max-width` with padding-based measures |
 | Section vertical rhythm | ±16px | rhythm is a band, not a constant, on real donors |
 
+A `.src-pad` band (the source's own spacing) is no match for the vertical
+padding token; it is held to at most 2 × the token (plus the entry's tolerance).
+
 Tighten per page via `--spec`; never loosen beyond the table without
 recording why in the ledger.
 
@@ -402,7 +420,10 @@ before `all`. It writes each Type entry's style from its Figma text node to
 render, and deploy lifts each section's rules into that block's CSS. Never
 hand-tune a Figma type value in page CSS. A B3 type FAIL after `type-css` is
 an inline or `!important` rule outranking it, or an entry whose selector
-misses the element: fix that, then re-run `type-css`. A body-copy entry
+misses the element: fix that, then re-run `type-css`. One Figma text node is
+one heading level: an entry whose selector matches headings of two or more
+levels keeps the first heading's level (the element ramp asserts); the others
+keep their own type. A body-copy entry
 excludes the source-sized quotes the renderer marks `emphasis-large`
 (`p.lead:not(.emphasis-large)`), or its rule shrinks them to body size.
 
@@ -644,11 +665,12 @@ finding |`). Exit 0 only when every page passes; 2 on any FAIL or NOT-RUN.
 | `missing-section` / `extra-section` / `order` | a source band is not rendered, added, or out of order | content-model scope, mapping order |
 | `columns` | ≥ 900px: fewer across than the source; < 900px: more (n/a for a source accordion); blocks ≥ 16px apart are columns (≥ 15px as recorded: compare keeps whole pixels, so a 16px gutter can read 15px) | map `tiles`, `grid-2`, `cards` or `split`; stack at 360 |
 | `height`, `page-height`, `header-height` | band content height (padding out) outside 0.5–2× and whole band outside 0.8–1.25×, page outside 0.6–1.6×, header > 1.5× | stacked vs side-by-side, image size; the first band with a height finding |
-| `missing-image`, `image-size`, `image-icon`, `image-side` | an image is dropped (a background with no URL is none), resized past 0.25–4× area, shrunk to an icon, or moved sides | media vs icon, split side |
-| `button-line` | source buttons in 2+ columns share a bottom edge (±6px); the render's don't | the band's card hint `ctaFloor`: each card a flex column, actions at `margin-top: auto` |
+| `missing-image`, `image-size`, `image-icon`, `image-side` | an image is dropped (a background with no URL is none; a live data widget's chart, § (a), is n/a in the band holding its fields, at most as many as it draws), resized past 0.25–4× area, shrunk to an icon, or moved sides | media vs icon, split side |
+| `button-line` | source buttons in 2+ columns share a bottom edge (±6px); the render's don't (a source text link — a box no taller than its lines, a breadcrumb — is no button) | the band's card hint `ctaFloor`: each card a flex column, actions at `margin-top: auto` |
 | `emphasis` | source text ≥ 1.6× body renders < 1.3× | display heading or `emphasis-large` |
 | `tone` | a band flips dark ↔ light | drop the mapping `tone` (the capture's applies) or set it |
 | `text-on-image` | text over an image below WCAG contrast | scrim, panel or move the text |
+| `text-contrast` | text on a plain band below WCAG contrast (its computed colours screen it; a failing pair, a pseudo-element or gradient background is measured in pixels; covered text is skipped) | the band's text colour, or a band tone the text reads on |
 | `behaviour` | a source carousel or dialog the render does not keep (its slot lacks `data-behaviour`) | map behaviour `carousel` / `dialog` |
 | `chrome-missing`, `chrome-position` | a source header/footer item is lost; a fixed/sticky header is not (other position changes are advisory) | map the item; keep the positioning |
 

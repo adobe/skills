@@ -273,6 +273,16 @@ await check('button-line: buttons the source lines up across cards must line up 
   assert.deepEqual(only(judgeLayout(cmpOf({ ...band, pairs: lineBuild(staggered, [1300, 1220, 1300]) })), 'button-line'), []);
   function lineBuild(ls, ys) { return ls.map((l, i) => pair(l, { ...l, y: ys[i] })); }
 });
+await check('button-line: source text links (a breadcrumb, a link beside a button) are no buttons; padded buttons on the line stay judged', () => {
+  const link = (x, text) => txt(1, { kind: 'control', tag: 'a', role: 'link', text, x, y: 1300, w: 120, h: 16, lines: 1, lineHeight: 20 });
+  const btn = (x) => txt(1, { kind: 'control', tag: 'a', role: 'link', text: `More ${x}`, x, y: 1300, w: 120, h: 44 });
+  const band = { rows: [row(sec(1), sec(1))] };
+  const at = (ls, ys) => ls.map((l, i) => pair(l, { ...l, y: ys[i] }));
+  const crumb = [link(0, 'Home'), link(160, 'R&D'), link(320, 'Glossary')];
+  assert.deepEqual(only(judgeLayout(cmpOf({ ...band, pairs: at(crumb, [1300, 1324, 1348]) })), 'button-line'), [], 'a breadcrumb that wraps is not a card foot');
+  assert.deepEqual(only(judgeLayout(cmpOf({ ...band, pairs: at([btn(0), link(460, 'Disease understanding')], [1300, 1360]) })), 'button-line'), [], 'one button beside a text link is no line of buttons');
+  assert.equal(only(judgeLayout(cmpOf({ ...band, pairs: at([btn(0), link(200, 'Read'), btn(460)], [1300, 1300, 1380]) })), 'button-line').length, 1, 'the two padded buttons still must line up');
+});
 
 // ---- one source band split over several rendered sections (the Figma join: one section per slot) ---------------
 // Source band 1 (1200px): a heading and three cards side by side. The render: the heading in section 1, the cards
@@ -398,5 +408,20 @@ await check('fold: the input record is not changed', () => {
   assert.equal(JSON.stringify(cmp), before);
 });
 
+await check('widgets: in the band holding the live widget\'s fields, its charts (svg, canvas) missing from the render are n/a — never more than it draws, never a photo, never without fields or evidence', () => {
+  const field = (x) => txt(1, { kind: 'control', tag: 'input', role: 'field', text: '', x, w: 200, h: 40 });
+  const chart = (tag, x) => img(1, { tag, src: null, text: tag === 'svg' ? 'A chart.' : '', x, w: 300, h: 234 });
+  const photo = img(1, { src: 'https://x/photo.jpg', x: 900, text: 'A photo' });
+  const band = (missing, fields = [field(0), field(220)]) => cmpOf({ rows: [row(sec(1), sec(1))], pairs: fields.map((f) => pair(f, { ...f })), missing });
+  const w = [{ fields: { 'input:text': 2 }, charts: 2, canvas: 1 }];
+  const all = [chart('svg', 0), chart('svg', 320), chart('canvas', 640)];
+  const r = judgeLayout(band(all), { widgets: w });
+  assert.deepEqual(only(r, 'missing-image'), []);
+  assert.deepEqual(r.na.filter((n) => n.check === 'missing-image').map((n) => n.firstText), ['A chart.', 'A chart.', 'canvas']);
+  assert.equal(only(judgeLayout(band([...all, chart('svg', 960)]), { widgets: w }), 'missing-image').length, 1, 'a fourth chart is more than the widget draws');
+  assert.equal(only(judgeLayout(band([...all, photo]), { widgets: w }), 'missing-image').length, 1, 'a dropped photo is no chart');
+  assert.equal(only(judgeLayout(band(all, []), { widgets: w }), 'missing-image').length, 3, 'a band without the fields holds no widget');
+  assert.equal(only(judgeLayout(band(all)), 'missing-image').length, 3, 'no evidence, nothing is n/a');
+});
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');

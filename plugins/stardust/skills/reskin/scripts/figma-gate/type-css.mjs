@@ -36,10 +36,29 @@ export function breakpoint(narrow, wide) {
   return narrow < 900 && wide >= 900 ? 899 : Math.floor((narrow + wide) / 2) - 1;
 }
 
-// → { css, rules, entries, families: [first family …], conflicts: [{ width, selector, a, b }] }.
+const HEADING = /^h[1-6]$/;
+
+// Every Type entry's selector scoped to its section, as typeCss and ramp read it: [{ slot, id, width, selector }].
+export function typeSelectors({ join: joined, checks }) {
+  return joined.sections.filter((x) => checks[x.slot]).flatMap((s) => checks[s.slot].type.map((entry) => ({ slot: s.slot, id: entry.id, width: entry.width, selector: scopeSelector(s.selector, entry.selector) })));
+}
+
+// One Figma text node is one heading level. A selector whose matches on the page (tags: their tag names in document
+// order) hold headings of two or more levels keeps the level of its first heading — the element ramp asserts (the
+// first match) or, when that is body text, the first heading it reaches — and leaves the other levels to their own
+// type: `:scope :is(h1, …, h6)` styled every heading of a slot as the slot's title. → { selector, others: [tag …] }.
+export function narrowHeadings(selector, tags = []) {
+  const levels = [...new Set(tags.map((t) => String(t).toLowerCase()).filter((t) => HEADING.test(t)))];
+  if (levels.length < 2) return { selector, others: [] };
+  const others = levels.slice(1).sort();
+  return { selector: suffixSelector(selector, `:not(${others.join(', ')})`), others };
+}
+
+// → { css, rules, entries, families: [first family …], conflicts: [{ width, selector, a, b }], narrowed: [{ label, others }] }.
 // join: the local join (its sections' selectors); checks: prepare's validated sections; boxes: the Figma boxes;
-// norm: parseNormalizations(rules.normalizations); rootEntries: rootTokens(tokens).entries.
-export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], slug = null }) {
+// norm: parseNormalizations(rules.normalizations); rootEntries: rootTokens(tokens).entries; matches (optional): Map of
+// scoped selector → the tag names it matches on the page, in document order (narrowHeadings).
+export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], slug = null, matches = null }) {
   const colorVar = new Map();
   for (const e of rootEntries) {
     const c = normalizeColor(e.value);
@@ -56,6 +75,7 @@ export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], s
   const families = new Set();
   const conflicts = [];
   const seen = new Map();
+  const narrowed = [];
   let entries = 0;
   for (const s of joined.sections.filter((x) => checks[x.slot])) {
     const section = checks[s.slot];
@@ -64,7 +84,9 @@ export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], s
       const box = rootBox && findBox(rootBox, entry.node);
       if (!box?.text) throw new Error(`${s.slot} ${entry.id}: ${entry.node} is not a TEXT node inside the root for width ${entry.width}`);
       const want = textExpect(box.text, norm);
-      const selector = scopeSelector(s.selector, entry.selector);
+      const scoped = scopeSelector(s.selector, entry.selector);
+      const { selector, others } = narrowHeadings(scoped, matches?.get(scoped));
+      if (others.length) narrowed.push({ label: `${s.slot} ${entry.id}`, others });
       const decls = DECLS.filter(([p]) => want[p] !== null).map(([p, css]) => {
         if (p !== 'fontFamily') return `${css}: ${want[p]}`;
         families.add(want.fontFamily);
@@ -96,7 +118,7 @@ export function typeCss({ join: joined, checks, boxes, norm, rootEntries = [], s
     return rank ? `@media (max-width: ${breakpoint(w, widths[rank - 1])}px) {\n${lines.join('\n')}\n}` : lines.join('\n');
   });
   const head = `/* stardust:figma-type${slug ? ` ${slug}` : ''}: written by figma-gate.mjs type-css from the Figma text node of each Type entry of the checks file. Do not edit: fix the checks file and re-run type-css. */`;
-  return { css: `${[head, ...blocks].join('\n')}\n`, rules, entries, families: [...families].sort(), conflicts };
+  return { css: `${[head, ...blocks].join('\n')}\n`, rules, entries, families: [...families].sort(), conflicts, narrowed };
 }
 
 const TYPE_STYLE = /[ \t]*<style data-figma-type>[\s\S]*?<\/style>\n?/gi;

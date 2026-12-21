@@ -19,6 +19,7 @@ import { judgeLayout } from './parity/layout.mjs';
 import { judgeContrast, probeReadability } from './parity/readability.mjs';
 import { judgeChrome } from './parity/chrome.mjs';
 import { serveReskinPage } from './deployed/serve.mjs';
+import { findRenderedWidgets, readWidgets } from './live-widget.mjs';
 
 export const HELP = `parity-gate — the reskin page against its source (layout, readability, header/footer)
 Usage: node parity-gate.mjs <slug> --source <url|file> [--rendered <url|file>] [--widths 1440,360] [--main <sel>] [--capture-only]
@@ -119,7 +120,8 @@ async function serve(target, root) {
   return serveReskinPage(target, { root });
 }
 
-async function probeRender(url, width) {
+// wants: dom-equality's live widget evidence for this render (live-widget.mjs); the widgets this page still shows.
+async function probeRender(url, width, wants = []) {
   const eds = await import('./deployed/eds.mjs');
   const { loadPlaywright, openBrowser, newContext, goto } = await eds.loadLiveSession();
   await loadPlaywright();
@@ -129,14 +131,16 @@ async function probeRender(url, width) {
     await goto(page, url, { waitUntil: 'load', timeout: 60000 });
     await page.waitForTimeout(500);
     const slots = await page.evaluate(() => [...document.querySelectorAll('main [data-behaviour]')].map((s) => ({ firstText: (s.innerText || '').trim().split('\n')[0].trim(), kinds: s.dataset.behaviour.split(/\s+/).filter(Boolean) })));
-    return { findings: judgeContrast(await probeReadability(page)), renderBehaviours: renderBehavioursOf(slots) };
+    const seen = wants.length ? await page.evaluate(findRenderedWidgets, { scope: 'main', wants: wants.map((x, i) => ({ ...x, i })) }) : [];
+    const widgets = wants.filter((x, i) => x.slot && seen[i]?.found && seen[i].slot === x.slot);
+    return { findings: judgeContrast(await probeReadability(page, { plain: true })), renderBehaviours: renderBehavioursOf(slots), widgets };
   } finally { await browser.close().catch(() => {}); }
 }
 
 // --main names the source's content root only: the render's is always its own <main> (stream-render writes one).
 export const compareArgs = (sourceSpec, spec, renderUrl, cmpFile) => [sourceSpec, 'compare', spec, renderUrl, '--json', cmpFile, '--main', 'main'];
 
-async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, sourceSpec, chromeParity }) {
+async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, sourceSpec, chromeParity, wants = [] }) {
   const spec = JSON.parse(readFileSync(specPath(o.dir, o.slug, w), 'utf8'));
   if (spec.page?.rootFallback) return { verdict: 'NOT-RUN', detail: `content root "${spec._provenance?.main || o.main || 'main'}" not found on the source — measured ${spec.page.root}; pass --main` };
   const cmpFile = join(work, `compare-${w}.json`);
@@ -147,8 +151,8 @@ async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, source
   if (cmp.buildPage?.rootFallback) return { verdict: 'NOT-RUN', detail: `content root "main" not found on the render — measured ${cmp.buildPage.root}; render the page with stream-render.mjs` };
   // One render visit reads its contrast and its kept behaviours (data-behaviour), which the layout check needs.
   let probe = null; let probeErr = null;
-  try { probe = await probeRender(renderUrl, w); } catch (e) { probeErr = e; }
-  const layout = judgeLayout(cmp, { width: w, behaviours, renderBehaviours: probe?.renderBehaviours });
+  try { probe = await probeRender(renderUrl, w, wants); } catch (e) { probeErr = e; }
+  const layout = judgeLayout(cmp, { width: w, behaviours, renderBehaviours: probe?.renderBehaviours, widgets: probe?.widgets });
   const findings = [...layout.findings];
   if (probe) findings.push(...probe.findings);
   else { const e = probeErr; findings.push({ section: 'page', firstText: '', check: 'readability', verdict: 'NOT-RUN', live: '—', build: '—', hint: `readability probe failed: ${String(e.message).split('\n')[0]}`, blocking: false }); }
@@ -216,7 +220,9 @@ export async function main(argv, { log = console.log, err = (m) => console.error
     if (!existsSync(modelFile)) modelFile = null;
     const behaviours = modelFile ? behavioursOf(JSON.parse(readFileSync(modelFile, 'utf8'))) : new Map();
     const widths = {};
-    for (const w of o.widths) widths[w] = await judgeWidth(w, { o, sourceUrl: src.url, renderUrl: rnd.url, work, behaviours, sourceSpec, chromeParity });
+    // dom-equality's live widget evidence for this render, beside this report (none: nothing is n/a)
+    const wants = readWidgets(join(work, 'parity-gate.md'), renderTarget)?.widgets ?? [];
+    for (const w of o.widths) widths[w] = await judgeWidth(w, { o, sourceUrl: src.url, renderUrl: rnd.url, work, behaviours, sourceSpec, chromeParity, wants });
     const verdict = overallOf(widths);
     report(widths, verdict, src.url, rnd.url);
     for (const [w, r] of Object.entries(widths)) {

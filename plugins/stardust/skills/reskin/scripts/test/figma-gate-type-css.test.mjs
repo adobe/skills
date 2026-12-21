@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseNormalizations } from '../figma/rules.mjs';
 import { buildBoxes } from '../figma-gate/boxes.mjs';
-import { breakpoint, injectTypeCss, suffixSelector, typeCss } from '../figma-gate/type-css.mjs';
+import { breakpoint, injectTypeCss, narrowHeadings, suffixSelector, typeCss } from '../figma-gate/type-css.mjs';
 import { rootTokens } from '../render/root-tokens.mjs';
 import { makeProject } from './fixtures/figma-gate/setup.mjs';
 
@@ -58,6 +58,24 @@ await check('typeCss: one selector at one width with two styles is a conflict; t
   assert.deepEqual(typeCss({ join: joined, checks: checksAt(twice), boxes, norm, rootEntries }).entries, 1);
   const clash = [{ id: 't1', selector: 'h2', node: 'I1:7;5:2', width: 1440 }, { id: 't2', selector: 'h2', node: 'I1:7;5:8', width: 1440 }];
   assert.deepEqual(typeCss({ join: joined, checks: checksAt(clash), boxes, norm, rootEntries }).conflicts, [{ width: 1440, selector: 'main section[data-slot="s02"] h2', a: 's02 t1', b: 's02 t2' }]);
+});
+
+await check('narrowHeadings: a selector reaching two heading levels keeps its first heading\'s level; one level or none is unchanged', () => {
+  const sel = 'main section[data-slot="s02"] :is(h1, h2, h3, h4, h5, h6)';
+  assert.deepEqual(narrowHeadings(sel, ['h2', 'h3', 'h3', 'h4']), { selector: `${sel}:not(h3, h4)`, others: ['h3', 'h4'] });
+  assert.deepEqual(narrowHeadings('main section[data-slot="s02"] :is(p, li, h2, h3)', ['p', 'h3', 'li', 'h2']), { selector: 'main section[data-slot="s02"] :is(p, li, h2, h3):not(h2)', others: ['h2'] }, 'body text first: the first heading reached keeps its level');
+  assert.deepEqual(narrowHeadings(sel, ['h2', 'h2']), { selector: sel, others: [] });
+  assert.deepEqual(narrowHeadings('main section[data-slot="s02"] :is(p, li)', ['p', 'li']), { selector: 'main section[data-slot="s02"] :is(p, li)', others: [] });
+  assert.deepEqual(narrowHeadings(sel), { selector: sel, others: [] }, 'no page matches: unchanged');
+});
+
+await check('typeCss with page matches: the slot title\'s style stops at its own heading level; the rule names what it left out', () => {
+  const type = [{ id: 't1', selector: ':scope :is(h1, h2, h3, h4, h5, h6)', node: 'I1:7;5:2', width: 1440 }];
+  const scoped = 'main section[data-slot="s02"] :is(h1, h2, h3, h4, h5, h6)';
+  const { css, narrowed } = typeCss({ join: joined, checks: checksAt(type), boxes, norm, rootEntries, matches: new Map([[scoped, ['h2', 'h3']]]) });
+  assert.ok(css.includes(`${scoped}:not(h3):not(#figma-type) { font-size: 40px;`), css);
+  assert.deepEqual(narrowed, [{ label: 's02 t1', others: ['h3'] }]);
+  assert.ok(typeCss({ join: joined, checks: checksAt(type), boxes, norm, rootEntries }).css.includes(`${scoped}:not(#figma-type) { font-size: 40px;`), 'without matches: as before');
 });
 
 await check('suffixSelector: every branch, before a trailing pseudo-element; breakpoint: 899 across 900, else the midpoint', () => {

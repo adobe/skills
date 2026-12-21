@@ -47,6 +47,12 @@
  *     That content is OPTIONAL: counted where the other side has the same
  *     text/images at that position, dropped from both sides where not.
  *     Content one side shows stays required. The report lists what ran.
+ *   - Live data widgets (live-widget.mjs): a source region with form fields
+ *     AND charts its scripts draw changes at run time. With its one
+ *     rendered counterpart (same fields, same first text, no heading) both
+ *     sides are measured without the pair and the report lists it n/a;
+ *     without one, both are measured whole. The evidence is written beside
+ *     the report for slot-coverage and parity (empty when nothing is n/a).
  *
  * Usage:
  *   node dom-equality.mjs --source <url|file> --rendered <url|file> --report <path>
@@ -82,8 +88,8 @@
  *                                    stdout). "blocking": false makes a failed check exit 0 with an
  *                                    ADVISORY line on stdout. Absent, nothing above changes.
  *
- * Writes: the markdown report to --report <path> (parent directories are created);
- * nothing else. The PASS/FAIL line goes to stderr.
+ * Writes: the markdown report to --report <path> (parent directories are created)
+ * and the live widget evidence beside it (live-widget.mjs widgetFile); nothing else. The PASS/FAIL line goes to stderr.
  *
  * Exit: 0 PASS (text + images + image crop), 1 FAIL, 2 setup error (incl. a stalled decoration, an invalid
  *       --deltas file), 3 bot challenge / blocked live source (fail loud, never measured).
@@ -144,11 +150,12 @@ if (Object.hasOwn(args, 'eds-timeout') && !/^[1-9]\d*$/.test(args['eds-timeout']
 // Siblings are imported here, after the --help guard: --help answers from a directory holding only this script.
 // browser.mjs lives in the master skill's scripts dir (two layouts, resolved by eds.mjs: the plugin tree and
 // the documented project copy stardust/scripts/reskin ↔ stardust/scripts/stardust).
-let eds; let live; let normalizeLib;
+let eds; let live; let normalizeLib; let widgetLib;
 try {
   eds = await import('./deployed/eds.mjs');
   live = await eds.loadLiveSession();
   normalizeLib = await import('./source-normalize.mjs');
+  widgetLib = await import('./live-widget.mjs');
 } catch (e) {
   if (e.name !== 'UsageError' && e.code !== 'ERR_MODULE_NOT_FOUND') throw e;
   console.error(`[dom-equality] ${e.message.split('\n')[0]}`);
@@ -159,6 +166,7 @@ const { edsSettle, isEdsHost } = eds;
 const { goto, isLiveHttpUrl, loadPlaywright, newLiveContext, openBrowser, gotoLive } = live;
 const { loadNormalize, CONTENT_IMAGES, PLAIN_TABS, IMG_CROP, compareCrops, compareRegions } = normalizeLib;
 const { measurePrep, measureRestore, IMG_GROUP, parseMarked, flattenSegments, groupRanges, alignOptional, keptItems } = normalizeLib;
+const { findSourceWidgets, findRenderedWidgets, setWidgetsHidden, writeWidgets, CHART_AREA, CHART_SHAPES, LEAD } = widgetLib;
 
 try { await loadPlaywright(); } catch (e) {
   console.error(`[dom-equality] ${e.message}`);
@@ -185,7 +193,7 @@ const { script: NORMALIZE, source: normalizeSource } = await loadNormalize(args.
 
 const browser = await openBrowser({ mode: args.headed ? 'headed' : 'plain' });
 
-async function capture(url, scopeList, normalize, rendered = false) {
+async function capture(url, scopeList, normalize, rendered = false, wants = []) {
   // UA + standard headers + webdriver spoof (live-session) — harmless on
   // local/file targets, mandatory on live ones (F-G/F-R1).
   const ctx = await newLiveContext(browser, {
@@ -227,7 +235,13 @@ async function capture(url, scopeList, normalize, rendered = false) {
   await page.waitForFunction(() => [...document.images].every((i) => i.complete), null, { timeout: 8000 }).catch(() => {});
   if (normalize) { await page.evaluate(NORMALIZE); await page.waitForTimeout(300); }
   const prep = await page.evaluate(measurePrep, { scopes: scopeList, resolve: rendered, plainTabs: PLAIN_TABS });
-  const data = await page.evaluate(({ sl, contentImagesSrc, imgCropSrc, imgGroupSrc, backgrounds }) => {
+  // Live data widgets (live-widget.mjs): found on the source with their evidence, then their one counterpart each on
+  // the render; each side is also measured without them (data.without), which the comparison uses only when every
+  // source widget has its counterpart.
+  const widgets = rendered
+    ? (wants.length ? await page.evaluate(findRenderedWidgets, { scope: scopeList, wants }) : [])
+    : await page.evaluate(findSourceWidgets, { scopes: scopeList.split(',').map((s) => s.trim().replace(/!$/, '')), area: CHART_AREA, shapes: CHART_SHAPES, lead: LEAD });
+  const collect = () => page.evaluate(({ sl, contentImagesSrc, imgCropSrc, imgGroupSrc, backgrounds }) => {
     const sels = sl.split(',').map((s) => s.trim().replace(/!$/, ''));
     const scopes = sels.map((s) => document.querySelector(s));
     if (scopes.some((s) => !s)) return { error: `scope missing among: ${sl}` };
@@ -253,19 +267,36 @@ async function capture(url, scopeList, normalize, rendered = false) {
       crops: entries.map(({ el, src, background }) => (background ? { region: null, fraction: null, label: fileOf(src) } : { ...imgCrop(el), label: el.getAttribute('alt') || fileOf(src) })),
     };
   }, { sl: scopeList, contentImagesSrc: CONTENT_IMAGES, imgCropSrc: IMG_CROP, imgGroupSrc: IMG_GROUP, backgrounds: !rendered });
+  const data = await collect();
+  if (widgets.length && widgets.every((w) => w.found !== false)) {
+    await page.evaluate(setWidgetsHidden, true);
+    data.without = await collect();
+    await page.evaluate(setWidgetsHidden, false);
+  }
   await page.evaluate(measureRestore);
   await page.close();
-  if (data.error) die(`${data.error} (page: ${url}${navErr ? ` — navigation failed: ${navErr.message.split('\n')[0]}` : ''})`);
-  data.prep = prep;
-  data.flat = flattenSegments(parseMarked(data.markedText));
+  for (const d of [data, data.without].filter(Boolean)) {
+    if (d.error) die(`${d.error} (page: ${url}${navErr ? ` — navigation failed: ${navErr.message.split('\n')[0]}` : ''})`);
+    d.prep = prep;
+    d.flat = flattenSegments(parseMarked(d.markedText));
+  }
+  data.widgets = widgets;
   return data;
 }
 
 console.error(`[dom-equality] capturing source ${args.source} scope=${args['source-scope']} normalize=${normalizeSource}`);
-const src = await capture(toUrl(args.source), args['source-scope'], true);
+let src = await capture(toUrl(args.source), args['source-scope'], true);
 console.error(`[dom-equality] capturing rendered ${args.rendered} scope=${args['rendered-scope']}`);
-const rnd = await capture(renderedUrl, args['rendered-scope'], false, true);
+let rnd = await capture(renderedUrl, args['rendered-scope'], false, true, src.widgets);
 await browser.close();
+
+// Live data widgets: n/a on both sides only when every one the source shows has its counterpart on the render
+// (live-widget.mjs); else both pages are measured whole. The evidence is written either way (empty without
+// widgets), so slot-coverage and parity never read an earlier run's.
+const widgetsNa = src.widgets.length > 0 && rnd.widgets.length === src.widgets.length && rnd.widgets.every((w) => w.found) && !!src.without && !!rnd.without;
+const widgetRows = src.widgets.map((w, k) => ({ ...w, slot: rnd.widgets[k]?.slot ?? null, found: !!rnd.widgets[k]?.found, why: rnd.widgets[k]?.why ?? null }));
+if (widgetsNa) { src = { ...src.without, widgets: src.widgets }; rnd = { ...rnd.without, widgets: rnd.widgets }; }
+if (args.report) writeWidgets(args.report, args.rendered, { at: new Date().toISOString(), source: args.source, widgets: widgetsNa ? widgetRows.map(({ slot, fields, charts, canvas, lead, labels, chars }) => ({ slot, fields, charts, canvas, lead, labels, sourceChars: chars })) : [] });
 
 // --deltas: a text delta maps the source's text to what the preview renders, so it rewrites the SOURCE side before
 // the comparison (everything below, the report's source length and divergence snippet included, reads that text).
@@ -372,6 +403,12 @@ md += `| Visible text (normalized chars) | ${src.visibleText.length} | ${rnd.vis
 md += `| ${imageCheck ? `Visible images (${deltas.images})` : 'Visible image srcs (ordered)'} | ${srcImgs.length} | ${rndImgs.length} | ${tick(imageMatch)} |\n`;
 md += `| Image crop area (same area as the source, ≤${cropTolerance}% outside) | ${cropCheck.measured} measured${cropCheck.unpaired ? `, ${cropCheck.unpaired} unpaired (another image at that position)` : ''} | ${cropCheck.wrong.length} wrong area | ${cropCheck.skipped ? `not run (${cropCheck.skipped})` : tick(cropCheck.pass)} |\n\n`;
 md += `**Overall: ${pass ? 'PASS' : 'FAIL'}**\n\n`;
+if (widgetRows.length) {
+  const fieldsLine = (f) => Object.entries(f).map(([k, n]) => `${n} ${k}`).join(', ');
+  md += `### Live data widgets${widgetsNa ? ' (n/a: the dynamics owner\'s, stardust/dynamic-features.md)' : ' (judged: not every one has its counterpart on the render)'}\n\n`;
+  for (const w of widgetRows) md += `- ${w.found ? `rendered slot ${w.slot ?? '(an EDS section)'}` : `no counterpart: ${w.why}`} — source "${w.lead}…": ${fieldsLine(w.fields)}, ${w.charts} svg chart(s), ${w.canvas} canvas; ${widgetsNa ? `${w.chars} source chars and the counterpart's text and images not compared` : 'compared as is'}\n`;
+  md += '\n';
+}
 // deltas: blocking false turns a failure into an advisory (the exit code stays 0).
 const advisory = !!deltas && !pass && !deltasLib.isBlocking(deltas);
 if (advisory) md += `${deltasLib.ADVISORY}: the failed checks are reported, the exit code is 0\n\n`;

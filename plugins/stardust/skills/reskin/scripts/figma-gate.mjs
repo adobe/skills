@@ -200,7 +200,10 @@ type-css Runs the join (drift stops here, exit 1) and validates the checks file 
          ramp: one rule per entry on its selector scoped to its section, each branch raised by :not(#figma-type) (one
          more per narrower width), color in a rule of its own that leaves :hover, :focus-visible and :active to the
          page, the narrower widths in @media (max-width) blocks (899px across the 900px line, else the midpoint), a
-         color equal to a :root token value as var(<token>). Writes <dir>/reskin/figma-type/<slug>.css and puts it in
+         color equal to a :root token value as var(<token>). One Figma text node is one heading level: an entry whose
+         selector matches headings of two or more levels on the page keeps the level of the first heading it matches
+         (the element ramp asserts) and the rule leaves the others to their own type (:not(h3, …)), printed as
+         "type-css <slot> <id>: its selector also reaches <h…>; …". Writes <dir>/reskin/figma-type/<slug>.css and puts it in
          the page as its last <style data-figma-type> (replacing one already there) when --url is a file;
          stream-render.mjs puts it in every later render of <slug>. Prints "type-css <r> rule(s) for <n> type
          entr(ies) → <file>", then "fonts to serve: <family>, …" (each first family the rules name; one the page does
@@ -451,8 +454,8 @@ async function typeCssStep({ dir, opts, log, UsageError }) {
   if (!opts.page) throw new UsageError('type-css needs --page <slug>');
   if (!opts.url) throw new UsageError('type-css needs --url <file|localhost url>: the reskin page');
   if (opts.target === 'preview') throw new UsageError('type-css writes the reskin page (local only); deploy lifts its <style data-figma-type> rules into block CSS');
-  const [{ prepare }, { typeCss, typeCssPath, injectTypeCss }, { parseNormalizations }, { rootTokens }] = await Promise.all([
-    helper('prepare'), helper('type-css'), helper('rules', 'figma'), helper('root-tokens', 'render'),
+  const [{ prepare }, { typeCss, typeCssPath, injectTypeCss, typeSelectors }, { parseNormalizations }, { rootTokens }, { openPlain }] = await Promise.all([
+    helper('prepare'), helper('type-css'), helper('rules', 'figma'), helper('root-tokens', 'render'), helper('target'),
   ]);
   const ready = await prepare({ dir, slug: opts.page, url: opts.url, target: await targetFor(opts), waiverBudget: opts.waiverBudget });
   if (ready.drift) {
@@ -460,8 +463,17 @@ async function typeCssStep({ dir, opts, log, UsageError }) {
     return 1;
   }
   const norm = parseNormalizations(ready.rules.normalizations, []);
-  const out = typeCss({ join: ready.join, checks: ready.checks, boxes: ready.boxes, norm, rootEntries: rootTokens(ready.tokens).entries, slug: opts.page });
+  // The tags each entry's selector matches on the page (document order), so one entry styles one heading level.
+  const selectors = [...new Set(typeSelectors({ join: ready.join, checks: ready.checks }).map((t) => t.selector))];
+  const browser = await openPlain();
+  let matches;
+  try {
+    const page = await ready.target.open(browser, 1440);
+    matches = new Map(await page.evaluate((sels) => sels.map((s) => { try { return [s, [...document.querySelectorAll(s)].map((el) => el.tagName.toLowerCase())]; } catch { return [s, []]; } }), selectors));
+  } finally { await browser.close(); }
+  const out = typeCss({ join: ready.join, checks: ready.checks, boxes: ready.boxes, norm, rootEntries: rootTokens(ready.tokens).entries, slug: opts.page, matches });
   for (const c of out.conflicts) log(`FAIL type-css conflict ${c.width} ${c.selector}: ${c.a} vs ${c.b} (give them distinct selectors)`);
+  for (const n of out.narrowed) log(`type-css ${n.label}: its selector also reaches ${n.others.join(', ')}; one Figma text node is one heading level, so those keep their own type`);
   const file = typeCssPath(dir, opts.page);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, out.css);

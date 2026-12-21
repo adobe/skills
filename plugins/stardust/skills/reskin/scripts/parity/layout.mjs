@@ -168,13 +168,17 @@ const KEEP = ['carousel', 'dialog'];
 /**
  * Judge one width. `behaviours`: Map<firstText, kinds[]> from the content model (carousel / accordion / tabs / dialog;
  * carousel-flat for a carousel known only from its class). `renderBehaviours`: Map<firstText, kinds[]> from the
- * render's data-behaviour; when given, a source carousel or dialog the render does not keep blocks.
+ * render's data-behaviour; when given, a source carousel or dialog the render does not keep blocks. `widgets`: the live
+ * data widgets (live-widget.mjs) dom-equality found on the source whose counterpart this render still shows —
+ * { fields, charts, canvas }: in the one band holding at least that many source form fields (a phone layout may show
+ * more), as many missing svg / canvas nodes as the widget draws charts are n/a (drawn at run time), never more.
  * Returns { pass, findings: Finding[], na: [{ section, firstText, check, why }] }.
  * Finding = { section, firstText, check, live, build, hint, blocking }.
  */
-export function judgeLayout(input, { width = input.width, behaviours, renderBehaviours } = {}) {
+export function judgeLayout(input, { width = input.width, behaviours, renderBehaviours, widgets = [] } = {}) {
   const { cmp, folded } = foldSplitBands(input);
   const findings = []; const na = [];
+  const openWidgets = widgets.map((w) => ({ fields: Object.values(w.fields || {}).reduce((a, n) => a + n, 0), left: (w.charts || 0) + (w.canvas || 0) })).filter((w) => w.fields > 0 && w.left > 0);
   const add = (section, firstText, check, live, build, hint) => findings.push({ section, firstText: clip(firstText), check, live: String(live), build: String(build), hint, blocking: true });
   const rows = cmp.sections || [];
   const pairs = cmp.nodes || [];
@@ -232,11 +236,15 @@ export function judgeLayout(input, { width = input.width, behaviours, renderBeha
       const ls = sideOf(li, lt); const bs = sideOf(bi, bt);
       if (ls && bs && ls !== bs) add(l.i, name, 'image-side', ls, bs, 'image moved to the other side of its text: mirror the split');
     }
+    const fieldsHere = ln.filter((n) => n.kind === 'control' && n.role === 'field').length;
+    const widget = fieldsHere ? openWidgets.find((w) => fieldsHere >= w.fields && (w.band == null || w.band === l.i)) : null;
     for (const m of (cmp.missing || []).filter((n) => n.section === l.i && n.kind === 'image' && !renderedAssets.has(assetKey(n.src)) && !(n.bg && !n.src) && !(!n.src && bn.some((x) => x?.kind === 'image' && (x.w * x.h) / Math.max(1, n.w * n.h) >= RULES.imgAreaRatio[0])))) {
+      if (widget && widget.left > 0 && /^(svg|canvas)$/i.test(m.tag || '')) { widget.band = l.i; widget.left -= 1; na.push({ section: l.i, firstText: clip(m.text || m.tag), check: 'missing-image', why: 'a chart a live data widget draws at run time (dom-equality evidence): the dynamics owner\'s' }); continue; }
       add(l.i, m.text || String(m.src || '').split('/').pop() || 'image', 'missing-image', `${m.w}×${m.h}`, 'none', 'source image not rendered');
     }
     // Buttons the source lines up across 2+ columns (card buttons at the card foot) must share a line in the render.
-    const btns = pairs.filter((q) => q.section === l.i && q.live.kind === 'control' && q.build);
+    // A source text link (a breadcrumb, a link in running text) is no button: its line is the text's, not a card foot.
+    const btns = pairs.filter((q) => q.section === l.i && q.live.kind === 'control' && !textLink(q.live) && q.build);
     const foot = (n) => n.y + n.h;
     for (const p of btns) {
       const line = btns.filter((q) => Math.abs(foot(q.live) - foot(p.live)) <= 6);
