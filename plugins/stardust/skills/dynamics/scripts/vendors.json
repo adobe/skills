@@ -43,6 +43,8 @@
     { "match": "shopify|bigcommerce|commercetools|magento|salesforce.*commerce", "class": "X", "role": "commerce: platform" },
     { "match": "fonts\\.googleapis|fonts\\.gstatic|typekit|use\\.typekit|fonts\\.net|fontawesome|bootstrapcdn", "class": "-", "role": "fonts / css (not dynamic)" },
     { "match": "jsdelivr|unpkg|cdnjs|cloudflare\\.com/ajax|polyfill\\.io|code\\.jquery", "class": "-", "role": "library CDN (not dynamic by itself)" },
+    { "match": "jquery-migrate|wp-emoji-release|wp-rocket|perfmatters|autoptimize", "class": "-", "role": "CMS runtime / caching utility (safe to drop in EDS)" },
+    { "match": "wordpress-seo|yoast-schema-graph", "class": "-", "role": "CMS SEO / schema utility (metadata only)" },
     { "match": "api\\.ipify|ipinfo\\.io|geolocation", "class": "-", "role": "utility: geo / ip lookup" }
   ]
 }

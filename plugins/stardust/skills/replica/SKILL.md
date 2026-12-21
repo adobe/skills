@@ -105,7 +105,7 @@ extract is reused, nothing else is.)
 without page typing, module detection (needed only when Phase 5 fans out)
 or the descriptive synthesis (Phase 2 takes the bounded branch).
 
-If extract fell back to headed Chrome, the gate captures need `--headed` too.
+If extract fell back to headed Chrome, the gate captures need `--headed` too. Keep `live` first (paced) even when `__cf_bm` / Cloudflare is fingerprinted; escalate to `--headed` only on actual `403`/`429` challenges, including `401`/`403`s on CSS/JS subresources (a capture missing its stylesheet is an origin denial, not page instability).
 
 ### Phase 2 — PRESERVE DIRECTION (mechanical — never invoke the stardust `direct` skill)
 
@@ -257,7 +257,9 @@ sibling SKILL.md files whole.
   (`../migrate/reference/fidelity-tiers.md`), only AFTER their archetype is
   live and gated at the published origin (contract § 3 row C). Siblings
   inherit the archetype's encoder, never a new one; template constancy is
-  measured first (`sibling-variance.mjs`), content fidelity per page at
+  measured first (`sibling-variance.mjs` — when a path-prefix type shows
+  heterogeneous sibling compositions, sample-gate 2–3 siblings before fanning
+  out or split mis-typed pages to unique renders), content fidelity per page at
   import.
 - **Delivery** via `deploy` per page: template-slotted for fixed
   compositions, reconstructive for repeat groups; blocks obey the
