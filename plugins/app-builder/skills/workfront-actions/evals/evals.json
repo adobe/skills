@@ -53,7 +53,8 @@
         {"type": "output_contains", "pattern": "(?i)permission", "description": "Preserves caller permissions."},
         {"type": "output_contains", "pattern": "(?i)denied|forbidden|403", "description": "Includes rejection coverage."},
         {"type": "output_contains", "pattern": "(?i)history|audit|attribution", "description": "Checks whose identity is recorded."},
-        {"type": "output_contains", "pattern": "(?i)never.*fallback|not.*fallback|no.*fallback", "description": "No privileged fallback."}
+        {"type": "output_contains", "pattern": "(?i)\\b(never|not|no|don't|do not)\\b[^.\\n]{0,80}(fall.?back|switch|retry)", "description": "No privileged fallback."},
+        {"type": "output_contains", "pattern": "(?i)sharedContext", "description": "Takes the user's token from the host's sharedContext instead of building a separate sign-in."}
       ]
     },
     {
