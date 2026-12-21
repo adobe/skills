@@ -33,7 +33,7 @@ The Explorer writes the key into the address bar while its eye control is open. 
 
 ```bash
 work=$(mktemp -d) && cp scripts/optel-report.mjs "$work" && cd "$work"
-npm install @adobe/rum-distiller@1.24.0
+npm install @adobe/rum-distiller@1.26.0
 node optel-report.mjs www.example.com --from=2026-10-08 --to=2026-10-14 \
   --baseline-from=2026-10-01 --baseline-to=2026-10-07 > report.json
 ```
