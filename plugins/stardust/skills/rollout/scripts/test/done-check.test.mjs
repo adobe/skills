@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { doneGaps, deliveredPaths, siteIndexGap, headerGap, openP1, parseRedirects, probeLive, probeSourceForms, readGateTables, readWideTables, redirectedRows, redirectOf, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
+import { compareChrome, doneGaps, deliveredPaths, siteIndexGap, headerGap, previewTwinOf, reskinLeft, openP1, parseRedirects, probeLive, probeSourceForms, readGateTables, readWideTables, redirectedRows, redirectOf, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
 import { SOURCE_PARITY_PREFIX, libraryGap, publicUrl } from '../lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -351,6 +351,60 @@ check('CLI hands-off reskin: pages waiting for the owner end the run incomplete 
   assert.equal(inter.status, 1);
   assert.deepEqual(inter.stdout.trim().split('\n'), ['pages_unfinished:2', '✗ 1 gap(s) (live probe skipped: --offline)']);
   rmSync(proj, { recursive: true, force: true });
+});
+
+// reskin-ledger.mjs's surface reskinLeft reads (a stub: its rules have their own tests)
+const LIB = { MIGRATED_FIX_ROUNDS: 5, waitingReason: (l, s, slug) => (l.pages[slug]?.migratedStatus === 'held' ? 'held: out of fix rounds' : l.pages[slug]?.waits || null), leftForOwner: () => [] };
+const HANDS_OFF = { flow: 'reskin', handsOff: true, pages: [{ slug: 'a', type: 't' }, { slug: 'b', type: 't' }] };
+check('hands-off archetypes-only: a content-pending row the reskin ledger never recorded awaits the content track, not a gap; a full-site delivery and an interactive run are unchanged', () => {
+  const pages = [...CLEAN_PAGES, row('x', '/x', 'content-pending'), row('a', '/a', 'content-pending')];
+  const ledger = (scope) => ({ delivery: { scope }, pages: { a: { migratedStatus: 'gated' } } });
+  const v = doneGaps({ pages, ledgerLines: ENDED, handsOff: reskinLeft(HANDS_OFF, pages, ledger('archetypes-only'), LIB) });
+  assert.deepEqual(v.gaps, ['pages_unfinished:1'], 'a content-pending row the run recorded is still its own');
+  assert.deepEqual(v.awaitingContent, ['/x']);
+  assert.deepEqual(doneGaps({ pages: pages.slice(0, 3), ledgerLines: ENDED, handsOff: reskinLeft(HANDS_OFF, pages, ledger('archetypes-only'), LIB) }), { complete: true, status: 'complete', gaps: [], left: [], awaitingContent: ['/x'], liveChecked: false });
+  assert.deepEqual(doneGaps({ pages: pages.slice(0, 3), ledgerLines: ENDED, handsOff: reskinLeft(HANDS_OFF, pages, ledger('full-site'), LIB) }).gaps, ['pages_unfinished:1'], 'full-site: every row is the run\'s');
+  assert.equal(reskinLeft({ ...HANDS_OFF, handsOff: false }, pages, ledger('archetypes-only'), LIB), null, 'interactive: not read');
+  assert.deepEqual(doneGaps({ pages: pages.slice(0, 3), ledgerLines: ENDED }).gaps, ['pages_unfinished:1'], 'no handsOff: today\'s verdict');
+});
+check('hands-off: a sibling gate failing with fix rounds left is the agent\'s pages_fixable gap naming the rounds left — even behind a waiting archetype; held and out-of-rounds pages are not', () => {
+  const pages = [...CLEAN_PAGES, row('a', '/a', 'pending'), row('b', '/b', 'pending'), row('c', '/c', 'failed')];
+  const fix = (n) => Array.from({ length: n }, () => ({ kind: 'fix', verdict: 'FAIL', failing: ['reskin-parity'] }));
+  const L = { pages: {
+    a: { migratedStatus: 'failing', migratedRounds: [{ kind: 'first', verdict: 'FAIL', failing: ['reskin-parity'] }] },
+    b: { migratedStatus: 'failing', waits: 'archetype z of type t waits for the owner: step10 needs-owner', migratedRounds: [{ kind: 'first', verdict: 'FAIL', failing: ['reskin-slot-coverage'] }, ...fix(4)] },
+    c: { migratedStatus: 'held', migratedRounds: [{ kind: 'first', verdict: 'FAIL' }, ...fix(1)] },
+  } };
+  const ho = reskinLeft({ ...HANDS_OFF, pages: [...HANDS_OFF.pages, { slug: 'c', type: 't' }] }, pages, L, LIB);
+  assert.deepEqual(Object.keys(ho.fixable), ['a', 'b']);
+  const v = doneGaps({ pages, ledgerLines: ENDED, handsOff: ho });
+  assert.deepEqual(v.gaps, ['pages_fixable:2: /a (5 fix rounds left; failing reskin-parity), /b (1 fix round left; failing reskin-parity)']);
+  assert.equal(v.status, 'gaps', 'the run may not end');
+  assert.deepEqual(v.left, ['/c unpublished — held: out of fix rounds']);
+  const spent = { pages: { a: { migratedStatus: 'failing', migratedRounds: [{ kind: 'first' }, ...fix(5)] } } };
+  assert.deepEqual(reskinLeft(HANDS_OFF, pages, spent, LIB).fixable, {}, 'no rounds left: not fixable');
+  const regated = { pages: { a: { migratedStatus: 'failing', migratedRounds: [{ kind: 'first' }, ...fix(5), { kind: 'regate', verdict: 'FAIL', failing: ['reskin-parity'] }, ...fix(1)] } } };
+  assert.equal(reskinLeft(HANDS_OFF, pages, regated, LIB).fixable.a.roundsLeft, 4, 'a re-gate (changed gate code) restarts the budget, as reskin-ledger does');
+  assert.deepEqual(reskinLeft(HANDS_OFF, pages, L, { ...LIB, MIGRATED_FIX_ROUNDS: undefined }).fixable.a, { roundsLeft: null, failing: ['reskin-parity'] }, 'an unknown cap stays the agent\'s (fail closed)');
+});
+check('headerGap + compareChrome: a hands-off comparison on the live host\'s own .aem.page twin counts only when the twin serves the same /nav and /footer', async () => {
+  const contract = { url: 'https://example.com/', at: '2026-10-09T10:00:00Z', widths: { 1440: {} } };
+  const parity = { source: 'https://example.com/', build: 'https://main--site--org.aem.page/', at: '2026-10-09T12:00:00Z', profile: 'functional', widths: [1440], findings: [] };
+  const live = 'main--site--org.aem.live';
+  assert.equal(previewTwinOf(live), 'main--site--org.aem.page'); assert.equal(previewTwinOf('https://www.example.com/'), null);
+  const serve = (docs) => async (url) => (url in docs ? { status: 200, text: async () => docs[url] } : { status: 404, text: async () => '' });
+  const same = { 'https://main--site--org.aem.page/nav.plain.html': '<nav/>', 'https://main--site--org.aem.live/nav.plain.html': '<nav/>', 'https://main--site--org.aem.page/footer.plain.html': '<f/>', 'https://main--site--org.aem.live/footer.plain.html': '<f/>' };
+  const ok = await compareChrome(live, { fetchImpl: serve(same) });
+  assert.equal(ok.same, true);
+  assert.equal(headerGap({ flow: 'reskin', contract, parity, liveHost: live, chrome: ok }), null);
+  assert.match(headerGap({ flow: 'reskin', contract, parity, liveHost: live }), /not the live host/, 'without the comparison: unchanged');
+  const diff = await compareChrome(live, { fetchImpl: serve({ ...same, 'https://main--site--org.aem.live/nav.plain.html': '<nav>old</nav>' }) });
+  assert.match(headerGap({ flow: 'reskin', contract, parity, liveHost: live, chrome: diff }), /^header_parity:compared on the preview main--site--org\.aem\.page, not proven the live header: \/nav\.plain\.html differs/);
+  const noFooter = { ...same }; delete noFooter['https://main--site--org.aem.live/footer.plain.html'];
+  const gone = await compareChrome(live, { fetchImpl: serve(noFooter) });
+  assert.match(gone.why, /footer\.plain\.html answered 200 on main--site--org\.aem\.page and 404 on main--site--org\.aem\.live/);
+  assert.match(headerGap({ flow: 'reskin', contract, parity: { ...parity, build: 'https://other--site--org.aem.page/' }, liveHost: live, chrome: ok }), /not the live host/, 'another branch\'s preview is no twin');
+  assert.equal(await compareChrome('www.example.com'), null);
 });
 
 check('headerGap: none without a flow; otherwise the contract, a fresh comparison of the right profile at every width on the live host, no undecided error', () => {

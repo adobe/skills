@@ -205,6 +205,17 @@ check('publish: a migrated page that is not publishable (no gate, failing, arche
   assert.match(r.find((x) => x.level === 'fail').detail, /a: archetype login of type form is failing/);
   assert.deepEqual(sg({ a: 'gated', b: 'gated', c: 'gated' }).map((x) => x.level), ['ok']);
 });
+check('publish under a Figma donor: a gated sibling with no preview evidence of its own yet passes (reskin-publish measures it on upload)', () => {
+  const figma = { regime: 'local', figmaVersion: 'pinned', coverageExcused: 0, join: 'PASS', geometry: 'PASS 2/2', ramp: 'PASS 12/12' };
+  const deployed = { regime: 'preview', codeStamp: 'c1', content: 'PASS', tokens: 'PASS', sanity: 'PASS', parity: 'PASS', inherited: 'PASS', figma: { ...figma, regime: 'preview' } };
+  const L = { pages: { login: gated({ gates: { ...gated().gates, figma, deployed }, migratedStatus: 'gated' }), a: { migratedStatus: 'gated' } }, handoff: { form: { archetype: 'login', gates: {} } } };
+  const st = { flow: 'reskin', designSource: { url: 'figma:redacted' }, pages: [{ slug: 'login', type: 'form', status: 'migrated' }, { slug: 'a', type: 'form', status: 'migrated' }] };
+  const r = preflight(project({ 'stardust/state.json': JSON.stringify(st), 'stardust/reskin/ledger.json': JSON.stringify(L) }), { publish: true, stamp: () => 'c1' }).filter((x) => x.check === 'sibling-gates');
+  assert.deepEqual(r.map((x) => x.level), ['ok'], JSON.stringify(r));
+  L.pages.a.migratedStatus = 'failing';
+  const f = preflight(project({ 'stardust/state.json': JSON.stringify(st), 'stardust/reskin/ledger.json': JSON.stringify(L) }), { publish: true, stamp: () => 'c1' }).find((x) => x.check === 'sibling-gates');
+  assert.equal(f.level, 'fail'); assert.match(f.detail, /a: sibling gate failing/, 'the own gate still decides');
+});
 check('hands-off: a gate failing only behind an owner residual is left, not a FAIL; the agent\'s own failures and interactive runs still fail', () => {
   const owner = [{ gate: 'reskin-donor-probe', verdict: 'needs-owner', cause: 'off by 3px' }];
   const waiting = gated({ status: 'failing', gates: { ...gated().gates, 'reskin-donor-probe': { verdict: 'FAIL' } }, residuals: owner, migratedStatus: 'gated' });

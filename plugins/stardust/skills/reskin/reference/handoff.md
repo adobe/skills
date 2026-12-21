@@ -174,7 +174,11 @@ type's archetype is `gated`. A failing sibling is fixed and re-gated, not
 waived: each `record --stage migrated` after the first is a fix round; after
 5 (`MIGRATED_FIX_ROUNDS`) still failing, or a fix round that left the failures
 unchanged, the page is `held` (`migratedHeld`, exit 3) and stays unpublished,
-the owner's. No residual waives a sibling check. Figma reskins require passing
+the owner's. A held page stays held until a PASS, unless the gate code changes:
+each round keeps the gate code stamp (`gateCodeStamp`, over reskin's gate
+scripts), and a round under other gate code is a re-gate that releases the hold
+and restarts the fix budget from it (rounds from before the stamp count as other
+gate code). No residual waives a sibling check. Figma reskins require passing
 local and deployed archetype evidence for the same design version, and each
 page (archetype or sibling) needs its own preview evidence:
 `pages.<slug>.migratedPreview` with verdict `PASS` and the current EDS
@@ -204,7 +208,16 @@ residual, a refused approval), `done-check.mjs` reads `reskin/ledger.json`,
 prints a `left:` line per unpublished page and per open item (with its reason) and
 `incomplete (hands-off): N item(s) wait for the owner`, and exits 3. Report
 the run as incomplete with that list, never as done. Any other gap still exits
-1: the agent's own work is not finished. The agent still never accepts an
+1: the agent's own work is not finished. A page whose sibling gate is `failing`
+(not held) with fix rounds left is that work, even when its archetype waits for
+the owner: `done-check` names it in `pages_fixable` with the rounds left, and the
+run does not end until it is gated or held. Recording a residual on it changes
+nothing: no residual waives a sibling check. Under an `archetypes-only` delivery
+(`reskin-ledger.mjs delivery`), a `content-pending` row the ledger has no page
+for is the content track's: printed as `awaiting content track`, not a gap. A
+header comparison run on the live host's own `.aem.page` preview counts as run
+on the live host when both serve the same `/nav` and `/footer` (no page is
+published while pages are held). The agent still never accepts an
 owner-only residual, waives a strict or Figma gate, or approves for the user;
 it only stops waiting. Interactive runs are unchanged: they stop for the user.
 

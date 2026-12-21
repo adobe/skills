@@ -178,8 +178,10 @@ export function preflight(read, { dir = 'stardust', stamp = null, publish = fals
   if (publish) {
     // The publish rule (lib/publish.mjs): own sibling gate gated AND the type's archetype gated. A held page stays
     // unpublished and is the owner's (WARN); any other unpublishable migrated page blocks the publish step.
+    // previewPending: a page's own preview evidence is written by reskin-publish when it uploads the page, after this
+    // check; requiring it here fails every page of a Figma run before its first upload.
     const revision = stamp?.();
-    const blocked = state.pages.filter((p) => p.status === 'migrated').map((p) => ({ slug: p.slug, ...reskinPublishable(ledger ?? null, state, p.slug, { codeStamp: revision }) })).filter((r) => !r.ok);
+    const blocked = state.pages.filter((p) => p.status === 'migrated').map((p) => ({ slug: p.slug, ...reskinPublishable(ledger ?? null, state, p.slug, { codeStamp: revision, previewPending: true }) })).filter((r) => !r.ok);
     const held = blocked.filter((r) => ledger?.pages?.[r.slug]?.migratedStatus === 'held');
     // Hands-off: a page whose own sibling gate is gated and whose only blocker is an archetype waiting for the owner.
     const ARCH = /^(no archetype for type|archetype \S+ (of type .* is |needs passing))/;

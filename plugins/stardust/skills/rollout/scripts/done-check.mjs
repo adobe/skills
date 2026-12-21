@@ -26,6 +26,10 @@
  *                                  another coverage row that is deployed or verified is handled, not unfinished: printed
  *                                  after the verdict as `redirected: <path> → <target>` (--json: redirected[])
  *   pages_failed:N: <paths>        rows failed, or whose published-origin gate (delivery.gate.pass) is false
+ *   pages_fixable:N: <path> (<k> fix rounds left; failing <gates>), …   hands-off reskin run only: rows whose sibling
+ *                                  gate (reskin ledger migratedStatus) is failing, not held, with fix rounds left
+ *                                  (MIGRATED_FIX_ROUNDS): the agent's work, so the run may not end — not counted in
+ *                                  pages_unfinished / pages_failed, never left for the owner
  *   pages_not_live:N: <paths>      deployed or verified rows that do not answer 200 on the live host
  *   source_url_404:N: <paths>      reskin flow (state.json `flow`) only: the source's URL forms of a deployed or verified
  *                                  row (source.sourceUrl's path as the source wrote it, plus its `.html`-dropped form
@@ -61,6 +65,11 @@
  * after the gaps as `left: <path> unpublished — <why>`, followed by `left: <slug> <gate|held> — <why>` for every open
  * residual and held page in the ledger. No gaps and something left: `incomplete (hands-off): N item(s) wait for the
  * owner`, exit 3. A failure nobody recorded for the owner stays a gap. Other runs never read the reskin ledger.
+ * Under reskin ledger delivery scope archetypes-only, a content-pending row the reskin ledger has no page for is
+ * outside the run: printed as `awaiting content track: N page(s) …` (--json: awaitingContent[]), not a gap. Online, a
+ * header comparison run on the live host's own preview twin (`ref--repo--owner.aem.page` for `….aem.live`) counts as
+ * run on the live host when /nav.plain.html and /footer.plain.html answer 200 with the same bytes on both; otherwise
+ * header_parity names the difference. --offline skips the live host check for every run, as before.
  *
  * Advisory, after the verdict line — never a gap, the verdict and the exit code do not read it:
  *   wide_report:N: <w>px — <slugs>   N pages the wide report (replica's gate-all.mjs --wide, <gates>/wide-<w>/summary.json)
@@ -110,8 +119,36 @@ export const openP1 = (findings) => findings.filter((f) => (f.status === 'open' 
  */
 const hostOf = (u) => { try { return new URL(/^https?:/.test(u) ? u : `https://${u}`).host; } catch { return ''; } };
 
-/** The header's gap, or null: a migration is not done while its header's behaviour is unproven (header-parity). */
-export function headerGap({ flow = null, contract = null, parity = null, liveHost = null, decisions = [] }) {
+/** The project's own preview host for an aem.live / hlx.live host (`ref--repo--owner.aem.page`), else null. */
+export function previewTwinOf(liveHost) {
+  const m = hostOf(liveHost).match(/^([a-z0-9-]+--[a-z0-9-]+--[a-z0-9-]+)\.(aem|hlx)\.live$/i);
+  return m ? `${m[1]}.${m[2]}.page`.toLowerCase() : null;
+}
+const CHROME_DOCS = ['/nav.plain.html', '/footer.plain.html'];
+/**
+ * Do the preview twin and the live host serve the same header and footer? GETs each CHROME_DOCS path on both:
+ * { twin, same, why }. Same only when every path answers 200 on both with identical bytes; null without a twin.
+ */
+export async function compareChrome(liveHost, { fetchImpl = fetch } = {}) {
+  const twin = previewTwinOf(liveHost);
+  if (!twin) return null;
+  const get = async (host, path) => { try { const r = await fetchImpl(`https://${host}${path}`, { redirect: 'manual' }); return { status: r.status, body: r.status === 200 ? await r.text() : null }; } catch { return { status: 0, body: null }; } };
+  const live = hostOf(liveHost);
+  for (const path of CHROME_DOCS) {
+    const [p, l] = await Promise.all([get(twin, path), get(live, path)]);
+    if (p.status !== 200 || l.status !== 200) return { twin, same: false, why: `${path} answered ${p.status || 'no response'} on ${twin} and ${l.status || 'no response'} on ${live}` };
+    if (p.body !== l.body) return { twin, same: false, why: `${path} differs between ${twin} and ${live}: publish /nav and /footer, then compare again` };
+  }
+  return { twin, same: true, why: `${CHROME_DOCS.join(' and ')} are the same on ${twin} and ${live}` };
+}
+
+/**
+ * The header's gap, or null: a migration is not done while its header's behaviour is unproven (header-parity).
+ * `chrome` (compareChrome, a hands-off reskin run only; else null): a comparison run on the live host's preview twin
+ * counts as run on the live host when the twin serves the same /nav and /footer — under hands-off holds no page is
+ * published, so the live host has no page to compare on.
+ */
+export function headerGap({ flow = null, contract = null, parity = null, liveHost = null, decisions = [], chrome = null }) {
   if (!flow) return null;
   const want = flow === 'replica' ? 'replica' : 'functional';
   if (!contract) return 'header_parity:no contract — the header contract was never recorded, so the header\'s behaviour was never compared: node stardust/scripts/diff/chrome-explore.mjs <source home> stardust/chrome/header-contract.json, then chrome-compare.mjs the live header against it';
@@ -121,7 +158,11 @@ export function headerGap({ flow = null, contract = null, parity = null, liveHos
   if (parity.profile !== want) return `header_parity:profile ${parity.profile}; the ${flow} flow needs ${want}`;
   const short = Object.keys(contract.widths || {}).filter((w) => !(parity.widths || []).map(String).includes(w));
   if (short.length) return `header_parity:not compared at ${short.join(', ')}`;
-  if (liveHost && hostOf(parity.build) !== hostOf(liveHost)) return `header_parity:compared on ${hostOf(parity.build)}, not the live host ${hostOf(liveHost)}`;
+  if (liveHost && hostOf(parity.build) !== hostOf(liveHost)) {
+    const onTwin = chrome && chrome.twin && hostOf(parity.build) === chrome.twin;
+    if (!onTwin) return `header_parity:compared on ${hostOf(parity.build)}, not the live host ${hostOf(liveHost)}`;
+    if (!chrome.same) return `header_parity:compared on the preview ${chrome.twin}, not proven the live header: ${chrome.why}`;
+  }
   const open = (parity.findings || []).filter((f) => f.severity === 'error' && !f.decided);
   if (!open.length) return null;
   // the classes chrome-compare wrote at its round cap: said with the gap, which stays a gap
@@ -182,21 +223,36 @@ export const redirectedRows = (pages, redirects) => (redirects && redirects.leng
 /** `sourceUrl404` is the list of source URL forms the live host does not answer (probeSourceForms), or null when not probed. */
 /**
  * `handsOff` (a hands-off reskin run, else null): { waiting: { slug: reason }, items: [{ slug, item, reason }],
- * unreadable? } — reskinLeft. An unfinished or failed row whose slug waits for the owner is left, not a gap.
+ * fixable?: { slug: { roundsLeft, failing } }, awaitingContent?: [slug], unreadable? } — reskinLeft. An unfinished or
+ * failed row whose slug waits for the owner is left, not a gap. A fixable row (its sibling gate failing with fix
+ * rounds left) is the agent's: the pages_fixable gap, never left. An awaitingContent row (an archetypes-only
+ * delivery's content-pending row the reskin ledger never recorded) is outside the run: listed, not a gap.
  */
 export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, header = null, library = null, siteIndex = null, track = null, handsOff = null, redirects = [] }) {
   const gaps = [];
   const redirected = new Set(redirectedRows(pages, redirects));
   pages = pages.filter((p) => !redirected.has(p));
   const waiting = (handsOff && handsOff.waiting) || {};
-  const waits = (p) => Object.prototype.hasOwnProperty.call(waiting, p.slug);
+  const fixable = (handsOff && handsOff.fixable) || {};
+  const outside = new Set((handsOff && handsOff.awaitingContent) || []);
+  const has = (o, p) => Object.prototype.hasOwnProperty.call(o, p.slug);
+  const waits = (p) => has(waiting, p) && !has(fixable, p);
+  const awaits = (p) => outside.has(p.slug) && statusOf(p) === 'content-pending';
+  const elsewhere = (p) => waits(p) || has(fixable, p) || awaits(p);
   const isFailed = (p) => statusOf(p) === 'failed' || (p.delivery && p.delivery.gate && p.delivery.gate.pass === false);
   const leftRows = pages.filter((p) => (UNFINISHED.has(statusOf(p)) || isFailed(p)) && waits(p));
   // a `redirected` row whose redirect does not hold (no redirects.tsv row, target not delivered) is unfinished
-  const unfinished = pages.filter((p) => (UNFINISHED.has(statusOf(p)) || statusOf(p) === 'redirected') && !waits(p));
+  const unfinished = pages.filter((p) => (UNFINISHED.has(statusOf(p)) || statusOf(p) === 'redirected') && !elsewhere(p));
   if (unfinished.length) gaps.push(`pages_unfinished:${unfinished.length}`);
-  const failed = pages.filter((p) => isFailed(p) && !waits(p));
+  const failed = pages.filter((p) => isFailed(p) && !elsewhere(p));
   if (failed.length) gaps.push(`pages_failed:${failed.length}: ${listed(failed.map(pathOf))}`);
+  const fixRows = pages.filter((p) => has(fixable, p) && (UNFINISHED.has(statusOf(p)) || isFailed(p)));
+  const roundsLine = (p) => {
+    const f = fixable[p.slug]; const n = f.roundsLeft == null ? 'unknown' : f.roundsLeft;
+    return `${pathOf(p)} (${n} fix round${n === 1 ? '' : 's'} left${f.failing && f.failing.length ? `; failing ${f.failing.join(', ')}` : ''})`;
+  };
+  if (fixRows.length) gaps.push(`pages_fixable:${fixRows.length}: ${listed(fixRows.map(roundsLine))}`);
+  const awaitingContent = pages.filter(awaits).map(pathOf);
   if (handsOff && handsOff.unreadable) gaps.push(`reskin_ledger_unreadable: ${handsOff.unreadable} — the hands-off run cannot list what is left for the owner`);
   if (notLive && notLive.length) gaps.push(`pages_not_live:${notLive.length}: ${listed(notLive)}`);
   if (sourceUrl404 && sourceUrl404.length) gaps.push(`source_url_404:${sourceUrl404.length}: ${listed(sourceUrl404)}`);
@@ -211,24 +267,38 @@ export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive 
   const left = [...leftRows.map((p) => `${pathOf(p)} unpublished — ${waiting[p.slug]}`),
     ...(handsOff.items || []).filter((i) => !(i.item === 'held' && rowSlugs.has(i.slug))).map((i) => `${i.slug} ${i.item} — ${i.reason}`)];
   const status = gaps.length ? 'gaps' : left.length ? 'incomplete' : 'complete';
-  return { complete: status === 'complete', status, gaps, left, liveChecked: notLive !== null };
+  return { complete: status === 'complete', status, gaps, left, ...(awaitingContent.length ? { awaitingContent } : {}), liveChecked: notLive !== null };
 }
 
 /**
- * A hands-off reskin run's leftovers from stardust/reskin/ledger.json (reskin-ledger.mjs waitingReason, leftForOwner),
- * the doneGaps `handsOff` input; null for any other run. `lib` null or the ledger unreadable: unreadable, nothing waits.
+ * A hands-off reskin run's leftovers from stardust/reskin/ledger.json (reskin-ledger.mjs waitingReason, leftForOwner,
+ * MIGRATED_FIX_ROUNDS), the doneGaps `handsOff` input; null for any other run. `lib` null or the ledger unreadable:
+ * unreadable, nothing waits. fixable: a page whose sibling gate is failing (not held) with fix rounds left — the
+ * agent's, even when its archetype waits. awaitingContent: under ledger delivery scope archetypes-only, the
+ * content-pending rows the reskin ledger has no page for (rollout/SKILL.md: listed separately, not as failures).
  */
 export function reskinLeft(state, pages, ledger, lib) {
   if (!state || state.flow !== 'reskin' || state.handsOff !== true) return null;
   if (!lib || !lib.waitingReason || !lib.leftForOwner) return { waiting: {}, items: [], unreadable: 'reskin-ledger.mjs not found beside the reskin scripts' };
   if (!ledger || !ledger.pages) return { waiting: {}, items: [], unreadable: 'stardust/reskin/ledger.json missing or unreadable' };
-  const waiting = {};
+  const waiting = {}; const fixable = {};
+  const max = Number.isInteger(lib.MIGRATED_FIX_ROUNDS) ? lib.MIGRATED_FIX_ROUNDS : null;
   for (const p of pages) {
     if (!p.slug || !(UNFINISHED.has(statusOf(p)) || statusOf(p) === 'failed' || (p.delivery && p.delivery.gate && p.delivery.gate.pass === false))) continue;
+    const e = ledger.pages[p.slug];
+    if (e && e.migratedStatus === 'failing') {
+      const rounds = e.migratedRounds || [];
+      // fix rounds since the last re-gate (reskin-ledger: changed gate code restarts the budget)
+      const since = rounds.slice(Math.max(0, rounds.findLastIndex((r) => r && r.kind === 'regate')));
+      const roundsLeft = max == null ? null : max - since.filter((r) => r && r.kind === 'fix').length;
+      if (roundsLeft == null || roundsLeft > 0) { fixable[p.slug] = { roundsLeft, failing: (rounds.at(-1) && rounds.at(-1).failing) || [] }; continue; }
+    }
     const why = lib.waitingReason(ledger, state, p.slug);
     if (why) waiting[p.slug] = why;
   }
-  return { waiting, items: lib.leftForOwner(ledger) };
+  const awaitingContent = ledger.delivery && ledger.delivery.scope === 'archetypes-only'
+    ? pages.filter((p) => p.slug && statusOf(p) === 'content-pending' && !ledger.pages[p.slug]).map((p) => p.slug) : [];
+  return { waiting, items: lib.leftForOwner(ledger), fixable, awaitingContent };
 }
 
 // reskin-ledger.mjs beside the reskin scripts: the plugin tree (skills/reskin/scripts/) or the project copy
@@ -378,7 +448,10 @@ async function main() {
   const notLive = OFFLINE ? null : await probeLive(host, deliveredPaths(pages));
   const sourceUrl404 = OFFLINE ? null : await probeSourceForms(host, pages, { flow });
   const chrome = arg('chrome', 'stardust/chrome');
-  const header = headerGap({ flow, contract: readJSON(join(chrome, 'header-contract.json')), parity: readJSON(join(chrome, 'header-parity.json')), liveHost: OFFLINE ? null : host, decisions: (readJSON(join(chrome, 'header-decisions.json'), {}) || {}).decisions || [] });
+  // a hands-off reskin publishes nothing while pages are held: its header comparison on the preview twin counts
+  // when the twin serves the live /nav and /footer (compared here, online only)
+  const twin = !OFFLINE && flow === 'reskin' && state.handsOff === true ? await compareChrome(host) : null;
+  const header = headerGap({ flow, contract: readJSON(join(chrome, 'header-contract.json')), parity: readJSON(join(chrome, 'header-parity.json')), liveHost: OFFLINE ? null : host, decisions: (readJSON(join(chrome, 'header-decisions.json'), {}) || {}).decisions || [], chrome: twin });
   // the coverage `path`s da-library recorded (it reads the same rows), not the probed public URLs, with when each was delivered
   const delivered = pages.filter((p) => DELIVERED.has(statusOf(p)) && p.path).map((p) => ({ path: p.path, deployedAt: p.delivery && p.delivery.deployedAt }));
   const library = libraryGap(readJSON(libraryMarkerPath(OUT)), { da: (config.site && config.site.da) || {}, delivered });
@@ -403,6 +476,8 @@ async function main() {
     if (config.scope) console.log(`scope: ${scopeLine(config.scope)}`);
     // handled, not a gap: the old path is served by its redirect, no page is delivered there
     for (const r of redirected) console.log(`redirected: ${r}`);
+    // outside an archetypes-only delivery: the content track's, not a gap
+    if (verdict.awaitingContent) console.log(`awaiting content track: ${verdict.awaitingContent.length} page(s) outside the archetypes-only delivery — ${listed(verdict.awaitingContent)}`);
     // advisory: the wide report's flagged pages, the pages gated without a unit check — printed for the operator, not a gap
     for (const a of advisories) console.log(a);
   }
