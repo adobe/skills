@@ -271,6 +271,25 @@ check('gate proof applies to preview and live, not custom hosts or a hostname su
   }
 });
 
+check('gates: hold initial published errors until the same host and width finish', () => {
+  const live = 'https://main--site--org.aem.live';
+  for (const row of [{ pct: 1, probeErrors: ['clip'] }, { pct: null, error: 'missing capture' }]) {
+    const targets = new Map();
+    const record = (width, edsOrigin, at, data) => {
+      gates.recordGate(targets, width, { at, row: { ...data, edsOrigin } });
+      return gates.gateHolds(targets);
+    };
+    const pass = { pass: true, pct: 0 };
+    const first = record(360, live, 2, row);
+    assert.ok(first.stale);
+    assert.equal(first.failure, undefined);
+    assert.ok(record(360, live, 1, pass).stale);
+    assert.ok(record(360, live.replace('.live', '.page'), 3, pass).stale);
+    assert.ok(record(1440, live, 4, pass).stale);
+    assert.equal(record(360, live, 5, pass).stale, undefined);
+  }
+});
+
 check('gates: another table with the same capture cannot clear a stale result', () => {
   const targets = new Map();
   const row = { pass: true, pct: 1, measurementId: 'one', edsOrigin: 'https://example.test' };

@@ -42,9 +42,9 @@ export function recordGate(targets, width, hit) {
   if (row.staleEds) targets.set(key, { measured: last?.measured, stale: hit });
   else if (gateRowVerdict(row) === false || (row.pct != null && !row.probeErrors?.length)) {
     targets.set(key, { measured: hit });
-  } else if (row.edsOrigin && !last?.stale && gateRowVerdict(last?.measured?.row) === true) {
+  } else if (row.edsOrigin && !last?.stale && gateRowVerdict(last?.measured?.row) !== false) {
     const stale = { ...hit, row: { ...row, pass: null, pct: null, staleEds: true } };
-    targets.set(key, { measured: last.measured, stale });
+    targets.set(key, { measured: last?.measured, stale });
   } else return null;
   return true;
 }

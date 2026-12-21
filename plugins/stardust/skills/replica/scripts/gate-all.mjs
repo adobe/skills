@@ -1377,9 +1377,8 @@ function keepOtherChecks(out, rows) {
   const keep = previous.rows.filter((row) => {
     if (!row.edsOrigin) return false;
     const failed = gateRowVerdict(row) === false;
-    if (isErrorRow(row) && !failed && !row.staleEds) return false;
     const now = next.get(row.slug);
-    if (!now) return row.staleEds || failed;
+    if (!now) return isErrorRow(row) || row.staleEds || failed;
     return now.edsOrigin !== row.edsOrigin || (isErrorRow(now) && (failed || !now.staleEds));
   });
   if (keep.length) writeRun(out, 'prior', { _provenance: previous._provenance, rows: keep });

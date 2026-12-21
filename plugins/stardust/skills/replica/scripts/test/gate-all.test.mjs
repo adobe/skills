@@ -1178,6 +1178,53 @@ check('a new runtime stylesheet requires a new shot, even without a block in the
   } finally { done(); }
 });
 
+check('an initial probe error holds the live target open without a failed verdict or round', () => {
+  const project = deliveryProject({ probes: true });
+  const { live, preview, gate, rows, ingest, delivery, verify, close, unit, out } = project;
+  try {
+    assert.equal(gate(live, [], { STUB_CONTENT_RC: '1' }).status, 2);
+    assert.equal(rows().a.pct, 1);
+    assert.equal(rows().a.probeErrors[0].probe, 'content');
+    assert.equal(existsSync(join(dirname(out), 'a-1440/rounds.json')), false);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/, 'before coverage reads the table');
+    assert.equal(gate(preview).status, 0);
+    assert.equal(unit().status, 2, 'a preview sweep cannot replace an incomplete live check');
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    const runs = join(out, 'runs');
+    ingest(join(runs, readdirSync(runs)[0]));
+    ingest();
+    assert.equal(delivery().gate.pass, null);
+    assert.equal(delivery().status, 'deployed');
+    assert.equal(verify().status, 1);
+    assert.equal(project.rollout('update-coverage', 'a', '--status', 'verified').status, 1);
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('a first mobile probe timeout cannot inherit a desktop pass', () => {
+  const project = deliveryProject({ probes: true, units: true });
+  const { live, out, gate, ingest, delivery, verify, close } = project;
+  try {
+    assert.equal(gate(live).status, 0);
+    ingest();
+    const args = ['--width', '360'];
+    const table = join(dirname(out), 'all-360/summary.json');
+    assert.equal(gate(live, args, { STUB_UNITS_RC: 'kill' }).status, 2);
+    ingest(table);
+    assert.equal(delivery().gate.pass, null);
+    assert.ok(delivery().gate.staleEds['360px on ' + live]);
+    assert.equal(verify().status, 1);
+    assert.match(close().stdout, /stale_eds:.*360.*a/);
+    assert.equal(gate(live, [...args, '--skip-existing']).status, 0);
+    ingest(table);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {
