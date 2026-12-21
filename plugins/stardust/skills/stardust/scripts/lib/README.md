@@ -19,6 +19,7 @@ pipeline's bytes, so a change here is visible before it ships.
 | `foundation.mjs` | the foundation the tokens lack, from how the site renders; used by `design-tokens.mjs from-css`, `design-seed.mjs current` |
 | `design-files.mjs` | the optional Stitch linter (`loadLinter`: `@google/design.md` 0.4.0 when the project has it, else the lint is skipped with a note), `loadYaml` (with a built-in front-matter reader as the last fallback), `splitFrontMatter`, `toYaml`; used by `design-validate.mjs` and `design-tokens.mjs` |
 | `same-page.mjs` | when two URLs are one page (`reference-url.mjs`, gotoLive `expectUrl`); when a URL is a site's page (`sitePage`, `pathIsUrl`: crawl, spec-inventory) |
+| `eds-fetch.mjs` | the paced fetch for the delivery hosts (`edsFetcher`, `RATE_LIMITED`, `EDS_RPS`); used by rollout's `done-check` and `verify`, and deploy's `deploy-batch` |
 | `da-token.mjs` | where a DA/admin script finds its IMS token (`daTokenSource` — the order is stated in its header), `readDaToken`, `jwtExpiry`; used by deploy's `da-media-upload`/`deploy-batch`, rollout's `da-library`, dynamics' `sync-sheets` |
 
 Centralise first, converge later: a variant keeps its consumer's current output until a deliberate commit removes its
