@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { donorModulesEds } from '../figma/eds-map.mjs';
+import { unclaimedControls } from '../stream-render.mjs';
 import { blockName, captureSmells, checkMapping, chromeTextMissing, contrast, deployMap, findRepeat, localSubpath, MAPPING_SCHEMA, mappingWarnings, modelHasButton, registerRendered, render, rendersButton, slotParts, tileSpans, tokenVars } from '../stream-render.mjs';
 import { advance } from '../../../stardust/scripts/state.mjs';
 import { normText } from '../parity/hints.mjs';
@@ -1213,6 +1214,18 @@ check('source rows: an li card the source places by its heading, not its whole t
   assert.match(row, /<div class="src-col card link-block">(?:(?!src-col)[^])*?<button type="button" class="link-block-hit dialog-open" data-dialog="dlg"/, html);
   for (const n of ['b', 'c', 'd']) assert.match(row, new RegExp(`<a class="src-col card link-block" href="https://x.test/${n}">`), html);
 });
+check('source rows: no node moves across a capture tile boundary (a jump-link grid beside a stats tile keeps each tile\'s own order)', () => {
+  const k = (t) => normText(t);
+  const li = (text) => ({ kind: 'listItem', text, children: [{ kind: 'cta', text, href: `#${text}` }] });
+  const ordered = [{ kind: 'heading', level: 'h3', text: 'Jump to' }, li('A'), li('B'), li('C'), li('D'), { kind: 'heading', level: 'h2', text: 'Latest' }, { kind: 'paragraph', text: 'Copy' }];
+  const at = (text, col, y) => ({ k: k(text), col, y, b: y + 30, r: 0 });
+  const place = [at('Jump to', 0, 0), at('A', 0, 40), at('B', 1, 40), at('C', 0, 80), at('D', 1, 80), at('Latest', 2, 0), at('Copy', 2, 40)];
+  const text = (tiles) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered, ...(tiles ? { tiles } : {}) }] }, tokens,
+    mapping: { pages: { t: { slots: { s01: { module: 'M4', ...(tiles ? { layout: 'tiles' } : {}) } } } } }, hints: { s01: { rows: { place } } }, now: 'x' }).html
+    .split('data-slot="s01"')[1].replace(/^[^>]*>/, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.match(text([{ range: [0, 5], row: 0, width: 0.3 }, { range: [5, 7], row: 0, width: 0.6 }]), /^Jump to A B C D Latest Copy/);
+  assert.doesNotMatch(text(null), /^Jump to A B C D Latest Copy/, 'without capture tiles the row is read in column order');
+});
 check('source columns: two headed halves side by side, each over its own columns, render as one row in the source\'s column order', () => {
   const k = (t) => normText(t);
   const h3 = (text) => ({ kind: 'heading', level: 'h3', text });
@@ -1984,10 +1997,46 @@ await (async () => {
     assert.match(html, /class="band layout-stack /);
     assert.doesNotMatch(html, /class="tile"/);
   });
+  check('hints: mapped tiles the capture has none for are laid out from the source columns; without them the slot stacks with a warning', () => {
+    const tiles = { pages: { login: { slots: { s01: { layout: 'tiles' } } } } };
+    const { html, warnings } = render({ ...base, model: threeUp, mapping: tiles, hints: cols3 });
+    assert.match(html, /class="band layout-tiles /);
+    assert.equal((html.match(/class="tile" style="--tile-span: 4"/g) || []).length, 3, html);
+    assert.deepEqual(warnings.filter((w) => /tiles/.test(w)), []);
+    const bare = render({ ...base, model: threeUp, mapping: tiles });
+    assert.doesNotMatch(bare.html, /class="tile"/);
+    assert.match(bare.warnings.join('\n'), /layout "tiles" but the capture records no tiles — rendered as a stack/);
+  });
+  check('phones: a tile grid collapses to one track and cards to minmax(0, 1fr), so 11 gutters never set a page wider than a phone', () => {
+    const html = render({ ...base, model: threeUp, mapping: mapNone, hints: cols3 }).html;
+    const phone = html.slice(html.indexOf('@media (max-width: 900px)'));
+    assert.match(phone, /\.site-main \.tiles \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+    assert.match(phone, /\.site-main \.cards \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+    assert.match(phone, /\.site-main \.layout-split \.panel \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+    assert.match(phone, /\.site-main :is\(p, li, td\) \{ overflow-wrap: anywhere; \}/);
+    const keep = render({ ...base, model: threeUp, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: { 1440: 3, 360: 2 } } } }).html;
+    assert.match(keep.slice(keep.indexOf('@media (max-width: 900px)')), /\.site-main \.tiles:not\(\.tiles-keep\) \{ grid-template-columns: minmax\(0, 1fr\); \}[\s\S]*\.site-main \.tiles-keep \{ column-gap: min\(40px, calc\(100% \/ 22\)\); \}/);
+  });
   check('hints: 2 columns at 360 keep 2 columns on a phone', () => {
     const html = render({ ...base, model: threeUp, mapping: mapNone, hints: { s01: { ...cols3.s01, cols: { 1440: 3, 360: 2 } } } }).html;
     assert.match(html, /<div class="tiles tiles-keep" style="--tile-span-sm: 6">/);
     assert.match(html, /\.site-main \.tiles-keep > \* \{ grid-column: span var\(--tile-span-sm\); \}/);
+  });
+  check('phones: capture tiles keep the columns the source keeps at 360 and stack where the source stacks', () => {
+    const fourUp = { ...model, sections: [{ slot: 's01', ordered: [1, 2, 3, 4].flatMap((k) => [{ kind: 'heading', level: 'h3', text: `Phase ${k}` }, { kind: 'paragraph', text: `Copy ${k}` }]), tiles: [0, 2, 4, 6].map((a) => ({ range: [a, a + 2], row: 0, width: 280 })) }] };
+    const tiled = { pages: { login: { slots: { s01: { layout: 'tiles' } } } } };
+    const at = (c360) => render({ ...base, model: fourUp, mapping: tiled, hints: { s01: { ...cols3.s01, cols: { 1440: 4, 360: c360 }, spans: null } } }).html;
+    assert.match(at(4), /<div class="tiles tiles-keep" style="--tile-span-sm: 3">/);
+    assert.doesNotMatch(at(1), /tiles-keep/);
+    assert.doesNotMatch(render({ ...base, model: fourUp, mapping: tiled }).html, /tiles-keep/, 'no source measurement: phones stack');
+    // The source turns the tiles into tabs on a phone (hints tabsSm): columns at desktop, tabs below 900px.
+    const tabbed = render({ ...base, model: fourUp, mapping: tiled, hints: { s01: { ...cols3.s01, cols: { 1440: 4, 360: 1 }, spans: null, tabsSm: ['Phase 1', 'Phase 2', 'Phase 3', 'Phase 4'] } } }).html;
+    assert.match(tabbed, /<div class="tabs tabs-desktop-open tabs-row" style="--tab-columns: 4"><div class="tab-list" role="tablist"><button type="button" role="tab" id="s01-tab-1"[^>]*>Phase 1<\/button>/);
+    assert.equal((tabbed.match(/class="tab-panel"/g) || []).length, 4);
+    assert.match(tabbed, /\.site-main \.tabs-row \.tab-list \{ display: grid; grid-auto-flow: column; grid-auto-columns: minmax\(0, 1fr\); \}/, 'the source\'s one tab row stays one row on a phone');
+    assert.match(tabbed, /closest\('\.site-main \.tab-list \[role="tab"\]'\)/, 'the tab script ships');
+    const wrong = render({ ...base, model: fourUp, mapping: tiled, hints: { s01: { ...cols3.s01, cols: { 1440: 4, 360: 1 }, spans: null, tabsSm: ['Phase 1', 'Phase 2'] } } }).html;
+    assert.doesNotMatch(wrong, /class="tabs/, 'labels that do not cover every tile: tiles');
   });
   check('hints: the source band tone applies when neither the mapping nor the capture sets one; the mapping wins', () => {
     const dark = { s01: { ...cols3.s01, cols: {}, tone: 'dark' } };
@@ -2176,7 +2225,9 @@ await (async () => {
     assert.match(strip, /<section class="band [^"]*backdrop-top[^"]*" style="[^"]*--backdrop-ratio: 360 \/ 77[^>]*>\s*<img[^>]* class="band-img" src="[^"]*hero\.jpg"/, 'an overlay band\'s own image sits above the text on phones');
     assert.doesNotMatch(render({ ...base, model: hero, mapping: overlay, hints: { s01: { ...cols3.s01, cols: {} } } }).html, /backdrop-top/);
     assert.match(strip, /@media \(max-width: 900px\)[\s\S]*\.site-main \.band\.backdrop-top\[class\*="place-y-"\] > \.container \{ min-height: 0; \}/, 'a placed hero drops its desktop height on phones');
-    assert.match(strip, /\.site-main section\.band\.layout-overlay\.backdrop-top \.panel \{ color: inherit; \}/, 'text below the phone strip outranks the overlay panel colour');
+    // The overlay's text colour (the kit's, measured over the image) stays; below the phone strip it sits on the kit's
+    // dark band ground, never on the light band (white on #ebefee in the AstraZeneca run).
+    assert.match(strip, /@media \(max-width: 900px\)[\s\S]*\.site-main section\.band\.layout-overlay\.backdrop-top \.panel \{ color: #fff; background: #111; padding: 24px 20px; \}/, 'text below the phone strip keeps the overlay colour on a dark ground');
     assert.match(strip, /@media \(max-width: 900px\)[\s\S]*\.site-main \.band\.backdrop-top > \.container \{ padding-left: 20px; padding-right: 20px; \}/, 'text below the phone strip keeps the gutter a full-bleed module zeroes');
   });
   check('hints: a background-media band keeps the source height at each width', () => {
@@ -2252,6 +2303,15 @@ await (async () => {
   });
 }
 
+check('render: carousel slides that carry their image and text keep the image in their own slide, in a media-band or split slot too', () => {
+  const slide = (k) => [{ kind: 'image', src: `https://x.test/p${k}.jpg`, alt: `P${k}`, rw: 600, rh: 400 }, { kind: 'heading', level: 'h3', text: `Slide ${k}` }, { kind: 'paragraph', text: `Copy ${k}` }];
+  const sec = { slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Stories' }, ...[1, 2, 3].flatMap(slide)], behaviour: { carousel: { slides: [[1, 4], [4, 7], [7, 10]] } } };
+  for (const layout of ['media-band', 'split', 'stack']) {
+    const { html } = render({ slug: 'c', model: { metadata: { title: 'C', lang: 'en' }, sections: [sec] }, tokens, mapping: { pages: { c: { slots: { s01: { module: 'M2', layout, behaviour: 'carousel' } } } } }, now: 'x' });
+    const per = html.split('aria-roledescription="slide"').slice(1).map((x) => (x.match(/<img[^>]*p(\d)\.jpg/g) || []).map((t) => t.match(/p(\d)\.jpg/)[1]));
+    assert.deepEqual(per, [['1'], ['2'], ['3']], layout);
+  }
+});
 check('render: a kept carousel renders its slides in a scrolling track with prev, next and a dot per slide; one slide renders plainly', () => {
   const slide = (k) => [{ kind: 'heading', level: 'h3', text: `Slide ${k}` }, { kind: 'paragraph', text: `Copy ${k}` }];
   const ordered = [{ kind: 'heading', level: 'h2', text: 'Stories' }, ...[1, 2, 3].flatMap(slide), { kind: 'paragraph', text: 'After' }];
@@ -2316,6 +2376,57 @@ check('render: a kept dialog turns its trigger into a button that opens a <dialo
   assert.deepEqual(at({ behaviour: 'dialog' }), []);
   assert.deepEqual(at({ dropped: { dialog: 'x' } }), ['pages.d.slots.s01.dropped.dialog: a dialog renders over any module and layout — keep it (behaviour: "dialog")']);
 });
+check('render: a captured dialog is kept without the mapping naming it, and --check does not ask for it', () => {
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Pipeline' }, { kind: 'cta', text: 'AZD0240', href: '#', control: true }];
+  const parts = [{ kind: 'heading', level: 'h3', text: 'AZD0240' }, { kind: 'paragraph', text: 'Mechanism: KRAS inhibitor.' }];
+  const sec = { slot: 's01', ordered, behaviour: { dialog: { items: [{ trigger: 1, id: 'AZD0240', title: 'AZD0240', parts }] } } };
+  const model = { metadata: { title: 'P', lang: 'en' }, sections: [sec] };
+  const map = { pages: { p: { slots: { s01: { module: 'M2' } } } } };
+  const { html } = render({ slug: 'p', model, tokens, mapping: map, now: 'x' });
+  assert.match(html, /<button type="button" class="[^"]*dialog-open" data-dialog="AZD0240" aria-haspopup="dialog">AZD0240<\/button>/);
+  assert.match(html, /<dialog id="AZD0240"[\s\S]*Mechanism: KRAS inhibitor\.[\s\S]*<\/dialog>/);
+  assert.match(html, /data-behaviour="[^"]*dialog/);
+  assert.ok(!html.includes('href="#"'));
+  assert.deepEqual(checkMapping(map, { models: { p: model } }).filter((x) => /dialog/.test(x)), []);
+});
+check('render: cells of one source table inside a list item (a dialog\'s filing table) render as that table, in the item', () => {
+  const cell = (text, row, col, header = false) => ({ kind: 'text', text, parentTag: header ? 'th' : 'td', cell: { table: 0, row, col, ...(header ? { header: true } : {}) } });
+  const li = { kind: 'listItem', text: 'Filing: Country Date EU 2026', children: [{ kind: 'text', text: 'Filing:', marks: ['strong'] }, cell('Country', 0, 0, true), cell('Date', 0, 1, true), cell('EU', 1, 0), cell('2026', 1, 1)] };
+  const { html } = render({ slug: 't', model: { metadata: { title: 'T', lang: 'en' }, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h2', text: 'Drug' }, li] }] }, tokens, mapping: { pages: { t: { slots: { s01: { module: 'M2' } } } } }, now: 'x' });
+  assert.match(html, /<li>[^]*?Filing:[^]*?<table class="table"><tr><th[^>]*>[^]*?Country[^]*?<\/th><th[^>]*>[^]*?Date[^]*?<\/th><\/tr><tr><td>[^]*?EU[^]*?<\/td><td>[^]*?2026[^]*?<\/td><\/tr><\/table><\/li>/);
+});
+check('render: a control (href="#" / role=button) no kept dialog opens renders as its text, never a link to "#"', () => {
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Filters' }, { kind: 'cta', text: 'Show all', href: '#', control: true },
+    { kind: 'paragraph', text: 'Pick a phase or Reset', children: [{ kind: 'text', text: 'Pick a phase or' }, { kind: 'cta', text: 'Reset', href: '#', control: true, sep: ' ' }] },
+    { kind: 'cta', text: 'Read more', href: 'https://x.test/more' }];
+  const { html } = render({ slug: 'f', model: { metadata: { title: 'F', lang: 'en' }, sections: [{ slot: 's01', ordered }] }, tokens, mapping: { pages: { f: { slots: { s01: { module: 'M2' } } } } }, now: 'x' });
+  assert.ok(!/href="#"/.test(html), html);
+  assert.match(html, /Show all/); assert.match(html, /Pick a phase or Reset/);
+  assert.match(html, /<a [^>]*href="https:\/\/x\.test\/more"/, 'a real link stays a link');
+  const same = [{ kind: 'text', text: 'a' }];
+  assert.equal(unclaimedControls(same), same, 'nothing to change: the same array');
+  const claimed = { kind: 'cta', text: 'Open', href: '#', control: true };
+  assert.equal(unclaimedControls([claimed], new Map([[claimed, 'd1']]))[0], claimed, 'a dialog\'s trigger keeps its identity');
+});
+check('render: the capture\'s sectionNav is a row of the header (current link aria-current), and --deploy-map names its nav document', () => {
+  const sectionNav = { links: [{ text: 'Oncology', href: '/our-therapy-areas/oncology.html', absHref: 'https://az.test/our-therapy-areas/oncology.html' },
+    { text: 'Lung cancer', href: '/our-therapy-areas/oncology/lung-cancer.html', absHref: 'https://az.test/our-therapy-areas/oncology/lung-cancer.html', current: true },
+    { text: 'Breast cancer', href: '/our-therapy-areas/oncology/breast-cancer.html', absHref: 'https://az.test/our-therapy-areas/oncology/breast-cancer.html' }] };
+  const model = { metadata: { title: 'L', lang: 'en' }, sectionNav, sections: [{ slot: 's01', ordered: [{ kind: 'heading', level: 'h1', text: 'Lung cancer' }] }] };
+  const mapping = { pages: { l: { slots: { s01: { module: 'M2' } } } } };
+  const { html } = render({ slug: 'l', model, tokens, mapping, now: 'x' });
+  const header = html.match(/<header class="site-header"[\s\S]*?<\/header>/)[0];
+  assert.match(header, /<div class="section-nav" role="navigation" aria-label="Section"><a href="https:\/\/az\.test\/our-therapy-areas\/oncology\.html">Oncology<\/a><a href="[^"]*lung-cancer\.html" aria-current="page">Lung cancer<\/a><a href="[^"]*breast-cancer\.html">Breast cancer<\/a><\/div>/);
+  assert.ok(!/<main[\s\S]*section-nav/.test(html), 'not in main');
+  assert.match(html, /\.site-header \.section-nav \{/);
+  const dm = deployMap(mapping, 'l', model);
+  assert.equal(dm.sectionNav.path, '/our-therapy-areas/oncology/nav');
+  assert.deepEqual(dm.sectionNav.metadata, { nav: '/our-therapy-areas/oncology/nav' });
+  assert.equal(dm.sectionNav.links.length, 3);
+  const none = render({ slug: 'l', model: { ...model, sectionNav: undefined }, tokens, mapping, now: 'x' }).html;
+  assert.ok(!none.includes('section-nav'));
+  assert.equal(deployMap(mapping, 'l', { ...model, sectionNav: undefined }).sectionNav, undefined);
+});
 check('render: a kept dialog whose captured trigger is not a link opens from the link that points at it', () => {
   const ordered = [{ kind: 'image', src: 'https://x.test/a.jpg', alt: '' }, { kind: 'heading', level: 'h2', text: 'Did you know?' }, { kind: 'cta', text: 'Learn more', href: '#m1' }];
   const sec = { slot: 's01', ordered, behaviour: { dialog: { items: [{ trigger: 0, id: 'm1', title: 'Facts', parts: [{ kind: 'paragraph', text: 'Four facts.' }] }] } } };
@@ -2323,6 +2434,64 @@ check('render: a kept dialog whose captured trigger is not a link opens from the
   assert.deepEqual(warnings, []);
   assert.match(html, /<button type="button" class="link dialog-open" data-dialog="m1" aria-haspopup="dialog">Learn more<\/button>/);
   assert.match(html, /<dialog id="m1"/);
+});
+
+check('render: an image the source draws well short of its content width keeps that width; one near full width, or with no measure, fills', () => {
+  const at = (rw, measure) => render({ ...base, model: { ...model, sections: [{ slot: 's01', ...(measure ? { measure } : {}), ordered: [{ kind: 'heading', level: 'h2', text: 'Heart' }, { kind: 'image', currentSrc: 'https://cdn.example.test/h.jpg', alt: 'Heart', rw }] }] }, mapping: { pages: { login: { slots: { s01: { layout: 'stack', width: 'wide' } } } } } }).html;
+  assert.match(at(607, 1240), /<img style="width: min\(100%, 607px\); height: auto; max-height: none" src="https:\/\/cdn\.example\.test\/h\.jpg"/, 'a 607px image in a 1240px column is not stretched to 1180');
+  assert.doesNotMatch(at(1100, 1240), /<img style="width: min\(100%/);
+  assert.doesNotMatch(at(607), /<img style="width: min\(100%/);
+  assert.match(at(400), /<img style="width: min\(100%, 400px\)/, 'a small image keeps its width as before');
+});
+check('render: a carousel whose captured slides are bare images takes the run of text groups after them, one per slide; the rest stays after it', () => {
+  const people = ['Ingrid', 'Jule', 'Jeanette'];
+  const ordered = [...people.map((p) => ({ kind: 'image', currentSrc: `https://x.test/${p}.jpg`, alt: '' })),
+    ...people.flatMap((p) => [{ kind: 'heading', level: 'h3', text: p }, { kind: 'paragraph', text: `${p} country` }, { kind: 'paragraph', text: `${p} story` }]),
+    ...people.map((p) => ({ kind: 'listItem', text: `${p} dot` }))];
+  const at = (slides) => render({ ...base, model: { ...model, sections: [{ slot: 's01', ordered, behaviour: { carousel: { slides } } }] }, mapping: { pages: { login: { slots: { s01: { layout: 'stack', behaviour: 'carousel' } } } } } }).html;
+  const html = at([[0, 1], [1, 2], [2, 3]]);
+  const slides = html.split('aria-roledescription="slide"').slice(1);
+  assert.equal(slides.length, 3);
+  people.forEach((p, k) => assert.match(slides[k], new RegExp(`${p}\\.jpg[\\s\\S]*>${p}</h3>[\\s\\S]*${p} story`), p));
+  assert.match(html, /class="carousel-next"[\s\S]*Ingrid dot/, 'the pager labels stay after the carousel');
+  // Under media-band, a paired slide keeps its own image: none is lifted out as the band's backdrop.
+  const onBand = render({ ...base, model: { ...model, sections: [{ slot: 's01', ordered, behaviour: { carousel: { slides: [[0, 1], [1, 2], [2, 3]] } } }] }, mapping: { pages: { login: { slots: { s01: { layout: 'media-band', behaviour: 'carousel' } } } } } }).html;
+  assert.doesNotMatch(onBand, /class="band-img"/);
+  assert.match(onBand.split('aria-roledescription="slide"')[1], /Ingrid\.jpg[\s\S]*>Ingrid<\/h3>/);
+  // Slides holding text of their own keep their own range.
+  const own = render({ ...base, model: { ...model, sections: [{ slot: 's01', ordered: ordered.slice(3, 12), behaviour: { carousel: { slides: [[0, 3], [3, 6], [6, 9]] } } }] }, mapping: { pages: { login: { slots: { s01: { layout: 'stack', behaviour: 'carousel' } } } } } }).html;
+  assert.equal(own.split('aria-roledescription="slide"').length - 1, 3);
+});
+check('render: a link right after a card run that the source sets in the last card\'s column is that card\'s; one set under the grid stays the slot\'s', () => {
+  const k = (t) => normText(t);
+  const card = (n) => [{ kind: 'image', currentSrc: `https://x.test/${n}.jpg`, alt: n, rw: 396 }, { kind: 'heading', level: 'h3', text: `Our ${n}` }, { kind: 'paragraph', text: `About ${n}` }, { kind: 'cta', text: `Learn more about ${n}`, absHref: `https://x.test/${n}`, classes: 'button' }];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'How we do business' }, ...['values', 'people', 'governance'].flatMap(card), { kind: 'cta', text: 'Learn more about ethics', absHref: 'https://x.test/ethics', classes: 'button' }];
+  const place = (ethicsCol) => [{ k: k('How we do business'), col: -1, h: true }, ...['values', 'people', 'governance'].flatMap((n, j) => [{ k: assetKey(`https://x.test/${n}.jpg`), col: j }, { k: k(`Our ${n}`), col: j, h: true }, { k: k(`About ${n}`), col: j }, { k: k(`Learn more about ${n}`), col: j, c: true }]), { k: k('Learn more about ethics'), col: ethicsCol, c: true }];
+  const at = (ethicsCol) => render({ ...base, model: { ...model, sections: [{ slot: 's01', ordered }] }, mapping: { pages: { login: { slots: { s01: { layout: 'cards', columns: 3, width: 'wide' } } } } }, hints: { s01: { cols: { 1440: 3 }, spans: [4, 4, 4], place: place(ethicsCol), ctaFloor: true } } }).html;
+  const own = at(2);
+  assert.match(own, /About governance<\/p>\s*<div class="actions[^"]*">[\s\S]*?Learn more about governance[\s\S]*?Learn more about ethics[\s\S]*?<\/div><\/div><\/div>/, 'the second link joins the last card');
+  assert.doesNotMatch(own, /<\/div><\/div>\s*<div class="actions"><a class="btn" href="https:\/\/x\.test\/ethics"/);
+  const slotLink = at(-1);
+  assert.match(slotLink, /<\/div><\/div>\s*<div class="actions"><a class="btn" href="https:\/\/x\.test\/ethics"/, 'a link set under the grid stays after it');
+});
+check('render: overlay cards whose source image spans the band show the slice under their own column (object-position); a card-sized image keeps the centre', () => {
+  const col = (alt, rw) => [{ kind: 'heading', level: 'h3', text: `Title ${alt}` }, { kind: 'paragraph', text: `Copy ${alt}` }, { kind: 'image', currentSrc: `https://cdn.example.test/${alt}.jpg`, alt, rw, backdrop: 'bare' }];
+  const at = (rw) => render({ ...base, model: { ...model, sections: [{ slot: 's01', measure: 1224, ordered: [{ kind: 'heading', level: 'h2', text: 'Three platforms' }, ...['pills', 'xray', 'muscle'].flatMap((a) => col(a, rw))] }] }, mapping: { pages: { login: { slots: { s01: { layout: 'cards overlay', columns: 3, width: 'wide' } } } } } }).html;
+  const wide = at(1280);
+  // r = 1224 / 3 / 1280: the cell-therapies hero, whose content gate asks for 3% / 50% / 97%.
+  for (const [alt, p] of [['pills', 1], ['xray', 50], ['muscle', 99]]) assert.match(wide, new RegExp(`class="card-img" style="object-position: ${p}% 50%" src="https://cdn\\.example\\.test/${alt}\\.jpg"`), `${alt}\n${(wide.match(/<img[^>]*card-img[^>]*>/g) || []).join('\n')}`);
+  assert.doesNotMatch(at(400), /object-position: \d+% 50%" src/);
+});
+check('render: a split panel holding only its text (its image inside tabs) is one column, not the text squeezed into half', () => {
+  const html = render({ ...base, mapping: { pages: { login: { slots: { s01: { layout: 'split', width: 'wide' } } } } } }).html;
+  assert.match(html, /\.site-main \.layout-split \.panel:has\(> \.flow:only-child\) \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+});
+check('mappingWarnings: a source row (capture row) a mapped stack piles up names tiles or cards with its columns', () => {
+  const models = { t: { sections: [{ slot: 's01', row: 4, ordered: [1, 2, 3, 4].flatMap((k) => [{ kind: 'heading', level: 'h3', text: `$${k}` }, { kind: 'text', text: 'x' }]) }] } };
+  const w = mappingWarnings({ pages: { t: { slots: { s01: { layout: 'stack' } } } } }, { models });
+  assert.deepEqual(w, ['pages.t.slots.s01: the source sets 4 items in a row (capture row), but layout "stack" stacks them — map tiles (laid out from the source measurements, --spec-dir) or cards with columns: 4']);
+  assert.deepEqual(mappingWarnings({ pages: { t: { slots: { s01: { layout: 'tiles' } } } } }, { models }), []);
+  assert.deepEqual(mappingWarnings({ pages: { t: { slots: { s01: { layout: 'stack' } } } } }, { models: { t: { sections: [{ ...models.t.sections[0], row: 1 }] } } }), []);
 });
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

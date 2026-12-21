@@ -29,6 +29,26 @@ export function matchSlots(model, spec) {
   return out;
 }
 
+/**
+ * slot id → spec section index for the slots matchSlots leaves out because they start inside a band an earlier slot
+ * matched (the source wraps several slots in one band): the one main band holding the slot's first text node, by its
+ * text. Only text-level hints (size, display) come from it — the band's backdrop, height, columns and placement are
+ * the other slot's. A first text found in no band or in several gives nothing.
+ */
+export function textBands(model, spec, matched = matchSlots(model, spec)) {
+  const out = new Map();
+  const nodes = (spec?.nodes || []).filter(inMain);
+  for (const s of model?.sections || []) {
+    if (matched.has(s.slot)) continue;
+    const first = (s.ordered || []).find((n) => normText(textOf(n)));
+    const k = first && normText(textOf(first));
+    if (!k) continue;
+    const held = new Set(nodes.filter((n) => (n.kind === 'text' || n.kind === 'control') && normText(n.text) === k).map((n) => n.section));
+    if (held.size === 1) out.set(s.slot, [...held][0]);
+  }
+  return out;
+}
+
 /** The widest row of column intervals (same row and gap rule as columns()), as merged [start, end] intervals. */
 function columnRow(nodes, width) {
   const minW = RULES.colMinW[width] ?? (width >= 900 ? RULES.colMinW[1440] : RULES.colMinW[360]);
@@ -168,7 +188,7 @@ function besideOf(ns) {
 
 /** { [slot]: Hint } — see the reskin layout-parity spec § Section 1. specs = { 1440: spec|null, 360: spec|null }. */
 export function slotHints(model, specs) {
-  const hints = {}; const textSize = new Map(); const marked = new Map(); const smallText = new Map(); const headLevels = new Map(); const besideSm = new Map(); const shown = new Map(); const counts = new Map();
+  const hints = {}; const textSize = new Map(); const marked = new Map(); const smallText = new Map(); const headLevels = new Map(); const besideSm = new Map(); const shown = new Map(); const counts = new Map(); const controls = new Map();
   const get = (slot) => (hints[slot] ||= { cols: {}, spans: null, gap: null, place: null, tone: null, bgMedia: false, minH: null, display: [], media: [], size: null, ctaRow: false, ctaFloor: false, rows: null, bgSrc: null, bgTop: null, measure: null, inset: null, beside: null, imgRow: null, reveal: null, wide: null, stripSm: null });
   for (const [wKey, spec] of Object.entries(specs || {})) {
     if (!spec) continue;
@@ -179,14 +199,46 @@ export function slotHints(model, specs) {
     const texts = nodes.filter((n) => n.kind === 'text' && n.w > 0);
     const pageL = texts.length ? Math.min(...texts.map((n) => n.x)) : 0;
     const pageW = texts.length ? Math.max(...texts.map((n) => n.x + n.w)) - pageL : 0;
-    for (const [slot, i] of matchSlots(model, spec)) {
+    // The slot's own text marks (capture: small, emphasis large).
+    const slotText = (h, slot) => {
+      const ordered = model?.sections?.find((x) => x.slot === slot)?.ordered || [];
+      if (!smallText.has(h)) smallText.set(h, new Set(ordered.filter((n) => n.small && n.kind === 'paragraph').map((n) => normText(n.text ?? '')).filter(Boolean)));
+      if (!marked.has(h)) marked.set(h, new Set(ordered.filter((n) => n.emphasis === 'large').map((n) => normText(n.text ?? '')).filter(Boolean)));
+    };
+    // Text-level hints, keyed by text: display text (judged at 1440) and each heading's and text's size over body text.
+    const textLevel = (h, ns) => {
+      if (width >= 900) {
+        for (const n of ns) {
+          const f = px(n.fontSize);
+          if (n.kind === 'text' && body && f && f >= RULES.emphasisLive * body) { const k = normText(n.text); if (k && !h.display.includes(k)) h.display.push(k); }
+        }
+      }
+      // Each source heading's (and display text's) size over body text, so the render keeps its scale on the kit's body size.
+      for (const n of ns) {
+        const f = px(n.fontSize); const k = normText(n.text);
+        // A link the capture renders as text (a story title) is a control in the source; it sizes like text.
+        if (!(body && f && k && (n.kind === 'text' || n.kind === 'control'))) continue;
+        const r = Math.round((f / body) * 100) / 100;
+        if (n.kind === 'text' && /^h[1-6]$/.test(n.tag)) {
+          const sz = ((h.size ||= {})[width] ||= {});
+          // Headings that share text at different sizes each keep theirs under their level (<h2>text).
+          const lv = ((headLevels.get(h) || headLevels.set(h, {}).get(h))[`${width} ${k}`] ||= {});
+          lv[n.tag] = r;
+          if (Object.keys(lv).length > 1 && new Set(Object.values(lv)).size > 1) for (const [tag, v] of Object.entries(lv)) sz[`<${tag}>${k}`] = v;
+          sz[k] = r;
+        }
+        else ((textSize.get(h) || textSize.set(h, {}).get(h))[width] ||= {})[k] = r;
+      }
+    };
+    const matched = matchSlots(model, spec);
+    for (const [slot, i] of matched) {
       const h = get(slot); const b = bands.get(i); const ns = nodes.filter((n) => n.section === i);
       (shown.get(h) || shown.set(h, {}).get(h))[width] = new Map(ns.filter((n) => n.kind === 'text').map((n) => [normText(n.text), String(n.text || '').trim().length]));
       const seen = ((counts.get(h) || counts.set(h, {}).get(h))[width] = new Map());
       for (const n of ns) { const k = ['text', 'control'].includes(n.kind) && normText(n.text); if (k) seen.set(k, (seen.get(k) || 0) + 1); }
-      if (!smallText.has(h)) smallText.set(h, new Set((model?.sections?.find((x) => x.slot === slot)?.ordered || []).filter((n) => n.small && n.kind === 'paragraph').map((n) => normText(n.text ?? '')).filter(Boolean)));
-      if (!marked.has(h)) marked.set(h, new Set((model?.sections?.find((x) => x.slot === slot)?.ordered || []).filter((n) => n.emphasis === 'large').map((n) => normText(n.text ?? '')).filter(Boolean)));
+      slotText(h, slot);
       h.cols[width] = columns(ns, width);
+      ((controls.get(slot) || controls.set(slot, {}).get(slot))[width] = ns.filter((n) => n.kind === 'control'));
       if (width >= 900) {
         const row = columnRow(ns, width);
         h.spans = spansOf(row);
@@ -211,28 +263,9 @@ export function slotHints(model, specs) {
           const mid = (l + r) / 2;
           if (r - l <= 0.8 * pageW && Math.min(Math.abs(mid - (pageL + pageW / 2)), Math.abs(mid - width / 2)) <= 24) h.measure = `${Math.round((100 * (r - l)) / pageW)}%`;
         }
-        for (const n of ns) {
-          const f = px(n.fontSize);
-          if (n.kind === 'text' && body && f && f >= RULES.emphasisLive * body) { const k = normText(n.text); if (k && !h.display.includes(k)) h.display.push(k); }
-          if (n.kind === 'image' && n.src && n.w >= RULES.iconShrinkPx[0]) { const k = assetKey(n.src); if (!h.media.includes(k)) h.media.push(k); }
-        }
+        for (const n of ns) if (n.kind === 'image' && n.src && n.w >= RULES.iconShrinkPx[0]) { const k = assetKey(n.src); if (!h.media.includes(k)) h.media.push(k); }
       }
-      // Each source heading's (and display text's) size over body text, so the render keeps its scale on the kit's body size.
-      for (const n of ns) {
-        const f = px(n.fontSize); const k = normText(n.text);
-        // A link the capture renders as text (a story title) is a control in the source; it sizes like text.
-        if (!(body && f && k && (n.kind === 'text' || n.kind === 'control'))) continue;
-        const r = Math.round((f / body) * 100) / 100;
-        if (n.kind === 'text' && /^h[1-6]$/.test(n.tag)) {
-          const sz = ((h.size ||= {})[width] ||= {});
-          // Headings that share text at different sizes each keep theirs under their level (<h2>text).
-          const lv = ((headLevels.get(h) || headLevels.set(h, {}).get(h))[`${width} ${k}`] ||= {});
-          lv[n.tag] = r;
-          if (Object.keys(lv).length > 1 && new Set(Object.values(lv)).size > 1) for (const [tag, v] of Object.entries(lv)) sz[`<${tag}>${k}`] = v;
-          sz[k] = r;
-        }
-        else ((textSize.get(h) || textSize.set(h, {}).get(h))[width] ||= {})[k] = r;
-      }
+      textLevel(h, ns);
       // On a phone, a wide photo (background or the image the source swaps in) that fills only a strip of the band sits above the text (bgTop).
       // Images the source sets side by side at the same size: how many share each one's row (imgRow).
       const pics = ns.filter((n) => n.kind === 'image' && !(n.bg && n.w >= width / 2) && n.src && n.w >= RULES.iconShrinkPx[0] && n.h > 0);
@@ -256,6 +289,12 @@ export function slotHints(model, specs) {
         h.bgMedia = true;
         h.minH = { ...(h.minH || {}), [width]: b.h };
       }
+    }
+    // A slot that starts inside a band an earlier slot matched takes that band's text-level hints only (textBands).
+    for (const [slot, i] of textBands(model, spec, matched)) {
+      const h = get(slot);
+      slotText(h, slot);
+      textLevel(h, nodes.filter((n) => n.section === i));
     }
   }
   // Display is judged at 1440; its size is kept at every width, as is that of text the capture marks large.
@@ -284,6 +323,22 @@ export function slotHints(model, specs) {
     if (!c[1440] || !c[360]) continue;
     const w = Object.fromEntries([...c[1440]].filter(([k, n]) => n > (c[360].get(k) || 0)).map(([k, n]) => [k, n - (c[360].get(k) || 0)]));
     h.wide = Object.keys(w).length ? w : null;
+  }
+  // Capture tiles the source turns into tabs on a phone (tabsSm, the tab labels): at 360 one row of controls across
+  // the band whose labels are, one to one and in order, each tile's first text, and none of them a control at 1440
+  // (the source shows the tiles as columns there).
+  for (const [slot, byW] of controls) {
+    const sec = model?.sections?.find((x) => x.slot === slot);
+    if (!(sec?.tiles?.length >= 2) || !byW[360] || !byW[1440] || !hints[slot]) continue;
+    const heads = sec.tiles.map((t) => normText(textOf(sec.ordered?.[t.range[0]] || {})));
+    if (!heads.every(Boolean) || new Set(heads).size !== heads.length) continue;
+    const row = heads.map((k) => byW[360].filter((n) => normText(n.text) === k));
+    if (!row.every((c) => c.length === 1)) continue;
+    const tabs = row.map((c) => c[0]);
+    const ys = tabs.map((n) => n.y);
+    if (Math.max(...ys) - Math.min(...ys) > 4 || tabs.some((n, k) => k && n.x <= tabs[k - 1].x)) continue;
+    if (byW[1440].some((n) => heads.includes(normText(n.text)))) continue;
+    hints[slot].tabsSm = tabs.map((n) => String(n.text).trim());
   }
   return hints;
 }

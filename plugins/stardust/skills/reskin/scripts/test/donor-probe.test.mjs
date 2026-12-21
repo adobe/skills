@@ -368,5 +368,28 @@ body { font-family: Brand, sans-serif; margin: 0 } .g { font-family: sans-serif 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
+if (pw) {
+  const dir = mkdtempSync(join(tmpdir(), 'donor-probe-rhythm-'));
+  try {
+    const tokens = join(dir, 'tokens.json'); writeFileSync(tokens, JSON.stringify({ layout: { sectionPaddingY: '40px' } }));
+    const spec = join(dir, 'spec.json');
+    writeFileSync(spec, JSON.stringify([{ label: 'rhythm', selector: 'main section', property: 'paddingTop', token: 'layout.sectionPaddingY', tolerancePx: 16 }]));
+    const pageOf = (sections) => { const p = join(dir, `p${Math.random().toString(36).slice(2)}.html`); writeFileSync(p, `<!doctype html><html><head><style>body{margin:0} section{padding:40px 0}</style></head><body><main>${sections}</main></body></html>`); return p; };
+    const probe = (page) => { const out = join(dir, `${Math.random().toString(36).slice(2)}.json`); const r = run('--tokens', tokens, '--rendered', page, '--spec', spec, '--no-sanity', '--json', out); return { r, j: JSON.parse(readFileSync(out, 'utf8')) }; };
+    await check('section rhythm: a source-spaced band (.src-pad) is no match for the token, and is held to at most 2 × the token', () => {
+      const ok = probe(pageOf('<section class="src-pad" style="padding-top:72px">a</section><section>b</section>'));
+      assert.equal(ok.r.status, 0, ok.r.stdout + ok.r.stderr);
+      assert.deepEqual(ok.j.results.map((x) => [x.check, x.status]), [['rhythm: source-spaced bands ≤ 2 × 40px', 'PASS'], ['rhythm = 40px', 'PASS']]);
+      const over = probe(pageOf('<section class="src-pad" style="padding-top:100px">a</section><section>b</section>'));
+      assert.equal(over.r.status, 1);
+      assert.match(over.j.results[0].detail, /1 of 1 over 96px: 100px/);
+      const plain = probe(pageOf('<section style="padding-top:72px">a</section>'));
+      assert.equal(plain.r.status, 1, 'a band the donor spaces is still judged on the token');
+      const only = probe(pageOf('<section class="src-pad" style="padding-top:72px">a</section>'));
+      assert.deepEqual(only.j.results.map((x) => x.status), ['PASS', 'SKIP']);
+    });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : 'all checks passed');
 process.exitCode = failed ? 1 : 0;

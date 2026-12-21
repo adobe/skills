@@ -9,7 +9,8 @@
  * Reads stardust/reskin/donor-tokens.json (shape documented in
  * skills/reskin/reference/donor-sources.md § donor-tokens.json) and asserts
  * each spec entry: querySelector(selector) → getComputedStyle()[property]; an optional `exclude`
- *   selector skips elements that carry a declared override (SKIP when every match does)
+ *   selector skips elements that carry a declared override (SKIP when every match does); a vertical padding entry also skips
+ *   source-spaced bands (.src-pad), which are held to at most 2 × the token instead
  * compared to the token value.
  *
  * Comparison modes (see reference/gates.md § Tolerances):
@@ -371,6 +372,11 @@ const pairHeadings = async (prop) => {
   return pairCache.byProp.get(prop);
 };
 
+// A band the renderer spaces from the source (stream-render `.src-pad`: min(the source's padding, 2 × the section
+// rhythm)) declares its vertical padding: it is no match for a vertical padding token, and is held instead to the cap
+// it is bound by (at most 2 × the token, the entry's tolerance on top).
+const SOURCE_SPACED = '.src-pad';
+const VERTICAL_PAD = /^padding(Top|Bottom)$/;
 const results = []; // { check, label, status: 'PASS'|'FAIL'|'SKIP'|'UNSERVED', detail }
 const MAX_NAMED = 5; // failing matches an "all" entry names; the rest are counted
 for (const entry of spec) {
@@ -384,6 +390,16 @@ for (const entry of spec) {
     continue;
   }
   const every = entry.match === 'all';
+  const spacedPad = VERTICAL_PAD.test(String(entry.property || ''));
+  const exclude = spacedPad ? [entry.exclude, SOURCE_SPACED].filter(Boolean).join(', ') : entry.exclude;
+  if (spacedPad && Number.isFinite(parseFloat(want))) {
+    const cap = 2 * parseFloat(want) + (entry.tolerancePx || 0);
+    const spaced = await page.evaluate(([sel, prop, ss]) => [...document.querySelectorAll(sel)].filter((e) => e.matches(ss)).map((e) => getComputedStyle(e)[prop]), [entry.selector, entry.property, SOURCE_SPACED]);
+    if (spaced.length) {
+      const over = spaced.filter((v) => parseFloat(v) > cap);
+      results.push({ check: `${entry.label}: source-spaced bands ≤ 2 × ${want}`, label: entry.label, status: over.length ? 'FAIL' : 'PASS', detail: over.length ? `${over.length} of ${spaced.length} over ${cap}px: ${[...new Set(over)].join(', ')}` : `${spaced.length} band(s): ${[...new Set(spaced)].join(', ')}` });
+    }
+  }
   const gots = await page.evaluate(([sel, prop, all, exclude, onPageBg, pageLevel]) => {
     // onPageBg: only matches drawn on a background as light (or as dark) as the page's, not on an image or an
     // inverted band: a heading colour token is the colour of a heading on the page, not of a white hero title.
@@ -440,7 +456,7 @@ for (const entry of spec) {
     if (!kept.length) return found.length ? { excluded: found.length } : null;
     const els = all ? kept : [kept[0]];
     return els.map((el) => (String(prop ?? '').startsWith('--') ? getComputedStyle(el).getPropertyValue(prop).trim() : getComputedStyle(el)[prop]));
-  }, [entry.selector, entry.property, every, entry.exclude, !!entry.onPageBg, !!entry.pageLevel]);
+  }, [entry.selector, entry.property, every, exclude, !!entry.onPageBg, !!entry.pageLevel]);
   if (gots?.inItems) {
     // No page-level match: the same heading on both sides, paired by its text, carries the comparison instead.
     const pairs = await pairHeadings(entry.property);
@@ -461,7 +477,7 @@ for (const entry of spec) {
   if (gots && !Array.isArray(gots)) {
     // Every match carries a declared per-slot override (e.g. mapping.json `inset`), which
     // figma-gate geometry measures instead; the token has no undeclared surface to check.
-    results.push({ check: entry.label, label: entry.label, status: 'SKIP', detail: `all ${gots.excluded} match(es) declare an override (${entry.exclude})` });
+    results.push({ check: entry.label, label: entry.label, status: 'SKIP', detail: `all ${gots.excluded} match(es) declare an override (${exclude})` });
     continue;
   }
   // The first unserved match's why (a matching family only: a mismatch is a FAIL anyway).

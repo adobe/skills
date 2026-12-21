@@ -4,7 +4,7 @@
 // hints the renderer lays out from: columns and 12-col spans, band tone, background media + min height, display text,
 // photo assets. Run: node <this file>.
 import assert from 'node:assert/strict';
-import { matchSlots, slotHints, normText } from '../parity/hints.mjs';
+import { matchSlots, slotHints, normText, textBands } from '../parity/hints.mjs';
 import { assetKey } from '../parity/layout.mjs';
 
 let failed = 0;
@@ -376,6 +376,50 @@ await check('slotHints: rows puts an icon set just above a column of a row (an i
 
 await check('slotHints: no specs at all gives no hints and does not throw', () => {
   assert.deepEqual(slotHints({ sections: [slot('s01', 'A')] }, { 1440: null, 360: null }), {});
+});
+
+// A slot that starts inside the band an earlier slot matched (the source wraps both in one band; dna-damage s04's body
+// authored as h3) takes that band's text-level hints only.
+const wrapped = () => {
+  const model = { sections: [slot('s01', 'What happens in the DNA when cells divide'), slot('s02', 'The DNA damage response protects cells')] };
+  const nodes = [
+    t(0, { tag: 'h2', text: 'What happens in the DNA when cells divide', fontSize: '36px' }),
+    t(0, { tag: 'h3', text: 'The DNA damage response protects cells', fontSize: '20px', y: 300 }),
+    ...[0, 1, 2].map((k) => t(0, { text: `Body copy ${k}`, y: 400 + k * 40 })),
+    im(0, { bg: true, w: 1440, h: 900, src: 'https://example.com/backdrop.jpg' }),
+  ];
+  return { model, specs: { 1440: spec([band(0, 'What happens in the DNA when cells divide', { background: 'rgb(0, 30, 60) image()' })], nodes) } };
+};
+await check('textBands: an unmatched slot whose first text sits in one band gets that band; text in no band or several gives nothing', () => {
+  const { model, specs } = wrapped();
+  assert.deepEqual([...textBands(model, specs[1440])], [['s02', 0]]);
+  const twice = spec([band(0, 'A'), band(1, 'B')], [t(0, { text: 'Same words in two bands' }), t(1, { text: 'Same words in two bands' })]);
+  assert.deepEqual([...textBands({ sections: [slot('s01', 'A'), slot('s02', 'Same words in two bands')] }, twice)], []);
+  assert.deepEqual([...textBands({ sections: [slot('s01', 'Nowhere at all')] }, spec([band(0, 'Other')], []))], []);
+});
+await check('slotHints: that slot keeps its heading size and display, never the band\'s backdrop, height, columns or tone', () => {
+  const { model, specs } = wrapped();
+  const h = slotHints(model, specs).s02;
+  assert.equal(h.size[1440][normText('The DNA damage response protects cells')], 1.25);
+  assert.ok(h.display.includes(normText('What happens in the DNA when cells divide')));
+  assert.deepEqual([h.bgSrc, h.bgMedia, h.minH, h.tone, h.cols, h.place, h.spans], [null, false, null, null, {}, null, null]);
+  const own = slotHints(model, specs).s01;
+  assert.equal(own.bgSrc, 'https://example.com/backdrop.jpg', 'the band\'s own slot keeps its band-level hints');
+});
+
+await check('slotHints: capture tiles the source shows as a tab row at 360 (labels = tile heads, no such control at 1440) get tabsSm; otherwise none', () => {
+  const heads = ['Phase I', 'Phase II', 'Phase III'];
+  const ordered = heads.flatMap((h) => [{ kind: 'paragraph', text: h }, { kind: 'paragraph', text: `${h} item` }]);
+  const model = { sections: [slot('s01', 'Oncology', { ordered: [{ kind: 'heading', text: 'Oncology' }, ...ordered], tiles: [1, 3, 5].map((a) => ({ range: [a, a + 2], row: 0, width: 0.33 })) })] };
+  const tab = (x, text, o = {}) => t(0, { kind: 'control', tag: 'a', text, x, y: 70, w: 110, h: 80, ...o });
+  const desk = spec([band(0, 'Oncology')], [t(0, { text: 'Oncology', tag: 'h2' }), ...heads.map((h, k) => t(0, { text: h, tag: 'h3', x: k * 400, y: 60, w: 380 }))]);
+  const phone = (tabs) => spec([band(0, 'Oncology')], [t(0, { text: 'Oncology', tag: 'h2', w: 320 }), ...tabs, t(0, { text: 'Phase I item', y: 200, w: 300 })]);
+  const row = heads.map((h, k) => tab(k * 120, h));
+  assert.deepEqual(slotHints(model, { 1440: desk, 360: phone(row) }).s01.tabsSm, heads);
+  assert.equal(slotHints(model, { 1440: desk, 360: phone(row.slice(0, 2)) }).s01.tabsSm, undefined, 'a tile with no tab: none');
+  assert.equal(slotHints(model, { 1440: desk, 360: phone(row.map((n, k) => ({ ...n, y: 70 + k * 90 }))) }).s01.tabsSm, undefined, 'stacked links, not a tab row: none');
+  const deskTabs = spec(desk.sections, [...desk.nodes, ...heads.map((h, k) => tab(k * 200, h, { y: 30 }))]);
+  assert.equal(slotHints(model, { 1440: deskTabs, 360: phone(row) }).s01.tabsSm, undefined, 'the same controls at 1440 (a filter bar on both): none');
 });
 
 console.log(failed ? `\n${failed} failed` : '\n0 failed');

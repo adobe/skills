@@ -118,6 +118,17 @@ whose one link is styled as a button (`buttonLike`, or a `btn` /
 fails a header with fewer link rows than the source
 (`gates.md` § Nav depth).
 
+## Section navigation
+
+The capture's `sectionNav` (content-model.md) is a `.section-nav-row`
+of the header under its nav row: a `role="navigation"` "Section" list,
+one line that scrolls sideways on a phone, the current link
+`aria-current="page"`. On EDS it is a nav document per section:
+`--deploy-map` returns `sectionNav { path, metadata, links }` and prints
+it — author `path` (`/<section>/nav`) as the site `/nav` plus a section
+row of `links`, and set the page metadata `nav` to it on every page of
+the section; the header block marks the link of the current page.
+
 ## Behaviour
 
 A behaviour the slot's mapping keeps (`mapping-json.md` `behaviour`)
@@ -136,7 +147,12 @@ The section gets `data-behaviour` and, per behaviour:
   tablist at the capture width, the tablist is hidden at ≥900px and the
   panels sit in `columns` side by side, as in the source. With layout
   `cards`, each panel's repeating run is its own card grid. Ignored with
-  a warning when a panel range is missing.
+  a warning when a panel range is missing. Capture tiles the source turns
+  into tabs on a phone (hints `tabsSm`: at 360 one row of controls whose
+  labels are, in order, each tile's first text, none a control at 1440)
+  render the same way, from the tiles, with that one row of tabs kept in
+  one row (`tabs-row`). Other capture tiles keep the source's columns at
+  360 when it has 2 or more there (`tiles-keep`) and stack otherwise.
 - `accordion` — the stream before the first header, then one
   `<details class="accordion-item">` per item: the header run in its
   `<summary>`, the stream up to the next header in its panel, so no
@@ -150,11 +166,19 @@ The section gets `data-behaviour` and, per behaviour:
   the next slide, so no node is lost), prev and next buttons and a dot
   per slide (`aria-current`, the donor's accent); arrow keys move it,
   nothing autoplays. Fewer than 2 slides render as a stack, warned.
+  Slides the capture holds as bare images, followed by a run of text
+  groups one per slide (copy outside the image track), each take their
+  group; what follows the run stays after the carousel.
 - `dialog` — over any module and layout: each item's trigger renders
   as a `.dialog-open` button, and a native `<dialog>` of its `parts`
   (labelled by its first heading, with a close button) follows the
   slot's content; a backdrop click or Esc closes it. An item with no
-  trigger or content is warned and its link stays a link.
+  trigger or content is warned and its link stays a link. A captured
+  dialog is kept without the mapping naming it (it is never dropped).
+
+A stream control (`cta` with `control: true`: an `href="#"` or
+`role=button` anchor) is a kept dialog's trigger, else its text: never
+a link to `#`.
 - `scroll` — class `scroll`; the flow scrolls past `--scroll-max`.
 
 Under `html[data-stardust-measure]` (set by `measurePrep`) the tray is

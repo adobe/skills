@@ -219,6 +219,44 @@ export const rendersButton = (n) => isButtonish(n)
   || (n?.kind === 'text' && (n.parentTag === 'button' || !!n.inButton));
 export const modelHasButton = (model) => (model?.sections || []).some((s) => (s.ordered || []).some(rendersButton));
 
+// The page's section navigation row (content-model.md § sectionNav) for the header: '' when the capture has none.
+// The current link carries aria-current="page". Pure; exported.
+export function sectionNavHtml(nav) {
+  const links = (nav?.links || []).filter((l) => l && String(l.text || '').trim() && (l.absHref || l.href));
+  if (!links.length) return '';
+  return `<div class="section-nav-row"><div class="container"><div class="section-nav" role="navigation" aria-label="Section">${links.map((l) => `<a href="${url(l)}"${l.current ? ' aria-current="page"' : ''}>${esc(String(l.text).trim())}</a>`).join('')}</div></div></div>`;
+}
+// The EDS side of a page's section navigation (render.md § Section navigation): the nav document every page of the
+// section names in its `nav` metadata — the site /nav plus this row — at the section path the links share
+// (`/our-therapy-areas/oncology/nav`). null when the capture has none or the links share no path. Pure; exported.
+export function sectionNavDoc(nav) {
+  const paths = (nav?.links || []).map((l) => { try { return new URL(l.absHref || l.href, 'https://x.invalid').pathname.replace(/\.html$/, '').split('/').filter(Boolean); } catch { return null; } }).filter(Boolean);
+  if (!paths.length) return null;
+  let common = paths[0];
+  for (const p of paths.slice(1)) { let k = 0; while (k < common.length && k < p.length && common[k] === p[k]) k += 1; common = common.slice(0, k); }
+  if (!common.length) return null;
+  const section = `/${common.join('/')}`;
+  return { path: `${section}/nav`, metadata: { nav: `${section}/nav` }, links: nav.links.map((l) => ({ text: String(l.text || '').trim(), href: l.href, absHref: l.absHref, ...(l.current ? { current: true } : {}) })) };
+}
+
+// A stream control (a cta with control: true: an href="#" or role=button anchor, content-model.md § ctas) that no kept
+// dialog opens renders as its text, never as a link to "#". `claimed` holds the kept dialogs' triggers (dialogFor);
+// a node left as it was keeps its identity, so those triggers and every index still hold. Pure; exported.
+export function unclaimedControls(ordered, claimed = new Map()) {
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') return n;
+    if (n.kind === 'cta' && n.control === true && !claimed.has(n)) {
+      const { href, absHref, control, buttonLike, classes, ...rest } = n;
+      return { ...rest, kind: 'text', ...(n.children ? { children: n.children.map(walk) } : {}) };
+    }
+    if (!Array.isArray(n.children)) return n;
+    const kids = n.children.map(walk);
+    return kids.every((c, k) => c === n.children[k]) ? n : { ...n, children: kids };
+  };
+  const out = (ordered || []).map(walk);
+  return out.every((c, k) => c === ordered[k]) ? ordered : out;
+}
+
 // A slot's parts (content-model.md § parts): childOf is, per top-level stream node, the index of the slot component
 // holding it (-1: none; it joins the node before it); media, per image beside its text, the [first, last] components
 // from the image to that text. Overlapping spans merge. Each run of nodes in one span is a media part, every other run
@@ -454,7 +492,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
   const topLink = (n) => (n.kind === 'cta' && n.href === '#top' ? n : n.kind === 'paragraph' && n.children?.length === 1 && n.children[0].kind === 'cta' && n.children[0].href === '#top' ? n.children[0] : null);
   // An inline photo (source ≥ iconShrinkPx[0] wide, or one the source hints list) is media, not an icon: in a
   // paragraph (pCls set) it closes the paragraph, stands as a figure, and the paragraph reopens after it.
-  let slotMedia = new Set(); let slotDisplay = new Set(); let slotSize = {}; let srcSize = false; let slotHint = {}; let slotWide = new Set(); let wideUsed = false;
+  let slotMedia = new Set(); let slotDisplay = new Set(); let slotSize = {}; let srcSize = false; let slotHint = {}; let slotWide = new Set(); let wideUsed = false; let slotMeasure = null;
   // A kept dialog's trigger node → the dialog id: the trigger renders as a button that opens it (dialogsHtml).
   const dialogFor = new Map();
   const opener = (n, cls) => `<button type="button" class="${cls} dialog-open" data-dialog="${esc(dialogFor.get(n))}" aria-haspopup="dialog">`;
@@ -481,7 +519,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i];
       const sep = n.br ? '<br>' : n.sep ?? '';
-      if (n.kind === 'cta' && dialogFor.has(n)) out.push(`${sep}${opener(n, 'link')}${n.children ? inlineHtml(n.children) : esc(n.text)}</button>`);
+      // Cells of one source table inside a run (a list item holding a table) are that table; a paragraph closes round it.
+      if (n.cell && Number.isInteger(n.cell.table)) {
+        const run = [n]; while (nodes[i + 1]?.cell?.table === n.cell.table) run.push(nodes[++i]);
+        const t = tableHtml(run, { band: false, split: false, bandImage: null, buttons: 0 });
+        out.push(pCls != null ? `${sep}</p>${t}<p class="${pCls}">` : `${sep}${t}`);
+      } else if (n.kind === 'cta' && dialogFor.has(n)) out.push(`${sep}${opener(n, 'link')}${n.children ? inlineHtml(n.children) : esc(n.text)}</button>`);
       else if (n.kind === 'cta') out.push(`${sep}<a class="link" href="${url(n)}">${n.children ? inlineHtml(n.children) : esc(n.text)}</a>`);
       // An image inside a link or paragraph (arrow, social badge) is content: it stays, inline.
       else if (n.kind === 'image' && pCls != null && isPhoto(n)) out.push(`${sep}</p><figure class="media"><img ${img(n.currentSrc || n.src)} alt="${esc(n.alt)}"></figure><p class="${pCls}">`);
@@ -694,8 +737,9 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
             // A background image the source sets full width on its own (hints place, col -1) fills the width at the source's height.
             const fp = n.background && slotHint?.place?.find((p) => p.col === -1 && p.k === assetKey(n.currentSrc || n.src) && p.b > p.y);
             if (fp) mediaFill = true;
-            // A small image keeps the width the source draws it at, even when its file is smaller.
-            const sw = !fp && !ctx.card && n.rw > ICON_MAX && n.rw <= SMALL_IMG_MAX ? `style="width: min(100%, ${Math.round(n.rw)}px); height: auto; max-height: none" ` : '';
+            // A small image keeps the width the source draws it at, even when its file is smaller; so does one the source
+            // draws well short of its content's width (capture measure), which a stack would otherwise stretch to fill.
+            const sw = !fp && !ctx.card && n.rw > ICON_MAX && (n.rw <= SMALL_IMG_MAX || (slotMeasure && n.rw <= 0.8 * slotMeasure)) ? `style="width: min(100%, ${Math.round(n.rw)}px); height: auto; max-height: none" ` : '';
             out.push(`<figure class="media${fp ? ` media-fill" style="--media-h: ${Math.round(fp.b - fp.y)}px` : ''}"><img ${sw}${img(n.currentSrc || n.src)} alt="${esc(n.alt)}"></figure>`);
           }
           break;
@@ -934,17 +978,25 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     const img = (x) => x.kind === 'image';
     const side = two && s.ordered.slice(slides[0][0] + two[0][0], slides[0][0] + two[0][1]).every(img) ? 0
       : two && s.ordered.slice(slides[0][0] + two[1][0], slides[0][0] + two[1][1]).every(img) ? 1 : -1;
-    const slideHtml = (nodes) => {
-      if (side < 0) return streamHtml(nodes, ctx);
+    // A slide paired with its text group (groups, below) owns its image: never the band's backdrop.
+    const slideHtml = (nodes, own = ctx) => {
+      if (side < 0) return streamHtml(nodes, own);
       let k = 0;
       if (side === 0) while (k < nodes.length && img(nodes[k])) k += 1;
       else { k = nodes.length; while (k > 0 && img(nodes[k - 1])) k -= 1; }
-      return k > 0 && k < nodes.length ? srcColsHtml(nodes, { segs: [{ cols: [[0, k], [k, nodes.length]] }], spans: first.spans, gap: first.gap }, ctx) : streamHtml(nodes, ctx);
+      return k > 0 && k < nodes.length ? srcColsHtml(nodes, { segs: [{ cols: [[0, k], [k, nodes.length]] }], spans: first.spans, gap: first.gap }, own) : streamHtml(nodes, own);
     };
-    const items = slides.map(([a], k) => `<div class="slide" role="group" aria-roledescription="slide" aria-label="${k + 1} of ${n}">${slideHtml(s.ordered.slice(a, slides[k + 1]?.[0] ?? end))}</div>`);
+    // Slides the capture holds as bare images, followed by a run of text groups one per slide (a testimonial carousel whose
+    // copy sits outside its image track): slide k takes group k; what follows the run stays after the carousel.
+    const rest = s.ordered.slice(end); const run = slides.every(([a, b]) => s.ordered.slice(a, b).every(img)) ? findRepeat(rest) : null;
+    const groups = run && run.start === 0 && run.count === n && !rest.slice(0, run.bounds[n]).some(img) ? run.bounds.map((b) => end + b) : null;
+    const tail = groups ? groups[n] : end;
+    // Every slide owns its images: a media-band or split slot's band image is never taken from inside a slide.
+    const own = { ...ctx, band: false, split: false, bandImage: null };
+    const items = slides.map(([a], k) => `<div class="slide" role="group" aria-roledescription="slide" aria-label="${k + 1} of ${n}">${slideHtml([...s.ordered.slice(a, slides[k + 1]?.[0] ?? end), ...(groups ? s.ordered.slice(groups[k], groups[k + 1]) : [])], own)}</div>`);
     const dots = slides.map((_, k) => `<button type="button" class="carousel-dot" aria-label="Go to slide ${k + 1}"${k ? '' : ' aria-current="true"'}></button>`).join('');
     return `${streamHtml(s.ordered.slice(0, slides[0][0]), ctx)}<div class="carousel" role="region" aria-roledescription="carousel" aria-label="${esc(label)}"><div class="carousel-track" tabindex="0">${items.join('')}</div>`
-      + `<div class="carousel-controls"><button type="button" class="carousel-prev" aria-label="Previous slide">${arrow('M15 6l-6 6 6 6')}</button><div class="carousel-dots">${dots}</div><button type="button" class="carousel-next" aria-label="Next slide">${arrow('M9 6l6 6-6 6')}</button></div></div>${streamHtml(s.ordered.slice(end), ctx)}`;
+      + `<div class="carousel-controls"><button type="button" class="carousel-prev" aria-label="Previous slide">${arrow('M15 6l-6 6 6 6')}</button><div class="carousel-dots">${dots}</div><button type="button" class="carousel-next" aria-label="Next slide">${arrow('M9 6l6 6-6 6')}</button></div></div>${streamHtml(s.ordered.slice(tail), ctx)}`;
   }
   function accordionHtml(s, acc, ctx) {
     const end = acc.items.at(-1).panel[1];
@@ -988,7 +1040,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     if (cards && !grids) warnings.push(`${sid}: layout "cards" but no tab panel holds a repeating run — panels rendered as a stack`);
     return [
       colsHtml(skip(0, at[0]), ctx),
-      `<div class="tabs${desk ? ' tabs-desktop-open' : ''}" style="--tab-columns: ${desk ? Math.max(1, tabs.columns || 1) : 1}"><div class="tab-list" role="tablist">${tabs.labels.map((l, k) => `<button type="button" role="tab" id="${sid}-tab-${k + 1}" aria-controls="${sid}-panel-${k + 1}" aria-selected="${!k}"${k ? ' tabindex="-1"' : ''}>${esc(l)}</button>`).join('')}</div><div class="tab-panels">${panels.join('')}</div></div>`,
+      `<div class="tabs${desk ? ' tabs-desktop-open' : ''}${tabs.row ? ' tabs-row' : ''}" style="--tab-columns: ${desk ? Math.max(1, tabs.columns || 1) : 1}"><div class="tab-list" role="tablist">${tabs.labels.map((l, k) => `<button type="button" role="tab" id="${sid}-tab-${k + 1}" aria-controls="${sid}-panel-${k + 1}" aria-selected="${!k}"${k ? ' tabindex="-1"' : ''}>${esc(l)}</button>`).join('')}</div><div class="tab-panels">${panels.join('')}</div></div>`,
       colsHtml(skip(end, s.ordered.length), ctx),
     ].filter(Boolean).join('\n        ');
   }
@@ -1004,7 +1056,15 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
   const noScrim = (im) => !has('--palette-overlay') && im?.scrim === false;
   // A card (or tile): with over, one whose image the source sets its text on (capture backdrop) takes that image as its cover.
   // Text the source boxes in a panel (backdrop panel) sits on a page-coloured panel, as a media-band's panel does: no scrim.
-  function coverCard(it, over, ctx, base, extra = [], body0 = streamHtml) {
+  // The slice of a band-wide image (capture rw ≥ 0.8 × the slot's measure) a cover card in column col of n shows: the
+  // source draws one image across the band and each column shows the part under it, so the card's cover is positioned
+  // at that part (r: the share of the image's width one column shows). Null for any other image.
+  const sliceAt = (im, col, n) => {
+    if (!(n >= 2) || !(im?.rw > 0) || !(slotMeasure && im.rw >= 0.8 * slotMeasure)) return null;
+    const r = Math.min(0.95, slotMeasure / n / im.rw);
+    return Math.round(Math.max(0, Math.min(1, ((col + 0.5) / n - r / 2) / (1 - r))) * 100);
+  };
+  function coverCard(it, over, ctx, base, extra = [], body0 = streamHtml, slice = null) {
     const im = over ? it.find((n) => n.kind === 'image') : null;
     const style = (vars) => (vars.length ? ` style="${vars.join('; ')}"` : '');
     if (!im?.backdrop) return `<div class="${base}"${style(extra)}>${body0(it, { ...ctx, band: false, split: false, card: true })}</div>`;
@@ -1018,7 +1078,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     // A photo the source sets as a strip above the card's text on phones (hints stripSm) is the card's cover at desktop only.
     const strip = !!slotHint?.stripSm?.includes(assetKey(im.currentSrc || im.src));
     if (strip) stripSm = true;
-    return `<div class="${[base, 'card', 'card-overlay', ...pl.cls, ...(strip ? ['strip-sm'] : []), ...(rvl ? ['card-reveal'] : []), ...(im.backdrop === 'panel' ? ['card-panel'] : noScrim(im) ? ['no-scrim'] : [])].filter((c, k, a) => a.indexOf(c) === k).join(' ')}"${style(vars)}><img${aid(im)} class="card-img" ${img(im.currentSrc || im.src)} alt="${esc(im.alt)}"><div class="card-body">${body}</div></div>`;
+    return `<div class="${[base, 'card', 'card-overlay', ...pl.cls, ...(strip ? ['strip-sm'] : []), ...(rvl ? ['card-reveal'] : []), ...(im.backdrop === 'panel' ? ['card-panel'] : noScrim(im) ? ['no-scrim'] : [])].filter((c, k, a) => a.indexOf(c) === k).join(' ')}"${style(vars)}><img${aid(im)} class="card-img" ${slice ? `style="object-position: ${sliceAt(im, slice[0], slice[1])}% 50%" ` : ''}${img(im.currentSrc || im.src)} alt="${esc(im.alt)}"><div class="card-body">${body}</div></div>`;
   }
   // tiles: each capture tile at its source width share, in its source row; a backdrop image is the tile's cover.
   function tilesHtml(ordered, tiles, ctx, { spans = tileSpans(tiles), sm = null } = {}) {
@@ -1033,8 +1093,18 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
   // Columns: the mapping's, else the source's at 1440 (hints), else 3 for one card or a multiple of 3, else 2; the source's gutter when known.
   // A kept accordion whose items each sit inside one card (cardAccOk) stays collapsed in its card.
   function cardsHtml(ordered, rep, m, ctx, hint = {}, acc = null) {
-    const end = rep.bounds[rep.count];
+    let end = rep.bounds[rep.count];
     const items = Array.from({ length: rep.count }, (_, k) => ordered.slice(rep.bounds[k], rep.bounds[k + 1]));
+    // Links right after the run that the source sets in the last card's own column (hints place: a second link under
+    // its first) are that card's, not the slot's: the run's period holds one link per card.
+    if (hint.place?.length && rep.count >= 2 && !acc?.items?.length) {
+      const at = matchPlace(ordered, hint.place);
+      const colOf = (k) => at.slice(rep.bounds[k], rep.bounds[k + 1]).find((p) => p && p.col >= 0)?.col;
+      const last = colOf(rep.count - 1);
+      let j = end;
+      if (last !== undefined && colOf(rep.count - 2) !== last) while (ordered[j]?.kind === 'cta' && at[j]?.col === last) j += 1;
+      if (j > end) { items[rep.count - 1] = ordered.slice(rep.bounds[rep.count - 1], j); end = j; }
+    }
     // Photos set side by side with no gutter (touching card backdrops) measure as one column; imgRow still counts them.
     const across = Math.max(hint.cols?.[1440] || 0, ...Object.values(hint.imgRow || {}).map((r) => r[1440] || 0));
     const src = across >= 1 ? Math.min(across, rep.count) : null;
@@ -1052,7 +1122,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     };
     // An li card that is the whole card (no anchor, no accordion in it) gives the card its parts: title, text, icon, link as blocks.
     const unwrap = (it) => (it.length === 1 && isLiCard(it[0]) && !it[0].anchor && !acc?.items?.length ? it[0].children : it);
-    const card = (it, k) => coverCard(unwrap(it), over, ctx, 'card', [], accBody(rep.bounds[k]));
+    const slice = (it, k) => { const im = over && it.find((n) => n.kind === 'image'); return im?.backdrop && sliceAt(im, k % cols, cols) !== null ? [k % cols, cols] : null; };
+    const card = (it, k) => coverCard(unwrap(it), over, ctx, 'card', [], accBody(rep.bounds[k]), slice(it, k));
     // An intro the source sets in the first of equal columns, each card in the next cell after it (wrapping to more rows), leads the grid.
     // Buttons the source lines up at the foot of a row of cards (hints ctaFloor) sit at the foot of each card.
     const floor = hint.ctaFloor ? ' cta-floor' : ''; if (floor) ctaFloor = true;
@@ -1082,8 +1153,11 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     if (!rep || rep.count < 2) return null;
     const tiles = Array.from({ length: rep.count }, (_, k) => ({ range: [rep.bounds[k], rep.bounds[k + 1]] }));
     const spans = hint.spans?.length === rep.count ? hint.spans : tiles.map(() => Math.max(1, Math.floor(12 / hint.cols[1440])));
-    return { tiles, spans, sm: hint.cols[360] >= 2 ? Math.max(1, Math.floor(12 / hint.cols[360])) : null };
+    return { tiles, spans, sm: smSpan(hint) };
   }
+  // The 12-column span a tile takes on phones when the source keeps its columns at 360 (hints cols[360] ≥ 2), else
+  // null: the tiles stack. Capture tiles and hint tiles alike follow the source's own phone layout.
+  function smSpan(hint) { return hint?.cols?.[360] >= 2 ? Math.max(1, Math.floor(12 / hint.cols[360])) : null; }
   // Source columns (hints place, spans): each top-level node takes the column its source node sits in (matched by
   // text, an image by asset; an unmatched node takes its neighbour's). Full-width nodes form full runs; between them
   // nodes form column rows, a new row wherever the column steps back (else where the source starts one lower, columns in
@@ -1221,11 +1295,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
   // A source row of one line (at most one image per column) its DOM lists neither column by column nor top to bottom
   // (every image of the row before its text):
   // the row's nodes in column order (stable), so each column's run is contiguous. Else the stream as is.
-  // No node moves across a tab, accordion or carousel range: those ranges index the stream.
-  function colOrder(ordered, hint, behaviour = {}) {
+  // No node moves across a tab, accordion, carousel or capture tile range: those ranges index the stream (a tile is a
+  // source column of its own, its DOM order already its reading order).
+  function colOrder(ordered, hint, behaviour = {}, tiles = null) {
     const place = hint.rows?.place; if (!place?.length) return ordered;
     const { tabs, accordion, carousel } = behaviour || {};
-    const cuts = [tabs?.list, ...(tabs?.panels || []), ...(accordion?.items || []).flatMap((it) => [it.head, it.panel]), ...(carousel?.slides || [])].flat().filter(Number.isInteger);
+    const cuts = [tabs?.list, ...(tabs?.panels || []), ...(accordion?.items || []).flatMap((it) => [it.head, it.panel]), ...(carousel?.slides || []), ...(Array.isArray(tiles) ? tiles.map((t) => t?.range) : [])].flat().filter(Number.isInteger);
     const crosses = (a, e) => cuts.some((c) => c > a && c <= e);
     let ps = matchPlace(ordered, place); let out = null;
     const inRow = (p, r) => p && p.r === r && p.col >= 0 && Number.isFinite(p.y);
@@ -1373,7 +1448,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
       dialogFor.set(t, id); items.push({ id, d });
     });
     return () => items.map(({ id, d }) => {
-      let body = streamHtml(d.parts, { band: false, split: false, bandImage: null, buttons: 0 });
+      let body = streamHtml(unclaimedControls(d.parts), { band: false, split: false, bandImage: null, buttons: 0 });
       const titled = /<(h[1-6]) class="heading[ "]/.test(body);
       body = body.replace(/<(h[1-6]) class="heading([^"]*)"/, `<$1 class="heading$2" id="${id}-title"`);
       return `<dialog id="${id}" ${titled ? `aria-labelledby="${id}-title"` : `aria-label="${esc(d.title || 'Dialog')}"`}><button type="button" class="dialog-close" aria-label="Close"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2"/></svg></button><div class="dialog-body">${body}</div></dialog>`;
@@ -1382,16 +1457,19 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
   const sections = model.sections.map((s, i) => {
     const m = pageMap.slots?.[s.slot] || {};
     const hint = hints?.[s.slot] || {};
-    slotMedia = new Set(hint.media || []); slotDisplay = new Set(hint.display || []); slotSize = hint.size || {}; slotHint = hint;
+    slotMedia = new Set(hint.media || []); slotDisplay = new Set(hint.display || []); slotSize = hint.size || {}; slotHint = hint; slotMeasure = s.measure > 0 ? s.measure : null;
     slotWide = new Set();
     const srcOrdered = s.ordered;
-    { const o = colOrder(s.ordered, hint, s.behaviour); if (o !== s.ordered) s = { ...s, ordered: o }; }
+    { const o = colOrder(s.ordered, hint, s.behaviour, s.tiles); if (o !== s.ordered) s = { ...s, ordered: o }; }
     const sid = s.slot || `s${String(i + 1).padStart(2, '0')}`;
     const keep = new Set((typeof m.behaviour === 'string' ? m.behaviour.trim().split(/\s+/) : []).filter((b) => {
       if (s.behaviour?.[b]) return true;
       if (b) warnings.push(`${sid}: behaviour "${b}" but the content model records none — ignored`);
       return false;
     }));
+    // A captured dialog is kept without the mapping naming it: it can never be dropped (--check), so a hands-off run
+    // never loses one to a mapping that forgot it.
+    if (s.behaviour?.dialog?.items?.length) keep.add('dialog');
     // The last occurrences of text the source shows only at desktop (hints wide) hide on phones, when they are one run the
     // source follows with a link to the rest (articles past the first, then "Read more"); a kept behaviour shows its own.
     if (hint.wide && !keep.size) {
@@ -1438,6 +1516,10 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
       : m.layout === 'cards' && !['tabs', 'accordion', 'carousel'].some((b) => keep.has(b))
         ? besides(srcCols(s.ordered, hint)) || cardRows || besides(rowCols(s.ordered, hint)) || alike(findRepeat(s.ordered) ? null : srcCols(s.ordered, hint)) : cardRows;
     if (!sc && !tileFirst && auto === 'stack' && !pairStack && !keep.has('tabs') && hint.cols?.[1440] >= 2) hTiles = hintTiles(s.ordered, hint);
+    // Mapped tiles the capture records none for (no capture tiles): the source's measured columns (hints cols) place the
+    // repeating run, as an unmapped stack's would; without them the slot stacks, with a warning.
+    const mappedTiles = String(m.layout || '').split(/\s+/).includes('tiles') && !tilesOk(s.tiles, s.ordered.length);
+    if (mappedTiles && !hTiles && hint.cols?.[1440] >= 2) hTiles = hintTiles(s.ordered, hint);
     const base = (m.layout || (hTiles ? 'tiles' : auto)).split(/\s+/);
     let layout = sc ? ['columns'] : base;
     const ctx = { band: layout.includes('media-band'), split: layout.includes('split'), bandImage: null, buttons: 0 };
@@ -1451,6 +1533,9 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     // Kept dialogs mark their triggers before the slot renders, and render after it.
     const dialogs = keep.has('dialog') ? dialogsHtml(s, sid) : null;
     if (!dialogs) dialogFor.clear();
+    // A control (href="#" / role=button anchor, content-model.md § ctas) no kept dialog opens is its text: never a link
+    // to "#". Indices and the claimed triggers keep their identity.
+    s = { ...s, ordered: unclaimedControls(s.ordered, dialogFor) };
     // Kept tabs with a cards layout stay tabs; each panel's repeat becomes its grid (tabsHtml).
     const cardTabs = layout.includes('cards') && keep.has('tabs') && tabsOk(s.behaviour.tabs);
     const tiled = layout.includes('tiles') && (!!hTiles || tilesOk(s.tiles, s.ordered.length));
@@ -1483,7 +1568,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     } else if (sc) {
       inner = srcColsHtml(s.ordered, sc, ctx);
     } else if (tiled) {
-      inner = hTiles ? tilesHtml(s.ordered, hTiles.tiles, ctx, hTiles) : tilesHtml(s.ordered, s.tiles, ctx);
+      // Capture tiles the source turns into tabs on a phone (hints tabsSm): columns at desktop, tabs below 900px.
+      const phoneTabs = !hTiles && hint.tabsSm?.length === s.tiles.length && tilesOk(s.tiles, s.ordered.length);
+      if (phoneTabs) used.tabs = true;
+      inner = hTiles ? tilesHtml(s.ordered, hTiles.tiles, ctx, hTiles)
+        : phoneTabs ? tabsHtml(s, { labels: hint.tabsSm, panels: s.tiles.map((t) => t.range), visible: false, columns: s.tiles.length, row: true }, ctx, sid)
+          : tilesHtml(s.ordered, s.tiles, ctx, { sm: smSpan(hint) });
     } else if (rep) {
       const acc = keep.has('accordion') ? s.behaviour.accordion : null;
       cardAcc = acc && accordionOk(acc, s.ordered.length) && inCards(acc, rep) ? acc : null;
@@ -1617,6 +1707,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
   .site-main .tab-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
   .site-main .tab-list [role="tab"] { padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: inherit; font: inherit; cursor: pointer; }
   .site-main .tab-list [role="tab"][aria-selected="true"] { border-bottom-color: ${v('--palette-accent', 'currentColor')}; }
+  .site-main .tabs-row .tab-list { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .site-main .tabs-row .tab-list [role="tab"] { overflow-wrap: anywhere; }
   @media (min-width: 900px) {
     .site-main .tabs-desktop-open .tab-list { display: none; }
     .site-main .tabs-desktop-open .tab-panels { display: grid; grid-template-columns: repeat(var(--tab-columns), minmax(0, 1fr)); gap: ${v('--layout-column-gap', '40px')}; }
@@ -1801,6 +1893,7 @@ ${srcPadded ? `  .site-main section.src-pad { padding-top: min(var(--src-pt), 2 
   .site-main a.split-img { display: block; }
   .site-main a.split-img > img { display: block; max-width: 100%; max-height: 520px; }` : ''}${tabSplit ? `
   .site-main .tab-split { display: grid; grid-template-columns: 1fr 1fr; gap: ${v('--layout-column-gap', '40px')}; align-items: start; }` : ''}
+  .site-main .layout-split .panel:has(> .flow:only-child) { grid-template-columns: minmax(0, 1fr); }
   .site-main .layout-split .split-below { grid-column: 1 / -1; grid-row: 2; }${bandBelow ? `
   .site-main .band-below { margin-top: 40px; }` : ''}${splitHead ? `
   .site-main .layout-split .split-head { grid-column: 1 / -1; }
@@ -1897,21 +1990,25 @@ ${srcPadded ? `  .site-main section.src-pad { padding-top: min(var(--src-pt), 2 
     .site-main .icon-links { grid-template-columns: 1fr; }
     .site-main .icon-link { flex-direction: row; text-align: start; }` : ''}${mediaGrid ? `
     .site-main .media-grid { grid-template-columns: repeat(var(--media-grid-sm), minmax(0, 1fr)); }` : ''}
-    .site-main .layout-split .panel { grid-template-columns: 1fr; }${tabSplit ? `
+    .site-main .layout-split .panel { grid-template-columns: minmax(0, 1fr); }${tabSplit ? `
     .site-main .tab-split { grid-template-columns: 1fr; }` : ''}
     .site-main .split-img { justify-self: stretch; width: 100%; order: -1; }${splitLink ? `
     .site-main a.split-img > img { width: 100%; }` : ''}
     .site-main .layout-split .split-below { grid-row: auto; order: 1; }${splitHead ? `
     .site-main .layout-split .split-head { order: -2; }
     .site-main .layout-split .split-head ~ .split-below { grid-row: auto; }` : ''}
-    .site-main .cards { grid-template-columns: 1fr; }
+    .site-main .cards { grid-template-columns: minmax(0, 1fr); }
+    .site-main .tiles${tilesKeep ? ':not(.tiles-keep)' : ''} { grid-template-columns: minmax(0, 1fr); }
     .site-main .tiles > * { grid-column: 1 / -1; }${tilesKeep ? `
-    .site-main .tiles-keep > * { grid-column: span var(--tile-span-sm); }` : ''}${minHeight ? `
+    .site-main .tiles-keep { column-gap: min(${v('--layout-column-gap', '40px')}, calc(100% / 22)); }
+    .site-main .tiles-keep > * { grid-column: span var(--tile-span-sm); }` : ''}
+    .site-main :is(p, li, td) { overflow-wrap: anywhere; }
+    .site-main :is(h1, h2, h3, h4, h5, h6) { overflow-wrap: break-word; }${minHeight ? `
     .site-main .band.min-h { min-height: var(--band-min-h-sm, auto); }` : ''}${measured ? `
     .site-main .band.measure [data-slot-body] { max-width: none; }` : ''}${backdropTop ? `
     .site-main .band.backdrop-top > .band-img { position: static; height: auto; aspect-ratio: var(--backdrop-ratio); }
     .site-main .band.layout-overlay.backdrop-top::after { content: none; }
-    .site-main section.band.layout-overlay.backdrop-top .panel { color: inherit; }
+    .site-main section.band.layout-overlay.backdrop-top .panel { color: ${v('--palette-dark-band-fg', '#fff')}; background: ${v('--palette-dark-band-bg', '#111')}; padding: 24px ${r('--gutter-mobile', '20px')}; }
     .site-main .band.backdrop-top[class*="place-y-"] > .container { min-height: 0; }
     .site-main .band.backdrop-top > .container { padding-left: ${r('--gutter-mobile', '20px')}; padding-right: ${r('--gutter-mobile', '20px')}; }` : ''}${srcSize ? `
     .site-main :is(h1, h2, h3, h4, h5, h6).heading.src-size { font-size: calc(${v('--type-mobile-body-font-size', v('--type-body-font-size', '16px'))} * var(--src-fs-sm, var(--src-fs))); }
@@ -1949,7 +2046,15 @@ ${srcPadded ? `  .site-main section.src-pad { padding-top: min(var(--src-pt), 2 
     .site-main .page-nav { flex-direction: column; }` : ''}${mobileHeadings}
   }`;
 
-  const headerHtml = chromeHtml(mapping.chrome?.header || [], 'header');
+  // The current section's own navigation (content-model.md § sectionNav): a row of the page's header under its nav row,
+  // one line that scrolls sideways on a phone; not a <nav>, so the folded main menu's rules leave it alone.
+  const sectionRow = sectionNavHtml(model.sectionNav);
+  const headerHtml = chromeHtml(mapping.chrome?.header || [], 'header') + (sectionRow ? `\n  ${sectionRow}` : '');
+  const sectionNavCss = sectionRow ? `
+  .site-header .section-nav-row { border-bottom: 1px solid ${v('--palette-light-band-bg', '#eee')}; }
+  .site-header .section-nav { display: flex; gap: 24px; overflow-x: auto; padding: 12px 0; font-size: ${v('--type-small-font-size', '14px')}; white-space: nowrap; }
+  .site-header .section-nav a { text-decoration: none; }
+  .site-header .section-nav a[aria-current="page"] { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }` : '';
   const html = `<!doctype html>
 <html lang="${esc(md.lang || 'en')}">
 <head>
@@ -1958,7 +2063,7 @@ ${srcPadded ? `  .site-main section.src-pad { padding-top: min(var(--src-pt), 2 
 <title>${esc(md.title)}</title>
 ${metaTags}
 <style>
-${css}
+${css}${sectionNavCss}
 </style>
 <!-- stardust:prototype
   writtenBy:        stardust:reskin/stream-render
@@ -2065,6 +2170,8 @@ export function checkMapping(mapping, { models = {}, chromeModel = null, slugs =
       const m = isObj(pm.slots[sec.slot]) ? pm.slots[sec.slot] : {};
       const kept = typeof m.behaviour === 'string' ? m.behaviour.trim().split(/\s+/) : [];
       for (const b of Object.keys(sec.behaviour || {})) {
+        // a dialog is kept by default (render), never dropped
+        if (b === 'dialog') continue;
         if (!kept.includes(b) && !(isObj(m.dropped) && m.dropped[b])) out.push(`${at}.slots.${sec.slot}: the source's ${b} behaviour is neither kept (behaviour: "${b}") nor dropped with a why (dropped.${b})`);
       }
       for (const b of kept) if (S.behaviour.includes(b) && !sec.behaviour?.[b]) out.push(`${at}.slots.${sec.slot}.behaviour: "${b}" — the content model records no ${b} for this slot`);
@@ -2169,6 +2276,8 @@ export function mappingWarnings(mapping, { models = {} } = {}) {
       const m = pm.slots[sec.slot];
       const opposite = { dark: 'light', light: 'dark' };
       if (isObj(m) && sec.tone && m.tone === opposite[sec.tone]) out.push(`pages.${slug}.slots.${sec.slot}: tone "${m.tone}", but the source's band is ${sec.tone} (capture tone) — the mapping wins; drop tone to follow the source`);
+      // A row the source sets across (capture row) that a mapped stack or grid-2 piles up 1-across, the source columns aside.
+      if (isObj(m) && sec.row > 1 && !tilesOk(sec.tiles, sec.ordered?.length || 0) && typeof m.layout === 'string' && m.layout.split(/\s+/).every((l) => ['stack', 'grid-2'].includes(l))) out.push(`pages.${slug}.slots.${sec.slot}: the source sets ${sec.row} items in a row (capture row), but layout "${m.layout}" stacks them — map tiles (laid out from the source measurements, --spec-dir) or cards with columns: ${sec.row}`);
       if (!isObj(m) || (typeof m.layout === 'string' && m.layout.split(/\s+/).includes('cards'))) continue;
       if (cardBelowCopy(sec.ordered)) out.push(`pages.${slug}.slots.${sec.slot}: a card? the source sets its last image above, not beside, a sub-heading and its text — a card, alone or in a set, is layout cards with the card set's module (the deployed block follows the module, not the layout)`);
     }
@@ -2207,7 +2316,8 @@ export function deployMap(mapping, slug, model = null, eds = null) {
     if (v) e.variants[m.module] = v;
   }
   const blocks = [...byBlock.values()].map((e) => ({ ...e, selector: e.slots.map((id) => `section[data-slot="${id}"]`).join(',') }));
-  return { blocks, unmapped, defaultContent, args: blocks.map((e) => `--map '${e.block}=${e.selector}'`).join(' ') };
+  const sectionNav = sectionNavDoc(model?.sectionNav);
+  return { blocks, unmapped, defaultContent, ...(sectionNav ? { sectionNav } : {}), args: blocks.map((e) => `--map '${e.block}=${e.selector}'`).join(' ') };
 }
 
 // ---- capture smells (used by capture-content) -----------------------------------------------------------
@@ -2434,6 +2544,7 @@ async function main(argv) {
     for (const b of dm.blocks) console.error(`${b.block} (${b.modules.map((m) => (b.variants[m] ? `${m}: ${b.variants[m]}` : m)).join(', ')}): ${b.slots.join(', ')}`);
     if (dm.defaultContent.length) console.error(`default content (deploy Step 2 D1), no block: ${dm.defaultContent.join(', ')}`);
     if (dm.unmapped.length) console.error(`no module, not a donor block: ${dm.unmapped.join(', ')} — default content, or give the slot a module in mapping.json`);
+    if (dm.sectionNav) console.error(`section nav: page metadata nav=${dm.sectionNav.metadata.nav}; author ${dm.sectionNav.path} as the site /nav plus a section row of ${dm.sectionNav.links.length} link(s): ${dm.sectionNav.links.map((l) => `${l.text}${l.current ? ' (current)' : ''}`).join(', ')} (render.md § Section navigation)`);
     return 0;
   }
   const reg = o.register ? await registerSetup(dir, slug, o.type || null) : null;
