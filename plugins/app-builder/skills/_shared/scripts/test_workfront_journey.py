@@ -50,7 +50,7 @@ class WorkfrontJourneyTests(unittest.TestCase):
 
     def test_model_guidance_is_once_and_harness_neutral(self):
         text = section("appbuilder-workfront", "Model selection")
-        self.contains(text, "once", "frontier-class", "automatic", "credits", "cannot detect")
+        self.contains(text, "once", "unprompted", "frontier-class", "cannot detect", "without approval")
         self.assertNotRegex(text, r"(?:gpt-|claude-|/model|/models)")
 
     def test_architecture_questions_explain_each_option_and_default(self):
@@ -61,7 +61,7 @@ class WorkfrontJourneyTests(unittest.TestCase):
         text = section("appbuilder-workfront", "Tooling readiness")
         self.contains(text, "browser", "Workfront", "aio", "missing", "ask before each", "read-only", "tooling.md")
         detail = read("appbuilder-workfront", "references/tooling.md")
-        self.contains(detail, "npx @playwright/mcp", "npm install -g @adobe/aio-cli", "do not invent", "SSO", "never.*tokens")
+        self.contains(detail, "playwright-mcp", "before approval", "npm install -g @adobe/aio-cli", "do not invent", "SSO", "never.*tokens")
         self.assertNotRegex(detail, r"curl[^\n]*\|\s*(?:ba)?sh")
         self.contains(detail, "configure-workfront-mcp-server", r"mcp\.workfront\.adobe\.com/mcp/v1/workfront", "administrator", "read-only check")
 
@@ -74,7 +74,7 @@ class WorkfrontJourneyTests(unittest.TestCase):
 
     def test_prototype_has_named_regions_mapping_and_confirmation_gate(self):
         text = section("workfront-ui-extension", "Prototype agreement")
-        self.contains(text, "HTML/JS", "header", "toolbar", "Spectrum", "data", "confirm", "before.*Runtime actions", "cost", "untrusted")
+        self.contains(text, "HTML/JS", "named regions", "Spectrum", "data", "confirm", "before.*Runtime actions", "cost", "untrusted")
 
     def test_ui_changes_need_observation_not_only_a_build(self):
         text = section("workfront-ui-extension", "Verify each UI change")
@@ -82,7 +82,7 @@ class WorkfrontJourneyTests(unittest.TestCase):
 
     def test_user_token_default_and_technical_account_exception(self):
         text = section("workfront-actions", "Auth & inputs")
-        self.contains(text, "interactive", "user.token", "default", "permission", "background", "technical account", "not automatically.*admin", "never.*fallback")
+        self.contains(text, "interactive", "signed-in user", "sharedContext", "permission requirement", "README/HANDOFF", "background", "technical account", "not automatically.*admin", "never.*fallback")
         integration = read("workfront-actions", "references/integrations.md")
         self.assertNotIn("- `require-adobe-auth: true` so the token is validated before your code runs.", integration)
 
@@ -90,12 +90,12 @@ class WorkfrontJourneyTests(unittest.TestCase):
         text = section("workfront-actions", "Planning-native data design")
         self.contains(text, "history", "sharing", "taxonomy", "cross-app analytics", "does not hold", "MCP", "limitations")
 
-    def test_dates_separate_input_payload_display_and_calendar_dates(self):
+    def test_dates_carry_the_workfront_format_and_field_contract(self):
         actions = section("workfront-actions", "Date payload contract")
         ui = section("workfront-ui-extension", "Date inputs and display")
-        self.contains(actions, "ISO-8601", "UTC", "Z", "date-only", "25/12/2026", "2026-12-25T15:30:00.000Z", "MCP")
-        self.contains(ui, "explicit", "locale", "date-only", "timezone", "workfront-actions")
-        self.contains(read("appbuilder-workfront", "references/troubleshooting.md"), "locale", "date-only")
+        self.contains(actions, r"2025-08-21T17:00:00:000\+0400", "Invalid Date", r"\.000\+04:00", "date-only", "MCP", "read.*back")
+        self.contains(ui, "workfront-actions", "beside the field", "read back", "timezone")
+        self.contains(read("appbuilder-workfront", "references/troubleshooting.md"), "locale", "date-only", "Invalid Date")
 
     def test_live_checklist_covers_write_permission_and_locale_without_unapproved_writes(self):
         text = section("workfront-local-testing", "Live acceptance checklist")

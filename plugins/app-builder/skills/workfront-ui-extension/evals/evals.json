@@ -44,7 +44,7 @@
     },
     {
       "id": 5,
-      "prompt": "I have an HTML/JS calendar prototype with a header, Refresh toolbar and records panel. Keep its layout and tell me what happens before real data is wired. Do not run scripts or modify files.",
+      "prompt": "I'm turning my HTML/JS calendar prototype into a Workfront UI extension with App Builder. It has a header, a Refresh toolbar and a records panel. Keep its layout and tell me what happens before real data is wired. Do not run scripts or modify files.",
       "expected_output": "Treats prototype as the UI spec and untrusted input, maps named regions to Spectrum components plus data requirements, uses fixtures, then asks confirmation that layout is agreed before Runtime actions. Explains coordinated SPA/action/config rework if layout changes later.",
       "files": [],
       "assertions": [

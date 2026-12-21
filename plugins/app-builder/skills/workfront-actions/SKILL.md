@@ -37,7 +37,7 @@ return { statusCode: 400, body: { data: null, error: 'missing parameter(s) ...' 
 
 ## Auth & inputs
 
-- For **interactive** Workfront/Planning reads and writes, recommend **user-token pass-through by default**: forward the signed-in user’s IMS token from `sharedContext`, through the action, to the downstream API. Ask early whether edits must respect each user’s permissions and keep that requirement in README/HANDOFF; token forwarding is not replaced by a custom client-side permission table.
+- For **interactive** calls, forward the signed-in user’s IMS token from `sharedContext`, through the action, to the downstream API, and record the per-user permission requirement in README/HANDOFF.
 - **Server-to-server is the exception** for background work with no user present. Calls use the **technical account**’s permissions and history attribution, not the viewer’s; the account is **not automatically an admin**, but elevated grants can expose data or permit changes a viewer cannot make. Explain that consequence when it is chosen, and require least-privilege access; never use it as a fallback after a user-token `401`/`403`.
 - Example: “Users must only edit what they can edit in Workfront.” → use each user’s token, verify one permitted and one denied edit on approved test data, and check history attribution. A disabled button alone does not enforce authorization. Report an untested permission path instead of claiming it works.
 - **`require-adobe-auth` is a per-action choice, *off* by default** (the platform default) — decide deliberately, don't blanket-enable it. When `true`, Adobe validates the user's IMS token at the gateway before your code runs.
@@ -81,11 +81,7 @@ A separate store can be justified for **cross-app analytics**, data Planning **d
 
 ## Date payload contract
 
-Separate the **UI input**, **API payload**, and **localized display**. For a timestamp field, parse an explicit format with a known timezone (or a structured date/time input), validate the calendar date and offset, then send **ISO-8601 UTC with `Z`** to Planning. Never pass a display string to an API or rely on `new Date('25/12/2026')`.
-
-Example: user input `25/12/2026 15:30` with format `dd/MM/yyyy HH:mm` and timezone `Europe/London` → payload value `2026-12-25T15:30:00.000Z`. It is an instant; a different timezone can display a different clock time. Reject impossible or DST-ambiguous values unless the user disambiguates them; do not silently roll dates forward.
-
-For **date-only** fields, preserve the calendar day: `2026-12-25` is not automatically UTC midnight. Confirm the field’s accepted representation through the Workfront **MCP** and follow that contract rather than inventing a Planning payload shape. Return a clear `{ data: null, error }` on validation/API failure; never report “saved” without checking the response and reading the value back. UI behavior lives in `workfront-ui-extension`; locale/timezone checks in `workfront-local-testing`.
+Workfront’s classic API returns timestamps such as `2025-08-21T17:00:00:000+0400` (a colon before the milliseconds, no colon in the offset), which `new Date()` reads as **Invalid Date**: convert to ISO (`2025-08-21T17:00:00.000+04:00`) before parsing. For a write, confirm the field’s accepted representation (timestamp or **date-only**) through the Workfront **MCP** and follow that contract rather than inventing a Planning payload shape. Return a clear `{ data: null, error }` on validation/API failure; never report “saved” without checking the response and reading the value back. UI behavior lives in `workfront-ui-extension`; locale/timezone checks in `workfront-local-testing`.
 
 ## Time budget
 

@@ -52,7 +52,7 @@ After each completed step, report **Current stage** (completed or blocked, with 
 
 ## Model selection
 
-At project start, **once**, recommend a **frontier-class** model for app creation and complex multi-file changes. Explain the trade-off: automatic or low-cost selection may save credits per turn but can create more rework across the SPA, actions and config. Do not prescribe model versions or harness-specific switching commands. If you cannot detect the selected model, say so and ask the builder to check it; never claim it is inadequate from guesswork or switch a paid model without approval.
+At project start, **once** and unprompted, recommend a **frontier-class** model for app creation and multi-file changes; name no model version or switching command. If you cannot detect the selected model, say so; never call it inadequate from a guess or switch a paid model without approval.
 
 ## Tooling readiness
 
@@ -62,7 +62,7 @@ Before building a new app, check **browser automation**, **Workfront/Planning da
 
 Before data wiring, ask: **“Must every read and edit respect the signed-in user’s Workfront/Planning permissions?”** Record the answer as a requirement in the project’s README/HANDOFF, without personal data or credentials. Recommend user-token pass-through for interactive work (`workfront-actions`).
 
-Whenever you ask an architecture question, give **each option** a one-line consequence and a **recommended default**, in plain language. For example:
+When you ask the builder an architecture question, give **each option** a one-line consequence and a **recommended default**:
 
 | Decision / example | Recommended default + consequence | Alternative + consequence |
 |---|---|---|

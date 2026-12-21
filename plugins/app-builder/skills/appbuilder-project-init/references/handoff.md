@@ -17,8 +17,7 @@ Generate a compact section from **actual project state**, and update it when beh
 
 | Heading | What to write |
 |---|---|
-| Purpose | Who the app is for, what it does and the agreed delivery target |
-| Requirements | Where the approved prototype, named UI regions, permission requirement and architecture/refresh decisions live; link rather than lose that context |
+| Requirements | The agreed delivery target, and where the approved prototype, named UI regions, permission requirement and architecture/refresh decisions live; link rather than lose that context |
 | Environments | Which Console environment/org/workspace and Workfront instance are intended; distinguish local preview, test deployment and production. Keep sensitive identifiers/URLs out of public repositories; reference private configuration instead |
 | Run locally | Prerequisites and exact verified commands; where to find the current dev URL and how the host loads the app |
 | Test | Commands actually run, browser checks and any missing verification; do not describe an unrun check as passing |
