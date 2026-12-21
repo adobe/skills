@@ -29,6 +29,27 @@ await check('matchSlots: an image-only band goes to the next image-led slot', ()
   assert.equal(m.get('s02'), 1);
 });
 
+await check('matchSlots: an image-led slot goes to the band holding its lead image, past a spacer, whatever text that band opens with', () => {
+  const photo = 'https://example.com/content/dam/centre.jpg/jcr:content/renditions/cq5dam.web.1200.centre.jpg';
+  const model = { sections: [slot('s01', 'Intro'), slot('s02', '01 Gaithersburg', { ordered: [{ kind: 'image', currentSrc: photo }, { kind: 'text', text: '01' }] })] };
+  const nodes = [im(2, { bg: true, src: 'https://example.com/content/dam/centre.jpg/jcr:content/renditions/cq5dam.web.320.centre.jpg', w: 360, h: 488 })];
+  const m = matchSlots(model, spec([band(0, 'Intro'), band(1, ''), band(2, 'View all sections')], nodes));
+  assert.equal(m.get('s02'), 2, 'the band painting the slot\'s photo, not the spacer before it');
+  assert.equal(matchSlots(model, spec([band(0, 'Intro'), band(1, ''), band(2, 'View all sections')], [])).get('s02'), 1, 'without the image evidence the spacer rule holds');
+});
+
+await check('slotHints: a region of two rows with the same columns (a zig-zag) places each node on its own line (ln)', () => {
+  const model = { sections: [slot('s01', 'About prostate cancer')] };
+  const nodes = [t(0, { text: 'About prostate cancer', x: 0, y: 10, w: 560, h: 300 }), im(0, { src: 'https://example.com/a.jpg', x: 620, y: 10, w: 560, h: 300 }),
+    im(0, { src: 'https://example.com/b.jpg', x: 0, y: 400, w: 560, h: 300 }), t(0, { text: 'Treatment options', x: 620, y: 400, w: 560, h: 300 })];
+  const h = slotHints(model, { 1440: spec([band(0, 'About prostate cancer', { h: 800 })], nodes) }).s01;
+  const ln = Object.fromEntries(h.rows.place.map((p) => [p.k, [p.r, p.col, p.ln]]));
+  assert.deepEqual(ln[normText('About prostate cancer')], [0, 0, 0]);
+  assert.deepEqual(ln[assetKey('https://example.com/a.jpg')], [0, 1, 0]);
+  assert.deepEqual(ln[assetKey('https://example.com/b.jpg')], [0, 0, 1]);
+  assert.deepEqual(ln[normText('Treatment options')], [0, 1, 1]);
+});
+
 await check('matchSlots: an image-led slot whose text starts the next band skips the empty band before it', () => {
   const model = { sections: [slot('s01', 'Intro'), slot('s02', 'A quote beside a headshot', { ordered: [{ kind: 'image' }, { kind: 'paragraph', text: 'A quote beside a headshot' }] })] };
   const m = matchSlots(model, spec([band(0, 'Intro'), band(1, ''), band(2, 'A quote beside a headshot')], []));

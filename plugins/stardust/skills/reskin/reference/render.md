@@ -89,6 +89,23 @@ where `stream-render` falls short. Either way the renderer:
   no `data-module`), in `mapping.md` order — the Figma join reads them
   (`gates.md` § (d)); a slot's `flow` parts (`content-model.md`) stay
   full width, outside its image-and-text module;
+- paints a `media-band`'s image behind the whole band only when the image
+  is the band's: nothing but headings before it, or a backdrop at least
+  0.6 × the source band's height. An image the source sets mid-slot (a
+  wrapper band kept whole) leaves the slot a stack, warned; a backdrop
+  image there is an `.inline-cover` panel holding the text after it, to
+  the next heading or image;
+- keeps the source's DOM order where it is the reading order: source
+  columns with text in two or more of them render in DOM order, each placed
+  at its column with `order`, and a link between two columns' runs stays
+  in its column. A run over two lines of one source region (a zig-zag:
+  text | image, then image | text; hints place `ln`) is never re-sorted by
+  column: each image stays with its own pair. An image-led slot takes its
+  hints from the band holding its lead image (background included), past a
+  spacer, so a phone strip photo (`bgTop`) sits above the text at 360. A
+  source button whose label the source sets large
+  (capture emphasis or hints display, with a size) is that label at the
+  source size, an unpadded `.btn-text`;
 - writes `stardust/reskin/pages/<slug>.html`, self-contained.
 
 ## Parsing a node, and unverified slots
@@ -158,8 +175,9 @@ The section gets `data-behaviour` and, per behaviour:
   `<summary>`, the stream up to the next header in its panel, so no
   node between items is lost; then the rest. Closed at load, as in the
   source. Under `cards`, an accordion whose items each sit inside one
-  card stays in that card, closed; otherwise ignored with a warning, as
-  when an item's range is missing. With tabs, tabs win.
+  card (or, under `tiles`, one tile) stays in that card or tile, closed;
+  otherwise ignored with a warning, as when an item's range is missing.
+  With tabs, tabs win.
 - `carousel` — over any module and layout: the stream before the first
   slide, then `.carousel` (`aria-roledescription`) holding a
   scroll-snap track of one `.slide` group per range (each running to
@@ -167,8 +185,12 @@ The section gets `data-behaviour` and, per behaviour:
   per slide (`aria-current`, the donor's accent); arrow keys move it,
   nothing autoplays. Fewer than 2 slides render as a stack, warned.
   Slides the capture holds as bare images, followed by a run of text
-  groups one per slide (copy outside the image track), each take their
-  group; what follows the run stays after the carousel.
+  groups one per slide (copy outside the image track: the capture's
+  `synced` ranges, else the repeating run after it), each take their
+  group; what follows the run stays after the carousel. When the shown
+  slide's photo carries the text (its `backdrop`), every slide is a cover
+  card with that backdrop, place and height, and the slot takes no text
+  measure.
 - `dialog` — over any module and layout: each item's trigger renders
   as a `.dialog-open` button, and a native `<dialog>` of its `parts`
   (labelled by its first heading, with a close button) follows the

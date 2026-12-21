@@ -492,7 +492,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
   const topLink = (n) => (n.kind === 'cta' && n.href === '#top' ? n : n.kind === 'paragraph' && n.children?.length === 1 && n.children[0].kind === 'cta' && n.children[0].href === '#top' ? n.children[0] : null);
   // An inline photo (source ≥ iconShrinkPx[0] wide, or one the source hints list) is media, not an icon: in a
   // paragraph (pCls set) it closes the paragraph, stands as a figure, and the paragraph reopens after it.
-  let slotMedia = new Set(); let slotDisplay = new Set(); let slotSize = {}; let srcSize = false; let slotHint = {}; let slotWide = new Set(); let wideUsed = false; let slotMeasure = null;
+  let slotMedia = new Set(); let slotDisplay = new Set(); let slotSize = {}; let srcSize = false; let btnText = false; let slotHint = {}; let slotWide = new Set(); let wideUsed = false; let slotMeasure = null;
   // A kept dialog's trigger node → the dialog id: the trigger renders as a button that opens it (dialogsHtml).
   const dialogFor = new Map();
   const opener = (n, cls) => `<button type="button" class="${cls} dialog-open" data-dialog="${esc(dialogFor.get(n))}" aria-haspopup="dialog">`;
@@ -727,6 +727,11 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
         }
         case 'image': {
           if ((ctx.band || ctx.split) && !ctx.bandImage) { own(); ctx.bandImage = n; break; }
+          // A mid-slot backdrop (slot inlineCover): a cover panel with the text after it, to the next heading or image.
+          if (!ctx.band && ctx.inlineCover && (n === ctx.inlineCover || (n.currentSrc && n.currentSrc === ctx.inlineCover.currentSrc))) {
+            let j = i + 1; while (j < ordered.length && !['heading', 'image'].includes(ordered[j].kind)) j += 1;
+            own(); out.push(coverCard(ordered.slice(i, j), true, { ...ctx, inlineCover: null }, 'inline-cover')); i = j - 1; break;
+          }
           // A run of 3+ bare images (partner logos, badges) is one row, not a column of figures.
           const run = [n]; while (ordered[i + run.length]?.kind === 'image') run.push(ordered[i + run.length]);
           if (run.length >= 3) {
@@ -757,6 +762,9 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
           if (n.parentTag === 'label' && next?.kind === 'formControl' && !/checkbox|radio/.test(next.inputType || '')) {
             const id = `f${++uid}`; own(); out.push(`<div${aid(next)} class="field"><label${aid(n)} for="${id}">${labelHtml(n.text)}</label>${controlHtml(next, id)}</div>`); i++;
           } else if ((n.parentTag === 'button' || n.inButton) && dialogFor.has(n)) out.push(`<div class="actions">${opener(n, btnClass(ctx))}${esc(n.text)}</button></div>`);
+          // A button whose label the source sets large (a numbered tab, a switcher's title) is that text at the source's
+          // size (hints size), unpadded: never a kit button at body size.
+          else if ((n.parentTag === 'button' || n.inButton) && big && srcFs(n.text)) { btnText = true; out.push(`<div class="actions"><button class="btn-text${big} src-size" style="${srcFs(n.text)}" type="button">${esc(n.text)}</button></div>`); }
           else if (n.parentTag === 'button' || n.inButton) out.push(`<div class="actions"><button class="${btnClass(ctx)}" type="submit">${esc(n.text)}</button></div>`);
           else if (isGlyphLeaf(n)) out.push(glyphHtml(n.text));
           else { const fs = big ? srcFs(n.text) : null; out.push(`<p class="text${big}${fs ? ` src-size" style="${fs}` : ''}">${marked(n, esc(n.text))}</p>`); }
@@ -988,12 +996,22 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     };
     // Slides the capture holds as bare images, followed by a run of text groups one per slide (a testimonial carousel whose
     // copy sits outside its image track): slide k takes group k; what follows the run stays after the carousel.
-    const rest = s.ordered.slice(end); const run = slides.every(([a, b]) => s.ordered.slice(a, b).every(img)) ? findRepeat(rest) : null;
-    const groups = run && run.start === 0 && run.count === n && !rest.slice(0, run.bounds[n]).some(img) ? run.bounds.map((b) => end + b) : null;
+    // The capture's synced text track (car.synced: slide k's text range beside image slide k) wins over that guess.
+    const bare = slides.every(([a, b]) => s.ordered.slice(a, b).every(img));
+    const sync = bare && car.synced?.[0]?.length === n && car.synced[0].every((r, k, a) => Array.isArray(r) && r[0] < r[1] && r[0] === (k ? a[k - 1][1] : end)) && car.synced[0][n - 1][1] <= s.ordered.length ? car.synced[0] : null;
+    const rest = s.ordered.slice(end); const run = bare && !sync ? findRepeat(rest) : null;
+    const groups = sync ? [...sync.map((r) => r[0]), sync[n - 1][1]]
+      : run && run.start === 0 && run.count === n && !rest.slice(0, run.bounds[n]).some(img) ? run.bounds.map((b) => end + b) : null;
     const tail = groups ? groups[n] : end;
     // Every slide owns its images: a media-band or split slot's band image is never taken from inside a slide.
     const own = { ...ctx, band: false, split: false, bandImage: null };
-    const items = slides.map(([a], k) => `<div class="slide" role="group" aria-roledescription="slide" aria-label="${k + 1} of ${n}">${slideHtml([...s.ordered.slice(a, slides[k + 1]?.[0] ?? end), ...(groups ? s.ordered.slice(groups[k], groups[k + 1]) : [])], own)}</div>`);
+    // A track of photos the source sets its slide text on (the capture measures only the shown slide's backdrop): every
+    // slide is a cover card with that slide's backdrop, place and height, not a figure above its text.
+    const shown = bare && groups ? slides.map(([a, b]) => s.ordered.slice(a, b)[0]).find((im) => im?.backdrop && im.background) : null;
+    const cover = (nodes) => nodes.map((x) => (img(x) && x.background && !x.backdrop ? { ...x, backdrop: shown.backdrop, place: shown.place, height: shown.height, scrim: shown.scrim, bleed: shown.bleed } : x));
+    const slideBody = shown ? (nodes) => coverCard(cover(nodes), true, own, 'slide-cover') : (nodes) => slideHtml(nodes, own);
+    if (shown) ctx.coverTrack = true;
+    const items = slides.map(([a], k) => `<div class="slide" role="group" aria-roledescription="slide" aria-label="${k + 1} of ${n}">${slideBody([...s.ordered.slice(a, slides[k + 1]?.[0] ?? end), ...(groups ? s.ordered.slice(groups[k], groups[k + 1]) : [])])}</div>`);
     const dots = slides.map((_, k) => `<button type="button" class="carousel-dot" aria-label="Go to slide ${k + 1}"${k ? '' : ' aria-current="true"'}></button>`).join('');
     return `${streamHtml(s.ordered.slice(0, slides[0][0]), ctx)}<div class="carousel" role="region" aria-roledescription="carousel" aria-label="${esc(label)}"><div class="carousel-track" tabindex="0">${items.join('')}</div>`
       + `<div class="carousel-controls"><button type="button" class="carousel-prev" aria-label="Previous slide">${arrow('M15 6l-6 6 6 6')}</button><div class="carousel-dots">${dots}</div><button type="button" class="carousel-next" aria-label="Next slide">${arrow('M9 6l6 6-6 6')}</button></div></div>${streamHtml(s.ordered.slice(tail), ctx)}`;
@@ -1080,13 +1098,48 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     if (strip) stripSm = true;
     return `<div class="${[base, 'card', 'card-overlay', ...pl.cls, ...(strip ? ['strip-sm'] : []), ...(rvl ? ['card-reveal'] : []), ...(im.backdrop === 'panel' ? ['card-panel'] : noScrim(im) ? ['no-scrim'] : [])].filter((c, k, a) => a.indexOf(c) === k).join(' ')}"${style(vars)}><img${aid(im)} class="card-img" ${slice ? `style="object-position: ${sliceAt(im, slice[0], slice[1])}% 50%" ` : ''}${img(im.currentSrc || im.src)} alt="${esc(im.alt)}"><div class="card-body">${body}</div></div>`;
   }
+  // The body of one card or tile starting at stream index a whose kept accordion items lie inside it: each item a
+  // <details>, its head the <summary>, the rest of the body around them.
+  const accordionBody = (acc, a) => (nodes, c) => {
+    const out = []; let p = 0;
+    for (const it of (acc?.items || []).filter((x) => x.head[0] >= a && x.panel[1] <= a + nodes.length)) {
+      const [h0, h1, p1] = [it.head[0] - a, it.head[1] - a, it.panel[1] - a];
+      out.push(streamHtml(nodes.slice(p, h0), c), `<details class="accordion-item"><summary>${streamHtml(nodes.slice(h0, h1), c)}</summary><div class="accordion-panel">${streamHtml(nodes.slice(h1, p1), c)}</div></details>`);
+      p = p1;
+    }
+    out.push(streamHtml(nodes.slice(p), c));
+    return out.filter(Boolean).join('');
+  };
   // tiles: each capture tile at its source width share, in its source row; a backdrop image is the tile's cover.
-  function tilesHtml(ordered, tiles, ctx, { spans = tileSpans(tiles), sm = null } = {}) {
+  function tilesHtml(ordered, tiles, ctx, { spans = tileSpans(tiles), sm = null, acc = null } = {}) {
     if (sm) tilesKeep = true;
     const floor = !!slotHint?.ctaFloor; if (floor) ctaFloor = true;
+    // Rows stacked in one slot (capture stackedRows) foot their buttons row by row: in a row, two or more tiles that each
+    // close on a link the source sets with one bottom edge (hints place, within 6px) put those links at the tile foot.
+    const at = !floor && slotHint?.place?.length && new Set(tiles.map((t) => t.row ?? 0)).size > 1 ? matchPlace(ordered, slotHint.place) : null;
+    const footed = new Set();
+    if (at) for (const r of new Set(tiles.map((t) => t.row ?? 0))) {
+      const ends = tiles.filter((t) => (t.row ?? 0) === r).map((t) => [t, ordered[t.range[1] - 1]?.kind === 'cta' ? at[t.range[1] - 1]?.b : null])
+        .filter(([, b]) => Number.isFinite(b)).sort((x, y) => x[1] - y[1]);
+      for (let a = 0; a < ends.length;) {
+        let e = a + 1; while (e < ends.length && ends[e][1] - ends[e - 1][1] <= 6) e += 1;
+        if (e - a >= 2) for (const [t] of ends.slice(a, e)) footed.add(t);
+        a = e;
+      }
+    }
+    if (footed.size) ctaFloor = true;
+    // A band-wide image a cover tile shows is positioned at the tile's column of its row (sliceAt), as a cover card's is.
+    const slice = (t) => {
+      const im = ordered.slice(...t.range).find((n) => n.kind === 'image'); const row = tiles.filter((x) => (x.row ?? 0) === (t.row ?? 0));
+      return im?.backdrop && sliceAt(im, row.indexOf(t), row.length) !== null ? [row.indexOf(t), row.length] : null;
+    };
+    // Source rows stay rows whatever grid a page's later CSS sets: with two rows or more, a full-width tile spans the
+    // line and each row's first tile starts a new one (inline, so a column count set over the module keeps them).
+    const rows = new Set(tiles.map((t) => t.row ?? 0)).size > 1;
+    const line = (t, k) => (!rows ? [] : t.width >= 0.9 ? ['grid-column: 1 / -1'] : k && (tiles[k - 1].row ?? 0) !== (t.row ?? 0) ? ['grid-column-start: 1'] : []);
     return [
       streamHtml(ordered.slice(0, tiles[0].range[0]), ctx),
-      `<div class="tiles${sm ? ' tiles-keep' : ''}${floor ? ' cta-floor' : ''}"${sm ? ` style="--tile-span-sm: ${sm}"` : ''}>${tiles.map((t, k) => coverCard(ordered.slice(...t.range), true, ctx, 'tile', [`--tile-span: ${spans[k]}`])).join('')}</div>`,
+      `<div class="tiles${sm ? ' tiles-keep' : ''}${floor ? ' cta-floor' : ''}"${sm ? ` style="--tile-span-sm: ${sm}"` : ''}>${tiles.map((t, k) => coverCard(ordered.slice(...t.range), true, ctx, footed.has(t) ? 'tile cta-foot' : 'tile', [`--tile-span: ${spans[k]}`, ...line(t, k)], acc ? accordionBody(acc, t.range[0]) : streamHtml, slice(t))).join('')}</div>`,
       streamHtml(ordered.slice(tiles.at(-1).range[1]), ctx),
     ].filter(Boolean).join('\n        ');
   }
@@ -1110,16 +1163,7 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     const src = across >= 1 ? Math.min(across, rep.count) : null;
     const cols = Number.isInteger(m.columns) && m.columns > 0 ? m.columns : src ?? (rep.count === 1 || rep.count % 3 === 0 ? 3 : 2);
     const over = typeof m.layout === 'string' && m.layout.split(/\s+/).includes('overlay');
-    const accBody = (a) => (nodes, c) => {
-      const out = []; let p = 0;
-      for (const it of (acc?.items || []).filter((x) => x.head[0] >= a && x.panel[1] <= a + nodes.length)) {
-        const [h0, h1, p1] = [it.head[0] - a, it.head[1] - a, it.panel[1] - a];
-        out.push(streamHtml(nodes.slice(p, h0), c), `<details class="accordion-item"><summary>${streamHtml(nodes.slice(h0, h1), c)}</summary><div class="accordion-panel">${streamHtml(nodes.slice(h1, p1), c)}</div></details>`);
-        p = p1;
-      }
-      out.push(streamHtml(nodes.slice(p), c));
-      return out.filter(Boolean).join('');
-    };
+    const accBody = (a) => accordionBody(acc, a);
     // An li card that is the whole card (no anchor, no accordion in it) gives the card its parts: title, text, icon, link as blocks.
     const unwrap = (it) => (it.length === 1 && isLiCard(it[0]) && !it[0].anchor && !acc?.items?.length ? it[0].children : it);
     const slice = (it, k) => { const im = over && it.find((n) => n.kind === 'image'); return im?.backdrop && sliceAt(im, k % cols, cols) !== null ? [k % cols, cols] : null; };
@@ -1310,7 +1354,12 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
       const e = ps.findLastIndex((p) => inRow(p, r)); const mid = [];
       for (let k = a; k <= e; k++) if (!inRow(ps[k], r)) mid.push(k);
       const bottom = Math.max(...ps.slice(a, e + 1).filter((p) => inRow(p, r)).map((p) => p.b));
-      if (mid.length && mid.every((k) => ps[k]?.col === -1 && ps[k].y >= bottom) && !crosses(a, e)) {
+      // A row whose DOM is column by column (each column's run contiguous) reads in DOM order: a link between two
+      // columns' runs ends the column before it (a card's link), not a full-width line below the row.
+      const cols = ps.slice(a, e + 1).filter((p) => inRow(p, r)).map((p) => p.col);
+      const byCol = new Set(cols).size >= 2 && cols.every((c, j) => !j || c === cols[j - 1] || !cols.slice(0, j).includes(c));
+      const cardLink = byCol && mid.every((k) => ordered[k].kind === 'cta') && mid.every((k) => k < e && ps[k - 1]?.col !== ps[e]?.col);
+      if (mid.length && !cardLink && mid.every((k) => ps[k]?.col === -1 && ps[k].y >= bottom) && !crosses(a, e)) {
         const idx = [...Array(e - a + 1).keys()].map((j) => a + j); const order = [...idx.filter((k) => !mid.includes(k)), ...mid];
         out ||= [...ordered]; const o0 = order.map((k) => out[k]); const p0 = order.map((k) => ps[k]);
         ps = [...ps]; o0.forEach((n, j) => { out[a + j] = n; ps[a + j] = p0[j]; });
@@ -1327,8 +1376,14 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
       const rowMajor = run.every(([, p], j) => !j || p.y >= run[j - 1][1].y);
       // A column holding two images is a grid of several lines, its DOM already row by row.
       const imgs = run.filter(([n]) => n.kind === 'image').map(([, p]) => p.col);
-      const oneLine = imgs.length === new Set(imgs).size;
-      if (!colMajor && !rowMajor && oneLine && !crosses(a, b - 1)) { out ||= [...ordered]; [...run].sort((x, y) => x[1].col - y[1].col).forEach(([n], j) => { out[a + j] = n; }); }
+      // So is a run over two lines of its region (rows of the same columns: a zig-zag, text | image then image | text).
+      const lns = new Set(run.map(([, p]) => p.ln).filter(Number.isInteger));
+      const oneLine = imgs.length === new Set(imgs).size && lns.size <= 1;
+      // Two or more text columns whose runs are already contiguous (a row the source reorders with CSS, its DOM column by
+      // column): the DOM is the reading order and stays (the content gate reads it).
+      const contiguous = run.every(([, p], j) => !j || p.col === run[j - 1][1].col || !run.slice(0, j).some(([, q]) => q.col === p.col));
+      const texts = new Set(run.filter(([n]) => n.kind !== 'image').map(([, p]) => p.col)).size >= 2;
+      if (!colMajor && !rowMajor && oneLine && !(contiguous && texts) && !crosses(a, b - 1)) { out ||= [...ordered]; [...run].sort((x, y) => x[1].col - y[1].col).forEach(([n], j) => { out[a + j] = n; }); }
       a = b;
     }
     return out || ordered;
@@ -1413,8 +1468,16 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     const nest = (g) => `<div class="src-col">${g.nest.lines.map((l) => `<div class="src-cols" style="${style({ spans: g.nest.spans, gap: g.gap })}">${l.map(col).join('')}</div>`).join('\n        ')}</div>`
       + g.nest.side.map(([a, b]) => `<div class="src-col">${streamHtml(nodes.slice(a, b), ctx)}</div>`).join('');
     const half = (h) => { srcAt = true; return `<div class="src-col at" style="--src-at: ${h.at}">${streamHtml(nodes.slice(...h.head), ctx)}<div class="src-cols" style="${style({ spans: h.spans })}">${h.cols.map(col).join('')}</div></div>`; };
+    // Columns the source's DOM lists in another order than it shows them (CSS order, row-reverse) stay in DOM order (the
+    // reading order the content gate compares), each placed at its column with order.
+    const ordered = (cols) => {
+      const dom = cols.map((r, k) => [r, k]).sort((x, y) => x[0][0] - y[0][0]);
+      const texts = cols.filter(([a, b]) => nodes.slice(a, b).some((n) => n.kind !== 'image')).length >= 2;
+      if (!texts || dom.every(([, k], j) => k === j)) return cols.map(col).join('');
+      return dom.map(([r, k]) => col(r).replace(/^<(div|a)\b([^>]*?)( style="([^"]*)")?>/, (all, t, attrs, st, v) => `<${t}${attrs} style="order: ${k + 1}${v ? `; ${v}` : ''}">`)).join('');
+    };
     return sc.segs.map((g) => (g.full ? streamHtml(nodes.slice(...g.full), ctx)
-      : `<div class="src-cols" style="${style(g)}">${g.nest ? nest(g) : g.halves ? g.halves.map(half).join('') : g.cols.map(col).join('')}</div>`))
+      : `<div class="src-cols" style="${style(g)}">${g.nest ? nest(g) : g.halves ? g.halves.map(half).join('') : ordered(g.cols)}</div>`))
       .filter(Boolean).join('\n        ');
   }
   const tabsOk = (tabs) => tabs?.panels?.length === tabs?.labels?.length && tabs.panels.every(Array.isArray);
@@ -1522,14 +1585,28 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     if (mappedTiles && !hTiles && hint.cols?.[1440] >= 2) hTiles = hintTiles(s.ordered, hint);
     const base = (m.layout || (hTiles ? 'tiles' : auto)).split(/\s+/);
     let layout = sc ? ['columns'] : base;
-    const ctx = { band: layout.includes('media-band'), split: layout.includes('split'), bandImage: null, buttons: 0 };
+    // A media-band paints the slot's first image behind the whole band only when the image is the band's: nothing but
+    // headings before it, or a backdrop at least 0.6 × the source band's height. An image the source sets mid-slot (a
+    // photo or quote panel inside a wrapper band kept whole) leaves the slot a stack, where a backdrop image is a cover
+    // panel holding only the text after it (inlineCover); a band-wide cover would stretch it behind every node.
+    let inlineCover = null;
+    if (layout.includes('media-band')) {
+      const k = s.ordered.findIndex((n) => n.kind === 'image'); const im = s.ordered[k];
+      const paints = im?.backdrop && im.height > 0 && hint.minH?.[1440] > 0 && im.height >= 0.6 * hint.minH[1440];
+      if (k > 0 && !s.ordered.slice(0, k).every((n) => n.kind === 'heading') && !paints) {
+        warnings.push(`${sid}: media-band, but the slot's first image sits mid-slot (node ${k}) — rendered as a stack`);
+        layout = layout.filter((l) => l !== 'media-band' && l !== 'overlay'); if (!layout.length) layout = ['stack'];
+        if (im.backdrop) inlineCover = im;
+      }
+    }
+    const ctx = { band: layout.includes('media-band'), split: layout.includes('split'), bandImage: null, buttons: 0, inlineCover };
     // A slot with no image of its own whose source band is painted by a photo (hints bgSrc) keeps it as a scrimmed backdrop.
     const hasImg = (ns) => ns.some((n) => n.kind === 'image' || hasImg(n.children || []));
     const backdrop = hint.bgSrc && !ctx.band && !ctx.split && !hasImg(s.ordered) ? hint.bgSrc : null;
     // A split's data table and what follows it go full width below the image and its text (.split-below).
     const imgAt = s.ordered.findIndex((n) => n.kind === 'image');
     const cut = ctx.split && imgAt >= 0 ? s.ordered.findIndex((n, k) => k > imgAt && Number.isInteger(n.cell?.table)) : -1;
-    let inner; let below = ''; let headHtml = ''; let cardAcc = null; let bandBelowHere = false;
+    let inner; let below = ''; let headHtml = ''; let cardAcc = null; let tileAcc = null; let bandBelowHere = false;
     // Kept dialogs mark their triggers before the slot renders, and render after it.
     const dialogs = keep.has('dialog') ? dialogsHtml(s, sid) : null;
     if (!dialogs) dialogFor.clear();
@@ -1571,9 +1648,13 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
       // Capture tiles the source turns into tabs on a phone (hints tabsSm): columns at desktop, tabs below 900px.
       const phoneTabs = !hTiles && hint.tabsSm?.length === s.tiles.length && tilesOk(s.tiles, s.ordered.length);
       if (phoneTabs) used.tabs = true;
-      inner = hTiles ? tilesHtml(s.ordered, hTiles.tiles, ctx, hTiles)
+      // A kept accordion whose items each sit inside one tile stays collapsed in its tile.
+      const acc = keep.has('accordion') ? s.behaviour.accordion : null; const tl = hTiles ? hTiles.tiles : s.tiles;
+      tileAcc = acc && accordionOk(acc, s.ordered.length) && acc.items.every((it) => tl.some((t) => it.head[0] >= t.range[0] && it.panel[1] <= t.range[1])) ? acc : null;
+      if (acc && !tileAcc && !phoneTabs && keep.delete('accordion')) warnings.push(`${sid}: accordion kept but an item spans tiles — rendered as tiles`);
+      inner = hTiles ? tilesHtml(s.ordered, hTiles.tiles, ctx, { ...hTiles, acc: tileAcc })
         : phoneTabs ? tabsHtml(s, { labels: hint.tabsSm, panels: s.tiles.map((t) => t.range), visible: false, columns: s.tiles.length, row: true }, ctx, sid)
-          : tilesHtml(s.ordered, s.tiles, ctx, { sm: smSpan(hint) });
+          : tilesHtml(s.ordered, s.tiles, ctx, { sm: smSpan(hint), acc: tileAcc });
     } else if (rep) {
       const acc = keep.has('accordion') ? s.behaviour.accordion : null;
       cardAcc = acc && accordionOk(acc, s.ordered.length) && inCards(acc, rep) ? acc : null;
@@ -1651,7 +1732,8 @@ export function render({ slug, model, tokens, mapping, chromeModel = null, hints
     if (bgTop) { backdropTop = true; vars.push(`--backdrop-ratio: ${bgTop.w} / ${bgTop.h}`); }
     // A single text column the source centres narrow keeps its share of the width (hint measure) at desktop; so do cards it sets one across.
     const oneAcross = layout.includes('cards') && hint.cols?.[1440] === 1 && !(m.columns > 1);
-    const measure = /^\d+%$/.test(hint.measure || '') && !ctx.split && (oneAcross || !layout.some((l) => /cards|tiles|split|columns/.test(l))) ? hint.measure : null;
+    // A carousel of cover slides spans the band: the source's text measure is the slide panel's (place width), not the band's.
+    const measure = /^\d+%$/.test(hint.measure || '') && !ctx.split && !ctx.coverTrack && (oneAcross || !layout.some((l) => /cards|tiles|split|columns/.test(l))) ? hint.measure : null;
     if (measure) { measured = true; vars.push(`--src-measure: ${measure}`); }
     // A plain band takes the source's space above and below its content (hint inset) on the 8px grid; the CSS keeps it
     // within twice the kit's. A band painted with an image keeps the kit's: it keeps the source's height already.
@@ -1904,13 +1986,16 @@ ${srcPadded ? `  .site-main section.src-pad { padding-top: min(var(--src-pt), 2 
   .site-main .tiles { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: ${v('--layout-column-gap', '40px')}; margin: 16px 0; }
   .site-main .tiles > * { grid-column: span var(--tile-span, 12); min-width: 0; margin: 0; }${minHeight ? `
   .site-main .band.min-h { min-height: var(--band-min-h); }` : ''}${measured ? `
-  .site-main .band.measure [data-slot-body] { max-width: var(--src-measure); margin-inline: auto; }` : ''}${srcSize ? `
+  .site-main .band.measure [data-slot-body] { max-width: var(--src-measure); margin-inline: auto; }` : ''}${btnText ? `
+  .site-main .btn-text { padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: 1.2; text-align: start; cursor: pointer; }` : ''}${srcSize ? `
   .site-main :is(h1, h2, h3, h4, h5, h6).heading.src-size { font-size: calc(${v('--type-body-font-size', '16px')} * var(--src-fs)); }
   .site-main .emphasis-large.src-size { font-size: calc(${v('--type-body-font-size', '16px')} * var(--src-fs)); }` : ''}
   .site-main .card { background: ${r('--card-bg', v('--palette-light-band-bg', 'transparent'))}; border-radius: ${r('--card-radius', v('--radii-card', '0'))}; box-shadow: ${v('--shadows-card', 'none')}; padding: ${r('--card-padding', '40px')}; }${rootNames.has('--card-title-color') ? '\n  .site-main .card :is(h2, h3, h4, .heading) { color: var(--card-title-color); }' : ''}
   .site-main .card > :last-child { margin-bottom: 0; }${ctaFloor ? `
   .site-main .cta-floor > :is(.card, .tile) { display: flex; flex-direction: column; }
-  .site-main .cta-floor > :is(.card, .tile) > .actions:last-child { margin-top: auto; padding-top: 24px; }` : ''}
+  .site-main .cta-floor > :is(.card, .tile) > .actions:last-child { margin-top: auto; padding-top: 24px; }
+  .site-main .tile.cta-foot { display: flex; flex-direction: column; }
+  .site-main .tile.cta-foot > .actions:last-child { margin-top: auto; padding-top: 24px; }` : ''}
   .site-main .card .media { margin: 0 0 16px; }
   .site-main .card .media img { display: block; width: 100%; max-height: none; }
   .site-main .card:has(> .media:first-child) { overflow: hidden; }${cardBleed ? `

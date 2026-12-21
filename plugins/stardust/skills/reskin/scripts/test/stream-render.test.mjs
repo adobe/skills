@@ -490,7 +490,7 @@ check('tiles: each capture tile renders at its span in source order, a backdrop 
   const model = { metadata: {}, sections: [{ slot: 's01', ordered, tiles }] };
   const { html } = render({ slug: 't', model, tokens, mapping: { pages: { t: { slots: { s01: { layout: 'tiles', width: 'wide' } } } } }, now: 'x' });
   assert.match(html, /<div class="tiles"><div class="tile card card-overlay place-x-end place-y-middle place-boxed card-panel" style="--tile-span: 8; --media-height: 566px; --place-width: 43%"><img class="card-img" [^>]*alt="Q"><div class="card-body">[\s\S]*Quote/);
-  assert.match(html, /<div class="tile" style="--tile-span: 4">[\s\S]*Results[\s\S]*<div class="tile" style="--tile-span: 12">[\s\S]*We have 180/);
+  assert.match(html, /<div class="tile" style="--tile-span: 4">[\s\S]*Results[\s\S]*<div class="tile" style="--tile-span: 12; grid-column: 1 \/ -1">[\s\S]*We have 180/);
   const models = { t: model };
   assert.match(checkMapping({ pages: { t: { slots: { s01: { layout: 'stack', width: 'wide' } } } } }, { models }).join('\n'), /s01: the source sets 3 parts side by side in 2 row\(s\) \(capture tiles\), but layout "stack" stacks them — use tiles/);
   assert.deepEqual(checkMapping({ pages: { t: { slots: { s01: { layout: 'tiles', width: 'wide' } } } } }, { models }), []);
@@ -2492,6 +2492,88 @@ check('mappingWarnings: a source row (capture row) a mapped stack piles up names
   assert.deepEqual(w, ['pages.t.slots.s01: the source sets 4 items in a row (capture row), but layout "stack" stacks them — map tiles (laid out from the source measurements, --spec-dir) or cards with columns: 4']);
   assert.deepEqual(mappingWarnings({ pages: { t: { slots: { s01: { layout: 'tiles' } } } } }, { models }), []);
   assert.deepEqual(mappingWarnings({ pages: { t: { slots: { s01: { layout: 'stack' } } } } }, { models: { t: { sections: [{ ...models.t.sections[0], row: 1 }] } } }), []);
+});
+
+// ---- round 2: what the full AstraZeneca validation still found --------------------------------------------------
+const r2 = (ordered, slot, hints = {}, extra = {}) => render({ slug: 't', model: { metadata: {}, sections: [{ slot: 's01', ordered, ...extra }] }, tokens, mapping: { pages: { t: { slots: { s01: slot } } } }, hints: { s01: hints }, now: 'x' }).html;
+const photo = (n, o = {}) => ({ kind: 'image', currentSrc: `https://example.test/slide-${n}.jpg`, alt: '', background: true, ...o });
+check('carousel: a track of photos the source sets its slide text on renders every slide as a cover card (the capture measures only the shown slide); the text measure does not narrow it', () => {
+  const shown = { backdrop: 'panel', bleed: true, height: 590, place: { x: 'start', y: 'middle', width: 0.35 }, scrim: false };
+  const ordered = [photo(1), photo(2, shown), { kind: 'heading', level: 'h3', text: 'Population Genomics' }, { kind: 'paragraph', text: 'One.' }, { kind: 'heading', level: 'h3', text: 'Multi-omics' }, { kind: 'paragraph', text: 'Two.' }];
+  const html = r2(ordered, { layout: 'media-band', width: 'wide', behaviour: 'carousel' }, { measure: '49%' }, { behaviour: { carousel: { slides: [[0, 1], [1, 2]], synced: [[[2, 4], [4, 6]]] } } });
+  assert.equal((html.match(/class="slide-cover card card-overlay[^"]*"/g) || []).length, 2, 'both slides are cover cards');
+  assert.match(html, /--media-height: 590px/);
+  assert.ok(!/<div class="slide"[^>]*><figure/.test(html), 'no slide opens on a figure');
+  assert.ok(html.indexOf('slide-1.jpg') < html.indexOf('Population Genomics') && html.indexOf('slide-2.jpg') < html.indexOf('Multi-omics'), 'slide k takes text group k');
+  assert.ok(!/class="band[^"]*\bmeasure\b/.test(html), 'a cover carousel spans the band');
+});
+check('media-band: an image the source sets mid-slot is no band backdrop — the slot is a stack and a backdrop image is a cover panel holding only the text after it', () => {
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Genitourinary cancers today' }, { kind: 'paragraph', text: 'Intro one.' }, { kind: 'paragraph', text: 'Intro two.' },
+    photo('quote', { backdrop: 'bare', bleed: false, height: 260, place: { x: 'center', y: 'middle', width: 0.92 }, scrim: true }), { kind: 'paragraph', text: 'AstraZeneca aims to transform care.', emphasis: 'large' },
+    { kind: 'heading', level: 'h3', text: 'About prostate cancer' }, { kind: 'paragraph', text: 'Body.' }];
+  const html = r2(ordered, { layout: 'media-band overlay', width: 'wide' }, { minH: { 1440: 1908, 360: 3692 }, bgMedia: true });
+  assert.ok(!/class="band[^"]*layout-media-band/.test(html), 'not a media-band');
+  const cover = html.match(/<div class="inline-cover card card-overlay[^"]*"[^>]*>([\s\S]*?)<\/div><\/div>/);
+  assert.ok(cover, 'an inline cover panel');
+  assert.match(cover[1], /slide-quote\.jpg/); assert.match(cover[1], /AstraZeneca aims to transform care/);
+  assert.ok(!/About prostate cancer/.test(cover[1]), 'the next heading is outside the panel');
+  const lead = r2([photo('hero', { backdrop: 'bare', height: 410 }), { kind: 'heading', level: 'h1', text: 'Hero' }], { layout: 'media-band overlay' }, { minH: { 1440: 410 }, bgMedia: true });
+  assert.match(lead, /class="band[^"]*layout-media-band/, 'a leading image is still the band\'s');
+});
+check('source columns the DOM lists in another order than the source shows them stay in DOM order, each placed with order; a link between two columns\' runs stays in its column', () => {
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Approaches' }, photo('tcr', { rw: 607, background: undefined }), { kind: 'heading', level: 'h3', text: 'TCR T' }, { kind: 'paragraph', text: 'TCR body.' },
+    { kind: 'cta', text: 'Learn more about TCR', absHref: 'https://example.test/tcr' }, photo('car', { rw: 607, background: undefined }), { kind: 'heading', level: 'h3', text: 'CAR T' }, { kind: 'paragraph', text: 'CAR body.' }];
+  const key = (n) => (n.kind === 'image' ? assetKey(n.currentSrc) : normText(n.text));
+  const col = { 1: 1, 2: 1, 3: 1, 4: -1, 5: 0, 6: 0, 7: 0 };
+  const place = ordered.slice(1).map((n, j) => ({ k: key(n), r: col[j + 1] < 0 ? -1 : 0, col: col[j + 1], y: n.kind === 'cta' ? 500 : n.kind === 'image' ? 100 : 400, b: n.kind === 'cta' ? 540 : n.kind === 'image' ? 380 : 480 }));
+  const html = r2(ordered, { layout: 'stack', width: 'wide' }, { cols: { 1440: 2 }, spans: [6, 6], gap: 26, place, rows: { place, shapes: [{ spans: [6, 6], gap: 26 }] } });
+  assert.ok(html.indexOf('TCR T') < html.indexOf('CAR T'), 'DOM order kept');
+  assert.ok(html.indexOf('Learn more about TCR') < html.indexOf('CAR T'), 'the link stays with its column');
+  if (/class="src-cols"/.test(html)) assert.match(html, /style="order: 2[;"]/, 'the first DOM column is placed second');
+});
+check('a zig-zag (text | image, then image | text: two lines of one region) keeps its DOM order, each image with its own pair', () => {
+  const ordered = [{ kind: 'heading', level: 'h3', text: 'About prostate cancer' }, { kind: 'paragraph', text: 'Prostate body.' }, photo('stages-a', { rw: 607, background: undefined, side: 'right' }),
+    photo('stages-b', { rw: 607, background: undefined, side: 'left' }), { kind: 'paragraph', text: 'Treatment body.' }];
+  const key = (n) => (n.kind === 'image' ? assetKey(n.currentSrc) : normText(n.text));
+  // line 0: text col 0, image a col 1; line 1: image b col 0, text col 1
+  const at = [[0, 0, 10, 60], [0, 0, 80, 300], [1, 0, 10, 300], [0, 1, 400, 700], [1, 1, 400, 700]];
+  const place = ordered.map((n, j) => ({ k: key(n), r: 0, col: at[j][0], ln: at[j][1], y: at[j][2], b: at[j][3] }));
+  const html = r2(ordered, { layout: 'stack', width: 'wide' }, { cols: { 1440: 2 }, spans: [6, 6], gap: 26, place, rows: { place, shapes: [{ spans: [6, 6], gap: 26 }] } });
+  assert.ok(html.indexOf('stages-a') < html.indexOf('stages-b'), 'the first pair\'s image before the second\'s (source DOM order)');
+  assert.ok(html.indexOf('Prostate body.') < html.indexOf('stages-a') && html.indexOf('stages-b') < html.indexOf('Treatment body.'), 'each image beside its own text');
+});
+check('a source button whose label the source sets large keeps the source size as an unpadded text control, never a kit button at body size', () => {
+  const html = r2([{ kind: 'text', parentTag: 'button', text: '01', emphasis: 'large' }, { kind: 'text', parentTag: 'button', text: 'Next' }], { layout: 'stack' }, { size: { 1440: { '01': 3.75 }, 360: { '01': 2.6 } } });
+  assert.match(html, /<button class="btn-text emphasis-large src-size" style="--src-fs: 3\.75; --src-fs-sm: 2\.6" type="button">01<\/button>/);
+  assert.match(html, /<button class="btn[^"]*" type="submit">Next<\/button>/, 'a body-size label stays a button');
+  assert.match(html, /\.btn-text \{ padding: 0;/);
+});
+check('tiles: a kept accordion whose items each sit inside one tile stays collapsed in its tile', () => {
+  const t = (n) => [{ kind: 'heading', level: 'h3', text: `Area ${n}` }, { kind: 'heading', level: 'h4', text: `Explore ${n}` }, { kind: 'paragraph', text: `Hidden ${n}.` }];
+  const ordered = [...t(1), ...t(2)];
+  const html = r2(ordered, { layout: 'tiles', behaviour: 'accordion' }, {}, { tiles: [{ range: [0, 3], row: 0, width: 0.45 }, { range: [3, 6], row: 0, width: 0.45 }], behaviour: { accordion: { items: [{ head: [1, 2], panel: [2, 3] }, { head: [4, 5], panel: [5, 6] }] } } });
+  assert.equal((html.match(/<details class="accordion-item"><summary>/g) || []).length, 2);
+  assert.match(html, /<div class="tile[^"]*"[^>]*>[\s\S]*?<details class="accordion-item"><summary>[\s\S]*?Explore 1[\s\S]*?Hidden 1/);
+});
+check('tiles: a band-wide image a cover tile shows is positioned at the tile\'s column of its row', () => {
+  const t = (n) => [photo(`wide-${n}`, { rw: 1280, backdrop: 'bare', height: 711, background: undefined }), { kind: 'heading', level: 'h3', text: `Platform ${n}` }];
+  const html = r2([...t(1), ...t(2), ...t(3)], { layout: 'tiles', width: 'wide' }, {}, { measure: 1224, tiles: [{ range: [0, 2], row: 0, width: 0.29 }, { range: [2, 4], row: 0, width: 0.29 }, { range: [4, 6], row: 0, width: 0.29 }] });
+  const pos = [...html.matchAll(/class="card-img" style="object-position: (\d+)% 50%"/g)].map((m) => Number(m[1]));
+  assert.equal(pos.length, 3); assert.ok(pos[0] < pos[1] && pos[1] < pos[2], String(pos));
+});
+check('tiles in stacked rows: the tiles of one row whose closing links the source lines up share a foot; full-width tiles span the line and each row starts a new one', () => {
+  const card = (n) => [{ kind: 'heading', level: 'h3', text: `Area ${n}` }, { kind: 'paragraph', text: `Body ${n}.` }, { kind: 'cta', text: `Learn more ${n}`, absHref: `https://example.test/${n}` }];
+  const ordered = [{ kind: 'heading', level: 'h2', text: 'Our work' }, ...card(1), ...card(2), ...card(3), { kind: 'heading', level: 'h2', text: 'Key achievements' }, { kind: 'paragraph', text: 'Stat one.' }, { kind: 'paragraph', text: 'Stat two.' }];
+  const tiles = [{ range: [0, 1], row: 0, width: 1 }, { range: [1, 4], row: 1, width: 0.31 }, { range: [4, 7], row: 1, width: 0.31 }, { range: [7, 10], row: 1, width: 0.31 }, { range: [10, 11], row: 2, width: 1 }, { range: [11, 12], row: 3, width: 0.31 }, { range: [12, 13], row: 3, width: 0.31 }];
+  const b = { 'learn more 1': 1907, 'learn more 2': 1907, 'learn more 3': 1927 };
+  const place = ordered.map((n, j) => ({ k: normText(n.text), r: 0, col: j % 3, y: (b[normText(n.text)] || 1000) - 40, b: b[normText(n.text)] || 1000, ...(n.kind === 'cta' ? { c: true } : {}) }));
+  const html = r2(ordered, { layout: 'tiles', width: 'wide' }, { place }, { tiles });
+  const tileTags = [...html.matchAll(/<div class="(tile[^"]*)" style="([^"]*)"/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(tileTags.map(([c]) => c.includes('cta-foot')), [false, true, true, false, false, false, false], 'the two lined-up links foot their tiles; the third is out of line');
+  assert.match(html, /\.tile\.cta-foot > \.actions:last-child \{ margin-top: auto;/);
+  assert.deepEqual(tileTags.map(([, st]) => (st.match(/grid-column[^;]*/) || [''])[0]), ['grid-column: 1 / -1', 'grid-column-start: 1', '', '', 'grid-column: 1 / -1', 'grid-column-start: 1', '']);
+  const one = r2(ordered.slice(1, 10), { layout: 'tiles', width: 'wide' }, { place }, { tiles: [{ range: [0, 3], row: 0, width: 0.31 }, { range: [3, 6], row: 0, width: 0.31 }, { range: [6, 9], row: 0, width: 0.31 }] });
+  assert.ok(!/grid-column/.test(one.match(/<div class="tiles[\s\S]*?<\/section>/)[0].replace(/<style[\s\S]*?<\/style>/g, '')), 'one row: no line placement');
 });
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

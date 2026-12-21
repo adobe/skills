@@ -17,12 +17,18 @@ export function matchSlots(model, spec) {
   for (const s of model?.sections || []) {
     const st = normText(s.visibleText ?? (s.ordered || []).map(textOf).join(' '));
     const imageLed = s.ordered?.[0]?.kind === 'image';
+    // An image-led slot's band is the one holding its lead image (background included), whatever text it opens with (a
+    // phone-only control); an empty spacer before it is not.
+    const lead = imageLed && assetKey(s.ordered[0].currentSrc || s.ordered[0].src || '');
+    const holds = (b) => !!lead && (spec.nodes || []).some((n) => n.section === b.i && n.src && assetKey(n.src) === lead);
     for (let k = from; k < bands.length; k += 1) {
       const bt = normText(bands[k].firstText);
       const textHit = (x) => !!x && !!st && (st.startsWith(x) || x.startsWith(st));
-      // An empty band goes to an image-led slot unless the next band with text is the slot's own.
+      // An empty band goes to an image-led slot unless the next band with text is the slot's own, or a later band holds
+      // the slot's lead image.
       const next = bt ? null : bands.slice(k + 1).find((x) => normText(x.firstText));
-      const hit = bt ? textHit(bt) : imageLed && !(next && textHit(normText(next.firstText)));
+      const later = !bt && !holds(bands[k]) && bands.slice(k + 1).some(holds);
+      const hit = holds(bands[k]) || (bt ? textHit(bt) : imageLed && !later && !(next && textHit(normText(next.firstText))));
       if (hit) { out.set(s.slot, bands[k].i); from = k + 1; break; }
     }
   }
@@ -141,7 +147,10 @@ function rowsOf(nodes, width) {
     // An icon set just above a region (within its own height, over its link) heads the column under it.
     if (r < 0 && n.w < minW && n.kind === 'image') r = rs.findIndex((q) => q.top - (n.y + n.h) >= 0 && q.top - (n.y + n.h) <= n.h);
     const col = r < 0 ? -1 : rs[r].iv.findIndex(([a, b]) => n.x >= a - 1 && n.x + n.w <= b + 1);
-    place.push({ k, r: col < 0 ? -1 : r, col, y: Math.round(n.y), b: Math.round(n.y + n.h), ...(n.kind === 'text' && /^h[1-6]$/.test(n.tag) ? { h: true } : {}), ...(n.kind === 'control' ? { c: true } : {}) });
+    // ln: the line of its region the node sits on (a region of rows with the same columns has one line per row).
+    const gs = r < 0 ? [] : rs[r].groups;
+    let ln = gs.findIndex((g) => g.nodes.includes(n)); if (ln < 0) ln = gs.findIndex((g) => mid >= g.top && mid <= g.bottom);
+    place.push({ k, r: col < 0 ? -1 : r, col, y: Math.round(n.y), b: Math.round(n.y + n.h), ...(col >= 0 && ln >= 0 ? { ln } : {}), ...(n.kind === 'text' && /^h[1-6]$/.test(n.tag) ? { h: true } : {}), ...(n.kind === 'control' ? { c: true } : {}) });
   }
   const shapes = rs.map((q) => ({ spans: spansOf(q.iv), gap: Math.round(Math.min(...q.iv.slice(1).map(([a], j) => a - q.iv[j][1]))) }));
   return { shapes, place };
