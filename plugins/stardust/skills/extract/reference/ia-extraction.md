@@ -445,19 +445,18 @@ run's selection and every failure stay readable (`crawl.mjs
 
 ## Incremental re-runs
 
-The user may run `$stardust extract` again on the same site to add new
-pages or refresh existing ones.
+A later `$stardust extract` on the same site adds or refreshes pages.
 
 - Default behaviour, `--prep` included: skip URLs whose slug is already
   in `state.json` with status `extracted` or beyond. Crawl only newly
   discovered URLs — `crawl.mjs --skip-captured stardust/state.json`
   drops them before the cap and keeps their slugs; it makes `--pages`
-  exact (no entry page added) and the crawl log then lists only the new
-  pages. Never with `--refresh` / `--refresh-all`: those re-capture
-  pages that are in `state.json` on purpose.
-- `--refresh <slug>` re-extracts a single named page even if already
-  extracted. The new per-page JSON overwrites, but state.json
-  preserves the page's full lifecycle history.
+  exact (no entry page added, no redirect target captured: offer the
+  user each `crawl.redirects[]` target) and the crawl log lists only
+  the new pages. Never with `--refresh` / `--refresh-all`: those
+  re-capture `state.json` pages on purpose.
+- `--refresh <slug>` re-extracts one named page, extracted or not. The
+  new per-page JSON overwrites; state.json keeps the page's history.
 - `--refresh-all` re-extracts every page in the cap. Rare; ask the
   user to confirm.
 - A re-run that resolves a different `originUrl` is rejected (see
