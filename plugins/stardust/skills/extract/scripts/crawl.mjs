@@ -1832,7 +1832,9 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     if (edgeHere) throw Object.assign(new Error(`bot-management challenge not cleared: ${edgeHere}`), { errorClass: 'BotChallenge' });
     if (doc && doc.status() >= 400) {
       if (landedOn(resolvedUrl, doc.url())) throw Object.assign(new Error(`HTTP ${doc.status()}`), { errorClass: 'HTTPError', status: doc.status() });
-      throw Object.assign(new Error(`redirect target ${doc.url()} answers HTTP ${doc.status()}`), { errorClass: 'RedirectBroken', finalUrl: doc.url(), status: doc.status(), ...(client.kind ? { kind: client.kind } : {}) });
+      // the HTTP hops before the script's move (301 /old → /middle), then the failing document
+      const hops = [...(chain.length ? chain : [{ url: resp.url(), status: resp.status() }]), { url: doc.url(), status: doc.status() }];
+      throw Object.assign(new Error(`redirect target ${doc.url()} answers HTTP ${doc.status()}`), { errorClass: 'RedirectBroken', finalUrl: doc.url(), status: doc.status(), chain: hops, ...(client.kind ? { kind: client.kind } : {}) });
     }
     // a 2xx verification interstitial served as a normal page ("One moment, please…", "Just a moment…", CloudFront's
     // "Request blocked" body): the headers say nothing, the page is read (pageWall) — recorded as BotChallenge, never

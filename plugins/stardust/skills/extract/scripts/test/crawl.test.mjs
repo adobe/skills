@@ -1479,7 +1479,7 @@ if (playwrightHere) {
       assert.deepEqual([restored.headings, restored.heading, crawl.smallNotFound(restored)], [1, '404', true]);
     } finally { await browser.close(); }
   });
-  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a small page with no heading under a not-found title stays one, and a decorative aria-hidden one on screen; a client router\'s move at load is a js redirect (an AuthWall at /login), a path the scroll writes is the same page, a script move to another site behind a challenge is its external row', async () => {
+  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a small page with no heading under a not-found title stays one, and a decorative aria-hidden one on screen; a client router\'s move at load is a js redirect (an AuthWall at /login), a path the scroll writes is the same page, a script move to another site behind a challenge is its external row; a 301 to a page whose script moves to a 404 is RedirectBroken with the whole chain', async () => {
     const { chromium } = await import('playwright');
     const { createServer } = await import('node:http');
     const pages = {
@@ -1494,12 +1494,15 @@ if (playwrightHere) {
       // a client router's moves at load (main's page.url() rule), and a path the scroll writes (the same page)
       '/router': `<!doctype html><title>Home</title><h1>Home</h1><p>${'Text '.repeat(60)}</p><script>history.replaceState(null, '', '/en/')</script>`,
       '/spa-login': `<!doctype html><title>Home</title><h1>Home</h1><p>${'Text '.repeat(60)}</p><script>history.replaceState(null, '', '/login')</script>`,
+      // 301 → /middle, whose script moves to a 404: RedirectBroken with the whole chain (noLivePages reads it)
+      '/middle': `<!doctype html><title>M</title><h1>M</h1><p>${'Text '.repeat(60)}</p><script>setTimeout(() => location.replace('/broken'), 300)</script>`,
       '/scroll': `<!doctype html><title>List</title><h1>List</h1><p style="height:4000px">${'Text '.repeat(60)}</p><script>addEventListener('scroll', () => { if (scrollY > 1000) history.replaceState(null, '', '/scroll/page/2'); })</script>`,
       // shown 1.5 s after load: after the fast settle (1.2 s), before the scroll and the reveal settle end
       '/fade': '<!doctype html><title>Oops</title><h1 id="t" style="opacity:0">Page not found</h1><p>Nothing here.</p><script>setTimeout(() => { document.getElementById("t").style.opacity = 1; }, 1500)</script>',
     };
     const server = createServer((q, r) => {
       // partner.localhost: another site behind an edge challenge, which a script on /partner moves to
+      if (q.url === '/old') { r.writeHead(301, { location: '/middle' }); r.end(); return; }
       if (q.headers.host.startsWith('partner.')) { r.writeHead(403, { 'content-type': 'text/html', 'cf-mitigated': 'challenge', server: 'cloudflare' }); r.end('<title>Just a moment...</title>'); return; }
       const body = q.url === '/partner' ? `<!doctype html><title>Partner</title><h1>Partner</h1><p>${'Text '.repeat(60)}</p><script>setTimeout(() => location.replace('http://partner.localhost:${server.address().port}/'), 300)</script>` : pages[q.url];
       r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no');
@@ -1516,6 +1519,10 @@ if (playwrightHere) {
       assert.deepEqual(await moved('/router'), ['js', `${base}/en/`, false]);
       assert.deepEqual(await moved('/partner'), ['js', `http://partner.localhost:${server.address().port}/`, true], 'another site: its redirect-external row, never its challenge');
       assert.equal(await moved('/scroll'), 'List');
+      await assert.rejects(capturePage(context, `${base}/old`, 'old', argsFor(out)), (e) => {
+        assert.deepEqual([e.errorClass, e.status, crawl.failureRow(`${base}/old`, 'old', e).chain.map((h) => `${h.status} ${new URL(h.url).pathname}`)], ['RedirectBroken', 404, ['301 /old', '200 /middle', '404 /broken']]);
+        return true;
+      });
       await assert.rejects(capturePage(context, `${base}/spa-login`, 'spa-login', argsFor(out)), { errorClass: 'AuthWall' });
       for (const path of ['/gone', '/aria', '/fade', '/bare', '/decor']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
