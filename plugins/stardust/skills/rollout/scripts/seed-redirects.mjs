@@ -25,8 +25,8 @@
  * one comment line. A source EDS never matches against the redirects sheet (a `:`, `%` or other character outside
  * `A-Za-z0-9._~/-`: the request 404s first, measured on a live site) goes to <out dir>/redirects-cdn.tsv instead:
  * a CDN rule's job. With rollout's coverage (default path, when present) a row is written only when its destination
- * is a delivered page (status deployed or verified) — a redirect into a page of a later wave would 404; re-run the seed
- * after each wave.
+ * is a delivered page (not pending, converting, or a failed first delivery) — a redirect into a page of a later wave
+ * would 404; re-run the seed after each wave.
  * Exit 1 when there is nothing to seed from: no knowledge, no state.json site.redirects and no crawl log.
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
@@ -149,14 +149,19 @@ async function main() {
   const existing = existsSync(out) ? readFileSync(out, 'utf8') : '';
   const sources = existing.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\t+|\s{2,}/)[0]);
   const coverage = arg('coverage', join('stardust', 'rollout', 'coverage', 'pages.json'));
-  // a delivered page (deployed or verified) by its delivered path, and by the knowledge row of its source URL (rollout
-  // records it); `served` = the URL each is served at (rollout lib publicUrl: a folder index keeps its `/`)
-  let delivered = null; let served = null;
+  // a delivered page by its delivered path, and by the knowledge row of its source URL (rollout records it): every row
+  // but the ones not delivered yet. A stale page keeps its delivered URL (coverage-model.md), and so does a failed one
+  // that was deployed before (the gate flipped it); a failed first delivery is not live
+  let delivered = null; let served = null; // served: the URL each is served at (publicUrl: a folder index keeps its `/`)
   if (existsSync(coverage)) {
-    const covered = JSON.parse(readFileSync(coverage, 'utf8')).pages.filter((pg) => pg.delivery && ['deployed', 'verified'].includes(pg.delivery.status));
+    const live = (d) => d && !['pending', 'content-pending', 'converting'].includes(d.status) && (d.status !== 'failed' || Boolean(d.deployedAt));
+    const covered = JSON.parse(readFileSync(coverage, 'utf8')).pages.filter((pg) => live(pg.delivery));
     const sources = new Set(covered.map((pg) => pg.source && pg.source.sourceUrl).filter(Boolean));
     delivered = new Set(covered.map((pg) => pathKey(pg.path || `/${pg.slug}`)));
-    served = new Map(covered.map((pg) => [pathKey(pg.path || `/${pg.slug}`), publicUrl(pg)]));
+    // two pages under one key (/about.html and /about/) are served at two URLs: neither wins, migrate's rule decides
+    served = new Map();
+    for (const pg of covered) { const k = pathKey(pg.path || `/${pg.slug}`); served.set(k, served.has(k) && served.get(k) !== publicUrl(pg) ? null : publicUrl(pg)); }
+    for (const [k, v] of served) if (v === null) served.delete(k);
     jl('urls.jsonl').forEach((u) => { if (u.eds_path && (sources.has(u.url) || sources.has(u.final_url))) delivered.add(pathKey(u.eds_path)); });
   }
   const { rows, cdn, counts, decisions } = seedRows(jl('redirects.jsonl'), jl('urls.jsonl'), sources, { pathKey, deliveredUrl, crawl, pages, served }, delivered);

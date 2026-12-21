@@ -129,6 +129,29 @@ check("CLI: the decision list prints the source with its query, and a coverage r
   assert.match(readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8"), /\n\/old-about\t\/about\/\n$/);
   rmSync(cwd, { recursive: true });
 });
+check("CLI: a stale page, or a deployed page the gate failed, keeps its delivered URL; a failed first delivery is no destination. A leaf and a folder index under one key (/about.html, /about/) each keep their own URL, in either coverage order", () => {
+  const run = (pages) => {
+    const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-coverage-"));
+    mkdirSync(join(cwd, "stardust", "current"), { recursive: true }); mkdirSync(join(cwd, "stardust", "rollout", "coverage"), { recursive: true });
+    writeFileSync(join(cwd, "stardust", "current", "_crawl-log.json"), JSON.stringify({ crawl: { redirects: ["stale", "gated", "never", "about.html", "about"].map((p) => ({ url: `${O}/old-${p.replace(/\W/g, "")}`, kind: "http", status: 301, target: `${O}/${p}` })) } }));
+    writeFileSync(join(cwd, "stardust", "rollout", "coverage", "pages.json"), JSON.stringify({ pages }));
+    const r = spawnSync(process.execPath, [join(HERE, "..", "seed-redirects.mjs")], { cwd, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const rows = readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8").split("\n").filter((l) => l && !l.startsWith("#")).sort();
+    rmSync(cwd, { recursive: true });
+    return [rows, (r.stdout.match(/later wave (\d+)/) || [])[1]];
+  };
+  const at = (slug, path, status, html, extra = {}) => ({ slug, path, source: { migratedHtml: `stardust/migrated/${html}` }, delivery: { status, ...extra } });
+  const pages = [
+    at("stale", "/stale", "stale", "stale/index.html", { deployedAt: "2026-12-01T00:00:00Z" }),
+    at("gated", "/gated", "failed", "gated/index.html", { deployedAt: "2026-12-01T00:00:00Z", error: "gate: FAIL" }),
+    at("never", "/never", "failed", "never/index.html", { error: "push failed" }),
+    at("about-html", "/about", "verified", "about.html"), at("about", "/about", "verified", "about/index.html"),
+  ];
+  const expected = ["/old-about\t/about/", "/old-abouthtml\t/about", "/old-gated\t/gated/", "/old-stale\t/stale/"];
+  assert.deepEqual(run(pages), [expected, "1"]);
+  assert.deepEqual(run([...pages].reverse()), [expected, "1"]);
+});
 check("a 301 to a page that then moves on by script is no permanent move; a passthrough target (/events.php) is no page; a knowledge eds_path leaf still gets migrate's folder `/`", () => {
   const mid = { url: `${O}/old-mid`, kind: "http", status: 301, chain: [{ url: `${O}/old-mid`, status: 301 }, { url: `${O}/middle`, status: 200 }], target: `${O}/campaign` };
   assert.equal(decisionWhy(mid), "301 to /middle, then a client redirect");

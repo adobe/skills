@@ -1456,28 +1456,30 @@ check('a copy without the front door stops with exit 2 (the fatal-error code of 
 });
 
 // The in-page probes on a real DOM (playwright from the project, when it is importable): the heading the small not-found
-// rule reads is the one a person sees (capture()'s visibility test), never one hidden by opacity, visibility or aria-hidden.
+// rule reads is the one a person sees, never one hidden by opacity, visibility or position (aria-hidden hides nothing).
 let playwrightHere = false;
 try { await import('playwright'); playwrightHere = true; } catch { console.log('- wallProbeInPage on a real DOM: playwright not importable here — skipped (run the copy inside a project with playwright installed)'); }
 if (playwrightHere) {
-  await checkAsync('wallProbeInPage on a real DOM: a hidden <h2>404</h2> (opacity 0, visibility hidden, aria-hidden, inside a hidden parent) is no heading; a shown h2 is', async () => {
+  await checkAsync('wallProbeInPage on a real DOM: a hidden <h2>404</h2> (opacity 0, visibility hidden, inside a hidden parent, off-screen) is no heading; a shown h2 is, and an aria-hidden one on screen', async () => {
     const { chromium } = await import('playwright');
     const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
     try {
       const page = await browser.newPage();
       const probeOf = async (body) => { await page.setContent(`<!doctype html><title>Hours</title>${body}`); return page.evaluate(wallProbeInPage); };
-      for (const hidden of ['<h2 style="opacity:0">404</h2>', '<h2 style="visibility:hidden">404</h2>', '<h2 aria-hidden="true">404</h2>', '<div style="opacity:0"><h2>404</h2></div>', '<h2 style="position:absolute;left:-9999px">404</h2>']) {
+      for (const hidden of ['<h2 style="opacity:0">404</h2>', '<h2 style="visibility:hidden">404</h2>', '<div style="opacity:0"><h2>404</h2></div>', '<h2 style="position:absolute;left:-9999px">404</h2>']) {
         const p = await probeOf(`${hidden}<p>Open Monday to Friday, 9 to 5.</p>`);
         assert.deepEqual([p.headings, p.heading, crawl.smallNotFound(p)], [0, '', false], hidden);
       }
-      const shown = await probeOf('<h2>404</h2><p>Nothing here.</p>');
-      assert.deepEqual([shown.headings, shown.heading, crawl.smallNotFound(shown)], [1, '404', true]);
+      for (const body of ['<h2>404</h2><p>Nothing here.</p>', '<h2 aria-hidden="true">404</h2><p>Nothing here.</p>']) {
+        const shown = await probeOf(body);
+        assert.deepEqual([shown.headings, shown.heading, crawl.smallNotFound(shown)], [1, '404', true], body);
+      }
       // a child restores visibility under a hidden parent: shown
       const restored = await probeOf('<div style="visibility:hidden"><h2 style="visibility:visible">404</h2></div><p>Nothing here.</p>');
       assert.deepEqual([restored.headings, restored.heading, crawl.smallNotFound(restored)], [1, '404', true]);
     } finally { await browser.close(); }
   });
-  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a small page with no heading under a not-found title stays one', async () => {
+  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a small page with no heading under a not-found title stays one, and a decorative aria-hidden one on screen; a client router\'s move at load is a js redirect (an AuthWall at /login), a path the scroll writes is the same page, a script move to another site behind a challenge is its external row', async () => {
     const { chromium } = await import('playwright');
     const { createServer } = await import('node:http');
     const pages = {
@@ -1487,18 +1489,35 @@ if (playwrightHere) {
       '/aria': '<!doctype html><title>Oops</title><div role="heading" aria-level="1">Page not found</div><p>Nothing here.</p>',
       // no heading at all: the shared rule reads the title, with an edge reference ID
       '/bare': '<!doctype html><title>404 Not Found</title><p>The requested URL was not found. Reference #18.6f2e1002.1766300000.abc123</p>',
+      // decorative, on screen: a person sees it (the shared reader counts it too)
+      '/decor': '<!doctype html><title>Oops</title><h1 aria-hidden="true" style="font-size:120px">Page not found</h1><p>Nothing here.</p>',
+      // a client router's moves at load (main's page.url() rule), and a path the scroll writes (the same page)
+      '/router': `<!doctype html><title>Home</title><h1>Home</h1><p>${'Text '.repeat(60)}</p><script>history.replaceState(null, '', '/en/')</script>`,
+      '/spa-login': `<!doctype html><title>Home</title><h1>Home</h1><p>${'Text '.repeat(60)}</p><script>history.replaceState(null, '', '/login')</script>`,
+      '/scroll': `<!doctype html><title>List</title><h1>List</h1><p style="height:4000px">${'Text '.repeat(60)}</p><script>addEventListener('scroll', () => { if (scrollY > 1000) history.replaceState(null, '', '/scroll/page/2'); })</script>`,
       // shown 1.5 s after load: after the fast settle (1.2 s), before the scroll and the reveal settle end
       '/fade': '<!doctype html><title>Oops</title><h1 id="t" style="opacity:0">Page not found</h1><p>Nothing here.</p><script>setTimeout(() => { document.getElementById("t").style.opacity = 1; }, 1500)</script>',
     };
-    const server = createServer((q, r) => { const body = pages[q.url]; r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no'); });
+    const server = createServer((q, r) => {
+      // partner.localhost: another site behind an edge challenge, which a script on /partner moves to
+      if (q.headers.host.startsWith('partner.')) { r.writeHead(403, { 'content-type': 'text/html', 'cf-mitigated': 'challenge', server: 'cloudflare' }); r.end('<title>Just a moment...</title>'); return; }
+      const body = q.url === '/partner' ? `<!doctype html><title>Partner</title><h1>Partner</h1><p>${'Text '.repeat(60)}</p><script>setTimeout(() => location.replace('http://partner.localhost:${server.address().port}/'), 300)</script>` : pages[q.url];
+      r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no');
+    });
     await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
     const base = `http://127.0.0.1:${server.address().port}`;
-    const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+    const resolver = ['--host-resolver-rules=MAP partner.localhost 127.0.0.1'];
+    const browser = await chromium.launch({ channel: 'chrome', args: resolver }).catch(() => chromium.launch({ args: resolver }));
     const out = mkdtempSync(join(tmpdir(), 'crawl-real-'));
     try {
       const context = await browser.newContext();
       for (const path of ['/hours', '/off']) assert.equal((await capturePage(context, `${base}${path}`, path.slice(1), argsFor(out))).title, 'Hours', path);
-      for (const path of ['/gone', '/aria', '/fade', '/bare']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
+      const moved = async (path) => { const r = await capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)); return r._redirect ? [r._redirect.kind, r._redirect.target, Boolean(r._redirect.external)] : r.title; };
+      assert.deepEqual(await moved('/router'), ['js', `${base}/en/`, false]);
+      assert.deepEqual(await moved('/partner'), ['js', `http://partner.localhost:${server.address().port}/`, true], 'another site: its redirect-external row, never its challenge');
+      assert.equal(await moved('/scroll'), 'List');
+      await assert.rejects(capturePage(context, `${base}/spa-login`, 'spa-login', argsFor(out)), { errorClass: 'AuthWall' });
+      for (const path of ['/gone', '/aria', '/fade', '/bare', '/decor']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
   });
 }

@@ -585,10 +585,9 @@ export function wallProbeInPage() {
   const scriptReload = [...document.scripts].some((s) => /location\.reload\(|location\.href\s*=\s*(?:window\.)?location|window\.location\s*=\s*window\.location/.test(s.textContent || ''));
   const password = [...document.querySelectorAll('input[type="password" i]')]
     .some((i) => i.getClientRects().length && !i.closest('header, nav, footer, aside, dialog, [role="dialog"]'));
-  // capture()'s visibility test: a heading hidden by opacity, visibility, aria-hidden, a zero box or a far off-screen
-  // position is not on the page
+  // a heading a person cannot see (opacity, visibility, display, a zero box or a far off-screen position) is not on the
+  // page; aria-hidden is no such hiding (a decorative "Page not found" on screen is seen, as the shared reader counts it)
   const shown = (el) => {
-    if (el.closest('[aria-hidden="true"],[hidden]')) return false;
     // visibility is inherited and a child may restore it: the heading's own value decides; display and opacity of any
     // ancestor hide it for good
     if (getComputedStyle(el).visibility === 'hidden') return false;
@@ -1819,9 +1818,13 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // during the scroll, and a not-found heading that fades in (#981), are what the capture would see.
   const entry = Boolean(args.url) && captureKey(url) === captureKey(args.url);
   const docUrl = await docUrlOf();
-  // which page this is: the loaded document's URL (a history-API rewrite of the address is not a move), its status the
-  // latest main-frame response's
+  // where the page is: the address after the settle (page.url(), as on main: a client router's move counts), unless a
+  // new document loaded during the scroll (a late meta refresh); an address the scroll rewrites is the same page
+  const settled = { doc: await docUrl(page), at: page.url() };
   const judge = async () => {
+    const at = landedOn(settled.doc, await docUrl(page)) ? settled.at : page.url();
+    // another site's page is no page of this crawl to judge: landing gives its redirect-external row (#981)
+    if (!sameSite(at, resolvedUrl)) return landing({ url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry });
     // a document the page loaded after the response validated above (a script, a refresh): its own headers and status,
     // wherever it is. landedOn only says whether that is a move (RedirectBroken) or the same page (HTTPError)
     const doc = docs.last && !(docs.last.url() === resp.url() && docs.last.status() === resp.status()) ? docs.last : null;
@@ -1839,7 +1842,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     if (wall.marker) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge' });
     // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
     const outcome = landing({
-      url: resolvedUrl, finalUrl: await docUrl(page), chain, client: client.kind, entry,
+      url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry,
       probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
     });
     if (outcome && !outcome.redirect) throw Object.assign(new Error(outcome.message), outcome, { status });
