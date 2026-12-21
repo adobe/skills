@@ -791,9 +791,13 @@ export async function persistLiveStorageState(pageOrContext, url, options = {}) 
   }
 }
 
+// The cookies a browser earned by solving a challenge: dropped with the rest, the next context could not get past
+// an edge that headless reloads do not clear.
+const CLEARANCE_COOKIES = new Set(['cf_clearance']);
 /**
- * Drop a host's jar entry: a page that answered a denial holds a flagged cookie, and a later process must not start
- * with it. Returns true when a file was removed.
+ * Drop a host's cookies and origins from its jar: a page that answered a denial holds denied cookies, and a later
+ * context or process must not start with them. Clearance cookies (CLEARANCE_COOKIES) stay. Returns true when the jar
+ * changed.
  */
 export async function dropLiveStorageState(url, options = {}) {
   const host = liveHost(url);
@@ -803,7 +807,10 @@ export async function dropLiveStorageState(url, options = {}) {
     await (stateWriteQueueByHost.get(host) || Promise.resolve()).catch(() => {}); // a write in flight lands first
     const file = path.join(liveHostStateDir(url, { stateRoot: options.stateRoot }), 'storage-state.json');
     if (!existsSync(file)) return false;
-    rmSync(file, { force: true });
+    let kept = [];
+    try { kept = (JSON.parse(readFileSync(file, 'utf8')).cookies || []).filter((cookie) => CLEARANCE_COOKIES.has(cookie.name)); } catch { /* an unreadable jar is dropped whole */ }
+    if (kept.length) atomicWriteJson(file, { cookies: kept, origins: [] });
+    else rmSync(file, { force: true });
     return true;
   } catch (error) {
     warnStateSave(host, error);

@@ -96,7 +96,8 @@
  *     --dynamics              also record each page's dynamic surface (network endpoints, forms,
  *                             hydration hints) — set by the calling skill, off by default
  *     --page-timeout <s>      per-page deadline (default 60; 0 = none): a page that never settles is
- *                             recorded as TimeoutError instead of eating the run's cap
+ *                             recorded as TimeoutError instead of eating the run's cap. The wait for a
+ *                             shared navigation slot does not count, up to 5 times the deadline in all
  *     --skip-captured <file>  a later pass over a captured site (replica's extend pass): every page
  *                             whose url is a `pages[]` row of this state.json (a relative url resolved
  *                             against its site.originUrl), or a record already under <out>/pages/ (a
@@ -139,7 +140,8 @@
  * the existing launch flags and webdriver spoof stay on, STARDUST_STEALTH=0 turns them off;
  * STARDUST_HEADED_WINDOW=1 is not read here) with the
  * challenge-solve window, then a fatal `bot-management … not cleared` error naming the wall; on an
- * inner page → one shared bot signal, its cookie dropped from the shared jar, and ONE retry after the main pass (a
+ * inner page → one shared bot signal, the host's cookies dropped from the shared jar (a Cloudflare clearance cookie
+ * stays) and not saved again by that browser context, and ONE retry after the main pass (a
  * 180 s cool-down, then one page at a time): a rate limit lifts on its own. A page still denied is recorded as
  * failed with errorClass BotChallenge, the marker and the pace tried, the pages after it are not requested again;
  * `crawl.walls` in _crawl-log.json has the counts. Live
@@ -666,20 +668,23 @@ export async function probeEntry(page, url, { timeout = 30000, solve = false } =
 
 // ---- the per-page deadline (--page-timeout): a page that never settles is a TimeoutError, not the run's cap ----
 // The clock stops while the page waits for a shared navigation slot: after a bot signal the throttle lets one page
-// start per 15 s, and with four workers that wait alone would use up a 60 s deadline. The throttle bounds its own
-// wait (STARDUST_LIVE_MAX_WAIT_MS).
+// start per 15 s, and with four workers that wait alone would use up a 60 s deadline. A second clock never stops:
+// PAGE_HARD_CAP times the deadline, slot waits included, and the page is cut off.
 const MAX_TIMER_MS = 2 ** 31 - 1;
+const PAGE_HARD_CAP = 5;
 function pageDeadline(ms) {
   if (!(ms > 0 && ms <= MAX_TIMER_MS)) return { race: (promise) => promise, pause() {}, resume() {} };
   let left = ms; let startedAt = Date.now(); let timer = null; let expire; let over = false;
   const expired = new Promise((_, reject) => { expire = reject; });
   expired.catch(() => {});
-  const arm = () => { timer = setTimeout(() => expire(Object.assign(new Error(`page deadline ${ms / 1000} s exceeded (--page-timeout)`), { errorClass: 'TimeoutError' })), Math.max(0, left)); };
+  const timeout = (message) => () => expire(Object.assign(new Error(message), { errorClass: 'TimeoutError' }));
+  const arm = () => { timer = setTimeout(timeout(`page deadline ${ms / 1000} s exceeded (--page-timeout)`), Math.max(0, left)); };
   arm();
+  const hard = setTimeout(timeout(`page cut off after ${(ms * PAGE_HARD_CAP) / 1000} s, waits for a navigation slot included (${PAGE_HARD_CAP} × --page-timeout)`), Math.min(MAX_TIMER_MS, ms * PAGE_HARD_CAP));
   return {
     race(promise) {
       promise.catch(() => {}); // abandoned at the deadline: its late rejection is not an unhandled rejection
-      return Promise.race([promise, expired]).finally(() => { over = true; clearTimeout(timer); });
+      return Promise.race([promise, expired]).finally(() => { over = true; clearTimeout(timer); clearTimeout(hard); });
     },
     pause() { if (over || timer === null) return; clearTimeout(timer); timer = null; left -= Date.now() - startedAt; },
     resume() { if (over || timer !== null) return; startedAt = Date.now(); arm(); },
@@ -1654,6 +1659,7 @@ export const WALL_COOLDOWN_MS = 180000;
  */
 export async function retryWalled(items, capture, { wait, cooldownMs = WALL_COOLDOWN_MS, now = Date.now }) {
   const out = { recovered: [], failed: [], denied: null, skipped: [], paceMs: null };
+  if (!items.length) return out;
   await wait(cooldownMs);
   const startedAt = now();
   let tried = 0;
@@ -1754,6 +1760,9 @@ export async function capturePage(context, url, slug, args, sharedBindings = nul
     await page.close().catch(() => {});
   }
 }
+// The browser contexts that met a 2xx wall: they still hold the denied cookies, so they never save to the shared jar
+// again. Their cookies are not cleared either: a fresh cookie would get around a limit the site sets on purpose.
+const walledContexts = new WeakSet();
 async function captureOnPage(page, url, slug, args, sharedBindings = null, context = null, deadline = pageDeadline(0)) {
   const live = sharedBindings ? crawlerLiveBindings(sharedBindings) : null;
   const paced = live ? live.runLiveNavigation : sharedNavigate;
@@ -1825,14 +1834,16 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const wall = await pageWall(page);
   if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
   if (wall.marker) {
-    // no header layer counted a 2xx wall: one shared bot signal per capture (the pace backs off), and its flagged cookie leaves the jar
+    // no header layer counted a 2xx wall: one shared bot signal per capture (the pace backs off), and the host's cookies
+    // leave the jar for good: this context does not write them back
+    if (context) walledContexts.add(context);
     if (!challenged) await recordBotSignal(resolvedUrl, resp).catch(() => {});
     await dropState(resolvedUrl).catch(() => {});
     throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge', walled: true });
   }
   // only a page that is no wall counts as a clean navigation and saves its cookies
   await recordSuccess(resolvedUrl).catch(() => {});
-  await persistState(page, resolvedUrl).catch(() => {});
+  if (!walledContexts.has(context)) await persistState(page, resolvedUrl).catch(() => {});
   // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
   const outcome = landing({
     url: resolvedUrl, finalUrl: page.url(), chain, client: client.kind, entry: Boolean(args.url) && captureKey(url) === captureKey(args.url),
@@ -2140,7 +2151,7 @@ async function main() {
           console.error(`[crawl] WALL ${slugs[idx]}  ${err.message} (one retry after the main pass)`);
           continue;
         }
-        if (err.walled) { walls.pages += 1; walls.denied += 1; }
+        if (walls && err.errorClass === 'BotChallenge') { walls.pages += 1; walls.denied += 1; }
         fail(idx, err);
       }
     }

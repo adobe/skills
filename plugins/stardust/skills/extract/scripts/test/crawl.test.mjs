@@ -954,7 +954,7 @@ await checkAsync('capturePage: a redirect to a 404 → RedirectBroken with the c
     await assert.rejects(capturePage(vendor.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management interstitial served as HTTP 200: denial page — "Request unsuccessful"' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
-await checkAsync('capturePage (#1050): a 2xx vendor denial on an inner page is one bot signal, never a success, its cookie is dropped from the shared jar, never saved; a challenge that reloads into a 2xx denial is still one signal; a clean page is a success and saved', async () => {
+await checkAsync('capturePage (#1050): a 2xx vendor denial on an inner page is one bot signal, never a success, its cookie is dropped from the shared jar, never saved; a challenge that reloads into a 2xx denial is still one signal; a clean page is a success and saved, but never by a browser context that met a wall', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   const hooks = () => {
     const calls = [];
@@ -969,6 +969,11 @@ await checkAsync('capturePage (#1050): a 2xx vendor denial on an inner page is o
     const denied = hooks();
     await assert.rejects(capturePage(stubPage({ probes: [DENIAL] }).context, `${O}/a`, 'a', argsFor(out), denied), { errorClass: 'BotChallenge', walled: true });
     assert.deepEqual(denied.calls, ['signal', 'drop']);
+    const same = hooks();
+    const flagged = stubPage({ probes: [DENIAL, CLEAN_PROBE] });
+    await assert.rejects(capturePage(flagged.context, `${O}/a`, 'a', argsFor(out), same), { walled: true });
+    await capturePage(flagged.context, URL_, 'index', argsFor(out), same);
+    assert.deepEqual(same.calls, ['signal', 'drop', 'success'], 'the walled context holds the denied cookies: its next clean page does not write them back');
     const mixed = hooks();
     await assert.rejects(capturePage(stubPage({ responses: [CF_403], reload: { status: 200, headers: HTML }, probes: [DENIAL] }).context, `${O}/a`, 'a', argsFor(out), mixed), { errorClass: 'BotChallenge', walled: true });
     assert.deepEqual(mixed.calls, ['signal', 'drop'], 'the challenge window counted this capture\'s signal');
@@ -977,7 +982,7 @@ await checkAsync('capturePage (#1050): a 2xx vendor denial on an inner page is o
     assert.deepEqual(clean.calls, ['success', 'persist']);
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
-await checkAsync('capturePage (#1050): the page deadline does not run while the page waits for a shared navigation slot; it runs again once the navigation starts', async () => {
+await checkAsync('capturePage (#1050): the page deadline does not run while the page waits for a shared navigation slot; it runs again once the navigation starts; a page is cut off at five times the deadline, slot waits included', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   const slot = (ms) => ({ runLiveNavigation: async (_p, _u, navigate) => { await new Promise((r) => { setTimeout(r, ms); }); return navigate(); }, liveResponseSignalRecorded: () => false,
     recordLiveBotSignal: async () => {}, recordLiveNavigationSuccess: async () => {}, persistLiveStorageState: async () => {}, dropLiveStorageState: async () => {} });
@@ -986,9 +991,12 @@ await checkAsync('capturePage (#1050): the page deadline does not run while the 
     const t0 = Date.now();
     await assert.rejects(capturePage(stubPage({ hang: true }).context, URL_, 'hung', argsFor(out, { pageTimeoutMs: 100 }), slot(300)), { errorClass: 'TimeoutError', message: 'page deadline 0.1 s exceeded (--page-timeout)' });
     assert.ok(Date.now() - t0 >= 380 && Date.now() - t0 < 2000, 'the slot wait, then the whole deadline for the navigation');
+    const t1 = Date.now();
+    await assert.rejects(capturePage(stubPage().context, URL_, 'stuck', argsFor(out, { pageTimeoutMs: 40 }), slot(1500)), { errorClass: 'TimeoutError', message: 'page cut off after 0.2 s, waits for a navigation slot included (5 × --page-timeout)' });
+    assert.ok(Date.now() - t1 < 1000, 'a slot that never frees is cut off at five times the deadline');
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
-await checkAsync('retryWalled (#1050): the walled pages are retried once, in order, only after the cool-down; a page that meets a wall again (2xx wall or edge challenge) stops the pass — it is denied, the rest are skipped, never requested; another error is that page\'s failure; paceMs is the measured time per page tried, also when every page recovers', async () => {
+await checkAsync('retryWalled (#1050): the walled pages are retried once, in order, only after the cool-down; a page that meets a wall again (2xx wall or edge challenge) stops the pass — it is denied, the rest are skipped, never requested; another error is that page\'s failure; paceMs is the measured time per page tried, also when every page recovers; an empty list waits for nothing', async () => {
   const events = [];
   const wallErr = Object.assign(new Error('wall'), { errorClass: 'BotChallenge', walled: true });
   const other = Object.assign(new Error('HTTP 500'), { errorClass: 'HTTPError' });
@@ -1001,6 +1009,9 @@ await checkAsync('retryWalled (#1050): the walled pages are retried once, in ord
   const e = await run({ a: edge }, ['a', 'b']);
   assert.deepEqual([e.denied, e.skipped], [{ item: 'a', err: edge }, ['b']], 'a 2xx denial that turned into a header challenge stops the pass too');
   assert.deepEqual(await run({}, ['a', 'b']), { recovered: ['a', 'b'], failed: [], denied: null, skipped: [], paceMs: 2000 });
+  events.length = 0;
+  assert.deepEqual(await run({}, []), { recovered: [], failed: [], denied: null, skipped: [], paceMs: null });
+  assert.deepEqual(events, [], 'nothing to retry: no cool-down, no capture');
   assert.equal(WALL_COOLDOWN_MS, 180000);
 });
 await checkAsync('capturePage: a 500 is retried once after 2 s, then HTTPError, a 500 then a 200 is captured, a 503 with Retry-After is not retried', async () => {

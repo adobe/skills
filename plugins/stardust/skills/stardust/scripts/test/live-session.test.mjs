@@ -1965,6 +1965,11 @@ await checkAsync('shared storage state: host jars stay isolated and private, a f
   assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), true, 'a walled host\'s jar entry is dropped (#1050)');
   assert.equal(fs.existsSync(stateFile), false);
   assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), false, 'nothing to drop');
+  const cleared = { storageState: async () => ({ cookies: [{ name: 'visitor', value: 'denied', domain: '.example.com', path: '/' }, { name: 'cf_clearance', value: 'earned', domain: '.example.com', path: '/' }], origins: stored.origins }) };
+  assert.equal(await session.persistLiveStorageState(cleared, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true);
+  assert.equal(await session.dropLiveStorageState(LIVE_URL, { stateRoot }), true);
+  assert.deepEqual(JSON.parse(readFileSync(stateFile, 'utf8')), { cookies: [{ name: 'cf_clearance', value: 'earned', domain: '.example.com', path: '/' }], origins: [] }, 'a clearance cookie the browser earned stays, the rest goes');
+  rmSync(stateFile);
   assert.equal(await session.persistLiveStorageState(ctx, LIVE_URL, { stateRoot, now: () => 1000, writeIntervalMs: 0 }), true);
   assert.equal(statSync(session.liveHostStateDir(LIVE_URL, { stateRoot })).mode & 0o777, 0o700, 'host directory is private');
 
