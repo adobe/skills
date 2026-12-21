@@ -98,6 +98,13 @@ export function linkedBlocks(html, known) {
   return [...blocks];
 }
 
+/** A failed retry keeps paths for the next check, never hashes from an older capture. */
+export function observedCss(shot) {
+  const paths = shot?.css ? Object.keys(shot.css) : shot?.cssPaths;
+  if (!Array.isArray(paths)) return [];
+  return paths.filter((path) => typeof path === 'string' && isProjectCss(path));
+}
+
 /** Only project stylesheet paths may become local file reads or CSS requests. */
 export function isProjectCss(path) {
   return /^\/blocks\/[a-z0-9_-]+\/[a-z0-9_-]+[.]css$/i.test(path)

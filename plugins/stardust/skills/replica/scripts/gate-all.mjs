@@ -200,7 +200,8 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
 const { SIZING_FILE, SizingError, readSizing, siblingPath, pathKey, gateTarget,
-  failedCriterion, gateRowVerdict, isEdge, needsGateProof } = await import(CONTRACTS.href);
+  failedCriterion, gateRowVerdict, isEdge, needsGateProof, observedCss } =
+  await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
 export const BATCH = 25;
@@ -1112,10 +1113,11 @@ function switchHost(dir, url) {
   if (before && isEdge(before)) {
     const pixel = readJsonSafe(join(dir, 'pixel.json'));
     const measurementId = recordedMeasurementId(dir, pixel);
-    const { at, width, build, css, imageHash, error } = shot;
+    const { at, width, build, css, cssPaths, imageHash, error } = shot;
     const prior = pixel?.capturesDropped;
     const drop = prior && { at: prior.at, edsUrl: prior.edsUrl, key: prior.key };
-    hosts[before] = { at, url: shot.url, width, build, css, imageHash, error, measurementId, drop };
+    hosts[before] = { at, url: shot.url, width, build, css, cssPaths, imageHash, error,
+      measurementId, drop };
   } else if (!hosts[after]) return;
   delete hosts[after];
   const temp = file + '.' + process.pid + '.tmp';
@@ -1427,6 +1429,11 @@ async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, bu
       const active = readJsonSafe(join(dir(p), 'eds.json'));
       const switched = originOf(active?.url) !== originOf(url) && !opts.compareOnly;
       const old = switched ? otherHost(dir(p), originOf(url)) : active;
+      const styles = {};
+      if (old?.url === url && old.width === opts.width && isEdge(url)) {
+        styles.cssPaths = observedCss(old);
+      }
+      expected.set(p.slug, styles);
       const why = needsRecapture(old, url, inputsFor(p), buildFor(p), opts);
       if (why) {
         const { changed } = switched ? {} : passInputs(dir(p), inputsFor(p));
@@ -1435,10 +1442,9 @@ async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, bu
       }
       if (!switched) checkSavedMeasurement(dir(p), url, opts, overrides[p.slug], inputsFor(p));
       if (opts.compareOnly || !isEdge(url)) return;
-      const observed = old?.url === url && old.width === opts.width
-        ? Object.keys(old.css || {}) : [];
-      const css = await checkEdge(url, { contentDir: opts.contentDir, cache, observed });
-      expected.set(p.slug, css);
+      styles.css = await checkEdge(url, {
+        contentDir: opts.contentDir, cache, observed: styles.cssPaths,
+      });
     } catch (error) {
       const reason = 'STALE EDS: ' + error.message;
       refused.set(p.slug, reason);
@@ -1708,8 +1714,11 @@ async function main() {
       return;
     }
     forgetCapture(d, out);
-    rmSync(meta, { force: true });
-    const css = expected.get(p.slug);
+    const { css, cssPaths } = expected.get(p.slug) || {};
+    if (cssPaths?.length) {
+      const pending = { url: edsUrl(p), width: opts.width, cssPaths, error: 'incomplete capture' };
+      writeFileSync(meta, JSON.stringify(pending));
+    } else rmSync(meta, { force: true });
     const args = css ? ['--build', '--expect-css', JSON.stringify(css)] : ['--build'];
     const at = new Date().toISOString();
     const build = opts.stage === 'published' ? buildFor(p) : undefined;
@@ -1718,7 +1727,7 @@ async function main() {
     const error = buildError(s, css, shot);
     if (error) rmSync(out, { force: true });
     const r = { at, url: edsUrl(p), width: opts.width, build, ...(error
-      ? { instrument: 'none', error }
+      ? { instrument: 'none', error, cssPaths }
       : { instrument: 'stitch-live', ...shotFonts(shot), imageHash: shot?.imageHash,
         css: shot?.css }) };
     writeFileSync(meta, JSON.stringify(r, null, 2));
@@ -1910,12 +1919,10 @@ async function main() {
       if (!opts.compareOnly) {
         mkdirSync(dir(p), { recursive: true });
         const file = join(dir(p), 'eds.json');
-        const active = readJsonSafe(file);
         const url = edsUrl(p);
-        const old = active?.url === url ? active : otherHost(dir(p), originOf(url));
-        const css = old?.width === opts.width ? old.css : undefined;
+        const cssPaths = expected.get(p.slug)?.cssPaths;
         switchHost(dir(p), url);
-        writeFileSync(file, JSON.stringify({ ...blocked, url: edsUrl(p), width: opts.width, css }));
+        writeFileSync(file, JSON.stringify({ ...blocked, url, width: opts.width, cssPaths }));
       }
     } else rec(p, 'origin', blocked);
     rec(p, 'pixel', { error });

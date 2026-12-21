@@ -114,6 +114,16 @@ check('link blocks: use the runtime loader and only standalone media links', () 
     ['fragment']);
 });
 
+check('names: keep valid CSS paths on retries until a new capture replaces them', () => {
+  const path = '/blocks/banner/banner.css';
+  const paths = [path, '../wrong.css', null, [path], '/widgets/tools/form.css'];
+  assert.deepEqual(names.observedCss({ cssPaths: paths }), [path, '/widgets/tools/form.css']);
+  assert.deepEqual(names.observedCss({ css: { [path]: null } }), [path]);
+  assert.deepEqual(names.observedCss({ css: {}, cssPaths: paths }), []);
+  assert.deepEqual(names.observedCss({ cssPaths: path }), []);
+  assert.deepEqual(names.observedCss(null), []);
+});
+
 check('names: recognize project stylesheet paths, never arbitrary files', () => {
   for (const path of ['/blocks/news/news.css', '/widgets/tools/calc.css']) {
     assert.equal(names.isProjectCss(path), true, path);

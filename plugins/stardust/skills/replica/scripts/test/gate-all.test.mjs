@@ -1444,6 +1444,61 @@ check('a first-page retry follows the delivery path without gating the inventory
   } finally { project.done(); }
 });
 
+check('browser errors keep runtime CSS discoverable without restoring a stale pass', () => {
+  const project = deliveryProject();
+  const { live, preview, gate, ingest, verify, close, unit, rollout, shots, out, rows } = project;
+  try {
+    const css = 'blocks/quote/quote.css';
+    const selected = () => rollout('site-index', '--pages-using', 'quote', '--slugs').stdout.trim();
+    const retry = ['--recapture-eds'];
+    const stale = { STUB_STALE: live + '/a' };
+    const old = { STUB_OLD: css };
+    assert.equal(gate(live, [], { STUB_EXTRA_CSS: '/' + css }).status, 0);
+    ingest();
+    assert.equal(selected(), 'a');
+    assert.equal(gate(live, retry, stale).status, 2);
+    assert.equal(selected(), 'a', 'failed browser check lost the previous dependency');
+    const failed = JSON.parse(readFileSync(join(out, 'a/eds.json')));
+    assert.equal(failed.css, undefined, 'no stylesheet proof from the previous screenshot');
+    assert.equal(failed.imageHash, undefined);
+    assert.equal(rows().a.pct, null);
+    assert.equal(verify().status, 1);
+    assert.equal(gate(live, ['--compare-only']).status, 2);
+    assert.equal(gate(preview, retry, old).status, 0, 'the sheet is live only');
+    assert.equal(selected(), 'a');
+    assert.equal(gate(live, retry, stale).status, 2, 'browser error on host switch');
+    assert.equal(selected(), 'a');
+    assert.equal(gate(live, retry, old).status, 2);
+    assert.deepEqual(shots(), [], 'check the known stylesheet before another screenshot');
+    assert.equal(selected(), 'a', 'failed edge check lost the dependency');
+    assert.equal(unit().status, 2);
+    assert.equal(close().status, 1);
+    assert.equal(gate(live, retry).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+    assert.equal(selected(), '', 'the new capture no longer loads the stylesheet');
+  } finally { project.done(); }
+});
+
+check('an interrupted browser retry keeps runtime stylesheet paths but not the old pass', () => {
+  const project = deliveryProject();
+  const { live, gate, ingest, unit, rollout, shots } = project;
+  try {
+    const css = 'blocks/quote/quote.css';
+    const retry = ['--recapture-eds'];
+    assert.equal(gate(live, [], { STUB_EXTRA_CSS: '/' + css }).status, 0);
+    ingest();
+    assert.equal(gate(live, retry, { STUB_KILL: live + '/a' }).signal, 'SIGKILL');
+    const index = rollout('site-index', '--pages-using', 'quote', '--slugs');
+    assert.equal(index.stdout.trim(), 'a');
+    assert.equal(unit().status, 2);
+    assert.equal(gate(live, retry, { STUB_OLD: css }).status, 2);
+    assert.deepEqual(shots(), []);
+    assert.equal(gate(live, retry).status, 0);
+  } finally { project.done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

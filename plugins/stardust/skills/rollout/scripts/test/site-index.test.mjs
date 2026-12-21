@@ -166,6 +166,22 @@ check('pagesUsing: any of the named blocks, in content order', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+check('the index uses only project block paths from failed captures', () => {
+  const paths = ['/blocks/banner/banner.css', '/blocks/header/header.css',
+    '/blocks/footer/footer.css', '/widgets/hero/hero.css', '/blocks/hero/../hero.css'];
+  const root = project({ ...FULL,
+    'blocks/banner/banner.js': '',
+    'stardust/replica/gates/all-360/about/eds.json': { error: 'failed', cssPaths: paths },
+    'stardust/replica/gates/all-1440/home/eds.json': { error: 'failed', cssPaths: [null, 1] },
+  });
+  try {
+    const index = collect(root);
+    assert.deepEqual(pagesUsing(index, ['banner']).map((p) => p.slug), ['about']);
+    assert.deepEqual(pagesUsing(index, ['hero']).map((p) => p.slug), ['home']);
+    assert.deepEqual(pagesUsing(index, ['header', 'footer']), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 check('the index keeps block dependencies from another published host', () => {
   const banner = { css: { '/blocks/banner/banner.css': 'a'.repeat(64) } };
   const root = project({ ...FULL,

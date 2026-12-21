@@ -17,7 +17,7 @@ export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, wid
 export const { pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey,
   servedPath, isFolderIndexFile, deliveredUrl, outputPathFor } = C;
 export const { daTokenSource, readDaToken, jwtExpiry, loadSibling } = C;
-export const { linkedBlocks, isProjectCss, edsFetcher, RATE_LIMITED } = C;
+export const { linkedBlocks, observedCss, edsFetcher, RATE_LIMITED } = C;
 
 /**
  * The block library's proof of publication (#160): da-library.mjs writes it once every DA write of a run succeeded and
