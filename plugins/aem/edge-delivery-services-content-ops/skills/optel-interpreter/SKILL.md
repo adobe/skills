@@ -3,7 +3,7 @@ name: optel-interpreter
 description: "Interprets Operational Telemetry (OpTel, formerly RUM) data of an AEM Edge Delivery Services site. Loads the bundles with @adobe/rum-distiller, reports traffic and Core Web Vitals at p75 with their sample counts, splits them by device, names the LCP elements visitors saw, ranks the pages to fix first by traffic, and compares two periods. Use when Core Web Vitals changed after a deploy, to decide which pages to fix first, to read values from the OpTel Explorer, to answer a question about traffic, visits, clicks or errors from real-user data, or to write code against @adobe/rum-distiller. To fix what it finds, use cwv-optimizer."
 license: Apache-2.0
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
 ---
 
 # OpTel Interpreter for AEM Edge Delivery Services
@@ -33,7 +33,7 @@ The Explorer writes the key into the address bar while its eye control is open. 
 
 ```bash
 work=$(mktemp -d) && cp scripts/optel-report.mjs "$work" && cd "$work"
-npm install @adobe/rum-distiller@1.24.0
+npm install @adobe/rum-distiller@1.26.0
 node optel-report.mjs www.example.com --from=2026-10-08 --to=2026-10-14 \
   --baseline-from=2026-10-01 --baseline-to=2026-10-07 > report.json
 ```

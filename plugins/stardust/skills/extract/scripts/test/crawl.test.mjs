@@ -662,9 +662,10 @@ const stubPage = ({ responses = [{ status: 200, headers: HTML }], gotoError = nu
         if (name === 'wallProbeInPage') calls.reads += 1;
         const p = probes[Math.min(Math.max(calls.reads, 1), probes.length) - 1];
         if (p instanceof Error) throw p;
-        return name === 'wallProbeInPage' ? { title: p.title, h1: p.headings[0] || '', bytes: p.bytes, selfReload: !!p.selfReload, password: !!p.password } : p;
+        return name === 'wallProbeInPage' ? { title: p.title, h1: p.h2 ? '' : p.headings[0] || '', headings: p.headings.length, heading: p.headings[0] || '', bytes: p.bytes, selfReload: !!p.selfReload, password: !!p.password } : p;
       }
       if (name === 'capture') return record(URL_);
+      if (name === 'documentUrlInPage') return page.documentUrl || page.url();
       return undefined;
     },
     content: async () => '<!doctype html><title>Home</title><h1>Welcome</h1>',
@@ -1008,6 +1009,84 @@ await checkAsync('retryWalled (#1050): the walled pages are retried once, in ord
   assert.deepEqual(await run({}, []), { recovered: [], failed: [], denied: null, skipped: [], paceMs: null });
   assert.deepEqual(events, [], 'nothing to retry: no cool-down, no capture');
   assert.equal(WALL_COOLDOWN_MS, 180000);
+});
+await checkAsync('capturePage: an address the page rewrites with the history API (replaceState during the scroll) is the same document, so a page; a script redirect to an edge challenge (cf-mitigated) is BotChallenge, never RedirectBroken', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    const spa = stubPage();
+    let steps = 0;
+    spa.page.url = () => (steps >= 3 ? `${O}/en/spa` : URL_); // the address bar moves, the loaded document does not
+    spa.page.documentUrl = URL_;
+    const eva = spa.page.evaluate;
+    spa.page.evaluate = async (fn, arg) => { if (typeof fn === 'function' && fn.name === '' && typeof arg === 'number') steps += 1; return eva(fn, arg); };
+    assert.equal((await capturePage(spa.context, URL_, 'spa', argsFor(out))).title, 'Home');
+    const walled = stubPage({ clientReason: 'scriptInitiated', finalUrl: `${O}/challenge` });
+    let onResponse = null;
+    walled.page.on = (ev, fn) => { if (ev === 'response') onResponse = fn; };
+    walled.page.mainFrame = () => 'main';
+    const goto = walled.page.goto;
+    walled.page.goto = async (u) => { const res = await goto(u); onResponse({ url: () => `${O}/challenge`, status: () => 403, headers: () => ({ 'cf-mitigated': 'challenge', server: 'cloudflare' }), request: () => ({ isNavigationRequest: () => true }), frame: () => 'main' }); return res; };
+    await assert.rejects(capturePage(walled.context, `${O}/to-challenge`, 'to-challenge', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: cf-mitigated: challenge' });
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+await checkAsync('capturePage: a challenge that a script loads at the same path with a query (/p → /p?check=1, 403 cf-mitigated) during the scroll is BotChallenge, never captured with HTTP 200', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    const p = stubPage({ clientReason: 'scriptInitiated' });
+    let onResponse = null; let steps = 0;
+    p.page.on = (ev, fn) => { if (ev === 'response') onResponse = fn; };
+    p.page.mainFrame = () => 'main';
+    const doc = (u, status, headers) => ({ url: () => u, status: () => status, headers: () => headers, request: () => ({ isNavigationRequest: () => true }), frame: () => 'main' });
+    const goto = p.page.goto;
+    p.page.goto = async (u) => { const res = await goto(u); onResponse(doc(URL_, 200, HTML)); return res; };
+    const eva = p.page.evaluate;
+    p.page.evaluate = async (fn, arg) => {
+      if (typeof fn === 'function' && fn.name === '' && typeof arg === 'number') { steps += 1; if (steps === 2) onResponse(doc(`${URL_}?check=1`, 403, { 'cf-mitigated': 'challenge', server: 'cloudflare' })); }
+      return eva(fn, arg);
+    };
+    await assert.rejects(capturePage(p.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: cf-mitigated: challenge' });
+    assert.equal(p.page.calls.evaluate.includes('capture'), false, 'the challenge body is never captured');
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+await checkAsync('capturePage: a small page whose one heading is a bare "404" or "This page does not exist" → SoftNotFound (the shared rule does not name them); a full page or one with several headings stays a page', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    for (const h of ['404', 'This page does not exist']) {
+      const p = stubPage({ probes: [{ title: h, text: `${h}. Nothing here.`, bytes: 30, headings: [h], frames: [] }] });
+      await assert.rejects(capturePage(p.context, URL_, 'soft', argsFor(out)), { errorClass: 'SoftNotFound', message: `soft 404 (HTTP 200): a small page under the heading "${h}"` });
+    }
+    const full = stubPage({ probes: [{ title: 'Our 404 recipes', text: 'x'.repeat(5000), bytes: 5000, headings: ['Our 404 recipes'], frames: [] }] });
+    assert.equal((await capturePage(full.context, URL_, 'full', argsFor(out))).title, 'Home');
+    const many = stubPage({ probes: [{ title: '404', text: '404 Popular', bytes: 12, headings: ['404', 'Popular'], frames: [] }] });
+    assert.equal((await capturePage(many.context, URL_, 'many', argsFor(out))).title, 'Home');
+    const h2 = stubPage({ probes: [{ title: 'Oops', text: '404 Nothing here.', bytes: 17, headings: ['404'], h2: true, frames: [] }] });
+    await assert.rejects(capturePage(h2.context, URL_, 'h2-404', argsFor(out)), { errorClass: 'SoftNotFound', message: 'soft 404 (HTTP 200): a small page under the heading "404"' }, 'the one visible heading is an h2: no h1 at all');
+    assert.deepEqual([crawl.smallNotFound({ heading: '404', headings: 1, bytes: 10 }), crawl.smallNotFound({ heading: '404', headings: 1, bytes: 3000 }), crawl.smallNotFound(null)], [true, false, false]);
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
+await checkAsync('capturePage: the outcome is the captured document\'s. A meta refresh that fires during the scroll → a redirect row, never the target\'s content under the source\'s slug; a script redirect to a 500 → RedirectBroken with that status, never BotChallenge', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    // the page reports the source until the third scroll step, then the refresh target
+    const late = stubPage({ clientReason: 'metaTagRefresh' });
+    let steps = 0;
+    late.page.url = () => (steps >= 3 ? `${O}/about` : URL_);
+    const eva = late.page.evaluate;
+    late.page.evaluate = async (fn, arg) => { if (typeof fn === 'function' && fn.name === '' && typeof arg === 'number') steps += 1; return eva(fn, arg); };
+    const r = await capturePage(late.context, URL_, 'late', argsFor(out));
+    assert.deepEqual([r._redirect && r._redirect.kind, r._redirect && r._redirect.target, late.page.calls.evaluate.includes('capture'), late.page.calls.screenshots], ['meta', `${O}/about`, false, 0]);
+    // the first document answered 200; the script's document answered 500
+    const js = stubPage({ clientReason: 'scriptInitiated', finalUrl: `${O}/boom`, probes: [{ title: 'Internal Server Error', text: 'oops', bytes: 4, headings: ['Internal Server Error'], frames: [] }] });
+    let onResponse = null;
+    js.page.on = (ev, fn) => { if (ev === 'response') onResponse = fn; };
+    js.page.mainFrame = () => 'main';
+    const goto = js.page.goto;
+    js.page.goto = async (u) => { const res = await goto(u); onResponse({ url: () => `${O}/boom`, status: () => 500, headers: () => HTML, request: () => ({ isNavigationRequest: () => true }), frame: () => 'main' }); return res; };
+    await assert.rejects(capturePage(js.context, `${O}/js500`, 'js500', argsFor(out)), (e) => {
+      assert.deepEqual([e.errorClass, e.message, e.finalUrl], ['RedirectBroken', `redirect target ${O}/boom answers HTTP 500`, `${O}/boom`]);
+      return true;
+    });
+  } finally { rmSync(out, { recursive: true, force: true }); }
 });
 await checkAsync('capturePage: a 500 is retried once after 2 s, then HTTPError, a 500 then a 200 is captured, a 503 with Retry-After is not retried', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
@@ -1430,6 +1509,82 @@ check('a copy without the front door stops with exit 2 (the fatal-error code of 
     assert.doesNotMatch(result.stderr, /\n\s+at /);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+// The in-page probes on a real DOM (playwright from the project, when it is importable): the heading the small not-found
+// rule reads is the one a person sees, never one hidden by opacity, visibility or position (aria-hidden hides nothing).
+let playwrightHere = false;
+try { await import('playwright'); playwrightHere = true; } catch { console.log('- wallProbeInPage on a real DOM: playwright not importable here — skipped (run the copy inside a project with playwright installed)'); }
+if (playwrightHere) {
+  await checkAsync('wallProbeInPage on a real DOM: a hidden <h2>404</h2> (opacity 0, visibility hidden, inside a hidden parent, off-screen) is no heading; a shown h2 is, and an aria-hidden one on screen', async () => {
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+    try {
+      const page = await browser.newPage();
+      const probeOf = async (body) => { await page.setContent(`<!doctype html><title>Hours</title>${body}`); return page.evaluate(wallProbeInPage); };
+      for (const hidden of ['<h2 style="opacity:0">404</h2>', '<h2 style="visibility:hidden">404</h2>', '<div style="opacity:0"><h2>404</h2></div>', '<h2 style="position:absolute;left:-9999px">404</h2>']) {
+        const p = await probeOf(`${hidden}<p>Open Monday to Friday, 9 to 5.</p>`);
+        assert.deepEqual([p.headings, p.heading, crawl.smallNotFound(p)], [0, '', false], hidden);
+      }
+      for (const body of ['<h2>404</h2><p>Nothing here.</p>', '<h2 aria-hidden="true">404</h2><p>Nothing here.</p>']) {
+        const shown = await probeOf(body);
+        assert.deepEqual([shown.headings, shown.heading, crawl.smallNotFound(shown)], [1, '404', true], body);
+      }
+      // a child restores visibility under a hidden parent: shown
+      const restored = await probeOf('<div style="visibility:hidden"><h2 style="visibility:visible">404</h2></div><p>Nothing here.</p>');
+      assert.deepEqual([restored.headings, restored.heading, crawl.smallNotFound(restored)], [1, '404', true]);
+    } finally { await browser.close(); }
+  });
+  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a small page with no heading under a not-found title stays one, and a decorative aria-hidden one on screen; a client router\'s move at load is a js redirect (an AuthWall at /login), a path the scroll writes is the same page, a script move to another site behind a challenge is its external row, to that site\'s /login an AuthWall; a 301 to a page whose script moves to a 404 is RedirectBroken with the whole chain', async () => {
+    const { chromium } = await import('playwright');
+    const { createServer } = await import('node:http');
+    const pages = {
+      '/hours': '<!doctype html><title>Hours</title><h2 style="opacity:0">Page not found</h2><p>Open Monday to Friday, 9 to 5.</p>',
+      '/off': '<!doctype html><title>Hours</title><h2 style="position:absolute;left:-9999px">404</h2><p>Open Monday to Friday, 9 to 5.</p>',
+      '/gone': '<!doctype html><title>Oops</title><h2>Page not found</h2><p>Nothing here.</p>',
+      '/aria': '<!doctype html><title>Oops</title><div role="heading" aria-level="1">Page not found</div><p>Nothing here.</p>',
+      // no heading at all: the shared rule reads the title, with an edge reference ID
+      '/bare': '<!doctype html><title>404 Not Found</title><p>The requested URL was not found. Reference #18.6f2e1002.1766300000.abc123</p>',
+      // decorative, on screen: a person sees it (the shared reader counts it too)
+      '/decor': '<!doctype html><title>Oops</title><h1 aria-hidden="true" style="font-size:120px">Page not found</h1><p>Nothing here.</p>',
+      // a client router's moves at load (main's page.url() rule), and a path the scroll writes (the same page)
+      '/router': `<!doctype html><title>Home</title><h1>Home</h1><p>${'Text '.repeat(60)}</p><script>history.replaceState(null, '', '/en/')</script>`,
+      '/spa-login': `<!doctype html><title>Home</title><h1>Home</h1><p>${'Text '.repeat(60)}</p><script>history.replaceState(null, '', '/login')</script>`,
+      // 301 → /middle, whose script moves to a 404: RedirectBroken with the whole chain (noLivePages reads it)
+      '/middle': `<!doctype html><title>M</title><h1>M</h1><p>${'Text '.repeat(60)}</p><script>setTimeout(() => location.replace('/broken'), 300)</script>`,
+      '/scroll': `<!doctype html><title>List</title><h1>List</h1><p style="height:4000px">${'Text '.repeat(60)}</p><script>addEventListener('scroll', () => { if (scrollY > 1000) history.replaceState(null, '', '/scroll/page/2'); })</script>`,
+      // shown 1.5 s after load: after the fast settle (1.2 s), before the scroll and the reveal settle end
+      '/fade': '<!doctype html><title>Oops</title><h1 id="t" style="opacity:0">Page not found</h1><p>Nothing here.</p><script>setTimeout(() => { document.getElementById("t").style.opacity = 1; }, 1500)</script>',
+    };
+    const server = createServer((q, r) => {
+      // partner.localhost: another site behind an edge challenge, which a script on /partner moves to
+      if (q.url === '/old') { r.writeHead(301, { location: '/middle' }); r.end(); return; }
+      if (q.headers.host.startsWith('partner.') && q.url === '/login') { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>Sign in</title><h1>Sign in</h1><form><input type="password"></form>'); return; }
+      if (q.headers.host.startsWith('partner.')) { r.writeHead(403, { 'content-type': 'text/html', 'cf-mitigated': 'challenge', server: 'cloudflare' }); r.end('<title>Just a moment...</title>'); return; }
+      const to = { '/partner': '/', '/members': '/login' }[q.url];
+      const body = to ? `<!doctype html><title>Partner</title><h1>Partner</h1><p>${'Text '.repeat(60)}</p><script>setTimeout(() => location.replace('http://partner.localhost:${server.address().port}${to}'), 300)</script>` : pages[q.url];
+      r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no');
+    });
+    await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const resolver = ['--host-resolver-rules=MAP partner.localhost 127.0.0.1'];
+    const browser = await chromium.launch({ channel: 'chrome', args: resolver }).catch(() => chromium.launch({ args: resolver }));
+    const out = mkdtempSync(join(tmpdir(), 'crawl-real-'));
+    try {
+      const context = await browser.newContext();
+      for (const path of ['/hours', '/off']) assert.equal((await capturePage(context, `${base}${path}`, path.slice(1), argsFor(out))).title, 'Hours', path);
+      const moved = async (path) => { const r = await capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)); return r._redirect ? [r._redirect.kind, r._redirect.target, Boolean(r._redirect.external)] : r.title; };
+      assert.deepEqual(await moved('/router'), ['js', `${base}/en/`, false]);
+      assert.deepEqual(await moved('/partner'), ['js', `http://partner.localhost:${server.address().port}/`, true], 'another site: its redirect-external row, never its challenge');
+      assert.equal(await moved('/scroll'), 'List');
+      await assert.rejects(capturePage(context, `${base}/old`, 'old', argsFor(out)), (e) => {
+        assert.deepEqual([e.errorClass, e.status, crawl.failureRow(`${base}/old`, 'old', e).chain.map((h) => `${h.status} ${new URL(h.url).pathname}`)], ['RedirectBroken', 404, ['301 /old', '200 /middle', '404 /broken']]);
+        return true;
+      });
+      for (const path of ['/spa-login', '/members']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'AuthWall' }, path);
+      for (const path of ['/gone', '/aria', '/fade', '/bare', '/decor']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
+    } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
+  });
+}
 
 console.log(failed ? `\n${failed} failing` : '\ncrawl: all checks passed');
 process.exit(failed ? 1 : 0);

@@ -20,13 +20,20 @@
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
  *   --out defaults to stardust/rollout
  *
+ * Over HTTP the pages are fetched through the paced delivery-host fetch (skills/stardust/scripts/lib/eds-fetch.mjs,
+ * STARDUST_EDS_RPS). A page the host keeps answering 429 is neither verified nor failed: its status stays as it was,
+ * the summary counts it as rate-limited, and the run exits 3 (wait 10 minutes and run again; never republish for it).
+ * ROLLOUT_EDS_BACKOFF_MS (a test hook) sets each of the four waits after a 429.
+ *
+ * Exit: 0 every checked page verified; 1 a page failed; 2 usage; 3 none failed, but the host rate-limited a page.
+ *
  * Writes (under <out>/): coverage/pages.json (each checked page flipped to verified | failed),
  * coverage/templates.json (roll-up) and rollout.json (lastRun) when they exist. The per-page
  * result lines go to stdout.
  */
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl } from './lib.mjs';
+import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl, edsFetcher, RATE_LIMITED } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -50,6 +57,11 @@ const pages = pagesDoc.pages || [];
 const BASE = arg('base', (config.site && config.site.liveHost) ? `https://${config.site.liveHost}` : null);
 
 if (!ROOT && !BASE) { console.error('rollout verify: need --base <url> or --root <dir> (or set site.liveHost).'); process.exit(2); }
+let request = null;
+try {
+  const backoff = Number(process.env.ROLLOUT_EDS_BACKOFF_MS) || 0;
+  request = ROOT ? null : edsFetcher(backoff ? { backoffMs: Array(4).fill(backoff) } : {});
+} catch (e) { console.error(`rollout verify: ${e.message}`); process.exit(2); }
 
 const knownPaths = new Set(pages.map((p) => (p.path || '/').replace(/\/$/, '') || '/'));
 const norm = (p) => (p.split(/[?#]/)[0].replace(/\/$/, '') || '/');
@@ -70,7 +82,8 @@ async function fetchPage(p) {
     return { ok: true, body: readFileSync(f, 'utf8') };
   }
   try {
-    const res = await fetch(`${BASE}${publicUrl(p)}`);
+    const res = await request(`${BASE}${publicUrl(p)}`);
+    if (res === RATE_LIMITED) return { ok: false, rateLimited: true };
     const body = await res.text();
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
     return { ok: true, body };
@@ -133,6 +146,7 @@ const results = [];
 for (const p of target) {
   const r = await fetchPage(p);
   const type = artifactType(p);
+  if (r.rateLimited) { results.push({ slug: p.slug, type, status: 'rate-limited', reason: 'HTTP 429' }); continue; } // the host, not the page
   let status = 'verified'; let reason = null;
   if (!r.ok) { status = 'failed'; reason = r.reason; }
   else { reason = renderCheck(type, r.body); if (reason) status = 'failed'; }
@@ -155,10 +169,12 @@ if (config && config.lastRun !== undefined) { rollupConfig(config, pages, blocks
 
 const ok = results.filter((r) => r.status === 'verified').length;
 const bad = results.filter((r) => r.status === 'failed');
+const limited = results.filter((r) => r.status === 'rate-limited');
 const byType = results.reduce((a, r) => { a[r.type] = (a[r.type] || 0) + 1; return a; }, {});
 console.log(`rollout verify (${ROOT ? `root:${ROOT}` : BASE})`);
 console.log('='.repeat(60));
-console.log(`Checked ${results.length} · ${ok} verified · ${bad.length} failed · types: ${Object.entries(byType).map(([k, v]) => `${k}:${v}`).join(' ')}`);
+console.log(`Checked ${results.length} · ${ok} verified · ${bad.length} failed${limited.length ? ` · ${limited.length} rate-limited` : ''} · types: ${Object.entries(byType).map(([k, v]) => `${k}:${v}`).join(' ')}`);
 for (const r of bad) console.log(`  ✗ ${r.slug} (${r.type}): ${r.reason}`);
+if (limited.length) console.log(`  ${limited.length} page(s) not checked, status kept — the live host answered 429: wait 10 minutes, then run verify again (never republish for it): ${limited.slice(0, 20).map((r) => r.slug).join(', ')}${limited.length > 20 ? ', …' : ''}`);
 if (!target.length) console.log('Nothing to verify (no deployed pages). Deliver pages first, or pass --all.');
-process.exit(bad.length ? 1 : 0);
+process.exit(bad.length ? 1 : limited.length ? 3 : 0);
