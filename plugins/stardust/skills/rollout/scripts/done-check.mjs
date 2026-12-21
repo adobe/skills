@@ -24,6 +24,9 @@
  *                                  redirect (HEAD, not followed): a link or bookmark to the old URL 404s. Clear it with a
  *                                  `stardust/redirects.tsv` row (that form → the delivered path) wired into the redirects
  *                                  sheet. No slash variant the source did not write is probed (an EDS leaf 404s on `/a/`)
+ *   live_probe_rate_limited:N: <paths> — …   the live host answered 429 to these paths and forms through every retry
+ *                                  (lib/eds-fetch.mjs, 100 requests per second, STARDUST_EDS_RPS). They are not counted in
+ *                                  pages_not_live or source_url_404. Nothing to republish: wait 10 minutes, then run again
  *   open_p1:N                      open or in-progress P1 findings in optimize/findings.json, source parity
  *                                  excluded — the optimize gate's own count
  *   header_parity:<why>            migration projects (state.json `flow`) only: the header contract
@@ -54,13 +57,15 @@
  *                                  (stardust/replica/units.json); `(M with repeated modules recorded)` when the
  *                                  table says so. A page with no repeated unit stays listed: information, not a gap
  *
- * Exit: 0 complete · 1 gaps · 2 usage (no coverage/pages.json; no live host and no --offline).
+ * Exit: 0 complete · 1 gaps · 2 usage (no coverage/pages.json; no live host and no --offline; a STARDUST_EDS_RPS that is
+ *   not a number above 0).
  */
 import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
   loadSibling, gatePassChecker, coverageChecks, gateTargets, recordGate, gateRowVerdict,
+  edsFetcher, RATE_LIMITED,
 } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
@@ -133,8 +138,11 @@ export function siteIndexGap(index, pages = []) {
   return Number.isFinite(at) && at >= last ? null : 'site_index_missing:stale — re-run site-index.mjs';
 }
 
-/** `sourceUrl404` is the list of source URL forms the live host does not answer (probeSourceForms), or null when not probed. */
-export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, header = null, library = null, siteIndex = null, track = null }) {
+/**
+ * `sourceUrl404` is the list of source URL forms the live host does not answer (probeSourceForms), or null when not
+ * probed. `rateLimited` is the paths and forms the host kept answering 429: their own gap, never not live or 404.
+ */
+export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, rateLimited = [], header = null, library = null, siteIndex = null, track = null }) {
   const gaps = [];
   const unfinished = pages.filter((p) => UNFINISHED.has(statusOf(p)) || p.delivery?.gate?.staleEds);
   if (unfinished.length) gaps.push(`pages_unfinished:${unfinished.length}`);
@@ -142,6 +150,7 @@ export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive 
   if (failed.length) gaps.push(`pages_failed:${failed.length}: ${listed(failed.map(pathOf))}`);
   if (notLive && notLive.length) gaps.push(`pages_not_live:${notLive.length}: ${listed(notLive)}`);
   if (sourceUrl404 && sourceUrl404.length) gaps.push(`source_url_404:${sourceUrl404.length}: ${listed(sourceUrl404)}`);
+  if (rateLimited.length) gaps.push(`live_probe_rate_limited:${rateLimited.length}: ${listed(rateLimited)} — the live host answered 429: wait 10 minutes, then run done-check again (never republish for it)`);
   const p1 = openP1(findings);
   if (p1.length) gaps.push(`open_p1:${p1.length}`);
   if (header) gaps.push(header);
@@ -242,21 +251,31 @@ export function readWideTables(gates) {
   return names.map((n) => readJSON(join(gates, n, 'summary.json'))).filter(Boolean);
 }
 
-/** HEAD each path on the live host; returns the paths that do not answer 200. */
-export async function probeLive(host, paths, { fetchImpl = fetch, concurrency = 8 } = {}) {
+/**
+ * HEAD each path on the live host through the paced delivery-host fetch (`request`, lib/eds-fetch.mjs, built on
+ * `fetchImpl` when not given). Returns { missing, rateLimited }, both in input order: the paths that do not answer
+ * 200, and the paths the host kept answering 429 (never counted as missing).
+ */
+export async function probeLive(host, paths, { fetchImpl = fetch, request = edsFetcher({ fetchImpl }), concurrency = 8 } = {}) {
   const origin = /^https?:\/\//.test(host) ? host.replace(/\/$/, '') : `https://${host}`;
-  const missing = [];
+  const results = await headAll(origin, paths, { request, concurrency });
+  return { missing: paths.filter((p) => results.get(p) !== 200 && results.get(p) !== RATE_LIMITED), rateLimited: paths.filter((p) => results.get(p) === RATE_LIMITED) };
+}
+
+/** HEAD each path, redirects not followed: path → its status, RATE_LIMITED, or 0 for a network error. */
+async function headAll(origin, paths, { request, concurrency }) {
+  const results = new Map();
   let next = 0;
   async function worker() {
     while (next < paths.length) {
       const path = paths[next]; next += 1;
-      let ok = false;
-      try { ok = (await fetchImpl(`${origin}${path}`, { method: 'HEAD', redirect: 'manual' })).status === 200; } catch { ok = false; }
-      if (!ok) missing.push(path);
+      let got = 0;
+      try { const res = await request(`${origin}${path}`, { method: 'HEAD', redirect: 'manual' }); got = res === RATE_LIMITED ? res : res.status; } catch { got = 0; }
+      results.set(path, got);
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, paths.length) }, worker));
-  return paths.filter((p) => missing.includes(p)); // input order, not completion order
+  return results;
 }
 
 /**
@@ -273,25 +292,17 @@ export function sourceUrlForms(page) {
 }
 
 /**
- * HEAD every source URL form of the delivered rows on the live host; returns the forms answering neither 200 nor 3xx.
+ * HEAD every source URL form of the delivered rows on the live host. Returns { failing, rateLimited }: the forms
+ * answering neither 200 nor 3xx, and the forms the host kept answering 429 (never counted as failing).
  * Reskin flow only (`flow`, state.json): any other flow returns null — not probed, so no gap.
  */
-export async function probeSourceForms(host, pages, { flow = null, fetchImpl = fetch, concurrency = 8 } = {}) {
+export async function probeSourceForms(host, pages, { flow = null, fetchImpl = fetch, request = edsFetcher({ fetchImpl }), concurrency = 8 } = {}) {
   if (flow !== 'reskin') return null;
   const origin = /^https?:\/\//.test(host) ? host.replace(/\/$/, '') : `https://${host}`;
   const paths = [...new Set(pages.filter((p) => DELIVERED.has(statusOf(p))).flatMap(sourceUrlForms))];
-  const failing = new Set();
-  let next = 0;
-  async function worker() {
-    while (next < paths.length) {
-      const path = paths[next]; next += 1;
-      let status = 0;
-      try { status = (await fetchImpl(`${origin}${path}`, { method: 'HEAD', redirect: 'manual' })).status; } catch { status = 0; }
-      if (!(status === 200 || (status >= 300 && status < 400))) failing.add(path);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, paths.length) }, worker));
-  return paths.filter((p) => failing.has(p));
+  const results = await headAll(origin, paths, { request, concurrency });
+  const answered = (s) => s === RATE_LIMITED || s === 200 || (s >= 300 && s < 400);
+  return { failing: paths.filter((p) => !answered(results.get(p))), rateLimited: paths.filter((p) => results.get(p) === RATE_LIMITED) };
 }
 
 export function readLedger(path) {
@@ -332,8 +343,13 @@ async function main() {
   const findings = (readJSON(join(OUT, 'optimize', 'findings.json'), {}) || {}).findings || [];
   const state = arg('state', 'stardust/state.json');
   const flow = readJSON(state)?.flow || null;
-  const notLive = OFFLINE ? null : await probeLive(host, deliveredPaths(pages));
-  const sourceUrl404 = OFFLINE ? null : await probeSourceForms(host, pages, { flow });
+  let request = null; // one pace for both probes: they ask the same host
+  try { request = OFFLINE ? null : edsFetcher(); } catch (e) { console.error(`rollout done-check: ${e.message}`); process.exit(2); }
+  const live = OFFLINE ? null : await probeLive(host, deliveredPaths(pages), { request });
+  const forms = OFFLINE ? null : await probeSourceForms(host, pages, { flow, request });
+  const notLive = live && live.missing;
+  const sourceUrl404 = forms && forms.failing;
+  const rateLimited = [...(live ? live.rateLimited : []), ...(forms ? forms.rateLimited : [])];
   const chrome = arg('chrome', 'stardust/chrome');
   const header = headerGap({ flow, contract: readJSON(join(chrome, 'header-contract.json')), parity: readJSON(join(chrome, 'header-parity.json')), liveHost: OFFLINE ? null : host, decisions: (readJSON(join(chrome, 'header-decisions.json'), {}) || {}).decisions || [] });
   // the coverage `path`s da-library recorded (it reads the same rows), not the probed public URLs, with when each was delivered
@@ -342,7 +358,7 @@ async function main() {
   const siteIndex = siteIndexGap(readJSON(arg('site-index', 'stardust/site-index.json')), pages);
   const GATES = arg('gates', 'stardust/replica/gates');
   const verdict = doneGaps({
-    pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404,
+    pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, rateLimited,
     header, library, siteIndex, track: TRACK,
   });
   verdict.gaps.push(...await gateGaps(GATES, pages, state));

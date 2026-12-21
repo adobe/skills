@@ -37,10 +37,25 @@
  *       HALT, not FAIL). The same command resumes from the ledger.
  *
  * Exit codes: 0 every page live (previewed with --no-publish); 1 some pages
- *   failed for a reason other than a 401 (re-run the same command to re-drive
+ *   failed for a reason other than a 401 or a 429 (re-run the same command to re-drive
  *   them — succeeded pages are skipped); 2 usage error or fatal; 3 token halt
  *   (expired JWT before any request, or a 401 that persisted through its
- *   retries — refresh the token and re-run the same command).
+ *   retries — refresh the token and re-run the same command); 4 rate-limit halt.
+ *   A batch halted by both a 401 and a 429 exits 3: both HALT lines are printed, the
+ *   token one last.
+ *
+ * 429 policy for the delivered check (#163): it goes through the paced fetch for the delivery hosts
+ *   (skills/stardust/scripts/lib/eds-fetch.mjs: 100 requests per second per host, STARDUST_EDS_RPS sets it; a 429
+ *   holds the host, then retries). A 429 that outlasts the retries halts the batch the way a 401 does, with one
+ *   stderr line and exit 4:
+ *     HALT <path> 429 — the delivery host answered 429 through every retry; nothing is wrong with the page. …
+ *   On the already-live check, before any page is sent, nothing is recorded: the re-run is the run that would have
+ *   been (a page edited since it went live still needs --force, as without a 429).
+ *   After a page's live step, the page keeps its ledger status (never verify-fail) and gets `verifyPending`
+ *   { sha, org, repo, branch, tld }:
+ *   the re-run, with --force too, checks it again first and marks it live without sending it again. It is sent again
+ *   when its file or the target (--org, --repo, --branch, --no-publish) changed, whatever its status says, or when
+ *   the check fails. Wait, then re-run the same command.
  *
  * Token: --token-file <path>, --token-env <NAME>, else DA_TOKEN, else the file named
  * by ADOBE_IMS_TOKEN_FILE (read once at start, trimmed) — the shared rule, daTokenSource
@@ -61,7 +76,11 @@
  * --paths     optional newline-delimited file of web paths (no extension) to
  *             restrict the run to a subset (re-drive only these).
  * --no-publish  preview only; do not POST /live/ (query-index won't build — see #2).
- * --force     ignore the ledger; re-drive every page.
+ * --force     ignore the ledger; re-drive every page. Two exceptions: a page a 429 halted
+ *             after its last step, unchanged, is checked and not sent again (429 policy
+ *             above); a page's row keeps its status until the page lands, and is
+ *             not touched when the batch halts before the page starts. A damaged
+ *             ledger is read as empty, with a warning.
  *
  * Publish guard (publish-guard.mjs): while <content>/.deploy-allow exists (replica's
  * extend pass writes it, `extend-roster.mjs publish`), only the documents it lists (web
@@ -83,14 +102,16 @@
  *   AEM_ADMIN_BASE        admin API base        (default https://admin.hlx.page)
  *   DEPLOY_VERIFY_ORIGIN  origin for the delivered .plain.html check
  *                         (default https://<branch>--<repo>--<org>.aem.live, .aem.page with --no-publish)
+ *   DEPLOY_EDS_BACKOFF_MS each of the four waits after a 429 from the delivered origin (default 2, 5, 15, 30 s)
  *
  * No external deps — uses Node's global fetch/FormData/Blob (Node 18+).
  */
 import { readFile, appendFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
-import { mergeLedger } from './file-lock.mjs';
+import { mergeLedger, readLedger } from './file-lock.mjs';
 import { publishGuard } from './publish-guard.mjs';
 
 // The shared rules (contracts.mjs) live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
@@ -100,7 +121,7 @@ if (!CONTRACTS) {
   console.error('deploy-batch: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).');
   process.exit(1);
 }
-const { documentPath, daTokenSource, readDaToken, jwtExpiry } = await import(CONTRACTS.href);
+const { documentPath, daTokenSource, readDaToken, jwtExpiry, edsFetcher, RATE_LIMITED } = await import(CONTRACTS.href);
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -113,7 +134,9 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
 const DA_SRC = process.env.DA_SOURCE_BASE || 'https://admin.da.live/source';
 const ADMIN = process.env.AEM_ADMIN_BASE || 'https://admin.hlx.page';
 const VERIFY_ORIGIN = process.env.DEPLOY_VERIFY_ORIGIN || '';
+const EDS_BACKOFF_MS = Number(process.env.DEPLOY_EDS_BACKOFF_MS) || 0;
 const TOKEN_EXIT = 3;
+const RATE_EXIT = 4;
 
 function parseArgs(argv) {
   const a = { content: 'content', concurrency: 4, publish: true, force: false, retries: 4, backoffMs: 500 };
@@ -137,6 +160,8 @@ function parseArgs(argv) {
     else throw new Error(`unknown arg: ${k}`);
   }
   if (!a.org || !a.repo || !a.branch) throw new Error('--org, --repo and --branch are required');
+  // one paced fetcher for the delivered check (STARDUST_EDS_RPS); a value that is not usable is a usage error
+  a.eds = edsFetcher(EDS_BACKOFF_MS ? { backoffMs: Array(4).fill(EDS_BACKOFF_MS) } : {});
   // The token source (daTokenSource, lib/da-token.mjs — the uploader's rule): one file or one variable, never
   // both. The file is read here, once, before anything else runs; the value lives on `token` only and every
   // message names the source (tokenLabel, and readDaToken's errors), never the value.
@@ -156,6 +181,11 @@ const refreshHint = (a) => (a.tokenFile ? `write a fresh token to ${a.tokenFile}
 // never on the command line — it comes from the environment variable, or from the --token-file path).
 // Same helpers as da-media-upload.
 const shellQuote = (s) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+// The rate-limit halt keeps the token as it is: the same command, nothing to refresh.
+const rerunPlain = () => `node ${process.argv.slice(1).map(shellQuote).join(' ')}`;
+const RATE_HINT = 'the delivery host answered 429 through every retry; nothing is wrong with the page. Wait 10 minutes, then re-run';
+// The halt before any page is sent (the already-live and verifyPending checks): nothing to persist yet.
+const haltOn429 = (webPath) => { console.error(`HALT ${webPath} 429 — ${RATE_HINT}: ${rerunPlain()}`); process.exit(RATE_EXIT); };
 const rerunCommand = (a) => (a.tokenFile
   ? `node ${process.argv.slice(1).map(shellQuote).join(' ')}   (after writing the fresh token to ${a.tokenFile})`
   : `${a.tokenEnv}=<fresh token> node ${process.argv.slice(1).map(shellQuote).join(' ')}`);
@@ -205,14 +235,21 @@ async function call(method, url, { token, body } = {}, { retries = 4, backoffMs 
 }
 // A step landed only on a 2xx or 3xx: status 0 is a transport failure that outlasted its retries, not a success.
 const stepFailed = (r) => r.status === 0 || r.status >= 400;
+// What a page's delivered check stands for: its file's bytes and where it was sent (org, repo, branch, tree).
+const sha = (buf) => createHash('sha256').update(buf).digest('hex');
+const pendingFor = (buf, { org, repo, branch, publish }) => ({ sha: sha(buf), org, repo, branch, tld: publish ? 'aem.live' : 'aem.page' });
+const samePending = (a, b) => Boolean(a && b) && ['sha', 'org', 'repo', 'branch', 'tld'].every((k) => a[k] === b[k]);
 
-async function deliveredOk({ org, repo, branch, webPath, tld = 'aem.live' }) {
+// The delivered check goes through the paced delivery-host fetch (lib/eds-fetch.mjs): one pace per host for the
+// whole batch. A 429 that outlasts its retries is `rateLimited`: the host, not the page — main halts on it.
+async function deliveredOk({ org, repo, branch, webPath, tld = 'aem.live', eds }) {
   // admin 200 != delivered; GET the rendered .plain.html on the delivery tree
   // (live = aem.live; preview-only = aem.page).
   const origin = VERIFY_ORIGIN || `https://${branch}--${repo}--${org}.${tld}`;
   const url = `${origin}${webPath}.plain.html`;
   try {
-    const res = await fetch(url, { headers: { 'accept-encoding': 'gzip' } });
+    const res = await eds(url, { headers: { 'accept-encoding': 'gzip' } });
+    if (res === RATE_LIMITED) return { ok: false, rateLimited: true, why: 'plain.html 429' };
     if (res.status !== 200) return { ok: false, why: `plain.html ${res.status}` };
     const html = await res.text();
     if (html.includes('about:error')) return { ok: false, why: 'about:error in delivered html' };
@@ -229,6 +266,9 @@ async function deployOne(page, args, ledger, logLine) {
   const enc = encodeURI(page.webPath);
   const rec = ledger[page.webPath] || (ledger[page.webPath] = { status: 'pending', attempts: 0 });
   rec.attempts += 1;
+  // a live row whose page is being sent again no longer vouches for it until the admin steps land: a halt on the way
+  // (401, 429 elsewhere, a failed step) leaves it owed, and the re-run sends it instead of skipping it as live
+  if (rec.status === 'live') rec.sendPending = true;
   rec.ts = new Date().toISOString();
   const tokenHalt = async (step, r) => {
     // A 401 that survived every retry is the token, not this page: the status is kept (never *-fail),
@@ -275,8 +315,17 @@ async function deployOne(page, args, ledger, logLine) {
     }
   }
 
+  delete rec.sendPending; // every admin step landed: what remains is the delivered check
   // 4. verify delivery (admin 200 != delivered)
-  const v = await deliveredOk({ org, repo, branch, webPath: page.webPath, tld: publish ? 'aem.live' : 'aem.page' });
+  const v = await deliveredOk({ org, repo, branch, webPath: page.webPath, tld: publish ? 'aem.live' : 'aem.page', eds: args.eds });
+  if (v.rateLimited) {
+    // the delivery host's rate limit, not this page: the status is kept (never verify-fail), the batch halts. The page
+    // was sent: verifyPending lets the re-run check it again instead of sending it again.
+    rec.verifyPending = pendingFor(buf, args);
+    await logLine({ path: page.webPath, step: 'verify', status: 429, halt: true });
+    return { rec, halt: { step: 'verify', status: 429 } };
+  }
+  delete rec.verifyPending;
   rec.verify = v.ok ? 'ok' : v.why;
   rec.status = v.ok ? (publish ? 'live' : 'previewed') : 'verify-fail';
   if (!v.ok) rec.lastError = v.why;
@@ -317,16 +366,46 @@ async function main() {
     if (held.length) console.error(`[deploy-batch] ${guard.file}: ${held.length} document(s) it does not list are held — not sent`);
     pages = pages.filter((p) => guard.allow.has(p.webPath));
   }
-  const ledger = (!args.force && existsSync(args.ledger))
-    ? JSON.parse(await readFile(args.ledger, 'utf8')) : {};
+  // --force reads the ledger only for its verifyPending records and the rows' status: a damaged one is empty.
+  const disk = args.force
+    ? readLedger(args.ledger, (e) => console.error(`[deploy-batch] ledger ${args.ledger} unreadable (${e.message}) — read as empty: every page is sent`))
+    : (existsSync(args.ledger) ? JSON.parse(await readFile(args.ledger, 'utf8')) : {});
+  // --force starts a page's row over when its worker starts (forcedRow), never before: a row of a page the batch does
+  // not reach, or does not send, is not touched (mergeLedger keeps it from disk).
+  const ledger = args.force ? {} : disk;
+  // the fresh row keeps the status: live stays live through a halt (deployOne marks it owed a send until it lands)
+  const forcedRow = (webPath) => {
+    if (!ledger[webPath] && disk[webPath]) ledger[webPath] = { status: disk[webPath].status, attempts: 0 };
+  };
 
   // Skip pages already live AND still delivering 200 (verify, don't trust the ledger blindly).
   const todo = [];
   let skipped = 0;
+  let resumed = 0;
   for (const p of pages) {
+    // A page a 429 halted after its last step carries verifyPending: when it stands for this file and this target, the
+    // page is checked again and never sent again, with --force too (the same bytes to the same place). When it does
+    // not, the page is sent, whatever its status says (#1016).
+    const pending = disk[p.webPath] && disk[p.webPath].verifyPending;
+    if (pending) {
+      if (!samePending(pending, pendingFor(await readFile(p.file), args))) {
+        // stale: the record goes now, so it can never vouch for other bytes later, and the row is owed a send until the
+        // page's admin steps land, through any halt before or during its send
+        if (ledger[p.webPath]) { delete ledger[p.webPath].verifyPending; ledger[p.webPath].sendPending = true; }
+        todo.push(p); continue;
+      }
+      const v = await deliveredOk({ ...args, webPath: p.webPath, tld: pending.tld });
+      if (v.rateLimited) haltOn429(p.webPath);
+      if (!v.ok) { todo.push(p); continue; }
+      const rec = (ledger[p.webPath] = { ...disk[p.webPath], status: args.publish ? 'live' : 'previewed', verify: 'ok', ts: new Date().toISOString() });
+      delete rec.verifyPending; // the page is delivered: nothing is owed, a send (sendPending) included
+      delete rec.sendPending;
+      resumed += 1; continue;
+    }
     const rec = ledger[p.webPath];
-    if (!args.force && rec && rec.status === 'live') {
+    if (!args.force && rec && rec.status === 'live' && !rec.sendPending) {
       const v = await deliveredOk({ ...args, webPath: p.webPath });
+      if (v.rateLimited) haltOn429(p.webPath);
       if (v.ok) { skipped += 1; continue; }
     }
     todo.push(p);
@@ -340,42 +419,56 @@ async function main() {
   };
   const logLine = async (o) => appendFile(args.log, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);
 
-  console.error(`[deploy-batch] ${pages.length} pages, ${skipped} already live, ${todo.length} to drive (concurrency ${args.concurrency}, publish=${args.publish})`);
+  if (resumed) await persist();
+  console.error(`[deploy-batch] ${pages.length} pages, ${skipped} already live, ${resumed ? `${resumed} checked after a 429 halt, ` : ''}${todo.length} to drive (concurrency ${args.concurrency}, publish=${args.publish})`);
   let done = 0;
-  let halted = null; // { path, step, attempts } — the first page whose 401 persisted through its retries
+  // the first page of each kind of halt: a 401 that persisted through its retries (token), a 429 that did (rate)
+  const halted = { token: null, rate: null };
+  const isHalted = () => Boolean(halted.token || halted.rate);
   const results = [];
   await pool(todo, args.concurrency, async (p) => {
+    if (args.force) forcedRow(p.webPath);
     const { rec, halt } = await deployOne(p, args, ledger, logLine);
     done += 1;
     results.push({ path: p.webPath, rec, halt });
     if (halt) {
-      console.error(`[${done}/${todo.length}] HALT ${p.webPath} (${halt.step} 401 after ${halt.attempts} attempt${halt.attempts === 1 ? '' : 's'} — status kept ${rec.status}, not failed)`);
-      if (!halted) { halted = { path: p.webPath, ...halt }; await persist(); }
+      const why = halt.status === 429 ? `${halt.step} 429: the delivery host is rate-limiting` : `${halt.step} 401 after ${halt.attempts} attempt${halt.attempts === 1 ? '' : 's'}`;
+      console.error(`[${done}/${todo.length}] HALT ${p.webPath} (${why} — status kept ${rec.status}, not failed)`);
+      const kind = halt.status === 429 ? 'rate' : 'token';
+      if (!halted[kind]) { const first = !isHalted(); halted[kind] = { path: p.webPath, ...halt }; if (first) await persist(); }
       return;
     }
     const ok = rec.status === 'live' || rec.status === 'previewed';
     console.error(`[${done}/${todo.length}] ${ok ? 'OK  ' : 'FAIL'} ${p.webPath} (${rec.status})`);
     if (done % 5 === 0) await persist();
-  }, () => halted !== null);
+  }, isHalted);
   await persist();
 
-  if (halted) {
-    // The token halt: pages that finished are in the ledger (ok or failed on their own account), the
+  if (isHalted()) {
+    // A halt: pages that finished are in the ledger (ok or failed on their own account), the
     // halted page(s) and the pages never started keep their status — the same command resumes them.
+    // Both kinds in one batch: the token halt decides (exit 3, refresh first), and the 429 line is printed before
+    // it, so the one re-run after the refresh finds the host answering again or halts on its 429 then.
     const isOk = (r) => r.rec.status === 'live' || r.rec.status === 'previewed';
     const okCount = results.filter((r) => !r.halt && isOk(r)).length;
     const failedRows = results.filter((r) => !r.halt && !isOk(r));
     const left = todo.length - okCount - failedRows.length;
-    console.error(`[deploy-batch] halted on a 401. ${okCount} ok, ${failedRows.length} failed, ${left} left for the re-run (the halted page and the pages not started keep their status; the ledger resumes them).`);
+    const kinds = [halted.token && '401', halted.rate && '429'].filter(Boolean).join(' and a ');
+    console.error(`[deploy-batch] halted on a ${kinds}. ${okCount} ok, ${failedRows.length} failed, ${left} left for the re-run (the halted page and the pages not started keep their status; the ledger resumes them).`);
     if (failedRows.length) {
-      console.error('FAILS (not the token — the same re-run re-drives them):');
+      console.error(`FAILS (not the ${halted.token ? 'token' : '429'} — the same re-run re-drives them):`);
       for (const r of failedRows) console.error(`  ${r.path}  ${r.rec.status}  ${r.rec.lastError || ''}`);
     }
-    console.error(`HALT ${halted.path} 401 after ${halted.attempts} attempt${halted.attempts === 1 ? '' : 's'} — ${refreshHint(args)} and re-run: ${rerunCommand(args)}`);
+    if (halted.rate) console.error(`HALT ${halted.rate.path} 429 — ${RATE_HINT}: ${rerunPlain()}`);
+    if (!halted.token) process.exit(RATE_EXIT);
+    const t = halted.token;
+    console.error(`HALT ${t.path} 401 after ${t.attempts} attempt${t.attempts === 1 ? '' : 's'} — ${refreshHint(args)} and re-run: ${rerunCommand(args)}`);
     process.exit(TOKEN_EXIT);
   }
 
-  const fails = Object.entries(ledger).filter(([, r]) => !['live', 'previewed'].includes(r.status));
+  // this run's pages only: a row of a page outside --paths (or the publish guard) is not this run's failure (#1017)
+  const mine = new Set(pages.map((p) => p.webPath));
+  const fails = Object.entries(ledger).filter(([p, r]) => mine.has(p) && !['live', 'previewed'].includes(r.status));
   console.error(`[deploy-batch] done. ${todo.length - fails.length} ok, ${fails.length} failed.`);
   if (fails.length) {
     console.error('FAILS (re-run the same command to re-drive — succeeded pages are skipped):');

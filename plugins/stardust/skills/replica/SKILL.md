@@ -4,7 +4,7 @@ description: Same-design migration — re-platform a site to AEM Edge Delivery (
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
-  version: "1.16.0"
+  version: "1.16.1"
 ---
 
 # stardust:replica — same-design migration
@@ -274,12 +274,12 @@ sibling SKILL.md files whole.
   frozen file is edited mid-wave); each
   archetype deployed and gated on its preview URL BEFORE its siblings
   render; one subagent per template cluster; C-final.
-- **Final gate on preview or live only** (gate doc § The published-origin gate, #163).
+- **Final gate on preview or live only** (gate doc § The published-origin gate, #164).
   Run `gate.sh <slug> "$LIVE" "<preview-url>" <width> pub1 --full --marker "<brand or domain string>"`
   through `run-bg.mjs` in the usual gate directory. Never judge local pixels.
 - **Delivery gate** (gate doc § The all-pages published-origin gate):
   `node stardust/scripts/replica/gate-all.mjs [--only <slug,…>] [--eds-host <host>]`.
-  After redeploy add `--recapture-eds` at every width, even with `--skip-existing` (#163).
+  After redeploy add `--recapture-eds` at every width, even with `--skip-existing` (#164).
   Check pixels, height, clipping and missing or hidden content. A missing or stale row stays open.
   Finish C-final with `update-coverage.mjs --gate`.
 

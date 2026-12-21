@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // skills/rollout/scripts/test/done-check.test.mjs — the completion verdict of done-check.mjs: each gap fires
 // on its own condition and only then (unfinished rows, failed rows and failed gate rows, delivered rows the
-// live host does not serve, open P1 findings the optimize gate would count, a rollout whose last I-dashboard
+// live host does not serve (a path the host keeps answering 429 is rate-limited, never not live), open P1 findings the optimize gate would count, a rollout whose last I-dashboard
 // line is not an `end`, delivered pages without a published DA library, source URL forms the live host 404s); a clean run is complete; the live probe keeps input order and treats non-200 and
 // network errors as not live; a migration project's header must be proven (header_parity: contract, comparison,
 // profile by flow, widths, live host, undecided errors); the CLI exits 0 / 1 / 2 and --offline says the probe was skipped. Offline: the
@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { doneGaps, deliveredPaths, siteIndexGap, headerGap, openP1, probeLive, probeSourceForms, readGateTables, readWideTables, rolloutEnded, sourceUrlForms, unitsAdvisories, wideAdvisories } from '../done-check.mjs';
-import { SOURCE_PARITY_PREFIX, libraryGap, publicUrl } from '../lib.mjs';
+import { SOURCE_PARITY_PREFIX, edsFetcher, libraryGap, publicUrl } from '../lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'done-check.mjs');
@@ -42,7 +42,7 @@ check('deliveredPaths probes a folder index at /a/, which a 200-only HEAD accept
   const pages = [{ path: '/en/news', source: { migratedHtml: 'm/en/news/index.html' }, delivery: { status: 'verified' } }];
   assert.deepEqual(deliveredPaths(pages), ['/en/news/']);
   const served = { '/en/news/': 200, '/en/news': 404 };
-  assert.deepEqual(await probeLive('https://example.com', deliveredPaths(pages), { fetchImpl: async (u) => ({ status: served[new URL(u).pathname] }) }), []);
+  assert.deepEqual(await probeLive('https://example.com', deliveredPaths(pages), { fetchImpl: async (u) => ({ status: served[new URL(u).pathname] }) }), { missing: [], rateLimited: [] });
 });
 check('a clean run is complete, with the live probe recorded as run', () => {
   const v = doneGaps({ pages: CLEAN_PAGES, findings: [], ledgerLines: ENDED, notLive: [] });
@@ -144,7 +144,7 @@ check('the probe HEADs each path on the host, keeps input order, and counts non-
     return { status: 200 };
   };
   const missing = await probeLive('main--site--org.aem.live', ['/', '/boom', '/ok', '/gone', '/moved'], { fetchImpl, concurrency: 2 });
-  assert.deepEqual(missing, ['/boom', '/gone', '/moved']);
+  assert.deepEqual(missing, { missing: ['/boom', '/gone', '/moved'], rateLimited: [] });
   assert.ok(seen.every(([u, m]) => u.startsWith('https://main--site--org.aem.live/') && m === 'HEAD'));
 });
 
@@ -163,7 +163,7 @@ check('source_url_404: a leaf /a that answers 200 while /a/ answers 404 is compl
   const seen = [];
   const fetchImpl = async (url) => { const p = new URL(url).pathname; seen.push(p); return { status: p === '/developer/tutorial' ? 200 : 404 }; };
   const pages = [sourced('t', '/developer/tutorial', 'https://src.test/developer/tutorial')];
-  const failing = await probeSourceForms('main--site--org.aem.live', pages, { flow: 'reskin', fetchImpl });
+  const { failing } = await probeSourceForms('main--site--org.aem.live', pages, { flow: 'reskin', fetchImpl });
   assert.deepEqual(failing, []);
   assert.deepEqual(seen, ['/developer/tutorial'], 'the slash form is never probed');
   assert.equal(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: [], sourceUrl404: failing, library: null }).complete, true);
@@ -183,7 +183,7 @@ check('source_url_404: /a 404 while /a/ answers 200 is a gap; a 301 is ok; only 
   const served = { '/what-is-evh': 404, '/what-is-evh/': 200, '/moved': 301, '/moved/': 200, '/b': 308, '/b/': 200, '/c.html': 500, '/c': 200, '/c/': 200 };
   const fetchImpl = async (url, opts) => { seen.push([new URL(url).pathname, opts.method, opts.redirect]); return { status: served[new URL(url).pathname] ?? 404 }; };
   const pages = [sourced('evh', '/what-is-evh', 'https://src.test/what-is-evh'), sourced('m', '/moved', 'https://src.test/moved'), sourced('b', '/b', 'https://src.test/b/'), sourced('c', '/c', 'https://src.test/c.html'), sourced('p', '/p', 'https://src.test/p', 'pending')];
-  const failing = await probeSourceForms('https://main--site--org.aem.live/', pages, { flow: 'reskin', fetchImpl, concurrency: 3 });
+  const { failing } = await probeSourceForms('https://main--site--org.aem.live/', pages, { flow: 'reskin', fetchImpl, concurrency: 3 });
   assert.deepEqual(failing, ['/what-is-evh', '/c.html']);
   assert.ok(seen.every(([, m, r]) => m === 'HEAD' && r === 'manual'));
   assert.ok(!seen.some(([p]) => p.startsWith('/p')), 'a pending row is not probed');
@@ -192,6 +192,34 @@ check('source_url_404: /a 404 while /a/ answers 200 is a gap; a 301 is ok; only 
   assert.equal(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: [], sourceUrl404: [], library: null }).complete, true);
   const ordered = doneGaps({ pages: CLEAN_PAGES, ledgerLines: [], notLive: ['/x/'], sourceUrl404: ['/x'], library: null }).gaps;
   assert.deepEqual(ordered, ['pages_not_live:1: /x/', 'source_url_404:1: /x', 'rollout_incomplete'], 'right after pages_not_live');
+});
+
+// --- a host that answers 429 (a fake clock: nothing waits for real) --------------------------------
+const fakeTime = () => { let t = 0; return { now: () => t, sleep: async (ms) => { t += ms; } }; };
+check('live_probe_rate_limited: a path the host keeps answering 429 is rate-limited, never not live; the host gets no more requests, and the source forms are not sent', async () => {
+  let sent = 0;
+  const fetchImpl = async (url) => { sent += 1; return new URL(url).pathname === '/ok' ? { status: 200 } : { status: 429, headers: new Headers() }; };
+  const request = edsFetcher({ fetchImpl, ...fakeTime() });
+  const live = await probeLive('main--site--org.aem.live', ['/ok', '/a', '/b', '/gone'], { request, concurrency: 1 });
+  assert.deepEqual(live, { missing: [], rateLimited: ['/a', '/b', '/gone'] });
+  assert.equal(sent, 6, 'the /ok answer, then one request per hold for /a (5); /b and /gone are never sent');
+  const forms = await probeSourceForms('main--site--org.aem.live', [sourced('a', '/a', 'https://src.test/a.html')], { flow: 'reskin', request });
+  assert.deepEqual(forms, { failing: [], rateLimited: ['/a.html', '/a'] });
+  assert.equal(sent, 6, 'a blocked host is not asked again in the same run');
+  const v = doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: live.missing, sourceUrl404: forms.failing, rateLimited: [...live.rateLimited, ...forms.rateLimited], library: null });
+  assert.deepEqual(v.gaps, ['live_probe_rate_limited:5: /a, /b, /gone, /a.html, /a — the live host answered 429: wait 10 minutes, then run done-check again (never republish for it)']);
+  assert.equal(v.complete, false);
+});
+check('a 429 once, then 200: the page is live after the retry, no gap', async () => {
+  let n = 0;
+  const request = edsFetcher({ fetchImpl: async () => { n += 1; return n === 1 ? { status: 429, headers: new Headers() } : { status: 200 }; }, ...fakeTime() });
+  const live = await probeLive('main--site--org.aem.live', ['/a'], { request });
+  assert.deepEqual(live, { missing: [], rateLimited: [] });
+  assert.equal(doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: live.missing, rateLimited: live.rateLimited, library: null }).complete, true);
+});
+check('live_probe_rate_limited comes right after source_url_404', () => {
+  const gaps = doneGaps({ pages: CLEAN_PAGES, ledgerLines: [], notLive: ['/x/'], sourceUrl404: ['/x'], rateLimited: ['/y'], library: null }).gaps;
+  assert.deepEqual(gaps.map((g) => g.split(':')[0]), ['pages_not_live', 'source_url_404', 'live_probe_rate_limited', 'rollout_incomplete']);
 });
 
 // --- CLI ------------------------------------------------------------------------------------------
@@ -490,6 +518,14 @@ check('units_not_declared: an advisory line per published table with pages that 
   r = run(proj, ['--offline', '--json']);
   assert.equal(r.status, 0); assert.equal('advisories' in JSON.parse(r.stdout), false, 'every page declared: the JSON is as it was');
   assert.match(run(proj, ['--help']).stdout, /units_not_declared:N/);
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('CLI: a STARDUST_EDS_RPS that is not a number above 0 is a usage error (exit 2) that names it, before any request', () => {
+  const proj = project({ liveHost: 'main--site--org.aem.live' });
+  const r = spawnSync(process.execPath, [SCRIPT], { cwd: proj, encoding: 'utf8', env: { ...process.env, STARDUST_EDS_RPS: 'fast' } });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /STARDUST_EDS_RPS/);
   rmSync(proj, { recursive: true, force: true });
 });
 

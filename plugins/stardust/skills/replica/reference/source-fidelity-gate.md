@@ -338,7 +338,7 @@ runs over the same stitched PNGs — no live hit):**
 
 **Hard cap: 3 counted rounds per page, breakpoint and stage.** `rounds.mjs` counts verdicts
 for prototype, local-build, published and all-pages separately. A PASS after a PASS is free.
-For published repeats see #163 below. At the cap, `gate.sh` exits 6 until `rounds.mjs decide`
+For published repeats see #164 below. At the cap, `gate.sh` exits 6 until `rounds.mjs decide`
 records `accept-residual`, `re-prototype` or `extend` for a named instrument defect.
 
 - Measure first (iteration 1 IS the map — do not pre-polish).
@@ -347,7 +347,7 @@ records `accept-residual`, `re-prototype` or `extend` for a named instrument def
   item 5); style deltas are named in one pass, pixels only say where.
 - Every fix cites the instrument line that demanded it.
 - **Verify geometry on the element that carries the rule (#117).** Match the same element on
-  both sides. Check the served rule and render in a fresh context (#163 for EDS).
+  both sides. Check the served rule and render in a fresh context (#164 for EDS).
   For a reviewer screenshot, infer the CSS viewport from a known percentage width.
   A card at 851px under `width: 50%` implies 1702px. Reproduce that viewport first.
 - Probe schedule per fix round: **pixels every round; content-diff +
@@ -727,7 +727,7 @@ uncommented, unledgered edit is still a defect.
 
 ## The published-origin gate (EDS pipeline deltas)
 
-**EDS freshness (#163, #117, #125, #126).** Run from the checkout you pushed. On `aem.page` and
+**EDS freshness (#164, #117, #125, #126).** Run from the checkout you pushed. On `aem.page` and
 `aem.live`, both gates poll the target host for up to 3 minutes before capture or reuse.
 They match `/blocks/<b>/<b>.css` to the local bytes and check the browser response on capture.
 A purge, HTTP 200 or page marker cannot confirm the CSS.
@@ -822,7 +822,7 @@ none visible on a local harness):
 
 ## The all-pages published-origin gate (gate-all) — four criteria (#125)
 
-For a redeploy, follow #163 in § The published-origin gate first.
+For a redeploy, follow #164 in § The published-origin gate first.
 
 **The recorded case.** A 96-page rollout of a pharmacy retailer gated its five archetypes and
 shipped the other pages unmeasured; the owner's first feedback was that they "don't look

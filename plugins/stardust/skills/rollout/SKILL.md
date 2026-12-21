@@ -4,7 +4,7 @@ description: Deploy a WHOLE redesigned site to AEM Edge Delivery Services — th
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
-  version: "1.7.2"
+  version: "1.7.4"
 ---
 
 # stardust:rollout — whole site → AEM (Edge Delivery Services)
@@ -166,7 +166,7 @@ Use `rounds.mjs decide <gate-dir> --stage all-pages` for a table row.
 `node stardust/scripts/rollout/site-index.mjs --pages-using <block> --slugs`.
 Use that comma-separated list in `gate-all.mjs --only <slugs> --recapture-eds` at each width.
 For the full command and verdicts see
-`skills/replica/reference/source-fidelity-gate.md` § The published-origin gate (#163).
+`skills/replica/reference/source-fidelity-gate.md` § The published-origin gate (#164).
 
 **Execution model: waves** (`reference/delivery-gates.md` § Batched delivery
 at scale; replica's fan-out and its discipline:
@@ -235,7 +235,8 @@ node skills/rollout/scripts/verify.mjs   # rollout.json site.liveHost; or --base
 ```
 
 Flips each delivered page to `verified` or `failed`
-(`reference/coverage-model.md` § Verify); exits non-zero if any page failed.
+(`reference/coverage-model.md` § Verify); exits 1 if any page failed, 3
+if the host only answered `429` (status kept).
 
 **Headless render check (per template).** A 200 `.plain.html` can still
 render blank. On the FIRST delivered page of each template (home included),
@@ -341,7 +342,7 @@ What it shows: `reference/coverage-model.md` § Dashboard stages.
 
 **Done is one verdict:** the rollout is complete when `node
 skills/rollout/scripts/done-check.mjs` exits 0; otherwise it prints one gap
-per line.
+per line. Its pace and its `429` rule: `skills/deploy/reference/da-source-api.md`.
 
 ## What rollout does NOT do
 

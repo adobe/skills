@@ -24,6 +24,7 @@ import * as sizing from '../lib/sizing.mjs';
 import * as tokens from '../lib/tokens.mjs';
 import * as designFiles from '../lib/design-files.mjs';
 import * as samePage from '../lib/same-page.mjs';
+import * as edsFetch from '../lib/eds-fetch.mjs';
 import * as contracts from '../contracts.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -34,7 +35,7 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs and design-files.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
   assert.deepEqual(files, [
-    'blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'foundation.mjs', 'gates.mjs',
+    'blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'eds-fetch.mjs', 'foundation.mjs', 'gates.mjs',
     'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'same-page.mjs',
     'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs',
   ]);
@@ -333,7 +334,7 @@ check('gates: only a newer verdict from the same host and width can clear a hold
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {
   const libs = [paths, names, kinds, gates, taxonomy, resolve, daToken, sizing, tokens,
-    designFiles, samePage];
+    designFiles, samePage, edsFetch];
   const all = libs.flatMap((m) => Object.keys(m));
   assert.equal(new Set(all).size, all.length, 'two lib files export the same name');
   assert.deepEqual(Object.keys(contracts).sort(), [...all].sort());

@@ -37,7 +37,7 @@
  * RECORDED PASS (§ REUSE). Pages go through in batches of BATCH, a passed page's PNGs gone as soon as it passes; a page
  * captured again loses its recorded pass first, and a missing capture is written to pixel.json — a failed or
  * interrupted re-capture never leaves the old pass to be reused.
- * On a published EDS host the block CSS must match before capture or reuse (#163).
+ * On a published EDS host the block CSS must match before capture or reuse (#164).
  * A stale edge gives no measurement. --no-preflight disables only the disk check.
  * REUSE (--skip-existing): a recorded pass is the page's WHOLE verdict — pixel.json `capturesDropped` { masks, edsUrl,
  * key, probes, at }: the probe results the verdict read, and `key` (`passKey`), one digest per thing the verdict or an

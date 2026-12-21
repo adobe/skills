@@ -247,7 +247,7 @@ The units:
   final units from `handoff-contract.md` § 3, row C (C-final), with the pass suffix:
   `gate-all-1440-x<N>`, `gate-all-360-x<N>`, `gate-all-wide-x<N>`, then `update-coverage.mjs --gate`
   per width. First run `--only <affected slugs> --skip-existing --recapture-eds` for the repeat PUT
-  and any shared fixes (#163). Then run `--skip-existing` on the whole roster for a complete
+  and any shared fixes (#164). Then run `--skip-existing` on the whole roster for a complete
   summary at each width (#793).
 - **D, D2:** the served sitemap count grows by the pass's pages (`D-site end` names it); every parity row replays.
 - **E2:** `localize-links.mjs --source-host <host> --json` names in `held` each document it left alone though a

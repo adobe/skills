@@ -684,7 +684,8 @@ check('source pins of the metadata pair, the qa templates rule and build-harness
   pin('rollout/scripts/delivery-lint.mjs', 'const type = TYPE || documentKind(DAPATH);');
   pin('rollout/scripts/lib.mjs', "export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;");
   pin('deploy/scripts/eds-path.mjs', "export const { deliveredUrl, daPath, pathKey } = await import(CONTRACTS.href);");
-  pin('migrate/scripts/migrate.mjs', "const { sidecarName, urlForm, widgetHref, widgetLinks } = await import(CONTRACTS.href);");
+  pin('migrate/scripts/migrate.mjs', "const { sidecarName, urlForm, widgetHref, widgetLinks, outputPathFor } = await import(CONTRACTS.href);");
+  pin('migrate/scripts/migrate.mjs', 'export { outputPathFor }; // lib/paths.mjs (one rule with seed-redirects)');
   pin('migrate/scripts/migrate.mjs', "widgetLinks(main, { mount: 'data-widget' })) if (path && !out.has(name))");
   pin('qa/scripts/checks/content.mjs', "export const widgetLinks = (html, base = null) => widgetMounts(html, { mount: 'any', base, dedupeBy: 'path' });");
   pin('qa/scripts/lib.mjs', 'fragments = QA_CHROME_PATHS');

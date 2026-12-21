@@ -1,3 +1,17 @@
+## [1.7.4](https://github.com/adobe/skills/compare/rollout-v1.7.3...rollout-v1.7.4) (2026-12-21)
+
+
+### Bug Fixes
+
+* **stardust:** pace aem.live/aem.page requests and report 429 as rate-limited ([#1016](https://github.com/adobe/skills/issues/1016)) ([fe90a5d](https://github.com/adobe/skills/commit/fe90a5deda7079aaf167ed190a19b1d660e31413)), closes [#1013](https://github.com/adobe/skills/issues/1013) [#1017](https://github.com/adobe/skills/issues/1017) [#1017](https://github.com/adobe/skills/issues/1017)
+
+## [1.7.3](https://github.com/adobe/skills/compare/rollout-v1.7.2...rollout-v1.7.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **stardust:** redirects land on the served URL, and the crawl judges the page it captures ([#981](https://github.com/adobe/skills/issues/981)) ([139b0b2](https://github.com/adobe/skills/commit/139b0b26d99c218aa66cc8ebd1f537a894b29e5e)), closes [#873](https://github.com/adobe/skills/issues/873) [#980](https://github.com/adobe/skills/issues/980) [#873](https://github.com/adobe/skills/issues/873)
+
 ## [1.7.2](https://github.com/adobe/skills/compare/rollout-v1.7.1...rollout-v1.7.2) (2026-12-17)
 
 
