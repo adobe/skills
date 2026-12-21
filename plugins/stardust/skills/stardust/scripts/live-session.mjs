@@ -645,6 +645,7 @@ export const liveResponseSignalRecorded = (response) => Boolean(response && (rec
 
 /** Run one live navigation under the shared per-host pace and in-flight lease. */
 export async function runLiveNavigation(page, url, navigate, options = {}) {
+  meetHost(page, url, options);
   const lease = await acquireLiveNavigation(page, url, options);
   try {
     let response;
@@ -748,16 +749,39 @@ function storageStateForHost(state, url) {
 }
 
 // A drop (dropLiveStorageState) starts a new generation of the host's jar, counted in a file beside it, so every
-// process sees it. A context made before the drop still holds the dropped cookies: it never saves again.
+// process sees it. A context made before the drop still holds the dropped cookies: it never saves again. The jar and
+// its generation are read and written together under the host's lock (withJarLock), never across an await.
 function jarGeneration(hostDir) {
-  try { return Number(readFileSync(path.join(hostDir, 'storage-generation'), 'utf8')) || 0; } catch { return 0; }
+  let text;
+  try { text = readFileSync(path.join(hostDir, 'storage-generation'), 'utf8'); } catch (e) { if (e && e.code === 'ENOENT') return 0; throw e; }
+  const generation = Number(text);
+  if (!Number.isSafeInteger(generation) || generation < 0) throw new Error('the storage-generation file is unreadable: nothing is saved until the next drop rewrites it');
+  return generation;
 }
-const contextGenerations = new WeakMap(); // context → Map(host → the jar's generation when the context was made)
+async function withJarLock(hostDir, work) {
+  let held; let waited = 0;
+  while (!(held = tryAcquireLiveLock(hostDir))) {
+    if (waited >= LIVE_BOOKKEEPING_WAIT_MS) throw new Error(`shared browser state lock wait exceeded ${LIVE_BOOKKEEPING_WAIT_MS} ms`);
+    await new Promise((resolve) => { setTimeout(resolve, LIVE_LOCK_POLL_MS); });
+    waited += LIVE_LOCK_POLL_MS;
+  }
+  try { return work(); } finally { held.release(); }
+}
+const contextGenerations = new WeakMap(); // context → Map(host → the jar's generation when the context first met the host)
 function contextGeneration(context, host, current) {
   let byHost = contextGenerations.get(context);
   if (!byHost) { byHost = new Map(); contextGenerations.set(context, byHost); }
-  if (!byHost.has(host)) byHost.set(host, current); // a context this module did not make: counted from here on
+  if (!byHost.has(host)) byHost.set(host, current);
   return byHost.get(host);
+}
+// A context meets a host at its first navigation there (a roster with the apex and `www.`), before any save.
+function meetHost(page, url, options) {
+  try {
+    const context = typeof page?.context === 'function' ? page.context() : null;
+    const host = liveHost(url);
+    if (!host || !context || typeof context !== 'object' || contextGenerations.get(context)?.has(host)) return;
+    contextGeneration(context, host, jarGeneration(liveHostStateDir(url, { stateRoot: options?.stateRoot })));
+  } catch { /* an unreadable generation: the save reports it */ }
 }
 
 /**
@@ -789,12 +813,16 @@ export async function persistLiveStorageState(pageOrContext, url, options = {}) 
         at = Math.max(now(), last + writeIntervalMs);
       }
       const hostDir = liveHostStateDir(url, { stateRoot });
-      const generation = jarGeneration(hostDir);
-      if (contextGeneration(context, host, generation) < generation) return false;
       const state = storageStateForHost(await context.storageState(), url);
-      atomicWriteJson(path.join(hostDir, 'storage-state.json'), state);
-      lastStateWriteByHost.set(host, at);
-      return true;
+      // checked when the jar is written, not before the browser answered: a drop in between wins
+      const written = await withJarLock(hostDir, () => {
+        const generation = jarGeneration(hostDir);
+        if (contextGeneration(context, host, generation) < generation) return false;
+        atomicWriteJson(path.join(hostDir, 'storage-state.json'), state);
+        return true;
+      });
+      if (written) lastStateWriteByHost.set(host, at);
+      return written;
     });
     stateWriteQueueByHost.set(host, write);
     return await write;
@@ -811,7 +839,8 @@ export async function persistLiveStorageState(pageOrContext, url, options = {}) 
 const CLEARANCE_COOKIES = new Set(['cf_clearance']);
 /**
  * Drop a host's cookies and origins from its jar: a page that answered a denial holds denied cookies, and a later
- * context or process must not start with them. Every context made before the drop stops saving (jarGeneration).
+ * context or process must not start with them. Every context that met the host before the drop stops saving
+ * (jarGeneration), a save in flight included.
  * Clearance cookies (CLEARANCE_COOKIES) stay, at the jar's age. Returns true when the jar changed.
  */
 export async function dropLiveStorageState(url, options = {}) {
@@ -821,20 +850,23 @@ export async function dropLiveStorageState(url, options = {}) {
     const { stateRoot, now = Date.now, ttlMs = liveStateTtlMs(), env = process.env } = options;
     if (!liveStateEnabled(env)) return false;
     const hostDir = liveHostStateDir(url, { stateRoot });
-    atomicWriteJson(path.join(hostDir, 'storage-generation'), jarGeneration(hostDir) + 1);
-    await (stateWriteQueueByHost.get(host) || Promise.resolve()).catch(() => {}); // a write in flight lands first
-    const file = path.join(hostDir, 'storage-state.json');
-    if (!existsSync(file)) return false;
-    const { mtime, mtimeMs } = statSync(file);
-    let jar = null;
-    try { jar = JSON.parse(readFileSync(file, 'utf8')); } catch { /* an unreadable jar is dropped whole */ }
-    const cookies = jar && Array.isArray(jar.cookies) ? jar.cookies : [];
-    const kept = now() - mtimeMs > ttlMs ? [] : cookies.filter((cookie) => CLEARANCE_COOKIES.has(cookie.name));
-    if (!kept.length) { rmSync(file, { force: true }); return true; }
-    if (kept.length === cookies.length && !(jar.origins || []).length) return false; // nothing but clearance cookies
-    atomicWriteJson(file, { cookies: kept, origins: [] });
-    utimesSync(file, mtime, mtime); // the kept cookies are as old as the jar was: the TTL still counts from there
-    return true;
+    return await withJarLock(hostDir, () => {
+      let previous = 0;
+      try { previous = jarGeneration(hostDir); } catch { /* unreadable: the clock is past every earlier generation */ }
+      atomicWriteJson(path.join(hostDir, 'storage-generation'), Math.max(previous + 1, Date.now()));
+      const file = path.join(hostDir, 'storage-state.json');
+      if (!existsSync(file)) return false;
+      const { mtime, mtimeMs } = statSync(file);
+      let jar = null;
+      try { jar = JSON.parse(readFileSync(file, 'utf8')); } catch { /* an unreadable jar is dropped whole */ }
+      const cookies = jar && Array.isArray(jar.cookies) ? jar.cookies : [];
+      const kept = now() - mtimeMs > ttlMs ? [] : cookies.filter((cookie) => CLEARANCE_COOKIES.has(cookie.name));
+      if (!kept.length) { rmSync(file, { force: true }); return true; }
+      if (kept.length === cookies.length && !(jar.origins || []).length) return false; // nothing but clearance cookies
+      atomicWriteJson(file, { cookies: kept, origins: [] });
+      utimesSync(file, mtime, mtime); // the kept cookies are as old as the jar was: the TTL still counts from there
+      return true;
+    });
   } catch (error) {
     warnStateSave(host, error);
     return false;
@@ -1029,12 +1061,23 @@ export async function newLiveContext(browser, {
   // navigation request, which still carries the full set below.
   const resolvedUa = ua || await browserUserAgent(browser);
   const { extraHTTPHeaders, ...base } = contextOptions({ ua: resolvedUa, locale, viewport, identity: browserIdentity(browser, { ua }) });
-  // read before the jar: a drop between the two leaves this context too old to save, never too young
-  let generation = null;
-  try { if (liveHost(stateUrl)) generation = jarGeneration(liveHostStateDir(stateUrl, { stateRoot })); } catch { /* no host directory: counted from its first save */ }
-  const sharedState = storageState === undefined
-    ? liveStorageState(stateUrl, { stateRoot, now: stateNow, ttlMs: stateTtlMs, env: stateEnv })
-    : null;
+  // the jar and its generation, read as one pair: a context never holds dropped cookies under the new generation
+  let generation = null; let sharedState = null;
+  const stateHost = liveHost(stateUrl);
+  if (stateHost) {
+    try {
+      if (liveStateEnabled(stateEnv)) {
+        const hostDir = liveHostStateDir(stateUrl, { stateRoot });
+        await withJarLock(hostDir, () => {
+          generation = jarGeneration(hostDir);
+          if (storageState === undefined) sharedState = liveStorageState(stateUrl, { stateRoot, now: stateNow, ttlMs: stateTtlMs, env: stateEnv });
+        });
+      }
+    } catch (error) {
+      warnStateSave(stateHost, error);
+      generation = -1; sharedState = null; // no pair could be read: this context starts clean and never saves
+    }
+  }
   const ctx = await browser.newContext({
     ...rest,
     ...base,
@@ -1053,7 +1096,7 @@ export async function newLiveContext(browser, {
     });
   } else reportStealthDisabled();
   if (authOrigin && authHeader) await attachOriginAuth(ctx, authOrigin, authHeader);
-  if (generation !== null) contextGeneration(ctx, liveHost(stateUrl), generation);
+  if (generation !== null) contextGeneration(ctx, stateHost, generation);
   return ctx;
 }
 
