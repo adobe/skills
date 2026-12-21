@@ -62,7 +62,7 @@ Before building a new app, check **browser automation**, **Workfront/Planning da
 
 Before data wiring, ask: **“Must every read and edit respect the signed-in user’s Workfront/Planning permissions?”** Record the answer as a requirement in the project’s README/HANDOFF, without personal data or credentials. Recommend user-token pass-through for interactive work (`workfront-actions`).
 
-When you ask the builder an architecture question, give **each option** a one-line consequence and a **recommended default**:
+Workfront defaults for common architecture questions:
 
 | Decision / example | Recommended default + consequence | Alternative + consequence |
 |---|---|---|

@@ -53,9 +53,9 @@ class WorkfrontJourneyTests(unittest.TestCase):
         self.contains(text, "once", "unprompted", "frontier-class", "cannot detect", "without approval")
         self.assertNotRegex(text, r"(?:gpt-|claude-|/model|/models)")
 
-    def test_architecture_questions_explain_each_option_and_default(self):
+    def test_architecture_defaults_carry_each_consequence(self):
         text = section("appbuilder-workfront", "Decisions for business builders")
-        self.contains(text, "each option", "recommended default", "record.*requirement", "technical account", "polling", "audit", "permission")
+        self.contains(text, "Recommended default", "Alternative", "record.*requirement", "technical account", "polling", "audit", "permission")
 
     def test_tooling_readiness_requires_real_checks_and_consent(self):
         text = section("appbuilder-workfront", "Tooling readiness")
