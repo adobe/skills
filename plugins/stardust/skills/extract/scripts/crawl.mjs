@@ -109,7 +109,8 @@
  *                             removed. So --max n is the next n
  *                             pages in the same order, assets and other hosts never taking a slot; a
  *                             new page never takes a slug either holds (it gets the -<hash4> suffix).
- *                             --pages is then the exact list: the entry is never added to it. A file
+ *                             --pages is then the exact list: the entry is never added to it, and a
+ *                             redirect's target outside it is recorded, never captured. A file
  *                             without a pages[] array, or a --pages entry off the --url site, exits 2
  *                             before any browser starts. Nothing new → one line, exit 0, nothing
  *                             written (a --pages list that is all captured is known before launch)
@@ -1662,12 +1663,13 @@ export function landing({ url, finalUrl, chain = [], client = null, entry = fals
 /**
  * The url a redirect row's target joins the queue under (tracking parameters and fragment dropped), or null: an
  * external row, a source that was itself queued as a redirect target (`fromRedirect`: a page that moves again, such as an
- * app that writes a new path on every load, would grow the queue forever), or a target that is the same page as a
- * queued url (landedOn) or a captured one (`captured.keys`, the --skip-captured set). The caller appends it and gives it
- * a slug with assignSlugs. Pure.
+ * app that writes a new path on every load, would grow the queue forever), an exact list (`exact`: --pages under
+ * --skip-captured, a roster fixed before capture that a target outside it does not fit — the row records it, and a later
+ * pass can name it), or a target that is the same page as a queued url (landedOn) or a captured one (`captured.keys`,
+ * the --skip-captured set). The caller appends it and gives it a slug with assignSlugs. Pure.
  */
-export function queueRedirectTarget(row, urls, captured = null, { fromRedirect = false } = {}) {
-  if (!row || row.external || fromRedirect) return null;
+export function queueRedirectTarget(row, urls, captured = null, { fromRedirect = false, exact = false } = {}) {
+  if (!row || row.external || fromRedirect || exact) return null;
   const next = normalizeUrl(withoutTracking(row.target));
   if (captured?.keys?.has(captureKey(next)) || urls.some((u) => landedOn(u, next))) return null;
   return next;
@@ -2088,20 +2090,23 @@ async function main() {
   const dynamicRollup = newDynamicRollup();
   let slugs = assignSlugs(urls, args.captured?.slugs);
   // a redirect writes no page: a crawl.redirects[] row, and its same-origin target joins the queue (past --max: the page
-  // the url named lives there) unless it is captured or queued, or the source was such a target itself (one hop past
-  // --max, never a chain). The queue only grows at its end, so a url past `listedCount` was appended as a redirect target
-  // (its position says so, whatever url it was captured or retried under). assignSlugs gives it a slug no other page holds.
+  // the url named lives there) unless it is captured or queued, the source was such a target itself (one hop past
+  // --max, never a chain), or the list is exact. The queue only grows at its end, so a url past `listedCount` was
+  // appended as a redirect target (its position says so, whatever url it was captured or retried under). assignSlugs
+  // gives it a slug no other page holds.
   const listedCount = urls.length;
+  const exact = Boolean(args.captured && args.pages);
   const redirected = (row, slug, idx) => {
     log.crawl.redirects.push(row);
     let queued = '';
     const fromRedirect = idx >= listedCount;
-    const next = queueRedirectTarget(row, urls, args.captured, { fromRedirect });
+    const next = queueRedirectTarget(row, urls, args.captured, { fromRedirect, exact });
     if (next) {
       urls.push(next);
       slugs = assignSlugs(urls, args.captured?.slugs);
       queued = `, queued as ${slugs[slugs.length - 1]}`;
     } else if (fromRedirect && !row.external) queued = ', not queued (the source was a redirect target itself)';
+    else if (exact && !row.external) queued = ', not captured (an exact --pages list: a later pass can name the target)';
     console.error(`[crawl] REDIR ${slug}  ${row.kind}${row.status ? ` ${row.status}` : ''} -> ${row.target}${row.external ? ' (another origin)' : ''}${queued}`);
   };
   let nextIdx = 0;
