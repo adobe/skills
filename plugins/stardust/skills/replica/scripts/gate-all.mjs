@@ -1377,6 +1377,7 @@ function keepOtherChecks(out, rows) {
   if (!previous?._provenance?.writtenAt) return;
   const next = new Map(rows.map((row) => [row.slug, row]));
   const keep = previous.rows.filter((row) => {
+    row.edsOrigin ??= previous._provenance.eds;
     if (!row.edsOrigin) return false;
     const failed = gateRowVerdict(row) === false;
     const now = next.get(row.slug);

@@ -1319,6 +1319,35 @@ check('a newer pass must still match local inputs beside an earlier failure', ()
   } finally { project.done(); }
 });
 
+check('a preview sweep cannot erase a pre-upgrade live failure', () => {
+  const project = deliveryProject();
+  const { live, preview, gate, write, verify, ingest, close, unit, delivery } = project;
+  try {
+    const table = 'replica/gates/all-1440/summary.json';
+    const at = '2026-01-01T00:00:00Z';
+    const reasons = ['pixel 20%'];
+    const rows = [{ slug: 'a', pass: false, passWithOverride: false, pct: 20, reasons }];
+    write(table, { _provenance: { eds: live, breakpoint: 1440, writtenAt: at }, rows });
+    const prior = { table: 'stardust/' + table, at, pass: false, pct: 20, reasons };
+    const failed = { status: 'failed', deployedUrl: live + '/a', error: 'gate: pixel 20%' };
+    const page = { slug: 'a', path: '/a', delivery: { ...failed, gate: prior } };
+    write('rollout/coverage/pages.json', { pages: [page] });
+    assert.match(unit().stdout, /1440=fail 20%/);
+    assert.equal(gate(preview).status, 0);
+    assert.match(unit().stdout, /1440=fail 20%/, 'the table names the live host');
+    assert.match(close().stdout, /gate_failed:.*1440.*a/);
+    ingest();
+    assert.equal(delivery().gate.pass, false);
+    assert.equal(verify().status, 1);
+    assert.equal(close().status, 1);
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.match(unit().stdout, /1440=pass/);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

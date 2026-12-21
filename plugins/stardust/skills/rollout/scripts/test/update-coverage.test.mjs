@@ -259,6 +259,49 @@ await check('--gate writes delivery.gate from a gate-all summary; a failing veri
   assert.equal(bad.code, 1, 'a file without rows[] is refused');
 });
 
+await check('only a newer check on the original target clears a pre-upgrade failure', async () => {
+  const { proj, out } = fixture();
+  const file = join(out, 'coverage/pages.json');
+  const doc = JSON.parse(readFileSync(file));
+  const live = 'https://live.example';
+  const old = { at: '2026-02-02T00:00:00Z', table: 'gates/all-360/summary.json', pass: false };
+  const missing = 'pixel error: missing capture';
+  const failures = [
+    { pct: 20, reasons: ['pixel 20%'], override: 'PASS' },
+    { pct: null, reasons: [missing, 'content MISSING 1 / HIDDEN 0'] },
+    { pct: null, reasons: [missing] },
+    { pct: null, reasons: [missing, 'clipped 3'] },
+    { pct: null, reasons: [missing, 'units off 1 hidden 0 missing 0'] },
+    { pct: 1, reasons: ['probe-error:content: timeout'] },
+    { pct: 18, reasons: ['pixel 18% > 10%', 'probe-error:clip: timeout'] },
+    { pct: null, reasons: [missing, 'font-not-loaded:Example'] },
+  ];
+  for (const [i, record] of failures.entries()) {
+    doc.pages[i].delivery = { status: 'failed', deployedUrl: live + '/page-' + i,
+      error: 'gate: ' + record.reasons.join('; '), gate: { ...old, ...record } };
+  }
+  writeFileSync(file, JSON.stringify(doc));
+  const table = join(proj, 'summary.json');
+  const ingest = async (eds, breakpoint, day) => {
+    const _provenance = { eds, breakpoint, writtenAt: new Date(Date.UTC(2026, 1, day)) };
+    const rows = failures.map((_, i) => ({ slug: 'page-' + i, pass: true, pct: 1 }));
+    writeFileSync(table, JSON.stringify({ _provenance, rows }));
+    const result = await run(['--gate', table], proj);
+    assert.equal(result.code, 0, result.err);
+    return readPages(out).slice(0, failures.length).map((p) => p.delivery.gate.pass);
+  };
+  const retry = ['page-5', '--status', 'verified'];
+  assert.equal((await run(retry, proj)).code, 1);
+  assert.equal(readPages(out)[5].delivery.gate.pass, null, 'an old probe error is not a failure');
+  assert.equal(readPages(out)[5].delivery.status, 'deployed');
+  const held = [false, false, true, false, false, null, false, false];
+  assert.deepEqual(await ingest('https://preview.example', 360, 3), held);
+  assert.equal(readPages(out)[5].delivery.status, 'deployed', 'a timeout alone is no failure');
+  assert.deepEqual(await ingest(live, 1440, 4), held);
+  assert.deepEqual(await ingest(live, 360, 1), held);
+  assert.deepEqual(await ingest(live, 360, 5), Array(failures.length).fill(true));
+});
+
 await check('coverage keeps a clip failure without pixels across widths and hosts', async () => {
   const { proj, out } = fixture();
   const live = 'https://live.example';

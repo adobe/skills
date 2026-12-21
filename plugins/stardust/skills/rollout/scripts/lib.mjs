@@ -279,17 +279,37 @@ export function gatePassChecker(pages, state = 'stardust/state.json') {
 export const gateWidth = (file, width) =>
   String(width ?? file.match(/all-([0-9]+)/)?.[1] ?? 'unknown');
 
-/** An older pin names its table but has no proof. Require a fresh check at that width. */
+function legacyGateRow(gate, edsOrigin) {
+  const stale = { edsOrigin, pct: null, staleEds: true };
+  if (gate.pass) return C.isEdge(edsOrigin) ? stale : null;
+  if (gate.pass !== false) return null;
+  const row = { ...gate, edsOrigin, passWithOverride: false };
+  const reasons = gate.reasons || [];
+  if (reasons.length && reasons.every(instrumentError)) {
+    return reasons.some((why) => why.startsWith('probe-error:')) ? stale : null;
+  }
+  // Older coverage kept only the reasons when a probe failed beside a missing capture.
+  if (row.pct == null && !C.failedCriterion(row)) {
+    const labels = {
+      clip: 'clipped ', content: 'content MISSING ', units: 'units off ', fonts: 'font-',
+    };
+    row.failing = Object.keys(labels).filter((key) =>
+      reasons.some((reason) => reason.startsWith(labels[key])));
+  }
+  return gateRowVerdict(row) === false ? row : null;
+}
+
+/** Keep older failures by host and width. Older edge passes still need proof. */
 export function gateTargets(delivery) {
   const gate = delivery?.gate;
   if (gate?.targets) return new Map(Object.entries(gate.targets));
   const targets = new Map();
   const file = gate?.table || delivery?.pinned?.table;
-  const url = gate?.edsOrigin || delivery?.deployedUrl;
-  if (!gate?.pass || !file || !url || !C.isEdge(url)) return targets;
+  const origin = URL.parse(gate?.edsOrigin || delivery?.deployedUrl)?.origin;
+  if (!gate || !file || !origin || origin === 'null') return targets;
   const width = gateWidth(file, gate.width);
-  const row = { edsOrigin: new URL(url).origin, pct: null, staleEds: true };
-  recordGate(targets, width, { width, file, row, at: 0 });
+  const row = legacyGateRow(gate, origin);
+  if (row) recordGate(targets, width, { width, file, row, at: Date.parse(gate.at) || 0 });
   return targets;
 }
 
@@ -325,10 +345,12 @@ export async function stalePass(page, check) {
   gate.targets = Object.fromEntries(targets);
   gate.staleEds = staleTargets(targets);
   gate.error = issue;
-  if (gate.pass) gate.pass = null;
-  if (page.delivery.status === 'verified') {
+  if (!gateHolds(targets).failure) gate.pass = null;
+  const { status, error } = page.delivery;
+  if (status === 'verified' || (status === 'failed' && gateErrorOnly(error))) {
     page.delivery.status = 'deployed';
     page.delivery.verifiedAt = null;
+    page.delivery.error = null;
   }
   return issue;
 }
@@ -339,12 +361,15 @@ export function staleTargets(targets) {
   return Object.fromEntries(pending.map(([key, t]) => [key, t.stale.at]));
 }
 
-/** True when a page's `gate: …` failure text names only capture errors (no measured criterion). Pure. */
-export const gateFailureIsCaptureErrorOnly = (error) => {
+const instrumentError = (reason) =>
+  /pixel error|missing capture|reference-unstable|probe-error:|SOURCE CHANGED:/i.test(reason);
+
+/** True when the gate reports only capture or probe errors. */
+export const gateErrorOnly = (error) => {
   const m = /^gate: (.*)$/s.exec(error || '');
   if (!m) return false;
   const parts = m[1].split(/;\s*/).filter(Boolean);
-  return parts.length > 0 && parts.every((p) => /pixel error|missing capture|reference-unstable/i.test(p));
+  return parts.length > 0 && parts.every(instrumentError);
 };
 
 /** Tag a detected finding as mirroring the source (`why` names the shared condition). */

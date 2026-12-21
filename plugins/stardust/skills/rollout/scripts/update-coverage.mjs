@@ -54,7 +54,7 @@
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict,
-  gateFailureIsCaptureErrorOnly, gateHolds, recordGate, gatePassChecker, stalePass, staleTargets,
+  gateErrorOnly, gateHolds, recordGate, gatePassChecker, stalePass, staleTargets,
   needsGateProof, gateTargets, gateWidth,
 } from './lib.mjs';
 import { readFileSync } from 'node:fs';
@@ -234,8 +234,8 @@ function mergeGate(delivery, raw, source) {
     }
     return { ...gate, targets: Object.fromEntries(targets) };
   }
-  const captureOnly = gateFailureIsCaptureErrorOnly('gate: ' + (prev?.reasons || []).join('; '));
-  if (pass === null && typeof prev?.pass === 'boolean' && !captureOnly) {
+  const errorOnly = gateErrorOnly('gate: ' + (prev?.reasons || []).join('; '));
+  if (pass === null && typeof prev?.pass === 'boolean' && !errorOnly) {
     return { ...prev, error: raw.error, table: file, at: now };
   }
   return { ...row, pass, table: file, at: now, targets: Object.fromEntries(targets),
@@ -254,7 +254,7 @@ function applyGate(delivery, gate) {
   } else if (gate.staleEds && previous === 'verified') {
     delivery.status = 'deployed';
     delivery.verifiedAt = null;
-  } else if (failedGate && (gate.pass || gateFailureIsCaptureErrorOnly(delivery.error))) {
+  } else if (failedGate && (gate.pass || gateErrorOnly(delivery.error))) {
     delivery.status = 'deployed';
     delivery.error = null;
   }
