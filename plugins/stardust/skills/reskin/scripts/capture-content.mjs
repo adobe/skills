@@ -312,6 +312,9 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
   // a control, not a link: the slot's tabs behaviour carries its label (content-model.md § ctas).
   const tabControls = new Set();
   const isLink = (a) => /\S/.test(a.getAttribute('href') || '') && !a.matches('[role="tab"]') && !tabControls.has(a);
+  // An <a> that goes nowhere — href "#" alone, or role=button on a "#…" / javascript: href — is a control (a popup or
+  // toggle opener): a stream cta with control: true, never a link the slot's ctas must keep (content-model.md § ctas).
+  const isControl = (a) => { const h = (a.getAttribute('href') || '').trim(); return h === '#' || (a.matches('[role="button"]') && /^(#|javascript:)/i.test(h)); };
   const kindOf = (el) => {
     const t = el.tagName.toLowerCase();
     if (/^h[1-6]$/.test(t)) return 'heading';
@@ -389,13 +392,22 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
       if (!inner.length) break;
       bands = inner;
     }
+    // Every band a scope splits is named at once, with the scope to use instead: each such band kept whole in place
+    // of the scopes inside it, every other scope as given.
+    const rootSel = mainSel || (bandRoot.id ? `#${bandRoot.id}` : bandRoot.tagName.toLowerCase());
+    const splits = [];
     for (const [bi, band] of bands.entries()) {
       const narrowed = scopes.map((s, si) => (s !== band && band.contains(s) ? si : -1)).filter((si) => si >= 0);
       const slots = sectionEls.filter((el) => narrowed.some((si) => scopes[si] === el || scopes[si].contains(el)));
       if (slots.length < 2) continue;
+      const steps = []; for (let e = band; e && e !== bandRoot; e = e.parentElement) steps.unshift(`:nth-child(${[...e.parentElement.children].indexOf(e) + 1})`);
       const hint = `${band.tagName.toLowerCase()}${band.classList[0] ? `.${band.classList[0]}` : ''}`;
-      const first = norm(band.innerText).slice(0, 40);
-      return { error: `--scope "${narrowed.map((si) => scopeDefs[si].sel).join(', ')}" splits source band ${bi} (${hint}, "${first}") into ${slots.length} slots — the parity gate pairs each source band with ONE slot, so the extra slots fail as extra sections. Scope the band itself or its parent (reference/content-model.md § Scope discovery)` };
+      splits.push({ bi, narrowed, n: slots.length, sel: `${rootSel} > ${steps.join(' > ')}`, said: `--scope "${narrowed.map((si) => scopeDefs[si].sel).join(', ')}" splits source band ${bi} (${hint}, "${norm(band.innerText).slice(0, 40)}") into ${slots.length} slots` });
+    }
+    if (splits.length) {
+      const bandAt = new Map(splits.map((s) => [s.narrowed[0], s.sel])); const dropped = new Set(splits.flatMap((s) => s.narrowed));
+      const fixed = scopeDefs.flatMap((d, si) => (bandAt.has(si) ? [`${bandAt.get(si)}!`] : dropped.has(si) ? [] : [`${d.sel}${d.whole ? '!' : ''}`])).join(',');
+      return { error: `${splits.map((s) => s.said).join('; ')} — the parity gate pairs each source band with ONE slot, so the extra slots fail as extra sections. Scope the band itself or its parent (reference/content-model.md § Scope discovery); with ${splits.length > 1 ? 'these bands' : 'this band'} kept whole: --scope "${fixed}"` };
     }
   }
 
@@ -418,6 +430,11 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
   // naming its panel with aria-controls (not a tab, a popup, or navigation; a tab of a stacked tablist is one).
   // Two or more items, or one <details>, stacked tab or [aria-expanded] control. Its closed panels are page
   // content: open for the slot's capture, restored after.
+  // A popup an [aria-expanded][aria-controls] control opens: its hidden target holds its own close control (a button
+  // or role=button labelled close / dismiss / ×). An accordion panel has none: a popup is a dialog, never an accordion.
+  const CLOSE = /^(close|dismiss|×|✕|x)\b|\bclose\b/i;
+  const popupOf = (c, target) => c.matches('[aria-expanded][aria-controls]') && !isVisible(target)
+    && [...target.querySelectorAll('button, [role="button"]')].some((b) => CLOSE.test(norm(b.getAttribute('aria-label') || b.textContent || '')));
   const accordionOf = (sec) => {
     const inside = (el, sel) => { const n = el.closest(sel); return n && sec.contains(n); };
     const items = [];
@@ -430,7 +447,7 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
       if (tabControls.has(c) || (!tab && c.matches('[role="tab"], [aria-haspopup]:not([aria-haspopup="false"])'))) continue;
       if (inside(c, 'nav, header, [role="navigation"], [role="menu"], [role="menubar"]') || (!tab && inside(c, '[role="tablist"]'))) continue;
       const panel = document.getElementById(c.getAttribute('aria-controls'));
-      if (!panel || !sec.contains(panel) || panel.contains(c)) continue;
+      if (!panel || !sec.contains(panel) || panel.contains(c) || popupOf(c, panel)) continue;
       items.push({ head: c.closest('h1,h2,h3,h4,h5,h6') || c, panel, one: tab || c.hasAttribute('aria-expanded') });
     }
     return items.length > 1 || items[0]?.one ? items : null;
@@ -441,10 +458,19 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
       if (details) { if (!details.open) { details.open = true; undo.push(() => { details.open = false; }); } continue; }
       const was = { hidden: panel.hidden, style: panel.getAttribute('style') };
       panel.hidden = false;
+      // No transition: a visibility or opacity transition (0.5s on a popup) keeps the old value through this tick.
+      panel.style.setProperty('transition', 'none', 'important');
       const st = getComputedStyle(panel);
       if (st.display === 'none') panel.style.setProperty('display', 'block', 'important');
       if (st.visibility === 'hidden') panel.style.setProperty('visibility', 'visible', 'important');
-      undo.push(() => { panel.hidden = was.hidden; if (was.style === null) panel.removeAttribute('style'); else panel.setAttribute('style', was.style); });
+      if (st.opacity === '0') panel.style.setProperty('opacity', '1', 'important');
+      // Restored with no transition first (style flushed), so closing does not fade it out visibly for 0.5s.
+      undo.push(() => {
+        panel.hidden = was.hidden;
+        panel.setAttribute('style', `${was.style || ''};transition:none !important`);
+        getComputedStyle(panel).visibility; // eslint-disable-line no-unused-expressions
+        if (was.style === null) panel.removeAttribute('style'); else panel.setAttribute('style', was.style);
+      });
     }
     return () => undo.reverse().forEach((f) => f());
   };
@@ -461,15 +487,35 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
   const hiddenTabPanels = (sec, { first, plain }) => [...(first?.panels || []), ...plain.flatMap((g) => g.panels)]
     .filter((panel, k, all) => panel && all.indexOf(panel) === k && sec.contains(panel) && !isVisible(panel)).map((panel) => ({ panel }));
 
-  // Band tone: the band's effective background (its first opaque ancestor's colour) by WCAG luminance, dark below 0.25,
-  // light above 0.85. Set only where the band stands apart from the page's own colour: by tone class, or as a visibly
-  // darker light band (over 0.06 below the page) — a band in the page colour is the page, not a toned band.
-  const opaqueBg = (el) => {
-    for (let e = el; e; e = e.parentElement) {
-      const m = getComputedStyle(e).backgroundColor.match(/rgba?\(([^)]+)\)/);
-      const c = m ? m[1].split(/[\s,/]+/).filter(Boolean).map(Number) : null;
-      if (c && (c.length < 4 || c[3] === 1)) return c.slice(0, 3);
+  // Band tone: the band's effective background (its first opaque ancestor's colour, or the colour of a child that
+  // covers the band — a transparent wrapper round a painted hero) by WCAG luminance, dark below 0.25, light above 0.85.
+  // Set only where the band stands apart from the page's own colour: by tone class, or as a visibly darker light band
+  // (over 0.06 below the page) — a band in the page colour is the page, not a toned band.
+  const opaqueOf = (e) => {
+    const m = getComputedStyle(e).backgroundColor.match(/rgba?\(([^)]+)\)/);
+    const c = m ? m[1].split(/[\s,/]+/).filter(Boolean).map(Number) : null;
+    return c && (c.length < 4 || c[3] === 1) ? c.slice(0, 3) : null;
+  };
+  const coverBg = (el) => {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    for (let e = el, depth = 0; e && depth < 4; depth += 1) {
+      const kids = [...e.children].filter(isVisible);
+      e = kids.length === 1 ? kids[0] : null;
+      if (!e) return null;
+      const k = e.getBoundingClientRect();
+      if (k.width < r.width * 0.95 || k.height < r.height * 0.95) return null;
+      const c = opaqueOf(e);
+      if (c) return c;
     }
+    return null;
+  };
+  const opaqueBg = (el) => {
+    const own = opaqueOf(el);
+    if (own) return own;
+    const cover = coverBg(el);
+    if (cover) return cover;
+    for (let e = el.parentElement; e; e = e.parentElement) { const c = opaqueOf(e); if (c) return c; }
     return [255, 255, 255];
   };
   const lum = ([r, g, b]) => [r, g, b].map((x) => { const c = x / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; })
@@ -520,7 +566,7 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
       .map((h) => ({ level: h.tagName.toLowerCase(), text: norm(h.innerText) }))
       .filter((h) => h.text);
     const ctas = q('a')
-      .filter((a) => isLink(a) && isVisible(a))
+      .filter((a) => isLink(a) && !isControl(a) && isVisible(a))
       .map((a) => ({
         text: norm(a.innerText),
         href: a.getAttribute('href') || '',
@@ -659,6 +705,7 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
         n.href = el.getAttribute('href') || '';
         n.absHref = el.href || '';
         n.classes = (typeof el.className === 'string' ? el.className : '');
+        if (isControl(el)) n.control = true;
         // Styled as a button whatever its class names (utility-CSS sites): a painted background or a
         // visible border, plus button-sized padding.
         const cs = getComputedStyle(el); const px = (v) => parseFloat(v) || 0;
@@ -895,12 +942,21 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
     // Tiles: components set side by side, a row or more of them (a hero's columns, a mosaic). Per visible component in
     // stream order, its run of top-level nodes, its row (by top) and its width as a share of the slot's. A node outside
     // every component joins the one before it. Absent when the components stack, a run splits, or the stream opens outside one.
+    // The components are found below any child that holds the whole stream (a row of columns beside an empty spacer).
     const tiles = (() => {
-      const W = croot.getBoundingClientRect().width;
-      const rs = kids.map((k) => k.getBoundingClientRect());
+      let troot = croot; let tkids = kids;
+      const els = ordered.map((n) => nodeEl.get(n)).filter(Boolean);
+      for (let d = 0; d < 8; d += 1) {
+        const holder = tkids.find((k) => els.every((el) => k.contains(el)));
+        if (!holder || holder === els[0] && els.length === 1) break;
+        troot = holder; tkids = contentKids(troot);
+      }
+      const tkidOf = (el) => (el ? tkids.findIndex((k) => k.contains(el)) : -1);
+      const W = troot.getBoundingClientRect().width;
+      const rs = tkids.map((k) => k.getBoundingClientRect());
       const runs = [];
       for (const [k, n] of ordered.entries()) {
-        const c = kidOf(nodeEl.get(n));
+        const c = tkidOf(nodeEl.get(n));
         if (c < 0 || c === runs.at(-1)?.kid) { if (!runs.length) return null; runs.at(-1).range[1] = k + 1; continue; }
         if (runs.some((r) => r.kid === c)) return null;
         runs.push({ kid: c, range: [k, k + 1] });
@@ -957,26 +1013,40 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
       const one = accordion.length === 1 && accordion[0].one;
       if (apart && (items.length > 1 || (items.length && one))) behaviour.accordion = one ? { items, one: true } : { items };
     }
-    // A carousel the normalize step marked (N-D2): each real slide's run of stream nodes, clones already gone.
-    const track = sec.querySelector('[data-sd-carousel]');
-    if (track) {
-      const slides = [...track.querySelectorAll('[data-sd-slide]')].filter((e) => e.closest('[data-sd-carousel]') === track).map((e) => range(e));
-      if (slides.length > 1 && slides.every(Boolean)) behaviour.carousel = { slides };
+    // A carousel the normalize step marked (N-D2): each real slide's run of stream nodes, clones already gone. Tracks
+    // with as many slides elsewhere in the slot (synced: an image track and its text track, slide k beside slide k) are
+    // one carousel: `synced` holds each other track's slide runs, since a slide range cannot skip the nodes between.
+    const tracks = [...sec.querySelectorAll('[data-sd-carousel]')].filter((t) => !t.parentElement.closest('[data-sd-carousel]'))
+      .map((t) => [...t.querySelectorAll('[data-sd-slide]')].filter((e) => e.closest('[data-sd-carousel]') === t).map((e) => range(e)))
+      .filter((s) => s.length > 1 && s.every(Boolean));
+    if (tracks.length) {
+      const [slides] = tracks;
+      const synced = tracks.slice(1).filter((s) => s.length === slides.length && s.every((r) => slides.every((p) => r[1] <= p[0] || p[1] <= r[0])));
+      behaviour.carousel = synced.length ? { slides, synced } : { slides };
     }
     // A dialog the slot opens (a modal, a bio popup): the trigger's top-level stream index and the hidden target's
     // content, captured with the same walker while it is opened for a moment. A target that is missing or already
     // shown records nothing (it is no dialog, or its text is already the slot's).
     const dialogs = [];
-    for (const t of sec.querySelectorAll('[aria-haspopup="dialog"], [data-bs-toggle="modal"], [data-toggle="modal"], a[href^="#"]')) {
-      const ref = t.getAttribute('data-bs-target') || t.getAttribute('data-target') || (t.getAttribute('aria-controls') ? `#${t.getAttribute('aria-controls')}` : null) || t.getAttribute('href') || '';
-      const id = (ref.match(/^#([\w-]+)$/) || [])[1];
+    for (const t of sec.querySelectorAll('[aria-haspopup="dialog"], [data-bs-toggle="modal"], [data-toggle="modal"], a[href^="#"], [aria-expanded][aria-controls]')) {
+      // aria-controls names the id as written (a source id can hold a space: "AZD0120 DURGA-1"), else its first token.
+      const ctl = t.getAttribute('data-bs-target') || t.getAttribute('data-target') ? null : t.getAttribute('aria-controls');
+      const ref = t.getAttribute('data-bs-target') || t.getAttribute('data-target') || t.getAttribute('href') || '';
+      const byCtl = ctl ? [ctl, ctl.trim().split(/\s+/)[0]].find((v) => v && document.getElementById(v)) : null;
+      const id = byCtl || (ref.match(/^#([\w-]+)$/) || [])[1];
       const target = id ? document.getElementById(id) : null;
       if (!target || dialogs.some((d) => d.id === id) || isVisible(target) || target.contains(t)) continue;
-      if (!t.matches('[aria-haspopup="dialog"], [data-bs-toggle="modal"], [data-toggle="modal"]') && !target.matches('dialog, [role="dialog"], [role="alertdialog"], .modal')) continue;
+      if (!t.matches('[aria-haspopup="dialog"], [data-bs-toggle="modal"], [data-toggle="modal"]') && !target.matches('dialog, [role="dialog"], [role="alertdialog"], .modal') && !popupOf(t, target)) continue;
       const trigger = ordered.findIndex((n) => { const el = nodeEl.get(n); return el && (el === t || el.contains(t) || t.contains(el)); });
       if (trigger < 0) continue;
+      const popup = popupOf(t, target);
       const shut = openAccordion([{ panel: target }]);
+      // A popup's own close control is chrome, not content: the rendered dialog has its own close button.
+      const closers = popup ? [...target.querySelectorAll('button, [role="button"]')].filter((b) => CLOSE.test(norm(b.getAttribute('aria-label') || b.textContent || ''))) : [];
+      const was = closers.map((b) => b.getAttribute('style'));
+      closers.forEach((b) => b.style.setProperty('display', 'none', 'important'));
       const parts = streamOf(target);
+      closers.forEach((b, k) => { if (was[k] === null) b.removeAttribute('style'); else b.setAttribute('style', was[k]); });
       shut();
       const headOf = (ns) => { for (const n of ns) { if (n.kind === 'heading') return n.text; const h = headOf(n.children || []); if (h) return h; } return null; };
       if (parts.length) dialogs.push({ trigger, id, title: headOf(parts) || norm(target.getAttribute('aria-label') || '') || norm(t.innerText), parts });
@@ -998,6 +1068,35 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
     const measure = rects.length ? Math.round(Math.max(...rects.map((r) => r.right)) - Math.min(...rects.map((r) => r.left))) : 0;
     const tops = flatAll.filter((n) => n.kind === 'heading').map((n) => nodeEl.get(n)?.getBoundingClientRect()).filter((r) => r && r.width > 0).map((r) => r.top);
     const row = Math.max(0, ...tops.map((t) => tops.filter((u) => Math.abs(u - t) < 4).length));
+    // Tiles from heading groups, when the components gave none but headings sit side by side (row > 1: a stats row, a
+    // phase per column): each top-level heading of the level that shares a top starts a tile, up to the next one; the
+    // nodes before the first are the slot's intro, outside every tile. Its row by heading top, its width the share of
+    // its content's line boxes. None when a tile shows nothing or two tiles of one row overlap side to side.
+    const headingTiles = () => {
+      const W = croot.getBoundingClientRect().width;
+      if (tiles || row < 2 || !(W > 0)) return null;
+      const topOf = (n) => nodeEl.get(n)?.getBoundingClientRect().top;
+      const heads = ordered.map((n, k) => [n, k]).filter(([n]) => n.kind === 'heading' && Number.isFinite(topOf(n)));
+      const level = heads.find(([n]) => heads.some(([m]) => m !== n && m.level === n.level && Math.abs(topOf(m) - topOf(n)) < 4))?.[0].level;
+      // A tile starts at its heading, or at the visually hidden labels (under 2px) right before it ("Phase II").
+      const tiny = (n) => { const r = nodeEl.get(n)?.getBoundingClientRect(); return !!r && (r.width < 2 || r.height < 2); };
+      const starts = heads.filter(([n]) => n.level === level).map(([, k]) => k)
+        .map((k, x, all) => { let s = k; while (s - 1 > (all[x - 1] ?? -1) && tiny(ordered[s - 1])) s -= 1; return s; });
+      if (starts.length < 2) return null;
+      const box = starts.map((k, x) => {
+        const range = [k, starts[x + 1] ?? ordered.length];
+        // Each top-level node's own box: a hidden popup positioned inside a list item does not widen it, as its
+        // content range would. A visually hidden label (1×1px, screen readers only) is no part of the tile's box.
+        const rs = ordered.slice(...range).filter((n) => !n.backdrop).map((n) => nodeEl.get(n)?.getBoundingClientRect()).filter((r) => r && r.width >= 2 && r.height >= 2);
+        return rs.length ? { range, top: topOf(ordered[k]), left: Math.min(...rs.map((r) => r.left)), right: Math.max(...rs.map((r) => r.right)) } : null;
+      });
+      if (box.some((b) => !b)) return null;
+      const rowTops = [...new Set(box.map((b) => Math.round(b.top)))].sort((a, b) => a - b).reduce((acc, t) => (acc.length && t - acc.at(-1) < 4 ? acc : [...acc, t]), []);
+      const rowOf = (b) => rowTops.findLastIndex((t) => b.top >= t - 4);
+      if (box.some((a, x) => box.some((b, y) => x < y && rowOf(a) === rowOf(b) && a.left < b.right - 1 && b.left < a.right - 1))) return null;
+      return box.map((b) => ({ range: b.range, row: rowOf(b), width: Math.round(((b.right - b.left) / W) * 100) / 100 }));
+    };
+    const tileRuns = tiles || headingTiles();
     return {
       slot: `s${String(i + 1).padStart(2, '0')}`,
       rootTag: sec.tagName.toLowerCase(),
@@ -1007,7 +1106,7 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
       headings, paragraphs, listItems, ctas, images, formControls, leftovers,
       ordered, orderedVerified,
       ...(partInfo ? { partInfo } : {}),
-      ...(tiles ? { tiles } : {}),
+      ...(tileRuns ? { tiles: tileRuns } : {}),
       ...(align ? { align } : {}),
       ...(measure ? { measure } : {}),
       ...(row > 1 ? { row } : {}),
@@ -1026,7 +1125,32 @@ const model = await page.evaluate(({ scopeSelList, mainSel, imgVisibleSrc, conte
   const embedsOf = (0, eval)(embedSrc);
   const embeds = sections.flatMap((s, i) => embedsOf(sectionEls[i]).map(({ kind, src }) => ({ kind, slot: s.slot, src })))
     .concat(embedsOf(document, { scripts: true }).filter((e) => e.kind === 'script').map(({ kind, src }) => ({ kind, slot: null, src })));
+  // The section's own navigation (content-model.md § sectionNav): a visible link list above the content root, outside
+  // it and the footer, whose links sit under one section path (two or more segments deep) holding this page — the
+  // current section's pages, which the site-wide nav does not carry. A site-wide menu (links across top-level
+  // sections) and a breadcrumb (from the home page down) share no such path.
+  const sectionNav = (() => {
+    const root = bandRoot || sectionEls[0];
+    if (!root) return null;
+    const top = root.getBoundingClientRect().top;
+    const dir = (p) => p.replace(/\.html?$/, '').replace(/\/+$/, '').split('/').filter(Boolean);
+    const here = dir(location.pathname);
+    const prefix = (a, b) => { let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k += 1; return k; };
+    for (const list of document.querySelectorAll('ul, ol')) {
+      if (root.contains(list) || list.closest('footer, [role="contentinfo"]') || !isVisible(list)) continue;
+      const r = list.getBoundingClientRect();
+      if (r.bottom > top + 1 || r.height < 2) continue;
+      const links = [...list.querySelectorAll('a[href]')].filter((a) => isVisible(a) && a.getBoundingClientRect().width >= 2 && norm(a.innerText) && a.origin === location.origin);
+      if (links.length < 2) continue;
+      const paths = links.map((a) => dir(a.pathname));
+      const depth = Math.min(...paths.map((p) => prefix(p, here)));
+      if (depth < 2 || paths.filter((p) => prefix(p, here) >= depth).length < links.length) continue;
+      return { links: links.map((a) => ({ text: norm(a.innerText), href: a.getAttribute('href'), absHref: a.href, ...(dir(a.pathname).join('/') === here.join('/') ? { current: true } : {}) })) };
+    }
+    return null;
+  })();
   return {
+    ...(sectionNav ? { sectionNav } : {}),
     scope: scopeDefs,
     visibleTextNormalized: scopeText,
     coverage: {

@@ -96,7 +96,10 @@ Within a slot:
   title); the renderer may parse it apart but must throw when the
   parse doesn't reproduce the string (SKILL.md Phase 4).
 - **ctas** — every visible `a` with text and an `href`; one without an
-  `href` is inline text, and a tab is a control, not a CTA. `absHref` (the resolved
+  `href` is inline text, and a tab is a control, not a CTA. An `a` that
+  goes nowhere (`href="#"` alone, or `role="button"` on a `#…` /
+  `javascript:` href: a popup or toggle opener) is no CTA either: in
+  the stream it is a `cta` with `control: true`. `absHref` (the resolved
   absolute URL) is the identity the gate matches on; `href` is kept
   for provenance; `classes` help the mapping brief distinguish CTA
   kinds (button vs text link vs pagination).
@@ -108,7 +111,7 @@ Within a slot:
   element or its positioned `::before`/`::after`, 200×100 or larger)
   is content too: `background: true`, `w`/`h` its box, `alt` the
   `aria-label` of a `role="img"` host. Icons, repeating textures, SVG and `data:` washes are
-  design.
+  design; `url('')` resolves to the page itself and is no image.
 - **formControls** — visible `select` / `input` / `textarea`
   controls. A `<select>`'s option text is part of `innerText` — and
   therefore of the byte-gate reference — but `getComputedStyle` on
@@ -141,11 +144,28 @@ range: [start, end)}]` over `ordered`) marks the component pair as a
 When the slot's components sit side by side (a mosaic, two columns),
 `sections[].tiles` (`[{range: [start, end), row, width}]` over
 `ordered`) records each component's run, its row (from the top), and
-its share of the slot width; absent when they stack.
+its share of the slot width; absent when they stack. The components
+are read below any child holding the whole stream (a row of columns
+beside an empty spacer). When the
+components give none but headings sit side by side (`row` > 1: a stats
+row, a phase per column), each top-level heading of that level starts
+a tile (with the visually hidden labels right before it), up to the
+next; the nodes before the first are the slot's intro, outside every
+tile. Absent when two tiles of one row overlap.
 `sections[].tone` is `dark` or `light` when the band's background
-(its first opaque ancestor's colour, WCAG luminance under 0.25 or
+(its first opaque ancestor's colour, or that of a child covering the
+band — a transparent wrapper round a painted hero; WCAG luminance under 0.25 or
 over 0.85) stands apart from the page's own: another tone class, or a
 light band over 0.06 darker than the page. Absent otherwise.
+
+`sectionNav` (page level, beside `sections`) is the current section's
+own navigation: a visible link list above the content root, outside it
+and the footer, whose links all sit under one section path two or more
+segments deep that holds this page — `{ links: [{ text, href, absHref,
+current? }] }`, `current` on this page's link. A site-wide menu or a
+breadcrumb shares no such path. It is no slot (slot ids do not move);
+the renderer draws it as a row of the page's header, where the parity
+gate's chrome check looks for it. Absent otherwise.
 
 ## The ordered stream
 
@@ -356,10 +376,17 @@ with the slot's content beyond showing it, so the mapping can keep it
   range of `ordered` indexes, the header's before its panel's.
 - `carousel` — a track `N-D2` marked (`[data-sd-carousel]`) with two
   or more real slides: `{ slides }`, each slide a `[start, end)` range
-  of `ordered` indexes, clones excluded.
+  of `ordered` indexes, clones excluded. Synced tracks (an image track
+  and a text track with as many slides) are one carousel: `synced`
+  holds each other track's slide ranges, slide k beside slide k.
 - `dialog` — a hidden in-page dialog a link or button in the slot opens
-  (`aria-haspopup="dialog"`, `data-bs-toggle="modal"`, or a `#id` link
-  to a `dialog` / `[role=dialog]` / `.modal`): `{ items: [{ trigger, id,
+  (`aria-haspopup="dialog"`, `data-bs-toggle="modal"`, a `#id` link
+  to a `dialog` / `[role=dialog]` / `.modal`, or a popup: an
+  `[aria-expanded][aria-controls]` control whose hidden target holds its
+  own close control — never an accordion item; `aria-controls` is read
+  as written, an id with a space included). A panel opens with no
+  transition (a 0.5s visibility fade keeps it hidden otherwise), and a
+  popup's close control stays out of `parts`: `{ items: [{ trigger, id,
   title, parts }] }`, `trigger` the top-level `ordered` index holding
   the opener, `parts` the dialog's own stream. Its text stays out of
   `ordered` and `visibleTextNormalized`, as the source hides it.
@@ -421,8 +448,13 @@ Procedure, per page:
    ones. **Stop at the source's bands**: a scope inside one band
    that yields 2+ slots (a wrapper band's heading, intro and card
    row) fails reskin-parity as extra sections on every page, and the
-   capturer refuses it (exit 2, naming the band). It reads the bands
-   as the parity gate does, so pass it the same `--main`.
+   capturer refuses it (exit 2, naming every band it splits). It reads
+   the bands as the parity gate does, so pass it the same `--main`.
+   The refusal ends `kept whole: --scope "<scope>"`: each split band
+   kept whole in place of the scopes inside it, the rest as given.
+   Re-run with that scope (a hands-off run does, without asking); a
+   scope written before this check (an earlier run's) is refused the
+   same way.
    The capturer downgrades two known false positives to `note:`
    lines. (a) **All-whole scopes** (every part ends in `!`, e.g. a
    chrome capture or a single-form page) are one slot per element

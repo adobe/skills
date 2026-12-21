@@ -7,7 +7,8 @@
 // item). The page cases run the CLI on a local file in
 // plain Chromium (needs playwright; prints a skip line otherwise). Run: node <this file>.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -180,6 +181,31 @@ if (playwrightOk) {
     assert.deepEqual(s.behaviour.carousel.slides.map((x) => s.ordered.slice(...x).map((n) => n.text)), [['Slide 1', 'Copy 1'], ['Slide 2', 'Copy 2'], ['Slide 3', 'Copy 3']]);
     assert.equal((s.visibleText.match(/Slide 1/g) || []).length, 1);
     assert.equal(r.model.sections[0].behaviour, undefined);
+  });
+
+  await check('behaviour: a synced pair of tracks (an image track and its text track) is one carousel: slide k of the text track is synced[0][k]', () => {
+    const img = (k) => `<div class="slick-slide"><img src="p${k}.jpg" alt="Portrait ${k}" width="400" height="300"></div>`;
+    const txt = (k) => `<div class="slick-slide"><h3>Name ${k}</h3><p>Story ${k}</p></div>`;
+    const track = (cls, f, n = 3) => `<div class="${cls}"><div class="slick-list"><div class="slick-track">${Array.from({ length: n }, (_, i) => f(i + 1)).join('')}</div></div></div>`;
+    const r = capture('synced-carousel', page(`<main><section><h2>Intro</h2><p>Copy</p></section><section><h2>Stories</h2>${track('bg', img)}${track('fg', txt)}</section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[1]; const { carousel } = s.behaviour;
+    assert.deepEqual(carousel.slides.map((x) => s.ordered.slice(...x).map((n) => n.kind)), [['image'], ['image'], ['image']]);
+    assert.equal(carousel.synced?.length, 1);
+    assert.deepEqual(carousel.synced[0].map((x) => s.ordered.slice(...x).map((n) => n.text)), [['Name 1', 'Story 1'], ['Name 2', 'Story 2'], ['Name 3', 'Story 3']]);
+    const two = capture('unsynced-carousel', page(`<main><section><h2>Intro</h2><p>Copy</p></section><section><h2>Stories</h2>${track('bg', img, 2)}${track('fg', txt)}</section></main>`));
+    assert.equal(two.model.sections[1].behaviour.carousel.synced, undefined, 'a track with another slide count is not synced');
+  });
+
+  await check('tiles: a row of four columns beside an empty spacer is four tiles, link tiles (no heading) included', () => {
+    const card = (k) => `<div class="col"><img src="c${k}.jpg" alt="Card ${k}" width="290" height="160"><h3>Card ${k} title</h3></div>`;
+    const link = (k) => `<div class="col"><a class="tile" href="/t${k}"><img src="t${k}.jpg" alt="Tile ${k}" width="290" height="160"><div>Tile ${k} title</div><p>Tile ${k} copy</p></a></div>`;
+    const r = capture('four-cols', page('<style>.row{display:flex;gap:26px;width:1240px}.col{width:290px}.col img{display:block;width:290px}</style>'
+      + `<main><section><h2>Intro</h2><p>Copy</p></section><section><div class="wrap"><div class="row">${card(1)}${card(2)}${link(3)}${link(4)}</div><div class="spacer"><hr></div></div></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[1];
+    assert.equal(s.tiles?.length, 4, JSON.stringify(s.tiles));
+    assert.deepEqual(s.tiles.map((t) => t.row), [0, 0, 0, 0]);
   });
 
   await check('behaviour: a dialog trigger records its hidden target\'s title and content; a trigger whose target is missing records nothing', () => {
@@ -478,6 +504,22 @@ if (playwrightOk) {
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.match(r.stderr, /splits source band 0 .*Band heading.* into 3 slots/);
     assert.equal(r.model, null);
+    // the refusal names the scope to use: the band kept whole in place of the scopes inside it, the rest as given
+    const fixed = r.stderr.match(/with this band kept whole: --scope "([^"]+)"/)?.[1];
+    assert.equal(fixed, 'main > :nth-child(1) > :nth-child(1)!,.band:nth-child(2)!');
+    const again = capture('band-split-fixed', page(`<main>${BANDS}</main>`), ['--scope', fixed]);
+    assert.equal(again.status, 0, again.stdout + again.stderr);
+    assert.equal(again.model.sections.length, 2);
+  });
+
+  await check('every split band is named at once, with one scope that keeps each of them whole', () => {
+    const two = '<div class="par"><div class="band"><div class="inner"><div><h2>One</h2></div><div><p>One copy</p></div></div></div><div class="band"><div class="inner"><div><h2>Two</h2></div><div><p>Two copy</p></div></div></div></div>';
+    const r = capture('band-split-two', page(`<main>${two}</main>`), ['--scope', '.band:nth-child(1) .inner,.band:nth-child(2) .inner']);
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, /splits source band 0 .*; .*splits source band 1 /);
+    const fixed = r.stderr.match(/with these bands kept whole: --scope "([^"]+)"/)?.[1];
+    assert.equal(fixed, 'main > :nth-child(1) > :nth-child(1)!,main > :nth-child(1) > :nth-child(2)!');
+    assert.equal(capture('band-split-two-fixed', page(`<main>${two}</main>`), ['--scope', fixed]).status, 0);
   });
 
   await check('whole scopes on two parts of the same source band are refused too', () => {
@@ -496,6 +538,71 @@ if (playwrightOk) {
     const r = capture('band-split-main', page(`<div id="content">${BANDS}</div>`), ['--main', '#content', '--scope', '.band:nth-child(1) .inner']);
     assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.match(r.stderr, /splits source band 0/);
+  });
+}
+
+if (playwrightOk) {
+  await check('a hero painted by a child that covers the band, with background-image url(\'\'), is dark and has no image (url(\'\') is the page itself)', () => {
+    const hero = '<div class="h1Header"><div class="hero" style="background-color:rgb(0,56,101);background-image:url(\'\');height:235px;color:#fff"><h1>Dashboard archive</h1></div></div>';
+    const r = capture('empty-url-hero', page(`<main>${hero}<section><h2>After</h2><p>Body copy on the page.</p></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[0];
+    assert.deepEqual(s.images, [], 'no image: url(\'\') resolves to the document');
+    assert.ok(!JSON.stringify(s.ordered).includes('empty-url-hero.html'), 'the page URL is no image node');
+    assert.equal(s.tone, 'dark', 'the covering child\'s navy is the band\'s colour');
+    assert.equal(r.model.sections[1].tone, undefined);
+  });
+
+  // A pipeline explorer: each compound opens a popup (aria-expanded + aria-controls, the id may hold a space, a 0.5s
+  // visibility/opacity transition, its own close button). The opener is a control, the popup a dialog.
+  const POPUP_CSS = '<style>.pop{position:absolute;visibility:hidden;opacity:0;height:0;overflow:hidden;transition:opacity .5s,visibility .5s}</style>';
+  const compound = (id, name) => `<li><a class="trig" href="#" role="button" aria-expanded="false" aria-controls="${id}"><strong>${name}</strong> <em>solid tumours</em></a><div id="${id}" class="pop" aria-hidden="true"><h4>${name} - Phase I</h4><button aria-label="Close this modal"><span>Close</span></button><ul><li><strong>Mechanism:</strong> ${name} mechanism</li></ul></div></li>`;
+  await check('popup openers (href "#", role=button) are controls, not links; each hidden popup with a close button is a dialog of its content, out of the visible text and never an accordion', () => {
+    const r = capture('popups', page(`${POPUP_CSS}<main><section><h2>Phase I</h2><ul>${compound('AZD0240', 'AZD0240')}${compound('AZD0120 DURGA-1', 'AZD0120')}</ul><p><a href="/r-d.html">R&amp;D</a></p></section><section><h2>After</h2><p>Text after</p></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const s = r.model.sections[0];
+    assert.deepEqual(s.ctas.map((c) => c.href), ['/r-d.html'], 'an href "#" opener is no link the slot must keep');
+    const stream = JSON.stringify(s.ordered);
+    assert.equal((stream.match(/"control":true/g) || []).length, 2, 'each opener is a cta with control: true');
+    const items = s.behaviour?.dialog?.items || [];
+    assert.deepEqual(items.map((d) => d.id), ['AZD0240', 'AZD0120 DURGA-1'], 'an id with a space is found as written');
+    assert.deepEqual(items.map((d) => d.title), ['AZD0240 - Phase I', 'AZD0120 - Phase I']);
+    assert.ok(JSON.stringify(items[0].parts).includes('AZD0240 mechanism'), 'the popup content opens through its transition');
+    assert.ok(!JSON.stringify(items.map((d) => d.parts)).includes('Close'), 'the popup\'s own close button is not content');
+    assert.equal(s.behaviour.accordion, undefined, 'a popup is no accordion item');
+    assert.ok(!r.model.visibleTextNormalized.includes('mechanism'), 'the source hides the popups: not visible text');
+  });
+
+  await check('a stats row under an intro heading (headings side by side, components stack) gets tiles from its heading groups; a stack of headings gets none', () => {
+    const SR = '<style>.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}</style>';
+    const stat = (h, p, label) => `<div style="flex:1">${label ? `<p class="sr">${label}</p>` : ''}<h3>${h}</h3><p>${p}</p></div>`;
+    const row = `<div style="display:flex;gap:40px">${stat('400 million+', 'people live with rare diseases')}${stat('90%', 'of the known rare diseases', 'Second')}${stat('5+', 'years to a diagnosis', 'Third')}</div>`;
+    const r = capture('stat-tiles', page(`${SR}<main><section><h2>Rare diseases by the numbers</h2>${row}</section><section><h2>Stacked</h2><h3>One</h3><p>a</p><h3>Two</h3><p>b</p></section></main>`));
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const [stats, stacked] = r.model.sections;
+    assert.equal(stats.row, 3);
+    assert.deepEqual(stats.tiles?.map((t) => [t.range[0], t.row]), [[1, 0], [3, 0], [6, 0]], 'one tile per h3, the intro h2 outside, one row; a 1px label does not widen a tile');
+    assert.ok(stats.tiles.every((t) => t.width > 0.2 && t.width < 0.4), JSON.stringify(stats.tiles));
+    assert.equal(stacked.tiles, undefined, 'headings one under another are no row');
+  });
+
+  // Served over http, so the section path is the page's own (/area/oncology/lung-cancer.html), not a scratch dir's.
+  await check('sectionNav: the header row of the current section\'s pages is captured with the current page marked; the site-wide menu and a breadcrumb are not', async () => {
+    const header = '<header><nav><ul class="primary"><li><a href="/r-d.html">R&amp;D</a></li><li><a href="/area.html">Therapy areas</a></li><li><a href="/media.html">Media</a></li></ul>'
+      + '<ul class="crumbs"><li><a href="/">Home</a></li><li><a href="/area.html">Therapy areas</a></li></ul>'
+      + '<ul class="tertiary"><li><a href="/area/oncology.html">Oncology</a></li><li><a href="/area/oncology/lung-cancer.html">Lung cancer</a></li><li><a href="/area/oncology/breast-cancer.html">Breast cancer</a></li></ul></nav></header>';
+    const html = page(`${header}<main>${SECTIONS}</main>`);
+    const server = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(req.url === '/area/oncology/lung-cancer.html' ? html : page('<main><section><h2>Other</h2><p>Page</p></section></main>')); });
+    await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+    const out = join(scratch, 'section-nav-out');
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/area/oncology/lung-cancer.html`;
+      const code = await new Promise((ok) => { const p = spawn(process.execPath, [SCRIPT, '--url', url, '--out', out], { cwd: scratch, stdio: 'ignore' }); p.on('exit', ok); });
+      assert.equal(code, 0);
+      const model = JSON.parse(readFileSync(join(out, 'content-model.json'), 'utf8'));
+      assert.deepEqual(model.sectionNav?.links.map((l) => [l.text, l.href, !!l.current]), [['Oncology', '/area/oncology.html', false], ['Lung cancer', '/area/oncology/lung-cancer.html', true], ['Breast cancer', '/area/oncology/breast-cancer.html', false]]);
+      assert.equal(model.sections.length, 2, 'the section nav is no slot: the slot ids stay as they are');
+    } finally { server.close(); }
   });
 }
 

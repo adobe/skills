@@ -37,7 +37,8 @@
  *                 (a composite source section pulled whole into an image-and-text module)
  *   accordion     fewer items that open and close in the rendered scope than in the source scope (2 or more): a
  *                 <details> with a <summary>, or an [aria-expanded][aria-controls] control (not a tab or popup, not in
- *                 a nav or header) whose panel is in scope, counted once per panel
+ *                 a nav or header) whose panel is in scope, counted once per panel; a panel holding its own close
+ *                 control is a popup (capture-content records it as a dialog), never an accordion item
  *   tabs          each source tab (an ARIA [role=tab] of a set of 2 or more, its panel in scope, clicked one by one on the
  *                 source) whose label, clicked on the rendered page at the first width (the innermost in-scope element
  *                 with that text, interactive first; a link off the page never followed), shows under half the lines
@@ -568,15 +569,20 @@ export function extractSnapshot({ scope, source, imgVisibleSrc, iconSrc, markerS
 
   const tables = new Set(scopes.flatMap((s) => [...s.querySelectorAll('table')]).filter((t) => t.rows.length >= 2)).size;
 
-  // items that open and close: a <details> with a <summary>, or a disclosure control's panel (not a tab, popup or menu)
+  // items that open and close: a <details> with a <summary>, or a disclosure control's panel (not a tab, popup or menu).
+  // A panel holding its own close control (a button or role=button labelled close / dismiss / ×) is a popup, a dialog
+  // as capture-content records it, never an accordion item; aria-controls is read as written first (an id can hold a space).
   const chrome = (el) => !!el.closest('nav,[role="navigation"],[role="menu"],[role="menubar"],[role="tablist"]') || landmark(el) === 'header';
+  const CLOSE = /^(close|dismiss|×|✕|x)\b|\bclose\b/i;
+  const closes = (panel) => [...panel.querySelectorAll('button, [role="button"]')].some((b) => CLOSE.test(norm(b.getAttribute('aria-label') || b.textContent || '')));
   const panels = new Set();
   for (const d of document.querySelectorAll('details')) if (d.querySelector(':scope > summary') && inScope(d) && !chrome(d)) panels.add(d);
   for (const c of document.querySelectorAll('[aria-expanded][aria-controls]')) {
     const pop = c.getAttribute('aria-haspopup');
     if (c.getAttribute('role') === 'tab' || (pop && pop !== 'false') || chrome(c)) continue;
-    const panel = document.getElementById(c.getAttribute('aria-controls').trim().split(/\s+/)[0]);
-    if (panel && inScope(panel) && !panel.contains(c)) panels.add(panel);
+    const ids = c.getAttribute('aria-controls').trim();
+    const panel = document.getElementById(ids) || document.getElementById(ids.split(/\s+/)[0]);
+    if (panel && inScope(panel) && !panel.contains(c) && !closes(panel)) panels.add(panel);
   }
   const accordions = panels.size;
 

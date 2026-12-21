@@ -368,6 +368,12 @@ if (playwrightOk) {
         <footer><p>Impressum und Datenschutz für alle Seiten dieser Website</p></footer></body></html>`);
       const snap = await page.evaluate(extractSnapshot, { scope: 'main', source: false, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
       assert.equal(snap.accordions, 3);
+      // a popup (its hidden target holds its own close control; the id holds a space) is a dialog, not an accordion item
+      await page.evaluate(() => document.querySelector('main').insertAdjacentHTML('beforeend', '<a href="#" role="button" aria-expanded="false" aria-controls="AZD0120 DURGA-1">AZD0120</a>'
+        + '<div id="AZD0120 DURGA-1" hidden><button aria-label="Close">×</button><p>Mechanism</p></div>'
+        + '<a href="#" role="button" aria-expanded="false" aria-controls="AZD0240">AZD0240</a><div id="AZD0240" hidden><button>Close</button><p>Phase II</p></div>'));
+      const popups = await page.evaluate(extractSnapshot, { scope: 'main', source: false, imgVisibleSrc: IMG_VISIBLE, iconSrc: iconLigature.toString(), markerSrc: MARKER.source });
+      assert.equal(popups.accordions, 3, 'popup toggles are not accordion items');
       const p = snap.blocks.find((b) => b.text.startsWith('Weltweit'));
       assert.deepEqual([p.inScope, p.markers, p.marks], [true, ['2'], [{ m: '2', before: 'ionen Menschen betroffen' }]]);
       assert.equal(snap.blocks.find((b) => b.text.startsWith('Impressum')).inScope, false);

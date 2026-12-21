@@ -190,9 +190,10 @@ export const CONTENT_IMAGES = `((roots, { backgrounds = false } = {}) => {
     }
     for (const s of layers) {
       const m = /url\\(\\s*(["']?)(.*?)\\1\\s*\\)/.exec(s.backgroundImage || '');
-      if (!m || /^data:/i.test(m[2])) continue;
+      // url('') (computed url("")) resolves to the document itself: no image
+      if (!m || !m[2].trim() || /^data:/i.test(m[2])) continue;
       const src = abs(m[2]);
-      if (/\\.svg(\\?|#|$)/i.test(src)) continue;
+      if (src.split('#')[0] === location.href.split('#')[0] || /\\.svg(\\?|#|$)/i.test(src)) continue;
       if (/^auto( auto)?$/.test(s.backgroundSize) && !/no-repeat/.test(s.backgroundRepeat)) continue;
       return src;
     }
