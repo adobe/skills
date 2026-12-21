@@ -57,7 +57,8 @@ export function reportMd({ slug, source = '', rendered = '', generated = new Dat
     } else if (r.verdict === 'PASS') L.push('No layout, readability or header/footer findings.', '');
     for (const f of (r.findings || []).filter((x) => !x.blocking)) L.push(f.verdict === 'advisory' ? `- advisory ${cell(f.check)}: ${cell(f.firstText || f.build)} — ${cell(f.hint)}` : `- NOT-RUN ${cell(f.check)}: ${cell(f.hint)}`);
     for (const n of r.na || []) L.push(`- n/a ${cell(sectionCell(n))} ${cell(n.check)}: ${cell(n.why)}`);
-    if ((r.na || []).length || (r.findings || []).some((x) => !x.blocking)) L.push('');
+    for (const g of r.folded || []) L.push(`- folded: source band ${g.section} judged whole against rendered sections ${g.build.join(', ')}`);
+    if ((r.na || []).length || (r.folded || []).length || (r.findings || []).some((x) => !x.blocking)) L.push('');
   }
   L.push(`**Overall: ${verdict}**`, '');
   return L.join('\n');
@@ -160,7 +161,7 @@ async function judgeWidth(w, { o, sourceUrl, renderUrl, work, behaviours, source
   let verdict = 'PASS';
   if (findings.some((f) => f.verdict === 'NOT-RUN')) verdict = 'NOT-RUN';
   if (findings.some((f) => f.blocking)) verdict = 'FAIL';
-  return { verdict, findings, na: layout.na };
+  return { verdict, findings, na: layout.na, folded: layout.folded };
 }
 
 /** Why the cached source capture no longer matches the options (null when it does). A file source is served on a fresh port, so its URL is not compared. */

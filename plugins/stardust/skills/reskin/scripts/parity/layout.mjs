@@ -81,6 +81,56 @@ function behaviourOf(behaviours, ...texts) {
   }
   return [];
 }
+const norm = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ').trim().toLowerCase();
+const nodeKey = (n) => (n.kind === 'image' && n.src ? `img:${assetKey(n.src)}` : (norm(n.text) ? `txt:${norm(n.text)}` : null));
+
+/**
+ * One source band the render splits over several sections (one section per slot, as a Figma join requires, where
+ * the source wraps the slots in one band). source-spec compare pairs a band with one section and nodes only inside
+ * paired sections, so the band's other content reads as missing and the sections holding it as extra. An unpaired
+ * build section right after a paired one folds into it when at least half of its text and image nodes are the
+ * band's missing nodes, by text or image asset; those nodes are paired again, and the band is judged whole against
+ * the group (span, nodes, every member's tone). A section without that evidence stays `extra-section`. Pure:
+ * returns { cmp, folded: [{ section, build: [i…] }] } without changing the input.
+ */
+export function foldSplitBands(cmp) {
+  const missing = [...(cmp.missing || [])]; const extra = [...(cmp.extra || [])]; const nodes = [...(cmp.nodes || [])];
+  // A source spacer (no text, node or background image) paired by position with a build section is no pair: the
+  // spacer stays n/a as an empty band does, and the section is unpaired, so it folds on evidence or stays extra.
+  const live = [...nodes.map((p) => p.live), ...missing].filter(Boolean);
+  const spacer = (b) => !norm(b.firstText) && !/image\(|gradient/i.test(b.background || '') && !live.some((n) => n.section === b.i);
+  const rows = (cmp.sections || []).flatMap((r) => (r.live && r.build && (r.live.region || 'main') === 'main' && spacer(r.live) && norm(r.build.firstText)
+    ? [{ ...r, build: null }, { ...r, live: null }] : [r]));
+  const out = []; const folded = [];
+  for (let k = 0; k < rows.length; k += 1) {
+    const r = rows[k];
+    if (!r.live || !r.build || (r.live.region || 'main') !== 'main') { out.push(r); continue; }
+    const L = r.live.i; const B = r.build.i; const members = [r.build]; const passed = [];
+    for (let j = k + 1; j < rows.length; j += 1) {
+      if (rows[j].live && !rows[j].build && spacer(rows[j].live)) { passed.push(rows[j]); continue; }
+      if (rows[j].live || !rows[j].build || (rows[j].build.region || 'main') !== 'main') break;
+      const E = rows[j].build.i;
+      const own = extra.filter((n) => n.section === E && nodeKey(n));
+      const want = new Map(); for (const m of missing.filter((n) => n.section === L && nodeKey(n))) { const q = want.get(nodeKey(m)) || []; q.push(m); want.set(nodeKey(m), q); }
+      const hits = own.filter((n) => want.get(nodeKey(n))?.length);
+      if (!own.length || hits.length * 2 < own.length) break;
+      for (const n of extra.filter((x) => x.section === E)) {
+        const at = extra.indexOf(n); const q = nodeKey(n) && want.get(nodeKey(n));
+        const moved = { ...n, section: B };
+        if (q?.length) { const m = q.shift(); missing.splice(missing.indexOf(m), 1); extra.splice(at, 1); nodes.push({ section: L, live: m, build: moved, how: 'fold', status: 'ok' }); }
+        else extra[at] = moved;
+      }
+      members.push(rows[j].build); out.push(...passed.splice(0)); k = j;
+    }
+    if (members.length === 1) { out.push(r); continue; }
+    const top = Math.min(...members.map((b) => b.y)); const end = Math.max(...members.map((b) => b.y + b.h));
+    const first = members[0]; const last = members.reduce((a, b) => (b.y + b.h > a.y + a.h ? b : a));
+    out.push({ ...r, build: { ...first, y: top, h: end - top, paddingTop: first.paddingTop, paddingBottom: last.paddingBottom, members } });
+    folded.push({ section: L, build: members.map((b) => b.i) });
+  }
+  return { cmp: { ...cmp, sections: out, nodes, missing, extra }, folded };
+}
+
 const NA_HEIGHT = { carousel: 'carousel slides', 'carousel-flat': 'carousel flattened', accordion: 'accordion panels open', tabs: 'tab panels open' };
 // Source behaviours the render must keep (the spec: carousels and modals always kept).
 const KEEP = ['carousel', 'dialog'];
@@ -92,7 +142,8 @@ const KEEP = ['carousel', 'dialog'];
  * Returns { pass, findings: Finding[], na: [{ section, firstText, check, why }] }.
  * Finding = { section, firstText, check, live, build, hint, blocking }.
  */
-export function judgeLayout(cmp, { width = cmp.width, behaviours, renderBehaviours } = {}) {
+export function judgeLayout(input, { width = input.width, behaviours, renderBehaviours } = {}) {
+  const { cmp, folded } = foldSplitBands(input);
   const findings = []; const na = [];
   const add = (section, firstText, check, live, build, hint) => findings.push({ section, firstText: clip(firstText), check, live: String(live), build: String(build), hint, blocking: true });
   const rows = cmp.sections || [];
@@ -171,9 +222,13 @@ export function judgeLayout(cmp, { width = cmp.width, behaviours, renderBehaviou
         }
       }
     }
-    const lL = luminance(l.background); const bL = luminance(b.background);
-    if (lL !== null && bL !== null && ((lL < RULES.darkL && bL >= RULES.lightL) || (lL >= RULES.lightL && bL < RULES.darkL))) {
-      add(l.i, l.firstText, 'tone', `${lL < RULES.darkL ? 'dark' : 'light'} (${l.background})`, `${bL < RULES.darkL ? 'dark' : 'light'} (${b.background})`, 'band flipped dark ↔ light: set the band tone in mapping.json');
+    const lL = luminance(l.background);
+    for (const m of b.members || [b]) {
+      const bL = luminance(m.background);
+      if (lL !== null && bL !== null && ((lL < RULES.darkL && bL >= RULES.lightL) || (lL >= RULES.lightL && bL < RULES.darkL))) {
+        add(l.i, l.firstText, 'tone', `${lL < RULES.darkL ? 'dark' : 'light'} (${l.background})`, `${bL < RULES.darkL ? 'dark' : 'light'} (${m.background})`, 'band flipped dark ↔ light: set the band tone in mapping.json');
+        break;
+      }
     }
   }
 
@@ -182,5 +237,5 @@ export function judgeLayout(cmp, { width = cmp.width, behaviours, renderBehaviou
     const ratio = (pb - naDh) / pl;
     if (ratio < RULES.pageHRatio[0] || ratio > RULES.pageHRatio[1]) add(null, 'page', 'page-height', `${pl}px`, `${pb}px (${r2(ratio)}× without n/a bands)`, 'page height drifted: fix the first band with a height finding');
   }
-  return { pass: findings.every((f) => !f.blocking), findings, na };
+  return { pass: findings.every((f) => !f.blocking), findings, na, folded };
 }

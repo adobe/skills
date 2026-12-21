@@ -662,6 +662,13 @@ without being wrong; drop a donor placeholder you find there anyway.
   an image at least a quarter of its area. A band shorter than 100px is not judged for height. A band
   the content model marks as carousel, tabs or accordion is listed as
   height `n/a`, and its height change is taken out of `page-height`.
+- **Split bands.** A source band the render splits over several sections (one section per slot, as the
+  Figma join requires, where the source wraps the slots in one band) is judged whole: an unpaired
+  section right after the band's own folds into it when at least half of its text and image nodes are
+  the band's missing nodes, by text or image asset. Every check then runs on the group (its span, all
+  its nodes, each member's tone) at the same thresholds. A source spacer paired by position with a
+  content section is no pair. A section without that evidence stays `extra-section`. The report lists
+  each fold.
 - **Fail closed.** A source root or render root not found, a failed
   compare, or an unreadable chrome record is NOT-RUN (exit 1), and the
   ledger holds the page. A run that stops early leaves NOT-RUN, never an

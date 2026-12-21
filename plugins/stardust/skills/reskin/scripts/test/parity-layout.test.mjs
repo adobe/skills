@@ -273,5 +273,60 @@ await check('button-line: buttons the source lines up across cards must line up 
   assert.deepEqual(only(judgeLayout(cmpOf({ ...band, pairs: lineBuild(staggered, [1300, 1220, 1300]) })), 'button-line'), []);
   function lineBuild(ls, ys) { return ls.map((l, i) => pair(l, { ...l, y: ys[i] })); }
 });
+
+// ---- one source band split over several rendered sections (the Figma join: one section per slot) ---------------
+// Source band 1 (1200px): a heading and three cards side by side. The render: the heading in section 1, the cards
+// in section 2. compare pairs band 1 with section 1 only, so the cards read as missing and section 2 as extra.
+const card = (section, x, o = {}) => txt(section, { x, w: 380, y: 1300, text: `Card ${x}`, ...o });
+const splitBand = ({ cardsAcross = true, liveSpacer = false } = {}) => {
+  const l1 = sec(1, { y: 1000, h: 1200, firstText: 'Heading' });
+  const b1 = sec(1, { y: 1000, h: 200, firstText: 'Heading' });
+  const b2 = sec(2, { y: 1200, h: 900, firstText: 'Card 0' });
+  const head = txt(1, { text: 'Heading', y: 1010, w: 900 });
+  const live = [0, 460, 920].map((x) => card(1, x));
+  const build = [0, 460, 920].map((x, i) => card(2, cardsAcross ? x : 0, { y: cardsAcross ? 1300 : 1300 + i * 300, text: `Card ${x}` }));
+  const rows = [row(l1, b1), ...(liveSpacer ? [row(sec(2, { y: 2200, h: 80, firstText: '' }), null)] : []), row(null, b2)];
+  return cmpOf({ rows, pairs: [pair(head, { ...head })], missing: live, extra: build, page: { live: 1200, build: 1100 } });
+};
+const blocking = (r) => r.findings.filter((f) => f.blocking);
+await check('fold: a source band split over sections, the extra sections holding its missing nodes, is judged whole and passes', () => {
+  const r = judgeLayout(splitBand());
+  assert.deepEqual(r.folded, [{ section: 1, build: [1, 2] }]);
+  assert.deepEqual(blocking(r), []);
+});
+await check('fold: a source spacer between the split sections does not stop the fold', () => {
+  const r = judgeLayout(splitBand({ liveSpacer: true }));
+  assert.deepEqual(r.folded, [{ section: 1, build: [1, 2] }]);
+  assert.deepEqual(blocking(r), []);
+});
+await check('fold: the folded band is still judged — 3-across source cards rendered stacked fail columns', () => {
+  const r = judgeLayout(splitBand({ cardsAcross: false }));
+  assert.equal(r.folded.length, 1);
+  assert.equal(only(r, 'columns').length, 1);
+});
+await check('fold: a section mostly of content the source band lacks stays extra-section', () => {
+  const cmp = splitBand();
+  const own = [0, 1, 2, 3].map((i) => txt(3, { text: `New ${i}`, y: 2200 + i * 40 }));
+  const r = judgeLayout({ ...cmp, sections: [...cmp.sections, row(null, sec(3, { y: 2100, h: 400, firstText: 'New 0' }))], extra: [...cmp.extra, ...own] });
+  assert.deepEqual(r.folded, [{ section: 1, build: [1, 2] }]);
+  assert.equal(only(r, 'extra-section').length, 1);
+});
+await check('fold: a source spacer paired by position with a content section is no pair; the section folds into the band before', () => {
+  const cmp = splitBand();
+  const r = judgeLayout({ ...cmp, sections: [cmp.sections[0], row(sec(2, { y: 2200, h: 80, firstText: '' }), cmp.sections[1].build)] });
+  assert.deepEqual(r.folded, [{ section: 1, build: [1, 2] }]);
+  assert.deepEqual(blocking(r), []);
+});
+await check('fold: every member\'s tone is judged — a dark source band with one light member fails tone', () => {
+  const cmp = splitBand(); const dark = 'rgb(0, 30, 60)';
+  cmp.sections[0].live.background = dark; cmp.sections[0].build.background = dark; cmp.sections[1].build.background = 'rgb(250, 250, 250)';
+  assert.equal(only(judgeLayout(cmp), 'tone').length, 1);
+});
+await check('fold: the input record is not changed', () => {
+  const cmp = splitBand(); const before = JSON.stringify(cmp);
+  judgeLayout(cmp);
+  assert.equal(JSON.stringify(cmp), before);
+});
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');
