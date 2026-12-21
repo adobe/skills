@@ -31,6 +31,7 @@
           "description": "Redesign an existing website to make it better. Built on top of impeccable.",
           "skills": [
             "skills/audit",
+            "skills/decide",
             "skills/deploy",
             "skills/diff",
             "skills/direct",

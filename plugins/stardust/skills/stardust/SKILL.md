@@ -133,6 +133,7 @@ Once setup is done, route on the user's input:
   | `qa` | read-only post-deploy QA sweep of the live site — routing, fidelity, template conformance, rendering, visual regression, SEO, links, a11y, perf — findings report only, never fixes |
   | `uplift` | one-shot presales orchestrator (3 variants) |
   | `spec` | pre-migration spec of a site — pages, blocks with reuse verdicts, dynamic features, martech, open decisions — as committed knowledge files |
+  | `decide` | profile-driven content classification (default `structured`) — eight-stage workflow that emits JSON schemas, documents, decision reports and optional DA publish |
 
 - **Migration to EDS — pick ONE of two flows, never mix them.** See
   § Two migration flows below before answering any "how do I migrate X"
