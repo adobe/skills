@@ -9,7 +9,7 @@ pipeline's bytes, so a change here is visible before it ships.
 
 | file | owns |
 |---|---|
-| `paths.mjs` | the canonical delivered-path contract (`deliveredUrl`, `daPath`, `pathKey`, formerly `deploy/scripts/eds-path.mjs`) plus one named variant per consumer whose output differs (`treePath`, `rosterPath`, `pathSlug`, `sidecarName`, `sitemapKey`, `servedPath`, `safePath`, `documentPath`, `listingKey`/`listingUrl`, `chromeHrefKey`, `redirectKey`, `urlForm`) |
+| `paths.mjs` | the canonical delivered-path contract (`deliveredUrl`, `daPath`, `pathKey`, formerly `deploy/scripts/eds-path.mjs`) plus one named variant per consumer whose output differs (`treePath`, `rosterPath`, `pathSlug`, `sidecarName`, `sitemapKey`, `servedPath`, `safePath`, `documentPath`, `listingKey`/`listingUrl`, `chromeHrefKey`, `redirectKey`, `urlForm`, `outputPathFor`) |
 | `names.mjs` | `RESERVED`, `edsName`, `reservedStem`; the widget contract `widgetStem`, `widgetHref`, `widgetCodePath`, `pageWidgets`, `widgetLinks(html, { mount, base, dedupeBy })` |
 | `kinds.mjs` | `CODED`, `CHROME_IDS`, `kindOf`, `isChromeName`, `QA_CHROME_PATHS`, `documentKind`, `META_BLOCKS`/`KEY_VALUE_BLOCKS`, `DEFAULT_CONTENT`, the kind enums (`SPEC_MAP_KINDS`, `SPEC_CATALOG_KINDS`, `ROLLOUT_KINDS`, `DYNAMICS_TARGETS`), `AI_EXCLUDE_DEFAULT` |
 | `taxonomy.mjs` | dynamics `TAXONOMY` and the single `CLASS_NAMES` |
