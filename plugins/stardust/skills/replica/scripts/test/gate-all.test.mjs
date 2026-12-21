@@ -761,6 +761,170 @@ check('a full sweep cannot erase a stale host with another host or a capture err
   } finally { done(); }
 });
 
+function deliveryProject(options = {}) {
+  const project = sandbox(['a'], options);
+  const { root, out, write, rollout, gateAll } = project;
+  const env = edgeFixture(root);
+  const live = env.STUB_EDGE;
+  const preview = live.replace('.live', '.page');
+  const pages = [{ slug: 'a', path: '/a', delivery: { status: 'verified' } }];
+  write('rollout/coverage/pages.json', { pages });
+  write('rollout/library/published.json', { pages: ['/a'] });
+  write('status.jsonl', { skill: 'stardust:rollout', phase: 'I-dashboard', event: 'end' });
+  const gate = (host, args = [], extra = {}) => gateAll(['--eds-host', host, ...args],
+    { ...env, STUB_EDGE: host, ...extra });
+  const coverage = join(root, 'stardust/rollout/coverage/pages.json');
+  const delivery = () => JSON.parse(readFileSync(coverage)).pages[0].delivery;
+  const ingest = (file = join(out, 'summary.json'), ...args) => {
+    const result = rollout('update-coverage', '--gate', file, ...args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  const verify = () => rollout('verify', '--slug', 'a', '--root', 'content');
+  const close = () => {
+    write('site-index.json', { _provenance: { writtenAt: new Date() } });
+    return rollout('done-check', '--offline');
+  };
+  const evidence = (...args) => spawnSync(process.execPath,
+    [join(HERE, '..', 'gate-evidence.mjs'), '--widths', '1440', ...args],
+    { cwd: root, encoding: 'utf8' });
+  const unit = () => evidence('--unit', 'a');
+  return { ...project, live, preview, gate, delivery, ingest, verify, close, evidence, unit };
+}
+
+check('a preview pass cannot clear a live pass that went stale after an edit', () => {
+  const project = deliveryProject();
+  const { root, live, preview, gate, delivery, ingest, verify, close, unit, done } = project;
+  try {
+    assert.equal(gate(live).status, 0);
+    ingest();
+    assert.equal(close().status, 0);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 25px; }');
+    assert.equal(verify().status, 1);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(gate(preview, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(verify().status, 1, 'live still needs a gate');
+    assert.equal(delivery().status, 'deployed');
+    assert.ok(delivery().gate.staleEds['1440px on ' + live]);
+    assert.equal(unit().status, 2);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(unit().status, 0);
+    assert.equal(close().status, 0);
+  } finally { done(); }
+});
+
+check('check every host even before coverage sees a partial or inconclusive retry', () => {
+  const project = deliveryProject();
+  const { root, out, write, live, preview, gate, ingest, unit, verify, close, evidence } = project;
+  try {
+    write('migrated/a._meta.json', { slug: 'a', gatesPassed: ['pixel-gate-1440'] });
+    const opts = ['--only', 'a', '--recapture-eds'];
+    const runs = join(out, 'runs');
+    const latest = () => join(runs, readdirSync(runs).sort().at(-1));
+    const css = 'blocks/quote/quote.css';
+    const runtime = { STUB_EXTRA_CSS: '/' + css };
+    assert.equal(gate(live, opts, runtime).status, 0);
+    ingest(latest());
+    assert.equal(gate(preview, ['--only', 'a'], { STUB_COMPARE_ERROR: 'yes' }).status, 2);
+    writeFileSync(join(root, css), '.quote { color: blue; }');
+    assert.match(close().stdout, /stale_eds:.*1440.*a/, 'preview error hid live');
+    assert.equal(gate(preview, opts).status, 0);
+    assert.equal(unit().status, 2, 'the preview capture did not use this stylesheet');
+    const index = project.rollout('site-index', '--pages-using', 'quote', '--slugs');
+    assert.equal(index.stdout.trim(), 'a', 'retain the live-only dependency');
+    const report = evidence('--dry-run', '--json', '--slug', 'a');
+    const [page] = JSON.parse(report.stdout);
+    assert.match(page.gateEvidence['pixel-gate-1440'], /^OPEN: .*quote/);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    ingest(latest());
+    assert.equal(verify().status, 1);
+    assert.equal(gate(live, opts, runtime).status, 0);
+    ingest(latest());
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('a host switch alone keeps both passes, but each needs a recheck after a PUT', () => {
+  const project = deliveryProject();
+  const { live, preview, gate, write, verify, delivery, ingest, close, unit, done } = project;
+  try {
+    const run = (host) => {
+      assert.equal(gate(host, ['--recapture-eds']).status, 0);
+      ingest();
+    };
+    run(live);
+    run(preview);
+    assert.equal(verify().status, 0);
+    assert.equal(unit().status, 0);
+    assert.equal(close().status, 0);
+    write('deploy/ledger-redo.json', { '/a': { status: 'live', ts: new Date() } });
+    run(live);
+    assert.equal(verify().status, 1, 'the preview pass predates the PUT');
+    assert.ok(delivery().gate.staleEds['1440px on ' + preview]);
+    assert.equal(unit().status, 2);
+    assert.equal(gate(preview, ['--skip-existing']).status, 2, 'explicit recapture still required');
+    run(preview);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { done(); }
+});
+
+check('a stale target found during verification stays open until a new measurement', () => {
+  const { root, live, gate, ingest, delivery, verify, close, unit, done } = deliveryProject();
+  try {
+    assert.equal(gate(live).status, 0);
+    ingest();
+    const path = join(root, 'blocks/cards/cards.css');
+    const original = readFileSync(path);
+    writeFileSync(path, '.cards { gap: 19px; }');
+    assert.equal(verify().status, 1);
+    writeFileSync(path, original);
+    assert.equal(verify().status, 1, 'a revert is not a gate');
+    ingest();
+    assert.equal(verify().status, 1, 'the previous table cannot clear its own hold');
+    assert.equal(delivery().gate.pass, null);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(unit().status, 2, 'the unit must honor the same hold');
+    assert.equal(gate(live, ['--skip-existing']).status, 2, 'no resume of the stale measurement');
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    assert.equal(unit().status, 0, 'the new proof stands before coverage updates');
+    ingest();
+    assert.equal(verify().status, 0);
+  } finally { done(); }
+});
+
+check('keep every fresh host but never revive a replaced capture on return', () => {
+  const project = deliveryProject();
+  const { root, out, live, preview, gate, ingest, verify, close, unit, done } = project;
+  try {
+    const opts = ['--recapture-eds'];
+    assert.equal(gate(live, opts, { STUB_EXTRA_CSS: '/blocks/quote/quote.css' }).status, 0);
+    ingest();
+    assert.equal(gate(preview, opts).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+    writeFileSync(join(root, 'blocks/quote/quote.css'), '.quote { color: blue; }');
+    assert.equal(verify().status, 1, 'live-only sheet changed after switching hosts');
+    assert.equal(unit().status, 2);
+    assert.equal(gate(live, ['--skip-existing']).status, 2);
+    assert.equal(gate(live, opts).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    const killed = gate(live, opts, { STUB_KILL_BEFORE_COMPARE: 'yes' });
+    assert.equal(killed.signal, 'SIGKILL');
+    assert.equal(gate(preview, opts).status, 0);
+    ingest(join(out, 'summary.json'));
+    assert.equal(unit().status, 2);
+    assert.equal(verify().status, 1, 'no live measurement after the interrupted capture');
+  } finally { done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

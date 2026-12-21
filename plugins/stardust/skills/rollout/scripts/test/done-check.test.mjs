@@ -284,8 +284,8 @@ check('preview or a failing live recheck cannot close stale live evidence', () =
     mkdirSync(join(root, 'home'));
     writeFileSync(join(root, 'home/eds.json'), JSON.stringify(shot));
     writeFileSync(join(root, 'home/pixel.json'), JSON.stringify(pixel));
-    const fresh = result();
-    assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
+    assert.match(result().stdout, /stale_eds:.*360.*home/,
+      'the live shot alone cannot prove the earlier preview pass');
   } finally { rmSync(proj, { recursive: true, force: true }); }
 });
 

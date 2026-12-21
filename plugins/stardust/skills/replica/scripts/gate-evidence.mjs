@@ -343,13 +343,13 @@ export function parseElements(text) {
   return { clipped: clip ? Number(clip[1]) : null, missing: cp ? Number(cp[1]) : null, hidden: cp ? Number(cp[2]) : null };
 }
 // The pixel tables gate-all.mjs writes: { published: { <slug>: row }, prototype: { <slug>: row }, any: boolean } per width.
-export function loadTables(dir, widths) {
+export function loadTables(dir, widths, verify) {
   const out = {};
   for (const w of widths) {
     const file = join(dir, 'prototypes-' + w, 'summary.json');
     const prototype = existsSync(file) ? Object.fromEntries((readJson(file).data.rows || [])
       .map((row) => [row.slug, { ...row, file }])) : null;
-    const { rows, present } = publishedRuns(dir, w);
+    const { rows, present } = publishedRuns(dir, w, verify);
     const published = present ? Object.fromEntries([...rows].map(([slug, hit]) => [slug, {
       ...hit.row, file: hit.file,
     }])) : null;
@@ -589,7 +589,7 @@ export function collect(o, verify) {
   const lint = resolveLint(o);
   if (!lint) notes.push(`delivery-lint: ${o.lint} not found — pass --lint (using run-bg delivery-lint jobs, if any)`);
   const contentDir = resolve(o.content);
-  const tables = loadTables(o.tables, o.widths);
+  const tables = loadTables(o.tables, o.widths, verify);
   if (o.check) for (const w of o.widths) if (!tables[w].any) notes.push(`no pixel table for ${w} under ${o.tables}/ (prototypes-${w} or all-${w}/summary.json) — the #125 rule wants every prototype and deployed page as a row: run gate-all.mjs [--stage prototype]; the gate.sh logs stand in until then`);
   const ctx = {
     verify, tables, migrated, pages, slugs: pages.map((p) => p.slug), lint,
@@ -638,7 +638,7 @@ export function collect(o, verify) {
 // ---- --unit: the delivery unit's close check -----------------------------------------------------
 
 /** Merge published results from the roster and targeted runs in time order. */
-export function publishedRuns(dir, width) {
+export function publishedRuns(dir, width, verify) {
   const base = join(dir, 'all-' + width);
   const runDir = join(base, 'runs');
   const files = existsSync(runDir) ? readdirSync(runDir).filter((f) => f.endsWith('.json')) : [];
@@ -655,7 +655,7 @@ export function publishedRuns(dir, width) {
     for (const row of data.rows || []) {
       if (!row?.slug) continue;
       if (data._provenance?.eds) row.edsOrigin ??= data._provenance.eds;
-      const hit = { row, at, file };
+      const hit = { row, at, file, width: String(width) };
       rows.set(row.slug, hit);
       if (!targets.has(row.slug)) targets.set(row.slug, new Map());
       recordGate(targets.get(row.slug), width, hit);
@@ -669,8 +669,25 @@ export function publishedRuns(dir, width) {
   for (const [slug, history] of targets) {
     const { stale, failure } = gateHolds(history);
     if (stale || failure) rows.set(slug, stale || failure);
+    else if (verify) {
+      const prior = staleHost(history, rows.get(slug), verify);
+      if (prior) rows.set(slug, prior);
+    }
   }
-  return { rows, samples, present: tables.length > 0 };
+  return { rows, targets, samples, present: tables.length > 0 };
+}
+
+function staleHost(history, current, verify) {
+  for (const { measured } of history.values()) {
+    if (!measured || measured === current || !measured.row.measurementId) continue;
+    const { row, width } = measured;
+    const why = verify(row.slug, width, row);
+    if (why) {
+      const error = 'STALE EDS: ' + row.edsOrigin + ': ' + why;
+      return { ...measured, row: { ...row, staleEds: true, error } };
+    }
+  }
+  return null;
 }
 
 // unitCheck(slugs, { tables, widths, runs, verify }) → { pages: [{ slug, widths: { <w>: { state, pct, why } } }], ungated, pending, failing, substituted }.
@@ -679,7 +696,7 @@ export function publishedRuns(dir, width) {
 // substituted: [{ slug, width, substitution }], each a measured row taken against a reference the register substituted
 // (reference-url.mjs): it counts as gated, and is named.
 export function unitCheck(slugs, { tables = DEFAULTS.tables, widths = DEFAULTS.widths, runs = publishedRuns, verify = null } = {}) {
-  const byWidth = Object.fromEntries(widths.map((w) => [w, runs(tables, w)]));
+  const byWidth = Object.fromEntries(widths.map((w) => [w, runs(tables, w, verify)]));
   const pages = []; const ungated = []; const pending = []; const failing = []; const substituted = [];
   for (const slug of slugs) {
     const out = {};

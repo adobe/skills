@@ -259,6 +259,17 @@ check('same-page: sitePage keeps an absolute URL of the origin whose path is not
   assert.equal(samePage.pathIsUrl('not a url'), false);
 });
 
+check('gates: another table with the same capture cannot clear a stale result', () => {
+  const targets = new Map();
+  const row = { pass: true, pct: 1, measurementId: 'one', edsOrigin: 'https://example.test' };
+  contracts.recordGate(targets, 360, { row, at: 1 });
+  contracts.recordGate(targets, 360, { row: { ...row, staleEds: true, pct: null }, at: 2 });
+  contracts.recordGate(targets, 360, { row, at: 3 });
+  assert.ok(contracts.gateHolds(targets).stale);
+  contracts.recordGate(targets, 360, { row: { ...row, measurementId: 'two' }, at: 4 });
+  assert.equal(contracts.gateHolds(targets).stale, undefined);
+});
+
 check('gates: only a newer verdict from the same host and width can clear a hold', () => {
   const targets = new Map();
   const record = (width, edsOrigin, at, row) => {

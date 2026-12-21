@@ -14,12 +14,18 @@ export function gateRowVerdict(row) {
   return failed ? false : null;
 }
 
+/** A page can have independent live and preview results at the same width. */
+export const gateTarget = (width, origin) => origin ? width + 'px on ' + origin : String(width);
+
 /** Store the last decisive check for one page at each width and origin. */
 export function recordGate(targets, width, hit) {
   const { row, at } = hit;
-  const key = row.edsOrigin ? width + 'px on ' + row.edsOrigin : String(width);
+  const key = gateTarget(width, row.edsOrigin);
   const last = targets.get(key);
   if (last && at < (last.stale || last.measured).at) return false;
+  if (!row.staleEds && row.measurementId && last?.stale?.row.measurementId === row.measurementId) {
+    return false;
+  }
   if (row.staleEds) targets.set(key, { measured: last?.measured, stale: hit });
   else if (row.pct != null && !row.probeErrors?.length) targets.set(key, { measured: hit });
   else if (row.edsOrigin && !last?.stale && gateRowVerdict(last?.measured?.row) === true) {

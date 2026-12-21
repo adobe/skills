@@ -127,7 +127,9 @@ function observedBlocks(dirs, slug) {
   const names = new Set();
   for (const dir of dirs) {
     const shot = readJSON(join(dir, slug, 'eds.json'));
-    for (const path of Object.keys(shot?.css || {})) {
+    const others = readJSON(join(dir, slug, 'other-hosts.json')) || {};
+    const paths = [shot, ...Object.values(others)].flatMap((s) => Object.keys(s?.css || {}));
+    for (const path of paths) {
       if (!isProjectCss(path) || !path.startsWith('/blocks/')) continue;
       const name = path.split('/')[2];
       if (name !== 'header' && name !== 'footer') names.add(name);

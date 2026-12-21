@@ -200,7 +200,8 @@ import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInven
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const { SIZING_FILE, SizingError, readSizing, siblingPath, pathKey } = await import(CONTRACTS.href);
+const { SIZING_FILE, SizingError, readSizing, siblingPath, pathKey, gateTarget } =
+  await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
 export const BATCH = 25;
@@ -1015,6 +1016,7 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
       return { content: digest([proto, ...linked].map((f) => [f, fileDigest(at(f))])), blocks: {}, shared: null, unresolved };
     }
     const row = rows.get(p.slug) || {};
+    const targets = row.delivery?.gate?.targets;
     let path; try { path = p.deployedPath || row.path || new URL(p.liveUrl).pathname; } catch { path = null; }
     const deployedAt = Math.max(deliveries.get(pathKey(path)) || 0,
       Date.parse(row.delivery?.deployedAt) || 0, Date.parse(p.deployedAt) || 0);
@@ -1026,7 +1028,7 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     const sharedD = sharedDigest();
     if (!sharedD) unresolved.push(`shared code cannot be resolved: none of ${FOUNDATION_PATHS.join(' ')} in the project`);
     if (unresolved.length) {
-      return { content: null, blocks: {}, shared: null, unresolved, deployedAt };
+      return { content: null, blocks: {}, shared: null, unresolved, deployedAt, targets };
     }
     const html = delivered ? readFileSync(at(delivered), 'utf8') : '';
     const named = delivered ? blockNames(html, root) : row.blocks;
@@ -1040,7 +1042,7 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
       if (d) blocks[name] = d;
     }
     const content = digest(files.map((f) => [f, fileDigest(at(f))]));
-    return { content, blocks, shared: sharedD, unresolved, deployedAt };
+    return { content, blocks, shared: sharedD, unresolved, deployedAt, targets };
   }, { stats });
 }
 /**
@@ -1082,6 +1084,35 @@ function recordedMeasurementId(dir, pixel) {
   return pixel.measurementId === measurementId(dir, pixel) ? pixel.measurementId : null;
 }
 
+// Keep only the proof when another host takes over this width's working files.
+function otherHost(dir, origin) {
+  return readJsonSafe(join(dir, 'other-hosts.json'))?.[origin];
+}
+
+function switchHost(dir, url) {
+  const shot = readJsonSafe(join(dir, 'eds.json'));
+  const before = originOf(shot?.url);
+  const after = originOf(url);
+  if (before === after) return;
+  const file = join(dir, 'other-hosts.json');
+  const hosts = readJson(file, {});
+  if (before && isEdge(before)) {
+    const pixel = readJsonSafe(join(dir, 'pixel.json'));
+    const measurementId = recordedMeasurementId(dir, pixel);
+    const { at, width, build, css, imageHash, error } = shot;
+    hosts[before] = { at, url: shot.url, width, build, css, imageHash, error, measurementId };
+  } else if (!hosts[after]) return;
+  delete hosts[after];
+  const temp = file + '.' + process.pid + '.tmp';
+  writeFileSync(temp, JSON.stringify(hosts, null, 2));
+  renameSync(temp, file);
+}
+
+function heldMeasurement(inputs, origin, width, proof) {
+  const hold = inputs?.targets?.[gateTarget(width, origin)]?.stale;
+  return proof && hold?.row.measurementId === proof;
+}
+
 function captureIssue(shot, inputs, origin, width, drop) {
   if (shot?.error) return shot.error;
   if (inputs?.deployedAt > (Date.parse(shot?.at || drop?.at) || 0)) {
@@ -1103,7 +1134,16 @@ function captureIssue(shot, inputs, origin, width, drop) {
  *   The capture time and changed inputs, or a reason the record is unusable.
  */
 export function passInputs(d, inputs, { origin, width, override, proof } = {}) {
+  if (heldMeasurement(inputs, origin, width, proof)) return { miss: 'stale measurement' };
   const shot = readJsonSafe(join(d, 'eds.json'));
+  if (origin && isEdge(origin) && originOf(shot?.url) !== origin) {
+    const saved = otherHost(d, origin);
+    const miss = captureIssue(saved, inputs, origin, width);
+    if (miss) return { miss };
+    if (!proof || proof !== saved.measurementId) return { miss: 'no matching host measurement' };
+    if (!saved.build || saved.build !== buildDigest(inputs)) return { miss: 'build changed' };
+    return { at: saved.at, changed: [] };
+  }
   const pixel = readJsonSafe(join(d, 'pixel.json'));
   const drop = pixel?.capturesDropped;
   const miss = captureIssue(shot, inputs, origin, width, drop);
@@ -1341,12 +1381,17 @@ function keepOtherChecks(out, rows) {
   if (keep.length) writeRun(out, 'prior', { _provenance: previous._provenance, rows: keep });
 }
 
-function checkSavedMeasurement(dir, url, opts, override) {
+function checkSavedMeasurement(dir, url, opts, override, inputs) {
   const resume = opts.skip && !opts.recaptureEds && !opts.recaptureOrigin;
   if (!opts.compareOnly && !resume) return;
   const pixel = readJsonSafe(join(dir, 'pixel.json'));
   const saved = isEdge(url) && (pixel?.capturesDropped || pixel?.capturesPruned);
-  if ((saved || (opts.compareOnly && override)) && !recordedMeasurementId(dir, pixel)) {
+  // An interrupted job can leave an old pixel record beside new shots. Compare those on resume.
+  const id = recordedMeasurementId(dir, pixel);
+  if (heldMeasurement(inputs, originOf(url), opts.width, id)) {
+    throw new Error('stale measurement. Run with --recapture-eds');
+  }
+  if (!id && (saved || (opts.compareOnly && override))) {
     throw new Error('no matching measurement. Run with --recapture-eds');
   }
 }
@@ -1359,14 +1404,16 @@ async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, bu
     if (refused.has(p.slug)) return;
     const url = edsUrl(p);
     try {
-      const old = readJsonSafe(join(dir(p), 'eds.json'));
+      const active = readJsonSafe(join(dir(p), 'eds.json'));
+      const switched = originOf(active?.url) !== originOf(url) && !opts.compareOnly;
+      const old = switched ? otherHost(dir(p), originOf(url)) : active;
       const why = needsRecapture(old, url, inputsFor(p), buildFor(p), opts);
       if (why) {
-        const { changed } = passInputs(dir(p), inputsFor(p));
+        const { changed } = switched ? {} : passInputs(dir(p), inputsFor(p));
         const reason = changed?.join(', ') || why;
         throw new Error(reason + '. Run again with --recapture-eds');
       }
-      checkSavedMeasurement(dir(p), url, opts, overrides[p.slug]);
+      if (!switched) checkSavedMeasurement(dir(p), url, opts, overrides[p.slug], inputsFor(p));
       if (opts.compareOnly || !isEdge(url)) return;
       const observed = old?.url === url && old.width === opts.width
         ? Object.keys(old.css || {}) : [];
@@ -1838,8 +1885,11 @@ async function main() {
       if (!opts.compareOnly) {
         mkdirSync(dir(p), { recursive: true });
         const file = join(dir(p), 'eds.json');
-        const old = readJsonSafe(file);
-        const css = old?.url === edsUrl(p) && old.width === opts.width ? old.css : undefined;
+        const active = readJsonSafe(file);
+        const url = edsUrl(p);
+        const old = active?.url === url ? active : otherHost(dir(p), originOf(url));
+        const css = old?.width === opts.width ? old.css : undefined;
+        switchHost(dir(p), url);
         writeFileSync(file, JSON.stringify({ ...blocked, url: edsUrl(p), width: opts.width, css }));
       }
     } else rec(p, 'origin', blocked);
@@ -1926,7 +1976,10 @@ async function main() {
   for (let i = 0; i < pages.length; i += BATCH) {
     const batch = pages.slice(i, i + BATCH);
     const shoot = batch.filter((p) => toGate.includes(p));
-    if (!opts.compareOnly) for (const p of shoot) forgetDroppedPass(dir(p)); // nothing is re-captured under --compare-only
+    if (!opts.compareOnly) for (const p of shoot) {
+      if (opts.stage === 'published') switchHost(dir(p), edsUrl(p));
+      forgetDroppedPass(dir(p));
+    }
     if (!opts.compareOnly) {
       // the probes read no capture: they start with the batch's captures, under their own limit and the browser budget; a page is
       // compared when its two captures and its probes are done, and settled then — not when the batch is

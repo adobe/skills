@@ -166,6 +166,20 @@ check('pagesUsing: any of the named blocks, in content order', () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+check('the index keeps block dependencies from another published host', () => {
+  const banner = { css: { '/blocks/banner/banner.css': 'a'.repeat(64) } };
+  const root = project({ ...FULL,
+    'blocks/banner/banner.js': '',
+    'stardust/replica/gates/all-1440/home/eds.json': { css: {} },
+    'stardust/replica/gates/all-1440/home/other-hosts.json': {
+      'https://main--site--org.aem.live': banner,
+    },
+  });
+  try {
+    assert.deepEqual(pagesUsing(collect(root), ['banner']).map((p) => p.slug), ['home']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 check('page selection includes link-generated and observed blocks, not other links', () => {
   const root = project({ ...FULL,
     'content/index.html': '<p><a href="https://player.vimeo.com/video/123">Clip</a></p>'

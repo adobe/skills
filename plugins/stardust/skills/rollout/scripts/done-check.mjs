@@ -60,7 +60,7 @@ import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
-  loadSibling, gatePassChecker, coveragePasses } from './lib.mjs';
+  loadSibling, gatePassChecker, coverageChecks, recordGate } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
 const DELIVERED = new Set(['deployed', 'verified']);
@@ -189,26 +189,34 @@ async function gateIssue(hit, page, check) {
   return reason ? 'stale' : null;
 }
 
+async function historyIssue(history, page, check) {
+  for (const { stale, measured } of history.values()) {
+    const issue = await gateIssue(stale || measured, page, check);
+    if (issue) return issue;
+  }
+  return null;
+}
+
 async function gateGaps(gates, pages, state) {
   const names = existsSync(gates) ? readdirSync(gates) : [];
   const widths = new Set(names.filter((n) => /^all-[0-9]+$/.test(n)).map((n) => n.slice(4)));
   const coverage = new Map();
   for (const page of pages) {
-    const passes = coveragePasses(page);
-    coverage.set(page, passes);
-    for (const width of passes.keys()) widths.add(width);
+    const checks = coverageChecks(page);
+    coverage.set(page, checks);
+    for (const hit of checks) widths.add(hit.width);
   }
   if (!widths.size) return [];
   const { publishedRuns } = await loadSibling('replica', 'gate-evidence.mjs');
   const check = gatePassChecker(pages, state);
   const gaps = [];
   for (const width of widths) {
-    const { rows } = publishedRuns(gates, width);
+    const { targets } = publishedRuns(gates, width);
     const issues = { stale: [], failed: [] };
-    for (const [page, passes] of coverage) {
-      const hit = rows.get(page.slug) || passes.get(width);
-      if (!hit) continue;
-      const issue = await gateIssue({ ...hit, width }, page, check);
+    for (const [page, checks] of coverage) {
+      const history = targets.get(page.slug) || new Map();
+      for (const hit of checks) if (hit.width === width) recordGate(history, width, hit);
+      const issue = await historyIssue(history, page, check);
       if (issue) issues[issue].push(page.slug);
     }
     const { stale, failed } = issues;

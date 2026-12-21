@@ -274,25 +274,47 @@ export function gatePassChecker(pages, state = 'stardust/state.json') {
   };
 }
 
-/** The latest measurement owns the capture directory for that width, across hosts. */
-export function coveragePasses(page) {
-  const latest = new Map();
-  for (const { measured } of Object.values(page.delivery?.gate?.targets || {})) {
-    if (!measured) continue;
-    const previous = latest.get(measured.width);
-    if (!previous || previous.at <= measured.at) latest.set(measured.width, measured);
+/** A host switch moves the capture files, not the obligation to check the previous host. */
+export function coverageChecks(page) {
+  const checks = [];
+  for (const target of Object.values(page.delivery?.gate?.targets || {})) {
+    const hit = target.stale || target.measured;
+    if (hit?.row.staleEds || hit?.row.measurementId) checks.push(hit);
   }
-  for (const [width, { row }] of latest) if (!row.measurementId) latest.delete(width);
-  return latest;
+  return checks;
 }
 
-/** Reject an old table after a new capture, edit or deployment. */
+/** Hold a stale measurement until that target gets a different, verified result. */
 export async function stalePass(page, check) {
-  for (const { row, width, file } of coveragePasses(page).values()) {
+  const gate = page.delivery?.gate;
+  if (!gate?.targets) return null;
+  const targets = new Map(Object.entries(gate.targets));
+  let issue;
+  for (const hit of coverageChecks(page)) {
+    const { row, width, file } = hit;
+    if (row.staleEds) continue;
     const why = await check(row, width, file, row.firstPage && page);
-    if (why) return 'STALE EDS: ' + why;
+    if (!why) continue;
+    issue = 'STALE EDS: ' + row.edsOrigin + ': ' + why;
+    const stale = { ...row, staleEds: true, pass: null, pct: null, error: issue };
+    recordGate(targets, width, { ...hit, row: stale });
   }
-  return null;
+  if (!issue) return null;
+  gate.targets = Object.fromEntries(targets);
+  gate.staleEds = staleTargets(targets);
+  gate.error = issue;
+  if (gate.pass) gate.pass = null;
+  if (page.delivery.status === 'verified') {
+    page.delivery.status = 'deployed';
+    page.delivery.verifiedAt = null;
+  }
+  return issue;
+}
+
+/** The target labels and times for outstanding checks in coverage. */
+export function staleTargets(targets) {
+  const pending = [...targets].filter(([, t]) => t.stale);
+  return Object.fromEntries(pending.map(([key, t]) => [key, t.stale.at]));
 }
 
 /** True when a page's `gate: …` failure text names only capture errors (no measured criterion). Pure. */

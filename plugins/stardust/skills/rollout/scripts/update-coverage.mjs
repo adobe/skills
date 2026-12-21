@@ -54,7 +54,7 @@
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readJSON, writeJSON, rollupTemplates, rollupConfig, acquireLock, gateRowVerdict,
-  gateFailureIsCaptureErrorOnly, gateHolds, recordGate, gatePassChecker, stalePass,
+  gateFailureIsCaptureErrorOnly, gateHolds, recordGate, gatePassChecker, stalePass, staleTargets,
 } from './lib.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -222,8 +222,7 @@ function mergeGate(prev, raw, source) {
     const gate = { ...held.row, width: held.width, table: held.file, at: now,
       pass: failure ? false : null };
     if (stale) {
-      const pending = [...targets].filter(([, t]) => t.stale);
-      gate.staleEds = Object.fromEntries(pending.map(([key, t]) => [key, t.stale.at]));
+      gate.staleEds = staleTargets(targets);
       gate.error = 'STALE EDS: run --recapture-eds at ' + Object.keys(gate.staleEds).join(', ');
     } else if (pass === null && raw.error) {
       gate.error = raw.error;
@@ -255,7 +254,6 @@ function applyGate(delivery, gate) {
     delivery.status = 'deployed';
     delivery.error = null;
   }
-  return previous !== delivery.status;
 }
 
 // Gate ingest (#125): the pixel table's rows into delivery.gate
@@ -285,7 +283,10 @@ if (gateFile) {
     const row = invalid ? { ...r, staleEds: true, pct: null } : r;
     const gate = mergeGate(p.delivery.gate, row, source);
     if (gate === p.delivery.gate) continue;
-    if (applyGate(p.delivery, gate)) flipped += 1;
+    const before = p.delivery.status;
+    applyGate(p.delivery, gate);
+    await stalePass(p, check);
+    if (before !== p.delivery.status) flipped += 1;
     if (PIN && gate.pass) {
       p.delivery.pinned = { by: 'first-page', table: gateFile, at: now };
       if (['pending', 'content-pending', 'stale'].includes(p.delivery.status)) {
@@ -321,6 +322,10 @@ if (!page) { console.error(`rollout: no page with slug "${slug}".`); process.exi
 const gate = page.delivery?.gate;
 const mismatch = status === 'verified' && await stalePass(page, gatePassChecker(doc.pages));
 if (status === 'verified' && (gate?.staleEds || gate?.pass === false || mismatch)) {
+  if (mismatch) {
+    writeJSON(pagesPath, doc);
+    reRoll();
+  }
   const issue = mismatch || gate?.error || page.delivery.error || 'gate failed';
   console.error('rollout: ' + slug + ': ' + issue);
   process.exit(1);
