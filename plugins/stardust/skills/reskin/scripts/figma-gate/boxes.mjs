@@ -4,7 +4,7 @@
 // <dir>/.work/reskin/gates/figma-boxes/<fileKey>/<version>.json, and every later question (any step,
 // any run) is answered from that file, even after nodes.json is gone. The cache file carries the
 // capture stamp (manifest capturedAt and frames, plus a schema number) and is dropped when it differs.
-// Box: { id, name, type, x, y, w, h, sizeV, layout, text, fill, fillKind, children } with x and y relative
+// Box: { id, name, type, x, y, w, h, sizeV, layout, text, fill, fillKind, stroke, effects, children } with x and y relative
 // to the root's absoluteBoundingBox, rounded to 2 decimals; hidden subtrees are dropped. sizeV is the vertical sizing
 // (FIXED, HUG or FILL; null when the node says nothing): layoutSizingVertical, else the sizing of the auto-layout axis
 // that runs vertically (primaryAxisSizingMode of a VERTICAL frame, counterAxisSizingMode of a HORIZONTAL one).
@@ -14,7 +14,7 @@ import { UsageError } from '../figma/errors.mjs';
 import { readJsonIf, writeJson } from '../figma/io.mjs';
 import { solidFill } from '../figma/normalize.mjs';
 
-const SCHEMA = 2;
+const SCHEMA = 3;
 const round = (n) => Math.round((n ?? 0) * 100) / 100 || 0;
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, '-');
 const absBox = (node) => node.absoluteBoundingBox || { x: 0, y: 0, width: 0, height: 0 };
@@ -59,6 +59,10 @@ export function boxTree(node, origin = node.absoluteBoundingBox) {
     } : null,
     fill: fill.kind === 'SOLID' ? fill.css : null,
     fillKind: fill.kind,
+    // Whether the node paints a visible stroke or effect (shadow, blur): with fillKind NONE, one that paints neither is
+    // invisible, so its padding shows nowhere (geometry measures a stand-in for it by its content box).
+    stroke: (node.strokes || []).some((p) => p && p.visible !== false) && (node.strokeWeight ?? 1) > 0,
+    effects: (node.effects || []).some((e) => e && e.visible !== false),
     children: (node.children || []).filter((c) => c.visible !== false).map((c) => boxTree(c, o)),
   };
 }

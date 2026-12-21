@@ -70,6 +70,16 @@ check('fill and fillKind: solid, gradient (no fill), nothing', () => {
   assert.equal(container.fill, null);
 });
 
+check('stroke and effects: a visible stroke with weight or a visible effect paints; hidden ones and none do not', () => {
+  const box = (extra) => boxTree({ id: 'z', name: 'z', type: 'FRAME', absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 10 }, ...extra });
+  assert.deepEqual([box({}).stroke, box({}).effects], [false, false]);
+  assert.equal(box({ strokes: [{ type: 'SOLID' }], strokeWeight: 1 }).stroke, true);
+  assert.equal(box({ strokes: [{ type: 'SOLID', visible: false }], strokeWeight: 1 }).stroke, false);
+  assert.equal(box({ strokes: [{ type: 'SOLID' }], strokeWeight: 0 }).stroke, false);
+  assert.equal(box({ effects: [{ type: 'DROP_SHADOW' }] }).effects, true);
+  assert.equal(box({ effects: [{ type: 'DROP_SHADOW', visible: false }] }).effects, false);
+});
+
 check('a hidden subtree is dropped; an unknown id is missing', () => {
   assert.equal(findBox(roots['1:2'].box, '1:8'), null);
   assert.equal(findBox(roots['1:2'].box, '1:12'), null);

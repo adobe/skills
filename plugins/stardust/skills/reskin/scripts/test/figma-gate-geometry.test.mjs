@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildBoxes, findBox } from '../figma-gate/boxes.mjs';
-import { expected, judge, kitRow, observed, pageRow, rowWant, runGeometry } from '../figma-gate/geometry.mjs';
+import { contentBoxFor, expected, judge, kitRow, observed, pageRow, paintsNothing, rowWant, runGeometry } from '../figma-gate/geometry.mjs';
 import { prepare } from '../figma-gate/prepare.mjs';
 import { stampsOf } from '../figma-gate/stamp.mjs';
 import { makeProject } from './fixtures/figma-gate/setup.mjs';
@@ -30,6 +30,28 @@ await check('expected: measures relative to the root box, from a node or a token
   assert.equal(expected({ measure: 'gapX', nodes: ['I1:7;5:3', 'I1:7;5:4'] }, root, {}).want, 80);
   assert.equal(expected({ measure: 'paddingTop', node: '1:7' }, root, {}).want, 80);
   assert.deepEqual(expected({ measure: 'paddingLeft', token: 'layout.containerPaddingMobile' }, root, { layout: { containerPaddingMobile: '24px' } }), { want: 24, source: 'token layout.containerPaddingMobile' });
+});
+
+await check('a preview stand-in for a Figma frame that paints nothing is measured by its content box (width, left, right); a painted frame, a local run or an unknown paint keeps the border box', () => {
+  const frame = { type: 'FRAME', fillKind: 'NONE', stroke: false, effects: false };
+  assert.equal(paintsNothing(frame), true);
+  for (const painted of [{ fillKind: 'SOLID' }, { stroke: true }, { effects: true }, { stroke: undefined }, { type: 'TEXT' }]) assert.equal(paintsNothing({ ...frame, ...painted }), false, JSON.stringify(painted));
+  const at = { regime: 'preview', selector: ':scope .default-content-wrapper', entrySelector: ':scope .panel', nodeBox: frame };
+  assert.equal(contentBoxFor({ ...at, measure: 'width' }), true);
+  assert.equal(contentBoxFor({ ...at, measure: 'height' }), false, 'height has no horizontal padding');
+  assert.equal(contentBoxFor({ ...at, measure: 'width', regime: 'local' }), false);
+  assert.equal(contentBoxFor({ ...at, measure: 'width', selector: ':scope .panel' }), false, 'its own selector is no stand-in');
+  assert.equal(contentBoxFor({ ...at, measure: 'width', nodeBox: { ...frame, fillKind: 'SOLID' } }), false);
+  // r-d s03 g1 on the AstraZeneca preview: an EDS wrapper 1212 wide with 16px gutters stands in for the kit's 1180 panel.
+  const sel = '.s03';
+  const items = [{ sel, x: 114, y: 0, w: 1212, h: 400 }, { sel: `${sel} .default-content-wrapper`, x: 114, y: 20, w: 1212, h: 200, tag: 'div', pad: '0 16 0 16' }];
+  const entries = ['width', 'left', 'right'].map((measure) => ({ id: measure, selector: '.default-content-wrapper', measure }));
+  assert.deepEqual(observed(entries, items, sel).map((o) => o.value), [1212, 0, 0]);
+  const inner = observed(entries.map((e) => ({ ...e, contentBox: true })), items, sel);
+  assert.deepEqual(inner.map((o) => o.value), [1180, 16, 16]);
+  assert.match(inner[0].box, /content box \(padding 16\/16 out/);
+  assert.equal(judge({}, 1180, inner[0].value).status, 'PASS');
+  assert.equal(judge({}, 1180, 1212).status, 'FAIL');
 });
 
 await check('a source row of 4 or 5 cards shares out the kit row of 3; fewer or equal keeps the kit width', () => {

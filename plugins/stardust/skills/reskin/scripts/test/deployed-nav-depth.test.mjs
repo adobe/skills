@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main, navDepthLedger, navDepthRow, navGroups, navTree, runNavDepth } from '../deployed-gate.mjs';
+import { cropLedger, main, navDepthLedger, navDepthRow, navGroups, navTree, runNavDepth } from '../deployed-gate.mjs';
 import { deployedDir } from '../deployed/io.mjs';
 
 let failed = 0;
@@ -157,6 +157,16 @@ await check('navTree in a page with no <header>: the site menu (most links, outs
     assert.deepEqual(navGroups(tree).labels, ['Our medicines', 'Therapeutic Areas']);
     assert.equal(navDepthRow({ source: tree, delivered: edsHeader([item('Our medicines'), item('Therapeutic Areas')]) }).status, 'FAIL');
   } finally { await browser.close(); }
+});
+
+await check('cropLedger: parity\'s header or footer crop rows over every width; FAIL beats ERROR beats n/a (not run) beats PASS; none measured is null', () => {
+  const r = (width, status, value, detail) => ({ check: 'header crop', width, status, value, bar: '≤ 2%', detail });
+  assert.equal(cropLedger([r(1440, 'PASS', '1.12%'), r(360, 'PASS', '0.00%'), { check: 'pixel', width: 360, status: 'FAIL', value: '4%' }], 'header crop'), 'PASS 2/2: @1440 1.12%, @360 0.00%');
+  assert.equal(cropLedger([r(1440, 'PASS', '1.12%'), r(360, 'FAIL', '2.40%')], 'header crop'), 'FAIL 1/2: @360 2.40%');
+  assert.equal(cropLedger([r(1440, 'PASS', '1.12%'), r(360, 'ERROR', '—', 'crop-compare exit 1')], 'header crop'), 'ERROR: @360 crop-compare exit 1');
+  assert.equal(cropLedger([r(1440, 'n/a', 'n/a: the reskin page has no header')], 'header crop'), 'not run: @1440 n/a: the reskin page has no header');
+  assert.equal(cropLedger([r(1440, 'PASS', '1%')], 'footer crop'), null);
+  assert.equal(cropLedger(null, 'header crop'), null);
 });
 
 rmSync(scratch, { recursive: true, force: true });

@@ -121,11 +121,15 @@ Applied entries are reported (a "Declared deltas" section, a `deltas applied:` l
 ```json
 { "regime": "preview", "url": "<preview url>", "content": "PASS", "tokens": "PASS", "parity": "FAIL 1/8",
   "sanity": { "verdict": "PASS", "hard": true }, "inherited": "PASS", "figma": { "regime": "preview" },
-  "chrome": { "navDepth": "PASS" }, "codeStamp": "<16 hex>", "invocation": "deployed-gate.mjs all --page <slug> …" }
+  "chrome": { "navDepth": "PASS", "headerCrop": "PASS 2/2: @1440 1.12%, @360 0.00%", "footerCrop": "PASS 2/2: …" },
+  "codeStamp": "<16 hex>", "invocation": "deployed-gate.mjs all --page <slug> …" }
 ```
 
 `chrome.navDepth` is `PASS`, `FAIL source N nav groups, delivered M[, K open at load]` (also counted in `parity`),
 `n/a: <why>` (no source nav groups, header or content model), `ERROR (exit 124): …` or `not run: …`.
+`chrome.headerCrop` / `footerCrop` are parity's `header crop` / `footer crop` rows over every width (also counted
+in `parity`): `PASS n/n: …`, `FAIL k/n: …`, `ERROR: …`, or `not run: …` for a crop left n/a; absent when parity
+measured no crop.
 
 `codeStamp` hashes the project's `blocks/`, `styles/`, `scripts/`, `fonts/` and `head.html` as the run starts. Before handoff,
 `deployed-gate stamp --page <slug>` prints `current`, or `stale: summary <a>, now <b>` (exit 1): a block or CSS change
@@ -145,7 +149,9 @@ A check not run is `unresolved: <why>` (any of the three): the verdict is NOT-RU
 removes. `verdict` is FAIL on an eyeball `fail`, a CLS ≥ 0.1 or a header `fail`, else NOT-RUN on an unresolved check,
 else PASS; like any gate it blocks the predicate unless PASS or covered by a residual accepted `--by user`. An agent
 (any `--by` but `user`, or none in a hands-off run) cannot pass `--header` (`pass` or `n/a`) unless `gates.deployed`
-shows the chrome measured and PASS; a header it could not check is `unresolved: <why>`, left for the user. Each call counts `attempts`; a hands-off
+shows the chrome measured and PASS: with `chrome.headerCrop` and `footerCrop` both recorded, those two and
+`navDepth` are that evidence (a page-content row of `parity`, such as pixel@360, does not judge the header); without
+them, `parity` with its crops is. A header it could not check is `unresolved: <why>`, left for the user. Each call counts `attempts`; a hands-off
 run that still fails after the second may record a `step10` residual `--verdict fallback` (gates.md § Fallback ladder). `record` keeps an
 existing `gates.step10` (it is entered, never read from a report).
 

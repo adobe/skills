@@ -87,9 +87,19 @@ export function rowWant(want, kit, pageN) {
 
 const padOf = (it, i) => Number(String(it.pad ?? '').split(' ')[i]);
 
+// A Figma frame that paints nothing (no fill, stroke or effect): its edge is not seen, only what it holds.
+const FRAMES = new Set(['FRAME', 'GROUP', 'INSTANCE', 'COMPONENT', 'COMPONENT_SET']);
+export const paintsNothing = (box) => Boolean(box && FRAMES.has(box.type) && box.fillKind === 'NONE' && box.stroke === false && box.effects === false);
+
+// On a preview an entry measured by a stand-in (its previewSelector or a derived selector, not its own) whose Figma
+// node paints nothing is held by its content box for width, left and right: the stand-in's horizontal padding (an EDS
+// wrapper's gutter) sits where the invisible frame shows nothing. A painted frame keeps the border box.
+export const contentBoxFor = ({ regime, measure, selector, entrySelector, nodeBox }) => regime === 'preview' && selector !== entrySelector && ['width', 'left', 'right'].includes(measure) && paintsNothing(nodeBox);
+
 // The page side: one { id, value, why? } per entry, from measureInPage items (the section's own, then the
 // entries' scopeSelector), relative to the section's rect. An entry with image: true (its node is an image node) is
-// unmeasurable unless the picked element is media or paints its own background-image (measureInPage's bgi).
+// unmeasurable unless the picked element is media or paints its own background-image (measureInPage's bgi). An entry
+// with contentBox: true (contentBoxFor) measures width, left and right inside the element's horizontal padding.
 export function observed(entries, items, sectionSel) {
   const section = items.find((it) => it.sel === sectionSel && !it.missing && !it.error);
   return entries.map((e) => {
@@ -108,16 +118,17 @@ export function observed(entries, items, sectionSel) {
     if (picked.some((it) => !it.w || !it.h)) return { id: e.id, value: null, why: `${e.selector} has a zero-size box` };
     const [a, b] = picked;
     if (e.image && !MEDIA.has(a.tag) && !a.bgi) return { id: e.id, value: null, why: `${e.selector} picked <${a.tag}>, which shows no image: measure an image node on its img, picture, video, svg or canvas, or on the element whose background-image it is` };
+    const [padL, padR] = e.contentBox ? [padOf(a, 3) || 0, padOf(a, 1) || 0] : [0, 0];
     const value = {
-      width: () => a.w,
+      width: () => a.w - padL - padR,
       height: () => a.h,
-      left: () => a.x - section.x,
-      right: () => section.w - (a.x - section.x + a.w),
+      left: () => a.x + padL - section.x,
+      right: () => section.w - (a.x - section.x + a.w) + padR,
       top: () => a.y - section.y,
       gapX: () => b.x - (a.x + a.w),
       gapY: () => b.y - (a.y + a.h),
     }[e.measure]?.() ?? padOf(a, PADDING[e.measure]);
-    return { id: e.id, value };
+    return e.contentBox && (padL || padR) ? { id: e.id, value, box: `content box (padding ${padL}/${padR} out: the Figma frame paints nothing)` } : { id: e.id, value };
   });
 }
 
@@ -173,7 +184,9 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
       const nodeBox = entry.node !== undefined ? findBox(rootBox, entry.node) : null;
       const image = Boolean(nodeBox && isImageBox(nodeBox));
       const row = entry.measure === 'width' && entry.node !== undefined ? kitRow(rootBox, entry.node, (section.absent ?? []).map((a) => a.node)) : null;
-      planned.push({ entry, slot, base, want, source, image, row, sectionSel: selectorOf.get(slot), selector: derivedSelector(target, slot, 'geometry', entry) });
+      const selector = derivedSelector(target, slot, 'geometry', entry);
+      const contentBox = contentBoxFor({ regime: target.regime, measure: entry.measure, selector, entrySelector: entry.selector, nodeBox });
+      planned.push({ entry, slot, base, want, source, image, row, contentBox, sectionSel: selectorOf.get(slot), selector });
     }
   }
 
@@ -191,7 +204,7 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
           const { items } = await page.evaluate(measureInPage, { sels, all: true });
           for (const sectionSel of new Set(at.map((p) => p.sectionSel))) {
             const own = at.filter((p) => p.sectionSel === sectionSel);
-            observed(own.map((p) => ({ ...p.entry, selector: p.selector, image: p.image })), items, sectionSel).forEach((o, i) => {
+            observed(own.map((p) => ({ ...p.entry, selector: p.selector, image: p.image, contentBox: p.contentBox })), items, sectionSel).forEach((o, i) => {
               const p = own[i];
               measured.set(p, p.row ? { ...o, pageN: pageRow(items, scopeSelector(sectionSel, p.selector), p.entry.index ?? 0) } : o);
             });
@@ -213,9 +226,10 @@ export async function runGeometry({ target, join: joined, checks, boxes, tokens,
     if (want !== p.want) {
       const j = judge(p.entry, want, o.value, o.why, o.natural);
       const shared = o.pageN > p.row.n ? `${o.pageN} in a row` : `${p.row.filled} filled, the rest absent`;
-      return { ...p.base, want: fmt(want), got: o.value, row: { figma: p.row.n, page: o.pageN, filled: p.row.filled }, ...j, detail: `${j.detail}; ${shared}, Figma draws ${p.row.n}` };
+      return { ...p.base, want: fmt(want), got: o.value, row: { figma: p.row.n, page: o.pageN, filled: p.row.filled }, ...j, detail: `${j.detail}; ${shared}, Figma draws ${p.row.n}${o.box ? `; ${o.box}` : ''}` };
     }
-    return { ...p.base, want: p.want, got: o.value, ...(p.entry.fixedHeight ? { natural: o.natural ?? null } : {}), ...judge(p.entry, p.want, o.value, o.why, o.natural) };
+    const j = judge(p.entry, p.want, o.value, o.why, o.natural);
+    return { ...p.base, want: p.want, got: o.value, ...(p.entry.fixedHeight ? { natural: o.natural ?? null } : {}), ...j, ...(o.box ? { detail: `${j.detail}; ${o.box}` } : {}) };
   });
   const result = { pass: results.every((r) => r.status === 'PASS'), results };
   mkdirSync(out, { recursive: true });

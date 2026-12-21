@@ -250,10 +250,13 @@ all      The whole leg: content, tokens, parity and sanity in turn, each as abov
            { _provenance, page, url, regime: "preview", originOverride?, steps: { <step>: { verdict, exit, detail } },
              codeStamp, ledgerFragment, invocation }
          ledgerFragment is what the agent copies to ledger.json pages.<slug>.gates.deployed:
-           { regime: "preview", url, originOverride?, content, tokens, parity, chrome: { navDepth }, sanity: { verdict,
-             hard: true }, inherited, figma, codeStamp, invocation }
+           { regime: "preview", url, originOverride?, content, tokens, parity, chrome: { navDepth, headerCrop?,
+             footerCrop? }, sanity: { verdict, hard: true }, inherited, figma, codeStamp, invocation }
          chrome.navDepth is parity's nav-depth row: "PASS", "FAIL source N nav groups, delivered M[, k open at load]",
          "n/a: <why>", "ERROR (exit 124): <why>" or "not run: <why>"; a FAIL there is also a FAIL row of parity.
+         chrome.headerCrop / footerCrop are parity's header crop / footer crop rows over every width: "PASS n/n: @w v…",
+         "FAIL k/n: @w v…", "ERROR: …" or "not run: …" (a crop left n/a); absent when parity measured no crop. With
+         both present the step10 header is judged on them, not on parity's whole-page verdict.
          codeStamp is sha256 (hex, first 16 characters) over the sorted relative paths and contents of the project
          root's blocks/, styles/, scripts/, fonts/ (node_modules and .DS_Store ignored) and head.html, taken as the run starts.
          originOverride is preview.json's, { env: "DEPLOY_VERIFY_ORIGIN", origin }, and only when the measured origin
@@ -642,6 +645,19 @@ export function navDepthRow({ source = null, delivered = null, error = null } = 
   return problems.length ? row('FAIL', value, problems.join('\n')) : row('PASS', value);
 }
 
+// parity's header crop or footer crop rows (one per width) as one value in the ledger fragment, chrome.headerCrop /
+// footerCrop; null when parity measured none. A crop left n/a is not measured: "not run", never a PASS.
+export function cropLedger(rows, check) {
+  const rs = (rows ?? []).filter((r) => r.check === check);
+  if (!rs.length) return null;
+  const at = (xs, f = (r) => r.value) => xs.map((r) => `@${r.width} ${f(r)}`).join(', ');
+  const fail = rs.filter((r) => r.status === 'FAIL'); const error = rs.filter((r) => r.status === 'ERROR'); const na = rs.filter((r) => r.status === 'n/a');
+  if (fail.length) return `FAIL ${fail.length}/${rs.length}: ${at(fail)}`;
+  if (error.length) return `ERROR: ${at(error, (r) => r.detail ?? r.value)}`;
+  if (na.length) return `not run: ${at(na)}`;
+  return `PASS ${rs.length}/${rs.length}: ${at(rs)}`;
+}
+
 // The row's value in the ledger fragment, chrome.navDepth.
 export function navDepthLedger(r) {
   if (r.status === 'PASS') return 'PASS';
@@ -930,6 +946,8 @@ async function allStep(ctx) {
   const override = preview.originOverride ? { originOverride: preview.originOverride } : {};
   // parity's nav-depth row, or why it was not measured (the parity step did not run, or ended before it).
   const chrome = { navDepth: navDepth ?? (/^not run/.test(ledger.parity) ? ledger.parity : `not run: parity ${ledger.parity}`) };
+  // The header and footer crops on their own, so a step10 header is judged on its own band, not the page's pixel rows.
+  for (const [key, check] of [['headerCrop', 'header crop'], ['footerCrop', 'footer crop']]) { const v = cropLedger(parityRows, check); if (v) chrome[key] = v; }
   const ledgerFragment = { regime: 'preview', url, ...override, content: ledger.content, tokens: ledger.tokens, parity: ledger.parity, chrome, sanity: { verdict: ledger.sanity, hard: true }, inherited: ledger.inherited, figma: ledger.figma, codeStamp: stamp, invocation };
   const readArtifacts = ['preview.json', 'content.json', 'tokens.json', 'parity.json', 'nav-depth.json', 'sanity.json', 'inherited.json'].filter((f) => existsSync(join(deployed, f)));
   const summary = {

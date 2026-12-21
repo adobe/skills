@@ -29,7 +29,9 @@
  *       free confirm (PASS after PASS); unchanged report files replace the last round. A FAIL after
  *       MIGRATED_FIX_ROUNDS (5) fix rounds, or a fix round whose failing reports are unchanged, sets
  *       migratedStatus held (migratedHeld { reason }): the page stays unpublished, the owner's. A held page
- *       records only a PASS (which makes it gated); a FAIL on it is refused. A record drops migratedPreview.
+ *       records only a PASS (which makes it gated); a FAIL on it is refused, unless the gate code changed since
+ *       (gateCodeStamp over GATE_SCRIPTS, kept on each round): that round is a re-gate, which releases the hold
+ *       and restarts the fix budget. A record drops migratedPreview.
  *       Preview evidence (applyPreview, written by deploy-batch on each Figma sibling's own upload): migratedPreview
  *       { verdict, codeStamp, contentSha, url, detail, at } and a round on gate `preview` — a FAIL is a fix round
  *       and leaves the page failing; the same failing checks again after a fix hold it.
@@ -58,7 +60,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -104,6 +106,21 @@ const VERDICTS = ['accepted', 'needs-owner', 'blocked', 'fallback'];
 export const MIGRATED_GATE_FILES = { ...GATE_FILES, 'sanity.page': ['page-sanity.md'] };
 // Fix rounds a migrated page gets after its first record before it is held (stays unpublished, the owner's).
 export const MIGRATED_FIX_ROUNDS = 5;
+// The code of reskin's own gates (the scripts that write the sibling gate reports and the deployed and figma
+// evidence, with their helper dirs), beside this script in either layout. A round records its stamp: a verdict from
+// changed gate code is a re-gate, which releases a hold and restarts the fix budget.
+export const GATE_SCRIPTS = ['dom-equality.mjs', 'slot-coverage.mjs', 'donor-probe.mjs', 'parity-gate.mjs', 'page-sanity.mjs', 'deployed-gate.mjs', 'figma-gate.mjs', 'parity', 'deployed', 'figma-gate'];
+export function gateCodeStamp(root = dirname(fileURLToPath(import.meta.url))) {
+  const files = [];
+  const walk = (rel) => {
+    const p = join(root, rel);
+    if (!existsSync(p)) return;
+    if (statSync(p).isDirectory()) { for (const n of readdirSync(p).sort()) if (n !== 'test' && n !== 'node_modules') walk(join(rel, n)); }
+    else if (rel.endsWith('.mjs')) files.push(rel);
+  };
+  for (const g of GATE_SCRIPTS) walk(g);
+  return files.length ? sha(files.sort().map((r) => `${r}\n${readFileSync(join(root, r), 'utf8')}`).join('\n')) : null;
+}
 
 // M2 evidence. M2b (figma-gate all) and M2a (deployed-gate all) each write
 // <dir>/.work/reskin/gates/<slug>/{figma,deployed}/summary.json with a ledgerFragment that lands in
@@ -158,14 +175,18 @@ export function step10Verdict(s = {}) {
 export function chromeVerdict(dep) {
   if (!dep || typeof dep !== 'object') return { verdict: 'NOT-RUN', detail: 'no gates.deployed fragment (deployed-gate all, then record)' };
   // A chrome key with its own verdict covers the header and footer; one holding sub-checks ({ navDepth }) adds rows
-  // beside parity, which keeps the header and footer crops.
-  const rows = []; let explicit = false;
+  // beside parity, which keeps the header and footer crops. Sub-checks that hold both crops (headerCrop, footerCrop:
+  // parity's crop rows on their own) are the header and footer evidence, so the page's other parity rows (pixel,
+  // height) do not judge the header.
+  const rows = []; let explicit = false; let crops = false;
   for (const k of Object.keys(dep).filter((x) => CHROME_GATE.test(x))) {
     const v = dep[k];
-    if (v && typeof v === 'object' && v.verdict == null) for (const [sub, sv] of Object.entries(v)) rows.push([`deployed.${k}.${sub}`, sv]);
-    else { rows.push([`deployed.${k}`, v]); explicit = true; }
+    if (v && typeof v === 'object' && v.verdict == null) {
+      for (const [sub, sv] of Object.entries(v)) rows.push([`deployed.${k}.${sub}`, sv]);
+      if (v.headerCrop != null && v.footerCrop != null) crops = true;
+    } else { rows.push([`deployed.${k}`, v]); explicit = true; }
   }
-  if (!explicit) rows.unshift(['deployed.parity', dep.parity]);
+  if (!explicit && !crops) rows.unshift(['deployed.parity', dep.parity]);
   const vs = rows.map(([k, v]) => {
     const s = typeof v === 'string' ? v : v?.verdict;
     const unmeasured = k === 'deployed.parity' && /n\/a:[^)]*\b(header|footer)\b/i.test(String(s ?? ''));
@@ -302,22 +323,27 @@ export function applyStep10(ledger, { slug, eyeball, cls, header, note = null, b
 // A migrated record is a round: the first, a fix (anything after a FAIL, or a FAIL after a PASS) or a free confirm
 // (PASS after PASS). Reports with the same stamp (the files unchanged) replace the last round. A FAIL is held when the
 // fix round left the failing reports unchanged (sig: the reports without their Generated line) or after
-// MIGRATED_FIX_ROUNDS fix rounds; held stays until a PASS.
-function recordMigrated(entry, gates, at) {
+// MIGRATED_FIX_ROUNDS fix rounds; held stays until a PASS. gateCode (gateCodeStamp, null when not known) is the gate
+// code that measured the round: a round under other gate code than the last (a round from before the stamp counts as
+// other) is a re-gate, kind 'regate': the earlier rounds no longer count, so the hold is released and the fix budget
+// starts again from it. Unchanged gate code changes nothing.
+function recordMigrated(entry, gates, at, gateCode = null) {
   const failing = openGates(gates).map((v) => v.gate);
   const verdict = failing.length ? 'FAIL' : 'PASS';
   const part = (g) => { const v = gates[g] ?? gates[g.split('.')[0]]; return v?.sig ?? JSON.stringify(v ?? null); };
   const stamp = sha(Object.keys(gates).sort().map((g) => `${g}=${gates[g]?.stamp ?? JSON.stringify(gates[g])}`).join('\n'));
   const sig = sha(failing.map((g) => `${g}=${part(g)}`).join('\n'));
   const rounds = [...(entry.migratedRounds || [])];
-  if (rounds.at(-1)?.stamp === stamp) rounds.pop();
-  const prev = rounds.at(-1);
-  const kind = !prev ? 'first' : verdict === 'PASS' && prev.verdict === 'PASS' ? 'confirm' : 'fix';
-  rounds.push({ at, verdict, kind, failing, sig, stamp });
-  const fixes = rounds.filter((r) => r.kind === 'fix').length;
+  if (rounds.at(-1)?.stamp === stamp && (gateCode === null || rounds.at(-1).gateCode === gateCode)) rounds.pop();
+  const last = rounds.at(-1);
+  const regate = Boolean(last) && gateCode !== null && last.gateCode !== gateCode;
+  const prev = regate ? null : last;
+  const kind = regate ? 'regate' : !prev ? 'first' : verdict === 'PASS' && prev.verdict === 'PASS' ? 'confirm' : 'fix';
+  rounds.push({ at, verdict, kind, failing, sig, stamp, ...(gateCode !== null ? { gateCode } : {}) });
+  const fixes = rounds.slice(Math.max(0, rounds.findLastIndex((r) => r.kind === 'regate'))).filter((r) => r.kind === 'fix').length;
   let held = null;
   if (verdict === 'FAIL') {
-    if (entry.migratedStatus === 'held') held = entry.migratedHeld || { reason: 'held', at };
+    if (entry.migratedStatus === 'held' && !regate) held = entry.migratedHeld || { reason: 'held', at };
     else if (kind === 'fix' && prev.verdict === 'FAIL' && prev.sig === sig) held = { reason: `fix round ${fixes} left the failures unchanged: ${failing.join(', ')}`, at };
     else if (fixes >= MIGRATED_FIX_ROUNDS) held = { reason: `${fixes} fix rounds and still failing: ${failing.join(', ')}`, at };
   }
@@ -352,7 +378,7 @@ export function applyPreview(ledger, { state, slug, verdict, sig = '', detail = 
   if (type && L.handoff[type]?.siblings?.[slug]) L.handoff[type] = { ...L.handoff[type], siblings: { ...L.handoff[type].siblings, [slug]: { ...L.handoff[type].siblings[slug], gate: entry.migratedStatus } } };
   return L;
 }
-export function applyRecord(ledger, { state, slug, stage = 'prototype', reports, mobile, prototypeSha, at, m2 = {} }) {
+export function applyRecord(ledger, { state, slug, stage = 'prototype', reports, mobile, prototypeSha, at, m2 = {}, gateCode = null }) {
   const L = structuredClone(ledger || {}); L.pages ||= {}; L.handoff ||= {};
   const page = state.pages.find((p) => p.slug === slug);
   const entry = { ...(L.pages[slug] || {}) }; entry.residuals ||= []; entry.flags ||= [];
@@ -375,7 +401,7 @@ export function applyRecord(ledger, { state, slug, stage = 'prototype', reports,
     for (const g of Object.keys(MIGRATED_GATE_FILES)) gates[g] ||= { verdict: 'NOT-RUN', detail: `${MIGRATED_GATE_FILES[g][0]} missing` };
     const dep = m2.deployed ?? entry.migratedGates?.deployed;
     if (dep) gates.deployed = dep;
-    recordMigrated(entry, gates, at);
+    recordMigrated(entry, gates, at, gateCode);
     delete entry.migratedPreview;
   } else {
     entry.gates = gates; entry.status = gatesOk(gates, entry.residuals) ? 'gated' : 'failing'; entry.prototypeSha = prototypeSha; entry.prototypePath = page.prototypePath || null;
@@ -559,9 +585,11 @@ function run(argv) {
     m2.figmaRequired = existsSync(join(o.dir, 'reskin', 'curation-rules.json')) && existsSync(join(o.dir, 'scripts', 'reskin', 'figma-gate.mjs'));
   } else { const dep = ev('deployed'); if (dep) m2.deployed = dep; }
   const before = ledger.pages[slug]?.migratedStatus;
-  const next = applyRecord(ledger, { state, slug, stage, reports, mobile, prototypeSha, at, m2 });
+  const next = applyRecord(ledger, { state, slug, stage, reports, mobile, prototypeSha, at, m2, gateCode: stage === 'migrated' ? gateCodeStamp() : null });
   const e = next.pages[slug]; const g = stage === 'migrated' ? e.migratedGates : e.gates;
-  if (stage === 'migrated' && before === 'held' && e.migratedStatus !== 'gated') {
+  const regated = stage === 'migrated' && e.migratedRounds?.at(-1)?.kind === 'regate';
+  if (regated && before === 'held') console.log(`${slug}: the gate code changed since it was held (${ledger.pages[slug]?.migratedHeld?.reason}): re-gated, the hold released and the fix budget restarted`);
+  if (stage === 'migrated' && before === 'held' && e.migratedStatus !== 'gated' && !regated) {
     console.error(`reskin-ledger: ${slug} is held (${e.migratedHeld?.reason}); it stays unpublished and the owner's. Only a PASS on every sibling gate is recorded; nothing written.`);
     return 1;
   }

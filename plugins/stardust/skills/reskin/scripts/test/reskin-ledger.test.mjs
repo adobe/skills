@@ -5,11 +5,11 @@
 // errors, refusal on missing reports, record → eyeball → residual → show → step10 → record (kept). step10's verdicts. Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyPreview, applyRecord, applyStep10, lockLedger, updateLedger, chromeVerdict, fragmentVerdict, gateVerdicts, gatesOk, leftForOwner, MIGRATED_FIX_ROUNDS, mobileStatic, openResiduals, overall, ownerOnly, residualRetired, step10Verdict, WAIVED, waitingOnly, waitingReason } from '../reskin-ledger.mjs';
+import { applyPreview, applyRecord, applyStep10, lockLedger, updateLedger, chromeVerdict, fragmentVerdict, gateCodeStamp, GATE_SCRIPTS, gateVerdicts, gatesOk, leftForOwner, MIGRATED_FIX_ROUNDS, mobileStatic, openResiduals, overall, ownerOnly, residualRetired, step10Verdict, WAIVED, waitingOnly, waitingReason } from '../reskin-ledger.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'reskin-ledger.mjs');
 let failed = 0;
@@ -104,6 +104,47 @@ check(`migrated rounds: still failing after ${MIGRATED_FIX_ROUNDS} fix rounds ho
 check('migrated rounds: a fix round that leaves the failures unchanged holds the page', () => {
   const L = rec(rec({}, ['reskin-dom-equality'], 'a'), ['reskin-dom-equality'], 'b');
   assert.equal(L.pages.reg.migratedStatus, 'held'); assert.match(L.pages.reg.migratedHeld.reason, /unchanged/);
+});
+const recG = (L, fail, stamp, sig, gateCode) => applyRecord(L, { state, slug: 'reg', stage: 'migrated', reports: M(fail, stamp, sig), at: stamp, gateCode });
+check('migrated rounds: a verdict from changed gate code is a re-gate — the hold is released and the fix budget restarts; unchanged gate code stays held', () => {
+  // The AstraZeneca case: held because a fix round left reskin-parity unchanged (the band-split class no fix could
+  // clear); the parity gate is then fixed, and the same render measured again under the new gate code still fails.
+  let L = recG(recG({}, ['reskin-parity'], 'a', { 'reskin-parity': 'p' }, 'g1'), ['reskin-parity'], 'b', { 'reskin-parity': 'p' }, 'g1');
+  assert.equal(L.pages.reg.migratedStatus, 'held');
+  assert.equal(recG(L, ['reskin-parity'], 'c', { 'reskin-parity': 'p' }, 'g1').pages.reg.migratedStatus, 'held', 'unchanged gate code: held stays held');
+  L = recG(L, ['reskin-parity'], 'c', { 'reskin-parity': 'q' }, 'g2');
+  assert.equal(L.pages.reg.migratedStatus, 'failing'); assert.equal(L.pages.reg.migratedHeld, undefined);
+  assert.deepEqual(L.pages.reg.migratedRounds.at(-1).kind, 'regate');
+  // a fresh budget: the earlier fix rounds no longer count, the unchanged-sig rule compares within the new gate code only
+  for (let i = 1; i < MIGRATED_FIX_ROUNDS; i++) { L = recG(L, ['reskin-parity'], `d${i}`, { 'reskin-parity': `q${i}` }, 'g2'); assert.equal(L.pages.reg.migratedStatus, 'failing', `round ${i}`); }
+  L = recG(L, ['reskin-parity'], 'd5', { 'reskin-parity': 'q5' }, 'g2');
+  assert.equal(L.pages.reg.migratedStatus, 'held'); assert.match(L.pages.reg.migratedHeld.reason, /5 fix rounds/);
+  // the same reports measured again under new gate code are a new round, not a replacement
+  const n = L.pages.reg.migratedRounds.length;
+  assert.equal(recG(L, ['reskin-parity'], 'd5', { 'reskin-parity': 'q5' }, 'g3').pages.reg.migratedRounds.length, n + 1);
+});
+check('migrated rounds: rounds from before the gate code stamp count as other gate code (one re-gate on upgrade); no stamp given keeps today\'s rounds', () => {
+  let L = rec(rec({}, ['reskin-parity'], 'a'), ['reskin-parity'], 'b');
+  assert.equal(L.pages.reg.migratedStatus, 'held');
+  assert.equal(rec(L, ['reskin-parity'], 'c').pages.reg.migratedStatus, 'held', 'no gate code: as before');
+  L = recG(L, ['reskin-parity'], 'c', undefined, 'g1');
+  assert.equal(L.pages.reg.migratedStatus, 'failing');
+  assert.equal(L.pages.reg.migratedRounds.at(-1).gateCode, 'g1');
+});
+check('gateCodeStamp: a hash over the gate scripts and their helper dirs beside the ledger; a changed gate file changes it, another file does not', () => {
+  const root = mkdtempSync(join(tmpdir(), 'gcs-'));
+  const w = (rel, body) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), body); };
+  assert.equal(gateCodeStamp(root), null, 'no gate script: unknown');
+  w('parity-gate.mjs', 'a'); w('parity/layout.mjs', 'b'); w('stream-render.mjs', 'r'); w('parity/test/x.mjs', 't');
+  const s0 = gateCodeStamp(root);
+  assert.match(s0, /^[0-9a-f]{12}$/);
+  w('stream-render.mjs', 'r2'); w('parity/test/x.mjs', 't2');
+  assert.equal(gateCodeStamp(root), s0, 'the renderer and tests are not gate code');
+  w('parity/layout.mjs', 'b2');
+  assert.notEqual(gateCodeStamp(root), s0);
+  assert.ok(GATE_SCRIPTS.includes('parity') && GATE_SCRIPTS.includes('figma-gate.mjs'));
+  assert.match(gateCodeStamp(), /^[0-9a-f]{12}$/, 'this checkout');
+  rmSync(root, { recursive: true, force: true });
 });
 const pv = (L, verdict, at, { sig = verdict === 'PASS' ? '' : 'overflow@360:FAIL:240px', content = at } = {}) => applyPreview(L, { state, slug: 'reg', verdict, sig, detail: verdict === 'PASS' ? null : 'overflow 240px > 4px @360', codeStamp: 'code1', contentSha: content, url: 'https://p/reg', at });
 check('preview evidence: a PASS keeps the page gated; a FAIL is a fix round; the same upload again counts no round', () => {
@@ -278,6 +319,13 @@ check('CLI --stage migrated: page-sanity.md required; an unchanged fix round hol
   rep('page-sanity', 'FAIL', 't3');
   const r3 = run(['record', 'reg', '--stage', 'migrated'], root); assert.equal(r3.status, 1); assert.match(r3.stderr, /held/);
   const L = JSON.parse(readFileSync(join(root, 'stardust/reskin/ledger.json'), 'utf8')); assert.equal(L.pages.reg.migratedRounds.length, 2, 'the refused record wrote nothing');
+  assert.deepEqual(L.pages.reg.migratedRounds.map((r) => r.gateCode), [gateCodeStamp(), gateCodeStamp()], 'each round keeps the gate code that measured it');
+  // the gate code changes (an upgrade of the gates): the held page's next record is a re-gate, written, not refused
+  L.pages.reg.migratedRounds = L.pages.reg.migratedRounds.map((r) => ({ ...r, gateCode: 'older-gates' }));
+  writeFileSync(join(root, 'stardust/reskin/ledger.json'), JSON.stringify(L));
+  const r4 = run(['record', 'reg', '--stage', 'migrated'], root); assert.equal(r4.status, 0, r4.stderr);
+  assert.match(r4.stdout, /gate code changed since it was held .* hold released and the fix budget restarted/);
+  assert.equal(status(), 'failing');
   rep('page-sanity', 'PASS', 't4'); assert.equal(run(['record', 'reg', '--stage', 'migrated'], root).status, 0); assert.equal(status(), 'gated');
 });
 
@@ -313,6 +361,17 @@ check('chromeVerdict: no fragment / parity header crop n/a is NOT-RUN, FAIL is F
   assert.equal(chromeVerdict({ parity: 'PASS', chrome: { navDepth: 'n/a: the source header has no nav groups' } }).verdict, 'PASS');
   assert.equal(chromeVerdict({ parity: 'PASS', chrome: { navDepth: 'FAIL source 3 nav groups, delivered 0' } }).verdict, 'FAIL');
   assert.equal(chromeVerdict({ parity: 'PASS (n/a: header crop)', chrome: { navDepth: 'PASS' } }).verdict, 'NOT-RUN');
+});
+check('chromeVerdict: with both crops recorded (headerCrop, footerCrop) the header is judged on them, not on parity\'s page rows', () => {
+  // r-d on the AstraZeneca preview: parity FAIL 1/11 on pixel@360 (page content), header and footer crops PASS.
+  const chrome = { navDepth: 'n/a: the source header has no nav groups', headerCrop: 'PASS 2/2: @1440 1.12%, @360 0.00%', footerCrop: 'PASS 2/2: @1440 0.40%, @360 0.10%' };
+  assert.equal(chromeVerdict({ parity: 'FAIL 1/11', chrome }).verdict, 'PASS');
+  assert.doesNotMatch(chromeVerdict({ parity: 'FAIL 1/11', chrome }).detail, /deployed\.parity/);
+  assert.equal(chromeVerdict({ parity: 'PASS', chrome: { ...chrome, headerCrop: 'FAIL 1/2: @360 2.40%' } }).verdict, 'FAIL');
+  assert.equal(chromeVerdict({ parity: 'PASS', chrome: { ...chrome, footerCrop: 'not run: @360 n/a: the reskin page has no footer' } }).verdict, 'NOT-RUN');
+  assert.equal(chromeVerdict({ parity: 'PASS', chrome: { ...chrome, navDepth: 'FAIL source 3 nav groups, delivered 0' } }).verdict, 'FAIL');
+  // one crop alone is not the header and footer evidence: parity still judges
+  assert.equal(chromeVerdict({ parity: 'FAIL 1/11', chrome: { navDepth: 'PASS', headerCrop: 'PASS 2/2: @1440 1.12%, @360 0.00%' } }).verdict, 'FAIL');
 });
 check('CLI: owner-only residuals, step10 header refusal for an agent, flag, delivery', () => {
   const root = mkdtempSync(join(tmpdir(), 'rl-'));

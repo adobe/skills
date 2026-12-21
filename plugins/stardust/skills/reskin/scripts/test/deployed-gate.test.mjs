@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { UsageError } from '../figma/errors.mjs';
-import { main } from '../deployed-gate.mjs';
+import { cropLedger, main } from '../deployed-gate.mjs';
 import { runChild } from '../deployed/child.mjs';
 import { runContent } from '../deployed/content.mjs';
 import { runTokens } from '../deployed/eds-spec.mjs';
@@ -975,6 +975,18 @@ await check('all: a step that passed with n/a rows is "PASS (n/a: <checks>)" in 
   assert.deepEqual([f.content, f.tokens, f.parity, f.sanity, f.inherited], ['PASS', 'PASS', 'PASS (n/a: header crop, footer crop)', { verdict: 'PASS', hard: true }, 'PASS']);
   assert.deepEqual([s.steps.parity.verdict, s.steps.inherited.verdict], ['PASS', 'PASS']);
   assert.ok(s.steps.parity.detail.some((l) => l.includes(crop)), s.steps.parity.detail.join('\n'));
+  assert.deepEqual([f.chrome.headerCrop, f.chrome.footerCrop], [`not run: @1440 ${crop}, @360 ${crop}`, `not run: @1440 ${crop}`], 'a crop left n/a is not measured');
+});
+
+await check('all: parity\'s header and footer crop rows are recorded in chrome on their own, so a page pixel FAIL is not a header FAIL (step10 judges these)', async () => {
+  const root = allRoot('all-crops');
+  const r = await runAll(root, {
+    over: { parity: () => ({ verdict: 'FAIL', exit: 1, rows: [rowOf('pixel', 1440, 'PASS'), rowOf('pixel', 360, 'FAIL', '12%', '≤ 10%'), rowOf('header crop', 1440, 'PASS', '1.12%', '≤ 2%'), rowOf('header crop', 360, 'PASS', '0.00%', '≤ 2%'), rowOf('footer crop', 1440, 'PASS', '0.40%', '≤ 2%'), rowOf('footer crop', 360, 'PASS', '0.10%', '≤ 2%')] }) },
+  });
+  assert.equal(r.code, 1, r.lines.join('\n'));
+  const { chrome, parity } = summaryAt(root).ledgerFragment;
+  assert.match(parity, /^FAIL/);
+  assert.deepEqual(chrome, { navDepth: 'n/a: no content model _provenance.url: the source page is unknown', headerCrop: 'PASS 2/2: @1440 1.12%, @360 0.00%', footerCrop: 'PASS 2/2: @1440 0.40%, @360 0.10%' });
 });
 
 await check('all: inherited with a missing QA input is "FAIL k/n", exit 1, never "PASS (n/a: qa-gate)": the fragment, the step record and the verdict line say so', async () => {
@@ -1179,7 +1191,7 @@ if (playwrightOk) {
       assert.equal(qa?.status, 'PASS', JSON.stringify(qa));
       assert.match(readFileSync(join(out, 'inherited', 'qa-gate.txt'), 'utf8'), /^QA GATE: PASS — /m, 'qa-gate\'s measurement receipt is kept');
       assert.deepEqual(s.ledgerFragment, {
-        regime: 'preview', url: `${server.origin}/ns/home`, originOverride: { env: 'DEPLOY_VERIFY_ORIGIN', origin: server.origin }, content: 'PASS', tokens: 'PASS', parity: passWith('parity.json'), chrome: { navDepth: 'n/a: the source header has no nav groups' }, sanity: { verdict: passWith('sanity.json'), hard: true }, inherited: passWith('inherited.json'), figma: 'not run: no figma checks', codeStamp: codeStamp(root), invocation: s.invocation,
+        regime: 'preview', url: `${server.origin}/ns/home`, originOverride: { env: 'DEPLOY_VERIFY_ORIGIN', origin: server.origin }, content: 'PASS', tokens: 'PASS', parity: passWith('parity.json'), chrome: { navDepth: 'n/a: the source header has no nav groups', ...Object.fromEntries([['headerCrop', 'header crop'], ['footerCrop', 'footer crop']].map(([k, c]) => [k, cropLedger(read(out, 'parity.json').rows, c)]).filter(([, v]) => v)) }, sanity: { verdict: passWith('sanity.json'), hard: true }, inherited: passWith('inherited.json'), figma: 'not run: no figma checks', codeStamp: codeStamp(root), invocation: s.invocation,
       });
       assert.equal(s.invocation, `deployed-gate.mjs all --page home --reskin ${reskin}`);
       for (const f of ['content.json', 'tokens.json', 'parity.json', 'sanity.json', 'inherited.json', 'summary.json']) assert.ok(existsSync(join(out, f)), f);
