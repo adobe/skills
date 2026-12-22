@@ -404,7 +404,7 @@ async function main() {
     }
     const rec = ledger[p.webPath];
     if (!args.force && rec && rec.status === 'live' && !rec.sendPending) {
-      const v = await deliveredOk({ ...args, webPath: p.webPath });
+      const v = await deliveredOk({ ...args, webPath: p.webPath, tld: args.publish ? 'aem.live' : 'aem.page' });
       if (v.rateLimited) haltOn429(p.webPath);
       if (v.ok) { skipped += 1; continue; }
     }

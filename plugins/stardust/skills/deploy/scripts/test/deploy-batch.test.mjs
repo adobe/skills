@@ -133,8 +133,8 @@ const site = (dir, names) => {
     writeFileSync(f, FRAG[`/${n}`]);
   }
 };
-const run = (args, { token = TOKEN, tokenEnv = 'DA_TOKEN', imsTokenFile } = {}) => new Promise((resolve) => {
-  const env = { ...process.env, DA_SOURCE_BASE: `${BASE}/source`, AEM_ADMIN_BASE: BASE, DEPLOY_VERIFY_ORIGIN: BASE, DEPLOY_EDS_BACKOFF_MS: '1' };
+const run = (args, { token = TOKEN, tokenEnv = 'DA_TOKEN', imsTokenFile, env: extra = {} } = {}) => new Promise((resolve) => {
+  const env = { ...process.env, DA_SOURCE_BASE: `${BASE}/source`, AEM_ADMIN_BASE: BASE, DEPLOY_VERIFY_ORIGIN: BASE, DEPLOY_EDS_BACKOFF_MS: '1', ...extra };
   delete env.DA_TOKEN; delete env.ADOBE_IMS_TOKEN_FILE; if (token) env[tokenEnv] = token;
   if (imsTokenFile) env.ADOBE_IMS_TOKEN_FILE = imsTokenFile;
   const p = spawn(process.execPath, [SCRIPT, '--org', ORG, '--repo', REPO, '--branch', BRANCH, '--backoff-ms', '1', ...args], { cwd: proj, env });
@@ -826,6 +826,30 @@ await check('a STARDUST_EDS_RPS that is not a number above 0 is a usage error (e
   assert.equal(r.code, 2, r.out + r.err);
   assert.match(r.err, /STARDUST_EDS_RPS/);
   assert.equal(since(from).length, 0);
+});
+
+// ---- (g) #1055 --------------------------------------------------------------------------------------------
+await check('--no-publish checks a page already live on aem.page, never on aem.live (#1055 item 3)', async () => {
+  site('site-1055c', ['n1']);
+  assert.equal((await run(['--content', 'site-1055c'])).code, 0);
+  // the two delivery hosts apart: a preloaded fetch answers for both and logs the host; no request leaves the machine
+  const hostsLog = join(proj, 'hosts.log');
+  const preload = join(proj, 'two-hosts.mjs');
+  writeFileSync(hostsLog, '');
+  writeFileSync(preload, `import { appendFileSync } from 'node:fs';
+const real = globalThis.fetch;
+globalThis.fetch = (url, init) => {
+  const { hostname } = new URL(url);
+  if (hostname === '127.0.0.1') return real(url, init);
+  appendFileSync(${JSON.stringify(hostsLog)}, hostname + '\\n');
+  return Promise.resolve(hostname.endsWith('.aem.live') ? new Response('', { status: 429 }) : new Response('<div>delivered</div>'));
+};
+`);
+  const from = requests.length;
+  const r = await run(['--content', 'site-1055c', '--no-publish'], { env: { DEPLOY_VERIFY_ORIGIN: '', NODE_OPTIONS: `--import=${preload}` } });
+  assert.deepEqual([...new Set(readFileSync(hostsLog, 'utf8').trim().split('\n'))], [`${BRANCH}--${REPO}--${ORG}.aem.page`], `exit ${r.code}\n${r.err}`);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(since(from), [], 'no admin call');
 });
 
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {
