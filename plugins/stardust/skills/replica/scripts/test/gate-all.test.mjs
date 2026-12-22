@@ -39,7 +39,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inputsPage, snapshotStale } from '../gate-all.mjs';
+import { snapshotStale } from '../gate-all.mjs';
 import * as SNAPSHOT_LIB from '../../../diff/scripts/live-snapshot.mjs';
 import { HINT, SOURCE_CHANGED, sourceChangedIn, deadlineHint, PASS_FORMAT, localInputs, passKey, recordedPass, repeatGroups, unitsNote, unitsState, rosterOffsets, ROSTER_OFFSETS, BROWSER_BYTES, DISK_RESERVE, PAGE_BYTES_DEFAULT, budgetPeak, captureBytes, pickSample, preflight, prunedMeasurement, sampleSignals } from '../gate-all.mjs';
 import { BATCH, CHILD_FLAGS, DELIVERED, HOLD_DEFAULT, HOLD_DEFAULT_WHY, refHold, UNSTABLE, referenceOf, wideFlagged, wideLine, wideWidth, captureRecordOf, clipArgs, contentArgs, limiter, browserBudget, maxBrowsersOf, budgetLine, dropPassedCaptures, droppedPass, fontChecksSkipped, fontFails, fontsNotLoaded, unselected, referenceIgnoreNote, REFERENCE_IGNORES, givenFlags, inheritedOpts, formatSummary, isErrorRow, LEGACY_WAIVES, overrideScope, parseArgs, passThrough, hostOrigin, migratedPathOf, recordedProbes, recordRounds, selectPages, shotFonts, staleCapture, staleReason, holdMismatch, envHold, hintOf, stitchArgs, unitArgs, verdict } from '../gate-all.mjs';
@@ -762,188 +762,6 @@ check('selectPages — a delivered row with no deployed URL takes --eds-host + p
   const built = selectPages({ state: {}, coverage: { pages: [covRow('search', 'verified', { source: { migratedHtml: 'dynamics:search', metaJson: null } })] } });
   assert.deepEqual([built.pages, built.skipped.map((x) => [x.slug, x.noSourcePage, /built outside the migrated tree \(dynamics:search\) — no source page/.test(x.why)])], [[], [['search', true, true]]], 'a page added with update-coverage --new has no source page: named, not gated');
 });
-check('a manual row at the same path keeps the state page in the gate', () => {
-  const url = 'https://src.example/About.html';
-  const liveUrl = 'https://build.example/about';
-  const state = { pages: [stRow('about', { url, status: 'deployed', liveUrl })] };
-  const source = { migratedHtml: 'dynamics:about' };
-  const manual = covRow('about', 'verified', { source });
-  const coverage = [manual];
-  const result = selectPages({ state, coverage });
-  assert.deepEqual(result.pages.map((p) => [p.slug, p.url, p.liveUrl]), [['about', url, liveUrl]]);
-  assert.deepEqual(result.skipped, []);
-  assert.equal(inputsPage('about', { state, coverage }).url, url);
-
-  const moved = covRow('other', 'verified', { source: { migratedHtml: null, sourceUrl: url } });
-  for (const rows of [[manual, moved], [moved, manual]]) {
-    const gate = selectPages({ state, coverage: rows });
-    assert.deepEqual(gate.pages.map((p) => p.slug), ['other']);
-    assert.deepEqual(gate.skipped.map((p) => p.slug), ['about']);
-  }
-});
-check('a named manual page needs a matching state path before deployment', () => {
-  const source = { migratedHtml: 'dynamics:about' };
-  const coverage = [covRow('about', 'pending', { source })];
-  const page = stRow('about', { url: 'https://src.example/About.html' });
-  const opts = { state: { pages: [page] }, coverage, only: ['about'], edsHost: 'build.example' };
-  const { pages } = selectPages(opts);
-  assert.deepEqual(pages.map((p) => [p.url, p.liveUrl]), [
-    [page.url, 'https://build.example/about'],
-  ]);
-  page.url = 'https://src.example/Other.html';
-  assert.deepEqual(selectPages(opts).pages, []);
-  assert.equal(inputsPage('about', opts).url, undefined);
-});
-check('a deployed state page uses the coverage slug for its own source, not a manual slug', () => {
-  const url = 'https://source.example/More';
-  const liveUrl = 'https://build.example/more';
-  const state = { pages: [stRow('keep', { url, liveUrl, status: 'deployed' })] };
-  const manual = covRow('keep', 'verified', {
-    path: '/help', source: { migratedHtml: 'manual:keep' },
-  });
-  const more = covRow('more', 'verified', { source: { migratedHtml: null, sourceUrl: url } });
-  const coverage = [manual, more];
-  const result = selectPages({ state, coverage });
-  assert.deepEqual(result.pages.map((p) => [p.slug, p.url, p.liveUrl]), [['more', url, liveUrl]]);
-  assert.deepEqual(result.skipped.map((p) => [p.slug, p.noSourcePage]), [['keep', true]]);
-  assert.equal(state.pages[0].slug, 'keep');
-  assert.deepEqual(selectPages({ state, coverage, only: ['keep'] }).pages, []);
-  assert.deepEqual(selectPages({ state, coverage: [manual] }).pages, []);
-  const onlyRoster = selectPages({ state, coverage: [more] });
-  assert.deepEqual(onlyRoster.pages.map((p) => p.slug), ['more']);
-  assert.equal(inputsPage('keep', { state, coverage }).url, undefined);
-  manual.delivery.status = 'pending';
-  const named = selectPages({ state, coverage, only: ['keep'], edsHost: 'build.example' });
-  assert.deepEqual(named.pages, []);
-  assert.equal(named.skipped[0]?.noSourcePage, true);
-});
-function reassignedRoster() {
-  const state = { pages: [
-    stRow('keep', { url: 'https://source.example/first' }),
-    stRow('first', { url: 'https://source.example/second' }),
-  ] };
-  const coverage = [
-    covRow('keep', 'verified', { source: { migratedHtml: 'manual:keep' } }),
-    ...['first', 'second'].map((slug) => covRow(slug, 'verified', {
-      source: { migratedHtml: null, sourceUrl: 'https://source.example/' + slug },
-    })),
-  ];
-  return { state, coverage };
-}
-check('a reassigned slug does not take another roster source with that slug', () => {
-  const { state, coverage } = reassignedRoster();
-  for (const rows of [coverage, [...coverage].reverse()]) {
-    const { pages } = selectPages({ state, coverage: rows });
-    assert.deepEqual(pages.map((p) => [p.slug, p.url]).sort(), [
-      ['first', 'https://source.example/first'], ['second', 'https://source.example/second'],
-    ]);
-  }
-});
-check('the gate reads crawl evidence by the original slug and reports coverage slugs', () => {
-  const { out, gateAll, put, rows, done } = sandbox(['first', 'second']);
-  try {
-    const { state, coverage } = reassignedRoster();
-    const [first, second] = state.pages;
-    second.currentStatePath = 'second-capture.json';
-    put('stardust/state.json', JSON.stringify(state));
-    put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: coverage }));
-    const record = (url, wordCount) => JSON.stringify({ url, stats: { wordCount } });
-    put('stardust/current/pages/keep.json', record(first.url, 900));
-    put('stardust/current/pages/first.json', record(`${second.url}?old`, 100));
-    put(second.currentStatePath, record(second.url, 500));
-    const schema = { sections: [{ repeats: [{ count: 7 }] }] };
-    put('stardust/eds-schema/first.json', JSON.stringify(schema));
-    put('stardust/current/assets/screenshots/keep.png', 'first capture');
-    put('stardust/current/assets/screenshots/first.png', 'second capture');
-
-    const blocked = ['--blocked', 'source.example'];
-    // Fail the pixel check so the gate keeps both screenshots.
-    const r = gateAll([...blocked, '--threshold', '0', '--only', 'first,second', '--sample', '2']);
-    assert.equal(r.status, 2, r.stderr);
-    const [file] = readdirSync(join(out, 'runs'));
-    const run = JSON.parse(readFileSync(join(out, 'runs', file), 'utf8'));
-    assert.equal(run.totals.error, 0, r.stderr);
-    assert.deepEqual(run.rows.map((p) => p.slug), ['first', 'second']);
-    assert.equal(readFileSync(join(out, 'first/origin.png'), 'utf8'), 'first capture');
-    assert.equal(readFileSync(join(out, 'second/origin.png'), 'utf8'), 'second capture');
-    const picks = run._provenance.sample.picked;
-    assert.deepEqual(picks.map((p) => [p.slug, p.words, p.repeats]).sort(), [
-      ['first', 900, 7], ['second', 500, 0],
-    ]);
-
-    put('stardust/current/pages/keep.json', record(second.url, 100));
-    assert.equal(gateAll(blocked).status, 2);
-    assert.match(rows().first.error, /reference-refused:.*keep\.json/);
-    assert.equal(rows().second.pass, true);
-  } finally { done(); }
-});
-check('an exact source match owns the fallback slug regardless of state order', () => {
-  const url = 'https://source.example/first';
-  const liveUrl = 'https://build.example/first';
-  const moved = stRow('keep', { url, liveUrl, status: 'deployed' });
-  const other = stRow('first', {
-    url: 'https://source.example/other', liveUrl: 'https://build.example/other', status: 'deployed',
-  });
-  const coverage = [
-    covRow('keep', 'verified', { source: { migratedHtml: 'manual:keep' } }),
-    covRow('first', 'verified', { source: { migratedHtml: null, sourceUrl: url } }),
-  ];
-  for (const pages of [[moved, other], [other, moved]]) {
-    const result = selectPages({ state: { pages }, coverage });
-    assert.deepEqual(result.pages.map((p) => [p.slug, p.url]), [['first', url]]);
-  }
-});
-check('an unchanged roster slug still uses the deployed state page after a source redirect', () => {
-  const url = 'https://source.example/updated';
-  const liveUrl = 'https://build.example/site';
-  const state = { pages: [stRow('site', { status: 'deployed', url, liveUrl })] };
-  const source = { migratedHtml: null, sourceUrl: 'https://source.example/original' };
-  const coverage = [covRow('site', 'content-pending', { source })];
-  const result = selectPages({ state, coverage });
-  assert.deepEqual(result.pages.map((p) => [p.slug, p.url, p.liveUrl]), [['site', url, liveUrl]]);
-});
-check('a saved build URL keeps its host, query and fragment, not the old path case', () => {
-  const deployedUrl = 'https://preview.example:8443/News/?lang=En%2BUS#Top';
-  const source = { sourceUrl: 'https://source.example/News/index.html' };
-  const row = covRow('news', 'verified', { path: '/News', source }, { deployedUrl });
-  const original = structuredClone(row);
-  const [page] = selectPages({ coverage: [row] }).pages;
-  assert.equal(page.liveUrl, 'https://preview.example:8443/news/?lang=En%2BUS#Top');
-  assert.equal(page.deployedPath, '/news');
-  assert.equal(page.url, source.sourceUrl);
-  assert.deepEqual(row, original);
-});
-check('a matching state URL still wins over the ledger and custom paths stay intact', () => {
-  const coverage = [covRow('post', 'deployed', { path: '/News/Post' })];
-  const state = { pages: [stRow('post', {
-    status: 'deployed', liveUrl: 'https://state.example/News/Post?A=B',
-  })] };
-  const [page] = selectPages({ state, coverage }).pages;
-  assert.equal(page.liveUrl, 'https://state.example/news/post?A=B');
-  assert.equal(state.pages[0].liveUrl, 'https://state.example/News/Post?A=B');
-  for (const other of ['https://preview.example/Custom/Route?Lang=En#Top', 'not a URL']) {
-    coverage[0].delivery.deployedUrl = other;
-    assert.equal(selectPages({ coverage }).pages[0].liveUrl, other);
-  }
-});
-check('gate URLs include the folder slash while the coverage key stays bare', () => {
-  const migratedHtml = 'stardust/migrated/News/index.html';
-  const state = { pages: [stRow('news')] };
-  const opts = { state, edsHost: 'build.example', only: ['news'] };
-  for (const status of ['pending', 'verified']) {
-    const fields = { path: '/News', source: { migratedHtml } };
-    const coverage = [covRow('news', status, fields, { deployedUrl: null })];
-    const [page] = selectPages({ ...opts, coverage }).pages;
-    assert.equal(page.deployedPath, '/news');
-    assert.equal(page.liveUrl, 'https://build.example/news/');
-  }
-  const deployedUrl = 'https://preview.example/News?View=Small#Title';
-  const coverage = [covRow('news', 'verified', { path: '/news' }, { deployedUrl })];
-  const migrated = { pages: [stRow('news', { migratedPath: migratedHtml })] };
-  const [page] = selectPages({ state: migrated, coverage }).pages;
-  assert.equal(page.liveUrl, 'https://preview.example/news/?View=Small#Title');
-  assert.equal(coverage[0].delivery.deployedUrl, deployedUrl);
-});
 check('selectPages uses lowercase coverage paths before and after deployment', () => {
   const path = '/News/Story';
   const url = 'https://source.example/News/Story.html';
@@ -1353,13 +1171,7 @@ check('selectPages — a page named with --only and given --eds-host is selected
   const state = { pages: [{ slug: 'a', url: 'https://origin.example/a/', status: 'migrated', migratedPath: 'stardust/migrated/a/index.html' }, { slug: 'home', url: 'https://origin.example/', status: 'migrated', migratedPath: 'stardust/migrated/index.html' }, { slug: 'b', url: 'https://origin.example/b.html', status: 'migrated', migratedPath: 'stardust/migrated/b.html' }, { slug: 'nopath', url: 'https://origin.example/n', status: 'migrated' }] };
   const coverage = { pages: [{ slug: 'b', path: '/bee', delivery: { status: 'pending' } }] };
   const sel = (only, edsHost) => selectPages({ state, coverage, edsHost, only });
-  const named = sel(['a', 'home', 'b'], 'main--x--y.aem.page').pages;
-  assert.deepEqual(named.map((p) => [p.slug, p.liveUrl]), [
-    ['a', 'https://main--x--y.aem.page/a/'],
-    ['home', 'https://main--x--y.aem.page/'],
-    ['b', 'https://main--x--y.aem.page/bee'],
-  ]);
-  assert.equal(named[0].deployedPath, '/a');
+  assert.deepEqual(sel(['a', 'home', 'b'], 'main--x--y.aem.page').pages.map((p) => [p.slug, p.liveUrl]), [['a', 'https://main--x--y.aem.page/a'], ['home', 'https://main--x--y.aem.page/'], ['b', 'https://main--x--y.aem.page/bee']]);
   assert.deepEqual(sel(['a'], 'https://h.example/').from, { state: 0, coverage: 0, named: 1 });
   assert.deepEqual(sel(['a'], null).pages, [], 'no build host: nothing to join the path to');
   assert.deepEqual(sel(null, 'https://h.example').pages, [], 'without --only nothing is assumed delivered');

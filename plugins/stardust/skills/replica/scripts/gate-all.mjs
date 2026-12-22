@@ -196,8 +196,7 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
 const {
-  SIZING_FILE, SizingError, contentCandidates, coveragePath, isFolderIndexFile, listingKey,
-  readSizing, rosterPath, servedPath, siblingPath,
+  SIZING_FILE, SizingError, contentCandidates, coveragePath, readSizing, siblingPath,
 } = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
@@ -561,60 +560,6 @@ export function fontChecksSkipped(originMeta, edsMeta) {
 export const DELIVERED = ['deployed', 'verified'];
 const isDelivered = (d) => !!d && (DELIVERED.includes(d.status) || (d.status === 'failed' && /^gate: /.test(d.error || '')));
 const originOf = (u) => { try { return new URL(u).origin; } catch { return null; } };
-const rowPath = (row) => (typeof row?.path === 'string' && row.path.startsWith('/')
-  ? coveragePath(row.path) : null);
-
-// Inventory can give a roster page a new slug when a manual page owns the old one.
-const isManual = (row) => /^[a-z][a-z0-9-]*:[^/]+$/.test(row?.source?.migratedHtml ?? '');
-
-function matchesManualPath(row, page) {
-  const path = rowPath(row);
-  if (!path || !page?.url) return false;
-  const route = page.deployedPath || page.liveUrl || migratedPathOf(page.migratedPath) || page.url;
-  return listingKey(coveragePath(rosterPath(route))) === listingKey(path);
-}
-
-function publishedRoster(pages, coverage) {
-  const bySlug = new Map(pages.map((p) => [p.slug, p]));
-  const byUrl = new Map(pages.map((p) => [p.url, p]));
-  for (const row of coverage) {
-    const { source, slug } = row;
-    if (isManual(row) && !matchesManualPath(row, bySlug.get(slug))) bySlug.delete(slug);
-    if (source?.migratedHtml !== null || !source.sourceUrl) continue;
-    const page = byUrl.get(source.sourceUrl);
-    if (!page || page.slug === slug) continue;
-    // Another reassigned page can already own this slug.
-    if (bySlug.get(page.slug) === page) bySlug.delete(page.slug);
-    bySlug.set(slug, { ...page, slug, crawlSlug: page.slug });
-  }
-  return bySlug;
-}
-
-const crawlPage = (p) => ({ slug: p.crawlSlug || p.slug, currentStatePath: p.currentStatePath });
-
-function missingSource(row) {
-  const noSourcePage = isManual(row);
-  const why = noSourcePage
-    ? `built outside the migrated tree (${row.source.migratedHtml}) — no source page`
-    : 'no source URL in state.json or source.sourceUrl in the rollout ledger';
-  return { slug: row.slug, noSourcePage, why };
-}
-
-// A different route is an override. Correct only a URL for the same coverage key.
-function gateUrl(row, state, { path, recorded, base }) {
-  if (!path) return recorded;
-  const file = row?.source?.migratedHtml || state.migratedPath;
-  const folderIndex = isFolderIndexFile(file) || path.endsWith('/');
-  if (!recorded) return base && `${base}${servedPath(path, { folderIndex })}`;
-  let url;
-  try { url = new URL(recorded); }
-  catch { return recorded; }
-  const pathname = coveragePath(url.pathname);
-  if (listingKey(pathname) !== listingKey(path)) return recorded;
-  url.pathname = servedPath(pathname, { folderIndex });
-  return url.href;
-}
-
 /**
  * selectPages({ state, coverage, stage, protoBase, edsHost, only }) → { pages, skipped, from: { state, coverage } }.
  * Prototype stage: the state rows with a prototypePath (liveUrl = the served prototype). Published stage: the state
@@ -636,19 +581,10 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     const pages = statePages.filter((p) => p.url && protoOf(p)).map((p) => ({ ...p, prototypePath: protoOf(p), liveUrl: `${protoBase || 'http://localhost:8791'}/${basename(protoOf(p))}` })).filter(keep);
     return { pages, skipped: [], from: { state: pages.length, coverage: 0 } };
   }
-  const input = Array.isArray(coverage) ? coverage : coverage?.pages;
-  const rows = Array.isArray(input) ? input.filter((r) => r?.slug) : [];
-  const allCov = new Map(rows.map((r) => [r.slug, r]));
-  const bySlug = publishedRoster(statePages, rows);
-  const fromState = [...bySlug.values()]
-    .filter((p) => p.status === 'deployed' && p.liveUrl && p.url)
-    .map((p) => {
-      const row = allCov.get(p.slug);
-      const liveUrl = gateUrl(row, p, { path: rowPath(row), recorded: p.liveUrl });
-      return { ...p, liveUrl };
-    });
+  const fromState = statePages.filter((p) => p.status === 'deployed' && p.liveUrl && p.url);
   const named = new Set(fromState.map((p) => p.slug));
-  const covRows = rows.filter((r) => isDelivered(r.delivery));
+  const bySlug = new Map(statePages.map((p) => [p.slug, p]));
+  const covRows = (Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug && isDelivered(r.delivery));
   const tally = new Map();
   for (const r of covRows) { const o = originOf(r.delivery.deployedUrl); if (o) tally.set(o, (tally.get(o) || 0) + 1); }
   const base = (hostOrigin(edsHost) || [...tally.entries()].sort((a, b) => b[1] - a[1]).map(([o]) => o)[0] || '').replace(/\/$/, '') || null;
@@ -658,9 +594,10 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     named.add(r.slug);
     const st = bySlug.get(r.slug) || {};
     const url = st.url || (r.source && r.source.sourceUrl) || null;
-    const path = rowPath(r);
-    const liveUrl = gateUrl(r, st, { path, recorded: r.delivery.deployedUrl, base });
-    if (!url) skipped.push(missingSource(r));
+    const path = typeof r.path === 'string' && r.path.startsWith('/') ? coveragePath(r.path) : null;
+    const liveUrl = r.delivery.deployedUrl || (base && path ? `${base}${path}` : null);
+    const built = r.source && typeof r.source.migratedHtml === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(r.source.migratedHtml); // update-coverage --new's origin marker
+    if (!url) skipped.push({ slug: r.slug, noSourcePage: !!built, why: built ? `built outside the migrated tree (${r.source.migratedHtml}) — no source page to compare it with` : 'delivered in the rollout ledger, but no source URL (no state.json row with a url, no source.sourceUrl)' });
     else if (!liveUrl) skipped.push({ slug: r.slug, why: 'delivered in the rollout ledger, but no build URL (no delivery.deployedUrl, and no --eds-host or sibling deployed origin to join its path to)' });
     else fromCoverage.push({ ...st, slug: r.slug, url, liveUrl, deployedPath: st.deployedPath || path || undefined, template: st.template ?? r.templateId });
   }
@@ -669,19 +606,15 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
   // selected nothing). Path = the ledger row's (any status), else the migrated file's.
   const fromNamed = [];
   if (only && edsHost) {
+    const allCov = new Map((Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug).map((r) => [r.slug, r]));
     for (const slug of only) {
       if (named.has(slug) || skipped.some((x) => x.slug === slug)) continue;
+      const st = bySlug.get(slug); if (!st || !st.url) continue;
       const cov = allCov.get(slug);
-      const st = bySlug.get(slug);
-      if (!st?.url) {
-        if (isManual(cov)) skipped.push(missingSource(cov));
-        continue;
-      }
-      const path = rowPath(cov) || migratedPathOf(st.migratedPath);
+      const path = (cov && typeof cov.path === 'string' && cov.path.startsWith('/') ? coveragePath(cov.path) : null) || migratedPathOf(st.migratedPath);
       if (!path) { skipped.push({ slug, why: 'named with --only, but no path: no rollout ledger row and no migratedPath in state.json' }); continue; }
       named.add(slug);
-      const liveUrl = gateUrl(cov, st, { path, base });
-      fromNamed.push({ ...st, slug, liveUrl, deployedPath: path });
+      fromNamed.push({ ...st, slug, liveUrl: `${hostOrigin(edsHost)}${path}`, deployedPath: path });
     }
   }
   return { pages: [...fromState, ...fromCoverage, ...fromNamed].filter(keep), skipped: skipped.filter(keep), from: { state: fromState.filter(keep).length, coverage: fromCoverage.filter(keep).length, ...(fromNamed.length ? { named: fromNamed.length } : {}) } };
@@ -1042,7 +975,7 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     }
     const row = rows.get(p.slug) || {};
     let path;
-    try { path = p.deployedPath || rowPath(row) || new URL(p.liveUrl).pathname; }
+    try { path = p.deployedPath || (row.path && coveragePath(row.path)) || new URL(p.liveUrl).pathname; }
     catch { path = null; }
     const sources = [row.source?.migratedHtml, p.migratedPath]
       .filter((f) => typeof f === 'string' && /[/\\]/.test(f));
@@ -1107,15 +1040,12 @@ export function passInputs(d, inputs) {
  * the page selectPages hands a gate run that names it (--only <slug> with a build host), so its path resolves as the
  * run resolved it: a deployed state row as it is, a delivered ledger row's path, else any ledger row's path or the
  * migrated file's (a unit's first gate, before update-coverage). The host is a placeholder: localInputs reads paths.
- * For a manual page, use only its slug. Other unselected pages fall back to state.
+ * A page no run would select: its state row.
  */
 const UNIT_HOST = 'https://unit-check.invalid';
 export function inputsPage(slug, { state = null, coverage = null } = {}) {
-  const { pages, skipped } = selectPages({ state, coverage, only: [slug], edsHost: UNIT_HOST });
-  if (pages.length) return pages[0];
-  if (skipped[0]?.noSourcePage) return { slug };
-  const rows = Array.isArray(state?.pages) ? state.pages : [];
-  return rows.find((p) => p?.slug === slug) || { slug };
+  const [page] = selectPages({ state, coverage, stage: 'published', only: [slug], edsHost: UNIT_HOST }).pages;
+  return page || { ...((state && Array.isArray(state.pages) ? state.pages : []).find((x) => x && x.slug === slug) || {}), slug };
 }
 // The recorded PIXEL pass --compare-only takes instead of the PNGs it no longer has: null when nothing was dropped, a
 // record is gone, or the masks or eds URL differ from the ones the pass was measured with (--skip-existing: recordedPass).
@@ -1147,11 +1077,13 @@ function forgetDroppedPass(d) {
 
 // ---- --sample: the risk-ranked pages a delivery unit gates now ---------------------------------------------------
 /**
- * Read word counts and lists from the crawl record. The EDS schema uses the delivery slug.
- * If neither file exists, return zero counts and known: false.
+ * sampleSignals(slug, { pagesDir, schemaDir }) → { words, longestBlock, repeats, known } — what the risk ranking reads,
+ * from artifacts stardust already wrote: the captured page JSON (extract's stats.wordCount; the longest section by
+ * landmarks[].children[].wordCount; the longest list or Q/A set of a section) and the EDS schema's repeat counts.
+ * A page with neither file reads 0s (known false). No browser.
  */
-export function sampleSignals(slug, { pagesDir, schemaDir = SCHEMA_DIR, crawl = { slug } } = {}) {
-  const page = pageRecord(crawl, pagesDir).record || {};
+export function sampleSignals(slug, { pagesDir = 'stardust/current/pages', schemaDir = SCHEMA_DIR } = {}) {
+  const page = readJsonSafe(join(pagesDir, `${slug}.json`)) || {};
   const sections = (Array.isArray(page.landmarks) ? page.landmarks : []).flatMap((l) => (l && Array.isArray(l.children) ? l.children : [])).filter((x) => x && typeof x === 'object');
   const count = (x) => (Number.isFinite(Number(x)) ? Number(x) : 0);
   const longestBlock = sections.reduce((m, x) => Math.max(m, count(x.wordCount)), 0);
@@ -1161,7 +1093,6 @@ export function sampleSignals(slug, { pagesDir, schemaDir = SCHEMA_DIR, crawl = 
   const repeated = schema && Array.isArray(schema.sections) ? schema.sections.reduce((m, x) => Math.max(m, ...(x && Array.isArray(x.repeats) ? x.repeats : []).map((r) => count(r && r.count))), 0) : 0;
   return { words, longestBlock, repeats: Math.max(listed, repeated), known: !!(page.stats || sections.length || schema) };
 }
-const pageSignals = (p) => sampleSignals(p.slug, { crawl: crawlPage(p) });
 export const SAMPLE_SIGNALS = [['words', 'longest page', ' words'], ['repeats', 'most repeated units', ''], ['longestBlock', 'longest block text', ' words']];
 /**
  * pickSample(pages, n, signalsOf) → [{ slug, template, why: [..], words, longestBlock, repeats }] — one page per
@@ -1261,8 +1192,7 @@ async function main() {
     const st = readJsonSafe(opts.state);
     if (!st) { console.error(`gate-all: ${opts.state} not found or unreadable — no deadline hint`); process.exit(1); }
     const sel = selectPages({ state: st, coverage: opts.stage === 'prototype' ? null : readJsonSafe(opts.coverage), stage: opts.stage, protoBase: opts.protoBase, edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
-    const pages = opts.sample ? pickSample(sel.pages, opts.sample, pageSignals) : sel.pages;
-    console.log(String(deadlineHint(pages.length, opts)));
+    console.log(String(deadlineHint(opts.sample ? pickSample(sel.pages, opts.sample, (p) => sampleSignals(p.slug)).length : sel.pages.length, opts)));
     return;
   }
   const ignoreNote = referenceIgnoreNote(readTextSafe('stardust/.gitignore'));
@@ -1290,10 +1220,7 @@ async function main() {
   const refused = new Map();
   let pages = selected.pages.map((p) => {
     const alt = alternateFor(p.url, refCtx.register);
-    const c = checkReference({
-      slug: p.slug, inventoryUrl: p.url, url: alt ? alt.url : null,
-      ...pageRecord(crawlPage(p)), crawlLog: refCtx.crawlLog, register: refCtx.register,
-    });
+    const c = checkReference({ slug: p.slug, inventoryUrl: p.url, url: alt ? alt.url : null, ...pageRecord(p), crawlLog: refCtx.crawlLog, register: refCtx.register });
     if (c.verdict === 'refused') { refused.set(p.slug, `reference-refused: ${c.line.replace(/^reference: REFUSED for [^:]*: /, '')}`); console.error(`gate-all: ${p.slug}: ${c.line}`); return p; }
     // a record redirected from the inventory URL: the origin capture expects its landing (stitch-shot --expect-url)
     if (c.verdict !== 'substituted') return c.expectUrl ? { ...p, expectUrl: c.expectUrl } : p;
@@ -1305,7 +1232,7 @@ async function main() {
   // stays in this run and gate-evidence --unit holds the unit on it now, not after the all-pages run.
   let sample = null;
   if (opts.sample) {
-    const picked = pickSample(pages.filter((p) => !refused.has(p.slug)), opts.sample, pageSignals);
+    const picked = pickSample(pages.filter((p) => !refused.has(p.slug)), opts.sample, (p) => sampleSignals(p.slug));
     sample = { n: opts.sample, from: pages.map((p) => p.slug), picked };
     for (const x of picked) console.error(`gate-all: sample ${x.slug} — ${x.why.join('; ')}`);
     const keep = new Set([...picked.map((x) => x.slug), ...refused.keys()]);
@@ -1402,7 +1329,7 @@ async function main() {
     const recSnapStale = needsSnapshot(p) && recRef && recRef.dir ? snapshotStale(SNAPSHOT_LIB, recRef.dir, p.url, opts.width, { maxAgeHours: snapMaxAge }) : null;
     if (opts.skip && !opts.recaptureOrigin && !recSnapStale && reusable(p, 'origin', out, meta) && !(await referenceMoved(readJsonSafe(meta)))) { rec(p, 'origin', readJson(meta)); return; }
     forgetCapture(d, out); // and a copied origin carries its source's record, or none
-    const crawlShot = join(opts.crawlShots, `${crawlPage(p).slug}.png`);
+    const crawlShot = join(opts.crawlShots, `${p.slug}.png`);
     const gateDir = join('stardust/replica/gates', `${p.slug}-${opts.width}`);
     const cachedLive = join(gateDir, 'live.png');
     const blocked = opts.blocked && opts.blocked.test(p.url) && !opts.tryBlocked;

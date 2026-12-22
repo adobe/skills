@@ -34,7 +34,7 @@ function fixture(t) {
   return { cwd, page, read: () => JSON.parse(readFileSync(file, 'utf8')).pages[0] };
 }
 
-test('gates, sitemap and verification agree on old folder and leaf URLs', async (t) => {
+test('sitemap and verification agree on old folder and leaf URLs', async (t) => {
   const { cwd, page, read } = fixture(t);
   const folder = {
     slug: 'News', path: '/News', delivery: { status: 'verified' },
@@ -56,10 +56,6 @@ test('gates, sitemap and verification agree on old folder and leaf URLs', async 
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}`;
-  const gate = join(dirname(dirname(scripts)), 'replica', 'scripts', 'gate-all.mjs');
-  const { selectPages } = await import(pathToFileURL(gate));
-  const selected = selectPages({ coverage: pages, edsHost: base });
-  assert.deepEqual(selected.pages.map((p) => p.liveUrl), paths.map((p) => base + p));
   await promisify(execFile)(process.execPath, [join(scripts, 'assemble.mjs')], { cwd });
   const sitemap = readFileSync(join(cwd, 'stardust/rollout/site/sitemap.xml'), 'utf8');
   assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]), paths);
