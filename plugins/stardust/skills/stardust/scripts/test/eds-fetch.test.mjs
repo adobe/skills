@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getEventListeners } from 'node:events';
+import { createServer } from 'node:http';
 import { abortableSleep, edsFetcher, RATE_LIMITED, EDS_RPS } from '../lib/eds-fetch.mjs';
 
 // A fake clock: sleep(ms) waits for the clock, drive(promise) moves time to the next timer until the promise settles.
@@ -284,4 +285,69 @@ test('a 429 whose body stream is in error is RATE_LIMITED, not an exception (#10
   const h = harness(() => new Response(new ReadableStream({ start(c) { c.error(new Error('stream broke')); } }), { status: 429 }));
   assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/a')), RATE_LIMITED);
   assert.equal(h.sent.length, 5);
+});
+
+// A real server: fetch follows a redirect inside one call, which a stub fetch cannot show.
+async function serve(t, answer) {
+  const seen = [];
+  const server = createServer((req, res) => {
+    seen.push({ path: req.url, at: performance.now(), headers: req.headers });
+    const [status, headers = {}] = answer(req.url);
+    res.writeHead(status, headers); res.end();
+  });
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return { seen, base: `http://127.0.0.1:${server.address().port}` };
+}
+
+test('a redirect to the same host is paced as a request of its own (#1055 item 2)', async (t) => {
+  const a = await serve(t, (url) => (url === '/old' ? [301, { location: '/new' }] : [200]));
+  const res = await edsFetcher({ rps: 5 })(`${a.base}/old`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(a.seen.map((s) => s.path), ['/old', '/new']);
+  const gap = a.seen[1].at - a.seen[0].at;
+  assert.ok(gap >= 150, `at 5 per second the two requests are 200 ms apart (were ${gap.toFixed(1)} ms)`);
+});
+
+test('a 429 from the host a redirect leads to blocks that host, never the one that redirected (#1055 item 2)', async (t) => {
+  const b = await serve(t, () => [429, { 'retry-after': '120' }]);
+  const a = await serve(t, (url) => (url === '/old' ? [302, { location: `${b.base}/new` }] : [200]));
+  const request = edsFetcher({ rps: 1000 });
+  assert.equal(await request(`${a.base}/old`), RATE_LIMITED);
+  const healthy = await request(`${a.base}/healthy`);
+  assert.equal(healthy.status, 200, `the redirecting host still answers (sent to it: ${a.seen.map((s) => s.path)})`);
+  assert.equal(await request(`${b.base}/other`), RATE_LIMITED);
+  assert.deepEqual(b.seen.map((s) => s.path), ['/new'], 'the refusing host gets nothing more');
+});
+
+test('a redirect to another origin loses the credentials for good, in every form of headers, as with fetch; the same origin keeps them (#1055 item 2)', async (t) => {
+  const plain = { Authorization: 'Bearer x', cookie: 'a=1', 'Proxy-Authorization': 'Basic y', 'x-kept': 'yes' };
+  const other = await serve(t, (url) => (url === '/new' ? [302, { location: '/newer' }] : [200]));
+  const first = await serve(t, (url) => (url === '/old' ? [301, { location: '/moved' }] : [302, { location: `${other.base}/new` }]));
+  const held = (s) => ['authorization', 'cookie', 'proxy-authorization', 'x-kept'].filter((n) => s.headers[n]);
+  for (const send of [fetch, edsFetcher({ rps: 1000 })]) {
+    for (const headers of [plain, new Headers(plain), Object.entries(plain)]) {
+      first.seen.length = 0; other.seen.length = 0;
+      assert.equal((await send(`${first.base}/old`, { headers })).status, 200);
+      assert.deepEqual(first.seen.map(held), Array(2).fill(['authorization', 'cookie', 'proxy-authorization', 'x-kept']));
+      assert.deepEqual(other.seen.map(held), [['x-kept'], ['x-kept']], `${send.name}, ${headers.constructor.name}`);
+    }
+  }
+});
+
+test('redirects without end throw after 20, as with fetch; a redirect the caller handles itself is returned (#1055 item 2)', async (t) => {
+  const a = await serve(t, () => [302, { location: '/again' }]);
+  const request = edsFetcher({ rps: 1000 });
+  for (const send of [fetch, request]) {
+    a.seen.length = 0;
+    await assert.rejects(send(`${a.base}/again`));
+    assert.equal(a.seen.length, 21, send.name);
+  }
+  assert.equal((await request(`${a.base}/again`, { method: 'HEAD', redirect: 'manual' })).status, 302);
+  assert.equal(a.seen.length, 22);
+});
+
+test('a redirect to something that is not http or https throws, as with fetch (#1055 item 2)', async (t) => {
+  const a = await serve(t, () => [302, { location: 'data:text/plain,hello' }]);
+  for (const send of [fetch, edsFetcher({ rps: 1000 })]) await assert.rejects(send(`${a.base}/a`), send.name);
 });

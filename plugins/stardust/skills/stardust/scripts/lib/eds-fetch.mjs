@@ -24,6 +24,9 @@
  *       429, a 503 included, starts the count over, unless it comes during a hold.
  *     - A 503 is retried after the same waits, counted apart from the 429s. A 503 that outlasts them is the response.
  *       Every other answer is the response. A network error throws.
+ *     - A redirect is followed here, not by fetch: each one is a request of its own, paced and counted on the host it
+ *       goes to, at most 20. Authorization, Cookie and Proxy-Authorization are dropped when the origin changes. With
+ *       `redirect: 'manual'` the redirect is the response.
  *   RATE_LIMITED is the result of a request the host kept refusing. Compare it by identity. It has no status, so a
  *   caller cannot read it as "not found".
  */
@@ -31,6 +34,9 @@ export const EDS_RPS = 100;
 export const RATE_LIMITED = Object.freeze({ rateLimited: true });
 const BACKOFF_MS = [2000, 5000, 15000, 30000];
 const MAX_WAIT_MS = 60000;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 20; // as fetch
+const CREDENTIALS = ['authorization', 'cookie', 'proxy-authorization']; // never sent on to another origin, as fetch
 
 function rateFromEnv() {
   const raw = process.env.STARDUST_EDS_RPS;
@@ -98,7 +104,7 @@ export function edsFetcher({ rps = rateFromEnv(), fetchImpl = fetch, now = Date.
   };
   // an error in the body never hides the status that came before it
   const discard = async (res) => { try { await res.body?.cancel?.(); } catch { /* nothing to read */ } };
-  return async function request(url, init) {
+  const send = async (url, init) => {
     const h = hostOf(url);
     // Each request has its own budget of 4 retries after a 429 and 4 after a 503, apart from the host's count.
     for (let fours = 0, fives = 0; ;) {
@@ -118,6 +124,26 @@ export function edsFetcher({ rps = rateFromEnv(), fetchImpl = fetch, now = Date.
       }
       await sleep(backoffMs[fives], h.unblock.signal);
       fives += 1;
+    }
+  };
+  // fetch would follow a redirect inside one call, unpaced and on the first host's account: here each one is a send.
+  return async function request(url, init) {
+    if ((init?.redirect ?? 'follow') !== 'follow') return send(url, init);
+    let opts = { ...init, redirect: 'manual' }; // the method stays: every caller sends GET or HEAD, which no redirect changes
+    for (let at = new URL(url), n = 0; ; n += 1) {
+      const res = await send(at.href, opts);
+      const location = REDIRECTS.has(res.status) && res.headers?.get('location');
+      if (!location) return res;
+      await discard(res);
+      if (n === MAX_REDIRECTS) throw new Error(`more than ${MAX_REDIRECTS} redirects from ${url}`);
+      const next = new URL(location, at);
+      if (!/^https?:$/.test(next.protocol)) throw new Error(`redirect to ${next.protocol} not followed, from ${at.href}`);
+      if (next.origin !== at.origin) {
+        const headers = new Headers(opts.headers);
+        for (const name of CREDENTIALS) headers.delete(name);
+        opts = { ...opts, headers };
+      }
+      at = next;
     }
   };
 }
