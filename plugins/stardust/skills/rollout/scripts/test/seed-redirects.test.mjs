@@ -213,7 +213,9 @@ check("CLI: a knowledge legacy redirect goes to the URL coverage serves its page
   assert.match(out, /1 added \(migration 0, legacy 1, crawl 0\); kept 1 already present/);
 });
 check("CLI: a source that redirects /about/ to /about gets no row when the page is served at /about/: the row would hide the page", () => {
-  assert.deepEqual(seedCli({ pages: [["/about", "about/index.html"]], urls: [known("/about", "/about")], redirects: [legacy("/about/", "/about")] }).rows, []);
+  const { rows, out } = seedCli({ pages: [["/about", "about/index.html"]], urls: [known("/about", "/about")], redirects: [legacy("/about/", "/about")] });
+  assert.deepEqual(rows, []);
+  assert.doesNotMatch(out, /decision/, "nothing to decide: it is the page's own URL");
 });
 check("CLI: a source that redirects its http or `www` form of /about to /about gets the row /about → /about/ when the page is served there", () => {
   const { rows } = seedCli({ pages: [["/about", "about/index.html"]], urls: [known("/about", "/about")], redirects: [{ ...legacy("", "/about"), src: "http://www.example.com/about" }] });
@@ -236,6 +238,22 @@ check("CLI: without coverage a leaf with pages below it gets no `/`, whatever th
   assert.deepEqual(rows, [["/old", "/news"], ["/News.html", "/news"], ["/older", "/news"]]);
   assert.deepEqual(seedCli({ urls: [known("/docs/index.htm", "/docs/")], redirects: [legacy("/old", "/docs/index.htm")] }).rows, [["/old", "/docs/"]], "index.htm is a folder index");
   assert.deepEqual(seedCli({ urls: [known("/Team.aspx", "/team/")], redirects: [legacy("/old", "/Team.aspx")] }).rows, [["/old", "/team/"]], "migrate renders no .aspx file: the knowledge's path stays");
+});
+check("CLI: a redirect whose source is the URL another page is served at is listed for a decision, not written: the row would hide that page", () => {
+  const www = { ...legacy("", "/about"), src: "http://www.example.com/about" };
+  const both = { urls: [known("/about.html", "/about"), known("/about", "/about")], redirects: [www, { kind: "migration", src: "/about.html", target: "/about" }], crawl: [{ ...moved301("", "/about"), url: "http://www.example.com/about" }] };
+  const listed = /^ {2}\/about\t\/about\/\tanother page is served at \/about: the row would hide it$/m;
+  const pages = (leaf) => [["/about.html", "about.html", leaf], ["/about", "about/index.html"]];
+  const live = seedCli({ pages: pages("verified"), ...both });
+  assert.deepEqual(live.rows, [["/about.html", "/about"]]);
+  assert.match(live.out, listed);
+  assert.match(seedCli({ pages: pages("verified"), ...both, redirects: [www] }).out, /; 1 need a decision/, "once, though the knowledge and the crawl both have it");
+  const pending = seedCli({ pages: pages("pending"), ...both });
+  assert.deepEqual(pending.rows, [], "the row would hide the leaf from its wave on");
+  assert.match(pending.out, listed);
+  const uncovered = seedCli(both);
+  assert.deepEqual(uncovered.rows, [["/about.html", "/about"]], "without coverage, by the knowledge's pages");
+  assert.match(uncovered.out, listed);
 });
 check("CLI: a 301 to /campaign.html that a script moves on to /campaign.html/ is listed for a decision (#992): migrate writes two files", () => {
   const { rows, out } = seedCli({ crawl: [moved301("/old", "/campaign.html/", "/campaign.html")] });
@@ -312,7 +330,7 @@ check("CLI without knowledge: seeds the crawl log's 301 rows and lists the 302 f
   const r = spawnSync(process.execPath, [join(HERE, "..", "seed-redirects.mjs")], { cwd, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /2 added \(migration 0, legacy 0, crawl 2\)/);
-  assert.match(r.stdout, /needs a decision: 2 redirect\(s\) the crawl followed, not written/);
+  assert.match(r.stdout, /needs a decision: 2 redirect\(s\) not written/);
   assert.match(r.stdout, /\/promo\thttps:\/\/example\.com\/\t302: a 302 hop/);
   assert.match(r.stdout, /\/meta\thttps:\/\/example\.com\/About_Us\.html\tmeta redirect/);
   assert.match(readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8"), /seeded from stardust\/current\/_crawl-log\.json crawl\.redirects .*\n\/old-about\t\/about-us\n\/moved\t\/en\/a\n$/);

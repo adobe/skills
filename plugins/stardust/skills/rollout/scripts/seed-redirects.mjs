@@ -19,8 +19,9 @@
  * knowledge's eds_path, else migrate's rule. A folder index keeps its `/`.
  * A chain with a 302, 303 or 307 hop, a meta refresh or a script redirect is often temporary (a campaign), and a source
  * with a query would redirect the page at its path: neither is written, both are listed on stdout under "needs a
- * decision" (the source with its query, and why), for rollout's report. Without spec knowledge the crawl's rows are
- * seeded alone.
+ * decision" (the source with its query, and why), for rollout's report. So is a redirect whose source is the URL another
+ * page is or will be served at: the sheet wins over the page, so the row would hide it. Without spec knowledge the
+ * crawl's rows are seeded alone.
  * Skipped and counted: external targets, targets that are not pages of the knowledge, loops. Rows already in the file
  * win (the path-safety gate's and the owner's decisions); comments and order are kept; new rows are appended under
  * one comment line. A source EDS never matches against the redirects sheet (a `:`, `%` or other character outside
@@ -96,12 +97,12 @@ export function servedUrlOf(path, deliveredUrlFn = deliveredUrl) {
 /**
  * New [source, destination] rows from knowledge redirects and urls, then the crawl's redirects (`crawl`, with `pages` =
  * the lookup keys of state.json's pages, null = not checked), minus sources already present (by lookup key). Returns
- * { rows, cdn, counts, decisions }: `cdn` holds the rows whose source the sheet cannot match, `decisions` the crawl's
- * redirects nobody wrote, each with its `why`. Coverage comes as `servedBySource` (documentKey of a page's source URL →
- * the URL it is served at, null when it is not delivered yet), `served` (delivered key → that URL) and `delivered`
- * (every delivered key). Pure given the path functions.
+ * { rows, cdn, counts, decisions }: `cdn` holds the rows whose source the sheet cannot match, `decisions` the redirects
+ * a person decides on, each with its `why`. Coverage comes as `servedBySource` (documentKey of a page's source URL →
+ * the URL it is served at, null when it is not delivered yet), `served` (delivered key → that URL), `delivered` (every
+ * delivered key) and `pageUrls` (the URL of every page, delivered or not). Pure given the path functions.
  */
-export function seedRows(redirects, urls, existingSources, { pathKey, deliveredUrl, crawl = [], pages = null, served = null, servedBySource = new Map() }, delivered = null) {
+export function seedRows(redirects, urls, existingSources, { pathKey, deliveredUrl, crawl = [], pages = null, served = null, servedBySource = new Map(), pageUrls = null }, delivered = null) {
   const have = new Set([...existingSources].map(pathKey));
   const pageAt = new Map(); // a knowledge page's url, final_url or path (a migration row's source) → its row
   for (const u of urls) if (u.outcome === 'page' && u.eds_path) for (const k of [u.url, u.final_url, pathOf(u.url)].filter(Boolean)) pageAt.set(k, u);
@@ -123,11 +124,17 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     const migrated = servedUrlOf(pathOf(page.url));
     return migrated ? servedPath(page.eds_path.replace(/(.)\/$/, '$1'), { folderIndex: migrated.endsWith('/') }) : page.eds_path;
   };
+  // every URL a page is or will be served at, in coverage or, without it, in the knowledge
+  const taken = pageUrls || new Set([...pageAt.values()].map(edsUrlOf));
   const add = (src, dst, kind) => { // dst null: its page is not delivered yet
     const k = pathKey(src);
     if (have.has(k) || seen.has(k)) { counts.present += 1; return; }
     if (dst === null || (delivered && !delivered.has(pathKey(dst)))) { counts['later-wave'] += 1; return; }
     if (src === dst) return;
+    if (taken.has(src)) { // the redirect wins over the page: a person decides
+      if (!decisions.some((d) => d.url === src)) { decisions.push({ url: src, target: dst, why: `another page is served at ${src}: the row would hide it` }); counts.decision += 1; }
+      return;
+    }
     seen.add(k);
     if (!sheetMatchable(src)) { cdn.push([src, dst]); counts.cdn += 1; return; }
     rows.push([src, dst]); counts[kind] += 1;
@@ -175,7 +182,7 @@ async function main() {
   // the delivered pages, by source URL and by path: every row but the ones not delivered yet. A stale page keeps its
   // delivered URL (coverage-model.md), and so does a failed one that was deployed before (the gate flipped it); a failed
   // first delivery is not live
-  let delivered = null; let served = null; let servedBySource;
+  let delivered = null; let served = null; let servedBySource; let pageUrls = null;
   if (existsSync(coverage)) {
     const live = (d) => d && !['pending', 'content-pending', 'converting'].includes(d.status) && (d.status !== 'failed' || Boolean(d.deployedAt));
     const all = JSON.parse(readFileSync(coverage, 'utf8')).pages; const covered = all.filter((pg) => live(pg.delivery));
@@ -183,13 +190,14 @@ async function main() {
     const urlOf = (pg) => deliveredUrl(publicUrl(pg));
     const bySource = (list, value) => list.filter((pg) => pg.source?.sourceUrl).map((pg) => [documentKey(pg.source.sourceUrl), value(pg)]);
     servedBySource = new Map([...bySource(all, () => null), ...bySource(covered, urlOf)]); // the last entry of a key wins
+    pageUrls = new Set(all.map(urlOf)); // pages of a later wave too: a row stays in the file
     delivered = new Set(covered.map((pg) => pathKey(urlOf(pg))));
     // two pages under one key (/about.html and /about/) are served at two URLs: neither wins, migrate's rule decides
     served = new Map();
     for (const url of covered.map(urlOf)) { const k = pathKey(url); served.set(k, served.has(k) && served.get(k) !== url ? null : url); }
     for (const [k, v] of served) if (v === null) served.delete(k);
   }
-  const { rows, cdn, counts, decisions } = seedRows(jl('redirects.jsonl'), jl('urls.jsonl'), sources, { pathKey, deliveredUrl, crawl, pages, served, servedBySource }, delivered);
+  const { rows, cdn, counts, decisions } = seedRows(jl('redirects.jsonl'), jl('urls.jsonl'), sources, { pathKey, deliveredUrl, crawl, pages, served, servedBySource, pageUrls }, delivered);
   const cdnOut = join(dirname(out), 'redirects-cdn.tsv');
   const fromCrawl = [Array.isArray(state?.site?.redirects) && state.site.redirects.length && `${stateFile} site.redirects`, crawlLog && `${logFile} crawl.redirects`].filter(Boolean);
   const from = [knowledge && `${dir}/redirects.jsonl`, ...(crawl.length ? fromCrawl : [])].filter(Boolean).join(' and ') || 'nothing';
@@ -202,7 +210,7 @@ async function main() {
   if (cdn.length && !argv.includes('--dry-run')) writeFileSync(cdnOut, `# sources the EDS redirects sheet never matches (they 404 first): configure them at the CDN\n${cdn.map(([s, d]) => `${s}\t${d}`).join('\n')}\n`);
   console.log(`seed-redirects: ${summary}${argv.includes('--dry-run') ? ' [dry run]' : ` → ${out}`}`);
   if (decisions.length) {
-    console.log(`needs a decision: ${decisions.length} redirect(s) the crawl followed, not written. A permanent move of that exact source? Add the row to ${out}; a source with a query needs a CDN rule, never a row for its path:`);
+    console.log(`needs a decision: ${decisions.length} redirect(s) not written. A permanent move of that exact source? Add the row to ${out}; a source with a query needs a CDN rule, never a row for its path:`);
     for (const r of decisions) { const u = new URL(r.url, state?.site?.originUrl || 'https://origin.invalid'); console.log(`  ${u.pathname}${u.search}\t${r.target}\t${r.why}`); }
   }
 }
