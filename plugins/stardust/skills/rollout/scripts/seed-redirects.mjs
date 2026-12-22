@@ -95,10 +95,11 @@ export function servedUrlOf(path, deliveredUrlFn = deliveredUrl) {
 }
 /**
  * New [source, destination] rows from knowledge redirects and urls, then the crawl's redirects (`crawl`, with `pages` =
- * the lookup keys of state.json's pages, null = not checked), minus sources already present (by lookup key). Returns { rows, cdn, counts, decisions }: `cdn` holds the rows whose
- * source the sheet cannot match, `decisions` the crawl's redirects nobody wrote, each with its `why`. Coverage comes as
- * `servedBySource` (documentKey of a page's source URL → the URL it is served at, null when it is not delivered yet),
- * `served` (delivered key → that URL) and `delivered` (every delivered key). Pure given the path functions.
+ * the lookup keys of state.json's pages, null = not checked), minus sources already present (by lookup key). Returns
+ * { rows, cdn, counts, decisions }: `cdn` holds the rows whose source the sheet cannot match, `decisions` the crawl's
+ * redirects nobody wrote, each with its `why`. Coverage comes as `servedBySource` (documentKey of a page's source URL →
+ * the URL it is served at, null when it is not delivered yet), `served` (delivered key → that URL) and `delivered`
+ * (every delivered key). Pure given the path functions.
  */
 export function seedRows(redirects, urls, existingSources, { pathKey, deliveredUrl, crawl = [], pages = null, served = null, servedBySource = new Map() }, delivered = null) {
   const have = new Set([...existingSources].map(pathKey));
