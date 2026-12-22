@@ -294,6 +294,21 @@ check("CLI, two waves: a pending leaf waits, never taking its live folder index'
   const pages = (leaf) => [[null, "about.html", leaf], [null, "about/index.html"]];
   waves({ pages: pages("pending"), wave2: pages("verified"), ...leafAndFolder, redirects: [legacy("/old-leaf", "/about.html"), legacy("/old-folder", "/about")] }, [["/old-folder", "/about/"]], [["/old-folder", "/about/"], ["/old-leaf", "/about"]]);
 });
+check("CLI, two waves: a knowledge redirect that waits for its page keeps its source from the crawl", () => {
+  const pages = (leaf, folder) => [["/about.html", "about.html", leaf], ["/about", "about/index.html", folder], ["/b.html", "b.html"]];
+  const crawl = [moved301("/old", "/b.html")]; const done = pages("verified", "verified");
+  waves({ pages: pages("pending", "verified"), wave2: done, ...leafAndFolder, redirects: [legacy("/old", "/about.html")], crawl }, [], [["/old", "/about"]]);
+  waves({ pages: pages("verified", "pending"), wave2: done, ...leafAndFolder, redirects: [legacy("/old", "/about")], crawl }, [], [["/old", "/about/"]]);
+  const noSource = (leaf) => [[null, "about.html", leaf], ["/b.html", "b.html"]];
+  waves({ pages: noSource("pending"), wave2: noSource("verified"), ...leafAndFolder, redirects: [legacy("/old", "/about.html")], crawl }, [], [["/old", "/about"]]);
+});
+check("CLI, two waves: a knowledge redirect to a page coverage does not have, or no longer has, leaves its source to the crawl", () => {
+  const live = ["/b.html", "b.html"]; const setup = { ...leafAndFolder, redirects: [legacy("/old", "/about.html")], crawl: [moved301("/old", "/b.html")] };
+  assert.deepEqual(seedCli({ pages: [live], ...setup }).rows, [["/old", "/b"]]);
+  waves({ pages: [["/about.html", "about.html", "pending"], live], wave2: [live], ...setup }, [], [["/old", "/b"]]);
+  const crawlOnly = [moved301("/old", "/about.html"), moved301("/old.html", "/b.html")];
+  assert.deepEqual(seedCli({ pages: [["/about.html", "about.html", "pending"], live], crawl: crawlOnly }).rows, [["/old.html", "/b"]], "a waiting crawl redirect holds nothing back");
+});
 check("CLI: a path-unsafe page (/About_Us.html) keeps its path-safe destination, not coverage's source spelling", () => {
   const { rows } = seedCli({ pages: [["/About_Us.html", "About_Us.html"]], urls: [known("/About_Us.html", "/about-us")], redirects: [legacy("/old", "/About_Us.html")] });
   assert.deepEqual(rows, [["/old", "/about-us"]]);

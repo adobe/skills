@@ -28,7 +28,8 @@
  * `A-Za-z0-9._~/-`: the request 404s first, measured on a live site) goes to <out dir>/redirects-cdn.tsv instead:
  * a CDN rule's job. With rollout's coverage (default path, when present) a row is written only when its destination
  * is a delivered page (not pending, converting, or a failed first delivery) — a redirect into a page of a later wave
- * would 404; re-run the seed after each wave.
+ * would 404; re-run the seed after each wave. While a knowledge redirect waits for its page, the crawl's redirect of the
+ * same source waits too; a page coverage does not have holds nothing back.
  * Exit 1 when there is nothing to seed from: no knowledge, no state.json site.redirects and no crawl log.
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
@@ -107,7 +108,7 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
   const pageAt = new Map(); // a knowledge page's url, final_url or path (a migration row's source) → its row
   for (const u of urls) if (u.outcome === 'page' && u.eds_path) for (const k of [u.url, u.final_url, pathOf(u.url)].filter(Boolean)) pageAt.set(k, u);
   const counts = { migration: 0, legacy: 0, crawl: 0, present: 0, external: 0, 'not-a-page': 0, loop: 0, cdn: 0, 'later-wave': 0, decision: 0 };
-  const rows = []; const cdn = []; const seen = new Set(); const decisions = [];
+  const rows = []; const cdn = []; const seen = new Set(); const held = new Set(); const decisions = [];
   // delivered key → the page's URL; a key two pages share (/about.html and /about) names neither
   const urlByPath = new Map();
   for (const url of pageUrls?.keys() || []) urlByPath.set(pathKey(url), urlByPath.has(pathKey(url)) ? null : url);
@@ -131,7 +132,12 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
   const add = (src, dst, kind) => {
     const k = pathKey(src);
     if (have.has(k) || seen.has(k)) { counts.present += 1; return; }
-    if (pageUrls && !pageUrls.get(dst)) { counts['later-wave'] += 1; return; }
+    if (pageUrls && !pageUrls.get(dst)) {
+      counts['later-wave'] += 1;
+      // a knowledge redirect keeps its source from the crawl while its page waits, not when coverage has no such page
+      if (kind !== 'crawl' && pageUrls.has(dst)) held.add(k);
+      return;
+    }
     if (src === dst) return;
     if (taken.has(src)) { // the redirect wins over the page: a person decides
       if (!decisions.some((d) => d.url === src)) { decisions.push({ url: src, target: dst, why: `another page is served at ${src}: the row would hide it` }); counts.decision += 1; }
@@ -152,7 +158,7 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
   }
   for (const r of crawl) {
     const src = pathOf(r.url);
-    if (have.has(pathKey(src)) || seen.has(pathKey(src))) counts.present += 1;
+    if ([have, seen, held].some((set) => set.has(pathKey(src)))) counts.present += 1;
     else if (r.external) counts.external += 1;
     // a query (the row would redirect the page at its path), a temporary hop or a client redirect: a person decides
     else if (decisionWhy(r)) { decisions.push({ ...r, why: decisionWhy(r) }); counts.decision += 1; }
