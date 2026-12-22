@@ -7,7 +7,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`
 - `deploy/da-media-upload.mjs` — rehost images/mp4: `--org --repo --scope <under media/> --dir|--manifest [--dry-run]`; exit 3 = token halt
 - `deploy/davids-model-lint.mjs` — content-model lint: `content/ | <page>.html [--json]`
-- `deploy/deploy-batch.mjs` — resumable PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; exit 3 token, 4 = 429 halt
+- `deploy/deploy-batch.mjs` — resumable PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; 3 = token, 4 = 429
 - `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative: `--source-host <h> [--content <d> --check]`
 - `deploy/martech-scaffold.mjs` — contract → martech.js + hooks: `[--contract <json> --dry-run --force]`; exit 1 = invalid/conflict/no hook
@@ -47,9 +47,9 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/extend-pass.mjs` — extend pass, opening + end: `open|close`
 - `replica/extend-roster.mjs` — extend pass: `select|output|publish`
 - `replica/foundation-freeze.mjs` — frozen foundation, sha256 manifest — `freeze [--paths a,b]`; `check`
-- `replica/check-once.mjs` — THE check — `[--only <slugs>] --eds-host <h>`; `freeze`; `accept`; exit 2 = flagged
+- `replica/check-once.mjs` — THE check — `[--only <slugs>] --eds-host <h>`; `freeze`; `accept`
 - `replica/gate-all.mjs` — pixel tables, run by check-once
-- `replica/gate-evidence.mjs` — sidecar gates — `[--slug <s>]… [--check --dry-run]`; `--unit <slug,…|@file>` = unit close; exit 2 = no/stale row
+- `replica/gate-evidence.mjs` — sidecar gates — `[--slug <s>]… [--check]`; `--unit <slug,…|@file>` = unit close
 - `replica/gate.sh` — gate round — `<slug> <live> <build> <width> [iter --full --main <sel>]`
 - `replica/html-slice.mjs` — one captured element — `<page.html> header|footer|main|.cls [--text --all]`
 - `replica/json-query.mjs` — bounded JSON view — `<f.json> [--path <p> --keys --match k=re --fields a,b]`
@@ -86,7 +86,8 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `rollout/autofix-aem.mjs` — fix findings in the project: `--project <root> [--dry-run]`
 - `rollout/blocks.mjs` — block dedup ledger: `[--out <dir>]`
 - `rollout/da-library.mjs` — DA library: `[--dry-run]`
-- `rollout/content-tree.mjs` — documents → rollout's records — `[--archetypes a,b]`
+- `rollout/content-tree.mjs` — documents → page records
+- `rollout/record-delivery.mjs` — all rollout records + what is left — `--source <u> --live <h>`
 - `rollout/dashboard.mjs` — progress dashboard: `[--out <dir>]`
 - `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `--file <html> [--path </da/path> --content <dir> --json]`
 - `rollout/done-check.mjs` — run complete? exit 0 = yes: `[--live-host <h>|--offline --json]`

@@ -32,10 +32,11 @@ documents from those values. Commit and push. The code branch is live within sec
 variants of the block. Lint, deploy, one check per type. A cause shared by several pages is fixed in the block or the
 importer, never in a document.
 
-**4. The rest of rollout.** `content-tree.mjs --archetypes <the first page of each type>` writes the records rollout
-reads, then `inventory.mjs --site-url <url>`, `blocks.mjs` (record each block `converted`), and `update-coverage.mjs
-<slug> --status deployed --url <url>` per page. Then the whole roster through `check-once.mjs` and
-`update-coverage.mjs --gate`, and phases D to I of `handoff-contract.md` § 3.
+**4. The rest of rollout.** Check the whole roster (`check-once.mjs --eds-host <live host>`), then `record-delivery.mjs
+--source <url> --live <live host> --archetypes <the first page of each type>`: it writes every record rollout reads
+(inventory, blocks, coverage, verify, optimize, sitemap) and prints what is left. Close each line, run it again. Then the
+parts of phases D to I it does not do: redirects, dynamic features, link audit, library, site index, report, dashboard
+(`handoff-contract.md` § 3).
 
 Page types that share nothing may be built by parallel subagents once step 1 is pushed. The foundation is then frozen
 (`foundation-freeze.mjs`), and a change to it goes through the main agent.
