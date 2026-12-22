@@ -3,7 +3,7 @@
 // Run: node plugins/stardust/skills/rollout/scripts/test/seed-redirects.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -187,6 +187,29 @@ check("a target the knowledge knows by another URL (final_url) takes its page's 
   const bare = seedRows([], pages, [], { pathKey, deliveredUrl, crawl: ["/es/b.html", "/About_Us.aspx"].map(to) });
   assert.deepEqual(bare.rows, [["/oldesbhtml", "/en/b"], ["/oldAbout_Usaspx", "/about-us"]]);
   assert.equal(servedUrlOf("/docs/index"), "/docs/index/", "migrate writes docs/index/index.html");
+});
+// the CLI in a temp project: `pages` = [source path, migrated file, status], `urls` / `redirects` = the knowledge → { rows, out }
+const seedCli = ({ pages, urls: known, redirects: moved = [], crawl: followed = [] }) => {
+  const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-served-"));
+  const write = (f, text) => { mkdirSync(dirname(join(cwd, "stardust", f)), { recursive: true }); writeFileSync(join(cwd, "stardust", f), text); };
+  try {
+    if (pages) write("rollout/coverage/pages.json", JSON.stringify({ pages: pages.map(([source, html, status = "verified"]) => ({ slug: html, path: `/${html.replace(/(\/index)?\.html$/, "")}`, source: { migratedHtml: `stardust/migrated/${html}`, sourceUrl: source && `${O}${source}` }, delivery: { status } })) }));
+    if (known) { write("spec/knowledge/urls.jsonl", known.map((u) => JSON.stringify(u)).join("\n")); write("spec/knowledge/redirects.jsonl", moved.map((r) => JSON.stringify(r)).join("\n")); }
+    write("current/_crawl-log.json", JSON.stringify({ crawl: { redirects: followed } }));
+    const r = spawnSync(process.execPath, [join(HERE, "..", "seed-redirects.mjs")], { cwd, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const tsv = join(cwd, "stardust", "redirects.tsv");
+    return { rows: existsSync(tsv) ? readFileSync(tsv, "utf8").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split("\t")) : [], out: r.stdout };
+  } finally { rmSync(cwd, { recursive: true }); }
+};
+const known = (path, eds_path, final = path) => ({ url: `${O}${path}`, final_url: `${O}${final}`, outcome: "page", eds_path });
+const legacy = (src, target) => ({ kind: "legacy", src: `${O}${src}`, target: `${O}${target}`, external: 0 });
+const moved301 = (src, target, landed = target) => ({ url: `${O}${src}`, kind: "http", status: 301, chain: [{ url: `${O}${src}`, status: 301 }, { url: `${O}${landed}`, status: 200 }], target: `${O}${target}` });
+check("CLI: a 301 to /campaign.html that a script moves on to /campaign.html/ is listed for a decision (#992): migrate writes two files", () => {
+  const { rows, out } = seedCli({ crawl: [moved301("/old", "/campaign.html/", "/campaign.html")] });
+  assert.deepEqual(rows, []);
+  assert.match(out, /1 need a decision/);
+  assert.match(out, /^ {2}\/old\thttps:\/\/example\.com\/campaign\.html\/\t301 to \/campaign\.html, then a client redirect$/m);
 });
 check("CLI: a relative source in state.json site.redirects is listed against the site origin, after the rows are written, exit 0", () => {
   const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-relative-"));

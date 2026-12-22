@@ -55,12 +55,19 @@ export function crawlRedirects(state, log) {
   return [...bySource.values()];
 }
 
-/** Two URLs name the same document: same host and path (a trailing slash aside), same query. `.html` is part of it. Pure. */
+/**
+ * The document a URL names on its host: path and query. A trailing slash does not count (`/about/`), except after a file
+ * extension: migrate writes `/a.html` and `/a.html/` to two files. Pure.
+ */
+function documentKey(url) {
+  let u;
+  try { u = new URL(url, 'https://origin.invalid'); } catch { return String(url); }
+  return u.pathname.replace(/(?<!\.[a-z0-9]+)\/$/i, '') + u.search;
+}
+/** Two URLs name the same document (documentKey) on the same host. Pure. */
 export function sameDocument(a, b) {
-  let x; let y;
-  try { x = new URL(a, 'https://origin.invalid'); y = new URL(b, 'https://origin.invalid'); } catch { return false; }
-  const path = (u) => u.pathname.replace(/(.)\/$/, '$1');
-  return x.host === y.host && path(x) === path(y) && x.search === y.search;
+  const host = (url) => new URL(url, 'https://origin.invalid').host;
+  try { return host(a) === host(b) && documentKey(a) === documentKey(b); } catch { return false; }
 }
 /** Why a crawled redirect is not written but listed for a person, or null when it can be written. Pure. */
 export function decisionWhy(r) {
