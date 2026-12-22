@@ -781,6 +781,51 @@ check('selectPages uses lowercase coverage paths before and after deployment', (
   assert.equal(page.liveUrl, 'https://eds.example/news/story');
   assert.equal(page.migratedPath, migratedPath);
 });
+const SAVED_URLS = [
+  ['https://B.example:8443/News/?Ref=Ab%2FC#Top', 'https://B.example:8443/news/?Ref=Ab%2FC#Top'],
+  ['https://b.example?Ref=/News', 'https://b.example?Ref=/News'],
+  ['https://b.example/news/story', 'https://b.example/news/story'],
+  ['Not/A-URL', 'Not/A-URL'],
+];
+check('selectPages lowercases only the path of a saved deployedUrl', () => {
+  for (const [deployedUrl, expected] of SAVED_URLS) {
+    const coverage = [covRow('Story', 'verified', { path: '/News/Story' }, { deployedUrl })];
+    const { pages } = selectPages({ coverage });
+    const got = pages.map((p) => [p.slug, p.url, p.liveUrl]);
+    assert.deepEqual(got, [['Story', 'https://source.example/Story', expected]]);
+    assert.equal(coverage[0].delivery.deployedUrl, deployedUrl);
+  }
+});
+check('selectPages lowercases only the path of a saved state liveUrl', () => {
+  for (const [liveUrl, expected] of SAVED_URLS) {
+    const row = stRow('Story', { status: 'deployed', liveUrl, deployedPath: '/News/Story' });
+    const { pages } = selectPages({ state: { pages: [row] } });
+    assert.deepEqual(pages, [{ ...row, liveUrl: expected }]);
+    assert.equal(row.liveUrl, liveUrl);
+  }
+});
+check('a prototype URL keeps its case', () => {
+  const state = { pages: [stRow('Story', { prototypePath: 'stardust/prototypes/Story.html' })] };
+  const opts = { state, stage: 'prototype', protoBase: 'http://localhost/Proto' };
+  const [page] = selectPages(opts).pages;
+  assert.equal(page.liveUrl, 'http://localhost/Proto/Story.html');
+});
+check('the gate requests a saved mixed-case build URL in lowercase and keeps the slug mask', () => {
+  const { gateAll, put, shots, compares, rows, done } = sandbox(['Story']);
+  try {
+    const url = 'https://origin.example/News/Story';
+    const liveUrl = 'https://eds.example/News/Story';
+    const page = { slug: 'Story', url, status: 'deployed', liveUrl };
+    put('stardust/state.json', JSON.stringify({ pages: [page] }));
+    const masks = JSON.stringify({ Story: { masks: ['0:10'], reason: 'ticker' } });
+    put('stardust/replica/gates/all-1440/masks.json', masks);
+    const r = gateAll();
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(shots(), ['https://eds.example/news/story', url]);
+    assert.ok(compares().Story.includes('--mask'));
+    assert.equal(rows().Story.pass, true);
+  } finally { done(); }
+});
 check('selectPages — prototype stage: the state rows with a prototypePath, served from --proto-base; the ledger is not read', () => {
   const state = { pages: [stRow('a', { prototypePath: 'stardust/prototypes/a.html' }), stRow('b')] };
   const r = selectPages({ state, coverage: { pages: [covRow('b', 'verified')] }, stage: 'prototype', protoBase: 'http://localhost:9000' });
