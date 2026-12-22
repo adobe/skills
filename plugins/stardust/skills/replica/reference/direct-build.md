@@ -13,17 +13,20 @@ documents from those values. Commit and push. The code branch is live within sec
 
 **2. One page per type,** the shared ones first. For each:
 
-1. Measure it at the four widths before any CSS. Read the spec by section.
+1. Measure it at the four widths before any CSS. Read the spec by section. The capture takes minutes:
+   run it through `run-bg.mjs`.
 2. Decide the document before the blocks: what an author would write. Default content wherever it can hold it;
    a block only for a composition; an existing block or a variant before a new one; one block per pattern, one name
-   per block. Rules: deploy § The ENCODE contract, David's Model.
+   per block. Rules: deploy § The ENCODE contract, David's Model. Exactly one `h1`: if the source has none, its main
+   visible heading becomes the `h1` and keeps its look.
 3. Write the **importer** `stardust/importers/<type>.mjs`: it reads `stardust/current/pages/<slug>.{json,html}` and
    writes `content/<path>.html`. The first page goes through it too, so the siblings inherit what was proven. It
    copies strings, never types them.
 4. Write the blocks from the spec: all four widths and every state in one pass. CSS the spec cannot name comes from
-   the source through `css-rules.mjs`. Build each dynamic feature with its block, not later.
-5. `davids-model-lint.mjs`, `delivery-lint.mjs`, `media-reconcile.mjs`, then `deploy-batch.mjs` for the page, with
-   publish. Push the code.
+   the source through `css-rules.mjs`. Build each dynamic feature with its block, not later;
+   `dynamics-detect.mjs` misses some, so use the page yourself at 1440 and 360.
+5. `davids-model-lint.mjs`, `delivery-lint.mjs --file content/<path>.html --path /<path>`, `media-reconcile.mjs`,
+   then `deploy-batch.mjs` for the page, with publish. Push the code.
 6. `source-spec.mjs compare <spec> <live-host url>` for the four widths: it names wrong boxes and type in one read. Fix
    them in one edit.
 7. `check-once.mjs --only <slug> --eds-host <live host>` (`check-once.md`). Fix, push, check again.
