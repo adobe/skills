@@ -330,6 +330,9 @@ check("CLI, two waves: a waiting knowledge redirect holds back its exact source 
 check("CLI: a crawl target that starts with `//` never falls back to the home page", () => {
   const pages = [[null, "index.html"], [null, "news.html"], [null, "news/index.html", "pending"]];
   assert.deepEqual(seedCli({ pages, crawl: [moved301("/old", "//news.html")] }).rows, [["/old", "/news"]]);
+  const php = seedCli({ crawl: [moved301("/old", "//events.php")] });
+  assert.deepEqual(php.rows, [], "a file migrate does not render is no page");
+  assert.match(php.out, /not-a-page 1/);
 });
 check("CLI: a source path that starts with `//` is a path, never a host: its redirect goes to its own page", () => {
   const migration = (src, target) => ({ kind: "migration", src, target });
