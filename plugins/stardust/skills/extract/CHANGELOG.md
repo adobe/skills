@@ -1,3 +1,10 @@
+## [1.6.4](https://github.com/adobe/skills/compare/extract-v1.6.3...extract-v1.6.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl slows down and retries when a site rate-limits it ([#1052](https://github.com/adobe/skills/issues/1052)) ([c6c7ac5](https://github.com/adobe/skills/commit/c6c7ac594a7ad1f89d677d8debf21ffd9558d739)), closes [#1050](https://github.com/adobe/skills/issues/1050)
+
 ## [1.6.3](https://github.com/adobe/skills/compare/extract-v1.6.2...extract-v1.6.3) (2026-12-22)
 
 
