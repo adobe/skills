@@ -560,9 +560,10 @@ export function fontChecksSkipped(originMeta, edsMeta) {
 export const DELIVERED = ['deployed', 'verified'];
 const isDelivered = (d) => !!d && (DELIVERED.includes(d.status) || (d.status === 'failed' && /^gate: /.test(d.error || '')));
 const originOf = (u) => { try { return new URL(u).origin; } catch { return null; } };
-// EDS serves lowercase paths. A saved build URL can still have mixed case.
-const buildUrl = (url) => url.replace(/^(https?:\/\/[^/?#]+)([^?#]*)/i,
-  (_, origin, path) => origin + coveragePath(path));
+// EDS serves lowercase paths, whatever the saved URL says. Another host can be case-sensitive.
+const buildUrl = (url, edsHost) => url.replace(/^(https?:\/\/[^/?#]+)([^?#]*)/i,
+  (saved, origin, path) => (edsHost || /\.aem\.(page|live)(:\d+)?$/i.test(origin)
+    ? origin + coveragePath(path) : saved));
 /**
  * selectPages({ state, coverage, stage, protoBase, edsHost, only }) → { pages, skipped, from: { state, coverage } }.
  * Prototype stage: the state rows with a prototypePath (liveUrl = the served prototype). Published stage: the state
@@ -585,7 +586,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     return { pages, skipped: [], from: { state: pages.length, coverage: 0 } };
   }
   const fromState = statePages.filter((p) => p.status === 'deployed' && p.liveUrl && p.url)
-    .map((p) => ({ ...p, liveUrl: buildUrl(p.liveUrl) }));
+    .map((p) => ({ ...p, liveUrl: buildUrl(p.liveUrl, edsHost) }));
   const named = new Set(fromState.map((p) => p.slug));
   const bySlug = new Map(statePages.map((p) => [p.slug, p]));
   const covRows = (Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug && isDelivered(r.delivery));
@@ -600,7 +601,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     const url = st.url || (r.source && r.source.sourceUrl) || null;
     const path = typeof r.path === 'string' && r.path.startsWith('/') ? coveragePath(r.path) : null;
     const saved = r.delivery.deployedUrl;
-    const liveUrl = saved ? buildUrl(saved) : (base && path ? `${base}${path}` : null);
+    const liveUrl = saved ? buildUrl(saved, edsHost) : (base && path ? `${base}${path}` : null);
     const built = r.source && typeof r.source.migratedHtml === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(r.source.migratedHtml); // update-coverage --new's origin marker
     if (!url) skipped.push({ slug: r.slug, noSourcePage: !!built, why: built ? `built outside the migrated tree (${r.source.migratedHtml}) — no source page to compare it with` : 'delivered in the rollout ledger, but no source URL (no state.json row with a url, no source.sourceUrl)' });
     else if (!liveUrl) skipped.push({ slug: r.slug, why: 'delivered in the rollout ledger, but no build URL (no delivery.deployedUrl, and no --eds-host or sibling deployed origin to join its path to)' });

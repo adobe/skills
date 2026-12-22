@@ -782,9 +782,12 @@ check('selectPages uses lowercase coverage paths before and after deployment', (
   assert.equal(page.migratedPath, migratedPath);
 });
 const SAVED_URLS = [
-  ['https://B.example:8443/News/?Ref=Ab%2FC#Top', 'https://B.example:8443/news/?Ref=Ab%2FC#Top'],
-  ['https://b.example?Ref=/News', 'https://b.example?Ref=/News'],
-  ['https://b.example/news/story', 'https://b.example/news/story'],
+  ['https://A--b.aem.page/News/?Ref=Ab%2FC#Top', 'https://A--b.aem.page/news/?Ref=Ab%2FC#Top'],
+  ['https://a--b--c.AEM.live:443/News/Story', 'https://a--b--c.AEM.live:443/news/story'],
+  ['https://a--b--c.aem.page?Ref=/News', 'https://a--b--c.aem.page?Ref=/News'],
+  ['https://staging.example.com/News/Story', 'https://staging.example.com/News/Story'],
+  ['https://aem.page.example.com/News/Story', 'https://aem.page.example.com/News/Story'],
+  ['https://aem.page/News/Story', 'https://aem.page/News/Story'],
   ['Not/A-URL', 'Not/A-URL'],
 ];
 check('selectPages lowercases only the path of a saved deployedUrl', () => {
@@ -804,6 +807,16 @@ check('selectPages lowercases only the path of a saved state liveUrl', () => {
     assert.equal(row.liveUrl, liveUrl);
   }
 });
+check('selectPages lowercases a saved path that --eds-host will serve', () => {
+  const liveUrl = 'https://staging.example.com/News/Story';
+  const expected = ['https://staging.example.com/news/story'];
+  const state = { pages: [stRow('Story', { status: 'deployed', liveUrl })] };
+  const coverage = [covRow('Story', 'verified', {}, { deployedUrl: liveUrl })];
+  for (const source of [{ state }, { coverage }]) {
+    const { pages } = selectPages({ ...source, edsHost: 'build.example' });
+    assert.deepEqual(pages.map((p) => p.liveUrl), expected);
+  }
+});
 check('a prototype URL keeps its case', () => {
   const state = { pages: [stRow('Story', { prototypePath: 'stardust/prototypes/Story.html' })] };
   const opts = { state, stage: 'prototype', protoBase: 'http://localhost/Proto' };
@@ -814,14 +827,14 @@ check('the gate requests a saved mixed-case build URL in lowercase and keeps the
   const { gateAll, put, shots, compares, rows, done } = sandbox(['Story']);
   try {
     const url = 'https://origin.example/News/Story';
-    const liveUrl = 'https://eds.example/News/Story';
+    const liveUrl = 'https://a--b--c.aem.page/News/Story';
     const page = { slug: 'Story', url, status: 'deployed', liveUrl };
     put('stardust/state.json', JSON.stringify({ pages: [page] }));
     const masks = JSON.stringify({ Story: { masks: ['0:10'], reason: 'ticker' } });
     put('stardust/replica/gates/all-1440/masks.json', masks);
     const r = gateAll();
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(shots(), ['https://eds.example/news/story', url]);
+    assert.deepEqual(shots(), ['https://a--b--c.aem.page/news/story', url]);
     assert.ok(compares().Story.includes('--mask'));
     assert.equal(rows().Story.pass, true);
   } finally { done(); }
