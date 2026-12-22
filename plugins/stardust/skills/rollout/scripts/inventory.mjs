@@ -130,6 +130,19 @@ const stateUrls = new Map((stateDoc.pages || []).filter((p) => p && p.slug && p.
 const pages = [];
 const pinnedChanged = []; // pinned rows whose migrated HTML changed: kept, not re-flagged stale
 
+// A page and a folder index are two DA documents, so compare file names, not coverage paths.
+const fileByKey = new Map();
+for (const relHtml of htmlFiles) {
+  const key = relHtml.toLowerCase();
+  const other = fileByKey.get(key);
+  if (other) {
+    console.error(`rollout inventory: ${join(MIGRATED, other)} and ${join(MIGRATED, relHtml)} `
+      + 'differ only in case and would share one delivery path. Rename one. No files changed.');
+    process.exit(1);
+  }
+  fileByKey.set(key, relHtml);
+}
+
 for (const relHtml of htmlFiles) {
   const absHtml = join(MIGRATED, relHtml);
   const sourceHash = sha256(readFileSync(absHtml));

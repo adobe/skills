@@ -10,7 +10,7 @@
 // Run: node plugins/stardust/skills/rollout/scripts/test/inventory.test.mjs
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -282,6 +282,26 @@ check('a migrated page replaces an old manual row with different case', () => {
   assert.ok(!rows.some((p) => p.slug === 'old'));
   const kept = rows.find((p) => p.slug === 'keep');
   assert.deepEqual([kept.path, kept.delivery.status], ['/help', 'verified']);
+});
+
+page('Case.html', { slug: 'case-upper' });
+if (existsSync(join(migrated, 'case.html'))) {
+  console.log('skip  two migrated files that differ only in case: this disk ignores case');
+} else {
+  check('two migrated files that differ only in case stop inventory before it writes', () => {
+    page('case.html', { slug: 'case-lower' });
+    const before = readFileSync(join(out, 'coverage/pages.json'), 'utf8');
+    const r = run();
+    assert.equal(r.status, 1, r.stdout);
+    for (const f of ['Case.html', 'case.html']) assert.ok(r.stderr.includes(join(migrated, f)), r.stderr);
+    assert.equal(readFileSync(join(out, 'coverage/pages.json'), 'utf8'), before);
+    rmSync(join(migrated, 'case.html'));
+  });
+}
+check('a page and a folder index with one key are two documents, not a conflict', () => {
+  page('case/index.html', { slug: 'case-folder' });
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
 });
 
 rmSync(root, { recursive: true, force: true });
