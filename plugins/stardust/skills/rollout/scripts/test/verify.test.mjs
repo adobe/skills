@@ -17,7 +17,7 @@ import { promisify } from 'node:util';
 const scripts = dirname(import.meta.dirname);
 const { resolveLocalFile } = await import(pathToFileURL(join(scripts, 'lib.mjs')));
 const SCRIPT = join(scripts, 'verify.mjs');
-const html = '<h1>Story</h1><a href="/News/Story">Read</a>';
+const html = '<h1>Story</h1><a href="/news/story">Read</a>';
 
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'verify-coverage-'));
@@ -86,14 +86,32 @@ test('offline verification finds mixed-case files only under the requested root'
   assert.match(read().delivery.error, /not found under empty-export/);
 });
 
-test('verification reports only the missing link and keeps its spelling', (t) => {
+test('a link in the wrong case fails apart from a link to an unknown page', (t) => {
   const { cwd, read } = fixture(t);
   mkdirSync(join(cwd, 'content/news'), { recursive: true });
   const links = '<a href="/NEWS/Story/?id=1#top">Story</a><a href="/News/Missing">Missing</a>';
   writeFileSync(join(cwd, 'content/news/story.html'), html + links);
   const result = spawnSync(process.execPath, [SCRIPT, '--root', 'content'], { cwd });
   assert.equal(result.status, 1);
-  assert.equal(read().delivery.error, 'broken internal links: /News/Missing');
+  assert.equal(read().delivery.error, 'broken internal links: /News/Missing; '
+    + 'internal links in the wrong case (404 on EDS): /NEWS/Story → /news/story');
+  const query = '<a href="/news/story/?Id=A#Top">A</a>';
+  writeFileSync(join(cwd, 'content/news/story.html'), html + query);
+  assert.equal(spawnSync(process.execPath, [SCRIPT, '--root', 'content'], { cwd }).status, 0);
+});
+
+test('a wrong-case link names the served folder URL, and escapes have no case', (t) => {
+  const { cwd, page, read } = fixture(t);
+  const folder = { slug: 'News', path: '/news', source: { migratedHtml: 'm/News/index.html' } };
+  const cafe = { slug: 'cafe', path: '/caf%c3%a9' };
+  const file = join(cwd, 'stardust/rollout/coverage/pages.json');
+  writeFileSync(file, JSON.stringify({ pages: [page, folder, cafe] }));
+  mkdirSync(join(cwd, 'content/news'), { recursive: true });
+  const links = '<a href="/News/">News</a><a href="/caf%C3%A9">Café</a>';
+  writeFileSync(join(cwd, 'content/news/story.html'), html + links);
+  spawnSync(process.execPath, [SCRIPT, '--root', 'content'], { cwd });
+  const expected = 'internal links in the wrong case (404 on EDS): /News → /news/';
+  assert.equal(read().delivery.error, expected);
 });
 
 test('a local export keeps the original file spelling under its own root', (t) => {
