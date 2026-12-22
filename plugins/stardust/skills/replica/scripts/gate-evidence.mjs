@@ -151,6 +151,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listJobs, logPath } from './run-bg.mjs';
 import { parseSubstituted } from './reference-url.mjs';
+import { isRootRelative } from './foundation-freeze.mjs';
 
 // The shared rules (contracts.mjs) live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
@@ -186,7 +187,7 @@ export function parseArgs(argv) {
     else if (a === '--bg') o.bg = val(a, argv[++i]);
     else if (a === '--progress') o.progress = val(a, argv[++i]);
     else if (a === '--lint') { o.lint = val(a, argv[++i]); o.lintGiven = true; }
-    else if (a === '--content') o.content = val(a, argv[++i]);
+    else if (a === '--content') { o.content = val(a, argv[++i]); o.contentGiven = true; }
     else if (a === '--tables') o.tables = val(a, argv[++i]);
     else if (a === '--widths') { o.widths = val(a, argv[++i]).split(',').map((w) => Number(w.trim())); if (!o.widths.length || o.widths.some((w) => !Number.isInteger(w) || w <= 0)) throw new UsageError(`gate-evidence: --widths needs a comma list of pixel widths (got "${argv[i]}")`); }
     else if (a === '--height-tolerance') { o.heightTolerance = Number(val(a, argv[++i])); if (!Number.isFinite(o.heightTolerance) || o.heightTolerance < 0) throw new UsageError('gate-evidence: --height-tolerance needs a number of pixels'); }
@@ -733,7 +734,7 @@ export function unitCheck(slugs, { tables = DEFAULTS.tables, widths = DEFAULTS.w
   }
   return { pages, ungated, pending, failing, substituted };
 }
-/** Resolve the build once per page. Verify each width against its own capture. */
+/** Resolve each page once per content tree. Verify each width against its own capture. */
 export async function passVerifier(o, pages) {
   const { gateCoverage, inputsPage, localInputs, passInputs } = await import('./gate-all.mjs');
   const optional = (file) => file && existsSync(file) ? readJson(file).data : null;
@@ -742,10 +743,17 @@ export async function passVerifier(o, pages) {
   const bySlug = (rows) => new Map((rows || []).filter((p) => p?.slug).map((p) => [p.slug, p]));
   const stateBySlug = bySlug(state?.pages);
   const ledger = bySlug(Array.isArray(coverage) ? coverage : coverage?.pages);
-  const seen = new Map();
-  let inputsOf;
+  const trees = new Map();
   return (slug, width, row, tableDir) => {
-    inputsOf ??= localInputs({ contentDir: o.content, coverage });
+    const contentDir = row.contentDir ?? o.content ?? DEFAULTS.content;
+    if (row.contentDir != null && !isRootRelative(contentDir)) return 'invalid content directory';
+    if (o.contentGiven && resolve(contentDir) !== resolve(o.content)) {
+      return 'content directory differs from the capture';
+    }
+    if (!trees.has(contentDir)) {
+      trees.set(contentDir, { inputsOf: localInputs({ contentDir, coverage }), seen: new Map() });
+    }
+    const { inputsOf, seen } = trees.get(contentDir);
     if (!seen.has(slug)) {
       const page = inputsPage(slug, {
         state: { pages: [stateBySlug.get(slug)] }, coverage: [ledger.get(slug)],

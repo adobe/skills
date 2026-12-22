@@ -187,7 +187,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { freemem } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
 import { blockNames, capturePair, checkEdge, cssIssue, deliveredFile, probeDigest, sha256,
@@ -456,7 +456,11 @@ export function parseArgs(argv) {
     else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
     else if (a === '--no-clip') o.clip = false; else if (a === '--no-content') o.content = false; else if (a === '--no-probes') { o.clip = false; o.content = false; }
     else if (a === '--units') o.units = v(); else if (a === '--compare-only') o.compareOnly = true; else if (a === '--warmup') o.warmup = v(); else if (a === '--vh') o.vh = Number(v());
-    else if (a === '--coverage') o.coverage = need(a, v()); else if (a === '--content-dir') o.contentDir = need(a, v());
+    else if (a === '--coverage') o.coverage = need(a, v());
+    else if (a === '--content-dir') {
+      const dir = relative('.', need(a, v())) || '.';
+      o.contentDir = dir.split(sep).join('/');
+    }
     else if (a === '--max-browsers') maxFlag = need(a, v());
     else if (a === '--offset-max') { o.offsetMax = Number(need(a, v())); if (!(Number.isFinite(o.offsetMax) && o.offsetMax >= 0)) { console.error(`--offset-max needs a number of px\n\n${HELP}`); process.exit(1); } }
     else if (a === '--deadline-hint') o.deadlineHint = true;
@@ -1916,6 +1920,7 @@ async function main() {
     return {
       ...(stale || inconclusive ? { staleEds: true } : {}),
       ...(opts.stage === 'published' ? { edsOrigin: originOf(edsUrl(p)) } : {}),
+      ...(opts.contentDir !== 'content' ? { contentDir: opts.contentDir } : {}),
       slug: p.slug, path: p.deployedPath || new URL(p.liveUrl).pathname,
       template: p.template, tier: p.fidelityTier, origin: r.origin?.instrument,
       originAsymmetric: !!r.origin?.asymmetric, eds: r.eds?.instrument,

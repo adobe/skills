@@ -199,6 +199,7 @@ if (blockId) {
 function coverageRow(row, origin) {
   return {
     pass: row.pass, edsOrigin: row.edsOrigin || origin,
+    contentDir: row.contentDir,
     passWithOverride: row.passWithOverride ?? !!row.override,
     failing: row.failing, clipPass: row.clipPass, contentPass: row.contentPass,
     unitPass: row.unitPass, heightPass: row.heightPass,

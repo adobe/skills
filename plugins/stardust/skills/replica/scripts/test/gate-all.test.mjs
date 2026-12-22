@@ -1767,6 +1767,96 @@ check('the gate retains the rejected proof until a new capture replaces it', () 
   } finally { done(); }
 });
 
+check('rollout verifies a targeted capture against its own content directory', () => {
+  const project = deliveryProject();
+  const { root, live, preview, gate, ingest, close, evidence, rollout, out, delivery } = project;
+  try {
+    const published = join(root, 'published');
+    cpSync(join(root, 'content'), published, { recursive: true });
+    const page = join(published, 'a.html');
+    writeFileSync(page, '<main><h1>Published</h1></main>');
+    const verify = () => rollout('verify', '--root', 'published', '--slug', 'a');
+    const flags = ['--content-dir', 'published', '--only', 'a', '--recapture-eds'];
+    assert.equal(gate(live, flags).status, 0);
+    const runs = join(out, 'runs');
+    const table = join(runs, readdirSync(runs)[0]);
+    assert.equal(evidence('--unit', 'a', '--content', 'published').status, 0);
+    ingest(table);
+    assert.equal(delivery().gate.pass, true);
+    assert.equal(verify().status, 0);
+    assert.equal(rollout('update-coverage', 'a', '--status', 'verified').status, 0);
+    assert.equal(close().status, 0);
+    assert.equal(gate(preview, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(verify().status, 0, 'each host has its own content root');
+    assert.equal(close().status, 0);
+    writeFileSync(page, '<main><h1>Changed</h1></main>');
+    assert.equal(verify().status, 1, 'the archived live pass changed');
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.deepEqual(Object.keys(delivery().gate.staleEds), ['1440px on ' + live]);
+  } finally { project.done(); }
+});
+
+check('a first-page pin honors the custom tree and its deployment ledger', () => {
+  const project = deliveryProject();
+  const { root, live, gate, write, ingest, close, rollout } = project;
+  try {
+    const dir = 'stardust/first-page/gates/all-360';
+    const site = join(root, 'build/pages');
+    cpSync(join(root, 'content'), site, { recursive: true });
+    write('first-page/state.json', JSON.parse(readFileSync(join(root, 'stardust/state.json'))));
+    const flags = ['--state', 'stardust/first-page/state.json', '--out', dir,
+      '--width', '360', '--content-dir', site, '--recapture-eds'];
+    assert.equal(gate(live, flags).status, 0);
+    const table = dir + '/summary.json';
+    assert.match(ingest(table, '--pin'), /pinned 1:/);
+    const verify = () => rollout('verify', '--slug', 'a', '--root', 'build/pages');
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+    const put = { '/a': { ts: new Date(), status: 'live' } };
+    writeFileSync(join(site, '.deploy-ledger.json'), JSON.stringify(put));
+    assert.equal(verify().status, 1);
+    assert.equal(close().status, 1);
+    assert.match(ingest(table, '--pin'), /pinned 0:/);
+  } finally { project.done(); }
+});
+
+check('a custom root does not replace the default root for another width', () => {
+  const project = deliveryProject();
+  const { root, live, out, gate, ingest, verify, close, evidence, delivery } = project;
+  try {
+    const custom = join(root, 'built');
+    cpSync(join(root, 'content'), custom, { recursive: true });
+    assert.equal(gate(live).status, 0);
+    ingest();
+    const mobile = ['--width', '360', '--content-dir', custom];
+    assert.equal(gate(live, mobile).status, 0);
+    ingest(join(dirname(out), 'all-360/summary.json'));
+    assert.equal(verify().status, 0);
+    assert.equal(evidence('--unit', 'a', '--widths', '1440,360').status, 0);
+    assert.equal(evidence('--unit', 'a', '--widths', '360', '--content', 'content').status, 2);
+    writeFileSync(join(custom, 'nav.html'), '<p>New header</p>');
+    assert.match(close().stdout, /stale_eds:.*360.*a/);
+    assert.equal(verify().status, 1);
+    assert.deepEqual(Object.keys(delivery().gate.staleEds), ['360px on ' + live]);
+  } finally { project.done(); }
+});
+
+check('a saved gate cannot select a content directory outside the project', () => {
+  const { live, out, gate, unit, ingest, verify, close, done } = deliveryProject();
+  try {
+    assert.equal(gate(live).status, 0);
+    const file = join(out, 'summary.json');
+    const table = JSON.parse(readFileSync(file));
+    table.rows[0].contentDir = '../content';
+    writeFileSync(file, JSON.stringify(table));
+    assert.equal(unit().status, 2);
+    ingest();
+    assert.equal(verify().status, 1);
+    assert.equal(close().status, 1);
+  } finally { done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {
