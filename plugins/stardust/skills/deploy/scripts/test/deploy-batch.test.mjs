@@ -861,10 +861,17 @@ const overlap = async (dir, a, runB) => {
   let release; putGates.set(a, new Promise((r) => { release = r; }));
   const from = requests.length;
   const slow = run(['--content', dir, '--paths', `${dir}-a.txt`]);
-  while (!since(from).some((q) => q.method === 'PUT' && q.url.endsWith(`${a}.html`))) await new Promise((r) => { setTimeout(r, 5); });
-  const b = await runB();
-  const between = ledgerOf(dir);
-  release(); putGates.delete(a);
+  let ended = false; slow.then(() => { ended = true; });
+  const deadline = Date.now() + 20000;
+  let b; let between;
+  try {
+    while (!since(from).some((q) => q.method === 'PUT' && q.url.endsWith(`${a}.html`))) {
+      assert.ok(!ended && Date.now() < deadline, `the ${a} run never sent its PUT`);
+      await new Promise((r) => { setTimeout(r, 5); });
+    }
+    b = await runB();
+    between = ledgerOf(dir);
+  } finally { release(); putGates.delete(a); }
   assert.equal((await slow).code, 0);
   return { b, between };
 };
