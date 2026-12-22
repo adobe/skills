@@ -24,9 +24,9 @@
  *             not a document a deploy ledger records as sent (deploy/ledger-*.json beside --state, and
  *             <content>/.deploy-ledger.json — its file in this checkout or not), not an existing content document
  *             (nav, footer and fragments included, though no coverage row names them), and not under /library (the
- *             DA authoring library). A captured page no pass delivered, that a redirect the seeder writes (rollout's
- *             seed-redirects.mjs: every hop a 301 or 308) landed on, goes first and counts toward --max, or can be
- *             named. One destination takes one slot, at its first candidate's place; a query-less url of that
+ *             DA authoring library). A captured page no pass delivered, that a redirect the seeder gives a row
+ *             (rollout's seed-redirects.mjs: every hop a 301 or 308) landed on, goes first and counts toward --max,
+ *             or can be named. One destination takes one slot, at its first candidate's place; a query-less url of that
  *             destination replaces a query one. --max n keeps the first n (0 or absent: all). --slugs-out gets every
  *             coverage `slug` (for `crawl.mjs --reserve-slugs`) and --reserved-out every destination taken now
  *             (captured, coverage, ledgers, content; not the roster's own). --opening names the content file
@@ -71,7 +71,7 @@ const SELF = fileURLToPath(import.meta.url);
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs', './stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('extend-roster: contracts.mjs not found (looked in ../../stardust/scripts/, ../stardust/ and ./stardust/) — copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(2); }
-const { pathKey, deliveredUrl, documentPath, outputPathFor, renderingChanges, loadSibling } = await import(CONTRACTS.href);
+const { pathKey, deliveredUrl, documentPath, renderingChanges, urlParts, loadSibling } = await import(CONTRACTS.href);
 
 class UsageError extends Error {}
 const usage = (m) => { throw new UsageError(`extend-roster: ${m}`); };
@@ -146,11 +146,12 @@ export function capturedDestinations(state) {
 
 /**
  * The captured pages (`pages`: state.json rows and capture records) that `redirects` landed on: destination → the url
- * the page was captured at. Compared as pages (lib/same-page.mjs): another host or query variant is not it. Pure.
+ * the page was captured at. Compared as pages (lib/same-page.mjs): another query variant is not it, nor is a page off
+ * the site of `base`. Pure.
  */
 export function redirectTargets(pages, redirects, base) {
   const urls = pages.flatMap((p) => { try { return p?.url ? [new URL(p.url, base).href] : []; } catch { return []; } });
-  const landed = redirects.flatMap((r) => urls.find((u) => !renderingChanges(u, r.target).length) ?? []);
+  const landed = redirects.flatMap((r) => urls.find((u) => urlParts(u)?.host === urlParts(base)?.host && !renderingChanges(u, r.target).length) ?? []);
   return new Map(landed.map((u) => [destinationOf(u), u]));
 }
 
@@ -231,12 +232,17 @@ async function select(o) {
   for (const key of liveDocuments(o.content, dirname(o.state))) cov.paths.add(key); // a ledger's live document reserves its destination too
   const docs = new Set([...documents(o.content), ...(o.opening ? readList(o.opening) : [])].map((f) => pathKey(`/${f}`)));
   // a redirect target captured outside its pass's roster was never delivered: this pass can take it, first. Only for a
-  // redirect the seeder writes (its rules, seed-redirects.mjs): any other gains nothing from the page
-  const logFile = join(dirname(o.state), 'current', '_crawl-log.json');
-  const { crawlRedirects, decisionWhy } = await loadSibling('rollout', 'seed-redirects.mjs');
-  const redirects = crawlRedirects(state, existsSync(logFile) ? readJson(logFile, 'crawl log') : null).filter((row) => !decisionWhy(row));
-  const waiting = redirectTargets([...state.pages, ...records], redirects, state.site?.originUrl);
-  for (const [dest, url] of waiting) if (outputPathFor(url).passthrough) { waiting.delete(dest); console.error(`dropped ${url} — a redirect target migrate renders no page for`); }
+  // redirect the seeder gives a row (its rules, seed-redirects.mjs), and no row of the sheet sends its source elsewhere
+  const beside = (...p) => join(dirname(o.state), ...p);
+  const { crawlRedirects, seedRows } = await loadSibling('rollout', 'seed-redirects.mjs');
+  const sheet = existsSync(beside('redirects.tsv')) ? readFileSync(beside('redirects.tsv'), 'utf8').split('\n').map((l) => l.trim().split(/\t+|\s{2,}/)) : [];
+  const seeded = (row) => {
+    const { rows, cdn, counts } = seedRows([], [], [], { pathKey, deliveredUrl, crawl: [row] });
+    if (counts['not-a-page']) console.error(`dropped ${row.target} — a redirect target migrate renders no page for`);
+    return [...rows, ...cdn].some(([from, to]) => !sheet.some(([src, dst]) => pathKey(src) === pathKey(from) && pathKey(dst) !== pathKey(to)));
+  };
+  const log = existsSync(beside('current', '_crawl-log.json')) ? readJson(beside('current', '_crawl-log.json'), 'crawl log') : null;
+  const waiting = redirectTargets([...state.pages, ...records], crawlRedirects(state, log).filter(seeded), state.site?.originUrl);
   const r = selectRoster({ candidates: o.named ? candidates : [...waiting.values(), ...candidates], captured, waiting, delivered: cov.paths, documents: docs, max: o.max, named: o.named });
   for (const d of r.dropped) console.error(`dropped ${d.url} — ${d.why}`);
   if (r.refused.length) {

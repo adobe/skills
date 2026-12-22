@@ -158,7 +158,7 @@ await check('select --reserved-out: every destination taken at the opening — a
   assert.equal(named.code, 2); assert.match(named.err, /refused https:\/\/src\.test\/footer — delivered at \/footer/);
 });
 
-await check('select: a redirect target an earlier crawl captured outside its roster is selectable until it is delivered — named, or first in the roster, under the url it was captured at; another captured page, a url only another page\'s capture ended on, the target of a redirect the seeder never writes and a delivered one stay taken; one past the cap stays reserved; the variant the redirect landed on wins its destination; a passthrough target takes no slot', () => {
+await check('select: a redirect target an earlier crawl captured outside its roster is selectable until it is delivered — named, or first in the roster, under the url it was captured at; another captured page, a url only another page\'s capture ended on, the target of a redirect the seeder never writes and a delivered one stay taken; one past the cap stays reserved; the variant the redirect landed on wins its destination; a passthrough target, a redirect that gives no row and an off-site page take no slot', () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'extend-roster-redirect-')));
   const w = (rel, text) => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
   const reserved = () => readFileSync(join(dir, 'reserved.paths'), 'utf8').split('\n').filter((l) => ['/new', '/in-state', '/events-php'].includes(l));
@@ -194,6 +194,19 @@ await check('select: a redirect target an earlier crawl captured outside its ros
   assert.match(variant.err, /dropped https:\/\/src\.test\/events\.php/, 'migrate renders no page for it: it never takes a slot');
   assert.deepEqual(reserved(), ['/events-php']);
   assert.match(sel('https://src.test/new\n', '--named').err, /refused .*\/new — captured by an earlier run/, 'another variant than the captured one');
+  // a redirect that gives no row takes no slot: one whose target is served at its own source, one whose source the sheet
+  // already sends elsewhere; a sheet row to this very page still waits for it
+  rec('docs', 'https://src.test/docs/index.html'); rec('new', 'https://src.test/new');
+  log({ crawl: { redirects: [row('/docs/', 'https://src.test/docs/index.html')] } });
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', 'a self-map');
+  log({ crawl: { redirects: [row('/old', 'https://src.test/new')] } });
+  w('stardust/redirects.tsv', '# the owner\n/old/\t/other\n');
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', 'a claimed source');
+  w('stardust/redirects.tsv', '/old\t/new\n');
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/new\nhttps://src.test/other\n', 'the row is there, its page is not');
+  // off the origin's site: never, though that very page was captured
+  rec('away', 'https://other.test/p');
+  for (const extra of [{ external: true }, {}]) { log({ crawl: { redirects: [row('/away', 'https://other.test/p', extra)] } }); assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', `off-site ${JSON.stringify(extra)}`); }
   // a log of another shape holds no redirects; one that is no JSON is named
   for (const odd of [null, { runs: {} }, { runs: [null], crawl: { redirects: {} } }]) { log(odd); assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', JSON.stringify(odd)); }
   w('stardust/current/_crawl-log.json', '{ not json');
