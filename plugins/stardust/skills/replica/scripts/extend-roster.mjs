@@ -24,15 +24,16 @@
  *             not a document a deploy ledger records as sent (deploy/ledger-*.json beside --state, and
  *             <content>/.deploy-ledger.json — its file in this checkout or not), not an existing content document
  *             (nav, footer and fragments included, though no coverage row names them), and not under /library (the
- *             DA authoring library). A captured page that a followed redirect landed on (`redirects` of state.json and
- *             of current/_crawl-log.json) and no pass delivered is not taken: it goes first, or can be named. One destination takes one slot, at its first candidate's place; a query-less url
- *             of that destination replaces a query one. --max n keeps the first n (0 or absent: all). --slugs-out
- *             gets every coverage `slug` (for `crawl.mjs --reserve-slugs`) and --reserved-out every destination
- *             taken now (captured, coverage, ledgers, content). --opening names the content file paths recorded
- *             when the pass opened (`/a/index.html`, one per line; git-ignored files included): their destinations
- *             stay taken though the file has left the tree since, and --reserved-out needs it. --slugs-out and
- *             --reserved-out are written BEFORE the roster, each through a temp
- *             file + rename: a roster on disk means the selection completed. Hand the roster to capture as a file
+ *             DA authoring library). A captured page no pass delivered, that a redirect the seeder writes (rollout's
+ *             seed-redirects.mjs: every hop a 301 or 308) landed on, goes first and counts toward --max, or can be
+ *             named. One destination takes one slot, at its first candidate's place; a query-less url of that
+ *             destination replaces a query one. --max n keeps the first n (0 or absent: all). --slugs-out gets every
+ *             coverage `slug` (for `crawl.mjs --reserve-slugs`) and --reserved-out every destination taken now
+ *             (captured, coverage, ledgers, content; not the roster's own). --opening names the content file
+ *             paths recorded when the pass opened (`/a/index.html`, one per line; git-ignored files included): their
+ *             destinations stay taken though the file has left the tree since, and --reserved-out needs it. --slugs-out
+ *             and --reserved-out are written BEFORE the roster, each through a temp file + rename: a
+ *             roster on disk means the selection completed. Hand the roster to capture as a file
  *             (`crawl.mjs --pages-file`): a url may hold a comma. --named (urls the owner named): a url with a query
  *             string, one that is no http(s) url, or one whose destination is delivered, an existing document,
  *             the library, or captured by an earlier run exits 2 and writes nothing. A named url is dropped only
@@ -70,7 +71,7 @@ const SELF = fileURLToPath(import.meta.url);
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs', './stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('extend-roster: contracts.mjs not found (looked in ../../stardust/scripts/, ../stardust/ and ./stardust/) — copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(2); }
-const { pathKey, deliveredUrl, documentPath, loadSibling } = await import(CONTRACTS.href);
+const { pathKey, deliveredUrl, documentPath, outputPathFor, renderingChanges, loadSibling } = await import(CONTRACTS.href);
 
 class UsageError extends Error {}
 const usage = (m) => { throw new UsageError(`extend-roster: ${m}`); };
@@ -100,10 +101,11 @@ const isLibraryPath = (key) => key === '/library' || key.startsWith('/library/')
 
 /**
  * The roster: `candidates` filtered against `captured`, `delivered` and `docs` (destination key sets), one slot per
- * destination, a query-less url preferred, capped at `max`. `named` refuses what it would otherwise drop.
+ * destination, a query-less url preferred, capped at `max`. `named` refuses what it would otherwise drop. `waiting`
+ * (redirectTargets): a captured page still to deliver, open under its own url only, never another variant's.
  * Returns { urls, dropped: [{ url, why }], refused: [{ url, why }] }. Pure.
  */
-export function selectRoster({ candidates, captured, delivered, documents: docs, max = Infinity, named = false }) {
+export function selectRoster({ candidates, captured, waiting = new Map(), delivered, documents: docs, max = Infinity, named = false }) {
   const slots = new Map(); const dropped = []; const refused = [];
   for (const url of candidates) {
     let dest;
@@ -112,14 +114,15 @@ export function selectRoster({ candidates, captured, delivered, documents: docs,
       dest = destinationOf(url);
     } catch { (named ? refused : dropped).push({ url, why: 'not an http(s) url' }); continue; }
     const query = Boolean(new URL(url).search);
+    const taken = captured.has(dest) && !(waiting.has(dest) && !renderingChanges(waiting.get(dest), url).length);
     if (named && query) { refused.push({ url, why: 'has a query string — name the page without it' }); continue; }
     if (isLibraryPath(dest)) { (named ? refused : dropped).push({ url, why: `${dest} is the DA authoring library's folder (da-library writes it)` }); continue; }
     // a named url is refused on a delivered or document destination even when it is captured too (checked first)
     if (named && delivered.has(dest)) { refused.push({ url, why: `delivered at ${dest} (coverage)` }); continue; }
     if (named && docs.has(dest)) { refused.push({ url, why: `an existing content document holds ${dest}` }); continue; }
     // the owner named it: dropping it would close the pass on "0 new pages", which is not what happened
-    if (named && captured.has(dest)) { refused.push({ url, why: `captured by an earlier run (${dest}) and not delivered — a pass adds pages no run captured` }); continue; }
-    if (captured.has(dest)) { dropped.push({ url, why: `already captured (${dest})` }); continue; }
+    if (named && taken) { refused.push({ url, why: `captured by an earlier run (${dest}) and not delivered — a pass adds pages no run captured` }); continue; }
+    if (taken) { dropped.push({ url, why: `already captured (${dest})` }); continue; }
     if (delivered.has(dest)) { dropped.push({ url, why: `delivered at ${dest} (coverage)` }); continue; }
     if (docs.has(dest)) { dropped.push({ url, why: `an existing content document holds ${dest}` }); continue; }
     const held = slots.get(dest);
@@ -142,15 +145,13 @@ export function capturedDestinations(state) {
 }
 
 /**
- * The captured pages (`pages`: state.json rows and capture records) that a followed redirect (`redirects`: the rows of
- * state.json site.redirects and of every run of the crawl log) landed on: destination → the url each was captured at.
- * The crawl captures such a target whether or not it is on the roster. A url that is only another page's finalUrl is
- * that page. Pure.
+ * The captured pages (`pages`: state.json rows and capture records) that `redirects` landed on: destination → the url
+ * the page was captured at. Compared as pages (lib/same-page.mjs): another host or query variant is not it. Pure.
  */
 export function redirectTargets(pages, redirects, base) {
-  const key = (u) => { try { return destinationOf(new URL(u, base).href); } catch { return null; } };
-  const landed = new Set(redirects.filter((r) => r?.target && !r.external).map((r) => key(r.target)));
-  return new Map(pages.filter((p) => p?.url && landed.has(key(p.url))).map((p) => [key(p.url), new URL(p.url, base).href]));
+  const urls = pages.flatMap((p) => { try { return p?.url ? [new URL(p.url, base).href] : []; } catch { return []; } });
+  const landed = redirects.flatMap((r) => urls.find((u) => !renderingChanges(u, r.target).length) ?? []);
+  return new Map(landed.map((u) => [destinationOf(u), u]));
 }
 
 /** Coverage paths (as lookup keys) and slugs, from a rollout coverage pages.json object. Pure. */
@@ -215,7 +216,7 @@ export function parseArgs(argv) {
   return o;
 }
 
-function select(o) {
+async function select(o) {
   let text;
   try { text = readFileSync(o.candidates, 'utf8'); } catch (e) { return usage(`--candidates ${o.candidates}: ${e.code || e.message}`); }
   const candidates = text.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -229,15 +230,14 @@ function select(o) {
   const cov = coverageOf(readJson(o.coverage, '--coverage'));
   for (const key of liveDocuments(o.content, dirname(o.state))) cov.paths.add(key); // a ledger's live document reserves its destination too
   const docs = new Set([...documents(o.content), ...(o.opening ? readList(o.opening) : [])].map((f) => pathKey(`/${f}`)));
-  // a redirect target captured outside its pass's roster is not delivered: this pass can take it, before the new pages
-  // (the owner's earlier pass spent a slot on the redirect); a delivered one stays dropped by the coverage and content
+  // a redirect target captured outside its pass's roster was never delivered: this pass can take it, first. Only for a
+  // redirect the seeder writes (its rules, seed-redirects.mjs): any other gains nothing from the page
   const logFile = join(dirname(o.state), 'current', '_crawl-log.json');
-  const log = existsSync(logFile) ? readJson(logFile, 'crawl log') : {};
-  const redirects = [state.site, ...(log.runs || []).map((run) => run?.crawl), log.crawl].flatMap((from) => from?.redirects || []);
-  const waiting = [...redirectTargets([...state.pages, ...records], redirects, state.site?.originUrl)].filter(([key]) => !cov.paths.has(key) && !docs.has(key));
-  for (const [key] of waiting) captured.delete(key);
-  if (!o.named) candidates.unshift(...waiting.map(([, url]) => url));
-  const r = selectRoster({ candidates, captured, delivered: cov.paths, documents: docs, max: o.max, named: o.named });
+  const { crawlRedirects, decisionWhy } = await loadSibling('rollout', 'seed-redirects.mjs');
+  const redirects = crawlRedirects(state, existsSync(logFile) ? readJson(logFile, 'crawl log') : null).filter((row) => !decisionWhy(row));
+  const waiting = redirectTargets([...state.pages, ...records], redirects, state.site?.originUrl);
+  for (const [dest, url] of waiting) if (outputPathFor(url).passthrough) { waiting.delete(dest); console.error(`dropped ${url} — a redirect target migrate renders no page for`); }
+  const r = selectRoster({ candidates: o.named ? candidates : [...waiting.values(), ...candidates], captured, waiting, delivered: cov.paths, documents: docs, max: o.max, named: o.named });
   for (const d of r.dropped) console.error(`dropped ${d.url} — ${d.why}`);
   if (r.refused.length) {
     for (const d of r.refused) console.error(`refused ${d.url} — ${d.why}`);
@@ -246,6 +246,7 @@ function select(o) {
   }
   // the reservations first, the roster last: a roster on disk means every output of the selection is written
   if (o.slugsOut) writeAtomic(o.slugsOut, lines(cov.slugs));
+  for (const u of r.urls) captured.delete(destinationOf(u)); // a waiting target this pass takes: its page may be written
   if (o.reservedOut) writeAtomic(o.reservedOut, lines([...new Set([...captured, ...cov.paths, ...docs])].sort()));
   writeAtomic(o.out, lines(r.urls));
   console.error(`roster: ${r.urls.length} page(s) → ${o.out} (${candidates.length} candidate(s); ${captured.size} captured, ${cov.paths.size} delivered, ${docs.size} document destination(s) reserved)`);
