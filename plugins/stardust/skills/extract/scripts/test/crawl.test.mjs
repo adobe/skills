@@ -836,6 +836,23 @@ await checkAsync('capturePage: a 403 challenge on an inner page gets the solve w
     assert.equal(bare.page.calls.reload, 0, 'no solve window on an app-level 403');
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
+await checkAsync('capturePage: a challenge that answers the 5xx retry or the slash retry gets the same solve window and one bot signal, then BotChallenge, whatever its status; one that clears is the page; an ordinary failure there keeps its HTTPError', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  try {
+    const CF_200 = { status: 200, headers: { ...HTML, 'cf-mitigated': 'challenge' } };
+    const at = async (responses, reload = null) => {
+      const signals = []; const p = stubPage({ responses, reload, finalUrl: 'https://www.example.com/p' });
+      const hooks = { runLiveNavigation: (_p, _u, go) => go(), recordLiveNavigationSuccess: async () => {}, persistLiveStorageState: async () => {}, dropLiveStorageState: async () => {}, recordLiveBotSignal: async (u) => { signals.push(u); }, liveResponseSignalRecorded: () => false };
+      const got = await capturePage(p.context, 'https://www.example.com/p', 'p', argsFor(out), hooks).then((rec) => rec.title, (e) => e.errorClass);
+      return [got, p.page.calls.reload, signals.length];
+    };
+    for (const first of [500, 404]) {
+      for (const wall of [CF_403, CF_200]) assert.deepEqual(await at([{ status: first, headers: HTML }, wall]), ['BotChallenge', 3, 1], `${first}, then a challenged ${wall.status}`);
+      assert.deepEqual(await at([{ status: first, headers: HTML }, CF_403], { status: 200, headers: HTML }), ['Home', 1, 1], `${first}, then a challenge that clears`);
+      assert.deepEqual(await at([{ status: first, headers: HTML }, { status: 403, headers: HTML }]), ['HTTPError', 0, 0], `${first}, then a bare 403`);
+    }
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
 await checkAsync('capturePage: a navigation that never settles is a TimeoutError under the per-page deadline ("page deadline <s> s exceeded (--page-timeout)") and the tab is closed; 0 disables the deadline', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   try {
@@ -1093,23 +1110,25 @@ await checkAsync('capturePage: an address the page rewrites with the history API
     await assert.rejects(capturePage(walled.context, `${O}/to-challenge`, 'to-challenge', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: cf-mitigated: challenge' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
-await checkAsync('capturePage: a challenge that a script loads at the same path with a query (/p → /p?check=1, 403 cf-mitigated) during the scroll is BotChallenge, never captured with HTTP 200', async () => {
+await checkAsync('capturePage: a challenge that a script loads at the same path with a query (/p → /p?check=1, 403 cf-mitigated), or a reload answers at the same url with HTTP 200, during the scroll is BotChallenge, never captured with HTTP 200', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   try {
-    const p = stubPage({ clientReason: 'scriptInitiated' });
-    let onResponse = null; let steps = 0;
-    p.page.on = (ev, fn) => { if (ev === 'response') onResponse = fn; };
-    p.page.mainFrame = () => 'main';
-    const doc = (u, status, headers) => ({ url: () => u, status: () => status, headers: () => headers, request: () => ({ isNavigationRequest: () => true }), frame: () => 'main' });
-    const goto = p.page.goto;
-    p.page.goto = async (u) => { const res = await goto(u); onResponse(doc(URL_, 200, HTML)); return res; };
-    const eva = p.page.evaluate;
-    p.page.evaluate = async (fn, arg) => {
-      if (typeof fn === 'function' && fn.name === '' && typeof arg === 'number') { steps += 1; if (steps === 2) onResponse(doc(`${URL_}?check=1`, 403, { 'cf-mitigated': 'challenge', server: 'cloudflare' })); }
-      return eva(fn, arg);
-    };
-    await assert.rejects(capturePage(p.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: cf-mitigated: challenge' });
-    assert.equal(p.page.calls.evaluate.includes('capture'), false, 'the challenge body is never captured');
+    for (const [url, status] of [[`${URL_}?check=1`, 403], [URL_, 200]]) {
+      const p = stubPage({ clientReason: 'scriptInitiated' });
+      let onResponse = null; let steps = 0;
+      p.page.on = (ev, fn) => { if (ev === 'response') onResponse = fn; };
+      p.page.mainFrame = () => 'main';
+      const doc = (u, status, headers) => ({ url: () => u, status: () => status, headers: () => headers, request: () => ({ isNavigationRequest: () => true }), frame: () => 'main' });
+      const goto = p.page.goto;
+      p.page.goto = async (u) => { const res = await goto(u); onResponse(doc(URL_, 200, HTML)); return res; };
+      const eva = p.page.evaluate;
+      p.page.evaluate = async (fn, arg) => {
+        if (typeof fn === 'function' && fn.name === '' && typeof arg === 'number') { steps += 1; if (steps === 2) onResponse(doc(url, status, { 'cf-mitigated': 'challenge', server: 'cloudflare' })); }
+        return eva(fn, arg);
+      };
+      await assert.rejects(capturePage(p.context, URL_, 'p', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: cf-mitigated: challenge' });
+      assert.equal(p.page.calls.evaluate.includes('capture'), false, 'the challenge body is never captured');
+    }
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 await checkAsync('capturePage: a small page whose one heading is a bare "404" or "This page does not exist" → SoftNotFound (the shared rule does not name them); a full page or one with several headings stays a page', async () => {
