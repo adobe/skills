@@ -347,10 +347,8 @@ What it shows: `reference/coverage-model.md` § Dashboard stages.
 
 **Done is one verdict:** the rollout is complete when `node
 skills/rollout/scripts/done-check.mjs` exits 0; otherwise it prints one gap
-per line. Exit 3 (hands-off): incomplete — report its `left:` lines, never done.
-A hands-off reskin with an archetypes-only delivery lists its `content-pending`
-siblings as `awaiting content track`, not as gaps (rules: its `--help`).
-per line. Its pace and its `429` rule: `skills/deploy/reference/da-source-api.md`.
+per line (its pace and `429` rule: `skills/deploy/reference/da-source-api.md`).
+Exit 3 (hands-off): incomplete — report its `left:` lines, never done.
 
 ## What rollout does NOT do
 

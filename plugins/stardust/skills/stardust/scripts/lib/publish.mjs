@@ -6,11 +6,12 @@
  * (ledger pages.<slug>.migratedStatus, written by reskin-ledger.mjs record --stage migrated; failing and held do not)
  * AND its type's archetype is gated (ledger handoff.<type>.archetype, pages.<archetype>.status). It is replica's rule:
  * no page of a type ships before its archetype is proven, and none ships with its own gate failing. An untyped page
- * answers to its own gate only. Under a Figma donor every page also needs its archetype's local and preview Figma
- * evidence, and its own preview sanity (ledger pages.<slug>.migratedPreview, written by deploy-batch on upload) PASS
- * for the current code stamp; previewPending (deploy-batch, before it measures that preview) skips the own-preview
- * check. Other flows, and slugs that are not state pages (chrome, a coverage --new row), are not
- * judged here. Consumers: reskin-preflight --publish, rollout update-coverage and done-check, deploy deploy-batch (live).
+ * answers to its own gate only. Under a Figma donor every page also needs its own preview sanity (ledger
+ * pages.<slug>.migratedPreview, written by reskin-publish on upload) PASS for the current code stamp, and a typed page
+ * its archetype's local and preview Figma evidence; previewPending (reskin-preflight --publish, and reskin-publish
+ * before it measures that preview) skips the own-preview check. Other flows, and slugs that are not state pages
+ * (chrome, a coverage --new row), are not judged here. Consumers: reskin-preflight --publish, reskin-publish, rollout
+ * update-coverage and done-check.
  */
 const passes = (row) => {
   const verdict = typeof row === 'string' ? row : row?.verdict;
@@ -45,6 +46,16 @@ export function reskinPublishable(ledger, state, slug, { codeStamp, previewPendi
   }
   const figmaRequired = isFigmaReskin(state);
   if (!page.type && !figmaRequired) return { ok: true, reason: 'sibling gate gated' };
+  // Its own preview sanity, for the current EDS code (a Figma page; skipped while reskin-publish has yet to measure it).
+  const ownPreview = () => {
+    if (previewPending) return null;
+    const mine = ledger.pages[slug].migratedPreview;
+    if (mine?.verdict !== 'PASS') return mine ? `own preview sanity ${mine.verdict}` : 'no preview evidence of its own (reskin-publish measures it on upload)';
+    if (codeStamp !== undefined && mine.codeStamp !== codeStamp) return 'own preview evidence predates the current EDS code; deploy it again';
+    return null;
+  };
+  // An untyped page has no archetype to answer to: its own gate and its own preview evidence.
+  if (!page.type) { const why = ownPreview(); return why ? { ok: false, reason: why } : { ok: true, reason: 'untyped: sibling gate gated, own preview PASS' }; }
   const arch = ledger.handoff?.[page.type]?.archetype;
   if (!arch) return { ok: false, reason: `no archetype for type ${page.type}` };
   const entry = ledger.pages[arch];
@@ -61,11 +72,8 @@ export function reskinPublishable(ledger, state, slug, { codeStamp, previewPendi
     if (codeStamp !== undefined && deployed.codeStamp !== codeStamp) {
       return { ok: false, reason: `archetype ${arch} needs new preview evidence after the EDS code changed` };
     }
-    if (!previewPending) {
-      const own = ledger.pages[slug].migratedPreview;
-      if (own?.verdict !== 'PASS') return { ok: false, reason: own ? `own preview sanity ${own.verdict}` : 'no preview evidence of its own (deploy-batch measures it on upload)' };
-      if (codeStamp !== undefined && own.codeStamp !== codeStamp) return { ok: false, reason: 'own preview evidence predates the current EDS code; deploy it again' };
-    }
+    const why = ownPreview();
+    if (why) return { ok: false, reason: why };
   }
   return { ok: true, reason: 'sibling gate and archetype gated' };
 }

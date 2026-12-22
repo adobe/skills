@@ -97,9 +97,8 @@ Within a slot:
   parse doesn't reproduce the string (SKILL.md Phase 4).
 - **ctas** — every visible `a` with text and an `href`; one without an
   `href` is inline text, and a tab is a control, not a CTA. An `a` that
-  goes nowhere (`href="#"` alone, or `role="button"` on a `#…` /
-  `javascript:` href: a popup or toggle opener) is no CTA either: in
-  the stream it is a `cta` with `control: true`. `absHref` (the resolved
+  goes nowhere (a popup or toggle opener) is no CTA either: in the
+  stream it is a `cta` with `control: true`. `absHref` (the resolved
   absolute URL) is the identity the gate matches on; `href` is kept
   for provenance; `classes` help the mapping brief distinguish CTA
   kinds (button vs text link vs pagination).

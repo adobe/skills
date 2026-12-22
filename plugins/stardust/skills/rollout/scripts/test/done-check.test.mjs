@@ -328,12 +328,25 @@ check('redirects: a row whose path redirects to a delivered row is handled, not 
   assert.deepEqual(doneGaps({ pages: pages.slice(0, 4), ledgerLines: ENDED }).gaps, ['pages_unfinished:2'], 'no redirects.tsv: a redirected row is unfinished');
 });
 
-check('CLI: a redirected row is listed as redirected, not counted unfinished', () => {
+check('CLI: with --redirects a redirected row is listed as redirected, not counted unfinished', () => {
   const proj = project({ pages: [...CLEAN_PAGES, row('old', '/old', 'redirected')] });
   writeFileSync(join(proj, 'stardust', 'redirects.tsv'), '/old\t/about\n');
-  const r = run(proj, ['--offline']);
+  const r = run(proj, ['--offline', '--redirects', 'stardust/redirects.tsv']);
   assert.equal(r.status, 0, r.stdout);
   assert.deepEqual(r.stdout.trim().split('\n'), ['✓ complete (live probe skipped: --offline)', 'redirected: /old → /about']);
+  rmSync(proj, { recursive: true, force: true });
+});
+
+check('CLI: only a reskin run reads stardust/redirects.tsv without --redirects; any other flow is unchanged', () => {
+  const proj = project({ pages: [...CLEAN_PAGES, row('old', '/old', 'redirected')] });
+  writeFileSync(join(proj, 'stardust', 'redirects.tsv'), '/old\t/about\n');
+  const other = run(proj, ['--offline']);
+  assert.match(other.stdout, /pages_unfinished:1/, 'no flow: the file is not read');
+  assert.doesNotMatch(other.stdout, /redirected:/);
+  writeFileSync(join(proj, 'stardust', 'state.json'), JSON.stringify({ flow: 'reskin', pages: [] }));
+  const reskin = run(proj, ['--offline']);
+  assert.match(reskin.stdout, /redirected: \/old → \/about/, 'reskin: read by default');
+  assert.doesNotMatch(reskin.stdout, /pages_unfinished/);
   rmSync(proj, { recursive: true, force: true });
 });
 

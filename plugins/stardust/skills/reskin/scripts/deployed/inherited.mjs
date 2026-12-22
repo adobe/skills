@@ -120,22 +120,27 @@ function sourcesOf(attrs) {
   return urls;
 }
 
-// What the tags of the markup say: how many <h1> open, the image sources they name, and whether a <div> sits directly in
-// the document, <body> or <main>: how EDS delivers the sections of a page.
+// Page chrome: a header, nav or footer element, or an element with the banner, navigation or contentinfo role.
+const CHROME_EL = new Set(['header', 'nav', 'footer']);
+const CHROME_ROLE = /\srole\s*=\s*["']?(banner|navigation|contentinfo)\b/i;
+
+// What the tags of the markup say: how many <h1> open (chromeH1: those inside page chrome and not inside <main>, as a
+// logo <h1> in the site header), the image sources they name, and whether a <div> sits directly in the document,
+// <body> or <main>: how EDS delivers the sections of a page.
 function scanTags(markup) {
-  const open = [];
-  const scan = { h1: 0, sources: [], topLevelDiv: false };
+  const open = []; const chrome = [];
+  const scan = { h1: 0, chromeH1: 0, sources: [], topLevelDiv: false };
   for (const [tag, closing, name] of markup.matchAll(TAG)) {
     const el = name.toLowerCase();
     if (closing) {
       const at = open.lastIndexOf(el);
-      if (at >= 0) open.length = at;
+      if (at >= 0) { open.length = at; chrome.length = at; }
       continue;
     }
-    if (el === 'h1') scan.h1 += 1;
+    if (el === 'h1') { scan.h1 += 1; if (chrome.includes(true) && !open.includes('main')) scan.chromeH1 += 1; }
     scan.sources.push(...sourcesOf(tag.slice(name.length + 1)));
     if (el === 'div' && open.every((n) => WRAPPERS.has(n))) scan.topLevelDiv = true;
-    if (!VOID.has(el) && !tag.endsWith('/>')) open.push(el);
+    if (!VOID.has(el) && !tag.endsWith('/>')) { open.push(el); chrome.push(CHROME_EL.has(el) || CHROME_ROLE.test(tag)); }
   }
   return scan;
 }
@@ -154,13 +159,16 @@ export function plainAsserts(html, { h1Want = 1 } = {}) {
   return problems;
 }
 
-// The source page's <h1> count: the real <h1> tags in its saved page (stardust/current/pages/<slug>.html), one in
-// <header> or visually hidden included; comments, scripts, styles, noscript and template left out. 1 without a saved page.
+// The <h1> count the delivered page must have: the real <h1> tags of the source's saved page
+// (stardust/current/pages/<slug>.html), a visually hidden one included, those in its page chrome left out — EDS delivers
+// the header as a fragment, so a logo <h1> there is never in the page document (an article <header> inside <main> is
+// content and counts). Comments, scripts, styles, noscript and template left out. 1 without a saved page.
 export function sourceH1Count(sourcePath) {
   if (!existsSync(sourcePath)) return 1;
   try {
     const html = readFileSync(sourcePath, 'utf8').replace(INERT, '').replace(/<(noscript|template)(?=[\s/>])[\s\S]*?<\/\1\s*>/gi, '');
-    return scanTags(html).h1;
+    const { h1, chromeH1 } = scanTags(html);
+    return h1 - chromeH1;
   } catch { return 1; }
 }
 

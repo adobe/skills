@@ -15,7 +15,8 @@
  *                earlier pass's `end` never completes this one; a missing, blank or flag-shaped name exits 2
  *   --json       print { complete, gaps[], liveChecked } instead of one line per gap; a hands-off reskin run adds
  *                status (complete | incomplete | gaps) and left[]
- *   --redirects  stardust/redirects.tsv (default): `<old path>\t<new path>` rows; see pages_unfinished
+ *   --redirects  `<old path>\t<new path>` rows (default stardust/redirects.tsv in a reskin run; other flows only when
+ *                given); see pages_unfinished
  *   --state      state.json (default stardust/state.json): its flow; with flow reskin and handsOff true, the
  *                reskin ledger beside it (reskin/ledger.json) is read for what is left for the owner
  *
@@ -472,8 +473,9 @@ async function main() {
   const siteIndex = siteIndexGap(readJSON(arg('site-index', 'stardust/site-index.json')), pages);
   const handsOff = flow === 'reskin' && state.handsOff === true
     ? reskinLeft(state, pages, readJSON(join(dirname(STATE), 'reskin', 'ledger.json')), await loadReskinLedger()) : null;
-  const REDIRECTS = arg('redirects', 'stardust/redirects.tsv');
-  const redirects = existsSync(REDIRECTS) ? parseRedirects(readFileSync(REDIRECTS, 'utf8')) : [];
+  // a reskin run reads its redirects by default; any other flow only with --redirects (shared rollout behaviour unchanged)
+  const REDIRECTS = arg('redirects', flow === 'reskin' ? 'stardust/redirects.tsv' : null);
+  const redirects = REDIRECTS && existsSync(REDIRECTS) ? parseRedirects(readFileSync(REDIRECTS, 'utf8')) : [];
   const redirected = redirectedRows(pages, redirects).map((p) => `${pathOf(p)} → ${redirectOf(p, pages, redirects).to}`);
   const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, rateLimited, header, library, siteIndex, track: TRACK, handsOff, redirects });
   const GATES = arg('gates', 'stardust/replica/gates');

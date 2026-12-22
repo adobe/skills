@@ -654,10 +654,15 @@ await check('plainAsserts: the <h1> count is the source\'s, so a page whose sour
   assert.deepEqual(plainAsserts(PLAIN, { h1Want: 0 }), ['1 <h1> (the source has 0)']);
 });
 
-await check('sourceH1Count counts the saved source page\'s <h1> tags: one in <header> or visually hidden counts, inert ones do not, no page is 1', () => {
+await check('sourceH1Count counts the content <h1> tags of the saved source page: a visually hidden one counts, one in page chrome (a logo <h1> in the header: EDS delivers the header as a fragment) and inert ones do not, no page is 1', () => {
   const file = join(scratch, 'h1-source.html');
   const count = (html) => { writeFileSync(file, html); return sourceH1Count(file); };
-  assert.equal(count('<header><h1 class="logo">Brand</h1></header><main><h2>x</h2></main>'), 1);
+  assert.equal(count('<header><h1 class="logo"><a href="/"><img alt="Acme"></a></h1></header><main><h1>Welcome</h1></main>'), 1, 'the logo <h1> is chrome');
+  assert.equal(count('<header><h1 class="logo">Brand</h1></header><main><h2>x</h2></main>'), 0);
+  assert.equal(count('<div role="banner"><h1>Brand</h1></div><nav><h1>Menu</h1></nav><footer><h1>Foot</h1></footer><main><h1>Title</h1></main>'), 1, 'banner, nav and footer are chrome');
+  assert.equal(count('<main><article><header><h1>Title</h1></header></article></main>'), 1, 'an article header inside <main> is content');
+  // the delivered document (header as a fragment) then passes plainAsserts with that count
+  assert.deepEqual(plainAsserts('<body><header></header><main><div><h1>Welcome</h1></div></main></body>', { h1Want: count('<header><h1>Brand</h1></header><main><h1>Welcome</h1></main>') }), []);
   assert.equal(count('<main><h1 class="sr-only">Title</h1><h1>Again</h1></main>'), 2);
   assert.equal(count('<main><h2>x</h2></main><!-- <h1>c</h1> --><script>"<h1>"</script><noscript><h1>n</h1></noscript><template><h1>t</h1></template>'), 0);
   assert.equal(sourceH1Count(join(scratch, 'no-such-page.html')), 1);

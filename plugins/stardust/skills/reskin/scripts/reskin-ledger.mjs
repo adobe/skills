@@ -32,7 +32,7 @@
  *       records only a PASS (which makes it gated); a FAIL on it is refused, unless the gate code changed since
  *       (gateCodeStamp over GATE_SCRIPTS, kept on each round): that round is a re-gate, which releases the hold
  *       and restarts the fix budget. A record drops migratedPreview.
- *       Preview evidence (applyPreview, written by deploy-batch on each Figma sibling's own upload): migratedPreview
+ *       Preview evidence (applyPreview, written by reskin-publish on each Figma sibling's own upload): migratedPreview
  *       { verdict, codeStamp, contentSha, url, detail, at } and a round on gate `preview` — a FAIL is a fix round
  *       and leaves the page failing; the same failing checks again after a fix hold it.
  *   eyeball <slug> --verdict pass|fail [--note "…"]     the side-by-side donor judgment (Phase 5)
@@ -351,7 +351,7 @@ function recordMigrated(entry, gates, at, gateCode = null) {
   entry.migratedStatus = verdict === 'PASS' ? 'gated' : held ? 'held' : 'failing';
   if (held) entry.migratedHeld = held; else delete entry.migratedHeld;
 }
-// Pure: deploy-batch's sanity on the sibling's own preview (its upload, before live) → pages[slug].migratedPreview
+// Pure: reskin-publish's sanity on the sibling's own preview (its upload, before live) → pages[slug].migratedPreview
 // { verdict, codeStamp, contentSha, url, detail, at } and a migrated round on gate `preview`. A FAIL is a fix round
 // toward MIGRATED_FIX_ROUNDS and leaves the page failing; a FAIL with the same findings (sig) as the last preview
 // failure, after the content or code changed, holds it. The same upload measured again replaces its round. A later
@@ -435,7 +435,7 @@ function parse(argv) {
 }
 const readJson = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : undefined);
 function save(f, v) { mkdirSync(dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; writeFileSync(t, `${JSON.stringify(v, null, 2)}\n`); renameSync(t, f); }
-// The ledger's writers (this CLI, deploy-batch's preview evidence) read, change and write it under `<ledger>.lock`, the
+// The ledger's writers (this CLI, reskin-publish's preview evidence) read, change and write it under `<ledger>.lock`, the
 // deploy scripts' lock (deploy/file-lock.mjs): mkdir is atomic, a lock older than 60 s is reclaimed, the wait is bounded.
 export function lockLedger(f, { timeoutMs = 30000, staleMs = 60000 } = {}) {
   const lock = `${f}.lock`; mkdirSync(dirname(lock), { recursive: true });

@@ -214,6 +214,18 @@ check('publish: Figma archetypes require matching local and preview evidence wit
   assert.match(ok(l, state, 'sib').reason, /preview evidence .*\(no preview run\)$/);
 });
 
+check('publish: under Figma an untyped page answers to its own gate and its own preview evidence, no archetype', () => {
+  const { reskinPublishable: ok } = publish;
+  const state = { flow: 'reskin', designSource: { url: 'figma:redacted' }, pages: [{ slug: 'solo' }] };
+  const l = { pages: { solo: { migratedStatus: 'gated', migratedPreview: { verdict: 'PASS', codeStamp: 'c1' } } }, handoff: {} };
+  assert.equal(ok(l, state, 'solo', { codeStamp: 'c1' }).ok, true);
+  assert.doesNotMatch(ok({ pages: { solo: { migratedStatus: 'gated' } } }, state, 'solo', { codeStamp: 'c1' }).reason, /type undefined/);
+  assert.match(ok({ pages: { solo: { migratedStatus: 'gated' } } }, state, 'solo', { codeStamp: 'c1' }).reason, /no preview evidence of its own/);
+  assert.equal(ok({ pages: { solo: { migratedStatus: 'gated' } } }, state, 'solo', { codeStamp: 'c1', previewPending: true }).ok, true);
+  assert.match(ok({ pages: { solo: { migratedStatus: 'gated', migratedPreview: { verdict: 'PASS', codeStamp: 'c0' } } } }, state, 'solo', { codeStamp: 'c1' }).reason, /predates the current EDS code/);
+  assert.equal(ok({ pages: { solo: { migratedStatus: 'failing' } } }, state, 'solo', { previewPending: true }).ok, false, 'its own gate still decides');
+});
+
 check('publish: under Figma a page also needs its own preview sanity PASS for the current code; previewPending skips only that', () => {
   const { reskinPublishable: ok } = publish;
   const state = { flow: 'reskin', designSource: { url: 'figma:redacted' }, pages: [{ slug: 'arch', type: 't' }, { slug: 'sib', type: 't' }] };

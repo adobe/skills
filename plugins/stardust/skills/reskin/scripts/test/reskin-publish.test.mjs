@@ -78,7 +78,8 @@ await check('the publish rule: a refused page is previewed, never published (HEL
   assert.match(r.out, /^HELD \/r2 — r2: sibling gate failing$/m);
   assert.match(r.out, /^PUBLISHED 2, HELD 1$/m);
   const l = ledgerOf('site-r'); assert.equal(l['/r2'].status, 'previewed'); assert.equal(l['/r1'].status, 'live');
-  assert.deepEqual(JSON.parse(readFileSync(join(sd, 'reskin', 'h1-counts.json'), 'utf8')), { r1: 2, r2: 1 });
+  // r1's source has a brand <h1> in its header (chrome: EDS delivers the header as a fragment) and one in main
+  assert.deepEqual(JSON.parse(readFileSync(join(sd, 'reskin', 'h1-counts.json'), 'utf8')), { r1: 1, r2: 1 });
   // live from an earlier run and held now: the line says so, nothing is unpublished, and the next run still knows
   writeFileSync(join(proj, 'site-r', '.deploy-ledger.json'), JSON.stringify({ ...l, '/r2': { ...l['/r2'], status: 'live' } }));
   for (let i = 0; i < 2; i += 1) {
