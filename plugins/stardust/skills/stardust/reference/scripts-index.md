@@ -87,7 +87,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `rollout/blocks.mjs` — block dedup ledger: `[--out <dir>]`
 - `rollout/da-library.mjs` — DA library: `[--dry-run]`
 - `rollout/content-tree.mjs` — documents → page records
-- `rollout/record-delivery.mjs` — all rollout records + what is left — `--source <u> --live <h>`
+- `rollout/record-delivery.mjs` — rollout records + gaps — `--source <u> --live <h>`
 - `rollout/dashboard.mjs` — progress dashboard: `[--out <dir>]`
 - `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `--file <html> [--path </da/path> --content <dir> --json]`
 - `rollout/done-check.mjs` — run complete? exit 0 = yes: `[--live-host <h>|--offline --json]`
