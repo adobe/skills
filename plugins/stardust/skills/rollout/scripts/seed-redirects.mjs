@@ -168,8 +168,8 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     // no coverage row: the knowledge's URL; for a target the knowledge does not know, the URL migrate serves it at,
     // never a passthrough file it does not render
     else if (pageAt.has(r.target)) add(src, edsUrlOf(pageAt.get(r.target)), 'crawl');
-    else if (!servedUrlOf(pathOf(r.target), deliveredUrl)) counts['not-a-page'] += 1;
-    else add(src, servedUrlOf(pathOf(r.target), deliveredUrl), 'crawl');
+    else if (!servedUrlOf(r.target, deliveredUrl)) counts['not-a-page'] += 1;
+    else add(src, servedUrlOf(r.target, deliveredUrl), 'crawl');
   }
   return { rows, cdn, counts, decisions };
 }

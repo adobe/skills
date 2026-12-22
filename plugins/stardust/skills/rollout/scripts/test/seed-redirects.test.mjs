@@ -194,7 +194,7 @@ const seedCli = ({ pages, wave2, urls: known, redirects: moved = [], crawl: foll
   const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-served-"));
   const write = (f, text) => { mkdirSync(dirname(join(cwd, "stardust", f)), { recursive: true }); writeFileSync(join(cwd, "stardust", f), text); };
   try {
-    const cover = (list) => write("rollout/coverage/pages.json", JSON.stringify({ pages: list.map(([source, html, status = "verified"]) => ({ slug: html, path: `/${html.replace(/(\/index)?\.html$/, "")}`, source: { migratedHtml: `stardust/migrated/${html}`, sourceUrl: source && `${O}${source}` }, delivery: { status } })) }));
+    const cover = (list) => write("rollout/coverage/pages.json", JSON.stringify({ pages: list.map(([source, html, status = "verified"]) => ({ slug: html, path: `/${html.replace(/(^|\/)index\.html$|\.html$/, "")}`, source: { migratedHtml: `stardust/migrated/${html}`, sourceUrl: source && `${O}${source}` }, delivery: { status } })) }));
     if (pages) cover(pages);
     if (known) { write("spec/knowledge/urls.jsonl", known.map((u) => JSON.stringify(u)).join("\n")); write("spec/knowledge/redirects.jsonl", moved.map((r) => JSON.stringify(r)).join("\n")); }
     write("current/_crawl-log.json", JSON.stringify({ crawl: { redirects: followed } }));
@@ -308,6 +308,10 @@ check("CLI, two waves: a knowledge redirect to a page coverage does not have, or
   waves({ pages: [["/about.html", "about.html", "pending"], live], wave2: [live], ...setup }, [], [["/old", "/b"]]);
   const crawlOnly = [moved301("/old", "/about.html"), moved301("/old.html", "/b.html")];
   assert.deepEqual(seedCli({ pages: [["/about.html", "about.html", "pending"], live], crawl: crawlOnly }).rows, [["/old.html", "/b"]], "a waiting crawl redirect holds nothing back");
+});
+check("CLI: a crawl target that starts with `//` never falls back to the home page", () => {
+  const pages = [[null, "index.html"], [null, "news.html"], [null, "news/index.html", "pending"]];
+  assert.deepEqual(seedCli({ pages, crawl: [moved301("/old", "//news.html")] }).rows, [["/old", "/news"]]);
 });
 check("CLI: a source path that starts with `//` is a path, never a host: its redirect goes to its own page", () => {
   const migration = (src, target) => ({ kind: "migration", src, target });
