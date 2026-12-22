@@ -1857,6 +1857,177 @@ check('a saved gate cannot select a content directory outside the project', () =
   } finally { done(); }
 });
 
+check('verification and summary ingestion pick a newer targeted capture after an edit', () => {
+  const project = deliveryProject();
+  const { live, gate, root, out, ingest, unit, verify, close, delivery } = project;
+  try {
+    const args = ['--only', 'a', '--skip-existing', '--recapture-eds'];
+    assert.equal(gate(live).status, 0);
+    ingest();
+    const summary = readFileSync(join(out, 'summary.json'), 'utf8');
+    const css = join(root, 'blocks/cards/cards.css');
+    const latest = () => JSON.parse(readFileSync(join(out, 'a/pixel.json'))).measurementId;
+    for (const step of ['verify', 'summary']) {
+      writeFileSync(css, '.cards { gap: ' + (step === 'verify' ? 7 : 19) + 'px; }');
+      assert.equal(gate(live, args).status, 0);
+      assert.equal(readFileSync(join(out, 'summary.json'), 'utf8'), summary);
+      assert.equal(unit().status, 0);
+      if (step === 'summary') ingest();
+      else assert.equal(verify().status, 0, 'a targeted pass must replace the previous proof');
+      const current = delivery().gate;
+      assert.equal(current.pass, true);
+      assert.equal(current.measurementId, latest());
+      assert.equal(basename(dirname(current.table)), 'runs');
+      assert.equal(verify().status, 0);
+      assert.equal(close().status, 0);
+    }
+  } finally { project.done(); }
+});
+
+check('a preview summary cannot hide a stale targeted live pass from coverage', () => {
+  const project = deliveryProject();
+  const { root, live, preview, gate, ingest, verify, unit, close, rollout, delivery } = project;
+  try {
+    const args = ['--only', 'a', '--recapture-eds'];
+    assert.equal(gate(live, args).status, 0);
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 17px; }');
+    assert.equal(gate(preview).status, 0);
+    ingest();
+    assert.equal(delivery().gate.pass, null);
+    assert.equal(rollout('update-coverage', 'a', '--status', 'verified').status, 1);
+    assert.equal(verify().status, 1);
+    assert.equal(unit().status, 2);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(gate(live, args).status, 0);
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('a targeted failure holds verification until the same target gets a fresh pass', () => {
+  const project = deliveryProject();
+  const { live, gate, verify, rollout, delivery, ingest, close } = project;
+  try {
+    const args = ['--only', 'a', '--recapture-eds'];
+    const manual = () => rollout('update-coverage', 'a', '--status', 'verified');
+    assert.equal(gate(live).status, 0);
+    ingest();
+    assert.equal(gate(live, args, { STUB_PX: '{"a":{"pct":21}}' }).status, 2);
+    assert.equal(manual().status, 1);
+    assert.equal(delivery().gate.pass, false, 'keep the actual failure, not a stale summary');
+    assert.equal(delivery().status, 'failed');
+    assert.equal(verify().status, 1);
+    assert.equal(gate(live, args, { STUB_COMPARE_ERROR: 'yes' }).status, 2);
+    ingest();
+    assert.equal(delivery().gate.pass, false);
+    assert.equal(verify().status, 1);
+    assert.equal(gate(live, args).status, 0);
+    const check = rollout('verify', '--root', 'content');
+    assert.equal(check.status, 0, check.stdout);
+    assert.equal(delivery().status, 'verified', 'default verify includes fixed gate failures');
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('a targeted run without a coverage gate can still block manual verification', () => {
+  const project = deliveryProject();
+  const { live, gate, verify, close, rollout, delivery } = project;
+  try {
+    const args = ['--only', 'a', '--recapture-eds', '--width', '360'];
+    assert.equal(gate(live, args, { STUB_COMPARE_ERROR: 'yes' }).status, 2);
+    const manual = () => rollout('update-coverage', 'a', '--status', 'verified');
+    assert.equal(manual().status, 1);
+    assert.equal(verify().status, 1);
+    assert.match(close().stdout, /stale_eds:.*360.*a/);
+    assert.equal(gate(live, args).status, 0);
+    assert.equal(manual().status, 0);
+    assert.equal(delivery().gate.pass, true);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('a newer targeted pass with missing proof cannot clear a hold', () => {
+  const project = deliveryProject();
+  const { live, gate, root, out, ingest, verify, unit, close, delivery } = project;
+  try {
+    assert.equal(gate(live).status, 0);
+    ingest();
+    writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { gap: 23px; }');
+    assert.equal(verify().status, 1);
+    const args = ['--only', 'a', '--recapture-eds'];
+    assert.equal(gate(live, args).status, 0);
+    const dir = join(out, 'runs');
+    const file = join(dir, readdirSync(dir).sort().at(-1));
+    const table = JSON.parse(readFileSync(file));
+    delete table.rows[0].measurementId;
+    writeFileSync(file, JSON.stringify(table));
+    ingest();
+    assert.equal(delivery().gate.pass, null);
+    assert.equal(verify().status, 1);
+    assert.equal(unit().status, 2);
+    assert.equal(close().status, 1);
+    assert.equal(gate(live, args).status, 0);
+    assert.equal(verify().status, 0);
+  } finally { project.done(); }
+});
+
+check('a valid targeted pass wins over an older summary, but a missing report cannot', () => {
+  const { live, gate, ingest, out, verify, delivery, done } = deliveryProject();
+  try {
+    assert.equal(gate(live, [], { STUB_PX: '{"a":{"pct":18}}' }).status, 2);
+    ingest();
+    assert.equal(gate(live, ['--only', 'a', '--recapture-eds']).status, 0);
+    const runs = join(out, 'runs');
+    const file = join(runs, readdirSync(runs)[0]);
+    const latest = JSON.parse(readFileSync(file));
+    ingest();
+    assert.equal(delivery().gate.pass, true, 'summary ingestion reads the new measurement');
+    assert.equal(verify().status, 0);
+    const id = latest.rows[0].measurementId;
+    const target = delivery().gate.targets['1440px on ' + live];
+    assert.equal(target.measured.row.measurementId, id);
+    assert.equal(gate(live, ['--only', 'a', '--recapture-eds']).status, 0);
+    const last = join(runs, readdirSync(runs).sort().at(-1));
+    rmSync(last);
+    assert.equal(verify().status, 1, 'no table for the new screenshot');
+  } finally { done(); }
+});
+
+check('targeted gates keep failures on other widths, even without a full table', () => {
+  const project = deliveryProject();
+  const { live, gate, verify, delivery, close, rollout } = project;
+  try {
+    const args = ['--only', 'a', '--recapture-eds'];
+    const mobile = [...args, '--width', '360'];
+    const failure = { STUB_PX: '{"a":{"pct":19}}' };
+    assert.equal(gate(live, mobile, failure).status, 2);
+    assert.equal(gate(live, args).status, 0);
+    assert.equal(verify().status, 1);
+    assert.equal(delivery().gate.pass, false);
+    assert.match(close().stdout, /gate_failed:.*360.*a/);
+    assert.equal(gate(live, mobile).status, 0);
+    assert.equal(rollout('update-coverage', 'a', '--status', 'verified').status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('default verify reports new failures and a slug check leaves siblings alone', () => {
+  const { root, write, gateAll, rollout, done } = sandbox(['a', 'bad']);
+  try {
+    const env = edgeFixture(root);
+    const pages = ['a', 'bad'].map((slug) => ({ slug, path: '/' + slug,
+      delivery: { status: 'verified' } }));
+    write('rollout/coverage/pages.json', { pages });
+    assert.equal(gateAll(['--eds-host', env.STUB_EDGE, '--only', 'bad'], env).status, 2);
+    const verify = (...args) => rollout('verify', '--root', 'content', ...args);
+    const file = join(root, 'stardust/rollout/coverage/pages.json');
+    assert.equal(verify('--slug', 'a').status, 0);
+    assert.deepEqual(JSON.parse(readFileSync(file)).pages[1], pages[1]);
+    assert.equal(verify().status, 1);
+    assert.equal(JSON.parse(readFileSync(file)).pages[1].delivery.status, 'failed');
+  } finally { done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {
@@ -2122,7 +2293,7 @@ check('a pruned override cannot use a changed shot, pixel result or probe record
   } finally { done(); }
 });
 
-check('a targeted override can verify through its run file, not through a different run', () => {
+check('a targeted override must name the run file that proves it', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['news/story.v2']);
   try {
     const env = { ...edgeFixture(root), STUB_PX: '{"story.v2":{"pct":14}}' };
@@ -2148,7 +2319,10 @@ check('a targeted override can verify through its run file, not through a differ
     assert.equal(unit.status, 0, unit.stdout + unit.stderr);
     assert.equal(ingest(first), true);
     assert.equal(gateAll(args, env).status, 0);
-    assert.equal(ingest(first), null);
+    assert.equal(ingest(first), true);
+    const gate = JSON.parse(readFileSync(file)).pages[0].delivery.gate;
+    assert.equal(basename(gate.table), basename(latest()));
+    assert.notEqual(gate.measurementId, JSON.parse(readFileSync(first)).rows[0].measurementId);
     assert.equal(ingest(latest()), true);
   } finally { done(); }
 });
@@ -2183,6 +2357,7 @@ check('a saved page pass cannot claim a different measurement of the same build'
     const pages = [{ slug: 'a', path: '/a', delivery: { status: 'deployed' } }];
     write('rollout/coverage/pages.json', { pages });
     const args = ['--eds-host', env.STUB_EDGE, '--only', 'a', '--recapture-eds'];
+    const file = join(root, 'stardust/rollout/coverage/pages.json');
     const dir = join(out, 'runs');
     const run = () => {
       assert.equal(gateAll(args, env).status, 0);
@@ -2194,8 +2369,14 @@ check('a saved page pass cannot claim a different measurement of the same build'
       assert.equal(rollout('update-coverage', '--gate', table).status, 0);
       return rollout('verify', '--root', 'content', '--slug', 'a').status;
     };
-    assert.equal(verify(first), 1, 'a new capture invalidates the earlier table');
+    assert.equal(verify(first), 0, 'use the newer run, not the obsolete table');
+    const coverage = JSON.parse(readFileSync(file)).pages[0].delivery.gate;
+    assert.equal(coverage.measurementId, JSON.parse(readFileSync(second)).rows[0].measurementId);
+    assert.equal(basename(coverage.table), basename(second));
     assert.equal(verify(second), 0);
+    rmSync(second);
+    write('rollout/coverage/pages.json', { pages });
+    assert.equal(verify(first), 1, 'the old table alone cannot claim the new capture');
   } finally { done(); }
 });
 

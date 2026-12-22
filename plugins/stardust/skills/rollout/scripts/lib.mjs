@@ -5,7 +5,8 @@
  * contracts.mjs (skills/stardust/scripts/lib/README.md), resolved here once and
  * re-exported, so the rollout scripts keep importing them from ./lib.mjs.
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, renameSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, renameSync, rmSync,
+  readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
 // The shared rules live beside browser.mjs in the master skill's scripts dir: the plugin tree or the Setup step 7 copy.
@@ -247,7 +248,7 @@ export const isSourceParity = (f) => !!(f && f.fixability === 'out-of-scope' && 
  */
 export const blocksOptimised = (f) => !!f && (f.status === 'open' || f.status === 'in-progress') && !isSourceParity(f);
 
-export const { gateHolds, gateRowVerdict, recordGate, needsGateProof } = C;
+export const { gateHolds, gateRowVerdict, recordGate, needsGateProof, gateTarget } = C;
 
 /** Check a published pass against the records beside its full or partial table. */
 export function gatePassChecker(pages, state = 'stardust/state.json') {
@@ -353,6 +354,114 @@ export async function stalePass(page, check) {
     page.delivery.error = null;
   }
   return issue;
+}
+
+// Store only the fields coverage reports, not the full gate table or its probes.
+function coverageRow(row, origin) {
+  return {
+    pass: row.pass, edsOrigin: row.edsOrigin || origin,
+    contentDir: row.contentDir,
+    passWithOverride: row.passWithOverride ?? !!row.override,
+    failing: row.failing, clipPass: row.clipPass, contentPass: row.contentPass,
+    unitPass: row.unitPass, heightPass: row.heightPass,
+    ...(row.measurementId ? { measurementId: row.measurementId, slug: row.slug } : {}),
+    pct: row.pct, heightDelta: row.heightDelta, clipped: row.clipped ?? null,
+    content: row.content || null, reasons: row.reasons || [],
+    override: row.override?.verdict || null,
+    ...(row.staleEds ? { staleEds: true } : {}),
+  };
+}
+
+function mergeGate(delivery, raw, source) {
+  const now = new Date().toISOString();
+  const prev = delivery.gate;
+  const { origin, width, at, file } = source;
+  const pass = gateRowVerdict(raw);
+  const row = coverageRow(raw, origin);
+  if (source.pin && row.measurementId) row.firstPage = true;
+  const targets = gateTargets(delivery);
+  const hit = { at, file, row, width };
+  if (raw.probeErrors?.length) row.probeErrors = raw.probeErrors;
+  if (recordGate(targets, width, hit) === false) return prev;
+  const { stale, failure } = gateHolds(targets);
+  const held = failure || stale;
+  if (held) {
+    const gate = { ...held.row, width: held.width, table: held.file, at: now,
+      pass: failure ? false : null };
+    if (stale) {
+      gate.staleEds = staleTargets(targets);
+      gate.error = 'STALE EDS: run --recapture-eds at ' + Object.keys(gate.staleEds).join(', ');
+    } else if (pass === null && raw.error) {
+      gate.error = raw.error;
+      gate.table = file;
+    }
+    return { ...gate, targets: Object.fromEntries(targets) };
+  }
+  const errorOnly = gateErrorOnly('gate: ' + (prev?.reasons || []).join('; '));
+  if (pass === null && typeof prev?.pass === 'boolean' && !errorOnly) {
+    return { ...prev, error: raw.error, table: file, at: now };
+  }
+  return { ...row, pass, table: file, at: now, targets: Object.fromEntries(targets),
+    ...(pass === null ? { error: raw.error } : {}) };
+}
+
+function applyGate(delivery, gate) {
+  delivery.gate = gate;
+  const previous = delivery.status;
+  const failedGate = previous === 'failed' && delivery.error?.startsWith('gate: ');
+  if (gate.pass === false) {
+    if (failedGate || ['deployed', 'verified'].includes(previous)) {
+      delivery.status = 'failed';
+      delivery.error = 'gate: ' + (gate.reasons?.join('; ') || 'FAIL');
+    }
+  } else if (gate.staleEds && previous === 'verified') {
+    delivery.status = 'deployed';
+    delivery.verifiedAt = null;
+  } else if (failedGate && (gate.pass || gateErrorOnly(delivery.error))) {
+    delivery.status = 'deployed';
+    delivery.error = null;
+  }
+}
+
+/** Record a published measurement and check the other targets for the same page. */
+export async function ingestGateRow(page, r, source, check) {
+  page.delivery = page.delivery || {};
+  const entry = { ...r, edsOrigin: r.edsOrigin || source.origin };
+  const invalid = needsGateProof(entry) && await check(entry, source.width, source.file,
+    source.pin && page);
+  const measured = Number.isFinite(r.pct) && !r.probeErrors?.length;
+  const missing = source.pin && !measured && gateRowVerdict(r) !== false;
+  const row = invalid || missing ? { ...r, staleEds: true, pct: null } : r;
+  const gate = mergeGate(page.delivery, row, source);
+  if (gate === page.delivery.gate) return { gate: null, measured, row };
+  applyGate(page.delivery, gate);
+  await stalePass(page, check);
+  return { gate, measured, row };
+}
+
+/** Read each width once. Merge newer runs by page and host before verification. */
+export async function reconcileGates(pages, gates, check) {
+  const names = existsSync(gates) ? readdirSync(gates) : [];
+  const widths = names.filter((n) => /^all-[0-9]+$/.test(n)).map((n) => n.slice(4));
+  const byWidth = new Map();
+  if (!widths.length) return byWidth;
+  const { publishedRuns } = await loadSibling('replica', 'gate-evidence.mjs');
+  for (const width of widths) {
+    const published = publishedRuns(gates, width);
+    byWidth.set(width, published);
+    for (const page of pages) {
+      const history = published.targets.get(page.slug);
+      if (!history) continue;
+      const hits = [...history.values()].flatMap((t) => [t.measured, t.stale]).filter(Boolean)
+        .sort((a, b) => a.at - b.at);
+      for (const hit of hits) {
+        const last = gateTargets(page.delivery).get(gateTarget(width, hit.row.edsOrigin));
+        if (last && (last.stale || last.measured).at >= hit.at) continue;
+        await ingestGateRow(page, hit.row, hit, check);
+      }
+    }
+  }
+  return byWidth;
 }
 
 /** The target labels and times for outstanding checks in coverage. */

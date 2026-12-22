@@ -65,7 +65,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
   loadSibling, gatePassChecker, coverageChecks, gateTargets, recordGate, gateRowVerdict,
-  edsFetcher, RATE_LIMITED,
+  reconcileGates, edsFetcher, RATE_LIMITED,
 } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
@@ -210,7 +210,7 @@ async function historyIssue(history, page, check) {
   return failure;
 }
 
-async function gateGaps(gates, pages, state) {
+async function gateGaps(gates, pages, check, published) {
   const names = existsSync(gates) ? readdirSync(gates) : [];
   const widths = new Set(names.filter((n) => /^all-[0-9]+$/.test(n)).map((n) => n.slice(4)));
   const coverage = new Map();
@@ -221,10 +221,9 @@ async function gateGaps(gates, pages, state) {
   }
   if (!widths.size) return [];
   const { publishedRuns } = await loadSibling('replica', 'gate-evidence.mjs');
-  const check = gatePassChecker(pages, state);
   const gaps = [];
   for (const width of widths) {
-    const { targets } = publishedRuns(gates, width);
+    const { targets } = published.get(width) || publishedRuns(gates, width);
     const issues = { stale: [], failed: [] };
     for (const [page, checks] of coverage) {
       const history = targets.get(page.slug) || new Map();
@@ -359,11 +358,13 @@ async function main() {
   const library = libraryGap(readJSON(libraryMarkerPath(OUT)), { da: (config.site && config.site.da) || {}, delivered });
   const siteIndex = siteIndexGap(readJSON(arg('site-index', 'stardust/site-index.json')), pages);
   const GATES = arg('gates', 'stardust/replica/gates');
+  const check = gatePassChecker(pages, state);
+  const byWidth = await reconcileGates(pages, GATES, check);
   const verdict = doneGaps({
     pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, rateLimited,
     header, library, siteIndex, track: TRACK,
   });
-  verdict.gaps.push(...await gateGaps(GATES, pages, state));
+  verdict.gaps.push(...await gateGaps(GATES, pages, check, byWidth));
   verdict.complete = verdict.gaps.length === 0;
   const advisories = [...wideAdvisories(readWideTables(GATES)), ...unitsAdvisories(readGateTables(GATES))];
 

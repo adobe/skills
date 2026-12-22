@@ -33,9 +33,9 @@
  * result lines go to stdout.
  */
 import { readFileSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl,
-  gatePassChecker, stalePass, edsFetcher, RATE_LIMITED } from './lib.mjs';
+  gatePassChecker, stalePass, edsFetcher, RATE_LIMITED, reconcileGates } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -137,15 +137,17 @@ function renderCheck(type, body) {
   return null;
 }
 
+const check = gatePassChecker(pages);
 const target = pages.filter((p) => {
   if (onlySlug) return p.slug === onlySlug;
   if (ALL) return true;
-  return ['deployed', 'verified'].includes(p.delivery && p.delivery.status);
+  return ['deployed', 'verified'].includes(p.delivery?.status)
+    || (p.delivery?.status === 'failed' && p.delivery.error?.startsWith('gate: '));
 });
+await reconcileGates(target, join(dirname(OUT), 'replica', 'gates'), check);
 
 const now = new Date().toISOString();
 const results = [];
-const check = gatePassChecker(pages);
 for (const p of target) {
   const gate = p.delivery?.gate;
   const mismatch = await stalePass(p, check);

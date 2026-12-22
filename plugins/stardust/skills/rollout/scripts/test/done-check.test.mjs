@@ -271,7 +271,7 @@ check('a stale EDS row blocks completion, even after a pass or a partial gate', 
     write('runs/second.json', 2, stale);
     const blocked = checkDone();
     assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
-    assert.match(JSON.parse(blocked.stdout).gaps[0], /stale_eds:.*360.*home/);
+    assert.match(JSON.parse(blocked.stdout).gaps.join('\n'), /stale_eds:.*360.*home/);
     const noShot = { pct: null, error: 'missing capture', pass: false };
     write('runs/failed.json', 3, noShot);
     assert.equal(checkDone().status, 1, 'a failed capture cannot clear a stale width');
