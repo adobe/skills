@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -276,6 +276,56 @@ await check('a ledger deleted during a run, or replaced by JSON that is not an o
     assert.deepEqual(Object.keys(l), ['media/both/one.png'], how);
     assert.equal(l['media/both/one.png'].status, 'uploaded', how);
     assert.equal(r.err, '', how);
+  }
+});
+// The ledger is saved after every fifth file and at the end: with six files and --concurrency 1, the sixth PUT comes between the two saves.
+const manifestOf = (file, names) => { writeFileSync(join(proj, file), JSON.stringify(names.map((n) => ({ file: `six/${n}` })))); return ['--scope', 'saves', '--manifest', file, '--concurrency', '1']; };
+await check('a row is saved once: a file this run saved as failed and another run then uploaded stays uploaded (#1072 review)', async () => {
+  const file = join(proj, 'once-ledger.json');
+  const late = () => JSON.parse(readFileSync(file, 'utf8'))['media/saves/late.png'];
+  let saved; let other; let uploaded;
+  duringPut.set('s5.png', async () => {
+    saved = late();
+    writeFileSync(join(proj, 'six', 'late.png'), randomBytes(60));
+    other = await run([...manifestOf('late.json', ['late.png']), '--ledger', 'once-ledger.json']);
+    uploaded = late();
+  });
+  const r = await run([...manifestOf('once.json', ['late.png', 's1.png', 's2.png', 's3.png', 's4.png', 's5.png']), '--ledger', 'once-ledger.json']);
+  duringPut.clear(); rmSync(join(proj, 'six', 'late.png'), { force: true });
+  assert.equal(r.code, 1, r.out + r.err);
+  assert.equal(saved?.status, 'failed', 'the first save has the failure');
+  assert.equal(other.code, 0, other.out + other.err);
+  assert.equal(uploaded.status, 'uploaded');
+  assert.deepEqual(late(), uploaded);
+});
+await check('a row that changes again after a save is saved again (#1072 review)', async () => {
+  const file = join(proj, 'again-ledger.json');
+  let saved;
+  duringPut.set('s5.png', async () => { saved = JSON.parse(readFileSync(file, 'utf8')); writeFileSync(join(proj, 'six', 'late.png'), randomBytes(60)); });
+  await run([...manifestOf('again.json', ['late.png', 's1.png', 's2.png', 's3.png', 's4.png', 's5.png', 'late.png']), '--ledger', 'again-ledger.json']);
+  duringPut.clear(); rmSync(join(proj, 'six', 'late.png'), { force: true });
+  assert.equal(saved?.['media/saves/late.png'].status, 'failed');
+  assert.equal(JSON.parse(readFileSync(file, 'utf8'))['media/saves/late.png'].status, 'uploaded');
+});
+await check('rows whose save failed are saved by the next one; rows saved before the ledger was damaged are written again (#1072 review)', async () => {
+  const all = ['s1.png', 's2.png', 's3.png', 's4.png', 's5.png', 's6.png'];
+  const dir = join(proj, 'led'); const file = join(dir, 'l.json');
+  const old = { status: 'uploaded', file: 'two/two.png', size: 60 };
+  for (const [how, hooks, message] of [
+    // a file where the ledger's folder was: the lock cannot be taken
+    ['failed save', { 's1.png': async () => { renameSync(dir, `${dir}-aside`); writeFileSync(dir, ''); }, 's6.png': async () => { rmSync(dir); renameSync(`${dir}-aside`, dir); } }, /^da-media-upload: E[A-Z]+: .*\n$/],
+    ['damaged after a save', { 's6.png': async () => writeFileSync(file, '{"media') }, /^da-media-upload: ledger \S+ on disk is not readable JSON .*\n$/],
+  ]) {
+    rmSync(dir, { recursive: true, force: true }); mkdirSync(dir);
+    writeFileSync(file, JSON.stringify({ 'media/both/two.png': old }));
+    for (const [n, during] of Object.entries(hooks)) duringPut.set(n, during);
+    const r = await run([...manifestOf('all.json', all), '--ledger', 'led/l.json']);
+    duringPut.clear();
+    assert.equal(r.code, 0, `${how}\n${r.out}${r.err}`);
+    assert.match(r.err, message, how);
+    const l = JSON.parse(readFileSync(file, 'utf8'));
+    assert.deepEqual(l['media/both/two.png'], old, how);
+    assert.deepEqual(all.map((n) => l[`media/saves/${n}`]?.status), all.map(() => 'uploaded'), how);
   }
 });
 await check('re-run skips every uploaded file (same path and size) without a request; a changed size re-uploads', async () => {

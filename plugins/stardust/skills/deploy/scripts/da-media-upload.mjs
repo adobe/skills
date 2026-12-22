@@ -390,7 +390,7 @@ async function main() {
     }
   }
   const ledger = loadLedger(opts.ledger);
-  const changed = new Set(); // the DA paths whose rows this run writes: another run on the same ledger owns the others
+  const changed = new Set(); // the DA paths whose rows this run changed since its last save: any other row may be another run's by now
   const setRow = (daPath, row) => { ledger[daPath] = row; changed.add(daPath); };
   // The ledger is shared by every uploader on the site (cluster subagents upload at once during a
   // fan-out): persist takes the cross-process lock, re-reads the file on disk, lays the rows this run changed
@@ -404,6 +404,7 @@ async function main() {
         Object.assign(own, ledger); // nothing on disk to merge with: the rows as read at start, the changed ones on top
         console.error(`da-media-upload: ledger ${opts.ledger} on disk is not readable JSON (${e.message}) — every row this run read or changed is written over it`);
       } });
+      changed.clear(); // only once saved: after an error the next save writes these rows too
     } catch (e) { console.error(`da-media-upload: ${e.message}`); }
   };
   const counts = { uploaded: 0, skipped: 0, notImage: 0, tooLarge: 0, failed: 0, dry: 0 };
