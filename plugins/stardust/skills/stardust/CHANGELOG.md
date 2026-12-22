@@ -1,3 +1,10 @@
+## [1.17.4](https://github.com/adobe/skills/compare/stardust-v1.17.3...stardust-v1.17.4) (2026-12-22)
+
+
+### Bug Fixes
+
+* **stardust:** Use lowercase EDS paths in rollout coverage ([#1021](https://github.com/adobe/skills/issues/1021)) ([b4c73dd](https://github.com/adobe/skills/commit/b4c73dde9912a2289c98b786466b6162f7ae56df)), closes [#1018](https://github.com/adobe/skills/issues/1018)
+
 ## [1.17.3](https://github.com/adobe/skills/compare/stardust-v1.17.2...stardust-v1.17.3) (2026-12-22)
 
 
