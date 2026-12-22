@@ -427,7 +427,10 @@ async function main() {
   // kill mid-write never loses rows or leaves a ledger the next run refuses to parse.
   const persist = async () => {
     const own = Object.fromEntries([...changed].map((p) => [p, ledger[p]]));
-    try { mergeLedger(args.ledger, own, { onBad: (e) => console.error(`[deploy-batch] ledger on disk unreadable (${e.message}) — this run's rows are written over it`) }); }
+    try { mergeLedger(args.ledger, own, { onBad: (e) => {
+      Object.assign(own, disk, ledger); // nothing on disk to merge with: the rows as read at start, the changed ones on top
+      console.error(`[deploy-batch] ledger on disk unreadable (${e.message}) — every row this run read or changed is written over it`);
+    } }); }
     catch (e) { console.error(`[deploy-batch] ${e.message}`); }
   };
   const logLine = async (o) => appendFile(args.log, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);

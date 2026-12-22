@@ -996,6 +996,30 @@ await check('a page refused before another one blocks the host is named too, at 
   }
 });
 
+await check('a ledger damaged on disk during a run is written again with every row the run read, --force too (#1055 item 4)', async () => {
+  site('site-1055i', ['i1', 'i2', 'i3']);
+  assert.equal((await run(['--content', 'site-1055i'])).code, 0);
+  writeFileSync(join(proj, 'site-1055i-1.txt'), '/i1\n');
+  const file = join(proj, 'site-1055i', '.deploy-ledger.json');
+  for (const force of [[], ['--force']]) {
+    const before = ledgerOf('site-1055i');
+    if (!force.length) { before['/i1'].status = 'verify-fail'; writeFileSync(file, JSON.stringify(before)); }
+    let release; putGates.set('/i1', new Promise((r) => { release = r; }));
+    const from = requests.length;
+    const going = run(['--content', 'site-1055i', '--paths', 'site-1055i-1.txt', ...force]);
+    const deadline = Date.now() + 20000;
+    try {
+      while (!since(from).some((q) => q.method === 'PUT')) { assert.ok(Date.now() < deadline, 'no PUT'); await new Promise((r) => { setTimeout(r, 5); }); }
+      writeFileSync(file, '{"/i1": {"sta');
+    } finally { release(); putGates.delete('/i1'); }
+    const r = await going;
+    assert.equal(r.code, 0, r.err);
+    const l = ledgerOf('site-1055i');
+    assert.deepEqual([l['/i1']?.status, l['/i2'], l['/i3']], ['live', before['/i2'], before['/i3']], `${force}\n${r.err}`);
+    assert.match(r.err, /unreadable .* — every row this run read or changed is written over it/);
+  }
+});
+
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {
   assert.ok(allOutput.length > 20);
   for (const s of allOutput) for (const secret of SECRETS) assert.ok(!s.includes(secret), `token leaked to output: ${s.slice(0, 200)}`);
