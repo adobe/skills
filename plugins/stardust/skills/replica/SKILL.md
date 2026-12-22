@@ -103,13 +103,17 @@ extract is reused, nothing else is.)
 **Bounded entry (one page, or a pilot):** `$stardust extract <URL> --single
 --dynamics` (or `--pages <slug,...> --dynamics`) is a first-class way in: what recreation needs per page,
 without page typing, module detection (needed only when Phase 5 fans out)
-or the descriptive synthesis (Phase 2 takes the bounded branch).
+or the descriptive synthesis (Phase 2 takes the bounded branch). If no
+`stardust/state.json` exists afterwards, write it with one row per page
+(`slug`, `url`, `title`, `type`, `status: "extracted"`); if
+`assets/fonts/` is missing, download the files the page's `@font-face`
+rules name.
 
 If extract fell back to headed Chrome, the gate captures need `--headed` too.
 
 **As soon as the roster is in `state.json`, start `check-once.mjs freeze`
 through `run-bg.mjs`** (`reference/check-once.md`): it captures the live side
-of every page at the four widths while you build, about a minute per page.
+of every page at the four widths while you build, one to several minutes per page.
 
 ### Phase 2 — PRESERVE DIRECTION (mechanical — never invoke the stardust `direct` skill)
 

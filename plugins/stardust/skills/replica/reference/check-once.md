@@ -15,6 +15,8 @@ node $BG start --name <unit> -- node $C --only <slug,…> --eds-host https://<br
 node $BG wait
 ```
 
+A stopped `freeze` keeps what it finished: start it again and it does the rest.
+
 **A page passes** when at every width at most 1 % of the pixels differ after alignment, the height is within 5 %,
 nothing scrolls sideways and no text of the live page is missing. A page that passed is not measured again until its
 content, its blocks, the shared code or the live reference change: the script decides that, never you. Run it as
@@ -39,5 +41,9 @@ source often serves a smaller rendition to small screens, and the platform serve
 **What is not run:** a confirmation round after a pass, a preview-host pass before the live one, a second roster table,
 the wide report. The content-cap row (`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.
 
+**Open states are not in the picture.** The check sees the page at rest. Open every menu, drawer, dialog and tab on both
+sides, at 1440 and 360, take a screenshot of each and compare them before you call the page done.
+
 **Dynamic features are used, not counted.** Every feature marked `done` or `interim` has a check that clicks, types or
-plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest.
+plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest. A form
+that has no endpoint yet cannot pass `form-flow`: check its validation message with `click-changes`, mark it `interim`.
