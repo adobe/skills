@@ -816,7 +816,7 @@ await check('the already-live check on a re-run that gets a persisting 429 halts
   const r = await run(['--content', 'site-v', '--concurrency', '1']);
   throttled = false;
   assert.equal(r.code, 4, r.out + r.err);
-  assert.match(haltLines(r.err)[0] || '', /^HALT \/v1 429 — /);
+  assert.match(haltLines(r.err)[0] || '', /^HALT \/v2 429 — /, '/v1 may be refused alone; the 429 for /v2 blocks the host');
   assert.equal(since(from).filter((q) => q.method !== 'GET').length, 0, 'nothing sent to the admin API');
   assert.deepEqual(Object.values(ledgerOf('site-v')).map((x) => x.status), ['live', 'live']);
 });
@@ -899,6 +899,49 @@ await check('… and keeps the other\'s sendPending: an edited page a 401 halted
   const r = await run(B, fresh);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET'], `the edited page is sent\n${r.err}`);
+});
+await check('one page the host keeps refusing does not stop the re-run: the other pages are sent, it stays pending, exit 4 (#1055 item 1)', async () => {
+  site('site-1055a', ['r1', 'r2-refused', 'r3', 'r4']);
+  throttledPaths.add('/r2-refused');
+  try {
+    await run(['--content', 'site-1055a', '--concurrency', '1']);
+    const before = ledgerOf('site-1055a')['/r2-refused'];
+    const r = await run(['--content', 'site-1055a', '--concurrency', '1']);
+    const l = ledgerOf('site-1055a');
+    assert.deepEqual([l['/r3']?.status, l['/r4']?.status], ['live', 'live'], `the other pages are sent\n${r.err}`);
+    assert.deepEqual(l['/r2-refused'], before, 'the refused page keeps its row');
+    assert.equal(r.code, 4, r.err);
+    assert.match(r.err, /1 page\(s\) not checked.*: \/r2-refused$/m);
+    assert.match(r.err, /done\. 2 ok, 0 failed\./, 'and is not a failure');
+  } finally { throttledPaths.delete('/r2-refused'); }
+});
+await check('the same for a page already live: the pages after it are sent, its row stays, exit 4 (#1055 item 1)', async () => {
+  site('site-1055b', ['l1-refused']);
+  assert.equal((await run(['--content', 'site-1055b'])).code, 0);
+  const before = ledgerOf('site-1055b')['/l1-refused'];
+  site('site-1055b', ['l2']);
+  throttledPaths.add('/l1-refused');
+  try {
+    const r = await run(['--content', 'site-1055b', '--concurrency', '1']);
+    const l = ledgerOf('site-1055b');
+    assert.equal(l['/l2']?.status, 'live', `the new page is sent\n${r.err}`);
+    assert.deepEqual(l['/l1-refused'], before);
+    assert.equal(r.code, 4, r.err);
+  } finally { throttledPaths.delete('/l1-refused'); }
+});
+await check('a refused page and a page that fails in one run: both are named, and the refused one decides the exit, 4 (#1055 item 1)', async () => {
+  site('site-1055f', ['f1-refused']);
+  assert.equal((await run(['--content', 'site-1055f'])).code, 0);
+  site('site-1055f', ['f2-flaky']);
+  throttledPaths.add('/f1-refused');
+  const r = await run(['--content', 'site-1055f', '--retries', '1']);
+  throttledPaths.delete('/f1-refused');
+  assert.equal(r.code, 4, r.err);
+  assert.match(r.err, /done\. 0 ok, 1 failed\./);
+  assert.match(r.err, /^ {2}\/f2-flaky {2}put-fail/m);
+  assert.match(r.err, /1 page\(s\) not checked.*: \/f1-refused$/m);
+  assert.equal(haltLines(r.err).length, 0, 'the batch was not halted');
+  assert.match(r.err, /Wait 10 minutes, then re-run: node .*--content site-1055f --retries 1$/m);
 });
 
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {
