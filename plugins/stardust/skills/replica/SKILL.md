@@ -228,7 +228,8 @@ never a verdict: fix the capture and re-run.
 static gate passes** (`reference/recreation-procedure.md` § Interaction
 parity): motion is OBSERVED with `motion-observe.mjs`, never inferred from
 classes or CSS; only what fired is implemented; the prototype is observed
-the same way and compared with `motion-compare.mjs`. Record
+the same way and compared with `motion-compare.mjs` (it matches by class
+name: confirm a `MISSING` on both pages before you act on it). Record
 `motion: {observed, implemented, dead[]}` in `progress.json`; an edit made
 for it changes the prototype, so the next check measures it again.
 
