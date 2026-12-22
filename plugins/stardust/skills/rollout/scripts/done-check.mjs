@@ -215,7 +215,7 @@ async function gateGaps(gates, pages, check, published) {
   const widths = new Set(names.filter((n) => /^all-[0-9]+$/.test(n)).map((n) => n.slice(4)));
   const coverage = new Map();
   for (const page of pages) {
-    const checks = coverageChecks(gateTargets(page.delivery));
+    const checks = coverageChecks(gateTargets(page));
     coverage.set(page, checks);
     for (const hit of checks) widths.add(hit.width);
   }

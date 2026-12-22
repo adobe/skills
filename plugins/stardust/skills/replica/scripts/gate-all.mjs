@@ -1428,8 +1428,10 @@ function keepOtherChecks(out, rows) {
   if (!previous?._provenance?.writtenAt) return;
   const next = new Map(rows.map((row) => [row.slug, row]));
   const keep = previous.rows.filter((row) => {
+    const legacy = !row.edsOrigin;
     row.edsOrigin ??= previous._provenance.eds;
     if (!row.edsOrigin) return false;
+    if (legacy && gateRowVerdict(row) === false) return true;
     const failed = gateRowVerdict(row) === false;
     const now = next.get(row.slug);
     if (!now) return isErrorRow(row) || row.staleEds || failed;

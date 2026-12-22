@@ -300,15 +300,59 @@ function legacyGateRow(gate, edsOrigin) {
   return gateRowVerdict(row) === false ? row : null;
 }
 
+// Index each old table once. A full sweep can replace the original summary.
+const legacyTables = new Map();
+function historicalRows(base) {
+  if (legacyTables.has(base)) return legacyTables.get(base);
+  const runs = join(base, 'runs');
+  const files = existsSync(runs) ? readdirSync(runs).filter((f) => f.endsWith('.json')) : [];
+  const rows = new Map();
+  for (const file of [join(base, 'summary.json'), ...files.map((f) => join(runs, f))]) {
+    const table = readJSON(file);
+    const at = Date.parse(table?._provenance?.writtenAt);
+    if (!Number.isFinite(at)) continue;
+    for (const row of table.rows || []) {
+      if (gateRowVerdict(row) !== false) continue;
+      const origin = URL.parse(row.edsOrigin || table._provenance.eds)?.origin;
+      const hit = { origin, at, pct: row.pct };
+      for (const key of [row.slug, row.path].filter(Boolean)) {
+        if (!rows.has(key)) rows.set(key, []);
+        rows.get(key).push(hit);
+      }
+    }
+  }
+  legacyTables.set(base, rows);
+  return rows;
+}
+
+function historicalOrigin(page, file, gate) {
+  const dir = dirname(file);
+  const base = basename(dir) === 'runs' ? dirname(dir) : dir;
+  const rows = historicalRows(base);
+  const until = Date.parse(gate.at);
+  const matches = (rows.get(page.slug) || rows.get(page.path) || [])
+    .filter((hit) => hit.at <= until && hit.pct === gate.pct)
+    .sort((a, b) => b.at - a.at);
+  const latest = matches.filter((hit) => hit.at === matches[0].at);
+  const hosts = new Set(latest.map((hit) => hit.origin));
+  return hosts.size === 1 ? matches[0].origin : undefined;
+}
+
 /** Keep older failures by host and width. Older edge passes still need proof. */
-export function gateTargets(delivery) {
+export function gateTargets(page) {
+  const delivery = page.delivery;
   const gate = delivery?.gate;
   if (gate?.targets) return new Map(Object.entries(gate.targets));
   const targets = new Map();
   const file = gate?.table || delivery?.pinned?.table;
-  const origin = URL.parse(gate?.edsOrigin || delivery?.deployedUrl)?.origin;
-  if (!gate || !file || !origin || origin === 'null') return targets;
+  if (!gate || !file) return targets;
   const width = gateWidth(file, gate.width);
+  let origin = URL.parse(gate.edsOrigin || delivery.deployedUrl)?.origin;
+  if (!gate.edsOrigin && gate.pass === false && width !== 'unknown') {
+    const measured = historicalOrigin(page, file, gate);
+    if (measured || (origin && C.isEdge(origin))) origin = measured;
+  }
+  if ((!origin || origin === 'null') && gate.pass !== false) return targets;
   const row = legacyGateRow(gate, origin);
   if (row) recordGate(targets, width, { width, file, row, at: Date.parse(gate.at) || 0 });
   return targets;
@@ -328,7 +372,7 @@ export function coverageChecks(targets) {
 export async function stalePass(page, check) {
   const gate = page.delivery?.gate;
   if (!gate) return null;
-  const targets = gateTargets(page.delivery);
+  const targets = gateTargets(page);
   let issue;
   for (const hit of coverageChecks(targets)) {
     const { row, width, file } = hit;
@@ -372,14 +416,15 @@ function coverageRow(row, origin) {
   };
 }
 
-function mergeGate(delivery, raw, source) {
+function mergeGate(page, raw, source) {
+  const { delivery } = page;
   const now = new Date().toISOString();
   const prev = delivery.gate;
   const { origin, width, at, file } = source;
   const pass = gateRowVerdict(raw);
   const row = coverageRow(raw, origin);
   if (source.pin && row.measurementId) row.firstPage = true;
-  const targets = gateTargets(delivery);
+  const targets = gateTargets(page);
   const hit = { at, file, row, width };
   if (raw.probeErrors?.length) row.probeErrors = raw.probeErrors;
   if (recordGate(targets, width, hit) === false) return prev;
@@ -432,7 +477,7 @@ export async function ingestGateRow(page, r, source, check) {
   const measured = Number.isFinite(r.pct) && !r.probeErrors?.length;
   const missing = source.pin && !measured && gateRowVerdict(r) !== false;
   const row = invalid || missing ? { ...r, staleEds: true, pct: null } : r;
-  const gate = mergeGate(page.delivery, row, source);
+  const gate = mergeGate(page, row, source);
   if (gate === page.delivery.gate) return { gate: null, measured, row };
   applyGate(page.delivery, gate);
   await stalePass(page, check);
@@ -455,7 +500,7 @@ export async function reconcileGates(pages, gates, check) {
       const hits = [...history.values()].flatMap((t) => [t.measured, t.stale]).filter(Boolean)
         .sort((a, b) => a.at - b.at);
       for (const hit of hits) {
-        const last = gateTargets(page.delivery).get(gateTarget(width, hit.row.edsOrigin));
+        const last = gateTargets(page).get(gateTarget(width, hit.row.edsOrigin));
         if (last && (last.stale || last.measured).at >= hit.at) continue;
         await ingestGateRow(page, hit.row, hit, check);
       }

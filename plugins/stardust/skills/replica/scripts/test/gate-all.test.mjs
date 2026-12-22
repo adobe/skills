@@ -2028,6 +2028,35 @@ check('default verify reports new failures and a slug check leaves siblings alon
   } finally { done(); }
 });
 
+check('legacy coverage uses the measured host even when deployment names preview', () => {
+  for (const first of ['live', 'preview', 'unknown']) {
+    const { live, preview, gate, write, verify, ingest, close, delivery, done } = deliveryProject();
+    try {
+      const file = 'replica/gates/all-1440/summary.json';
+      const at = '2026-01-01T00:00:00Z';
+      const reasons = ['pixel 20%'];
+      const row = { slug: 'a', pass: false, pct: 20, reasons };
+      const prior = { eds: live, breakpoint: 1440, writtenAt: at };
+      if (first !== 'unknown') write(file, { _provenance: prior, rows: [row] });
+      const failed = { pass: false, pct: 20, table: 'stardust/' + file, at, reasons };
+      const state = { status: 'failed', error: 'gate: pixel 20%', gate: failed,
+        deployedUrl: preview + '/a' };
+      write('rollout/coverage/pages.json', { pages: [{ slug: 'a', path: '/a', delivery: state }] });
+      if (first !== 'live') {
+        assert.equal(gate(preview).status, 0);
+        ingest();
+        assert.equal(verify().status, 1, first);
+        assert.equal(delivery().gate.pass, false);
+      }
+      assert.equal(gate(live, ['--recapture-eds']).status, 0);
+      ingest();
+      const expected = first === 'unknown' ? 1 : 0;
+      assert.equal(verify().status, expected, first);
+      assert.equal(close().status, expected, first);
+    } finally { done(); }
+  }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {
