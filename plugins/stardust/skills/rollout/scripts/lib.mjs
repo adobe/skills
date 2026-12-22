@@ -14,7 +14,10 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
 if (!CONTRACTS) throw Object.assign(new Error('rollout/lib.mjs: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'), { code: 'FRONT_DOOR_MISSING' });
 const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
-export const { pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey, servedPath, isFolderIndexFile, deliveredUrl, outputPathFor } = C;
+export const {
+  coveragePath, pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey,
+  servedPath, isFolderIndexFile, deliveredUrl, outputPathFor, contentCandidates, findFile,
+} = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
 export const { edsFetcher, RATE_LIMITED } = C;
 
@@ -53,6 +56,16 @@ export function libraryGap(marker, { da = {}, delivered = [] } = {}) {
 
 export function readJSON(path, fallback = null) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; }
+}
+
+/** Read old coverage in memory. Only a normal page write saves the corrected paths. */
+export function readCoverage(file) {
+  const doc = readJSON(file);
+  if (!Array.isArray(doc?.pages)) return doc;
+  for (const page of doc.pages) {
+    if (typeof page?.path === 'string') page.path = coveragePath(page.path);
+  }
+  return doc;
 }
 
 /** Whole-file write through a sibling tmp file + rename: a reader never sees a half-written file. */
@@ -164,31 +177,30 @@ export function rollupConfig(config, pages, blocks, now) {
   };
 }
 
-/**
- * The URL EDS serves a page at: its path, plus `/` when the page is a folder index (its migrated file is
- * `…/index.html`; `/a` 404s on a plain EDS site). `path` stays the page's key (lib/paths.mjs servedPath). Pure.
- */
+/** A folder index needs a final slash on EDS, but not in the file key. */
 export function publicUrl(page) {
-  const p = page.path || `/${page.slug}`;
-  return servedPath(p, { folderIndex: isFolderIndexFile((page.source && page.source.migratedHtml) || '') });
+  const path = coveragePath(page.path || `/${page.slug}`);
+  return servedPath(path, { folderIndex: isFolderIndexFile(page.source?.migratedHtml) });
 }
 
-/** Map a delivered (extensionless) path to a file under root (migrated-tree shape). */
-export function resolveLocalFile(root, p) {
-  const candidates = p === '/' ? ['index.html'] : [`${p.slice(1)}.html`, `${p.slice(1)}/index.html`, p.slice(1)];
-  for (const c of candidates) { const f = join(root, c); if (existsSync(f) && statSync(f).isFile()) return f; }
-  return null;
+/** Find a page under the requested root. Local exports can omit the file extension. */
+export function resolveLocalFile(root, path, migratedHtml) {
+  const candidates = contentCandidates(path, migratedHtml);
+  if (path !== '/') candidates.push(path.slice(1));
+  const file = findFile(root, candidates);
+  return file && join(root, file);
 }
 
-/** Load a page's HTML by HTTP (base) or from a local root. Returns {ok, body, reason}. */
-export async function loadPageHTML(page, { root, base }) {
+/** Load local or live HTML. Report a rate limit separately from a page failure. */
+export async function loadPageHTML(page, { root, base, request = fetch }) {
   if (root) {
-    const f = resolveLocalFile(root, page.path);
+    const f = resolveLocalFile(root, page.path, page.source?.migratedHtml);
     if (!f) return { ok: false, reason: `not found under ${root}` };
     return { ok: true, body: readFileSync(f, 'utf8') };
   }
   try {
-    const res = await fetch(`${base}${publicUrl(page)}`);
+    const res = await request(`${base}${publicUrl(page)}`);
+    if (res === RATE_LIMITED) return { ok: false, rateLimited: true };
     const body = await res.text();
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
     return { ok: true, body };

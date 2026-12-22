@@ -61,7 +61,10 @@
 import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap, edsFetcher, RATE_LIMITED } from './lib.mjs';
+import {
+  readCoverage, readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
+  edsFetcher, RATE_LIMITED,
+} from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
 const DELIVERED = new Set(['deployed', 'verified']);
@@ -279,7 +282,7 @@ async function main() {
     if (!/^[a-z][a-z0-9-]*$/.test(TRACK)) { console.error('rollout done-check: --track needs a track name as the ledger writes it (e.g. x1: letters, digits, dashes) — missing, blank or flag-shaped value.'); process.exit(2); }
   }
 
-  const pagesDoc = readJSON(join(OUT, 'coverage', 'pages.json'));
+  const pagesDoc = readCoverage(join(OUT, 'coverage', 'pages.json'));
   if (!pagesDoc) { console.error(`rollout done-check: no ${join(OUT, 'coverage', 'pages.json')} — run inventory.mjs first.`); process.exit(2); }
   const config = readJSON(join(OUT, 'rollout.json'), {});
   const host = arg('live-host', config.site && config.site.liveHost);

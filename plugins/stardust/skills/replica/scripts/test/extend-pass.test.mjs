@@ -82,6 +82,40 @@ await check('--help prints the usage and touches nothing; a missing or unknown c
 });
 function readdirNames(dir) { return spawnSync('ls', ['-A', dir], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean); }
 
+await check('an extension adds lowercase paths and keeps the first delivery', async () => {
+  const p = delivered('mixed-case', { refreeze: true });
+  const rollout = (script, ...args) => {
+    const r = node(p, join(SKILLS, 'rollout', 'scripts', script), ...args);
+    assert.equal(r.code, 0, r.err);
+  };
+  const migrate = join(SKILLS, 'migrate', 'scripts', 'migrate.mjs');
+  const { outputPathFor, sidecarFor } = await import(pathToFileURL(migrate).href);
+  const add = (slug, url) => {
+    const { outputPath } = outputPathFor(url);
+    w(p, `stardust/migrated/${outputPath}`, '<h1>Story</h1>');
+    w(p, `stardust/migrated/${sidecarFor(outputPath)}`, JSON.stringify({ slug, sourceUrl: url }));
+    rollout('inventory.mjs');
+  };
+  const first = 'https://src.test/en/LeadStory.html';
+  const url = 'https://src.test/fr/NextStory.html';
+  w(p, 'stardust/state.json', JSON.stringify({ pages: [{ slug: 'first', url: first }] }));
+  add('first', first);
+  rollout('update-coverage.mjs', 'first', '--status', 'verified');
+  const opened = pass(p, 'open', '--extend-next', '1');
+  assert.equal(opened.code, 0, opened.err);
+  const roster = 'stardust/replica/extend/x1/urls.txt';
+  w(p, 'candidates.txt', [first.toLowerCase(), url].join('\n'));
+  const selected = node(p, ROSTER, 'select', '--candidates', 'candidates.txt',
+    '--out', roster, '--max', '1');
+  assert.equal(selected.code, 0, selected.err);
+  add('next', rd(p, roster).trim());
+  const { pages } = JSON.parse(rd(p, 'stardust/rollout/coverage/pages.json'));
+  assert.deepEqual(pages.map((r) => [r.slug, r.path, r.delivery.status]), [
+    ['first', '/en/leadstory', 'verified'], ['next', '/fr/nextstory', 'pending'],
+  ]);
+  assert.equal(pages[1].source.sourceUrl, url);
+});
+
 const P = delivered('site');   // the project every check below until the clone shares: first run, x1, x2
 
 await check('a first run that applied one foundation request and never froze again: the opening still opens x1 — the manifest is older than the delivery, the foundation is what the delivery commit holds — and freezes it as delivered', () => {

@@ -79,6 +79,14 @@ check('a resumed rollout whose representative failed while a sibling was deploye
   assert.match(second.stdout, /^ {2}sib q1 +failed +reuse: hero$/m);
   assert.match(stdout, /◆ rep r1 +failed +convert: quote {2}\| {2}reuse: hero/);
 });
+check('a pending step uses the lowercase path without rewriting old coverage', () => {
+  const out = project('resume', [pg('News/Story', 'story', [])]);
+  const file = join(out, 'coverage', 'pages.json');
+  const before = readFileSync(file, 'utf8');
+  const { doc } = plan(out, '--pending-only');
+  assert.equal(step(doc, 'News/Story').path, '/news/story');
+  assert.equal(readFileSync(file, 'utf8'), before);
+});
 check('a missing coverage input is exit 1 with the order to run inventory then blocks', () => {
   const out = join(root, 'empty'); mkdirSync(out);
   const r = spawnSync(process.execPath, [SCRIPT, '--out', out], { encoding: 'utf8' });

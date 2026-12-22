@@ -195,7 +195,9 @@ import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInven
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const { SIZING_FILE, SizingError, readSizing, siblingPath } = await import(CONTRACTS.href);
+const {
+  SIZING_FILE, SizingError, contentCandidates, coveragePath, findFile, readSizing, siblingPath,
+} = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
 export const BATCH = 25;
@@ -558,6 +560,10 @@ export function fontChecksSkipped(originMeta, edsMeta) {
 export const DELIVERED = ['deployed', 'verified'];
 const isDelivered = (d) => !!d && (DELIVERED.includes(d.status) || (d.status === 'failed' && /^gate: /.test(d.error || '')));
 const originOf = (u) => { try { return new URL(u).origin; } catch { return null; } };
+// EDS serves lowercase paths, whatever the saved URL says. Another host can be case-sensitive.
+const buildUrl = (url, edsHost) => url.replace(/^(https?:\/\/[^/?#]+)([^?#]*)/i,
+  (saved, origin, path) => (edsHost || /\.aem\.(page|live)(:\d+)?$/i.test(origin)
+    ? origin + coveragePath(path) : saved));
 /**
  * selectPages({ state, coverage, stage, protoBase, edsHost, only }) → { pages, skipped, from: { state, coverage } }.
  * Prototype stage: the state rows with a prototypePath (liveUrl = the served prototype). Published stage: the state
@@ -579,7 +585,8 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     const pages = statePages.filter((p) => p.url && protoOf(p)).map((p) => ({ ...p, prototypePath: protoOf(p), liveUrl: `${protoBase || 'http://localhost:8791'}/${basename(protoOf(p))}` })).filter(keep);
     return { pages, skipped: [], from: { state: pages.length, coverage: 0 } };
   }
-  const fromState = statePages.filter((p) => p.status === 'deployed' && p.liveUrl && p.url);
+  const fromState = statePages.filter((p) => p.status === 'deployed' && p.liveUrl && p.url)
+    .map((p) => ({ ...p, liveUrl: buildUrl(p.liveUrl, edsHost) }));
   const named = new Set(fromState.map((p) => p.slug));
   const bySlug = new Map(statePages.map((p) => [p.slug, p]));
   const covRows = (Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug && isDelivered(r.delivery));
@@ -592,8 +599,9 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     named.add(r.slug);
     const st = bySlug.get(r.slug) || {};
     const url = st.url || (r.source && r.source.sourceUrl) || null;
-    const path = typeof r.path === 'string' && r.path.startsWith('/') ? r.path : null;
-    const liveUrl = r.delivery.deployedUrl || (base && path ? `${base}${path}` : null);
+    const path = typeof r.path === 'string' && r.path.startsWith('/') ? coveragePath(r.path) : null;
+    const saved = r.delivery.deployedUrl;
+    const liveUrl = saved ? buildUrl(saved, edsHost) : (base && path ? `${base}${path}` : null);
     const built = r.source && typeof r.source.migratedHtml === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(r.source.migratedHtml); // update-coverage --new's origin marker
     if (!url) skipped.push({ slug: r.slug, noSourcePage: !!built, why: built ? `built outside the migrated tree (${r.source.migratedHtml}) — no source page to compare it with` : 'delivered in the rollout ledger, but no source URL (no state.json row with a url, no source.sourceUrl)' });
     else if (!liveUrl) skipped.push({ slug: r.slug, why: 'delivered in the rollout ledger, but no build URL (no delivery.deployedUrl, and no --eds-host or sibling deployed origin to join its path to)' });
@@ -609,7 +617,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
       if (named.has(slug) || skipped.some((x) => x.slug === slug)) continue;
       const st = bySlug.get(slug); if (!st || !st.url) continue;
       const cov = allCov.get(slug);
-      const path = (cov && typeof cov.path === 'string' && cov.path.startsWith('/') ? cov.path : null) || migratedPathOf(st.migratedPath);
+      const path = (cov && typeof cov.path === 'string' && cov.path.startsWith('/') ? coveragePath(cov.path) : null) || migratedPathOf(st.migratedPath);
       if (!path) { skipped.push({ slug, why: 'named with --only, but no path: no rollout ledger row and no migratedPath in state.json' }); continue; }
       named.add(slug);
       fromNamed.push({ ...st, slug, liveUrl: `${hostOrigin(edsHost)}${path}`, deployedPath: path });
@@ -635,7 +643,7 @@ export const unselected = (only, pages, skipped) => (only || []).filter((s) => !
 export function migratedPathOf(file) {
   const m = /(?:^|\/)stardust\/migrated\/(.+)$/.exec(String(file || '')); if (!m) return null;
   const rel = m[1].replace(/(^|\/)index\.html$/, '').replace(/\.html$/, '').replace(/\/+$/, '');
-  return `/${rel}`;
+  return coveragePath(`/${rel}`);
 }
 
 // ---- pure: the child command lines ------------------------------------------------------------------------
@@ -972,10 +980,17 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
       return { content: digest([proto, ...linked].map((f) => [f, fileDigest(at(f))])), blocks: {}, shared: null, unresolved };
     }
     const row = rows.get(p.slug) || {};
-    let path; try { path = p.deployedPath || row.path || new URL(p.liveUrl).pathname; } catch { path = null; }
-    const rel = path == null ? null : (path.replace(/^\/+|\/+$/g, '').replace(/\.html$/, '') || 'index');
-    const delivered = rel == null ? null : [`${rel}.html`, `${rel}/index.html`].map((c) => join(contentDir, c)).find(isFile) || null;
-    const migrated = [row.source && row.source.migratedHtml, p.migratedPath].find((f) => typeof f === 'string' && f.includes('/') && isFile(f)) || null;
+    let path;
+    try { path = p.deployedPath || row.path || new URL(p.liveUrl).pathname; }
+    catch { path = null; }
+    const sources = [row.source?.migratedHtml, p.migratedPath]
+      .filter((f) => typeof f === 'string' && /[/\\]/.test(f));
+    const migrated = sources.find(isFile);
+    const key = path?.replace(/\/$/, '').replace(/\.html$/, '');
+    const source = migrated || sources[0] || `${key}.html`;
+    const found = key == null ? null
+      : findFile(at(contentDir), contentCandidates(coveragePath(key), source));
+    const delivered = found && join(contentDir, found);
     const files = [delivered, migrated].filter(Boolean);
     if (!files.length) unresolved.push(`page content cannot be resolved: no content file for ${path || p.slug} under ${contentDir}/ and no migrated HTML`);
     if (!isDir('blocks')) unresolved.push('blocks cannot be resolved: no blocks/ directory in the project');

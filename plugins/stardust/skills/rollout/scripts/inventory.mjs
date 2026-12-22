@@ -52,7 +52,10 @@ import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // the path rules (sidecar name, a file's key path, a roster URL's key path, the slug) are the shared library's (lib/paths.mjs),
 // each pinned by skills/stardust/scripts/test/contracts-characterize.test.mjs under this script's name
-import { pageWidgets, scopeOf, scopeLine, sidecarName as sidecarFor, treePath as deliveredPath, rosterPath as urlToDeliveredPath, pathSlug as pathToSlug } from './lib.mjs';
+import {
+  coveragePath, pageWidgets, readCoverage, scopeOf, scopeLine, sidecarName as sidecarFor,
+  treePath as deliveredPath, rosterPath as urlToDeliveredPath, pathSlug as pathToSlug,
+} from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -115,7 +118,7 @@ const pagesPath = join(coverageDir, 'pages.json');
 const templatesPath = join(coverageDir, 'templates.json');
 const configPath = join(OUT, 'rollout.json');
 
-const priorPages = readJSON(pagesPath, { pages: [] });
+const priorPages = readCoverage(pagesPath) || { pages: [] };
 const priorBySlug = new Map((priorPages.pages || []).map((p) => [p.slug, p]));
 
 // --- Inventory the migrated tree -----------------------------------------------
@@ -127,13 +130,26 @@ const stateUrls = new Map((stateDoc.pages || []).filter((p) => p && p.slug && p.
 const pages = [];
 const pinnedChanged = []; // pinned rows whose migrated HTML changed: kept, not re-flagged stale
 
+// A page and a folder index are two DA documents, so compare file names, not coverage paths.
+const fileByKey = new Map();
+for (const relHtml of htmlFiles) {
+  const key = relHtml.toLowerCase();
+  const other = fileByKey.get(key);
+  if (other) {
+    console.error(`rollout inventory: ${join(MIGRATED, other)} and ${join(MIGRATED, relHtml)} `
+      + 'differ only in case and would share one delivery path. Rename one. No files changed.');
+    process.exit(1);
+  }
+  fileByKey.set(key, relHtml);
+}
+
 for (const relHtml of htmlFiles) {
   const absHtml = join(MIGRATED, relHtml);
   const sourceHash = sha256(readFileSync(absHtml));
   const sidecarRel = sidecarFor(relHtml);
   const meta = readJSON(join(MIGRATED, sidecarRel), {});
-  const path = deliveredPath(relHtml);
-  const slug = meta.slug || (path === '/' ? 'home' : path.replace(/^\//, ''));
+  const sourcePath = deliveredPath(relHtml);
+  const slug = meta.slug || (sourcePath === '/' ? 'home' : sourcePath.replace(/^\//, ''));
 
   const prior = priorBySlug.get(slug);
   let delivery;
@@ -156,7 +172,7 @@ for (const relHtml of htmlFiles) {
 
   pages.push({
     slug,
-    path,
+    path: coveragePath(sourcePath),
     title: (meta.metadata && meta.metadata.title) || meta.slug || slug,
     templateId: meta.template || (isArchetype(meta) ? slug : null) || meta.type || null,
     source: {
@@ -186,7 +202,8 @@ if (STATE) {
   const handoff = state.flow === 'reskin' ? (readJSON('stardust/reskin/ledger.json', { handoff: {} }).handoff || {}) : {};
   for (const sp of (state.pages || [])) {
     if (!sp || !sp.url) continue;
-    const path = urlToDeliveredPath(sp.url);
+    const sourcePath = urlToDeliveredPath(sp.url);
+    const path = coveragePath(sourcePath);
     // the roster keeps a URL's trailing slash; a migrated tree path never has one (`/a/` is `/a`).
     // Match on the bare form only; the row keeps the roster path so publicUrl still serves `/a/`.
     const key = path.replace(/\/+$/, '') || '/';
@@ -198,7 +215,7 @@ if (STATE) {
       || archetypeBySlug.get(sp.representative)
       || archetypeBySlug.get(sp.type)
       || null;
-    let slug = sp.slug && !usedSlugs.has(sp.slug) ? sp.slug : pathToSlug(path);
+    let slug = sp.slug && !usedSlugs.has(sp.slug) ? sp.slug : pathToSlug(sourcePath);
     while (usedSlugs.has(slug)) slug = `${slug}-x`;
     usedSlugs.add(slug);
     const csPath = sp.currentStatePath && existsSync(sp.currentStatePath) ? sp.currentStatePath : null;
@@ -237,6 +254,23 @@ for (const prior of (priorPages.pages || [])) {
   kept.push(prior.slug);
   migratedSlugs.add(prior.slug);
   migratedPaths.add(prior.path);
+}
+
+// Old rows can differ only in case. The run keeps one, so name the rows it drops.
+const savedByPath = new Map();
+for (const { slug, path } of readJSON(pagesPath)?.pages || []) {
+  if (typeof path !== 'string') continue;
+  const bare = path.replace(/\/+$/, '') || '/';
+  const key = coveragePath(bare);
+  savedByPath.set(key, [...(savedByPath.get(key) || []), { slug, bare }]);
+}
+const slugs = new Set(pages.map((p) => p.slug));
+for (const [path, rows] of savedByPath) {
+  const kept = rows.filter((r) => slugs.has(r.slug)).map((r) => `"${r.slug}"`);
+  if (new Set(rows.map((r) => r.bare)).size < 2 || kept.length === rows.length) continue;
+  const names = rows.map((r) => `"${r.slug}" (${r.bare})`).join(' and ');
+  console.error(`rollout inventory: warning: saved rows ${names} now share the path ${path}. `
+    + `Kept: ${kept.join(', ') || 'neither'}.`);
 }
 
 pages.sort((a, b) => a.slug.localeCompare(b.slug));
