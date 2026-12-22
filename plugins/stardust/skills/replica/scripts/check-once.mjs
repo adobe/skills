@@ -158,6 +158,8 @@ export function pickDetails(rows, max) {
   return [...first, ...later].slice(0, max);
 }
 export function hintSeconds(pages, widths, browsers) { return Math.min(14400, Math.max(900, 300 + Math.ceil((pages * widths * 60) / Math.min(browsers, 3)))); }
+/** freeze takes three captures per reference, two references at once: a slow machine needs up to the instrument's own 300 s for each. */
+export function freezeHintSeconds(pages, widths, browsers) { return Math.min(28800, 300 + Math.ceil((pages * widths * 300) / Math.min(browsers, 2))); }
 export function formatSummary(s) {
   const cell = (r) => (!r ? '-' : r.error ? 'error' : `${r.pct == null ? '?' : r.pct.toFixed(2)}${r.pass ? (r.accepted ? ' (accepted)' : '') : ' ✗'}`);
   const ws = s._provenance.widths;
@@ -349,8 +351,8 @@ async function main() {
   if (o.hint) { // run-bg:deadline-hint
     const { selectPages } = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
     const state = readJson(o.state); if (!state) return 1;
-    const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length * 2 : selectPages({ state, coverage: readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.length;
-    console.log(String(hintSeconds(n, o.widths.length, o.browsers))); return 0;
+    const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length : selectPages({ state, coverage: readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.length;
+    console.log(String((o.cmd === 'freeze' ? freezeHintSeconds : hintSeconds)(n, o.widths.length, o.browsers))); return 0;
   }
   return { check, freeze, accept }[o.cmd](o);
 }
