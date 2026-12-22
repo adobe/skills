@@ -44,6 +44,7 @@ const bump = (kind, p) => { count[kind][p] = (count[kind][p] || 0) + 1; return c
 let throttled = false; // the delivered origin answers 429 to every .plain.html while set
 const throttledPaths = new Set(); // … and to these paths' .plain.html while they are listed
 const missingPaths = new Set(); // the delivered origin answers 404 to these paths' .plain.html while they are listed
+const movedPaths = new Map(); // path → where the delivered origin redirects its .plain.html while it is listed
 let liveFails = false; // POST /live/ answers 400 for a `-live-400` page while set
 const putGates = new Map(); // path → a promise the PUT's answer waits for
 const putOk = new Set(); // pages whose fragment landed: the delivered origin answers 200 for these only
@@ -115,6 +116,7 @@ const server = createServer((req, res) => {
       const p = url.slice(0, -'.plain.html'.length);
       const n = bump('verify', p);
       if (missingPaths.has(p)) return reply(404, 'not found');
+      if (movedPaths.has(p)) return reply(302, '', { location: movedPaths.get(p) });
       if (throttled || throttledPaths.has(p) || /-throttled$/.test(p) || (/throttle-once$/.test(p) && n === 1)) return reply(429, '', { 'x-error': 'Too Many Requests: 0 rps', 'retry-after': '0' });
       // an older version of a `-sever` page is still live: the delivered origin answers 200 for it
       return putOk.has(p) || /-sever$/.test(p) ? reply(200, '<div><p>delivered</p></div>', { 'content-type': 'text/html' }) : reply(404, 'not found');
@@ -949,6 +951,32 @@ await check('a refused page and a page that fails in one run: both are named, an
   assert.match(r.err, /1 page\(s\) not checked.*: \/f1-refused$/m);
   assert.equal(haltLines(r.err).length, 0, 'the batch was not halted');
   assert.match(r.err, /Wait 10 minutes, then re-run: node .*--content site-1055f --retries 1$/m);
+});
+
+await check('live pages that redirect to another host, which is blocked: the other pages are sent, exit 4, and the blocked host gets one request per run (#1055 items 1 and 2)', async () => {
+  let asked = 0;
+  const other = createServer((req, res) => { asked += 1; res.writeHead(429, { 'retry-after': '120' }); res.end(); });
+  await new Promise((r) => { other.listen(0, '127.0.0.1', r); });
+  const moved = ['/g1-moved', '/g2-moved'];
+  try {
+    site('site-1055g', ['g1-moved', 'g2-moved']);
+    assert.equal((await run(['--content', 'site-1055g'])).code, 0);
+    const before = ledgerOf('site-1055g');
+    site('site-1055g', ['g3', 'g4']);
+    for (const p of moved) movedPaths.set(p, `http://127.0.0.1:${other.address().port}${p}`);
+    for (const sent of [['/g3', '/g4'], []]) {
+      asked = 0;
+      const from = requests.length;
+      const r = await run(['--content', 'site-1055g', '--concurrency', '1']);
+      const l = ledgerOf('site-1055g');
+      assert.deepEqual(since(from).filter((q) => q.method === 'PUT').map((q) => q.url), sent.map((p) => `${SRC}${p}.html`), r.err);
+      assert.deepEqual([l['/g3']?.status, l['/g4']?.status], ['live', 'live']);
+      for (const p of moved) assert.deepEqual(l[p], before[p]);
+      assert.equal(r.code, 4, r.err);
+      assert.equal(asked, 1, 'one request to the blocked host');
+      assert.match(r.err, /2 page\(s\) not checked, kept as they were \(429 for these; the delivery host is not blocked\): \/g1-moved, \/g2-moved$/m);
+    }
+  } finally { for (const p of moved) movedPaths.delete(p); other.close(); }
 });
 
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {

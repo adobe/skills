@@ -40,8 +40,9 @@
  *   failed for a reason other than a 401 or a 429 (re-run the same command to re-drive
  *   them — succeeded pages are skipped); 2 usage error or fatal; 3 token halt
  *   (expired JWT before any request, or a 401 that persisted through its
- *   retries — refresh the token and re-run the same command); 4 the delivery host answered
- *   429: the batch halted, or some pages were left unchecked (429 policy), failed pages or not.
+ *   retries — refresh the token and re-run the same command); 4 a 429 that
+ *   persisted at the delivered check: the batch halted, or some pages were left unchecked
+ *   (429 policy), failed pages or not.
  *   A batch halted by both a 401 and a 429 exits 3: both HALT lines are printed, the
  *   token one last.
  *
@@ -51,9 +52,9 @@
  *   is blocked or the page was just sent, with one stderr line and exit 4:
  *     HALT <path> 429 — the delivery host answered 429 through every retry; nothing is wrong with the page. …
  *   On the checks before any page is sent (already live, verifyPending), nothing is recorded: the re-run is the run
- *   that would have been (a page edited since it went live still needs --force, as without a 429). There, a page the
- *   host refuses while it answers others halts nothing: its row is kept, the other pages are sent, one line names
- *   it at the end, and the exit is 4.
+ *   that would have been (a page edited since it went live still needs --force, as without a 429). There, a 429
+ *   for a page while the delivery host is not blocked (that page alone, or a redirect to a host that refuses) halts
+ *   nothing: its row is kept, the other pages are sent, one line names it at the end, and the exit is 4.
  *   After a page's live step, the page keeps its ledger status (never verify-fail) and gets `verifyPending`
  *   { sha, org, repo, branch, tld }:
  *   the re-run, with --force too, checks it again first and marks it live without sending it again. It is sent again
@@ -244,8 +245,8 @@ const pendingFor = (buf, { org, repo, branch, publish }) => ({ sha: sha(buf), or
 const samePending = (a, b) => Boolean(a && b) && ['sha', 'org', 'repo', 'branch', 'tld'].every((k) => a[k] === b[k]);
 
 // The delivered check goes through the paced delivery-host fetch (lib/eds-fetch.mjs): one pace per host for the
-// whole batch. A 429 that outlasts its retries is `rateLimited`, never the page's failure; `blocked` when the host
-// refuses every page, not this one alone.
+// whole batch. A 429 that outlasts its retries is `rateLimited`, never the page's failure; `blocked` when the
+// delivery host itself is blocked, not when this page alone, or the host it redirects to, refuses.
 async function deliveredOk({ org, repo, branch, webPath, tld = 'aem.live', eds }) {
   // admin 200 != delivered; GET the rendered .plain.html on the delivery tree
   // (live = aem.live; preview-only = aem.page).
@@ -386,7 +387,7 @@ async function main() {
   const todo = [];
   let skipped = 0;
   let resumed = 0;
-  const refused = []; // pages the host answers 429 while it answers others: not checked, their rows kept
+  const refused = []; // pages answered 429 while the delivery host is not blocked: not checked, their rows kept
   const changed = new Set(); // the pages whose rows this run writes: another batch on the same ledger owns the others
   for (const p of pages) {
     // A page a 429 halted after its last step carries verifyPending: when it stands for this file and this target, the
@@ -454,7 +455,7 @@ async function main() {
     if (done % 5 === 0) await persist();
   }, isHalted);
   await persist();
-  if (refused.length) console.error(`[deploy-batch] ${refused.length} page(s) not checked, kept as they were (the delivery host answers 429 for them alone): ${refused.join(', ')}`);
+  if (refused.length) console.error(`[deploy-batch] ${refused.length} page(s) not checked, kept as they were (429 for these; the delivery host is not blocked): ${refused.join(', ')}`);
 
   if (isHalted()) {
     // A halt: pages that finished are in the ledger (ok or failed on their own account), the

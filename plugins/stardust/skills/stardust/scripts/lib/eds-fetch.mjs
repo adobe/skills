@@ -30,7 +30,7 @@
  *       goes to, at most 20. Authorization, Cookie and Proxy-Authorization are dropped when the origin changes. With
  *       `redirect: 'manual'` the redirect is the response.
  *   request.blocked(url) is true once the host of that URL is blocked: a caller that got RATE_LIMITED asks it whether
- *   the host refused, or that path alone.
+ *   the host refused, or only that path or a host it redirects to.
  *   RATE_LIMITED is the result of a request the host kept refusing. Compare it by identity. It has no status, so a
  *   caller cannot read it as "not found".
  */

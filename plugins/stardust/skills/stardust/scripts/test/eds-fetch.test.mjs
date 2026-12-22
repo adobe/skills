@@ -315,6 +315,7 @@ test('a 429 from the host a redirect leads to blocks that host, never the one th
   const a = await serve(t, (url) => (url === '/old' ? [302, { location: `${b.base}/new` }] : [200]));
   const request = edsFetcher({ rps: 1000 });
   assert.equal(await request(`${a.base}/old`), RATE_LIMITED);
+  assert.deepEqual([a, b].map((s) => request.blocked(`${s.base}/old`)), [false, true], 'blocked() is about the host of the URL it gets');
   const healthy = await request(`${a.base}/healthy`);
   assert.equal(healthy.status, 200, `the redirecting host still answers (sent to it: ${a.seen.map((s) => s.path)})`);
   assert.equal(await request(`${b.base}/other`), RATE_LIMITED);
