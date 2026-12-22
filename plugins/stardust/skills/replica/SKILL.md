@@ -36,7 +36,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   `<header>`, a `<main>` whose direct `div`s are sections, and an empty `<footer>`. In a section, plain content is
   `h1`-`h6`, `p`, lists, `picture`/`img` and links; a block is `<div class="name variant">` holding one `div` per row
   and one `div` per cell. No `<head>`. Page title, description and image go in a `metadata` block; a section's style in
-  a `section-metadata` block.
+  a `section-metadata` block. A page has exactly one `h1`: if the source has none, its main visible heading becomes the
+  `h1` and keeps its look.
 - A link alone in bold is a primary button, in italics a secondary one. `/nav` and `/footer` are documents, read by the
   `header` and `footer` blocks. Paths have no extension, no trailing slash, lower case.
 - The platform wraps every image in `<p><picture>` and serves it as `/media_<hash>`. A cell that starts with text or an
@@ -45,7 +46,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 - Blocks **move** the author's elements into place; they do not rebuild them from text, or the page cannot be edited in
   place.
 - Images are uploaded to DA first (`da-media-upload.mjs`) and referenced by their `content.da.live` URL. An anonymous
-  401 there is normal.
+  401 there is normal. The platform serves an image 2000 px wide, or 750 below a 600 px viewport; where the source
+  serves other sizes, use `createOptimizedPicture` from `aem.js`.
 - Lists of pages come from an index: `helix-query.yaml` in the repository, then publish the pages.
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
 - The delivery hosts answer 429 above 200 requests a second. It passes; never republish because of it.
@@ -57,11 +59,11 @@ this skill) to `stardust/scripts/<skill>/` and run them from the project root. E
 
 | For | Script |
 |---|---|
-| Capture pages: text, HTML, images, fonts, screenshots | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
-| Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build |
+| Capture pages: text, HTML, screenshots, and the URLs of images and fonts (you download those files) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
+| Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build. Takes minutes: use `run-bg.mjs` |
 | The source's CSS rules; boxes of two pages side by side | `replica/css-rules.mjs`; `replica/measure.mjs --against` |
-| What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs` |
-| Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs`; `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
+| What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360 |
+| Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs --file content/<path>.html --path /<path>` (`/nav` and `/footer` too); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
 | **Judge pages** | `replica/check-once.mjs` (`reference/check-once.md`, read it once) |
 | **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <live host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "checks": [...] }] }`) |
 | Block library for authors | `rollout/da-library.mjs` |
@@ -75,7 +77,7 @@ soon as the page list exists; write one importer per page type and run it over a
 
 - `stardust/state.json`, written right after the capture and kept true: `{ "flow": "replica", "handsOff": true, "site":
   { "originUrl" }, "pages": [{ "slug", "url", "title", "type", "status": "extracted" }] }`. `slug` is the capture's file
-  name; pages built the same way share a `type`. The scripts read it.
+  name, the same in every command; pages built the same way share a `type`. The scripts read it.
 - `stardust/status.jsonl`, through `stardust/ledger.mjs <skill> <phase> start|end --detail "…"`: a `start` before the
   work and an `end` after it, for `extract per-page-extraction`, `replica recreate` (the first page of each type),
   `rollout C-deliver` (all pages), `rollout D2-dynamic`, `rollout E-full-site`, `rollout I-dashboard`, then `replica
