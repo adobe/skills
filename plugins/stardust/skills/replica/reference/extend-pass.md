@@ -75,7 +75,7 @@ its copy steps and those of `handoff-contract.md` § 4, plus `../../extract/scri
 from the installed plugin (the project's copies can predate this pass's flags). Leave each skill's `test/` directory
 out of the copy. With `--extend`, the named roster of § 2 is then checked once, `--out
 stardust/.work/extend-preflight.txt`, before the opening: its exit 2 — a named page that is no http(s) URL, has a
-query string, or whose destination is delivered, an existing content document, or captured by an earlier run —
+query string, or whose destination is delivered, an existing content document, or captured by an earlier run (§ 2) —
 refuses the pass with that message. Nothing is opened, and no pass directory is written.
 
 Every ledger line of the pass — replica, extract, migrate, rollout — carries `--track x<N>`, so its pairs never
@@ -130,7 +130,8 @@ selects again from `$X/request.txt`. The crawler lists source pages; `extend-ros
 site can take — their EDS destination (`lib/paths.mjs`) is not captured, not a coverage row (a page built outside the
 capture, such as a search page), not a document a deploy ledger records live (its file in the checkout or not) and
 not an existing content document (nav, footer, fragments: no coverage row names them); one destination, one slot, a
-query-less URL kept over a query one, so the roster replays as written. `--reserved-out` records every destination
+query-less URL kept over a query one, so the roster replays as written. A redirect target an earlier crawl captured
+and no pass delivered stays open to a pass: `select` puts it first. `--reserved-out` records every destination
 taken now (captured ones included) in `$X/reserved.paths`, written before the roster: no output of the pass may
 take one (§ 4). `--opening $X/opening.paths` keeps the destination of every document of the opening reserved, also
 one that has left the tree since (a git-ignored draft the owner moved). A deploy ledger that cannot be read stops

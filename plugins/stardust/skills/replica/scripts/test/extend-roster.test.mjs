@@ -158,6 +158,32 @@ await check('select --reserved-out: every destination taken at the opening — a
   assert.equal(named.code, 2); assert.match(named.err, /refused https:\/\/src\.test\/footer — delivered at \/footer/);
 });
 
+await check('select: a redirect target an earlier crawl captured outside its roster is selectable until it is delivered — named, or first in the roster, under the url it was captured at; another captured page, a url only another page\'s capture ended on, an external target and a delivered one stay taken', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'extend-roster-redirect-')));
+  const w = (rel, text) => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
+  const sel = (cand, ...args) => { w('c.txt', cand); const r = spawnSync(process.execPath, [SCRIPT, 'select', '--candidates', 'c.txt', '--out', 'r.txt', ...args], { cwd: dir, encoding: 'utf8' }); return { code: r.status, err: r.stderr, roster: r.status === 0 ? readFileSync(join(dir, 'r.txt'), 'utf8') : null }; };
+  const cover = (...paths) => w('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: paths.map((path) => ({ slug: path.slice(1) || 'index', path })) }));
+  const row = (from, to, extra) => ({ url: `https://src.test${from}`, kind: 'http', status: 301, target: to, ...extra });
+  w('stardust/state.json', JSON.stringify({ site: { originUrl: 'https://src.test/', redirects: [row('/older', 'https://src.test/in-state')] }, pages: [{ slug: 'index', url: '/', finalUrl: 'https://src.test/en/' }, { slug: 'left-out', url: '/left-out' }, { slug: 'in-state', url: '/in-state' }] }));
+  // /new has its capture record only: the pass that captured it had no roster row for it
+  w('stardust/current/pages/new.json', JSON.stringify({ slug: 'new', url: 'https://src.test/new', finalUrl: 'https://src.test/new' }));
+  w('stardust/current/_crawl-log.json', JSON.stringify({
+    runs: [{ crawl: { redirects: [row('/old', 'https://src.test/new?utm_source=x'), row('/home', 'https://src.test/en/')] } }],
+    crawl: { redirects: [row('/away', 'https://other.test/left-out', { external: true })] },
+  }));
+  cover('/');
+  const auto = sel('https://src.test/other\nhttps://src.test/left-out\n', '--reserved-out', 'reserved.paths', '--opening', 'c.txt');
+  assert.equal(auto.roster, 'https://src.test/in-state\nhttps://src.test/new\nhttps://src.test/other\n', auto.err);
+  assert.equal(readFileSync(join(dir, 'reserved.paths'), 'utf8').split('\n').filter((l) => ['/new', '/in-state'].includes(l)).length, 0, 'the pass may write the page: its destination is not reserved');
+  assert.equal(sel('https://src.test/other\n', '--max', '1').roster, 'https://src.test/in-state\n', 'the cap counts it');
+  const named = sel('https://src.test/new\n', '--named');
+  assert.equal(named.roster, 'https://src.test/new\n', named.err);
+  assert.match(sel('https://src.test/left-out\n', '--named').err, /refused .*\/left-out — captured by an earlier run/);
+  cover('/', '/new', '/in-state');
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/other\n', 'delivered: never again');
+  rmSync(dir, { recursive: true, force: true });
+});
+
 await check('select reads the deploy ledgers of the project the --state names, whatever the working directory: a ledger-only footer stays reserved when the script runs from elsewhere', () => {
   const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'extend-roster-cwd-')));
   const r = spawnSync(process.execPath, [SCRIPT, 'select', '--candidates', join(proj, 'cand.txt'), '--out', join(elsewhere, 'roster.txt'), '--state', join(proj, 'stardust/state.json'), '--coverage', join(proj, 'stardust/rollout/coverage/pages.json'), '--content', join(proj, 'content')], { cwd: elsewhere, encoding: 'utf8' });

@@ -24,7 +24,8 @@
  *             not a document a deploy ledger records as sent (deploy/ledger-*.json beside --state, and
  *             <content>/.deploy-ledger.json — its file in this checkout or not), not an existing content document
  *             (nav, footer and fragments included, though no coverage row names them), and not under /library (the
- *             DA authoring library). One destination takes one slot, at its first candidate's place; a query-less url
+ *             DA authoring library). A captured page that a followed redirect landed on (`redirects` of state.json and
+ *             of current/_crawl-log.json) and no pass delivered is not taken: it goes first, or can be named. One destination takes one slot, at its first candidate's place; a query-less url
  *             of that destination replaces a query one. --max n keeps the first n (0 or absent: all). --slugs-out
  *             gets every coverage `slug` (for `crawl.mjs --reserve-slugs`) and --reserved-out every destination
  *             taken now (captured, coverage, ledgers, content). --opening names the content file paths recorded
@@ -140,6 +141,18 @@ export function capturedDestinations(state) {
   return out;
 }
 
+/**
+ * The captured pages (`pages`: state.json rows and capture records) that a followed redirect (`redirects`: the rows of
+ * state.json site.redirects and of every run of the crawl log) landed on: destination → the url each was captured at.
+ * The crawl captures such a target whether or not it is on the roster. A url that is only another page's finalUrl is
+ * that page. Pure.
+ */
+export function redirectTargets(pages, redirects, base) {
+  const key = (u) => { try { return destinationOf(new URL(u, base).href); } catch { return null; } };
+  const landed = new Set(redirects.filter((r) => r?.target && !r.external).map((r) => key(r.target)));
+  return new Map(pages.filter((p) => p?.url && landed.has(key(p.url))).map((p) => [key(p.url), new URL(p.url, base).href]));
+}
+
 /** Coverage paths (as lookup keys) and slugs, from a rollout coverage pages.json object. Pure. */
 export function coverageOf(cov) {
   if (!Array.isArray(cov?.pages)) throw new Error('has no pages[] array — not a rollout coverage pages.json');
@@ -211,10 +224,19 @@ function select(o) {
   const state = readJson(o.state, '--state');
   const captured = capturedDestinations(state);
   // the capture records on disk, as the crawler reads them: a redirect's final url is captured too
-  for (const key of capturedDestinations({ site: state.site, pages: captureRecords(join(dirname(o.state), 'current', 'pages')) })) captured.add(key);
+  const records = captureRecords(join(dirname(o.state), 'current', 'pages'));
+  for (const key of capturedDestinations({ site: state.site, pages: records })) captured.add(key);
   const cov = coverageOf(readJson(o.coverage, '--coverage'));
   for (const key of liveDocuments(o.content, dirname(o.state))) cov.paths.add(key); // a ledger's live document reserves its destination too
   const docs = new Set([...documents(o.content), ...(o.opening ? readList(o.opening) : [])].map((f) => pathKey(`/${f}`)));
+  // a redirect target captured outside its pass's roster is not delivered: this pass can take it, before the new pages
+  // (the owner's earlier pass spent a slot on the redirect); a delivered one stays dropped by the coverage and content
+  const logFile = join(dirname(o.state), 'current', '_crawl-log.json');
+  const log = existsSync(logFile) ? readJson(logFile, 'crawl log') : {};
+  const redirects = [state.site, ...(log.runs || []).map((run) => run?.crawl), log.crawl].flatMap((from) => from?.redirects || []);
+  const waiting = [...redirectTargets([...state.pages, ...records], redirects, state.site?.originUrl)].filter(([key]) => !cov.paths.has(key) && !docs.has(key));
+  for (const [key] of waiting) captured.delete(key);
+  if (!o.named) candidates.unshift(...waiting.map(([, url]) => url));
   const r = selectRoster({ candidates, captured, delivered: cov.paths, documents: docs, max: o.max, named: o.named });
   for (const d of r.dropped) console.error(`dropped ${d.url} — ${d.why}`);
   if (r.refused.length) {
