@@ -22,6 +22,11 @@
  *   fetch-json     { url*, minRows?, expectKeys? }                 GET on the origin returns JSON with rows / keys
  *   dom-count      { path*, selector*, min* }                      ≥ min elements after settle
  *   click-dialog   { path*, trigger*, headingIncludes?, minWidth? } click opens a dialog; heading / width asserted; Escape closes it
+ *   click-changes  { path*, trigger*, watch*, expectIncludes?, minAdded?, width? } click the visible trigger; what `watch` shows
+ *                  (its visible text, children, position and state) must differ afterwards: carousel, tabs, accordion,
+ *                  filter, sort, load more, menu. minAdded: at least that many more visible children (load more)
+ *   --require-operated   a feature marked done or interim whose checks only count or fetch (dom-count, fetch-json,
+ *                  no-page-errors) FAILS: nobody used it
  *   search-query   { path*, param?, term*, resultSelector*, titleSelector?, expectIncludes?, expectCount?, expectTitles?[], countTolerance? }
  *                  the results are compared with what the SOURCE showed for the same term (read during detect,
  *                  recorded here — at least one expectation): a result includes expectIncludes; the result COUNT
@@ -76,6 +81,39 @@ const DIALOG = 'dialog[open], [role=dialog]:not([hidden]), [aria-modal=true]';
  * are duplicates and fail. Pure — no browser, no network — so the unit test drives it directly.
  * Returns { pass, detail, reasons[] }.
  */
+/** In the page: what the watched region shows now. */
+function readWatched(sel) {
+  const el = document.querySelector(sel); if (!el) return null;
+  const seen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const all = [el, ...el.querySelectorAll('*')].slice(0, 4000); const origin = el.getBoundingClientRect();
+  return {
+    text: (el.innerText || '').replace(/\s+/g, ' ').trim(),
+    children: Math.max(...all.map((e) => [...e.children].filter(seen).length)),
+    places: all.filter((e) => e.children.length === 0 || e.parentElement === el).slice(0, 200).map((e) => { const r = e.getBoundingClientRect(); return `${Math.round(r.left - origin.left)},${Math.round(r.top - origin.top)},${Math.round(r.width)},${Math.round(r.height)}`; }).join(' '),
+    state: all.map((e) => ['aria-expanded', 'aria-selected', 'aria-hidden', 'aria-current', 'open', 'hidden'].map((a) => (e.hasAttribute(a) ? `${a}=${e.getAttribute(a)}` : '')).join('')).join('|'),
+  };
+}
+
+/** Pure verdict of click-changes: which parts differ after the click, leaving out those that change by themselves. */
+export function judgeChange(before, idle, after, { expectIncludes, minAdded } = {}) {
+  if (!before || !after) return { pass: false, detail: 'the watched region is gone' };
+  const changed = ['text', 'children', 'places'].filter((k) => before[k] !== after[k] && (!idle || idle[k] === before[k]));
+  const state = before.state !== after.state;
+  const added = after.children - before.children;
+  const reasons = [];
+  if (!changed.length) reasons.push(state ? 'only an attribute changed, nothing visible did' : 'nothing changed');
+  if (expectIncludes && !after.text.toLowerCase().includes(String(expectIncludes).toLowerCase())) reasons.push(`"${expectIncludes}" not shown`);
+  if (minAdded && added < minAdded) reasons.push(`${added} added (min ${minAdded})`);
+  return { pass: reasons.length === 0, detail: reasons.length ? reasons.join('; ') : `changed: ${changed.join(', ')}${added ? ` (${added > 0 ? '+' : ''}${added} children)` : ''}` };
+}
+
+/** Checks that look at a feature without using it. */
+export const PASSIVE = ['dom-count', 'fetch-json', 'no-page-errors'];
+/** Features reported as working whose checks never use them. */
+export function notOperated(features = []) {
+  return features.filter((f) => /^(done|interim)/.test(f.status || '') && !(f.checks || []).some((c) => !PASSIVE.includes(c.type)));
+}
+
 // Two reads of the first matching <video>, 800 ms apart, after scrolling it to the viewport centre.
 // Null when the page has no such element.
 async function sampleVideo(page, selector) {
@@ -195,6 +233,22 @@ const RUNNERS = {
     await page.close();
     const okH = !c.headingIncludes || (d && d.heading.toLowerCase().includes(c.headingIncludes.toLowerCase())); const okW = !c.minWidth || (d && d.width >= c.minWidth);
     return { pass: !!d && okH && okW && closed !== false, detail: d ? `dialog ${d.width}px · heading "${d.heading}" · ${d.fields} fields${d.iframe ? ' · iframe' : ''} · Escape closes: ${closed}` : 'no dialog opened', thirdParty };
+  },
+  async 'click-changes'(c, { ctx, origin }) {
+    const { page, thirdParty } = await openPage(ctx, origin, c.path);
+    try {
+      if (c.width) { await page.setViewportSize({ width: c.width, height: 900 }); await settle(600); }
+      const found = await page.evaluate((s) => { const el = document.querySelector(s); if (el) el.scrollIntoView({ block: 'center' }); return !!el; }, c.watch);
+      if (!found) return { pass: false, detail: `nothing matches watch ${c.watch}`, thirdParty };
+      await settle(600);
+      const before = await page.evaluate(readWatched, c.watch);
+      await settle(600);
+      const idle = await page.evaluate(readWatched, c.watch); // what moves without a click proves nothing
+      await page.locator(c.trigger).locator('visible=true').first().click({ timeout: 8000 });
+      await settle(1500);
+      const v = judgeChange(before, idle, await page.evaluate(readWatched, c.watch), c);
+      return { ...v, thirdParty };
+    } finally { await page.close(); }
   },
   async 'search-query'(c, { ctx, origin }) {
     const sep = c.path.includes('?') ? '&' : '?';
@@ -324,6 +378,9 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const contract = contractFile ? readJSON(contractFile) : null;
   const parity = readJSON(parityFile, contract ? { features: [] } : undefined);
   const results = await replay({ origin, parity, contract, authHeader: resolveAuthHeader(), headed: flag('headed') }).catch(stopOnSetupError);
+  if (flag('require-operated')) {
+    for (const f of notOperated(featuresOf(parity, null))) results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: 'operated', pass: false, detail: `no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`, thirdParty: '', ms: 0, environmentLimit: f.environmentLimit || null });
+  }
   const out = arg('out', 'stardust/qa');
   const pass = results.filter((r) => r.pass).length;
   const features = featuresOf(parity, contract);
@@ -338,5 +395,6 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   writeText(join(out, 'dynamics-report.md'), md.join('\n'));
   writeJSON(join(out, 'dynamics-report.json'), { _provenance: provenance('check', { origin, parity: parityFile, ...(contractFile && { contract: contractFile }) }), results });
   console.error(`[dynamics-check] ${pass}/${results.length} pass → ${join(out, 'dynamics-report.md')}`);
-  setTimeout(() => process.exit(pass === results.length ? 0 : 1), 200).unref();
+  process.exitCode = pass === results.length ? 0 : 1; // set first: the unref'd timer below never fires once nothing else is open
+  setTimeout(() => process.exit(), 200).unref();
 }

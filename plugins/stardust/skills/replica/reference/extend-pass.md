@@ -229,14 +229,14 @@ The units:
   `migrate.mjs render <sibling slugs> --archetype <slug>=<arch>`. Each of those sidecars reads `fidelityTier:
   "sibling"` and names its archetype; a sibling's that reads `archetype` stops the unit.
 - **Units:** every new unit in both `progress.json` files is named `<unit>-x<N>` (`archetype-<template>-x1`,
-  `<cluster>-x1`, `gate-all-1440-x1`); a `done` unit of an earlier pass is never reopened, and a new page of a known
+  `<cluster>-x1`, `check-once-x1`); a `done` unit of an earlier pass is never reopened, and a new page of a known
   template joins a new cluster unit. No `foundation` unit: the foundation is delivered and frozen.
 - **A, B:** `inventory.mjs`, without `--state` (with it every page becomes its own template), keeps delivered rows
   and adds the new ones `pending`, so optimize, verify and `done-check.mjs` cover them; `blocks.mjs`, then
   `plan.mjs --pending-only` (a block a delivered page runs is `reuse`, never `convert`). **B2:** the new pages'
   dynamic surface — `dynamic-features.md` gains rows, never loses one.
 - **C-deliver** (`--track x<N>`; one start/end pair per pass): C-archetype units for the new types, cluster units
-  with `gate-all.mjs --only <their slugs>`. That gate reads rows with status `deployed`: after the PUT and before
+  with `check-once.mjs --only <their slugs>`. That check reads rows with status `deployed`: after the PUT and before
   the gate, `update-coverage.mjs <slug> --status deployed --url <the page>` for each page of the unit. Then
   C-final: the pass's queued foundation requests applied once and the published gate re-run on every affected
   archetype, any pass's. If a request was applied, `$F freeze --from stardust/rollout/foundation-freeze.json` then
@@ -245,8 +245,8 @@ The units:
   stardust/deploy/ledger-x<N>-final.json`, once: it sends every document of the guard again. A later cluster's
   localizer can change a pass page after its PUT, and a plain re-run skips a page its ledger reads live. Then the
   final units exactly as `handoff-contract.md` § 3, row C (C-final), names them, each name suffixed:
-  `gate-all-1440-x<N>`, `gate-all-360-x<N>`, `gate-all-wide-x<N>`, then `update-coverage.mjs --gate` per width. Over
-  every delivered page with `--skip-existing`, the new pages are gated, and an earlier page too when an input of its
+  `check-once-x<N>`, then `update-coverage.mjs --gate`. Over
+  every delivered page, the new pages are checked, and an earlier page too when an input of its
   reuse key changed (#793); the others' verdicts are reused, and each summary stays complete.
 - **D, D2:** the served sitemap count grows by the pass's pages (`D-site end` names it); every parity row replays.
 - **E2:** `localize-links.mjs --source-host <host> --json` names in `held` each document it left alone though a

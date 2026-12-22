@@ -107,6 +107,10 @@ or the descriptive synthesis (Phase 2 takes the bounded branch).
 
 If extract fell back to headed Chrome, the gate captures need `--headed` too.
 
+**As soon as the roster is in `state.json`, start `check-once.mjs freeze`
+through `run-bg.mjs`** (`reference/check-once.md`): it captures the live side
+of every page at the four widths while you build, about a minute per page.
+
 ### Phase 2 — PRESERVE DIRECTION (mechanical — never invoke the stardust `direct` skill)
 
 Full contract: `reference/preserve-direction.md`.
@@ -145,7 +149,7 @@ CSS):
 
 1. **Measure the source first, at every gate width, before any CSS:**
    `node stardust/scripts/replica/source-spec.mjs capture <live-url> --slug
-   <slug> --widths 1440,360` writes a spec per width and the header and
+   <slug> --widths 1440,1024,768,360` writes a spec per width and the header and
    footer inventory. Author from them.
 2. **Content verbatim** from `current/pages/<slug>.json` — headings, body,
    CTAs and hrefs, alt text, metadata
@@ -156,7 +160,7 @@ CSS):
    `cap-probe.mjs <live-url> --write-sizing` first). Any other live-vs-prototype box check goes through
    `measure.mjs --against`, never an authored probe.
 4. **`source-spec.mjs compare <spec> <prototype-url>` exits 0 at every
-   width BEFORE the first gate round.**
+   width BEFORE the first check.**
 
 **Fonts** (§ Fonts policy): the captured faces are self-hosted as-is,
 proprietary ones with deploy's licensing alert and one register entry; a
@@ -179,44 +183,31 @@ animated heroes — the minimal source rules, scoped, never page-level.
 
 ### Phase 4 — SOURCE-FIDELITY GATE (measured, per breakpoint)
 
-Full contract: `reference/source-fidelity-gate.md` ("gate doc"). Per
-archetype, per breakpoint, live URL against the served prototype:
+**Read `reference/check-once.md`: it owns when anything is measured**, here
+and in Phase 5. `reference/source-fidelity-gate.md` ("gate doc") explains the
+instruments, by section, when a finding needs one.
 
 ```bash
-PROTO="http://localhost:8791/<slug>-proposed.html"   # ONE server, ONE port; one that answers but is not yours is never killed — take another port
-LIVE="https://<site>/<path>"   # state.json pages[].url (gate doc § Hardening rule 13)
-G=stardust/replica/gates/<slug>-1440
-# A round = gate.sh through run-bg, never a hand-written wrapper. The FIRST round of a
-# breakpoint and the CONFIRMATION round after the last fix run --full; the others are pixel rounds.
-node stardust/scripts/replica/run-bg.mjs start --name <slug>-1440-iter1 -- \
-  stardust/scripts/replica/gate.sh <slug> "$LIVE" "$PROTO" 1440 iter1 --full --main "<content-root>"
-node stardust/scripts/replica/run-bg.mjs start --name <slug>-360-iter1 -- \
-  stardust/scripts/replica/gate.sh <slug> "$LIVE" "$PROTO" 360 iter1 --full --main "<content-root>"
-node stardust/scripts/replica/run-bg.mjs wait   # verdict lines; exit 75 = still going → wait again as the NEXT step
-# header and footer: style parity BEFORE any pixel round on them (exit 0 = quiet)
-node stardust/scripts/replica/chrome-parity.mjs "$LIVE" "$PROTO" --width 1440 --live-snapshot $G/live-snapshot.json
-# content-cap row: once per archetype after the 1440 pass, at the sizing model's derived probeWidth
-node stardust/scripts/replica/cap-probe.mjs "$LIVE" --against "$PROTO" --slug <slug> --main "<content-root>"
-# when the archetypes pass: the prototype table, one run per width — a prototype without a row is ungated
-node stardust/scripts/replica/gate-all.mjs --stage prototype --proto-base "$PROTO_BASE" --width 1440
+C=stardust/scripts/replica/check-once.mjs
+LIVE="https://<site>/<path>"           # state.json pages[].url (gate doc § Hardening rule 13)
+PROTO_BASE="http://localhost:8791"   # ONE server, ONE port; one that answers but is not yours is never killed — take another port
+# per archetype: one check, four widths
+node stardust/scripts/replica/run-bg.mjs start --name <slug>-proto -- node $C --stage prototype --proto-base "$PROTO_BASE" --only <slug>
+node stardust/scripts/replica/run-bg.mjs wait   # exit 75 = still going → wait again as the NEXT step
+# content-cap row: once per archetype after it passes, at the sizing model's derived probeWidth
+node stardust/scripts/replica/cap-probe.mjs "$LIVE" --against "$PROTO_BASE/<slug>-proposed.html" --slug <slug> --main "<content-root>"
 ```
 
-`gate.sh --help` lists the flags and exit codes. Its verdict lines are the
-**pass bar** (gate doc § Pass bar): content-diff 0 🔴 and 0 nothing-lost 🟡;
-visual-diff flags none or justified; pixel aligned ≤ 10 % with the offsets
-within their bound; |Δh| ≤ 8 px; `Clipped: 0`; declared repeated units
-within 4 px; no horizontal overflow; `cap-probe: PASS`. Exit 124 (deadline),
-5 (unstable reference), 7 (not the inventory's page: § Hardening rule 13) and 3
-(blocked — escalate `--headed`) are never a verdict: fix the capture and
-re-run.
+The **pass bar**, at every width: at most 1 % of the pixels differ after
+alignment, height within 5 %, no horizontal overflow, no missing text; and
+`cap-probe: PASS`. An error row (blocked, unstable reference, deadline) is
+never a verdict: fix the capture and re-run.
 
-- **Reading a failing round** (gate doc § Reading the band breakdown): the
-  offset steps are the fix list — fix every one in ONE round; bands are read
-  after alignment. Every fix comes off an instrument line, never the eye.
-- **Round cap** (gate doc § Iteration discipline): three counted rounds per
-  page, width and stage. `gate.sh` exits 6 at the cap until
-  `rounds.mjs decide` records the decision; residuals are logged, never
-  iterated past it.
+- **Reading a flagged page:** the output names the cause; fix every one in
+  ONE edit, off an instrument line, never the eye. A detailed instrument runs
+  only for a flagged page whose cause is still unknown.
+- **Round cap:** three failed checks per page, width and stage, then
+  `check-once.mjs accept` or a re-prototype; never iterated past it.
 - **No step waits longer than the context cache lives:** a long instrument
   goes through `run-bg.mjs` (`start`, then `wait` in ≤ 100-second slices) —
   never in the foreground, never two as parallel tool calls, never behind a
@@ -234,8 +225,8 @@ static gate passes** (`reference/recreation-procedure.md` § Interaction
 parity): motion is OBSERVED with `motion-observe.mjs`, never inferred from
 classes or CSS; only what fired is implemented; the prototype is observed
 the same way and compared with `motion-compare.mjs`. Record
-`motion: {observed, implemented, dead[]}` in `progress.json`, then re-run
-the pixel round — the number returns to the gated value.
+`motion: {observed, implemented, dead[]}` in `progress.json`; an edit made
+for it changes the prototype, so the next check measures it again.
 
 When all breakpoints pass, present the archetype and its gate metrics for
 approval (hands-off records `approvedBy: "hands-off"`). Bookkeeping is one
@@ -270,20 +261,15 @@ sibling SKILL.md files whole.
   advisory, never a gate.
 - **Site-wide rollout** via `rollout`, unchanged. C-deliver runs in recorded
   units (contract § 3 row C, Fan-out discipline): the foundation first,
-  gated on the published origin with the header contract, then frozen (no
+  checked on the live host with the header contract, then frozen (no
   frozen file is edited mid-wave); each
-  archetype deployed and gated on its preview URL BEFORE its siblings
+  archetype published and checked BEFORE its siblings
   render; one subagent per template cluster; C-final.
-- **The final gate runs against the PUBLISHED origin, not the harness**
-  (gate doc § The published-origin gate): `gate.sh <slug> "$LIVE"
-  "<preview-url>" <width> pub1 --full --marker "<brand or domain string>"`
-  through `run-bg.mjs`, in the page's ordinary gate dir. Nothing
-  pixel-shaped runs on the local harness.
-- **The delivery gate is the ALL-PAGES run** (gate doc § The all-pages
-  published-origin gate): `node stardust/scripts/replica/gate-all.mjs
-  [--only <slug,…>] [--skip-existing] [--eds-host <host>]` — pixel, height,
-  clipped text and missing or hidden content; a page without a row is
-  ungated. C-final ends with `update-coverage.mjs --gate`.
+- **Delivered pages are checked once, on the LIVE host**, after publish
+  (`check-once.md`): each unit its own pages, and C-final the whole roster,
+  which measures only what changed since. Nothing pixel-shaped runs on the
+  local harness or on the preview host. C-final ends with
+  `update-coverage.mjs --gate stardust/replica/gates/check/summary.json`.
 
 ## What replica never does
 
@@ -308,7 +294,7 @@ stardust/
 │   ├── progress.json                      ← per page type: rounds, gate results, residuals, motion
 │   ├── motion/<slug>.json                 ← motion-observe evidence
 │   ├── design-debt.json                   ← one-off looks (migration debt)
-│   └── gates/                             ← <slug>-<width>/ per round; prototypes-<width>/ and all-<width>/ tables
+│   └── gates/                             ← <slug>-<width>/ per round; check/ and check-prototype/ (the verdicts), prototypes-<width>/ and all-<width>/
 ├── migrated/                              ← from migrate (Phase 5)
 └── rollout/                               ← from rollout: progress.json (C-deliver units), foundation-freeze.json, foundation-requests.md
 design/                                    ← promoted (Phase 2); then follows the code (Phase 5)
@@ -320,6 +306,7 @@ design/                                    ← promoted (Phase 2); then follows 
   tokens, contracts and debt.
 - `reference/recreation-procedure.md` — Phase 3; `reference/source-fidelity-gate.md`
   — the gate, through the delivery gates and residual logging.
+- `reference/check-once.md` — when and how a page is judged.
 - `reference/handoff-contract.md` — Phase 5 contract card.
 - `reference/reading-discipline.md`, `reference/first-page-first.md`,
   `reference/extend-pass.md`.

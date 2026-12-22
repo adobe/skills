@@ -28,7 +28,7 @@ class of guesswork before the next begins:
    with matching section ORDER is usually a duplicated instance, not a
    missing one.
 2. **Measure the source at EVERY gate width before the first line of CSS:**
-   `source-spec.mjs capture <live-url> --slug <slug> --widths 1440,360`
+   `source-spec.mjs capture <live-url> --slug <slug> --widths 1440,1024,768,360`
    writes one spec per width; read values with `view <spec> --section <i>`.
    Author desktop AND mobile rules from them in one pass. The same command
    writes the header and footer inventory (`<slug>-<width>-chrome.json`):

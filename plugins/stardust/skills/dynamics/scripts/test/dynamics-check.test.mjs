@@ -14,7 +14,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareSearchResults, judgeVideoPlayback, martechChecks, judgeMartechRequests } from '../dynamics-check.mjs';
+import { compareSearchResults, judgeChange, judgeVideoPlayback, martechChecks, judgeMartechRequests, notOperated } from '../dynamics-check.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'dynamics-check.mjs');
@@ -165,6 +165,22 @@ check('judgeMartechRequests: accept needs one host per expected route', () => {
   const miss = judgeMartechRequests(['assets.example.test'], c);
   assert.equal(miss.pass, false); assert.match(miss.detail, /gtm \(googletagmanager\.com\)/);
   assert.equal(judgeMartechRequests([], { mode: 'accept', expect: [] }).pass, false);
+});
+
+check('judgeChange: a visible change passes; nothing, an attribute only, or what moves by itself fails', () => {
+  const a = { text: 'one', children: 3, places: '0,0,10,10', state: '' };
+  assert.equal(judgeChange(a, a, { ...a, places: '-10,0,10,10' }).pass, true);
+  assert.equal(judgeChange(a, a, a).pass, false);
+  assert.match(judgeChange(a, a, { ...a, state: 'aria-expanded=true' }).detail, /only an attribute/);
+  assert.equal(judgeChange(a, { ...a, places: '-3,0,10,10' }, { ...a, places: '-9,0,10,10' }).pass, false);
+  assert.equal(judgeChange(a, a, { ...a, text: 'one two', children: 5 }, { minAdded: 3 }).pass, false);
+  assert.equal(judgeChange(a, a, { ...a, text: 'one two', children: 6 }, { minAdded: 3, expectIncludes: 'Two' }).pass, true);
+  assert.equal(judgeChange(a, a, null).pass, false);
+});
+
+check('notOperated: a finished feature that is only counted is named; decided-out and used ones are not', () => {
+  const f = (id, status, ...types) => ({ id, status, checks: types.map((type) => ({ type })) });
+  assert.deepEqual(notOperated([f('a', 'done', 'dom-count'), f('b', 'done', 'dom-count', 'click-changes'), f('c', 'decided-out'), f('d', 'interim', 'fetch-json')]).map((x) => x.id), ['a', 'd']);
 });
 
 check('--help prints the header (naming expectCount) and writes nothing', () => {

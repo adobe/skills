@@ -6,6 +6,10 @@ craft gates entirely: an archetype ships because it measured true, never
 because it looked right. Every fix in the loop comes off the instruments;
 eyeballing is not an input.
 
+**When to measure is `check-once.md`'s call:** one check at 360, 768, 1024 and
+1440 per page, and these instruments only on a page it flags. This doc explains
+the instruments, the traps and the reading.
+
 ## The three probes
 
 | Probe | Script | Catches | Blind to |
@@ -14,17 +18,16 @@ eyeballing is not an input.
 | Visual heuristics | `../../diff/scripts/visual-diff.mjs` (project copy) | stretched images, dropped wraps, blank renders, surface/ground flips | "right text, wrong slot" |
 | Pixel (replica-owned) | `../scripts/stitch-shot.mjs` + `../scripts/pixel-compare.mjs` | everything the other two abstract away: paint effects, scrims, exact geometry, image crops | semantics (a wrong-but-same-colored word) |
 
-Run ALL three — they catch disjoint failure classes; any one alone gives a
-false "looks fine".
+They catch disjoint failure classes: on a flagged page with an unknown cause,
+`gate.sh --full` runs all three.
 
 ## Per-breakpoint procedure
 
-Breakpoints: **1440 AND 360** by default (`--breakpoints`; plus each target
+Breakpoints: **360, 768, 1024 and 1440** (`--breakpoints`; plus each target
 step when one is set — § Target breakpoints). **Mobile is not
 free**: UC1-E1's gate-passing 1440 prototype measured 24.2% / height Δ
-−1572px at 360. Each breakpoint is its own full gate pass with its own
-iteration budget. Gate 1440 first (the geometry lifted from desktop CSS),
-then 360.
+−1572px at 360. Each breakpoint has its own iteration budget. The commands below are
+the detail round of one flagged width.
 
 ```bash
 # Serve the prototype from its own dir so relative assets resolve. ONE server,
@@ -238,8 +241,8 @@ published-origin gate. Record which regime a number belongs to in the
 ledger, and judge each against its own regime's precedent.
 
 7. **In the pixel table (#125).** Every crafted prototype and every deployed page is a
-   row in `stardust/replica/gates/prototypes-<w>/summary.md` (gate-all `--stage
-   prototype`, run at the end of Phase 4) or `…/all-<w>/summary.md` (delivery), with
+   row in `stardust/replica/gates/prototypes-<w>/summary.md` or `…/all-<w>/summary.md`
+   (both written by `check-once.mjs`), with
    its measured number, height delta, clipped count, verdict and evidence dir.
    `gate-evidence.mjs` reads the table as the source of record: a page without a row is
    ungated, whatever its sidecar or a `gate.sh` log says. Inside a `--full` round the
@@ -755,9 +758,8 @@ because the real delivery pipeline transforms the markup — field rule
 (financial-services site, 8 pages published): a page gating at X% on the harness lands
 at X±(large) on the published origin until the transforms below are
 handled. **Only the published-origin number counts as the final gate** for
-a platform-delivered page: re-run the full gate (same instruments, same
-pass bar, same iteration discipline) with the live site as source and the
-published page — preview or live origin — as build. Judge the result in the
+a platform-delivered page: `check-once.mjs` with the live site as source and the
+page on the live host as build. Judge the result in the
 published-origin regime (§ Pass bar, calibration honesty), not against
 prototype-regime numbers.
 

@@ -148,7 +148,7 @@ first). For each page:
 
 **Foundation-first gate (hard block, once per rollout).** When the FIRST
 archetype page flips to `deployed` (after PUT + preview), stop before authoring
-any second page and prove the foundation on its preview URL, never on a local
+any second page and prove the foundation on its delivered URL, never on a local
 harness: the stardust `diff` skill (both probes) against its prototype;
 computed-style invariants in a headless render per
 `stardust/runtime-contract.json` (`skills/deploy/SKILL.md` § Runtime-detection
@@ -158,14 +158,13 @@ where the design says so, the CTA/button classes are styled; and `qa.mjs
 shipped).
 
 **Archetype first, per template (#126).** A template's archetype is deployed
-and passes its full gate row on the preview URL (`gate-all.mjs --only`) before
+and passes its check on the live host (`check-once.mjs --only`) before
 any of its siblings is rendered or converted — the recorded unit `C-archetype`
 (`skills/replica/reference/handoff-contract.md` § 3, row C). Fix rounds follow
-`skills/replica/reference/source-fidelity-gate.md` § Iteration discipline:
-three counted rounds per page, width and stage; `gate.sh` exits 6 past them until `rounds.mjs decide` records a
-decision, and a `gate-all.mjs` round is decided with `--stage all-pages`.
+`skills/replica/reference/check-once.md`: three failed checks per page and
+width, then `check-once.mjs accept` or a re-prototype.
 
-**Pages to re-gate after a block edit:** `gate-all.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block> --slugs)"`
+**Pages to re-gate after a block edit:** `check-once.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block> --slugs)"`
 (read from the delivered `content/`; coverage's `blocks` is the template's plan).
 
 **Execution model: waves** (`reference/delivery-gates.md` § Batched delivery
@@ -248,10 +247,10 @@ least a quarter visible is playing (`currentTime` advancing), a rotating
 carousel advances untouched.
 
 **Published-origin gate over the roster (#125).** The DELIVERY verdict is
-replica's `gate-all.mjs`
-(`skills/replica/reference/source-fidelity-gate.md` § The all-pages
-published-origin gate). `update-coverage.mjs --gate
-stardust/replica/gates/all-<w>/summary.json` writes each row into
+replica's `check-once.mjs`
+(`skills/replica/reference/check-once.md`), on the live host.
+`update-coverage.mjs --gate
+stardust/replica/gates/check/summary.json` writes each row into
 `delivery.gate` and flips a failing page to `failed`; `verify` never marks it
 `verified` while the gate fails.
 
@@ -315,7 +314,7 @@ Pages       <N> total · <v> verified · <d> deployed · <p> pending · <cp> con
 Templates   <T> (per-template delivered/total)
 Blocks      <B> total · <c> converted · <p> pending
 Quality     health <H>/100 · open P1 <n> / P2 <n> / P3 <n>
-Pixel table prototypes <p>/<P> PASS · deployed <d>/<D> PASS (pixel-only <x>/<D>) — gates/{prototypes,all}-1440/summary.md
+Pixel table prototypes <p>/<P> PASS · deployed <d>/<D> PASS (accepted residuals <a>) — gates/{check-prototype,check}/summary.md
 Design      drift <w> warnings, advisory (delivery-gates.md § Design drift)
 To deliver  <list of remaining slugs>
 Content     <cp> pages awaiting content track
@@ -324,8 +323,8 @@ Content     <cp> pages awaiting content track
 Surface `pending` / `stale` / `failed` as the explicit "what's missing" list;
 `content-pending` pages are listed separately, not as failures. The
 pixel-table line comes from the two `summary.json` totals (`pass`,
-`pixelOnlyPass`, `pages`); a deployed page missing from
-`all-1440/summary.json` is ungated and belongs in that list (#125). Include
+`accepted`, `pages`); a deployed page missing from
+`gates/check/summary.json` is ungated and belongs in that list (#125). Include
 the dynamic parity table (`stardust/qa/dynamics-report.md`).
 
 **Then refresh the site index and guide:** `node skills/rollout/scripts/site-index.mjs` (what it writes:

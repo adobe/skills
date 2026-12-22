@@ -29,8 +29,7 @@ The bounded entry, with every path Track B also writes moved under `stardust/fir
   stardust/first-page/current/_dynamics.json --out stardust/first-page/dynamics`, curated into
   `stardust/first-page/dynamic-features.md`.
 - **Phases 3–4** for this page; approval is a ledger line, not a `state.json` write (RECONCILE records it).
-- **Phase 5:** `deploy`, then per width `gate-all.mjs --state stardust/first-page/state.json --out
-  stardust/first-page/gates/all-<w>`, from a one-row state file (`slug`, `url`, `status: deployed`, `liveUrl`) Track A
+- **Phase 5:** `deploy`, then `check-once.mjs --state stardust/first-page/state.json`, from a one-row state file (`slug`, `url`, `status: deployed`, `liveUrl`) Track A
   writes.
 
 Ledger `replica first-page start|end --track first-page`. Its dynamic features ship their interim tier.
@@ -72,7 +71,7 @@ ends. Ledger `replica reconcile-first-page` (no track). In order:
 Phase 3 recreates the remaining types on the first page's blocks and chrome (rollout's C0 freezes, never rebuilds
 them). After rollout's inventory, hand the page over through its gate record, never a bare status write:
 
-1. `update-coverage.mjs --gate stardust/first-page/gates/all-<w>/summary.json --pin`, per width (prints the slug).
+1. `update-coverage.mjs --gate stardust/replica/gates/check/summary.json --pin`, before any other page is checked (prints the slug).
 2. `verify.mjs --slug <slug>`.
 
 The pinned row keeps its delivery when migrate re-renders the page; `update-coverage.mjs <slug> --status stale`

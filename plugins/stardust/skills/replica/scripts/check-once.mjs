@@ -1,0 +1,361 @@
+#!/usr/bin/env node
+/* eslint-disable no-restricted-syntax, no-await-in-loop, no-console, object-curly-newline, max-len */
+/**
+ * skills/replica/scripts/check-once.mjs — one quick check of a page at every gate width, details only where it
+ * flags something.
+ *
+ * Quick, every page × width: gate-all's pixel and height criteria (no element probes, --skip-existing: a passed page
+ * is measured again only when its inputs change), then one shared browser loads each build page and reads its
+ * horizontal overflow and its visible text against the frozen reference's live snapshot.
+ * Detail, flagged pages only: content-presence against the same snapshot (missing / hidden / clipped elements) and
+ * the pixel record's offset steps and worst bands: the fix list.
+ *
+ * Results are written per page as they finish (gates/check[-prototype]/pages/<slug>.json), so a killed job keeps
+ * them and concurrent --only runs do not overwrite each other; summary.json is rebuilt from them.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const WIDTHS = [360, 768, 1024, 1440];
+export const GATES = 'stardust/replica/gates';
+export const OVERFLOW_TOL = 4; // px; scrollWidth and the viewport are integers (gate.sh's tolerance)
+export const RESIDUAL_MAX = 10; // %; the most `accept` may waive
+
+export const HELP = `check-once — one quick check per page at every gate width; details only for flagged pages
+
+Usage: node check-once.mjs [check] [options]            (project root; through run-bg.mjs)
+       node check-once.mjs freeze [--only <slug,…>] [--stage prototype]
+       node check-once.mjs accept <slug> --width <px> --reason "<text>" [--text "<string>"]
+check: exit 0 every page passes, 2 a page is flagged, 1 error
+  --only <slug,…>        these pages (default: every delivered page)
+  --eds-host <host>      the live host (https://main--<site>--<org>.aem.live)
+  --stage prototype --proto-base <url>   the served prototypes instead of delivered pages
+  --widths <px,…>        ${WIDTHS.join(',')}
+  --threshold <pct>      1       aligned pixels that may differ
+  --state <file> --coverage <file> --consent <sel> --dismiss <sel,…> --no-dismiss --locale <tag>   as gate-all
+  --detail-max <n>       12      page × width details to run, worst first, one per template before a second
+  --no-detail            the quick check only
+  --max-browsers <n>     3       (or STARDUST_MAX_BROWSERS)
+freeze: capture the live side of every page of state.json at every width, once. Start it in the background when the
+  roster is known; check reuses it and only then does no page wait for the live site. exit 2 = a page not frozen
+accept: record a residual after the round cap (3 failed checks): pixels up to ${RESIDUAL_MAX} %, or with --text one
+  string that changes on the live site. Overflow is never accepted.
+Passes when, at every width: ≤ threshold, height within 5 %, no overflow over ${OVERFLOW_TOL} px, no missing text.
+Writes: ${GATES}/check/{pages/<slug>.json,detail/<slug>-<w>.json,summary.json,summary.md} (prototype stage:
+  check-prototype/) and gate-all's own tables. update-coverage.mjs --gate reads summary.json.`;
+
+const readJson = (f, d = null) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
+const writeJson = (f, v) => { mkdirSync(dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; writeFileSync(t, `${JSON.stringify(v, null, 1)}\n`); renameSync(t, f); };
+const list = (s) => String(s).split(',').map((x) => x.trim()).filter(Boolean);
+class Usage extends Error {}
+
+export function parseArgs(argv, env = process.env) {
+  const o = { cmd: 'check', slug: null, only: null, edsHost: null, stage: 'published', protoBase: null, widths: WIDTHS, threshold: 1, state: 'stardust/state.json', coverage: 'stardust/rollout/coverage/pages.json', pass: [], detail: true, detailMax: 12, browsers: Number(env.STARDUST_MAX_BROWSERS) || 3, reason: null, text: null, width: null, hint: false, help: false };
+  const rest = [...argv];
+  if (['check', 'freeze', 'accept'].includes(rest[0])) o.cmd = rest.shift();
+  if (o.cmd === 'accept' && rest[0] && !rest[0].startsWith('--')) o.slug = rest.shift();
+  while (rest.length) {
+    const a = rest.shift();
+    const v = () => { const x = rest.shift(); if (x === undefined || x.startsWith('--')) throw new Usage(`${a} needs a value`); return x; };
+    if (a === '--help' || a === '-h') o.help = true;
+    else if (a === '--only') o.only = list(v());
+    else if (a === '--eds-host') o.edsHost = v();
+    else if (a === '--stage') o.stage = v();
+    else if (a === '--proto-base') o.protoBase = v();
+    else if (a === '--widths') o.widths = list(v()).map(Number);
+    else if (a === '--width') o.width = Number(v());
+    else if (a === '--threshold') o.threshold = Number(v());
+    else if (a === '--state') o.state = v();
+    else if (a === '--coverage') o.coverage = v();
+    else if (['--consent', '--dismiss', '--locale'].includes(a)) o.pass.push(a, v());
+    else if (a === '--no-dismiss') o.pass.push(a);
+    else if (a === '--detail-max') o.detailMax = Number(v());
+    else if (a === '--no-detail') o.detail = false;
+    else if (a === '--max-browsers') o.browsers = Number(v());
+    else if (a === '--reason') o.reason = v();
+    else if (a === '--text') o.text = v();
+    else if (a === '--deadline-hint') o.hint = true;
+    else throw new Usage(`unknown argument ${a}`);
+  }
+  if (!['published', 'prototype'].includes(o.stage)) throw new Usage('--stage must be published or prototype');
+  if (!o.widths.length || o.widths.some((w) => !(Number.isInteger(w) && w > 0))) throw new Usage('--widths needs whole numbers of px');
+  if (!(Number.isFinite(o.threshold) && o.threshold >= 0)) throw new Usage('--threshold needs a percentage');
+  if (!(Number.isInteger(o.browsers) && o.browsers > 0)) throw new Usage('--max-browsers needs a whole number');
+  if (!(Number.isInteger(o.detailMax) && o.detailMax >= 0)) throw new Usage('--detail-max needs a whole number');
+  if (o.cmd === 'accept' && !o.help && !(o.slug && o.reason && (o.text || o.width))) throw new Usage('accept needs <slug>, --reason, and --width or --text');
+  return o;
+}
+
+// ---- pure: text ------------------------------------------------------------------------------------------
+const words = (s) => String(s || '').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+/** What a side shows, prepared for lookups: spaced and squashed text, and its words. */
+export function haystack(text) { const w = words(text); return { spaced: ` ${w.join(' ')} `, squashed: w.join(''), set: new Set(w) }; }
+/** Is `text` shown? A short string must match whole words; a long one may be split by inline markup. */
+export function shows(hay, text) {
+  const w = words(text);
+  if (!w.length) return true;
+  if (hay.spaced.includes(` ${w.join(' ')} `)) return true;
+  const sq = w.join('');
+  if (sq.length < 8) return false;
+  if (hay.squashed.includes(sq)) return true;
+  // an element's own text with the inline child's left out ("from … a month"): its words are all there
+  return w.length >= 4 && w.filter((x) => hay.set.has(x)).length / w.length >= 0.9;
+}
+/** The live snapshot's visible strings the build does not show. `variable` = the reference's self-varying rows. */
+export function missingText(items, buildText, { variable = [], allow = [] } = {}) {
+  const hay = haystack(buildText); const allowed = new Set(allow.map((x) => words(x).join(' ')));
+  const seen = new Set(); const out = [];
+  for (const it of items || []) {
+    if (!['heading', 'text', 'link', 'button'].includes(it.kind) || it.state !== 'visible' || it.variable) continue;
+    const key = words(it.text).join(' ');
+    if (key.length < 2 || seen.has(key) || allowed.has(key)) continue;
+    seen.add(key);
+    if (variable.some((r) => it.y < r.y + r.h && it.y + it.h > r.y)) continue;
+    if (!shows(hay, it.text)) out.push({ kind: it.kind, text: it.text, y: it.y });
+  }
+  return out;
+}
+
+// ---- pure: rows ------------------------------------------------------------------------------------------
+/** One width of one page: gate-all's row + the page read → { pass, pct, heightDelta, overflow, missing, reasons, error? }. */
+export function widthResult(row, read) {
+  const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
+  const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], reasons: [] };
+  if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
+  if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error] };
+  const pixelOk = row.pass || row.passWithOverride;
+  r.pixelPass = !!pixelOk;
+  if (!pixelOk) r.reasons.push(...(row.reasons && row.reasons.length ? row.reasons : ['pixel or height over the bar']));
+  if (row.passWithOverride && !row.pass) r.accepted = row.override && row.override.reason;
+  if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
+  if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
+  if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"`).join(', ')}`);
+  r.pass = r.reasons.length === 0;
+  return r;
+}
+/** A page's row in the shape update-coverage.mjs --gate reads: the worst width decides, an error never passes. */
+export function pageRow(page) {
+  const ws = Object.entries(page.widths || {}).map(([w, r]) => ({ w: Number(w), ...r }));
+  const bad = ws.filter((r) => !r.pass); const measured = bad.filter((r) => !r.error || r.pct != null);
+  // the same reason at several widths is one line: "360, 768: missing text 1: …"
+  const why = new Map(); for (const r of bad) for (const x of r.reasons) why.set(x, [...(why.get(x) || []), r.w]);
+  const max = (k) => ws.reduce((m, r) => (r[k] != null && (m == null || Math.abs(r[k]) > Math.abs(m)) ? r[k] : m), null);
+  return { slug: page.slug, path: page.path, template: page.template ?? null, liveUrl: page.build, url: page.url,
+    pass: ws.length > 0 && bad.length === 0, pct: bad.length && !measured.length ? null : max('pct'), heightDelta: max('heightDelta'),
+    reasons: [...why].map(([x, w]) => `${w.join(', ')}: ${x}`), failing: measured.length ? ['quick-check'] : bad.length ? ['capture'] : [],
+    ...(bad.length && !measured.length ? { error: `pixel error: ${bad[0].error}` } : {}),
+    accepted: ws.filter((r) => r.accepted).map((r) => ({ width: r.w, pct: r.pct, reason: r.accepted })), widths: page.widths, at: page.at };
+}
+/** Which page × width gets the detailed probes (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
+export function pickDetails(rows, max) {
+  const all = rows.flatMap((r) => Object.entries(r.widths).filter(([, x]) => x.pixelPass === false && !x.error).map(([w, x]) => ({ slug: r.slug, template: r.template || r.slug, width: Number(w), url: r.url, build: r.liveUrl, weight: x.pct || 0 })))
+    .sort((a, b) => b.weight - a.weight || a.slug.localeCompare(b.slug) || a.width - b.width);
+  const seen = new Set(); const first = []; const later = [];
+  for (const d of all) { if (seen.has(d.template)) later.push(d); else { seen.add(d.template); first.push(d); } }
+  return [...first, ...later].slice(0, max);
+}
+export function hintSeconds(pages, widths, browsers) { return Math.min(14400, Math.max(900, 300 + Math.ceil((pages * widths * 60) / Math.min(browsers, 3)))); }
+export function formatSummary(s) {
+  const cell = (r) => (!r ? '-' : r.error ? 'error' : `${r.pct == null ? '?' : r.pct.toFixed(2)}${r.pass ? (r.accepted ? ' (accepted)' : '') : ' ✗'}`);
+  const ws = s._provenance.widths;
+  return [`# Quick check: ${s.totals.pass} of ${s.totals.pages} pages pass`, '', `${s._provenance.stage}, ≤ ${s._provenance.threshold} % at ${ws.join(', ')} px, no overflow, no missing text. ${s._provenance.writtenAt}`, '',
+    `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
+    ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), ''].join('\n');
+}
+
+// ---- running ---------------------------------------------------------------------------------------------
+const run = (cmd, args, { quiet = true } = {}) => new Promise((res) => {
+  const c = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; let err = '';
+  c.stdout.on('data', (d) => { out += d; if (!quiet) process.stdout.write(d); }); c.stderr.on('data', (d) => { err += d; });
+  c.on('error', (e) => res({ code: 1, out, err: String(e.message) })); c.on('close', (code) => res({ code: code ?? 1, out, err }));
+});
+async function pool(items, n, fn) { const q = [...items]; await Promise.all(Array.from({ length: Math.max(1, Math.min(n, q.length)) }, async () => { while (q.length) await fn(q.shift()); })); }
+const last = (s) => String(s).trim().split('\n').pop() || '';
+const outDir = (o) => join(GATES, o.stage === 'prototype' ? 'check-prototype' : 'check');
+const tableDir = (o, w) => join(GATES, `${o.stage === 'prototype' ? 'prototypes' : 'all'}-${w}`);
+
+async function siblings() {
+  const { siblingPath } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+  const diff = siblingPath('diff', 'measure-live.mjs');
+  if (!diff) throw new Error('the diff scripts are not beside this directory (replica SKILL.md § Setup, step 3)');
+  return { diffDir: dirname(diff) };
+}
+
+async function freeze(o) {
+  const state = readJson(o.state); if (!state) throw new Error(`${o.state} not found`);
+  const pages = (state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf && (!o.only || o.only.includes(p.slug)));
+  if (!pages.length) throw new Error('no page with a url to freeze');
+  const jobs = pages.flatMap((p) => o.widths.map((w) => ({ p, w }))); let bad = 0; let reused = 0;
+  await pool(jobs, Math.min(2, o.browsers), async ({ p, w }) => { // two at once: the live site is visited slowly
+    const archetype = join(GATES, `${p.slug}-${w}`);
+    const dir = o.stage === 'prototype' || existsSync(join(archetype, 'baseline.json')) ? archetype : join(GATES, `all-${w}`, p.slug);
+    const had = existsSync(join(dir, 'baseline.json')); mkdirSync(dir, { recursive: true });
+    const r = await run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, dir, '--width', String(w), '--hold-timers', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass]);
+    if (r.code === 0) { if (had) reused += 1; for (const f of readdirSync(dir)) if (/^ref-(\d|diff-).*\.(png|capture\.json)$/.test(f)) rmSync(join(dir, f), { force: true }); }
+    else { bad += 1; console.log(`freeze ${p.slug} ${w}: exit ${r.code} ${last(r.out) || last(r.err)}`); }
+  });
+  console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there)`);
+  return bad ? 2 : 0;
+}
+
+/** Load the build page once at one width: horizontal overflow and everything it shows. */
+async function readPage({ newContext, newPage, goto }, browser, url, width) {
+  const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    const page = await newPage(ctx);
+    const res = await goto(page, url, { waitUntil: 'load', timeout: 45000 });
+    if (res && res.status() >= 400) return { error: `build answered ${res.status()}` };
+    // scroll through once so lazy sections load, then wait until the page stops changing (6 s at most)
+    await page.evaluate(async () => {
+      const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+      for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += 700) { window.scrollTo(0, y); await wait(40); }
+      window.scrollTo(0, 0);
+      const sig = () => `${document.documentElement.scrollHeight}:${document.body.innerText.length}:${document.querySelectorAll('[data-block-status="loading"],[data-section-status="loading"]').length}`;
+      let prev = sig(); let still = 0;
+      for (let i = 0; i < 30 && still < 4; i += 1) { await wait(200); const s = sig(); still = s === prev ? still + 1 : 0; prev = s; }
+    });
+    return await page.evaluate(() => {
+      const extra = [...document.querySelectorAll('[alt],[aria-label],[title],input[type=submit],input[type=button]')].filter((e) => e.checkVisibility ? e.checkVisibility() : true).map((e) => [e.getAttribute('alt'), e.getAttribute('aria-label'), e.getAttribute('title'), e.type === 'submit' || e.type === 'button' ? e.value : ''].filter(Boolean).join('\n'));
+      const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
+      // what sticks out: boxes past the right edge that no ancestor clips, the outermost ones
+      const clipped = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).overflowX !== 'visible') return true; return false; };
+      const out = overflow ? [...document.body.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1 && !clipped(e); }) : [];
+      const wide = out.filter((e) => !out.includes(e.parentElement)).slice(0, 3).map((e) => `${e.tagName.toLowerCase()}${e.classList.length ? `.${[...e.classList].slice(0, 2).join('.')}` : ''}${e.closest('.block') && !e.matches('.block') ? ` in .${e.closest('.block').classList[0]}` : ''}`);
+      return { overflow, wide, text: `${document.body.innerText}\n${extra.join('\n')}` };
+    });
+  } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await ctx.close().catch(() => {}); }
+}
+
+/** The page's frozen live side: the visible strings and the rows that vary on their own. */
+function liveSide(o, slug, w) {
+  const table = join(tableDir(o, w), slug);
+  const dirs = [((readJson(join(table, 'origin.json')) || {}).reference || {}).dir, join(GATES, `${slug}-${w}`), table].filter(Boolean);
+  for (const d of dirs) {
+    const s = readJson(join(d, 'live-snapshot.json'));
+    const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
+    if (inv) return { file: join(d, 'live-snapshot.json'), items: inv.items, variable: (readJson(join(d, 'baseline.json')) || {}).variable || [] };
+  }
+  return null;
+}
+
+async function check(o) {
+  const out = outDir(o); mkdirSync(join(out, 'pages'), { recursive: true });
+  const { selectPages } = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
+  const chosen = new Map(selectPages({ state: readJson(o.state), coverage: o.stage === 'prototype' ? null : readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.map((p) => [p.slug, p]));
+  const buildOf = (p) => (o.edsHost ? p.liveUrl.replace(/^https?:\/\/[^/]+/, /^https?:/.test(o.edsHost) ? o.edsHost.replace(/\/$/, '') : `https://${o.edsHost.replace(/\/$/, '')}`) : p.liveUrl);
+  const allow = readJson(join(out, 'text-allow.json'), {});
+  // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
+  // before the fix (a passed page keeps only its record, which is its reuse key)
+  for (const slug of chosen.keys()) for (const w of o.widths) {
+    const d = join(tableDir(o, w), slug);
+    if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(d, f), { force: true });
+  }
+  // 1. pixels and height: one gate-all per width, the browser budget shared between the widths running together
+  const together = Math.min(o.browsers, o.widths.length); const each = Math.max(1, Math.floor(o.browsers / together));
+  const tables = {}; const failures = [];
+  await pool(o.widths, together, async (w) => {
+    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--max-browsers', String(each), '--state', o.state, ...o.pass];
+    if (o.stage === 'prototype') args.push('--stage', 'prototype', ...(o.protoBase ? ['--proto-base', o.protoBase] : [])); else args.push('--coverage', o.coverage);
+    if (o.edsHost) args.push('--eds-host', o.edsHost);
+    if (o.only) args.push('--only', o.only.join(','));
+    const r = await run('node', args);
+    const file = (r.out.match(/^run → (.+)$/m) || [])[1] || (r.out.includes('summary → ') ? join(tableDir(o, w), 'summary.json') : null);
+    const t = file && readJson(file);
+    if (!t || ![0, 2].includes(r.code)) failures.push(`${w}: gate-all exit ${r.code} ${last(r.err)}`); else tables[w] = t;
+    const over = r.out.match(/round cap .*reached or passed on [^—]*/); if (over) console.log(`${w}: ${over[0].trim()}`);
+    if (t) console.log(`${w}: ${t.rows.filter((x) => x.pass || x.passWithOverride).length} of ${t.rows.length} within the pixel bar`);
+  });
+  if (failures.length) throw new Error(failures.join('\n'));
+  // 2. one browser reads every build page: overflow and text
+  const { diffDir } = await siblings();
+  const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+  const slugs = [...new Set(o.widths.flatMap((w) => tables[w].rows.map((r) => r.slug)))]; const pages = [];
+  let browser = null; let reads = 0; let kept = 0;
+  try {
+    await pool(slugs, 3, async (slug) => {
+      const rows = Object.fromEntries(o.widths.map((w) => [w, tables[w].rows.find((r) => r.slug === slug)]));
+      const prev = readJson(join(out, 'pages', `${slug}.json`)) || { widths: {} };
+      const p = chosen.get(slug); const build = buildOf(p);
+      const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, widths: prev.build === build ? { ...prev.widths } : {} };
+      for (const w of o.widths) {
+        const rec = readJson(join(tableDir(o, w), slug, 'pixel.json')) || {}; const at = (rec.capturesDropped || {}).at || null; // set only by a recorded pass, kept while it is reused
+        const old = prev.widths[w]; const row = rows[w];
+        let read;
+        if (old && old.pass && at && old.measuredAt === at && prev.build === build) { read = { overflow: old.overflow, missing: [] }; kept += 1; }
+        else if (row && !(row.error && row.pct == null)) {
+          const live = liveSide(o, slug, w);
+          if (!live) read = { error: 'no live snapshot (reference.mjs freeze)' };
+          else {
+            browser = browser || front.openBrowser({ mode: 'chrome' });
+            read = await readPage(front, await browser, build, w); reads += 1;
+            if (!read.error) read = { overflow: read.overflow, wide: read.wide, missing: missingText(live.items, read.text, { variable: live.variable, allow: (allow[slug] || []).map((x) => x.text) }) };
+          }
+        }
+        page.widths[w] = { ...widthResult(row, read), measuredAt: at };
+      }
+      page.at = new Date().toISOString(); writeJson(join(out, 'pages', `${slug}.json`), page); pages.push(pageRow(page));
+    });
+  } finally { if (browser) await (await browser).close().catch(() => {}); }
+  // 3. the detailed probes, on what was flagged
+  const flagged = pages.filter((r) => !r.pass); const picks = o.detail ? pickDetails(flagged, o.detailMax) : []; const notes = new Map();
+  await pool(picks, o.browsers, async (d) => {
+    const live = liveSide(o, d.slug, d.width); const file = join(out, 'detail', `${d.slug}-${d.width}.json`); mkdirSync(dirname(file), { recursive: true });
+    const tmp = `${file}.presence`; rmSync(tmp, { force: true });
+    const r = await run('node', [join(diffDir, 'content-presence.mjs'), d.url, d.build, '--width', String(d.width), '--json', tmp, '--chrome', ...(live ? ['--live-snapshot', live.file] : []), ...o.pass]);
+    const p = readJson(tmp); rmSync(tmp, { force: true });
+    const px = readJson(join(tableDir(o, d.width), d.slug, 'pixel.json')) || {}; const al = px.aligned || {};
+    const bands = ((al.used ? al.bands : px.bands) || []).map((b) => ({ y: b.y0, pct: Number(b.pct.toFixed(1)) })).filter((b) => b.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 6);
+    const v = { slug: d.slug, width: d.width, build: d.build, steps: (al.steps || []).slice(0, 12), bands, findings: p ? (p.findings || []).slice(0, 40) : [], clipped: p ? ((p.eds || {}).clip || {}).groups || [] : [], totals: p ? p.totals : null, ...(p ? {} : { error: `content-presence exit ${r.code}: ${last(r.err)}` }) };
+    writeJson(file, v); notes.set(`${d.slug}-${d.width}`, v);
+  });
+  // the whole table, from the per-page files (a concurrent --only run's pages included)
+  const delivered = o.only ? null : new Set(slugs);
+  const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug))).map(pageRow).sort((a, b) => a.slug.localeCompare(b.slug));
+  const n = (f) => rows.filter(f).length;
+  const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), accepted: n((r) => r.pass && r.accepted.length), flagged: n((r) => !r.pass && !r.error), error: n((r) => !r.pass && r.error) }, rows };
+  writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary));
+  for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
+  if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
+  for (const [k, v] of notes) console.log(`  detail ${k}: ${v.error || `${v.steps.length} offset step(s)${v.steps.length ? ` from y ${v.steps.slice(0, 3).map((s) => `${s.y} (${s.shift > 0 ? '+' : ''}${s.shift}px)`).join(', ')}` : ''}; worst bands ${v.bands.slice(0, 3).map((b) => `y ${b.y} ${b.pct}%`).join(', ') || 'none'}; ${v.totals ? `missing ${v.totals.missing}, hidden ${v.totals.hidden}` : ''}`} → ${join(out, 'detail', `${k}.json`)}`);
+  console.log(`check: ${pages.length - flagged.length} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused) → ${join(out, 'summary.md')}`);
+  return flagged.length ? 2 : 0;
+}
+
+async function accept(o) {
+  const out = outDir(o); const page = readJson(join(out, 'pages', `${o.slug}.json`));
+  if (!page) throw new Error(`no check recorded for ${o.slug}`);
+  const lib = await import((['../../rollout/scripts/lib.mjs', '../rollout/lib.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)) || pathToFileURL('/missing')).href).catch(() => null);
+  const locked = (file, fn) => { const release = lib && lib.acquireLock ? lib.acquireLock(file) : null; try { const v = readJson(file, {}); fn(v); writeJson(file, v); } finally { if (typeof release === 'function') release(); } };
+  if (o.text) {
+    if (!Object.values(page.widths).some((r) => (r.missing || []).some((m) => m.text === o.text))) throw new Error(`"${o.text}" is not among the missing strings of ${o.slug}`);
+    locked(join(out, 'text-allow.json'), (v) => { v[o.slug] = [...(v[o.slug] || []), { text: o.text, reason: o.reason, at: new Date().toISOString() }]; });
+  } else {
+    const r = page.widths[o.width]; if (!r) throw new Error(`${o.slug} was not checked at ${o.width}`);
+    if (r.pct == null || r.pct > RESIDUAL_MAX) throw new Error(`${o.slug} ${o.width}: ${r.pct ?? 'no'} % is over the ${RESIDUAL_MAX} % a residual may be: fix it or re-prototype`);
+    const R = await import(pathToFileURL(join(HERE, 'rounds.mjs')).href); const { ledger } = R.load(join(GATES, `${o.slug}-${o.width}`)); const t = R.tally(ledger, R.ROSTER_STAGE);
+    if (o.stage === 'published' && t.counted < t.allowance) throw new Error(`${o.slug} ${o.width}: ${t.counted} of ${t.allowance} rounds used: fix it first`);
+    locked(join(tableDir(o, o.width), 'overrides.json'), (v) => { v[o.slug] = { verdict: 'accepted residual', reason: o.reason, waives: ['pixel'], pct: r.pct, at: new Date().toISOString() }; });
+  }
+  console.log(`accepted for ${o.slug}: run check --only ${o.slug} to record it`);
+  return 0;
+}
+
+async function main() {
+  const o = parseArgs(process.argv.slice(2));
+  if (o.help) { console.log(HELP); return 0; }
+  if (o.hint) { // run-bg:deadline-hint
+    const { selectPages } = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
+    const state = readJson(o.state); if (!state) return 1;
+    const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length * 2 : selectPages({ state, coverage: readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.length;
+    console.log(String(hintSeconds(n, o.widths.length, o.browsers))); return 0;
+  }
+  return { check, freeze, accept }[o.cmd](o);
+}
+
+const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+if (process.argv[1] && fileURLToPath(import.meta.url) === real(process.argv[1])) {
+  main().then((c) => { process.exitCode = c; }, (e) => { console.error(`check-once: ${e.message}${e instanceof Usage ? '\n\n' + HELP : ''}`); process.exitCode = 1; });
+}
