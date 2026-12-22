@@ -96,7 +96,8 @@
  *     --dynamics              also record each page's dynamic surface (network endpoints, forms,
  *                             hydration hints) — set by the calling skill, off by default
  *     --page-timeout <s>      per-page deadline (default 60; 0 = none): a page that never settles is
- *                             recorded as TimeoutError instead of eating the run's cap
+ *                             recorded as TimeoutError instead of eating the run's cap. The wait for a
+ *                             shared navigation slot does not count, up to 5 times the deadline in all
  *     --skip-captured <file>  a later pass over a captured site (replica's extend pass): every page
  *                             whose url is a `pages[]` row of this state.json (a relative url resolved
  *                             against its site.originUrl), or a record already under <out>/pages/ (a
@@ -139,7 +140,13 @@
  * the existing launch flags and webdriver spoof stay on, STARDUST_STEALTH=0 turns them off;
  * STARDUST_HEADED_WINDOW=1 is not read here) with the
  * challenge-solve window, then a fatal `bot-management … not cleared` error naming the wall; on an
- * inner page → the page is recorded as failed with errorClass BotChallenge and the marker. Live
+ * inner page → the page is recorded as failed with errorClass BotChallenge and the marker. A 2xx interstitial on
+ * an inner page that names a vendor or a verification (not an edge challenge, not a small page under a mere error
+ * heading) is also one shared bot signal, the host's cookies leave the shared jar (a
+ * Cloudflare clearance cookie stays) and no browser context made before that saves again, and the page gets ONE
+ * retry after the main pass (a 180 s cool-down, then one page at a time): a rate limit lifts on its own. A wall of
+ * either kind in that retry, a 429, or a 403 or 503 with Retry-After ends it: that page fails with the pace tried,
+ * the pages after it are not requested again; `crawl.walls` in _crawl-log.json has the counts. Live
  * navigations to one host are paced across processes — STARDUST_LIVE_PACE_MS apart (default 1000; 0 disables),
  * at most STARDUST_LIVE_MAX_PARALLEL in flight (default 2), backing off on bot signals — by the shared throttle
  * (runLiveNavigation) in stardust/scripts/browser.mjs.
@@ -244,6 +251,7 @@ export function crawlerLiveBindings(shared) {
       }
     },
     persistLiveStorageState: (page, url) => callSharedHook(shared.persistLiveStorageState, [page, url], url),
+    dropLiveStorageState: (url) => callSharedHook(shared.dropLiveStorageState, [url], url),
     recordLiveBotSignal: (url) => callSharedHook(shared.recordLiveBotSignal, [url], url),
     recordLiveNavigationSuccess: (url) => callSharedHook(shared.recordLiveNavigationSuccess, [url], url),
     liveResponseSignalRecorded: shared.liveResponseSignalRecorded,
@@ -692,15 +700,33 @@ export async function probeEntry(page, url, { timeout = 30000, solve = false } =
 }
 
 // ---- the per-page deadline (--page-timeout): a page that never settles is a TimeoutError, not the run's cap ----
-async function withPageDeadline(promise, ms) {
-  if (!(ms > 0)) return promise;
-  const { withDeadline } = await liveSession();
-  try {
-    return await withDeadline(promise, ms, 'page capture');
-  } catch (e) {
-    if (e && e.name === 'DeadlineError') throw Object.assign(new Error(`page deadline ${ms / 1000} s exceeded (--page-timeout)`), { errorClass: 'TimeoutError' });
-    throw e;
-  }
+// The clock stops while the page waits for a shared navigation slot: after a bot signal the throttle lets one page
+// start per 15 s, and with four workers that wait alone would use up a 60 s deadline. A second clock never stops:
+// PAGE_HARD_CAP times the deadline, slot waits included, and the page is cut off. `challenge` = the marker of an edge
+// challenge whose solve window is open: a deadline that ends it is that challenge not cleared, not a timeout.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const PAGE_HARD_CAP = 5;
+function pageDeadline(ms) {
+  if (!(ms > 0 && ms <= MAX_TIMER_MS)) return { challenge: null, race: (promise) => promise, pause() {}, resume() {} };
+  let left = ms; let startedAt = Date.now(); let timer = null; let expire; let over = false;
+  const expired = new Promise((_, reject) => { expire = reject; });
+  expired.catch(() => {});
+  const timeout = (message) => () => expire(deadline.challenge
+    ? Object.assign(new Error(`bot-management challenge not cleared: ${deadline.challenge} (${message})`), { errorClass: 'BotChallenge' })
+    : Object.assign(new Error(message), { errorClass: 'TimeoutError' }));
+  const arm = () => { timer = setTimeout(timeout(`page deadline ${ms / 1000} s exceeded (--page-timeout)`), Math.max(0, left)); };
+  arm();
+  const hard = setTimeout(timeout(`page cut off after ${(ms * PAGE_HARD_CAP) / 1000} s, waits for a navigation slot included (${PAGE_HARD_CAP} × --page-timeout)`), Math.min(MAX_TIMER_MS, ms * PAGE_HARD_CAP));
+  const deadline = {
+    challenge: null,
+    race(promise) {
+      promise.catch(() => {}); // abandoned at the deadline: its late rejection is not an unhandled rejection
+      return Promise.race([promise, expired]).finally(() => { over = true; clearTimeout(timer); clearTimeout(hard); });
+    },
+    pause() { if (over || timer === null) return; clearTimeout(timer); timer = null; left -= Date.now() - startedAt; },
+    resume() { if (over || timer !== null) return; startedAt = Date.now(); arm(); },
+  };
+  return deadline;
 }
 // Cloudflare's non-interactive managed challenge serves the 403/503 interstitial,
 // runs its JS, sets a clearance cookie, then the real page becomes reachable.
@@ -1044,6 +1070,10 @@ async function sharedNavigate(page, url, navigate) {
 async function persistSharedState(page, url = page.url()) {
   const { persistLiveStorageState } = crawlerLiveBindings(await sharedLiveSession());
   return persistLiveStorageState(page, url);
+}
+async function dropSharedState(url) {
+  const { dropLiveStorageState } = crawlerLiveBindings(await sharedLiveSession());
+  return dropLiveStorageState(url);
 }
 async function recordSharedBotSignal(url, response) {
   const { recordLiveBotSignal, liveResponseSignalRecorded } = crawlerLiveBindings(await sharedLiveSession());
@@ -1672,9 +1702,46 @@ export function queueRedirectTarget(row, urls, captured = null, { fromRedirect =
   if (captured?.keys?.has(captureKey(next)) || urls.some((u) => landedOn(u, next))) return null;
   return next;
 }
+// A 2xx wall on an inner page, after the entry loaded on the same browser, is a rate limit: the block lifts on its
+// own (about 3 minutes, recorded on an Imperva site), so the walled pages get one retry after this cool-down.
+export const WALL_COOLDOWN_MS = 180000;
+/** The `status` and Retry-After header (`retryAfter`, only when sent) of a failing answer, for its error and its row. */
+const answerOf = (resp) => { const retryAfter = resp.headers()['retry-after']; return { status: resp.status(), ...(retryAfter ? { retryAfter } : {}) }; };
+/** An answer that asks the crawl to slow down, whoever sent it: a 429, or a 403 or 503 with Retry-After. Pure. */
+const rateLimited = ({ status, retryAfter }) => status === 429 || ((status === 403 || status === 503) && Boolean(retryAfter));
+/** A capture error that says the site denies the crawl: a wall (not the generic error-heading rule's guess) or a rate limit. */
+const denies = (err) => (err.errorClass === 'BotChallenge' && !err.generic) || rateLimited(err);
+/**
+ * The one retry of the walled pages: `wait(cooldownMs)`, then `capture(item)` for each, in order, one at a time (the
+ * shared throttle sets the pace). A page that is denied again (`denies`: a 2xx wall, an edge challenge, a 429, a 403 or
+ * 503 with Retry-After) stops the pass: it is `denied`, the rest are `skipped`, never requested. Any other error, a
+ * timeout included, is that page's failure.
+ * → { recovered, failed: [{ item, err }], denied: { item, err } | null, skipped, paceMs }, paceMs = the measured time
+ * per page tried.
+ */
+export async function retryWalled(items, capture, { wait, cooldownMs = WALL_COOLDOWN_MS, now = Date.now }) {
+  const out = { recovered: [], failed: [], denied: null, skipped: [], paceMs: null };
+  if (!items.length) return out;
+  await wait(cooldownMs);
+  const startedAt = now();
+  let tried = 0;
+  for (; tried < items.length && !out.denied; tried += 1) {
+    const item = items[tried];
+    try {
+      await capture(item);
+      out.recovered.push(item);
+    } catch (err) {
+      if (denies(err)) out.denied = { item, err };
+      else out.failed.push({ item, err });
+    }
+  }
+  out.skipped = items.slice(tried);
+  out.paceMs = Math.round((now() - startedAt) / tried);
+  return out;
+}
 /** The crawl.failures[] row of a url whose capture threw `err`: the final `status` when the crawl read one. */
 export function failureRow(url, slug, err, at = new Date().toISOString()) {
-  return { url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), ...(err.status ? { status: err.status } : {}), ...(err.finalUrl ? { finalUrl: err.finalUrl } : {}), ...(err.chain ? { chain: err.chain } : {}), at };
+  return { url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), ...(err.status ? { status: err.status } : {}), ...(err.retryAfter ? { retryAfter: err.retryAfter } : {}), ...(err.finalUrl ? { finalUrl: err.finalUrl } : {}), ...(err.chain ? { chain: err.chain } : {}), at };
 }
 // NoLivePages: an explicit list (--pages, --pages-file) of which no url is a live page, each for a reason a retry does
 // not change, ends the run with exit 3 and crawl.outcome 'NoLivePages', not as a partial run. The entry the crawl adds
@@ -1706,7 +1773,7 @@ export function noLivePages(listed, crawl, captured = null) {
       pages.push({ requested, chain: r.chain || [], finalUrl: r.target, finalStatus: last, class: 'redirect-external' });
       continue;
     }
-    const cls = f && !transient(f.status) && (DEAD_CLASS[f.errorClass] || (f.errorClass === 'HTTPError' && f.status ? `http-${f.status}` : null));
+    const cls = f && !transient(f.status) && !rateLimited(f) && (DEAD_CLASS[f.errorClass] || (f.errorClass === 'HTTPError' && f.status ? `http-${f.status}` : null));
     if (!cls) return null;
     pages.push({ requested, chain: f.chain || [], finalUrl: f.finalUrl || requested, finalStatus: f.status ?? null, class: cls });
   }
@@ -1747,18 +1814,25 @@ export async function notFoundFingerprint(page, origin, { settleMs = ENTRY_SETTL
 export async function capturePage(context, url, slug, args, sharedBindings = null) {
   const page = await context.newPage();
   try {
-    return await withPageDeadline(captureOnPage(page, url, slug, args, sharedBindings, context), args.pageTimeoutMs);
+    const deadline = pageDeadline(args.pageTimeoutMs);
+    return await deadline.race(captureOnPage(page, url, slug, args, sharedBindings, context, deadline));
   } finally {
     // every exit path — success, validation throw, goto error, the deadline — releases the
     // page, or failure-heavy crawls accumulate open tabs in the long-lived worker context.
     await page.close().catch(() => {});
   }
 }
-async function captureOnPage(page, url, slug, args, sharedBindings = null, context = null) {
+async function captureOnPage(page, url, slug, args, sharedBindings = null, context = null, deadline = pageDeadline(0)) {
   const live = sharedBindings ? crawlerLiveBindings(sharedBindings) : null;
-  const navigateLive = live ? live.runLiveNavigation : sharedNavigate;
+  const paced = live ? live.runLiveNavigation : sharedNavigate;
+  // the wait for a slot is not the page's time: the deadline runs again once the navigation itself starts
+  const navigateLive = async (p, u, navigate) => {
+    deadline.pause();
+    try { return await paced(p, u, () => { deadline.resume(); return navigate(); }); } finally { deadline.resume(); }
+  };
   const recordSuccess = live ? live.recordLiveNavigationSuccess : recordSharedSuccess;
   const persistState = live ? live.persistLiveStorageState : persistSharedState;
+  const dropState = live ? live.dropLiveStorageState : dropSharedState;
   const recordBotSignal = live ? live.recordLiveBotSignal : recordSharedBotSignal;
   const recorder = args.dynamics ? attachDynamicRecorder(page) : null; // opt-in; must precede goto — load-time fetches are the evidence
   const client = await watchClientNavigation(page); // must precede goto too: a script redirect can run before it returns
@@ -1773,9 +1847,12 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // a challenge that does not clear is recorded as BotChallenge naming the
   // signature, never as a bare HTTPError (a 403 under cf-mitigated on every inner
   // page after a clean entry — recorded on a Cloudflare-managed site).
+  const challenged = isChallengeResponse(resp); // its signal is counted in the challenge window, or by the transport layer
+  deadline.challenge = challengeMarker(resp);
   resp = await clearChallenge(page, resp, {
     recordBotSignal, navigate: navigateLive, signalRecorded: live && live.liveResponseSignalRecorded,
   });
+  deadline.challenge = null;
   const edge = challengeMarker(resp);
   if (edge) throw Object.assign(new Error(`bot-management challenge not cleared: ${edge}`), { errorClass: 'BotChallenge' });
   let status = resp.status();
@@ -1805,15 +1882,13 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   }
   const chain = await httpChain(resp);
   if (status >= 400 && chain.length && !landedOn(resolvedUrl, resp.url())) {
-    throw Object.assign(new Error(`redirect target ${resp.url()} answers HTTP ${status}`), { errorClass: 'RedirectBroken', status, finalUrl: resp.url(), chain });
+    throw Object.assign(new Error(`redirect target ${resp.url()} answers HTTP ${status}`), { errorClass: 'RedirectBroken', ...answerOf(resp), finalUrl: resp.url(), chain });
   }
-  if (status >= 400) throw Object.assign(new Error(`HTTP ${status}`), { errorClass: 'HTTPError', status });
+  if (status >= 400) throw Object.assign(new Error(`HTTP ${status}`), { errorClass: 'HTTPError', ...answerOf(resp) });
   const ct = resp.headers()['content-type'] || '';
   if (!/text\/html|application\/xhtml/.test(ct)) throw Object.assign(new Error(`content-type ${ct}`), { errorClass: 'ContentTypeError' });
 
   if (args.consent) await dismissConsent(page, { overlays: args.consentOverlays });
-  await recordSuccess(resolvedUrl).catch(() => {});
-  await persistState(page, resolvedUrl).catch(() => {});
   await page.waitForTimeout(WAIT_MS[args.wait] || WAIT_MS.medium);
   // the page as it is right before the capture → its outcome: a client redirect to a failing document, a vendor wall,
   // then landing's table. Judged once, after the scroll and the reveal settle: a meta refresh or a script that fires
@@ -1823,11 +1898,18 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // where the page is: the address after the settle (page.url(), as on main: a client router's move counts), unless a
   // new document loaded during the scroll (a late meta refresh); an address the scroll rewrites is the same page
   const settled = { doc: await docUrl(page), at: page.url() };
+  // only a page that is no wall counts as a clean navigation and saves its cookies. For a page that is captured this
+  // runs after its content is read: a redirect that fires during the save would be captured unjudged
+  const clean = async () => {
+    await recordSuccess(resolvedUrl).catch(() => {});
+    await persistState(page, resolvedUrl).catch(() => {});
+  };
   const judge = async () => {
     const at = landedOn(settled.doc, await docUrl(page)) ? settled.at : page.url();
     // another site's page is no page of this crawl to judge: landing gives its redirect-external row (#981), or an
     // AuthWall when that site's page is a login path (an SSO screen: main's verdict)
     const outcome = !sameSite(at, resolvedUrl) ? landing({ url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry }) : null;
+    if (outcome) await clean(); // this site answered, then sent the page away
     if (outcome && !outcome.redirect) throw Object.assign(new Error(outcome.message), outcome, { status });
     if (outcome) return outcome;
     // a document the page loaded after the response validated above (a script, a refresh): its own headers and status,
@@ -1836,22 +1918,33 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     const edgeHere = doc ? challengeMarker(doc) : null;
     if (edgeHere) throw Object.assign(new Error(`bot-management challenge not cleared: ${edgeHere}`), { errorClass: 'BotChallenge' });
     if (doc && doc.status() >= 400) {
-      if (landedOn(resolvedUrl, doc.url())) throw Object.assign(new Error(`HTTP ${doc.status()}`), { errorClass: 'HTTPError', status: doc.status() });
+      if (landedOn(resolvedUrl, doc.url())) throw Object.assign(new Error(`HTTP ${doc.status()}`), { errorClass: 'HTTPError', ...answerOf(doc) });
       // the HTTP hops before the script's move (301 /old → /middle), then the failing document
       const hops = [...(chain.length ? chain : [{ url: resp.url(), status: resp.status() }]), { url: doc.url(), status: doc.status() }];
-      throw Object.assign(new Error(`redirect target ${doc.url()} answers HTTP ${doc.status()}`), { errorClass: 'RedirectBroken', finalUrl: doc.url(), status: doc.status(), chain: hops, ...(client.kind ? { kind: client.kind } : {}) });
+      throw Object.assign(new Error(`redirect target ${doc.url()} answers HTTP ${doc.status()}`), { errorClass: 'RedirectBroken', finalUrl: doc.url(), ...answerOf(doc), chain: hops, ...(client.kind ? { kind: client.kind } : {}) });
     }
     // a 2xx verification interstitial served as a normal page ("One moment, please…", "Just a moment…", CloudFront's
     // "Request blocked" body): the headers say nothing, the page is read (pageWall) — recorded as BotChallenge, never
     // captured as content.
     const wall = await pageWall(page);
     if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
-    if (wall.marker) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge' });
+    // the generic error-heading rule names no vendor ("Sorry, this item is unavailable"): a failure row, but no evidence
+    // of a denial, so no bot signal, no jar drop and no retry; no success either
+    if (wall.marker && wall.errorHeading) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge', generic: true });
+    if (wall.marker) {
+      // no header layer counted a 2xx wall: one shared bot signal per capture (the pace backs off), and the host's
+      // cookies leave the jar for good: no context made before the drop writes them back. Their own cookies are not
+      // cleared: a fresh cookie would get around a limit the site sets on purpose.
+      if (!challenged) await recordBotSignal(resolvedUrl, resp).catch(() => {});
+      await dropState(resolvedUrl).catch(() => {});
+      throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge', walled: true });
+    }
     // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
     const verdict = landing({
       url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry,
       probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
     });
+    if (verdict) await clean();
     if (verdict && !verdict.redirect) throw Object.assign(new Error(verdict.message), verdict, { status });
     return verdict;
   };
@@ -1898,6 +1991,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // rendered DOM sidecar — the settled document as the instrument saw it
   // (written by the caller as pages/<slug>.html; parse offline, never re-scrape).
   rec._renderedHtml = await page.content();
+  await clean();
   // soft-404: empty page (no text, no headings, no media, no forms)
   if (!rec.headings.length && rec._signals.mainTextLen === 0 && rec._signals.realImageCount === 0) {
     throw Object.assign(new Error('empty page — possibly soft-404'), { errorClass: 'EmptyPageError' });
@@ -2104,57 +2198,101 @@ async function main() {
     } else if (fromRedirect && !row.external) queued = ', not queued (the source was a redirect target itself)';
     console.error(`[crawl] REDIR ${slug}  ${row.kind}${row.status ? ` ${row.status}` : ''} -> ${row.target}${row.external ? ' (another origin)' : ''}${queued}`);
   };
+  // one queued page, captured and written: throws what capturePage throws
+  async function captureOne(ctx, idx) {
+    const url = urls[idx];
+    const slug = slugs[idx];
+    const rec = await capturePage(ctx, url, slug, args);
+    if (rec._redirect) { redirected(rec._redirect, slug, idx); return; }
+    if (rec.dynamic) rollupDynamic(dynamicRollup, rec.dynamic, slug);
+    const hash = crypto.createHash('sha1').update(rec._contentHash).digest('hex');
+    delete rec._contentHash;
+    // slash-retry rescue: record the URL that actually served the page and
+    // an audit-trail entry — downstream consumers of `url` must not re-hit
+    // the 404 variant the crawler already learned to avoid.
+    const recordUrl = rec._resolvedUrl || url;
+    if (rec._resolvedUrl) {
+      log.crawl.slashRetries = log.crawl.slashRetries || [];
+      log.crawl.slashRetries.push({ requested: url, resolved: rec._resolvedUrl, slug });
+      delete rec._resolvedUrl;
+    }
+    const file = path.join(outPages, `${slug}.json`);
+    const htmlFile = path.join(outPages, `${slug}.html`);
+    await writeFile(htmlFile, rec._renderedHtml);
+    delete rec._renderedHtml;
+    rec.renderedHtml = `pages/${slug}.html`;
+    const { _provenance, ...rest } = rec;
+    // top-level renderedBy/fetchedAt are legacy-reader aliases of the same
+    // _provenance fields — _provenance is the authoritative contract.
+    await writeFile(file, JSON.stringify({ _provenance, slug, url: recordUrl, renderedBy: _provenance.renderedBy, fetchedAt: _provenance.fetchedAt, ...rest }, null, 2));
+    results[idx] = { slug, file, hash, url: recordUrl, finalUrl: rec.finalUrl, links: rec.links }; // url/finalUrl/links feed the capture-gap post-pass
+    ok += 1;
+    const s = rec._signals;
+    const dy = rec.dynamic?.summary || {};
+    const warn = [s.spaShellSuspect && 'SPA-SHELL?', s.trackingOnlyMedia && 'TRACKING-PIXEL-ONLY', s.filteredInterstitials && `filtered:${s.filteredInterstitials}`, dy.sameSiteEndpoints && `data-endpoints:${dy.sameSiteEndpoints}`, dy.searchForms && 'SEARCH-FORM', dy.hydrated && 'HYDRATED'].filter(Boolean).join(' ');
+    // a page without a usable screenshot, or one whose own CSS overflowed, is a WARN with the reason (#602):
+    // `screenshotReason` says whether a recrawl can help — never for a layout overflow
+    if (s.screenshotMode === 'failed' || s.layoutOverflow) {
+      log.crawl.degraded.push({ url: recordUrl, slug, screenshotMode: s.screenshotMode, ...(s.layoutOverflow ? { layoutOverflow: true } : {}), reason: s.screenshotReason || null });
+      console.error(`[crawl] WARN ${slug}  screenshot ${s.screenshotMode}: ${s.screenshotReason || 'no reason recorded'}  ${warn}`);
+    } else console.error(`[crawl] OK   ${slug}  ${[s.screenshotMode === 'fullPage' ? '' : `shot:${s.screenshotMode}`, warn].filter(Boolean).join(' ')}`);
+  }
+  const fail = (idx, err) => {
+    log.crawl.failures.push(failureRow(urls[idx], slugs[idx], err));
+    console.error(`[crawl] FAIL ${slugs[idx]}  ${err.errorClass || 'Error'}: ${err.message}`);
+  };
+  const walled = new Map(); // queue index → the wall's error: retried once after the main pass
+  let walls = null; // the crawl.walls row, once the retry has started: a wall after that is final
   let nextIdx = 0;
   async function worker() {
     const ctx = await newContext(browser, stealth, args.url);
     while (nextIdx < urls.length) {
       const idx = nextIdx;
       nextIdx += 1;
-      const url = urls[idx];
-      const slug = slugs[idx];
       try {
-        const rec = await capturePage(ctx, url, slug, args);
-        if (rec._redirect) { redirected(rec._redirect, slug, idx); continue; }
-        if (rec.dynamic) rollupDynamic(dynamicRollup, rec.dynamic, slug);
-        const hash = crypto.createHash('sha1').update(rec._contentHash).digest('hex');
-        delete rec._contentHash;
-        // slash-retry rescue: record the URL that actually served the page and
-        // an audit-trail entry — downstream consumers of `url` must not re-hit
-        // the 404 variant the crawler already learned to avoid.
-        const recordUrl = rec._resolvedUrl || url;
-        if (rec._resolvedUrl) {
-          log.crawl.slashRetries = log.crawl.slashRetries || [];
-          log.crawl.slashRetries.push({ requested: url, resolved: rec._resolvedUrl, slug });
-          delete rec._resolvedUrl;
-        }
-        const file = path.join(outPages, `${slug}.json`);
-        const htmlFile = path.join(outPages, `${slug}.html`);
-        await writeFile(htmlFile, rec._renderedHtml);
-        delete rec._renderedHtml;
-        rec.renderedHtml = `pages/${slug}.html`;
-        const { _provenance, ...rest } = rec;
-        // top-level renderedBy/fetchedAt are legacy-reader aliases of the same
-        // _provenance fields — _provenance is the authoritative contract.
-        await writeFile(file, JSON.stringify({ _provenance, slug, url: recordUrl, renderedBy: _provenance.renderedBy, fetchedAt: _provenance.fetchedAt, ...rest }, null, 2));
-        results[idx] = { slug, file, hash, url: recordUrl, finalUrl: rec.finalUrl, links: rec.links }; // url/finalUrl/links feed the capture-gap post-pass
-        ok += 1;
-        const s = rec._signals;
-        const dy = rec.dynamic?.summary || {};
-        const warn = [s.spaShellSuspect && 'SPA-SHELL?', s.trackingOnlyMedia && 'TRACKING-PIXEL-ONLY', s.filteredInterstitials && `filtered:${s.filteredInterstitials}`, dy.sameSiteEndpoints && `data-endpoints:${dy.sameSiteEndpoints}`, dy.searchForms && 'SEARCH-FORM', dy.hydrated && 'HYDRATED'].filter(Boolean).join(' ');
-        // a page without a usable screenshot, or one whose own CSS overflowed, is a WARN with the reason (#602):
-        // `screenshotReason` says whether a recrawl can help — never for a layout overflow
-        if (s.screenshotMode === 'failed' || s.layoutOverflow) {
-          log.crawl.degraded.push({ url: recordUrl, slug, screenshotMode: s.screenshotMode, ...(s.layoutOverflow ? { layoutOverflow: true } : {}), reason: s.screenshotReason || null });
-          console.error(`[crawl] WARN ${slug}  screenshot ${s.screenshotMode}: ${s.screenshotReason || 'no reason recorded'}  ${warn}`);
-        } else console.error(`[crawl] OK   ${slug}  ${[s.screenshotMode === 'fullPage' ? '' : `shot:${s.screenshotMode}`, warn].filter(Boolean).join(' ')}`);
+        await captureOne(ctx, idx);
       } catch (err) {
-        log.crawl.failures.push(failureRow(url, slug, err));
-        console.error(`[crawl] FAIL ${slug}  ${err.errorClass || 'Error'}: ${err.message}`);
+        if (err.walled && !walls) {
+          walled.set(idx, err);
+          console.error(`[crawl] WALL ${slugs[idx]}  ${err.message} (one retry after the main pass)`);
+          continue;
+        }
+        if (walls && denies(err)) { walls.pages += 1; walls.denied += 1; }
+        fail(idx, err);
       }
     }
     await ctx.close();
   }
   await Promise.all(Array.from({ length: Math.min(args.concurrency, urls.length) }, worker));
+  if (walled.size) {
+    const pages = [...walled.keys()].sort((a, b) => a - b);
+    const cooldown = `${WALL_COOLDOWN_MS / 1000} s cool-down`;
+    walls = { kind: 'rate-limit', pages: pages.length, cooldownMs: WALL_COOLDOWN_MS, paceMs: null, recovered: 0, denied: 0, skipped: 0 };
+    log.crawl.walls = [walls];
+    console.error(`[crawl] ${pages.length} page(s) answered a denial page after ${ok} loaded: likely a rate limit. One retry, one page at a time, after a ${cooldown}`);
+    const ctx = await newContext(browser, stealth, args.url);
+    const retry = await retryWalled(pages, (idx) => captureOne(ctx, idx), { wait: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }) });
+    await ctx.close();
+    walls.paceMs = retry.paceMs;
+    walls.recovered = retry.recovered.length;
+    for (const { item, err } of retry.failed) fail(item, err);
+    if (retry.denied) {
+      const { item, err } = retry.denied;
+      walls.denied += 1;
+      // the first page retried has no pace to name: the cool-down came before it
+      const tried = pages.length - retry.skipped.length;
+      const pace = tried > 1 ? `, ${tried} page(s) into the retry at about one page per ${Math.round(retry.paceMs / 1000)} s` : '';
+      err.message += ` — denied again after a ${cooldown}${pace} (${ok} page(s) loaded this run): likely a rate limit by cookie or session. Crawl slower (STARDUST_LIVE_PACE_MS); a site that denies a slower crawl too blocks the crawler, and its owner must allow it`;
+      fail(item, err);
+    }
+    for (const idx of retry.skipped) {
+      const err = walled.get(idx);
+      walls.skipped += 1;
+      err.message += ` — not retried: the retry after a ${cooldown} stopped at ${slugs[retry.denied.item]}, denied again`;
+      fail(idx, err);
+    }
+    if (nextIdx < urls.length) await worker(); // a retried page's redirect target joined the queue
+  }
   await browser.close();
 
   // cross-page duplicate (detail == listing) detection — deterministic post-pass
