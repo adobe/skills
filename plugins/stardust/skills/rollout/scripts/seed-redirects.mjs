@@ -129,7 +129,7 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     rows.push([src, dst]); counts[kind] += 1;
   };
   for (const r of redirects) {
-    if (r.kind === 'migration') add(r.src, servedAt(r.src, r.target), 'migration');
+    if (r.kind === 'migration') add(r.src, servedAt(r.src, pageAt.has(r.src) ? edsUrlOf(pageAt.get(r.src)) : r.target), 'migration');
     else if (r.kind === 'legacy') {
       if (!r.target) counts.loop += 1;
       else if (r.external) counts.external += 1;
