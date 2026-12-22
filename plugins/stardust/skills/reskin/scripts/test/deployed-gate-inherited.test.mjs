@@ -661,6 +661,14 @@ await check('sourceH1Count counts the content <h1> tags of the saved source page
   assert.equal(count('<header><h1 class="logo">Brand</h1></header><main><h2>x</h2></main>'), 0);
   assert.equal(count('<div role="banner"><h1>Brand</h1></div><nav><h1>Menu</h1></nav><footer><h1>Foot</h1></footer><main><h1>Title</h1></main>'), 1, 'banner, nav and footer are chrome');
   assert.equal(count('<main><article><header><h1>Title</h1></header></article></main>'), 1, 'an article header inside <main> is content');
+  // HTML-AAM: a header or footer inside article, aside, section or main is content, even with no <main> element
+  const wordpress = '<body><header id="masthead" role="banner"><p class="site-title">Brand</p></header><div id="primary"><div id="content" role="main"><article><header class="entry-header"><h1 class="entry-title">Post title</h1></header><p>x</p></article></div></div></body>';
+  assert.equal(count(wordpress), 1, 'WordPress single post: role="main", the entry header is content');
+  assert.equal(count('<body><article><header><h1>Post</h1></header></article><section><header><h1>Part</h1></header></section></body>'), 2, 'no main at all: sectioning headers are content');
+  assert.equal(count('<div role="main"><h1>Title</h1><footer><h1>x</h1></footer></div>'), 2, 'role="main" is main');
+  assert.equal(count('<nav><h1>Menu</h1><header><h1>Nav head</h1></header></nav><main><h1>T</h1></main>'), 1, 'a nav, and a header inside it, are chrome');
+  assert.equal(count('<header role="banner"><nav><h1>Brand</h1></nav></header><main><h1>T</h1></main>'), 1);
+  assert.deepEqual(plainAsserts('<body><header></header><main><div><h1>Post title</h1></div></main></body>', { h1Want: count(wordpress) }), [], 'the delivered WordPress post passes');
   // the delivered document (header as a fragment) then passes plainAsserts with that count
   assert.deepEqual(plainAsserts('<body><header></header><main><div><h1>Welcome</h1></div></main></body>', { h1Want: count('<header><h1>Brand</h1></header><main><h1>Welcome</h1></main>') }), []);
   assert.equal(count('<main><h1 class="sr-only">Title</h1><h1>Again</h1></main>'), 2);

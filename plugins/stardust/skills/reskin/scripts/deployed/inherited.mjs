@@ -120,27 +120,37 @@ function sourcesOf(attrs) {
   return urls;
 }
 
-// Page chrome: a header, nav or footer element, or an element with the banner, navigation or contentinfo role.
-const CHROME_EL = new Set(['header', 'nav', 'footer']);
-const CHROME_ROLE = /\srole\s*=\s*["']?(banner|navigation|contentinfo)\b/i;
+// Landmarks, as HTML-AAM maps them: page chrome is a nav, an element with the banner, navigation or contentinfo role,
+// or a header or footer not inside article, aside, section, main or nav (role="main" is main); article, aside,
+// section and main hold content, and a header or footer inside one of those is content too.
+const CONTENT_EL = new Set(['article', 'aside', 'section', 'main']);
+const roleOf = (tag) => (tag.match(/\srole\s*=\s*["']?([a-z]+)/i) || [])[1]?.toLowerCase();
+const landmarkOf = (el, tag, kinds) => {
+  const role = roleOf(tag);
+  if (role === 'main' || CONTENT_EL.has(el)) return 'content';
+  if (role === 'banner' || role === 'navigation' || role === 'contentinfo' || el === 'nav') return 'chrome';
+  // inside content it is content; inside chrome (a nav, the site header) it is no landmark of its own
+  if (el === 'header' || el === 'footer') return kinds.includes('content') ? 'content' : kinds.includes('chrome') ? null : 'chrome';
+  return null;
+};
 
-// What the tags of the markup say: how many <h1> open (chromeH1: those inside page chrome and not inside <main>, as a
+// What the tags of the markup say: how many <h1> open (chromeH1: those whose nearest landmark is page chrome, as a
 // logo <h1> in the site header), the image sources they name, and whether a <div> sits directly in the document,
 // <body> or <main>: how EDS delivers the sections of a page.
 function scanTags(markup) {
-  const open = []; const chrome = [];
+  const open = []; const kinds = [];
   const scan = { h1: 0, chromeH1: 0, sources: [], topLevelDiv: false };
   for (const [tag, closing, name] of markup.matchAll(TAG)) {
     const el = name.toLowerCase();
     if (closing) {
       const at = open.lastIndexOf(el);
-      if (at >= 0) { open.length = at; chrome.length = at; }
+      if (at >= 0) { open.length = at; kinds.length = at; }
       continue;
     }
-    if (el === 'h1') { scan.h1 += 1; if (chrome.includes(true) && !open.includes('main')) scan.chromeH1 += 1; }
+    if (el === 'h1') { scan.h1 += 1; if (kinds.findLast((k) => k) === 'chrome') scan.chromeH1 += 1; }
     scan.sources.push(...sourcesOf(tag.slice(name.length + 1)));
     if (el === 'div' && open.every((n) => WRAPPERS.has(n))) scan.topLevelDiv = true;
-    if (!VOID.has(el) && !tag.endsWith('/>')) { open.push(el); chrome.push(CHROME_EL.has(el) || CHROME_ROLE.test(tag)); }
+    if (!VOID.has(el) && !tag.endsWith('/>')) { open.push(el); kinds.push(landmarkOf(el, tag, kinds)); }
   }
   return scan;
 }
