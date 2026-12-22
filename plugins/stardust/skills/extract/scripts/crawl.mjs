@@ -567,6 +567,8 @@ export function challengeMarker(resp) {
   return null;
 }
 export const isChallengeResponse = (resp) => challengeMarker(resp) !== null;
+/** A challenge its own headers name (Cloudflare's cf-mitigated, an AWS WAF action), not only an error status from an edge. */
+const namesChallenge = (resp) => (resp.headers()['cf-mitigated'] || '').toLowerCase() === 'challenge' || Boolean(resp.headers()['x-amzn-waf-action']);
 
 // ---- the 2xx verification interstitial: a wall served as a normal page ----
 // A site served "One moment, please…" (HTTP 200, reloading itself every few seconds) to every client and the crawler
@@ -1847,13 +1849,14 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // a challenge that does not clear is recorded as BotChallenge naming the
   // signature, never as a bare HTTPError (a 403 under cf-mitigated on every inner
   // page after a clean entry — recorded on a Cloudflare-managed site).
-  // The retries below go through it too: a challenge can answer them after a clean first response.
+  // The 5xx retry below goes through it too: a challenge can answer it after a clean first response.
   let challenged = false; // its signal is counted in the challenge window, or by the transport layer
   const pastChallenge = async (answer) => {
+    const signalled = challenged; // one signal per capture, however many of its answers are challenged
     challenged ||= isChallengeResponse(answer);
     deadline.challenge = challengeMarker(answer);
     const cleared = await clearChallenge(page, answer, {
-      recordBotSignal, navigate: navigateLive, signalRecorded: live && live.liveResponseSignalRecorded,
+      recordBotSignal: signalled ? async () => {} : recordBotSignal, navigate: navigateLive, signalRecorded: live && live.liveResponseSignalRecorded,
     });
     deadline.challenge = null;
     const edge = challengeMarker(cleared);
@@ -1867,7 +1870,8 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     console.error(`[crawl] HTTP ${status} on ${url}, retrying once in ${RETRY_5XX_MS / 1000} s`);
     await page.waitForTimeout(RETRY_5XX_MS);
     const again = await navigateLive(page, url, () => goto(page, url, { waitUntil: 'domcontentloaded', timeout: 45000 })).catch(() => null);
-    if (again) { resp = await pastChallenge(again); status = resp.status(); }
+    // an edge's own 5xx page carries its headers as well: only a challenge the headers name is one here
+    if (again) { resp = namesChallenge(again) ? await pastChallenge(again) : again; status = resp.status(); }
   }
   // 404 on a slash variant: retry ONCE with the trailing slash flipped before
   // recording a failure (stardust-style e2e finding — slash-required hosts).
@@ -1878,10 +1882,10 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
       u.pathname = u.pathname.endsWith('/') ? u.pathname.replace(/\/+$/, '') : `${u.pathname}/`;
       // guarded + short timeout: a hanging flipped-variant probe must not
       // replace the crisp HTTPError 404 with a raw TimeoutError.
-      const answer = await navigateLive(page, u.href, () => goto(page, u.href, { waitUntil: 'domcontentloaded', timeout: 15000 }))
+      const retry = await navigateLive(page, u.href, () => goto(page, u.href, { waitUntil: 'domcontentloaded', timeout: 15000 }))
         .catch(() => null);
-      const retry = answer && await pastChallenge(answer);
-      if (retry && retry.status() < 400) {
+      // a variant behind a challenge (a 200 one included) proves no page there: the 404 stands
+      if (retry && retry.status() < 400 && !isChallengeResponse(retry)) {
         console.error(`[crawl] slash-retry OK ${url} -> ${u.href}`);
         resp = retry; status = retry.status(); resolvedUrl = u.href;
       }

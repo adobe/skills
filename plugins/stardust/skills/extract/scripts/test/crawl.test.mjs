@@ -836,21 +836,31 @@ await checkAsync('capturePage: a 403 challenge on an inner page gets the solve w
     assert.equal(bare.page.calls.reload, 0, 'no solve window on an app-level 403');
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
-await checkAsync('capturePage: a challenge that answers the 5xx retry or the slash retry gets the same solve window and one bot signal, then BotChallenge, whatever its status; one that clears is the page; an ordinary failure there keeps its HTTPError', async () => {
+await checkAsync('capturePage: a challenge its headers name (cf-mitigated, a WAF action) on the 5xx retry gets the solve window and one signal per capture, then BotChallenge; Cloudflare\'s own 503 page there stays a transient HTTPError; a flipped-slash variant behind a challenge does not exist: the 404 stands, no reload, no signal, NoLivePages', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   try {
-    const CF_200 = { status: 200, headers: { ...HTML, 'cf-mitigated': 'challenge' } };
+    const P = 'https://www.example.com/p';
+    const named = (status, header = { 'cf-mitigated': 'challenge' }) => ({ status, headers: { ...HTML, ...header } });
+    const plain = (status) => ({ status, headers: HTML });
+    const CF_503 = { status: 503, headers: { ...HTML, 'cf-ray': 'abc-FRA', server: 'cloudflare' } };
+    let failure;
     const at = async (responses, reload = null) => {
-      const signals = []; const p = stubPage({ responses, reload, finalUrl: 'https://www.example.com/p' });
+      const signals = []; const p = stubPage({ responses, reload, finalUrl: P });
       const hooks = { runLiveNavigation: (_p, _u, go) => go(), recordLiveNavigationSuccess: async () => {}, persistLiveStorageState: async () => {}, dropLiveStorageState: async () => {}, recordLiveBotSignal: async (u) => { signals.push(u); }, liveResponseSignalRecorded: () => false };
-      const got = await capturePage(p.context, 'https://www.example.com/p', 'p', argsFor(out), hooks).then((rec) => rec.title, (e) => e.errorClass);
+      failure = null;
+      const got = await capturePage(p.context, P, 'p', argsFor(out), hooks).then((rec) => rec.title, (e) => { failure = crawl.failureRow(P, 'p', e); return `${e.errorClass} ${e.status ?? ''}`.trim(); });
       return [got, p.page.calls.reload, signals.length];
     };
-    for (const first of [500, 404]) {
-      for (const wall of [CF_403, CF_200]) assert.deepEqual(await at([{ status: first, headers: HTML }, wall]), ['BotChallenge', 3, 1], `${first}, then a challenged ${wall.status}`);
-      assert.deepEqual(await at([{ status: first, headers: HTML }, CF_403], { status: 200, headers: HTML }), ['Home', 1, 1], `${first}, then a challenge that clears`);
-      assert.deepEqual(await at([{ status: first, headers: HTML }, { status: 403, headers: HTML }]), ['HTTPError', 0, 0], `${first}, then a bare 403`);
+    for (const wall of [named(403), named(200), named(405, { 'x-amzn-waf-action': 'captcha' })]) assert.deepEqual(await at([plain(500), wall]), ['BotChallenge', 3, 1], `500, then a challenged ${wall.status}`);
+    assert.deepEqual(await at([plain(500), named(403)], plain(200)), ['Home', 1, 1], '500, then a challenge that clears');
+    assert.deepEqual(await at([CF_403, named(403)], plain(500)), ['HTTPError 500', 2, 1], 'a challenge that clears into a 500, then another: one signal');
+    assert.deepEqual(await at([plain(500), CF_503]), ['HTTPError 503', 0, 0], 'the edge\'s own error page');
+    assert.equal(crawl.noLivePages([P], { failures: [failure], redirects: [] }), null, 'transient');
+    for (const variant of [CF_403, named(403), named(200)]) {
+      assert.deepEqual(await at([plain(404), variant]), ['HTTPError 404', 0, 0], `404, its variant a challenged ${variant.status}`);
+      assert.equal(crawl.noLivePages([P], { failures: [failure], redirects: [] }).pages[0].class, 'http-404');
     }
+    assert.deepEqual(await at([plain(404), plain(200)]), ['Home', 0, 0], 'the variant exists');
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 await checkAsync('capturePage: a navigation that never settles is a TimeoutError under the per-page deadline ("page deadline <s> s exceeded (--page-timeout)") and the tab is closed; 0 disables the deadline', async () => {
@@ -1617,7 +1627,7 @@ if (playwrightHere) {
       assert.deepEqual([restored.headings, restored.heading, crawl.smallNotFound(restored)], [1, '404', true]);
     } finally { await browser.close(); }
   });
-  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a small page with no heading under a not-found title stays one, and a decorative aria-hidden one on screen; a client router\'s move at load is a js redirect (an AuthWall at /login), a path the scroll writes is the same page, a script move to another site behind a challenge is its external row, to that site\'s /login an AuthWall; a 301 to a page whose script moves to a 404 is RedirectBroken with the whole chain', async () => {
+  await checkAsync('capturePage on a real page: a hidden not-found heading above real content never makes the page a soft 404, on either rule (the small-page rule and the shared one-error-heading rule); a shown one does, and one that fades in after the settle; a small page with no heading under a not-found title stays one, and a decorative aria-hidden one on screen; a client router\'s move at load is a js redirect (an AuthWall at /login), a path the scroll writes is the same page, a script move to another site behind a challenge is its external row, to that site\'s /login an AuthWall; a 301 to a page whose script moves to a 404 is RedirectBroken with the whole chain; a reload into a challenge at the same url and status is BotChallenge', async () => {
     const { chromium } = await import('playwright');
     const { createServer } = await import('node:http');
     const pages = {
@@ -1638,11 +1648,14 @@ if (playwrightHere) {
       // shown 1.5 s after load: after the fast settle (1.2 s), before the scroll and the reveal settle end
       '/fade': '<!doctype html><title>Oops</title><h1 id="t" style="opacity:0">Page not found</h1><p>Nothing here.</p><script>setTimeout(() => { document.getElementById("t").style.opacity = 1; }, 1500)</script>',
     };
+    let reloads = 0;
     const server = createServer((q, r) => {
       // partner.localhost: another site behind an edge challenge, which a script on /partner moves to
       if (q.url === '/old') { r.writeHead(301, { location: '/middle' }); r.end(); return; }
       if (q.headers.host.startsWith('partner.') && q.url === '/login') { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<!doctype html><title>Sign in</title><h1>Sign in</h1><form><input type="password"></form>'); return; }
       if (q.headers.host.startsWith('partner.')) { r.writeHead(403, { 'content-type': 'text/html', 'cf-mitigated': 'challenge', server: 'cloudflare' }); r.end('<title>Just a moment...</title>'); return; }
+      // reloads itself once during the scroll into a challenge only its header names, at the same url with HTTP 200
+      if (q.url === '/reload') { reloads += 1; r.writeHead(200, { 'content-type': 'text/html', ...(reloads > 1 ? { 'cf-mitigated': 'challenge' } : {}) }); r.end(`<!doctype html><title>Shop</title><h1>Shop</h1><p style="height:4000px">${'Text '.repeat(60)}</p>${reloads > 1 ? '' : "<script>addEventListener('scroll', () => location.reload(), { once: true })</script>"}`); return; }
       const to = { '/partner': '/', '/members': '/login' }[q.url];
       const body = to ? `<!doctype html><title>Partner</title><h1>Partner</h1><p>${'Text '.repeat(60)}</p><script>setTimeout(() => location.replace('http://partner.localhost:${server.address().port}${to}'), 300)</script>` : pages[q.url];
       r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no');
@@ -1663,6 +1676,7 @@ if (playwrightHere) {
         assert.deepEqual([e.errorClass, e.status, crawl.failureRow(`${base}/old`, 'old', e).chain.map((h) => `${h.status} ${new URL(h.url).pathname}`)], ['RedirectBroken', 404, ['301 /old', '200 /middle', '404 /broken']]);
         return true;
       });
+      await assert.rejects(capturePage(context, `${base}/reload`, 'reload', argsFor(out)), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: cf-mitigated: challenge' });
       for (const path of ['/spa-login', '/members']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'AuthWall' }, path);
       for (const path of ['/gone', '/aria', '/fade', '/bare', '/decor']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
