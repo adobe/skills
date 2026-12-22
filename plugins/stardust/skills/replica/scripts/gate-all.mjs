@@ -949,6 +949,32 @@ export function passKey({ build, source, masks = null, presence = null, clipAllo
 /** The local-build-input entries of a pass key ('page content', 'shared code', 'block <name>'), from localInputs' answer. */
 export const inputEntries = (inputs) => ({ 'page content': inputs.content, ...(inputs.shared ? { 'shared code': inputs.shared } : {}), ...Object.fromEntries(Object.entries(inputs.blocks || {}).map(([name, d]) => [`block ${name}`, d])) });
 const isInputEntry = (k) => k === 'page content' || k === 'shared code' || k.startsWith('block ');
+const landed = (status) => status >= 200 && status < 400;
+
+function completedSteps(rec) {
+  // A status-only ledger cannot separate the preview and live steps.
+  if (rec.status === 'live') return 'both';
+  if (rec.status === 'previewed') return rec.preview == null ? 'both' : 'preview';
+  if (landed(rec.live) && rec.status !== 'live-fail') return 'both';
+  return landed(rec.preview) ? 'preview' : null;
+}
+
+// A delivery check can fail or pause after the admin steps have reached the edge.
+function deploymentScope(rec) {
+  if (!rec) return null;
+  if (rec.verifyPending) return rec.verifyPending.tld === 'aem.page' ? 'preview' : 'both';
+  if (['put-fail', 'preview-fail'].includes(rec.status)) return null;
+  if (rec.sendPending) return landed(rec.preview) ? 'preview' : null;
+  return completedSteps(rec);
+}
+
+function redeployed(inputs, shot, drop) {
+  const url = URL.parse(shot?.url || drop?.edsUrl);
+  const live = url && isEdge(url) && url.hostname.endsWith('.live');
+  const at = Math.max(inputs?.deployedAt || 0, live ? 0 : inputs?.previewedAt || 0);
+  return at > (Date.parse(shot?.at || drop?.at) || 0);
+}
+
 /** Resolve delivery times once per run. A repeat PUT can serve the same local bytes. */
 function deployTimes(contentDir, root) {
   const dir = join(root, 'stardust/deploy');
@@ -960,11 +986,14 @@ function deployTimes(contentDir, root) {
   const times = new Map();
   for (const file of files) {
     for (const [path, rec] of Object.entries(deployLedger(file))) {
-      if (!['live', 'previewed'].includes(rec?.status)) continue;
+      const scope = deploymentScope(rec);
+      if (!scope) continue;
       const key = pathKey(path);
       const at = Date.parse(rec.ts);
       if (!Number.isFinite(at)) throw new Error('Missing deploy time for ' + path + ' in ' + file);
-      times.set(key, Math.max(times.get(key) || 0, at));
+      const prior = times.get(key) || {};
+      prior[scope] = Math.max(prior[scope] || 0, at);
+      times.set(key, prior);
     }
   }
   return times;
@@ -983,7 +1012,7 @@ function deployLedger(file) {
 /**
  * THE PAGE'S LOCAL BUILD INPUTS (header § REUSE): what the page is built from in the project's working tree, by
  * content — never an mtime, never a fetch. localInputs({ root, contentDir, stage, coverage }) → inputsOf(page) →
- * { content, blocks: { <name>: digest }, shared, unresolved: [why, …], deployedAt (published) }.
+ * { content, blocks: { <name>: digest }, shared, unresolved, deployedAt, previewedAt, targets }.
  * Published stage — page content: the delivered content file (`<contentDir>/<path>.html`, else `<path>/index.html`,
  * the root page `index.html` — the deploy tree, as rollout's da-library and gate-evidence resolve it) and the
  * migrated HTML it is rendered from (the ledger row's source.migratedHtml, else the state row's migratedPath) — the
@@ -1032,7 +1061,8 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     const row = rows.get(p.slug) || {};
     const targets = row.delivery?.gate?.targets;
     let path; try { path = p.deployedPath || row.path || new URL(p.liveUrl).pathname; } catch { path = null; }
-    const deployedAt = Math.max(deliveries.get(pathKey(path)) || 0,
+    const { preview: previewedAt, both } = deliveries.get(pathKey(path)) || {};
+    const deployedAt = Math.max(both || 0,
       Date.parse(row.delivery?.deployedAt) || 0, Date.parse(p.deployedAt) || 0);
     const delivered = path == null ? null : deliveredFile(path, contentDir, isFile);
     const migrated = [row.source && row.source.migratedHtml, p.migratedPath].find((f) => typeof f === 'string' && f.includes('/') && isFile(f)) || null;
@@ -1042,7 +1072,8 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     const sharedD = sharedDigest();
     if (!sharedD) unresolved.push(`shared code cannot be resolved: none of ${FOUNDATION_PATHS.join(' ')} in the project`);
     if (unresolved.length) {
-      return { content: null, blocks: {}, shared: null, unresolved, deployedAt, targets };
+      return { content: null, blocks: {}, shared: null, unresolved,
+        deployedAt, previewedAt, targets };
     }
     const html = delivered ? readFileSync(at(delivered), 'utf8') : '';
     const named = delivered ? blockNames(html, root) : row.blocks;
@@ -1056,7 +1087,7 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
       if (d) blocks[name] = d;
     }
     const content = digest(files.map((f) => [f, fileDigest(at(f))]));
-    return { content, blocks, shared: sharedD, unresolved, deployedAt, targets };
+    return { content, blocks, shared: sharedD, unresolved, deployedAt, previewedAt, targets };
   }, { stats });
 }
 /**
@@ -1142,7 +1173,7 @@ function heldMeasurement(inputs, origin, width, proof) {
 
 function captureIssue(shot, inputs, origin, width, drop) {
   if (shot?.error) return shot.error;
-  if (inputs?.deployedAt > (Date.parse(shot?.at || drop?.at) || 0)) {
+  if (redeployed(inputs, shot, drop)) {
     return 'page redeployed after capture. Run with --recapture-eds';
   }
   if (!origin) return null;
@@ -1365,12 +1396,12 @@ function needsRecapture(old, url, inputs, key, opts) {
   const edge = isEdge(url);
   const wrongWidth = old?.width != null && old.width !== opts.width;
   if (old?.url !== url || wrongWidth) {
-    const known = edge || old?.url || wrongWidth || inputs.deployedAt;
+    const known = edge || old?.url || wrongWidth || inputs.deployedAt || inputs.previewedAt;
     return opts.compareOnly && known ? 'no capture for this URL and width' : null;
   }
   if (old.error?.startsWith('STALE EDS:')) return 'last freshness check failed';
   if (old.error) return opts.compareOnly ? 'last capture failed' : null;
-  if (inputs.deployedAt > (Date.parse(old.at) || 0)) return 'page redeployed';
+  if (redeployed(inputs, old)) return 'page redeployed';
   if (!opts.compareOnly && !edge) return null;
   if (old.width !== opts.width) return 'capture width unknown';
   if (!key || old.build !== key || (edge && !old.imageHash)) {
@@ -1561,7 +1592,7 @@ async function main() {
     if (side === 'eds' && opts.stage === 'published') {
       if (record.url !== edsUrl(p)) return false;
       if (!record.build || record.build !== buildFor(p)) return false;
-      if (inputsFor(p).deployedAt > (Date.parse(record.at) || 0)) return false;
+      if (redeployed(inputsFor(p), record)) return false;
     }
     const stale = record.instrument === 'stitch-live'
       ? staleReason(png, optsFor(p).holdTimers) : null;

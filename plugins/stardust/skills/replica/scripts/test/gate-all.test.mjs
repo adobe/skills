@@ -1593,6 +1593,113 @@ check('clip-only probes compare all findings even when the first six groups matc
   } finally { project.done(); }
 });
 
+check('failed delivery verification cannot certify a pre-publish capture', () => {
+  const project = deliveryProject();
+  const { root, live, gate, ingest, verify, close, unit, shots, rows, out } = project;
+  try {
+    assert.equal(gate(live).status, 0);
+    ingest();
+    const old = readFileSync(join(dirname(out), 'a-1440/rounds.json'), 'utf8');
+    const ledger = join(root, 'content/.deploy-ledger.json');
+    const rec = { ts: new Date(), put: 201, preview: 200, live: 200,
+      status: 'verify-fail', verify: 'plain.html 503' };
+    writeFileSync(ledger, JSON.stringify({ '/a': rec }));
+    assert.equal(unit().status, 2);
+    assert.match(close().stdout, /stale_eds:.*1440.*a/);
+    assert.equal(verify().status, 1);
+    for (const flag of ['--compare-only', '--skip-existing']) {
+      assert.equal(gate(live, [flag]).status, 2);
+      assert.equal(rows().a.pct, null);
+      assert.deepEqual(shots(), []);
+    }
+    assert.equal(readFileSync(join(dirname(out), 'a-1440/rounds.json'), 'utf8'), old);
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('a successful preview invalidates only preview when publish fails or never runs', () => {
+  const project = deliveryProject();
+  const { live, preview, gate, ingest, verify, close, unit, shots, write, delivery } = project;
+  try {
+    assert.equal(gate(preview).status, 0);
+    ingest();
+    assert.equal(gate(live).status, 0);
+    ingest();
+    for (const rec of [
+      { status: 'live-fail', live: 500 },
+      { status: 'verify-fail' },
+      { status: 'pending' },
+      { status: 'previewed' },
+      { status: 'live', verifyPending: { tld: 'aem.page' } },
+    ]) {
+      const row = { ts: new Date(), put: 201, preview: 200, ...rec };
+      write('deploy/ledger-news.json', { '/a': row });
+      assert.equal(unit().status, 2, rec.status);
+      assert.equal(verify().status, 1, rec.status);
+      assert.deepEqual(Object.keys(delivery().gate.staleEds), ['1440px on ' + preview]);
+      assert.equal(gate(live, ['--skip-existing']).status, 0);
+      assert.deepEqual(shots(), [], 'live still serves the same deployment');
+      assert.equal(gate(preview, ['--skip-existing']).status, 2);
+      assert.equal(gate(preview, ['--recapture-eds']).status, 0);
+      ingest();
+      assert.equal(verify().status, 0);
+      assert.equal(close().status, 0);
+      assert.equal(gate(live).status, 0);
+      ingest();
+    }
+  } finally { project.done(); }
+});
+
+check('a pending delivery check records publication, not a failed PUT or preview', () => {
+  const project = deliveryProject();
+  const { live, preview, gate, ingest, verify, write, shots, unit } = project;
+  try {
+    for (const host of [preview, live]) {
+      assert.equal(gate(host).status, 0);
+      ingest();
+    }
+    const row = { put: 201, preview: 200, live: 200, ts: new Date() };
+    const deploy = (rec) => write('deploy/ledger-batch.json', { '/a': { ...row, ...rec } });
+    for (const rec of [{ status: 'put-fail', put: 500 }, { status: 'preview-fail', preview: 0 }]) {
+      deploy(rec);
+      assert.equal(unit().status, 0);
+      assert.equal(verify().status, 0);
+      assert.equal(gate(live, ['--skip-existing']).status, 0);
+      assert.deepEqual(shots(), []);
+    }
+    deploy({ status: 'pending', verifyPending: { tld: 'aem.live' } });
+    assert.equal(unit().status, 2);
+    assert.equal(verify().status, 1);
+    for (const host of [live, preview]) {
+      assert.equal(gate(host, ['--skip-existing']).status, 2);
+      assert.deepEqual(shots(), []);
+    }
+  } finally { project.done(); }
+});
+
+check('a partial publication needs a usable timestamp and cannot mask a prior publish', () => {
+  const project = deliveryProject();
+  const { live, gate, write, shots, root, unit } = project;
+  try {
+    assert.equal(gate(live).status, 0);
+    const start = { status: 'verify-fail', put: 201, preview: 200, live: 200 };
+    write('deploy/ledger-a.json', { '/a': start });
+    const missing = gate(live, ['--skip-existing']);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /Missing deploy time for .*a/);
+    assert.deepEqual(shots(), []);
+    write('deploy/ledger-a.json', { '/a': { ...start, ts: new Date() } });
+    const preview = { ...start, live: 500, status: 'live-fail', ts: new Date() };
+    writeFileSync(join(root, 'content/.deploy-ledger.json'), JSON.stringify({ '/a': preview }));
+    assert.equal(unit().status, 2, 'the live timestamp still applies');
+    assert.equal(gate(live, ['--skip-existing']).status, 2);
+    assert.deepEqual(shots(), []);
+  } finally { project.done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {
