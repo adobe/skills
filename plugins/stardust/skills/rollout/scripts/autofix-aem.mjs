@@ -25,7 +25,10 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
-import { readCoverage, readJSON, writeJSON, computeScorecard, resolveLocalFile } from './lib.mjs';
+import {
+  computeScorecard, coveragePath, readCoverage, readJSON, resolveLocalFile, rosterPath, treePath,
+  writeJSON,
+} from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -77,6 +80,15 @@ function deriveAlt(src) {
   return base ? base.replace(/\b\w/g, (c) => c.toUpperCase()) : 'Image';
 }
 
+/** The last path segment in the source's spelling: coverage has only the lowercase one. */
+function pageName({ path, source }) {
+  const last = (p) => p.split(/[/\\]/).filter(Boolean).pop();
+  const name = last(path || '/');
+  if (!name) return 'Home';
+  const originals = [treePath(source?.migratedHtml ?? ''), rosterPath(source?.sourceUrl ?? '')];
+  return originals.map(last).find((s) => s && coveragePath(s) === name) || name;
+}
+
 // --- Fixers: strategy id -> (html, page, finding) -> {html?, detail, manual?} ----
 const FIXERS = {
   'eds-metadata-title': (html, page) => {
@@ -106,10 +118,11 @@ const FIXERS = {
     return n ? { html: out, detail: `added draft alt to ${n} <img> (review)` } : { skip: true, detail: 'no alt-less <img>' };
   },
   'eds-disambiguate-title': (html, page) => {
-    const seg = (page.path || '/').split('/').filter(Boolean).slice(-1)[0] || 'Home';
-    const q = ` — ${seg.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}`;
+    const words = pageName(page).replace(/[-_]+/g, ' ');
+    const q = ` — ${words.replace(/\b\w/g, (c) => c.toUpperCase())}`;
+    const has = (title) => title.toLowerCase().includes(q.toLowerCase());
     const re = rowRe('Title');
-    if (re.test(html)) return { html: html.replace(re, (m, a, v, c) => (v.includes(q) ? m : `${a}${v.trim()}${q}${c}`)), detail: `disambiguated Title with "${q.trim()}"` };
+    if (re.test(html)) return { html: html.replace(re, (m, a, v, c) => (has(v) ? m : `${a}${v.trim()}${q}${c}`)), detail: `disambiguated Title with "${q.trim()}"` };
     return { manual: true, detail: 'no metadata Title row to disambiguate; add a metadata block first' };
   },
   'eds-jsonld': () => ({ manual: true, detail: 'JSON-LD must be placed via head.html / metadata pipeline (run the marketing:schema skill for the payload).' }),
