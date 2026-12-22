@@ -202,10 +202,10 @@ check('live_probe_rate_limited: a path the host keeps answering 429 is rate-limi
   const request = edsFetcher({ fetchImpl, ...fakeTime() });
   const live = await probeLive('main--site--org.aem.live', ['/ok', '/a', '/b', '/gone'], { request, concurrency: 1 });
   assert.deepEqual(live, { missing: [], rateLimited: ['/a', '/b', '/gone'] });
-  assert.equal(sent, 6, 'the /ok answer, then one request per hold for /a (5); /b and /gone are never sent');
+  assert.equal(sent, 11, 'the /ok answer, one try and 4 retries for /a and for /b; /gone is never sent');
   const forms = await probeSourceForms('main--site--org.aem.live', [sourced('a', '/a', 'https://src.test/a.html')], { flow: 'reskin', request });
   assert.deepEqual(forms, { failing: [], rateLimited: ['/a.html', '/a'] });
-  assert.equal(sent, 6, 'a blocked host is not asked again in the same run');
+  assert.equal(sent, 11, 'a blocked host is not asked again in the same run');
   const v = doneGaps({ pages: CLEAN_PAGES, ledgerLines: ENDED, notLive: live.missing, sourceUrl404: forms.failing, rateLimited: [...live.rateLimited, ...forms.rateLimited], library: null });
   assert.deepEqual(v.gaps, ['live_probe_rate_limited:5: /a, /b, /gone, /a.html, /a — the live host answered 429: wait 10 minutes, then run done-check again (never republish for it)']);
   assert.equal(v.complete, false);

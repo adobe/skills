@@ -86,3 +86,9 @@ test('verify --all preserves delivery status while the gate is stale', (t) => {
   const current = JSON.parse(readFileSync(file, 'utf8')).pages;
   assert.deepEqual(current.map((p) => p.delivery.status), ['pending', 'failed', 'deployed']);
 });
+
+test('one page the host keeps refusing is rate-limited; the pages after it are still checked (#1055 item 1)', async () => {
+  const r = await verify((url) => (url === '/b' ? [429] : [200, '<main><h1>ok</h1></main>']), [row('a'), row('b'), row('c'), row('d')]);
+  assert.deepEqual(r.after.map((p) => p.delivery.status), ['verified', 'deployed', 'verified', 'verified'], r.stdout);
+  assert.equal(r.code, 3);
+});
