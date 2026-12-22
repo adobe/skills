@@ -221,6 +221,9 @@ check("CLI: a migration row goes to the URL coverage serves the page at: a folde
   const { rows } = seedCli({ pages: [["/en/About", "en/About/index.html"], ["/en/news.html", "en/news.html"]], urls: [], redirects: [{ kind: "migration", src: "/en/About", target: "/en/about" }, { kind: "migration", src: "/en/news.html", target: "/en/news/" }] });
   assert.deepEqual(rows, [["/en/About", "/en/about/"], ["/en/news.html", "/en/news"]]);
 });
+check("CLI: without coverage a legacy redirect to a folder index keeps its `/`, as the crawl's row does", () => {
+  assert.deepEqual(seedCli({ urls: [known("/about", "/about")], redirects: [legacy("/old", "/about")] }).rows, [["/old", "/about/"]]);
+});
 check("CLI: a 301 to /campaign.html that a script moves on to /campaign.html/ is listed for a decision (#992): migrate writes two files", () => {
   const { rows, out } = seedCli({ crawl: [moved301("/old", "/campaign.html/", "/campaign.html")] });
   assert.deepEqual(rows, []);

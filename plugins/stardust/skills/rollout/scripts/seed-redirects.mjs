@@ -133,7 +133,7 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
       if (!r.target) counts.loop += 1;
       else if (r.external) counts.external += 1;
       else if (!pageAt.has(r.target)) counts['not-a-page'] += 1;
-      else add(pathOf(r.src), servedAt(r.target, pageAt.get(r.target).eds_path), 'legacy');
+      else add(pathOf(r.src), servedAt(r.target, edsUrlOf(pageAt.get(r.target))), 'legacy');
     }
   }
   for (const r of crawl) {
