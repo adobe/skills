@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.3](https://github.com/adobe/skills/compare/plugin/stardust/v1.1.2...plugin/stardust/v1.1.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **stardust:** a page that moves again after a redirect ends the crawl's queue ([#1063](https://github.com/adobe/skills/issues/1063)) ([c2e930b](https://github.com/adobe/skills/commit/c2e930b64e22bf5cb58df39d82955a712fc68b78)), closes [#873](https://github.com/adobe/skills/issues/873)
+
 ## [1.1.2](https://github.com/adobe/skills/compare/plugin/stardust/v1.1.1...plugin/stardust/v1.1.2) (2026-12-21)
 
 
