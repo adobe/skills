@@ -32,10 +32,14 @@ check("migration rows, legacy to the target's delivered URL, skips counted", () 
   assert.deepEqual(rows, [["/en/a.html", "/en/a"], ["/en/news/index.html", "/en/news/"], ["/en/old-news", "/en/news/"]]);
   assert.deepEqual(counts, { migration: 2, legacy: 1, crawl: 0, present: 0, external: 1, "not-a-page": 1, loop: 1, cdn: 0, "later-wave": 0, decision: 0 });
 });
-check("a source the sheet cannot match (`:`, `%`) goes to the CDN list", () => {
-  assert.equal(sheetMatchable("/a/Upper_case.html"), true); assert.equal(sheetMatchable("/x/a:b"), false); assert.equal(sheetMatchable("/x/a%20b"), false);
-  const { rows, cdn, counts } = seedRows([{ kind: "migration", src: "/x/a:b", target: "/x/a-b" }, { kind: "migration", src: "/x/Upper.html", target: "/x/upper" }], [], [], { pathKey, deliveredUrl });
-  assert.deepEqual(cdn, [["/x/a:b", "/x/a-b"]]); assert.deepEqual(rows, [["/x/Upper.html", "/x/upper"]]); assert.equal(counts.cdn, 1);
+check("a source the sheet cannot match (`:`, `%`, uppercase) goes to CDN or is lowercased for EDS", () => {
+  assert.equal(sheetMatchable("/a/lower_case.html"), true); assert.equal(sheetMatchable("/a/Upper_case.html"), false); assert.equal(sheetMatchable("/x/a:b"), false); assert.equal(sheetMatchable("/x/a%20b"), false);
+  const { rows, cdn, counts } = seedRows([
+    { kind: "migration", src: "/x/a:b", target: "/x/a-b" },
+    { kind: "migration", src: "/x/Upper.html", target: "/x/upper" },
+    { kind: "migration", src: "/x/CaseOnly", target: "/x/caseonly" },
+  ], [], [], { pathKey, deliveredUrl });
+  assert.deepEqual(cdn, [["/x/a:b", "/x/a-b"]]); assert.deepEqual(rows, [["/x/upper.html", "/x/upper"]]); assert.equal(counts.cdn, 1);
 });
 check("with coverage, only redirects to delivered pages are written; the rest wait for their wave", () => {
   const { rows, counts } = seedRows(redirects, urls, [], { pathKey, deliveredUrl }, new Set(["/en/news"]));

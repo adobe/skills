@@ -26,11 +26,39 @@ import {
   openBrowser, newContext, goto, finding, pageUrl, pathSlug, ensureDir, pMap, attachOriginAuth,
 } from '../lib.mjs';
 
-const VIEWPORTS = [
+export const VIEWPORTS = [
   { name: 'desktop', width: 1440, height: 900 },
-  { name: 'mobile', width: 390, height: 844 },
+  { name: 'mobile', width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
 ];
 const AXE_CDN = 'https://cdn.jsdelivr.net/npm/axe-core@4.14.1/axe.min.js';
+const MIN_TAP_TARGET_PX = 44;
+
+/** Build Playwright browser context options for a viewport descriptor. Pure. */
+export function contextOptionsFor(vp) {
+  const opts = { viewport: { width: vp.width, height: vp.height } };
+  if (vp.isMobile) opts.isMobile = true;
+  if (vp.hasTouch) opts.hasTouch = true;
+  if (vp.deviceScaleFactor) opts.deviceScaleFactor = vp.deviceScaleFactor;
+  return opts;
+}
+
+/** Check visible heading outline for level jumps (e.g. h2 -> h4). Pure. */
+export function checkHeadingSkips(headings) {
+  const skips = [];
+  let prev = 0;
+  for (const h of headings) {
+    if (prev > 0 && h.level > prev + 1) {
+      skips.push({ from: prev, to: h.level, text: (h.text || '').slice(0, 60) });
+    }
+    prev = h.level;
+  }
+  return skips;
+}
+
+/** Filter visible mobile interactive controls smaller than minPx x minPx. Pure. */
+export function checkTapTargets(controls, minPx = MIN_TAP_TARGET_PX) {
+  return controls.filter((c) => c.w > 0 && c.h > 0 && (c.w < minPx || c.h < minPx));
+}
 const SETTLE_MS = 2000;
 const DECORATION_TIMEOUT = 15000;
 const DIFF_WARN = 0.005; // 0.5% pixels changed
@@ -236,15 +264,15 @@ export async function run(ctx) {
       try {
         await sweepPage(p, vp);
       } catch (e) {
-        findings.push(finding('rendered', 'page-sweep-failed', 'warn', p.path,
+        findings.push(finding('rendered', 'page-sweep-failed', 'error', p.path,
           `[${vp.name}] browser pass aborted mid-page: ${String(e).slice(0, 200)}`));
       }
     }
   }, opts.browserConcurrency || 3);
 
   async function sweepPage(p, vp) {
-    {
-      const context = await newContext(browser, { viewport: { width: vp.width, height: vp.height } });
+    const context = await newContext(browser, contextOptionsFor(vp));
+    try {
       await attachOriginAuth(context);
       const page = await context.newPage();
       const consoleErrors = []; const pageErrors = []; const badRequests = [];
@@ -301,10 +329,42 @@ export async function run(ctx) {
             inLayout: img.getClientRects().length > 0,
           };
         });
+        const inViewportX = (r) => r.right > 0 && r.left < window.innerWidth;
+        const headings = [...document.querySelectorAll('main h1, main h2, main h3, main h4, main h5, main h6')]
+          .filter((el) => {
+            const st = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            return st.display !== 'none' && st.visibility !== 'hidden' && r.width > 0 && r.height > 0 && inViewportX(r);
+          })
+          .map((el) => ({ level: Number(el.tagName[1]), text: (el.textContent || '').trim().slice(0, 60) }));
+        const controls = [...document.querySelectorAll('button, input:not([type="hidden"]), select, summary, [role="button"], a.button, header a, nav a')]
+          .filter((el) => {
+            const st = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            return st.display !== 'none' && st.visibility !== 'hidden' && st.pointerEvents !== 'none' && r.width > 0 && r.height > 0 && inViewportX(r);
+          })
+          .map((el) => {
+            // For checkboxes/radios wrapped in or paired with a <label>, measure the label's tap area.
+            let targetEl = el;
+            if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio')) {
+              const lbl = el.closest('label') || (el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null);
+              if (lbl) targetEl = lbl;
+            }
+            const r = targetEl.getBoundingClientRect();
+            return {
+              tag: el.tagName.toLowerCase(),
+              cls: (el.className && typeof el.className === 'string' ? el.className : '').slice(0, 60),
+              label: (el.getAttribute('aria-label') || targetEl.textContent || '').trim().slice(0, 40),
+              w: Math.round(r.width),
+              h: Math.round(r.height),
+            };
+          });
         return {
           mainH,
           sections,
           imgs,
+          headings,
+          controls,
           scrollW: document.scrollingElement.scrollWidth,
           innerW: window.innerWidth,
         };
@@ -357,8 +417,22 @@ export async function run(ctx) {
         }
       }
       if (geo.scrollW > geo.innerW + 4) {
-        findings.push(finding('rendered', 'horizontal-overflow', vp.name === 'mobile' ? 'error' : 'warn', p.path,
+        findings.push(finding('rendered', 'horizontal-overflow', 'error', p.path,
           `[${vp.name}] page scrolls horizontally (${geo.scrollW}px content in ${geo.innerW}px viewport)`));
+      }
+      const skips = checkHeadingSkips(geo.headings);
+      if (skips.length) {
+        findings.push(finding('a11y', 'heading-level-skip', 'error', p.path,
+          `[${vp.name}] ${skips.length} heading level skip(s): ${skips.slice(0, 4).map((s) => `h${s.from}->h${s.to}`).join(', ')}`,
+          { skips: skips.slice(0, 8) }));
+      }
+      if (vp.name === 'mobile') {
+        const small = checkTapTargets(geo.controls);
+        if (small.length) {
+          findings.push(finding('a11y', 'tap-target-too-small', 'error', p.path,
+            `[mobile] ${small.length} interactive control(s) smaller than ${MIN_TAP_TARGET_PX}x${MIN_TAP_TARGET_PX}px`,
+            { samples: small.slice(0, 8) }));
+        }
       }
       if (pageErrors.length) {
         findings.push(finding('rendered', 'page-error', 'error', p.path,
@@ -373,8 +447,8 @@ export async function run(ctx) {
           `[${vp.name}] ${badRequests.length} same-origin request(s) failed`, { requests: [...new Set(badRequests)].slice(0, 8) }));
       }
 
-      // ---- a11y (H): axe on desktop only --------------------------------
-      if (vp.name === 'desktop' && !opts.skipA11y) {
+      // ---- a11y (H): axe on desktop and mobile --------------------------
+      if (!opts.skipA11y) {
         try {
           await page.addScriptTag({ url: AXE_CDN });
           const axe = await page.evaluate(async () => {
@@ -386,8 +460,9 @@ export async function run(ctx) {
             }));
           });
           for (const v of axe) {
-            if (!axeAgg.has(v.id)) axeAgg.set(v.id, { ...v, pages: new Set() });
-            axeAgg.get(v.id).pages.add(p.path);
+            const key = `${vp.name}:${v.id}`;
+            if (!axeAgg.has(key)) axeAgg.set(key, { ...v, vp: vp.name, pages: new Set() });
+            axeAgg.get(key).pages.add(p.path);
           }
         } catch (e) {
           findings.push(finding('a11y', 'axe-unavailable', 'info', p.path,
@@ -399,6 +474,7 @@ export async function run(ctx) {
       try {
         const shot = await page.screenshot({
           fullPage: true,
+          scale: 'css',
           animations: 'disabled',
           mask: [page.locator('iframe')],
           timeout: 30000,
@@ -446,7 +522,8 @@ export async function run(ctx) {
         }
       }
 
-      await context.close();
+    } finally {
+      await context.close().catch(() => {});
     }
   }
 
@@ -464,10 +541,10 @@ export async function run(ctx) {
       { items: bad, probed: d.result.probed, skipped: d.result.skipped, pages: [...d.pages].slice(0, 8) }));
   }
   const impactSeverity = { critical: 'error', serious: 'error', moderate: 'warn', minor: 'info' };
-  for (const [id, v] of axeAgg) {
-    findings.push(finding('a11y', `axe-${id}`, impactSeverity[v.impact] || 'warn', [...v.pages][0],
-      `${v.help} (${v.impact}) — ${v.pages.size} page(s) affected`,
-      { rule: id, pages: [...v.pages].slice(0, 10), sampleTargets: v.sample, nodesOnFirstPage: v.nodes }));
+  for (const [, v] of axeAgg) {
+    findings.push(finding('a11y', `axe-${v.id}`, impactSeverity[v.impact] || 'warn', [...v.pages][0],
+      `[${v.vp}] ${v.help} (${v.impact}) — ${v.pages.size} page(s) affected`,
+      { rule: v.id, viewport: v.vp, pages: [...v.pages].slice(0, 10), sampleTargets: v.sample, nodesOnFirstPage: v.nodes }));
   }
 
   await browser.close();
