@@ -117,8 +117,12 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     const path = [deliveredUrl(pathOf(target)), page?.eds_path].filter(Boolean).map(pathKey).find((k) => served.has(k));
     return served.get(path) ?? fallback;
   };
-  // a knowledge page's eds_path, with the `/` of a folder index (migrate's rule on the page's own url)
-  const edsUrlOf = (page) => servedPath(page.eds_path, { folderIndex: isFolderIndexFile(outputPathFor(pathOf(page.url)).outputPath) });
+  // a knowledge page's eds_path. The file migrate writes for the page decides the `/`, when it writes one: the spec also
+  // gives a `/` to a leaf with pages below it
+  const edsUrlOf = (page) => {
+    const migrated = servedUrlOf(pathOf(page.url));
+    return migrated ? servedPath(page.eds_path.replace(/(.)\/$/, '$1'), { folderIndex: migrated.endsWith('/') }) : page.eds_path;
+  };
   const add = (src, dst, kind) => { // dst null: its page is not delivered yet
     const k = pathKey(src);
     if (have.has(k) || seen.has(k)) { counts.present += 1; return; }
