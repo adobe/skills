@@ -284,6 +284,43 @@ check('a migrated page replaces an old manual row with different case', () => {
   assert.deepEqual([kept.path, kept.delivery.status], ['/help', 'verified']);
 });
 
+check('two saved rows that fold to one path warn, keep one and never stop inventory', () => {
+  const state = join(root, 'folded.json');
+  const saved = (slug, path) => ({
+    slug, path, blocks: [], delivery: { status: 'verified', deployedUrl: `https://b.example/${slug}` },
+    source: { migratedHtml: null, sourceUrl: `https://example.com${path}` },
+  });
+  const upper = saved('team-upper', '/Team');
+  const lower = saved('team-lower', '/team');
+  const cases = [
+    { rows: [upper, lower], live: [lower, upper], kept: lower },
+    { rows: [upper, lower], live: [lower], kept: lower },
+    { rows: [lower, upper], live: [upper], kept: upper },
+    { rows: [upper, lower], live: null, kept: null },
+    { rows: [manual('team-upper', '/Team'), manual('team-lower', '/team')], live: [], kept: upper },
+  ];
+  for (const { rows, live, kept } of cases) {
+    writeFileSync(join(out, 'coverage/pages.json'), JSON.stringify({ pages: rows }));
+    const pages = (live || []).map((p) => ({ slug: p.slug, url: p.source.sourceUrl }));
+    writeFileSync(state, JSON.stringify({ pages }));
+    const r = run(...(live ? ['--state', state] : []));
+    assert.equal(r.status, 0, r.stderr);
+    for (const p of rows) assert.ok(r.stderr.includes(`"${p.slug}" (${p.path})`), r.stderr);
+    assert.ok(r.stderr.includes(kept ? `Kept: "${kept.slug}".` : 'Kept: neither.'), r.stderr);
+    if (!kept) continue; // without --state, inventory writes no roster rows
+    const found = json('coverage/pages.json').pages.filter((p) => p.path === '/team');
+    assert.deepEqual(found.map((p) => [p.slug, p.delivery.status]), [[kept.slug, 'verified']]);
+  }
+});
+
+check('saved rows with the same spelling are not a case conflict', () => {
+  const rows = [manual('leaf', '/visit'), manual('folder', '/visit')];
+  writeFileSync(join(out, 'coverage/pages.json'), JSON.stringify({ pages: rows }));
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+});
+
 page('Case.html', { slug: 'case-upper' });
 if (existsSync(join(migrated, 'case.html'))) {
   console.log('skip  two migrated files that differ only in case: this disk ignores case');

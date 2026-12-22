@@ -256,6 +256,23 @@ for (const prior of (priorPages.pages || [])) {
   migratedPaths.add(prior.path);
 }
 
+// Old rows can differ only in case. The run keeps one, so name the rows it drops.
+const savedByPath = new Map();
+for (const { slug, path } of readJSON(pagesPath)?.pages || []) {
+  if (typeof path !== 'string') continue;
+  const bare = path.replace(/\/+$/, '') || '/';
+  const key = coveragePath(bare);
+  savedByPath.set(key, [...(savedByPath.get(key) || []), { slug, bare }]);
+}
+const slugs = new Set(pages.map((p) => p.slug));
+for (const [path, rows] of savedByPath) {
+  const kept = rows.filter((r) => slugs.has(r.slug)).map((r) => `"${r.slug}"`);
+  if (new Set(rows.map((r) => r.bare)).size < 2 || kept.length === rows.length) continue;
+  const names = rows.map((r) => `"${r.slug}" (${r.bare})`).join(' and ');
+  console.error(`rollout inventory: warning: saved rows ${names} now share the path ${path}. `
+    + `Kept: ${kept.join(', ') || 'neither'}.`);
+}
+
 pages.sort((a, b) => a.slug.localeCompare(b.slug));
 
 // --- Derive the template grouping ----------------------------------------------
