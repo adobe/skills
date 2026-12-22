@@ -56,3 +56,9 @@ test('a host that keeps answering 429 changes no page: the status stays, the run
   assert.match(r.stdout, /2 rate-limited/);
   assert.match(r.stdout, /the live host answered 429: wait 10 minutes, then run verify again \(never republish for it\)/);
 });
+
+test('one page the host keeps refusing is rate-limited; the pages after it are still checked (#1055 item 1)', async () => {
+  const r = await verify((url) => (url === '/b' ? [429] : [200, '<main><h1>ok</h1></main>']), [row('a'), row('b'), row('c'), row('d')]);
+  assert.deepEqual(r.after.map((p) => p.delivery.status), ['verified', 'deployed', 'verified', 'verified'], r.stdout);
+  assert.equal(r.code, 3);
+});

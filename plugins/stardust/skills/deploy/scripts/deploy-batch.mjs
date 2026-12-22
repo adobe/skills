@@ -40,17 +40,22 @@
  *   failed for a reason other than a 401 or a 429 (re-run the same command to re-drive
  *   them — succeeded pages are skipped); 2 usage error or fatal; 3 token halt
  *   (expired JWT before any request, or a 401 that persisted through its
- *   retries — refresh the token and re-run the same command); 4 rate-limit halt.
+ *   retries — refresh the token and re-run the same command); 4 a 429 that
+ *   persisted at the delivered check: the batch halted, or some pages were left unchecked
+ *   (429 policy), failed pages or not.
  *   A batch halted by both a 401 and a 429 exits 3: both HALT lines are printed, the
  *   token one last.
  *
  * 429 policy for the delivered check (#163): it goes through the paced fetch for the delivery hosts
  *   (skills/stardust/scripts/lib/eds-fetch.mjs: 100 requests per second per host, STARDUST_EDS_RPS sets it; a 429
- *   holds the host, then retries). A 429 that outlasts the retries halts the batch the way a 401 does, with one
- *   stderr line and exit 4:
+ *   holds the host, then retries). A 429 that outlasts the retries halts the batch the way a 401 does, when the host
+ *   is blocked or the page was just sent, with one stderr line and exit 4:
  *     HALT <path> 429 — the delivery host answered 429 through every retry; nothing is wrong with the page. …
- *   On the already-live check, before any page is sent, nothing is recorded: the re-run is the run that would have
- *   been (a page edited since it went live still needs --force, as without a 429).
+ *   On the checks before any page is sent (already live, verifyPending), nothing is recorded: the re-run is the run
+ *   that would have been (a page edited since it went live still needs --force, as without a 429). There, a 429
+ *   for a page while the delivery host is not blocked (that page alone, or a redirect to a host that refuses) halts
+ *   nothing: its row is kept, the other pages are sent, one line names it at the end or before a halt, and the
+ *   exit is 4.
  *   After a page's live step, the page keeps its ledger status (never verify-fail) and gets `verifyPending`
  *   { sha, org, repo, branch, tld }:
  *   the re-run, with --force too, checks it again first and marks it live without sending it again. It is sent again
@@ -184,8 +189,9 @@ const shellQuote = (s) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(s) ? s : `'${s.replac
 // The rate-limit halt keeps the token as it is: the same command, nothing to refresh.
 const rerunPlain = () => `node ${process.argv.slice(1).map(shellQuote).join(' ')}`;
 const RATE_HINT = 'the delivery host answered 429 through every retry; nothing is wrong with the page. Wait 10 minutes, then re-run';
+const nameRefused = (refused) => { if (refused.length) console.error(`[deploy-batch] ${refused.length} page(s) not checked after a 429, kept as they were: ${refused.join(', ')}`); };
 // The halt before any page is sent (the already-live and verifyPending checks): nothing to persist yet.
-const haltOn429 = (webPath) => { console.error(`HALT ${webPath} 429 — ${RATE_HINT}: ${rerunPlain()}`); process.exit(RATE_EXIT); };
+const haltOn429 = (webPath, refused) => { nameRefused(refused); console.error(`HALT ${webPath} 429 — ${RATE_HINT}: ${rerunPlain()}`); process.exit(RATE_EXIT); };
 const rerunCommand = (a) => (a.tokenFile
   ? `node ${process.argv.slice(1).map(shellQuote).join(' ')}   (after writing the fresh token to ${a.tokenFile})`
   : `${a.tokenEnv}=<fresh token> node ${process.argv.slice(1).map(shellQuote).join(' ')}`);
@@ -241,7 +247,8 @@ const pendingFor = (buf, { org, repo, branch, publish }) => ({ sha: sha(buf), or
 const samePending = (a, b) => Boolean(a && b) && ['sha', 'org', 'repo', 'branch', 'tld'].every((k) => a[k] === b[k]);
 
 // The delivered check goes through the paced delivery-host fetch (lib/eds-fetch.mjs): one pace per host for the
-// whole batch. A 429 that outlasts its retries is `rateLimited`: the host, not the page — main halts on it.
+// whole batch. A 429 that outlasts its retries is `rateLimited`, never the page's failure; `blocked` when the
+// delivery host itself is blocked, not when this page alone, or the host it redirects to, refuses.
 async function deliveredOk({ org, repo, branch, webPath, tld = 'aem.live', eds }) {
   // admin 200 != delivered; GET the rendered .plain.html on the delivery tree
   // (live = aem.live; preview-only = aem.page).
@@ -249,7 +256,7 @@ async function deliveredOk({ org, repo, branch, webPath, tld = 'aem.live', eds }
   const url = `${origin}${webPath}.plain.html`;
   try {
     const res = await eds(url, { headers: { 'accept-encoding': 'gzip' } });
-    if (res === RATE_LIMITED) return { ok: false, rateLimited: true, why: 'plain.html 429' };
+    if (res === RATE_LIMITED) return { ok: false, rateLimited: true, blocked: eds.blocked(url), why: 'plain.html 429' };
     if (res.status !== 200) return { ok: false, why: `plain.html ${res.status}` };
     const html = await res.text();
     if (html.includes('about:error')) return { ok: false, why: 'about:error in delivered html' };
@@ -382,6 +389,8 @@ async function main() {
   const todo = [];
   let skipped = 0;
   let resumed = 0;
+  const refused = []; // pages answered 429 while the delivery host is not blocked: not checked, their rows kept
+  const changed = new Set(); // the pages whose rows this run writes: another batch on the same ledger owns the others
   for (const p of pages) {
     // A page a 429 halted after its last step carries verifyPending: when it stands for this file and this target, the
     // page is checked again and never sent again, with --force too (the same bytes to the same place). When it does
@@ -391,30 +400,37 @@ async function main() {
       if (!samePending(pending, pendingFor(await readFile(p.file), args))) {
         // stale: the record goes now, so it can never vouch for other bytes later, and the row is owed a send until the
         // page's admin steps land, through any halt before or during its send
-        if (ledger[p.webPath]) { delete ledger[p.webPath].verifyPending; ledger[p.webPath].sendPending = true; }
+        if (ledger[p.webPath]) { delete ledger[p.webPath].verifyPending; ledger[p.webPath].sendPending = true; changed.add(p.webPath); }
         todo.push(p); continue;
       }
       const v = await deliveredOk({ ...args, webPath: p.webPath, tld: pending.tld });
-      if (v.rateLimited) haltOn429(p.webPath);
+      if (v.blocked) haltOn429(p.webPath, refused);
+      if (v.rateLimited) { refused.push(p.webPath); continue; }
       if (!v.ok) { todo.push(p); continue; }
       const rec = (ledger[p.webPath] = { ...disk[p.webPath], status: args.publish ? 'live' : 'previewed', verify: 'ok', ts: new Date().toISOString() });
       delete rec.verifyPending; // the page is delivered: nothing is owed, a send (sendPending) included
       delete rec.sendPending;
+      changed.add(p.webPath);
       resumed += 1; continue;
     }
     const rec = ledger[p.webPath];
     if (!args.force && rec && rec.status === 'live' && !rec.sendPending) {
-      const v = await deliveredOk({ ...args, webPath: p.webPath });
-      if (v.rateLimited) haltOn429(p.webPath);
+      const v = await deliveredOk({ ...args, webPath: p.webPath, tld: args.publish ? 'aem.live' : 'aem.page' });
+      if (v.blocked) haltOn429(p.webPath, refused);
+      if (v.rateLimited) { refused.push(p.webPath); continue; }
       if (v.ok) { skipped += 1; continue; }
     }
     todo.push(p);
   }
 
-  // Shared file: lock + re-read + merge (this run's rows win) + tmp/rename, so a second batch or a
+  // Shared file: lock + re-read + merge (the rows this run changed win) + tmp/rename, so a second batch or a
   // kill mid-write never loses rows or leaves a ledger the next run refuses to parse.
   const persist = async () => {
-    try { mergeLedger(args.ledger, ledger, { onBad: (e) => console.error(`[deploy-batch] ledger on disk unreadable (${e.message}) — this run's rows are written over it`) }); }
+    const own = Object.fromEntries([...changed].map((p) => [p, ledger[p]]));
+    try { mergeLedger(args.ledger, own, { onBad: (e) => {
+      Object.assign(own, disk, ledger); // nothing on disk to merge with: the rows as read at start, the changed ones on top
+      console.error(`[deploy-batch] ledger on disk unreadable (${e.message}) — every row this run read or changed is written over it`);
+    } }); }
     catch (e) { console.error(`[deploy-batch] ${e.message}`); }
   };
   const logLine = async (o) => appendFile(args.log, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);
@@ -428,6 +444,7 @@ async function main() {
   const results = [];
   await pool(todo, args.concurrency, async (p) => {
     if (args.force) forcedRow(p.webPath);
+    changed.add(p.webPath);
     const { rec, halt } = await deployOne(p, args, ledger, logLine);
     done += 1;
     results.push({ path: p.webPath, rec, halt });
@@ -443,6 +460,7 @@ async function main() {
     if (done % 5 === 0) await persist();
   }, isHalted);
   await persist();
+  nameRefused(refused);
 
   if (isHalted()) {
     // A halt: pages that finished are in the ledger (ok or failed on their own account), the
@@ -467,14 +485,15 @@ async function main() {
   }
 
   // this run's pages only: a row of a page outside --paths (or the publish guard) is not this run's failure (#1017)
-  const mine = new Set(pages.map((p) => p.webPath));
+  const mine = new Set(pages.map((p) => p.webPath).filter((p) => !refused.includes(p)));
   const fails = Object.entries(ledger).filter(([p, r]) => mine.has(p) && !['live', 'previewed'].includes(r.status));
   console.error(`[deploy-batch] done. ${todo.length - fails.length} ok, ${fails.length} failed.`);
   if (fails.length) {
     console.error('FAILS (re-run the same command to re-drive — succeeded pages are skipped):');
     for (const [p, r] of fails) console.error(`  ${p}  ${r.status}  ${r.lastError || ''}`);
-    process.exit(1);
   }
+  if (refused.length) { console.error(`[deploy-batch] Wait 10 minutes, then re-run: ${rerunPlain()}`); process.exit(RATE_EXIT); }
+  if (fails.length) process.exit(1);
 }
 
 main().catch((e) => { console.error(`[deploy-batch] fatal: ${e.message}`); process.exit(2); });
