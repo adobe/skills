@@ -113,6 +113,7 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
   // delivered key → the page's URL; a key two pages share (/about.html and /about) names neither
   const urlByPath = new Map();
   for (const url of pageUrls?.keys() || []) urlByPath.set(pathKey(url), urlByPath.has(pathKey(url)) ? null : url);
+  const named = new Set(urlBySource.values()); // the URLs of the rows that name their source
   // the URL coverage serves a target at, by its source URL, else by its path; `fallback` when no row is that page
   const servedAt = (target, fallback) => {
     if (!pageUrls) return fallback;
@@ -120,7 +121,10 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     const source = [target, page?.url, page?.final_url].filter(Boolean).map(documentKey).find((k) => urlBySource.has(k));
     if (source) return urlBySource.get(source);
     const path = [deliveredUrl(pathOf(target)), page?.eds_path].filter(Boolean).map(pathKey).find((k) => urlByPath.get(k));
-    return urlByPath.get(path) ?? fallback;
+    const url = urlByPath.get(path);
+    // a waiting row that names another source may be another page: null, so the knowledge's redirect holds nothing back
+    if (source === undefined && named.has(url) && !pageUrls.get(url)) return null;
+    return url ?? fallback;
   };
   // a knowledge page's eds_path. The file migrate writes for the page decides the `/`, when it writes one: the spec also
   // gives a `/` to a leaf with pages below it

@@ -309,6 +309,18 @@ check("CLI, two waves: a knowledge redirect to a page coverage does not have, or
   const crawlOnly = [moved301("/old", "/about.html"), moved301("/old.html", "/b.html")];
   assert.deepEqual(seedCli({ pages: [["/about.html", "about.html", "pending"], live], crawl: crawlOnly }).rows, [["/old.html", "/b"]], "a waiting crawl redirect holds nothing back");
 });
+check("CLI, two waves: a knowledge page coverage does not have holds nothing back when another page with its path waits", () => {
+  const pages = (folder) => [["/about", "about/index.html", folder], ["/b.html", "b.html"]];
+  const crawl = [moved301("/old", "/b.html")]; const redirects = [legacy("/old", "/about.html")];
+  waves({ pages: pages("pending"), wave2: pages("verified"), ...leafAndFolder, redirects, crawl }, [["/old", "/b"]], [["/old", "/b"]]);
+  const roster = ["/about", "about", "content-pending"]; // a roster row: its path, no migrated file yet
+  waves({ pages: [roster, pages("pending")[1]], wave2: pages("verified"), ...leafAndFolder, redirects, crawl }, [["/old", "/b"]], [["/old", "/b"]]);
+  const home = (status) => [["/", "index.html", status], ["/b.html", "b.html"]];
+  waves({ pages: home("pending"), wave2: home("verified"), urls: [known("/", "/")], redirects: [legacy("/old", "/")], crawl }, [], [["/old", "/"]]);
+});
+check("CLI: one page the knowledge lists as /about and /about.html takes the one coverage row it has", () => {
+  assert.deepEqual(seedCli({ pages: [["/about.html", "about.html"]], ...leafAndFolder, redirects: [legacy("/old", "/about")], crawl: [moved301("/older", "/about")] }).rows, [["/old", "/about"], ["/older", "/about"]]);
+});
 check("CLI, two waves: a waiting knowledge redirect holds back its exact source only: /old.html does not hold /old", () => {
   const pages = (leaf) => [["/about.html", "about.html", leaf], ["/b.html", "b.html"]];
   waves({ pages: pages("pending"), wave2: pages("verified"), ...leafAndFolder, redirects: [legacy("/old.html", "/about.html")], crawl: [moved301("/old", "/b.html")] }, [["/old", "/b"]], [["/old", "/b"]]);
