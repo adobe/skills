@@ -644,11 +644,12 @@ else { const counts = { total: 0, textClipped: 0, textHidden: 0, controlHidden: 
 }
 function edgeFixture(root) {
   const preload = join(root, 'edge.mjs');
-  writeFileSync(preload, `import { readFileSync } from 'node:fs';
+  writeFileSync(preload, `import { existsSync, readFileSync } from 'node:fs';
     globalThis.fetch = async url => {
       const { origin, pathname } = new URL(url);
       const path = pathname.slice(1);
       const stale = path === process.env.STUB_OLD;
+      if (!stale && !existsSync(path)) return new Response(null, { status: 404 });
       return new Response(stale ? 'old' : readFileSync(path), {
         status: origin === process.env.STUB_EDGE ? 200 : 403,
         headers: { 'content-type': 'text/css' },
@@ -1496,6 +1497,36 @@ check('an interrupted browser retry keeps runtime stylesheet paths but not the o
     assert.equal(gate(live, retry, { STUB_OLD: css }).status, 2);
     assert.deepEqual(shots(), []);
     assert.equal(gate(live, retry).status, 0);
+  } finally { project.done(); }
+});
+
+check('a saved pass cannot skip a runtime stylesheet that reappears only on the edge', () => {
+  const project = deliveryProject();
+  const { live, gate, out, rows, shots, ingest, verify, unit, close } = project;
+  try {
+    const path = '/blocks/banner/banner.css';
+    const extra = { STUB_EXTRA_CSS: path };
+    assert.equal(gate(live, [], extra).status, 0);
+    ingest();
+    const ledger = join(dirname(out), 'a-1440/rounds.json');
+    const spent = readFileSync(ledger, 'utf8');
+    const resume = ['--skip-existing'];
+    assert.equal(gate(live, resume, extra).status, 0);
+    assert.deepEqual(shots(), []);
+    const old = { ...extra, STUB_OLD: path.slice(1) };
+    assert.equal(gate(live, resume, old).status, 2);
+    assert.deepEqual([shots(), rows().a.pct, rows().a.staleEds], [[], null, true]);
+    assert.match(rows().a.error, /banner[.]css/);
+    assert.equal(gate(live, ['--recapture-eds'], old).status, 2);
+    assert.deepEqual(shots(), []);
+    assert.equal(readFileSync(ledger, 'utf8'), spent);
+    ingest();
+    assert.equal(verify().status, 1);
+    assert.equal(unit().status, 2);
+    assert.equal(close().status, 1);
+    assert.equal(gate(live, ['--recapture-eds'], extra).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
   } finally { project.done(); }
 });
 

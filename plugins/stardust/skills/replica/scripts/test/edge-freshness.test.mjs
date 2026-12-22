@@ -190,6 +190,34 @@ test('a missing runtime stylesheet stays valid only while it is absent', async (
   await assert.rejects(capture(), /STALE EDS/);
 });
 
+test('an absent runtime sheet needs a fresh 404 on the selected host', async (t) => {
+  const root = project(t);
+  const { checkEdge } = await import(tool);
+  const banner = '/blocks/banner/banner.css';
+  const options = { root, observed: [banner], timeoutMs: 50 };
+  const calls = [];
+  const get = (status) => async (url) => {
+    if (url.endsWith(path)) return response(css);
+    calls.push(url);
+    return response('old', status);
+  };
+  const cache = new Map();
+  const opts = { ...options, cache, fetchImpl: get(404) };
+  assert.deepEqual(await checkEdge(page, opts), { [path]: hash });
+  await checkEdge(page, opts);
+  assert.deepEqual(calls, [new URL(banner, page).href]);
+  for (const status of [200, 302, 403, 500]) {
+    const preview = page.replace('.live', '.page');
+    await assert.rejects(checkEdge(preview, { ...options, fetchImpl: get(status) }),
+      /aem[.]page.*banner[.]css/);
+  }
+  const replies = [200, 404];
+  const fetchImpl = (url) => get(url.endsWith(banner) ? replies.shift() : 200)(url);
+  const answer = await checkEdge(page, { ...options, fetchImpl, pollMs: 1, timeoutMs: 500 });
+  assert.deepEqual(answer, { [path]: hash }, 'only required hashes go to the browser');
+  assert.deepEqual(replies, []);
+});
+
 test('check shared header and footer on the same host, even outside main', async (t) => {
   const root = project(t);
   const { checkEdge } = await import(tool);

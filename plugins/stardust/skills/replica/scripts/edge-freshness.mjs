@@ -64,11 +64,13 @@ export function widgetStyles(html, base) {
     .map(({ path }) => path.replace(/[.]html?$/i, '') + '.css').filter(isProjectCss);
 }
 
-function localStyles(paths, root = '.') {
+function localStyles(paths, root = '.', includeMissing = false) {
   const styles = {};
   for (const path of paths) {
+    if (!isProjectCss(path)) continue;
     const file = join(root, path);
-    if (isProjectCss(path) && existsSync(file)) styles[path] = sha256(readFileSync(file));
+    if (existsSync(file)) styles[path] = sha256(readFileSync(file));
+    else if (includeMissing) styles[path] = null;
   }
   return styles;
 }
@@ -87,8 +89,9 @@ export function expectedCss(url, { root = '.', contentDir = 'content' } = {}) {
 
 async function readEdge(url, expected, signal, fetchImpl) {
   const res = await fetchImpl(url, { redirect: 'manual', signal });
-  if (res.status !== 200) {
+  if (expected === null || res.status !== 200) {
     await res.body?.cancel();
+    if (expected === null) return res.status === 404 ? null : 'expected 404, got ' + res.status;
     return `HTTP ${res.status}`;
   }
   return sha256(Buffer.from(await res.arrayBuffer())) === expected ? null : 'CSS differs';
@@ -129,7 +132,7 @@ export async function checkEdge(url, options = {}) {
   const timeoutMs = cssTimeout(options.timeoutMs);
   const expected = expectedCss(url, options);
   // Preflight known paths, but do not require a new render to load obsolete sheets.
-  const prior = localStyles(options.observed || [], options.root);
+  const prior = localStyles(options.observed || [], options.root, true);
   await Promise.all(Object.entries({ ...prior, ...expected }).map(([path, hash]) => {
     const asset = new URL(url).origin + path;
     const key = `${asset}#${hash}`;
