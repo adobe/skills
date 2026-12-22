@@ -22,7 +22,8 @@ documents from those values. Commit and push. The code branch is live within sec
 3. Write the **importer** `stardust/importers/<type>.mjs`: it reads `stardust/current/pages/<slug>.{json,html}` and
    writes `content/<path>.html`. The first page goes through it too, so the siblings inherit what was proven. It
    copies strings, never types them.
-4. Write the blocks from the spec: all four widths and every state in one pass. CSS the spec cannot name comes from
+4. Write the blocks from the spec: all four widths and every state in one pass. Serve each image at the size the
+   source serves at that width (`recreation-procedure.md` § Image renditions). CSS the spec cannot name comes from
    the source through `css-rules.mjs`. Build each dynamic feature with its block, not later;
    `dynamics-detect.mjs` misses some, so use the page yourself at 1440 and 360.
 5. `davids-model-lint.mjs`, `delivery-lint.mjs --file content/<path>.html --path /<path>`, `media-reconcile.mjs`,
