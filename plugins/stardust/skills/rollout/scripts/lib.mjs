@@ -16,7 +16,7 @@ const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
 export const {
   coveragePath, pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey,
-  servedPath, isFolderIndexFile, deliveredUrl, outputPathFor, contentCandidates,
+  servedPath, isFolderIndexFile, deliveredUrl, outputPathFor, contentCandidates, findFile,
 } = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
 export const { edsFetcher, RATE_LIMITED } = C;
@@ -187,11 +187,8 @@ export function publicUrl(page) {
 export function resolveLocalFile(root, path, migratedHtml) {
   const candidates = contentCandidates(path, migratedHtml);
   if (path !== '/') candidates.push(path.slice(1));
-  for (const candidate of candidates) {
-    const file = join(root, candidate);
-    if (existsSync(file) && statSync(file).isFile()) return file;
-  }
-  return null;
+  const file = findFile(root, candidates);
+  return file && join(root, file);
 }
 
 /** Load local or live HTML. Report a rate limit separately from a page failure. */

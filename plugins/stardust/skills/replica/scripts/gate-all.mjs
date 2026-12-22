@@ -196,7 +196,7 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
 const {
-  SIZING_FILE, SizingError, contentCandidates, coveragePath, readSizing, siblingPath,
+  SIZING_FILE, SizingError, contentCandidates, coveragePath, findFile, readSizing, siblingPath,
 } = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
@@ -988,8 +988,9 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     const migrated = sources.find(isFile);
     const key = path?.replace(/\/$/, '').replace(/\.html$/, '');
     const source = migrated || sources[0] || `${key}.html`;
-    const delivered = key == null ? null : contentCandidates(coveragePath(key), source)
-      .map((file) => join(contentDir, file)).find(isFile);
+    const found = key == null ? null
+      : findFile(at(contentDir), contentCandidates(coveragePath(key), source));
+    const delivered = found && join(contentDir, found);
     const files = [delivered, migrated].filter(Boolean);
     if (!files.length) unresolved.push(`page content cannot be resolved: no content file for ${path || p.slug} under ${contentDir}/ and no migrated HTML`);
     if (!isDir('blocks')) unresolved.push('blocks cannot be resolved: no blocks/ directory in the project');

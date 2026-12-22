@@ -53,7 +53,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync, mkdirSyn
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  contentCandidates, daTokenSource, isFolderIndexFile, jwtExpiry, libraryMarkerPath,
+  contentCandidates, daTokenSource, findFile, isFolderIndexFile, jwtExpiry, libraryMarkerPath,
   readCoverage, readDaToken, readJSON, servedPath, treePath,
 } from './lib.mjs';
 
@@ -205,11 +205,8 @@ export function mergeLibraryConfig(existing, rows) {
 
 /** Find the HTML file for a delivered path under the content directory. */
 export function contentFile(root, path, migratedHtml) {
-  for (const candidate of contentCandidates(path, migratedHtml)) {
-    const file = join(root, candidate);
-    if (existsSync(file) && statSync(file).isFile()) return file;
-  }
-  return null;
+  const file = findFile(root, contentCandidates(path, migratedHtml));
+  return file && join(root, file);
 }
 
 // ---- CLI ------------------------------------------------------------------------------------------------------

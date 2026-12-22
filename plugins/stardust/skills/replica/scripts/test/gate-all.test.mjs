@@ -2095,6 +2095,15 @@ check('edits to mixed-case content invalidate the gate even with a migrated copy
   } finally { done(); }
 });
 
+check('a ledger row without a migrated filename finds its mixed-case content file', () => {
+  const { root, put, done } = sandbox([]);
+  try {
+    put('content/News/Story.html', '<main>First</main>');
+    const coverage = [{ slug: 'story', path: '/news/story', source: { migratedHtml: null } }];
+    const inputs = localInputs({ root, coverage })({ slug: 'story', deployedPath: '/news/story' });
+    assert.deepEqual(inputs.unresolved, []);
+  } finally { done(); }
+});
 check('a mixed-case deployedPath still finds the delivered file', () => {
   // Only a disk that respects case can fail this check, as on Linux.
   for (const file of ['content/about/team.html', 'content/About/Team.html']) {

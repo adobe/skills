@@ -122,6 +122,10 @@ check("a mixed-case content file supplies both the block and the template", () =
     const library = join(out, "library");
     assert.ok(readFileSync(join(library, "blocks/cards.html"), "utf8").includes("/news/story"));
     assert.match(readFileSync(join(library, "templates/detail.html"), "utf8"), /Second dark/);
+    pages[0].source.migratedHtml = null;
+    writeFileSync(join(out, "coverage/pages.json"), JSON.stringify({ pages }));
+    const roster = spawnSync(process.execPath, args, { cwd, encoding: "utf8" });
+    assert.equal(roster.status, 0, roster.stderr);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 

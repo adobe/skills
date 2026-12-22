@@ -114,6 +114,22 @@ test('a wrong-case link names the served folder URL, and escapes have no case', 
   assert.equal(read().delivery.error, expected);
 });
 
+test('a row without a migrated filename still finds its mixed-case file', (t) => {
+  for (const migratedHtml of [null, 'dynamics:story']) {
+    const { cwd, page, read } = fixture(t);
+    const file = join(cwd, 'stardust/rollout/coverage/pages.json');
+    writeFileSync(file, JSON.stringify({ pages: [{ ...page, source: { migratedHtml } }] }));
+    mkdirSync(join(cwd, 'content/News'), { recursive: true });
+    writeFileSync(join(cwd, 'content/News/Story.html'), html);
+    // The first run saves the lowercase path, so the second has no other spelling to use.
+    for (const run of ['old path', 'saved path']) {
+      const r = spawnSync(process.execPath, [SCRIPT, '--root', 'content'], { cwd });
+      assert.equal(r.status, 0, `${migratedHtml}, ${run}: ${r.stdout}`);
+      assert.equal(read().path, '/news/story');
+    }
+  }
+});
+
 test('a local export keeps the original file spelling under its own root', (t) => {
   const { cwd, page } = fixture(t);
   const root = join(cwd, 'copy');
