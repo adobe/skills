@@ -174,6 +174,8 @@ check("a 301 to campaign.html that a script moves on to /campaign is no permanen
   assert.equal(decisionWhy(html), "301 to /campaign.html, then a client redirect");
   assert.deepEqual(seedRows([], [], [], { pathKey, deliveredUrl, crawl: [html] }).rows, []);
   assert.equal(decisionWhy({ ...html, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/about/`, status: 200 }], target: `${O}/about` }), null);
+  const landed = (target) => decisionWhy({ ...html, target });
+  assert.deepEqual([`${O}/campaign.html?id=1`, "https://other.example/campaign.html"].map(landed), Array(2).fill("301 to /campaign.html, then a client redirect"), "another query or host is another document");
 });
 check("a target the knowledge knows by another URL (final_url) takes its page's coverage row, never later-wave; without coverage the destination is the URL of the file migrate writes", () => {
   const urls2 = [{ url: `${O}/en/b.html`, final_url: `${O}/es/b.html`, outcome: "page", eds_path: "/en/b" }];
@@ -246,6 +248,15 @@ check("CLI: a path-unsafe page (/About_Us.html) keeps its path-safe destination,
   const { rows } = seedCli({ pages: [["/About_Us.html", "About_Us.html"]], urls: [known("/About_Us.html", "/about-us")], redirects: [legacy("/old", "/About_Us.html")] });
   assert.deepEqual(rows, [["/old", "/about-us"]]);
   assert.deepEqual(seedCli({ pages: [["/About_Us.html", "About_Us.html"]], crawl: [moved301("/old", "/About_Us.html")] }).rows, [["/old", "/about-us"]], "without knowledge");
+});
+check("CLI: a page not delivered yet gets no row, also when the home page is delivered", () => {
+  const { rows, out } = seedCli({ pages: [["/", "index.html"], ["/about", "about/index.html", "pending"]], crawl: [moved301("/old", "/about")] });
+  assert.deepEqual(rows, []);
+  assert.match(out, /later wave 1/);
+});
+check("CLI: a coverage row without a source URL is found by the target's path, or by the eds_path of the knowledge page", () => {
+  assert.deepEqual(seedCli({ pages: [[null, "about.html"]], crawl: [moved301("/old", "/about")] }).rows, [["/old", "/about"]]);
+  assert.deepEqual(seedCli({ pages: [[null, "en/about.html"]], urls: [known("/en/about", "/en/about", "/es/about")], crawl: [moved301("/old", "/es/about")] }).rows, [["/old", "/en/about"]]);
 });
 check("CLI: a coverage row is found by its path when it has no source URL, and by the final_url of the knowledge page", () => {
   const to = { urls: [known("/about.html", "/about", "/en/about.html")], redirects: [legacy("/old", "/about.html")] };
