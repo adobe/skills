@@ -44,7 +44,7 @@ Use this table to route a developer's intent to the right launcher pattern:
 | Developer intent | Pattern |
 |---|---|
 | "Start a workflow when an asset is uploaded to DAM" | NODE_ADDED on `nt:file` under `/content/dam(/.*)?/jcr:content/renditions/original` |
-| "Trigger review when a page is edited under /content/my-site" | NODE_MODIFIED on `cq:PageContent` under `/content/my-site(/.*)?/jcr:content` |
+| "Trigger review when a page is edited under /content/my-site" | PROPERTY_CHANGED (`eventType=16`) on `cq:PageContent` under `/content/my-site(/.*)?/jcr:content` |
 | "Disable an OOTB DAM launcher I don't need" | Overlay at `/conf/global/.../launcher/config/<same-name>` with `enabled={Boolean}false` |
 | "Replace OOTB launcher behavior with my own workflow" | Overlay at `/conf/global/.../launcher/config/<same-name>` with new `workflow=` |
 | "Auto-start on every replication event" | Use a Replication Trigger instead — see [workflow-triggering](../workflow-triggering/SKILL.md) Section 5 |
@@ -70,7 +70,7 @@ The listener is managed by `WorkflowLauncherListener` (an OSGi service). It read
 ## Architecture at a Glance
 
 ```
-JCR Event (NODE_ADDED / NODE_MODIFIED / NODE_REMOVED)
+JCR Event
     ↓
 WorkflowLauncherListener (OSGi EventListener)
     ↓ matches: glob, nodetype, event type, conditions
@@ -83,7 +83,7 @@ Workflow Instance created at /var/workflow/instances/
 
 | Property | Type | Description |
 |---|---|---|
-| `eventType` | Long | `1` = NODE_ADDED, `2` = NODE_MODIFIED, `4` = NODE_REMOVED, `8` = PROPERTY_ADDED, `16` = PROPERTY_CHANGED, `32` = PROPERTY_REMOVED |
+| `eventType` | Long | One launcher trigger: `1` = Created, `16` = Modified, `2` = Removed |
 | `glob` | String | Glob pattern matched against the event node path (e.g., `/content/dam(/.*)?`) |
 | `nodetype` | String | JCR node type the event node must be (e.g., `dam:AssetContent`) |
 | `conditions` | String[] | Additional JCR property conditions on the event node |
@@ -91,7 +91,7 @@ Workflow Instance created at /var/workflow/instances/
 | `enabled` | Boolean | Whether the launcher is active |
 | `description` | String | Human-readable description |
 | `excludeList` | String | Comma-separated list of entries that suppress the launcher for matching events. Two entry formats can be mixed: bare JCR property names (skip events whose only changed property matches, e.g. `jcr:lastModified`) and `event-user-data:<value>` (skip events tagged with that JCR observation `userData`, e.g. `event-user-data:changedByWorkflowProcess`). |
-| `runModes` | String[] | Restrict to specific run modes — **honoring is unreliable on 6.5 LTS; prefer `config.author/` packaging** |
+| `runModes` | String | Restrict to specific run modes — **honoring is unreliable on 6.5 LTS; prefer `config.author/` packaging** |
 | `transient` | Boolean | Run the launched workflow as transient — no `/var/workflow/instances/` node unless persistence is forced. Use for high-volume launchers |
 | `noProcess` | Boolean | Match events but do not start the workflow — silence a launcher without removing it |
 
@@ -127,6 +127,7 @@ ui.apps/src/main/content/jcr_root/apps/settings/workflow/launcher/config/
 Node structure (`.content.xml`):
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- launcher-event: expect 1 (NODE_ADDED) -->
 <jcr:root
     xmlns:jcr="http://www.jcp.org/jcr/1.0"
     xmlns:cq="http://www.day.com/jcr/cq/1.0"
@@ -165,12 +166,9 @@ Verified against `/libs/settings/workflow/launcher/config/` on AEM 6.5 LTS. Insp
 | `update_asset_mod` | `16` (PROPERTY_CHANGED) | `nt:file` | `/content/dam(/((?!/subassets).)*/)renditions/original` | `/var/workflow/models/dam/update_asset` |
 | `dam_xmp_writeback` | `16` (PROPERTY_CHANGED) | `nt:unstructured` | `/content/dam(/.*)/jcr:content/metadata` | `/var/workflow/models/dam-xmp-writeback` |
 
-## Event Type Combinations
+## Multiple Trigger Events
 
-To listen for both ADD and MODIFY, combine event types:
-```xml
-eventType="{Long}3"  <!-- 1 (ADD) + 2 (MODIFY) = 3 -->
-```
+Each launcher configuration accepts one event type. To react to creation and modification, create two launcher nodes: one with `eventType="{Long}1"` and one with `eventType="{Long}16"`. Use `eventType="{Long}2"` for removal.
 
 ## Where-Clause Conditions
 
@@ -184,7 +182,7 @@ Condition format: `property=<name>,value=<value>,type=<JCR_TYPE>` (type is optio
 
 Launchers are the surface where workflow load is *automated*. A single bad glob can flood the workflow job queue with one content edit. Apply these before deploying any launcher:
 
-- **Narrow your glob, node type, and conditions.** A broad glob (`/content(/.*)?`) paired with `eventType=2` (NODE_MODIFIED) fires on every property change under `/content`. Always pair the glob with a specific `nodetype` (`cq:PageContent`, `dam:AssetContent`) and conditions that match only the events you care about.
+- **Narrow your glob, node type, and conditions.** A broad glob (`/content(/.*)?`) paired with `eventType=16` (PROPERTY_CHANGED) fires on every property change under `/content`. Always pair the glob with a specific `nodetype` (`cq:PageContent`, `dam:AssetContent`) and conditions that match only the events you care about.
 - **Watch multi-event amplification.** A single DAM asset upload fires multiple events — the asset node, each rendition, the metadata node. Without narrowing, one upload starts N workflows. Pin the glob to a specific descendant (e.g., `/jcr:content/renditions/original`) when you only want one trigger per upload.
 - **Avoid infinite loops.** A workflow whose process step writes to a path the launcher watches will re-trigger itself. **Default strategy: tag the JCR `Session` with `setUserData("changedByWorkflowProcess")` before the write so `WorkflowLauncherListener` ignores the resulting events.** The `session` parameter on `WorkflowProcess.execute()` is a `WorkflowSession`, **not** a JCR `Session` — adapt it first: `javax.jcr.Session jcrSession = session.adaptTo(javax.jcr.Session.class); jcrSession.getWorkspace().getObservationManager().setUserData("changedByWorkflowProcess");`. If you write through a service-user `ResourceResolver` instead, tag that resolver's underlying `Session` — it is a different `Session` instance and the flag does not propagate. This is the most robust pattern (works across model changes, no static config to keep in sync). Use the launcher's `excludeList` only when you can statically name every model that might re-trigger; use a JCR property flag when the workflow writes to a different node than the launcher watches. See `condition-patterns.md` for code.
 - **Use transient workflows for high-volume launchers.** Set `transient="true"` on the workflow model (see [workflow-model-design Architecture Considerations](../workflow-model-design/SKILL.md)). Persistent workflows in this regime bloat `/var/workflow/instances` quickly.

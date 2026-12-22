@@ -83,6 +83,8 @@ workflow servlet is mounted there, so the Sling default POST servlet silently wr
 and returns a misleading 2xx **without starting any workflow** (a `GET` on that path returns 404).
 This is the most common reason a "successful" HTTP trigger never produces a workflow instance.
 
+> `admin:admin` on `localhost` is for an isolated local AEM SDK only. Never use those credentials or direct repository writes on hosted AEM Cloud Service; use its supported hosted authentication and APIs.
+
 ```bash
 # Start a workflow instance — returns HTTP 201 with an HTML body that links to the
 # new instance path (e.g. /var/workflow/instances/server0/<date>/my-workflow_1)

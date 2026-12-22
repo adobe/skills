@@ -19,7 +19,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join } from 'node:path';
-import { arg, componentLayout, flag, genericRules, groupRows, helpAndExit, loadBrowser, loadConfig, log, profileRules, readJSON, readJSONL, urlKey } from './lib.mjs';
+import { arg, componentLayout, flag, genericRules, groupRows, helpAndExit, isMain, loadBrowser, loadConfig, log, profileRules, readJSON, readJSONL, urlKey } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -145,4 +145,4 @@ async function main() {
   await browser.close();
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e.message); process.exit(1); });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e.message); process.exit(1); });

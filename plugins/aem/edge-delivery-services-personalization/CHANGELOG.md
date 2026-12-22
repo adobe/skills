@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/adobe/skills/compare/plugin/aem-eds-personalization/v1.1.0...plugin/aem-eds-personalization/v1.1.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** update dependency playwright to v1.66.0 ([#1029](https://github.com/adobe/skills/issues/1029)) ([078c399](https://github.com/adobe/skills/commit/078c399054d0107d97f39ba03a42fea05917e5b4))
+
 # [1.1.0](https://github.com/adobe/skills/compare/plugin/aem-eds-personalization/v1.0.2...plugin/aem-eds-personalization/v1.1.0) (2026-12-14)
 
 

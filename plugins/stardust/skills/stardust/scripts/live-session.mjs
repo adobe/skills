@@ -1082,7 +1082,7 @@ export function isChallengeResponse(response) {
 // text / iframe srcs, or a tiny page whose only heading is an error. A single phrase counts only on a page
 // under DENIAL_TEXT_MAX_BYTES of text (title, text or iframe src): a full page that mentions "press & hold the
 // button", or an article titled "System Down", is no denial page; a pair ("Access Denied" + "Reference #") is
-// specific enough anywhere.
+// specific enough anywhere. (No heading: DENIAL_REFERENCE_ID.)
 export const DENIAL_TEXT_MAX_BYTES = 2048;
 export const DENIAL_CAPTURE_STYLE_OPTION = 1;
 // One probe read's deadline (pageDenial): page.evaluate has no timeout of its own, and a renderer stuck in a busy
@@ -1113,6 +1113,10 @@ export const DENIAL_SIGNATURES = Object.freeze([
 // The generic rule's heading (matched against the normalised heading): the words a block / error / bot-check
 // page leads with. captcha is unbounded (recaptcha, hcaptcha); the rest are whole words.
 export const DENIAL_ERROR_HEADING = /\b(?:errors?|denied|forbidden|blocked|unavailable|sorry|can't|cannot|unable|went wrong|not found|rejected|robots?|are you (?:a )?human|verify you are|security check|system down)\b|captcha/i;
+
+// A proper block is a 4xx, handled by status. A block page served as 200 without a heading is recognised by the
+// support ID edges print (a label and an opaque token of ≥ 8 hex/digit characters): a title alone is not enough.
+export const DENIAL_REFERENCE_ID = /\b(?:(?:reference|ref\.?) ?(?:#|no\.|number|id)|(?:ray|incident|support|request|event|transaction|block) id|incident (?:number|#))(?: is)?[\s:#]*(?=[0-9a-f.-]*\d)[0-9a-f][0-9a-f.-]{7,}(?![a-z0-9])/i;
 
 /** Lower-case; curly apostrophes/quotes (’ ‘ ʼ) → ', … → ..., every whitespace run → one space; trimmed. */
 export function normalizeDenialText(s) {
@@ -1158,8 +1162,13 @@ export function denialProbeInPage(captureStyle = null) {
  * First match → 'denial page — <label>'.
  * Else the generic rule: bytes < DENIAL_TEXT_MAX_BYTES, exactly ONE heading, matching DENIAL_ERROR_HEADING →
  * 'denial page — <bytes> B of text under one error heading "<heading, ≤ 80 chars>"'.
+ * With no heading, an error title over a DENIAL_REFERENCE_ID in the text → 'denial page — <bytes> B of text, no heading, under the error title "<title, ≤ 80 chars>"'.
  */
 export function denialMarker(probe) {
+  return denialVerdict(probe)?.marker ?? null;
+}
+// denialMarker's reading → { marker, errorHeading } or null (errorHeading: see pageDenial).
+function denialVerdict(probe) {
   if (!probe || typeof probe !== 'object' || typeof probe.title !== 'string' || typeof probe.text !== 'string'
     || !Number.isFinite(probe.bytes) || !Array.isArray(probe.headings) || !Array.isArray(probe.frames)) return null;
   const title = normalizeDenialText(probe.title);
@@ -1171,11 +1180,15 @@ export function denialMarker(probe) {
     const hit = sig.all.length >= 2
       ? sig.all.every((el) => has(`${title} ${text}`, el))
       : small && (has(title, sig.all[0]) || has(text, sig.all[0]) || frames.some((f) => has(f, sig.all[0])));
-    if (hit) return `denial page — ${sig.label}`;
+    if (hit) return { marker: `denial page — ${sig.label}`, errorHeading: null };
   }
   if (small && probe.headings.length === 1) {
     const heading = String(probe.headings[0] ?? '').replace(/\s+/g, ' ').trim();
-    if (DENIAL_ERROR_HEADING.test(normalizeDenialText(heading))) return `denial page — ${probe.bytes} B of text under one error heading "${heading.slice(0, 80)}"`;
+    if (DENIAL_ERROR_HEADING.test(normalizeDenialText(heading))) return { marker: `denial page — ${probe.bytes} B of text under one error heading "${heading.slice(0, 80)}"`, errorHeading: heading };
+  }
+  if (small && probe.headings.length === 0) {
+    const heading = probe.title.replace(/\s+/g, ' ').trim();
+    if (DENIAL_ERROR_HEADING.test(title) && DENIAL_REFERENCE_ID.test(text)) return { marker: `denial page — ${probe.bytes} B of text, no heading, under the error title "${heading.slice(0, 80)}"`, errorHeading: heading };
   }
   return null;
 }
@@ -1208,7 +1221,7 @@ export function withDeadline(promise, ms, label = 'step') {
  * evaluate error (a navigation under the probe). A failed read is retried once after 500 ms; failing twice →
  * { marker: null, skipped: '<first line of the error>' } — the caller says the check was skipped, it never
  * silently passes. `captureStyle` is an optional Playwright element handle for a capture-only stylesheet.
- * `errorHeading` (only when set) = the heading the generic one-error-heading rule fired on: no vendor signature matched.
+ * `errorHeading` (only when set) = the heading (or, with none, the title) the generic rule fired on: no vendor signature matched.
  */
 export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle = null } = {}) {
   let last = null;
@@ -1216,9 +1229,7 @@ export async function pageDenial(page, { probeMs = DENIAL_PROBE_MS, captureStyle
     if (attempt) await page.waitForTimeout(500).catch(() => {});
     try {
       const probe = await withDeadline(captureStyle ? page.evaluate(denialProbeInPage, captureStyle) : page.evaluate(denialProbeInPage), probeMs, 'denial-page probe');
-      const marker = denialMarker(probe);
-      // the generic rule fired when the same page without its headings has no marker: say which heading it read
-      const errorHeading = marker && !denialMarker({ ...probe, headings: [] }) ? String(probe.headings[0]) : null;
+      const { marker = null, errorHeading = null } = denialVerdict(probe) || {};
       return { marker, skipped: null, ...(errorHeading ? { errorHeading } : {}) };
     } catch (e) { last = e; }
   }

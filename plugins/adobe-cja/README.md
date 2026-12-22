@@ -122,6 +122,11 @@ This repo's [`.mcp.json`](./.mcp.json) is a **template** only.
 </ul>
 </td>
 </tr>
+<tr>
+  <td><a href="skills/cja-graph-investigation/SKILL.md">cja-graph-investigation</a></td>
+  <td>Investigates KPI changes with optional, explicitly supplied configuration graph evidence; read-only, with CJA-only fallback.</td>
+  <td><code>Could a schema dependency explain last week's conversion decline?</code></td>
+</tr>
 </tbody>
 </table>
 

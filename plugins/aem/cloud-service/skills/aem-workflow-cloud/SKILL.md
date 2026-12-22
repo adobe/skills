@@ -8,7 +8,7 @@ description: |
 license: Apache-2.0
 compatibility: Requires AEM as a Cloud Service. Maven project structure with core and ui.apps modules.
 metadata:
-  version: "1.0.1"
+  version: "1.0.2"
   aem_version: "Cloud Service"
 ---
 
@@ -44,5 +44,6 @@ Route user requests to the appropriate specialist guide based on intent.
 | Model runtime path (for API calls) | `/var/workflow/models/<id>` |
 | Launcher config path | `/conf/global/settings/workflow/launcher/config/` |
 | Service users | Always use `workflow-process-service` sub-service; never admin credentials |
+| Local SDK examples | `admin:admin` + `localhost` is only for an isolated local AEM SDK. Never reuse it against hosted Cloud; use supported authentication, and never perform direct repository/index writes on hosted environments. |
 | OSGi annotations | DS R6 (`@Component`, `@Reference` from `org.osgi.service.component.annotations`) |
 | Deploy via | Cloud Manager pipeline — no Package Manager in production |

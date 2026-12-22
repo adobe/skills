@@ -22,7 +22,7 @@
 import { gzipSync } from 'node:zlib';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CHALLENGE, appendJSONL, arg, blockedBy, flag, helpAndExit, loadBrowser, loadConfig, log, pool, readJSON, readJSONL, urlKey, writeJSON } from './lib.mjs';
+import { CHALLENGE, appendJSONL, arg, blockedBy, flag, helpAndExit, isMain, loadBrowser, loadConfig, log, pool, readJSON, readJSONL, urlKey, writeJSON } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 
@@ -150,4 +150,4 @@ async function main() {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e.message); process.exit(1); });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e.message); process.exit(1); });

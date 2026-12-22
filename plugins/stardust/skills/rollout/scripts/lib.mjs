@@ -16,9 +16,10 @@ const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
 export const {
   coveragePath, pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey,
-  servedPath, isFolderIndexFile, deliveredUrl, renderingChanges, contentCandidates,
+  servedPath, isFolderIndexFile, deliveredUrl, outputPathFor, renderingChanges, contentCandidates,
 } = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
+export const { edsFetcher, RATE_LIMITED } = C;
 
 /**
  * The block library's proof of publication (#160): da-library.mjs writes it once every DA write of a run succeeded and
@@ -193,15 +194,16 @@ export function resolveLocalFile(root, path, migratedHtml) {
   return null;
 }
 
-/** Load a page's HTML by HTTP (base) or from a local root. Returns {ok, body, reason}. */
-export async function loadPageHTML(page, { root, base }) {
+/** Load local or live HTML. Report a rate limit separately from a page failure. */
+export async function loadPageHTML(page, { root, base, request = fetch }) {
   if (root) {
     const f = resolveLocalFile(root, page.path, page.source?.migratedHtml);
     if (!f) return { ok: false, reason: `not found under ${root}` };
     return { ok: true, body: readFileSync(f, 'utf8') };
   }
   try {
-    const res = await fetch(`${base}${publicUrl(page)}`);
+    const res = await request(`${base}${publicUrl(page)}`);
+    if (res === RATE_LIMITED) return { ok: false, rateLimited: true };
     const body = await res.text();
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
     return { ok: true, body };

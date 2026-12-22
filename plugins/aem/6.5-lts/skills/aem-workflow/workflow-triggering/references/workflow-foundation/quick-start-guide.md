@@ -14,10 +14,10 @@ User request
     │       → workflow-triggering/SKILL.md
     │
     ├── "How do I auto-trigger a workflow when content changes?"
-    │       → workflow-launchers/SKILL.md
+    │       → workflow-launchers/guide.md
     │
     └── "I need end-to-end help designing + building + deploying a workflow"
-            → workflow-orchestrator/SKILL.md
+            → workflow-orchestrator/guide.md
 ```
 
 ## Minimum Viable Workflow (3 Steps)

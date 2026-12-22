@@ -15,14 +15,13 @@ Consumed by SKILL.md § Failure modes, whenever a page or the crawl fails.
   line unchanged, give the person the listed URLs with their class,
   and stop: no Phase 2, and never the same list again
   (`../../stardust/reference/run-status.md` § Rules).
-- **Redirects.** A redirect is a `crawl.redirects[]` row, never a page,
-  and rollout delivers it as a redirect (`seed-redirects.mjs`). The
-  entry page too: a root that redirects to `/en/` writes no `index`
-  record, and `/en/` is captured instead.
+- **Redirects.** A redirect is a `crawl.redirects[]` row, never a page;
+  rollout delivers it as a redirect (`seed-redirects.mjs`). A root that
+  redirects to `/en/` writes no `index` record.
 - **Login wall.** Do not attempt to authenticate. If the home page
   redirects to a login screen, capture that one page, mark the rest as
-  unreachable, and ask the user how to proceed (provide cookies via
-  Playwright config, change the entry URL, or scope to public pages).
+  unreachable, and ask the user how to proceed (cookies, another entry
+  URL, or public pages only).
   An inner `AuthWall` page goes in the report for the same decision.
 - **Bot-management block (Akamai / Cloudflare / F5 / Imperva / CloudFront).**
   `crawl.mjs` runs the fallback itself and names the wall in

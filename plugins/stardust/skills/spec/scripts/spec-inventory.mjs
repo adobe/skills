@@ -17,7 +17,7 @@
  * live-session.mjs): ask the user, then re-run with --headed (live-session's stealth real-Chrome tier) or --archive
  * <date> (Internet Archive captures since <date>), the same choice S2 then makes.
  */
-import { arg, flag, helpAndExit, loadBrowser, loadConfig, log, pathIsUrl, writeJSON, writeText, pool } from './lib.mjs';
+import { arg, flag, helpAndExit, isMain, loadBrowser, loadConfig, log, pathIsUrl, writeJSON, writeText, pool } from './lib.mjs';
 
 helpAndExit(import.meta.url);
 if (typeof pathIsUrl !== 'function') { console.error('spec-inventory: contracts.mjs has no pathIsUrl: the master skill\'s scripts dir is older than this script. Copy the master skill\'s scripts dir to stardust/scripts/stardust/ again (skills/stardust/SKILL.md § Setup).'); process.exit(2); }
@@ -139,4 +139,4 @@ async function main() {
   log(`${Object.keys(docs).length} sitemaps, ${Object.values(summary).reduce((a, s) => a + s.urls, 0)} urls total, ${all.length} in scope ${cfg.scopePath} (${source})${urls.length < all.length ? `, sampled ${urls.length}` : ''}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(e.message); process.exit(1); });
+if (isMain(import.meta.url)) main().catch((e) => { console.error(e.message); process.exit(1); });

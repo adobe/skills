@@ -22,7 +22,7 @@ copilot plugin marketplace add adobe/skills
 copilot plugin install aem-edge-delivery-services@adobe-skills
 ```
 
-Copilot CLI exposes a skill under its bare name, without the plugin as a prefix, so two installed plugins with a same-named skill are ambiguous there. `aem-cloud-service` and `aem-6-5-lts` share skill names: install the one that matches your runtime. Copilot CLI does not resolve plugin dependencies; install them yourself.
+Copilot CLI exposes a skill under its bare name, without the plugin as a prefix, so two installed plugins with a same-named skill are ambiguous there. No two plugins currently share a top-level skill name (`node scripts/check-skills.mjs --list duplicate-across-plugins` reports none); a past collision between `aem-cloud-service` and `aem-6-5-lts` was cleared by renaming the Cloud workflow skill in [#1012](https://github.com/adobe/skills/pull/1012). Keep the list empty: skill names are global, so a new skill must not reuse a name another plugin has. Copilot CLI does not resolve plugin dependencies; install them yourself.
 
 ### Google Antigravity
 

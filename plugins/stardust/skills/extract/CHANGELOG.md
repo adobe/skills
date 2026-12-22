@@ -1,3 +1,24 @@
+## [1.6.2](https://github.com/adobe/skills/compare/extract-v1.6.1...extract-v1.6.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **stardust:** redirects land on the served URL, and the crawl judges the page it captures ([#981](https://github.com/adobe/skills/issues/981)) ([139b0b2](https://github.com/adobe/skills/commit/139b0b26d99c218aa66cc8ebd1f537a894b29e5e)), closes [#873](https://github.com/adobe/skills/issues/873) [#980](https://github.com/adobe/skills/issues/980) [#873](https://github.com/adobe/skills/issues/873)
+
+## [1.6.1](https://github.com/adobe/skills/compare/extract-v1.6.0...extract-v1.6.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl no longer captures a 200 edge block page as content ([#986](https://github.com/adobe/skills/issues/986)) ([3c73670](https://github.com/adobe/skills/commit/3c73670d3c26dbada9c19fa725bbfd5dd1cd2151))
+
+# [1.6.0](https://github.com/adobe/skills/compare/extract-v1.5.2...extract-v1.6.0) (2026-12-17)
+
+
+### Features
+
+* **stardust:** design/ tokens get a complete, typed foundation (type scale, radii, spacing, shadows, colour roles) and every reference resolves ([#1023](https://github.com/adobe/skills/issues/1023)) ([55ecafc](https://github.com/adobe/skills/commit/55ecafc1a9c4ded1df3f03b165a120764aa7909b)), closes [#rgba](https://github.com/adobe/skills/issues/rgba)
+
 ## [1.5.2](https://github.com/adobe/skills/compare/extract-v1.5.1...extract-v1.5.2) (2026-12-15)
 
 

@@ -295,7 +295,7 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
     const side = /^https:\\/\\/origin\\.example/.test(url) ? 'ORIGIN' : 'EDS';
     if (process.env.STUB_ARGS) appendFileSync(process.env.STUB_ARGS, side + ' ' + process.argv.slice(2).join(' ') + '\\n');
     const rc = Number(process.env['STUB_STITCH_RC_' + side] || 0);
-    if (rc) { console.error('stitch-shot error: stub exit ' + rc); if (rc === 8) console.error('stitch-shot: SOURCE CHANGED: ' + url + ' now https://origin.example/elsewhere'); process.exit(rc); }
+    if (rc) { console.error(process.env['STUB_STITCH_ERR_' + side] || 'stitch-shot error: stub exit ' + rc); if (rc === 8) console.error('stitch-shot: SOURCE CHANGED: ' + url + ' now https://origin.example/elsewhere'); process.exit(rc); }
     writeFileSync(out, 'png');
     const json = out.replace(/\\.png$/i, '') + '.capture.json';
     const fonts = process.env['STUB_FONTS_NULL_' + side] ? { fontsFailed: null, fontCheck: 'failed: Execution context was destroyed' } : { fontsFailed: (process.env['STUB_FONTS_' + side] || '').split(',').filter(Boolean) };
@@ -322,6 +322,17 @@ check('formatSummary: the calibration line counts the rows and names the dead fa
       const row = r.summary.rows[0];
       assert.deepEqual([row.pass, row.pct, row.error, row.reasons], [false, null, 'SOURCE CHANGED: https://origin.example/a now https://origin.example/elsewhere', ['SOURCE CHANGED: https://origin.example/a now https://origin.example/elsewhere']]);
       assert.match(readFileSync(join(r.out, 'summary.md'), 'utf8'), /ERROR SOURCE CHANGED: https:\/\/origin\.example\/a now https:\/\/origin\.example\/elsewhere/);
+    });
+    check('runner: a build answering 429 (the delivery host rate-limiting, stitch-shot exit 1) is an ERROR row, no verdict, never a FAIL (#163)', () => {
+      const line = 'stitch-shot: HTTP 429 at https://served.example/a — not a challenge marker, but not the page either; refusing to measure it';
+      const r = runAll('throttled', [], { STUB_STITCH_RC_EDS: '1', STUB_STITCH_ERR_EDS: line });
+      assert.equal(r.status, 2, r.stderr);
+      assert.deepEqual([r.eds.instrument, r.eds.error], ['none', `stitch exit 1: ${line}`]);
+      assert.match(r.stderr + r.stdout, /eds a → none ERROR stitch exit 1: stitch-shot: HTTP 429 /, 'the log names the 429');
+      const row = r.summary.rows[0];
+      assert.deepEqual([row.pass, row.pct, row.error], [false, null, 'missing capture']);
+      assert.deepEqual([r.summary.totals.error, r.summary.totals.fail], [1, 0]);
+      assert.match(readFileSync(join(r.out, 'summary.md'), 'utf8'), /\| ERROR missing capture \|/);
     });
     check('runner: a page record redirected from the inventory URL gives the origin stitch --expect-url <its finalUrl>, never the eds stitch', () => {
       const argsFile = join(root, 'args-expect.txt'); const recFile = join(root, 'stardust/current/pages/a.json');

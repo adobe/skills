@@ -34,7 +34,7 @@ This package contains workflow skills for **AEM 6.5 LTS** and **Adobe Managed Se
 
 ## How To Start
 
-For broad or first-time requests, start with `workflow-orchestrator/SKILL.md`.
+For broad or first-time requests, start with `workflow-orchestrator/guide.md`.
 
 ## 6.5 LTS / AMS Capabilities
 

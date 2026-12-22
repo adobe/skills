@@ -168,5 +168,24 @@ export function chromeHrefKey(h) {
 /** spec-knowledge needsEntry: the redirect comparison key — `.html`, `/index` and one trailing slash dropped, nothing else. Pure. */
 export const redirectKey = (p) => String(p).replace(/\.html$/, '').replace(/\/index$/, '').replace(/\/$/, '');
 
+/**
+ * migrate outputPathFor: the file a source URL or path is migrated to, and how. `/` and a path ending in `/` → its
+ * `index.html`; a `.html` / `.htm` leaf as is; any other extension → `passthrough` (an asset, never rendered as a page);
+ * an extensionless leaf → `<leaf>/index.html` (`outputPathDefault: 'trailing-slash'`). seed-redirects predicts a
+ * destination from it. Pure.
+ */
+export function outputPathFor(urlOrPath) {
+  const s = String(urlOrPath);
+  let p = s;
+  if (!(s.startsWith('/') && !s.startsWith('//'))) { try { p = new URL(s, 'https://origin.invalid').pathname || '/'; } catch { p = `/${s}`; } }
+  const bare = p.replace(/^\/+/, '');
+  if (bare === '') return { outputPath: 'index.html', outputPathDefault: null, passthrough: false };
+  if (p.endsWith('/')) return { outputPath: `${bare}index.html`, outputPathDefault: null, passthrough: false };
+  const leaf = bare.split('/').pop();
+  if (/\.html?$/i.test(leaf)) return { outputPath: bare, outputPathDefault: null, passthrough: false };
+  if (/\.[a-z0-9]+$/i.test(leaf)) return { outputPath: bare, outputPathDefault: null, passthrough: true };
+  return { outputPath: `${bare}/index.html`, outputPathDefault: 'trailing-slash', passthrough: false };
+}
+
 /** migrate urlFormOf: a migrated file's URL form — `index.html` dropped, the extension of a leaf kept. Pure. */
 export const urlForm = (outputPath) => String(outputPath).replace(/(^|\/)index\.html$/, '$1');

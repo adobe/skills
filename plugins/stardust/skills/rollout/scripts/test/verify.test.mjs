@@ -1,5 +1,10 @@
+#!/usr/bin/env node
+// skills/rollout/scripts/test/verify.test.mjs: verify.mjs against a local HTTP server. A page that answers 200 with one
+// <h1> is verified, a page that answers 404 is failed, and a host that keeps answering 429 changes no page: the
+// coverage status stays as it was, the run says it was rate-limited, and it exits 3 (#1017).
+// Run: node --test <this file>   (or node <this file>).
 import assert from 'node:assert/strict';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -11,7 +16,7 @@ import { promisify } from 'node:util';
 
 const scripts = dirname(import.meta.dirname);
 const { resolveLocalFile } = await import(pathToFileURL(join(scripts, 'lib.mjs')));
-const verify = join(scripts, 'verify.mjs');
+const SCRIPT = join(scripts, 'verify.mjs');
 const html = '<h1>Story</h1><a href="/News/Story">Read</a>';
 
 function fixture(t) {
@@ -59,7 +64,7 @@ test('gates, sitemap and verification agree on old folder and leaf URLs', async 
   const sitemap = readFileSync(join(cwd, 'stardust/rollout/site/sitemap.xml'), 'utf8');
   assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]), paths);
   assert.equal(readFileSync(file, 'utf8'), JSON.stringify({ pages }));
-  await promisify(execFile)(process.execPath, [verify, '--base', base], { cwd });
+  await promisify(execFile)(process.execPath, [SCRIPT, '--base', base], { cwd });
   assert.deepEqual(requested.sort(), [...paths].sort());
   const saved = read();
   assert.equal(saved.delivery.status, 'verified');
@@ -75,7 +80,7 @@ test('offline verification finds mixed-case files only under the requested root'
   const { cwd, page, read } = fixture(t);
   mkdirSync(join(cwd, 'stardust/migrated/News'), { recursive: true });
   writeFileSync(join(cwd, page.source.migratedHtml), html);
-  const check = (root) => spawnSync(process.execPath, [verify, '--root', root], { cwd });
+  const check = (root) => spawnSync(process.execPath, [SCRIPT, '--root', root], { cwd });
   mkdirSync(join(cwd, 'empty-export'));
   const first = check('stardust/migrated');
   assert.equal(first.status, 0, first.stdout.toString());
@@ -90,7 +95,7 @@ test('verification reports only the missing link and keeps its spelling', (t) =>
   mkdirSync(join(cwd, 'content/news'), { recursive: true });
   const links = '<a href="/NEWS/Story/?id=1#top">Story</a><a href="/News/Missing">Missing</a>';
   writeFileSync(join(cwd, 'content/news/story.html'), html + links);
-  const result = spawnSync(process.execPath, [verify, '--root', 'content'], { cwd });
+  const result = spawnSync(process.execPath, [SCRIPT, '--root', 'content'], { cwd });
   assert.equal(result.status, 1);
   assert.equal(read().delivery.error, 'broken internal links: /News/Missing');
 });
@@ -116,4 +121,48 @@ test('a local export keeps the original file spelling under its own root', (t) =
   mkdirSync(dirname(delivered), { recursive: true });
   writeFileSync(delivered, '<h1>Delivered</h1>');
   assert.equal(actual('/news/story', source), realpathSync.native(delivered));
+});
+
+const row = (slug, status = 'deployed') => ({ slug, path: `/${slug}`, delivery: { status } });
+
+async function verify(answer, pages) {
+  const server = createServer((req, res) => { const [status, body = ''] = answer(req.url); res.writeHead(status, { 'retry-after': '0' }); res.end(body); });
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  const proj = mkdtempSync(join(tmpdir(), 'rollout-verify-'));
+  const out = join(proj, 'stardust', 'rollout');
+  mkdirSync(join(out, 'coverage'), { recursive: true });
+  writeFileSync(join(out, 'coverage', 'pages.json'), JSON.stringify({ pages }));
+  const r = await new Promise((resolve) => {
+    // the waits after a 429 are the deploy-batch test hook's: short, so the test does not wait minutes
+    const p = spawn(process.execPath, [SCRIPT, '--base', `http://127.0.0.1:${server.address().port}`, '--out', out], { cwd: proj, env: { ...process.env, ROLLOUT_EDS_BACKOFF_MS: '1' } });
+    let stdout = ''; let stderr = '';
+    p.stdout.on('data', (d) => { stdout += d; }); p.stderr.on('data', (d) => { stderr += d; });
+    p.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+  server.close();
+  const after = JSON.parse(readFileSync(join(out, 'coverage', 'pages.json'), 'utf8')).pages;
+  rmSync(proj, { recursive: true, force: true });
+  return { ...r, after };
+}
+
+test('a page that renders is verified, a 404 is failed (exit 1)', async () => {
+  const r = await verify((url) => (url === '/a' ? [200, '<main><h1>A</h1></main>'] : [404]), [row('a'), row('b')]);
+  assert.equal(r.code, 1, r.stdout + r.stderr);
+  assert.deepEqual(r.after.map((p) => p.delivery.status), ['verified', 'failed']);
+});
+
+test('a host that answers 503 through every retry fails the page with HTTP 503, not a body error (#1016 round 2)', async () => {
+  const r = await verify(() => [503, 'unavailable'], [row('a')]);
+  assert.equal(r.code, 1, r.stdout + r.stderr);
+  assert.equal(r.after[0].delivery.status, 'failed');
+  assert.equal(r.after[0].delivery.error, 'HTTP 503');
+});
+
+test('a host that keeps answering 429 changes no page: the status stays, the run says rate-limited, exit 3 (#1017)', async () => {
+  const r = await verify((url) => (url === '/a' ? [200, '<main><h1>A</h1></main>'] : [429]), [row('a'), row('b', 'verified'), row('c')]);
+  assert.equal(r.code, 3, r.stdout + r.stderr);
+  assert.deepEqual(r.after.map((p) => p.delivery.status), ['verified', 'verified', 'deployed']);
+  assert.equal(r.after[2].delivery.error, undefined, 'no error written for a page the host would not answer');
+  assert.match(r.stdout, /2 rate-limited/);
+  assert.match(r.stdout, /the live host answered 429: wait 10 minutes, then run verify again \(never republish for it\)/);
 });

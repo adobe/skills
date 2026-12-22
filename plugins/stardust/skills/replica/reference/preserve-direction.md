@@ -256,21 +256,21 @@ is the origin of two layers. `D=stardust/scripts/stardust` below.
 The first time `styles/styles.css` carries Phase 3's lifted source CSS (C0's
 foundation; on first page first, Track A's deploy), its custom properties move
 into tokens, losslessly (CSS → tokens → CSS; measured: 0 computed-style
-differences on real archetypes). Replica's tokens are the lift's, not the
-capture's: `--force` overwrites the promoted `tokens/`.
+differences on real archetypes), with the foundation they lack derived from
+the lift's rules and the census (`design-tokens.mjs --help`). Replica's tokens
+are the lift's, not the capture's: `--force` overwrites the promoted `tokens/`.
 
 ```bash
-node $D/design-tokens.mjs from-css styles/styles.css --out design/tokens --force   # prints the selectors it skipped
+node $D/design-tokens.mjs from-css styles/styles.css --computed stardust/current/_computed-styles.json --out design/tokens --force   # --computed only when the census exists
 node $D/design-tokens.mjs css          # design/tokens → styles/tokens.css, loaded before styles.css (deploy Step 3)
 # delete the :root custom-property blocks (their @media re-declarations too) from styles/styles.css
 node $D/design-tokens.mjs front-matter # design/DESIGN.md's token keys, from the tokens; the prose is untouched
 node $D/design-validate.mjs design     # exit 0; never skip
 ```
 
-From here a value changes in `design/tokens/` and `styles/tokens.css` is
-regenerated, never hand-edited (`design-tokens.mjs check` fails when it is out
-of step). The step runs before the foundation commit and freeze; after fan-out
-a token change is a foundation request like any `styles/` change.
+From here a value changes in `design/tokens/`, never in `styles/tokens.css`
+(`skills/stardust/reference/token-contract.md`). The step runs before the foundation commit and freeze;
+after fan-out a token change is a foundation request like any `styles/` change.
 
 ### Contracts for the project's blocks
 

@@ -128,7 +128,7 @@ Omit `runModes` to fire on all run modes.
 - **Tools → Workflow → Launchers** UI — lists all active launchers, you can enable/disable interactively
 - Check `/conf/global/settings/workflow/launcher/config/` in CRXDE Lite for your deployed configs
 - Check OSGi console → `WorkflowLauncherListener` service properties
-- After deployment, verify via: `curl -u admin:admin http://localhost:4502/etc/workflow/launcher.json`
+- After deployment, verify via: `curl -u admin:admin http://localhost:4502/etc/workflow/launcher.json` (`admin:admin` on `localhost` is for an isolated local AEM SDK only; hosted Cloud Service uses its supported authentication)
 
 ## References in This Skill
 

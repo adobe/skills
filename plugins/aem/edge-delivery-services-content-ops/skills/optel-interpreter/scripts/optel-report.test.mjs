@@ -23,7 +23,7 @@ before(() => {
     symlinkSync(process.env.RUM_DISTILLER_NODE_MODULES, join(dir, 'node_modules'));
   } else {
     // renovate: datasource=npm depName=@adobe/rum-distiller
-    const install = spawnSync('npm', ['install', '--no-audit', '--no-fund', '--prefix', dir, '@adobe/rum-distiller@1.24.0'], { encoding: 'utf8' });
+    const install = spawnSync('npm', ['install', '--no-audit', '--no-fund', '--prefix', dir, '@adobe/rum-distiller@1.26.0'], { encoding: 'utf8' });
     assert.equal(install.status, 0, install.stderr);
   }
   writeFileSync(join(dir, 'stub.mjs'), `

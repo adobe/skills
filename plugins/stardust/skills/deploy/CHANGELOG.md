@@ -1,3 +1,17 @@
+## [1.9.2](https://github.com/adobe/skills/compare/deploy-v1.9.1...deploy-v1.9.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **stardust:** pace aem.live/aem.page requests and report 429 as rate-limited ([#1016](https://github.com/adobe/skills/issues/1016)) ([fe90a5d](https://github.com/adobe/skills/commit/fe90a5deda7079aaf167ed190a19b1d660e31413)), closes [#1013](https://github.com/adobe/skills/issues/1013) [#1017](https://github.com/adobe/skills/issues/1017) [#1017](https://github.com/adobe/skills/issues/1017)
+
+## [1.9.1](https://github.com/adobe/skills/compare/deploy-v1.9.0...deploy-v1.9.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **stardust:** scripts run when invoked through a symlink instead of exiting silently ([#1024](https://github.com/adobe/skills/issues/1024)) ([ef3d9a4](https://github.com/adobe/skills/commit/ef3d9a452218afe2beccf8fa6140cf8c2f82ba5d))
+
 # [1.9.0](https://github.com/adobe/skills/compare/deploy-v1.8.0...deploy-v1.9.0) (2026-12-02)
 
 
