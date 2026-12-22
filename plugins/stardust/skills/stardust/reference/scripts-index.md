@@ -37,7 +37,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `qa/from-knowledge.mjs` — knowledge → template map + 404 allowlist: `[--dry-run]`
 - `qa/qa.mjs` — read-only live sweep → report.json: `--base <live-url>`
 - `qa/report-html.mjs` — report.json → report.html: `[--report stardust/qa/report.json]`
-- `replica/breakpoint-lint.mjs` — mobile-first `@media` — `[--target 600,900 --root . --dirs …]` | `--inventory <path…>`; exit 1 = a finding
+- `replica/breakpoint-lint.mjs` — mobile-first `@media` — `[--target 600,900 --dirs …]` | `--inventory <path…>`
 - `replica/cap-probe.mjs` — content caps — `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; `[--sizing <f>]`; exit 2 = FAIL
 - `replica/anchor.mjs` — section anchors — `<url> [--width 1440 --main <sel> --cache <json>]`
 - `replica/chrome-parity.mjs` — header/footer style parity — `<liveURL> <buildURL> [--width --live-snapshot <f>]`
@@ -50,7 +50,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/check-once.mjs` — THE check — `[--only <slugs>] --eds-host <h>`; `freeze`; `accept`; exit 2 = flagged
 - `replica/gate-all.mjs` — pixel tables, run by check-once
 - `replica/gate-evidence.mjs` — sidecar gates — `[--slug <s>]… [--check --dry-run]`; `--unit <slug,…|@file>` = unit close; exit 2 = no/stale row
-- `replica/gate.sh` — gate round + overflow (`--full` + probes) — `<slug> <live> <build> <width> [iter --full --main <sel> --consent --[no-]dismiss]`
+- `replica/gate.sh` — gate round — `<slug> <live> <build> <width> [iter --full --main <sel>]`
 - `replica/html-slice.mjs` — one captured element — `<page.html> header|footer|main|.cls [--text --all]`
 - `replica/json-query.mjs` — bounded JSON view — `<f.json> [--path <p> --keys --match k=re --fields a,b]`
 - `replica/measure.mjs` — rects, computed values + renditions — `<url> --selectors "a,b" [--against <url> --width 1440,360]`
@@ -86,6 +86,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `rollout/autofix-aem.mjs` — fix findings in the project: `--project <root> [--dry-run]`
 - `rollout/blocks.mjs` — block dedup ledger: `[--out <dir>]`
 - `rollout/da-library.mjs` — DA library: `[--dry-run]`
+- `rollout/content-tree.mjs` — documents → rollout's records — `[--archetypes a,b]`
 - `rollout/dashboard.mjs` — progress dashboard: `[--out <dir>]`
 - `rollout/delivery-lint.mjs` — pre-PUT static lint P0–P2: `--file <html> [--path </da/path> --content <dir> --json]`
 - `rollout/done-check.mjs` — run complete? exit 0 = yes: `[--live-host <h>|--offline --json]`

@@ -1,6 +1,6 @@
 ---
 name: replica
-description: Same-design migration — re-platform a site to AEM Edge Delivery (or any clean front end) keeping its current design near pixel-perfect. Recreates key pages (one archetype per page type) as clean re-authored HTML/CSS (never DOM copies), verifies each against the live site with a measured source-fidelity gate (structural + visual + stitched pixel diff per breakpoint), then hands off to migrate/deploy/rollout for site-wide delivery (subsumes prepare-migration's prep cascade — never chain the two). The only permitted design changes are entries in an explicit inconsistency register. Use when the user says "migrate this site keeping its current design", "same-design migration", "pixel-perfect replatform to AEM", or "keep the design, change the platform". NOT for redesigns — those are the stardust core pipeline (direct/prototype) or uplift.
+description: Same-design migration — re-platform a site to AEM Edge Delivery (or any clean front end) keeping its current design near pixel-perfect. Builds each page type directly as EDS blocks and documents (never DOM copies), imports the other pages with scripts, and checks every page once against the live site at four widths (subsumes prepare-migration's prep cascade — never chain the two). The only permitted design changes are entries in an explicit inconsistency register. Use when the user says "migrate this site keeping its current design", "same-design migration", "pixel-perfect replatform to AEM", or "keep the design, change the platform". NOT for redesigns — those are the stardust core pipeline (direct/prototype) or uplift.
 license: Apache-2.0
 compatibility: Requires Node 22+, Playwright with Chromium resolvable from the project, and the impeccable skill (github.com/pbakaus/impeccable) installed alongside stardust.
 metadata:
@@ -11,14 +11,14 @@ metadata:
 
 Same pages, same content, same design — new platform. The target spec IS
 the captured current state, the only permitted deltas are the entries of an
-explicit **inconsistency register**, and every archetype passes a **measured
-source-fidelity gate** against the live site before anything ships.
+explicit **inconsistency register**, and every page passes a **measured
+check** against the live site.
 
 1. **No creative decisions.** The direction step is mechanical promotion of
    the captured spec: the stardust `direct` skill is never invoked and
    impeccable craft is never delegated to (its redesign gates do not apply —
    a "tastefully improved" section is a failing section).
-2. **Recreation, not copying.** Archetypes are clean semantic HTML/CSS
+2. **Recreation, not copying.** Blocks are clean semantic HTML/CSS
    authored from captured content and from values MEASURED on the source —
    never DOM copies, never ported page-level stylesheets. Fidelity is proven
    by instruments, not asserted.
@@ -140,62 +140,44 @@ Full contract: `reference/preserve-direction.md`.
 Anything not in the register is out of scope for change: a recreation
 choice that "improves" something unregistered is a fidelity bug.
 
-### Phase 3 — RECREATE (one archetype per page type)
+### Phase 3 — BUILD (one page per page type, directly in EDS)
 
-Full method: `reference/recreation-procedure.md` (§ Authoring order). For
-each page type (archetype: the type's `rep_url` in a spec's
-`archetypes.json`) author `stardust/prototypes/<slug>-proposed.html` (+ its
-CSS):
+**Read `reference/direct-build.md` first: it owns Phases 3 to 5.** The blocks
+and documents that ship are the first and only build; no prototype is made.
 
-1. **Measure the source first, at every gate width, before any CSS:**
+1. **Measure the source first, at every width, before any CSS:**
    `node stardust/scripts/replica/source-spec.mjs capture <live-url> --slug
    <slug> --widths 1440,1024,768,360` writes a spec per width and the header and
    footer inventory. Author from them.
-2. **Content verbatim** from `current/pages/<slug>.json` — headings, body,
-   CTAs and hrefs, alt text, metadata
-   (`../migrate/reference/content-preservation.md`): no rewording.
+2. **Document before blocks:** the document is what an author would write
+   (deploy § The ENCODE contract, David's Model); an importer per page type
+   writes it from the capture, verbatim.
 3. **The source's CSS for what the spec cannot name** (states, media-query
    structure, tokens), read through `css-rules.mjs`. The container model is
    measured (`stardust/replica/sizing.json`; a bounded entry runs
-   `cap-probe.mjs <live-url> --write-sizing` first). Any other live-vs-prototype box check goes through
-   `measure.mjs --against`, never an authored probe.
-4. **`source-spec.mjs compare <spec> <prototype-url>` exits 0 at every
-   width BEFORE the first check.**
+   `cap-probe.mjs <live-url> --write-sizing` first).
+4. **Dynamic features are built with their block** and used by a check
+   (`dynamics-check.mjs --require-operated`), not left for later.
 
-**Fonts** (§ Fonts policy): the captured faces are self-hosted as-is,
-proprietary ones with deploy's licensing alert and one register entry; a
-substitute renders only a face with no captured file, declared in
-`stardust/replica/font-subst.txt`.
+**Fonts** (`reference/recreation-procedure.md` § Fonts policy): the captured
+faces are self-hosted as-is, proprietary ones with deploy's licensing alert
+and one register entry; a substitute renders only a face with no captured
+file, declared in `stardust/replica/font-subst.txt`.
 
 **With a target set**, every `@media` rule and JS width threshold is
-authored on the target steps from the first line per `breakpoint-map.md`;
-`breakpoint-lint.mjs` exits 0 on a prototype before its gate.
+authored on the target steps from the first line per `breakpoint-map.md`.
 
-**Every archetype gets its own standalone prototype — cumulative, never
-skipped.** Never go straight to platform authoring for a new archetype:
-direct-authored pages plateaued at 8–16 % in the field, prototyped ones at
-3.5–5.6 %. Each new prototype imports the shared layers already gated and
-iterates only on its new modules (§ Cumulative archetype prototypes).
+### Phase 4 — THE CHECK (measured, on the live host)
 
-**CSS-portation is the per-section fallback only** (§ CSS-portation fallback): paint
-effects not recoverable from computed styles, JS-hydrated widgets, video or
-animated heroes — the minimal source rules, scoped, never page-level.
-
-### Phase 4 — SOURCE-FIDELITY GATE (measured, per breakpoint)
-
-**Read `reference/check-once.md`: it owns when anything is measured**, here
-and in Phase 5. `reference/source-fidelity-gate.md` ("gate doc") explains the
-instruments, by section, when a finding needs one.
+**Read `reference/check-once.md`.** Per page type, after publish:
 
 ```bash
 C=stardust/scripts/replica/check-once.mjs
-LIVE="https://<site>/<path>"           # state.json pages[].url (gate doc § Hardening rule 13)
-PROTO_BASE="http://localhost:8791"   # ONE server, ONE port; one that answers but is not yours is never killed — take another port
-# per archetype: one check, four widths
-node stardust/scripts/replica/run-bg.mjs start --name <slug>-proto -- node $C --stage prototype --proto-base "$PROTO_BASE" --only <slug>
+HOST="https://<branch>--<repo>--<org>.aem.live"
+node stardust/scripts/replica/run-bg.mjs start --name <slug> -- node $C --only <slug> --eds-host "$HOST"
 node stardust/scripts/replica/run-bg.mjs wait   # exit 75 = still going → wait again as the NEXT step
-# content-cap row: once per archetype after it passes, at the sizing model's derived probeWidth
-node stardust/scripts/replica/cap-probe.mjs "$LIVE" --against "$PROTO_BASE/<slug>-proposed.html" --slug <slug> --main "<content-root>"
+# once per type after it passes, at the sizing model's derived probeWidth
+node stardust/scripts/replica/cap-probe.mjs "<live-url>" --against "$HOST/<path>" --slug <slug> --main "<content-root>"
 ```
 
 The **pass bar**, at every width: at most 1 % of the pixels differ after
@@ -205,71 +187,30 @@ never a verdict: fix the capture and re-run.
 
 - **Reading a flagged page:** the output names the cause; fix every one in
   ONE edit, off an instrument line, never the eye. A detailed instrument runs
-  only for a flagged page whose cause is still unknown.
-- **Round cap:** three failed checks per page, width and stage, then
-  `check-once.mjs accept` or a re-prototype; never iterated past it.
+  only for a flagged page whose cause is still unknown (`source-fidelity-gate.md`,
+  "gate doc", by section).
+- **Round cap:** three failed checks per page and width, then
+  `check-once.mjs accept` or a rebuild of the block; never iterated past it.
 - **No step waits longer than the context cache lives:** a long instrument
   goes through `run-bg.mjs` (`start`, then `wait` in ≤ 100-second slices) —
-  never in the foreground, never two as parallel tool calls, never behind a
-  `sleep`.
+  never in the foreground, never behind a `sleep`.
 - **Capture traps** are the scripts' flags, the same on both sides
-  (`--consent`, `--dismiss`, `--headed`, `--locale`, `--main` — `--main
-  body` is never valid); a project copy with hand-edits is a defect. The
-  list: gate doc § Hardening rules.
-- **With a target set (#131)** the gate widths add each target step; inside
-  a shifted band a pixel failure is tier-shift (logged against the register
-  entry) or a defect — gate doc § Target breakpoints.
+  (`--consent`, `--dismiss`, `--locale`); a project copy with hand-edits is a
+  defect. The list: gate doc § Hardening rules.
 
-**Interaction parity is a REQUIRED gate output per archetype, after the
-static gate passes** (`reference/recreation-procedure.md` § Interaction
-parity): motion is OBSERVED with `motion-observe.mjs`, never inferred from
-classes or CSS; only what fired is implemented; the prototype is observed
-the same way and compared with `motion-compare.mjs`. Record
-`motion: {observed, implemented, dead[]}` in `progress.json`; an edit made
-for it changes the prototype, so the next check measures it again.
+**Interaction parity, per page type:** motion is OBSERVED with
+`motion-observe.mjs`, never inferred from classes or CSS; only what fired is
+implemented; the build is observed the same way and compared with
+`motion-compare.mjs`. Record `motion: {observed, implemented, dead[]}` in
+`progress.json`.
 
-When all breakpoints pass, present the archetype and its gate metrics for
-approval (hands-off records `approvedBy: "hands-off"`). Bookkeeping is one
-command each, never a hand-built JSON line: `node
-stardust/scripts/stardust/state.mjs advance <slug> --to approved --by
-hands-off --prototype stardust/prototypes/<slug>-proposed.html` and `node
-stardust/scripts/stardust/ledger.mjs replica source-fidelity-gate end
---detail "<per-breakpoint numbers>"`. Resuming a run starts with
-`ledger.mjs tail` and `state.mjs summary --slugs`, not `cat`.
+### Phase 5 — SIBLINGS AND SITE
 
-### Phase 5 — HANDOFF (delegate — migrate → deploy → rollout, unchanged)
-
-**Read the contract card first: `reference/handoff-contract.md`** — the
-rules, ledger strings and script usage this phase needs. Read it by section (`section.mjs
-<doc> --list`, then the section a step needs), never whole, and never the
-sibling SKILL.md files whole.
-
-- **Pages beyond the archetypes** go through `migrate` at sibling tier
-  (`../migrate/reference/fidelity-tiers.md`), only AFTER their archetype is
-  live and gated at the published origin (contract § 3 row C). Siblings
-  inherit the archetype's encoder, never a new one; template constancy is
-  measured first (`sibling-variance.mjs`), content fidelity per page at
-  import.
-- **Delivery** via `deploy` per page: template-slotted for fixed
-  compositions, reconstructive for repeat groups; blocks obey the
-  editability contract and pass `block-roundtrip --ew`.
-- **The design context follows the code** (`reference/preserve-direction.md`
-  § 5): once `styles/styles.css` holds the Phase 3 lift, its `:root` custom
-  properties become `design/tokens` (`design-tokens.mjs from-css`, then
-  `styles/tokens.css` generated); every block built gets its contract; a
-  one-off look goes to `stardust/replica/design-debt.json`; `--drift` is
-  advisory, never a gate.
-- **Site-wide rollout** via `rollout`, unchanged. C-deliver runs in recorded
-  units (contract § 3 row C, Fan-out discipline): the foundation first,
-  checked on the live host with the header contract, then frozen (no
-  frozen file is edited mid-wave); each
-  archetype published and checked BEFORE its siblings
-  render; one subagent per template cluster; C-final.
-- **Delivered pages are checked once, on the LIVE host**, after publish
-  (`check-once.md`): each unit its own pages, and C-final the whole roster,
-  which measures only what changed since. Nothing pixel-shaped runs on the
-  local harness or on the preview host. C-final ends with
-  `update-coverage.mjs --gate stardust/replica/gates/check/summary.json`.
+`reference/direct-build.md` steps 3 and 4: the type's importer over its
+pages, one check per type, then the whole roster and rollout's phases D to I
+(`reference/handoff-contract.md` § 3, read by section). It ends with
+`update-coverage.mjs --gate stardust/replica/gates/check/summary.json` and the
+ledger's `rollout I-dashboard end`.
 
 ## What replica never does
 
@@ -277,8 +218,8 @@ sibling SKILL.md files whole.
   change without a register entry is a defect, however tasteful.
 - **No content rewriting.** Captured strings are verbatim; placeholders and
   hydration states are replicated as captured, not "fixed".
-- **No DOM copying.** Never paste the live DOM or port page-level CSS as the
-  prototype: clean re-authoring is the point.
+- **No DOM copying.** Never paste the live DOM or port page-level CSS:
+  clean re-authoring is the point.
 
 ## Outputs
 
@@ -286,7 +227,7 @@ sibling SKILL.md files whole.
 stardust/
 ├── state.json, direction.md, journal.md   ← core state, the preserve-mode record, the run journal
 ├── current/                               ← from extract
-├── prototypes/<slug>-proposed.html        ← gated archetypes, one per page type
+├── importers/<type>.mjs                   ← capture → document, one per page type
 ├── replica/
 │   ├── inconsistency-register.md          ← the ONLY permitted design deltas
 │   ├── breakpoint-map.md                  ← only with --target-breakpoints
@@ -295,7 +236,7 @@ stardust/
 │   ├── motion/<slug>.json                 ← motion-observe evidence
 │   ├── design-debt.json                   ← one-off looks (migration debt)
 │   └── gates/                             ← <slug>-<width>/ per round; check/ and check-prototype/ (the verdicts), prototypes-<width>/ and all-<width>/
-├── migrated/                              ← from migrate (Phase 5)
+├── migrated/                              ← records for rollout, written by content-tree.mjs
 └── rollout/                               ← from rollout: progress.json (C-deliver units), foundation-freeze.json, foundation-requests.md
 design/                                    ← promoted (Phase 2); then follows the code (Phase 5)
 ```
@@ -306,7 +247,8 @@ design/                                    ← promoted (Phase 2); then follows 
   tokens, contracts and debt.
 - `reference/recreation-procedure.md` — Phase 3; `reference/source-fidelity-gate.md`
   — the gate, through the delivery gates and residual logging.
-- `reference/check-once.md` — when and how a page is judged.
+- `reference/direct-build.md` — how pages are built; `reference/check-once.md` —
+  when and how they are judged.
 - `reference/handoff-contract.md` — Phase 5 contract card.
 - `reference/reading-discipline.md`, `reference/first-page-first.md`,
   `reference/extend-pass.md`.
