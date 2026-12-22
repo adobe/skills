@@ -279,3 +279,9 @@ test('STARDUST_EDS_RPS sets the rate; a value that is not a number above 0 is an
     if (saved === undefined) delete process.env.STARDUST_EDS_RPS; else process.env.STARDUST_EDS_RPS = saved;
   }
 });
+
+test('a 429 whose body stream is in error is RATE_LIMITED, not an exception (#1055 item 5)', async () => {
+  const h = harness(() => new Response(new ReadableStream({ start(c) { c.error(new Error('stream broke')); } }), { status: 429 }));
+  assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/a')), RATE_LIMITED);
+  assert.equal(h.sent.length, 5);
+});

@@ -96,6 +96,8 @@ export function edsFetcher({ rps = rateFromEnv(), fetchImpl = fetch, now = Date.
     h.holdUntil = Math.max(now() + backoffMs[h.strikes - 1], hint);
     return undefined;
   };
+  // an error in the body never hides the status that came before it
+  const discard = async (res) => { try { await res.body?.cancel?.(); } catch { /* nothing to read */ } };
   return async function request(url, init) {
     const h = hostOf(url);
     // Each request has its own budget of 4 retries after a 429 and 4 after a 503, apart from the host's count.
@@ -107,7 +109,7 @@ export function edsFetcher({ rps = rateFromEnv(), fetchImpl = fetch, now = Date.
       if (res.status !== 429 && now() >= h.holdUntil) h.strikes = 0;
       if (res.status !== 429 && res.status !== 503) return res;
       if (res.status === 503 && fives === backoffMs.length) return res; // its body unread: the caller may read it
-      await res.body?.cancel?.();
+      await discard(res);
       if (res.status === 429) {
         on429(h, res);
         if (fours === backoffMs.length) return RATE_LIMITED;
