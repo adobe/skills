@@ -2057,6 +2057,32 @@ check('legacy coverage uses the measured host even when deployment names preview
   }
 });
 
+check('the block index follows pinned capture slugs until a roster gate replaces them', () => {
+  const { root, write, live, gate, ingest, rollout, done } = deliveryProject();
+  try {
+    const dir = 'stardust/first-page/gates/all-1440';
+    const track = 'stardust/first-page/state.json';
+    write('first-page/state.json', JSON.parse(readFileSync(join(root, 'stardust/state.json'))));
+    const page = { slug: 'inventory', path: '/a', delivery: { status: 'pending' } };
+    write('rollout/coverage/pages.json', { pages: [page] });
+    const flags = ['--state', track, '--out', dir, '--only', 'a'];
+    const extra = { STUB_EXTRA_CSS: '/blocks/quote/quote.css' };
+    assert.equal(gate(live, flags, extra).status, 0);
+    const runs = join(root, dir, 'runs');
+    assert.match(ingest(join(runs, readdirSync(runs)[0]), '--pin'), /pinned 1: inventory/);
+    const select = () => rollout('site-index', '--pages-using', 'quote', '--slugs').stdout.trim();
+    assert.equal(select(), 'inventory');
+    writeFileSync(join(root, 'blocks/quote/quote.css'), '.quote { gap: 17px; }');
+    assert.equal(rollout('verify', '--root', 'content', '--slug', 'inventory').status, 1);
+    assert.equal(select(), 'inventory');
+    write('state.json', { pages: [{ slug: 'inventory', url: 'https://origin.example/a',
+      liveUrl: live + '/a', status: 'deployed' }] });
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(select(), '', 'the current roster no longer uses quote');
+  } finally { done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {

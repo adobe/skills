@@ -122,18 +122,29 @@ export function blocksIn(html, known, observed = []) {
   return out;
 }
 
-function observedBlocks(dirs, slug) {
-  if (!slug) return [];
+function captureStyles(dir, slug, origin) {
+  if (typeof slug !== 'string' || slug.split('/').some((s) =>
+    !s || s === '.' || s === '..' || s.includes('\\'))) return [];
+  const shot = readJSON(join(dir, slug, 'eds.json'));
+  const others = readJSON(join(dir, slug, 'other-hosts.json')) || {};
+  if (!origin) return [shot, ...Object.values(others)].flatMap(observedCss);
+  return observedCss(URL.parse(shot?.url)?.origin === origin ? shot : others[origin]);
+}
+
+function observedBlocks(dirs, page, firstPage) {
+  if (!page?.slug) return [];
+  const paths = dirs.flatMap((dir) => captureStyles(dir, page.slug));
+  for (const target of Object.values(page.delivery?.gate?.targets || {})) {
+    const hit = target.measured || target.stale;
+    if (!hit?.row.firstPage || !/^[0-9]+$/.test(hit.width)) continue;
+    const dir = join(firstPage, 'all-' + hit.width);
+    paths.push(...captureStyles(dir, hit.row.slug, hit.row.edsOrigin));
+  }
   const names = new Set();
-  for (const dir of dirs) {
-    const shot = readJSON(join(dir, slug, 'eds.json'));
-    const others = readJSON(join(dir, slug, 'other-hosts.json')) || {};
-    const paths = [shot, ...Object.values(others)].flatMap(observedCss);
-    for (const path of paths) {
-      if (!path.startsWith('/blocks/')) continue;
-      const name = path.split('/')[2];
-      if (name !== 'header' && name !== 'footer') names.add(name);
-    }
+  for (const path of paths) {
+    if (!path.startsWith('/blocks/')) continue;
+    const name = path.split('/')[2];
+    if (name !== 'header' && name !== 'footer') names.add(name);
   }
   return names;
 }
@@ -279,7 +290,8 @@ export function collect(root, { content = 'content' } = {}) {
     const rel = relative(contentDir, f);
     const path = contentPath(rel);
     const row = byPath.get(path) || byPath.get(path.replace(/\/$/, '')) || null;
-    const blocks = blocksIn(readText(f) || '', known, observedBlocks(captures, row?.slug));
+    const observed = observedBlocks(captures, row, sd('first-page', 'gates'));
+    const blocks = blocksIn(readText(f) || '', known, observed);
     const entry = { path, slug: null, file: join(content, rel).split(sep).join('/'), blocks };
     if (row) {
       pages.push({ ...entry, slug: row.slug || null, template: row.templateId || null, status: (row.delivery && row.delivery.status) || null,
