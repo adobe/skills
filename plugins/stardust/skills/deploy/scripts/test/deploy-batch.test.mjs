@@ -43,6 +43,7 @@ const count = { put: {}, preview: {}, live: {}, verify: {} };
 const bump = (kind, p) => { count[kind][p] = (count[kind][p] || 0) + 1; return count[kind][p]; };
 let throttled = false; // the delivered origin answers 429 to every .plain.html while set
 const throttledPaths = new Set(); // … and to these paths' .plain.html while they are listed
+const throttledOnce = new Set(); // … and once to these
 const missingPaths = new Set(); // the delivered origin answers 404 to these paths' .plain.html while they are listed
 const movedPaths = new Map(); // path → where the delivered origin redirects its .plain.html while it is listed
 let liveFails = false; // POST /live/ answers 400 for a `-live-400` page while set
@@ -117,7 +118,7 @@ const server = createServer((req, res) => {
       const n = bump('verify', p);
       if (missingPaths.has(p)) return reply(404, 'not found');
       if (movedPaths.has(p)) return reply(302, '', { location: movedPaths.get(p) });
-      if (throttled || throttledPaths.has(p) || /-throttled$/.test(p) || (/throttle-once$/.test(p) && n === 1)) return reply(429, '', { 'x-error': 'Too Many Requests: 0 rps', 'retry-after': '0' });
+      if (throttled || throttledPaths.has(p) || throttledOnce.delete(p) || /-throttled$/.test(p) || (/throttle-once$/.test(p) && n === 1)) return reply(429, '', { 'x-error': 'Too Many Requests: 0 rps', 'retry-after': '0' });
       // an older version of a `-sever` page is still live: the delivered origin answers 200 for it
       return putOk.has(p) || /-sever$/.test(p) ? reply(200, '<div><p>delivered</p></div>', { 'content-type': 'text/html' }) : reply(404, 'not found');
     }
@@ -1018,6 +1019,20 @@ await check('a ledger damaged on disk during a run is written again with every r
     assert.deepEqual([l['/i1']?.status, l['/i2'], l['/i3']], ['live', before['/i2'], before['/i3']], `${force}\n${r.err}`);
     assert.match(r.err, /unreadable .* — every row this run read or changed is written over it/);
   }
+});
+
+await check('a refused page, then one 429 for the next one: the batch goes on, the next page is retried and the new one is sent (#1070 review)', async () => {
+  site('site-1055j', ['a', 'b']);
+  assert.equal((await run(['--content', 'site-1055j'])).code, 0);
+  site('site-1055j', ['c']);
+  throttledPaths.add('/a'); throttledOnce.add('/b');
+  const r = await run(['--content', 'site-1055j']);
+  throttledPaths.delete('/a');
+  assert.equal(haltLines(r.err).length, 0, r.err);
+  assert.match(r.err, /3 pages, 1 already live, 1 to drive/);
+  assert.match(r.err, /1 page\(s\) not checked after a 429, kept as they were: \/a$/m);
+  assert.equal(ledgerOf('site-1055j')['/c'].status, 'live');
+  assert.equal(r.code, 4);
 });
 
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {

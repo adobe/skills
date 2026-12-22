@@ -114,7 +114,7 @@ test('a 429 that persists is RATE_LIMITED after 4 retries (2, 5, 15, 30 s); the 
   assert.deepEqual(h.sent.map((s) => s.at), [0, 2000, 7000, 22000, 52000]);
   assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/b')), RATE_LIMITED);
   assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/c')), RATE_LIMITED);
-  assert.equal(h.sent.length, 6, 'the first refused path may be alone: one request for /b tells, then nothing more is sent');
+  assert.equal(h.sent.length, 10, 'the first refused path may be alone: /b is retried too, then nothing more is sent');
   assert.equal((await h.run(() => h.request('https://main--site--org.aem.page/b'))).status, 200);
 });
 
@@ -366,15 +366,69 @@ test('a refused path asked again backs off again: every retry waits (#1055 item 
   const h = harness(() => tooMany());
   for (const _ of [1, 2]) assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/bad')), RATE_LIMITED);
   assert.deepEqual(h.sent.map((s) => s.at), [0, 2000, 7000, 22000, 52000, 52020, 54020, 59020, 74020, 104020]);
+  assert.equal(h.request.blocked('https://main--site--org.aem.live/bad'), false, 'the same path twice is still one path');
+});
+
+test('a refused path asked again after an answer in between: its first retry waits too (#1055 item 1)', async () => {
+  // /ok answers at 2000, so the first request for /bad gives up at the host's fourth 429 in a row, and the second one starts at the fifth
+  const h = harness((url) => (url.endsWith('/bad') ? tooMany() : ok()));
+  await h.run(() => Promise.all(['bad', 'ok'].map((p) => h.request(`https://main--site--org.aem.live/${p}`))));
+  await h.run(() => h.request('https://main--site--org.aem.live/bad'));
+  assert.deepEqual(h.sent.filter((s) => s.path === '/bad').map((s) => s.at), [0, 2020, 4020, 9020, 24020, 54020, 56020, 58020, 63020, 78020]);
 });
 
 test('blocked(url) says whether the host is blocked: a second refused path right after the first one blocks it, another host is not (#1055 item 1)', async () => {
-  const h = harness(() => tooMany());
+  const h = harness((url) => (url.endsWith('/c') ? ok() : tooMany()));
   const at = (p) => `https://main--site--org.aem.live/${p}`;
   await h.run(() => h.request(at('a')));
   assert.equal(h.request.blocked(at('a')), false);
   await h.run(() => h.request(at('b')));
   assert.equal(h.request.blocked(at('a')), true);
   assert.equal(h.request.blocked('https://main--site--org.aem.page/a'), false);
-  assert.equal(h.sent.length, 6);
+  assert.equal(await h.run(() => h.request(at('c'))), RATE_LIMITED);
+  assert.equal(h.sent.length, 10);
+});
+
+test('a refused path, then one 429 for the next one: the next one gets its own retries and its 200 (#1070 review)', async () => {
+  let b = 0;
+  const h = harness((url) => (url.endsWith('/a') || (url.endsWith('/b') && (b += 1) === 1) ? tooMany() : ok()));
+  assert.equal(await h.run(() => h.request('https://main--site--org.aem.live/a')), RATE_LIMITED);
+  assert.equal((await h.run(() => h.request('https://main--site--org.aem.live/b'))).status, 200);
+  assert.deepEqual(h.sent.slice(-2).map((s) => s.at), [52020, 54020]);
+});
+
+test('an answer that is not a 429 between two refused paths: neither blocks the host (#1070 review)', async () => {
+  for (const status of [200, 404]) {
+    const h = harness((url) => (/\/(a|b)$/.test(url) ? tooMany() : { status }));
+    const got = [];
+    for (const p of ['a', 'ok', 'b', 'ok']) got.push(await h.run(() => h.request(`https://main--site--org.aem.live/${p}`)));
+    assert.deepEqual(got.map((r) => (r === RATE_LIMITED ? 429 : r.status)), [429, status, 429, status]);
+  }
+});
+
+// 100 paths asked by 8 workers, as done-check does, each answer taking `ms`
+async function eightWorkers(refused, ms) {
+  const count = 100;
+  const h = harness(async (url, n, clock) => { await clock.sleep(ms); return refused(new URL(url).pathname) ? tooMany() : ok(); });
+  const results = new Map(); let next = 0;
+  const worker = async () => { while (next < count) { const p = `/p${next}`; next += 1; results.set(p, await h.request(`https://main--site--org.aem.live${p}`)); } };
+  await h.run(() => Promise.all(Array.from({ length: 8 }, worker)));
+  return { ...h, limited: [...results].filter(([, r]) => r === RATE_LIMITED).map(([p]) => p) };
+}
+
+test('8 requests at a time: a host that refuses everything is blocked before 100 paths are asked (#1070 review)', async () => {
+  for (const ms of [5, 50]) {
+    const h = await eightWorkers(() => true, ms);
+    assert.equal(h.limited.length, 100);
+    assert.equal(h.request.blocked('https://main--site--org.aem.live/'), true);
+    assert.ok(h.sent.length <= 20, `${h.sent.length} requests`);
+  }
+});
+
+test('8 requests at a time: refused paths among healthy ones do not block the host, next to each other or not (#1070 review)', async () => {
+  for (const [ms, refused] of [5, 50].flatMap((x) => [[x, ['/p20']], [x, ['/p20', '/p21']], [x, ['/p20', '/p21', '/p22', '/p23']]])) {
+    const h = await eightWorkers((p) => refused.includes(p), ms);
+    assert.deepEqual(h.limited.sort(), refused);
+    assert.equal(h.request.blocked('https://main--site--org.aem.live/'), false);
+  }
 });
