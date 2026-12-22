@@ -87,10 +87,11 @@ links). Rules:
 Append each change to `stardust/redirects.tsv` (`source<TAB>destination`); wiring
 those into the EDS redirects config is a Phase D/assembly step. Run
 `seed-redirects.mjs` first. From a spec (`stardust/spec/knowledge/`) it adds every
-source URL that changes on EDS and points the source's own redirects at the delivered
-page (`deploy/scripts/eds-path.mjs` is the path contract). It adds the crawl's 301
-and 308 redirects; the report carries the others. It writes only toward delivered
-pages, so re-run it after each wave; rows already in the file win.
+source URL that changes on EDS and the source's own redirects. It adds the crawl's 301
+and 308 redirects; the report carries the others. Each row goes to the URL coverage
+serves the page at, without coverage to the `deploy/scripts/eds-path.mjs` path. It
+writes only toward delivered pages, so re-run it after each wave; rows already in the
+file win.
 
 ## Gate 4 — Source-content hygiene (a sitemap roster contains dead and bodyless URLs)
 

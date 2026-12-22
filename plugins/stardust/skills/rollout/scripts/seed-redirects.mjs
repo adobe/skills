@@ -10,12 +10,13 @@
  * Rows (source path → delivered URL, eds-path.mjs):
  *   migration  every page whose delivered URL differs from its source path (`.html` dropped, segments sanitised)
  *   legacy     a redirect the source serves today, when its target is a page of the knowledge: the source path → that
- *              page's delivered URL (one hop on EDS instead of two)
+ *              page (one hop on EDS instead of two)
  *   crawl      a redirect the crawl followed (stardust/state.json site.redirects and every run's crawl.redirects in
  *              stardust/current/_crawl-log.json, one row per source) whose every hop is a 301 or 308, when its target is
- *              a page (of the knowledge, else a state.json pages[] row): the source path → the URL that page is served at
- *              (its coverage row's, else the knowledge's, else migrate's rule: a folder index keeps its `/`). A source the
+ *              a page (of the knowledge, else a state.json pages[] row): the source path → that page. A source the
  *              knowledge already has is kept.
+ * The destination is the URL the page is served at: its coverage row's (found by source URL, else by path), else the
+ * knowledge's eds_path, else migrate's rule. A folder index keeps its `/`.
  * A chain with a 302, 303 or 307 hop, a meta refresh or a script redirect is often temporary (a campaign), and a source
  * with a query would redirect the page at its path: neither is written, both are listed on stdout under "needs a
  * decision" (the source with its query, and why), for rollout's report. Without spec knowledge the crawl's rows are
@@ -94,48 +95,58 @@ export function servedUrlOf(path, deliveredUrlFn = deliveredUrl) {
 }
 /**
  * New [source, destination] rows from knowledge redirects and urls, then the crawl's redirects (`crawl`, with `pages` =
- * the lookup keys of state.json's pages, null = not checked; `served` = delivered key → the URL coverage serves it at),
- * minus sources already present (by lookup key). Returns { rows, cdn, counts, decisions }: `cdn` holds the rows whose
- * source the sheet cannot match, `decisions` the crawl's redirects nobody wrote, each with its `why`. Pure given the
- * path functions.
+ * the lookup keys of state.json's pages, null = not checked), minus sources already present (by lookup key). Returns { rows, cdn, counts, decisions }: `cdn` holds the rows whose
+ * source the sheet cannot match, `decisions` the crawl's redirects nobody wrote, each with its `why`. Coverage comes as
+ * `servedBySource` (documentKey of a page's source URL → the URL it is served at, null when it is not delivered yet),
+ * `served` (delivered key → that URL) and `delivered` (every delivered key). Pure given the path functions.
  */
-export function seedRows(redirects, urls, existingSources, { pathKey, deliveredUrl, crawl = [], pages = null, served = null }, delivered = null) {
+export function seedRows(redirects, urls, existingSources, { pathKey, deliveredUrl, crawl = [], pages = null, served = null, servedBySource = new Map() }, delivered = null) {
   const have = new Set([...existingSources].map(pathKey));
-  const pageAt = new Map(); const sourceOf = new Map(); // a knowledge page's url or final_url → its eds_path, its url
-  for (const u of urls) if (u.outcome === 'page' && u.eds_path) for (const k of [u.url, u.final_url].filter(Boolean)) { pageAt.set(k, u.eds_path); sourceOf.set(k, u.url); }
+  const pageAt = new Map(); // a knowledge page's url, final_url or path (a migration row's source) → its row
+  for (const u of urls) if (u.outcome === 'page' && u.eds_path) for (const k of [u.url, u.final_url, pathOf(u.url)].filter(Boolean)) pageAt.set(k, u);
   const counts = { migration: 0, legacy: 0, crawl: 0, present: 0, external: 0, 'not-a-page': 0, loop: 0, cdn: 0, 'later-wave': 0, decision: 0 };
   const rows = []; const cdn = []; const seen = new Set(); const decisions = [];
-  const add = (src, dst, kind) => {
+  // The URL coverage serves a target at: null when its page is not delivered yet, `fallback` when no row is that page.
+  // The source URL names one row; a path can name two (/about.html and /about), so it is only the second choice.
+  const servedAt = (target, fallback) => {
+    if (!served) return fallback;
+    const page = pageAt.get(target);
+    const source = [target, page?.url, page?.final_url].filter(Boolean).map(documentKey).find((k) => servedBySource.has(k));
+    if (source) return servedBySource.get(source);
+    const path = [deliveredUrl(pathOf(target)), page?.eds_path].filter(Boolean).map(pathKey).find((k) => served.has(k));
+    return served.get(path) ?? fallback;
+  };
+  // a knowledge page's eds_path, with the `/` of a folder index (migrate's rule on the page's own url)
+  const edsUrlOf = (page) => servedPath(page.eds_path, { folderIndex: isFolderIndexFile(outputPathFor(pathOf(page.url)).outputPath) });
+  const add = (src, dst, kind) => { // dst null: its page is not delivered yet
     const k = pathKey(src);
     if (have.has(k) || seen.has(k)) { counts.present += 1; return; }
-    if (delivered && !delivered.has(pathKey(dst))) { counts['later-wave'] += 1; return; }
+    if (dst === null || (delivered && !delivered.has(pathKey(dst)))) { counts['later-wave'] += 1; return; }
     if (src === dst) return;
     seen.add(k);
     if (!sheetMatchable(src)) { cdn.push([src, dst]); counts.cdn += 1; return; }
     rows.push([src, dst]); counts[kind] += 1;
   };
   for (const r of redirects) {
-    if (r.kind === 'migration') add(r.src, r.target, 'migration');
+    if (r.kind === 'migration') add(r.src, servedAt(r.src, r.target), 'migration');
     else if (r.kind === 'legacy') {
       if (!r.target) counts.loop += 1;
       else if (r.external) counts.external += 1;
       else if (!pageAt.has(r.target)) counts['not-a-page'] += 1;
-      else add(pathOf(r.src), pageAt.get(r.target), 'legacy');
+      else add(pathOf(r.src), servedAt(r.target, pageAt.get(r.target).eds_path), 'legacy');
     }
   }
-  const coverageKey = (target) => [pathKey(deliveredUrl(pathOf(target))), pageAt.has(target) ? pathKey(pageAt.get(target)) : null].find((k) => k && served.has(k)) || null;
   for (const r of crawl) {
     const src = pathOf(r.url);
     if (have.has(pathKey(src)) || seen.has(pathKey(src))) counts.present += 1;
     else if (r.external) counts.external += 1;
     // a query (the row would redirect the page at its path), a temporary hop or a client redirect: a person decides
     else if (decisionWhy(r)) { decisions.push({ ...r, why: decisionWhy(r) }); counts.decision += 1; }
-    // the target's coverage row: by its own path, or by the knowledge page it is a URL of (url or final_url → eds_path)
-    else if (served && coverageKey(r.target)) add(src, served.get(coverageKey(r.target)), 'crawl');
+    else if (servedAt(r.target) !== undefined) add(src, servedAt(r.target), 'crawl');
     else if (pages && !pageAt.has(r.target) && !pages.has(pathKey(pathOf(r.target)))) counts['not-a-page'] += 1;
-    // no coverage: a knowledge page's eds_path, with the `/` of a folder index (migrate's rule on the page's own url);
-    // a target the knowledge does not know, the URL migrate serves it at, never a passthrough file it does not render
-    else if (pageAt.has(r.target)) add(src, servedPath(pageAt.get(r.target), { folderIndex: isFolderIndexFile(outputPathFor(pathOf(sourceOf.get(r.target))).outputPath) }), 'crawl');
+    // no coverage row: the knowledge's URL; for a target the knowledge does not know, the URL migrate serves it at,
+    // never a passthrough file it does not render
+    else if (pageAt.has(r.target)) add(src, edsUrlOf(pageAt.get(r.target)), 'crawl');
     else if (!servedUrlOf(pathOf(r.target), deliveredUrl)) counts['not-a-page'] += 1;
     else add(src, servedUrlOf(pathOf(r.target), deliveredUrl), 'crawl');
   }
@@ -156,22 +167,24 @@ async function main() {
   const existing = existsSync(out) ? readFileSync(out, 'utf8') : '';
   const sources = existing.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\t+|\s{2,}/)[0]);
   const coverage = arg('coverage', join('stardust', 'rollout', 'coverage', 'pages.json'));
-  // a delivered page by its delivered path, and by the knowledge row of its source URL (rollout records it): every row
-  // but the ones not delivered yet. A stale page keeps its delivered URL (coverage-model.md), and so does a failed one
-  // that was deployed before (the gate flipped it); a failed first delivery is not live
-  let delivered = null; let served = null; // served: the URL each is served at (publicUrl: a folder index keeps its `/`)
+  // the delivered pages, by source URL and by path: every row but the ones not delivered yet. A stale page keeps its
+  // delivered URL (coverage-model.md), and so does a failed one that was deployed before (the gate flipped it); a failed
+  // first delivery is not live
+  let delivered = null; let served = null; let servedBySource;
   if (existsSync(coverage)) {
     const live = (d) => d && !['pending', 'content-pending', 'converting'].includes(d.status) && (d.status !== 'failed' || Boolean(d.deployedAt));
-    const covered = JSON.parse(readFileSync(coverage, 'utf8')).pages.filter((pg) => live(pg.delivery));
-    const sources = new Set(covered.map((pg) => pg.source && pg.source.sourceUrl).filter(Boolean));
-    delivered = new Set(covered.map((pg) => pathKey(pg.path || `/${pg.slug}`)));
+    const all = JSON.parse(readFileSync(coverage, 'utf8')).pages; const covered = all.filter((pg) => live(pg.delivery));
+    // publicUrl keeps a folder index's `/` and the source's spelling (/About_Us); deliveredUrl makes it path-safe
+    const urlOf = (pg) => deliveredUrl(publicUrl(pg));
+    const bySource = (list, value) => list.filter((pg) => pg.source?.sourceUrl).map((pg) => [documentKey(pg.source.sourceUrl), value(pg)]);
+    servedBySource = new Map([...bySource(all, () => null), ...bySource(covered, urlOf)]); // the last entry of a key wins
+    delivered = new Set(covered.map((pg) => pathKey(urlOf(pg))));
     // two pages under one key (/about.html and /about/) are served at two URLs: neither wins, migrate's rule decides
     served = new Map();
-    for (const pg of covered) { const k = pathKey(pg.path || `/${pg.slug}`); served.set(k, served.has(k) && served.get(k) !== publicUrl(pg) ? null : publicUrl(pg)); }
+    for (const url of covered.map(urlOf)) { const k = pathKey(url); served.set(k, served.has(k) && served.get(k) !== url ? null : url); }
     for (const [k, v] of served) if (v === null) served.delete(k);
-    jl('urls.jsonl').forEach((u) => { if (u.eds_path && (sources.has(u.url) || sources.has(u.final_url))) delivered.add(pathKey(u.eds_path)); });
   }
-  const { rows, cdn, counts, decisions } = seedRows(jl('redirects.jsonl'), jl('urls.jsonl'), sources, { pathKey, deliveredUrl, crawl, pages, served }, delivered);
+  const { rows, cdn, counts, decisions } = seedRows(jl('redirects.jsonl'), jl('urls.jsonl'), sources, { pathKey, deliveredUrl, crawl, pages, served, servedBySource }, delivered);
   const cdnOut = join(dirname(out), 'redirects-cdn.tsv');
   const fromCrawl = [Array.isArray(state?.site?.redirects) && state.site.redirects.length && `${stateFile} site.redirects`, crawlLog && `${logFile} crawl.redirects`].filter(Boolean);
   const from = [knowledge && `${dir}/redirects.jsonl`, ...(crawl.length ? fromCrawl : [])].filter(Boolean).join(' and ') || 'nothing';

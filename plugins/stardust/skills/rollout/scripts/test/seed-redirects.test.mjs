@@ -205,11 +205,51 @@ const seedCli = ({ pages, urls: known, redirects: moved = [], crawl: followed = 
 const known = (path, eds_path, final = path) => ({ url: `${O}${path}`, final_url: `${O}${final}`, outcome: "page", eds_path });
 const legacy = (src, target) => ({ kind: "legacy", src: `${O}${src}`, target: `${O}${target}`, external: 0 });
 const moved301 = (src, target, landed = target) => ({ url: `${O}${src}`, kind: "http", status: 301, chain: [{ url: `${O}${src}`, status: 301 }, { url: `${O}${landed}`, status: 200 }], target: `${O}${target}` });
+check("CLI: a knowledge legacy redirect goes to the URL coverage serves its page at, and still wins over the crawl's row (#1054 L2)", () => {
+  const { rows, out } = seedCli({ pages: [["/about", "about/index.html"]], urls: [known("/about", "/about")], redirects: [legacy("/old", "/about")], crawl: [moved301("/old", "/about")] });
+  assert.deepEqual(rows, [["/old", "/about/"]]);
+  assert.match(out, /1 added \(migration 0, legacy 1, crawl 0\); kept 1 already present/);
+});
+check("CLI: a source that redirects /about/ to /about gets no row when the page is served at /about/: the row would hide the page", () => {
+  assert.deepEqual(seedCli({ pages: [["/about", "about/index.html"]], urls: [known("/about", "/about")], redirects: [legacy("/about/", "/about")] }).rows, []);
+});
+check("CLI: a source that redirects its http or `www` form of /about to /about gets the row /about → /about/ when the page is served there", () => {
+  const { rows } = seedCli({ pages: [["/about", "about/index.html"]], urls: [known("/about", "/about")], redirects: [{ ...legacy("", "/about"), src: "http://www.example.com/about" }] });
+  assert.deepEqual(rows, [["/about", "/about/"]]);
+});
+check("CLI: a migration row goes to the URL coverage serves the page at: a folder index with its `/`, a leaf with pages below it without", () => {
+  const { rows } = seedCli({ pages: [["/en/About", "en/About/index.html"], ["/en/news.html", "en/news.html"]], urls: [], redirects: [{ kind: "migration", src: "/en/About", target: "/en/about" }, { kind: "migration", src: "/en/news.html", target: "/en/news/" }] });
+  assert.deepEqual(rows, [["/en/About", "/en/about/"], ["/en/news.html", "/en/news"]]);
+});
 check("CLI: a 301 to /campaign.html that a script moves on to /campaign.html/ is listed for a decision (#992): migrate writes two files", () => {
   const { rows, out } = seedCli({ crawl: [moved301("/old", "/campaign.html/", "/campaign.html")] });
   assert.deepEqual(rows, []);
   assert.match(out, /1 need a decision/);
   assert.match(out, /^ {2}\/old\thttps:\/\/example\.com\/campaign\.html\/\t301 to \/campaign\.html, then a client redirect$/m);
+});
+check("CLI: a page migrated under another path than its source takes its coverage row's URL, by its source URL or its final_url (#992)", () => {
+  const { rows, out } = seedCli({ pages: [["/about-us", "about.html"]], urls: [known("/about-us", "/about-us", "/en/about-us")], redirects: [legacy("/older", "/en/about-us")], crawl: [moved301("/old-final", "/en/about-us"), moved301("/old-source", "/about-us")] });
+  assert.deepEqual(rows, [["/older", "/about"], ["/old-final", "/about"], ["/old-source", "/about"]]);
+  assert.match(out, /later wave 0/);
+});
+check("CLI: a leaf and a folder index under one key: each redirect goes to its own page, and waits when only the other is delivered", () => {
+  const redirectsTo = { urls: [known("/about.html", "/about"), known("/about", "/about")], redirects: [legacy("/old-leaf", "/about.html"), legacy("/old-folder", "/about")] };
+  assert.deepEqual(seedCli({ pages: [["/about.html", "about.html"], ["/about", "about/index.html"]], ...redirectsTo }).rows, [["/old-leaf", "/about"], ["/old-folder", "/about/"]]);
+  const wave = seedCli({ pages: [["/about.html", "about.html"], ["/about", "about/index.html", "pending"]], crawl: [moved301("/old-leaf", "/about.html"), moved301("/old-folder", "/about")] });
+  assert.deepEqual(wave.rows, [["/old-leaf", "/about"]]);
+  assert.match(wave.out, /later wave 1/);
+});
+check("CLI: a path-unsafe page (/About_Us.html) keeps its path-safe destination, not coverage's source spelling", () => {
+  const { rows } = seedCli({ pages: [["/About_Us.html", "About_Us.html"]], urls: [known("/About_Us.html", "/about-us")], redirects: [legacy("/old", "/About_Us.html")] });
+  assert.deepEqual(rows, [["/old", "/about-us"]]);
+  assert.deepEqual(seedCli({ pages: [["/About_Us.html", "About_Us.html"]], crawl: [moved301("/old", "/About_Us.html")] }).rows, [["/old", "/about-us"]], "without knowledge");
+});
+check("CLI: a coverage row is found by its path when it has no source URL, and by the final_url of the knowledge page", () => {
+  const to = { urls: [known("/about.html", "/about", "/en/about.html")], redirects: [legacy("/old", "/about.html")] };
+  assert.deepEqual(seedCli({ pages: [[null, "about/index.html"]], ...to }).rows, [["/old", "/about/"]]);
+  assert.deepEqual(seedCli({ pages: [["/en/about.html", "en/about.html"]], ...to }).rows, [["/old", "/en/about"]]);
+  const migration = { ...to, redirects: [{ kind: "migration", src: "/about.html", target: "/about" }] };
+  assert.deepEqual(seedCli({ pages: [["/en/about.html", "en/about.html"]], ...migration }).rows, [["/about.html", "/en/about"]], "a migration row too");
 });
 check("CLI: a relative source in state.json site.redirects is listed against the site origin, after the rows are written, exit 0", () => {
   const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-relative-"));
