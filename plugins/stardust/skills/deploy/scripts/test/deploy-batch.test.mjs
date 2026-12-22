@@ -45,6 +45,7 @@ let throttled = false; // the delivered origin answers 429 to every .plain.html 
 const throttledPaths = new Set(); // … and to these paths' .plain.html while they are listed
 const missingPaths = new Set(); // the delivered origin answers 404 to these paths' .plain.html while they are listed
 let liveFails = false; // POST /live/ answers 400 for a `-live-400` page while set
+const putGates = new Map(); // path → a promise the PUT's answer waits for
 const putOk = new Set(); // pages whose fragment landed: the delivered origin answers 200 for these only
 function parseMultipart(body, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || ''); if (!m) return [];
@@ -89,6 +90,7 @@ const server = createServer((req, res) => {
       if (!valid) return reply(401, 'bad token');
       const created = () => { putOk.add(p); reply(201, '{}', { 'content-type': 'application/json' }); };
       if (/slow$/.test(p)) { setTimeout(created, 800); return undefined; }
+      if (putGates.has(p)) { putGates.get(p).then(created); return undefined; }
       return created();
     }
     if (req.method === 'POST' && url.startsWith(`${PREVIEW}/`)) {
@@ -696,6 +698,8 @@ await check('a page owed a new send stays owed when another page halts the batch
   throttledPaths.add('/x1-held');
   assert.equal((await run(['--content', 'site-x', '--concurrency', '1'])).code, 4);
   throttledPaths.delete('/x1-held');
+  const owed = ledgerOf('site-x')['/x2'];
+  assert.deepEqual([owed.sendPending, owed.verifyPending], [true, undefined], 'the ledger says so');
   const from = requests.length;
   const r = await run(['--content', 'site-x', '--concurrency', '1']);
   assert.equal(r.code, 0, r.out + r.err);
@@ -850,6 +854,51 @@ globalThis.fetch = (url, init) => {
   assert.deepEqual([...new Set(readFileSync(hostsLog, 'utf8').trim().split('\n'))], [`${BRANCH}--${REPO}--${ORG}.aem.page`], `exit ${r.code}\n${r.err}`);
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(since(from), [], 'no admin call');
+});
+// Two runs on one ledger: the --paths /a run reads it, then waits on its PUT while the --paths /b run ends; then it ends.
+const overlap = async (dir, a, runB) => {
+  writeFileSync(join(proj, `${dir}-a.txt`), `${a}\n`);
+  let release; putGates.set(a, new Promise((r) => { release = r; }));
+  const from = requests.length;
+  const slow = run(['--content', dir, '--paths', `${dir}-a.txt`]);
+  while (!since(from).some((q) => q.method === 'PUT' && q.url.endsWith(`${a}.html`))) await new Promise((r) => { setTimeout(r, 5); });
+  const b = await runB();
+  const between = ledgerOf(dir);
+  release(); putGates.delete(a);
+  assert.equal((await slow).code, 0);
+  return { b, between };
+};
+await check('two runs on one ledger, disjoint --paths: the slower one keeps the other\'s verifyPending, and the page is only checked again (#1055 item 4)', async () => {
+  site('site-1055d', ['da', 'db']);
+  writeFileSync(join(proj, 'site-1055d-b.txt'), '/db\n');
+  const B = ['--content', 'site-1055d', '--paths', 'site-1055d-b.txt'];
+  missingPaths.add('/db');
+  assert.equal((await run(B)).code, 1, '/db has a row before both runs start: verify-fail');
+  missingPaths.delete('/db');
+  throttledPaths.add('/db');
+  const { b, between } = await overlap('site-1055d', '/da', () => run(B));
+  throttledPaths.delete('/db');
+  assert.equal(b.code, 4, b.err);
+  assert.ok(between['/db'].verifyPending, 'the /db run saved it');
+  const kept = ledgerOf('site-1055d')['/db'];
+  const from = requests.length;
+  assert.equal((await run(B)).code, 0);
+  assert.deepEqual(since(from).map((q) => q.method), ['GET'], `the page is only checked (its row after the /da run: ${JSON.stringify(kept)})`);
+});
+await check('… and keeps the other\'s sendPending: an edited page a 401 halted is sent by the next run, never skipped as live (#1055 item 4)', async () => {
+  site('site-1055e', ['ea', 'eb-dead']);
+  writeFileSync(join(proj, 'site-1055e-b.txt'), '/eb-dead\n');
+  const B = ['--content', 'site-1055e', '--paths', 'site-1055e-b.txt'];
+  const fresh = { token: FRESH_TOKEN };
+  assert.equal((await run(B, fresh)).code, 0);
+  writeFileSync(join(proj, 'site-1055e', 'eb-dead.html'), '<div><h1>eb</h1><p>edited</p></div>\n');
+  const { b, between } = await overlap('site-1055e', '/ea', () => run([...B, '--force', '--retries', '1']));
+  assert.equal(b.code, 3, b.err);
+  assert.equal(between['/eb-dead'].sendPending, true);
+  const from = requests.length;
+  const r = await run(B, fresh);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(since(from).map((q) => q.method), ['PUT', 'POST', 'POST', 'GET'], `the edited page is sent\n${r.err}`);
 });
 
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {

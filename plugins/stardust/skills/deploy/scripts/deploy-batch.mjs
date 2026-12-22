@@ -382,6 +382,7 @@ async function main() {
   const todo = [];
   let skipped = 0;
   let resumed = 0;
+  const changed = new Set(); // the pages whose rows this run writes: another batch on the same ledger owns the others
   for (const p of pages) {
     // A page a 429 halted after its last step carries verifyPending: when it stands for this file and this target, the
     // page is checked again and never sent again, with --force too (the same bytes to the same place). When it does
@@ -391,7 +392,7 @@ async function main() {
       if (!samePending(pending, pendingFor(await readFile(p.file), args))) {
         // stale: the record goes now, so it can never vouch for other bytes later, and the row is owed a send until the
         // page's admin steps land, through any halt before or during its send
-        if (ledger[p.webPath]) { delete ledger[p.webPath].verifyPending; ledger[p.webPath].sendPending = true; }
+        if (ledger[p.webPath]) { delete ledger[p.webPath].verifyPending; ledger[p.webPath].sendPending = true; changed.add(p.webPath); }
         todo.push(p); continue;
       }
       const v = await deliveredOk({ ...args, webPath: p.webPath, tld: pending.tld });
@@ -400,6 +401,7 @@ async function main() {
       const rec = (ledger[p.webPath] = { ...disk[p.webPath], status: args.publish ? 'live' : 'previewed', verify: 'ok', ts: new Date().toISOString() });
       delete rec.verifyPending; // the page is delivered: nothing is owed, a send (sendPending) included
       delete rec.sendPending;
+      changed.add(p.webPath);
       resumed += 1; continue;
     }
     const rec = ledger[p.webPath];
@@ -411,10 +413,11 @@ async function main() {
     todo.push(p);
   }
 
-  // Shared file: lock + re-read + merge (this run's rows win) + tmp/rename, so a second batch or a
+  // Shared file: lock + re-read + merge (the rows this run changed win) + tmp/rename, so a second batch or a
   // kill mid-write never loses rows or leaves a ledger the next run refuses to parse.
   const persist = async () => {
-    try { mergeLedger(args.ledger, ledger, { onBad: (e) => console.error(`[deploy-batch] ledger on disk unreadable (${e.message}) — this run's rows are written over it`) }); }
+    const own = Object.fromEntries([...changed].map((p) => [p, ledger[p]]));
+    try { mergeLedger(args.ledger, own, { onBad: (e) => console.error(`[deploy-batch] ledger on disk unreadable (${e.message}) — this run's rows are written over it`) }); }
     catch (e) { console.error(`[deploy-batch] ${e.message}`); }
   };
   const logLine = async (o) => appendFile(args.log, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);
@@ -428,6 +431,7 @@ async function main() {
   const results = [];
   await pool(todo, args.concurrency, async (p) => {
     if (args.force) forcedRow(p.webPath);
+    changed.add(p.webPath);
     const { rec, halt } = await deployOne(p, args, ledger, logLine);
     done += 1;
     results.push({ path: p.webPath, rec, halt });
