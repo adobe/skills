@@ -190,7 +190,7 @@ import { freemem } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
-import { blockNames, capturePair, checkEdge, cssIssue, deliveredFile, sha256,
+import { blockNames, capturePair, checkEdge, cssIssue, deliveredFile, probeDigest, sha256,
   widgetStyles } from './edge-freshness.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
@@ -1750,7 +1750,11 @@ async function main() {
     const snapFile = needsSnapshot(p) && ref && ref.dir && !snapshotStale(SNAPSHOT_LIB, ref.dir, p.url, opts.width, { maxAgeHours: snapMaxAge }) ? join(ref.dir, SNAPSHOT_FILE) : null;
     const liveSide = snapFile ? { source: 'snapshot', file: snapFile, capturedAt: (readJsonSafe(join(ref.dir, 'baseline.json')) || {}).snapshot?.capturedAt ?? null } : { source: 'live' };
     if (needsSnapshot(p) && !snapFile) log(`probes ${p.slug}: the origin side is navigated — ${ref && ref.dir ? `the snapshot in ${ref.dir} is not fresh` : 'no frozen reference for this origin'}`);
-    const put = (k, v) => { got[k] = v; rec(p, k, v); };
+    const put = (k, v, report) => {
+      if (report && expected.get(p.slug)?.css) v.digest = probeDigest(report);
+      got[k] = v;
+      rec(p, k, v);
+    };
     for (const k of ['content', 'clip', 'units']) rec(p, k, undefined);
     // content, then clip only when content gave no clip result — beside the units probe (it shares no file with them)
     const contentThenClip = async () => {
@@ -1764,7 +1768,7 @@ async function main() {
             const c = contentResult(content, pr); const cl = clipOfContent(content);
             writeFileSync(join(d, 'clip.json'), JSON.stringify({ url: edsUrl(p), at: content._provenance.at, source: 'content-presence', counts: content.eds.clip.counts, groups: content.eds.clip.groups, origin: { counts: content.origin.clip.counts } }, null, 1));
             if (content.textBoxes && content.textBoxes.origin) writeFileSync(join(d, 'text-boxes.json'), JSON.stringify({ side: 'origin', boxes: content.textBoxes.origin }));
-            put('content', c); put('clip', cl); ok = true;
+            put('content', c, content); put('clip', cl); ok = true;
             log(`content ${p.slug} → MISSING ${content.totals.missing} HIDDEN ${content.totals.hidden} state ${content.totals.controlState}; clipped ${content.eds.clip.counts.total}`);
           } catch (e) { s.err += `\ncontent.json unreadable: ${e.message}`; }
         }
@@ -1782,7 +1786,10 @@ async function main() {
         rmSync(join(d, 'clip.json'), { force: true });
         const s = await probeSlot(() => run('node', clipArgs(join(DIFF_DIR, 'clip-probe.mjs'), edsUrl(p), join(d, 'clip.json'), optsFor(p))));
         const clip = readJsonSafe(join(d, 'clip.json'));
-        if (clip && clip.counts && (s.code === 0 || s.code === 2)) { put('clip', clipResult(clip)); log(`clip ${p.slug} → ${clip.counts.total}`); }
+        if (clip && clip.counts && (s.code === 0 || s.code === 2)) {
+          put('clip', clipResult(clip), clip);
+          log('clip ' + p.slug + ' → ' + clip.counts.total);
+        }
         else { put('clip', { error: `clip-probe exit ${s.code}: ${lastLine(s.err)}` }); log(`clip ${p.slug} → ERROR ${lastLine(s.err)}`); }
       }
     };
@@ -1793,7 +1800,13 @@ async function main() {
       const s = await probeSlot(() => run('node', unitArgs(join(DIFF_DIR, 'unit-geometry.mjs'), p.url, edsUrl(p), join(d, 'units.json'), p.slug, units, optsFor(p), snapFile)));
       const res = readJsonSafe(join(d, 'units.json'));
       const required = units.some((x) => x.required);
-      if (res && res.verdict && (s.code === 0 || s.code === 2)) { put('units', { verdict: res.verdict, required, errors: (res.results || []).filter((x) => x.error).map((x) => `${String(x.sel).slice(0, 80)} — ${x.error}`) }); log(`units ${p.slug} → off ${res.verdict.off} hidden ${res.verdict.hidden} missing ${res.verdict.missing}`); }
+      if (res && res.verdict && (s.code === 0 || s.code === 2)) {
+        const errors = (res.results || []).filter((x) => x.error)
+          .map((x) => String(x.sel).slice(0, 80) + ' — ' + x.error);
+        const { off, hidden, missing } = res.verdict;
+        put('units', { verdict: res.verdict, required, errors }, res);
+        log(`units ${p.slug} → off ${off} hidden ${hidden} missing ${missing}`);
+      }
       else { put('units', { error: `unit-geometry exit ${s.code}: ${lastLine(s.err)}`, required }); log(`units ${p.slug} → ERROR ${lastLine(s.err)}`); }
     };
     await Promise.all([contentThenClip(), unitsProbe()]);
@@ -1986,7 +1999,9 @@ async function main() {
     const row = rowOf(p);
     if (!opts.wide && !isErrorRow(row)) {
       const measurement = r.pair && sha256(JSON.stringify([
-        r.pair, edsUrl(p), p.url, opts.width, r.pixel, row,
+        r.pair, edsUrl(p), p.url, opts.width, r.pixel,
+        r.content?.digest, r.content?.error, r.clip?.digest, r.units?.digest, r.units?.required,
+        row.failing, row.unwaived, row.fontsNotLoaded, row.fontChecksSkipped, row.clipAllowance,
       ]));
       const repeated = () => {
         const note = 'unchanged ' + (row.pass ? 'PASS' : 'FAIL') + ', no charge';

@@ -202,12 +202,23 @@ stub(diff, 'content-diff.mjs', `
   console.log('Tiers: looks-same 🔴 ' + s + ' · nothing-lost 🟡 ' + l + ' · accepted 🟢 0 (owner 0, auto 0) · advisory ' + (s || l ? 2 : 0));`);
 stub(diff, 'clip-probe.mjs', `
   console.log('argv ' + process.argv.slice(2).join(' '));
+  import { writeFileSync } from 'node:fs';
   const n = Number(process.env.STUB_CLIPPED || 0);
+  const out = process.argv.indexOf('--json');
+  if (out > 0) writeFileSync(process.argv[out + 1], JSON.stringify({ counts: { total: n } }));
   console.log('Clipped: ' + n + ' (text clipped ' + n + ', text hidden 0, controls hidden 0, controls clipped 0; advisory: clamped 0)');
   process.exit(n ? 2 : 0);`);
 stub(diff, 'content-presence.mjs', `
   console.log('argv ' + process.argv.slice(2).join(' '));
+  import { writeFileSync } from 'node:fs';
   const h = Number(process.env.STUB_HIDDEN || 0);
+  const out = process.argv.indexOf('--json');
+  const at = new Date().toISOString();
+  const findings = h ? [{ kind: 'HIDDEN LINK', n: h, text: process.env.STUB_LINK || 'More' }] : [];
+  const result = { _provenance: { at }, eds: { at }, totals: { hidden: h }, findings };
+  if (out > 0 && !process.env.STUB_NO_DETAIL) {
+    writeFileSync(process.argv[out + 1], JSON.stringify(result));
+  }
   console.log('Content: MISSING 0 (headings 0, links 0) / HIDDEN ' + h + ' (headings 0, links ' + h + ') / control-state 0');
   process.exit(h ? 2 : 0);`);
 stub(diff, 'unit-geometry.mjs', `
@@ -816,6 +827,19 @@ const stageRounds = (slug, stage) => { try { return JSON.parse(readFileSync(join
   check('the build must report proof before comparison', noProof.status === 9
     && !verdictJson('news', 'missing') && stageRounds('news', 'published').length === 4,
     noProof.stdout + noProof.stderr);
+  const opts = { STUB_HIDDEN: '2', STARDUST_ROUND_CAP: '0' };
+  r = await run('changed-text', { ...opts, STUB_LINK: 'Help' });
+  check('a different hidden link with identical counts still costs a round', r.status === 2
+    && stageRounds('news', 'published').at(-1)?.kind === 'fix', r.stdout);
+  r = await run('same-text', { ...opts, STUB_LINK: 'Help' });
+  check('the same hidden link does not cost another round when only timestamps change',
+    r.status === 2 && stageRounds('news', 'published').at(-1)?.kind === 'unchanged', r.stdout);
+  r = await run('same-text', { ...opts, STUB_LINK: 'Help', STUB_NO_DETAIL: '1' });
+  check('a missing probe report cannot reuse a previous report for the same label',
+    r.status === 2 && stageRounds('news', 'published').at(-1)?.kind === 'fix', r.stdout);
+  r = await run('missing-again', { ...opts, STUB_NO_DETAIL: '1' });
+  check('two missing reports do not prove a repeat', r.status === 2
+    && stageRounds('news', 'published').at(-1)?.kind === 'fix', r.stdout);
 }
 const lbRound = (label, url, env = {}, extra = []) => gate(['lb', 'https://live.example/lb', url, '1440', label, '--marker', 'home-proposed', ...extra], { GATE_REGIME: '', STARDUST_ROUND_CAP: '', STUB_PIXEL_ARGS: pixelArgsFile, ...env }); // the cap is on here: rounds.mjs is in the sandbox
 const FAIL = { STUB_PIXEL_RC: '2' };

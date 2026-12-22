@@ -604,11 +604,21 @@ else if (rc === 'kill') process.kill(process.pid, 'SIGKILL');
 else if (rc) { console.error('${name} error: stub exit ' + rc); process.exit(Number(rc)); }
 else { const counts = { total: 0, textClipped: 0, textHidden: 0, controlHidden: 0, controlClipped: 0 }; writeFileSync(a[a.indexOf('--json') + 1], JSON.stringify(${body})); }\n`);
   if (probes) {
-    probeStub('content-presence', 'STUB_CONTENT_RC', `{ _provenance: { at: 'now', tier: 'chrome' }, totals: { missing: by.missing ?? 0, hidden: 0, controlState: 0 }, scope: 'main', eds: { clip: { counts, groups: [] } }, origin: { clip: { counts } } }`);
-    probeStub('clip-probe', 'STUB_CLIP_RC', `{ counts, groups: [], tier: 'chrome' }`);
+    probeStub('content-presence', 'STUB_CONTENT_RC', `{
+      _provenance: { at: by.at || 'now', tier: 'chrome' },
+      totals: { missing: by.missing ?? 0, hidden: 0, controlState: 0, ...by.totals },
+      findings: by.findings, scope: 'main', eds: { at: by.at, clip: { counts,
+        groups: by.groups || [] } }, origin: { clip: { counts } },
+    }`);
+    probeStub('clip-probe', 'STUB_CLIP_RC', `{
+      counts, groups: by.groups || [], findings: by.findings, tier: 'chrome',
+    }`);
   }
   if (units) {
-    probeStub('unit-geometry', 'STUB_UNITS_RC', `{ verdict: { units: 1, within: 1, off: by.off ?? 0, hidden: 0, missing: 0, errors: 0, requiredOff: by.off ?? 0 }, results: [] }`);
+    probeStub('unit-geometry', 'STUB_UNITS_RC', `{
+      verdict: { units: 1, within: 1, off: by.off ?? 0, hidden: 0, missing: 0, errors: 0,
+        requiredOff: by.off ?? 0 }, results: by.results || [],
+    }`);
     writeFileSync(join(root, 'stardust/scripts/diff/unit-geometry.mjs'), `export const unitsFor = (families, slug) => Object.values(families).filter((f) => f.pages.includes(slug)).map((f) => ({ origin: f.origin, eds: f.build, n: f.n, required: true }));\n${readFileSync(join(root, 'stardust/scripts/diff/unit-geometry.mjs'), 'utf8')}`);
     mkdirSync(join(root, 'stardust/replica'), { recursive: true });
     writeFileSync(join(root, 'stardust/replica/units.json'), JSON.stringify({ card: { origin: '.cards > li', build: '.cards > li', n: 3, required: true, pages: slugs } }));
@@ -1527,6 +1537,59 @@ check('a saved pass cannot skip a runtime stylesheet that reappears only on the 
     assert.equal(gate(live, ['--recapture-eds'], extra).status, 0);
     ingest();
     assert.equal(verify().status, 0);
+  } finally { project.done(); }
+});
+
+check('equal pixels and counts cannot hide different probe results', () => {
+  const project = deliveryProject({ probes: true, units: true });
+  const { live, gate, out, rows } = project;
+  try {
+    const file = join(dirname(out), 'a-1440/rounds.json');
+    const checkRound = (kind, details, results = []) => {
+      const content = { missing: 1, at: new Date().toISOString(), ...details };
+      const probes = { 'content-presence': content, 'unit-geometry': { results } };
+      const env = { STUB_BY_SLUG: JSON.stringify({ a: probes }) };
+      const result = gate(live, ['--skip-existing', '--recapture-eds'], env);
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(rows().a.content.missing, 1);
+      const rounds = JSON.parse(readFileSync(file)).stages['all-pages'].rounds;
+      assert.equal(rounds.at(-1).kind, kind, 'round ' + rounds.length);
+    };
+    checkRound('first', { totals: { missingHeadings: 1, missingLinks: 0 } });
+    const link = { totals: { missingHeadings: 0, missingLinks: 1 } };
+    checkRound('fix', link);
+    const missing = { ...link, findings: [{ kind: 'MISSING LINK', text: 'Help' }] };
+    checkRound('fix', missing);
+    const other = { ...link, findings: [{ kind: 'MISSING LINK', text: 'Contact' }] };
+    checkRound('fix', other);
+    const groups = Array.from({ length: 7 }, (_, n) => ({ path: 'item-' + n, advisory: true }));
+    checkRound('fix', { ...other, groups });
+    groups[6].path = 'other';
+    checkRound('fix', { ...other, groups });
+    const units = [{ sel: '.card', units: [{ index: 0, rows: [{ dx: 2 }] }] }];
+    checkRound('fix', { ...other, groups }, units);
+    units[0].units[0].rows[0].dx = 3;
+    checkRound('fix', { ...other, groups }, units);
+    checkRound('unchanged', { ...other, groups }, units);
+  } finally { project.done(); }
+});
+
+check('clip-only probes compare all findings even when the first six groups match', () => {
+  const project = deliveryProject({ probes: true });
+  const { live, gate, out } = project;
+  try {
+    const file = join(dirname(out), 'a-1440/rounds.json');
+    const shot = (path) => {
+      const groups = Array.from({ length: 6 }, (_, n) => ({ path: 'group-' + n }));
+      const clip = { groups, findings: [{ path, kind: 'TEXT HIDDEN' }] };
+      const extra = { STUB_PX: '{"a":{"pct":20}}',
+        STUB_BY_SLUG: JSON.stringify({ a: { 'clip-probe': clip } }) };
+      assert.equal(gate(live, ['--no-content', '--recapture-eds'], extra).status, 2);
+      return JSON.parse(readFileSync(file)).stages['all-pages'].rounds.at(-1).kind;
+    };
+    assert.equal(shot('first'), 'first');
+    assert.equal(shot('second'), 'fix');
+    assert.equal(shot('second'), 'unchanged');
   } finally { project.done(); }
 });
 

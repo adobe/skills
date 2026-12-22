@@ -138,6 +138,19 @@ test('link-generated blocks and widget styles must reach the selected host', asy
   }), /calc[.]css/);
 });
 
+test('probe identity ignores run metadata, not measured differences', async () => {
+  const { probeDigest } = await import(tool);
+  const record = (at, dx) => ({
+    _provenance: { at, liveSnapshot: { capturedAt: at } },
+    origin: { at, settlePasses: at, docH: 100 }, eds: { at, docH: 100 },
+    results: [{ units: [{ index: 0, rows: [{ dx }] }] }],
+  });
+  const first = probeDigest(record(1, 2));
+  assert.equal(probeDigest(record(2, 2)), first);
+  assert.notEqual(probeDigest(record(2, 3)), first);
+  assert.equal(probeDigest(null), null);
+});
+
 test('the browser must check project styles that only the runtime discovers', async (t) => {
   const root = project(t);
   const { watchCss } = await import(tool);

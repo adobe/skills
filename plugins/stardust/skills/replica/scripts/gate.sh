@@ -881,10 +881,13 @@ case "$PIXEL_RC" in 0|2) ROUND_VERDICT=1 ;; esac
 write_verdict() { # $@: probe triples (name rc evidence-file; an empty file = the probe did not run)
   [ "$ROUND_VERDICT" = 1 ] || return 0
   G_PAIR="$CAPTURE_PAIR" G_BUILD="$BUILD_URL" G_SOURCE="$LIVE_URL" G_OVER="${OVER:-0}" \
-  G_CLIP="${CLIPPED:-}" G_CONTENT="${PRESENCE:-}" G_UNITS="${UNITS:-}" G_CHROME="${CHROME:-}" \
+  G_EDGE="$HERE/edge-freshness.mjs" G_UNITS="${UNITS:-}" G_CHROME="${CHROME:-}" \
   G_OVERFLOW="${ROUND_OVERFLOW:-}" \
   G_LIVE_SIDE="${LIVE_SIDE:-}" G_SNAP="$SNAP" G_PENDING="${VERDICT_PENDING:-}" G_PIXEL_RC="$PIXEL_RC" G_DIFF="$DIR/diff-$LBL.png" G_PXJ="$PXJ" G_BASE="$DIR/baseline.json" G_ORIGIN="$ORIGIN" G_STAGE="$REGIME" G_STRUCTURAL="${STRUCTURAL:-0}" G_LOST="${LOST:-0}" G_SUB="$REF_SUB" \
-  node -e 'const [out, round, width, ...a] = process.argv.slice(1); const fs = require("fs"); const e = process.env; const n = (k) => Number(e[k] || 0);
+  node --input-type=module -e 'import fs from "node:fs";
+    import { pathToFileURL } from "node:url";
+    const [out, round, width, ...a] = process.argv.slice(1);
+    const e = process.env; const n = (k) => Number(e[k] || 0);
     const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
     const probes = {}; for (let i = 0; i + 2 < a.length; i += 3) if (a[i + 2]) probes[a[i]] = { rc: Number(a[i + 1]), evidence: a[i + 2] };
     const j = read(e.G_PXJ) || {}; const al = j.aligned && j.aligned.used ? j.aligned : null; const b = e.G_ORIGIN === "frozen" ? read(e.G_BASE) || {} : null;
@@ -901,12 +904,15 @@ write_verdict() { # $@: probe triples (name rc evidence-file; an empty file = th
     if (e.G_OVERFLOW) result.overflow = true;
     if (e.G_PAIR && !e.G_PENDING && pixel.pct != null) {
       const checks = Object.entries(probes).map(([name, p]) => [name, p.rc]);
+      const { probeDigest, sha256 } = await import(pathToFileURL(e.G_EDGE));
+      const reports = ["clip-probe", "content-presence", "unit-geometry"]
+        .filter((name) => probes[name] && !(name === "unit-geometry"
+          && e.G_UNITS.startsWith("unit-geometry: none declared")))
+        .map((name) => probeDigest(read(probes[name].evidence.replace(/[.]txt$/, ".json"))));
       const values = [e.G_PAIR, e.G_BUILD, e.G_SOURCE, width, pixel.rc, pixel.pct,
         j.differingPixels, j.aligned?.differingPixels, pixel.alignedPct, pixel.steps, j.masks,
-        result.structural, result.nothingLost, checks, n("G_OVER"), e.G_CLIP, e.G_CONTENT,
-        e.G_CHROME, e.G_UNITS];
-      result.measurement = require("node:crypto").createHash("sha256")
-        .update(JSON.stringify(values)).digest("hex");
+        result.structural, result.nothingLost, checks, n("G_OVER"), e.G_CHROME, reports];
+      if (reports.every(Boolean)) result.measurement = sha256(JSON.stringify(values));
     }
     fs.writeFileSync(out, JSON.stringify(result, null, 2) + "\n");' \
     "$DIR/verdict-$LBL.json" "$LBL" "$W" "$@" 2>/dev/null || true
@@ -938,6 +944,9 @@ fi
 CD="$DIR/content-diff-$LBL.txt"; VD="$DIR/visual-diff-$LBL.txt"; CP="$DIR/chrome-parity-$LBL.txt"
 CL="$DIR/clip-$LBL.txt"; PR="$DIR/content-presence-$LBL.txt"; UG="$DIR/units-$LBL.txt"
 UNITS_FILE="stardust/replica/units.json"
+if [ -n "$CAPTURE_PAIR" ]; then
+  rm -f "$DIR/clip-$LBL.json" "$DIR/content-presence-$LBL.json" "$DIR/units-$LBL.json"
+fi
 # The live side (header § Origin reference, Live snapshot): the frozen reference's snapshot for every probe — checked
 # fresh before the round (or frozen with it) — else, GATE_SNAPSHOT=0 / --live-origin, a navigation each as before.
 LS=(); LIVE_SIDE=live; CP_LIVE=(--live-cache "$DIR/chrome-live.json")

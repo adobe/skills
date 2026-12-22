@@ -197,6 +197,14 @@ export function watchCss(page, url, expected, { root = '.' } = {}) {
   };
 }
 
+/** Hash the full probe report without the run time, snapshot metadata or settling retries. */
+export function probeDigest(report) {
+  if (!report) return null;
+  const incidental = ['_provenance', 'at', 'settlePasses', 'tier'];
+  return sha256(JSON.stringify(report, (key, value) =>
+    incidental.includes(key) ? undefined : value));
+}
+
 /** Verify the recorded build image before comparing this pair or reusing a result. */
 export function capturePair(dir, imageHash, build = 'eds', source = 'origin') {
   const current = sha256(readFileSync(join(dir, build + '.png')));
