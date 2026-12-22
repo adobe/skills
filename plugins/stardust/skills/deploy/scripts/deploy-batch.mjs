@@ -54,7 +54,8 @@
  *   On the checks before any page is sent (already live, verifyPending), nothing is recorded: the re-run is the run
  *   that would have been (a page edited since it went live still needs --force, as without a 429). There, a 429
  *   for a page while the delivery host is not blocked (that page alone, or a redirect to a host that refuses) halts
- *   nothing: its row is kept, the other pages are sent, one line names it at the end, and the exit is 4.
+ *   nothing: its row is kept, the other pages are sent, one line names it at the end or before a halt, and the
+ *   exit is 4.
  *   After a page's live step, the page keeps its ledger status (never verify-fail) and gets `verifyPending`
  *   { sha, org, repo, branch, tld }:
  *   the re-run, with --force too, checks it again first and marks it live without sending it again. It is sent again
@@ -188,8 +189,9 @@ const shellQuote = (s) => (/^[A-Za-z0-9_./:=@%+,-]+$/.test(s) ? s : `'${s.replac
 // The rate-limit halt keeps the token as it is: the same command, nothing to refresh.
 const rerunPlain = () => `node ${process.argv.slice(1).map(shellQuote).join(' ')}`;
 const RATE_HINT = 'the delivery host answered 429 through every retry; nothing is wrong with the page. Wait 10 minutes, then re-run';
+const nameRefused = (refused) => { if (refused.length) console.error(`[deploy-batch] ${refused.length} page(s) not checked after a 429, kept as they were: ${refused.join(', ')}`); };
 // The halt before any page is sent (the already-live and verifyPending checks): nothing to persist yet.
-const haltOn429 = (webPath) => { console.error(`HALT ${webPath} 429 — ${RATE_HINT}: ${rerunPlain()}`); process.exit(RATE_EXIT); };
+const haltOn429 = (webPath, refused) => { nameRefused(refused); console.error(`HALT ${webPath} 429 — ${RATE_HINT}: ${rerunPlain()}`); process.exit(RATE_EXIT); };
 const rerunCommand = (a) => (a.tokenFile
   ? `node ${process.argv.slice(1).map(shellQuote).join(' ')}   (after writing the fresh token to ${a.tokenFile})`
   : `${a.tokenEnv}=<fresh token> node ${process.argv.slice(1).map(shellQuote).join(' ')}`);
@@ -402,7 +404,7 @@ async function main() {
         todo.push(p); continue;
       }
       const v = await deliveredOk({ ...args, webPath: p.webPath, tld: pending.tld });
-      if (v.blocked) haltOn429(p.webPath);
+      if (v.blocked) haltOn429(p.webPath, refused);
       if (v.rateLimited) { refused.push(p.webPath); continue; }
       if (!v.ok) { todo.push(p); continue; }
       const rec = (ledger[p.webPath] = { ...disk[p.webPath], status: args.publish ? 'live' : 'previewed', verify: 'ok', ts: new Date().toISOString() });
@@ -414,7 +416,7 @@ async function main() {
     const rec = ledger[p.webPath];
     if (!args.force && rec && rec.status === 'live' && !rec.sendPending) {
       const v = await deliveredOk({ ...args, webPath: p.webPath, tld: args.publish ? 'aem.live' : 'aem.page' });
-      if (v.blocked) haltOn429(p.webPath);
+      if (v.blocked) haltOn429(p.webPath, refused);
       if (v.rateLimited) { refused.push(p.webPath); continue; }
       if (v.ok) { skipped += 1; continue; }
     }
@@ -455,7 +457,7 @@ async function main() {
     if (done % 5 === 0) await persist();
   }, isHalted);
   await persist();
-  if (refused.length) console.error(`[deploy-batch] ${refused.length} page(s) not checked, kept as they were (429 for these; the delivery host is not blocked): ${refused.join(', ')}`);
+  nameRefused(refused);
 
   if (isHalted()) {
     // A halt: pages that finished are in the ledger (ok or failed on their own account), the

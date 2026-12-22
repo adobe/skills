@@ -974,9 +974,26 @@ await check('live pages that redirect to another host, which is blocked: the oth
       for (const p of moved) assert.deepEqual(l[p], before[p]);
       assert.equal(r.code, 4, r.err);
       assert.equal(asked, 1, 'one request to the blocked host');
-      assert.match(r.err, /2 page\(s\) not checked, kept as they were \(429 for these; the delivery host is not blocked\): \/g1-moved, \/g2-moved$/m);
+      assert.match(r.err, /2 page\(s\) not checked after a 429, kept as they were: \/g1-moved, \/g2-moved$/m);
     }
   } finally { for (const p of moved) movedPaths.delete(p); other.close(); }
+});
+
+await check('a page refused before another one blocks the host is named too, at both halts before sending: verifyPending and already live (#1055 item 1)', async () => {
+  site('site-1055h', ['h1']);
+  assert.equal((await run(['--content', 'site-1055h'])).code, 0);
+  site('site-1055h', ['h2']);
+  throttledPaths.add('/h2');
+  assert.equal((await run(['--content', 'site-1055h'])).code, 4, '/h2 is sent and gets a verifyPending');
+  for (const state of ['verifyPending', 'live']) {
+    assert.equal(Boolean(ledgerOf('site-1055h')['/h2'].verifyPending), state === 'verifyPending');
+    throttledPaths.add('/h1').add('/h2');
+    const r = await run(['--content', 'site-1055h']);
+    throttledPaths.delete('/h1'); throttledPaths.delete('/h2');
+    assert.equal(r.code, 4, r.err);
+    assert.match(r.err, /1 page\(s\) not checked after a 429, kept as they were: \/h1\nHALT \/h2 429 — /, state);
+    assert.equal((await run(['--content', 'site-1055h'])).code, 0, 'the host answers again: /h2 is live');
+  }
 });
 
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {
