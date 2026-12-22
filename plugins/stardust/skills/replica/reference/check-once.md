@@ -1,8 +1,8 @@
 # Check once: how a page is judged
 
 One command judges a page, at 360, 768, 1024 and 1440 px, on the host visitors use. Detailed instruments run only
-where it flags something. This page decides **when** something is measured; `source-fidelity-gate.md` explains the
-instruments and how to read them, and where the two differ on when, this page wins.
+where it flags something. This page is enough to use it. `source-fidelity-gate.md` explains the instruments behind it;
+where the two differ on when something is measured, this page wins.
 
 ```bash
 C=stardust/scripts/replica/check-once.mjs; BG=stardust/scripts/replica/run-bg.mjs
@@ -32,6 +32,9 @@ often as you like; it costs only the pages that changed.
 4. Check again. After three failed checks of a page at a width, decide: `check-once.mjs accept <slug> --width <w>
    --reason "<cause>"` for a residual of at most 10 %, or re-prototype. Text that changes on the live site by itself
    (a date, a counter): `accept <slug> --text "<string>" --reason "<why>"`. Overflow is never accepted.
+
+**An image that differs everywhere, a little:** compare the file each side loads at that width before touching CSS. The
+source often serves a smaller rendition to small screens, and the platform serves its own sizes.
 
 **What is not run:** a confirmation round after a pass, a preview-host pass before the live one, a second roster table,
 the wide report. The content-cap row (`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.

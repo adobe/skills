@@ -569,7 +569,7 @@ const originOf = (u) => { try { return new URL(u).origin; } catch { return null;
  * source page: `noSourcePage`) or no build URL is returned in `skipped` [{ slug, why }], never guessed.
  * `only` filters both lists. No I/O.
  */
-export function selectPages({ state = null, coverage = null, stage = 'published', protoBase = null, edsHost = null, only = null, protoExists = () => false } = {}) {
+export function selectPages({ state = null, coverage = null, stage = 'published', protoBase = null, edsHost = null, only = null, protoExists = () => false, docExists = existsSync } = {}) {
   const statePages = (state && Array.isArray(state.pages) ? state.pages : []).filter((p) => p && typeof p === 'object');
   const keep = (p) => !only || only.includes(p.slug);
   if (stage === 'prototype') {
@@ -601,7 +601,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
   }
   // A page named with --only and given a build host is gated although no ledger calls it delivered yet: the
   // delivery unit gates its page BEFORE update-coverage writes the row (recorded: every unit's first call
-  // selected nothing). Path = the ledger row's (any status), else the migrated file's.
+  // selected nothing). Path = the ledger row's (any status), else the migrated file's, else the source page's own.
   const fromNamed = [];
   if (only && edsHost) {
     const allCov = new Map((Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug).map((r) => [r.slug, r]));
@@ -609,8 +609,8 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
       if (named.has(slug) || skipped.some((x) => x.slug === slug)) continue;
       const st = bySlug.get(slug); if (!st || !st.url) continue;
       const cov = allCov.get(slug);
-      const path = (cov && typeof cov.path === 'string' && cov.path.startsWith('/') ? cov.path : null) || migratedPathOf(st.migratedPath);
-      if (!path) { skipped.push({ slug, why: 'named with --only, but no path: no rollout ledger row and no migratedPath in state.json' }); continue; }
+      const path = (cov && typeof cov.path === 'string' && cov.path.startsWith('/') ? cov.path : null) || migratedPathOf(st.migratedPath) || sourcePathOf(st.url, docExists);
+      if (!path) { skipped.push({ slug, why: 'named with --only, but no path: no rollout ledger row, no migratedPath and no usable url in state.json' }); continue; }
       named.add(slug);
       fromNamed.push({ ...st, slug, liveUrl: `${hostOrigin(edsHost)}${path}`, deployedPath: path });
     }
@@ -636,6 +636,12 @@ export function migratedPathOf(file) {
   const m = /(?:^|\/)stardust\/migrated\/(.+)$/.exec(String(file || '')); if (!m) return null;
   const rel = m[1].replace(/(^|\/)index\.html$/, '').replace(/\.html$/, '').replace(/\/+$/, '');
   return `/${rel}`;
+}
+/** The delivery path a source page keeps (`/a/B_c.html` → `/a/b-c`); a trailing slash only when its document is a folder index. */
+export function sourcePathOf(url, docExists = existsSync) {
+  let p; try { p = new URL(url).pathname; } catch { return null; }
+  const path = `/${p.replace(/\.html?$/i, '').split('/').map((s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')).filter(Boolean).join('/')}`.replace(/\/index$/, '') || '/';
+  return path !== '/' && docExists(`content${path}/index.html`) ? `${path}/` : path;
 }
 
 // ---- pure: the child command lines ------------------------------------------------------------------------
