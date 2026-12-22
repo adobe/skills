@@ -204,6 +204,10 @@ await check('select: a redirect target an earlier crawl captured outside its ros
   assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', 'a claimed source');
   w('stardust/redirects.tsv', '/old\t/new\n');
   assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/new\nhttps://src.test/other\n', 'the row is there, its page is not');
+  // the sheet's comment and blank lines are no row for the root
+  rec('en', 'https://src.test/en/');
+  log({ crawl: { redirects: [row('/', 'https://src.test/en/')] } }); w('stardust/redirects.tsv', '# seeded from the crawl\n/a\t/b\n\n');
+  assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/en/\nhttps://src.test/other\n', 'a root that moved');
   // off the origin's site: never, though that very page was captured
   rec('away', 'https://other.test/p');
   for (const extra of [{ external: true }, {}]) { log({ crawl: { redirects: [row('/away', 'https://other.test/p', extra)] } }); assert.equal(sel('https://src.test/other\n').roster, 'https://src.test/in-state\nhttps://src.test/other\n', `off-site ${JSON.stringify(extra)}`); }

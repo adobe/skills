@@ -235,7 +235,8 @@ async function select(o) {
   // redirect the seeder gives a row (its rules, seed-redirects.mjs), and no row of the sheet sends its source elsewhere
   const beside = (...p) => join(dirname(o.state), ...p);
   const { crawlRedirects, seedRows } = await loadSibling('rollout', 'seed-redirects.mjs');
-  const sheet = existsSync(beside('redirects.tsv')) ? readFileSync(beside('redirects.tsv'), 'utf8').split('\n').map((l) => l.trim().split(/\t+|\s{2,}/)) : [];
+  const sheet = (existsSync(beside('redirects.tsv')) ? readFileSync(beside('redirects.tsv'), 'utf8') : '').split(/\r?\n/)
+    .map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\t+|\s{2,}/));
   const seeded = (row) => {
     const { rows, cdn, counts } = seedRows([], [], [], { pathKey, deliveredUrl, crawl: [row] });
     if (counts['not-a-page']) console.error(`dropped ${row.target} — a redirect target migrate renders no page for`);
