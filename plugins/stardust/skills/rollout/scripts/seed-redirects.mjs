@@ -64,7 +64,8 @@ export function crawlRedirects(state, log) {
  */
 function documentKey(url) {
   let u;
-  try { u = new URL(url, 'https://origin.invalid'); } catch { return String(url); }
+  // a string that starts with `/` is a path: resolved against a base, `//en/about` names the host `en`
+  try { u = new URL(String(url).startsWith('/') ? `https://origin.invalid${url}` : url, 'https://origin.invalid'); } catch { return String(url); }
   return u.pathname.replace(/(?<!\.[a-z0-9]+)\/$/i, '') + u.search;
 }
 /** Two URLs name the same document (documentKey) on the same host. Pure. */
@@ -124,7 +125,7 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
   // a knowledge page's eds_path. The file migrate writes for the page decides the `/`, when it writes one: the spec also
   // gives a `/` to a leaf with pages below it
   const edsUrlOf = (page) => {
-    const migrated = servedUrlOf(pathOf(page.url));
+    const migrated = servedUrlOf(page.url); // the full URL: outputPathFor reads a bare `//news.html` as a host
     return migrated ? servedPath(page.eds_path.replace(/(.)\/$/, '$1'), { folderIndex: migrated.endsWith('/') }) : page.eds_path;
   };
   // every URL a page is or will be served at, in coverage or, without it, in the knowledge

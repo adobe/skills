@@ -309,6 +309,12 @@ check("CLI, two waves: a knowledge redirect to a page coverage does not have, or
   const crawlOnly = [moved301("/old", "/about.html"), moved301("/old.html", "/b.html")];
   assert.deepEqual(seedCli({ pages: [["/about.html", "about.html", "pending"], live], crawl: crawlOnly }).rows, [["/old.html", "/b"]], "a waiting crawl redirect holds nothing back");
 });
+check("CLI: a source path that starts with `//` is a path, never a host: its redirect goes to its own page", () => {
+  const migration = (src, target) => ({ kind: "migration", src, target });
+  const { rows } = seedCli({ pages: [["/", "index.html"], ["/about", "about/index.html"], ["//en/about", "en/about.html"], ["//team", "team.html"]], urls: [known("//en/about", "/en/about"), known("//team", "/team")], redirects: [migration("//en/about", "/en/about"), migration("//team", "/team")] });
+  assert.deepEqual(rows, [["//en/about", "/en/about"], ["//team", "/team"]]);
+  assert.deepEqual(seedCli({ urls: [known("//news.html", "/news")], redirects: [migration("//news.html", "/news")] }).rows, [["//news.html", "/news"]], "without coverage a leaf gets no `/`");
+});
 check("CLI: a path-unsafe page (/About_Us.html) keeps its path-safe destination, not coverage's source spelling", () => {
   const { rows } = seedCli({ pages: [["/About_Us.html", "About_Us.html"]], urls: [known("/About_Us.html", "/about-us")], redirects: [legacy("/old", "/About_Us.html")] });
   assert.deepEqual(rows, [["/old", "/about-us"]]);
