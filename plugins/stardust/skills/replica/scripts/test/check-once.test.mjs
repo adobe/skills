@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { formatSummary, freezeHintSeconds, haystack, hintSeconds, missingText, notLive, pageRow, parseArgs, pickDetails, seedReference, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { formatSummary, freezeHintSeconds, haystack, hintSeconds, missingText, notLive, pageRow, parseArgs, pickDetails, seedReference, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -71,6 +71,15 @@ check('a frozen reference is reused by the prototype stage; the crawl screenshot
   assert.equal(seedReference('p', 768, g), false, 'an existing archetype reference is kept'); rmSync(g, { recursive: true, force: true });
   assert.match(notLive({ instrument: 'crawl-fullpage', note: 'freeze exit 124' }, 768), /not captured.*freeze exit 124/);
   assert.equal(notLive({ instrument: 'stitch-live' }, 768), null); assert.equal(notLive({ instrument: 'crawl-fullpage' }, 1440, true), null, 'a blocked site keeps its one screenshot');
+});
+check('shadowText reads open and nested shadow roots, never hidden parts, styles or an unrendered host', () => {
+  const el = (tagName, innerText = '', { hidden = false, attrs = {}, shadow = null } = {}) => ({ nodeType: 1, tagName, innerText, checkVisibility: () => !hidden, getAttribute: (a) => attrs[a] ?? null, attrs, shadowRoot: shadow });
+  const root = (...els) => ({ childNodes: els, querySelectorAll: (s) => (s === '*' ? els : els.filter((e) => ['alt', 'aria-label', 'title'].some((a) => e.attrs?.[a]))) });
+  const inner = el('X-INNER', '', { shadow: root(el('P', 'Nested')) });
+  const host = el('X-CARD', '', { shadow: root(el('STYLE', 'p{}'), el('P', 'Opening hours'), el('P', 'Hidden', { hidden: true }), el('IMG', '', { attrs: { alt: 'Map' } }), inner) });
+  const off = el('X-OFF', '', { hidden: true, shadow: root(el('P', 'Closed')) });
+  const had = globalThis.document; globalThis.document = root(host, off, el('P', 'Light'));
+  try { assert.deepEqual(shadowText().split('\n'), ['Opening hours', 'Map', 'Nested']); } finally { globalThis.document = had; }
 });
 check('--help answers in an empty directory and writes nothing', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'check-once-help-'));
