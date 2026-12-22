@@ -668,6 +668,8 @@ await check('sourceH1Count counts the content <h1> tags of the saved source page
   assert.equal(count('<div role="main"><h1>Title</h1><footer><h1>x</h1></footer></div>'), 2, 'role="main" is main');
   assert.equal(count('<nav><h1>Menu</h1><header><h1>Nav head</h1></header></nav><main><h1>T</h1></main>'), 1, 'a nav, and a header inside it, are chrome');
   assert.equal(count('<header role="banner"><nav><h1>Brand</h1></nav></header><main><h1>T</h1></main>'), 1);
+  assert.equal(count('<body><header><section class="top"><h1 class="logo">Brand</h1></section></header><main><h1>T</h1></main></body>'), 1, 'a section inside the site header stays chrome');
+  assert.equal(count('<body><header><aside><h1>Brand</h1></aside></header><main><h1>T</h1></main></body>'), 1, 'an aside too');
   assert.deepEqual(plainAsserts('<body><header></header><main><div><h1>Post title</h1></div></main></body>', { h1Want: count(wordpress) }), [], 'the delivered WordPress post passes');
   // the delivered document (header as a fragment) then passes plainAsserts with that count
   assert.deepEqual(plainAsserts('<body><header></header><main><div><h1>Welcome</h1></div></main></body>', { h1Want: count('<header><h1>Brand</h1></header><main><h1>Welcome</h1></main>') }), []);

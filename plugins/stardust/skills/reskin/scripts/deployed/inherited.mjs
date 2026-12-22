@@ -126,11 +126,12 @@ function sourcesOf(attrs) {
 const CONTENT_EL = new Set(['article', 'aside', 'section', 'main']);
 const roleOf = (tag) => (tag.match(/\srole\s*=\s*["']?([a-z]+)/i) || [])[1]?.toLowerCase();
 const landmarkOf = (el, tag, kinds) => {
+  // everything inside page chrome stays chrome (a section or aside in the site header holds no content)
+  if (kinds.includes('chrome')) return null;
   const role = roleOf(tag);
   if (role === 'main' || CONTENT_EL.has(el)) return 'content';
   if (role === 'banner' || role === 'navigation' || role === 'contentinfo' || el === 'nav') return 'chrome';
-  // inside content it is content; inside chrome (a nav, the site header) it is no landmark of its own
-  if (el === 'header' || el === 'footer') return kinds.includes('content') ? 'content' : kinds.includes('chrome') ? null : 'chrome';
+  if (el === 'header' || el === 'footer') return kinds.includes('content') ? 'content' : 'chrome';
   return null;
 };
 
