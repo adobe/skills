@@ -2037,6 +2037,21 @@ check('edits to mixed-case content invalidate the gate even with a migrated copy
   } finally { done(); }
 });
 
+check('a mixed-case deployedPath still finds the delivered file', () => {
+  // Only a disk that respects case can fail this check, as on Linux.
+  for (const file of ['content/about/team.html', 'content/About/Team.html']) {
+    const { root, put, done } = sandbox([]);
+    try {
+      const page = { slug: 'team', deployedPath: '/About/Team' };
+      put(file, '<main>First</main>');
+      const before = localInputs({ root })(page);
+      assert.deepEqual(before.unresolved, [], file);
+      put(file, '<main>Edited</main>');
+      assert.notEqual(localInputs({ root })(page).content, before.content, file);
+    } finally { done(); }
+  }
+});
+
 // ---- reuse: the page's local build inputs are in the key — a build that changed in the working tree is gated again ----
 check('local inputs: editing the page\'s content file, a file of a block it uses, a shared style or the header fragment gates the page again and names the group (page content, block <name>, shared code); a file of a block it does NOT use leaves it reused; so does its migrated HTML once the ledger names it', () => {
   const { root, gateAll, spawned, rows, done } = sandbox(['a', 'b'], { probes: true, units: true });

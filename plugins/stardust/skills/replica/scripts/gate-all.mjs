@@ -975,13 +975,14 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
     }
     const row = rows.get(p.slug) || {};
     let path;
-    try { path = p.deployedPath || (row.path && coveragePath(row.path)) || new URL(p.liveUrl).pathname; }
+    try { path = p.deployedPath || row.path || new URL(p.liveUrl).pathname; }
     catch { path = null; }
     const sources = [row.source?.migratedHtml, p.migratedPath]
       .filter((f) => typeof f === 'string' && /[/\\]/.test(f));
     const migrated = sources.find(isFile);
     const key = path?.replace(/\/$/, '').replace(/\.html$/, '');
-    const delivered = key == null ? null : contentCandidates(key, migrated || sources[0])
+    const source = migrated || sources[0] || `${key}.html`;
+    const delivered = key == null ? null : contentCandidates(coveragePath(key), source)
       .map((file) => join(contentDir, file)).find(isFile);
     const files = [delivered, migrated].filter(Boolean);
     if (!files.length) unresolved.push(`page content cannot be resolved: no content file for ${path || p.slug} under ${contentDir}/ and no migrated HTML`);
