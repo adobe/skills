@@ -1,5 +1,12 @@
 # Changelog
 
+# [1.1.0](https://github.com/adobe/skills/compare/plugin/adobe-cja/v1.0.5...plugin/adobe-cja/v1.1.0) (2026-12-18)
+
+
+### Features
+
+* **adobe-cja:** add optional graph-grounded customer journey investigation skill ([#1038](https://github.com/adobe/skills/issues/1038)) ([297be66](https://github.com/adobe/skills/commit/297be667743513fbaea63d9c5d0d95da79b7f71d))
+
 ## [1.0.5](https://github.com/adobe/skills/compare/plugin/adobe-cja/v1.0.4...plugin/adobe-cja/v1.0.5) (2026-12-16)
 
 

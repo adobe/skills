@@ -1,50 +1,58 @@
 #!/usr/bin/env node
-// skills/rollout/scripts/test/verify.test.mjs — the <h1> rule of Phase E: one per page, or the count --h1-counts lists
-// for the page. Offline (--root). Run: node plugins/stardust/skills/rollout/scripts/test/verify.test.mjs
+// skills/rollout/scripts/test/verify.test.mjs: verify.mjs against a local HTTP server. A page that answers 200 with one
+// <h1> is verified, a page that answers 404 is failed, and a host that keeps answering 429 changes no page: the
+// coverage status stays as it was, the run says it was rate-limited, and it exits 3 (#1017).
+// Run: node --test <this file>   (or node <this file>).
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import test from 'node:test';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'verify.mjs');
-let failed = 0;
-const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.split('\n').join('\n  ')}`); } };
+const row = (slug, status = 'deployed') => ({ slug, path: `/${slug}`, delivery: { status } });
 
-const verify = (body, counts) => {
-  const root = mkdtempSync(join(tmpdir(), 'rv-'));
-  const put = (rel, text) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), text); };
-  put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: [{ slug: 'about', path: '/about', delivery: { status: 'deployed' } }] }));
-  put('site/about.html', body);
-  const extra = [];
-  if (counts !== undefined) { put('h1-counts.json', typeof counts === 'string' ? counts : JSON.stringify(counts)); extra.push('--h1-counts', join(root, 'h1-counts.json')); }
-  const r = spawnSync(process.execPath, [SCRIPT, '--root', join(root, 'site'), '--out', join(root, 'stardust/rollout'), ...extra], { cwd: root, encoding: 'utf8' });
-  const page = JSON.parse(readFileSync(join(root, 'stardust/rollout/coverage/pages.json'), 'utf8')).pages[0];
-  rmSync(root, { recursive: true, force: true });
-  return { ...r, page };
-};
-const TWO = '<main><h1>A</h1><h1>B</h1></main>';
+async function verify(answer, pages) {
+  const server = createServer((req, res) => { const [status, body = ''] = answer(req.url); res.writeHead(status, { 'retry-after': '0' }); res.end(body); });
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  const proj = mkdtempSync(join(tmpdir(), 'rollout-verify-'));
+  const out = join(proj, 'stardust', 'rollout');
+  mkdirSync(join(out, 'coverage'), { recursive: true });
+  writeFileSync(join(out, 'coverage', 'pages.json'), JSON.stringify({ pages }));
+  const r = await new Promise((resolve) => {
+    // the waits after a 429 are the deploy-batch test hook's: short, so the test does not wait minutes
+    const p = spawn(process.execPath, [SCRIPT, '--base', `http://127.0.0.1:${server.address().port}`, '--out', out], { cwd: proj, env: { ...process.env, ROLLOUT_EDS_BACKOFF_MS: '1' } });
+    let stdout = ''; let stderr = '';
+    p.stdout.on('data', (d) => { stdout += d; }); p.stderr.on('data', (d) => { stderr += d; });
+    p.on('close', (code) => resolve({ code, stdout, stderr }));
+  });
+  server.close();
+  const after = JSON.parse(readFileSync(join(out, 'coverage', 'pages.json'), 'utf8')).pages;
+  rmSync(proj, { recursive: true, force: true });
+  return { ...r, after };
+}
 
-check('without --h1-counts a page renders exactly one <h1>', () => {
-  assert.equal(verify('<main><h1>A</h1></main>').page.delivery.status, 'verified');
-  const two = verify(TWO);
-  assert.equal(two.status, 1, two.stdout);
-  assert.equal(two.page.delivery.error, 'page should render exactly one <h1>, found 2');
-});
-check('--h1-counts holds a page to the count it lists', () => {
-  assert.equal(verify(TWO, { about: 2 }).page.delivery.status, 'verified');
-  assert.equal(verify('<main><h2>A</h2></main>', { about: 0 }).page.delivery.status, 'verified');
-  assert.equal(verify(TWO, { about: 0 }).page.delivery.error, 'page should render 0 <h1> (--h1-counts), found 2');
-});
-check('a page --h1-counts does not list renders one', () => {
-  assert.equal(verify(TWO, { other: 2 }).page.delivery.error, 'page should render exactly one <h1>, found 2');
-});
-check('an unreadable or malformed --h1-counts is a usage error (exit 2), never a pass', () => {
-  assert.equal(verify(TWO, '{not json').status, 2);
-  assert.equal(verify(TWO, { about: 'two' }).status, 2);
-  assert.equal(verify(TWO, [2]).status, 2);
+test('a page that renders is verified, a 404 is failed (exit 1)', async () => {
+  const r = await verify((url) => (url === '/a' ? [200, '<main><h1>A</h1></main>'] : [404]), [row('a'), row('b')]);
+  assert.equal(r.code, 1, r.stdout + r.stderr);
+  assert.deepEqual(r.after.map((p) => p.delivery.status), ['verified', 'failed']);
 });
 
-if (failed) { console.log(`\n${failed} check(s) failed`); process.exit(1); }
-console.log('\nall checks passed');
+test('a host that answers 503 through every retry fails the page with HTTP 503, not a body error (#1016 round 2)', async () => {
+  const r = await verify(() => [503, 'unavailable'], [row('a')]);
+  assert.equal(r.code, 1, r.stdout + r.stderr);
+  assert.equal(r.after[0].delivery.status, 'failed');
+  assert.equal(r.after[0].delivery.error, 'HTTP 503');
+});
+
+test('a host that keeps answering 429 changes no page: the status stays, the run says rate-limited, exit 3 (#1017)', async () => {
+  const r = await verify((url) => (url === '/a' ? [200, '<main><h1>A</h1></main>'] : [429]), [row('a'), row('b', 'verified'), row('c')]);
+  assert.equal(r.code, 3, r.stdout + r.stderr);
+  assert.deepEqual(r.after.map((p) => p.delivery.status), ['verified', 'verified', 'deployed']);
+  assert.equal(r.after[2].delivery.error, undefined, 'no error written for a page the host would not answer');
+  assert.match(r.stdout, /2 rate-limited/);
+  assert.match(r.stdout, /the live host answered 429: wait 10 minutes, then run verify again \(never republish for it\)/);
+});

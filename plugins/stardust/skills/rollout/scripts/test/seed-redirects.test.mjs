@@ -3,11 +3,11 @@
 // Run: node plugins/stardust/skills/rollout/scripts/test/seed-redirects.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { crawlRedirects, seedRows, sheetMatchable } from "../seed-redirects.mjs";
+import { crawlRedirects, decisionWhy, seedRows, servedUrlOf, sheetMatchable } from "../seed-redirects.mjs";
 import { deliveredUrl, pathKey } from "../../../deploy/scripts/eds-path.mjs";
 // the crawl log as crawl.mjs writes it, run by run (appendRun: the latest pass at `crawl`, every pass in runs[])
 const { appendRun } = await import(new URL("../../../extract/scripts/crawl.mjs", import.meta.url).href);
@@ -92,6 +92,130 @@ check("two crawl passes: an extend pass that follows no redirect keeps the first
     assert.deepEqual(rows, [["/old-about", "/about-us"]], JSON.stringify(state));
   }
 });
+check("a crawl target that is a folder index keeps its `/`: migrate writes /about as about/index.html and EDS serves it at /about/", () => {
+  assert.deepEqual(["/about", "/about/", "/en/index.html", "/About_Us.html", "/a/b.htm", "/"].map((p) => servedUrlOf(p)), ["/about/", "/about/", "/en/", "/about-us", "/a/b", "/"]);
+  const rows = seedRows([], [], [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old-about`, kind: "http", status: 301, target: `${O}/about` }] }).rows;
+  assert.deepEqual(rows, [["/old-about", "/about/"]]);
+});
+check("with coverage, a crawl target takes the URL its coverage row is served at (publicUrl), and only a deployed or verified row counts as delivered", () => {
+  const served = new Map([[pathKey("/about"), "/about/"], [pathKey("/en/a"), "/en/a"]]);
+  const crawl2 = [{ url: `${O}/old-about`, kind: "http", status: 301, target: `${O}/about` }, { url: `${O}/moved`, kind: "http", status: 301, target: `${O}/en/a.html` }];
+  const { rows, counts } = seedRows([], [], [], { pathKey, deliveredUrl, crawl: crawl2, served }, new Set([pathKey("/about")]));
+  assert.deepEqual([rows, counts["later-wave"]], [[["/old-about", "/about/"]], 1]);
+});
+check("a chain with a temporary hop, a client redirect or a query is listed with why, never written: 301 then 302 is no permanent move", () => {
+  const mixed = { url: `${O}/old`, kind: "http", status: 301, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/promo`, status: 302 }, { url: `${O}/campaign`, status: 200 }], target: `${O}/campaign` };
+  const permanent = { url: `${O}/old2`, kind: "http", status: 301, chain: [{ url: `${O}/old2`, status: 301 }, { url: `${O}/mid`, status: 308 }, { url: `${O}/campaign`, status: 200 }], target: `${O}/campaign` };
+  assert.deepEqual([mixed, permanent, { url: `${O}/q?id=1`, kind: "http", status: 301, target: `${O}/x` }, { url: `${O}/m`, kind: "meta", status: null, target: `${O}/x` }].map(decisionWhy), ["301 → 302: a 302 hop", null, "source has a query", "meta redirect"]);
+  const { rows, decisions } = seedRows([], [], [], { pathKey, deliveredUrl, crawl: [mixed, permanent] });
+  assert.deepEqual([rows, decisions.map((d) => [d.url, d.why])], [[["/old2", "/campaign/"]], [[`${O}/old`, "301 → 302: a 302 hop"]]]);
+});
+check("CLI: the decision list prints the source with its query, and a coverage row not yet deployed is no destination", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-review-"));
+  mkdirSync(join(cwd, "stardust", "current"), { recursive: true }); mkdirSync(join(cwd, "stardust", "rollout", "coverage"), { recursive: true });
+  writeFileSync(join(cwd, "stardust", "current", "_crawl-log.json"), JSON.stringify({ crawl: { redirects: [
+    { url: `${O}/p?id=1`, kind: "http", status: 301, target: `${O}/about` },
+    { url: `${O}/old-about`, kind: "http", status: 301, target: `${O}/about` },
+    { url: `${O}/old-pending`, kind: "http", status: 301, target: `${O}/pending` },
+  ] } }));
+  writeFileSync(join(cwd, "stardust", "rollout", "coverage", "pages.json"), JSON.stringify({ pages: [
+    { slug: "about", path: "/about", source: { migratedHtml: "stardust/migrated/about/index.html" }, delivery: { status: "verified" } },
+    { slug: "pending", path: "/pending", source: { migratedHtml: "stardust/migrated/pending/index.html" }, delivery: { status: "pending" } },
+  ] }));
+  const r = spawnSync(process.execPath, [join(HERE, "..", "seed-redirects.mjs")], { cwd, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^ {2}\/p\?id=1\thttps:\/\/example\.com\/about\tsource has a query$/m);
+  assert.match(r.stdout, /later wave 1/);
+  assert.match(readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8"), /\n\/old-about\t\/about\/\n$/);
+  rmSync(cwd, { recursive: true });
+});
+check("CLI: a stale page, or a deployed page the gate failed, keeps its delivered URL; a failed first delivery is no destination. A leaf and a folder index under one key (/about.html, /about/) each keep their own URL, in either coverage order", () => {
+  const run = (pages) => {
+    const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-coverage-"));
+    mkdirSync(join(cwd, "stardust", "current"), { recursive: true }); mkdirSync(join(cwd, "stardust", "rollout", "coverage"), { recursive: true });
+    writeFileSync(join(cwd, "stardust", "current", "_crawl-log.json"), JSON.stringify({ crawl: { redirects: ["stale", "gated", "never", "about.html", "about"].map((p) => ({ url: `${O}/old-${p.replace(/\W/g, "")}`, kind: "http", status: 301, target: `${O}/${p}` })) } }));
+    writeFileSync(join(cwd, "stardust", "rollout", "coverage", "pages.json"), JSON.stringify({ pages }));
+    const r = spawnSync(process.execPath, [join(HERE, "..", "seed-redirects.mjs")], { cwd, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const rows = readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8").split("\n").filter((l) => l && !l.startsWith("#")).sort();
+    rmSync(cwd, { recursive: true });
+    return [rows, (r.stdout.match(/later wave (\d+)/) || [])[1]];
+  };
+  const at = (slug, path, status, html, extra = {}) => ({ slug, path, source: { migratedHtml: `stardust/migrated/${html}` }, delivery: { status, ...extra } });
+  const pages = [
+    at("stale", "/stale", "stale", "stale/index.html", { deployedAt: "2026-12-01T00:00:00Z" }),
+    at("gated", "/gated", "failed", "gated/index.html", { deployedAt: "2026-12-01T00:00:00Z", error: "gate: FAIL" }),
+    at("never", "/never", "failed", "never/index.html", { error: "push failed" }),
+    at("about-html", "/about", "verified", "about.html"), at("about", "/about", "verified", "about/index.html"),
+  ];
+  const expected = ["/old-about\t/about/", "/old-abouthtml\t/about", "/old-gated\t/gated/", "/old-stale\t/stale/"];
+  assert.deepEqual(run(pages), [expected, "1"]);
+  assert.deepEqual(run([...pages].reverse()), [expected, "1"]);
+});
+check("a 301 to a page that then moves on by script is no permanent move; a passthrough target (/events.php) is no page; a knowledge eds_path leaf still gets migrate's folder `/`", () => {
+  const mid = { url: `${O}/old-mid`, kind: "http", status: 301, chain: [{ url: `${O}/old-mid`, status: 301 }, { url: `${O}/middle`, status: 200 }], target: `${O}/campaign` };
+  assert.equal(decisionWhy(mid), "301 to /middle, then a client redirect");
+  assert.equal(decisionWhy({ ...mid, target: `${O}/middle` }), null, "the chain ends on the target: a permanent move");
+  assert.deepEqual(seedRows([], [], [], { pathKey, deliveredUrl, crawl: [mid] }).decisions.map((d) => d.why), ["301 to /middle, then a client redirect"]);
+  assert.equal(servedUrlOf("/events.php"), null);
+  const php = seedRows([], [], [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old-events`, kind: "http", status: 301, target: `${O}/events.php` }] });
+  assert.deepEqual([php.rows, php.counts["not-a-page"]], [[], 1]);
+  const spec = seedRows([], [{ url: `${O}/about`, outcome: "page", eds_path: "/about" }], [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old`, kind: "http", status: 301, target: `${O}/about` }] });
+  assert.deepEqual(spec.rows, [["/old", "/about/"]]);
+});
+check("an HTTP row whose status is missing (a state row written by hand) is no permanent move: listed for a decision, never a TSV row", () => {
+  const r = { url: `${O}/old`, kind: "http", target: `${O}/about` };
+  assert.equal(decisionWhy(r), "?: an unknown hop");
+  assert.deepEqual(seedRows([], [], [], { pathKey, deliveredUrl, crawl: [r] }).rows, []);
+  assert.equal(decisionWhy({ ...r, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/mid`, status: null }, { url: `${O}/about`, status: 200 }] }), "301 → ?: an unknown hop");
+});
+check("a 301 to campaign.html that a script moves on to /campaign is no permanent move (the documents differ, whatever their delivery key); a trailing slash alone is the same document", () => {
+  const html = { url: `${O}/old`, kind: "http", status: 301, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/campaign.html`, status: 200 }], target: `${O}/campaign` };
+  assert.equal(decisionWhy(html), "301 to /campaign.html, then a client redirect");
+  assert.deepEqual(seedRows([], [], [], { pathKey, deliveredUrl, crawl: [html] }).rows, []);
+  assert.equal(decisionWhy({ ...html, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/about/`, status: 200 }], target: `${O}/about` }), null);
+});
+check("a target the knowledge knows by another URL (final_url) takes its page's coverage row, never later-wave; without coverage the destination is the URL of the file migrate writes", () => {
+  const urls2 = [{ url: `${O}/en/b.html`, final_url: `${O}/es/b.html`, outcome: "page", eds_path: "/en/b" }];
+  const served = new Map([[pathKey("/en/b"), "/en/b"]]);
+  const r = seedRows([], urls2, [], { pathKey, deliveredUrl, crawl: [{ url: `${O}/old`, kind: "http", status: 301, target: `${O}/es/b.html` }], served }, new Set([pathKey("/en/b")]));
+  assert.deepEqual([r.rows, r.counts["later-wave"]], [[["/old", "/en/b"]], 0]);
+  // no coverage: the knowledge page's eds_path (the alias /es/b.html is the page /en/b.html), with migrate's folder `/`
+  // for a page whose own url is a folder index; a .aspx page the knowledge maps is a page, never a passthrough
+  const pages = [...urls2, { url: `${O}/About_Us.aspx`, outcome: "page", eds_path: "/about-us" }];
+  const to = (t) => ({ url: `${O}/old${t.replace(/\W/g, "")}`, kind: "http", status: 301, target: `${O}${t}` });
+  const bare = seedRows([], pages, [], { pathKey, deliveredUrl, crawl: ["/es/b.html", "/About_Us.aspx"].map(to) });
+  assert.deepEqual(bare.rows, [["/oldesbhtml", "/en/b"], ["/oldAbout_Usaspx", "/about-us"]]);
+  assert.equal(servedUrlOf("/docs/index"), "/docs/index/", "migrate writes docs/index/index.html");
+});
+check("CLI: a relative source in state.json site.redirects is listed against the site origin, after the rows are written, exit 0", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-relative-"));
+  mkdirSync(join(cwd, "stardust"), { recursive: true });
+  writeFileSync(join(cwd, "stardust", "state.json"), JSON.stringify({ site: { originUrl: O, redirects: [
+    { url: "/old", kind: "http", status: 301, target: `${O}/about.html` },
+    { url: "/promo?id=1", kind: "http", status: 301, target: `${O}/about.html` },
+  ] } }));
+  const r = spawnSync(process.execPath, [join(HERE, "..", "seed-redirects.mjs")], { cwd, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^ {2}\/promo\?id=1\thttps:\/\/example\.com\/about\.html\tsource has a query$/m);
+  assert.match(readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8"), /\n\/old\t\/about\n$/);
+  rmSync(cwd, { recursive: true });
+});
+check("a project copy whose master scripts are older than outputPathFor: migrate and seed-redirects stop with the copy-again message, never a TypeError", () => {
+  const root = mkdtempSync(join(tmpdir(), "seed-redirects-old-copy-"));
+  try {
+    const skills = join(HERE, "..", "..", "..");
+    for (const s of ["rollout", "migrate", "stardust"]) cpSync(join(skills, s, "scripts"), join(root, "stardust", "scripts", s), { recursive: true });
+    // the master's paths rule before outputPathFor moved there
+    const paths = join(root, "stardust", "scripts", "stardust", "lib", "paths.mjs");
+    writeFileSync(paths, readFileSync(paths, "utf8").replace(/export function outputPathFor\(/, "function outputPathFor("));
+    for (const script of [["rollout", "seed-redirects.mjs"], ["migrate", "migrate.mjs"]]) {
+      const r = spawnSync(process.execPath, [join(root, "stardust", "scripts", ...script), "--help"], { cwd: root, encoding: "utf8" });
+      assert.equal(r.status, 1, r.stderr);
+      assert.match(r.stderr, /contracts\.mjs has no outputPathFor: the master skill's scripts dir is older than this script\. Copy the master skill's scripts dir to stardust\/scripts\/stardust\/ again/);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 check("CLI without knowledge: seeds the crawl log's 301 rows and lists the 302 for a decision", () => {
   const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-crawl-"));
   mkdirSync(join(cwd, "stardust", "current"), { recursive: true });
@@ -100,8 +224,9 @@ check("CLI without knowledge: seeds the crawl log's 301 rows and lists the 302 f
   const r = spawnSync(process.execPath, [join(HERE, "..", "seed-redirects.mjs")], { cwd, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /2 added \(migration 0, legacy 0, crawl 2\)/);
-  assert.match(r.stdout, /needs a decision: 2 temporary or client redirect\(s\)/);
-  assert.match(r.stdout, /\/promo\thttps:\/\/example\.com\/\thttp 302/);
+  assert.match(r.stdout, /needs a decision: 2 redirect\(s\) the crawl followed, not written/);
+  assert.match(r.stdout, /\/promo\thttps:\/\/example\.com\/\t302: a 302 hop/);
+  assert.match(r.stdout, /\/meta\thttps:\/\/example\.com\/About_Us\.html\tmeta redirect/);
   assert.match(readFileSync(join(cwd, "stardust", "redirects.tsv"), "utf8"), /seeded from stardust\/current\/_crawl-log\.json crawl\.redirects .*\n\/old-about\t\/about-us\n\/moved\t\/en\/a\n$/);
   rmSync(cwd, { recursive: true });
 });

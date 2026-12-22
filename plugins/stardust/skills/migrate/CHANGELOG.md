@@ -1,3 +1,10 @@
+## [1.5.1](https://github.com/adobe/skills/compare/migrate-v1.5.0...migrate-v1.5.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **stardust:** redirects land on the served URL, and the crawl judges the page it captures ([#981](https://github.com/adobe/skills/issues/981)) ([139b0b2](https://github.com/adobe/skills/commit/139b0b26d99c218aa66cc8ebd1f537a894b29e5e)), closes [#873](https://github.com/adobe/skills/issues/873) [#980](https://github.com/adobe/skills/issues/980) [#873](https://github.com/adobe/skills/issues/873)
+
 # [1.5.0](https://github.com/adobe/skills/compare/migrate-v1.4.0...migrate-v1.5.0) (2026-12-02)
 
 

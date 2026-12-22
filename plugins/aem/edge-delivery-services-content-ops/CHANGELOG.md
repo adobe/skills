@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.4](https://github.com/adobe/skills/compare/plugin/aem-eds-content-ops/v1.3.3...plugin/aem-eds-content-ops/v1.3.4) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @adobe/rum-distiller to v1.26.0 ([#1061](https://github.com/adobe/skills/issues/1061)) ([76eb4b7](https://github.com/adobe/skills/commit/76eb4b79d1dbb5eb289574b544dbe4347ed6ee98))
+
 ## [1.3.3](https://github.com/adobe/skills/compare/plugin/aem-eds-content-ops/v1.3.2...plugin/aem-eds-content-ops/v1.3.3) (2026-12-17)
 
 

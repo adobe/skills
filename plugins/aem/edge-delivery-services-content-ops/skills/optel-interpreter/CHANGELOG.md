@@ -1,3 +1,10 @@
+## [1.0.1](https://github.com/adobe/skills/compare/optel-interpreter-v1.0.0...optel-interpreter-v1.0.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @adobe/rum-distiller to v1.26.0 ([#1061](https://github.com/adobe/skills/issues/1061)) ([76eb4b7](https://github.com/adobe/skills/commit/76eb4b79d1dbb5eb289574b544dbe4347ed6ee98))
+
 # 1.0.0 (2026-11-15)
 
 

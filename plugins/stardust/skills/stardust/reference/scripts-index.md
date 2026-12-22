@@ -7,7 +7,7 @@ Run copies in `stardust/scripts/<skill>/`; read before `--help`. Deploy/rollout/
 - `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`
 - `deploy/da-media-upload.mjs` — rehost images/mp4: `--org --repo --scope <under media/> --dir|--manifest [--dry-run]`; 3 = token halt
 - `deploy/davids-model-lint.mjs` — content-model lint: `content/ | <page>.html [--json]`
-- `deploy/deploy-batch.mjs` — PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; 3 = token halt
+- `deploy/deploy-batch.mjs` — PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; 3 = token, 4 = 429 halt
 - `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative: `--source-host <h> [--content <d> --check]`
 - `deploy/martech-scaffold.mjs` — martech.js + hooks: `[--contract <json> --dry-run --force]`; 1 = invalid/conflict/no hook
@@ -25,7 +25,7 @@ Run copies in `stardust/scripts/<skill>/`; read before `--help`. Deploy/rollout/
 - `diff/unit-geometry.mjs` — unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`; 2 = unit off
 - `diff/visual-diff.mjs` — screenshot diff + flags: `<protoURL> <edsURL> [--out <dir> --main <sel>]`
 - `dynamics/dynamics-check.mjs` — replay parity: `--origin <h> [--parity <json> --out stardust/qa]`
-- `dynamics/dynamics-detect.mjs` — detect dynamic features: `--urls a,b [--from-state stardust/state.json]`
+- `dynamics/dynamics-detect.mjs` — dynamic features: `--urls a,b [--from-state stardust/state.json]`
 - `dynamics/dynamics-plan.mjs` — triage draft: `[--in <json> --out <dir> --target-origin <h> --martech [dir] --knowledge]`
 - `dynamics/snapshot-api.mjs` — same-origin API calls: `--origin <h> --calls calls.json [--out <dir>]`
 - `dynamics/snapshot-forms.mjs` — live forms: `--urls a,b [--out data/forms]`

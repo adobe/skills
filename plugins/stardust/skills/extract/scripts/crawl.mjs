@@ -464,6 +464,8 @@ if (SAME_PAGE && !existsSync(SAME_PAGE)) { console.error(`crawl: ${fileURLToPath
 const { landedOn, TRACKING, sitePage, pathIsUrl } = SAME_PAGE ? await import(SAME_PAGE.href) : {};
 if (SAME_PAGE && typeof sitePage !== 'function') { console.error(`crawl: ${fileURLToPath(SAME_PAGE)} has no sitePage: the master skill's scripts dir is older than this crawler. Copy it again to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).`); process.exit(2); }
 let liveSessionModule;
+// the loaded document's URL (live-session documentUrl, #980), else the address bar: a front door older than it lacks it
+const docUrlOf = async () => { const m = await liveSession(); return typeof m.documentUrl === 'function' ? m.documentUrl : async (page) => page.url(); };
 async function liveSession() {
   if (liveSessionModule === undefined) {
     if (!BROWSER) {
@@ -571,7 +573,8 @@ export const WALL_TITLE = /one moment|just a moment|verify (?:that )?you(?:'re| 
 export const WALL_TEXT_MAX_BYTES = 2048;
 /* eslint-disable no-undef */
 /**
- * page.evaluate(wallProbeInPage) → { title, h1, bytes, selfReload, password } (self-contained: playwright serialises it).
+ * page.evaluate(wallProbeInPage) → { title, h1, headings, bytes, selfReload, password } (self-contained: playwright
+ * serialises it). `headings` = the visible h1–h6 count, `heading` the first visible one's text.
  * `password`: a visible password field outside the header, nav, footer, aside and dialogs (a login form, not a menu).
  */
 export function wallProbeInPage() {
@@ -582,7 +585,22 @@ export function wallProbeInPage() {
   const scriptReload = [...document.scripts].some((s) => /location\.reload\(|location\.href\s*=\s*(?:window\.)?location|window\.location\s*=\s*window\.location/.test(s.textContent || ''));
   const password = [...document.querySelectorAll('input[type="password" i]')]
     .some((i) => i.getClientRects().length && !i.closest('header, nav, footer, aside, dialog, [role="dialog"]'));
-  return { title: document.title, h1: h1 ? collapse(h1.innerText) : '', bytes: new TextEncoder().encode(text).length, selfReload: metaRefresh || scriptReload, password };
+  // a heading a person cannot see (opacity, visibility, display, a zero box or a far off-screen position) is not on the
+  // page; aria-hidden is no such hiding (a decorative "Page not found" on screen is seen, as the shared reader counts it)
+  const shown = (el) => {
+    // visibility is inherited and a child may restore it: the heading's own value decides; display and opacity of any
+    // ancestor hide it for good
+    if (getComputedStyle(el).visibility === 'hidden') return false;
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.display === 'none' || +cs.opacity === 0) return false;
+    }
+    const r = el.getBoundingClientRect();
+    return r.width >= 2 && r.height >= 2 && r.bottom >= -2000 && r.right >= -2000 && r.left < innerWidth + 2000;
+  };
+  // the shared reader's heading set (live-session denialProbeInPage): h1–h6 and ARIA headings
+  const visible = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')].filter(shown);
+  return { title: document.title, h1: h1 ? collapse(h1.innerText) : '', headings: visible.length, heading: visible.length ? collapse(visible[0].innerText) : '', shownHeadings: visible.slice(0, 10).map((h) => collapse(h.innerText)), bytes: new TextEncoder().encode(text).length, selfReload: metaRefresh || scriptReload, password };
 }
 /* eslint-enable no-undef */
 /** The inline wall marker of a wallProbeInPage probe, or null (pure). */
@@ -614,10 +632,23 @@ async function pageWall(page) {
     skipped = String(e && e.message ? e.message : e).split('\n')[0];
   }
   const shared = await pageDenial(page);
-  if (shared.marker && shared.errorHeading && NOT_FOUND_HEADING.test(shared.errorHeading)) return { marker: null, skipped: null, probe, notFound: shared.errorHeading };
+  // the shared reader's one-error-heading rule under a not-found heading: a soft 404 only when that heading is one a
+  // person sees (this probe's visibility test); a hidden placeholder above real content is the page. Without a heading
+  // the shared rule reads the title: nothing to see but the title, so that verdict stands
+  if (shared.marker && shared.errorHeading && NOT_FOUND_HEADING.test(shared.errorHeading)) {
+    const named = String(shared.errorHeading).replace(/\s+/g, ' ').trim();
+    const titled = probe && !probe.headings && named === String(probe.title || '').replace(/\s+/g, ' ').trim();
+    const seen = !probe || titled || !Array.isArray(probe.shownHeadings) || probe.shownHeadings.includes(named);
+    return seen ? { marker: null, skipped: null, probe, notFound: shared.errorHeading } : { marker: null, skipped: null, probe };
+  }
   if (shared.marker) return { ...shared, probe };
+  // the shared rule's heading list lacks a bare "404" or "this page does not exist": a small page under one such h1 is
+  // a soft 404 too (no vendor marker matched above)
+  if (smallNotFound(probe)) return { marker: null, skipped: null, probe, notFound: probe.heading };
   return { marker: null, skipped: skipped && shared.skipped ? skipped : null, probe };
 }
+/** A wallProbeInPage probe of a small page whose one visible heading, at any level, reads as not-found. Pure. */
+export const smallNotFound = (probe) => Boolean(probe) && probe.headings === 1 && Number.isFinite(probe.bytes) && probe.bytes < WALL_TEXT_MAX_BYTES && NOT_FOUND_HEADING.test(String(probe.heading || ''));
 const ENTRY_SETTLE_MS = 1200;
 /**
  * The entry-page probe: navigate, then classify — null (the page), or { kind, marker } with kind 'fingerprint' (the
@@ -1588,6 +1619,21 @@ async function watchClientNavigation(page) {
   return seen;
 }
 /**
+ * Keeps the latest main-frame document response (`last`): a client redirect loads a new document, and its status is the
+ * one the captured page has, not the first navigation's. Without `page.on` (a stub) it stays null.
+ */
+function watchDocuments(page) {
+  const seen = { last: null };
+  try {
+    page.on('response', (r) => {
+      try {
+        if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) seen.last = r;
+      } catch { /* not a document */ }
+    });
+  } catch { /* no events */ }
+  return seen;
+}
+/**
  * The outcome of a settled page that answered 2xx → null (a page), { errorClass, message, finalUrl, chain? } (AuthWall,
  * SoftNotFound, RedirectBroken) or { redirect: { url, kind, status, chain, target, external? } }, by the table of
  * playwright-recipe.md § Response validation step 3, checked in its order: login wall, soft 404, redirect. The entry
@@ -1714,6 +1760,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   const recordBotSignal = live ? live.recordLiveBotSignal : recordSharedBotSignal;
   const recorder = args.dynamics ? attachDynamicRecorder(page) : null; // opt-in; must precede goto — load-time fetches are the evidence
   const client = await watchClientNavigation(page); // must precede goto too: a script redirect can run before it returns
+  const docs = watchDocuments(page);
   const { goto } = await liveSession();
   let resp = await navigateLive(page, url, () => goto(page, url, { waitUntil: 'domcontentloaded', timeout: 45000 }));
   // response validation
@@ -1766,25 +1813,53 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   await recordSuccess(resolvedUrl).catch(() => {});
   await persistState(page, resolvedUrl).catch(() => {});
   await page.waitForTimeout(WAIT_MS[args.wait] || WAIT_MS.medium);
-  // a 2xx verification interstitial served as a normal page ("One moment, please…", "Just a moment…", CloudFront's
-  // "Request blocked" body): the headers say nothing, the page is read (pageWall) — recorded as BotChallenge, never
-  // captured as content.
-  const wall = await pageWall(page);
-  if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
-  if (wall.marker) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge' });
-  // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
-  const outcome = landing({
-    url: resolvedUrl, finalUrl: page.url(), chain, client: client.kind, entry: Boolean(args.url) && captureKey(url) === captureKey(args.url),
-    probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
-  });
-  if (outcome && outcome.redirect) return { _redirect: outcome.redirect };
-  if (outcome) throw Object.assign(new Error(outcome.message), outcome, { status });
+  // the page as it is right before the capture → its outcome: a client redirect to a failing document, a vendor wall,
+  // then landing's table. Judged once, after the scroll and the reveal settle: a meta refresh or a script that fires
+  // during the scroll, and a not-found heading that fades in (#981), are what the capture would see.
+  const entry = Boolean(args.url) && captureKey(url) === captureKey(args.url);
+  const docUrl = await docUrlOf();
+  // where the page is: the address after the settle (page.url(), as on main: a client router's move counts), unless a
+  // new document loaded during the scroll (a late meta refresh); an address the scroll rewrites is the same page
+  const settled = { doc: await docUrl(page), at: page.url() };
+  const judge = async () => {
+    const at = landedOn(settled.doc, await docUrl(page)) ? settled.at : page.url();
+    // another site's page is no page of this crawl to judge: landing gives its redirect-external row (#981), or an
+    // AuthWall when that site's page is a login path (an SSO screen: main's verdict)
+    const outcome = !sameSite(at, resolvedUrl) ? landing({ url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry }) : null;
+    if (outcome && !outcome.redirect) throw Object.assign(new Error(outcome.message), outcome, { status });
+    if (outcome) return outcome;
+    // a document the page loaded after the response validated above (a script, a refresh): its own headers and status,
+    // wherever it is. landedOn only says whether that is a move (RedirectBroken) or the same page (HTTPError)
+    const doc = docs.last && !(docs.last.url() === resp.url() && docs.last.status() === resp.status()) ? docs.last : null;
+    const edgeHere = doc ? challengeMarker(doc) : null;
+    if (edgeHere) throw Object.assign(new Error(`bot-management challenge not cleared: ${edgeHere}`), { errorClass: 'BotChallenge' });
+    if (doc && doc.status() >= 400) {
+      if (landedOn(resolvedUrl, doc.url())) throw Object.assign(new Error(`HTTP ${doc.status()}`), { errorClass: 'HTTPError', status: doc.status() });
+      // the HTTP hops before the script's move (301 /old → /middle), then the failing document
+      const hops = [...(chain.length ? chain : [{ url: resp.url(), status: resp.status() }]), { url: doc.url(), status: doc.status() }];
+      throw Object.assign(new Error(`redirect target ${doc.url()} answers HTTP ${doc.status()}`), { errorClass: 'RedirectBroken', finalUrl: doc.url(), status: doc.status(), chain: hops, ...(client.kind ? { kind: client.kind } : {}) });
+    }
+    // a 2xx verification interstitial served as a normal page ("One moment, please…", "Just a moment…", CloudFront's
+    // "Request blocked" body): the headers say nothing, the page is read (pageWall) — recorded as BotChallenge, never
+    // captured as content.
+    const wall = await pageWall(page);
+    if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
+    if (wall.marker) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge' });
+    // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
+    const verdict = landing({
+      url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry,
+      probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
+    });
+    if (verdict && !verdict.redirect) throw Object.assign(new Error(verdict.message), verdict, { status });
+    return verdict;
+  };
   // 4-step scroll to trigger lazy content
+  // (a navigation that starts meanwhile destroys the context: the scroll stops, and the page is judged below)
   for (let y = 0; y <= 1; y += 0.34) {
-    await page.evaluate((f) => window.scrollTo(0, document.body.scrollHeight * f), y);
+    await page.evaluate((f) => window.scrollTo(0, document.body.scrollHeight * f), y).catch(() => {});
     await page.waitForTimeout(400);
   }
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => window.scrollTo(0, 0)).catch(() => {});
   // settle after return-to-top: entry animations (hero reveals) must reach
   // their final state before the visibility filter reads computed opacity, or
   // the animated h1 is silently dropped. reducedMotion emulation neutralizes
@@ -1793,6 +1868,9 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // JS-delayed reveal has no running animation at check time, so the gate
   // resolves before the reveal even starts. The 800ms floor is load-bearing.
   await page.waitForTimeout(800);
+  if (typeof page.waitForLoadState === 'function') await page.waitForLoadState('domcontentloaded').catch(() => {});
+  const outcome = await judge();
+  if (outcome) return { _redirect: outcome.redirect };
 
   const rec = await page.evaluate(capture);
   // dynamic surface (opt-in): network recorder + DOM-side evidence → one `dynamic` section
