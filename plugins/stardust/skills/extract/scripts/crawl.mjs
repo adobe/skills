@@ -141,7 +141,8 @@
  * STARDUST_HEADED_WINDOW=1 is not read here) with the
  * challenge-solve window, then a fatal `bot-management … not cleared` error naming the wall; on an
  * inner page → the page is recorded as failed with errorClass BotChallenge and the marker. A 2xx interstitial on
- * an inner page (not an edge challenge) is also one shared bot signal, the host's cookies leave the shared jar (a
+ * an inner page that names a vendor or a verification (not an edge challenge, not a small page under a mere error
+ * heading) is also one shared bot signal, the host's cookies leave the shared jar (a
  * Cloudflare clearance cookie stays) and no browser context made before that saves again, and the page gets ONE
  * retry after the main pass (a 180 s cool-down, then one page at a time): a rate limit lifts on its own. A wall of
  * either kind in that retry, a 429, or a 403 or 503 with Retry-After ends it: that page fails with the pace tried,
@@ -1708,8 +1709,8 @@ export const WALL_COOLDOWN_MS = 180000;
 const answerOf = (resp) => { const retryAfter = resp.headers()['retry-after']; return { status: resp.status(), ...(retryAfter ? { retryAfter } : {}) }; };
 /** An answer that asks the crawl to slow down, whoever sent it: a 429, or a 403 or 503 with Retry-After. Pure. */
 const rateLimited = ({ status, retryAfter }) => status === 429 || ((status === 403 || status === 503) && Boolean(retryAfter));
-/** A capture error that says the site denies the crawl: a wall or a rate limit. */
-const denies = (err) => err.errorClass === 'BotChallenge' || rateLimited(err);
+/** A capture error that says the site denies the crawl: a wall (not the generic error-heading rule's guess) or a rate limit. */
+const denies = (err) => (err.errorClass === 'BotChallenge' && !err.generic) || rateLimited(err);
 /**
  * The one retry of the walled pages: `wait(cooldownMs)`, then `capture(item)` for each, in order, one at a time (the
  * shared throttle sets the pace). A page that is denied again (`denies`: a 2xx wall, an edge challenge, a 429, a 403 or
@@ -1927,6 +1928,9 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     // captured as content.
     const wall = await pageWall(page);
     if (wall.skipped) console.error(`[crawl] wall check skipped on ${slug}: ${wall.skipped}`);
+    // the generic error-heading rule names no vendor ("Sorry, this item is unavailable"): a failure row, but no evidence
+    // of a denial, so no bot signal, no jar drop and no retry; no success either
+    if (wall.marker && wall.errorHeading) throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge', generic: true });
     if (wall.marker) {
       // no header layer counted a 2xx wall: one shared bot signal per capture (the pace backs off), and the host's
       // cookies leave the jar for good: no context made before the drop writes them back. Their own cookies are not

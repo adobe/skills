@@ -1003,6 +1003,30 @@ await checkAsync('capturePage (#1050): the page deadline does not run while the 
     await assert.rejects(capturePage(stubPage({ responses: [CF_403] }).context, URL_, 'held', argsFor(out, { pageTimeoutMs: 40 }), held), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: HTTP 403 + Cloudflare edge signature (cf-ray/server) (page cut off after 0.2 s, waits for a navigation slot included (5 × --page-timeout))' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
+await checkAsync('capturePage (#1050): a small page that only the generic error-heading rule matches ("Sorry, this item is unavailable") is a failure row and nothing more: no bot signal, no jar drop, no retry, no success, no save, and no end of a running retry pass; the inline wall rule and a vendor denial do all three', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  const run = async (probe) => {
+    const calls = [];
+    const bindings = { runLiveNavigation: async (_p, _u, navigate) => navigate(), liveResponseSignalRecorded: () => false, recordLiveBotSignal: async () => { calls.push('signal'); },
+      recordLiveNavigationSuccess: async () => { calls.push('success'); }, persistLiveStorageState: async () => { calls.push('persist'); }, dropLiveStorageState: async () => { calls.push('drop'); } };
+    const err = await capturePage(stubPage({ probes: [probe] }).context, URL_, 'p', argsFor(out), bindings).then(() => null, (e) => e);
+    return { calls, err };
+  };
+  const SORRY = { title: 'Shop', text: 'Sorry, this item is unavailable', bytes: 31, headings: ['Sorry, this item is unavailable'], frames: [] };
+  try {
+    const sorry = await run(SORRY);
+    assert.deepEqual([sorry.err.errorClass, Boolean(sorry.err.walled), sorry.calls], ['BotChallenge', false, []]);
+    assert.match(sorry.err.message, /31 B of text under one error heading "Sorry, this item is unavailable"/);
+    const titled = await run({ title: 'Site Unavailable', text: 'Reference number: 18.2f3a4b5c.1700000000', bytes: 40, headings: [], frames: [] });
+    assert.deepEqual([titled.err.errorClass, Boolean(titled.err.walled), titled.calls], ['BotChallenge', false, []], 'the error-title form of the generic rule too');
+    for (const probe of [WALL_PROBE, { title: '', text: 'Request unsuccessful. Incapsula incident ID: 123-456', bytes: 52, headings: [], frames: [] }]) {
+      const wall = await run(probe);
+      assert.deepEqual([wall.err.errorClass, wall.err.walled, wall.calls], ['BotChallenge', true, ['signal', 'drop']]);
+    }
+    const pass = await retryWalled(['a', 'b'], async (item) => { if (item === 'a') throw sorry.err; }, { wait: async () => {} });
+    assert.deepEqual([pass.failed.map((f) => f.item), pass.denied, pass.recovered], [['a'], null, ['b']], 'no evidence of a denial: that page\'s own failure');
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
 await checkAsync('retryWalled + capturePage (#1050): a retried page that answers a plain 429, or a 403 or 503 with Retry-After, is denied and stops the pass, the rest never requested, also behind a redirect; its row keeps the status and the Retry-After, never a dead page (NoLivePages); a 403, a 404 or a 503 without Retry-After is that page\'s own failure', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   const bindings = { runLiveNavigation: async (_p, _u, navigate) => navigate(), liveResponseSignalRecorded: () => false, recordLiveBotSignal: async () => {},
