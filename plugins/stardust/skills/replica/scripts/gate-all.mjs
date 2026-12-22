@@ -1463,6 +1463,7 @@ async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, bu
       const styles = {};
       if (old?.url === url && old.width === opts.width && isEdge(url)) {
         styles.cssPaths = observedCss(old);
+        if (opts.compareOnly) styles.capture = old;
       }
       expected.set(p.slug, styles);
       const why = needsRecapture(old, url, inputsFor(p), buildFor(p), opts);
@@ -1959,12 +1960,17 @@ async function main() {
     if (!error) continue;
     const blocked = { instrument: 'none', error };
     if (error.startsWith('STALE EDS:')) {
+      const { cssPaths, capture } = expected.get(p.slug) || {};
+      // An offline refusal must survive a revert even before rollout reads this table.
+      if (capture) {
+        const pixel = readJsonSafe(join(dir(p), 'pixel.json'));
+        blocked.rejectedId = capture.rejectedId || recordedMeasurementId(dir(p), pixel);
+      }
       rec(p, 'eds', blocked);
-      if (!opts.compareOnly) {
+      if (!opts.compareOnly || blocked.rejectedId) {
         mkdirSync(dir(p), { recursive: true });
         const file = join(dir(p), 'eds.json');
         const url = edsUrl(p);
-        const cssPaths = expected.get(p.slug)?.cssPaths;
         switchHost(dir(p), url);
         writeFileSync(file, JSON.stringify({ ...blocked, url, width: opts.width, cssPaths }));
       }
@@ -2088,8 +2094,9 @@ async function main() {
   if (pruned) log(`pruned ${pruned} PNG(s) of measured failing pages — their records stay (--prune-captures); re-gate a fixed page with --only, or crop its band after a re-capture`);
   const rows = pages.map((p) => {
     const row = rowOf(p);
+    const result = results[p.slug];
+    if (row.staleEds && result.eds?.rejectedId) row.measurementId = result.eds.rejectedId;
     if (needsGateProof(row) && !isErrorRow(row)) {
-      const result = results[p.slug];
       row.measurementId = result.measurementId || result.pixel.measurementId;
     }
     return row;

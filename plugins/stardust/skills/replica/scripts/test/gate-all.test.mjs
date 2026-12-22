@@ -1700,6 +1700,73 @@ check('a partial publication needs a usable timestamp and cannot mask a prior pu
   } finally { project.done(); }
 });
 
+check('an offline refusal survives a revert before rollout reads either table', () => {
+  const project = deliveryProject();
+  const { root, live, gate, ingest, verify, close, shots, unit, out, rows } = project;
+  try {
+    const css = join(root, 'blocks/cards/cards.css');
+    const original = readFileSync(css);
+    for (const selection of [[], ['--only', 'a']]) {
+      assert.equal(gate(live, ['--recapture-eds']).status, 0);
+      ingest();
+      const file = join(dirname(out), 'a-1440/rounds.json');
+      const rounds = readFileSync(file, 'utf8');
+      writeFileSync(css, '.cards { gap: 81px; }');
+      assert.equal(gate(live, ['--compare-only', ...selection]).status, 2);
+      writeFileSync(css, original);
+      assert.equal(gate(live, ['--compare-only']).status, 2, 'no coverage update between runs');
+      assert.deepEqual([rows().a.pct, shots()], [null, []]);
+      assert.equal(gate(live, ['--skip-existing']).status, 2);
+      assert.deepEqual(shots(), []);
+      assert.equal(readFileSync(file, 'utf8'), rounds);
+      assert.equal(unit().status, 2);
+      assert.equal(verify().status, 1);
+      assert.equal(close().status, 1);
+    }
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    ingest();
+    assert.equal(verify().status, 0);
+    assert.equal(close().status, 0);
+  } finally { project.done(); }
+});
+
+check('an offline refusal only holds the requested capture on its own host and width', () => {
+  const { live, preview, out, gate, shots, done } = deliveryProject();
+  try {
+    const offline = ['--compare-only'];
+    assert.equal(gate(live).status, 0);
+    assert.equal(gate(preview, offline).status, 2);
+    assert.equal(gate(live, [...offline, '--width', '360', '--out', out]).status, 2);
+    assert.equal(gate(live, offline).status, 0);
+    assert.equal(gate(live, ['--skip-existing']).status, 0);
+    assert.deepEqual(shots(), []);
+  } finally { done(); }
+});
+
+check('the gate retains the rejected proof until a new capture replaces it', () => {
+  const { root, live, gate, rows, verify, ingest, shots, done } = deliveryProject();
+  try {
+    assert.equal(gate(live).status, 0);
+    const proof = rows().a.measurementId;
+    assert.ok(proof);
+    ingest();
+    const file = join(root, 'blocks/cards/cards.css');
+    const css = readFileSync(file);
+    writeFileSync(file, '.cards { gap: 10px; }');
+    assert.equal(gate(live, ['--compare-only']).status, 2);
+    assert.equal(rows().a.measurementId, proof);
+    writeFileSync(file, css);
+    assert.equal(verify().status, 1, 'the local refusal invalidates the pass');
+    assert.equal(gate(live, ['--compare-only']).status, 2);
+    assert.equal(rows().a.measurementId, proof);
+    assert.deepEqual(shots(), []);
+    assert.equal(gate(live, ['--recapture-eds']).status, 0);
+    assert.notEqual(rows().a.measurementId, proof);
+    ingest();
+    assert.equal(verify().status, 0);
+  } finally { done(); }
+});
+
 check('a preview pass cannot verify a live failure in a full roster', () => {
   const { root, out, gateAll, write, rollout, done } = sandbox(['a']);
   try {
