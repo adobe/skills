@@ -1,3 +1,10 @@
+## [1.16.3](https://github.com/adobe/skills/compare/replica-v1.16.2...replica-v1.16.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **stardust:** Use lowercase EDS paths in rollout coverage ([#1021](https://github.com/adobe/skills/issues/1021)) ([b4c73dd](https://github.com/adobe/skills/commit/b4c73dde9912a2289c98b786466b6162f7ae56df)), closes [#1018](https://github.com/adobe/skills/issues/1018)
+
 ## [1.16.2](https://github.com/adobe/skills/compare/replica-v1.16.1...replica-v1.16.2) (2026-12-22)
 
 
