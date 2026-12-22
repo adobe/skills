@@ -252,5 +252,13 @@ export const chromium = { launch: async (o) => {
   assert.equal(r.stderr, '');
 });
 
+await check('releaseOnExit: a helper that outlives the browser and holds its output pipe does not keep the script waiting', async () => {
+  const { spawn } = await import('node:child_process'); const { releaseOnExit } = await import('../browser.mjs');
+  const child = spawn('/bin/sh', ['-c', 'sleep 8 & exit 0', '--remote-debugging-pipe'], { stdio: 'pipe' });
+  releaseOnExit([child, undefined, {}], 50);
+  const t0 = Date.now(); await new Promise((r) => { child.once('close', r); });
+  assert.ok(Date.now() - t0 < 4000, `closed after ${Date.now() - t0} ms`);
+});
+
 console.log(failed ? `\n${failed} of ${checks} checks failing` : `\nbrowser: all ${checks} checks passed`);
 process.exit(failed ? 1 : 0);

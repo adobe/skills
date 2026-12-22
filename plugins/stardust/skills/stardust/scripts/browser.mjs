@@ -82,13 +82,32 @@ export function playwrightDisabledFeatures(chromium) {
   return probes.get(chromium);
 }
 
+const released = new WeakSet();
+/**
+ * An installed Chrome starts helpers (its updater, its crash reporter) that inherit its output pipes and outlive it.
+ * browser.close() waits for those pipes, so a finished script hung until the helper ended (recorded: over 6 minutes
+ * after a 27 s capture). Once the browser process itself has exited, its pipes are closed after `graceMs`.
+ */
+export function releaseOnExit(handles = process._getActiveHandles?.() ?? [], graceMs = 1000) {
+  for (const child of handles) {
+    if (!child || released.has(child) || !Array.isArray(child.spawnargs) || !child.spawnargs.some((a) => /^--remote-debugging-(pipe|port)/.test(a))) continue;
+    released.add(child);
+    child.once('exit', () => { setTimeout(() => { for (const s of child.stdio || []) s?.destroy?.(); }, graceMs).unref(); });
+  }
+}
+
 /**
  * Open a browser. `mode`: 'chrome' (default, real Chrome headless), 'headed' (the stealth escalation tier) or
  * 'plain' (`chromium.launch(launchOptions)`, tagged `tier`, default 'chromium'). `launchOptions` and `tier` belong
  * to 'plain' only. `playwright` is a stub module for tests. On macOS every start of the installed Chrome, 'plain'
  * with a chrome channel included, carries withInstalledChromeFlags (live-session.mjs) with this Playwright's own list.
  */
-export async function openBrowser({ mode = 'chrome', launchOptions, tier, playwright } = {}) {
+export async function openBrowser(options = {}) {
+  const browser = await launchBrowser(options);
+  releaseOnExit();
+  return browser;
+}
+async function launchBrowser({ mode = 'chrome', launchOptions, tier, playwright } = {}) {
   if (!['chrome', 'headed', 'plain'].includes(mode)) throw new Error(`openBrowser: unknown mode '${mode}' (chrome, headed or plain)`);
   if (mode !== 'plain' && (launchOptions !== undefined || tier !== undefined)) throw new Error(`openBrowser: launchOptions and tier are for mode 'plain' only, not '${mode}'`);
   const { chromium } = playwright ?? await loadPlaywright();

@@ -5,12 +5,12 @@
 // Run: node <this file>.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { formatSummary, freezeHintSeconds, haystack, hintSeconds, missingText, pageRow, parseArgs, pickDetails, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { formatSummary, freezeHintSeconds, haystack, hintSeconds, missingText, notLive, pageRow, parseArgs, pickDetails, seedReference, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -62,6 +62,15 @@ check('hintSeconds stays between 15 minutes and 4 hours; the summary lists failu
   const rows = [{ slug: 'good', pass: true, pct: 0, reasons: [], widths: { 360: widthResult(ok, read) } }, { slug: 'poor', pass: false, pct: 3, reasons: ['360: x'], widths: {} }];
   const md = formatSummary({ _provenance: { widths: [360], stage: 'published', threshold: 1, writtenAt: 'now' }, totals: { pages: 2, pass: 1 }, rows });
   assert.ok(md.indexOf('poor') < md.indexOf('good'));
+});
+check('a frozen reference is reused by the prototype stage; the crawl screenshot never decides', () => {
+  const g = mkdtempSync(join(tmpdir(), 'check-once-seed-')); const from = join(g, 'all-768', 'p'); mkdirSync(from, { recursive: true });
+  assert.equal(seedReference('p', 768, g), false, 'nothing frozen');
+  for (const f of ['baseline.json', 'baseline.png', 'live-snapshot.json']) writeFileSync(join(from, f), f);
+  assert.equal(seedReference('p', 768, g), true); assert.deepEqual(readdirSync(join(g, 'p-768')).sort(), ['baseline.json', 'baseline.png', 'live-snapshot.json']);
+  assert.equal(seedReference('p', 768, g), false, 'an existing archetype reference is kept'); rmSync(g, { recursive: true, force: true });
+  assert.match(notLive({ instrument: 'crawl-fullpage', note: 'freeze exit 124' }, 768), /not captured.*freeze exit 124/);
+  assert.equal(notLive({ instrument: 'stitch-live' }, 768), null); assert.equal(notLive({ instrument: 'crawl-fullpage' }, 1440, true), null, 'a blocked site keeps its one screenshot');
 });
 check('--help answers in an empty directory and writes nothing', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'check-once-help-'));

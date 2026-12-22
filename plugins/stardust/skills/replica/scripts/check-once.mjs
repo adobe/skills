@@ -14,7 +14,7 @@
  * them and concurrent --only runs do not overwrite each other; summary.json is rebuilt from them.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -243,6 +243,20 @@ function liveSide(o, slug, w) {
   return null;
 }
 
+/** The prototype gate reads the page's archetype dir only: a reference `freeze` put in the all-pages table is copied there, so the live page is not visited twice. */
+export function seedReference(slug, w, gates = GATES) {
+  const to = join(gates, `${slug}-${w}`); const from = join(gates, `all-${w}`, slug);
+  if (existsSync(join(to, 'baseline.json')) || !['baseline.json', 'baseline.png'].every((f) => existsSync(join(from, f)))) return false;
+  mkdirSync(to, { recursive: true });
+  for (const f of ['live-snapshot.json', 'baseline.png', 'baseline.json']) if (existsSync(join(from, f))) copyFileSync(join(from, f), join(to, f));
+  return true;
+}
+/** gate-all falls back to the crawl's screenshot (one width, another instrument) when the live capture fails: never a verdict here. */
+export function notLive(origin, width, blocked = false) {
+  if (!origin || !/^crawl/.test(origin.instrument || '') || (blocked && width === 1440)) return null;
+  return `the live page was not captured at this width (${origin.note || 'no reason recorded'}): run check-once.mjs freeze again, then check`;
+}
+
 async function check(o) {
   const out = outDir(o); mkdirSync(join(out, 'pages'), { recursive: true });
   const { selectPages } = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
@@ -255,6 +269,7 @@ async function check(o) {
     const d = join(tableDir(o, w), slug);
     if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(d, f), { force: true });
   }
+  if (o.stage === 'prototype') for (const slug of chosen.keys()) for (const w of o.widths) seedReference(slug, w);
   // 1. pixels and height: one gate-all per width, the browser budget shared between the widths running together
   const together = Math.min(o.browsers, o.widths.length); const each = Math.max(1, Math.floor(o.browsers / together));
   const tables = {}; const failures = [];
@@ -284,7 +299,9 @@ async function check(o) {
       const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, widths: prev.build === build ? { ...prev.widths } : {} };
       for (const w of o.widths) {
         const rec = readJson(join(tableDir(o, w), slug, 'pixel.json')) || {}; const at = (rec.capturesDropped || {}).at || null; // set only by a recorded pass, kept while it is reused
-        const old = prev.widths[w]; const row = rows[w];
+        const old = prev.widths[w]; let row = rows[w]; const td = join(tableDir(o, w), slug);
+        const wrong = notLive(readJson(join(td, 'origin.json')), w, o.pass.includes('--blocked'));
+        if (wrong) { row = { slug, error: wrong }; for (const f of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json']) rmSync(join(td, f), { force: true }); }
         let read;
         if (old && old.pass && at && old.measuredAt === at && prev.build === build) { read = { overflow: old.overflow, missing: [] }; kept += 1; }
         else if (row && !(row.error && row.pct == null)) {
