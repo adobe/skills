@@ -136,7 +136,7 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
     if (pageUrls && !pageUrls.get(dst)) {
       counts['later-wave'] += 1;
       // a knowledge redirect keeps its source from the crawl while its page waits, not when coverage has no such page
-      if (kind !== 'crawl' && pageUrls.has(dst)) held.add(k);
+      if (kind !== 'crawl' && pageUrls.has(dst)) held.add(src);
       return;
     }
     if (src === dst) return;
@@ -159,7 +159,7 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
   }
   for (const r of crawl) {
     const src = pathOf(r.url);
-    if ([have, seen, held].some((set) => set.has(pathKey(src)))) counts.present += 1;
+    if (have.has(pathKey(src)) || seen.has(pathKey(src)) || held.has(src)) counts.present += 1;
     else if (r.external) counts.external += 1;
     // a query (the row would redirect the page at its path), a temporary hop or a client redirect: a person decides
     else if (decisionWhy(r)) { decisions.push({ ...r, why: decisionWhy(r) }); counts.decision += 1; }

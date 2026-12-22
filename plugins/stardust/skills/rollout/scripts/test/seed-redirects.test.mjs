@@ -309,6 +309,12 @@ check("CLI, two waves: a knowledge redirect to a page coverage does not have, or
   const crawlOnly = [moved301("/old", "/about.html"), moved301("/old.html", "/b.html")];
   assert.deepEqual(seedCli({ pages: [["/about.html", "about.html", "pending"], live], crawl: crawlOnly }).rows, [["/old.html", "/b"]], "a waiting crawl redirect holds nothing back");
 });
+check("CLI, two waves: a waiting knowledge redirect holds back its exact source only: /old.html does not hold /old", () => {
+  const pages = (leaf) => [["/about.html", "about.html", leaf], ["/b.html", "b.html"]];
+  waves({ pages: pages("pending"), wave2: pages("verified"), ...leafAndFolder, redirects: [legacy("/old.html", "/about.html")], crawl: [moved301("/old", "/b.html")] }, [["/old", "/b"]], [["/old", "/b"]]);
+  assert.deepEqual(seedCli({ pages: pages("pending"), ...leafAndFolder, redirects: [legacy("/old", "/about.html")], crawl: [moved301("/old.html", "/b.html")] }).rows, [["/old.html", "/b"]], "nor /old /old.html");
+  assert.deepEqual(seedCli({ pages: pages("pending"), ...leafAndFolder, redirects: [{ kind: "migration", src: "/about.html", target: "/about" }], crawl: [moved301("/about.html", "/b.html")] }).rows, [], "a migration redirect holds its source too");
+});
 check("CLI: a crawl target that starts with `//` never falls back to the home page", () => {
   const pages = [[null, "index.html"], [null, "news.html"], [null, "news/index.html", "pending"]];
   assert.deepEqual(seedCli({ pages, crawl: [moved301("/old", "//news.html")] }).rows, [["/old", "/news"]]);
