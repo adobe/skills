@@ -205,7 +205,8 @@ never a verdict: fix the capture and re-run.
 **Interaction parity, per page type:** motion is OBSERVED with
 `motion-observe.mjs`, never inferred from classes or CSS; only what fired is
 implemented; the build is observed the same way and compared with
-`motion-compare.mjs`. Record `motion: {observed, implemented, dead[]}` in
+`motion-compare.mjs` (it matches by class name: confirm a `MISSING` on both
+pages). Record `motion: {observed, implemented, dead[]}` in
 `progress.json`.
 
 ### Phase 5 — SIBLINGS AND SITE
