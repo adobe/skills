@@ -1,8 +1,8 @@
 # Check once: how a page is judged
 
 One command judges a page, at 360, 768, 1024 and 1440 px, on the host visitors use. Detailed instruments run only
-where it flags something. This page decides **when** something is measured; `source-fidelity-gate.md` explains the
-instruments and how to read them, and where the two differ on when, this page wins.
+where it flags something. This page is enough to use it. `source-fidelity-gate.md` explains the instruments behind it;
+where the two differ on when something is measured, this page wins.
 
 ```bash
 C=stardust/scripts/replica/check-once.mjs; BG=stardust/scripts/replica/run-bg.mjs
@@ -14,6 +14,8 @@ node $BG start --name <slug>-proto -- node $C --stage prototype --proto-base "$P
 node $BG start --name <unit> -- node $C --only <slug,…> --eds-host https://<branch>--<repo>--<org>.aem.live
 node $BG wait
 ```
+
+A stopped `freeze` keeps what it finished: start it again and it does the rest.
 
 **A page passes** when at every width at most 1 % of the pixels differ after alignment, the height is within 5 %,
 nothing scrolls sideways and no text of the live page is missing. A page that passed is not measured again until its
@@ -33,8 +35,15 @@ often as you like; it costs only the pages that changed.
    --reason "<cause>"` for a residual of at most 10 %, or re-prototype. Text that changes on the live site by itself
    (a date, a counter): `accept <slug> --text "<string>" --reason "<why>"`. Overflow is never accepted.
 
+**An image that differs everywhere, a little:** compare the file each side loads at that width before touching CSS. The
+source often serves a smaller rendition to small screens, and the platform serves its own sizes.
+
 **What is not run:** a confirmation round after a pass, a preview-host pass before the live one, a second roster table,
 the wide report. The content-cap row (`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.
 
+**Open states are not in the picture.** The check sees the page at rest. Open every menu, drawer, dialog and tab on both
+sides, at 1440 and 360, take a screenshot of each and compare them before you call the page done.
+
 **Dynamic features are used, not counted.** Every feature marked `done` or `interim` has a check that clicks, types or
-plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest.
+plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest. A form
+that has no endpoint yet cannot pass `form-flow`: check its validation message with `click-changes`, mark it `interim`.
