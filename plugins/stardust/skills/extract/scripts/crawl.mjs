@@ -144,8 +144,8 @@
  * an inner page (not an edge challenge) is also one shared bot signal, the host's cookies leave the shared jar (a
  * Cloudflare clearance cookie stays) and no browser context made before that saves again, and the page gets ONE
  * retry after the main pass (a 180 s cool-down, then one page at a time): a rate limit lifts on its own. A wall of
- * either kind in that retry ends it: that page fails with the pace tried, the pages after it are not requested
- * again; `crawl.walls` in _crawl-log.json has the counts. Live
+ * either kind in that retry, a 429, or a 403 or 503 with Retry-After ends it: that page fails with the pace tried,
+ * the pages after it are not requested again; `crawl.walls` in _crawl-log.json has the counts. Live
  * navigations to one host are paced across processes — STARDUST_LIVE_PACE_MS apart (default 1000; 0 disables),
  * at most STARDUST_LIVE_MAX_PARALLEL in flight (default 2), backing off on bot signals — by the shared throttle
  * (runLiveNavigation) in stardust/scripts/browser.mjs.
@@ -1704,10 +1704,17 @@ export function queueRedirectTarget(row, urls, captured = null, { fromRedirect =
 // A 2xx wall on an inner page, after the entry loaded on the same browser, is a rate limit: the block lifts on its
 // own (about 3 minutes, recorded on an Imperva site), so the walled pages get one retry after this cool-down.
 export const WALL_COOLDOWN_MS = 180000;
+/** The `status` and Retry-After header (`retryAfter`, only when sent) of a failing answer, for its error and its row. */
+const answerOf = (resp) => { const retryAfter = resp.headers()['retry-after']; return { status: resp.status(), ...(retryAfter ? { retryAfter } : {}) }; };
+/** An answer that asks the crawl to slow down, whoever sent it: a 429, or a 403 or 503 with Retry-After. Pure. */
+const rateLimited = ({ status, retryAfter }) => status === 429 || ((status === 403 || status === 503) && Boolean(retryAfter));
+/** A capture error that says the site denies the crawl: a wall or a rate limit. */
+const denies = (err) => err.errorClass === 'BotChallenge' || rateLimited(err);
 /**
  * The one retry of the walled pages: `wait(cooldownMs)`, then `capture(item)` for each, in order, one at a time (the
- * shared throttle sets the pace). A page that meets a wall again (a 2xx wall or an edge challenge: BotChallenge) stops
- * the pass: it is `denied`, the rest are `skipped`, never requested. Any other error is that page's failure.
+ * shared throttle sets the pace). A page that is denied again (`denies`: a 2xx wall, an edge challenge, a 429, a 403 or
+ * 503 with Retry-After) stops the pass: it is `denied`, the rest are `skipped`, never requested. Any other error, a
+ * timeout included, is that page's failure.
  * → { recovered, failed: [{ item, err }], denied: { item, err } | null, skipped, paceMs }, paceMs = the measured time
  * per page tried.
  */
@@ -1723,7 +1730,7 @@ export async function retryWalled(items, capture, { wait, cooldownMs = WALL_COOL
       await capture(item);
       out.recovered.push(item);
     } catch (err) {
-      if (err.errorClass === 'BotChallenge') out.denied = { item, err };
+      if (denies(err)) out.denied = { item, err };
       else out.failed.push({ item, err });
     }
   }
@@ -1733,7 +1740,7 @@ export async function retryWalled(items, capture, { wait, cooldownMs = WALL_COOL
 }
 /** The crawl.failures[] row of a url whose capture threw `err`: the final `status` when the crawl read one. */
 export function failureRow(url, slug, err, at = new Date().toISOString()) {
-  return { url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), ...(err.status ? { status: err.status } : {}), ...(err.finalUrl ? { finalUrl: err.finalUrl } : {}), ...(err.chain ? { chain: err.chain } : {}), at };
+  return { url, slug, errorClass: err.errorClass || 'Error', message: String(err.message || err), ...(err.status ? { status: err.status } : {}), ...(err.retryAfter ? { retryAfter: err.retryAfter } : {}), ...(err.finalUrl ? { finalUrl: err.finalUrl } : {}), ...(err.chain ? { chain: err.chain } : {}), at };
 }
 // NoLivePages: an explicit list (--pages, --pages-file) of which no url is a live page, each for a reason a retry does
 // not change, ends the run with exit 3 and crawl.outcome 'NoLivePages', not as a partial run. The entry the crawl adds
@@ -1765,7 +1772,7 @@ export function noLivePages(listed, crawl, captured = null) {
       pages.push({ requested, chain: r.chain || [], finalUrl: r.target, finalStatus: last, class: 'redirect-external' });
       continue;
     }
-    const cls = f && !transient(f.status) && (DEAD_CLASS[f.errorClass] || (f.errorClass === 'HTTPError' && f.status ? `http-${f.status}` : null));
+    const cls = f && !transient(f.status) && !rateLimited(f) && (DEAD_CLASS[f.errorClass] || (f.errorClass === 'HTTPError' && f.status ? `http-${f.status}` : null));
     if (!cls) return null;
     pages.push({ requested, chain: f.chain || [], finalUrl: f.finalUrl || requested, finalStatus: f.status ?? null, class: cls });
   }
@@ -1874,9 +1881,9 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   }
   const chain = await httpChain(resp);
   if (status >= 400 && chain.length && !landedOn(resolvedUrl, resp.url())) {
-    throw Object.assign(new Error(`redirect target ${resp.url()} answers HTTP ${status}`), { errorClass: 'RedirectBroken', status, finalUrl: resp.url(), chain });
+    throw Object.assign(new Error(`redirect target ${resp.url()} answers HTTP ${status}`), { errorClass: 'RedirectBroken', ...answerOf(resp), finalUrl: resp.url(), chain });
   }
-  if (status >= 400) throw Object.assign(new Error(`HTTP ${status}`), { errorClass: 'HTTPError', status });
+  if (status >= 400) throw Object.assign(new Error(`HTTP ${status}`), { errorClass: 'HTTPError', ...answerOf(resp) });
   const ct = resp.headers()['content-type'] || '';
   if (!/text\/html|application\/xhtml/.test(ct)) throw Object.assign(new Error(`content-type ${ct}`), { errorClass: 'ContentTypeError' });
 
@@ -1910,10 +1917,10 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
     const edgeHere = doc ? challengeMarker(doc) : null;
     if (edgeHere) throw Object.assign(new Error(`bot-management challenge not cleared: ${edgeHere}`), { errorClass: 'BotChallenge' });
     if (doc && doc.status() >= 400) {
-      if (landedOn(resolvedUrl, doc.url())) throw Object.assign(new Error(`HTTP ${doc.status()}`), { errorClass: 'HTTPError', status: doc.status() });
+      if (landedOn(resolvedUrl, doc.url())) throw Object.assign(new Error(`HTTP ${doc.status()}`), { errorClass: 'HTTPError', ...answerOf(doc) });
       // the HTTP hops before the script's move (301 /old → /middle), then the failing document
       const hops = [...(chain.length ? chain : [{ url: resp.url(), status: resp.status() }]), { url: doc.url(), status: doc.status() }];
-      throw Object.assign(new Error(`redirect target ${doc.url()} answers HTTP ${doc.status()}`), { errorClass: 'RedirectBroken', finalUrl: doc.url(), status: doc.status(), chain: hops, ...(client.kind ? { kind: client.kind } : {}) });
+      throw Object.assign(new Error(`redirect target ${doc.url()} answers HTTP ${doc.status()}`), { errorClass: 'RedirectBroken', finalUrl: doc.url(), ...answerOf(doc), chain: hops, ...(client.kind ? { kind: client.kind } : {}) });
     }
     // a 2xx verification interstitial served as a normal page ("One moment, please…", "Just a moment…", CloudFront's
     // "Request blocked" body): the headers say nothing, the page is read (pageWall) — recorded as BotChallenge, never
@@ -2246,7 +2253,7 @@ async function main() {
           console.error(`[crawl] WALL ${slugs[idx]}  ${err.message} (one retry after the main pass)`);
           continue;
         }
-        if (walls && err.errorClass === 'BotChallenge') { walls.pages += 1; walls.denied += 1; }
+        if (walls && denies(err)) { walls.pages += 1; walls.denied += 1; }
         fail(idx, err);
       }
     }

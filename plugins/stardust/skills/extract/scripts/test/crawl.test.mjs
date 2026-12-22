@@ -1003,6 +1003,35 @@ await checkAsync('capturePage (#1050): the page deadline does not run while the 
     await assert.rejects(capturePage(stubPage({ responses: [CF_403] }).context, URL_, 'held', argsFor(out, { pageTimeoutMs: 40 }), held), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: HTTP 403 + Cloudflare edge signature (cf-ray/server) (page cut off after 0.2 s, waits for a navigation slot included (5 × --page-timeout))' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
+await checkAsync('retryWalled + capturePage (#1050): a retried page that answers a plain 429, or a 403 or 503 with Retry-After, is denied and stops the pass, the rest never requested, also behind a redirect; its row keeps the status and the Retry-After, never a dead page (NoLivePages); a 403, a 404 or a 503 without Retry-After is that page\'s own failure', async () => {
+  const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
+  const bindings = { runLiveNavigation: async (_p, _u, navigate) => navigate(), liveResponseSignalRecorded: () => false, recordLiveBotSignal: async () => {},
+    recordLiveNavigationSuccess: async () => {}, persistLiveStorageState: async () => {}, dropLiveStorageState: async () => {} };
+  const retry = async (first) => {
+    const asked = [];
+    const r = await retryWalled([`${O}/a`, `${O}/b`, `${O}/c`], (url) => {
+      asked.push(url);
+      const stub = url === `${O}/a` ? stubPage({ responses: [first], finalUrl: first.url || url }) : stubPage({ responses: [{ status: 200, headers: HTML, url }], finalUrl: url });
+      return capturePage(stub.context, url, 'p', argsFor(out), bindings);
+    }, { wait: async () => {} });
+    return { ...r, asked };
+  };
+  const held = { ...HTML, 'retry-after': '120' };
+  try {
+    for (const first of [{ status: 429, headers: HTML }, { status: 403, headers: held }, { status: 503, headers: held }, { status: 429, headers: HTML, url: `${O}/moved`, from: [{ url: `${O}/a`, status: 302 }] }]) {
+      const r = await retry(first);
+      assert.deepEqual([r.asked, r.denied?.item, r.skipped, r.recovered, r.failed], [[`${O}/a`], `${O}/a`, [`${O}/b`, `${O}/c`], [], []], `HTTP ${first.status} stops the pass`);
+      const row = crawl.failureRow(`${O}/a`, 'a', r.denied.err);
+      assert.deepEqual([row.errorClass, row.status, row.retryAfter], [first.from ? 'RedirectBroken' : 'HTTPError', first.status, first.headers['retry-after']]);
+      assert.match(row.message, new RegExp(`HTTP ${first.status}$`));
+      assert.equal(crawl.noLivePages([`${O}/a`], { failures: [row], redirects: [] }), null, 'a rate limit says nothing about the page');
+    }
+    for (const status of [403, 404, 503]) {
+      const r = await retry({ status, headers: HTML });
+      assert.deepEqual([r.asked.length, r.denied, r.failed.map((f) => [f.item, f.err.errorClass]), r.recovered], [3, null, [[`${O}/a`, 'HTTPError']], [`${O}/b`, `${O}/c`]], `HTTP ${status} alone does not stop the pass`);
+    }
+  } finally { rmSync(out, { recursive: true, force: true }); }
+});
 await checkAsync('retryWalled (#1050): the walled pages are retried once, in order, only after the cool-down; a page that meets a wall again (2xx wall or edge challenge) stops the pass — it is denied, the rest are skipped, never requested; another error is that page\'s failure; paceMs is the measured time per page tried, also when every page recovers; an empty list waits for nothing', async () => {
   const events = [];
   const wallErr = Object.assign(new Error('wall'), { errorClass: 'BotChallenge', walled: true });
