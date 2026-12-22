@@ -203,6 +203,22 @@ async function freeze(o) {
   return bad ? 2 : 0;
 }
 
+/** In the page: the visible text of open shadow roots, nested ones included. The live snapshot reads them, innerText does not. */
+export function shadowText() {
+  const shown = (e) => !/^(STYLE|SCRIPT|TEMPLATE)$/.test(e.tagName) && (e.checkVisibility ? e.checkVisibility() : true);
+  const out = [];
+  const visit = (root) => root.querySelectorAll('*').forEach((host) => {
+    if (!host.shadowRoot) return;
+    if (shown(host)) {
+      for (const n of host.shadowRoot.childNodes) if (n.nodeType === 3) out.push(n.data); else if (n.nodeType === 1 && shown(n)) out.push(n.innerText ?? n.textContent);
+      host.shadowRoot.querySelectorAll('[alt],[aria-label],[title]').forEach((e) => { if (shown(e)) out.push(...['alt', 'aria-label', 'title'].map((a) => e.getAttribute(a))); });
+    }
+    visit(host.shadowRoot);
+  });
+  visit(document);
+  return out.filter((t) => t && t.trim()).join('\n');
+}
+
 /** Load the build page once at one width: horizontal overflow and everything it shows. */
 async function readPage({ newContext, newPage, goto }, browser, url, width) {
   const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce' });
@@ -219,7 +235,8 @@ async function readPage({ newContext, newPage, goto }, browser, url, width) {
       let prev = sig(); let still = 0;
       for (let i = 0; i < 30 && still < 4; i += 1) { await wait(200); const s = sig(); still = s === prev ? still + 1 : 0; prev = s; }
     });
-    return await page.evaluate(() => {
+    const shadow = await page.evaluate(shadowText);
+    const seen = await page.evaluate(() => {
       const extra = [...document.querySelectorAll('[alt],[aria-label],[title],input[type=submit],input[type=button]')].filter((e) => e.checkVisibility ? e.checkVisibility() : true).map((e) => [e.getAttribute('alt'), e.getAttribute('aria-label'), e.getAttribute('title'), e.type === 'submit' || e.type === 'button' ? e.value : ''].filter(Boolean).join('\n'));
       const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
       // what sticks out: boxes past the right edge that no ancestor clips, the outermost ones
@@ -228,6 +245,7 @@ async function readPage({ newContext, newPage, goto }, browser, url, width) {
       const wide = out.filter((e) => !out.includes(e.parentElement)).slice(0, 3).map((e) => `${e.tagName.toLowerCase()}${e.classList.length ? `.${[...e.classList].slice(0, 2).join('.')}` : ''}${e.closest('.block') && !e.matches('.block') ? ` in .${e.closest('.block').classList[0]}` : ''}`);
       return { overflow, wide, text: `${document.body.innerText}\n${extra.join('\n')}` };
     });
+    return { ...seen, text: `${seen.text}\n${shadow}` };
   } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await ctx.close().catch(() => {}); }
 }
 

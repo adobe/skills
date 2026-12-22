@@ -16,7 +16,7 @@
  */
 import { fetchUrl, pMap, finding, pageUrl, decodeAttr } from '../lib.mjs';
 
-const ASSET_RE = /\.(css|js|png|jpe?g|gif|webp|avif|svg|ico|woff2?|xml|txt|json|pdf|mp4|webm|mov|zip)$/i;
+const ASSET_RE = /\.(css|js|png|jpe?g|gif|webp|avif|svg|ico|woff2?|xml|txt|json|pdf|mp4|webm|mov|zip|ics)$/i;
 
 export async function run(ctx) {
   const { base, inventory } = ctx;
