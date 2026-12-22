@@ -20,7 +20,7 @@
 // a login wall, a soft 404 by heading or by the origin's not-found fingerprint (never a bot wall), the 5xx retry, the
 // queue rule for a redirect target, and a redirect source an earlier run recorded counts as captured. Run: node <this file>.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -898,7 +898,7 @@ check('landing: a page → null; an HTTP, meta or script redirect → a redirect
   const gone = crawl.landing({ url: `${O}/old`, finalUrl: `${O}/missing`, chain: [{ url: `${O}/old`, status: 301 }, { url: `${O}/missing`, status: 200 }], notFoundHeading: '404' });
   assert.deepEqual([gone.errorClass, gone.finalUrl, gone.chain.length], ['RedirectBroken', `${O}/missing`, 2]);
 });
-check('queueRedirectTarget: a new same-origin target is queued (tracking and fragment dropped) under a slug no page holds; a target already queued (query order, www., trailing slash, a server query) or captured, and an external row, queue nothing', () => {
+check('queueRedirectTarget: a new same-origin target is queued (tracking and fragment dropped) under a slug no page holds; a target already queued (query order, www., trailing slash, a server query) or captured, an external row, and the move of a page that was itself a redirect target, queue nothing', () => {
   const urls = [`${O}/`, `${O}/old-about`, `${O}/p?a=1&b=2`, `${O}/docs/`];
   const row = (target, extra = {}) => ({ url: `${O}/x`, kind: 'http', status: 301, chain: [], target, ...extra });
   assert.equal(crawl.queueRedirectTarget(row(`${O}/about?utm_source=x#team`), urls), `${O}/about`);
@@ -906,6 +906,9 @@ check('queueRedirectTarget: a new same-origin target is queued (tracking and fra
   const captured = { keys: new Set([crawl.captureKey(`${O}/about`)]), slugs: new Set(['about']) };
   assert.equal(crawl.queueRedirectTarget(row('https://example.com/about/'), urls, captured), null, 'captured by an earlier pass');
   assert.equal(crawl.queueRedirectTarget(row('https://shop.example.org/', { external: true }), urls), null, 'an external row');
+  // a source queued as a redirect target that moves again (an app writing a new path on every load): never queued again
+  assert.equal(crawl.queueRedirectTarget(row(`${O}/x/s-2`), urls, null, { fromRedirect: true }), null, 'a redirect target that moves again');
+  assert.equal(crawl.queueRedirectTarget(row(`${O}/x/s-2`), urls), `${O}/x/s-2`);
   const next = crawl.queueRedirectTarget(row(`${O}/about-us`), [...urls, `${O}/about/us`]);
   const slugs = crawl.assignSlugs([...urls, `${O}/about/us`, next], new Set(['about']));
   assert.equal(new Set(slugs).size, slugs.length, `no slug collides: ${slugs}`);
@@ -1591,6 +1594,36 @@ if (playwrightHere) {
       for (const path of ['/spa-login', '/members']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'AuthWall' }, path);
       for (const path of ['/gone', '/aria', '/fade', '/bare', '/decor']) await assert.rejects(capturePage(context, `${base}${path}`, path.slice(1), argsFor(out)), { errorClass: 'SoftNotFound' }, path);
     } finally { await browser.close(); server.close(); rmSync(out, { recursive: true, force: true }); }
+  });
+  await checkAsync('main on a real site: an app that writes a new path on every load (history API) is one redirect past --max, then the crawl stops, never a queue that grows forever; a listed page keeps its own redirect, whatever redirect target its url folds into (/docs/index.html beside /docs/), in either order', async () => {
+    const { createServer } = await import('node:http');
+    const page = (t) => `<!doctype html><title>${t}</title><h1>${t}</h1><p>${'Our products. '.repeat(40)}</p>`;
+    const app = '<!doctype html><title>App</title><h1>App</h1><p>Welcome to the app.</p><script>history.replaceState(null, "", "/app/s-" + Math.random().toString(36).slice(2, 8))</script>';
+    const server = createServer((q, r) => {
+      const moved = { '/docs-old': '/docs/', '/docs/index.html': '/new-docs' }[q.url];
+      if (moved) { r.writeHead(301, { location: moved }); r.end(); return; }
+      const body = q.url === '/' ? `${page('Home')}<a href="/app">App</a>` : q.url === '/app' || q.url.startsWith('/app/s-') ? app
+        : { '/docs/': page('Docs'), '/new-docs': page('New docs') }[q.url];
+      r.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }); r.end(body || 'no');
+    });
+    await new Promise((ok) => { server.listen(0, '127.0.0.1', ok); });
+    const root = mkdtempSync(join(tmpdir(), 'crawl-app-'));
+    const crawlOf = async (args) => {
+      const out = join(root, String(args.length) + args.join('').replace(/\W/g, ''));
+      const run = spawn(process.execPath, [SCRIPT, '--url', `http://127.0.0.1:${server.address().port}/`, ...args, '--out', out, '--no-consent-dismiss', '--wait', 'fast', '--concurrency', '1'], { stdio: 'ignore' });
+      const code = await Promise.race([new Promise((ok) => { run.on('exit', ok); }), new Promise((ok) => { setTimeout(() => ok('timeout'), 90000); })]);
+      if (code === 'timeout') run.kill();
+      assert.equal(code, 0, `the crawl ends: ${args.join(' ')}`);
+      const log = JSON.parse(readFileSync(join(out, '_crawl-log.json'), 'utf8'));
+      return [log.crawl.redirects.map((r) => new URL(r.url).pathname.replace(/^\/app\/s-\w+$/, '/app/s-*')).sort(), readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).sort()];
+    };
+    try {
+      // discovery capped at the home and its one link (/app): /app/s-* is a redirect target past --max, then the stop
+      assert.deepEqual(await crawlOf(['--max', '2', '--link-first']), [['/app', '/app/s-*'], ['index.json']]);
+      for (const list of ['/docs-old,/docs/index.html', '/docs/index.html,/docs-old']) {
+        assert.deepEqual(await crawlOf(['--pages', list]), [['/docs-old', '/docs/index.html'], ['docs.json', 'index.json', 'new-docs.json']], list);
+      }
+    } finally { server.close(); rmSync(root, { recursive: true, force: true }); }
   });
 }
 

@@ -1690,11 +1690,13 @@ export function landing({ url, finalUrl, chain = [], client = null, entry = fals
 }
 /**
  * The url a redirect row's target joins the queue under (tracking parameters and fragment dropped), or null: an
- * external row, or a target that is the same page as a queued url (landedOn) or a captured one (`captured.keys`, the
- * --skip-captured set). The caller appends it and gives it a slug with assignSlugs. Pure.
+ * external row, a source that was itself queued as a redirect target (`fromRedirect`: a page that moves again, such as an
+ * app that writes a new path on every load, would grow the queue forever), or a target that is the same page as a
+ * queued url (landedOn) or a captured one (`captured.keys`, the --skip-captured set). The caller appends it and gives it
+ * a slug with assignSlugs. Pure.
  */
-export function queueRedirectTarget(row, urls, captured = null) {
-  if (!row || row.external) return null;
+export function queueRedirectTarget(row, urls, captured = null, { fromRedirect = false } = {}) {
+  if (!row || row.external || fromRedirect) return null;
   const next = normalizeUrl(withoutTracking(row.target));
   if (captured?.keys?.has(captureKey(next)) || urls.some((u) => landedOn(u, next))) return null;
   return next;
@@ -2169,16 +2171,20 @@ async function main() {
   const dynamicRollup = newDynamicRollup();
   let slugs = assignSlugs(urls, args.captured?.slugs);
   // a redirect writes no page: a crawl.redirects[] row, and its same-origin target joins the queue (past --max: the page
-  // the url named lives there) unless it is captured or queued. assignSlugs gives it a slug no other page holds.
-  const redirected = (row, slug) => {
+  // the url named lives there) unless it is captured or queued, or the source was such a target itself (one hop past
+  // --max, never a chain). The queue only grows at its end, so a url past `listedCount` was appended as a redirect target
+  // (its position says so, whatever url it was captured or retried under). assignSlugs gives it a slug no other page holds.
+  const listedCount = urls.length;
+  const redirected = (row, slug, idx) => {
     log.crawl.redirects.push(row);
     let queued = '';
-    const next = queueRedirectTarget(row, urls, args.captured);
+    const fromRedirect = idx >= listedCount;
+    const next = queueRedirectTarget(row, urls, args.captured, { fromRedirect });
     if (next) {
       urls.push(next);
       slugs = assignSlugs(urls, args.captured?.slugs);
       queued = `, queued as ${slugs[slugs.length - 1]}`;
-    }
+    } else if (fromRedirect && !row.external) queued = ', not queued (the source was a redirect target itself)';
     console.error(`[crawl] REDIR ${slug}  ${row.kind}${row.status ? ` ${row.status}` : ''} -> ${row.target}${row.external ? ' (another origin)' : ''}${queued}`);
   };
   // one queued page, captured and written: throws what capturePage throws
@@ -2186,7 +2192,7 @@ async function main() {
     const url = urls[idx];
     const slug = slugs[idx];
     const rec = await capturePage(ctx, url, slug, args);
-    if (rec._redirect) { redirected(rec._redirect, slug); return; }
+    if (rec._redirect) { redirected(rec._redirect, slug, idx); return; }
     if (rec.dynamic) rollupDynamic(dynamicRollup, rec.dynamic, slug);
     const hash = crypto.createHash('sha1').update(rec._contentHash).digest('hex');
     delete rec._contentHash;
