@@ -701,19 +701,23 @@ export async function probeEntry(page, url, { timeout = 30000, solve = false } =
 // ---- the per-page deadline (--page-timeout): a page that never settles is a TimeoutError, not the run's cap ----
 // The clock stops while the page waits for a shared navigation slot: after a bot signal the throttle lets one page
 // start per 15 s, and with four workers that wait alone would use up a 60 s deadline. A second clock never stops:
-// PAGE_HARD_CAP times the deadline, slot waits included, and the page is cut off.
+// PAGE_HARD_CAP times the deadline, slot waits included, and the page is cut off. `challenge` = the marker of an edge
+// challenge whose solve window is open: a deadline that ends it is that challenge not cleared, not a timeout.
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const PAGE_HARD_CAP = 5;
 function pageDeadline(ms) {
-  if (!(ms > 0 && ms <= MAX_TIMER_MS)) return { race: (promise) => promise, pause() {}, resume() {} };
+  if (!(ms > 0 && ms <= MAX_TIMER_MS)) return { challenge: null, race: (promise) => promise, pause() {}, resume() {} };
   let left = ms; let startedAt = Date.now(); let timer = null; let expire; let over = false;
   const expired = new Promise((_, reject) => { expire = reject; });
   expired.catch(() => {});
-  const timeout = (message) => () => expire(Object.assign(new Error(message), { errorClass: 'TimeoutError' }));
+  const timeout = (message) => () => expire(deadline.challenge
+    ? Object.assign(new Error(`bot-management challenge not cleared: ${deadline.challenge} (${message})`), { errorClass: 'BotChallenge' })
+    : Object.assign(new Error(message), { errorClass: 'TimeoutError' }));
   const arm = () => { timer = setTimeout(timeout(`page deadline ${ms / 1000} s exceeded (--page-timeout)`), Math.max(0, left)); };
   arm();
   const hard = setTimeout(timeout(`page cut off after ${(ms * PAGE_HARD_CAP) / 1000} s, waits for a navigation slot included (${PAGE_HARD_CAP} × --page-timeout)`), Math.min(MAX_TIMER_MS, ms * PAGE_HARD_CAP));
-  return {
+  const deadline = {
+    challenge: null,
     race(promise) {
       promise.catch(() => {}); // abandoned at the deadline: its late rejection is not an unhandled rejection
       return Promise.race([promise, expired]).finally(() => { over = true; clearTimeout(timer); clearTimeout(hard); });
@@ -721,6 +725,7 @@ function pageDeadline(ms) {
     pause() { if (over || timer === null) return; clearTimeout(timer); timer = null; left -= Date.now() - startedAt; },
     resume() { if (over || timer !== null) return; startedAt = Date.now(); arm(); },
   };
+  return deadline;
 }
 // Cloudflare's non-interactive managed challenge serves the 403/503 interstitial,
 // runs its JS, sets a clearance cookie, then the real page becomes reachable.
@@ -1833,9 +1838,11 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // signature, never as a bare HTTPError (a 403 under cf-mitigated on every inner
   // page after a clean entry — recorded on a Cloudflare-managed site).
   const challenged = isChallengeResponse(resp); // its signal is counted in the challenge window, or by the transport layer
+  deadline.challenge = challengeMarker(resp);
   resp = await clearChallenge(page, resp, {
     recordBotSignal, navigate: navigateLive, signalRecorded: live && live.liveResponseSignalRecorded,
   });
+  deadline.challenge = null;
   const edge = challengeMarker(resp);
   if (edge) throw Object.assign(new Error(`bot-management challenge not cleared: ${edge}`), { errorClass: 'BotChallenge' });
   let status = resp.status();
@@ -1881,7 +1888,8 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // where the page is: the address after the settle (page.url(), as on main: a client router's move counts), unless a
   // new document loaded during the scroll (a late meta refresh); an address the scroll rewrites is the same page
   const settled = { doc: await docUrl(page), at: page.url() };
-  // only a page that is no wall counts as a clean navigation and saves its cookies
+  // only a page that is no wall counts as a clean navigation and saves its cookies. For a page that is captured this
+  // runs after its content is read: a redirect that fires during the save would be captured unjudged
   const clean = async () => {
     await recordSuccess(resolvedUrl).catch(() => {});
     await persistState(page, resolvedUrl).catch(() => {});
@@ -1918,12 +1926,12 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
       await dropState(resolvedUrl).catch(() => {});
       throw Object.assign(new Error(`bot-management interstitial served as HTTP ${status}: ${wall.marker}`), { errorClass: 'BotChallenge', walled: true });
     }
-    await clean();
     // a redirect (HTTP, meta refresh or script), a login wall or a soft 404 is no page (landing)
     const verdict = landing({
       url: resolvedUrl, finalUrl: at, chain, client: client.kind, entry,
       probe: wall.probe || {}, fingerprint: args.notFound || null, notFoundHeading: wall.notFound || null,
     });
+    if (verdict) await clean();
     if (verdict && !verdict.redirect) throw Object.assign(new Error(verdict.message), verdict, { status });
     return verdict;
   };
@@ -1970,6 +1978,7 @@ async function captureOnPage(page, url, slug, args, sharedBindings = null, conte
   // rendered DOM sidecar — the settled document as the instrument saw it
   // (written by the caller as pages/<slug>.html; parse offline, never re-scrape).
   rec._renderedHtml = await page.content();
+  await clean();
   // soft-404: empty page (no text, no headings, no media, no forms)
   if (!rec.headings.length && rec._signals.mainTextLen === 0 && rec._signals.realImageCount === 0) {
     throw Object.assign(new Error('empty page — possibly soft-404'), { errorClass: 'EmptyPageError' });

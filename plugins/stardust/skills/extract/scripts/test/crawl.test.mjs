@@ -974,11 +974,15 @@ await checkAsync('capturePage (#1050): a 2xx vendor denial on an inner page is o
     await assert.rejects(capturePage(stubPage({ responses: [CF_403], reload: { status: 200, headers: HTML }, probes: [DENIAL] }).context, `${O}/a`, 'a', argsFor(out), mixed), { errorClass: 'BotChallenge', walled: true });
     assert.deepEqual(mixed.calls, ['signal', 'drop'], 'the challenge window counted this capture\'s signal');
     const clean = hooks();
-    await capturePage(stubPage().context, URL_, 'index', argsFor(out), clean);
+    const captured = stubPage();
+    let readBeforeSave = null;
+    clean.recordLiveNavigationSuccess = async () => { clean.calls.push('success'); readBeforeSave = captured.page.calls.evaluate.includes('capture'); };
+    await capturePage(captured.context, URL_, 'index', argsFor(out), clean);
     assert.deepEqual(clean.calls, ['success', 'persist']);
+    assert.equal(readBeforeSave, true, 'nothing is awaited between the judgement and the capture: a redirect during the save is not captured unjudged');
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
-await checkAsync('capturePage (#1050): the page deadline does not run while the page waits for a shared navigation slot; it runs again once the navigation starts; a page is cut off at five times the deadline, slot waits included', async () => {
+await checkAsync('capturePage (#1050): the page deadline does not run while the page waits for a shared navigation slot; it runs again once the navigation starts; a page is cut off at five times the deadline, slot waits included; a cut-off during a challenge\'s solve window is BotChallenge (it stops the retry pass), not TimeoutError', async () => {
   const out = mkdtempSync(join(tmpdir(), 'crawl-capture-'));
   const slot = (ms) => ({ runLiveNavigation: async (_p, _u, navigate) => { await new Promise((r) => { setTimeout(r, ms); }); return navigate(); }, liveResponseSignalRecorded: () => false,
     recordLiveBotSignal: async () => {}, recordLiveNavigationSuccess: async () => {}, persistLiveStorageState: async () => {}, dropLiveStorageState: async () => {} });
@@ -990,6 +994,10 @@ await checkAsync('capturePage (#1050): the page deadline does not run while the 
     const t1 = Date.now();
     await assert.rejects(capturePage(stubPage().context, URL_, 'stuck', argsFor(out, { pageTimeoutMs: 40 }), slot(1500)), { errorClass: 'TimeoutError', message: 'page cut off after 0.2 s, waits for a navigation slot included (5 × --page-timeout)' });
     assert.ok(Date.now() - t1 < 1000, 'a slot that never frees is cut off at five times the deadline');
+    // an edge challenge whose reload waits out a long Retry-After hold: the cut-off is that challenge, not a timeout
+    let starts = 0;
+    const held = { ...slot(0), runLiveNavigation: async (_p, _u, navigate) => { starts += 1; return starts === 1 ? navigate() : new Promise(() => {}); } };
+    await assert.rejects(capturePage(stubPage({ responses: [CF_403] }).context, URL_, 'held', argsFor(out, { pageTimeoutMs: 40 }), held), { errorClass: 'BotChallenge', message: 'bot-management challenge not cleared: HTTP 403 + Cloudflare edge signature (cf-ray/server) (page cut off after 0.2 s, waits for a navigation slot included (5 × --page-timeout))' });
   } finally { rmSync(out, { recursive: true, force: true }); }
 });
 await checkAsync('retryWalled (#1050): the walled pages are retried once, in order, only after the cool-down; a page that meets a wall again (2xx wall or edge challenge) stops the pass — it is denied, the rest are skipped, never requested; another error is that page\'s failure; paceMs is the measured time per page tried, also when every page recovers; an empty list waits for nothing', async () => {
