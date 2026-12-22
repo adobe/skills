@@ -264,6 +264,20 @@ await check('a ledger damaged on disk during a run is written again with every r
   assert.equal(JSON.parse(readFileSync(file, 'utf8'))['media/both/two.png'].status, 'uploaded');
   assert.match(r.err, /not readable JSON .* — every row this run read or changed is written over it/);
 });
+await check('a ledger deleted during a run, or replaced by JSON that is not an object, is written with the changed row only, and no message says it is unreadable (#1069)', async () => {
+  const file = join(proj, 'gone-ledger.json');
+  for (const [how, during] of [['deleted', async () => rmSync(file)], ['replaced by []', async () => writeFileSync(file, '[]')]]) {
+    writeFileSync(file, JSON.stringify({ 'media/both/two.png': { status: 'uploaded', file: 'two/two.png' } }));
+    duringPut.set('one.png', during);
+    const r = await run(['--scope', 'both', '--dir', 'one', '--ledger', 'gone-ledger.json']);
+    duringPut.delete('one.png');
+    assert.equal(r.code, 0, r.out + r.err);
+    const l = JSON.parse(readFileSync(file, 'utf8'));
+    assert.deepEqual(Object.keys(l), ['media/both/one.png'], how);
+    assert.equal(l['media/both/one.png'].status, 'uploaded', how);
+    assert.equal(r.err, '', how);
+  }
+});
 await check('re-run skips every uploaded file (same path and size) without a request; a changed size re-uploads', async () => {
   const before = requests.length;
   const r = await run(['--scope', 'brand', '--dir', 'assets']);
