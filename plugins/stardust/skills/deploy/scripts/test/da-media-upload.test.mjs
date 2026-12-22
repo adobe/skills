@@ -40,6 +40,7 @@ const allOutput = [];
 // ---- fake DA + fake source origin --------------------------------------------------------------------
 const requests = [];
 const putCount = {};
+const duringPut = new Map(); // file name → an async function the PUT's answer waits for: the run has read the ledger by then
 // The server's view of the client's concurrency: how many PUTs are in flight when each one arrives, and
 // whether the deliberately slow first upload (/slow-first.png, held ~150 ms) was still being served.
 let putInflight = 0; let slowInflight = false;
@@ -102,6 +103,8 @@ const server = createServer((req, res) => {
     const created = () => { res.writeHead(201, { 'content-type': 'application/json' }); res.end('{}'); };
     if (url.endsWith('/slow-first.png')) { setTimeout(() => { slowInflight = false; created(); }, 150); return; }
     if (/\/par\d\.png$/.test(url)) { setTimeout(created, 30); return; }
+    const during = duringPut.get(url.split('/').pop());
+    if (during) { during().then(created, created); return; }
     created();
   });
 });
@@ -222,6 +225,44 @@ await check('a row another uploader wrote to the shared ledger survives this run
     const l = JSON.parse(readFileSync(LEDGER, 'utf8')); delete l[foreignKey]; delete l[aKey.replace('/brand/a.png', '/brand/f.png')];
     writeFileSync(LEDGER, `${JSON.stringify(l, null, 2)}\n`);
   }
+});
+await check('two runs at once on one ledger, different files: the slower one keeps the row the other changed, and the next run skips that file (#1069)', async () => {
+  for (const n of ['one', 'two']) { mkdirSync(join(proj, n)); writeFileSync(join(proj, n, `${n}.png`), randomBytes(60)); }
+  const file = join(proj, 'shared-ledger.json');
+  const rows = () => JSON.parse(readFileSync(file, 'utf8'));
+  const args = (n) => ['--scope', 'both', '--dir', n, '--ledger', 'shared-ledger.json'];
+  writeFileSync(file, JSON.stringify({ 'media/both/two.png': { status: 'failed', file: 'two/two.png' } }));
+  let two; let between;
+  duringPut.set('one.png', async () => { two = await run(args('two')); between = rows(); });
+  const one = await run(args('one'));
+  duringPut.delete('one.png');
+  assert.equal(one.code, 0, one.out + one.err);
+  assert.equal(two?.code, 0, two ? two.out + two.err : 'the first run never sent its PUT');
+  assert.equal(between['media/both/two.png'].status, 'uploaded');
+  assert.equal(rows()['media/both/one.png'].status, 'uploaded');
+  assert.deepEqual(rows()['media/both/two.png'], between['media/both/two.png']);
+  const from = requests.length;
+  assert.match((await run(args('two'))).out, /^SKIP two\/two\.png already uploaded \(ledger\)/m);
+  assert.equal(requests.length, from);
+});
+await check('a ledger damaged on disk during a run is written again with every row the run read, the changed ones on top; the next save writes only the changed ones again (#1069)', async () => {
+  mkdirSync(join(proj, 'six')); // the ledger is saved after the fifth file and at the end
+  for (let i = 1; i <= 6; i += 1) writeFileSync(join(proj, 'six', `s${i}.png`), randomBytes(60));
+  const file = join(proj, 'damaged-ledger.json');
+  const row = { status: 'failed', file: 'two/two.png' };
+  writeFileSync(file, JSON.stringify({ 'media/both/two.png': row, 'media/both/s1.png': { status: 'failed', file: 'six/s1.png' } }));
+  let between;
+  duringPut.set('s1.png', async () => writeFileSync(file, '{"media/both/two.png": {"sta'));
+  duringPut.set('s6.png', async () => {
+    between = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...between, 'media/both/two.png': { ...row, status: 'uploaded' } })); // another run's save
+  });
+  const r = await run(['--scope', 'both', '--dir', 'six', '--ledger', 'damaged-ledger.json', '--concurrency', '1']);
+  duringPut.clear();
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual([between['media/both/s1.png'].status, between['media/both/two.png']], ['uploaded', row], r.err);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8'))['media/both/two.png'].status, 'uploaded');
+  assert.match(r.err, /not readable JSON .* — every row this run read or changed is written over it/);
 });
 await check('re-run skips every uploaded file (same path and size) without a request; a changed size re-uploads', async () => {
   const before = requests.length;

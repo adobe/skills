@@ -390,14 +390,20 @@ async function main() {
     }
   }
   const ledger = loadLedger(opts.ledger);
+  const changed = new Set(); // the DA paths whose rows this run writes: another run on the same ledger owns the others
+  const setRow = (daPath, row) => { ledger[daPath] = row; changed.add(daPath); };
   // The ledger is shared by every uploader on the site (cluster subagents upload at once during a
-  // fan-out): persist takes the cross-process lock, re-reads the file on disk, lays this run's entries
+  // fan-out): persist takes the cross-process lock, re-reads the file on disk, lays the rows this run changed
   // over it (ours win — they are the newest facts about the files we touched) and writes tmp + rename.
   // Synchronous on purpose — concurrent workers in this process cannot cut in between read and rename.
   const persist = () => {
     if (opts.dryRun) return;
+    const own = Object.fromEntries([...changed].map((p) => [p, ledger[p]]));
     try {
-      mergeLedger(opts.ledger, ledger, { onBad: (e) => console.error(`da-media-upload: ledger ${opts.ledger} on disk is not readable JSON (${e.message}) — this run's entries are written over it`) });
+      mergeLedger(opts.ledger, own, { onBad: (e) => {
+        Object.assign(own, ledger); // nothing on disk to merge with: the rows as read at start, the changed ones on top
+        console.error(`da-media-upload: ledger ${opts.ledger} on disk is not readable JSON (${e.message}) — every row this run read or changed is written over it`);
+      } });
     } catch (e) { console.error(`da-media-upload: ${e.message}`); }
   };
   const counts = { uploaded: 0, skipped: 0, notImage: 0, tooLarge: 0, failed: 0, dry: 0 };
@@ -415,7 +421,7 @@ async function main() {
   const recordFailure = (e, what, why, extra = {}) => {
     const daPath = daPathOf(e);
     counts.failed += 1;
-    ledger[daPath] = { ...(ledger[daPath] || {}), status: 'failed', file: e.file, source: e.source, contentUrl: contentUrlOf(daPath), error: `${what} ${why}`.trim(), ts: new Date().toISOString(), ...extra };
+    setRow(daPath, { ...(ledger[daPath] || {}), status: 'failed', file: e.file, source: e.source, contentUrl: contentUrlOf(daPath), error: `${what} ${why}`.trim(), ts: new Date().toISOString(), ...extra });
     say(`FAIL ${e.file} ${what}${why ? ` (${why})` : ''}`);
   };
   // A video is stored under its web name, so two different files (`Clip_A.mp4`, `clip-a.mp4`) can map to one DA
@@ -500,7 +506,7 @@ async function main() {
         Object.assign(record, { authorUrl, delivered: d.done });
       }
       counts.uploaded += 1;
-      ledger[daPath] = record;
+      setRow(daPath, record);
       const renamed = c.video && webPath(e.name) !== e.name ? `; stored as ${webPath(e.name)}, the name the preview resolves — update links that use ${e.name}` : '';
       say(`OK ${e.file} -> ${c.video ? authorUrl : contentUrl}${c.video ? ` (video: ${record.delivered.join(' + ')}; author this root-relative path${renamed})` : ''}${attempts > 1 ? ` (after ${attempts} attempts)` : ''}`);
       return;
