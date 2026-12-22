@@ -14,8 +14,8 @@
  *
  * Checks per page: reachable (HTTP 200 / file exists), body has no `about:error`
  * (#75 broken-image ingestion), every internal href="/…" resolves to a page
- * in coverage, and `delivery.gate.pass` is not false (the pixel table's verdict,
- * written by `update-coverage.mjs --gate` — #125).
+ * in coverage and is lowercase, as EDS serves it, and `delivery.gate.pass` is
+ * not false (the pixel table's verdict, written by `update-coverage.mjs --gate` — #125).
  *
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
  *   --out defaults to stardust/rollout
@@ -32,10 +32,12 @@
  * coverage/templates.json (roll-up) and rollout.json (lastRun) when they exist. The per-page
  * result lines go to stdout.
  */
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { readJSON, writeJSON, rollupTemplates, rollupConfig, publicUrl,
-  gatePassChecker, stalePass, edsFetcher, RATE_LIMITED, reconcileGates } from './lib.mjs';
+import {
+  coveragePath, edsFetcher, loadPageHTML, publicUrl, readCoverage, readJSON, rollupConfig,
+  rollupTemplates, writeJSON, gatePassChecker, stalePass, reconcileGates,
+} from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
@@ -53,7 +55,7 @@ const ALL = process.argv.includes('--all');
 
 const pagesPath = join(OUT, 'coverage', 'pages.json');
 const config = readJSON(join(OUT, 'rollout.json'), {});
-const pagesDoc = readJSON(pagesPath);
+const pagesDoc = readCoverage(pagesPath);
 if (!pagesDoc) { console.error('rollout verify: run inventory.mjs first.'); process.exit(1); }
 const pages = pagesDoc.pages || [];
 const BASE = arg('base', (config.site && config.site.liveHost) ? `https://${config.site.liveHost}` : null);
@@ -65,42 +67,28 @@ try {
   request = ROOT ? null : edsFetcher(backoff ? { backoffMs: Array(4).fill(backoff) } : {});
 } catch (e) { console.error(`rollout verify: ${e.message}`); process.exit(2); }
 
-const knownPaths = new Set(pages.map((p) => (p.path || '/').replace(/\/$/, '') || '/'));
+const served = new Map(pages.map((p) => [(p.path || '/').replace(/\/$/, '') || '/', publicUrl(p)]));
 const norm = (p) => (p.split(/[?#]/)[0].replace(/\/$/, '') || '/');
 
-function resolveLocal(p) {
-  // map a delivered extensionless path to a file under ROOT (migrated tree shape)
-  const candidates = p === '/'
-    ? ['index.html']
-    : [`${p.slice(1)}.html`, `${p.slice(1)}/index.html`, p.slice(1)];
-  for (const c of candidates) { const f = join(ROOT, c); if (existsSync(f) && statSync(f).isFile()) return f; }
-  return null;
-}
-
-async function fetchPage(p) {
-  if (ROOT) {
-    const f = resolveLocal(p.path);
-    if (!f) return { ok: false, reason: `not found under ${ROOT}` };
-    return { ok: true, body: readFileSync(f, 'utf8') };
-  }
-  try {
-    const res = await request(`${BASE}${publicUrl(p)}`);
-    if (res === RATE_LIMITED) return { ok: false, rateLimited: true };
-    const body = await res.text();
-    if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };
-    return { ok: true, body };
-  } catch (e) { return { ok: false, reason: `fetch error: ${e.message}` }; }
-}
-
 function checkLinks(body) {
-  const broken = [];
+  const broken = new Set();
+  const wrongCase = new Set();
   for (const m of body.matchAll(/href="(\/[^"]*)"/g)) {
     const target = norm(m[1]);
     if (target.startsWith('//')) continue; // protocol-relative external
     if (/\.(css|js|png|jpe?g|gif|webp|avif|svg|ico|woff2?|xml|txt|json|pdf|mp4|webm|mov|zip)$/i.test(target)) continue; // assets
-    if (!knownPaths.has(target)) broken.push(target);
+    const url = served.get(coveragePath(target));
+    // The case of a percent escape (%C3) carries no meaning.
+    const spelling = target.replace(/%[0-9a-f]{2}/gi, coveragePath);
+    if (!url) broken.add(target);
+    else if (spelling !== coveragePath(target)) wrongCase.add(`${target} → ${url}`);
   }
-  return [...new Set(broken)];
+  const problems = [
+    ['broken internal links', broken],
+    ['internal links in the wrong case (404 on EDS)', wrongCase],
+  ].filter(([, links]) => links.size);
+  return problems.map(([label, links]) => `${label}: ${[...links].slice(0, 5).join(', ')}`)
+    .join('; ') || null;
 }
 
 // Artifact type drives what "renders correctly" means — a fragment has no <h1>,
@@ -132,9 +120,7 @@ function renderCheck(type, body) {
     const h1 = (body.match(/<h1[\s>]/gi) || []).length;
     if (h1 !== 1) return `page should render exactly one <h1>, found ${h1}`;
   }
-  const broken = checkLinks(body);
-  if (broken.length) return `broken internal links: ${broken.slice(0, 5).join(', ')}`;
-  return null;
+  return checkLinks(body);
 }
 
 const check = gatePassChecker(pages);
@@ -156,7 +142,7 @@ for (const p of target) {
       reason: mismatch || gate.error || 'STALE EDS: use --recapture-eds' });
     continue;
   }
-  const r = await fetchPage(p);
+  const r = await loadPageHTML(p, { root: ROOT, base: BASE, request });
   const type = artifactType(p);
   if (r.rateLimited) { results.push({ slug: p.slug, type, status: 'rate-limited', reason: 'HTTP 429' }); continue; } // the host, not the page
   let status = 'verified'; let reason = null;

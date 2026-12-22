@@ -111,6 +111,15 @@ test('match the delivered page, not unused blocks or the other index file', asyn
   await assert.rejects(checkEdge(page.slice(0, -1), opts), /unused[.]css/);
 });
 
+test('lowercase delivery URLs find the original mixed-case local file', async (t) => {
+  const root = project(t);
+  const { expectedCss, deliveredFile } = await import(tool);
+  writeFileSync(join(root, 'content/Story.html'), '<div class="cards"></div>');
+  assert.deepEqual(expectedCss(new URL('/story', page), { root }), { [path]: hash });
+  const dir = join(root, 'content');
+  assert.equal(deliveredFile('/story', dir, 'migrated/Story.html').toLowerCase(), 'story.html');
+});
+
 test('link-generated blocks and widget styles must reach the selected host', async (t) => {
   const root = project(t);
   const { checkEdge } = await import(tool);

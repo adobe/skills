@@ -162,7 +162,10 @@ const DELIVERY_KEYS = ['deployedAt', 'deployedUrl', 'error', 'status', 'verified
 
 await check('--new adds a schema-shaped row (origin in source.migratedHtml), creates its template row and rolls both up', async () => {
   const { proj, out } = fixture();
-  const r = await run(['--new', 'search', '--path', '/search/', '--template', 'search', '--origin', 'dynamics', '--title', 'Search results'], proj);
+  const r = await run([
+    '--new', 'search', '--path', '/Search/', '--template', 'search',
+    '--origin', 'dynamics', '--title', 'Search results',
+  ], proj);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^search added \(dynamics\) → \/search {3}template search · pending$/m, r.out);
   const row = readPages(out).find((p) => p.slug === 'search');
@@ -202,7 +205,9 @@ await check('--new refuses a captured slug and a path another row owns (exit 1),
   assert.equal(r.code, 1); assert.match(r.err, /"page-0" is a captured page/);
   r = await run(['--new', 'search', '--path', '/search', '--template', 'search', '--origin', 'dynamics'], proj);
   assert.equal(r.code, 0, r.err);
-  r = await run(['--new', 'suche', '--path', '/search', '--template', 'search', '--origin', 'dynamics'], proj);
+  r = await run([
+    '--new', 'suche', '--path', '/SEARCH', '--template', 'search', '--origin', 'dynamics',
+  ], proj);
   assert.equal(r.code, 1); assert.match(r.err, /path \/search already belongs to "search"/);
   r = await run(['--new', 'faq', '--path', 'faq', '--template', 'faq', '--origin', 'Dynamics'], proj);
   assert.equal(r.code, 2); assert.match(r.err, /--path <\/delivered\/path> required/); assert.match(r.err, /--origin <token> required/);
@@ -210,6 +215,45 @@ await check('--new refuses a captured slug and a path another row owns (exit 1),
   assert.equal(r.code, 2); assert.match(r.err, /--template <id> required/);
   const after = readPages(out).filter((p) => p.slug !== 'search');
   assert.equal(JSON.stringify(after), before, 'only the one valid row was added');
+});
+
+await check('a normal update saves old paths without changing other delivery records', async () => {
+  const { proj, out } = fixture();
+  const file = join(out, 'coverage', 'pages.json');
+  const pages = readPages(out);
+  const source = { sourceUrl: 'https://example.com/News/Story.html' };
+  const delivery = { status: 'verified', gate: { pass: true }, verifiedAt: '2026-01-01' };
+  const old = { ...pages[0], path: '/News/Story/', source, delivery };
+  pages[0] = old;
+  writeFileSync(file, JSON.stringify({ pages }));
+  const clash = await run([
+    '--new', 'other', '--path', '/news/story', '--template', 'detail', '--origin', 'manual',
+  ], proj);
+  assert.equal(clash.code, 1, clash.err);
+  assert.equal(readFileSync(file, 'utf8'), JSON.stringify({ pages }));
+  const r = await run(['page-1', '--status', 'deployed'], proj);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(readPages(out)[0], { ...old, path: '/news/story/' });
+  assert.equal(readPages(out)[1].path, undefined);
+});
+
+await check('a gate uses the exact slug when old paths differ only by case', async () => {
+  const { proj, out } = fixture();
+  const pages = ['/News', '/news'].map((path, i) => ({
+    slug: 'page-' + i, path, delivery: { status: 'verified' },
+  }));
+  writeFileSync(join(out, 'coverage', 'pages.json'), JSON.stringify({ pages }));
+  const table = join(proj, 'summary.json');
+  const rows = [
+    { slug: 'page-1', path: '/news', pass: false, clipPass: false, reasons: ['clipped'] },
+    { slug: 'unknown', path: '/News', pass: true },
+  ];
+  writeFileSync(table, JSON.stringify({ rows }));
+  const r = await run(['--gate', table], proj);
+  assert.equal(r.code, 0, r.err);
+  const [first, second] = readPages(out);
+  assert.deepEqual(first.delivery, pages[0].delivery);
+  assert.equal(second.delivery.status, 'failed');
 });
 
 await check('--new rows land under the lock beside concurrent page updates', async () => {
@@ -515,17 +559,24 @@ await check('--gate --pin (first page first): a passing row matched by PATH (the
   const { proj, out } = fixture();
   const pj = join(out, 'coverage', 'pages.json');
   const doc = JSON.parse(readFileSync(pj, 'utf8'));
-  doc.pages[0].path = '/'; doc.pages[1].path = '/about'; doc.pages[2].path = '/contact'; doc.pages[2].delivery.status = 'verified';
+  doc.pages[0].path = '/';
+  doc.pages[1].path = '/about';
+  doc.pages[2].path = '/Contact';
+  doc.pages[2].delivery.status = 'verified';
+  doc.pages[3].path = '/news/story';
   writeFileSync(pj, JSON.stringify(doc));
   const table = join(proj, 'summary.json');
   const eds = 'https://delivery.example';
   writeFileSync(table, JSON.stringify({ _provenance: { eds }, rows: [
     { slug: 'index', path: '/', pct: 2.1, heightDelta: 4, clipped: 0, pass: true, reasons: [] },
-    { slug: 'about-us', path: '/about', pct: 22, heightDelta: 0, clipped: 0, pass: false, reasons: ['pixel 22% > 10%'] },
+    { slug: 'about-us', path: '/About', pct: 22, heightDelta: 0, clipped: 0,
+      pass: false, reasons: ['pixel 22% > 10%'] },
     { slug: 'contact-us', path: '/contact', pct: 1, heightDelta: 0, clipped: 0, pass: true, reasons: [] },
+    { slug: 'Story', path: '/News/Story', pct: 1, pass: true, reasons: [] },
   ] }));
   const r = await run(['--gate', table, '--pin'], proj);
-  assert.equal(r.code, 0, r.err); assert.match(r.out, /3 of 3 rows matched, 1 status flip\(s\), pinned 2: page-0, page-2$/m);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /4 of 4 rows matched, 2 status flip\(s\), pinned 3:/);
   const by = () => Object.fromEntries(JSON.parse(readFileSync(pj, 'utf8')).pages.map((p) => [p.slug, p.delivery]));
   const d = by();
   assert.ok(!d['page-0'].deployedAt, 'pinning an existing delivery is not a PUT');
@@ -533,6 +584,7 @@ await check('--gate --pin (first page first): a passing row matched by PATH (the
   assert.equal(d['page-0'].deployedUrl, eds + '/');
   assert.equal(d['page-0'].pinned.by, 'first-page');
   assert.equal(d['page-0'].gate.pass, true);
+  assert.equal(d['page-3'].deployedUrl, eds + '/news/story');
   assert.equal(d['page-1'].status, 'pending', 'a failing row is neither pinned nor moved'); assert.equal(d['page-1'].pinned, undefined);
   assert.equal(d['page-2'].status, 'verified', 'a verified row stays verified'); assert.ok(d['page-2'].pinned);
   const u = await run(['page-2', '--status', 'stale'], proj); assert.equal(u.code, 0, u.err);

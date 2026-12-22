@@ -31,7 +31,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJSON, writeJSON, publicUrl, sitemapKey as normPath } from './lib.mjs'; // normPath: the served-vs-expected comparison key
+import { readCoverage, readJSON, writeJSON, publicUrl, sitemapKey as normPath } from './lib.mjs';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -47,7 +47,7 @@ const OUT = arg('out', 'stardust/rollout');
 const CANON = arg('canon', 'stardust/canon');
 const VERIFY = (arg('verify-origin', '') || '').replace(/\/+$/, '');
 
-const pagesDoc = readJSON(join(OUT, 'coverage', 'pages.json'));
+const pagesDoc = readCoverage(join(OUT, 'coverage', 'pages.json'));
 const blocksDoc = readJSON(join(OUT, 'coverage', 'blocks.json'));
 const config = readJSON(join(OUT, 'rollout.json'), {});
 if (!pagesDoc) { console.error('rollout assemble: run inventory.mjs first.'); process.exit(1); }

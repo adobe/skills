@@ -15,7 +15,8 @@ export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex'
 const contracts = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((url) => existsSync(url));
 if (!contracts) throw new Error('Copy the master scripts to stardust/scripts/stardust/');
-const { linkedBlocks, widgetLinks, isProjectCss, isEdge } = await import(contracts.href);
+const { linkedBlocks, widgetLinks, isProjectCss, isEdge, contentCandidates, coveragePath,
+  findFile } = await import(contracts.href);
 
 /** Include blocks that scripts build from links, not only explicit block tables. */
 export function blockNames(html, root = '.') {
@@ -51,11 +52,12 @@ export function cssIssue(map, root = '.') {
 }
 
 /** Find the delivered file. A folder URL and a leaf can both exist. */
-export function deliveredFile(path, contentDir, isFile = existsSync) {
-  const rel = path.replace(/^\/+|\/+$/g, '').replace(/\.html$/, '') || 'index';
-  const names = [`${rel}.html`, `${rel}/index.html`];
-  if (path.endsWith('/') && rel !== 'index') names.reverse();
-  return names.map((f) => join(contentDir, f)).find(isFile);
+export function deliveredFile(path, contentDir, migrated) {
+  const key = path.replace(/\/$/, '').replace(/\.html$/, '');
+  const names = contentCandidates(coveragePath(key), migrated || key + '.html');
+  if (path.endsWith('/')) names.sort((a, b) =>
+    Number(b.endsWith('/index.html')) - Number(a.endsWith('/index.html')));
+  return findFile(contentDir, names);
 }
 
 /** Styles beside the widget code, distinct from the shared widget loader. */
@@ -81,7 +83,7 @@ export function expectedCss(url, { root = '.', contentDir = 'content' } = {}) {
   const file = deliveredFile(pathname, resolve(root, contentDir));
   if (!file) throw new Error(`no delivered file in ${contentDir} for ${pathname}`);
   if (!existsSync(join(root, 'blocks'))) throw new Error('missing project blocks/ directory');
-  const html = readFileSync(file, 'utf8');
+  const html = readFileSync(resolve(root, contentDir, file), 'utf8');
   const names = new Set([...blockNames(html, root), 'header', 'footer']);
   const paths = [...names].map((name) => '/blocks/' + name + '/' + name + '.css');
   return localStyles([...paths, ...widgetStyles(html, url)], root);

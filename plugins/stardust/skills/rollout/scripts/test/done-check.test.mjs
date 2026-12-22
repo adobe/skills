@@ -38,6 +38,14 @@ check('publicUrl: a folder index is served at /a/ (its migrated file is …/inde
   assert.equal(publicUrl({ path: '/', source: { migratedHtml: 'stardust/migrated/index.html' } }), '/');
   assert.equal(publicUrl({ path: '/search', source: { migratedHtml: 'https://example.com:search' } }), '/search');
 });
+check('old coverage uses lowercase probe URLs but keeps the original source URL', () => {
+  const story = row('Story', '/News/Story', 'verified');
+  story.source = { sourceUrl: 'https://example.com/News/Story.html' };
+  const folder = row('News', '/News', 'deployed');
+  folder.source = { migratedHtml: 'stardust/migrated/News/index.html' };
+  assert.deepEqual(deliveredPaths([story, folder]), ['/news/story', '/news/']);
+  assert.deepEqual(sourceUrlForms(story), ['/News/Story.html', '/News/Story']);
+});
 check('deliveredPaths probes a folder index at /a/, which a 200-only HEAD accepts (/a 404s)', async () => {
   const pages = [{ path: '/en/news', source: { migratedHtml: 'm/en/news/index.html' }, delivery: { status: 'verified' } }];
   assert.deepEqual(deliveredPaths(pages), ['/en/news/']);

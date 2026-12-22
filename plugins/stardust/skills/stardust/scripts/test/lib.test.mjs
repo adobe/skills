@@ -9,7 +9,9 @@
 // same-page.mjs folds what is the same page, and accepts a server-added query on a landing only.
 // The cross-implementation pins live in contracts-characterize.test.mjs; the project-copy layout in layout.test.mjs. Run: node <this file>.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +50,41 @@ check('every lib file opens with a header that names what it owns and has no Nod
 });
 
 // ---- paths.mjs -----------------------------------------------------------------------------------------------------
+check('content filenames use the original spelling only for the same coverage path', () => {
+  const source = 'stardust/migrated/News/Story.html';
+  const files = ['news/story.html', 'news/story/index.html'];
+  assert.deepEqual(paths.contentCandidates('/news/story', source), [
+    ...files, 'News/Story.html', 'News/Story/index.html',
+  ]);
+  assert.deepEqual(paths.contentCandidates('/news/story/', 'migrated/Other/Story.html'), files);
+  assert.deepEqual(paths.contentCandidates('/news/story', 'dynamics:Story'), files);
+  assert.deepEqual(paths.contentCandidates('/', source), ['index.html']);
+});
+check('findFile takes a case-insensitive match only when it is the only one', () => {
+  const root = mkdtempSync(join(tmpdir(), 'find-file-'));
+  const put = (file) => {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), file);
+  };
+  const find = (path) => resolve.findFile(root, paths.contentCandidates(path));
+  const read = (path) => readFileSync(join(root, find(path)), 'utf8');
+  try {
+    put('News/Story.html');
+    put('Team/index.html');
+    mkdirSync(join(root, 'Empty.html'));
+    assert.equal(read('/news/story'), 'News/Story.html');
+    assert.equal(read('/team'), 'Team/index.html');
+    assert.equal(find('/empty'), null);
+    assert.equal(find('/missing/page'), null);
+    put('Team.html');
+    assert.equal(read('/team'), 'Team.html');
+    if (existsSync(join(root, 'TEAM.html'))) return; // this disk ignores case
+    put('TEAM.html');
+    assert.equal(find('/team'), null);
+    put('team/index.html');
+    assert.equal(read('/team'), 'team/index.html');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 check('paths: canonical rules unchanged from deploy eds-path.mjs', () => {
   assert.equal(paths.pathKey('/A/index.html?x#f'), '/a'); assert.equal(paths.pathKey('/a/b/'), '/a/b'); assert.equal(paths.pathKey('/widgets/search/site-search.htm'), '/widgets/search/site-search'); assert.equal(paths.pathKey(''), '/');
   assert.equal(paths.deliveredUrl('/a/index.html'), '/a/'); assert.equal(paths.deliveredUrl('/A B/c.html'), '/a-b/c'); assert.equal(paths.deliveredUrl('https://HOST.example/a/b.html?q'), '/https/host-example/a/b');

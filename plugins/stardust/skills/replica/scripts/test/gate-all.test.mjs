@@ -498,8 +498,11 @@ function sandbox(slugs, { probes = false, units = false, inputs = true } = {}) {
   copyFileSync(SCRIPT, join(rep, 'gate-all.mjs')); copyFileSync(join(HERE, '..', 'foundation-freeze.mjs'), join(rep, 'foundation-freeze.mjs')); copyFileSync(join(HERE, '..', 'reference-url.mjs'), join(rep, 'reference-url.mjs'));
   // the project a page is built from (its local build inputs): a content file per page (`a` and `good` use the cards
   // block, every page the teaser block), two more blocks, the shared code and the header fragment
+  const put = (f, body) => {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), body);
+  };
   if (inputs) {
-    const put = (f, body) => { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), body); };
     for (const s of slugs) put(`content/${s}.html`, `<main><div><h1>${s}</h1><div class="teaser"><div>t</div></div>${['a', 'good'].includes(s) ? '<div class="cards wide"><div>c</div></div>' : ''}</div></main>`);
     for (const b of ['cards', 'teaser', 'quote', 'header']) { put(`blocks/${b}/${b}.js`, `export default function decorate() {} // ${b}\n`); put(`blocks/${b}/${b}.css`, `.${b} { color: red; }\n`); }
     put('styles/styles.css', 'body { margin: 0; }\n'); put('scripts/scripts.js', '// aem\n'); put('head.html', '<meta name="viewport" content="width=device-width">\n');
@@ -631,7 +634,7 @@ else { const counts = { total: 0, textClipped: 0, textHidden: 0, controlHidden: 
   const timesLog = join(root, 'times.log');
   const gateAll = (args = [], env = {}) => { writeFileSync(log, ''); writeFileSync(argvLog, ''); writeFileSync(pxLog, ''); writeFileSync(timesLog, ''); return spawnSync(process.execPath, [join(rep, 'gate-all.mjs'), ...(probes ? [] : ['--no-probes']), ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, GATE_REFERENCE: 'live', GATE_SNAPSHOT: '0', STUB_LOG: log, STUB_ARGV: argvLog, STUB_PX_ARGV: pxLog, STUB_TIMES: timesLog, ...env } }); };
   return {
-    root, out, gateAll,
+    root, out, gateAll, put,
     write(file, value) {
       const target = join(root, 'stardust', file);
       mkdirSync(dirname(target), { recursive: true });
@@ -3022,6 +3025,84 @@ check('selectPages — a delivered row with no deployed URL takes --eds-host + p
   const built = selectPages({ state: {}, coverage: { pages: [covRow('search', 'verified', { source: { migratedHtml: 'dynamics:search', metaJson: null } })] } });
   assert.deepEqual([built.pages, built.skipped.map((x) => [x.slug, x.noSourcePage, /built outside the migrated tree \(dynamics:search\) — no source page/.test(x.why)])], [[], [['search', true, true]]], 'a page added with update-coverage --new has no source page: named, not gated');
 });
+check('selectPages uses lowercase coverage paths before and after deployment', () => {
+  const path = '/News/Story';
+  const url = 'https://source.example/News/Story.html';
+  for (const status of ['pending', 'verified']) {
+    const coverage = [covRow('story', status, { path }, { deployedUrl: null })];
+    const state = { pages: [stRow('story', { url })] };
+    const opts = { coverage, state, only: ['story'], edsHost: 'eds.example' };
+    const [page] = selectPages(opts).pages;
+    assert.equal(page.url, url);
+    assert.equal(page.liveUrl, 'https://eds.example/news/story');
+    assert.equal(page.deployedPath, '/news/story');
+    assert.equal(coverage[0].path, path);
+  }
+  const migratedPath = 'stardust/migrated/News/Story.html';
+  const state = { pages: [stRow('story', { url, migratedPath })] };
+  const [page] = selectPages({ state, only: ['story'], edsHost: 'eds.example' }).pages;
+  assert.equal(page.liveUrl, 'https://eds.example/news/story');
+  assert.equal(page.migratedPath, migratedPath);
+});
+const SAVED_URLS = [
+  ['https://A--b.aem.page/News/?Ref=Ab%2FC#Top', 'https://A--b.aem.page/news/?Ref=Ab%2FC#Top'],
+  ['https://a--b--c.AEM.live:443/News/Story', 'https://a--b--c.AEM.live:443/news/story'],
+  ['https://a--b--c.aem.page?Ref=/News', 'https://a--b--c.aem.page?Ref=/News'],
+  ['https://staging.example.com/News/Story', 'https://staging.example.com/News/Story'],
+  ['https://aem.page.example.com/News/Story', 'https://aem.page.example.com/News/Story'],
+  ['https://aem.page/News/Story', 'https://aem.page/News/Story'],
+  ['Not/A-URL', 'Not/A-URL'],
+];
+check('selectPages lowercases only the path of a saved deployedUrl', () => {
+  for (const [deployedUrl, expected] of SAVED_URLS) {
+    const coverage = [covRow('Story', 'verified', { path: '/News/Story' }, { deployedUrl })];
+    const { pages } = selectPages({ coverage });
+    const got = pages.map((p) => [p.slug, p.url, p.liveUrl]);
+    assert.deepEqual(got, [['Story', 'https://source.example/Story', expected]]);
+    assert.equal(coverage[0].delivery.deployedUrl, deployedUrl);
+  }
+});
+check('selectPages lowercases only the path of a saved state liveUrl', () => {
+  for (const [liveUrl, expected] of SAVED_URLS) {
+    const row = stRow('Story', { status: 'deployed', liveUrl, deployedPath: '/News/Story' });
+    const { pages } = selectPages({ state: { pages: [row] } });
+    assert.deepEqual(pages, [{ ...row, liveUrl: expected }]);
+    assert.equal(row.liveUrl, liveUrl);
+  }
+});
+check('selectPages lowercases a saved path that --eds-host will serve', () => {
+  const liveUrl = 'https://staging.example.com/News/Story';
+  const expected = ['https://staging.example.com/news/story'];
+  const state = { pages: [stRow('Story', { status: 'deployed', liveUrl })] };
+  const coverage = [covRow('Story', 'verified', {}, { deployedUrl: liveUrl })];
+  for (const source of [{ state }, { coverage }]) {
+    const { pages } = selectPages({ ...source, edsHost: 'build.example' });
+    assert.deepEqual(pages.map((p) => p.liveUrl), expected);
+  }
+});
+check('a prototype URL keeps its case', () => {
+  const state = { pages: [stRow('Story', { prototypePath: 'stardust/prototypes/Story.html' })] };
+  const opts = { state, stage: 'prototype', protoBase: 'http://localhost/Proto' };
+  const [page] = selectPages(opts).pages;
+  assert.equal(page.liveUrl, 'http://localhost/Proto/Story.html');
+});
+check('the gate requests a saved mixed-case build URL in lowercase and keeps the slug mask', () => {
+  const { root, gateAll, put, shots, compares, rows, done } = sandbox(['Story']);
+  try {
+    const url = 'https://origin.example/News/Story';
+    const liveUrl = 'https://a--b--c.aem.page/News/Story';
+    const page = { slug: 'Story', url, status: 'deployed', liveUrl };
+    put('stardust/state.json', JSON.stringify({ pages: [page] }));
+    const masks = JSON.stringify({ Story: { masks: ['0:10'], reason: 'ticker' } });
+    put('stardust/replica/gates/all-1440/masks.json', masks);
+    put('content/News/Story.html', '<main><div class="cards"></div></main>');
+    const r = gateAll([], { ...edgeFixture(root), STUB_EDGE: new URL(liveUrl).origin });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(shots(), ['https://a--b--c.aem.page/news/story', url]);
+    assert.ok(compares().Story.includes('--mask'));
+    assert.equal(rows().Story.pass, true);
+  } finally { done(); }
+});
 check('selectPages — prototype stage: the state rows with a prototypePath, served from --proto-base; the ledger is not read', () => {
   const state = { pages: [stRow('a', { prototypePath: 'stardust/prototypes/a.html' }), stRow('b')] };
   const r = selectPages({ state, coverage: { pages: [covRow('b', 'verified')] }, stage: 'prototype', protoBase: 'http://localhost:9000' });
@@ -4252,6 +4333,56 @@ check('without --skip-existing nothing is reused: every page is captured, probed
     assert.deepEqual([calls()[0].length, shots().filter((u) => u.includes('eds.example')).length, calls()[2].length], [6, 3, 3], '--recapture-eds reuses no pass: every build shot, probed and compared again');
   } finally { done(); }
 });
+check('edits to mixed-case content invalidate the gate even with a migrated copy', () => {
+  const { root, put, done } = sandbox([]);
+  try {
+    const migratedHtml = 'stardust/migrated/News/Story.html';
+    const content = 'content/News/Story.html';
+    const page = { slug: 'Story', deployedPath: '/news/story' };
+    const coverage = [{ slug: page.slug, path: page.deployedPath, source: { migratedHtml } }];
+    put(migratedHtml, '<main>Original</main>');
+    put(content, '<main><div class="cards">First</div></main>');
+    const before = localInputs({ root, coverage })(page);
+    assert.deepEqual(before.unresolved, []);
+    assert.deepEqual(Object.keys(before.blocks), ['cards']);
+    put(content, '<main>Edited</main>');
+    const after = localInputs({ root, coverage })(page);
+    assert.notEqual(before.content, after.content);
+    const stateOnly = localInputs({ root })({ ...page, migratedPath: migratedHtml });
+    assert.equal(stateOnly.content, after.content);
+    rmSync(join(root, migratedHtml));
+    const exported = localInputs({ root })({
+      ...page, migratedPath: migratedHtml.replaceAll('/', '\\'),
+    });
+    assert.deepEqual(exported.unresolved, []);
+    assert.notEqual(exported.content, stateOnly.content);
+  } finally { done(); }
+});
+
+check('a ledger row without a migrated filename finds its mixed-case content file', () => {
+  const { root, put, done } = sandbox([]);
+  try {
+    put('content/News/Story.html', '<main>First</main>');
+    const coverage = [{ slug: 'story', path: '/news/story', source: { migratedHtml: null } }];
+    const inputs = localInputs({ root, coverage })({ slug: 'story', deployedPath: '/news/story' });
+    assert.deepEqual(inputs.unresolved, []);
+  } finally { done(); }
+});
+check('a mixed-case deployedPath still finds the delivered file', () => {
+  // Only a disk that respects case can fail this check, as on Linux.
+  for (const file of ['content/about/team.html', 'content/About/Team.html']) {
+    const { root, put, done } = sandbox([]);
+    try {
+      const page = { slug: 'team', deployedPath: '/About/Team' };
+      put(file, '<main>First</main>');
+      const before = localInputs({ root })(page);
+      assert.deepEqual(before.unresolved, [], file);
+      put(file, '<main>Edited</main>');
+      assert.notEqual(localInputs({ root })(page).content, before.content, file);
+    } finally { done(); }
+  }
+});
+
 // ---- reuse: the page's local build inputs are in the key — a build that changed in the working tree is gated again ----
 check('local inputs: editing the page\'s content file, a file of a block it uses, a shared style or the header fragment gates the page again and names the group (page content, block <name>, shared code); a file of a block it does NOT use leaves it reused; so does its migrated HTML once the ledger names it', () => {
   const { root, gateAll, spawned, rows, done } = sandbox(['a', 'b'], { probes: true, units: true });
@@ -4326,6 +4457,8 @@ check('local inputs: the shared-code digest is computed once per job and a block
     const walked = [];
     const inputsOf = localInputs({ root, snap: (r, paths) => { walked.push(paths.join(' ')); const files = {}; for (const p of paths) { const f = join(r, p); if (!existsSync(f)) continue; for (const n of (p.endsWith('/') ? readdirSync(f) : [''])) files[join(p, n)] = readFileSync(join(f, n), 'utf8'); } return files; } });
     const got = pages.map(inputsOf);
+    const coverage = [{ slug: 'p1', path: '/P1' }];
+    assert.deepEqual(localInputs({ root, coverage })(pages[1]), localInputs({ root })(pages[1]));
     assert.ok(got.every((x) => x.unresolved.length === 0 && x.content && x.shared === got[0].shared), JSON.stringify(got[0]));
     assert.deepEqual([inputsOf.stats.shared, inputsOf.stats.blocks, inputsOf.stats.content], [1, 3, 40], 'shared once, each used block once, the unused one never');
     assert.deepEqual([walked.filter((w) => w.startsWith('styles/')).length, walked.filter((w) => w === 'blocks/hero/').length, walked.includes('blocks/unused/')], [1, 1, false]);
