@@ -838,6 +838,98 @@ await check('a STARDUST_EDS_RPS that is not a number above 0 is a usage error (e
   assert.equal(since(from).length, 0);
 });
 
+// ---- #1087: an unreadable file is its page's failure; any other error ends the run, its rows saved first -------------------
+// Runs `args` with `p` held at its PUT until `until` (given the requests so far) is true or the run has ended.
+const holding = async (p, args, until) => {
+  let release; putGates.set(p, new Promise((r) => { release = r; }));
+  const from = requests.length;
+  const going = run(args);
+  let ended = false; going.then(() => { ended = true; });
+  const deadline = Date.now() + 20000;
+  try {
+    while (!ended && !until(since(from))) { assert.ok(Date.now() < deadline, `${p} held for 20 s`); await new Promise((r) => { setTimeout(r, 5); }); }
+  } finally { release(); putGates.delete(p); }
+  return going;
+};
+// Runs `fn` with `file` (or a folder) deleted when the server gets a request that ends with `url`.
+const dropping = async (file, url, fn) => {
+  const drop = (req) => { if (req.url.endsWith(url)) rmSync(file, { recursive: true, force: true }); };
+  server.on('request', drop);
+  try { return await fn(); } finally { server.off('request', drop); }
+};
+const putsOf = (reqs) => reqs.filter((q) => q.method === 'PUT').map((q) => q.url.slice(SRC.length, -'.html'.length));
+const bodyOf = (reqs, p) => reqs.filter((q) => q.method === 'PUT' && q.url === `${SRC}${p}.html`).at(-1)?.parts[0].data.toString();
+
+await check('a page file deleted during the run fails that page only: the pages before and after it are saved as live, exit 1, and the next run sends none of them again (#1087)', async () => {
+  site('site-1087a', ['o1', 'o2', 'o3', 'o4']);
+  const file = join(proj, 'site-1087a', 'o3.html');
+  const r = await dropping(file, '/o2.html', () => run(['--content', 'site-1087a', '--concurrency', '1']));
+  assert.equal(r.code, 1, r.err);
+  const l = ledgerOf('site-1087a');
+  assert.deepEqual(['/o1', '/o2', '/o3', '/o4'].map((p) => l[p]?.status), ['live', 'live', 'put-fail', 'live']);
+  assert.match(l['/o3'].lastError, /^read ENOENT/);
+  assert.match(r.err, /^\[deploy-batch\] done\. 3 ok, 1 failed\.$/m);
+  assert.match(r.err, /^ {2}\/o3 {2}put-fail {2}read ENOENT/m);
+  site('site-1087a', ['o3']);
+  const from = requests.length;
+  assert.equal((await run(['--content', 'site-1087a', '--concurrency', '1'])).code, 0);
+  assert.deepEqual(putsOf(since(from)), ['/o3'], 'only the page that failed');
+});
+await check('an edited live page that --force sends while another page\'s file is gone is delivered; the page whose file is gone stays owed a send (#1087)', async () => {
+  site('site-1087b', ['q1', 'q2', 'q3']);
+  assert.equal((await run(['--content', 'site-1087b'])).code, 0);
+  const edited = '<div><h1>q1</h1><p>edited</p></div>\n';
+  writeFileSync(join(proj, 'site-1087b', 'q1.html'), edited);
+  const from = requests.length;
+  // /q1 is held until /q2 is delivered: the worker that sent /q2 then takes /q3
+  const r = await dropping(join(proj, 'site-1087b', 'q3.html'), '/q2.html', () => holding('/q1', ['--content', 'site-1087b', '--concurrency', '2', '--force'], (reqs) => touching(reqs, '/q2.plain.html').length > 0));
+  assert.equal(r.code, 1, r.err);
+  const l = ledgerOf('site-1087b');
+  assert.equal(bodyOf(since(from), '/q1'), edited);
+  assert.equal(touching(since(from), `${LIVE}/q1`).length, 1, 'the edited page is published');
+  assert.deepEqual([l['/q1'].status, l['/q1'].sendPending], ['live', undefined]);
+  assert.deepEqual([l['/q3'].status, l['/q3'].sendPending], ['put-fail', true]);
+});
+await check('a log that cannot be written ends the run with exit 2, its rows saved first: a page that finished is live and not sent again, a page in flight stays owed a send (#1087)', async () => {
+  site('site-1087c', ['s1']);
+  assert.equal((await run(['--content', 'site-1087c'])).code, 0);
+  site('site-1087c', ['s1', 's2', 's3']); // /s1 is live and edited, /s2 and /s3 are new
+  const logDir = join(proj, 'site-1087c-log'); mkdirSync(logDir);
+  // /s1 is held; the other worker finishes /s2, then the log's folder goes while it sends /s3, whose log line throws
+  const r = await dropping(logDir, '/s3.html', () => holding('/s1', ['--content', 'site-1087c', '--concurrency', '2', '--force', '--log', 'site-1087c-log/log.jsonl'], () => false));
+  assert.equal(r.code, 2, r.err);
+  assert.match(r.err, /^\[1\/3\] OK {3}\/s2 \(live\)$/m);
+  assert.match(r.err, /fatal: ENOENT.*log\.jsonl/);
+  assert.doesNotMatch(r.err, /done\./);
+  const l = ledgerOf('site-1087c');
+  assert.equal(l['/s2']?.status, 'live', 'finished before the log broke');
+  assert.deepEqual([l['/s1'].status, l['/s1'].sendPending], ['live', true], 'in flight when the run ended');
+  const from = requests.length;
+  assert.equal((await run(['--content', 'site-1087c'])).code, 0);
+  assert.deepEqual(putsOf(since(from)), ['/s1'], 'only the page in flight: /s2 and /s3 had landed');
+});
+await check('a file that cannot be read at the verifyPending check fails its page only: the pages checked before it are saved, the others are sent (#1087)', async () => {
+  site('site-1087d', ['t1-held', 't2-held']);
+  for (const p of ['/t1-held', '/t2-held']) {
+    throttledPaths.add(p);
+    writeFileSync(join(proj, 'site-1087d-p.txt'), `${p}\n`);
+    assert.equal((await run(['--content', 'site-1087d', '--paths', 'site-1087d-p.txt'])).code, 4);
+    throttledPaths.delete(p);
+  }
+  site('site-1087d', ['t3']);
+  const file = join(proj, 'site-1087d', 't2-held.html');
+  const text = readFileSync(file);
+  const r = await dropping(file, '/t1-held.plain.html', () => run(['--content', 'site-1087d', '--concurrency', '1']));
+  const l = ledgerOf('site-1087d');
+  assert.equal(r.code, 1, r.err);
+  assert.deepEqual(['/t1-held', '/t2-held', '/t3'].map((p) => l[p]?.status), ['live', 'put-fail', 'live']);
+  assert.match(l['/t2-held'].lastError, /^read ENOENT/);
+  writeFileSync(file, text);
+  const from = requests.length;
+  assert.equal((await run(['--content', 'site-1087d'])).code, 0);
+  assert.deepEqual(putsOf(since(from)), ['/t2-held']);
+});
+
 // ---- (g) #1055 --------------------------------------------------------------------------------------------
 await check('--no-publish checks a page already live on aem.page, never on aem.live (#1055 item 3)', async () => {
   site('site-1055c', ['n1']);
