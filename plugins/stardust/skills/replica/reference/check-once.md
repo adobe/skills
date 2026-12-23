@@ -17,11 +17,11 @@ node $BG wait
 
 A stopped `freeze` keeps what it finished: start it again and it does the rest.
 
-**A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly
-wrong colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed
-or cut off, every link goes where the live one goes and every image keeps its alt text. A page that passed is not
-measured again until its content, its blocks, the shared code or the live reference change: the script decides that,
-never you. Run it as often as you like; it costs only the pages that changed.
+**A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly wrong
+colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed or cut
+off, every link goes where the live one goes and every image keeps its alt text. A page that passed is not measured
+again until its content, its blocks, the shared code or the live reference change: the script decides that, never you.
+Run it as often as you like; it costs only the pages that changed.
 
 **A flagged page:**
 
@@ -37,37 +37,41 @@ never you. Run it as often as you like; it costs only the pages that changed.
 
 **The live page is captured once, and looked at again when a page fails.** Start `check-once.mjs recheck` in the
 background as soon as a check reports failures, and fix meanwhile. A page that failed once passes only after its second
-look; `check` takes the looks that are missing. For a page that already had one: `recheck <slug> --width <w>`. Rows
-that vary by themselves are masked, text that is gone is no longer asked for, a page that changed (a third capture
-confirms it) becomes the new reference, twice at most. When the live page has not changed it says so: the difference is
-in the build. No other way to excuse a difference exists; a written reason does not pass a page.
+look; `check` takes the looks that are missing. For a page that already had one: `recheck <slug> --width <w>`. Rows that
+vary by themselves are masked, text that is gone is no longer asked for, a page that changed (a third capture confirms
+it) becomes the new reference, twice at most. When the live page has not changed it says so: the difference is in the
+build. No other way to excuse a difference exists; a written reason does not pass a page.
 
 **A page that cannot pass stays `failed`.** Never delete it, hide it or lower the bar. Go on with the others, come back
 once, then list it first in the report with its widths, numbers and cause. The site is not ready while one is left.
 
-**When the check itself looks wrong** (the page says what the live page says and it is still flagged): do not change right
-content or code to please it: no invisible characters, no reworded text, no hidden copy. Leave the page `failed` and write
-in the report what the check says and what is really there.
-The same for a page that is right at 1000 and 1050 px and flagged at 1024: never write a rule for one checked width, the
-check stops on one. Some live pages load in one of two layouts by chance; `recheck` looks up to three more times when the
-height is what fails, and takes the layout the build has if the live page shows it.
+**When the check itself looks wrong** (the page says what the live page says and it is still flagged): do not change
+right content or code to please it: no invisible characters, no reworded text, no hidden copy. Leave the page `failed`
+and write in the report what the check says and what is really there. The same for a page that is right at 1000 and 1050
+px and flagged at 1024: never write a rule for one checked width, the check stops on one. Some live pages load in one of
+two layouts by chance; `recheck` looks up to three more times when the height is what fails, and takes the layout the
+build has if the live page shows it.
 
 **An image that differs everywhere, a little:** compare the file each side loads at that width before touching CSS. The
 source often serves a smaller rendition to small screens, and the platform serves its own sizes.
 
-**What is not run:** a confirmation round after a pass, a preview-host pass before the live one, a second roster table,
-the wide report. The content-cap row (`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.
+**Do not wait for the whole `freeze`.** It takes the first page of every type first: check those as soon as their
+pictures are there (`--only <slug,…>`), while the rest is still being captured. A pass on `aem.page` counts on
+`aem.live` when both serve the same page and code: the script compares them and only reads the page again.
 
-**Another company's player, form or map** is a plain area in both pictures: its place and size count, and its address must be
-the live one. Embed it as the source does. That it really plays or loads is the job of its dynamics check.
+**What is not run:** a confirmation round after a pass, a second roster table, the wide report. The content-cap row
+(`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.
+
+**Another company's player, form or map** is a plain area in both pictures: its place and size count, and its address
+must be the live one. Embed it as the source does. That it really plays or loads is the job of its dynamics check.
 
 **Open states are not in the picture.** The check sees the page at rest. Open every menu, drawer, dialog and tab on both
 sides, at 1440 and 360, take a screenshot of each and compare them before you call the page done.
 
-**Know what updates a feature.** Give each one `updates: { source, here }` in `parity.json`: `nobody` (a menu, a player),
-`author`, or the address that feeds it (an index, a sheet, an API). A list fed by an address gets a `new-entry` check: it
-adds a made-up entry to that address's answer, in the browser only, and the page must show it. A list that updates itself
-on the source and is typed here is `interim`, with what the owner must provide.
+**Know what updates a feature.** Give each one `updates: { source, here }` in `parity.json`: `nobody` (a menu, a
+player), `author`, or the address that feeds it (an index, a sheet, an API). A list fed by an address gets a `new-entry`
+check: it adds a made-up entry to that address's answer, in the browser only, and the page must show it. A list that
+updates itself on the source and is typed here is `interim`, with what the owner must provide.
 
 **Dynamic features are used, not counted.** Every feature marked `done` or `interim` has a check that clicks, types or
 plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest. A form

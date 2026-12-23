@@ -382,6 +382,38 @@ export function notLive(origin, width, blocked = false) {
   return `the live page was not captured at this width (${origin.note || 'no reason recorded'}): run check-once.mjs freeze again, then check`;
 }
 
+/** A served file without its own host's name in it: what must be equal on two hosts. */
+export const hostless = (text, host) => String(text).replaceAll(host, '<host>');
+/**
+ * A page that passed on one host (aem.page) and is now checked on another (aem.live) is not photographed again when both serve the
+ * same document, the same navigation, footer and index, and the same code files, byte for byte. It is still loaded on the new host at
+ * every width: text, links, embeds and overflow are read there. Anything that differs or cannot be fetched: measured in full.
+ */
+async function carryOver(o, chosen, buildOf, out, front) {
+  const moved = [...chosen.values()].map((p) => ({ slug: p.slug, build: buildOf(p), prev: readJson(join(out, 'pages', `${p.slug}.json`)) })).filter((m) => m.prev && m.prev.build && m.prev.build !== m.build && new URL(m.prev.build).pathname === new URL(m.build).pathname && Object.values(m.prev.widths).some((r) => r.pass));
+  if (!moved.length || o.stage === 'prototype') return 0;
+  const browser = await front.openBrowser({ mode: 'chrome' }); let n = 0;
+  try {
+    const ctx = await front.newContext(browser, {});
+    const served = async (url) => { const r = await ctx.request.get(url, { timeout: 30000 }).catch(() => null); return r && (r.ok() || r.status() === 404) ? `${r.status()} ${hostless((await r.body()).toString('latin1'), new URL(url).host)}` : null; };
+    const same = async (a, b) => { const [x, y] = await Promise.all([served(a), served(b)]); return x != null && x === y; };
+    const files = ['blocks', 'styles', 'scripts'].filter(existsSync).flatMap((d) => readdirSync(d, { recursive: true }).filter((f) => /\.(m?js|css)$/.test(f)).map((f) => `/${join(d, f)}`));
+    const shared = new Map(); // two origins → whether everything the pages share is the same there
+    const sharedSame = (a, b) => { const k = `${a} ${b}`; if (!shared.has(k)) shared.set(k, (async () => { let ok = true; await pool([...files, '/nav.plain.html', '/footer.plain.html', '/query-index.json'], 8, async (f) => { if (ok && !await same(a + f, b + f)) ok = false; }); return ok; })()); return shared.get(k); };
+    await pool(moved, 4, async (m) => {
+      if (!await sharedSame(new URL(m.prev.build).origin, new URL(m.build).origin) || !await same(m.prev.build, m.build)) return; let any = false;
+      for (const [w, r] of Object.entries(m.prev.widths)) {
+        const f = join(tableDir(o, w), m.slug, 'pixel.json'); const px = readJson(f); const d = px && px.capturesDropped; if (!r.pass || !d || !d.key || d.key.build !== m.prev.build) continue;
+        writeJson(f, { ...px, capturesDropped: { ...d, edsUrl: m.build, key: { ...d.key, build: m.build } } }); r.moved = true; any = true;
+      }
+      if (!any) return;
+      writeJson(join(out, 'pages', `${m.slug}.json`), { ...m.prev, build: m.build }); n += 1;
+    });
+    await ctx.close().catch(() => {});
+  } finally { await browser.close().catch(() => {}); }
+  console.log(`${n} of ${moved.length} page(s) that passed on another host are served the same here: their pictures stand, the pages are read again`);
+  return n;
+}
 async function check(o) {
   const fitted = o.stage === 'prototype' ? [] : fittedFiles();
   if (fitted.length) throw new Error(`style rules for one checked width: visitors have every width. Remove them, then check again (is the live page itself different there? list it for the owner):\n  ${fitted.join('\n  ')}`);
@@ -390,6 +422,8 @@ async function check(o) {
   const chosen = new Map(selectPages({ state: readJson(o.state), coverage: o.stage === 'prototype' ? null : readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.map((p) => [p.slug, p]));
   const buildOf = (p) => (o.edsHost ? p.liveUrl.replace(/^https?:\/\/[^/]+/, /^https?:/.test(o.edsHost) ? o.edsHost.replace(/\/$/, '') : `https://${o.edsHost.replace(/\/$/, '')}`) : p.liveUrl);
   await waitForLooks(out); await secondLooks(o);
+  const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
+  await carryOver(o, chosen, buildOf, out, front);
   const allow = readJson(join(out, 'text-allow.json'), {});
   // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
   // before the fix (a passed page keeps only its record, which is its reuse key)
@@ -418,7 +452,6 @@ async function check(o) {
   const { diffDir } = await siblings();
   const [{ presenceInventoryInPage }, { inPage, morePrelude }] = await Promise.all(['content-presence.mjs', 'clip-probe.mjs'].map((f) => import(pathToFileURL(join(diffDir, f)).href)));
   const inventory = inPage(presenceInventoryInPage, {}, morePrelude());
-  const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
   const slugs = [...new Set(o.widths.flatMap((w) => tables[w].rows.map((r) => r.slug)))]; const pages = [];
   let browser = null; let reads = 0; let kept = 0;
   try {
@@ -433,7 +466,7 @@ async function check(o) {
         const wrong = notLive(readJson(join(td, 'origin.json')), w, o.pass.includes('--blocked'));
         if (wrong) { row = { slug, error: wrong }; for (const f of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json']) rmSync(join(td, f), { force: true }); }
         let read;
-        if (old && old.pass && at && old.measuredAt === at && prev.build === build) { read = { overflow: old.overflow, missing: [] }; kept += 1; }
+        if (old && old.pass && at && old.measuredAt === at && prev.build === build && !old.moved) { read = { overflow: old.overflow, missing: [] }; kept += 1; }
         else if (row && !(row.error && row.pct == null)) {
           const live = liveSide(o, slug, w);
           if (!live) read = { error: 'no live snapshot (reference.mjs freeze)' };
