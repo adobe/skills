@@ -48,13 +48,13 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const root = mkdtempSync(join(tmpdir(), 'crawl-to-seeder-'));
 const at = (...p) => join(root, 'stardust', ...p);
 const run = (path, ...args) => { const r = spawnSync(process.execPath, [script(path), ...args], { cwd: root, encoding: 'utf8' }); assert.equal(r.status, 0, `${path}: ${r.stderr}${r.stdout}`); return r.stdout; };
-// a seeder run on a fresh sheet → { rows: { source: destination }, decisions: { source: [target path, why] } }
+// a seeder run on a fresh sheet → { rows: [[source, destination]], decisions: [[source, target path, why]] }, every line kept
 const seed = () => {
   rmSync(at('redirects.tsv'), { force: true });
   const out = run('rollout/scripts/seed-redirects.mjs');
   const rows = readFileSync(at('redirects.tsv'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split('\t'));
   const decisions = out.split('\n').filter((l) => /^ {2}\//.test(l)).map((l) => l.trim().split('\t'));
-  return { rows: Object.fromEntries(rows), decisions: Object.fromEntries(decisions.map(([from, to, why]) => [from, [new URL(to).pathname, why]])) };
+  return { rows, decisions: decisions.map(([from, to, why]) => [from, new URL(to).pathname, why]).sort() };
 };
 
 try {
@@ -84,15 +84,15 @@ try {
   const checkSeed = (when, waiting = null) => {
     const { rows, decisions } = seed();
     check(`${when}: every permanent redirect${waiting ? ` but the one to ${waiting}` : ''} has a row, and it leads to the migrated file of the page the source redirects to`, () => {
-      const landed = Object.fromEntries(Object.entries(rows).map(([from, to]) => [from, served[to] ?? `no migrated page is served at ${to}`]));
-      assert.deepEqual(landed, Object.fromEntries(permanent.map(([from, [, to]]) => [from, to]).filter(([, to]) => to !== waiting)));
+      const landed = rows.map(([from, to]) => [from, served[to] ?? `no migrated page is served at ${to}`]).sort();
+      assert.deepEqual(landed, permanent.map(([from, [, to]]) => [from, to]).filter(([, to]) => to !== waiting).sort());
     });
     check(`${when}: a 302, a script move and a 301 that a script moves on are listed for a decision, with the page they reach`, () => {
-      assert.deepEqual(decisions, {
-        '/promo': ['/about.html', '302: a 302 hop'],
-        '/js-move': ['/contact', 'js redirect'],
-        '/old-campaign': ['/about.html', '301 to /campaign, then a client redirect'],
-      });
+      assert.deepEqual(decisions, [
+        ['/js-move', '/contact', 'js redirect'],
+        ['/old-campaign', '/about.html', '301 to /campaign, then a client redirect'],
+        ['/promo', '/about.html', '302: a 302 hop'],
+      ]);
     });
   };
   checkSeed('before rollout');
