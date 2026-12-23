@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, formatSummary, freezeHintSeconds, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -79,6 +79,9 @@ check('pickDetails: worst first, every template before a second page of one', ()
   const row = (slug, template, pct) => ({ slug, template, widths: { 360: { pass: false, pixelPass: false, pct, missing: [], overflow: 0 }, 768: { pass: true }, 1024: { pass: false, pixelPass: true, pct: 0, overflow: 90 } } });
   assert.deepEqual(pickDetails([row('a', 't', 9), row('b', 't', 8), row('c', 'u', 2)], 2).map((d) => d.slug), ['a', 'c']);
   assert.deepEqual(pickDetails([{ slug: 'e', widths: { 360: { pass: false, error: 'x', missing: [] } } }], 5), []);
+});
+check('freezeOrder: one page of every type first', () => {
+  assert.deepEqual(freezeOrder([['a', 't'], ['b', 't'], ['c', 't'], ['d', 'u'], ['e']].map(([slug, type]) => ({ slug, type }))).map((p) => p.slug), ['a', 'd', 'e', 'b', 'c']);
 });
 check('hintSeconds stays between 15 minutes and 4 hours; the summary lists failures first', () => {
   assert.equal(hintSeconds(1, 4, 3), 900); assert.equal(hintSeconds(5000, 4, 3), 14400); assert.ok(hintSeconds(50, 4, 1) > hintSeconds(50, 4, 3));

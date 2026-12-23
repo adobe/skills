@@ -42,7 +42,8 @@ check: exit 0 every page passes, 2 a page is flagged, 1 error
   --detail-max <n>       12      page × width details to run, worst first, one per template before a second
   --no-detail            the quick check only
   --max-browsers <n>     3       (or STARDUST_MAX_BROWSERS)
-freeze: capture the live side of every page of state.json at every width, one capture each. Start it in the background when the
+freeze: capture the live side of every page of state.json at every width, one capture each, the first page of every
+  type before the others. Start it in the background when the
   roster is known; check reuses it and only then does no page wait for the live site. exit 2 = a page not frozen
 recheck: is the difference the live page's own? Captures the live page again and compares it with the frozen reference;
   when they disagree a third capture decides. Without <slug>: every page × width that failed and has not had its second
@@ -238,11 +239,16 @@ async function siblings() {
   return { diffDir: dirname(diff) };
 }
 
+/** The first page of every type, then every second one, and so on: what is built first can be checked first. Pure. */
+export function freezeOrder(pages) {
+  const n = new Map(); return pages.map((p, i) => { const k = p.type || p.slug; n.set(k, (n.get(k) || 0) + 1); return { p, i, turn: n.get(k) }; }).sort((a, b) => a.turn - b.turn || a.i - b.i).map((x) => x.p);
+}
+
 async function freeze(o) {
   const state = readJson(o.state); if (!state) throw new Error(`${o.state} not found`);
   const pages = (state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf && (!o.only || o.only.includes(p.slug)));
   if (!pages.length) throw new Error('no page with a url to freeze');
-  const jobs = pages.flatMap((p) => o.widths.map((w) => ({ p, w }))); let bad = 0; let reused = 0;
+  const jobs = freezeOrder(pages).flatMap((p) => o.widths.map((w) => ({ p, w }))); let bad = 0; let reused = 0;
   await pool(jobs, Math.min(2, o.browsers), async ({ p, w }) => { // two at once: the live site is visited slowly
     const archetype = join(GATES, `${p.slug}-${w}`);
     const dir = o.stage === 'prototype' || existsSync(join(archetype, 'baseline.json')) ? archetype : join(GATES, `all-${w}`, p.slug);
