@@ -848,9 +848,9 @@ const holding = async (p, args, until) => {
   } finally { release(); putGates.delete(p); }
   return going;
 };
-// Runs `fn` with `file` deleted when the server gets a request that ends with `url`: after the run listed it, before it reads it.
+// Runs `fn` with `file` (or a folder) deleted when the server gets a request that ends with `url`.
 const dropping = async (file, url, fn) => {
-  const drop = (req) => { if (req.url.endsWith(url)) rmSync(file, { force: true }); };
+  const drop = (req) => { if (req.url.endsWith(url)) rmSync(file, { recursive: true, force: true }); };
   server.on('request', drop);
   try { return await fn(); } finally { server.off('request', drop); }
 };
@@ -887,20 +887,23 @@ await check('an edited live page that --force sends while another page\'s file i
   assert.deepEqual([l['/q1'].status, l['/q1'].sendPending], ['live', undefined]);
   assert.deepEqual([l['/q3'].status, l['/q3'].sendPending], ['put-fail', true]);
 });
-await check('a log that cannot be written ends the run with exit 2, its rows saved first: a page in flight stays owed a send, and the next run sends it (#1087)', async () => {
-  site('site-1087c', ['s1', 's2', 's3']);
+await check('a log that cannot be written ends the run with exit 2, its rows saved first: a page that finished is live and not sent again, a page in flight stays owed a send (#1087)', async () => {
+  site('site-1087c', ['s1']);
   assert.equal((await run(['--content', 'site-1087c'])).code, 0);
-  writeFileSync(join(proj, 'site-1087c', 's1.html'), '<div><h1>s1</h1><p>edited</p></div>\n');
-  // the log is a directory: the first page to log, /s2, throws while /s1 is held
-  const r = await holding('/s1', ['--content', 'site-1087c', '--concurrency', '2', '--force', '--log', 'site-1087c'], () => false);
+  site('site-1087c', ['s1', 's2', 's3']); // /s1 is live and edited, /s2 and /s3 are new
+  const logDir = join(proj, 'site-1087c-log'); mkdirSync(logDir);
+  // /s1 is held; the other worker finishes /s2, then the log's folder goes while it sends /s3, whose log line throws
+  const r = await dropping(logDir, '/s3.html', () => holding('/s1', ['--content', 'site-1087c', '--concurrency', '2', '--force', '--log', 'site-1087c-log/log.jsonl'], () => false));
   assert.equal(r.code, 2, r.err);
-  assert.match(r.err, /fatal: EISDIR/);
+  assert.match(r.err, /^\[1\/3\] OK {3}\/s2 \(live\)$/m);
+  assert.match(r.err, /fatal: ENOENT.*log\.jsonl/);
   assert.doesNotMatch(r.err, /done\./);
   const l = ledgerOf('site-1087c');
+  assert.equal(l['/s2']?.status, 'live', 'finished before the log broke');
   assert.deepEqual([l['/s1'].status, l['/s1'].sendPending], ['live', true], 'in flight when the run ended');
   const from = requests.length;
   assert.equal((await run(['--content', 'site-1087c'])).code, 0);
-  assert.deepEqual(putsOf(since(from)), ['/s1']);
+  assert.deepEqual(putsOf(since(from)), ['/s1'], 'only the page in flight: /s2 and /s3 had landed');
 });
 await check('a file that cannot be read at the verifyPending check fails its page only: the pages checked before it are saved, the others are sent (#1087)', async () => {
   site('site-1087d', ['t1-held', 't2-held']);
