@@ -1,3 +1,10 @@
+## [1.7.7](https://github.com/adobe/skills/compare/rollout-v1.7.6...rollout-v1.7.7) (2026-12-23)
+
+
+### Bug Fixes
+
+* **stardust:** seeded redirects go to the URL each page is served at ([#1071](https://github.com/adobe/skills/issues/1071)) ([57d2783](https://github.com/adobe/skills/commit/57d2783fdf14b81cccc49f022ee91b63df0937e5))
+
 ## [1.7.6](https://github.com/adobe/skills/compare/rollout-v1.7.5...rollout-v1.7.6) (2026-12-22)
 
 
