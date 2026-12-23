@@ -1,3 +1,11 @@
+## [1.9.5](https://github.com/adobe/skills/compare/deploy-v1.9.4...deploy-v1.9.5) (2026-12-23)
+
+
+### Bug Fixes
+
+* **stardust:** an unreadable file fails only its page in deploy-batch ([#1090](https://github.com/adobe/skills/issues/1090)) ([3bfcb34](https://github.com/adobe/skills/commit/3bfcb348522a1b8d587274653db114ce8f010c77)), closes [#1087](https://github.com/adobe/skills/issues/1087)
+* **stardust:** deploy-batch saves a changed ledger row once ([#1085](https://github.com/adobe/skills/issues/1085)) ([1649412](https://github.com/adobe/skills/commit/1649412f69e9540d8da90ad3c18eeb262c759d9a)), closes [#1076](https://github.com/adobe/skills/issues/1076)
+
 ## [1.9.4](https://github.com/adobe/skills/compare/deploy-v1.9.3...deploy-v1.9.4) (2026-12-23)
 
 
