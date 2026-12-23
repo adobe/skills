@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -35,6 +35,14 @@ check('whole: a superscript inside a text is given back, so a build that keeps i
   assert.equal(contentProblems(live, page('Town hall: Monday 26 March 2025 Plain text')).length, 1);
   const long = 'The last public meeting will take place in the town on Tuesday 20'; const p = ['p', null, 1, long, ['sup', null, 2, 'th'], ' May with an open day'];
   assert.equal(whole([item(long)], p)[0].text, `${long}th May with an open day`);
+});
+check('embedProblems: the same film or form passes however it is shown; another one, or none, does not', () => {
+  const yt = (id, q = '') => ({ src: `https://www.youtube.com/embed/${id}?rel=0${q}` }); const form = (id) => ({ src: `https://forms.example/r.aspx?id=${id}&embed=true` });
+  assert.equal(embedKey(yt('abc', '&vq=hd1080').src), embedKey('https://www.youtube-nocookie.com/embed/abc'));
+  assert.deepEqual(embedProblems([yt('abc', '&vq=hd1080'), form('UrAD7tHjH0m5')], [form('UrAD7tHjH0m5'), yt('abc')]), []);
+  assert.deepEqual(embedProblems([yt('abc')], [yt('xyz')]).map((p) => p.text), ['youtube.com/embed/abc is missing', 'youtube.com/embed/xyz is not on the live page']); assert.equal(embedProblems([form('UrAD7tHjH0m5')], [form('UrAD7tHjH0m6')]).length, 2);
+  assert.equal(embedProblems([yt('abc'), yt('abc')], [yt('abc')]).length, 1); assert.equal(embedProblems([yt('abc')], undefined).length, 1);
+  assert.deepEqual(embedProblems(undefined, undefined), []); assert.equal(embedProblems(undefined, [yt('abc')]).length, 1);
 });
 check('shows: markup may split a string, a short one must match a whole word', () => {
   const h = haystack('Our tours\nBuy now for $ 5 only\nFrenchman');

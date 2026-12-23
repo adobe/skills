@@ -183,7 +183,18 @@ export function contentProblems(live, page, { variable = [], allow = [] } = {}) 
   for (const i of visible) { const k = squash(i.text); if (['text', 'heading', 'link', 'button'].includes(i.kind) && k.length >= 4 && cut.has(k) && !open.has(k)) add({ kind: 'cut', text: i.text }); }
   return out;
 }
-const say = { words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"` };
+/** What an embed shows: its host, path and the long values of its query (a film's or a form's id); how it is shown (rel=0, vq=…) is left out. */
+export function embedKey(src) {
+  let u; try { u = new URL(src); } catch { return String(src); }
+  return `${u.host.replace(/^www\./, '').replace('youtube-nocookie.', 'youtube.')}${u.pathname.replace(/\/$/, '')} ${[...u.searchParams].filter(([, v]) => v.length >= 8).map(([k, v]) => `${k}=${v}`).sort().join('&')}`.trim();
+}
+/** Embeds only one side has. Their insides are not in the pictures (stitch-shot coverEmbeds), so the address is what is compared. */
+export function embedProblems(live = [], build = []) {
+  const have = build.map((e) => embedKey(e.src));
+  const gone = live.map((e) => embedKey(e.src)).filter((k) => { const i = have.indexOf(k); if (i >= 0) have.splice(i, 1); return i < 0; });
+  return [...gone.map((k) => ({ kind: 'embed', text: `${k} is missing` })), ...have.map((k) => ({ kind: 'embed', text: `${k} is not on the live page` }))];
+}
+const say = { embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"` };
 
 // ---- pure: rows ------------------------------------------------------------------------------------------
 /** One width of one page: gate-all's row + the page read → { pass, pct, heightDelta, overflow, missing, reasons, error? }. */
@@ -333,7 +344,7 @@ function liveSide(o, slug, w) {
     const s = readJson(join(d, 'live-snapshot.json'));
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { file: join(d, 'live-snapshot.json'), url: s.url, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), variable: (readJson(join(d, 'baseline.json')) || {}).variable || [] };
+    if (inv) return { file: join(d, 'live-snapshot.json'), url: s.url, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), variable: (readJson(join(d, 'baseline.json')) || {}).variable || [], embeds: (readJson(join(d, 'baseline.json')) || {}).embeds };
   }
   return null;
 }
@@ -411,7 +422,7 @@ async function check(o) {
             if (!read.error) {
               const but = { variable: live.variable, allow: (allow[slug] || []).map((x) => x.text) }; const missing = missingText(live.items, read.text, but);
               const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
-              read = { overflow: read.overflow, wide: read.wide, missing, content: contentProblems(live, read, but).filter((p) => p.kind !== 'words' || !said.some((m) => squash(p.text).includes(m) || m.includes(squash(p.text)))) };
+              read = { overflow: read.overflow, wide: read.wide, missing, content: [...embedProblems(live.embeds, (readJson(join(td, 'eds.capture.json')) || {}).embeds), ...contentProblems(live, read, but).filter((p) => p.kind !== 'words' || !said.some((m) => squash(p.text).includes(m) || m.includes(squash(p.text))))] };
             }
           }
         }
@@ -521,10 +532,11 @@ async function recheck(o) {
   const compare = (x, y) => R.assess([join(x, 'baseline.png'), join(y, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
   await capture(now);
   const a = compare(dir, now);
-  const snap = readJson(join(now, 'live-snapshot.json')); const items = (((snap || {}).probes || {}).contentPresence || {}).inv?.items || null;
+  const snap = readJson(join(now, 'live-snapshot.json')); const seen = (((snap || {}).probes || {}).contentPresence || {}).inv?.items || null; const items = seen && whole(seen, snap.dom);
   const visible = items ? haystack(items.filter((x) => x.state === 'visible').map((x) => x.text).join('\n')) : null;
   const fresh = ((((snap || {}).probes || {}).contentDiff || [])[0] || { roots: {} }).roots['P:body'];
-  const still = (p) => (p.kind === 'link' ? fresh.items.some((i) => squash(i.text) === squash(p.text) && linkKey(i.href, base.url, [new URL(base.url).host]) === (p.live === '/' ? '' : p.live)) : p.kind === 'words' ? fresh.items.some((i) => squash(i.text) === squash(p.text)) : true);
+  const said = fresh ? whole(fresh.items, snap.dom) : [];
+  const still = (p) => (p.kind === 'link' ? fresh.items.some((i) => squash(i.text) === squash(p.text) && linkKey(i.href, base.url, [new URL(base.url).host]) === (p.live === '/' ? '' : p.live)) : p.kind === 'words' ? said.some((i) => squash(i.text) === squash(p.text)) : true);
   const gone = visible ? [...(r.missing || []).filter((m) => !shows(visible, m.text)), ...(fresh ? (r.content || []).filter((p) => !still(p)) : [])].map((m) => m.text) : [];
   const d = recheckDecision(a, { variable: base.variable || [], gone, height: a.height });
   if (d.action === 'replace') { // the two disagree: a third capture says which one is the page

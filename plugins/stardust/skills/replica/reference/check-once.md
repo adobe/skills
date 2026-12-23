@@ -51,6 +51,9 @@ source often serves a smaller rendition to small screens, and the platform serve
 **What is not run:** a confirmation round after a pass, a preview-host pass before the live one, a second roster table,
 the wide report. The content-cap row (`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.
 
+**Another company's player, form or map** is a plain area in both pictures: its place and size count, and its address must be
+the live one. Embed it as the source does. That it really plays or loads is the job of its dynamics check.
+
 **Open states are not in the picture.** The check sees the page at rest. Open every menu, drawer, dialog and tab on both
 sides, at 1440 and 360, take a screenshot of each and compare them before you call the page done.
 

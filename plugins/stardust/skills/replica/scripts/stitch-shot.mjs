@@ -484,7 +484,7 @@ export function readBaselineProvenance(dir) {
 
 // baseline.json: when the origin was frozen, for which page (url, width) and under which capture settings
 // (vh, settle), what it measured (height, chunks) and whether every declared font face loaded.
-export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, capturedAt = new Date().toISOString() }) {
+export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, capturedAt = new Date().toISOString() }) {
   return {
     writtenBy: BASELINE_WRITER,
     schema: BASELINE_SCHEMA,
@@ -497,6 +497,7 @@ export function baselineProvenance({ url, width, vh, height, settle = false, chu
     chunks: chunks == null ? null : Number(chunks),
     fontsFailed: Array.isArray(fontsFailed) ? fontsFailed : [],
     fixedLayers,
+    ...(embeds && embeds.length ? { embeds } : {}),
     ...(timers ? { timers } : {}), // only a capture taken with --hold-timers has it
   };
 }
@@ -623,28 +624,22 @@ export function faceKey(f) {
 }
 
 /**
- * Waits until every embed on the page (a player, a form, a map: a frame of at least 50×50 px) has drawn something and stopped
- * changing, at most `max` ms together. A lazy frame starts loading only when the settle scroll reaches it, seconds after the same
- * embed on a source that loads it at once: captured too early it is an empty box on one side. → the hosts still empty.
+ * Another company's player, form or map (a frame of at least 50×50 px from another origin) is not the page's own work and draws
+ * when its server likes: the picture shows a plain area in its place, on both sides, so its position and size still count. What it
+ * shows is judged by its address: → [{ src }] in document order, the record's `embeds` (check-once compares the two sides).
  */
-export async function settleEmbeds(page, { max = 12000, poll = 500 } = {}) {
-  const end = Date.now() + max; const left = new Map(); const seen = new Map();
-  const drawn = () => { const b = document.body; return b ? `${b.innerText.trim().length}:${b.querySelectorAll('img,video,canvas,svg,input,button').length}` : '0:0'; };
-  const cap = (work, ms) => Promise.race([work.catch(() => null), new Promise((r) => { setTimeout(r, ms, null); })]);
-  for (;;) {
-    left.clear();
-    for (const f of page.frames()) {
-      if (f.parentFrame() !== page.mainFrame()) continue;
-      const box = await cap(f.frameElement().then((el) => el.boundingBox()), 1000);
-      if (!box || box.width < 50 || box.height < 50) continue;
-      const now = await cap(f.evaluate(drawn), 1000); const was = seen.get(f); seen.set(f, now);
-      if (!now || now === '0:0' || now !== was) { let host = f.url(); try { host = new URL(host).host || host; } catch { /* about:blank */ } left.set(f, { host, empty: !now || now === '0:0' }); }
-    }
-    if (!left.size || Date.now() >= end) return [...left.values()].filter((x) => x.empty).map((x) => x.host);
-    await page.waitForTimeout(poll);
-  }
+export async function coverEmbeds(page) {
+  return page.evaluate(() => [...document.querySelectorAll('iframe')].flatMap((el) => {
+    const src = el.getAttribute('src') || el.dataset.src || ''; const b = el.getBoundingClientRect(); let url;
+    try { url = new URL(src, location.href); } catch { return []; }
+    if (!src || !/^https?:$/.test(url.protocol) || url.origin === location.origin || b.width < 50 || b.height < 50) return [];
+    (window.__sdEmbeds ||= []).push([el, el.getAttribute('src'), el.getAttribute('style')]);
+    el.style.setProperty('background', '#8a7f96', 'important'); el.src = 'about:blank';
+    return [{ src: url.href }];
+  }));
 }
-export const embedLines = (hosts) => (hosts.length ? [`stitch-shot WARNING: embed(s) still empty when captured: ${hosts.join(', ')}`] : []);
+/** The attributes as the page wrote them, for the snapshot that is read after the picture. */
+const uncoverEmbeds = (page) => page.evaluate(() => { for (const [el, src, style] of window.__sdEmbeds || []) for (const [k, v] of [['src', src], ['style', style]]) if (v == null) el.removeAttribute(k); else el.setAttribute(k, v); delete window.__sdEmbeds; });
 
 /**
  * The dead faces of a capture. `faces` = every FontFace of document.fonts after document.fonts.ready, as
@@ -907,7 +902,6 @@ async function main() {
         }
       });
       await page.waitForTimeout(3000);
-      for (const line of embedLines(await settleEmbeds(page))) console.error(line);
       // Timed marketing/newsletter modals (CH-1) often fire DURING the settle
       // window — sweep again so a late interstitial isn't baked into the
       // stitched capture (recorded: a fashion retailer's "Sign up, stay updated!").
@@ -969,6 +963,7 @@ async function main() {
         while (id-- > 0) { window.clearTimeout(id); window.clearInterval(id); }
       }
     });
+    const embeds = await coverEmbeds(page);
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(800);
 
@@ -1081,17 +1076,18 @@ async function main() {
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
     else writeFileSync(out, pngBuf);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
     let snapshot = null;
     if (opts.snapshot) {
+      await uncoverEmbeds(page);
       const snap = await takeSnapshot(page, url, opts, { html: entryHtml, status: entry.status(), tier: liveSession.browserTier(browser) });
       snapshot = { file: opts.snapshot, capturedAt: snap.capturedAt, contentHash: snap.contentHash };
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
