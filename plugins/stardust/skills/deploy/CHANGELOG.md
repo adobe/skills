@@ -1,3 +1,10 @@
+## [1.9.4](https://github.com/adobe/skills/compare/deploy-v1.9.3...deploy-v1.9.4) (2026-12-23)
+
+
+### Bug Fixes
+
+* **stardust:** media upload saves only the ledger rows it changed ([#1072](https://github.com/adobe/skills/issues/1072)) ([1a9742a](https://github.com/adobe/skills/commit/1a9742a02331e6d6b30cddd7e497ebaed908b756)), closes [#1069](https://github.com/adobe/skills/issues/1069)
+
 ## [1.9.3](https://github.com/adobe/skills/compare/deploy-v1.9.2...deploy-v1.9.3) (2026-12-22)
 
 
