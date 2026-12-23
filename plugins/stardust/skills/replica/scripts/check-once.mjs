@@ -382,8 +382,8 @@ export function notLive(origin, width, blocked = false) {
   return `the live page was not captured at this width (${origin.note || 'no reason recorded'}): run check-once.mjs freeze again, then check`;
 }
 
-/** A served file without its own host's name in it: what must be equal on two hosts. */
-export const hostless = (text, host) => String(text).replaceAll(host, '<host>');
+/** A served file without its own host's name and the one-time nonce of its scripts: what must be equal on two hosts. */
+export const hostless = (text, host) => [...new Set([...String(text).matchAll(/\bnonce="([^"]+)"/g)].map((m) => m[1]))].reduce((t, n) => t.replaceAll(n, '<nonce>'), String(text).replaceAll(host, '<host>'));
 /**
  * A page that passed on one host (aem.page) and is now checked on another (aem.live) is not photographed again when both serve the
  * same document, the same navigation, footer and index, and the same code files, byte for byte. It is still loaded on the new host at
