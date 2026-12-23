@@ -390,7 +390,7 @@ async function main() {
   let skipped = 0;
   let resumed = 0;
   const refused = []; // pages answered 429 while the delivery host is not blocked: not checked, their rows kept
-  const changed = new Set(); // the pages whose rows this run writes: another batch on the same ledger owns the others
+  const changed = new Set(); // the pages whose rows this run changed since its last save: any other row may be another batch's by now
   for (const p of pages) {
     // A page a 429 halted after its last step carries verifyPending: when it stands for this file and this target, the
     // page is checked again and never sent again, with --force too (the same bytes to the same place). When it does
@@ -430,7 +430,7 @@ async function main() {
     try { mergeLedger(args.ledger, own, { onBad: (e) => {
       Object.assign(own, disk, ledger); // nothing on disk to merge with: the rows as read at start, the changed ones on top
       console.error(`[deploy-batch] ledger on disk unreadable (${e.message}) — every row this run read or changed is written over it`);
-    } }); }
+    } }); changed.clear(); } // only once saved: after an error the next save writes these rows too
     catch (e) { console.error(`[deploy-batch] ${e.message}`); }
   };
   const logLine = async (o) => appendFile(args.log, `${JSON.stringify({ t: new Date().toISOString(), ...o })}\n`);
@@ -446,6 +446,7 @@ async function main() {
     if (args.force) forcedRow(p.webPath);
     changed.add(p.webPath);
     const { rec, halt } = await deployOne(p, args, ledger, logLine);
+    changed.add(p.webPath); // again: a save for another page while this one was in flight cleared it, before its result
     done += 1;
     results.push({ path: p.webPath, rec, halt });
     if (halt) {
