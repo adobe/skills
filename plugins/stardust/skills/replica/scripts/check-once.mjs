@@ -349,7 +349,7 @@ async function check(o) {
   const together = Math.min(o.browsers, o.widths.length); const each = Math.max(1, Math.floor(o.browsers / together));
   const tables = {}; const failures = [];
   await pool(o.widths, together, async (w) => {
-    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--max-browsers', String(each), '--state', o.state, ...o.pass];
+    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--spots', '--max-browsers', String(each), '--state', o.state, ...o.pass];
     if (o.stage === 'prototype') args.push('--stage', 'prototype', ...(o.protoBase ? ['--proto-base', o.protoBase] : [])); else args.push('--coverage', o.coverage);
     if (o.edsHost) args.push('--eds-host', o.edsHost);
     if (o.only) args.push('--only', o.only.join(','));

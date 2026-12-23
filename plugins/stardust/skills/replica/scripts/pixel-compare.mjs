@@ -19,6 +19,7 @@
  *     --threshold <pct>    pass bar; exit 2 above it  (default 10)
  *     --band <px>          band height for breakdown  (default 500)
  *     --pm-threshold <n>   pixelmatch per-pixel color threshold (default 0.1)
+ *     --spots              list the places where one side shows something and the other is empty (JSON `spots`)
  *     --tint <dE>          flat areas whose colours are more than dE apart count too (default off; check-once.mjs: 2)
  *     --mask <yA:h[@yB]>   exclude a row band from the number (repeatable, comma
  *                          list): rows yA..yA+h in A and yB..yB+h in B (yB
@@ -147,6 +148,8 @@ Usage: node pixel-compare.mjs <a.png> <b.png> [options]
   --threshold <pct>   pass bar as percent; exit 2 above it (default 10)
   --band <px>         band height for the breakdown (default 500)
   --pm-threshold <n>  pixelmatch per-pixel color threshold (default 0.1)
+  --spots             list the places where one side shows something and the other is empty: a lost icon,
+                      cut-off text. Far below 1 % of a page, so the percentage never shows them (JSON: spots)
   --tint <dE>         flat areas whose colours are more than dE apart (CIE76) count too; pixelmatch
                       leaves out a colour that is a little off, however large the area (default off)
   --mask <yA:h[@yB]>  exclude a row band (authored-volatile region) on both sides;
@@ -181,7 +184,7 @@ function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0 };
+  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0, spots: false };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--out') { opts.out = rest[i += 1]; }
@@ -189,6 +192,7 @@ function parseArgs(argv) {
     else if (a === '--band') { opts.band = Number(rest[i += 1]); }
     else if (a === '--pm-threshold') { opts.pmThreshold = Number(rest[i += 1]); }
     else if (a === '--tint') { opts.tint = Number(rest[i += 1]); if (!(opts.tint > 0)) { console.error(`bad --tint "${rest[i]}" — expected a colour distance above 0\n\n${HELP}`); process.exit(1); } }
+    else if (a === '--spots') { opts.spots = true; }
     else if (a === '--json') { opts.json = true; }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
     else if (a === '--worker') { opts.worker = true; }
@@ -501,6 +505,39 @@ export function tinted(A, B, out, w, h, dE, size = 16) {
   return added;
 }
 
+/**
+ * --spots: places where one side shows something and the other is empty, on aligned pictures of the same size. In squares of
+ * 8 px: ink (brightness range ≥ 60) on one side while the other is flat (< 12) there and one square around, so text that only
+ * moved a little is no spot. Squares that touch are one spot; fewer than SPOT_MIN are noise. skip[y] = a masked row.
+ * → [{ kind: 'missing' | 'extra', x, y, w, h, squares }], largest first; missing = the live side (A) has it. Two captures
+ * of one page: none in 80 of 80. Pure.
+ */
+export const SPOT_MIN = 5;
+export function spots(A, B, w, h, { skip = null, size = 8, ink = 60, flat = 12, min = SPOT_MIN } = {}) {
+  const W = Math.floor(w / size); const H = Math.floor(h / size);
+  const range = (D) => {
+    const lo = new Uint8Array(W * H).fill(255); const hi = new Uint8Array(W * H);
+    for (let y = 0; y < H * size; y += 1) { if (skip && skip[y]) continue; for (let x = 0; x < W * size; x += 1) { const i = (y * w + x) * 4; const v = (D[i] * 299 + D[i + 1] * 587 + D[i + 2] * 114) / 1000; const c = Math.floor(y / size) * W + Math.floor(x / size); if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; } }
+    return { lo, hi };
+  };
+  const ra = range(A); const rb = range(B); const out = [];
+  const around = ({ lo, hi }, cx, cy) => { let l = 255; let t = 0; for (let y = Math.max(0, cy - 1); y <= Math.min(H - 1, cy + 1); y += 1) for (let x = Math.max(0, cx - 1); x <= Math.min(W - 1, cx + 1); x += 1) { l = Math.min(l, lo[y * W + x]); t = Math.max(t, hi[y * W + x]); } return t - l; };
+  for (const [kind, p, q] of [['missing', ra, rb], ['extra', rb, ra]]) {
+    const hit = new Uint8Array(W * H);
+    for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1) if (p.hi[y * W + x] - p.lo[y * W + x] >= ink && around(q, x, y) < flat) hit[y * W + x] = 1;
+    for (let c = 0; c < hit.length; c += 1) {
+      if (hit[c] !== 1) continue;
+      const todo = [c]; hit[c] = 2; let n = 0; let [x0, x1, y0, y1] = [W, 0, H, 0];
+      while (todo.length) {
+        const k = todo.pop(); const x = k % W; const y = (k - x) / W; n += 1; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        for (let v = Math.max(0, y - 1); v <= Math.min(H - 1, y + 1); v += 1) for (let u = Math.max(0, x - 1); u <= Math.min(W - 1, x + 1); u += 1) if (hit[v * W + u] === 1) { hit[v * W + u] = 2; todo.push(v * W + u); }
+      }
+      if (n >= min) out.push({ kind, x: x0 * size, y: y0 * size, w: (x1 - x0 + 1) * size, h: (y1 - y0 + 1) * size, squares: n });
+    }
+  }
+  return out.sort((a, b) => b.squares - a.squares);
+}
+
 export function alignedCompare(A, B, w, HA, HB, { alignMax = 400, band = 500, maskA = null, maskB = null, countDiff }) {
   const stride = w * 4;
   const evalRows = (y0, y1, d) => {
@@ -548,7 +585,7 @@ export function alignedCompare(A, B, w, HA, HB, { alignMax = 400, band = 500, ma
     bands.push({ y0, y1, pct: den ? (100 * num) / den : 0 });
   }
   const { steps, insertedRows, deletedRows, maxOffset, totalShift } = shape;
-  return { differing, rows, pct: rows ? (100 * differing) / (rows * w) : 0, steps, insertedRows, deletedRows, maxOffset, totalShift, bands, diff };
+  return { differing, rows, pct: rows ? (100 * differing) / (rows * w) : 0, steps, insertedRows, deletedRows, maxOffset, totalShift, bands, diff, moved, skip: Uint8Array.from({ length: HA }, (_, i) => ((maskA && maskA[i]) || (mapB[i] >= 0 && maskB && maskB[mapB[i]]) ? 1 : 0)) };
 }
 
 // Header step 6: the reason a candidate map is not used, or null.
@@ -730,7 +767,8 @@ async function main() {
   const pass = crit ? crit.pass : (opts.verdict === 'aligned' ? aligned.pct : pct) <= opts.threshold;
   // Auxiliary number (never the verdict — header): --text-boxes text-only %.
   const text = opts.textBoxes ? textBoxPct(diff, readTextBoxes(opts.textBoxes), w, h, masked) : null;
-  const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
+  const inked = !opts.spots ? null : aligned && aligned.used ? spots(fa.data, cand.moved, w, a.height, { skip: cand.skip }) : spots(ca.data, cb.data, w, h, { skip: masked });
+  const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
   if (opts.jsonOut) writeFileSync(opts.jsonOut, `${summary()}\n`);
   if (opts.json) {
     console.log(summary());

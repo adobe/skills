@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ALIGN, alignVerdict, alignedCompare, alignedPathOf, chroma, alignedLine, offsetBound, offsetBreakpoints, offsetMap, offsetsText, pixelVerdict, rowSignatures, stepsOf, tinted,
+  ALIGN, alignVerdict, alignedCompare, alignedPathOf, chroma, alignedLine, offsetBound, offsetBreakpoints, offsetMap, offsetsText, pixelVerdict, rowSignatures, spots, stepsOf, tinted,
 } from '../pixel-compare.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -231,6 +231,14 @@ check('tinted: a flat area in a slightly wrong colour counts whole; equal colour
   assert.equal(run(peach, white)[0], W2 * H2); assert.equal(run(peach, peach)[0], 0); assert.equal(run(white, () => [254, 254, 254])[0], 0, 'one step of brightness is not a tint');
   const [half, out] = run(peach, (x) => (x < 32 ? peach() : white())); assert.equal(half, 32 * H2); assert.deepEqual([...out.slice(40 * 4, 40 * 4 + 4)], [255, 0, 0, 255], 'painted, so the bands and the aligned count see it');
   const text = (x, y) => ((x + y) % 2 ? [0, 0, 0] : [255, 255, 255]); assert.equal(run(text, (x, y) => text(x, y).map((v) => Math.max(0, v - 20)))[0], 0, 'text is left to pixelmatch');
+});
+check('spots: a lost icon and an added one are named; text that moved a little, faint marks and masked rows are not', () => {
+  const W2 = 160; const H2 = 96; const img = (...boxes) => { const d = new Uint8Array(W2 * H2 * 4).fill(255); for (const [x, y, bw, bh, c = 0] of boxes) for (let yy = y; yy < y + bh; yy += 1) for (let xx = x; xx < x + bw; xx += 1) if ((xx + yy) % 3) d.set([c, c, c, 255], (yy * W2 + xx) * 4); return d; };
+  const icon = img([40, 32, 24, 24]); const none = img();
+  assert.deepEqual(spots(icon, none, W2, H2), [{ kind: 'missing', x: 40, y: 32, w: 24, h: 24, squares: 9 }]); assert.equal(spots(none, icon, W2, H2)[0].kind, 'extra');
+  assert.deepEqual(spots(icon, icon, W2, H2), []); assert.deepEqual(spots(icon, img([45, 35, 24, 24]), W2, H2), [], 'moved by 5 px');
+  assert.deepEqual(spots(img([40, 32, 24, 24, 230]), none, W2, H2), [], 'faint'); assert.deepEqual(spots(img([40, 32, 8, 16]), none, W2, H2), [], 'two squares are noise');
+  assert.deepEqual(spots(icon, none, W2, H2, { skip: new Uint8Array(H2).fill(1, 24, 64) }), []);
 });
 check('chroma: a signature byte is clamped — pure red (R−G = 255) is 255, never 256 wrapped to 0', () => {
   assert.deepEqual([chroma(255), chroma(-255), chroma(0), chroma(254)], [255, 1, 128, 255]);
