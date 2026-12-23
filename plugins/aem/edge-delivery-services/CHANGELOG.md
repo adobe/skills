@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.6](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.7.5...plugin/aem-edge-delivery-services/v1.7.6) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lenis to v1.3.31 ([#1096](https://github.com/adobe/skills/issues/1096)) ([e99e0c6](https://github.com/adobe/skills/commit/e99e0c64c45dd75c1c5d66519855b9d410120c9e))
+
 ## [1.7.5](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.7.4...plugin/aem-edge-delivery-services/v1.7.5) (2026-12-17)
 
 
