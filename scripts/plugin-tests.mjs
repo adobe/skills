@@ -20,14 +20,15 @@ const TEST = /\.test\.m?js$/;
 
 // Left out on purpose, a folder with everything below it or a single file, each with the reason.
 // A test that needs a real browser, the network or credentials doesn't run here: most skip
-// themselves when playwright isn't importable, and the ones below have no such skip.
+// themselves when playwright isn't importable. The ones below have no such skip, or nothing but it.
 export const EXCLUDED = [
   // Run by jobs of their own in validate.yml.
   { path: 'plugins/web/cli', why: 'the web-cli job runs npm test, and web-cli-browser runs test:smoke with Chromium' },
   { path: 'plugins/stardust/evals/golden/golden.test.mjs', why: 'stardust-harness-neutral runs it' },
   { path: 'plugins/stardust/skills/stardust/scripts/test/contracts-characterize.test.mjs', why: 'stardust-harness-neutral runs it' },
-  // Need a real browser: they launch Chromium through playwright and fail where it is missing.
+  // Need a real browser: they launch Chromium through playwright, and fail or do nothing where it is missing.
   { path: 'plugins/stardust/skills/qa/scripts/test/dropdown-unreachable.test.mjs', why: 'drives Chromium through playwright' },
+  { path: 'plugins/stardust/skills/rollout/scripts/test/crawl-to-seeder.test.mjs', why: 'crawls a local site through playwright, and skips itself whole without it' },
   { path: 'plugins/stardust/skills/reskin/scripts/test/stream-render.test.mjs', why: 'two checks launch Chromium through playwright' },
   // "a step that throws a UsageError propagates" stubs only the ramp step of `all`: the steps
   // before it open Chromium. The browser part of the file skips itself.
