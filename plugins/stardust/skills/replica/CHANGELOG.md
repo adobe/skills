@@ -1,3 +1,10 @@
+# [1.17.0](https://github.com/adobe/skills/compare/replica-v1.16.3...replica-v1.17.0) (2026-12-23)
+
+
+### Features
+
+* **stardust:** an extend pass can deliver a page a redirect led the crawl to ([#1074](https://github.com/adobe/skills/issues/1074)) ([32116e1](https://github.com/adobe/skills/commit/32116e1b5dbd0bf13db958db0432af96a1cb16b5))
+
 ## [1.16.3](https://github.com/adobe/skills/compare/replica-v1.16.2...replica-v1.16.3) (2026-12-22)
 
 
