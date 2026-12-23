@@ -49,6 +49,7 @@ const movedPaths = new Map(); // path → where the delivered origin redirects i
 let liveFails = false; // POST /live/ answers 400 for a `-live-400` page while set
 const putGates = new Map(); // path → a promise the PUT's answer waits for
 const duringPut = new Map(); // path → an async function that runs before the PUT is answered
+let hookError; // the first error a duringPut function threw: the PUT is answered all the same, and the run fails with it when its child exits
 const putOk = new Set(); // pages whose fragment landed: the delivered origin answers 200 for these only
 function parseMultipart(body, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || ''); if (!m) return [];
@@ -94,7 +95,7 @@ const server = createServer((req, res) => {
       const created = () => { putOk.add(p); reply(201, '{}', { 'content-type': 'application/json' }); };
       if (/slow$/.test(p)) { setTimeout(created, 800); return undefined; }
       if (putGates.has(p)) { putGates.get(p).then(created); return undefined; }
-      if (duringPut.has(p)) { duringPut.get(p)().catch(() => {}).then(created); return undefined; }
+      if (duringPut.has(p)) { duringPut.get(p)().catch((e) => { hookError ??= e; }).then(created); return undefined; }
       return created();
     }
     if (req.method === 'POST' && url.startsWith(`${PREVIEW}/`)) {
@@ -140,14 +141,14 @@ const site = (dir, names) => {
     writeFileSync(f, FRAG[`/${n}`]);
   }
 };
-const run = (args, { token = TOKEN, tokenEnv = 'DA_TOKEN', imsTokenFile, env: extra = {} } = {}) => new Promise((resolve) => {
+const run = (args, { token = TOKEN, tokenEnv = 'DA_TOKEN', imsTokenFile, env: extra = {} } = {}) => new Promise((resolve, reject) => {
   const env = { ...process.env, DA_SOURCE_BASE: `${BASE}/source`, AEM_ADMIN_BASE: BASE, DEPLOY_VERIFY_ORIGIN: BASE, DEPLOY_EDS_BACKOFF_MS: '1', ...extra };
   delete env.DA_TOKEN; delete env.ADOBE_IMS_TOKEN_FILE; if (token) env[tokenEnv] = token;
   if (imsTokenFile) env.ADOBE_IMS_TOKEN_FILE = imsTokenFile;
   const p = spawn(process.execPath, [SCRIPT, '--org', ORG, '--repo', REPO, '--branch', BRANCH, '--backoff-ms', '1', ...args], { cwd: proj, env });
   let out = ''; let err = '';
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { err += d; });
-  p.on('close', (code) => { allOutput.push(out, err); resolve({ code, out, err }); });
+  p.on('close', (code) => { allOutput.push(out, err); const e = hookError; hookError = undefined; if (e) reject(e); else resolve({ code, out, err }); });
 });
 const ledgerOf = (dir) => JSON.parse(readFileSync(join(proj, dir, '.deploy-ledger.json'), 'utf8'));
 const logOf = (dir) => readFileSync(join(proj, dir, '.deploy-log.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
