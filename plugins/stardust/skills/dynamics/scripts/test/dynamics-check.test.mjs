@@ -14,7 +14,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compareSearchResults, judgeChange, judgeVideoPlayback, martechChecks, judgeMartechRequests, notOperated } from '../dynamics-check.mjs';
+import { compareSearchResults, judgeChange, judgeVideoPlayback, martechChecks, judgeMartechRequests, notOperated, notUpdated, withTestEntry } from '../dynamics-check.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'dynamics-check.mjs');
@@ -183,6 +183,18 @@ check('notOperated: a finished feature that is only counted is named; decided-ou
   assert.deepEqual(notOperated([f('a', 'done', 'dom-count'), f('b', 'done', 'dom-count', 'click-changes'), f('c', 'decided-out'), f('d', 'interim', 'fetch-json')]).map((x) => x.id), ['a', 'd']);
 });
 
+check('notUpdated: a typed copy of a list that updates itself is not done; an address needs its proof', () => {
+  const f = (id, status, source, here, ...types) => ({ id, status, updates: source && { source, here }, checks: types.map((type) => ({ type })) });
+  const bad = notUpdated([f('menu', 'done', 'nobody', 'nobody'), f('calendar', 'done', '/api/events', 'author', 'click-changes'), f('calendar2', 'interim', '/api/events', 'author'), f('news', 'done', '/api/news', '/query-index.json', 'click-changes'), f('news2', 'done', '/api/news', '/query-index.json', 'new-entry'), f('x', 'done'), f('y', 'decided-out')]);
+  assert.deepEqual(bad.map((b) => b.f.id), ['calendar', 'news', 'x']); assert.match(bad[0].why, /by author here/);
+});
+check('withTestEntry: a copy of the newest row comes first, the original answer is untouched', () => {
+  const j = { total: 2, data: [{ path: '/news/a', title: 'A', date: '2024-01-01', theme: 't' }, { path: '/news/b', title: 'B', date: '2025-01-01', theme: 'u' }] };
+  const r = withTestEntry(j, { set: { theme: 'x' } }); assert.equal(j.data.length, 2); assert.equal(r.total, 3);
+  assert.deepEqual(r.data[0], { path: '/news/b-stardust-test-entry', title: 'Stardust test entry', date: '2025-01-01', theme: 'x' });
+  assert.equal(withTestEntry({ a: { b: [{ url: '/x/', name: 'n' }] } }, { rows: 'a.b' }).a.b[0].url, '/x-stardust-test-entry');
+  assert.equal(withTestEntry({ data: [] }), null); assert.equal(withTestEntry({ nothing: 1 }), null);
+});
 check('--help prints the header (naming expectCount) and writes nothing', () => {
   const cwd = mkdtempSync(join(tmpdir(), 'dynamics-check-help-'));
   const r = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8', cwd });

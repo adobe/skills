@@ -16,6 +16,7 @@ site *do* now?".
       "id": "contact-modal", "feature": "contact modal", "class": "M", "pages": 49,
       "disposition": "rebuild-native", "reproducibility": "self",
       "status": "done | interim | scaffolded-awaiting-owner | decided-out | pending <phase> | skipped-source-broken",
+      "updates": { "source": "nobody | author | <address>", "here": "nobody | author | <address>" },
       "verifiedBy": "numbers: dialog 731px; heading; 22 fields; Escape closes",
       "owner": "optional: the exact decision the owner must take",
       "environmentLimit": "optional: what the test network cannot reach, egress region, why it is not a defect",
@@ -27,7 +28,7 @@ site *do* now?".
 ```
 
 Check types (closed set, all replayable): `fetch-json` · `dom-count` · `click-dialog` · `click-changes` ·
-`search-query` · `form-flow` · `video-plays` · `consent-gate` · `martech` (from the martech contract,
+`new-entry` · `search-query` · `form-flow` · `video-plays` · `consent-gate` · `martech` (from the martech contract,
 `martech.md`) · `no-page-errors` — fields in the
 script header. A feature with no checks is listed under "features without checks" with its status
 and owner; `decided-out` rows belong there.
@@ -47,7 +48,9 @@ while the typeahead returned 10 entries for a source answer of 3.
    "iframe present" or "video element present" is not a pass (`video-plays` asserts playback); an
    empty submission that "succeeded" was the first real defect a replay found. Every feature marked `done`
    or `interim` has a check that uses it (`dynamics-check.mjs --require-operated`): `click-changes` for a carousel,
-   tabs, accordion, filter, sort, load more or menu. `dom-count` only supports it.
+   tabs, accordion, filter, sort, load more or menu. `dom-count` only supports it. `updates` says what changes the
+   feature on the source and here; a feature fed by an address has a `new-entry` or `search-query` check, and one that
+   updates itself on the source but is typed here is `interim`, never `done`.
 2. **Numbers, not adjectives.** `verifiedBy` carries counts and samples so a regression is diffed,
    not re-discovered.
 3. **Secrets to the origin only.** The site token rides a `context.route` filter on the origin host,

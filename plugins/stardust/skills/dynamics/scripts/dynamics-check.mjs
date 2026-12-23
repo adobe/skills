@@ -27,6 +27,14 @@
  *                  filter, sort, load more, menu. minAdded: at least that many more visible children (load more)
  *   --require-operated   a feature marked done or interim whose checks only count or fetch (dom-count, fetch-json,
  *                  no-page-errors) FAILS: nobody used it
+ *   new-entry      { path*, index*, within?, rows?, set? }         the list updates itself: one made-up entry is added to what `index`
+ *                  (an address on the origin or an API) answers, in the browser only, and the page must show it. The entry is a copy
+ *                  of the newest one with another title and link; `set` overrides columns (a date, a category the page filters on),
+ *                  `rows` is the path to the array when it is not `data`. Nothing is published. A typed list fails: it never
+ *                  asks for the index. Also says how many entries the page has without JavaScript.
+ *   --require-operated   every feature marked done or interim also says what updates it, `updates: { source, here }`:
+ *                  "nobody" (a menu, a player), "author", or the index, sheet or API address. A list that updates itself on the
+ *                  source and is typed here is not done; one with an address here needs a `new-entry` or `search-query` check
  *   search-query   { path*, param?, term*, resultSelector*, titleSelector?, expectIncludes?, expectCount?, expectTitles?[], countTolerance? }
  *                  the results are compared with what the SOURCE showed for the same term (read during detect,
  *                  recorded here — at least one expectation): a result includes expectIncludes; the result COUNT
@@ -112,6 +120,39 @@ export const PASSIVE = ['dom-count', 'fetch-json', 'no-page-errors'];
 /** Features reported as working whose checks never use them. */
 export function notOperated(features = []) {
   return features.filter((f) => /^(done|interim)/.test(f.status || '') && !(f.checks || []).some((c) => !PASSIVE.includes(c.type)));
+}
+
+/**
+ * Features whose answer to "what updates this?" does not hold: [{ f, why }]. Pure.
+ * updates.source = on the source site, updates.here = on the new one: 'nobody', 'author' or an address.
+ */
+export function notUpdated(features = []) {
+  const self = (v) => !!v && !/^(nobody|author)$/i.test(v); const out = [];
+  for (const f of features) {
+    if (!/^(done|interim)/.test(f.status || '')) continue;
+    const u = f.updates || {}; const types = (f.checks || []).map((c) => c.type);
+    if (!u.source || !u.here) out.push({ f, why: 'updates.source and updates.here are missing: nobody, author, or the address that feeds it' });
+    else if (self(u.source) && !self(u.here) && f.status.startsWith('done')) out.push({ f, why: `updated by ${u.source} on the source, by ${u.here} here: feed it, or mark it interim and list it for the owner` });
+    else if (self(u.here) && !types.some((t) => ['new-entry', 'search-query'].includes(t))) out.push({ f, why: `fed by ${u.here}, but no new-entry check proves it` });
+  }
+  return out;
+}
+
+export const TEST_ENTRY = { title: 'Stardust test entry', slug: 'stardust-test-entry' };
+const at = (o, path) => (path ? path.split('.').reduce((x, k) => (x == null ? x : x[k]), o) : Array.isArray(o) ? o : o && (o.data || o.results || o.items));
+/** The index's answer with one more entry, first: a copy of the newest row under another title and link. Null when there is no row to copy. Pure. */
+export function withTestEntry(json, { rows, set = {} } = {}) {
+  const copy = JSON.parse(JSON.stringify(json)); const list = at(copy, rows);
+  if (!Array.isArray(list) || !list.length || typeof list[0] !== 'object') return null;
+  const time = (r) => Math.max(0, ...Object.entries(r).filter(([k, v]) => /date|publish|start/i.test(k) && v).map(([, v]) => (Number(v) || Date.parse(v) || 0)));
+  const e = JSON.parse(JSON.stringify(list.reduce((m, r) => (time(r) > time(m) ? r : m), list[0])));
+  for (const [k, v] of Object.entries(e)) if (typeof v === 'string') {
+    if (/title|heading|headline|^name$/i.test(k)) e[k] = TEST_ENTRY.title;
+    else if (/^(path|url|link|href|permalink|slug)$/i.test(k)) e[k] = `${v.replace(/\/$/, '')}-${TEST_ENTRY.slug}`;
+  }
+  list.unshift({ ...e, ...set });
+  for (const k of ['total', 'limit']) if (typeof copy[k] === 'number') copy[k] += 1;
+  return copy;
 }
 
 // Two reads of the first matching <video>, 800 ms apart, after scrolling it to the viewport centre.
@@ -222,6 +263,30 @@ const RUNNERS = {
     const n = await page.evaluate((s) => document.querySelectorAll(s).length, c.selector);
     await page.close();
     return { pass: n >= c.min, detail: `${n} × ${c.selector} (min ${c.min})`, thirdParty };
+  },
+  async 'new-entry'(c, { ctx, origin }) {
+    const target = new URL(c.index, origin); let asked = 0; let added = 0; let links = [];
+    const page = await ctx.newPage();
+    try {
+      await page.route((u) => u.origin === target.origin && u.pathname === target.pathname, async (route) => {
+        asked += 1;
+        const res = await route.fetch(); const json = await res.json().catch(() => null);
+        const more = json && !(Number(new URL(route.request().url()).searchParams.get('offset')) > 0) ? withTestEntry(json, c) : null;
+        if (!more) { await route.fulfill({ response: res }); return; }
+        links = at(json, c.rows).map((r) => r.path || r.url || r.link || r.href).filter((x) => typeof x === 'string' && x.length > 1); added += 1;
+        await route.fulfill({ response: res, json: more });
+      });
+      await goto(page, origin + c.path, { waitUntil: 'networkidle', timeout: 60000 }).catch(() => {});
+      let seen = false;
+      for (let i = 0; i < 12 && !seen; i += 1) {
+        await page.evaluate((y) => window.scrollTo(0, y), i * 800); await settle(400);
+        seen = await page.evaluate(({ within, title, slug }) => [...document.querySelectorAll(within || 'body')].some((e) => e.innerText.toLowerCase().includes(title.toLowerCase()) || [...e.querySelectorAll(`a[href*="${slug}"]`)].some((x) => x.checkVisibility())), { within: c.within, ...TEST_ENTRY });
+      }
+      const html = await (await ctx.request.get(origin + c.path)).text(); const served = new Set(links.filter((l) => html.includes(`"${l}"`))).size;
+      const plain = links.length ? ` · ${served} entr${served === 1 ? 'y' : 'ies'} without JavaScript` : '';
+      if (seen) return { pass: true, detail: `a new entry in ${target.pathname} shows up${plain}` };
+      return { pass: false, detail: !asked ? `the page never asks for ${target.pathname}: the list is typed, or fed by something else` : !added ? `${target.pathname} has no entries to copy (rows: ${c.rows || 'data'})` : `a new entry in ${target.pathname} does not show up${plain}` };
+    } finally { await page.close(); }
   },
   async 'click-dialog'(c, { ctx, origin }) {
     const { page, thirdParty } = await openPage(ctx, origin, c.path);
@@ -379,7 +444,9 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const parity = readJSON(parityFile, contract ? { features: [] } : undefined);
   const results = await replay({ origin, parity, contract, authHeader: resolveAuthHeader(), headed: flag('headed') }).catch(stopOnSetupError);
   if (flag('require-operated')) {
-    for (const f of notOperated(featuresOf(parity, null))) results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: 'operated', pass: false, detail: `no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`, thirdParty: '', ms: 0, environmentLimit: f.environmentLimit || null });
+    const fail = (f, type, detail) => results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type, pass: false, detail, thirdParty: '', ms: 0, environmentLimit: f.environmentLimit || null });
+    for (const f of notOperated(featuresOf(parity, null))) fail(f, 'operated', `no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`);
+    for (const { f, why } of notUpdated(featuresOf(parity, null))) fail(f, 'updates', why);
   }
   const out = arg('out', 'stardust/qa');
   const pass = results.filter((r) => r.pass).length;

@@ -24,7 +24,8 @@ You do not need any other stardust document, except the two named below.
    block. `davids-model-lint.mjs` exits 0. The words, links, images and alt texts are the source's, copied by script
    and never retyped.
 3. **Works the same.** Every menu, carousel, filter, search, form, video and load-more of the source works, and a check
-   uses it. What cannot be rebuilt (a private backend) is listed with the reason.
+   uses it. A list that updates itself on the source updates itself here: typed copies are not done. What cannot be
+   rebuilt (a private backend) is listed with the reason.
 
 In that order; then the time taken, then the tokens. No redesign and no improvement: a difference you like is a defect.
 
@@ -66,7 +67,7 @@ this skill) to `stardust/scripts/<skill>/` and run them from the project root. E
 | What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360 |
 | Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs --file content/<path>.html --path /<path>` (`/nav` and `/footer` too); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
 | **Judge pages** | `replica/check-once.mjs` (`reference/check-once.md`, read it once) |
-| **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <live host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "checks": [...] }] }`) |
+| **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <live host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "checks": [...] }] }`) |
 | Block library for authors | `rollout/da-library.mjs` |
 | **Record the delivery and list what is left** | `rollout/record-delivery.mjs --source <url> --live <live host>` |
 | Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then `wait` |

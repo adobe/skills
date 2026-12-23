@@ -52,6 +52,11 @@ the wide report. The content-cap row (`cap-probe.mjs`) and motion parity stay: o
 **Open states are not in the picture.** The check sees the page at rest. Open every menu, drawer, dialog and tab on both
 sides, at 1440 and 360, take a screenshot of each and compare them before you call the page done.
 
+**Know what updates a feature.** Give each one `updates: { source, here }` in `parity.json`: `nobody` (a menu, a player),
+`author`, or the address that feeds it (an index, a sheet, an API). A list fed by an address gets a `new-entry` check: it
+adds a made-up entry to that address's answer, in the browser only, and the page must show it. A list that updates itself
+on the source and is typed here is `interim`, with what the owner must provide.
+
 **Dynamic features are used, not counted.** Every feature marked `done` or `interim` has a check that clicks, types or
 plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest. A form
 that has no endpoint yet cannot pass `form-flow`: check its validation message with `click-changes`, mark it `interim`.

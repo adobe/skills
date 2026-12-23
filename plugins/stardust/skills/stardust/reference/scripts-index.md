@@ -24,7 +24,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `diff/live-snapshot.mjs` — the probes' frozen live side: `check|info|html|drift <f>`
 - `diff/unit-geometry.mjs` — repeated-unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`; exit 2 = unit off
 - `diff/visual-diff.mjs` — screenshot diff + flags: `<protoURL> <edsURL> [--out <dir> --main <sel>]`
-- `dynamics/dynamics-check.mjs` — replay parity (query count, titles): `--origin <h> [--parity <json> --out stardust/qa]`
+- `dynamics/dynamics-check.mjs` — replay parity (results, new entries): `--origin <h> [--require-operated --parity <json>]`
 - `dynamics/dynamics-detect.mjs` — detect dynamic features: `--urls a,b [--from-state stardust/state.json]`
 - `dynamics/dynamics-plan.mjs` — triage draft: `[--in <json> --out <dir> --target-origin <h> --martech [dir] --knowledge]`
 - `dynamics/snapshot-api.mjs` — record same-origin API calls: `--origin <h> --calls calls.json [--out <dir>]`
