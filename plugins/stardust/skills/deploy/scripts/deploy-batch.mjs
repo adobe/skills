@@ -39,7 +39,8 @@
  * Exit codes: 0 every page live (previewed with --no-publish); 1 some pages
  *   failed for a reason other than a 401 or a 429, a file that cannot be read included
  *   (put-fail; re-run the same command to re-drive them — succeeded pages are skipped);
- *   2 usage error or fatal; 3 token halt
+ *   2 usage error or fatal (a log that cannot be written: the rows changed so far are saved,
+ *   and the re-run sends a page that had not landed); 3 token halt
  *   (expired JWT before any request, or a 401 that persisted through its
  *   retries — refresh the token and re-run the same command); 4 a 429 that
  *   persisted at the delivered check: the batch halted, or some pages were left unchecked
@@ -466,7 +467,7 @@ async function main() {
     const ok = rec.status === 'live' || rec.status === 'previewed';
     console.error(`[${done}/${todo.length}] ${ok ? 'OK  ' : 'FAIL'} ${p.webPath} (${rec.status})`);
     if (done % 5 === 0) await persist();
-  }, isHalted);
+  }, isHalted).catch(async (e) => { await persist(); throw e; }); // not one page's error (the log): fatal, the rows saved first
   await persist();
   nameRefused(refused);
 
