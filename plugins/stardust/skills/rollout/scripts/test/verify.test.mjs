@@ -116,6 +116,61 @@ test('every script uses the URL of the delivered document (#1091)', async (t) =>
   });
 });
 
+test('a saved URL that disagrees with the delivered document gives one warning', async (t) => {
+  const { cwd } = fixture(t);
+  const file = join(cwd, 'stardust/rollout/coverage/pages.json');
+  const H = 'https://main--s--o.aem.page';
+  const row = (slug, path, deployedUrl, status = 'deployed') => ({
+    slug, path, source: { migratedHtml: null }, delivery: { status, deployedUrl },
+  });
+  const quiet = [
+    row('same', '/same', `${H}/same`), row('query', '/query', `${H}/query?a=/B#c`),
+    row('case', '/news/a', `${H}/News/A`), row('safe', '/about_us', `${H}/about-us`),
+    row('space', '/our team', `${H}/our-team`), row('accent', '/café', `${H}/caf%C3%A9`),
+    row('text', '/text', 'not a url'), row('escape', '/escape', `${H}/%E0%A4%A`),
+    row('host', '/host', H), row('slash', '/slash', `${H}/`), row('none', '/none', null),
+    row('both', '/both', `${H}/typo`), row('neither', '/neither', `${H}/typo`),
+    row('waits', '/waits', `${H}/typo`, 'pending'), row('home', '/', `${H}/typo`),
+  ];
+  const loud = [
+    row('leaf', '/leaf', `${H}/leaf/`), row('folder', '/folder', `${H}/folder`),
+    row('typo', '/typo', `${H}/tipo`),
+  ];
+  const docs = ['index', 'same', 'query', 'news/a', 'about_us', 'our team',
+    'café', 'text', 'escape', 'host', 'slash', 'none', 'both',
+    'both/index', 'waits', 'leaf', 'folder/index', 'typo'];
+  for (const doc of docs) {
+    mkdirSync(dirname(join(cwd, 'content', doc)), { recursive: true });
+    writeFileSync(join(cwd, 'content', `${doc}.html`), '<h1>Page</h1>');
+  }
+  const server = createServer((req, res) => res.end('<h1>Page</h1>'));
+  t.after(() => server.close());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+  mkdirSync(join(cwd, 'stardust/current'), { recursive: true });
+  writeFileSync(join(cwd, 'stardust/current/_crawl-log.json'), '{}');
+  for (const [script, ...args] of [
+    ['verify.mjs', '--base', base], ['optimize.mjs', '--base', base], ['assemble.mjs'],
+    ['done-check.mjs', '--live-host', base, '--json'], ['seed-redirects.mjs'],
+  ]) {
+    await t.test(script, async () => {
+      writeFileSync(file, JSON.stringify({ pages: [...quiet, ...loud] }));
+      const { stdout, stderr } = await promisify(execFile)(process.execPath,
+        [join(scripts, script), ...args], { cwd }).catch((e) => e);
+      const warnings = stderr.split('\n').filter((line) => line.includes('warning'));
+      assert.equal(warnings.length, 3, stderr);
+      for (const [i, { slug, delivery }] of loud.entries()) {
+        const url = slug === 'folder' ? '/folder/' : `/${slug}`;
+        const want = `"${slug}" is saved as ${delivery.deployedUrl}, but its document is served at ${url}`;
+        assert.ok(warnings[i].includes(want), warnings[i]);
+      }
+      assert.doesNotMatch(stdout, /warning/);
+      if (args.includes('--json')) assert.equal(JSON.parse(stdout).liveChecked, true);
+    });
+  }
+});
+
 test('a wrong-case link names the URL of the delivered document', (t) => {
   const { cwd, page, read } = fixture(t);
   const blog = {

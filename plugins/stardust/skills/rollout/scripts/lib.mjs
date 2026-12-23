@@ -188,6 +188,16 @@ export const isLive = ({ delivery: d }) => !!d
   && !['pending', 'content-pending', 'converting'].includes(d.status)
   && (d.status !== 'failed' || !!d.deployedAt);
 
+const warned = new Set();
+/** Warn once when the saved deployedUrl names another page. Case and unsafe characters do not count, nor does a bare host. */
+function checkSavedUrl({ slug, delivery: { deployedUrl } }, url) {
+  const pathOf = (u) => deliveredUrl(decodeURI(new URL(u, deployedUrl).pathname));
+  try { if (['/', pathOf(url)].includes(pathOf(deployedUrl))) return; } catch { return; } // no URL saved
+  const line = `rollout: warning: "${slug}" is saved as ${deployedUrl}, but its document is served at ${url}. Using ${url}.`;
+  if (!warned.has(line)) console.error(line);
+  warned.add(line);
+}
+
 /**
  * EDS serves <path>/index.html at <path>/ and <path>.html at <path>: the document in contentDir decides the slash of a
  * live page. Without exactly one, or for a page that waits, the migrated file and the coverage path decide.
@@ -198,7 +208,11 @@ export function publicUrl(page, contentDir) {
   if (key && contentDir && isLive(page)) {
     const [leaf, folder] = [`${key}.html`, `${key}/index.html`]
       .map((file) => findFile(contentDir, [file.slice(1)]));
-    if (!leaf !== !folder) return folder ? `${key}/` : key;
+    if (!leaf !== !folder) {
+      const url = folder ? `${key}/` : key;
+      checkSavedUrl(page, url);
+      return url;
+    }
   }
   return servedPath(path, { folderIndex: isFolderIndexFile(page.source?.migratedHtml) });
 }
