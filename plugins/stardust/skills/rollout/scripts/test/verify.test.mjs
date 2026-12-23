@@ -158,7 +158,7 @@ test('a saved URL that disagrees with the delivered document gives one warning',
       writeFileSync(file, JSON.stringify({ pages: [...quiet, ...loud] }));
       const { stdout, stderr } = await promisify(execFile)(process.execPath,
         [join(scripts, script), ...args], { cwd }).catch((e) => e);
-      const warnings = stderr.split('\n').filter((line) => line.includes('warning'));
+      const warnings = stderr.split('\n').filter((line) => line.startsWith('rollout: warning:'));
       assert.equal(warnings.length, 3, stderr);
       for (const [i, { slug, delivery }] of loud.entries()) {
         const url = slug === 'folder' ? '/folder/' : `/${slug}`;
