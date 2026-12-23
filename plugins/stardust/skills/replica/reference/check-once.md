@@ -17,11 +17,11 @@ node $BG wait
 
 A stopped `freeze` keeps what it finished: start it again and it does the rest.
 
-**A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly wrong
-colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed or cut
-off, every link goes where the live one goes and every image keeps its alt text. A page that passed is not measured again until its
-content, its blocks, the shared code or the live reference change: the script decides that, never you. Run it as
-often as you like; it costs only the pages that changed.
+**A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly
+wrong colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed
+or cut off, every link goes where the live one goes and every image keeps its alt text. A page that passed is not
+measured again until its content, its blocks, the shared code or the live reference change: the script decides that,
+never you. Run it as often as you like; it costs only the pages that changed.
 
 **A flagged page:**
 
@@ -37,10 +37,10 @@ often as you like; it costs only the pages that changed.
 
 **The live page is captured once, and looked at again when a page fails.** Start `check-once.mjs recheck` in the
 background as soon as a check reports failures, and fix meanwhile. A page that failed once passes only after its second
-look; `check` takes the looks that are missing. For a page that already had one: `recheck <slug> --width <w>`. Rows that vary by themselves are masked, text that is
-gone is no longer asked for, a page that changed (a third capture confirms it) becomes the new reference, twice at most. When the live page has not
-changed it says so: the difference is in the build. No other way to excuse a difference exists; a written reason does
-not pass a page.
+look; `check` takes the looks that are missing. For a page that already had one: `recheck <slug> --width <w>`. Rows
+that vary by themselves are masked, text that is gone is no longer asked for, a page that changed (a third capture
+confirms it) becomes the new reference, twice at most. When the live page has not changed it says so: the difference is
+in the build. No other way to excuse a difference exists; a written reason does not pass a page.
 
 **A page that cannot pass stays `failed`.** Never delete it, hide it or lower the bar. Go on with the others, come back
 once, then list it first in the report with its widths, numbers and cause. The site is not ready while one is left.
