@@ -112,7 +112,10 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
   const rows = []; const cdn = []; const seen = new Set(); const held = new Set(); const decisions = [];
   // delivered key → the page's URL; a key two pages share (/about.html and /about) names neither
   const urlByPath = new Map();
-  for (const url of pageUrls?.keys() || []) urlByPath.set(pathKey(url), urlByPath.has(pathKey(url)) ? null : url);
+  for (const url of pageUrls?.keys() || []) {
+    if (url.endsWith('#waits')) continue; // a waiting page's mark (main): the URL is the delivered page's
+    urlByPath.set(pathKey(url), urlByPath.has(pathKey(url)) ? null : url);
+  }
   const named = new Set(urlBySource.values()); // the URLs of the rows that name their source
   // the URL coverage serves a target at, by its source URL, else by its path; `fallback` when no row is that page
   const servedAt = (target, fallback) => {
@@ -200,7 +203,7 @@ async function main() {
     covered.sort((a, b) => a.delivered - b.delivered); // of two rows with one URL or source, the delivered one wins
     // a waiting page can fall back to the URL of a delivered one: the mark keeps the two apart, and is never written
     const liveUrls = new Set(covered.filter((pg) => pg.delivered).map((pg) => pg.url));
-    for (const pg of covered) if (pg.source && !pg.delivered && liveUrls.has(pg.url)) pg.url += '#waits';
+    for (const pg of covered) if (!pg.delivered && liveUrls.has(pg.url)) pg.url += '#waits';
     pageUrls = new Map(covered.map((pg) => [pg.url, pg.delivered]));
     urlBySource = new Map(covered.filter((pg) => pg.source).map((pg) => [documentKey(pg.source), pg.url]));
   }

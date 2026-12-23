@@ -339,6 +339,10 @@ check("CLI, two waves: a redirect to a waiting page waits, also when a delivered
   const noSource = setup.pages.map(([, ...row]) => [null, ...row]);
   const { rows } = seedCli({ ...setup, wave2: undefined, pages: noSource, redirects });
   assert.deepEqual(rows[0], first[0], "without source URLs, the delivered page keeps its redirect");
+  const leafNoSource = (folder) => [noSource[0], pages(folder)[1]]; // only the waiting page has one
+  const byPath = { ...setup, pages: leafNoSource("pending"), wave2: leafNoSource("verified") };
+  waves({ ...byPath, redirects }, first, second);
+  waves({ ...byPath, urls: undefined, crawl }, first, second);
 });
 check("CLI, two waves: a knowledge redirect that waits for its page keeps its source from the crawl", () => {
   const pages = (leaf, folder) => [["/about.html", "about.html", leaf], ["/about", "about/index.html", folder], ["/b.html", "b.html"]];
