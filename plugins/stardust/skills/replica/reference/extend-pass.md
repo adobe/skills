@@ -5,7 +5,7 @@ the same project and the same delivery site, as one **pass** — `x1`, `x2`, …
 
 ```
 $stardust replica <URL> --extend <url,url,...>    # the pages the owner names
-$stardust replica <URL> --extend-next <n>         # the next n pages, in the first pass's selection order
+$stardust replica <URL> --extend-next <n>         # the next n pages: redirect targets (§ 2), then the first pass's order
 ```
 
 A pass runs Phases 1 and 3–5 over its new pages only — never the whole procedure again, never Phase 2. Fewer than
@@ -75,7 +75,7 @@ its copy steps and those of `handoff-contract.md` § 4, plus `../../extract/scri
 from the installed plugin (the project's copies can predate this pass's flags). Leave each skill's `test/` directory
 out of the copy. With `--extend`, the named roster of § 2 is then checked once, `--out
 stardust/.work/extend-preflight.txt`, before the opening: its exit 2 — a named page that is no http(s) URL, has a
-query string, or whose destination is delivered, an existing content document, or captured by an earlier run —
+query string, or whose destination is delivered, an existing content document, or captured by an earlier run (§ 2) —
 refuses the pass with that message. Nothing is opened, and no pass directory is written.
 
 Every ledger line of the pass — replica, extract, migrate, rollout — carries `--track x<N>`, so its pairs never
@@ -130,8 +130,9 @@ selects again from `$X/request.txt`. The crawler lists source pages; `extend-ros
 site can take — their EDS destination (`lib/paths.mjs`) is not captured, not a coverage row (a page built outside the
 capture, such as a search page), not a document a deploy ledger records live (its file in the checkout or not) and
 not an existing content document (nav, footer, fragments: no coverage row names them); one destination, one slot, a
-query-less URL kept over a query one, so the roster replays as written. `--reserved-out` records every destination
-taken now (captured ones included) in `$X/reserved.paths`, written before the roster: no output of the pass may
+query-less URL kept over a query one, so the roster replays as written. The target of a permanent redirect that an
+earlier crawl captured and no pass delivered is open to a pass: `select` puts it first, within `n`. `--reserved-out`
+records every other destination taken now (captured ones included) in `$X/reserved.paths`, written before the roster: no output of the pass may
 take one (§ 4). `--opening $X/opening.paths` keeps the destination of every document of the opening reserved, also
 one that has left the tree since (a git-ignored draft the owner moved). A deploy ledger that cannot be read stops
 the selection (exit 2, named):
@@ -155,9 +156,10 @@ found nothing new, never that the site is complete.
 
 Then `$stardust extract <O> --prep --dynamics` over the roster, its crawl run with `--pages-file $X/urls.txt $S
 --reserve-slugs $X/reserved-slugs.txt` — the file, never a comma list (a URL may hold a comma), and no new page takes
-a coverage row's slug: a roster page captured before an interruption is not captured again — a record under
-`stardust/current/pages/` counts even before its `state.json` row, and the crawl names such records: add their rows
-(extract Phase 6) before going on. A new page never takes a slug an earlier pass holds; a re-captured delivered page
+a coverage row's slug: a roster page already captured (before an interruption, or as a redirect target) is not
+captured again and is a page of the pass — a record under `stardust/current/pages/` counts even before its
+`state.json` row, and the crawl names such records: add their rows (extract Phase 6), type them and go on, also when
+the crawl reports `0 new pages`. A new page never takes a slug an earlier pass holds; a re-captured delivered page
 would change its JSON, and `inventory.mjs` would flag it `stale`. The pass runs extract's Phases 1, 2, 2.5 and 6 and
 prep's page typing and typed slots (`../../extract/reference/prep-mode.md` § 2, § 4) — never Phases 3–5 (Phase 4 seeds
 `stardust/current/design/` again). Module detection matches the new pages against the frozen
