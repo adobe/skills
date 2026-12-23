@@ -198,6 +198,9 @@ async function main() {
     // publicUrl keeps a folder index's `/` and the source's spelling (/About_Us); deliveredUrl makes it path-safe
     const covered = JSON.parse(readFileSync(coverage, 'utf8')).pages.map((pg) => ({ url: deliveredUrl(publicUrl(pg, contentDir)), source: pg.source?.sourceUrl, delivered: isLive(pg) }));
     covered.sort((a, b) => a.delivered - b.delivered); // of two rows with one URL or source, the delivered one wins
+    // a waiting page can fall back to the URL of a delivered one: the mark keeps the two apart, and is never written
+    const liveUrls = new Set(covered.filter((pg) => pg.delivered).map((pg) => pg.url));
+    for (const pg of covered) if (pg.source && !pg.delivered && liveUrls.has(pg.url)) pg.url += '#waits';
     pageUrls = new Map(covered.map((pg) => [pg.url, pg.delivered]));
     urlBySource = new Map(covered.filter((pg) => pg.source).map((pg) => [documentKey(pg.source), pg.url]));
   }

@@ -319,6 +319,27 @@ check("CLI, two waves: a pending leaf waits, never taking its live folder index'
   const pages = (leaf) => [[null, "about.html", leaf], [null, "about/index.html"]];
   waves({ pages: pages("pending"), wave2: pages("verified"), ...leafAndFolder, redirects: [legacy("/old-leaf", "/about.html"), legacy("/old-folder", "/about")] }, [["/old-folder", "/about/"]], [["/old-folder", "/about/"], ["/old-leaf", "/about"]]);
 });
+check("CLI, two waves: a redirect to a waiting page waits, also when a delivered page has the URL it falls back to (#1091)", () => {
+  // The leaf about.html was delivered as about/index.html. The folder page /about waits.
+  const pages = (folder) => [["/about.html", "about.html"], ["/about", "about/index.html", folder]];
+  const setup = {
+    pages: pages("pending"), wave2: pages("verified"), content: ["about/index.html"],
+    urls: [known("/about.html", "/about"), known("/about", "/about")],
+  };
+  const redirects = [legacy("/old-leaf", "/about.html"), legacy("/old-folder", "/about")];
+  const first = [["/old-leaf", "/about/"]];
+  const second = [...first, ["/old-folder", "/about/"]];
+  assert.match(waves({ ...setup, redirects }, first, second).out, /later wave 1/);
+  const crawl = [moved301("/old-leaf", "/about.html"), moved301("/old-folder", "/about")];
+  waves({ ...setup, urls: undefined, crawl }, first, second);
+  const other = { crawl: [moved301("/old-folder", "/b.html")], content: [...setup.content, "b.html"] };
+  const withB = (folder) => [...pages(folder), ["/b.html", "b.html"]];
+  const held = { ...setup, ...other, pages: withB("pending"), wave2: withB("verified"), redirects };
+  waves(held, first, second); // the waiting redirect keeps its source from the crawl
+  const noSource = setup.pages.map(([, ...row]) => [null, ...row]);
+  const { rows } = seedCli({ ...setup, wave2: undefined, pages: noSource, redirects });
+  assert.deepEqual(rows[0], first[0], "without source URLs, the delivered page keeps its redirect");
+});
 check("CLI, two waves: a knowledge redirect that waits for its page keeps its source from the crawl", () => {
   const pages = (leaf, folder) => [["/about.html", "about.html", leaf], ["/about", "about/index.html", folder], ["/b.html", "b.html"]];
   const crawl = [moved301("/old", "/b.html")]; const done = pages("verified", "verified");
