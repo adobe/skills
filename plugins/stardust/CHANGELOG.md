@@ -1,5 +1,19 @@
 # Changelog
 
+# [1.2.0](https://github.com/adobe/skills/compare/plugin/stardust/v1.1.5...plugin/stardust/v1.2.0) (2026-12-23)
+
+
+### Bug Fixes
+
+* **stardust:** media upload saves only the ledger rows it changed ([#1072](https://github.com/adobe/skills/issues/1072)) ([1a9742a](https://github.com/adobe/skills/commit/1a9742a02331e6d6b30cddd7e497ebaed908b756)), closes [#1069](https://github.com/adobe/skills/issues/1069)
+* **stardust:** seeded redirects go to the URL each page is served at ([#1071](https://github.com/adobe/skills/issues/1071)) ([57d2783](https://github.com/adobe/skills/commit/57d2783fdf14b81cccc49f022ee91b63df0937e5))
+* **stardust:** the crawl no longer saves a bot challenge on a retry or reload as a page ([#1075](https://github.com/adobe/skills/issues/1075)) ([da8ea6c](https://github.com/adobe/skills/commit/da8ea6cdee608e0137be87123b29a9406c20f050))
+
+
+### Features
+
+* **stardust:** an extend pass can deliver a page a redirect led the crawl to ([#1074](https://github.com/adobe/skills/issues/1074)) ([32116e1](https://github.com/adobe/skills/commit/32116e1b5dbd0bf13db958db0432af96a1cb16b5))
+
 ## [1.1.5](https://github.com/adobe/skills/compare/plugin/stardust/v1.1.4...plugin/stardust/v1.1.5) (2026-12-22)
 
 
