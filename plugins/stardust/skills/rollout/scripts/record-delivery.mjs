@@ -9,7 +9,7 @@
  * In order: content-tree → inventory → blocks (each block with code under blocks/ is converted) → every page that
  * answers 200 on --live is deployed → the verdicts of check-once (gates/check/summary.json) → verify → optimize →
  * assemble. Run it as often as you like: it reads the documents and the check again each time.
- * Prints what is left, one line per gap. Exit 0 nothing left, 2 something is, 1 error.
+ * Prints what is left, one line per gap, failed pages first: a failed page stays failed until it passes the check. Exit 0 nothing left, 2 something is, 1 error.
  * Writes: stardust/migrated/, stardust/rollout/ (through the scripts it runs).
  */
 import { spawnSync } from 'node:child_process';
@@ -19,17 +19,21 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = 'stardust/rollout'; const CHECK = 'stardust/replica/gates/check/summary.json';
+const MAX_PCT = 1; // check-once's bar
 const readJson = (f, d = null) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
 
 /** What still stands between this delivery and done. Pure. */
 export function gaps({ pages = [], checked = null, p1 = null, noDocument = [] }) {
   const by = (s) => pages.filter((p) => p.delivery.status === s).map((p) => p.path); const out = [];
   const line = (n, l) => { if (l.length) out.push(`${n}: ${l.length} — ${l.slice(0, 12).join(', ')}${l.length > 12 ? ', …' : ''}`); };
+  line('failed', by('failed'));
   line('no document', noDocument);
   line('not live', [...by('pending'), ...by('stale'), ...by('converting')]);
-  line('failed', by('failed'));
   const seen = new Set(((checked && checked.rows) || []).map((r) => r.slug));
   line('not checked', pages.filter((p) => !seen.has(p.slug)).map((p) => p.path));
+  line('not checked at every width', ((checked && checked.rows) || []).filter((r) => (r.unchecked || []).length).map((r) => `${r.path || r.slug} (${r.unchecked.join(', ')})`));
+  const bar = checked && checked._provenance && checked._provenance.threshold;
+  if (bar > MAX_PCT) out.push(`checked at ${bar} % instead of ${MAX_PCT} %: run check-once.mjs again without --threshold`);
   line('live, not verified', by('deployed'));
   if (p1 === null) out.push('no scorecard: optimize did not run'); else if (p1 > 0) out.push(`open P1 findings: ${p1} — ${OUT}/optimize/findings.json`);
   return out;

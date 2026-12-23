@@ -1,6 +1,6 @@
 ---
 name: replica
-description: Same-design migration — re-platform a site to AEM Edge Delivery (or any clean front end) keeping its current design near pixel-perfect. Builds each page type directly as EDS blocks and documents (never DOM copies), imports the other pages with scripts, and checks every page once against the live site at four widths (subsumes prepare-migration's prep cascade — never chain the two). The only permitted design changes are entries in an explicit inconsistency register. Use when the user says "migrate this site keeping its current design", "same-design migration", "pixel-perfect replatform to AEM", or "keep the design, change the platform". NOT for redesigns — those are the stardust core pipeline (direct/prototype) or uplift.
+description: Same-design migration — re-platform a site to AEM Edge Delivery (or any clean front end) keeping its current design near pixel-perfect. Builds each page type directly as EDS blocks and documents (never DOM copies), imports the other pages with scripts, and checks every page once against the live site at five widths (subsumes prepare-migration's prep cascade — never chain the two). The only permitted design changes are entries in an explicit inconsistency register. Use when the user says "migrate this site keeping its current design", "same-design migration", "pixel-perfect replatform to AEM", or "keep the design, change the platform". NOT for redesigns — those are the stardust core pipeline (direct/prototype) or uplift.
 license: Apache-2.0
 compatibility: Requires Node 22+ and Playwright with Chromium resolvable from the project.
 metadata:
@@ -16,8 +16,9 @@ You do not need any other stardust document, except the two named below.
 
 ## The bar
 
-1. **Looks the same.** Every page, on the live host, at 360, 768, 1024 and 1440 px: at most 1 % of the pixels differ
-   after alignment, height within 5 %, no sideways scroll, no missing text. `check-once.mjs` is the judge.
+1. **Looks the same.** Every page, on the live host, at 360, 768, 1024, 1440 and 2560 px: at most 1 % of the pixels
+   differ after alignment, height within 1 %, no sideways scroll, no missing text. `check-once.mjs` is the judge; every
+   page passes it, none is sampled or excused, because no other tool looks at the site before it goes to production.
 2. **Easy to author.** David's Model (`../deploy/davids-model.md`, read it once): plain content wherever plain content
    can hold it, a block only for a composition or a repeating unit, one block per pattern with variants, one name per
    block. `davids-model-lint.mjs` exits 0. The words, links, images and alt texts are the source's, copied by script
@@ -84,11 +85,13 @@ soon as the page list exists; write one importer per page type and run it over a
   handoff`. A supervisor follows these lines.
 - `stardust/rollout/progress.json`: `{ "units": { "<page type>": { "status": "running|done", "kind": "cluster", "pages":
   n, "verdict": "…" } } }`, updated as each type finishes. Commit after each; a new session continues from there.
-- `stardust/replica/report.md` at the end: what was delivered, the check's table, every accepted difference and every
-  feature not rebuilt with its reason, and what the owner has to do.
+- `stardust/replica/report.md` at the end. First the pages that do not pass, with width, numbers and cause, or "none";
+  then what was delivered, the check's table, what `recheck` masked or replaced, every feature not rebuilt with its
+  reason, and what the owner has to do.
 
 **Done** means `record-delivery.mjs` and `dynamics-check.mjs` both exit 0. Only then write `rollout I-dashboard end` and
-`replica handoff end`.
+`replica handoff end`. If a page still fails after `check-once.md`'s steps, finish everything else, write the report and
+stop without those two lines: say that the site is not ready, and why.
 
 ## Limits
 

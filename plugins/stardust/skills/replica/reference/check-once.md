@@ -1,6 +1,6 @@
 # Check once: how a page is judged
 
-One command judges a page, at 360, 768, 1024 and 1440 px, on the host visitors use. Detailed instruments run only
+One command judges a page, at 360, 768, 1024, 1440 and 2560 px, on the host visitors use. Detailed instruments run only
 where it flags something. This page is enough to use it. `source-fidelity-gate.md` explains the instruments behind it;
 where the two differ on when something is measured, this page wins.
 
@@ -17,7 +17,7 @@ node $BG wait
 
 A stopped `freeze` keeps what it finished: start it again and it does the rest.
 
-**A page passes** when at every width at most 1 % of the pixels differ after alignment, the height is within 5 %,
+**A page passes** when at every width at most 1 % of the pixels differ after alignment, the height is within 1 %,
 nothing scrolls sideways and no text of the live page is missing. A page that passed is not measured again until its
 content, its blocks, the shared code or the live reference change: the script decides that, never you. Run it as
 often as you like; it costs only the pages that changed.
@@ -31,9 +31,17 @@ often as you like; it costs only the pages that changed.
 3. Only when the cause is still unknown, run ONE instrument for that width: `measure.mjs --against` (boxes and
    computed styles), `chrome-parity.mjs` (header or footer bands), `gate.sh … --full` (everything). Never on a
    page that passed.
-4. Check again. After three failed checks of a page at a width, decide: `check-once.mjs accept <slug> --width <w>
-   --reason "<cause>"` for a residual of at most 10 %, or re-prototype. Text that changes on the live site by itself
-   (a date, a counter): `accept <slug> --text "<string>" --reason "<why>"`. Overflow is never accepted.
+4. Check again. After three failed checks of a page at a width, stop adjusting: rebuild the block that causes it from
+   the source's own boxes and rules (`source-spec.mjs compare`, `css-rules.mjs`).
+
+**The live page itself changes** (a date, a counter, an ad, new content): `check-once.mjs recheck <slug> --width <w>`
+captures the live page again and compares it with the reference. Rows that vary by themselves are masked, text that is
+gone is no longer asked for, a page that changed becomes the new reference (twice at most). When the live page has not
+changed it says so: the difference is in the build. No other way to excuse a difference exists; a written reason does
+not pass a page.
+
+**A page that cannot pass stays `failed`.** Never delete it, hide it or lower the bar. Go on with the others, come back
+once, then list it first in the report with its widths, numbers and cause. The site is not ready while one is left.
 
 **An image that differs everywhere, a little:** compare the file each side loads at that width before touching CSS. The
 source often serves a smaller rendition to small screens, and the platform serves its own sizes.

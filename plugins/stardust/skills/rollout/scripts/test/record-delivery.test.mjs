@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { siteOf } from '../record-delivery.mjs';
+import { gaps, siteOf } from '../record-delivery.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'record-delivery.mjs'); let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message}`); } };
@@ -16,6 +16,13 @@ const doc = (t) => `<!doctype html><html lang="en"><head><title>${t} of the exam
 
 await check('siteOf: branch, site and org from the live host', () => {
   assert.deepEqual(siteOf('https://main--my-site--acme.aem.live'), { ref: 'main', site: 'my-site', org: 'acme' }); assert.equal(siteOf('http://localhost:3000'), null);
+});
+await check('gaps: failed pages come first; a check at fewer widths or a looser bar is not done', () => {
+  const pages = [{ slug: 'a', path: '/a', delivery: { status: 'verified' } }, { slug: 'b', path: '/b', delivery: { status: 'failed' } }];
+  const checked = { _provenance: { threshold: 5 }, rows: [{ slug: 'a', path: '/a', unchecked: [2560] }, { slug: 'b', path: '/b', unchecked: [] }] };
+  const l = gaps({ pages, checked, p1: 0, noDocument: ['c'] });
+  assert.match(l[0], /^failed: 1 — \/b/); assert.match(l.join('\n'), /every width: 1 — \/a \(2560\)/); assert.match(l.join('\n'), /checked at 5 % instead of 1 %/);
+  assert.deepEqual(gaps({ pages: pages.slice(0, 1), checked: { _provenance: { threshold: 1 }, rows: [{ slug: 'a', unchecked: [] }] }, p1: 0 }), []);
 });
 await check('records what is live and checked, and names what is left', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'record-delivery-')); const live = new Set(['/a']);

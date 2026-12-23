@@ -162,7 +162,8 @@ and passes its check on the live host (`check-once.mjs --only`) before
 any of its siblings is rendered or converted — the recorded unit `C-archetype`
 (`skills/replica/reference/handoff-contract.md` § 3, row C). Fix rounds follow
 `skills/replica/reference/check-once.md`: three failed checks per page and
-width, then `check-once.mjs accept` or a re-prototype.
+width, then a rebuild of the block that causes it; `check-once.mjs recheck`
+when the live page itself changed. A page that cannot pass stays `failed`.
 
 **Pages to re-gate after a block edit:** `check-once.mjs --only "$(node skills/rollout/scripts/site-index.mjs --pages-using <block> --slugs)"`
 (read from the delivered `content/`; coverage's `blocks` is the template's plan).

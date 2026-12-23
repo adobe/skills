@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { formatSummary, freezeHintSeconds, haystack, hintSeconds, missingText, notLive, pageRow, parseArgs, pickDetails, seedReference, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { formatSummary, freezeHintSeconds, haystack, hintSeconds, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -19,10 +19,10 @@ const item = (text, y = 0, kind = 'text', state = 'visible') => ({ kind, state, 
 const ok = { pass: true, alignedPct: 0.4, pct: 3, heightDelta: 2, reasons: [] };
 const read = { overflow: 0, missing: [] };
 
-check('parseArgs: four widths and 1 % by default; bad values are refused', () => {
-  const o = parseArgs(['--only', 'a, b'], {}); assert.deepEqual(o.widths, WIDTHS); assert.equal(o.threshold, 1); assert.deepEqual(o.only, ['a', 'b']);
+check('parseArgs: five widths and 1 % by default; bad values are refused', () => {
+  const o = parseArgs(['--only', 'a, b'], {}); assert.deepEqual(o.widths, WIDTHS); assert.deepEqual(WIDTHS, [360, 768, 1024, 1440, 2560]); assert.deepEqual([parseArgs(['recheck', 'a', '--width', '768'], {}).slug, parseArgs(['recheck', 'a', '--width', '768'], {}).width], ['a', 768]); assert.equal(o.threshold, 1); assert.deepEqual(o.only, ['a', 'b']);
   assert.equal(parseArgs(['freeze'], {}).cmd, 'freeze');
-  for (const bad of [['--widths', 'x'], ['--nope'], ['--only'], ['accept', 'a', '--width', '360'], ['--stage', 'live']]) assert.throws(() => parseArgs(bad, {}));
+  for (const bad of [['--widths', 'x'], ['--nope'], ['--only'], ['recheck', 'a'], ['recheck', '--width', '360'], ['accept', 'a', '--width', '360', '--reason', 'x'], ['--reason', 'x'], ['--stage', 'live']]) assert.throws(() => parseArgs(bad, {}));
 });
 check('shows: markup may split a string, a short one must match a whole word', () => {
   const h = haystack('Our tours\nBuy now for $ 5 only\nFrenchman');
@@ -39,8 +39,18 @@ check('widthResult: pixels, overflow and text each fail it; an unread page or a 
   assert.match(widthResult(ok, { overflow: 0, missing: [item('English')] }).reasons[0], /missing text 1: "English"/);
   assert.equal(widthResult({ ...ok, pass: false, reasons: ['aligned 2 %'] }, read).pass, false);
   for (const r of [widthResult(ok, { error: 'timeout' }), widthResult(ok, null), widthResult(null, read), widthResult({ error: 'missing capture', pct: null }, read)]) { assert.equal(r.pass, false); assert.ok(r.error); }
-  const a = widthResult({ ...ok, pass: false, passWithOverride: true, override: { reason: 'live ad' } }, read); assert.equal(a.pass, true); assert.equal(a.accepted, 'live ad');
-  assert.equal(widthResult({ ...ok, pass: false, passWithOverride: true, override: { reason: 'x' } }, { overflow: 40, missing: [] }).pass, false);
+  assert.equal(widthResult({ ...ok, pass: false, passWithOverride: true, override: { reason: 'live ad' } }, read).pass, false, 'an override written by hand never passes a page');
+  assert.match(widthResult(ok, { ...read, handMask: true }).reasons[0], /masks\.json/, 'nor does a mask written by hand');
+});
+check('recheckDecision: only what the live page itself changes is excused', () => {
+  const a = (o) => ({ stable: true, variable: [], ...o }); const reg = (y, h) => ({ y, h, pct: 5 });
+  assert.equal(recheckDecision(a({})).action, 'same', 'nothing moved on the live page: the build is wrong');
+  assert.equal(recheckDecision(a({ stable: false, variable: [reg(0, 9)] })).action, 'replace');
+  assert.equal(recheckDecision(a({}), { gone: ['12 seats left'] }).action, 'text');
+  const m = recheckDecision(a({ variable: [reg(100, 50)] }), { variable: [reg(140, 40), reg(500, 20)], height: 510 }); assert.equal(m.action, 'mask');
+  assert.deepEqual(m.variable, [reg(100, 80), reg(500, 10)], 'overlapping rows merge, the known ones stay, nothing past the page end');
+  assert.equal(recheckDecision(a({ variable: [reg(700, 10)] }), { variable: [reg(500, 20)] }).action, 'mask');
+  assert.equal(recheckDecision(a({ variable: [reg(505, 10)] }), { variable: [reg(500, 20)] }).action, 'same', 'rows already masked excuse nothing new');
 });
 check('pageRow: the worst width decides, in the shape the rollout ledger reads', () => {
   const page = (widths) => pageRow({ slug: 'a', path: '/a', build: 'https://x.test/a', widths });
@@ -50,6 +60,7 @@ check('pageRow: the worst width decides, in the shape the rollout ledger reads',
   assert.equal(gateRowVerdict(page({ 360: err, 1440: good })), null); assert.equal(gateRowVerdict(page({ 360: err, 1440: bad })), false);
   assert.deepEqual(page({ 360: bad, 768: bad }).reasons, ['360, 768: overflow +30px']);
   assert.equal(page({}).pass, false);
+  assert.deepEqual(page({ 360: good, 1440: good }).unchecked, [768, 1024, 2560], 'the widths nobody looked at are named');
 });
 check('pickDetails: worst first, every template before a second page of one', () => {
   const row = (slug, template, pct) => ({ slug, template, widths: { 360: { pass: false, pixelPass: false, pct, missing: [], overflow: 0 }, 768: { pass: true }, 1024: { pass: false, pixelPass: true, pct: 0, overflow: 90 } } });

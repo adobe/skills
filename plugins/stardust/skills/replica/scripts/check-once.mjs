@@ -19,16 +19,17 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const WIDTHS = [360, 768, 1024, 1440];
+export const WIDTHS = [360, 768, 1024, 1440, 2560];
+export const HEIGHT_TOL = 0.01; // of the live page's height: the page's own height and the sum of its offsets
 export const GATES = 'stardust/replica/gates';
 export const OVERFLOW_TOL = 4; // px; scrollWidth and the viewport are integers (gate.sh's tolerance)
-export const RESIDUAL_MAX = 10; // %; the most `accept` may waive
+export const REPLACE_MAX = 2; // how often `recheck` may take a newer live page as the reference of one page × width
 
 export const HELP = `check-once — one quick check per page at every gate width; details only for flagged pages
 
 Usage: node check-once.mjs [check] [options]            (project root; through run-bg.mjs)
        node check-once.mjs freeze [--only <slug,…>] [--stage prototype]
-       node check-once.mjs accept <slug> --width <px> --reason "<text>" [--text "<string>"]
+       node check-once.mjs recheck <slug> --width <px>
 check: exit 0 every page passes, 2 a page is flagged, 1 error
   --only <slug,…>        these pages (default: every delivered page)
   --eds-host <host>      the live host (https://main--<site>--<org>.aem.live)
@@ -41,9 +42,11 @@ check: exit 0 every page passes, 2 a page is flagged, 1 error
   --max-browsers <n>     3       (or STARDUST_MAX_BROWSERS)
 freeze: capture the live side of every page of state.json at every width, once. Start it in the background when the
   roster is known; check reuses it and only then does no page wait for the live site. exit 2 = a page not frozen
-accept: record a residual after the round cap (3 failed checks): pixels up to ${RESIDUAL_MAX} %, or with --text one
-  string that changes on the live site. Overflow is never accepted.
-Passes when, at every width: ≤ threshold, height within 5 %, no overflow over ${OVERFLOW_TOL} px, no missing text.
+recheck: is the difference the live page's own? Captures the live page again and compares it with the frozen reference.
+  Rows that differ between the two are masked from then on; strings the live page no longer shows stop counting; a page
+  that changed as a whole becomes the new reference (at most ${REPLACE_MAX} times). Then run check. Exit 0 the live page changed,
+  2 it did not: the difference is in the build. Nothing else excuses a page: no reason, no residual, no override.
+Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing text.
 Writes: ${GATES}/check/{pages/<slug>.json,detail/<slug>-<w>.json,summary.json,summary.md} (prototype stage:
   check-prototype/) and gate-all's own tables. update-coverage.mjs --gate reads summary.json.`;
 
@@ -53,10 +56,10 @@ const list = (s) => String(s).split(',').map((x) => x.trim()).filter(Boolean);
 class Usage extends Error {}
 
 export function parseArgs(argv, env = process.env) {
-  const o = { cmd: 'check', slug: null, only: null, edsHost: null, stage: 'published', protoBase: null, widths: WIDTHS, threshold: 1, state: 'stardust/state.json', coverage: 'stardust/rollout/coverage/pages.json', pass: [], detail: true, detailMax: 12, browsers: Number(env.STARDUST_MAX_BROWSERS) || 3, reason: null, text: null, width: null, hint: false, help: false };
+  const o = { cmd: 'check', slug: null, only: null, edsHost: null, stage: 'published', protoBase: null, widths: WIDTHS, threshold: 1, state: 'stardust/state.json', coverage: 'stardust/rollout/coverage/pages.json', pass: [], detail: true, detailMax: 12, browsers: Number(env.STARDUST_MAX_BROWSERS) || 3, width: null, hint: false, help: false };
   const rest = [...argv];
-  if (['check', 'freeze', 'accept'].includes(rest[0])) o.cmd = rest.shift();
-  if (o.cmd === 'accept' && rest[0] && !rest[0].startsWith('--')) o.slug = rest.shift();
+  if (['check', 'freeze', 'recheck'].includes(rest[0])) o.cmd = rest.shift();
+  if (o.cmd === 'recheck' && rest[0] && !rest[0].startsWith('--')) o.slug = rest.shift();
   while (rest.length) {
     const a = rest.shift();
     const v = () => { const x = rest.shift(); if (x === undefined || x.startsWith('--')) throw new Usage(`${a} needs a value`); return x; };
@@ -75,8 +78,6 @@ export function parseArgs(argv, env = process.env) {
     else if (a === '--detail-max') o.detailMax = Number(v());
     else if (a === '--no-detail') o.detail = false;
     else if (a === '--max-browsers') o.browsers = Number(v());
-    else if (a === '--reason') o.reason = v();
-    else if (a === '--text') o.text = v();
     else if (a === '--deadline-hint') o.hint = true;
     else throw new Usage(`unknown argument ${a}`);
   }
@@ -85,7 +86,7 @@ export function parseArgs(argv, env = process.env) {
   if (!(Number.isFinite(o.threshold) && o.threshold >= 0)) throw new Usage('--threshold needs a percentage');
   if (!(Number.isInteger(o.browsers) && o.browsers > 0)) throw new Usage('--max-browsers needs a whole number');
   if (!(Number.isInteger(o.detailMax) && o.detailMax >= 0)) throw new Usage('--detail-max needs a whole number');
-  if (o.cmd === 'accept' && !o.help && !(o.slug && o.reason && (o.text || o.width))) throw new Usage('accept needs <slug>, --reason, and --width or --text');
+  if (o.cmd === 'recheck' && !o.help && !(o.slug && Number.isInteger(o.width) && o.width > 0)) throw new Usage('recheck needs <slug> and --width');
   return o;
 }
 
@@ -126,10 +127,10 @@ export function widthResult(row, read) {
   const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], reasons: [] };
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
   if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error] };
-  const pixelOk = row.pass || row.passWithOverride;
+  const pixelOk = row.pass; // gate-all's overrides.json is not read here
   r.pixelPass = !!pixelOk;
+  if (read && read.handMask) r.reasons.push('masks.json hides part of the page: remove its entry (recheck masks what the live page varies)');
   if (!pixelOk) r.reasons.push(...(row.reasons && row.reasons.length ? row.reasons : ['pixel or height over the bar']));
-  if (row.passWithOverride && !row.pass) r.accepted = row.override && row.override.reason;
   if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
   if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
   if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"`).join(', ')}`);
@@ -147,7 +148,7 @@ export function pageRow(page) {
     pass: ws.length > 0 && bad.length === 0, pct: bad.length && !measured.length ? null : max('pct'), heightDelta: max('heightDelta'),
     reasons: [...why].map(([x, w]) => `${w.join(', ')}: ${x}`), failing: measured.length ? ['quick-check'] : bad.length ? ['capture'] : [],
     ...(bad.length && !measured.length ? { error: `pixel error: ${bad[0].error}` } : {}),
-    accepted: ws.filter((r) => r.accepted).map((r) => ({ width: r.w, pct: r.pct, reason: r.accepted })), widths: page.widths, at: page.at };
+    unchecked: WIDTHS.filter((w) => !(page.widths || {})[w]), widths: page.widths, at: page.at };
 }
 /** Which page × width gets the detailed probes (an overflow or missing text already names itself): pixel failures worst first, every template once before any twice. */
 export function pickDetails(rows, max) {
@@ -161,7 +162,7 @@ export function hintSeconds(pages, widths, browsers) { return Math.min(14400, Ma
 /** freeze takes three captures per reference, two references at once: a slow machine needs up to the instrument's own 300 s for each. */
 export function freezeHintSeconds(pages, widths, browsers) { return Math.min(28800, 300 + Math.ceil((pages * widths * 300) / Math.min(browsers, 2))); }
 export function formatSummary(s) {
-  const cell = (r) => (!r ? '-' : r.error ? 'error' : `${r.pct == null ? '?' : r.pct.toFixed(2)}${r.pass ? (r.accepted ? ' (accepted)' : '') : ' ✗'}`);
+  const cell = (r) => (!r ? '-' : r.error ? 'error' : `${r.pct == null ? '?' : r.pct.toFixed(2)}${r.pass ? '' : ' ✗'}`);
   const ws = s._provenance.widths;
   return [`# Quick check: ${s.totals.pass} of ${s.totals.pages} pages pass`, '', `${s._provenance.stage}, ≤ ${s._provenance.threshold} % at ${ws.join(', ')} px, no overflow, no missing text. ${s._provenance.writtenAt}`, '',
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
@@ -249,11 +250,10 @@ async function readPage({ newContext, newPage, goto }, browser, url, width) {
   } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await ctx.close().catch(() => {}); }
 }
 
+const referenceDirs = (o, slug, w) => { const table = join(tableDir(o, w), slug); return [((readJson(join(table, 'origin.json')) || {}).reference || {}).dir, join(GATES, `${slug}-${w}`), table].filter(Boolean); };
 /** The page's frozen live side: the visible strings and the rows that vary on their own. */
 function liveSide(o, slug, w) {
-  const table = join(tableDir(o, w), slug);
-  const dirs = [((readJson(join(table, 'origin.json')) || {}).reference || {}).dir, join(GATES, `${slug}-${w}`), table].filter(Boolean);
-  for (const d of dirs) {
+  for (const d of referenceDirs(o, slug, w)) {
     const s = readJson(join(d, 'live-snapshot.json'));
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     if (inv) return { file: join(d, 'live-snapshot.json'), items: inv.items, variable: (readJson(join(d, 'baseline.json')) || {}).variable || [] };
@@ -292,7 +292,7 @@ async function check(o) {
   const together = Math.min(o.browsers, o.widths.length); const each = Math.max(1, Math.floor(o.browsers / together));
   const tables = {}; const failures = [];
   await pool(o.widths, together, async (w) => {
-    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--max-browsers', String(each), '--state', o.state, ...o.pass];
+    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--max-browsers', String(each), '--state', o.state, ...o.pass];
     if (o.stage === 'prototype') args.push('--stage', 'prototype', ...(o.protoBase ? ['--proto-base', o.protoBase] : [])); else args.push('--coverage', o.coverage);
     if (o.edsHost) args.push('--eds-host', o.edsHost);
     if (o.only) args.push('--only', o.only.join(','));
@@ -301,7 +301,7 @@ async function check(o) {
     const t = file && readJson(file);
     if (!t || ![0, 2].includes(r.code)) failures.push(`${w}: gate-all exit ${r.code} ${last(r.err)}`); else tables[w] = t;
     const over = r.out.match(/round cap .*reached or passed on [^—]*/); if (over) console.log(`${w}: ${over[0].trim()}`);
-    if (t) console.log(`${w}: ${t.rows.filter((x) => x.pass || x.passWithOverride).length} of ${t.rows.length} within the pixel bar`);
+    if (t) console.log(`${w}: ${t.rows.filter((x) => x.pass).length} of ${t.rows.length} within the pixel bar`);
   });
   if (failures.length) throw new Error(failures.join('\n'));
   // 2. one browser reads every build page: overflow and text
@@ -331,6 +331,7 @@ async function check(o) {
             if (!read.error) read = { overflow: read.overflow, wide: read.wide, missing: missingText(live.items, read.text, { variable: live.variable, allow: (allow[slug] || []).map((x) => x.text) }) };
           }
         }
+        if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;
         page.widths[w] = { ...widthResult(row, read), measuredAt: at };
       }
       page.at = new Date().toISOString(); writeJson(join(out, 'pages', `${slug}.json`), page); pages.push(pageRow(page));
@@ -352,7 +353,7 @@ async function check(o) {
   const delivered = o.only ? null : new Set(slugs);
   const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug))).map(pageRow).sort((a, b) => a.slug.localeCompare(b.slug));
   const n = (f) => rows.filter(f).length;
-  const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), accepted: n((r) => r.pass && r.accepted.length), flagged: n((r) => !r.pass && !r.error), error: n((r) => !r.pass && r.error) }, rows };
+  const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), flagged: n((r) => !r.pass && !r.error), error: n((r) => !r.pass && r.error) }, rows };
   writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary));
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
@@ -361,22 +362,54 @@ async function check(o) {
   return flagged.length ? 2 : 0;
 }
 
-async function accept(o) {
-  const out = outDir(o); const page = readJson(join(out, 'pages', `${o.slug}.json`));
-  if (!page) throw new Error(`no check recorded for ${o.slug}`);
-  const lib = await import((['../../rollout/scripts/lib.mjs', '../rollout/lib.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)) || pathToFileURL('/missing')).href).catch(() => null);
-  const locked = (file, fn) => { const release = lib && lib.acquireLock ? lib.acquireLock(file) : null; try { const v = readJson(file, {}); fn(v); writeJson(file, v); } finally { if (typeof release === 'function') release(); } };
-  if (o.text) {
-    if (!Object.values(page.widths).some((r) => (r.missing || []).some((m) => m.text === o.text))) throw new Error(`"${o.text}" is not among the missing strings of ${o.slug}`);
-    locked(join(out, 'text-allow.json'), (v) => { v[o.slug] = [...(v[o.slug] || []), { text: o.text, reason: o.reason, at: new Date().toISOString() }]; });
-  } else {
-    const r = page.widths[o.width]; if (!r) throw new Error(`${o.slug} was not checked at ${o.width}`);
-    if (r.pct == null || r.pct > RESIDUAL_MAX) throw new Error(`${o.slug} ${o.width}: ${r.pct ?? 'no'} % is over the ${RESIDUAL_MAX} % a residual may be: fix it or re-prototype`);
-    const R = await import(pathToFileURL(join(HERE, 'rounds.mjs')).href); const { ledger } = R.load(join(GATES, `${o.slug}-${o.width}`)); const t = R.tally(ledger, R.ROSTER_STAGE);
-    if (o.stage === 'published' && t.counted < t.allowance) throw new Error(`${o.slug} ${o.width}: ${t.counted} of ${t.allowance} rounds used: fix it first`);
-    locked(join(tableDir(o, o.width), 'overrides.json'), (v) => { v[o.slug] = { verdict: 'accepted residual', reason: o.reason, waives: ['pixel'], pct: r.pct, at: new Date().toISOString() }; });
-  }
-  console.log(`accepted for ${o.slug}: run check --only ${o.slug} to record it`);
+/**
+ * What a second look at the live page says. a = reference.mjs assess() of [frozen, now]; gone = missing strings the live
+ * page no longer shows. → { action: 'replace' | 'mask' | 'text' | 'same', variable }. Pure.
+ */
+export function recheckDecision(a, { variable = [], gone = [], height = Infinity } = {}) {
+  if (!a.stable) return { action: 'replace', variable: [] };
+  const known = (r) => variable.some((k) => r.y >= k.y && r.y + r.h <= k.y + k.h);
+  const fresh = a.variable.filter((r) => !known(r));
+  if (!fresh.length) return { action: gone.length ? 'text' : 'same', variable };
+  const all = [...variable, ...fresh].sort((x, y) => x.y - y.y).reduce((out, r) => {
+    const p = out[out.length - 1]; const end = Math.min(height, r.y + r.h);
+    if (p && r.y <= p.y + p.h) { p.h = Math.max(p.y + p.h, end) - p.y; p.pct = Math.max(p.pct, r.pct); } else out.push({ y: r.y, h: end - r.y, pct: r.pct });
+    return out;
+  }, []);
+  return { action: 'mask', variable: all };
+}
+
+async function recheck(o) {
+  const w = o.width; const out = outDir(o); const page = readJson(join(out, 'pages', `${o.slug}.json`)); const r = page && page.widths[w];
+  if (!r) throw new Error(`no check recorded for ${o.slug} at ${w}`);
+  if (r.pass) throw new Error(`${o.slug} ${w} passes: nothing to recheck`);
+  const dir = referenceDirs(o, o.slug, w).find((d) => existsSync(join(d, 'baseline.json')) && existsSync(join(d, 'baseline.png')));
+  if (!dir) throw new Error(`no live reference for ${o.slug} at ${w}: check-once.mjs freeze --only ${o.slug}`);
+  const R = await import(pathToFileURL(join(HERE, 'reference.mjs')).href);
+  const base = readJson(join(dir, 'baseline.json')); const log = readJson(join(dir, 'rechecks.json'), []);
+  const now = join(dir, 'recheck'); rmSync(now, { recursive: true, force: true }); mkdirSync(now, { recursive: true });
+  const f = base.flags || {}; const flags = [...(f.consent ? ['--consent', f.consent] : []), ...(f.dismiss ? ['--dismiss', f.dismiss] : []), ...(f.noDismiss ? ['--no-dismiss'] : []), ...(f.headed ? ['--headed'] : []), '--locale', f.locale || 'en-US', '--hold-timers'];
+  const c = await run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, now, '--width', String(w), ...flags]);
+  if (![0, 2].includes(c.code) || (c.code === 0 && !existsSync(join(now, 'baseline.png')))) throw new Error(`the live page could not be captured again: ${last(c.out) || last(c.err)}`);
+  if (c.code === 2) { rmSync(now, { recursive: true, force: true }); throw new Error(`the live page is not the same twice in a row at ${w} (${last(c.out)}): list it for the owner`); }
+  const a = R.assess([join(dir, 'baseline.png'), join(now, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
+  const snap = readJson(join(now, 'live-snapshot.json')); const items = (((snap || {}).probes || {}).contentPresence || {}).inv?.items || null;
+  const visible = items ? haystack(items.filter((x) => x.state === 'visible').map((x) => x.text).join('\n')) : null;
+  const gone = visible ? (r.missing || []).filter((m) => !shows(visible, m.text)).map((m) => m.text) : [];
+  const varies = [...a.variable, ...((readJson(join(now, 'baseline.json')) || {}).variable || [])]; // between the two captures, and within the new one
+  const d = recheckDecision({ ...a, variable: varies }, { variable: base.variable || [], gone, height: a.height });
+  if (d.action === 'replace' && log.filter((x) => x.action === 'replace').length >= REPLACE_MAX) { rmSync(now, { recursive: true, force: true }); throw new Error(`${o.slug} ${w}: the live page changed ${REPLACE_MAX + 1} times during this migration: list it for the owner`); }
+  if (d.action === 'replace') for (const n of ['baseline.png', 'baseline.json', 'live-snapshot.json']) { if (existsSync(join(now, n))) copyFileSync(join(now, n), join(dir, n)); }
+  const share = Math.round((10000 * d.variable.reduce((n, x) => n + x.h, 0)) / a.height) / 100;
+  if (d.action === 'mask' && share > R.DEFAULTS.variableMax) { rmSync(now, { recursive: true, force: true }); throw new Error(`${o.slug} ${w}: ${share} % of the live page varies by itself, too much to compare: list it for the owner`); }
+  if (d.action === 'mask') writeJson(join(dir, 'baseline.json'), { ...base, variable: d.variable, maskArg: R.maskArg(d.variable), noiseFloor: Math.max(base.noiseFloor || 0, a.noiseFloor), variableShare: share });
+  if (gone.length && d.action !== 'replace') { const t = join(out, 'text-allow.json'); const v = readJson(t, {}); v[o.slug] = [...(v[o.slug] || []), ...gone.map((text) => ({ text, reason: 'the live page no longer shows it', width: w, at: new Date().toISOString() }))]; writeJson(t, v); }
+  writeJson(join(dir, 'rechecks.json'), [...log, { at: new Date().toISOString(), action: d.action, livePct: a.noiseFloor, heights: a.heights, masked: d.action === 'mask' ? d.variable : [], gone }]);
+  rmSync(now, { recursive: true, force: true });
+  if (d.action === 'same') { console.log(`${o.slug} ${w}: the live page has not changed (${a.noiseFloor.toFixed(2)} %, height ${a.heights.join(' and ')}). The difference is in the build: fix it`); return 2; }
+  // the pictures taken from the old reference go; check measures the page again
+  const t = join(tableDir(o, w), o.slug); for (const n of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json', 'eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(t, n), { force: true });
+  console.log(`${o.slug} ${w}: ${{ replace: 'the live page has changed: it is the reference now', mask: `the live page varies in ${d.variable.length} place(s), masked from now on: rows ${d.variable.map((x) => `${x.y}-${x.y + x.h}`).join(', ')}`, text: `the live page no longer shows ${gone.length} string(s)` }[d.action]}. Run check --only ${o.slug}`);
   return 0;
 }
 
@@ -389,7 +422,7 @@ async function main() {
     const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length : selectPages({ state, coverage: readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.length;
     console.log(String((o.cmd === 'freeze' ? freezeHintSeconds : hintSeconds)(n, o.widths.length, o.browsers))); return 0;
   }
-  return { check, freeze, accept }[o.cmd](o);
+  return { check, freeze, recheck }[o.cmd](o);
 }
 
 const real = (p) => { try { return realpathSync(p); } catch { return p; } };
