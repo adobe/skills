@@ -1,3 +1,10 @@
+## [1.6.5](https://github.com/adobe/skills/compare/extract-v1.6.4...extract-v1.6.5) (2026-12-23)
+
+
+### Bug Fixes
+
+* **stardust:** the crawl no longer saves a bot challenge on a retry or reload as a page ([#1075](https://github.com/adobe/skills/issues/1075)) ([da8ea6c](https://github.com/adobe/skills/commit/da8ea6cdee608e0137be87123b29a9406c20f050))
+
 ## [1.6.4](https://github.com/adobe/skills/compare/extract-v1.6.3...extract-v1.6.4) (2026-12-22)
 
 
