@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+// skills/replica/scripts/test/check-once-recheck.test.mjs — one live capture per page and the second look, with a real browser on local
+// pages: a good page passes at once; a wrong build stays failed after its second look; a page that changed on the live side gets the new
+// reference; a strip that varies by itself is masked. The menu's links touch each other: a short word is still found. Skips where playwright is not importable. Run: node <this file>.
+/* eslint-disable no-console, max-len, no-restricted-syntax */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'); let modules = null;
+try { modules = dirname(dirname(createRequire(import.meta.url).resolve('playwright/package.json'))); createRequire(import.meta.url).resolve('pixelmatch'); } catch { modules = null; }
+if (!modules) { console.log('skip  check-once recheck (playwright or pixelmatch not importable from the scripts dir)'); process.exit(0); }
+
+const doc = (parts) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title><style>html,body{margin:0;font:16px/1.4 sans-serif}section{height:500px;padding:20px;box-sizing:border-box}</style></head><body><header><ul>${['Shop', 'News', 'FAQs'].map((t) => `<li style="display:inline-block"><a href="/${t}">${t}</a></li>`).join('')}</ul></header><main>${parts.join('')}</main><footer></footer></body></html>`;
+const s = (color, text, h = 500) => `<section style="background:${color};height:${h}px"><p>${text}</p></section>`;
+const base = [s('#e8eef7', 'The first part of the page'), s('#f7ede8', 'The second part of the page'), s('#e8f7ec', 'The third part of the page')];
+const visits = {}; const COLOURS = ['#c00', '#0a0', '#00c', '#cc0'];
+const live = { good: () => doc(base), wrong: () => doc(base), changed: (n) => doc(n === 1 ? [s('#222', 'An old campaign', 300), ...base] : base), varies: (n) => doc([...base, s(COLOURS[n % 4], 'A strip', 100), ...base]) };
+const build = { good: () => doc(base), wrong: () => doc([base[0], s('#2a4d8f', 'The second part of the page'), base[2]]), changed: () => doc(base), varies: () => doc([...base, s('#777', 'A strip', 100), ...base]) };
+const serve = (pages, count) => new Promise((ok) => {
+  const srv = createServer((q, r) => { const p = q.url.split('?')[0].slice(1); r.setHeader('content-type', 'text/html'); if (!pages[p]) { r.statusCode = 404; r.end('none'); return; } if (count) visits[p] = (visits[p] || 0) + 1; r.end(pages[p](visits[p])); });
+  srv.listen(0, '127.0.0.1', () => ok({ srv, host: `http://127.0.0.1:${srv.address().port}` }));
+});
+
+const a = await serve(live, true); const b = await serve(build, false); const cwd = mkdtempSync(join(tmpdir(), 'check-once-recheck-')); let failed = 0;
+const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.slice(0, 1500)}`); } };
+const run = (...args) => new Promise((ok) => { const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', ...args], { cwd }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => ok({ code, out })); });
+const args = ['--eds-host', b.host, '--widths', '360', '--no-detail'];
+const row = (slug) => JSON.parse(readFileSync(join(cwd, 'stardust/replica/gates/check/summary.json'), 'utf8')).rows.find((r) => r.slug === slug);
+const looks = (slug) => { const f = join(cwd, `stardust/replica/gates/all-360/${slug}/rechecks.json`); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')).map((x) => x.action) : []; };
+try {
+  mkdirSync(join(cwd, 'stardust/rollout/coverage'), { recursive: true }); mkdirSync(join(cwd, 'stardust/scripts')); symlinkSync(modules, join(cwd, 'node_modules'));
+  for (const k of ['replica', 'stardust', 'diff', 'dynamics', 'rollout', 'deploy', 'extract']) cpSync(join(SKILLS, k, 'scripts'), join(cwd, 'stardust/scripts', k), { recursive: true, filter: (f) => !/\/test$/.test(f) });
+  const slugs = Object.keys(live);
+  writeFileSync(join(cwd, 'stardust/state.json'), JSON.stringify({ site: { originUrl: a.host }, pages: slugs.map((slug) => ({ slug, url: `${a.host}/${slug}`, title: slug, type: slug, status: 'extracted' })) }));
+  writeFileSync(join(cwd, 'stardust/rollout/coverage/pages.json'), JSON.stringify({ pages: slugs.map((slug) => ({ slug, path: `/${slug}`, title: slug, templateId: slug, source: { sourceUrl: `${a.host}/${slug}` }, delivery: { status: 'deployed', deployedUrl: `${b.host}/${slug}` } })) }));
+  await check('freeze loads every live page once', async () => {
+    const r = await run('freeze', '--widths', '360'); assert.equal(r.code, 0, r.out); assert.deepEqual(visits, { good: 1, wrong: 1, changed: 1, varies: 1 }, r.out);
+  });
+  await check('first check: only the good page passes, and the live site is not visited', async () => {
+    const r = await run(...args); assert.equal(r.code, 2, r.out); assert.deepEqual(slugs.filter((x) => row(x).pass), ['good'], r.out); assert.equal(visits.good + visits.wrong + visits.changed + visits.varies, 4);
+  });
+  await check('recheck looks once at the failed pages only; a third capture where the two disagree', async () => {
+    const r = await run('recheck', '--widths', '360'); assert.equal(r.code, 0, r.out);
+    assert.deepEqual([looks('good'), looks('wrong'), looks('changed'), looks('varies')], [[], ['same'], ['replace'], ['mask']], r.out); assert.deepEqual(visits, { good: 1, wrong: 2, changed: 3, varies: 2 }, r.out);
+    assert.deepEqual(readdirSync(join(cwd, 'stardust/replica/gates/all-360/changed')).filter((f) => /^recheck(-3)?$/.test(f)), [], 'nothing temporary stays');
+  });
+  await check('second check: what the live page changed is excused, the wrong build is not', async () => {
+    const r = await run(...args); assert.equal(r.code, 2, r.out); assert.deepEqual(slugs.filter((x) => !row(x).pass), ['wrong'], `${r.out}\n${JSON.stringify(slugs.map((x) => row(x).reasons))}`); assert.equal(visits.wrong, 2, 'no third look');
+  });
+  await check('a reference frozen by force, or masked too much, judges nothing', async () => {
+    const f = join(cwd, 'stardust/replica/gates/all-360/good/baseline.json'); const j = JSON.parse(readFileSync(f, 'utf8'));
+    writeFileSync(f, JSON.stringify({ ...j, stable: false })); let r = await run(...args, '--only', 'good'); assert.equal(row('good').pass, false, r.out); assert.match(row('good').reasons.join(), /unstable/);
+    writeFileSync(f, JSON.stringify({ ...j, variableShare: 40 })); r = await run(...args, '--only', 'good'); assert.match(row('good').reasons.join(), /40 % of the live page is masked/, r.out);
+  });
+} finally { a.srv.close(); b.srv.close(); rmSync(cwd, { recursive: true, force: true }); }
+console.log(failed ? `\ncheck-once-recheck: ${failed} check(s) failed` : '\ncheck-once-recheck: all checks passed'); process.exit(failed ? 1 : 0);

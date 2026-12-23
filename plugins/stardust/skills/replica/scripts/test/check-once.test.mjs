@@ -69,7 +69,7 @@ check('pickDetails: worst first, every template before a second page of one', ()
 });
 check('hintSeconds stays between 15 minutes and 4 hours; the summary lists failures first', () => {
   assert.equal(hintSeconds(1, 4, 3), 900); assert.equal(hintSeconds(5000, 4, 3), 14400); assert.ok(hintSeconds(50, 4, 1) > hintSeconds(50, 4, 3));
-  assert.equal(freezeHintSeconds(1, 4, 1), 1500, 'one page on one browser gets four full instrument deadlines'); assert.equal(freezeHintSeconds(5000, 4, 3), 28800);
+  assert.equal(freezeHintSeconds(1, 5, 1), 900, 'one page on one browser: several times what five captures take'); assert.equal(freezeHintSeconds(5000, 5, 3), 28800);
   const rows = [{ slug: 'good', pass: true, pct: 0, reasons: [], widths: { 360: widthResult(ok, read) } }, { slug: 'poor', pass: false, pct: 3, reasons: ['360: x'], widths: {} }];
   const md = formatSummary({ _provenance: { widths: [360], stage: 'published', threshold: 1, writtenAt: 'now' }, totals: { pages: 2, pass: 1 }, rows });
   assert.ok(md.indexOf('poor') < md.indexOf('good'));

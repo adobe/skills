@@ -24,12 +24,13 @@ export const HEIGHT_TOL = 0.01; // of the live page's height: the page's own hei
 export const GATES = 'stardust/replica/gates';
 export const OVERFLOW_TOL = 4; // px; scrollWidth and the viewport are integers (gate.sh's tolerance)
 export const REPLACE_MAX = 2; // how often `recheck` may take a newer live page as the reference of one page × width
+export const MASK_MAX = 10; // % of a page's rows that may be masked as varying by themselves
 
 export const HELP = `check-once — one quick check per page at every gate width; details only for flagged pages
 
 Usage: node check-once.mjs [check] [options]            (project root; through run-bg.mjs)
        node check-once.mjs freeze [--only <slug,…>] [--stage prototype]
-       node check-once.mjs recheck <slug> --width <px>
+       node check-once.mjs recheck [<slug> --width <px>]
 check: exit 0 every page passes, 2 a page is flagged, 1 error
   --only <slug,…>        these pages (default: every delivered page)
   --eds-host <host>      the live host (https://main--<site>--<org>.aem.live)
@@ -40,10 +41,13 @@ check: exit 0 every page passes, 2 a page is flagged, 1 error
   --detail-max <n>       12      page × width details to run, worst first, one per template before a second
   --no-detail            the quick check only
   --max-browsers <n>     3       (or STARDUST_MAX_BROWSERS)
-freeze: capture the live side of every page of state.json at every width, once. Start it in the background when the
+freeze: capture the live side of every page of state.json at every width, one capture each. Start it in the background when the
   roster is known; check reuses it and only then does no page wait for the live site. exit 2 = a page not frozen
-recheck: is the difference the live page's own? Captures the live page again and compares it with the frozen reference.
-  Rows that differ between the two are masked from then on; strings the live page no longer shows stop counting; a page
+recheck: is the difference the live page's own? Captures the live page again and compares it with the frozen reference;
+  when they disagree a third capture decides. Without <slug>: every page × width that failed and has not had its second
+  look. Start it in the background as soon as a check reports failures, and fix meanwhile: a page that failed once passes
+  only after its second look, and check takes the looks that are still missing before it measures.
+  Rows that differ are masked (at most ${MASK_MAX} % of the page) from then on; strings the live page no longer shows stop counting; a page
   that changed as a whole becomes the new reference (at most ${REPLACE_MAX} times). Then run check. Exit 0 the live page changed,
   2 it did not: the difference is in the build. Nothing else excuses a page: no reason, no residual, no override.
 Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing text.
@@ -86,7 +90,7 @@ export function parseArgs(argv, env = process.env) {
   if (!(Number.isFinite(o.threshold) && o.threshold >= 0)) throw new Usage('--threshold needs a percentage');
   if (!(Number.isInteger(o.browsers) && o.browsers > 0)) throw new Usage('--max-browsers needs a whole number');
   if (!(Number.isInteger(o.detailMax) && o.detailMax >= 0)) throw new Usage('--detail-max needs a whole number');
-  if (o.cmd === 'recheck' && !o.help && !(o.slug && Number.isInteger(o.width) && o.width > 0)) throw new Usage('recheck needs <slug> and --width');
+  if (o.cmd === 'recheck' && !o.help && (o.slug || o.width) && !(o.slug && Number.isInteger(o.width) && o.width > 0)) throw new Usage('recheck needs <slug> and --width together, or neither');
   return o;
 }
 
@@ -129,6 +133,7 @@ export function widthResult(row, read) {
   if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error] };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
   r.pixelPass = !!pixelOk;
+  if (read && read.reference) r.reasons.push(read.reference);
   if (read && read.handMask) r.reasons.push('masks.json hides part of the page: remove its entry (recheck masks what the live page varies)');
   if (!pixelOk) r.reasons.push(...(row.reasons && row.reasons.length ? row.reasons : ['pixel or height over the bar']));
   if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
@@ -159,8 +164,8 @@ export function pickDetails(rows, max) {
   return [...first, ...later].slice(0, max);
 }
 export function hintSeconds(pages, widths, browsers) { return Math.min(14400, Math.max(900, 300 + Math.ceil((pages * widths * 60) / Math.min(browsers, 3)))); }
-/** freeze takes three captures per reference, two references at once: a slow machine needs up to the instrument's own 300 s for each. */
-export function freezeHintSeconds(pages, widths, browsers) { return Math.min(28800, 300 + Math.ceil((pages * widths * 300) / Math.min(browsers, 2))); }
+/** One capture per reference, two at once; a slow machine needs several times the 35 s a capture takes. */
+export function freezeHintSeconds(pages, widths, browsers) { return Math.min(28800, 300 + Math.ceil((pages * widths * 120) / Math.min(browsers, 2))); }
 export function formatSummary(s) {
   const cell = (r) => (!r ? '-' : r.error ? 'error' : `${r.pct == null ? '?' : r.pct.toFixed(2)}${r.pass ? '' : ' ✗'}`);
   const ws = s._provenance.widths;
@@ -196,7 +201,7 @@ async function freeze(o) {
     const archetype = join(GATES, `${p.slug}-${w}`);
     const dir = o.stage === 'prototype' || existsSync(join(archetype, 'baseline.json')) ? archetype : join(GATES, `all-${w}`, p.slug);
     const had = existsSync(join(dir, 'baseline.json')); mkdirSync(dir, { recursive: true });
-    const r = await run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, dir, '--width', String(w), '--hold-timers', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass]);
+    const r = await run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, dir, '--width', String(w), '--captures', '1', '--hold-timers', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass]);
     if (r.code === 0) { if (had) reused += 1; for (const f of readdirSync(dir)) if (/^ref-(\d|diff-).*\.(png|capture\.json)$/.test(f)) rmSync(join(dir, f), { force: true }); }
     else { bad += 1; console.log(`freeze ${p.slug} ${w}: exit ${r.code} ${last(r.out) || last(r.err)}`); }
   });
@@ -239,6 +244,8 @@ async function readPage({ newContext, newPage, goto }, browser, url, width) {
     const shadow = await page.evaluate(shadowText);
     const seen = await page.evaluate(() => {
       const extra = [...document.querySelectorAll('[alt],[aria-label],[title],input[type=submit],input[type=button]')].filter((e) => e.checkVisibility ? e.checkVisibility() : true).map((e) => [e.getAttribute('alt'), e.getAttribute('aria-label'), e.getAttribute('title'), e.type === 'submit' || e.type === 'button' ? e.value : ''].filter(Boolean).join('\n'));
+      // one by one too: innerText joins inline-block neighbours without a space ("AboutNews")
+      extra.push(...[...document.querySelectorAll('a,button,summary,label,li,th,td')].map((e) => e.innerText));
       const overflow = Math.max(0, document.documentElement.scrollWidth - window.innerWidth);
       // what sticks out: boxes past the right edge that no ancestor clips, the outermost ones
       const clipped = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).overflowX !== 'visible') return true; return false; };
@@ -280,6 +287,7 @@ async function check(o) {
   const { selectPages } = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
   const chosen = new Map(selectPages({ state: readJson(o.state), coverage: o.stage === 'prototype' ? null : readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.map((p) => [p.slug, p]));
   const buildOf = (p) => (o.edsHost ? p.liveUrl.replace(/^https?:\/\/[^/]+/, /^https?:/.test(o.edsHost) ? o.edsHost.replace(/\/$/, '') : `https://${o.edsHost.replace(/\/$/, '')}`) : p.liveUrl);
+  await waitForLooks(out); await secondLooks(o);
   const allow = readJson(join(out, 'text-allow.json'), {});
   // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
   // before the fix (a passed page keeps only its record, which is its reuse key)
@@ -292,7 +300,7 @@ async function check(o) {
   const together = Math.min(o.browsers, o.widths.length); const each = Math.max(1, Math.floor(o.browsers / together));
   const tables = {}; const failures = [];
   await pool(o.widths, together, async (w) => {
-    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--max-browsers', String(each), '--state', o.state, ...o.pass];
+    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--max-browsers', String(each), '--state', o.state, ...o.pass];
     if (o.stage === 'prototype') args.push('--stage', 'prototype', ...(o.protoBase ? ['--proto-base', o.protoBase] : [])); else args.push('--coverage', o.coverage);
     if (o.edsHost) args.push('--eds-host', o.edsHost);
     if (o.only) args.push('--only', o.only.join(','));
@@ -332,6 +340,7 @@ async function check(o) {
           }
         }
         if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;
+        const ref = referenceOf(o, slug, w); if (read && ref) read.reference = badReference(ref.base) || (old && ref.pending && lookAgain(old) ? 'the live page still needs its second look: check-once.mjs recheck' : null);
         page.widths[w] = { ...widthResult(row, read), measuredAt: at };
       }
       page.at = new Date().toISOString(); writeJson(join(out, 'pages', `${slug}.json`), page); pages.push(pageRow(page));
@@ -379,33 +388,82 @@ export function recheckDecision(a, { variable = [], gone = [], height = Infinity
   return { action: 'mask', variable: all };
 }
 
+/** Does this recorded failure need a second look at the live page? Sideways scroll and errors are the build's own. Pure. */
+export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0); }
+/** Why a reference cannot judge a page, or null. Pure. */
+export function badReference(base) {
+  if (!base) return null;
+  if (base.stable === false) return 'the live reference was frozen although the page was unstable: delete its baseline.json and run check-once.mjs freeze';
+  return (base.variableShare || 0) > MASK_MAX ? `${base.variableShare} % of the live page is masked, more than ${MASK_MAX} %: list it for the owner` : null;
+}
+/** The page's reference at one width: { dir, base, pending } — pending = one capture, never looked at again. */
+function referenceOf(o, slug, w) {
+  const dir = referenceDirs(o, slug, w).find((d) => existsSync(join(d, 'baseline.json')) && existsSync(join(d, 'baseline.png')));
+  const base = dir && readJson(join(dir, 'baseline.json'));
+  return base ? { dir, base, pending: base.captures === 1 && !existsSync(join(dir, 'rechecks.json')) } : null;
+}
+const lockOf = (out) => join(out, 'recheck.lock');
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** A recheck in the background is replacing references: measure after it, not during it. */
+async function waitForLooks(out) {
+  let told = false;
+  for (;;) {
+    const l = readJson(lockOf(out)); if (!l || l.pid === process.pid || !alive(l.pid)) return;
+    if (!told) { console.log('waiting for the recheck in the background'); told = true; }
+    await new Promise((r) => { setTimeout(r, 1000); });
+  }
+}
+/** The second look of every page × width that failed against a single capture. Two at once: the live site is visited slowly. */
+async function secondLooks(o) {
+  const out = outDir(o); const dir = join(out, 'pages'); if (!existsSync(dir)) return 0;
+  const due = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => readJson(join(dir, f))).filter((p) => p && (!o.only || o.only.includes(p.slug)))
+    .flatMap((p) => Object.entries(p.widths || {}).filter(([w, r]) => o.widths.includes(Number(w)) && lookAgain(r) && (referenceOf(o, p.slug, w) || {}).pending).map(([w]) => ({ slug: p.slug, width: Number(w) })));
+  if (!due.length) return 0;
+  writeJson(lockOf(out), { pid: process.pid }); let changed = 0;
+  try {
+    await pool(due, Math.min(2, o.browsers), async (d) => { try { if (await recheck({ ...o, ...d }) === 0) changed += 1; } catch (e) { console.log(`recheck ${e.message}`); } });
+  } finally { rmSync(lockOf(out), { force: true }); }
+  console.log(`recheck: ${due.length} page × width looked at again, the live page had changed on ${changed}`);
+  return due.length;
+}
+
 async function recheck(o) {
   const w = o.width; const out = outDir(o); const page = readJson(join(out, 'pages', `${o.slug}.json`)); const r = page && page.widths[w];
   if (!r) throw new Error(`no check recorded for ${o.slug} at ${w}`);
   if (r.pass) throw new Error(`${o.slug} ${w} passes: nothing to recheck`);
-  const dir = referenceDirs(o, o.slug, w).find((d) => existsSync(join(d, 'baseline.json')) && existsSync(join(d, 'baseline.png')));
-  if (!dir) throw new Error(`no live reference for ${o.slug} at ${w}: check-once.mjs freeze --only ${o.slug}`);
+  const ref = referenceOf(o, o.slug, w);
+  if (!ref) throw new Error(`no live reference for ${o.slug} at ${w}: check-once.mjs freeze --only ${o.slug}`);
+  const { dir, base } = ref; const log = readJson(join(dir, 'rechecks.json'), []);
   const R = await import(pathToFileURL(join(HERE, 'reference.mjs')).href);
-  const base = readJson(join(dir, 'baseline.json')); const log = readJson(join(dir, 'rechecks.json'), []);
-  const now = join(dir, 'recheck'); rmSync(now, { recursive: true, force: true }); mkdirSync(now, { recursive: true });
+  const now = join(dir, 'recheck'); const third = join(dir, 'recheck-3'); const drop = () => [now, third].forEach((x) => rmSync(x, { recursive: true, force: true }));
   const f = base.flags || {}; const flags = [...(f.consent ? ['--consent', f.consent] : []), ...(f.dismiss ? ['--dismiss', f.dismiss] : []), ...(f.noDismiss ? ['--no-dismiss'] : []), ...(f.headed ? ['--headed'] : []), '--locale', f.locale || 'en-US', '--hold-timers'];
-  const c = await run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, now, '--width', String(w), ...flags]);
-  if (![0, 2].includes(c.code) || (c.code === 0 && !existsSync(join(now, 'baseline.png')))) throw new Error(`the live page could not be captured again: ${last(c.out) || last(c.err)}`);
-  if (c.code === 2) { rmSync(now, { recursive: true, force: true }); throw new Error(`the live page is not the same twice in a row at ${w} (${last(c.out)}): list it for the owner`); }
-  const a = R.assess([join(dir, 'baseline.png'), join(now, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
+  const capture = async (into) => {
+    rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true });
+    const c = await run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags]);
+    if (c.code !== 0) { drop(); throw new Error(`${o.slug} ${w}: the live page could not be captured again: ${last(c.out) || last(c.err)}`); }
+  };
+  const compare = (x, y) => R.assess([join(x, 'baseline.png'), join(y, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
+  await capture(now);
+  const a = compare(dir, now);
   const snap = readJson(join(now, 'live-snapshot.json')); const items = (((snap || {}).probes || {}).contentPresence || {}).inv?.items || null;
   const visible = items ? haystack(items.filter((x) => x.state === 'visible').map((x) => x.text).join('\n')) : null;
   const gone = visible ? (r.missing || []).filter((m) => !shows(visible, m.text)).map((m) => m.text) : [];
-  const varies = [...a.variable, ...((readJson(join(now, 'baseline.json')) || {}).variable || [])]; // between the two captures, and within the new one
-  const d = recheckDecision({ ...a, variable: varies }, { variable: base.variable || [], gone, height: a.height });
-  if (d.action === 'replace' && log.filter((x) => x.action === 'replace').length >= REPLACE_MAX) { rmSync(now, { recursive: true, force: true }); throw new Error(`${o.slug} ${w}: the live page changed ${REPLACE_MAX + 1} times during this migration: list it for the owner`); }
+  const d = recheckDecision(a, { variable: base.variable || [], gone, height: a.height });
+  if (d.action === 'replace') { // the two disagree: a third capture says which one is the page
+    await capture(third);
+    if (!compare(now, third).stable) {
+      const old = compare(dir, third).stable; drop();
+      if (!old) throw new Error(`${o.slug} ${w}: three captures of the live page, three different pages: list it for the owner`);
+      Object.assign(d, { action: 'same', variable: base.variable || [] }); gone.length = 0;
+    } else if (log.filter((x) => x.action === 'replace').length >= REPLACE_MAX) { drop(); throw new Error(`${o.slug} ${w}: the live page changed ${REPLACE_MAX + 1} times during this migration: list it for the owner`); }
+  }
   if (d.action === 'replace') for (const n of ['baseline.png', 'baseline.json', 'live-snapshot.json']) { if (existsSync(join(now, n))) copyFileSync(join(now, n), join(dir, n)); }
   const share = Math.round((10000 * d.variable.reduce((n, x) => n + x.h, 0)) / a.height) / 100;
-  if (d.action === 'mask' && share > R.DEFAULTS.variableMax) { rmSync(now, { recursive: true, force: true }); throw new Error(`${o.slug} ${w}: ${share} % of the live page varies by itself, too much to compare: list it for the owner`); }
+  if (d.action === 'mask' && share > MASK_MAX) { drop(); throw new Error(`${o.slug} ${w}: ${share} % of the live page varies by itself, too much to compare: list it for the owner`); }
   if (d.action === 'mask') writeJson(join(dir, 'baseline.json'), { ...base, variable: d.variable, maskArg: R.maskArg(d.variable), noiseFloor: Math.max(base.noiseFloor || 0, a.noiseFloor), variableShare: share });
   if (gone.length && d.action !== 'replace') { const t = join(out, 'text-allow.json'); const v = readJson(t, {}); v[o.slug] = [...(v[o.slug] || []), ...gone.map((text) => ({ text, reason: 'the live page no longer shows it', width: w, at: new Date().toISOString() }))]; writeJson(t, v); }
   writeJson(join(dir, 'rechecks.json'), [...log, { at: new Date().toISOString(), action: d.action, livePct: a.noiseFloor, heights: a.heights, masked: d.action === 'mask' ? d.variable : [], gone }]);
-  rmSync(now, { recursive: true, force: true });
+  drop();
   if (d.action === 'same') { console.log(`${o.slug} ${w}: the live page has not changed (${a.noiseFloor.toFixed(2)} %, height ${a.heights.join(' and ')}). The difference is in the build: fix it`); return 2; }
   // the pictures taken from the old reference go; check measures the page again
   const t = join(tableDir(o, w), o.slug); for (const n of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json', 'eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(t, n), { force: true });
@@ -420,8 +478,9 @@ async function main() {
     const { selectPages } = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
     const state = readJson(o.state); if (!state) return 1;
     const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length : selectPages({ state, coverage: readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.length;
-    console.log(String((o.cmd === 'freeze' ? freezeHintSeconds : hintSeconds)(n, o.widths.length, o.browsers))); return 0;
+    console.log(String((o.cmd !== 'check' ? freezeHintSeconds : hintSeconds)(n, o.widths.length, o.browsers))); return 0;
   }
+  if (o.cmd === 'recheck' && !o.slug) { await waitForLooks(outDir(o)); if (!await secondLooks(o)) console.log('recheck: nothing to look at again'); return 0; }
   return { check, freeze, recheck }[o.cmd](o);
 }
 

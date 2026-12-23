@@ -30,7 +30,8 @@
  *     --consent <sel> | --dismiss <sel,…> | --no-dismiss | --locale <tag> | --vh <px> | --headed |
  *     --hold-timers | --hold-min <ms> | --expect-url <url>
  *                          passed to every stitch-shot capture unchanged (--settle always rides)
- *     --captures <n>       kept captures, 2 or 3                                   (default 2)
+ *     --captures <n>       kept captures, 2 or 3; 1 = one load, no priming, nothing compared: for a caller that looks at the
+ *                          live page again before it trusts a failure (check-once.mjs)          (default 2)
  *     --floor-max <pct>    largest % allowed outside the variable regions           (default 1)
  *     --height-max <px>    largest height spread                                    (default 8)
  *     --variable-max <pct> largest share of rows the variable regions may cover     (default 50)
@@ -101,7 +102,8 @@ Usage: node reference.mjs freeze <url> <dir> --width <px> [options]
   --hold-timers | --hold-min <ms>
                        stitch-shot's timer hold (default OFF; --hold-min implies it, default and floor 2000 ms), on every capture
                        of the freeze; recorded as flags.holdTimers (the threshold in ms, null = not held) + timers
-  --captures <n>       kept captures, 2 or 3 (default 2)
+  --captures <n>       kept captures, 2 or 3 (default 2); 1 = a single load, no priming and nothing compared (check-once.mjs,
+                       which looks at the live page again when a page fails)
   --floor-max <pct>    largest % allowed outside the variable regions (default 1)
   --height-max <px>    largest height spread between captures (default 8)
   --variable-max <pct> largest share of rows the variable regions may cover (default 50)
@@ -197,7 +199,7 @@ export function parseArgs(argv) {
     [o.url, o.dir] = o.pos;
     if (o.pos.length !== 2) throw new UsageError('freeze needs <url> <dir>');
     if (!Number.isInteger(o.width) || o.width < 1) throw new UsageError('freeze needs --width <px>');
-    if (![2, 3].includes(o.captures)) throw new UsageError('--captures is 2 or 3');
+    if (![1, 2, 3].includes(o.captures)) throw new UsageError('--captures is 1, 2 or 3');
     if (o.noDismiss && (o.consent || o.dismiss)) throw new UsageError('--no-dismiss contradicts --consent / --dismiss');
   } else if (cmd === 'assess') {
     if (o.pos.length < 2 || o.pos.length > 3) throw new UsageError('assess needs two or three PNGs');
@@ -302,6 +304,7 @@ export function decide({ heights, outside, variableShare = 0, fontsDiffer = null
 // → { pct, heightDelta, bands }. Deterministic for the same captures.
 export function assess(pngs, o, deps, { diffDir, fontsDiffer = null } = {}) {
   const sizes = pngs.map((p) => deps.size(p));
+  if (pngs.length === 1) return { width: sizes[0].width, height: sizes[0].height, captures: 1, heights: [sizes[0].height], noiseFloor: null, heightSpread: 0, outside: null, variable: [], variableShare: 0, maskArg: '', stable: true, reason: null, thresholds: {} };
   const heights = sizes.map((s) => s.height);
   const pairs = [];
   for (let i = 0; i < pngs.length; i += 1) for (let j = i + 1; j < pngs.length; j += 1) pairs.push([i, j]);
@@ -338,6 +341,7 @@ export function verdictLine(r, how = 'frozen') {
   const fonts = Array.isArray(r.fontsFailed) && r.fontsFailed.length ? `; dead on the source: ${r.fontsFailed.join(', ')}` : r.fontsFailed === null ? '; fonts not checked' : '';
   const held = r.timers && Number.isInteger(r.timers.held) ? `; timers held: ${r.timers.held}` : '';
   const forced = `${fonts}${held}${r.stable ? '' : ` (FORCED, unstable: ${r.reason})`}`;
+  if (r.captures === 1) return `reference: ${how} ${size}, one capture, not compared${fonts}${held}`;
   if (typeof r.noiseFloor !== 'number') return `reference: ${how} ${size}${primed}, noise floor not measured (frozen by stitch-shot --freeze-baseline; freeze --force measures it)`;
   const floor = `noise floor ${r.noiseFloor.toFixed(2)}%`;
   if (!r.variable.length) return `reference: ${how} ${size}${primed}, ${floor}, no variable region${forced}`;
@@ -386,17 +390,17 @@ export function freeze(o, deps) {
   }
   mkdirSync(o.dir, { recursive: true });
   for (const f of readdirSync(o.dir)) if (OURS.test(f)) rmSync(join(o.dir, f), { force: true });
-  const names = ['prime', ...Array.from({ length: o.captures }, (_, i) => `ref-${i + 1}`)].map((n) => join(o.dir, `${n}.png`));
+  const names = [...(o.captures > 1 ? ['prime'] : []), ...Array.from({ length: o.captures }, (_, i) => `ref-${i + 1}`)].map((n) => join(o.dir, `${n}.png`));
   const snapAt = join(o.dir, 'ref-1.snapshot.json');
   for (const png of names) {
     // ref-1 becomes baseline.png: its load is the one the snapshot is taken from
-    const { code, why } = deps.capture(o.url, png, o, plan && png === names[1] ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec)] : []);
+    const { code, why } = deps.capture(o.url, png, o, plan && /ref-1\.png$/.test(png) ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec)] : []);
     if (code === SOURCE_CHANGED_EXIT) return { code, line: `reference: not frozen — ${why || `SOURCE CHANGED: ${o.url} (stitch-shot exit ${code})`}` };
-    if (code !== 0) return { code: code === 3 || code === 124 ? code : 1, line: `reference: not frozen — the ${png === names[0] ? 'priming ' : ''}capture ${code === 3 ? 'met a bot challenge (stitch-shot exit 3)' : code === 124 ? `exceeded its ${o.timeout}s deadline (exit 124 — no verdict, re-run)` : `failed (stitch-shot exit ${code})`}` };
+    if (code !== 0) return { code: code === 3 || code === 124 ? code : 1, line: `reference: not frozen — the ${o.captures > 1 && png === names[0] ? 'priming ' : ''}capture ${code === 3 ? 'met a bot challenge (stitch-shot exit 3)' : code === 124 ? `exceeded its ${o.timeout}s deadline (exit 124 — no verdict, re-run)` : `failed (stitch-shot exit ${code})`}` };
   }
-  const [primePng, ...refs] = names;
-  const first = deps.compare(primePng, refs[0], { band: o.band, out: join(o.dir, 'ref-diff-prime.png') });
-  const prime = { height: deps.size(primePng).height, pct: first.pct, heightDelta: first.heightDelta };
+  const refs = names.filter((n) => !/prime\.png$/.test(n)); const primePng = join(o.dir, 'prime.png');
+  const first = o.captures > 1 ? deps.compare(primePng, refs[0], { band: o.band, out: join(o.dir, 'ref-diff-prime.png') }) : null;
+  const prime = first && { height: deps.size(primePng).height, pct: first.pct, heightDelta: first.heightDelta };
   for (const f of [primePng, recordOf(primePng), join(o.dir, 'ref-diff-prime.png')]) rmSync(f, { force: true });
   const rec = deps.readJson(recordOf(refs[0])) || {};
   const a = assess(refs, o, deps, { diffDir: o.dir, fontsDiffer: fontsDiffer(refs.map((p) => deps.readJson(recordOf(p)))) });
@@ -404,7 +408,7 @@ export function freeze(o, deps) {
   const result = {
     writtenBy: WRITER, schema: 1, capturedAt: rec.at ?? frozenAt, url: o.url, width: o.width, vh: rec.vh ?? o.vh ?? null, height: a.height, settle: true,
     chunks: rec.chunks ?? null, ...fontsOfRecord(rec), fixedLayers: rec.fixedLayers ?? null, ...(rec.timers ? { timers: rec.timers } : {}),
-    primed: true, prime, captures: a.captures, heights: a.heights, noiseFloor: a.noiseFloor, heightSpread: a.heightSpread, outside: a.outside,
+    primed: !!prime, prime, captures: a.captures, heights: a.heights, noiseFloor: a.noiseFloor, heightSpread: a.heightSpread, outside: a.outside,
     variable: a.variable, variableShare: a.variableShare, maskArg: a.maskArg, stable: a.stable, reason: a.reason, frozenAt,
     flags: { consent: o.consent, dismiss: o.dismiss, noDismiss: o.noDismiss, locale: o.locale, vh: o.vh, headed: o.headed, ...(holdOf(o) ? { holdTimers: holdOf(o) } : {}) }, thresholds: a.thresholds,
   };

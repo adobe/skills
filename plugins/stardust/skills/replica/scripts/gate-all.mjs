@@ -349,7 +349,7 @@ Verdict = pixel criterion AND |Δh| ≤ height-tol × origin height AND clipped 
   tolerance: …"), counted in totals.offsetsWithinTolerance. gate.sh and --stage prototype keep the strict bound.
   Origin = the page's frozen reference (reference.mjs: primed, noise floor measured): the archetype gate dir's
   (gates/<slug>-<width>/), else one frozen once into the page's dir and reused; its self-varying rows are masked and
-  the row records noiseFloor and variableRows. A source that changed (exit 8 of the origin capture) is an error
+  the row records noiseFloor and variableRows (--ref-captures <n>: reference.mjs --captures). A source that changed (exit 8 of the origin capture) is an error
   row, SOURCE CHANGED: <url> now <final URL | HTTP n>, with no crawl shot in its place. An UNSTABLE reference is an
   error row — reference-unstable: <line> — never a FAIL or a pass: pin the page's state (--consent / --dismiss /
   --locale), or freeze it by hand with --force.
@@ -444,7 +444,7 @@ export function parseArgs(argv) {
     else if (a === '--skip-existing') o.skip = true; else if (a === '--recapture-eds') o.recaptureEds = true; else if (a === '--recapture-origin') o.recaptureOrigin = true;
     else if (a === '--eds-host') o.edsHost = hostOrigin(v()); else if (a === '--blocked') o.blocked = new RegExp(v()); else if (a === '--try-blocked') o.tryBlocked = true; else if (a === '--crawl-shots') o.crawlShots = v();
     else if (a === '--origin-concurrency') o.oc = Number(v()); else if (a === '--eds-concurrency') o.ec = Number(v()); else if (a === '--probe-concurrency') o.pc = Number(v());
-    else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
+    else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--ref-captures') o.refCaptures = Number(v()); else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
     else if (a === '--no-clip') o.clip = false; else if (a === '--no-content') o.content = false; else if (a === '--no-probes') { o.clip = false; o.content = false; }
     else if (a === '--units') o.units = v(); else if (a === '--compare-only') o.compareOnly = true; else if (a === '--warmup') o.warmup = v(); else if (a === '--vh') o.vh = Number(v());
     else if (a === '--coverage') o.coverage = need(a, v()); else if (a === '--content-dir') o.contentDir = need(a, v());
@@ -1377,7 +1377,7 @@ async function main() {
     }
     let r;
     if (freezeInto) {
-      const s = await browsers('origin', () => run('node', [REFERENCE, 'freeze', p.url, freezeInto, '--width', String(opts.width), ...passThrough('stitch-shot', freezeOpts), ...(opts.vh ? ['--vh', String(opts.vh)] : []), ...(snapshotOn ? [] : ['--no-snapshot']), '--headed', ...expectArgs(p)], { timeoutMs: 3 * 480000 }));
+      const s = await browsers('origin', () => run('node', [REFERENCE, 'freeze', p.url, freezeInto, '--width', String(opts.width), ...passThrough('stitch-shot', freezeOpts), ...(opts.vh ? ['--vh', String(opts.vh)] : []), ...(snapshotOn ? [] : ['--no-snapshot']), ...(opts.refCaptures ? ['--captures', String(opts.refCaptures)] : []), '--headed', ...expectArgs(p)], { timeoutMs: 3 * 480000 }));
       const line = lastLine(s.out).replace(/^reference: /, '');
       const changed = s.code !== 0 && sourceChangedIn(s.out);
       // frozen (0) or measured unstable (2): the old reference is superseded. The source changed: it stays set aside
