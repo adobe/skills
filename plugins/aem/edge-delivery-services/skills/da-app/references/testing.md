@@ -1,4 +1,4 @@
-# Testing and styling an app
+# Testing an app
 
 ## Offline mode
 
@@ -13,6 +13,8 @@ const inDaLive = await Promise.race([
 ]);
 // inDaLive is null: load ./sample/data.json and keep write actions off.
 ```
+
+Also put `<script type="module" async src="https://da.live/nx/utils/sdk.js"></script>` in the page. The shell posts its ready message once, 750 ms after the page's `load` event, and a dynamic import alone does not hold that event back: when `sdk.js` arrives later than that, the message is missed and the app shows sample data inside da.live. The script tag holds `load` until the SDK listens.
 
 A sample file next to the app (fictional data) lets reviewers and tests see every state without a da.live session.
 
@@ -33,12 +35,3 @@ A fake `actions.daFetch` that records calls is also how to test the config guard
 3. For local code, run `aem up` and open `…?ref=local`. The dialog asks again for `local`.
 
 The shell passes its query and hash on to the iframe, so app parameters (`?ref=x&id=42#/item/3`) reach the app.
-
-## Styling
-
-Two ways that work:
-
-- **Use da.live's own CSS.** `https://da.live/nx2/styles/styles.css` (with `buttons.css`, `form.css`, `spinner.css` beside it) defines the `--s2-*` tokens with `light-dark()`, so dark mode follows `color-scheme`. Form controls: `https://da.live/nx2/public/sl/components.js` (`sl-button`, `sl-input`, `sl-select`, `sl-textarea`, `sl-dialog`). Icons: `https://da.live/img/icons/s2-icon-<name>-20-n.svg`. The shared components in `nx2/blocks/shared/*` import the bare specifier `da-lit`, so the page needs `<script type="importmap">{"imports":{"da-lit":"https://da.live/deps/lit/dist/index.js"}}</script>`. The files are served with `access-control-allow-origin: *`. Style guide: https://main--da-nx--adobe.aem.live/docs/style-guide/style-guide.html. Not tried in our app: loading the shared components cross-origin.
-- **Copy the token values** into the app's CSS. It works offline and in tests, but has no dark mode and drifts when da.live changes.
-
-The shell only sets the iframe; the app styles its whole page, and should handle the narrow width of a library panel if it is also a plugin.

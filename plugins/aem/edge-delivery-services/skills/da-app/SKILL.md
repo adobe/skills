@@ -1,6 +1,6 @@
 ---
 name: da-app
-description: "Use when building, testing, registering or debugging an Experience Workspace (formerly DA, da.live) app or library plugin: a page in an Edge Delivery site's code repo that runs inside da.live with the App SDK (sdk.js, DA_SDK). Covers where the code lives and how da.live loads it, the SDK handshake, user, token and daFetch, ?ref= branch and local testing, the trust dialog, the apps and library sheets of the site config, safe config writes, and storing app data in DA. Not for page HTML (da-content), tokens for scripts outside da.live (da-auth) or block library entries (aem-block-library)."
+description: "Use when building, styling, testing, registering or debugging an Experience Workspace (formerly DA, da.live) app or library plugin: a page in an Edge Delivery site's code repo that runs inside da.live with the App SDK (sdk.js, DA_SDK). Covers where the code lives and how da.live loads it, the SDK handshake, user, token and daFetch, ?ref= branch and local testing, the trust dialog, the apps and library sheets of the site config, safe config writes, and storing app data in DA. Not for page HTML (da-content), tokens for scripts outside da.live (da-auth) or block library entries (aem-block-library)."
 license: Apache-2.0
 ---
 
@@ -44,4 +44,5 @@ Keep the app's own files in a dot-folder of the site, such as `/.my-app/`, with 
 ## More
 
 - [references/sdk.md](references/sdk.md): handshake, every action, hosts, sources.
-- [references/testing.md](references/testing.md): offline mode, a fake SDK in tests, checking in da.live, styling with da.live's own CSS.
+- [references/testing.md](references/testing.md): offline mode, a fake SDK in tests, checking in da.live.
+- [references/styling.md](references/styling.md): the style guide every app follows: page, text, buttons, lists, forms, dialogs, the font, light only, no jumps while loading.
