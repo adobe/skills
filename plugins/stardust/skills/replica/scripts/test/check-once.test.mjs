@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { formatSummary, freezeHintSeconds, haystack, hintSeconds, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, formatSummary, freezeHintSeconds, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -51,6 +51,19 @@ check('recheckDecision: only what the live page itself changes is excused', () =
   assert.deepEqual(m.variable, [reg(100, 80), reg(500, 10)], 'overlapping rows merge, the known ones stay, nothing past the page end');
   assert.equal(recheckDecision(a({ variable: [reg(700, 10)] }), { variable: [reg(500, 20)] }).action, 'mask');
   assert.equal(recheckDecision(a({ variable: [reg(505, 10)] }), { variable: [reg(500, 20)] }).action, 'same', 'rows already masked excuse nothing new');
+});
+check('contentProblems: a changed word, a link elsewhere, a lost alt text, cut-off text; markup and own-host spelling are no difference', () => {
+  const f = (role, text, href) => ({ role, text, href, srOnly: false }); const v = (kind, text, y = 0) => ({ kind, state: 'visible', text, y, h: 20 });
+  const live = { url: 'https://www.x.test/a', full: [f('body', 'We run six high-quality villages in the UK'), f('body', 'Read our and call us today please'), f('cta', 'Find out more', 'https://www.x.test/News/One.html'), f('cta', 'On', '/a'), f('cta', 'Find out more', '/in-a-closed-menu')], items: [v('text', 'We run six high-quality villages in the UK'), v('text', 'Read our and call us today please'), { ...v('link', 'Find out more'), href: '/News/One.html' }, v('image', 'A red boat')] };
+  const page = (o) => ({ url: 'https://main--x--y.aem.live/a', text: 'We run six high-quality villages in the UK Read our terms of use and call us today please Find out more', links: [{ text: 'Find out more', href: 'https://main--x--y.aem.live/news/one' }], alts: ['A red boat'], hidden: [], shown: [], ...o });
+  assert.deepEqual(contentProblems(live, page({})), []);
+  assert.deepEqual(contentProblems(live, page({ text: page({}).text.replace('six', 'five') })).map((p) => p.kind), ['words']);
+  assert.deepEqual(contentProblems(live, page({ links: [{ text: 'Find out more', href: 'https://main--x--y.aem.live/news/two' }] })), [{ kind: 'link', text: 'Find out more', live: '/news/one', build: '/news/two' }]);
+  assert.deepEqual(contentProblems(live, page({ alts: [] })).map((p) => p.kind), ['alt']); assert.deepEqual(contentProblems(live, page({ hidden: ['Find out more'] })).map((p) => p.kind), ['cut']);
+  assert.deepEqual(contentProblems(live, page({ hidden: ['Find out more'], shown: ['Find out more'] })), [], 'a second, visible copy is enough');
+  assert.deepEqual(contentProblems(live, page({ alts: [] }), { allow: ['A red boat'] }), []); assert.deepEqual(contentProblems(live, page({ alts: [] }), { variable: [{ y: 0, h: 50 }] }), []);
+  assert.equal(linkKey('/', 'https://x.test/a', ['x.test']), ''); assert.equal(linkKey('mailto:A@x.test', 'https://x.test/'), 'mailto:a@x.test'); assert.equal(linkKey('https://www.y.test/B/index.html', 'https://x.test/'), 'y.test/b');
+  assert.match(widthResult(ok, { ...read, content: [{ kind: 'link', text: 'Go', live: '/a', build: '/b' }] }).reasons[0], /link "Go" goes to \/b, on the live page to \/a/);
 });
 check('pageRow: the worst width decides, in the shape the rollout ledger reads', () => {
   const page = (widths) => pageRow({ slug: 'a', path: '/a', build: 'https://x.test/a', widths });

@@ -51,7 +51,8 @@ recheck: is the difference the live page's own? Captures the live page again and
   Rows that differ are masked (at most ${MASK_MAX} % of the page) from then on; strings the live page no longer shows stop counting; a page
   that changed as a whole becomes the new reference (at most ${REPLACE_MAX} times). Then run check. Exit 0 the live page changed,
   2 it did not: the difference is in the build. Nothing else excuses a page: no reason, no residual, no override.
-Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing text.
+Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing, changed or
+  cut-off text, every link to the page it goes to on the live site, every image with its alt text.
 Writes: ${GATES}/check/{pages/<slug>.json,detail/<slug>-<w>.json,summary.json,summary.md} (prototype stage:
   check-prototype/) and gate-all's own tables. update-coverage.mjs --gate reads summary.json.`;
 
@@ -125,11 +126,54 @@ export function missingText(items, buildText, { variable = [], allow = [] } = {}
   return out;
 }
 
+const squash = (s) => words(s).join('');
+/** One spelling for the addresses that mean the same page: own host dropped, no extension, no index, no trailing slash. */
+export function linkKey(href, base, own = []) {
+  let u; try { u = new URL(href, base); } catch { return String(href); }
+  if (!/^https?:$/.test(u.protocol)) return u.href.toLowerCase();
+  const host = own.includes(u.host) ? '' : u.host.replace(/^www\./, '');
+  return `${host}${decodeURIComponent(u.pathname).toLowerCase().replace(/\.(html?|aspx?|php|jsp)$/, '').replace(/\/(index|default)?$/, '').replace(/[^\p{L}\p{N}/]+/gu, '-')}`;
+}
+/** Are the words of `text` on the page, in order and close together (a link inside may add a few)? */
+function inOrder(all, at, text) {
+  const w = words(text); const span = w.length * 2 + 12;
+  return (at.get(w[0]) || []).some((i) => { let k = 1; for (let j = i + 1; k < w.length && j < i + span && j < all.length; j += 1) if (all[j] === w[k]) k += 1; return k === w.length; });
+}
+/**
+ * What the pixels cannot show: words that were changed, links that go elsewhere, images without their alt text, text that is cut off.
+ * live = { full (every text and link in full), items (what is visible, with its box), url }, page = { text, links [{ text, href }], alts,
+ * hidden [texts clipped past half], url }. → [{ kind: 'words' | 'link' | 'alt' | 'cut', text, live?, build? }]. Pure.
+ */
+export function contentProblems(live, page, { variable = [], allow = [] } = {}) {
+  const allowed = new Set(allow.map(squash)); const out = []; const seen = new Set();
+  const add = (p) => { const k = `${p.kind} ${squash(p.text)} ${p.live || ''}`; if (!allowed.has(squash(p.text)) && !seen.has(k)) { seen.add(k); out.push(p); } };
+  const visible = (live.items || []).filter((i) => i.state === 'visible' && !i.variable && !variable.some((r) => i.y < r.y + r.h && i.y + i.h > r.y));
+  const heads = visible.map((i) => squash(i.text)).filter(Boolean); const shown = (k) => heads.some((v) => v === k || (v.length >= 40 && (k.startsWith(v.slice(0, 40)) || (k.length >= 8 && v.includes(k)))));
+  const path = (h) => { try { return new URL(h, live.url).pathname; } catch { return h; } }; const seenLinks = new Set(visible.filter((i) => i.kind === 'link').map((i) => `${squash(i.text)} ${path(i.href)}`));
+  const stream = squash(page.text); const all = words(page.text); const at = new Map(); all.forEach((x, i) => { if (!at.has(x)) at.set(x, []); at.get(x).push(i); });
+  const own = [live.url, page.url].map((u) => { try { return new URL(u).host; } catch { return null; } }).filter(Boolean);
+  const links = page.links.map((l) => ({ k: squash(l.text), to: linkKey(l.href, page.url, own) }));
+  for (const i of live.full || []) {
+    const k = squash(i.text); if (i.srOnly || k.length < 2 || !shown(k)) continue;
+    if (k.length >= 8 && !stream.includes(k) && !inOrder(all, at, i.text)) add({ kind: 'words', text: i.text });
+    if (i.role === 'cta' && i.href && seenLinks.has(`${k} ${path(i.href)}`)) { // a closed menu's copy is judged when it is opened
+      const same = links.filter((l) => l.k === k); const want = linkKey(i.href, live.url, own);
+      if (same.length && !same.some((l) => l.to === want)) add({ kind: 'link', text: i.text, live: want || '/', build: same[0].to || '/' });
+    }
+  }
+  const alts = page.alts.map(squash);
+  for (const i of visible) if (i.kind === 'image' && squash(i.text) && !alts.some((x) => x.includes(squash(i.text)))) add({ kind: 'alt', text: i.text });
+  const cut = new Set((page.hidden || []).map(squash)); const open = new Set((page.shown || []).map(squash));
+  for (const i of visible) { const k = squash(i.text); if (['text', 'heading', 'link', 'button'].includes(i.kind) && k.length >= 4 && cut.has(k) && !open.has(k)) add({ kind: 'cut', text: i.text }); }
+  return out;
+}
+const say = { words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"` };
+
 // ---- pure: rows ------------------------------------------------------------------------------------------
 /** One width of one page: gate-all's row + the page read → { pass, pct, heightDelta, overflow, missing, reasons, error? }. */
 export function widthResult(row, read) {
   const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
-  const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], reasons: [] };
+  const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], content: read && read.content ? read.content : [], reasons: [] };
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
   if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error] };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
@@ -140,6 +184,7 @@ export function widthResult(row, read) {
   if (!read || read.error) return { ...r, error: read ? read.error : 'page not read', reasons: [...r.reasons, `page read: ${read ? read.error : 'not done'}`] };
   if (r.overflow > OVERFLOW_TOL) r.reasons.push(`overflow +${r.overflow}px${read.wide && read.wide.length ? ` (${read.wide.join(', ')})` : ''}`);
   if (r.missing.length) r.reasons.push(`missing text ${r.missing.length}: ${r.missing.slice(0, 3).map((m) => `"${m.text.slice(0, 40)}"`).join(', ')}`);
+  r.reasons.push(...r.content.slice(0, 6).map((p) => say[p.kind](p))); if (r.content.length > 6) r.reasons.push(`and ${r.content.length - 6} more content differences`);
   r.pass = r.reasons.length === 0;
   return r;
 }
@@ -227,7 +272,7 @@ export function shadowText() {
 }
 
 /** Load the build page once at one width: horizontal overflow and everything it shows. */
-async function readPage({ newContext, newPage, goto }, browser, url, width) {
+async function readPage({ newContext, newPage, goto }, browser, url, width, inventory) {
   const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce' });
   try {
     const page = await newPage(ctx);
@@ -252,9 +297,11 @@ async function readPage({ newContext, newPage, goto }, browser, url, width) {
       const clipped = (e) => { for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).overflowX !== 'visible') return true; return false; };
       const out = overflow ? [...document.body.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1 && !clipped(e); }) : [];
       const wide = out.filter((e) => !out.includes(e.parentElement)).slice(0, 3).map((e) => `${e.tagName.toLowerCase()}${e.classList.length ? `.${[...e.classList].slice(0, 2).join('.')}` : ''}${e.closest('.block') && !e.matches('.block') ? ` in .${e.closest('.block').classList[0]}` : ''}`);
-      return { overflow, wide, text: `${document.body.innerText}\n${extra.join('\n')}` };
+      const links = [...document.querySelectorAll('a[href]')].flatMap((a) => [a.innerText, a.getAttribute('aria-label'), a.getAttribute('title'), a.querySelector('img') && a.querySelector('img').alt].filter((t) => t && t.trim()).map((text) => ({ text, href: a.href })));
+      return { overflow, wide, links, alts: extra, text: `${document.body.innerText}\n${extra.join('\n')}` };
     });
-    return { ...seen, text: `${seen.text}\n${shadow}` };
+    const items = inventory ? (await page.evaluate(inventory)).items : []; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
+    return { ...seen, url: page.url(), hidden: by('hidden'), shown: by('visible'), text: `${seen.text}\n${shadow}` };
   } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await ctx.close().catch(() => {}); }
 }
 
@@ -264,7 +311,8 @@ function liveSide(o, slug, w) {
   for (const d of referenceDirs(o, slug, w)) {
     const s = readJson(join(d, 'live-snapshot.json'));
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
-    if (inv) return { file: join(d, 'live-snapshot.json'), items: inv.items, variable: (readJson(join(d, 'baseline.json')) || {}).variable || [] };
+    const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
+    if (inv) return { file: join(d, 'live-snapshot.json'), url: s.url, items: inv.items, full: (full['P:body'] || {}).items || [], variable: (readJson(join(d, 'baseline.json')) || {}).variable || [] };
   }
   return null;
 }
@@ -315,6 +363,8 @@ async function check(o) {
   if (failures.length) throw new Error(failures.join('\n'));
   // 2. one browser reads every build page: overflow and text
   const { diffDir } = await siblings();
+  const [{ presenceInventoryInPage }, { inPage, morePrelude }] = await Promise.all(['content-presence.mjs', 'clip-probe.mjs'].map((f) => import(pathToFileURL(join(diffDir, f)).href)));
+  const inventory = inPage(presenceInventoryInPage, {}, morePrelude());
   const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
   const slugs = [...new Set(o.widths.flatMap((w) => tables[w].rows.map((r) => r.slug)))]; const pages = [];
   let browser = null; let reads = 0; let kept = 0;
@@ -336,8 +386,12 @@ async function check(o) {
           if (!live) read = { error: 'no live snapshot (reference.mjs freeze)' };
           else {
             browser = browser || front.openBrowser({ mode: 'chrome' });
-            read = await readPage(front, await browser, build, w); reads += 1;
-            if (!read.error) read = { overflow: read.overflow, wide: read.wide, missing: missingText(live.items, read.text, { variable: live.variable, allow: (allow[slug] || []).map((x) => x.text) }) };
+            read = await readPage(front, await browser, build, w, inventory); reads += 1;
+            if (!read.error) {
+              const but = { variable: live.variable, allow: (allow[slug] || []).map((x) => x.text) }; const missing = missingText(live.items, read.text, but);
+              const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
+              read = { overflow: read.overflow, wide: read.wide, missing, content: contentProblems(live, read, but).filter((p) => p.kind !== 'words' || !said.some((m) => squash(p.text).includes(m) || m.includes(squash(p.text)))) };
+            }
           }
         }
         if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;
@@ -390,7 +444,7 @@ export function recheckDecision(a, { variable = [], gone = [], height = Infinity
 }
 
 /** Does this recorded failure need a second look at the live page? Sideways scroll and errors are the build's own. Pure. */
-export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0); }
+export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).length > 0); }
 /** Why a reference cannot judge a page, or null. Pure. */
 export function badReference(base) {
   if (!base) return null;
@@ -448,7 +502,9 @@ async function recheck(o) {
   const a = compare(dir, now);
   const snap = readJson(join(now, 'live-snapshot.json')); const items = (((snap || {}).probes || {}).contentPresence || {}).inv?.items || null;
   const visible = items ? haystack(items.filter((x) => x.state === 'visible').map((x) => x.text).join('\n')) : null;
-  const gone = visible ? (r.missing || []).filter((m) => !shows(visible, m.text)).map((m) => m.text) : [];
+  const fresh = ((((snap || {}).probes || {}).contentDiff || [])[0] || { roots: {} }).roots['P:body'];
+  const still = (p) => (p.kind === 'link' ? fresh.items.some((i) => squash(i.text) === squash(p.text) && linkKey(i.href, base.url, [new URL(base.url).host]) === (p.live === '/' ? '' : p.live)) : p.kind === 'words' ? fresh.items.some((i) => squash(i.text) === squash(p.text)) : true);
+  const gone = visible ? [...(r.missing || []).filter((m) => !shows(visible, m.text)), ...(fresh ? (r.content || []).filter((p) => !still(p)) : [])].map((m) => m.text) : [];
   const d = recheckDecision(a, { variable: base.variable || [], gone, height: a.height });
   if (d.action === 'replace') { // the two disagree: a third capture says which one is the page
     await capture(third);

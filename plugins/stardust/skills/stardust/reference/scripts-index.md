@@ -47,7 +47,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/extend-pass.mjs` — extend pass, opening + end: `open|close`
 - `replica/extend-roster.mjs` — extend pass: `select|output|publish`
 - `replica/foundation-freeze.mjs` — frozen foundation, sha256 manifest — `freeze [--paths a,b]`; `check`
-- `replica/check-once.mjs` — THE check — `[--only <slugs>] --eds-host <h>`; `freeze`; `recheck`
+- `replica/check-once.mjs` — THE check — `[--only <slugs>] --eds-host <h>`; `freeze`; `recheck [<slug> --width <w>]`
 - `replica/gate-all.mjs` — pixel tables, run by check-once
 - `replica/gate-evidence.mjs` — sidecar gates — `[--slug <s>]… [--check]`; `--unit <slug,…|@file>` = unit close
 - `replica/gate.sh` — gate round — `<slug> <live> <build> <width> [iter --full --main <sel>]`
