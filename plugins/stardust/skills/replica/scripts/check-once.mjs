@@ -128,6 +128,21 @@ export function missingText(items, buildText, { variable = [], allow = [] } = {}
 }
 
 const squash = (s) => words(s).join('');
+/**
+ * The snapshot keeps an element's own text without what an inline child adds inside a word ("20<sup>th</sup> May" → "20 May"): each such
+ * text is given back in full, from the snapshot's own copy of the page. dom = ["tag", attributes, id, ...children].
+ */
+export function whole(items, dom) {
+  const full = new Map(); const text = (n) => (typeof n === 'string' ? n : Array.isArray(n) ? n.slice(3).map(text).join('') : '');
+  (function walk(n) {
+    if (!Array.isArray(n)) return; const kids = n.slice(3);
+    if (kids.some((k) => Array.isArray(k) && /^(sup|sub)$/.test(k[0]))) { const own = squash(kids.filter((k) => typeof k === 'string').join(' ')); if (own.length >= 2) full.set(own, text(n).replace(/\s+/g, ' ').trim()); }
+    kids.forEach(walk);
+  }(dom));
+  // a long text is stored cut short: its beginning finds it
+  const find = (k) => full.get(k) || (k.length >= 40 ? ([...full].find(([own]) => own.startsWith(k)) || [])[1] : undefined);
+  return full.size ? items.map((i) => { const t = find(squash(i.text)); return t ? { ...i, text: t } : i; }) : items;
+}
 /** One spelling for the addresses that mean the same page: own host dropped, no extension, no index, no trailing slash. */
 export function linkKey(href, base, own = []) {
   let u; try { u = new URL(href, base); } catch { return String(href); }
@@ -318,7 +333,7 @@ function liveSide(o, slug, w) {
     const s = readJson(join(d, 'live-snapshot.json'));
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { file: join(d, 'live-snapshot.json'), url: s.url, items: inv.items, full: (full['P:body'] || {}).items || [], variable: (readJson(join(d, 'baseline.json')) || {}).variable || [] };
+    if (inv) return { file: join(d, 'live-snapshot.json'), url: s.url, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), variable: (readJson(join(d, 'baseline.json')) || {}).variable || [] };
   }
   return null;
 }

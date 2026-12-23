@@ -623,6 +623,30 @@ export function faceKey(f) {
 }
 
 /**
+ * Waits until every embed on the page (a player, a form, a map: a frame of at least 50×50 px) has drawn something and stopped
+ * changing, at most `max` ms together. A lazy frame starts loading only when the settle scroll reaches it, seconds after the same
+ * embed on a source that loads it at once: captured too early it is an empty box on one side. → the hosts still empty.
+ */
+export async function settleEmbeds(page, { max = 12000, poll = 500 } = {}) {
+  const end = Date.now() + max; const left = new Map(); const seen = new Map();
+  const drawn = () => { const b = document.body; return b ? `${b.innerText.trim().length}:${b.querySelectorAll('img,video,canvas,svg,input,button').length}` : '0:0'; };
+  const cap = (work, ms) => Promise.race([work.catch(() => null), new Promise((r) => { setTimeout(r, ms, null); })]);
+  for (;;) {
+    left.clear();
+    for (const f of page.frames()) {
+      if (f.parentFrame() !== page.mainFrame()) continue;
+      const box = await cap(f.frameElement().then((el) => el.boundingBox()), 1000);
+      if (!box || box.width < 50 || box.height < 50) continue;
+      const now = await cap(f.evaluate(drawn), 1000); const was = seen.get(f); seen.set(f, now);
+      if (!now || now === '0:0' || now !== was) { let host = f.url(); try { host = new URL(host).host || host; } catch { /* about:blank */ } left.set(f, { host, empty: !now || now === '0:0' }); }
+    }
+    if (!left.size || Date.now() >= end) return [...left.values()].filter((x) => x.empty).map((x) => x.host);
+    await page.waitForTimeout(poll);
+  }
+}
+export const embedLines = (hosts) => (hosts.length ? [`stitch-shot WARNING: embed(s) still empty when captured: ${hosts.join(', ')}`] : []);
+
+/**
  * The dead faces of a capture. `faces` = every FontFace of document.fonts after document.fonts.ready, as
  * { family, weight, style, status }. A face is dead when its status is 'error' and no face with the same key (faceKey:
  * family + weight + style) has status 'loaded' — a file that failed to fetch, or a local() source naming a font this
@@ -883,6 +907,7 @@ async function main() {
         }
       });
       await page.waitForTimeout(3000);
+      for (const line of embedLines(await settleEmbeds(page))) console.error(line);
       // Timed marketing/newsletter modals (CH-1) often fire DURING the settle
       // window — sweep again so a late interstitial isn't baked into the
       // stitched capture (recorded: a fashion retailer's "Sign up, stay updated!").

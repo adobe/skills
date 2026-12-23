@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -23,6 +23,18 @@ check('parseArgs: five widths and 1 % by default; bad values are refused', () =>
   const o = parseArgs(['--only', 'a, b'], {}); assert.deepEqual(o.widths, WIDTHS); assert.deepEqual(WIDTHS, [360, 768, 1024, 1440, 2560]); assert.deepEqual([parseArgs(['recheck', 'a', '--width', '768'], {}).slug, parseArgs(['recheck', 'a', '--width', '768'], {}).width], ['a', 768]); assert.equal(o.threshold, 1); assert.deepEqual(o.only, ['a', 'b']);
   assert.equal(parseArgs(['freeze'], {}).cmd, 'freeze');
   for (const bad of [['--widths', 'x'], ['--nope'], ['--only'], ['recheck', 'a'], ['recheck', '--width', '360'], ['accept', 'a', '--width', '360', '--reason', 'x'], ['--reason', 'x'], ['--stage', 'live']]) assert.throws(() => parseArgs(bad, {}));
+});
+check('whole: a superscript inside a text is given back, so a build that keeps it passes and one that drops it does not', () => {
+  const dom = ['body', null, 1, ['ul', null, 2, ['li', null, 3, ['span', null, 4, 'Town hall: Monday 26', ['sup', null, 5, 'th'], ' March 2025']]], ['p', null, 6, 'Plain ', ['b', null, 7, 'text']]];
+  const items = whole([item('Town hall: Monday 26 March 2025'), item('Plain')], dom);
+  assert.deepEqual(items.map((i) => i.text), ['Town hall: Monday 26th March 2025', 'Plain']);
+  assert.deepEqual(missingText(items, 'Town hall: Monday 26th March 2025 Plain text'), []);
+  assert.equal(missingText(items, 'Town hall Plain text').length, 1);
+  const live = { url: 'https://a.example/', items, full: items }; const page = (text) => ({ text, links: [], alts: [], url: 'https://b.example/' });
+  assert.deepEqual(contentProblems(live, page('Town hall: Monday 26th March 2025 Plain text')), []);
+  assert.equal(contentProblems(live, page('Town hall: Monday 26 March 2025 Plain text')).length, 1);
+  const long = 'The last public meeting will take place in the town on Tuesday 20'; const p = ['p', null, 1, long, ['sup', null, 2, 'th'], ' May with an open day'];
+  assert.equal(whole([item(long)], p)[0].text, `${long}th May with an open day`);
 });
 check('shows: markup may split a string, a short one must match a whole word', () => {
   const h = haystack('Our tours\nBuy now for $ 5 only\nFrenchman');
