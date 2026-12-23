@@ -45,6 +45,10 @@ in the build. No other way to excuse a difference exists; a written reason does 
 **A page that cannot pass stays `failed`.** Never delete it, hide it or lower the bar. Go on with the others, come back
 once, then list it first in the report with its widths, numbers and cause. The site is not ready while one is left.
 
+**When the check itself looks wrong** (the page says what the live page says and it is still flagged): do not change right
+content or code to please it: no invisible characters, no reworded text, no hidden copy. Leave the page `failed` and write
+in the report what the check says and what is really there.
+
 **An image that differs everywhere, a little:** compare the file each side loads at that width before touching CSS. The
 source often serves a smaller rendition to small screens, and the platform serves its own sizes.
 

@@ -98,7 +98,8 @@ export function parseArgs(argv, env = process.env) {
 }
 
 // ---- pure: text ------------------------------------------------------------------------------------------
-const words = (s) => String(s || '').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+const INVISIBLE = /[\u200b\u2060\ufeff]/gu; // zero-width space, word joiner, no-break space of no width
+const words = (s) => String(s || '').replace(INVISIBLE, '').normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
 /** What a side shows, prepared for lookups: spaced and squashed text, and its words. */
 export function haystack(text) { const w = words(text); return { spaced: ` ${w.join(' ')} `, squashed: w.join(''), set: new Set(w) }; }
 /** Is `text` shown? A short string must match whole words; a long one may be split by inline markup. */
@@ -177,6 +178,9 @@ export function contentProblems(live, page, { variable = [], allow = [] } = {}) 
       if (same.length && !same.some((l) => l.to === want)) add({ kind: 'link', text: i.text, live: want || '/', build: same[0].to || '/' });
     }
   }
+  // an invisible character splits a word for a script and shows nothing: content bent to pass, or left by an editor on the source
+  const odd = String(page.text || '').match(INVISIBLE); const was = [...(live.full || []), ...(live.items || [])].some((i) => String(i.text).search(INVISIBLE) >= 0);
+  if (odd && !was) add({ kind: 'invisible', text: `${odd.length} invisible character(s)` });
   const alts = page.alts.map(squash);
   for (const i of visible) if (i.kind === 'image' && squash(i.text) && !alts.some((x) => x.includes(squash(i.text)))) add({ kind: 'alt', text: i.text });
   const cut = new Set((page.hidden || []).map(squash)); const open = new Set((page.shown || []).map(squash));
@@ -194,7 +198,7 @@ export function embedProblems(live = [], build = []) {
   const gone = live.map((e) => embedKey(e.src)).filter((k) => { const i = have.indexOf(k); if (i >= 0) have.splice(i, 1); return i < 0; });
   return [...gone.map((k) => ({ kind: 'embed', text: `${k} is missing` })), ...have.map((k) => ({ kind: 'embed', text: `${k} is not on the live page` }))];
 }
-const say = { embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"` };
+const say = { invisible: (p) => `${p.text} in the text that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"` };
 
 // ---- pure: rows ------------------------------------------------------------------------------------------
 /** One width of one page: gate-all's row + the page read → { pass, pct, heightDelta, overflow, missing, reasons, error? }. */

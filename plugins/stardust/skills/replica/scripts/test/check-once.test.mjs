@@ -44,6 +44,12 @@ check('embedProblems: the same film or form passes however it is shown; another 
   assert.equal(embedProblems([yt('abc'), yt('abc')], [yt('abc')]).length, 1); assert.equal(embedProblems([yt('abc')], undefined).length, 1);
   assert.deepEqual(embedProblems(undefined, undefined), []); assert.equal(embedProblems(undefined, [yt('abc')]).length, 1);
 });
+check('invisible characters: they do not split a word for the check, and a page that adds them fails', () => {
+  const live = { url: 'https://a.example/', items: [item('Monday 26th March')], full: [item('Monday 26th March')] }; const page = (text) => ({ text, links: [], alts: [], url: 'https://b.example/' });
+  assert.deepEqual(missingText(live.items, 'Monday 26\u2060th March'), []);
+  assert.deepEqual(contentProblems(live, page('Monday 26\u2060th March')).map((p) => p.kind), ['invisible']);
+  const same = [item('Monday 26\u200bth March')]; assert.deepEqual(contentProblems({ ...live, items: same, full: same }, page('Monday 26\u200bth March')), []);
+});
 check('shows: markup may split a string, a short one must match a whole word', () => {
   const h = haystack('Our tours\nBuy now for $ 5 only\nFrenchman');
   assert.ok(shows(h, 'our TOURS')); assert.ok(shows(h, 'Buy now for only')); assert.ok(shows(haystack('Reserve yourtable today'), 'reserve your table'));
