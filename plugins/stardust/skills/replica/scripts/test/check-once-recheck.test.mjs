@@ -20,8 +20,9 @@ const doc = (parts) => `<!doctype html><html lang="en"><head><meta charset="utf-
 const s = (color, text, h = 500) => `<section style="background:${color};height:${h}px"><p>${text}</p></section>`;
 const base = [s('#e8eef7', 'The first part of the page'), s('#f7ede8', 'The second part of the page'), s('#e8f7ec', 'The third part of the page')];
 const visits = {}; const COLOURS = ['#c00', '#0a0', '#00c', '#cc0'];
-const live = { good: () => doc(base), wrong: () => doc(base), changed: (n) => doc(n === 1 ? [s('#222', 'An old campaign', 300), ...base] : base), varies: (n) => doc([...base, s(COLOURS[n % 4], 'A strip', 100), ...base]) };
-const build = { good: () => doc(base), wrong: () => doc([base[0], s('#ffffff', 'The second part of the page'), base[2]]), changed: () => doc(base), varies: () => doc([...base, s('#777', 'A strip', 100), ...base]) };
+const low = [base[0], s('#f7ede8', 'The second part of the page', 400), base[2]];
+const live = { two: (n) => doc(n < 3 ? base : low), short: () => doc(base), good: () => doc(base), wrong: () => doc(base), changed: (n) => doc(n === 1 ? [s('#222', 'An old campaign', 300), ...base] : base), varies: (n) => doc([...base, s(COLOURS[n % 4], 'A strip', 100), ...base]) };
+const build = { two: () => doc(low), short: () => doc(low), good: () => doc(base), wrong: () => doc([base[0], s('#ffffff', 'The second part of the page'), base[2]]), changed: () => doc(base), varies: () => doc([...base, s('#777', 'A strip', 100), ...base]) };
 const serve = (pages, count) => new Promise((ok) => {
   const srv = createServer((q, r) => { const p = q.url.split('?')[0].slice(1); r.setHeader('content-type', 'text/html'); if (!pages[p]) { r.statusCode = 404; r.end('none'); return; } if (count) visits[p] = (visits[p] || 0) + 1; r.end(pages[p](visits[p])); });
   srv.listen(0, '127.0.0.1', () => ok({ srv, host: `http://127.0.0.1:${srv.address().port}` }));
@@ -40,18 +41,23 @@ try {
   writeFileSync(join(cwd, 'stardust/state.json'), JSON.stringify({ site: { originUrl: a.host }, pages: slugs.map((slug) => ({ slug, url: `${a.host}/${slug}`, title: slug, type: slug, status: 'extracted' })) }));
   writeFileSync(join(cwd, 'stardust/rollout/coverage/pages.json'), JSON.stringify({ pages: slugs.map((slug) => ({ slug, path: `/${slug}`, title: slug, templateId: slug, source: { sourceUrl: `${a.host}/${slug}` }, delivery: { status: 'deployed', deployedUrl: `${b.host}/${slug}` } })) }));
   await check('freeze loads every live page once', async () => {
-    const r = await run('freeze', '--widths', '360'); assert.equal(r.code, 0, r.out); assert.deepEqual(visits, { good: 1, wrong: 1, changed: 1, varies: 1 }, r.out);
+    const r = await run('freeze', '--widths', '360'); assert.equal(r.code, 0, r.out); assert.deepEqual(visits, { two: 1, short: 1, good: 1, wrong: 1, changed: 1, varies: 1 }, r.out);
   });
   await check('first check: only the good page passes, and the live site is not visited', async () => {
     const r = await run(...args); assert.equal(r.code, 2, r.out); assert.deepEqual(slugs.filter((x) => row(x).pass), ['good'], r.out); assert.equal(visits.good + visits.wrong + visits.changed + visits.varies, 4);
   });
   await check('recheck looks once at the failed pages only; a third capture where the two disagree', async () => {
     const r = await run('recheck', '--widths', '360'); assert.equal(r.code, 0, r.out);
-    assert.deepEqual([looks('good'), looks('wrong'), looks('changed'), looks('varies')], [[], ['same'], ['replace'], ['mask']], r.out); assert.deepEqual(visits, { good: 1, wrong: 2, changed: 3, varies: 2 }, r.out);
+    assert.deepEqual([looks('good'), looks('wrong'), looks('changed'), looks('varies')], [[], ['same'], ['replace'], ['mask']], r.out); assert.deepEqual(visits, { two: 3, short: 5, good: 1, wrong: 2, changed: 3, varies: 2 }, r.out);
+    assert.deepEqual([looks('two'), looks('short')], [['state'], ['same']], 'a live page with two layouts: the one the build has counts; without one, the build is wrong');
     assert.deepEqual(readdirSync(join(cwd, 'stardust/replica/gates/all-360/changed')).filter((f) => /^recheck(-3)?$/.test(f)), [], 'nothing temporary stays');
   });
   await check('second check: what the live page changed is excused, the wrong build is not', async () => {
-    const r = await run(...args); assert.equal(r.code, 2, r.out); assert.deepEqual(slugs.filter((x) => !row(x).pass), ['wrong'], `${r.out}\n${JSON.stringify(slugs.map((x) => row(x).reasons))}`); assert.equal(visits.wrong, 2, 'no third look');
+    const r = await run(...args); assert.equal(r.code, 2, r.out); assert.deepEqual(slugs.filter((x) => !row(x).pass), ['short', 'wrong'], `${r.out}\n${JSON.stringify(slugs.map((x) => row(x).reasons))}`); assert.equal(visits.wrong, 2, 'no third look');
+  });
+  await check('a style rule for one checked width stops the check', async () => {
+    mkdirSync(join(cwd, 'blocks/list'), { recursive: true }); const f = join(cwd, 'blocks/list/list.css'); writeFileSync(f, 'a{}\n@media (width >= 1020px) and (width <= 1030px) { li { margin-bottom: -30px } }\n');
+    const r = await run(...args, '--only', 'good'); assert.equal(r.code, 1, r.out); assert.match(r.out, /list\.css:2 @media \(width >= 1020px\) and \(width <= 1030px\)/); rmSync(f);
   });
   await check('a reference frozen by force, or masked too much, judges nothing', async () => {
     const f = join(cwd, 'stardust/replica/gates/all-360/good/baseline.json'); const j = JSON.parse(readFileSync(f, 'utf8'));

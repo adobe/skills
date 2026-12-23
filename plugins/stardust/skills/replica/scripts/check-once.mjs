@@ -24,6 +24,8 @@ export const HEIGHT_TOL = 0.01; // of the live page's height: the page's own hei
 export const GATES = 'stardust/replica/gates';
 export const OVERFLOW_TOL = 4; // px; scrollWidth and the viewport are integers (gate.sh's tolerance)
 export const REPLACE_MAX = 2; // how often `recheck` may take a newer live page as the reference of one page × width
+export const MORE_LOOKS = 3; // further looks at a live page whose height differs from the build's
+export const FITTED_MAX = 20; // px: a width range this narrow around a gate width is a rule for the check, not for visitors
 export const TINT = 2; // colour distance (CIE76) above which a flat area counts as different; pixelmatch alone passes a footer 12 % too bright
 export const MASK_MAX = 10; // % of a page's rows that may be masked as varying by themselves
 
@@ -200,6 +202,19 @@ export function embedProblems(live = [], build = []) {
 }
 const say = { invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"` };
 
+/** The media rules of a stylesheet that apply only at, or a few px around, one gate width: [{ line, rule, width }]. */
+export function fittedRules(css, widths = WIDTHS) {
+  const out = []; const px = (q, re) => [...q.matchAll(re)].map((m) => Number(m[1]));
+  for (const m of String(css).matchAll(/@media[^{]*/g)) for (const q of m[0].split(',')) {
+    const exact = px(q, /\(\s*width\s*[:=]\s*([\d.]+)px/g); const min = [...exact, ...px(q, /min-width:\s*([\d.]+)px/g), ...px(q, /width\s*>=?\s*([\d.]+)px/g), ...px(q, /([\d.]+)px\s*<=?\s*width/g)]; const max = [...exact, ...px(q, /max-width:\s*([\d.]+)px/g), ...px(q, /width\s*<=?\s*([\d.]+)px/g), ...px(q, /([\d.]+)px\s*>=?\s*width/g)];
+    if (!min.length || !max.length) continue; const lo = Math.max(...min); const hi = Math.min(...max); const w = widths.find((x) => x >= lo && x <= hi);
+    if (w && hi - lo <= FITTED_MAX) out.push({ line: css.slice(0, m.index).split('\n').length, rule: q.trim().replace(/\s+/g, ' '), width: w });
+  }
+  return out;
+}
+/** The same for every stylesheet of the project. */
+const fittedFiles = () => ['blocks', 'styles'].filter(existsSync).flatMap((d) => readdirSync(d, { recursive: true }).filter((f) => f.endsWith('.css')).flatMap((f) => fittedRules(readFileSync(join(d, f), 'utf8')).map((x) => `${join(d, f)}:${x.line} ${x.rule}`)));
+
 // ---- pure: rows ------------------------------------------------------------------------------------------
 /** One width of one page: gate-all's row + the page read → { pass, pct, heightDelta, overflow, missing, reasons, error? }. */
 export function widthResult(row, read) {
@@ -368,6 +383,8 @@ export function notLive(origin, width, blocked = false) {
 }
 
 async function check(o) {
+  const fitted = o.stage === 'prototype' ? [] : fittedFiles();
+  if (fitted.length) throw new Error(`style rules for one checked width: visitors have every width. Remove them, then check again (is the live page itself different there? list it for the owner):\n  ${fitted.join('\n  ')}`);
   const out = outDir(o); mkdirSync(join(out, 'pages'), { recursive: true });
   const { selectPages } = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
   const chosen = new Map(selectPages({ state: readJson(o.state), coverage: o.stage === 'prototype' ? null : readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.map((p) => [p.slug, p]));
@@ -551,17 +568,26 @@ async function recheck(o) {
       Object.assign(d, { action: 'same', variable: base.variable || [] }); gone.length = 0;
     } else if (log.filter((x) => x.action === 'replace').length >= REPLACE_MAX) { drop(); throw new Error(`${o.slug} ${w}: the live page changed ${REPLACE_MAX + 1} times during this migration: list it for the owner`); }
   }
-  if (d.action === 'replace') for (const n of ['baseline.png', 'baseline.json', 'live-snapshot.json']) { if (existsSync(join(now, n))) copyFileSync(join(now, n), join(dir, n)); }
+  // Some live pages load in one of two layouts, at one width only (rows 30 px tighter, by chance): two looks that agree do not rule that
+  // out. When the height is what fails, up to MORE_LOOKS more; one that has the build's height is a page visitors get.
+  if (d.action === 'same' && r.heightDelta != null && Math.abs(r.heightDelta) > HEIGHT_TOL * base.height) {
+    const built = base.height - r.heightDelta; // heightDelta = live - build
+    for (let i = 0; i < MORE_LOOKS && d.action === 'same'; i += 1) {
+      await capture(now); const h = (readJson(join(now, 'baseline.json')) || {}).height; a.heights.push(h);
+      if (Math.abs(h - built) <= HEIGHT_TOL * h && Math.abs(h - base.height) > HEIGHT_TOL * h) { d.action = 'state'; gone.length = 0; }
+    }
+  }
+  if (['replace', 'state'].includes(d.action)) for (const n of ['baseline.png', 'baseline.json', 'live-snapshot.json']) { if (existsSync(join(now, n))) copyFileSync(join(now, n), join(dir, n)); }
   const share = Math.round((10000 * d.variable.reduce((n, x) => n + x.h, 0)) / a.height) / 100;
   if (d.action === 'mask' && share > MASK_MAX) { drop(); throw new Error(`${o.slug} ${w}: ${share} % of the live page varies by itself, too much to compare: list it for the owner`); }
   if (d.action === 'mask') writeJson(join(dir, 'baseline.json'), { ...base, variable: d.variable, maskArg: R.maskArg(d.variable), noiseFloor: Math.max(base.noiseFloor || 0, a.noiseFloor), variableShare: share });
-  if (gone.length && d.action !== 'replace') { const t = join(out, 'text-allow.json'); const v = readJson(t, {}); v[o.slug] = [...(v[o.slug] || []), ...gone.map((text) => ({ text, reason: 'the live page no longer shows it', width: w, at: new Date().toISOString() }))]; writeJson(t, v); }
+  if (gone.length && !['replace', 'state'].includes(d.action)) { const t = join(out, 'text-allow.json'); const v = readJson(t, {}); v[o.slug] = [...(v[o.slug] || []), ...gone.map((text) => ({ text, reason: 'the live page no longer shows it', width: w, at: new Date().toISOString() }))]; writeJson(t, v); }
   writeJson(join(dir, 'rechecks.json'), [...log, { at: new Date().toISOString(), action: d.action, livePct: a.noiseFloor, heights: a.heights, masked: d.action === 'mask' ? d.variable : [], gone }]);
   drop();
   if (d.action === 'same') { console.log(`${o.slug} ${w}: the live page has not changed (${a.noiseFloor.toFixed(2)} %, height ${a.heights.join(' and ')}). The difference is in the build: fix it`); return 2; }
   // the pictures taken from the old reference go; check measures the page again
   const t = join(tableDir(o, w), o.slug); for (const n of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json', 'eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(t, n), { force: true });
-  console.log(`${o.slug} ${w}: ${{ replace: 'the live page has changed: it is the reference now', mask: `the live page varies in ${d.variable.length} place(s), masked from now on: rows ${d.variable.map((x) => `${x.y}-${x.y + x.h}`).join(', ')}`, text: `the live page no longer shows ${gone.length} string(s)` }[d.action]}. Run check --only ${o.slug}`);
+  console.log(`${o.slug} ${w}: ${{ replace: 'the live page has changed: it is the reference now', state: `the live page loads in more than one layout (heights ${a.heights.join(', ')}): the one the build has is the reference now`, mask: `the live page varies in ${d.variable.length} place(s), masked from now on: rows ${d.variable.map((x) => `${x.y}-${x.y + x.h}`).join(', ')}`, text: `the live page no longer shows ${gone.length} string(s)` }[d.action]}. Run check --only ${o.slug}`);
   return 0;
 }
 

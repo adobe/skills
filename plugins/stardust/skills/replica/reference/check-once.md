@@ -48,6 +48,9 @@ once, then list it first in the report with its widths, numbers and cause. The s
 **When the check itself looks wrong** (the page says what the live page says and it is still flagged): do not change right
 content or code to please it: no invisible characters, no reworded text, no hidden copy. Leave the page `failed` and write
 in the report what the check says and what is really there.
+The same for a page that is right at 1000 and 1050 px and flagged at 1024: never write a rule for one checked width, the
+check stops on one. Some live pages load in one of two layouts by chance; `recheck` looks up to three more times when the
+height is what fails, and takes the layout the build has if the live page shows it.
 
 **An image that differs everywhere, a little:** compare the file each side loads at that width before touching CSS. The
 source often serves a smaller rendition to small screens, and the platform serves its own sizes.

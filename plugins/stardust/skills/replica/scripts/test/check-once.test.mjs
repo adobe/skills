@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -50,6 +50,11 @@ check('invisible characters: they do not split a word for the check, and a page 
   assert.deepEqual(contentProblems(live, page('Monday 26\u2060th March')).map((p) => p.kind), ['invisible']);
   assert.deepEqual(contentProblems(live, page('Monday 26th March\n\u200b\n\u200b\nEnd')), [], 'an empty line');
   const same = [item('Monday 26\u200bth March')]; assert.deepEqual(contentProblems({ ...live, items: same, full: same }, page('Monday 26\u200bth March')), []);
+});
+check('fittedRules: a range a few px around a gate width, or that width alone; ordinary breakpoints are not', () => {
+  const f = (q) => fittedRules(`a{}\n@media ${q} { a{} }`).map((x) => [x.line, x.width]);
+  for (const q of ['(width >= 1020px) and (width <= 1030px)', '(min-width: 1024px) and (max-width: 1024px)', '(width: 1024px)', '(width = 1024px)', '(1020px <= width <= 1030px)', 'print, (min-width:1020px) and (max-width:1030px)']) assert.deepEqual(f(q), [[2, 1024]], q);
+  for (const q of ['(width >= 992px)', '(max-width: 1024px)', '(min-width: 768px) and (max-width: 991px)', '(min-width: 992px) and (max-width: 1024px)', '(width >= 1200px) and (width <= 1210px)', '(prefers-reduced-motion: reduce)']) assert.deepEqual(f(q), [], q);
 });
 check('shows: markup may split a string, a short one must match a whole word', () => {
   const h = haystack('Our tours\nBuy now for $ 5 only\nFrenchman');
