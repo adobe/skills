@@ -72,6 +72,65 @@ test('sitemap and verification agree on old folder and leaf URLs', async (t) => 
   assert.deepEqual(savedFolder.source, folder.source);
 });
 
+test('every script uses the URL of the delivered document (#1091)', async (t) => {
+  const { cwd } = fixture(t);
+  const file = join(cwd, 'stardust/rollout/coverage/pages.json');
+  // Migrate wrote blog/index.html, deploy sent blog.html. The roster gave /c/x/, deploy sent c/x.html.
+  const delivery = { status: 'deployed', deployedAt: '2026-12-01T00:00:00Z' };
+  const pages = [
+    { slug: 'blog', path: '/blog', source: { migratedHtml: 'm/blog/index.html' }, delivery },
+    { slug: 'x', path: '/c/x/', source: { migratedHtml: null }, delivery },
+  ];
+  mkdirSync(join(cwd, 'content/c'), { recursive: true });
+  for (const doc of ['blog.html', 'c/x.html']) writeFileSync(join(cwd, 'content', doc), html);
+  const urls = ['/blog', '/c/x'];
+  let requested = [];
+  const server = createServer((req, res) => {
+    requested.push(req.url);
+    res.statusCode = urls.includes(req.url) ? 200 : 404;
+    res.end('<h1>Page</h1>');
+  });
+  t.after(() => server.close());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const out = join(cwd, 'stardust/rollout');
+  const run = (script, ...args) => promisify(execFile)(process.execPath,
+    [join(scripts, script), '--out', out, ...args], { cwd: tmpdir() }).catch((e) => e);
+  for (const [script, flag] of [
+    ['verify.mjs', '--base'], ['optimize.mjs', '--base'], ['done-check.mjs', '--live-host'],
+  ]) {
+    await t.test(script, async () => {
+      writeFileSync(file, JSON.stringify({ pages }));
+      requested = [];
+      const { stdout } = await run(script, flag, base);
+      assert.deepEqual(requested.sort(), urls);
+      assert.doesNotMatch(stdout, /404|not_live/);
+    });
+  }
+  await t.test('assemble.mjs', async () => {
+    writeFileSync(file, JSON.stringify({ pages }));
+    await run('assemble.mjs');
+    const sitemap = readFileSync(join(out, 'site/sitemap.xml'), 'utf8');
+    assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]), urls);
+  });
+});
+
+test('a wrong-case link names the URL of the delivered document', (t) => {
+  const { cwd, page, read } = fixture(t);
+  const blog = {
+    slug: 'blog', path: '/blog', source: { migratedHtml: 'm/blog/index.html' },
+    delivery: { status: 'verified' },
+  };
+  const file = join(cwd, 'stardust/rollout/coverage/pages.json');
+  writeFileSync(file, JSON.stringify({ pages: [page, blog] }));
+  mkdirSync(join(cwd, 'content/news'), { recursive: true });
+  writeFileSync(join(cwd, 'content/blog.html'), html);
+  writeFileSync(join(cwd, 'content/news/story.html'), `${html}<a href="/Blog">Blog</a>`);
+  spawnSync(process.execPath, [SCRIPT, '--root', 'content'], { cwd });
+  assert.equal(read().delivery.error, 'internal links in the wrong case (404 on EDS): /Blog → /blog');
+});
+
 test('offline verification finds mixed-case files only under the requested root', (t) => {
   const { cwd, page, read } = fixture(t);
   mkdirSync(join(cwd, 'stardust/migrated/News'), { recursive: true });

@@ -177,9 +177,29 @@ export function rollupConfig(config, pages, blocks, now) {
   };
 }
 
-/** A folder index needs a final slash on EDS, but not in the file key. */
-export function publicUrl(page) {
+/** The project's content folder, from its rollout folder (<project>/stardust/rollout). */
+export const contentDirOf = (rolloutDir) => join(rolloutDir, '..', '..', 'content');
+
+/**
+ * Does the page have a document on EDS? A stale page keeps its delivered URL (coverage-model.md), and so does a failed
+ * one that was deployed before (the gate flipped it). A failed first delivery is not live.
+ */
+export const isLive = ({ delivery: d }) => !!d
+  && !['pending', 'content-pending', 'converting'].includes(d.status)
+  && (d.status !== 'failed' || !!d.deployedAt);
+
+/**
+ * EDS serves <path>/index.html at <path>/ and <path>.html at <path>: the document in contentDir decides the slash of a
+ * live page. Without exactly one, or for a page that waits, the migrated file and the coverage path decide.
+ */
+export function publicUrl(page, contentDir) {
   const path = coveragePath(page.path || `/${page.slug}`);
+  const key = path.replace(/\/+$/, '');
+  if (key && contentDir && isLive(page)) {
+    const [leaf, folder] = [`${key}.html`, `${key}/index.html`]
+      .map((file) => findFile(contentDir, [file.slice(1)]));
+    if (!leaf !== !folder) return folder ? `${key}/` : key;
+  }
   return servedPath(path, { folderIndex: isFolderIndexFile(page.source?.migratedHtml) });
 }
 
@@ -192,14 +212,14 @@ export function resolveLocalFile(root, path, migratedHtml) {
 }
 
 /** Load local or live HTML. Report a rate limit separately from a page failure. */
-export async function loadPageHTML(page, { root, base, request = fetch }) {
+export async function loadPageHTML(page, { root, base, contentDir, request = fetch }) {
   if (root) {
     const f = resolveLocalFile(root, page.path, page.source?.migratedHtml);
     if (!f) return { ok: false, reason: `not found under ${root}` };
     return { ok: true, body: readFileSync(f, 'utf8') };
   }
   try {
-    const res = await request(`${base}${publicUrl(page)}`);
+    const res = await request(`${base}${publicUrl(page, contentDir)}`);
     if (res === RATE_LIMITED) return { ok: false, rateLimited: true };
     const body = await res.text();
     if (!res.ok) return { ok: false, reason: `HTTP ${res.status}` };

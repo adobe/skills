@@ -29,7 +29,8 @@
  *                                  (loose: `.htm`/`.html`, any case) — `index.html` → `_meta.json`, `x.html` → `x._meta.json`
  *   sitemapKey(path)               rollout assemble normPath — served-vs-expected sitemap comparison key; no query/hash,
  *                                  no trailing slash, `/index` folded; keeps case and `.html`
- *   servedPath(path, {folderIndex}) rollout lib publicUrl — a folder index gets its trailing slash, everything else is kept
+ *   servedPath(path, {folderIndex}) rollout lib publicUrl, for a page without one delivered document — a folder index gets
+ *                                  its trailing slash, everything else is kept
  *   isFolderIndexFile(file)        the migrated file that makes a path a folder index (`…/index.html`)
  *   safePath(daPath)               rollout delivery-lint path-safety — lower case, `_` → `-`, collapsed dashes and slashes,
  *                                  no trailing slash; the lint fails when it differs from the given path
@@ -137,7 +138,7 @@ export function sitemapKey(p) {
 /** rollout lib publicUrl's file test: is this migrated file a folder index (`…/index.html`, either separator)? Pure. */
 export const isFolderIndexFile = (file) => /(^|[/\\])index\.html$/.test(String(file || ''));
 
-/** rollout lib publicUrl: the URL EDS serves a key path at — a folder index gets its `/` (`/a` 404s on a plain site). Pure. */
+/** rollout lib publicUrl, for a page without one delivered document: the URL EDS serves a key path at — a folder index gets its `/` (`/a` 404s on a plain site). Pure. */
 export function servedPath(path, { folderIndex = false } = {}) {
   const p = String(path);
   return p !== '/' && !p.endsWith('/') && folderIndex ? `${p}/` : p;

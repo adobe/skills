@@ -62,7 +62,7 @@ import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  readCoverage, readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
+  readCoverage, readJSON, isSourceParity, contentDirOf, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
   edsFetcher, RATE_LIMITED,
 } from './lib.mjs';
 
@@ -76,7 +76,8 @@ const listed = (paths) => (paths.length > LIST_MAX ? `${paths.slice(0, LIST_MAX)
 
 /** The rows that should answer on the live host. */
 // probed at the URL EDS serves (a folder index at `/a/`): `/a` 404s on a plain site (some add a 301; neither is 200)
-export const deliveredPaths = (pages) => pages.filter((p) => DELIVERED.has(statusOf(p))).map(publicUrl);
+export const deliveredPaths = (pages, contentDir) => pages.filter((p) => DELIVERED.has(statusOf(p)))
+  .map((p) => publicUrl(p, contentDir));
 
 /**
  * Is the rollout's final phase ended? The LAST I-dashboard line decides (a later `start` re-opens it); with a
@@ -293,7 +294,7 @@ async function main() {
   const flow = (readJSON(arg('state', 'stardust/state.json'), {}) || {}).flow || null;
   let request = null; // one pace for both probes: they ask the same host
   try { request = OFFLINE ? null : edsFetcher(); } catch (e) { console.error(`rollout done-check: ${e.message}`); process.exit(2); }
-  const live = OFFLINE ? null : await probeLive(host, deliveredPaths(pages), { request });
+  const live = OFFLINE ? null : await probeLive(host, deliveredPaths(pages, contentDirOf(OUT)), { request });
   const forms = OFFLINE ? null : await probeSourceForms(host, pages, { flow, request });
   const notLive = live && live.missing;
   const sourceUrl404 = forms && forms.failing;

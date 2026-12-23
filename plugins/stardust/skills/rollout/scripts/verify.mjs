@@ -34,8 +34,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  coveragePath, edsFetcher, loadPageHTML, publicUrl, readCoverage, readJSON, rollupConfig,
-  rollupTemplates, writeJSON,
+  contentDirOf, coveragePath, edsFetcher, loadPageHTML, publicUrl, readCoverage, readJSON,
+  rollupConfig, rollupTemplates, writeJSON,
 } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -66,7 +66,8 @@ try {
   request = ROOT ? null : edsFetcher(backoff ? { backoffMs: Array(4).fill(backoff) } : {});
 } catch (e) { console.error(`rollout verify: ${e.message}`); process.exit(2); }
 
-const served = new Map(pages.map((p) => [(p.path || '/').replace(/\/$/, '') || '/', publicUrl(p)]));
+const contentDir = contentDirOf(OUT);
+const served = new Map(pages.map((p) => [(p.path || '/').replace(/\/$/, '') || '/', publicUrl(p, contentDir)]));
 const norm = (p) => (p.split(/[?#]/)[0].replace(/\/$/, '') || '/');
 
 function checkLinks(body) {
@@ -131,7 +132,7 @@ const target = pages.filter((p) => {
 const now = new Date().toISOString();
 const results = [];
 for (const p of target) {
-  const r = await loadPageHTML(p, { root: ROOT, base: BASE, request });
+  const r = await loadPageHTML(p, { root: ROOT, base: BASE, contentDir, request });
   const type = artifactType(p);
   if (r.rateLimited) { results.push({ slug: p.slug, type, status: 'rate-limited', reason: 'HTTP 429' }); continue; } // the host, not the page
   let status = 'verified'; let reason = null;

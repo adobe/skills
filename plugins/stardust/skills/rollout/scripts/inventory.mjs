@@ -205,7 +205,7 @@ if (STATE) {
     const sourcePath = urlToDeliveredPath(sp.url);
     const path = coveragePath(sourcePath);
     // the roster keeps a URL's trailing slash; a migrated tree path never has one (`/a/` is `/a`).
-    // Match on the bare form only; the row keeps the roster path so publicUrl still serves `/a/`.
+    // Match on the bare form only; the row keeps the roster path: until the page is live, publicUrl reads its slash.
     const key = path.replace(/\/+$/, '') || '/';
     if (coveredPaths.has(key)) continue; // the archetype itself — already inventoried
     // A roster sibling names the archetype it clones via `representative` (preferred)
