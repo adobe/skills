@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -48,6 +48,7 @@ const missingPaths = new Set(); // the delivered origin answers 404 to these pat
 const movedPaths = new Map(); // path → where the delivered origin redirects its .plain.html while it is listed
 let liveFails = false; // POST /live/ answers 400 for a `-live-400` page while set
 const putGates = new Map(); // path → a promise the PUT's answer waits for
+const duringPut = new Map(); // path → an async function that runs before the PUT is answered
 const putOk = new Set(); // pages whose fragment landed: the delivered origin answers 200 for these only
 function parseMultipart(body, contentType) {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType || ''); if (!m) return [];
@@ -93,6 +94,7 @@ const server = createServer((req, res) => {
       const created = () => { putOk.add(p); reply(201, '{}', { 'content-type': 'application/json' }); };
       if (/slow$/.test(p)) { setTimeout(created, 800); return undefined; }
       if (putGates.has(p)) { putGates.get(p).then(created); return undefined; }
+      if (duringPut.has(p)) { duringPut.get(p)().catch(() => {}).then(created); return undefined; }
       return created();
     }
     if (req.method === 'POST' && url.startsWith(`${PREVIEW}/`)) {
@@ -1033,6 +1035,66 @@ await check('a refused page, then one 429 for the next one: the batch goes on, t
   assert.match(r.err, /1 page\(s\) not checked after a 429, kept as they were: \/a$/m);
   assert.equal(ledgerOf('site-1055j')['/c'].status, 'live');
   assert.equal(r.code, 4);
+});
+
+// ---- (h) #1076: a run saves after every fifth page and at the end -------------------------------------------
+await check('a page this run saved as failed, then deployed by another run, stays live: a later save does not put the old row back (#1076)', async () => {
+  site('site-1076a', ['k1', 'k2', 'k3', 'k4', 'k5', 'k6']);
+  writeFileSync(join(proj, 'site-1076a-1.txt'), '/k1\n');
+  const B = ['--content', 'site-1076a', '--paths', 'site-1076a-1.txt'];
+  missingPaths.add('/k1');
+  let saved; let b; let between;
+  duringPut.set('/k6', async () => { saved = ledgerOf('site-1076a'); missingPaths.delete('/k1'); b = await run(B); between = ledgerOf('site-1076a'); });
+  const r = await run(['--content', 'site-1076a', '--concurrency', '1']);
+  duringPut.clear(); missingPaths.delete('/k1');
+  assert.equal(saved?.['/k1'].status, 'verify-fail', r.err);
+  assert.equal(b.code, 0, b.err);
+  assert.deepEqual(ledgerOf('site-1076a')['/k1'], between['/k1'], 'the other run\'s row');
+  assert.equal(ledgerOf('site-1076a')['/k6'].status, 'live');
+  const from = requests.length;
+  assert.equal((await run(B)).code, 0);
+  assert.deepEqual(since(from).map((q) => q.method), ['GET'], 'the next run only checks the page');
+});
+await check('a page in flight while other pages trigger a save: its result is saved after it, with --force and at a 429 halt too (#1076)', async () => {
+  const names = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'];
+  site('site-1076b', names);
+  const m1 = () => (existsSync(join(proj, 'site-1076b', '.deploy-ledger.json')) ? ledgerOf('site-1076b')['/m1'] : undefined);
+  const inFlight = (row) => row?.status === 'pending' || row?.sendPending === true;
+  for (const [how, force, code] of [['new page', [], 0], ['--force', ['--force'], 0], ['429 halt', ['--force'], 4]]) {
+    let saved;
+    duringPut.set('/m1', async () => {
+      const deadline = Date.now() + 20000;
+      while (!inFlight(saved) && Date.now() < deadline) { await new Promise((r) => { setTimeout(r, 5); }); saved = m1(); }
+    });
+    if (code === 4) throttledPaths.add('/m1');
+    const r = await run(['--content', 'site-1076b', '--concurrency', '2', ...force]);
+    duringPut.clear(); throttledPaths.delete('/m1');
+    assert.equal(r.code, code, `${how}\n${r.err}`);
+    assert.ok(inFlight(saved), `${how}: saved while in flight`);
+    const l = ledgerOf('site-1076b');
+    assert.deepEqual(names.map((n) => l[`/${n}`].status), names.map(() => 'live'), how);
+    assert.equal(l['/m1'].sendPending, undefined, `${how}: nothing is owed`);
+    assert.equal(Boolean(l['/m1'].verifyPending), code === 4, `${how}: the check is owed only after the halt`);
+  }
+});
+await check('rows whose save failed are saved by the next one; rows saved before the ledger was damaged are written again (#1076)', async () => {
+  const names = ['n1', 'n2', 'n3', 'n4', 'n5', 'n6'];
+  site('site-1076c', names);
+  const dir = join(proj, 'led-1076');
+  for (const [how, hooks, message] of [
+    // a file where the ledger's folder was: the lock cannot be taken
+    ['failed save', { '/n5': async () => { renameSync(dir, `${dir}-aside`); writeFileSync(dir, ''); }, '/n6': async () => { rmSync(dir); renameSync(`${dir}-aside`, dir); } }, /^\[deploy-batch\] E[A-Z]+: /m],
+    ['damaged after a save', { '/n6': async () => writeFileSync(join(dir, 'l.json'), '{"/n1') }, /^\[deploy-batch\] ledger on disk unreadable /m],
+  ]) {
+    rmSync(dir, { recursive: true, force: true }); mkdirSync(dir);
+    for (const [p, during] of Object.entries(hooks)) duringPut.set(p, during);
+    const r = await run(['--content', 'site-1076c', '--ledger', 'led-1076/l.json', '--concurrency', '1', '--force']);
+    duringPut.clear();
+    assert.equal(r.code, 0, `${how}\n${r.err}`);
+    assert.match(r.err, message, how);
+    const l = JSON.parse(readFileSync(join(dir, 'l.json'), 'utf8'));
+    assert.deepEqual(names.map((n) => l[`/${n}`]?.status), names.map(() => 'live'), how);
+  }
 });
 
 await check('the token value never appears on stdout, stderr, in any ledger or any log', () => {
