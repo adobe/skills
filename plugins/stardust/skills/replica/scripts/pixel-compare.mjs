@@ -19,6 +19,7 @@
  *     --threshold <pct>    pass bar; exit 2 above it  (default 10)
  *     --band <px>          band height for breakdown  (default 500)
  *     --pm-threshold <n>   pixelmatch per-pixel color threshold (default 0.1)
+ *     --tint <dE>          flat areas whose colours are more than dE apart count too (default off; check-once.mjs: 2)
  *     --mask <yA:h[@yB]>   exclude a row band from the number (repeatable, comma
  *                          list): rows yA..yA+h in A and yB..yB+h in B (yB
  *                          defaults to yA) are neutralised on BOTH sides before
@@ -146,6 +147,8 @@ Usage: node pixel-compare.mjs <a.png> <b.png> [options]
   --threshold <pct>   pass bar as percent; exit 2 above it (default 10)
   --band <px>         band height for the breakdown (default 500)
   --pm-threshold <n>  pixelmatch per-pixel color threshold (default 0.1)
+  --tint <dE>         flat areas whose colours are more than dE apart (CIE76) count too; pixelmatch
+                      leaves out a colour that is a little off, however large the area (default off)
   --mask <yA:h[@yB]>  exclude a row band (authored-volatile region) on both sides;
                       repeatable / comma list; yB defaults to yA
   --json              machine-readable summary on stdout
@@ -178,13 +181,14 @@ function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null };
+  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0 };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--out') { opts.out = rest[i += 1]; }
     else if (a === '--threshold') { opts.threshold = Number(rest[i += 1]); }
     else if (a === '--band') { opts.band = Number(rest[i += 1]); }
     else if (a === '--pm-threshold') { opts.pmThreshold = Number(rest[i += 1]); }
+    else if (a === '--tint') { opts.tint = Number(rest[i += 1]); if (!(opts.tint > 0)) { console.error(`bad --tint "${rest[i]}" — expected a colour distance above 0\n\n${HELP}`); process.exit(1); } }
     else if (a === '--json') { opts.json = true; }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
     else if (a === '--worker') { opts.worker = true; }
@@ -469,6 +473,34 @@ const isRed = (data, i) => data[i] === 255 && data[i + 1] < 100;
 
 // The aligned candidate for two same-width RGBA buffers (masked rows already painted flat by the caller).
 // Returns the map's steps and the count of header step 5; the caller decides `used` (never-worse, plausibility).
+const toLab = (r, g, b) => {
+  const c = [r, g, b].map((v) => { const x = v / 255; return x > 0.04045 ? ((x + 0.055) / 1.055) ** 2.4 : x / 12.92; });
+  const f = [[0.4124, 0.3576, 0.1805, 0.9505], [0.2126, 0.7152, 0.0722, 1], [0.0193, 0.1192, 0.9505, 1.089]].map((m) => { const x = (m[0] * c[0] + m[1] * c[1] + m[2] * c[2]) / m[3]; return x > 0.008856 ? Math.cbrt(x) : 7.787 * x + 16 / 116; });
+  return [116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2])];
+};
+/**
+ * --tint: pixelmatch ignores a colour that is a little off, however large the area. In every 16 × 16 square that is flat on
+ * both sides (no text, no picture) and whose colours are more than `dE` apart (CIE76), the pixels pixelmatch left out count
+ * too, painted red in `out`. Returns how many it added. Two captures of one page: 0 in 80 of 80. Pure but for `out`.
+ */
+export function tinted(A, B, out, w, h, dE, size = 16) {
+  let added = 0;
+  const flat = (D, x0, y0) => {
+    const sum = [0, 0, 0]; const sq = [0, 0, 0];
+    for (let y = y0; y < y0 + size; y += 1) for (let x = x0; x < x0 + size; x += 1) { const i = (y * w + x) * 4; for (let c = 0; c < 3; c += 1) { const v = D[i + c]; sum[c] += v; sq[c] += v * v; } }
+    const n = size * size; const mean = sum.map((s) => s / n);
+    return mean.every((m, c) => sq[c] / n - m * m < 9) ? mean : null;
+  };
+  for (let y = 0; y + size <= h; y += size) for (let x = 0; x + size <= w; x += size) {
+    const a = flat(A, x, y); const b = a && flat(B, x, y);
+    if (!b || (a[0] === b[0] && a[1] === b[1] && a[2] === b[2])) continue;
+    const p = toLab(...a); const q = toLab(...b);
+    if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) <= dE) continue;
+    for (let yy = y; yy < y + size; yy += 1) for (let xx = x; xx < x + size; xx += 1) { const i = (yy * w + xx) * 4; if (!(out[i] === 255 && out[i + 1] < 100)) { out[i] = 255; out[i + 1] = 0; out[i + 2] = 0; out[i + 3] = 255; added += 1; } }
+  }
+  return added;
+}
+
 export function alignedCompare(A, B, w, HA, HB, { alignMax = 400, band = 500, maskA = null, maskB = null, countDiff }) {
   const stride = w * 4;
   const evalRows = (y0, y1, d) => {
@@ -622,6 +654,10 @@ async function main() {
   const stem = opts.out.replace(/\.png$/i, '');
   mkdirSync(dirname(opts.out), { recursive: true });
 
+  const countDiff = (x, y, out, ww, hh) => {
+    const o = out || (opts.tint ? new Uint8Array(ww * hh * 4) : null); const n = pixelmatch(x, y, o, ww, hh, { threshold: opts.pmThreshold });
+    return opts.tint ? n + tinted(x, y, o, ww, hh, opts.tint) : n;
+  };
   // Full-height, width-cropped sides; the overlap compare reads their first h rows.
   const fa = cropWidth(a, w); const fb = cropWidth(b, w);
   // --align runs first: it needs each side masked at its OWN rows, and the union painted below is a superset.
@@ -632,7 +668,7 @@ async function main() {
       for (let y = Math.max(0, mk.yA); y < Math.min(a.height, mk.yA + mk.h); y += 1) { maskA[y] = 1; fa.data.fill(128, y * w * 4, (y + 1) * w * 4); }
       for (let y = Math.max(0, mk.yB); y < Math.min(b.height, mk.yB + mk.h); y += 1) { maskB[y] = 1; fb.data.fill(128, y * w * 4, (y + 1) * w * 4); }
     }
-    cand = alignedCompare(fa.data, fb.data, w, a.height, b.height, { alignMax: opts.alignMax, band: opts.band, maskA, maskB, countDiff: (x, y, out, ww, hh) => pixelmatch(x, y, out, ww, hh, { threshold: opts.pmThreshold }) });
+    cand = alignedCompare(fa.data, fb.data, w, a.height, b.height, { alignMax: opts.alignMax, band: opts.band, maskA, maskB, countDiff });
   }
 
   const ca = { data: fa.data.subarray(0, h * w * 4) };
@@ -653,7 +689,7 @@ async function main() {
     for (const img of [ca, cb]) img.data.fill(128, y * w * 4, (y + 1) * w * 4);
   }
   const diff = new PNG({ width: w, height: h });
-  const n = pixelmatch(ca.data, cb.data, diff.data, w, h, { threshold: opts.pmThreshold });
+  const n = countDiff(ca.data, cb.data, diff.data, w, h);
   writeFileSync(opts.out, PNG.sync.write(diff));
   const denom = w * (h - maskedRows);
   const pct = denom > 0 ? (100 * n) / denom : 0;

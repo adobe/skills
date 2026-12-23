@@ -24,6 +24,7 @@ export const HEIGHT_TOL = 0.01; // of the live page's height: the page's own hei
 export const GATES = 'stardust/replica/gates';
 export const OVERFLOW_TOL = 4; // px; scrollWidth and the viewport are integers (gate.sh's tolerance)
 export const REPLACE_MAX = 2; // how often `recheck` may take a newer live page as the reference of one page × width
+export const TINT = 2; // colour distance (CIE76) above which a flat area counts as different; pixelmatch alone passes a footer 12 % too bright
 export const MASK_MAX = 10; // % of a page's rows that may be masked as varying by themselves
 
 export const HELP = `check-once — one quick check per page at every gate width; details only for flagged pages
@@ -300,7 +301,7 @@ async function check(o) {
   const together = Math.min(o.browsers, o.widths.length); const each = Math.max(1, Math.floor(o.browsers / together));
   const tables = {}; const failures = [];
   await pool(o.widths, together, async (w) => {
-    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--max-browsers', String(each), '--state', o.state, ...o.pass];
+    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--max-browsers', String(each), '--state', o.state, ...o.pass];
     if (o.stage === 'prototype') args.push('--stage', 'prototype', ...(o.protoBase ? ['--proto-base', o.protoBase] : [])); else args.push('--coverage', o.coverage);
     if (o.edsHost) args.push('--eds-host', o.edsHost);
     if (o.only) args.push('--only', o.only.join(','));

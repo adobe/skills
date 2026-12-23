@@ -349,7 +349,7 @@ Verdict = pixel criterion AND |Δh| ≤ height-tol × origin height AND clipped 
   tolerance: …"), counted in totals.offsetsWithinTolerance. gate.sh and --stage prototype keep the strict bound.
   Origin = the page's frozen reference (reference.mjs: primed, noise floor measured): the archetype gate dir's
   (gates/<slug>-<width>/), else one frozen once into the page's dir and reused; its self-varying rows are masked and
-  the row records noiseFloor and variableRows (--ref-captures <n>: reference.mjs --captures). A source that changed (exit 8 of the origin capture) is an error
+  the row records noiseFloor and variableRows (--ref-captures <n>: reference.mjs --captures; --tint <dE>: pixel-compare's). A source that changed (exit 8 of the origin capture) is an error
   row, SOURCE CHANGED: <url> now <final URL | HTTP n>, with no crawl shot in its place. An UNSTABLE reference is an
   error row — reference-unstable: <line> — never a FAIL or a pass: pin the page's state (--consent / --dismiss /
   --locale), or freeze it by hand with --force.
@@ -444,7 +444,7 @@ export function parseArgs(argv) {
     else if (a === '--skip-existing') o.skip = true; else if (a === '--recapture-eds') o.recaptureEds = true; else if (a === '--recapture-origin') o.recaptureOrigin = true;
     else if (a === '--eds-host') o.edsHost = hostOrigin(v()); else if (a === '--blocked') o.blocked = new RegExp(v()); else if (a === '--try-blocked') o.tryBlocked = true; else if (a === '--crawl-shots') o.crawlShots = v();
     else if (a === '--origin-concurrency') o.oc = Number(v()); else if (a === '--eds-concurrency') o.ec = Number(v()); else if (a === '--probe-concurrency') o.pc = Number(v());
-    else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--ref-captures') o.refCaptures = Number(v()); else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
+    else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--tint') o.tint = Number(v()); else if (a === '--ref-captures') o.refCaptures = Number(v()); else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
     else if (a === '--no-clip') o.clip = false; else if (a === '--no-content') o.content = false; else if (a === '--no-probes') { o.clip = false; o.content = false; }
     else if (a === '--units') o.units = v(); else if (a === '--compare-only') o.compareOnly = true; else if (a === '--warmup') o.warmup = v(); else if (a === '--vh') o.vh = Number(v());
     else if (a === '--coverage') o.coverage = need(a, v()); else if (a === '--content-dir') o.contentDir = need(a, v());
@@ -1526,6 +1526,7 @@ async function main() {
     const masks = [...((mk && mk.masks) || []), ...(ref && ref.maskArg ? ref.maskArg.split(',') : [])];
     const args = [PIXEL, join(d, 'origin.png'), join(d, 'eds.png'), '--out', join(d, 'diff.png'), '--threshold', String(opts.threshold), '--offset-max', String(opts.offsetMax ?? opts.stage), '--json', '--timeout', '300'];
     if (masks.length) args.push('--mask', masks.join(','));
+    if (opts.tint) args.push('--tint', String(opts.tint));
     if (existsSync(join(d, 'text-boxes.json'))) args.push('--text-boxes', join(d, 'text-boxes.json'));
     const r = await run('node', args);
     let px; try { px = JSON.parse(r.out); } catch { px = { error: lastLine(r.err) || `exit ${r.code}` }; }
@@ -1562,7 +1563,7 @@ async function main() {
     const d = dir(p); const o = optsFor(p); const ref = (originMeta && originMeta.reference) || null;
     const gateDir = join('stardust/replica/gates', `${p.slug}-${opts.width}`);
     return passKey({ build: edsUrl(p), source: p.url, masks: MASKS[p.slug], presence: PRESENCE[p.slug], clipAllow: CLIP_ALLOW[p.slug], override: OVERRIDES[p.slug], units: unitsOf(p),
-      options: { stage: opts.stage, width: opts.width, wide: opts.wide, threshold: opts.threshold, heightTol: opts.heightTol, clipMax: opts.clipMax, unitTol: opts.unitTol, offsetMax: opts.offsetMax, clip: opts.clip, content: opts.content, liveOrigin: opts.liveOrigin, warmup: opts.warmup, vh: opts.vh, blocked: !!(opts.blocked && opts.blocked.test(p.url) && !opts.tryBlocked), flags: passThrough('stitch-shot', o) },
+      options: { stage: opts.stage, width: opts.width, wide: opts.wide, threshold: opts.threshold, ...(opts.tint ? { tint: opts.tint } : {}), heightTol: opts.heightTol, clipMax: opts.clipMax, unitTol: opts.unitTol, offsetMax: opts.offsetMax, clip: opts.clip, content: opts.content, liveOrigin: opts.liveOrigin, warmup: opts.warmup, vh: opts.vh, blocked: !!(opts.blocked && opts.blocked.test(p.url) && !opts.tryBlocked), flags: passThrough('stitch-shot', o) },
       reference: ref && ref.dir ? { dir: ref.dir, baseline: fileDigest(join(ref.dir, 'baseline.json')), png: existsSync(join(ref.dir, 'baseline.png')) } : null,
       archetype: ['baseline.json', ...(opts.stage === 'prototype' ? ['live.json', 'live.capture.json'] : [])].map((f) => fileDigest(join(gateDir, f))),
       captures: [fileDigest(join(d, 'origin.json')), fileDigest(join(d, 'eds.json'))], instruments: INSTRUMENTS, inputs: inputsFor(p),

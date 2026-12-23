@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // skills/replica/scripts/test/check-once-recheck.test.mjs — one live capture per page and the second look, with a real browser on local
-// pages: a good page passes at once; a wrong build stays failed after its second look; a page that changed on the live side gets the new
+// pages: a good page passes at once; a wrong build (one section in a slightly wrong colour) stays failed after its second look; a page that changed on the live side gets the new
 // reference; a strip that varies by itself is masked. The menu's links touch each other: a short word is still found. Skips where playwright is not importable. Run: node <this file>.
 /* eslint-disable no-console, max-len, no-restricted-syntax */
 import assert from 'node:assert/strict';
@@ -21,7 +21,7 @@ const s = (color, text, h = 500) => `<section style="background:${color};height:
 const base = [s('#e8eef7', 'The first part of the page'), s('#f7ede8', 'The second part of the page'), s('#e8f7ec', 'The third part of the page')];
 const visits = {}; const COLOURS = ['#c00', '#0a0', '#00c', '#cc0'];
 const live = { good: () => doc(base), wrong: () => doc(base), changed: (n) => doc(n === 1 ? [s('#222', 'An old campaign', 300), ...base] : base), varies: (n) => doc([...base, s(COLOURS[n % 4], 'A strip', 100), ...base]) };
-const build = { good: () => doc(base), wrong: () => doc([base[0], s('#2a4d8f', 'The second part of the page'), base[2]]), changed: () => doc(base), varies: () => doc([...base, s('#777', 'A strip', 100), ...base]) };
+const build = { good: () => doc(base), wrong: () => doc([base[0], s('#ffffff', 'The second part of the page'), base[2]]), changed: () => doc(base), varies: () => doc([...base, s('#777', 'A strip', 100), ...base]) };
 const serve = (pages, count) => new Promise((ok) => {
   const srv = createServer((q, r) => { const p = q.url.split('?')[0].slice(1); r.setHeader('content-type', 'text/html'); if (!pages[p]) { r.statusCode = 404; r.end('none'); return; } if (count) visits[p] = (visits[p] || 0) + 1; r.end(pages[p](visits[p])); });
   srv.listen(0, '127.0.0.1', () => ok({ srv, host: `http://127.0.0.1:${srv.address().port}` }));

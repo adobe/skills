@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ALIGN, alignVerdict, alignedCompare, alignedPathOf, chroma, alignedLine, offsetBound, offsetBreakpoints, offsetMap, offsetsText, pixelVerdict, rowSignatures, stepsOf,
+  ALIGN, alignVerdict, alignedCompare, alignedPathOf, chroma, alignedLine, offsetBound, offsetBreakpoints, offsetMap, offsetsText, pixelVerdict, rowSignatures, stepsOf, tinted,
 } from '../pixel-compare.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -224,6 +224,14 @@ function suite(label, countDiff) {
 }
 
 // ── unit pieces ──────────────────────────────────────────────────────────────
+check('tinted: a flat area in a slightly wrong colour counts whole; equal colours, noise and textured areas do not', () => {
+  const W2 = 64; const H2 = 32; const img = (f) => { const d = new Uint8Array(W2 * H2 * 4); for (let y = 0; y < H2; y += 1) for (let x = 0; x < W2; x += 1) d.set([...f(x, y), 255], (y * W2 + x) * 4); return d; };
+  const run = (f, g) => { const out = new Uint8Array(W2 * H2 * 4); const n = tinted(img(f), img(g), out, W2, H2, 2); return [n, out]; };
+  const peach = () => [247, 237, 232]; const white = () => [255, 255, 255];
+  assert.equal(run(peach, white)[0], W2 * H2); assert.equal(run(peach, peach)[0], 0); assert.equal(run(white, () => [254, 254, 254])[0], 0, 'one step of brightness is not a tint');
+  const [half, out] = run(peach, (x) => (x < 32 ? peach() : white())); assert.equal(half, 32 * H2); assert.deepEqual([...out.slice(40 * 4, 40 * 4 + 4)], [255, 0, 0, 255], 'painted, so the bands and the aligned count see it');
+  const text = (x, y) => ((x + y) % 2 ? [0, 0, 0] : [255, 255, 255]); assert.equal(run(text, (x, y) => text(x, y).map((v) => Math.max(0, v - 20)))[0], 0, 'text is left to pixelmatch');
+});
 check('chroma: a signature byte is clamped — pure red (R−G = 255) is 255, never 256 wrapped to 0', () => {
   assert.deepEqual([chroma(255), chroma(-255), chroma(0), chroma(254)], [255, 1, 128, 255]);
   const red = Buffer.alloc(16 * 4); for (let i = 0; i < 16; i += 1) { red[i * 4] = 255; red[i * 4 + 3] = 255; }
