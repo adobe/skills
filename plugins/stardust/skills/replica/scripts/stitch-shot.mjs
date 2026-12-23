@@ -932,20 +932,25 @@ async function main() {
     // clear all pending timeouts/intervals so timer-driven UI stops mutating
     // mid-capture. Runs AFTER settle, so clearing timers can't starve
     // lazyload — the settle pass already ran.
-    await page.evaluate(async () => {
+    const films = await page.evaluate(async () => {
       const vids = [...document.querySelectorAll('video')];
-      await Promise.all(vids.map((v) => new Promise((res) => {
+      const until = async (ok, ms) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => { setTimeout(r, 100); }); return ok(); };
+      // a film still loading, or a large one whose start must be fetched again, takes seconds to show its first frame
+      const rewound = await Promise.all(vids.map(async (v) => {
         try {
-          v.pause();
-          v.removeAttribute('autoplay');
-          if (v.readyState >= 1) { v.currentTime = 0; }
-          if (v.seeking) { v.addEventListener('seeked', () => res(), { once: true }); setTimeout(res, 1500); }
-          else { setTimeout(res, 200); }
-        } catch { res(); }
-      })));
+          v.removeAttribute('autoplay'); v.pause(); v.play = () => Promise.resolve();
+          if (!v.currentSrc && !v.src && !v.querySelector('source')) return true;
+          if (v.preload === 'none' && v.readyState === 0) return true; // never asked for: its poster is what shows
+          await until(() => v.readyState >= 1 || v.error, 8000); if (v.error || v.readyState < 1) return Boolean(v.poster) || Boolean(v.error);
+          if (v.currentTime !== 0) v.currentTime = 0;
+          return await until(() => v.currentTime === 0 && !v.seeking && v.readyState >= 2, 8000);
+        } catch { return false; }
+      }));
       let id = window.setTimeout(() => {}, 0);
       while (id-- > 0) { window.clearTimeout(id); window.clearInterval(id); }
+      return rewound.filter((x) => !x).length;
     });
+    if (films) console.error(`stitch-shot WARNING: ${films} film(s) not at their first frame when captured: this picture shows another moment than the other side's`);
     // Carousel t=0 determinism (same field run): autoplay advances during the
     // settle window, so each capture lands on an arbitrary slide (the replica
     // freeze policy is slide 1 at t=0). Clicking the first slick-convention

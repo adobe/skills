@@ -38,7 +38,7 @@ check('whole: a superscript inside a text is given back, so a build that keeps i
 });
 check('embedProblems: the same film or form passes however it is shown; another one, or none, does not', () => {
   const yt = (id, q = '') => ({ src: `https://www.youtube.com/embed/${id}?rel=0${q}` }); const form = (id) => ({ src: `https://forms.example/r.aspx?id=${id}&embed=true` });
-  assert.equal(embedKey(yt('abc', '&vq=hd1080').src), embedKey('https://www.youtube-nocookie.com/embed/abc'));
+  assert.equal(embedKey(yt('abc', '&vq=hd1080').src), embedKey('https://www.youtube-nocookie.com/embed/abc')); assert.equal(embedKey(yt('abc', '&si=SCLLKXzN6jL5VzUz').src), embedKey(yt('abc').src));
   assert.deepEqual(embedProblems([yt('abc', '&vq=hd1080'), form('UrAD7tHjH0m5')], [form('UrAD7tHjH0m5'), yt('abc')]), []);
   assert.deepEqual(embedProblems([yt('abc')], [yt('xyz')]).map((p) => p.text), ['youtube.com/embed/abc is missing', 'youtube.com/embed/xyz is not on the live page']); assert.equal(embedProblems([form('UrAD7tHjH0m5')], [form('UrAD7tHjH0m6')]).length, 2);
   assert.equal(embedProblems([yt('abc'), yt('abc')], [yt('abc')]).length, 1); assert.equal(embedProblems([yt('abc')], undefined).length, 1);
@@ -48,6 +48,7 @@ check('invisible characters: they do not split a word for the check, and a page 
   const live = { url: 'https://a.example/', items: [item('Monday 26th March')], full: [item('Monday 26th March')] }; const page = (text) => ({ text, links: [], alts: [], url: 'https://b.example/' });
   assert.deepEqual(missingText(live.items, 'Monday 26\u2060th March'), []);
   assert.deepEqual(contentProblems(live, page('Monday 26\u2060th March')).map((p) => p.kind), ['invisible']);
+  assert.deepEqual(contentProblems(live, page('Monday 26th March\n\u200b\n\u200b\nEnd')), [], 'an empty line');
   const same = [item('Monday 26\u200bth March')]; assert.deepEqual(contentProblems({ ...live, items: same, full: same }, page('Monday 26\u200bth March')), []);
 });
 check('shows: markup may split a string, a short one must match a whole word', () => {
