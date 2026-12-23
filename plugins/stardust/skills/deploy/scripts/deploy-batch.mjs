@@ -37,8 +37,9 @@
  *       HALT, not FAIL). The same command resumes from the ledger.
  *
  * Exit codes: 0 every page live (previewed with --no-publish); 1 some pages
- *   failed for a reason other than a 401 or a 429 (re-run the same command to re-drive
- *   them — succeeded pages are skipped); 2 usage error or fatal; 3 token halt
+ *   failed for a reason other than a 401 or a 429, a file that cannot be read included
+ *   (put-fail; re-run the same command to re-drive them — succeeded pages are skipped);
+ *   2 usage error or fatal; 3 token halt
  *   (expired JWT before any request, or a 401 that persisted through its
  *   retries — refresh the token and re-run the same command); 4 a 429 that
  *   persisted at the delivered check: the batch halted, or some pages were left unchecked
@@ -285,7 +286,13 @@ async function deployOne(page, args, ledger, logLine) {
   };
 
   // 1. PUT body fragment (multipart, field name MUST be `data`, type text/html)
-  const buf = await readFile(page.file);
+  let buf;
+  try { buf = await readFile(page.file); } catch (e) {
+    // the file is this page's own problem: it fails alone (nothing was sent), and the re-run sends it
+    Object.assign(rec, { status: 'put-fail', lastError: `read ${e.message}` });
+    await logLine({ path: page.webPath, step: 'read', text: e.message });
+    return { rec, halt: null };
+  }
   const fd = new FormData();
   fd.append('data', new Blob([buf], { type: 'text/html' }), path.basename(page.file));
   const put = await call('PUT', `${DA_SRC}/${org}/${repo}${enc}.html`, { token, body: fd }, args);
@@ -397,7 +404,8 @@ async function main() {
     // not, the page is sent, whatever its status says (#1016).
     const pending = disk[p.webPath] && disk[p.webPath].verifyPending;
     if (pending) {
-      if (!samePending(pending, pendingFor(await readFile(p.file), args))) {
+      const buf = await readFile(p.file).catch(() => null); // unreadable: stale too, and deployOne fails the page
+      if (!buf || !samePending(pending, pendingFor(buf, args))) {
         // stale: the record goes now, so it can never vouch for other bytes later, and the row is owed a send until the
         // page's admin steps land, through any halt before or during its send
         if (ledger[p.webPath]) { delete ledger[p.webPath].verifyPending; ledger[p.webPath].sendPending = true; changed.add(p.webPath); }
