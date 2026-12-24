@@ -2650,6 +2650,18 @@ for (const [name, args, env] of [['failed', [], EDS_FAIL], ['failed and pruned',
     } finally { done(); }
   });
 }
+check('--compare-only reads no local file for an old capture without build inputs, or for one whose URL moved', () => {
+  const { root, out, gateAll, rows, done } = sandbox(['a']);
+  try {
+    gateAll([], EDS_FAIL);
+    chmodSync(join(root, 'content/a.html'), 0o000);
+    gateAll(['--compare-only', '--eds-host', 'https://other.example'], EDS_FAIL);
+    assert.match(rows().a.error, /build URL changed/);
+    const { inputs, ...old } = edsOf(out, 'a'); writeFileSync(join(out, 'a/eds.json'), JSON.stringify(old));
+    const r = gateAll(['--compare-only'], EDS_FAIL);
+    assert.deepEqual([rows().a.pct, rows().a.error], [12.18, null], r.stderr);
+  } finally { done(); }
+});
 check('--compare-only after the build URL moved keeps the recorded pass: back at the old URL it is reused', () => {
   const { gateAll, shots, rows, done } = sandbox(['a']);
   try {

@@ -944,9 +944,11 @@ function changedInputs(was, inputs) {
   const now = inputEntries(inputs);
   return [...new Set([...Object.keys(was).filter(isInputEntry), ...Object.keys(now)])].filter((k) => was[k] !== now[k]).map((k) => `${k} changed`);
 }
-/** Why the EDS capture that eds.json (`meta`) describes no longer shows the page (header § REUSE) → [why, …]; [] = it does. */
-export function edsChanged(meta, url, inputs) {
+/** Why the EDS capture that eds.json (`meta`) describes no longer shows the page (header § REUSE) → [why, …]; [] = it does.
+ * `inputsNow()` reads the local files, so it is called only when the URL is the same. */
+export function edsChanged(meta, url, inputsNow) {
   if (meta.url && meta.url !== url) return [`build URL changed (captured: ${meta.url})`];
+  const inputs = inputsNow();
   const changed = changedInputs(meta.inputs || {}, inputs);
   return meta.inputs || inputs.unresolved.length ? changed : ['no build inputs on record'];
 }
@@ -1314,7 +1316,7 @@ async function main() {
   const reusable = (p, side, png, meta, quiet = false) => {
     if (!existsSync(png) || !existsSync(meta)) return false;
     const record = readJsonSafe(meta) || {};
-    const changed = side === 'eds' ? edsChanged(record, edsUrl(p), inputsFor(p)) : [];
+    const changed = side === 'eds' ? edsChanged(record, edsUrl(p), () => inputsFor(p)) : [];
     const stale = (record.instrument === 'stitch-live' && staleReason(png, optsFor(p).holdTimers)) || (changed.length ? `is out of date (${changed.join(', ')})` : null);
     if (!stale) return true;
     if (!quiet) log(`${side} ${p.slug}: ${png} ${stale} — retaking it`);
@@ -1608,8 +1610,9 @@ async function main() {
   if (opts.compareOnly) for (const p of pages) {
     const eds = readJsonSafe(join(dir(p), 'eds.json'));
     if (refused.has(p.slug) || !eds || eds.error) continue;
-    const changed = edsChanged(eds, edsUrl(p), inputsFor(p));
-    if (!changed.length || (!eds.inputs && (!eds.url || eds.url === edsUrl(p)))) continue; // no inputs on record: nothing proven
+    if (!eds.inputs && (!eds.url || eds.url === edsUrl(p))) continue; // no inputs on record: nothing proven
+    const changed = edsChanged(eds, edsUrl(p), () => inputsFor(p));
+    if (!changed.length) continue;
     outdated.add(p.slug); rec(p, 'pixel', { error: `old EDS capture: ${changed.join(', ')} — re-run with --skip-existing` });
     log(`${p.slug} → ERROR ${results[p.slug].pixel.error}`);
   }
