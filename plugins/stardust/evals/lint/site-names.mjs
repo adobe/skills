@@ -42,7 +42,7 @@ const ALLOW = [
   // crawler user-agent patterns the AI-readability gate replays
   'openai.com', 'perplexity.ai',
   // platforms and embeds named as DETECTION PATTERNS (dynamics / schema docs), not as sites
-  'youtube.com', 'youtu.be', 'vimeo.com', 'x.com', 'twitter.com', 'linkedin.com', 'facebook.com', 'instagram.com',
+  'youtube.com', 'youtube-nocookie.com', 'youtu.be', 'vimeo.com', 'x.com', 'twitter.com', 'linkedin.com', 'facebook.com', 'instagram.com',
   'google.com', 'shopify.com', 'linear.app', 'datawrapper.de', 'cloudflarestream.com', 'edgesuite.net',
   'akamaized.net', 'cloudfront.net', 'wp.com', 'hubspot.com', 'typeform.com', 'calendly.com',
   'jwplayer.com', 'wistia.com', // player hosts qa's player-before-paint detects (posters live there too)

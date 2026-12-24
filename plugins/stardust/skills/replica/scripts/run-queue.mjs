@@ -1,0 +1,90 @@
+/**
+ * skills/replica/scripts/run-queue.mjs — one queue for the browsers of a project, whatever started them.
+ *
+ * A capture of the live site in the background, its second looks and two checks used to open three browsers each. On a
+ * machine of four processors that was no faster than three in all, and a run that exhausts the machine is lost. Every
+ * browser job of check-once.mjs now takes a place here first: `slots` places (STARDUST_MAX_BROWSERS, default 3) for all
+ * processes that work in the same project, first come first served. A place is a file with its holder's number; one left
+ * by a stopped process is taken over.
+ *
+ * Also the machine's own numbers, for whoever asks later what a run was waiting for: machineLog().
+ */
+/* eslint-disable no-restricted-syntax, no-await-in-loop, object-curly-newline, max-len */
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpus, freemem, loadavg, totalmem } from 'node:os';
+import { join } from 'node:path';
+
+export const QUEUE = 'stardust/.work/browsers';
+const STALE_MS = 120000; // a holder says every 20 s that it is there; its number may be another program's by now
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const mine = new Set(); let beat = null; let tickets = 0;
+const drop = (f) => { mine.delete(f); rmSync(f, { force: true }); };
+process.on('exit', () => { for (const f of mine) { try { rmSync(f, { force: true }); } catch { /* the next one takes it over */ } } });
+function hold(f) {
+  mine.add(f);
+  beat = beat || setInterval(() => { const now = new Date(); for (const x of mine) { try { utimesSync(x, now, now); } catch { /* gone */ } } }, 20000).unref();
+}
+/** Is the process behind this file gone? The number is in the file's name (a ticket) or in the file (a place). */
+function gone(f, pid) {
+  try {
+    if (Date.now() - statSync(f).mtimeMs > STALE_MS) return true;
+    const p = pid || Number(readFileSync(f, 'utf8')); return p > 0 && !alive(p); // written a moment ago and still empty: held
+  } catch { return false; }
+}
+function take(f) {
+  try { writeFileSync(f, String(process.pid), { flag: 'wx' }); hold(f); return true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  if (!gone(f)) return false;
+  const old = `${f}.${process.pid}.old`; // moved first: of two that see the same dead holder one gets it
+  try { renameSync(f, old); } catch { return false; }
+  if (!gone(old)) { try { writeFileSync(f, readFileSync(old, 'utf8'), { flag: 'wx' }); } catch { /* taken meanwhile */ } rmSync(old, { force: true }); return false; }
+  rmSync(old, { force: true }); return take(f);
+}
+/** Run `fn` when one of `slots` places is free. → fn's result; `told({ waited, took })` in seconds, also when it throws. */
+export async function withBrowser(fn, { slots = 3, dir = QUEUE, pollMs = 200, told = () => {} } = {}) {
+  mkdirSync(dir, { recursive: true }); const came = Date.now(); tickets += 1;
+  const name = `wait-${String(came).padStart(15, '0')}-${process.pid}-${String(tickets).padStart(6, '0')}`; const ticket = join(dir, name);
+  writeFileSync(ticket, ''); hold(ticket); let place = null;
+  try {
+    for (;;) {
+      const line = readdirSync(dir).filter((f) => /^wait-\d+-\d+-\d+$/.test(f)).sort().filter((f) => { if (f === name || !gone(join(dir, f), Number(f.split('-')[2]))) return true; rmSync(join(dir, f), { force: true }); return false; });
+      const before = line.indexOf(name); let free = 0;
+      for (let i = 0; i < slots && !place; i += 1) {
+        const f = join(dir, `place-${i}`); let there = true; try { statSync(f); } catch { there = false; }
+        if (there && !gone(f)) continue;
+        if (free >= before && take(f)) place = f; else free += 1; // those who came earlier get the other free ones
+      }
+      if (place) break;
+      await sleep(pollMs + Math.random() * 50);
+    }
+  } finally { drop(ticket); }
+  const start = Date.now(); const s = (a, b) => Math.round((b - a) / 100) / 10;
+  try { return await fn(); } finally { drop(place); told({ waited: s(came, start), took: s(start, Date.now()) }); }
+}
+/** At most `n` at once in this process, in order; `urgent` ones go before those that wait. */
+export function lanes(n) {
+  let busy = 0; const q = [];
+  const next = () => { while (busy < n && q.length) { const { fn, ok, no } = q.shift(); busy += 1; Promise.resolve().then(fn).then(ok, no).finally(() => { busy -= 1; next(); }); } };
+  return (fn, urgent = false) => new Promise((ok, no) => { q[urgent ? 'unshift' : 'push']({ fn, ok, no }); next(); });
+}
+
+const cpuTimes = () => cpus().reduce((a, c) => { const t = c.times; const all = t.user + t.nice + t.sys + t.idle + t.irq; return { all: a.all + all, busy: a.busy + all - t.idle }; }, { all: 0, busy: 0 });
+const number = (f) => { try { const n = Number(readFileSync(f, 'utf8').trim()); return Number.isFinite(n) ? n : null; } catch { return null; } };
+const available = () => { try { return Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))[1]) * 1024; } catch { return freemem(); } };
+/** The machine since `last` (a cpuTimes()): processors, how busy, memory, places taken. */
+export function machine(last, dir = QUEUE) {
+  const now = cpuTimes(); const d = now.all - last.all; const mb = (n) => Math.round(n / 1048576);
+  const limit = number('/sys/fs/cgroup/memory.max'); const used = number('/sys/fs/cgroup/memory.current'); // a container's own, where it has one
+  let browsers = 0; let waiting = 0; try { for (const f of readdirSync(dir)) { if (/^place-\d+$/.test(f)) browsers += 1; if (f.startsWith('wait-')) waiting += 1; } } catch { /* none yet */ }
+  return { now, line: { cpus: cpus().length, busyPct: d > 0 ? Math.round((100 * (now.busy - last.busy)) / d) : null, load: Math.round(loadavg()[0] * 10) / 10, usedMB: mb(totalmem() - available()), totalMB: mb(totalmem()), ...(used != null ? { containerMB: mb(used) } : {}), ...(limit != null ? { containerMaxMB: mb(limit) } : {}), browsers, waiting } };
+}
+/** Every `everyMs` one line for the whole project, whichever process is first. → stop() */
+export function machineLog(write, { dir = QUEUE, everyMs = 30000 } = {}) {
+  let last = cpuTimes(); const stamp = join(dir, 'measured');
+  const t = setInterval(() => {
+    const m = machine(last, dir); last = m.now;
+    try { if (Date.now() - statSync(stamp).mtimeMs < everyMs * 0.9) return; } catch { /* the first */ }
+    try { mkdirSync(dir, { recursive: true }); writeFileSync(stamp, ''); write(m.line); } catch { /* the work goes on */ }
+  }, everyMs); t.unref();
+  return () => clearInterval(t);
+}

@@ -154,7 +154,7 @@
  *     stardust/replica/gates/home-1440/live.png --width 1440 --settle
  *
  * Writes <out.png> and <stem>.capture.json beside it (live.png →
- * live.capture.json): { writtenBy, url, width, vh, height (the PNG's),
+ * live.capture.json): { writtenBy, seconds (per step), url, width, vh, height (the PNG's),
  * chunks, denialCheck ('ok' | 'skipped: <reason>' — the denial-page read
  * after the dismissal sweeps), freeze ('applied' | 'failed: <msg>'), fontsFailed ([] | the dead faces' families |
  * null + fontCheck "failed: <msg>"), fixedLayers ('once', the count, late = those
@@ -856,6 +856,7 @@ async function main() {
   // Lazy: --help, the subcommands, the refusals above and the pure tests need neither playwright nor pngjs.
   let PNG;
   try { ({ PNG } = await import('pngjs')); } catch (e) { throw new Error(`pngjs is not importable from ${HERE} (${e.code || e.message}) — from the project root run: npm i -D pngjs --legacy-peer-deps`); }
+  const started = Date.now();
   const browser = await openBrowser({ mode: opts.headed ? 'headed' : 'chrome' });
   try {
     // the standard headers on the context, the browser's own identity otherwise (live-session).
@@ -872,6 +873,7 @@ async function main() {
     // solveWindow only under --headed: headless clearance never lands, and
     // the solve loop would spend the Akamai block budget (1 hit vs up to 4).
     const expectUrl = expectUrlFor(url, opts);
+    const seconds = {}; let since = started; const step = (n) => { const t = Date.now(); seconds[n] = Math.round((t - since) / 100) / 10; since = t; }; step('browser'); // where a picture's time goes: the capture record keeps it
     const entry = await gotoLive(page, url, { waitUntil: 'domcontentloaded', timeoutMs: opts.timeout, settleMs: 0, solveWindow: opts.headed, expectUrl });
     // --snapshot: the served HTML, read now (the drift check hashes the same text later)
     const entryHtml = opts.snapshot ? await entry.text().catch(() => null) : null;
@@ -885,6 +887,7 @@ async function main() {
     if (opts.noDismiss) console.log('overlays left as the page shows them (--no-dismiss)');
     else await dismissAndLog(page, url, opts);
 
+    step('load');
     // A page whose own CSS overflowed to Chrome's layout maximum (#602 — live-session layoutOverflow) is refused
     // before the settle pass and the chunk loop, which would scroll and stitch it for days.
     await refuseLayoutOverflow(page, opts);
@@ -972,6 +975,7 @@ async function main() {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(800);
 
+    step('settle');
     // Font-load assertion (F-B2 companion — header § FONT-LOAD, deadFontFaces): a face that failed to load
     // renders the ENTIRE capture in fallback type — wrong wraps, wrong
     // heights, wrong doc height — with no error anywhere, the same silent
@@ -1092,7 +1096,8 @@ async function main() {
       snapshot = { file: opts.snapshot, capturedAt: snap.capturedAt, contentHash: snap.contentHash };
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    step('pictures');
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

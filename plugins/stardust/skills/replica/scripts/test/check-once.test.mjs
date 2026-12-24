@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, lateFiles, linkKey, liveSite, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -97,6 +97,14 @@ check('contentProblems: a changed word, a link elsewhere, a lost alt text, cut-o
   assert.equal(linkKey('/', 'https://x.test/a', ['x.test']), ''); assert.equal(linkKey('mailto:A@x.test', 'https://x.test/'), 'mailto:a@x.test'); assert.equal(linkKey('https://www.y.test/B/index.html', 'https://x.test/'), 'y.test/b');
   assert.match(widthResult(ok, { ...read, content: [{ kind: 'link', text: 'Go', live: '/a', build: '/b' }] }).reasons[0], /link "Go" goes to \/b, on the live page to \/a/);
 });
+check('pageRow: a page whose check began and did not end passes nowhere, whatever it had', () => {
+  const had = { slug: 'a', url: 'u', build: 'b', path: '/a', widths: { 360: { pass: true, pct: 0, reasons: [] }, 768: { pass: true, pct: 0, reasons: [] } } }; assert.equal(pageRow(had).pass, true);
+  const r = pageRow({ ...had, pending: '360' }); assert.equal(r.pass, false); assert.match(r.reasons.join(), /not judged yet/); assert.equal(pageRow({ ...had, widths: {}, pending: '360' }).pass, false); assert.match(pageRow({ ...had, pending: '360', why: 'old code' }).reasons.join(), /old code/);
+});
+check('liveSite: only an aem.live address has a cache to clear', () => {
+  assert.deepEqual(liveSite('https://main--site--org.aem.live'), { ref: 'main', site: 'site', org: 'org', preview: 'https://main--site--org.aem.page' });
+  for (const u of ['https://main--site--org.aem.page', 'http://localhost:3000', 'https://www.example.com', 'https://main--site--org.aem.live.example.com']) assert.equal(liveSite(u), null, u);
+});
 check('pageRow: the worst width decides, in the shape the rollout ledger reads', () => {
   const page = (widths) => pageRow({ slug: 'a', path: '/a', build: 'https://x.test/a', widths });
   const good = widthResult(ok, read); const bad = widthResult(ok, { overflow: 30, missing: [] }); const err = widthResult({ error: 'missing capture', pct: null }, read);
@@ -115,9 +123,9 @@ check('pickDetails: worst first, every template before a second page of one', ()
 check('freezeOrder: one page of every type first', () => {
   assert.deepEqual(freezeOrder([['a', 't'], ['b', 't'], ['c', 't'], ['d', 'u'], ['e']].map(([slug, type]) => ({ slug, type }))).map((p) => p.slug), ['a', 'd', 'e', 'b', 'c']);
 });
-check('hintSeconds stays between 15 minutes and 4 hours; the summary lists failures first', () => {
-  assert.equal(hintSeconds(1, 4, 3), 900); assert.equal(hintSeconds(5000, 4, 3), 14400); assert.ok(hintSeconds(50, 4, 1) > hintSeconds(50, 4, 3));
-  assert.equal(freezeHintSeconds(1, 5, 1), 900, 'one page on one browser: several times what five captures take'); assert.equal(freezeHintSeconds(5000, 5, 3), 28800);
+check('hintSeconds: a safety net of half an hour to 6 hours (run-bg refuses more); the summary lists failures first', () => {
+  assert.equal(hintSeconds(1, 4, 3), 1800); assert.equal(hintSeconds(5000, 4, 3), 21600); assert.ok(hintSeconds(50, 4, 1) > hintSeconds(50, 4, 3));
+  assert.equal(freezeHintSeconds(1, 5, 1), 1500); assert.equal(freezeHintSeconds(5000, 5, 3), 21600);
   const rows = [{ slug: 'good', pass: true, pct: 0, reasons: [], widths: { 360: widthResult(ok, read) } }, { slug: 'poor', pass: false, pct: 3, reasons: ['360: x'], widths: {} }];
   const md = formatSummary({ _provenance: { widths: [360], stage: 'published', threshold: 1, writtenAt: 'now' }, totals: { pages: 2, pass: 1 }, rows });
   assert.ok(md.indexOf('poor') < md.indexOf('good'));
@@ -145,5 +153,19 @@ check('--help answers in an empty directory and writes nothing', () => {
   const r = spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8', cwd });
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /Usage/); assert.deepEqual(readdirSync(cwd), []); rmSync(cwd, { recursive: true, force: true });
 });
+// lateFiles: a host by what it answers for each file, now and after its cache is cleared
+{
+  const host = (live, preview = {}) => { const calls = []; return { calls, ask: async (f, p) => (p ? preview : live)[f] || 'same', clear: async (f) => { calls.push(f); live[f] = 'same'; return 'cleared'; } }; };
+  const wait = async () => {}; const later = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message}`); } };
+  await later('lateFiles: an old file in the live cache is cleared once and is right then', async () => { const h = host({ 'a.css': 'older' }); assert.equal((await lateFiles(['a.css', 'b.js'], { ...h, wait })).size, 0); assert.deepEqual(h.calls, ['a.css']); });
+  await later('lateFiles: clearing refused: named, with the reason, and only the cache is behind; the full minute is not waited', async () => {
+    let waited = 0; const l = await lateFiles(['a.css'], { ask: async (f, p) => (p ? 'same' : 'older'), clear: async () => 'refused, 403', wait: async (ms) => { waited += ms; } });
+    assert.equal(l.get('a.css').newer, true); assert.match(l.get('a.css').why, /refused, 403/); assert.ok(waited <= 15000, waited);
+  });
+  await later('lateFiles: what was never pushed is not cleared and never called newer; a refusal keeps its number', async () => {
+    const h = host({ 'a.css': 'older', 'b.js': 'answers 401' }, { 'a.css': 'older' }); const l = await lateFiles(['a.css', 'b.js'], { ...h, wait }); assert.deepEqual(h.calls, []); assert.deepEqual([...l].map(([f, x]) => [f, x.newer]), [['a.css', false], ['b.js', false]]); assert.match(l.get('a.css').why, /pushed\?/); assert.equal(l.get('b.js').why, 'answers 401');
+  });
+  await later('lateFiles: what arrives while waiting is right; a host without a cache is never cleared', async () => { let n = 0; const l = await lateFiles(['a.css'], { ask: async () => { n += 1; return n > 3 ? 'same' : 'older'; }, wait }); assert.equal(l.size, 0); });
+}
 console.log(failed ? `\ncheck-once: ${failed} check(s) failed` : '\ncheck-once: all checks passed');
 process.exit(failed ? 1 : 0);

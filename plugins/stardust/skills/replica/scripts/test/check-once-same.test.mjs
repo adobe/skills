@@ -5,12 +5,12 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'); let modules = null;
 try { modules = dirname(dirname(createRequire(import.meta.url).resolve('playwright/package.json'))); createRequire(import.meta.url).resolve('pixelmatch'); } catch { modules = null; }
@@ -47,8 +47,25 @@ try {
   await check('another host that serves the same: both pictures stand', async () => {
     r = await run(other, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 of 2 page × width draw/, r.out); assert.deepEqual(at('plain', 'quote'), was);
   });
-  await check('a host that does not serve the code that is here: nothing stands', async () => {
-    r = await run(old, ...two); assert.match(r.out, /does not serve 1 code file\(s\) as they are here \(styles\/styles\.css\)/, r.out); assert.notDeepEqual(at('plain', 'quote'), was);
+  await check('a host that does not serve the code that is here: nothing is judged, nothing passes, and what passed is not lost', async () => {
+    const sum = () => JSON.parse(readFileSync(join(cwd, 'stardust/replica/gates/check/summary.json'), 'utf8')).totals;
+    r = await run(old, ...two); assert.equal(r.code, 2, r.out); assert.match(r.out, /does not serve 1 code file\(s\) as they are here: styles\/styles\.css \(older than the one here: pushed\?\)/, r.out); assert.match(r.out, /0 of 2 page.*pass.*\(0 page loads/, r.out); assert.equal(sum().pass, 0);
+    r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 of 2 page × width draw/, r.out); assert.deepEqual(at('plain', 'quote'), was); assert.equal(sum().pass, 2);
+  });
+  await check('a file the host only has older in its cache: loaded with the one that is here, the page draws what it draws where the host is right', async () => {
+    const { readPage } = await import(pathToFileURL(join(cwd, 'stardust/scripts/replica/check-once.mjs')).href); const front = await import(pathToFileURL(join(cwd, 'stardust/scripts/stardust/browser.mjs')).href);
+    const b = await front.openBrowser({ mode: 'chrome' }); const home = process.cwd(); process.chdir(cwd);
+    try {
+      put('styles/styles.css', `${CSS}.quote{color:#c00}\n`); const [good, stale, newer] = [await readPage(front, b, `${page.host}/quote`, 360, null), await readPage(front, b, `${old.host}/quote`, 360, null), await readPage(front, b, `${old.host}/quote`, 360, null, ['styles/styles.css'])];
+      assert.ok(good.look, JSON.stringify(good)); assert.deepEqual(good.code, ['styles/styles.css']); assert.notEqual(stale.look, good.look, 'the old file draws something else'); assert.equal(newer.look, good.look);
+    } finally { process.chdir(home); put('styles/styles.css', `${CSS}.quote{color:#010101}\n`); }
+  });
+  await check('a check that is stopped keeps every page it judged; the others pass nowhere until the same command did the rest', async () => {
+    put('styles/styles.css', `${CSS}section{border-top:0 solid red}.plain,.quote,.worse{letter-spacing:0.001px}\n`); let out = '';
+    const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', '--eds-host', page.host, '--no-detail', '--widths', '360', '--max-browsers', '1', ...two], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0' } });
+    const over = new Promise((ok) => { c.on('close', ok); }); c.stdout.on('data', (d) => { out += d; if (/\[1\/2\]/.test(out)) c.kill('SIGTERM'); }); assert.equal(await over, 143, out); assert.match(out, /stopped with 1 of 2 page\(s\) judged/);
+    const s = JSON.parse(readFileSync(join(cwd, 'stardust/replica/gates/check/summary.json'), 'utf8')); const [first] = out.match(/(?<=\[1\/2\] )\w+/); assert.equal(s.rows.find((x) => x.slug === first).pass, true); assert.match(s.rows.find((x) => x.slug !== first && x.slug !== 'worse').reasons.join(), /not judged yet/);
+    const done = at(first); r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.deepEqual(at(first), done, 'the judged one is not photographed again'); assert.match(r.out, /\(1 page loads, 1 reused\)/, r.out); assert.deepEqual(readdirSync(join(cwd, 'stardust/.work/browsers')).filter((f) => /^(place|wait)/.test(f)), []);
   });
   await check('a changed page that fails three rounds is set aside; --again measures it once more; without a change no round counts', async () => {
     const only = ['--only', 'worse']; r = await run(page, ...only); assert.equal(r.code, 2, r.out); assert.equal(record('worse').fails, 1); r = await run(page, ...only); assert.equal(record('worse').fails, 1, 'nothing changed: the same round');

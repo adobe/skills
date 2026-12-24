@@ -929,11 +929,11 @@ if (pwProbe.status !== 0) {
       assert.deepEqual([hex(lateHeld.out, 400, 50), hex(lateHeld.out, 400, 150), hex(lateHeld.out, 400, 250)], ['#ff0000', '#00ff00', '#0000ff']);
       assert.deepEqual(lateHeld.cap.timers, { hold: 2000, held: 0, intervals: 0, chains: 0, delays: [] });
     });
-    await check('e2e: an ordinary page → exit 0, the PNG and capture.json beside it — { writtenBy, url, width, vh, height, chunks, denialCheck: \'ok\', freeze: \'applied\', fontsFailed, fixedLayers, at } (no heightChange: the height did not move)', () => {
+    await check('e2e: an ordinary page → exit 0, the PNG and capture.json beside it — { writtenBy, seconds, url, width, vh, height, chunks, denialCheck: \'ok\', freeze: \'applied\', fontsFailed, fixedLayers, at } (no heightChange: the height did not move)', () => {
       assert.equal(ok.status, 0, ok.stderr);
       assert.ok(existsSync(ok.out), 'the PNG');
       assert.ok(ok.cap, 'the sidecar');
-      assert.deepEqual(Object.keys(ok.cap), ['writtenBy', 'url', 'width', 'vh', 'height', 'chunks', 'denialCheck', 'freeze', 'fontsFailed', 'deadFaces', 'fixedLayers', 'at']);
+      assert.deepEqual(Object.keys(ok.cap), ['writtenBy', 'seconds', 'url', 'width', 'vh', 'height', 'chunks', 'denialCheck', 'freeze', 'fontsFailed', 'deadFaces', 'fixedLayers', 'at']);
       assert.equal(ok.cap.freeze, 'applied');
       assert.deepEqual(ok.cap.fontsFailed, [], 'a page with no @font-face: every declared face loaded');
       assert.deepEqual(ok.cap.fixedLayers, { capture: 'once', count: 0, late: 0 });

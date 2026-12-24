@@ -10,13 +10,16 @@
  * Detail, flagged pages only: content-presence against the same snapshot (missing / hidden / clipped elements) and
  * the pixel record's offset steps and worst bands: the fix list.
  *
- * Results are written per page as they finish (gates/check[-prototype]/pages/<slug>.json), so a killed job keeps
- * them and concurrent --only runs do not overwrite each other; summary.json is rebuilt from them.
+ * A page is finished before the next ones are started, and its result is written then (gates/check[-prototype]/pages/
+ * <slug>.json): a stopped job keeps them, and concurrent --only runs do not overwrite each other. A page whose check
+ * began and did not end is `pending` and passes nowhere. summary.json is rebuilt from the pages. Every browser takes a
+ * place in the project's one queue (run-queue.mjs).
  */
 import { spawn } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { lanes, machineLog, withBrowser } from './run-queue.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WIDTHS = [360, 768, 1024, 1440, 2560];
@@ -45,7 +48,7 @@ check: exit 0 every page passes, 2 a page is flagged, 1 error
   --again                the pages set aside after ${ROUNDS} failed rounds, one last time
   --detail-max <n>       12      page × width details to run, worst first, one per template before a second
   --no-detail            the quick check only
-  --max-browsers <n>     3       (or STARDUST_MAX_BROWSERS)
+  --max-browsers <n>     3       (or STARDUST_MAX_BROWSERS) for all checks, captures and second looks of the project together
 freeze: capture the live side of every page of state.json at every width, one capture each, the first page of every
   type before the others. Start it in the background when the
   roster is known; check reuses it and only then does no page wait for the live site. exit 2 = a page not frozen
@@ -58,6 +61,10 @@ recheck: is the difference the live page's own? Captures the live page again and
   2 it did not: the difference is in the build. Nothing else excuses a page: no reason, no residual, no override.
 Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing, changed or
   cut-off text, every link to the page it goes to on the live site, every image with its alt text.
+A stopped check keeps what it judged: the same command again does the rest, unjudged pages first.
+Code: a page is judged only with the scripts and styles that are here. Where the live host still hands out older ones from its
+  cache (up to two hours), they are cleared; where that is refused, a page that passed is loaded with the files its origin
+  has now, and any other is not judged.
 A page that passed is loaded again when its code, content or host changed. Its picture stands only when it draws exactly
   what passed: every box, style, text, image and font. A page that failed ${ROUNDS} rounds is set aside until --again.
 Writes: ${GATES}/check/{log.jsonl,pages/<slug>.json,detail/<slug>-<w>.json,summary.json,summary.md} (prototype stage:
@@ -240,8 +247,10 @@ export function widthResult(row, read) {
   r.pass = r.reasons.length === 0;
   return r;
 }
+export const UNJUDGED = 'not judged yet: its check is running or was stopped, run check again';
 /** A page's row in the shape update-coverage.mjs --gate reads: the worst width decides, an error never passes. */
 export function pageRow(page) {
+  if (page.pending) page = { ...page, widths: Object.fromEntries(Object.entries(Object.keys(page.widths || {}).length ? page.widths : { [page.pending]: {} }).map(([w, r]) => [w, { ...r, pass: false, pct: null, error: page.why || UNJUDGED, reasons: [page.why || UNJUDGED] }])) };
   const ws = Object.entries(page.widths || {}).map(([w, r]) => ({ w: Number(w), ...r }));
   const bad = ws.filter((r) => !r.pass); const measured = bad.filter((r) => !r.error || r.pct != null);
   // the same reason at several widths is one line: "360, 768: missing text 1: …"
@@ -261,9 +270,10 @@ export function pickDetails(rows, max) {
   for (const d of all) { if (seen.has(d.template)) later.push(d); else { seen.add(d.template); first.push(d); } }
   return [...first, ...later].slice(0, max);
 }
-export function hintSeconds(pages, widths, browsers) { return Math.min(14400, Math.max(900, 300 + Math.ceil((pages * widths * 60) / Math.min(browsers, 3)))); }
+/** A safety net, not an estimate: other jobs may hold the queue, every picture has its own limit, and a stopped check keeps its results. */
+export function hintSeconds(pages, widths, browsers) { return Math.min(21600, Math.max(1800, 900 + Math.ceil((pages * widths * 180) / Math.min(browsers, 3)))); }
 /** One capture per reference, two at once; a slow machine needs several times the 35 s a capture takes. */
-export function freezeHintSeconds(pages, widths, browsers) { return Math.min(28800, 300 + Math.ceil((pages * widths * 120) / Math.min(browsers, 2))); }
+export function freezeHintSeconds(pages, widths, browsers) { return Math.min(21600, 900 + Math.ceil((pages * widths * 120) / Math.min(browsers, 2))); }
 export function formatSummary(s) {
   const cell = (r) => (!r ? '-' : r.error ? 'error' : `${r.pct == null ? '?' : r.pct.toFixed(2)}${r.pass ? '' : ' ✗'}`);
   const ws = s._provenance.widths;
@@ -273,8 +283,9 @@ export function formatSummary(s) {
 }
 
 // ---- running ---------------------------------------------------------------------------------------------
+const children = new Set();
 const run = (cmd, args, { quiet = true } = {}) => new Promise((res) => {
-  const c = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; let err = '';
+  const c = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; let err = ''; children.add(c); c.on('exit', () => children.delete(c));
   c.stdout.on('data', (d) => { out += d; if (!quiet) process.stdout.write(d); }); c.stderr.on('data', (d) => { err += d; });
   c.on('error', (e) => res({ code: 1, out, err: String(e.message) })); c.on('close', (code) => res({ code: code ?? 1, out, err }));
 });
@@ -282,6 +293,9 @@ async function pool(items, n, fn) { const q = [...items]; await Promise.all(Arra
 const last = (s) => String(s).trim().split('\n').pop() || '';
 const outDir = (o) => join(GATES, o.stage === 'prototype' ? 'check-prototype' : 'check');
 const tableDir = (o, w) => join(GATES, `${o.stage === 'prototype' ? 'prototypes' : 'all'}-${w}`);
+
+/** One browser job: a place in the project's queue, and its time in the log. */
+const browse = (o, what, fn) => withBrowser(fn, { slots: o.browsers, told: (t) => { if (what) log(o, what.step, { ...what, ...t }); } });
 
 async function siblings() {
   const { siblingPath } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
@@ -304,7 +318,7 @@ async function freeze(o) {
     const archetype = join(GATES, `${p.slug}-${w}`);
     const dir = o.stage === 'prototype' || existsSync(join(archetype, 'baseline.json')) ? archetype : join(GATES, `all-${w}`, p.slug);
     const had = existsSync(join(dir, 'baseline.json')); mkdirSync(dir, { recursive: true });
-    const r = await run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, dir, '--width', String(w), '--captures', '1', '--hold-timers', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass]);
+    const r = await browse(o, had ? null : { step: 'capture', slug: p.slug, width: w }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, dir, '--width', String(w), '--captures', '1', '--hold-timers', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass]));
     if (r.code === 0) { if (had) reused += 1; for (const f of readdirSync(dir)) if (/^ref-(\d|diff-).*\.(png|capture\.json)$/.test(f)) rmSync(join(dir, f), { force: true }); }
     else { bad += 1; console.log(`freeze ${p.slug} ${w}: exit ${r.code} ${last(r.out) || last(r.err)}`); }
   });
@@ -367,11 +381,14 @@ export function lookInPage(refused = []) {
   add(refused.join()); add(`${document.documentElement.scrollWidth} ${document.documentElement.scrollHeight}`);
   return canvas ? null : `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
 }
-async function readPage({ newContext, newPage, goto }, browser, url, width, inventory) {
+export async function readPage({ newContext, newPage, goto }, browser, url, width, inventory, newer = []) {
   const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce' });
   try {
     const page = await newPage(ctx); const refused = new Set(); const own = new URL(url).host;
     const bad = (u, why) => { const x = new URL(u); if (x.host === own) refused.add(`${why} ${x.pathname}`); };
+    const code = new Set(); const file = (u) => { const x = new URL(u); return x.host === own && /\.(m?js|css)$/.test(x.pathname) ? decodeURIComponent(x.pathname.slice(1)) : null; };
+    page.on('request', (q) => { const f = file(q.url()); if (f) code.add(f); });
+    if (newer.length) await page.route((u) => newer.includes(file(u.href)), (route) => { const f = file(route.request().url()); return route.fulfill({ path: f, contentType: f.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8' }); });
     page.on('response', (r) => { if (r.status() >= 400) bad(r.url(), r.status()); }); page.on('requestfailed', (r) => bad(r.url(), 'failed'));
     const res = await goto(page, url, { waitUntil: 'load', timeout: 45000 });
     if (res && res.status() >= 400) return { error: `build answered ${res.status()}` };
@@ -399,7 +416,7 @@ async function readPage({ newContext, newPage, goto }, browser, url, width, inve
     });
     const items = inventory ? (await page.evaluate(inventory)).items : []; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
     const look = await page.evaluate(lookInPage, [...refused].sort()).catch(() => null);
-    return { ...seen, look, modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), text: `${seen.text}\n${shadow}` };
+    return { ...seen, look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), text: `${seen.text}\n${shadow}` };
   } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await ctx.close().catch(() => {}); }
 }
 
@@ -429,16 +446,44 @@ export function notLive(origin, width, blocked = false) {
   return `the live page was not captured at this width (${origin.note || 'no reason recorded'}): run check-once.mjs freeze again, then check`;
 }
 
-/** The code files the host does not serve as they are here, after waiting up to a minute for the last push. */
-async function notServed(ctx, origin, waitMs = Number(process.env.STARDUST_SERVED_WAIT_MS ?? 60000)) {
-  const until = Date.now() + waitMs;
-  let left = ['blocks', 'styles', 'scripts'].filter(existsSync).flatMap((d) => readdirSync(d, { recursive: true }).filter((f) => /\.(m?js|css)$/.test(f)).map((f) => join(d, f)));
-  for (;;) {
-    const still = [];
-    await pool(left, 8, async (f) => { const r = await ctx.request.get(`${origin}/${f}`, { timeout: 20000 }).catch(() => null); const body = r && r.ok() ? await r.body().catch(() => null) : null; if (!body || !body.equals(readFileSync(f))) still.push(f); });
-    left = still; if (!left.length || Date.now() > until) return left;
-    await new Promise((r) => { setTimeout(r, 5000); });
+/** The parts of an aem.live address, or null. */
+export function liveSite(origin) { const m = /^https:\/\/([a-z0-9-]+?)--([a-z0-9-]+?)--([a-z0-9-]+)\.aem\.live$/.exec(origin); return m && { ref: m[1], site: m[2], org: m[3], preview: origin.replace(/\.aem\.live$/, '.aem.page') }; }
+/**
+ * The code files a host does not serve as they are here → Map file → { why, newer }. `ask(file, preview)` says 'same', 'older'
+ * or why not. aem.live hands files out of its cache for up to two hours (aem.page: one minute), and a push does not always
+ * clear it: a file that is older there and right on aem.page is cleared once (`clear`), and asked again. newer = only the cache is old, the
+ * platform has the file that is here. Whatever is still arriving gets `waitMs`.
+ */
+export async function lateFiles(files, { ask, clear = null, waitMs = 60000, everyMs = 5000, wait = (ms) => new Promise((r) => { setTimeout(r, ms); }) }) {
+  const state = new Map(); const cleared = new Map(); let left = files;
+  for (let spent = 0; ; spent += everyMs) {
+    const now = []; await pool(left, 8, async (f) => { const a = await ask(f, false); if (a !== 'same') { state.set(f, a); now.push(f); } else state.delete(f); });
+    left = now; if (!left.length) break;
+    if (clear) await pool(left.filter((f) => state.get(f) === 'older' && !cleared.has(f)), 4, async (f) => { if (await ask(f, true) === 'same') cleared.set(f, await clear(f)); });
+    if (spent >= waitMs || (spent >= waitMs / 4 && left.every((f) => cleared.has(f) && cleared.get(f) !== 'cleared'))) break; // a refused one does not get newer by waiting
+    await wait(Math.min(everyMs, waitMs || 1));
   }
+  return new Map([...left].sort().map((f) => { const newer = state.get(f) === 'older' && cleared.has(f); return [f, { newer, why: newer ? `older in the host's cache, for up to two hours (clearing it: ${cleared.get(f)})` : state.get(f) === 'older' ? 'older than the one here: pushed?' : state.get(f) }]; }));
+}
+/** lateFiles for a real host, with the project's own token where there is one. */
+async function lateCode(ctx, origin) {
+  const files = ['blocks', 'styles', 'scripts'].filter(existsSync).flatMap((d) => readdirSync(d, { recursive: true }).filter((f) => /\.(m?js|css)$/.test(f)).map((f) => join(d, f)));
+  const live = liveSite(origin); let auth = null;
+  const ask = async (f, preview) => { const r = await ctx.request.get(`${preview ? live.preview : origin}/${f}`, { timeout: 20000 }).catch(() => null); if (!r) return 'does not answer'; if (!r.ok()) return `answers ${r.status()}`; const b = await r.body().catch(() => null); return b && b.equals(readFileSync(f)) ? 'same' : 'older'; };
+  const clear = live && (async (f) => {
+    if (auth === null) { try { const lib = ['../../stardust/scripts/lib/da-token.mjs', '../stardust/lib/da-token.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)); const T = await import(lib.href); const token = T.readDaToken(T.daTokenSource()); auth = token ? { authorization: `Bearer ${token}` } : {}; } catch { auth = {}; } }
+    const r = await ctx.request.post(`https://admin.hlx.page/cache/${live.org}/${live.site}/${live.ref}/${f}`, { timeout: 20000, headers: auth }).catch(() => null);
+    return !r ? 'no answer' : r.ok() ? 'cleared' : `refused, ${r.status()}`;
+  });
+  return lateFiles(files, { ask, clear, waitMs: Number(process.env.STARDUST_SERVED_WAIT_MS ?? 60000) });
+}
+/** Is the recorded pass of this page × width for the code, content and host of now? → { same } or what is needed to move the record, null without a pass. */
+function recordOf(o, { p, w, prev, now, build, gateAll }) {
+  const isInput = (k) => k === 'page content' || k === 'shared code' || k.startsWith('block ');
+  const r = ((prev || {}).widths || {})[w]; const file = join(tableDir(o, w), p.slug, 'pixel.json'); const px = readJson(file); const d = px && px.capturesDropped;
+  if (!r || !r.pass || !d || !d.key || d.at !== r.measuredAt || d.key.build !== prev.build) return null;
+  const key = { ...Object.fromEntries(Object.entries(d.key).filter(([k]) => !isInput(k))), build, ...now };
+  return { same: gateAll.digest(Object.entries(key).sort()) === gateAll.digest(Object.entries(d.key).sort()), p, w, file, px, key, build, look: r.look, rewritten: d.key['page content'] !== now['page content'] };
 }
 /**
  * A page that passed is due again when its content, its code or its host changed. Most such changes do not touch it. It is loaded
@@ -446,34 +491,20 @@ async function notServed(ctx, origin, waitMs = Number(process.env.STARDUST_SERVE
  * to the new code; the text, links and overflow of this load are judged as always. Anything else is photographed.
  * → the loads that stand, by `<slug> <width>`.
  */
-async function standing(o, { chosen, buildOf, out, front, load, gateAll }) {
-  const reads = new Map(); if (o.stage === 'prototype') return reads;
-  const inputs = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) }); const isInput = (k) => k === 'page content' || k === 'shared code' || k.startsWith('block ');
-  const due = [...chosen.values()].flatMap((p) => {
-    const prev = readJson(join(out, 'pages', `${p.slug}.json`)); const local = prev && inputs(p); if (!prev || local.unresolved.length || !local.content) return [];
-    const now = gateAll.inputEntries(local); const build = buildOf(p);
-    return o.widths.flatMap((w) => {
-      const r = (prev.widths || {})[w]; const file = join(tableDir(o, w), p.slug, 'pixel.json'); const px = readJson(file); const d = px && px.capturesDropped;
-      if (!r || !r.pass || !r.look || !d || !d.key || d.at !== r.measuredAt || d.key.build !== prev.build) return [];
-      const key = { ...Object.fromEntries(Object.entries(d.key).filter(([k]) => !isInput(k))), build, ...now };
-      if (gateAll.digest(Object.entries(key).sort()) === gateAll.digest(Object.entries(d.key).sort())) return []; // nothing changed: gate-all reuses it
-      return [{ p, w, file, px, key, build, look: r.look, rewritten: d.key['page content'] !== now['page content'] }];
-    });
+async function standing(o, { due, late, front, load }) {
+  const reads = new Map(); if (!due.length) return reads;
+  await browse(o, null, async () => {
+    const browser = await front.openBrowser({ mode: 'chrome' });
+    try {
+      await pool(due, 3, async (d) => {
+        const files = late.get(new URL(d.build).origin) || new Map(); const newer = [...files].filter(([, x]) => x.newer).map(([f]) => f);
+        const read = await load(browser, d.build, d.w, newer); if (read.error || !read.look || read.look !== d.look || read.code.some((f) => files.has(f) && !newer.includes(f))) return;
+        const doc = join('content', `${new URL(d.build).pathname.replace(/^\/|\/$/g, '') || 'index'}.html`);
+        if (d.rewritten && read.modified && existsSync(doc) && read.modified + 2000 < statSync(doc).mtimeMs) return; // the host still has the document from before the change
+        writeJson(d.file, { ...d.px, capturesDropped: { ...d.px.capturesDropped, edsUrl: d.build, key: d.key } }); reads.set(`${d.p.slug} ${d.w}`, read);
+      });
+    } finally { await browser.close().catch(() => {}); }
   });
-  if (!due.length) return reads;
-  const browser = await front.openBrowser({ mode: 'chrome' });
-  try {
-    const ctx = await front.newContext(browser, {}); const late = [];
-    for (const origin of new Set(due.map((d) => new URL(d.build).origin))) late.push(...await notServed(ctx, origin));
-    await ctx.close().catch(() => {});
-    if (late.length) { console.log(`the host does not serve ${late.length} code file(s) as they are here (${late.slice(0, 3).join(', ')}): pushed? Every changed page is photographed`); return reads; }
-    await pool(due, 3, async (d) => {
-      const read = await load(browser, d.build, d.w); if (read.error || read.look !== d.look) return;
-      const doc = join('content', `${new URL(d.build).pathname.replace(/^\/|\/$/g, '') || 'index'}.html`);
-      if (d.rewritten && read.modified && existsSync(doc) && read.modified + 2000 < statSync(doc).mtimeMs) return; // the host still has the document from before the change
-      writeJson(d.file, { ...d.px, capturesDropped: { ...d.px.capturesDropped, edsUrl: d.build, key: d.key } }); reads.set(`${d.p.slug} ${d.w}`, read);
-    });
-  } finally { await browser.close().catch(() => {}); }
   console.log(`${reads.size} of ${due.length} page × width draw exactly what passed, though code, content or host changed: their pictures stand`);
   return reads;
 }
@@ -495,106 +526,157 @@ async function check(o) {
   const say1 = (l, t) => { if (l.length) console.log(`${t}: ${l.map((a) => a.slug).join(', ')}`); };
   say1(aside.filter((a) => !a.last), `set aside after ${ROUNDS} failed rounds, not measured (rebuild what causes it; when the others pass: --again, once)`); say1(aside.filter((a) => a.last), 'failed after its last round, not measured: list it first in the report');
   if (!chosen.size) return 2;
-  const only = o.only || aside.length ? [...chosen.keys()] : null;
   log(o, 'pages', { pages: chosen.size, aside: aside.length });
-  await waitForLooks(out); await secondLooks(o); log(o, 'second looks');
+  const pageFile = (slug) => join(out, 'pages', `${slug}.json`);
   const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
   const { diffDir } = await siblings();
   const [{ presenceInventoryInPage }, { inPage, morePrelude }, { DEFAULT_PATHS, snapshot }] = await Promise.all([join(diffDir, 'content-presence.mjs'), join(diffDir, 'clip-probe.mjs'), join(HERE, 'foundation-freeze.mjs')].map((f) => import(pathToFileURL(f).href)));
   const inventory = inPage(presenceInventoryInPage, {}, morePrelude());
   // the look names pictures, icons, fonts and data files: what is in them counts too
   const named = gateAll.digest(Object.entries(snapshot('.', [...DEFAULT_PATHS, 'blocks/', 'icons/'])).filter(([f]) => !/\.(m?js|css|html)$/.test(f)));
-  const load = async (browser, url, w) => { const r = await readPage(front, browser, url, w, inventory); return { ...r, look: r.look ? `${r.look}-${named}` : null }; };
-  const stands = await standing(o, { chosen, buildOf, out, front, load, gateAll }); log(o, 'pages that draw the same', { stands: stands.size });
-  const allow = readJson(join(out, 'text-allow.json'), {});
-  // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
-  // before the fix (a passed page keeps only its record, which is its reuse key)
-  for (const slug of chosen.keys()) for (const w of o.widths) {
-    const d = join(tableDir(o, w), slug);
-    if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(d, f), { force: true });
+  const load = async (browser, url, w, newer) => { const r = await readPage(front, browser, url, w, inventory, newer); return { ...r, look: r.look ? `${r.look}-${named}` : null }; };
+
+  // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
+  const inputs = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) }); const same = new Set(); const due = []; const fresh = new Set();
+  for (const p of chosen.values()) {
+    const prev = readJson(pageFile(p.slug)); const local = inputs(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local);
+    for (const w of o.widths) {
+      const rec = now && recordOf(o, { p, w, prev, now, build: buildOf(p), gateAll });
+      if (rec && rec.same) same.add(`${p.slug} ${w}`); else { fresh.add(p.slug); if (rec && rec.look && o.stage !== 'prototype') due.push(rec); }
+    }
   }
-  if (o.stage === 'prototype') for (const slug of chosen.keys()) for (const w of o.widths) seedReference(slug, w);
-  // 1. pixels and height: one gate-all per width, the browser budget shared between the widths running together
-  const together = Math.min(o.browsers, o.widths.length); const each = Math.max(1, Math.floor(o.browsers / together));
-  const tables = {}; const failures = [];
-  await pool(o.widths, together, async (w) => {
-    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--spots', '--max-browsers', String(each), '--state', o.state, ...o.pass];
+  // from here until it is judged, a page passes nowhere
+  for (const slug of fresh) writeJson(pageFile(slug), { slug, template: chosen.get(slug).template || null, url: chosen.get(slug).url, build: buildOf(chosen.get(slug)), widths: {}, ...readJson(pageFile(slug)), pending: String(o.widths[0]), why: undefined });
+  const delivered = o.only ? null : new Set([...chosen.keys(), ...aside.map((a) => a.slug)]); let written = 0;
+  /** The whole table, from the per-page files (a concurrent --only run's pages included). */
+  const summarize = () => {
+    const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug))).map(pageRow).sort((a, b) => a.slug.localeCompare(b.slug));
+    const n = (f) => rows.filter(f).length; written = Date.now();
+    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), flagged: n((r) => !r.pass && !r.error), error: n((r) => !r.pass && r.error) }, rows };
+    writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary));
+  };
+  summarize(); const pages = [];
+  stopped = () => { summarize(); console.log(`check: stopped with ${pages.length} of ${chosen.size} page(s) judged. Their results are kept: the same command again does the rest`); };
+
+  // 2. the code: judged is only what is here (HELP). Asked when a page has to be loaded at all
+  const late = new Map();
+  if (fresh.size && o.stage !== 'prototype') {
+    await browse(o, null, async () => {
+      const b = await front.openBrowser({ mode: 'chrome' }); try { const { newContext } = front; const ctx = await newContext(b, {}); for (const origin of new Set([...fresh].map((s) => new URL(buildOf(chosen.get(s))).origin))) late.set(origin, await lateCode(ctx, origin)); await ctx.close().catch(() => {}); } finally { await b.close().catch(() => {}); }
+    });
+    for (const [origin, files] of late) if (files.size) { console.log(`${origin} does not serve ${files.size} code file(s) as they are here: ${[...files].slice(0, 6).map(([f, x]) => `${f} (${x.why})`).join(', ')}`); log(o, 'late code', { host: origin, files: Object.fromEntries([...files].map(([f, x]) => [f, x.why])) }); }
+  }
+  const lateFor = (slug) => late.get(new URL(buildOf(chosen.get(slug))).origin) || new Map();
+  const stands = await standing(o, { due, late, front, load }); if (due.length) log(o, 'pages that draw the same', { due: due.length, stands: stands.size });
+  for (const k of stands.keys()) same.add(k);
+
+  // 3. the second looks at the live site that are still missing go beside the pages that need none
+  const needs = new Set(looksDue(o).map((d) => d.slug).filter((s) => chosen.has(s))); const seen = new Map([...needs].map((s) => { let ok; const p = new Promise((r) => { ok = r; }); return [s, { p, ok }]; }));
+  const looks = (async () => { await waitForLooks(out); await secondLooks(o, (slug) => seen.get(slug)?.ok()); })().finally(() => { for (const x of seen.values()) x.ok(); }); looks.catch(() => {});
+
+  // 4. page by page. A picture: gate-all's pixel and height criteria, one page at one width, one browser
+  const lane = lanes(o.browsers); const failures = []; let reads = 0; let kept = 0;
+  const pictures = async (w, slugs) => {
+    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--spots', '--max-browsers', '1', '--state', o.state, ...o.pass];
     if (o.stage === 'prototype') args.push('--stage', 'prototype', ...(o.protoBase ? ['--proto-base', o.protoBase] : [])); else args.push('--coverage', o.coverage);
     if (o.edsHost) args.push('--eds-host', o.edsHost);
-    if (only) args.push('--only', only.join(','));
-    const r = await run('node', args);
-    const file = (r.out.match(/^run → (.+)$/m) || [])[1] || (r.out.includes('summary → ') ? join(tableDir(o, w), 'summary.json') : null);
-    const t = file && readJson(file);
-    if (!t || ![0, 2].includes(r.code)) failures.push(`${w}: gate-all exit ${r.code} ${last(r.err)}`); else tables[w] = t;
+    const r = await run('node', [...args, '--only', slugs.join(',')]);
+    const t = readJson((r.out.match(/^run → (.+)$/m) || [])[1] || '');
     const over = r.out.match(/round cap .*reached or passed on [^—]*/); if (over) console.log(`${w}: ${over[0].trim()}`);
-    if (t) console.log(`${w}: ${t.rows.filter((x) => x.pass).length} of ${t.rows.length} within the pixel bar`);
-  });
-  if (failures.length) throw new Error(failures.join('\n'));
-  // 2. one browser reads every build page: overflow and text
-  log(o, 'pictures'); const slugs = [...new Set(o.widths.flatMap((w) => tables[w].rows.map((r) => r.slug)))]; const pages = [];
-  let browser = null; let reads = 0; let kept = 0;
-  try {
-    await pool(slugs, 3, async (slug) => {
-      const rows = Object.fromEntries(o.widths.map((w) => [w, tables[w].rows.find((r) => r.slug === slug)]));
-      const prev = readJson(join(out, 'pages', `${slug}.json`)) || { widths: {} };
-      const p = chosen.get(slug); const build = buildOf(p);
-      const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
-      for (const w of o.widths) {
-        const rec = readJson(join(tableDir(o, w), slug, 'pixel.json')) || {}; const at = (rec.capturesDropped || {}).at || null; // set only by a recorded pass, kept while it is reused
-        const old = prev.widths[w]; let row = rows[w]; const td = join(tableDir(o, w), slug);
-        const wrong = notLive(readJson(join(td, 'origin.json')), w, o.pass.includes('--blocked'));
-        if (wrong) { row = { slug, error: wrong }; for (const f of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json']) rmSync(join(td, f), { force: true }); }
-        let read;
-        const early = stands.get(`${slug} ${w}`);
-        if (!early && old && old.pass && at && old.measuredAt === at && prev.build === build) { read = { overflow: old.overflow, missing: [], look: old.look }; kept += 1; }
-        else if (row && !(row.error && row.pct == null)) {
-          const live = liveSide(o, slug, w);
-          if (!live) read = { error: 'no live snapshot (reference.mjs freeze)' };
-          else {
-            if (!early) browser = browser || front.openBrowser({ mode: 'chrome' });
-            read = early || await load(await browser, build, w); reads += 1;
-            if (!read.error) {
-              const but = { variable: live.variable, allow: (allow[slug] || []).map((x) => x.text) }; const missing = missingText(live.items, read.text, but);
-              const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
-              read = { overflow: read.overflow, wide: read.wide, look: read.look, missing, content: [...embedProblems(live.embeds, (readJson(join(td, 'eds.capture.json')) || {}).embeds), ...contentProblems(live, read, but).filter((p) => p.kind !== 'words' || !said.some((m) => squash(p.text).includes(m) || m.includes(squash(p.text))))] };
-            }
-          }
+    if (t && [0, 2].includes(r.code)) return new Map(t.rows.map((x) => [x.slug, x]));
+    const error = `gate-all exit ${r.code} ${last(r.err)}`; failures.push(`${slugs.length > 1 ? `${slugs.length} pages` : slugs[0]} ${w}: ${error}`); return new Map(slugs.map((slug) => [slug, { slug, error }]));
+  };
+  const rowsOf = new Map([...chosen.keys()].map((s) => [s, {}]));
+  // the recorded passes first, one job a width: they open no browser
+  await Promise.all(o.widths.map((w) => { const l = [...chosen.keys()].filter((s) => same.has(`${s} ${w}`)); return l.length ? lane(() => browse(o, null, async () => { for (const [s, row] of await pictures(w, l)) rowsOf.get(s)[w] = row; })) : null; }));
+  if (o.stage === 'prototype') for (const slug of chosen.keys()) for (const w of o.widths) seedReference(slug, w);
+
+  const judge = async (slug) => {
+    const p = chosen.get(slug); const build = buildOf(p); const prev = readJson(pageFile(slug)) || { widths: {} }; const rows = rowsOf.get(slug); const files = lateFor(slug);
+    const allow = readJson(join(out, 'text-allow.json'), {}); // written by the second looks
+    const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
+    const recorded = (w) => { const rec = readJson(join(tableDir(o, w), slug, 'pixel.json')) || {}; return (rec.capturesDropped || {}).at || null; }; // set only by a recorded pass, kept while it is reused
+    const reuse = (w) => { const old = prev.widths[w]; const at = recorded(w); return !stands.has(`${slug} ${w}`) && old && old.pass && at && old.measuredAt === at && prev.build === build; };
+    for (const w of o.widths) {
+      const td = join(tableDir(o, w), slug); const wrong = notLive(readJson(join(td, 'origin.json')), w, o.pass.includes('--blocked'));
+      if (wrong) { rows[w] = { slug, error: wrong }; for (const f of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json']) rmSync(join(td, f), { force: true }); }
+    }
+    // one browser reads the build page at every width that needs it: overflow and text
+    const got = {}; const toRead = o.widths.filter((w) => !reuse(w) && rows[w] && !(rows[w].error && rows[w].pct == null));
+    for (const w of toRead) if (stands.has(`${slug} ${w}`)) got[w] = stands.get(`${slug} ${w}`); else if (!liveSide(o, slug, w)) got[w] = { error: 'no live snapshot (reference.mjs freeze)' };
+    const open = toRead.filter((w) => !got[w]);
+    if (open.length) await lane(() => browse(o, null, async () => { const b = await front.openBrowser({ mode: 'chrome' }); try { await pool(open, 3, async (w) => { got[w] = await load(b, build, w); }); } finally { await b.close().catch(() => {}); } }), true);
+    for (const w of o.widths) {
+      const at = recorded(w); const old = prev.widths[w]; const td = join(tableDir(o, w), slug); let read; let measuredAt = at;
+      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look }; kept += 1; } else if (got[w]) {
+        read = got[w]; const live = liveSide(o, slug, w); if (live) reads += 1;
+        const old1 = stands.has(`${slug} ${w}`) ? [] : (read.code || []).filter((f) => files.has(f));
+        if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
+          const but = { variable: live.variable, allow: (allow[slug] || []).map((x) => x.text) }; const missing = missingText(live.items, read.text, but);
+          const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
+          read = { overflow: read.overflow, wide: read.wide, look: read.look, missing, content: [...embedProblems(live.embeds, (readJson(join(td, 'eds.capture.json')) || {}).embeds), ...contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text))))] };
         }
-        if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;
-        const ref = referenceOf(o, slug, w); if (read && ref) read.reference = badReference(ref.base) || (old && ref.pending && lookAgain(old) ? 'the live page still needs its second look: check-once.mjs recheck' : null);
-        const now = { ...widthResult(row, read), measuredAt: at };
-        // a round is a failed check of a page that was changed since the last one
-        const fails = now.pass ? 0 : now.error ? (old || {}).fails || 0 : ((old || {}).fails || 0) + (old && !old.pass && old.look && old.look === now.look ? 0 : 1);
-        page.widths[w] = fails ? { ...now, fails } : now;
       }
-      page.at = new Date().toISOString(); writeJson(join(out, 'pages', `${slug}.json`), page); pages.push(pageRow(page));
-    });
-  } finally { if (browser) await (await browser).close().catch(() => {}); }
-  // 3. the detailed probes, on what was flagged
+      if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;
+      const ref = referenceOf(o, slug, w); if (read && ref) read.reference = badReference(ref.base) || (old && ref.pending && lookAgain(old) ? 'the live page still needs its second look: check-once.mjs recheck' : null);
+      const now = { ...widthResult(rows[w], read), measuredAt };
+      // a round is a failed check of a page that was changed since the last one
+      const fails = now.pass ? 0 : now.error ? (old || {}).fails || 0 : ((old || {}).fails || 0) + (old && !old.pass && old.look && old.look === now.look ? 0 : 1);
+      page.widths[w] = fails ? { ...now, fails } : now;
+    }
+    page.at = new Date().toISOString(); writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
+    if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : `✗ ${row.reasons.join('; ').slice(0, 200)}`}`);
+    if (Date.now() - written > 20000) summarize();
+  };
+  // unjudged pages before those that were judged longest ago, the ones that wait for the live site last
+  const when = (slug) => { const x = readJson(pageFile(slug)); return `${needs.has(slug) ? 2 : fresh.has(slug) ? 1 : 0}${(x || {}).at || ''}`; };
+  const order = [...chosen.keys()].map((slug, i) => ({ slug, i, k: when(slug) })).sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.i - b.i)).map((x) => x.slug);
+  await Promise.all(order.map(async (slug) => {
+    const todo = o.widths.filter((w) => !same.has(`${slug} ${w}`)); const files = lateFor(slug); const build = buildOf(chosen.get(slug));
+    if (needs.has(slug)) await seen.get(slug).p;
+    if (todo.length && files.size) { // does this page use a file the host serves an older version of? Then there is nothing to photograph
+      const read = await lane(() => browse(o, null, async () => { const b = await front.openBrowser({ mode: 'chrome' }); try { return await load(b, build, todo[0]); } finally { await b.close().catch(() => {}); } }));
+      const old = (read.code || []).filter((f) => files.has(f)); if (old.length) { // it stays unjudged and keeps what passed before: that may stand when the host has the new file
+        const x = { ...readJson(pageFile(slug)), why: lateReason(old, files) }; writeJson(pageFile(slug), x); const row = pageRow(x); pages.push(row); console.log(`[${pages.length}/${chosen.size}] ${slug}: ${x.why}`); return;
+      }
+    }
+    await Promise.all(todo.map((w) => lane(async () => {
+      // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
+      // before the fix (a passed page keeps only its record, which is its reuse key)
+      const d = join(tableDir(o, w), slug);
+      if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(d, f), { force: true });
+      const what = { step: 'picture', slug, width: w }; await browse(o, what, async () => { const cap = join(d, 'eds.capture.json'); const from = Date.now(); rowsOf.get(slug)[w] = (await pictures(w, [slug])).get(slug);
+        if (existsSync(cap) && statSync(cap).mtimeMs >= from - 1000) what.steps = (readJson(cap) || {}).seconds; else what.reused = true; }); // a recorded pass that still holds takes no picture
+    })));
+    await judge(slug);
+  }));
+  await looks; log(o, 'pictures');
+
+  // 5. the detailed probes, on what was flagged. The verdicts are written already
+  summarize();
   const flagged = pages.filter((r) => !r.pass); const picks = o.detail ? pickDetails(flagged, o.detailMax) : []; const notes = new Map();
   await pool(picks, o.browsers, async (d) => {
     const live = liveSide(o, d.slug, d.width); const file = join(out, 'detail', `${d.slug}-${d.width}.json`); mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.presence`; rmSync(tmp, { force: true });
-    const r = await run('node', [join(diffDir, 'content-presence.mjs'), d.url, d.build, '--width', String(d.width), '--json', tmp, '--chrome', ...(live ? ['--live-snapshot', live.file] : []), ...o.pass]);
+    const r = await browse(o, null, () => run('node', [join(diffDir, 'content-presence.mjs'), d.url, d.build, '--width', String(d.width), '--json', tmp, '--chrome', ...(live ? ['--live-snapshot', live.file] : []), ...o.pass]));
     const p = readJson(tmp); rmSync(tmp, { force: true });
     const px = readJson(join(tableDir(o, d.width), d.slug, 'pixel.json')) || {}; const al = px.aligned || {};
     const bands = ((al.used ? al.bands : px.bands) || []).map((b) => ({ y: b.y0, pct: Number(b.pct.toFixed(1)) })).filter((b) => b.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 6);
     const v = { slug: d.slug, width: d.width, build: d.build, steps: (al.steps || []).slice(0, 12), bands, findings: p ? (p.findings || []).slice(0, 40) : [], clipped: p ? ((p.eds || {}).clip || {}).groups || [] : [], totals: p ? p.totals : null, ...(p ? {} : { error: `content-presence exit ${r.code}: ${last(r.err)}` }) };
     writeJson(file, v); notes.set(`${d.slug}-${d.width}`, v);
   });
-  // the whole table, from the per-page files (a concurrent --only run's pages included)
-  const delivered = o.only ? null : new Set([...slugs, ...aside.map((a) => a.slug)]);
-  const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug))).map(pageRow).sort((a, b) => a.slug.localeCompare(b.slug));
-  const n = (f) => rows.filter(f).length;
-  const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), flagged: n((r) => !r.pass && !r.error), error: n((r) => !r.pass && r.error) }, rows };
-  writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary));
+  summarize(); stopped = null;
   for (const r of flagged.sort((a, b) => (b.pct || 0) - (a.pct || 0)).slice(0, 20)) console.log(`✗ ${r.slug} — ${r.reasons.join('; ')}`);
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
   for (const [k, v] of notes) console.log(`  detail ${k}: ${v.error || `${v.steps.length} offset step(s)${v.steps.length ? ` from y ${v.steps.slice(0, 3).map((s) => `${s.y} (${s.shift > 0 ? '+' : ''}${s.shift}px)`).join(', ')}` : ''}; worst bands ${v.bands.slice(0, 3).map((b) => `y ${b.y} ${b.pct}%`).join(', ') || 'none'}; ${v.totals ? `missing ${v.totals.missing}, hidden ${v.totals.hidden}` : ''}`} → ${join(out, 'detail', `${k}.json`)}`);
   console.log(`check: ${pages.length - flagged.length} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused) → ${join(out, 'summary.md')}`);
   log(o, 'done', { pass: pages.length - flagged.length, of: pages.length, loads: reads, reused: kept });
+  if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
   return flagged.length || aside.length ? 2 : 0;
 }
+/** Why a page that uses these files is not judged. */
+const lateReason = (used, files) => `not judged: the host does not serve ${used.slice(0, 3).map((f) => `${f} as it is here (${files.get(f).why})`).join(', ')}${used.length > 3 ? ` and ${used.length - 3} more` : ''}${used.some((f) => files.get(f).newer) ? '. Check the page on aem.page meanwhile, never wait for the cache' : ''}`;
+let stopped = null; // what a check still has to write when it is stopped
 
 /**
  * What a second look at the live page says. a = reference.mjs assess() of [frozen, now]; gone = missing strings the live
@@ -639,14 +721,16 @@ async function waitForLooks(out) {
   }
 }
 /** The second look of every page × width that failed against a single capture. Two at once: the live site is visited slowly. */
-async function secondLooks(o) {
-  const out = outDir(o); const dir = join(out, 'pages'); if (!existsSync(dir)) return 0;
-  const due = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => readJson(join(dir, f))).filter((p) => p && (!o.only || o.only.includes(p.slug)))
+function looksDue(o) {
+  const dir = join(outDir(o), 'pages'); if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => readJson(join(dir, f))).filter((p) => p && (!o.only || o.only.includes(p.slug)))
     .flatMap((p) => Object.entries(p.widths || {}).filter(([w, r]) => o.widths.includes(Number(w)) && lookAgain(r) && (referenceOf(o, p.slug, w) || {}).pending).map(([w]) => ({ slug: p.slug, width: Number(w) })));
-  if (!due.length) return 0;
+}
+async function secondLooks(o, done = () => {}) {
+  const out = outDir(o); const due = looksDue(o); if (!due.length) return 0; const left = new Map(); for (const d of due) left.set(d.slug, (left.get(d.slug) || 0) + 1);
   const hold = () => writeJson(lockOf(out), { pid: process.pid, at: Date.now() }); hold(); const beat = setInterval(hold, 20000); let changed = 0;
   try {
-    await pool(due, Math.min(2, o.browsers), async (d) => { try { if (await recheck({ ...o, ...d }) === 0) changed += 1; } catch (e) { console.log(`recheck ${e.message}`); } });
+    await pool(due, Math.min(2, o.browsers), async (d) => { try { if (await recheck({ ...o, ...d }) === 0) changed += 1; } catch (e) { console.log(`recheck ${e.message}`); } left.set(d.slug, left.get(d.slug) - 1); if (!left.get(d.slug)) done(d.slug); });
   } finally { clearInterval(beat); rmSync(lockOf(out), { force: true }); }
   console.log(`recheck: ${due.length} page × width looked at again, the live page had changed on ${changed}`);
   return due.length;
@@ -664,7 +748,7 @@ async function recheck(o) {
   const f = base.flags || {}; const flags = [...(f.consent ? ['--consent', f.consent] : []), ...(f.dismiss ? ['--dismiss', f.dismiss] : []), ...(f.noDismiss ? ['--no-dismiss'] : []), ...(f.headed ? ['--headed'] : []), '--locale', f.locale || 'en-US', '--hold-timers'];
   const capture = async (into) => {
     rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true });
-    const c = await run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags]);
+    const c = await browse(o, { step: 'second look', slug: o.slug, width: w }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags]));
     if (c.code !== 0) { drop(); throw new Error(`${o.slug} ${w}: the live page could not be captured again: ${last(c.out) || last(c.err)}`); }
   };
   const compare = (x, y) => R.assess([join(x, 'baseline.png'), join(y, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
@@ -717,8 +801,10 @@ async function main() {
     const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length : selectPages({ state, coverage: readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.length;
     console.log(String((o.cmd !== 'check' ? freezeHintSeconds : hintSeconds)(n, o.widths.length, o.browsers))); return 0;
   }
+  const stop = (signal) => { for (const c of children) c.kill(signal); if (stopped) stopped(); log(o, 'end', { stopped: signal }); process.exit(signal === 'SIGINT' ? 130 : 143); };
+  process.once('SIGTERM', () => stop('SIGTERM')); process.once('SIGINT', () => stop('SIGINT')); machineLog((line) => log(o, 'machine', line));
   log(o, 'start', { hosts: o.edsHost, only: o.only ? o.only.length : null });
-  if (o.cmd === 'recheck' && !o.slug) { await waitForLooks(outDir(o)); if (!await secondLooks(o)) console.log('recheck: nothing to look at again'); log(o, 'end'); return 0; }
+  if (o.cmd === 'recheck' && !o.slug) { await waitForLooks(outDir(o)); if (!await secondLooks(o)) console.log('recheck: nothing to look at again'); log(o, 'second looks'); log(o, 'end'); return 0; }
   try { const c = await { check, freeze, recheck }[o.cmd](o); log(o, 'end', { exit: c }); return c; } catch (e) { log(o, 'end', { error: last(e.message) }); throw e; }
 }
 

@@ -15,7 +15,12 @@ node $BG start --name <unit> -- node $C --only <slug,…> --eds-host https://<br
 node $BG wait
 ```
 
-A stopped `freeze` keeps what it finished: start it again and it does the rest.
+A stopped `freeze` or check keeps what it finished: start the same command again and it does the rest. A check judges
+page by page and writes each result at once (`gates/check/pages/<slug>.json`; the log names it), so read and fix the
+first failures while the others are still being judged. A page whose check has not ended passes nowhere.
+
+All captures, second looks and checks of the project share one queue of three browsers. Starting several checks at once
+makes none of them faster: start one for all pages that are ready.
 
 **A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly wrong
 colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed or cut
@@ -23,6 +28,7 @@ off, every link goes where the live one goes and every image keeps its alt text.
 again until its content, its code, its host or the live reference change: the script decides that, never you. After such
 a change it loads the page and compares what is drawn: every box, style, text, image and font. Where nothing differs
 from what passed, the picture stands and only text, links and overflow are judged again; any difference is photographed.
+A page is judged only with the scripts and styles that are here: push first.
 Run it as often as you like. Never delete its records to have every page photographed again: that shows nothing new.
 
 **Fix by cause, not by page.** Check all pages of a type, then read all failures together and group them. Fix every
@@ -65,6 +71,11 @@ source often serves a smaller rendition to small screens, and the platform serve
 **Do not wait for the whole `freeze`.** It takes the first page of every type first: check those as soon as their
 pictures are there (`--only <slug,…>`), while the rest is still being captured. A pass on `aem.page` counts
 on `aem.live` when the page draws the same there: one check on `aem.live` at the end tells, and that is the last one.
+
+**Old code on `aem.live`.** That host may hand out a script or style from its cache for up to two hours after a push,
+`aem.page` for one minute. The check clears such files; where that is refused, it loads a page that already passed with
+the file the platform has now, and does not judge the others ("not judged: the host does not serve …"). Never wait for
+the cache to run out. Fix and check on `aem.page`, and go to `aem.live` when all pages pass there.
 
 **What is not run:** a confirmation round after a pass, a second roster table, the wide report. The content-cap row
 (`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.
