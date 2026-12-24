@@ -42,6 +42,41 @@ let m = mayRun(L, 'prototype');
 check('first + two fix rounds, the last a FAIL: the next round is refused (cap)', !m.ok && m.why === 'cap' && m.t.counted === 3 && m.t.fix === 2);
 check('the other stage of the same gate dir is untouched', mayRun(L, 'published').ok && tally(L, 'published').counted === 0);
 
+{
+  const ledger = emptyLedger();
+  const first = 'a'.repeat(64);
+  const other = 'b'.repeat(64);
+  const add = (stage, label, measurement, verdict = 'fail') =>
+    record(ledger, stage, label, verdict, { measurement });
+  for (const stage of ['published', 'all-pages']) {
+    add(stage, 'map', first);
+    const again = add(stage, 'fix1', first);
+    const t = tally(ledger, stage);
+    check(stage + ': a verified repeat keeps the failure but costs no second round',
+      again.verdict === 'fail' && again.kind === 'unchanged' && t.counted === 1
+        && t.fix === 0 && t.confirm === 0 && t.unchanged === 1, JSON.stringify(t));
+    add(stage, 'fix2', other);
+    add(stage, 'fix3', first);
+    check(stage + ': only consecutive repeats qualify', tally(ledger, stage).counted === 3);
+    check(stage + ': a changed verdict still counts',
+      add(stage, 'fix4', first, 'pass').kind === 'fix');
+    const pass = add(stage, 'confirm', first, 'pass');
+    check(stage + ': a verified passing repeat stays a free confirmation', pass.kind === 'confirm');
+  }
+  const summary = gateDir('multi-360');
+  writeFileSync(join(summary, 'rounds.json'), JSON.stringify(ledger));
+  const { tally: info } = JSON.parse(cli(['status', summary, '--json']).stdout);
+  const counts = countAll(dirname(summary)).find((x) => x.dir === 'multi-360'
+    && x.stage === 'all-pages');
+  check('status and count both report unchanged roster results separately',
+    info['all-pages']?.unchanged === 1 && counts?.counted === 4 && counts.unchanged === 1);
+  for (const stage of ['prototype', 'local-build']) {
+    add(stage, 'p1', first);
+    add(stage, 'p2', first);
+    check(stage + ': no discount for non-EDS stages', tally(ledger, stage).counted === 2);
+  }
+}
+
 // An extension is one more counted round from where the stage stands — also when it is already over the cap.
 L = emptyLedger();
 for (const [l, v] of [['iter1', 'fail'], ['iter2', 'fail'], ['iter3', 'pass'], ['confirm', 'fail']]) record(L, 'prototype', l, v);
@@ -52,13 +87,14 @@ check('… and only one: the round after it is refused, a second extension too',
 // Horizontal overflow is not a residual: its re-run is never refused, accept-residual is refused after it.
 L = emptyLedger();
 for (const l of ['iter1', 'iter2']) record(L, 'prototype', l, 'fail');
-record(L, 'prototype', 'iter3', 'fail', undefined, { overflow: true });
+record(L, 'prototype', 'iter3', 'fail', { overflow: true });
 m = mayRun(L, 'prototype');
 check('at the cap after an overflow round: the re-run may run', m.ok && m.why === 'overflow');
 check('accept-residual is refused after an overflow round', /overflow is not a residual/.test(decide(L, 'prototype', 'accept-residual', 'done').error || ''));
 record(L, 'prototype', 'iter4', 'fail');
 check('a later round without overflow is capped again', !mayRun(L, 'prototype').ok && mayRun(L, 'prototype').why === 'cap');
-check('a passing round never carries the overflow mark', record(emptyLedger(), 'prototype', 'x', 'pass', undefined, { overflow: true }).overflow === undefined);
+check('a passing round never carries the overflow mark',
+  record(emptyLedger(), 'prototype', 'x', 'pass', { overflow: true }).overflow === undefined);
 // gate-all's roster stage can be decided (never checked): a closed page is not named again.
 L = emptyLedger();
 for (const l of ['a1', 'a2', 'a3']) record(L, 'all-pages', l, 'fail');
@@ -132,6 +168,24 @@ check('reconstruction: prototype rounds in `at` order, the no-verdict and unread
 check('reconstruction: pub* labels form the published stage', kinds('published') === 'pub1:first pub2:fix', kinds('published'));
 check('reconstruction: counts — 5 counted (4 fix), 1 confirmation, over the cap by 2', (() => { const t = tally(R, 'prototype'); return t.counted === 5 && t.fix === 4 && t.confirm === 1 && t.over === 2; })());
 check('reconstruction marks the ledger', typeof R.reconstructed === 'string');
+{
+  const dir = gateDir('repeat-360');
+  const measurement = 'a'.repeat(64);
+  for (const i of [1, 2]) {
+    const v = { stage: 'published', width: 360, at: at(i), pixel: { rc: 2, pct: 12.18 },
+      measurement, overflow: true };
+    writeFileSync(join(dir, 'verdict-pub' + i + '.json'), JSON.stringify(v));
+  }
+  const repeat = reconstruct(dir);
+  const t = tally(repeat, 'published');
+  check('reconstruction preserves unchanged results and the overflow hold',
+    t.counted === 1 && t.last.kind === 'unchanged' && t.last.overflow
+      && !!decide(repeat, 'published', 'accept-residual', 'same pixels').error,
+    JSON.stringify(t));
+  const status = cli(['status', dir]);
+  check('status distinguishes unchanged results from pass confirmations',
+    status.status === 0 && /pub2:fail[(]unchanged[)]/.test(status.stdout), status.stdout);
+}
 // local-build: the third stage (a local build that is not the prototype) — its own budget, read from the verdict file
 check('STAGES: prototype, local-build, published', STAGES.join() === 'prototype,local-build,published');
 check('stageOfVerdict: a verdict file that says local-build is that stage whatever its label or probes; without a stage the old rule stands (never local-build)',
@@ -227,7 +281,8 @@ check('count --json parses', r.status === 0 && Array.isArray(JSON.parse(r.stdout
 // ── gate.sh wiring (stub instruments, no browser) ─────────────────────────────────────────────────────────────
 const replica = join(root, 'stardust/scripts/replica');
 mkdirSync(replica, { recursive: true });
-for (const f of ['gate.sh', 'run-capped.mjs', 'rounds.mjs', 'reference-url.mjs']) cpSync(join(scripts, f), join(replica, f));
+const gateFiles = ['gate.sh', 'run-capped.mjs', 'rounds.mjs', 'reference-url.mjs'];
+for (const f of [...gateFiles, 'edge-freshness.mjs']) cpSync(join(scripts, f), join(replica, f));
 cpSync(join(scripts, '../../stardust/scripts'), join(root, 'stardust/scripts/stardust'), { recursive: true }); // Setup step 7: contracts.mjs
 chmodSync(join(replica, 'gate.sh'), 0o755);
 const calls = join(root, 'calls.txt');

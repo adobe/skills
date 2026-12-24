@@ -235,7 +235,10 @@
 # server), 5 origin reference UNSTABLE — nothing frozen, no verdict, not a counted
 # round (§ Origin reference), 124 instrument deadline exceeded (not a measurement —
 # see below), 125 unknown argument (usage), 6 round refused by the cap, 7 another rendering than
-# the inventory's page (§ Reference URL), 8 SOURCE CHANGED (below).
+# the inventory's page (§ Reference URL), 8 SOURCE CHANGED (below), 9 STALE EDS.
+# For published AEM hosts, edge-freshness checks the block CSS before capture.
+# GATE_EDGE_TIMEOUT: seconds to wait for Code Sync (default and maximum 180).
+# Exit 9 means no verdict. Check the branch and retry after the CSS reaches this host.
 #
 # Source changed (exit 8, source-fidelity-gate.md § Hardening rule 12): a live step (the reference freeze, a live
 #   capture, a --full probe) found <live-url> on another page than expected, or answering 404 / 410. The round prints
@@ -248,7 +251,8 @@
 #   `rounds.mjs check` reads <evidence dir>/rounds.json for this stage (§ Stage); at the cap, or after a recorded
 #   decision closed the triple, the round ends with rounds.mjs's one line on stderr (it names
 #   the `rounds.mjs decide` command) and exit 6 — no curl, no capture. A round that ends with
-#   a verdict (exit 0 or 2) is recorded by `rounds.mjs record`; 1, 3, 4, 5, 8, 124 and 125 never are.
+#   a verdict (exit 0 or 2) is recorded by rounds.mjs. No other exit counts.
+#   A repeat with verified CSS, identical images and the same checks is free.
 #   A round that failed the overflow assert is recorded with --overflow: its re-run is not refused.
 #   STARDUST_ROUND_CAP=0 turns the refusal off (rounds are still recorded) — for a project
 #   mid-run when this check arrives. The guard fails closed: without rounds.mjs beside this
@@ -659,6 +663,19 @@ if ! printf '%s' "$PAGE" | grep -qiF -- "$MARKER"; then
   exit 4
 fi
 
+EDGE_OPTS=()
+if [ "$REGIME" = published ]; then
+  EDGE_CSS=$(node "$HERE/edge-freshness.mjs" "$BUILD_URL") || {
+    echo "gate.sh: cannot confirm EDS freshness. No verdict or counted round." >&2
+    exit 9
+  }
+  case "$EDGE_CSS" in
+    null) ;;
+    '{'*'}') EDGE_OPTS=(--expect-css "$EDGE_CSS") ;;
+    *) echo "gate.sh: edge-freshness returned no answer. No verdict." >&2; exit 9 ;;
+  esac
+fi
+
 # Live side: captured once per breakpoint per full gate run and reused
 # (--settle: live JS-heavy pages need the lazyload pass; STITCH_OPTS: the
 # round's overlay dismissal, header § Overlay dismissal). Never swallow the
@@ -756,10 +773,21 @@ fi
 # Build side: re-captured every iteration; exit 1 retried once (header § Capture retry); the same --settle pass and
 # overlay flags as the live side — a symmetric instrument, as gate-all's (the build has nothing to dismiss, so those
 # flags are no-ops there; an unsettled build against a settled origin measured 6 points apart on one deployed page).
-capture_build() { capped "$STITCH_TIMEOUT" "stitch-shot build $SLUG@$W" node "$HERE/stitch-shot.mjs" "$BUILD_URL" "$DIR/build.png" --build --width "$W" --settle ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"}; }
+capture_build() {
+  capped "$STITCH_TIMEOUT" "stitch-shot build $SLUG@$W" node "$HERE/stitch-shot.mjs" \
+    "$BUILD_URL" "$DIR/build.png" --build --width "$W" --settle \
+    ${STITCH_OPTS[@]+"${STITCH_OPTS[@]}"} ${EDGE_OPTS[@]+"${EDGE_OPTS[@]}"}
+}
 retry_once "build capture" capture_build
 rc=$?
 [ $rc -ne 0 ] && capture_failed build "$rc"
+CAPTURE_PAIR=""
+if [ -n "${EDGE_CSS:-}" ] && [ "$EDGE_CSS" != null ]; then
+  CAPTURE_PAIR=$(node "$HERE/edge-freshness.mjs" --capture "$DIR") || {
+    echo 'gate.sh: cannot verify the EDS capture. No verdict or counted round.' >&2
+    exit 9
+  }
+fi
 # Timer hold (header --hold-timers): both sides were captured under the same hold, or nothing is compared — a held
 # origin against an unheld build (or the reverse) is two instruments. The origin's record is the frozen baseline's
 # on a frozen round, the live capture's otherwise.
@@ -852,8 +880,14 @@ case "$PIXEL_RC" in 0|2) ROUND_VERDICT=1 ;; esac
 # Written for every round that reached a pixel verdict (0 or 2); a --full round writes it again with its probes.
 write_verdict() { # $@: probe triples (name rc evidence-file; an empty file = the probe did not run)
   [ "$ROUND_VERDICT" = 1 ] || return 0
+  G_PAIR="$CAPTURE_PAIR" G_BUILD="$BUILD_URL" G_SOURCE="$LIVE_URL" G_OVER="${OVER:-0}" \
+  G_EDGE="$HERE/edge-freshness.mjs" G_UNITS="${UNITS:-}" G_CHROME="${CHROME:-}" \
+  G_OVERFLOW="${ROUND_OVERFLOW:-}" \
   G_LIVE_SIDE="${LIVE_SIDE:-}" G_SNAP="$SNAP" G_PENDING="${VERDICT_PENDING:-}" G_PIXEL_RC="$PIXEL_RC" G_DIFF="$DIR/diff-$LBL.png" G_PXJ="$PXJ" G_BASE="$DIR/baseline.json" G_ORIGIN="$ORIGIN" G_STAGE="$REGIME" G_STRUCTURAL="${STRUCTURAL:-0}" G_LOST="${LOST:-0}" G_SUB="$REF_SUB" \
-  node -e 'const [out, round, width, ...a] = process.argv.slice(1); const fs = require("fs"); const e = process.env; const n = (k) => Number(e[k] || 0);
+  node --input-type=module -e 'import fs from "node:fs";
+    import { pathToFileURL } from "node:url";
+    const [out, round, width, ...a] = process.argv.slice(1);
+    const e = process.env; const n = (k) => Number(e[k] || 0);
     const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return null; } };
     const probes = {}; for (let i = 0; i + 2 < a.length; i += 3) if (a[i + 2]) probes[a[i]] = { rc: Number(a[i + 1]), evidence: a[i + 2] };
     const j = read(e.G_PXJ) || {}; const al = j.aligned && j.aligned.used ? j.aligned : null; const b = e.G_ORIGIN === "frozen" ? read(e.G_BASE) || {} : null;
@@ -862,7 +896,25 @@ write_verdict() { # $@: probe triples (name rc evidence-file; an empty file = th
     const reference = { ...(b ? { origin: "frozen", capturedAt: b.capturedAt ?? null, primed: b.primed === true, stable: b.stable !== false, maskArg: b.maskArg || "" } : { origin: "live" }), ...(e.G_SUB ? { substitution: e.G_SUB } : {}) };
     const st = b && b.snapshot ? b.snapshot : null;
     const liveSide = e.G_LIVE_SIDE === "snapshot" ? { source: "snapshot", file: e.G_SNAP, capturedAt: st ? st.capturedAt : null, contentHash: st ? st.contentHash : null } : e.G_LIVE_SIDE === "live" ? { source: "live" } : undefined;
-    fs.writeFileSync(out, JSON.stringify({ round, width: Number(width), stage: e.G_STAGE, pixel, reference, probes, ...(liveSide ? { liveSide } : {}), ...(e.G_PENDING ? { pending: "probes" } : {}), structural: n("G_STRUCTURAL"), nothingLost: n("G_LOST"), at: new Date().toISOString() }, null, 2) + "\n");' \
+    const result = {
+      round, width: Number(width), stage: e.G_STAGE, pixel, reference, probes,
+      ...(liveSide ? { liveSide } : {}), ...(e.G_PENDING ? { pending: "probes" } : {}),
+      structural: n("G_STRUCTURAL"), nothingLost: n("G_LOST"), at: new Date().toISOString(),
+    };
+    if (e.G_OVERFLOW) result.overflow = true;
+    if (e.G_PAIR && !e.G_PENDING && pixel.pct != null) {
+      const checks = Object.entries(probes).map(([name, p]) => [name, p.rc]);
+      const { probeDigest, sha256 } = await import(pathToFileURL(e.G_EDGE));
+      const reports = ["clip-probe", "content-presence", "unit-geometry"]
+        .filter((name) => probes[name] && !(name === "unit-geometry"
+          && e.G_UNITS.startsWith("unit-geometry: none declared")))
+        .map((name) => probeDigest(read(probes[name].evidence.replace(/[.]txt$/, ".json"))));
+      const values = [e.G_PAIR, e.G_BUILD, e.G_SOURCE, width, pixel.rc, pixel.pct,
+        j.differingPixels, j.aligned?.differingPixels, pixel.alignedPct, pixel.steps, j.masks,
+        result.structural, result.nothingLost, checks, n("G_OVER"), e.G_CHROME, reports];
+      if (reports.every(Boolean)) result.measurement = sha256(JSON.stringify(values));
+    }
+    fs.writeFileSync(out, JSON.stringify(result, null, 2) + "\n");' \
     "$DIR/verdict-$LBL.json" "$LBL" "$W" "$@" 2>/dev/null || true
 }
 # Under --full the probes have not run yet: the record says so (pending), and nothing reads it as a verdict —
@@ -892,6 +944,9 @@ fi
 CD="$DIR/content-diff-$LBL.txt"; VD="$DIR/visual-diff-$LBL.txt"; CP="$DIR/chrome-parity-$LBL.txt"
 CL="$DIR/clip-$LBL.txt"; PR="$DIR/content-presence-$LBL.txt"; UG="$DIR/units-$LBL.txt"
 UNITS_FILE="stardust/replica/units.json"
+if [ -n "$CAPTURE_PAIR" ]; then
+  rm -f "$DIR/clip-$LBL.json" "$DIR/content-presence-$LBL.json" "$DIR/units-$LBL.json"
+fi
 # The live side (header § Origin reference, Live snapshot): the frozen reference's snapshot for every probe — checked
 # fresh before the round (or frozen with it) — else, GATE_SNAPSHOT=0 / --live-origin, a navigation each as before.
 LS=(); LIVE_SIDE=live; CP_LIVE=(--live-cache "$DIR/chrome-live.json")

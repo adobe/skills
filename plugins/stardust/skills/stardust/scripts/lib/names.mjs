@@ -66,6 +66,51 @@ export const pageWidgets = (meta) => (Array.isArray(meta && meta.widgets) ? meta
 const unescapeAmp = (s) => s.replace(/&amp;/g, '&');
 const attr = (tag, name) => (tag.match(new RegExp(`(?<![\\w-])${name}\\s*=\\s*(["'])(.*?)\\1`, 'is')) || [])[2];
 
+function loneLinks(html) {
+  const re = /<p\b[^>]*>\s*(<a\b[^>]*>)(?:(?!<a\b)[\s\S])*?<\/a>\s*<\/p>/gi;
+  return Array.from(String(html || '').matchAll(re), (m) => m[1]);
+}
+
+function mediaBlock(href, known) {
+  let link;
+  try { link = new URL(href, 'https://site.invalid'); }
+  catch { return null; } // Not a link the runtime can mount.
+  const { hostname, pathname } = link;
+  if (pathname.startsWith('/fragments/')) return 'fragment';
+  if (/[.](mp4|webm|m4v|mov)$/i.test(pathname)) return known('video') ? 'video' : 'embed';
+  if (/(^|[.])(youtube(?:-nocookie)?[.]com|youtu[.]be|vimeo[.]com)$/.test(hostname)
+      || hostname.startsWith('player.') || pathname.includes('/embed/')) {
+    return known('embed') ? 'embed' : 'video';
+  }
+  return null;
+}
+
+/** Blocks the runtime builds from links in delivered content (D1). */
+export function linkedBlocks(html, known) {
+  const blocks = new Set();
+  for (const link of loneLinks(html)) {
+    const name = mediaBlock(attr(link, 'href'), known);
+    if (name && known(name)) blocks.add(name);
+  }
+  if (known('widget') && widgetLinks(html, { mount: 'any' }).length) {
+    blocks.add('widget');
+  }
+  return [...blocks];
+}
+
+/** A failed retry keeps paths for the next check, never hashes from an older capture. */
+export function observedCss(shot) {
+  const paths = shot?.css ? Object.keys(shot.css) : shot?.cssPaths;
+  if (!Array.isArray(paths)) return [];
+  return paths.filter((path) => typeof path === 'string' && isProjectCss(path));
+}
+
+/** Only project stylesheet paths may become local file reads or CSS requests. */
+export function isProjectCss(path) {
+  return /^\/blocks\/[a-z0-9_-]+\/[a-z0-9_-]+[.]css$/i.test(path)
+    || /^\/widgets\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+[.]css$/i.test(path);
+}
+
 /**
  * Widget mounts authored or served in an HTML string → `[{ name, href, path }]` in document order. `name` is the block
  * class (the stem, or the last segment of `data-widget` when the mount has no widget href), `href` the link as authored
@@ -83,13 +128,8 @@ const attr = (tag, name) => (tag.match(new RegExp(`(?<![\\w-])${name}\\s*=\\s*([
 export function widgetLinks(html, { mount = 'lone-paragraph', base = null, dedupeBy = 'href' } = {}) {
   const out = []; const seen = new Set();
   const host = base ? new URL(base).host.toLowerCase() : null;
-  const anchors = [];
-  if (mount === 'lone-paragraph') {
-    const re = /<p\b[^>]*>\s*(<a\b[^>]*>)(?:(?!<a\b)[\s\S])*?<\/a>\s*<\/p>/gi;
-    let m; while ((m = re.exec(html || '')) !== null) anchors.push(m[1]);
-  } else {
-    for (const m of String(html || '').matchAll(/<a\b[^>]*>/gi)) anchors.push(m[0]);
-  }
+  const anchors = mount === 'lone-paragraph' ? loneLinks(html)
+    : Array.from(String(html || '').matchAll(/<a\b[^>]*>/gi), (m) => m[0]);
   for (const a of anchors) {
     const dataWidget = attr(a, 'data-widget');
     if (mount === 'data-widget' && dataWidget === undefined) continue;

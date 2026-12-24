@@ -197,6 +197,36 @@ test('a host that keeps answering 429 changes no page: the status stays, the run
   assert.match(r.stdout, /the live host answered 429: wait 10 minutes, then run verify again \(never republish for it\)/);
 });
 
+test('a stale page stays open when a different page is rate-limited', async () => {
+  const stale = row('old');
+  stale.delivery.gate = { pass: null, staleEds: { 360: 1 }, error: 'STALE EDS: cards' };
+  const result = await verify(() => [429], [stale, row('busy')]);
+  assert.equal(result.code, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /1 open/);
+  assert.match(result.stdout, /1 rate-limited/);
+  assert.match(result.stdout, /old .*STALE EDS/);
+  assert.deepEqual(result.after.map((p) => p.delivery.status), ['deployed', 'deployed']);
+});
+
+test('verify --all preserves delivery status while the gate is stale', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'verify-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const dir = join(cwd, 'stardust/rollout/coverage');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'pages.json');
+  const pages = ['pending', 'failed', 'deployed'].map((status) => ({
+    slug: status, path: '/' + status,
+    delivery: { status, gate: { pass: null, staleEds: { 360: 1 }, error: 'STALE EDS: cards' } },
+  }));
+  writeFileSync(file, JSON.stringify({ pages }));
+  const args = [SCRIPT, '--all', '--root', cwd];
+  const r = spawnSync(process.execPath, args, { cwd, encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stdout, /3 open/);
+  const current = JSON.parse(readFileSync(file, 'utf8')).pages;
+  assert.deepEqual(current.map((p) => p.delivery.status), ['pending', 'failed', 'deployed']);
+});
+
 test('one page the host keeps refusing is rate-limited; the pages after it are still checked (#1055 item 1)', async () => {
   const r = await verify((url) => (url === '/b' ? [429] : [200, '<main><h1>ok</h1></main>']), [row('a'), row('b'), row('c'), row('d')]);
   assert.deepEqual(r.after.map((p) => p.delivery.status), ['verified', 'deployed', 'verified', 'verified'], r.stdout);

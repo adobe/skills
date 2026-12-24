@@ -19,23 +19,24 @@
  *
  * Usage: node skills/rollout/scripts/verify.mjs [--base <url> | --root <dir>] [--slug <s>] [--all] [--out <rolloutDir>]
  *   --out defaults to stardust/rollout
+ *   A stale EDS gate keeps a page open until a fresh capture.
  *
  * Over HTTP the pages are fetched through the paced delivery-host fetch (skills/stardust/scripts/lib/eds-fetch.mjs,
  * STARDUST_EDS_RPS). A page the host keeps answering 429 is neither verified nor failed: its status stays as it was,
  * the summary counts it as rate-limited, and the run exits 3 (wait 10 minutes and run again; never republish for it).
  * ROLLOUT_EDS_BACKOFF_MS (a test hook) sets each of the four waits after a 429.
  *
- * Exit: 0 every checked page verified; 1 a page failed; 2 usage; 3 none failed, but the host rate-limited a page.
+ * Exit: 0 all verified. 1 failed or open. 2 usage error. 3 rate limit only.
  *
  * Writes (under <out>/): coverage/pages.json (each checked page flipped to verified | failed),
  * coverage/templates.json (roll-up) and rollout.json (lastRun) when they exist. The per-page
  * result lines go to stdout.
  */
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   coveragePath, edsFetcher, loadPageHTML, publicUrl, readCoverage, readJSON, rollupConfig,
-  rollupTemplates, writeJSON,
+  rollupTemplates, writeJSON, gatePassChecker, stalePass, reconcileGates,
 } from './lib.mjs';
 
 // --help prints this file's usage header, so an agent never reads the source to learn the flags.
@@ -122,15 +123,25 @@ function renderCheck(type, body) {
   return checkLinks(body);
 }
 
+const check = gatePassChecker(pages);
 const target = pages.filter((p) => {
   if (onlySlug) return p.slug === onlySlug;
   if (ALL) return true;
-  return ['deployed', 'verified'].includes(p.delivery && p.delivery.status);
+  return ['deployed', 'verified'].includes(p.delivery?.status)
+    || (p.delivery?.status === 'failed' && p.delivery.error?.startsWith('gate: '));
 });
+await reconcileGates(target, join(dirname(OUT), 'replica', 'gates'), check);
 
 const now = new Date().toISOString();
 const results = [];
 for (const p of target) {
+  const gate = p.delivery?.gate;
+  const mismatch = await stalePass(p, check);
+  if (gate?.staleEds || mismatch) {
+    results.push({ slug: p.slug, type: artifactType(p), status: 'open',
+      reason: mismatch || gate.error || 'STALE EDS: use --recapture-eds' });
+    continue;
+  }
   const r = await loadPageHTML(p, { root: ROOT, base: BASE, request });
   const type = artifactType(p);
   if (r.rateLimited) { results.push({ slug: p.slug, type, status: 'rate-limited', reason: 'HTTP 429' }); continue; } // the host, not the page
@@ -160,8 +171,14 @@ const limited = results.filter((r) => r.status === 'rate-limited');
 const byType = results.reduce((a, r) => { a[r.type] = (a[r.type] || 0) + 1; return a; }, {});
 console.log(`rollout verify (${ROOT ? `root:${ROOT}` : BASE})`);
 console.log('='.repeat(60));
-console.log(`Checked ${results.length} · ${ok} verified · ${bad.length} failed${limited.length ? ` · ${limited.length} rate-limited` : ''} · types: ${Object.entries(byType).map(([k, v]) => `${k}:${v}`).join(' ')}`);
-for (const r of bad) console.log(`  ✗ ${r.slug} (${r.type}): ${r.reason}`);
+const open = results.filter((r) => r.status === 'open');
+const types = Object.entries(byType).map(([key, count]) => key + ':' + count).join(' ');
+console.log('Checked ' + results.length + ' · ' + ok + ' verified · ' + bad.length + ' failed'
+  + (open.length ? ' · ' + open.length + ' open' : '')
+  + (limited.length ? ' · ' + limited.length + ' rate-limited' : '') + ' · types: ' + types);
+for (const r of [...bad, ...open]) {
+  console.log('  ✗ ' + r.slug + ' (' + r.type + '): ' + r.reason);
+}
 if (limited.length) console.log(`  ${limited.length} page(s) not checked, status kept — the live host answered 429: wait 10 minutes, then run verify again (never republish for it): ${limited.slice(0, 20).map((r) => r.slug).join(', ')}${limited.length > 20 ? ', …' : ''}`);
 if (!target.length) console.log('Nothing to verify (no deployed pages). Deliver pages first, or pass --all.');
-process.exit(bad.length ? 1 : limited.length ? 3 : 0);
+process.exit(bad.length || open.length ? 1 : limited.length ? 3 : 0);

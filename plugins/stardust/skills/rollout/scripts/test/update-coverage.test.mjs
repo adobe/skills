@@ -245,7 +245,7 @@ await check('a gate uses the exact slug when old paths differ only by case', asy
   writeFileSync(join(out, 'coverage', 'pages.json'), JSON.stringify({ pages }));
   const table = join(proj, 'summary.json');
   const rows = [
-    { slug: 'page-1', path: '/news', pass: false, reasons: ['clipped'] },
+    { slug: 'page-1', path: '/news', pass: false, clipPass: false, reasons: ['clipped'] },
     { slug: 'unknown', path: '/News', pass: true },
   ];
   writeFileSync(table, JSON.stringify({ rows }));
@@ -301,6 +301,194 @@ await check('--gate writes delivery.gate from a gate-all summary; a failing veri
   assert.equal(by['page-4'].status, 'failed', 'an override gate-all did not accept (passWithOverride false) does not deliver the page'); assert.equal(by['page-4'].gate.pass, false);
   const bad = await run(['--gate', join(out, 'rollout.json')], proj);
   assert.equal(bad.code, 1, 'a file without rows[] is refused');
+});
+
+await check('only a newer check on the original target clears a pre-upgrade failure', async () => {
+  const { proj, out } = fixture();
+  const file = join(out, 'coverage/pages.json');
+  const doc = JSON.parse(readFileSync(file));
+  const live = 'https://live.example';
+  const old = { at: '2026-02-02T00:00:00Z', table: 'gates/all-360/summary.json', pass: false };
+  const missing = 'pixel error: missing capture';
+  const failures = [
+    { pct: 20, reasons: ['pixel 20%'], override: 'PASS' },
+    { pct: null, reasons: [missing, 'content MISSING 1 / HIDDEN 0'] },
+    { pct: null, reasons: [missing] },
+    { pct: null, reasons: [missing, 'clipped 3'] },
+    { pct: null, reasons: [missing, 'units off 1 hidden 0 missing 0'] },
+    { pct: 1, reasons: ['probe-error:content: timeout'] },
+    { pct: 18, reasons: ['pixel 18% > 10%', 'probe-error:clip: timeout'] },
+    { pct: null, reasons: [missing, 'font-not-loaded:Example'] },
+  ];
+  for (const [i, record] of failures.entries()) {
+    doc.pages[i].delivery = { status: 'failed', deployedUrl: live + '/page-' + i,
+      error: 'gate: ' + record.reasons.join('; '), gate: { ...old, ...record } };
+  }
+  writeFileSync(file, JSON.stringify(doc));
+  const table = join(proj, 'summary.json');
+  const ingest = async (eds, breakpoint, day) => {
+    const _provenance = { eds, breakpoint, writtenAt: new Date(Date.UTC(2026, 1, day)) };
+    const rows = failures.map((_, i) => ({ slug: 'page-' + i, pass: true, pct: 1 }));
+    writeFileSync(table, JSON.stringify({ _provenance, rows }));
+    const result = await run(['--gate', table], proj);
+    assert.equal(result.code, 0, result.err);
+    return readPages(out).slice(0, failures.length).map((p) => p.delivery.gate.pass);
+  };
+  const retry = ['page-5', '--status', 'verified'];
+  assert.equal((await run(retry, proj)).code, 1);
+  assert.equal(readPages(out)[5].delivery.gate.pass, null, 'an old probe error is not a failure');
+  assert.equal(readPages(out)[5].delivery.status, 'deployed');
+  const held = [false, false, true, false, false, null, false, false];
+  assert.deepEqual(await ingest('https://preview.example', 360, 3), held);
+  assert.equal(readPages(out)[5].delivery.status, 'deployed', 'a timeout alone is no failure');
+  assert.deepEqual(await ingest(live, 1440, 4), held);
+  assert.deepEqual(await ingest(live, 360, 1), held);
+  assert.deepEqual(await ingest(live, 360, 5), Array(failures.length).fill(true));
+});
+
+await check('coverage keeps a clip failure without pixels across widths and hosts', async () => {
+  const { proj, out } = fixture();
+  const live = 'https://live.example';
+  const file = join(proj, 'summary.json');
+  const slug = 'page-0';
+  await run([slug, '--status', 'deployed'], proj);
+  const ingest = async (edsOrigin, breakpoint, row) => {
+    const table = { _provenance: { breakpoint }, rows: [{ slug, edsOrigin, ...row }] };
+    writeFileSync(file, JSON.stringify(table));
+    const result = await run(['--gate', file], proj);
+    assert.equal(result.code, 0, result.err);
+    return readPages(out)[0].delivery;
+  };
+  const pass = { pass: true, pct: 1 };
+  const fail = { pass: false, pct: null, clipPass: false, reasons: ['clipped 3'] };
+  assert.equal((await ingest(live, 360, fail)).status, 'failed');
+  assert.equal((await ingest(live, 1440, pass)).gate.pass, false);
+  assert.equal((await ingest('https://preview.example', 360, pass)).gate.pass, false);
+  assert.equal((await ingest(live, 360, { pct: null, error: 'no image' })).gate.pass, false);
+  assert.equal((await ingest(live, 360, pass)).status, 'deployed');
+});
+
+await check('the first pin needs pixels and completed probes in either order', async () => {
+  const { proj, out } = fixture();
+  const slug = 'page-0';
+  const table = join(proj, 'summary.json');
+  const pin = async (breakpoint, row) => {
+    const _provenance = { breakpoint, eds: 'https://host.example' };
+    writeFileSync(table, JSON.stringify({ _provenance, rows: [{ slug, ...row }] }));
+    const result = await run(['--gate', table, '--pin'], proj);
+    assert.equal(result.code, 0, result.err);
+    return result.out;
+  };
+  const pass = { pass: true, pct: 2 };
+  assert.match(await pin(360, { pct: null, passWithOverride: true }), /pinned 0:/);
+  assert.match(await pin(1440, pass), /pinned 0:/);
+  assert.match(await pin(360, { ...pass, probeErrors: ['clip'] }), /pinned 0:/);
+  const pending = readPages(out)[0].delivery;
+  assert.equal(pending.pinned, undefined);
+  assert.equal(pending.gate.pass, null);
+  assert.match(await pin(360, pass), /pinned 1:/);
+  assert.equal(readPages(out)[0].delivery.status, 'deployed');
+});
+
+await check('only a later measurement on the same host clears stale coverage', async () => {
+  const { proj, out } = fixture();
+  const live = 'https://live.example';
+  const file = join(proj, 'summary.json');
+  const ingest = async (edsOrigin, day, row) => {
+    const _provenance = { breakpoint: 360, writtenAt: '2026-02-0' + day + 'T12:00:00Z' };
+    const entry = { slug: 'page-0', edsOrigin, ...row };
+    writeFileSync(file, JSON.stringify({ _provenance, rows: [entry] }));
+    assert.equal((await run(['--gate', file], proj)).code, 0);
+    return readPages(out)[0].delivery.gate.pass;
+  };
+  const pass = { pass: true, pct: 1 };
+  assert.equal(await ingest(live, 2, { pass: false, staleEds: true, pct: null }), null);
+  assert.equal(await ingest(live, 1, pass), null, 'an old summary cannot clear a hold');
+  assert.equal(await ingest('https://preview.example', 3, pass), null);
+  assert.equal(await ingest(live, 4, pass), true);
+});
+
+await check('only the same target can clear a failed measurement, even with multiple holds',
+  async () => {
+    const { proj, out } = fixture();
+    const slug = 'page-0';
+    const live = 'https://live.example';
+    const preview = 'https://preview.example';
+    const update = (...args) => run([slug, '--status', ...args], proj);
+    assert.equal((await update('verified')).code, 0);
+    const file = join(proj, 'summary.json');
+    const ingest = async (edsOrigin, breakpoint, day, row) => {
+      const writtenAt = new Date(Date.UTC(2026, 1, day));
+      const _provenance = { breakpoint, writtenAt };
+      const rows = [{ slug, edsOrigin, ...row }];
+      writeFileSync(file, JSON.stringify({ _provenance, rows }));
+      const result = await run(['--gate', file], proj);
+      assert.equal(result.code, 0, result.err);
+      return readPages(out)[0].delivery;
+    };
+    const fail = { pass: false, pct: 14, reasons: ['pixel 14%'] };
+    const pass = { pass: true, pct: 2 };
+    await ingest(live, 360, 1, { staleEds: true, pct: null });
+    await ingest(live, 360, 3, fail);
+    const other = await ingest(preview, 360, 4, pass);
+    assert.equal(other.status, 'failed');
+    assert.deepEqual([other.gate.pass, other.gate.pct], [false, 14]);
+    assert.equal((await update('verified')).code, 1);
+    assert.equal((await ingest(live, 360, 2, pass)).gate.pass, false, 'older live pass');
+    await ingest(preview, 360, 5, { ...fail, pct: 16, reasons: ['preview'] });
+    await ingest(live, 1440, 5, { ...fail, pct: 20, reasons: ['desktop'] });
+    assert.equal((await ingest(live, 1440, 6, pass)).status, 'failed');
+    const after = await ingest(preview, 360, 7, pass);
+    assert.deepEqual([after.status, after.gate.pct, after.error],
+      ['failed', 14, 'gate: pixel 14%']);
+    const stale = await ingest(live, 360, 8, { staleEds: true, pct: null });
+    assert.deepEqual([stale.gate.pass, stale.gate.pct], [false, 14]);
+    assert.match(stale.gate.error, /STALE EDS/);
+    const missing = { pct: null, error: 'missing capture', passWithOverride: true };
+    assert.equal((await ingest(live, 360, 8, missing)).status, 'failed');
+    const override = { ...fail, passWithOverride: true, override: { waives: ['pixel'] } };
+    assert.equal((await ingest(live, 360, 9, override)).status, 'failed', 'no measurement proof');
+    assert.equal((await ingest(live, 360, 10, pass)).status, 'deployed');
+    assert.equal((await ingest(live, 360, 3, fail)).gate.pass, true, 'ignore obsolete runs');
+  });
+
+await check('stale EDS reopens a pass until the affected width gets a fresh verdict', async () => {
+  const { proj, out } = fixture();
+  const path = join(out, 'coverage/pages.json');
+  const slug = 'page-0';
+  const doc = JSON.parse(readFileSync(path, 'utf8'));
+  doc.pages[0].path = '/page-0';
+  doc.pages[0].delivery = { status: 'verified', gate: { pass: true, pct: 1 } };
+  writeFileSync(path, JSON.stringify(doc));
+  writeFileSync(join(proj, slug + '.html'), '<main><h1>Current page</h1></main>');
+  const get = () => readPages(out)[0].delivery;
+  const table = join(proj, 'summary.json');
+  const ingest = async (width, row) => {
+    const summary = { _provenance: { breakpoint: width }, rows: [{ slug, ...row }] };
+    writeFileSync(table, JSON.stringify(summary));
+    const r = await run(['--gate', table], proj);
+    assert.equal(r.code, 0, r.err);
+  };
+  const verify = () => runScript(join(HERE, '..', 'verify.mjs'), ['--root', proj], proj);
+  const stale = { error: 'STALE EDS: cards.css', pct: null, staleEds: true, pass: false };
+  await ingest(1440, { ...stale, clipPass: false });
+  assert.deepEqual([get().status, get().gate.pass], ['deployed', null]);
+  await ingest(360, { pass: true, pct: 1.2 });
+  assert.equal((await verify()).code, 1);
+  assert.deepEqual([get().status, get().gate.pass], ['deployed', null]);
+  assert.equal((await run([slug, '--status', 'verified'], proj)).code, 1);
+  await ingest(1440, { error: 'missing capture', pass: false, pct: null });
+  assert.equal((await verify()).code, 1);
+  await ingest(1440, { pass: true, pct: 1.4 });
+  assert.equal((await verify()).code, 0);
+  assert.deepEqual([get().status, get().gate.pass], ['verified', true]);
+  await ingest(1440, { pass: false, pct: 20, reasons: ['failed pixel gate'] });
+  await ingest(360, stale);
+  assert.equal(get().gate.pass, false, 'a stale width cannot erase a failed measurement');
+  await ingest(360, { pass: true, pct: 2 });
+  assert.equal(get().status, 'failed', 'a fresh 360 does not fix a failed 1440');
+  await ingest(1440, { pass: true, pct: 1 });
+  assert.equal(get().status, 'deployed');
 });
 
 await check('--gate: a row whose pixel step errored (error, no percentage) is no verdict — pass null, the error kept, no status flip; a failure only capture errors recorded goes back to deployed, a measured one stays', async () => {
@@ -378,7 +566,8 @@ await check('--gate --pin (first page first): a passing row matched by PATH (the
   doc.pages[3].path = '/news/story';
   writeFileSync(pj, JSON.stringify(doc));
   const table = join(proj, 'summary.json');
-  writeFileSync(table, JSON.stringify({ _provenance: { eds: 'https://main--site--org.aem.live' }, rows: [
+  const eds = 'https://delivery.example';
+  writeFileSync(table, JSON.stringify({ _provenance: { eds }, rows: [
     { slug: 'index', path: '/', pct: 2.1, heightDelta: 4, clipped: 0, pass: true, reasons: [] },
     { slug: 'about-us', path: '/About', pct: 22, heightDelta: 0, clipped: 0,
       pass: false, reasons: ['pixel 22% > 10%'] },
@@ -390,8 +579,12 @@ await check('--gate --pin (first page first): a passing row matched by PATH (the
   assert.match(r.out, /4 of 4 rows matched, 2 status flip\(s\), pinned 3:/);
   const by = () => Object.fromEntries(JSON.parse(readFileSync(pj, 'utf8')).pages.map((p) => [p.slug, p.delivery]));
   const d = by();
-  assert.equal(d['page-0'].status, 'deployed'); assert.equal(d['page-0'].deployedUrl, 'https://main--site--org.aem.live/'); assert.equal(d['page-0'].pinned.by, 'first-page'); assert.equal(d['page-0'].gate.pass, true);
-  assert.equal(d['page-3'].deployedUrl, 'https://main--site--org.aem.live/news/story');
+  assert.ok(!d['page-0'].deployedAt, 'pinning an existing delivery is not a PUT');
+  assert.equal(d['page-0'].status, 'deployed');
+  assert.equal(d['page-0'].deployedUrl, eds + '/');
+  assert.equal(d['page-0'].pinned.by, 'first-page');
+  assert.equal(d['page-0'].gate.pass, true);
+  assert.equal(d['page-3'].deployedUrl, eds + '/news/story');
   assert.equal(d['page-1'].status, 'pending', 'a failing row is neither pinned nor moved'); assert.equal(d['page-1'].pinned, undefined);
   assert.equal(d['page-2'].status, 'verified', 'a verified row stays verified'); assert.ok(d['page-2'].pinned);
   const u = await run(['page-2', '--status', 'stale'], proj); assert.equal(u.code, 0, u.err);

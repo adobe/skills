@@ -191,6 +191,7 @@ if (!BROWSER) {
   process.exit(1);
 }
 const liveSession = await import(BROWSER.href);
+const edge = await import('./edge-freshness.mjs');
 const { isLiveHttpUrl, openBrowser, newLiveContext, gotoLive, dismissOverlays, pageSizeInPage, layoutOverflow, isSourceChange, sourceChangedLine, SOURCE_CHANGED_EXIT } = liveSession;
 
 const HELP = `stitch-shot — scroll-and-stitch full-page screenshot (symmetric capture instrument)
@@ -215,6 +216,8 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     record's finalUrl when <url> is a recorded redirect source (gate.sh and gate-all do)
   --build           <url> is the build, not the source: no landing compared, an HTTP error is exit 1 (gate.sh and gate-all
                     pass it on the build capture)
+  --expect-css <json>  With --build, verify the block CSS responses against edge-freshness hashes.
+                    Exit 9 on stale or missing CSS. The capture record keeps the PNG hash.
   --hold-timers     hold autoplay-class timers from document start, in every document (a reload included); default OFF.
                     A setInterval of --hold-min ms or more never ticks. A setTimeout of that length fires once; the next
                     link of a chain (armed inside such a callback, or the same callback code and delay as one that fired) is held —
@@ -278,6 +281,16 @@ export { HELP };
 if (process.argv.includes('--help') || process.argv.includes('-h')) { console.log(HELP); process.exit(0); }
 export class UsageError extends Error { constructor(msg) { super(msg); this.name = 'UsageError'; } }
 
+function parseExpectedCss(value) {
+  let map;
+  try { map = JSON.parse(value); }
+  catch (error) { throw new UsageError('--expect-css needs JSON: ' + error.message); }
+  if (!edge.validCss(map)) {
+    throw new UsageError('--expect-css needs a map of block CSS paths to SHA-256 hashes');
+  }
+  return map;
+}
+
 export function parseArgs(argv) {
   const rest = argv.slice(2);
   const pos = [];
@@ -298,6 +311,7 @@ export function parseArgs(argv) {
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
     else if (a === '--expect-url') { opts.expectUrl = rest[i += 1]; if (!opts.expectUrl) throw new UsageError('--expect-url needs a URL'); }
     else if (a === '--build') { opts.build = true; }
+    else if (a === '--expect-css') { opts.expectCss = parseExpectedCss(rest[i += 1]); }
     else if (a === '--hold-timers') { opts.holdTimers = opts.holdTimers ?? HOLD_MIN_DEFAULT; }
     else if (a === '--hold-min') { opts.holdTimers = holdMinOf(rest[i += 1]); }
     else if (a === '--freeze-baseline') { opts.freezeBaseline = true; }
@@ -312,6 +326,7 @@ export function parseArgs(argv) {
   if (!url || !out) { throw new UsageError('need <url> and <out.png>'); }
   if (opts.wait == null) opts.wait = opts.settle ? 3000 : 1200;
   if (opts.build && opts.expectUrl) throw new UsageError('--build compares no landing: drop --expect-url');
+  if (opts.expectCss && !opts.build) throw new UsageError('--expect-css needs --build');
   return { url, out, opts };
 }
 
@@ -813,6 +828,34 @@ async function takeSnapshot(page, url, opts, { html, status, tier }) {
   return snap;
 }
 
+async function loadedStyles(page, checks, timeout) {
+  const styles = await checks.ready();
+  const paths = Object.keys(styles).filter((path) => styles[path] !== null);
+  if (paths.length) {
+    // The response body can finish before Chrome attaches the sheet to the document.
+    await page.waitForFunction((wanted) => {
+      const missing = new Set(wanted);
+      const sheets = new Set(document.styleSheets);
+      for (const sheet of sheets) {
+        if (sheet.disabled) continue;
+        if (sheet.href) {
+          const url = new URL(sheet.href);
+          if (url.origin !== location.origin) continue;
+          missing.delete(url.pathname);
+        }
+        if (!missing.size) return true;
+        for (const rule of sheet.cssRules) {
+          if (rule.type === CSSRule.IMPORT_RULE && rule.styleSheet) sheets.add(rule.styleSheet);
+        }
+      }
+      return false;
+    }, paths, { timeout }).catch((error) => {
+      throw new Error('STALE EDS: stylesheet not ready: ' + error.message.split('\n')[0]);
+    });
+  }
+  return styles;
+}
+
 async function main() {
   // The browserless subcommands gate.sh calls (HELP § Origin baseline) — before parseArgs, which needs <url> <out.png>.
   const sub = process.argv[2];
@@ -848,6 +891,7 @@ async function main() {
     // --hold-timers: on the context, so every document of every page gets it before its own scripts (a reload too).
     if (opts.holdTimers) await ctx.addInitScript({ content: timerHoldScript(opts.holdTimers) });
     const page = await ctx.newPage();
+    const checkCss = opts.expectCss ? edge.watchCss(page, url, opts.expectCss) : null;
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
     // challenge page must never be stitched as if it were the source.
     // solveWindow only under --headed: headless clearance never lands, and
@@ -946,6 +990,12 @@ async function main() {
     });
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(800);
+    let css;
+    if (checkCss) {
+      const timeout = Math.min(opts.timeout > 0 ? opts.timeout : Infinity, edge.cssTimeout());
+      css = await liveSession.withDeadline(loadedStyles(page, checkCss, timeout), timeout,
+        'STALE EDS: browser stylesheet check');
+    }
 
     // Font-load assertion (F-B2 companion — header § FONT-LOAD, deadFontFaces): a face that failed to load
     // renders the ENTIRE capture in fallback type — wrong wraps, wrong
@@ -1047,6 +1097,7 @@ async function main() {
     const heightChange = heightChangeOf(initialH, totalH, capped);
     if (heightChange) console.error(`stitch-shot WARNING: the document's height changed during the capture (${initialH}px → ${totalH}px${capped ? `, still growing: followed up to the cap of ${heightCap(initialH, opts.vh)}px — an endless feed?` : ''}) — captured to ${capped ? 'the cap' : 'the settled height'}; the record says heightChange.`);
 
+    checkCss?.finish();
     const outPng = new PNG({ width: opts.width, height: totalH });
     outPng.data = stitchRows(chunks.map(({ y: cy, buf }) => ({ y: cy, img: PNG.sync.read(buf) })), opts.width, totalH);
     mkdirSync(dirname(out), { recursive: true });
@@ -1066,7 +1117,14 @@ async function main() {
       snapshot = { file: opts.snapshot, capturedAt: snap.capturedAt, contentHash: snap.contentHash };
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeJsonAtomic(sidecar, {
+      writtenBy: 'skills/replica/scripts/stitch-shot.mjs', url, width: opts.width, vh: opts.vh,
+      height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts,
+      ...(css ? { imageHash: edge.sha256(pngBuf), css } : {}),
+      fixedLayers: { capture: 'once', count: layers.length, late: lateLayers },
+      ...(heightChange ? { heightChange } : {}), ...(timers ? { timers } : {}),
+      ...(snapshot ? { snapshot } : {}), at: new Date().toISOString(),
+    });
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
@@ -1088,6 +1146,7 @@ function safeRealpath(p) { try { return realpathSync(p); } catch { return p; } }
 if (process.argv[1] && fileURLToPath(import.meta.url) === safeRealpath(process.argv[1])) {
   main().catch((e) => {
     if (e instanceof UsageError) { console.error(`${e.message}\n\n${HELP}`); process.exit(1); }
+    if (e.message.startsWith('STALE EDS:')) { console.error(e.message); process.exit(9); }
     console.error(`stitch-shot error: ${e.message}`);
     if (isSourceChange(e)) console.error(`stitch-shot: ${sourceChangedLine(e)}`);
     process.exit(exitCodeFor(e));

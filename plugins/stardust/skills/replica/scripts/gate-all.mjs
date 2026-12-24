@@ -37,6 +37,8 @@
  * RECORDED PASS (§ REUSE). Pages go through in batches of BATCH, a passed page's PNGs gone as soon as it passes; a page
  * captured again loses its recorded pass first, and a missing capture is written to pixel.json — a failed or
  * interrupted re-capture never leaves the old pass to be reused.
+ * On a published EDS host the block CSS must match before capture or reuse (#164).
+ * A stale edge gives no measurement. --no-preflight disables only the disk check.
  * REUSE (--skip-existing): a recorded pass is the page's WHOLE verdict — pixel.json `capturesDropped` { masks, edsUrl,
  * key, probes, at }: the probe results the verdict read, and `key` (`passKey`), one digest per thing the verdict or an
  * instrument reads that can change while the build URL stays: the build and source URLs; the page's entries in
@@ -59,7 +61,7 @@
  * is gated again, reusing only its finished captures. A page whose local inputs cannot be resolved is never reused
  * (`… cannot be resolved: …`) — there is no weaker key. The key is LOCAL: a file changed in the working tree gates
  * its pages again whether or not it was pushed; a change made on the content source or the CDN without touching a
- * local file is not seen, nor is one of the source site — gate those pages without --skip-existing.
+ * local file or a deploy record still needs --recapture-eds.
  * summary.* is written once, at the end: a killed job leaves the previous one (or none), never a partial one.
  *
  * VERDICT (all four): the PIXEL CRITERION (pixel-compare.mjs --offset-max owns the rule, `pixelVerdict`: the compare
@@ -185,9 +187,11 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { freemem } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { OFFSETS, pixelVerdict } from './pixel-compare.mjs';
+import { blockNames, capturePair, checkEdge, cssIssue, deliveredFile, probeDigest, sha256,
+  widgetStyles } from './edge-freshness.mjs';
 import { DEFAULT_PATHS as FOUNDATION_PATHS, snapshot } from './foundation-freeze.mjs';
 import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInventory } from './reference-url.mjs';
 
@@ -195,9 +199,9 @@ import { alternateFor, checkReference, pageRecord, referenceContext, sameAsInven
 const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs']
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
-const {
-  SIZING_FILE, SizingError, contentCandidates, coveragePath, findFile, readSizing, siblingPath,
-} = await import(CONTRACTS.href);
+const { SIZING_FILE, SizingError, readSizing, siblingPath, coveragePath, pathKey, gateTarget,
+  failedCriterion, gateRowVerdict, isEdge, needsGateProof, observedCss } =
+  await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
 export const BATCH = 25;
@@ -291,7 +295,7 @@ Usage: node gate-all.mjs [options]   (from the project root)
                             taken before fixed layers were captured once — is retaken, as is such a cached live.png),
                             and a passed page's recorded pass — its whole verdict: no capture, no probe, no compare —
                             while everything it was measured with is unchanged (§ Reuse below)
-  --recapture-eds           (with --skip-existing) re-shoot eds.png only
+  --recapture-eds           required after redeploy on EDS. With --skip-existing, keep the origin.
   --recapture-origin        delete the page's frozen reference and freeze it again, in the same place (the previous
                             origin.png is removed first: a failed or unstable freeze is an error row; never --force)
   --live-origin             the origin as it was before the frozen reference: a fresh stitch on every run (prototype
@@ -383,6 +387,10 @@ Sidecars in <out>/: masks.json, overrides.json, clip-allow.json, presence.json, 
   waives only what it names; no "waives" = capture, pixel, height, fonts; clip, content and units only by name.
 A page that passes keeps its records, not its PNGs (#156): --recapture-eds / --recapture-origin, or a run
 without --skip-existing, shoots it again. Pages go through in batches of ${BATCH}; a page's PNGs are deleted when it passes.
+EDS freshness: the gate checks the block CSS on the selected build host before capture or reuse.
+  GATE_EDGE_TIMEOUT bounds the wait in seconds (default and maximum 180). The build screenshot
+  must load that CSS too. STALE EDS means no verdict or counted round. Retry with --recapture-eds.
+  If the images and checks match the last verified result, unchanged keeps that verdict for free.
 Reuse (--skip-existing): a page's pass is recorded the moment its verdict is known (pixel.json capturesDropped: the
   probe results and a key), so a killed job keeps every page that finished and the re-run gates only the others —
   a page that failed, or had a capture or probe in flight, is gated again (finished captures reused). The key: build
@@ -390,14 +398,13 @@ Reuse (--skip-existing): a page's pass is recorded the moment its verdict is kno
   families; the verdict and capture options of the run; its frozen reference; its capture records; the instrument
   files; the prototype file (prototype stage); and the page's LOCAL build inputs, by content: "page content" (its
   file under --content-dir and its migrated HTML; a prototype and the local files it links), "block <name>" (every
-  file of each block it uses: the ledger row's blocks and the block classes of its content file) and "shared code"
+  file of each block in the delivered content, else the coverage plan) and "shared code"
   (styles/ fonts/ blocks/header/ blocks/footer/ head.html scripts/, nav.html and footer.html of the content dir).
   Anything else: "<slug> → recorded pass not reused (<what> changed) — gated again"; so is a record from an older
   version or from --compare-only, and a page whose local inputs cannot be resolved ("page content cannot be
   resolved: …" — no content file and no migrated HTML, no blocks/ directory, none of the shared paths): never a
-  weaker key. The key is local: a file changed in the working tree gates its pages again, pushed or not; a change
-  made directly on the content source or the CDN, with no local file touched, is NOT seen — gate those pages
-  without --skip-existing, or with --recapture-eds (reuses no pass).
+  weaker key. A new delivery or changed local input on EDS requires --recapture-eds, not
+  --compare-only. Use it too after a remote deploy that left no local record.
   summary.* is written at the end only: a killed job leaves the previous one, never a partial one.
 Deadline hint (--deadline-hint): the larger of ${HINT.floor} and ${HINT.fixed} + B × pages ÷ c seconds, at most ${HINT.ceiling} (4 h).
   pages = the pages this run selects (state + ledger, after --only and --sample); B = ${HINT.perPage.published} s a page at the published stage
@@ -449,7 +456,11 @@ export function parseArgs(argv) {
     else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
     else if (a === '--no-clip') o.clip = false; else if (a === '--no-content') o.content = false; else if (a === '--no-probes') { o.clip = false; o.content = false; }
     else if (a === '--units') o.units = v(); else if (a === '--compare-only') o.compareOnly = true; else if (a === '--warmup') o.warmup = v(); else if (a === '--vh') o.vh = Number(v());
-    else if (a === '--coverage') o.coverage = need(a, v()); else if (a === '--content-dir') o.contentDir = need(a, v());
+    else if (a === '--coverage') o.coverage = need(a, v());
+    else if (a === '--content-dir') {
+      const dir = relative('.', need(a, v())) || '.';
+      o.contentDir = dir.split(sep).join('/');
+    }
     else if (a === '--max-browsers') maxFlag = need(a, v());
     else if (a === '--offset-max') { o.offsetMax = Number(need(a, v())); if (!(Number.isFinite(o.offsetMax) && o.offsetMax >= 0)) { console.error(`--offset-max needs a number of px\n\n${HELP}`); process.exit(1); } }
     else if (a === '--deadline-hint') o.deadlineHint = true;
@@ -464,6 +475,10 @@ export function parseArgs(argv) {
   if (holdOff && (holdOn || holdMin != null)) { console.error('gate-all: --no-hold-timers contradicts --hold-timers / --hold-min — drop one (see --help)'); process.exit(1); }
   if (holdOff || holdOn || holdMin != null) { o.holdTimers = holdOff ? null : holdMin ?? o.holdTimers ?? HOLD_DEFAULT; o.holdGiven = true; }
   if (o.holdTimers != null && !(Number.isFinite(o.holdTimers) && o.holdTimers >= 2000)) { console.error(`--hold-min / GATE_HOLD_TIMERS needs a number of ms, at least 2000\n\n${HELP}`); process.exit(1); }
+  if (o.compareOnly && o.recaptureEds) {
+    console.error('gate-all: --compare-only cannot take a new shot. Drop it for --recapture-eds');
+    process.exit(1);
+  }
   const mb = maxBrowsersOf(maxFlag);
   if (mb.error) { console.error(`gate-all: ${mb.error}\n\n${HELP}`); process.exit(1); }
   o.maxBrowsers = mb.max; o.maxBrowsersFrom = mb.from;
@@ -607,9 +622,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     else if (!liveUrl) skipped.push({ slug: r.slug, why: 'delivered in the rollout ledger, but no build URL (no delivery.deployedUrl, and no --eds-host or sibling deployed origin to join its path to)' });
     else fromCoverage.push({ ...st, slug: r.slug, url, liveUrl, deployedPath: st.deployedPath || path || undefined, template: st.template ?? r.templateId });
   }
-  // A page named with --only and given a build host is gated although no ledger calls it delivered yet: the
-  // delivery unit gates its page BEFORE update-coverage writes the row (recorded: every unit's first call
-  // selected nothing). Path = the ledger row's (any status), else the migrated file's.
+  // --only with a host also works outside rollout. Use the ledger path or the migrated file.
   const fromNamed = [];
   if (only && edsHost) {
     const allCov = new Map((Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug).map((r) => [r.slug, r]));
@@ -801,7 +814,8 @@ export function verdict({ pixel = {}, clip = null, content = null, units = null,
 export const UNSTABLE = /^reference-unstable: /;
 // The source changed (stitch-shot / reference.mjs exit 8, header § ORIGIN): the instrument's line, the same way.
 export const SOURCE_CHANGED = /^SOURCE CHANGED: /;
-const asStated = (error) => UNSTABLE.test(error) || SOURCE_CHANGED.test(error);
+const asStated = (error) => UNSTABLE.test(error) || SOURCE_CHANGED.test(error)
+  || error.startsWith('STALE EDS:');
 /** The last `SOURCE CHANGED: <url> now …` line of an instrument's output, or null. */
 export const sourceChangedIn = (text) => (String(text || '').match(/SOURCE CHANGED: .*/g) || []).pop() || null;
 /** stitch-shot / reference.mjs --expect-url for a page whose record followed a redirect (pages[].expectUrl), else nothing. */
@@ -859,6 +873,20 @@ const SNAPSHOT_LIB = DIFF_DIR && existsSync(join(DIFF_DIR, 'live-snapshot.mjs'))
 const SNAPSHOT_FILE = 'live-snapshot.json';
 const readJson = (p, d = null) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : d);
 const readJsonSafe = (p) => { try { return readJson(p); } catch { return null; } };
+
+/** Track A uses its own roster and HTML. Keep later deployments and holds from inventory. */
+export function gateCoverage(opts, state, read = readJson) {
+  if (opts.stage === 'prototype' || !opts.coverage) return null;
+  const coverage = read(opts.coverage);
+  const track = resolve('stardust/first-page/state.json');
+  if (!coverage || !opts.state || resolve(opts.state) !== track) return coverage;
+  const first = state?.pages?.[0];
+  if (!first?.liveUrl) return [];
+  const path = first.deployedPath || new URL(first.liveUrl).pathname;
+  const pages = Array.isArray(coverage) ? coverage : coverage.pages || [];
+  const row = pages.find((p) => p.slug === first.slug || pathKey(p.path) === pathKey(path));
+  return row ? [{ slug: first.slug, path: row.path, delivery: row.delivery }] : [];
+}
 
 // The staleness rule gate.sh applies to a cached live.png, for any stitched capture gate-all would reuse: one taken
 // before fixed / sticky layers were captured once has no fixedLayers in its capture record (<stem>.capture.json,
@@ -931,15 +959,75 @@ export function passKey({ build, source, masks = null, presence = null, clipAllo
 /** The local-build-input entries of a pass key ('page content', 'shared code', 'block <name>'), from localInputs' answer. */
 export const inputEntries = (inputs) => ({ 'page content': inputs.content, ...(inputs.shared ? { 'shared code': inputs.shared } : {}), ...Object.fromEntries(Object.entries(inputs.blocks || {}).map(([name, d]) => [`block ${name}`, d])) });
 const isInputEntry = (k) => k === 'page content' || k === 'shared code' || k.startsWith('block ');
+const landed = (status) => status >= 200 && status < 400;
+
+function completedSteps(rec) {
+  // A status-only ledger cannot separate the preview and live steps.
+  if (rec.status === 'live') return 'both';
+  if (rec.status === 'previewed') return rec.preview == null ? 'both' : 'preview';
+  if (landed(rec.live) && rec.status !== 'live-fail') return 'both';
+  return landed(rec.preview) ? 'preview' : null;
+}
+
+// A delivery check can fail or pause after the admin steps have reached the edge.
+function deploymentScope(rec) {
+  if (!rec) return null;
+  if (rec.verifyPending) return rec.verifyPending.tld === 'aem.page' ? 'preview' : 'both';
+  if (['put-fail', 'preview-fail'].includes(rec.status)) return null;
+  if (rec.sendPending) return landed(rec.preview) ? 'preview' : null;
+  return completedSteps(rec);
+}
+
+function redeployed(inputs, shot, drop) {
+  const url = URL.parse(shot?.url || drop?.edsUrl);
+  const live = url && isEdge(url) && url.hostname.endsWith('.live');
+  const at = Math.max(inputs?.deployedAt || 0, live ? 0 : inputs?.previewedAt || 0);
+  return at > (Date.parse(shot?.at || drop?.at) || 0);
+}
+
+/** Resolve delivery times once per run. A repeat PUT can serve the same local bytes. */
+function deployTimes(contentDir, root) {
+  const dir = join(root, 'stardust/deploy');
+  const ledgers = existsSync(dir) ? readdirSync(dir).filter((f) => /^ledger-.*[.]json$/.test(f))
+    : [];
+  const files = ledgers.map((name) => join(dir, name));
+  const standard = join(contentDir, '.deploy-ledger.json');
+  if (existsSync(standard)) files.push(standard);
+  const times = new Map();
+  for (const file of files) {
+    for (const [path, rec] of Object.entries(deployLedger(file))) {
+      const scope = deploymentScope(rec);
+      if (!scope) continue;
+      const key = pathKey(path);
+      const at = Date.parse(rec.ts);
+      if (!Number.isFinite(at)) throw new Error('Missing deploy time for ' + path + ' in ' + file);
+      const prior = times.get(key) || {};
+      prior[scope] = Math.max(prior[scope] || 0, at);
+      times.set(key, prior);
+    }
+  }
+  return times;
+}
+
+function deployLedger(file) {
+  let ledger;
+  try { ledger = JSON.parse(readFileSync(file, 'utf8')); }
+  catch (e) { throw new Error('Cannot read deploy ledger ' + file + ': ' + e.message); }
+  if (!ledger || typeof ledger !== 'object' || Array.isArray(ledger)) {
+    throw new Error('Invalid deploy ledger ' + file + ': expected a map of paths');
+  }
+  return ledger;
+}
+
 /**
  * THE PAGE'S LOCAL BUILD INPUTS (header § REUSE): what the page is built from in the project's working tree, by
  * content — never an mtime, never a fetch. localInputs({ root, contentDir, stage, coverage }) → inputsOf(page) →
- * { content, blocks: { <name>: digest }, shared, unresolved: [why, …] }; `unresolved` non-empty = no key.
+ * { content, blocks: { <name>: digest }, shared, unresolved, deployedAt, previewedAt, targets }.
  * Published stage — page content: the delivered content file (`<contentDir>/<path>.html`, else `<path>/index.html`,
  * the root page `index.html` — the deploy tree, as rollout's da-library and gate-evidence resolve it) and the
  * migrated HTML it is rendered from (the ledger row's source.migratedHtml, else the state row's migratedPath) — the
- * files that exist; neither = unresolved. Blocks: the ledger row's `blocks` and the first class of every
- * `<div class>` of the content file, kept when `blocks/<name>/` exists — every file under it; no `blocks/` directory
+ * files that exist. Use the block names in delivered content, or the ledger if it is absent.
+ * Include each block directory and its files. No blocks/ directory
  * = unresolved. Shared code: foundation-freeze's file set (styles/, fonts/, blocks/header/, blocks/footer/,
  * head.html, scripts/) plus the header and footer fragments (`nav.html`, `footer.html` in the content dir and one
  * level down); none of them in the project = unresolved. Prototype stage — page content: the prototype file and
@@ -952,6 +1040,7 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
   const stats = { shared: 0, blocks: 0, content: 0 };
   const rows = new Map((Array.isArray(coverage) ? coverage : (coverage && Array.isArray(coverage.pages) ? coverage.pages : [])).filter((r) => r && r.slug).map((r) => [r.slug, r]));
   const at = (f) => (isAbsolute(f) ? f : join(root, f));
+  const deliveries = stage === 'published' ? deployTimes(at(contentDir), root) : null;
   const isFile = (f) => { try { return statSync(at(f)).isFile(); } catch { return false; } };
   const isDir = (f) => { try { return statSync(at(f)).isDirectory(); } catch { return false; } };
   const of = (paths) => { const files = snap(root, paths); return Object.keys(files).length ? digest(files) : null; };
@@ -980,27 +1069,40 @@ export function localInputs({ root = '.', contentDir = 'content', stage = 'publi
       return { content: digest([proto, ...linked].map((f) => [f, fileDigest(at(f))])), blocks: {}, shared: null, unresolved };
     }
     const row = rows.get(p.slug) || {};
+    const targets = row.delivery?.gate?.targets;
     let path;
     try { path = p.deployedPath || row.path || new URL(p.liveUrl).pathname; }
     catch { path = null; }
+    const { preview: previewedAt, both } = deliveries.get(pathKey(path)) || {};
+    const deployedAt = Math.max(both || 0,
+      Date.parse(row.delivery?.deployedAt) || 0, Date.parse(p.deployedAt) || 0);
     const sources = [row.source?.migratedHtml, p.migratedPath]
       .filter((f) => typeof f === 'string' && /[/\\]/.test(f));
     const migrated = sources.find(isFile);
-    const key = path?.replace(/\/$/, '').replace(/\.html$/, '');
-    const source = migrated || sources[0] || `${key}.html`;
-    const found = key == null ? null
-      : findFile(at(contentDir), contentCandidates(coveragePath(key), source));
+    const found = path == null ? null : deliveredFile(path, at(contentDir), migrated || sources[0]);
     const delivered = found && join(contentDir, found);
     const files = [delivered, migrated].filter(Boolean);
     if (!files.length) unresolved.push(`page content cannot be resolved: no content file for ${path || p.slug} under ${contentDir}/ and no migrated HTML`);
     if (!isDir('blocks')) unresolved.push('blocks cannot be resolved: no blocks/ directory in the project');
     const sharedD = sharedDigest();
     if (!sharedD) unresolved.push(`shared code cannot be resolved: none of ${FOUNDATION_PATHS.join(' ')} in the project`);
-    if (unresolved.length) return { content: null, blocks: {}, shared: null, unresolved };
-    const named = [...(Array.isArray(row.blocks) ? row.blocks : []), ...(delivered ? [...readFileSync(at(delivered), 'utf8').matchAll(/<div[^>]*\bclass\s*=\s*["']\s*([A-Za-z0-9_-]+)/g)].map((m) => m[1]) : [])];
+    if (unresolved.length) {
+      return { content: null, blocks: {}, shared: null, unresolved,
+        deployedAt, previewedAt, targets };
+    }
+    const html = delivered ? readFileSync(at(delivered), 'utf8') : '';
+    const named = delivered ? blockNames(html, root) : row.blocks;
+    for (const sheet of widgetStyles(html)) files.push(sheet.slice(1));
     const blocks = {};
-    for (const name of [...new Set(named.filter((n) => typeof n === 'string' && /^[A-Za-z0-9_-]+$/.test(n)))].sort()) { if (name !== 'header' && name !== 'footer' && isDir(`blocks/${name}`)) { const d = blockDigest(name); if (d) blocks[name] = d; } }
-    return { content: digest(files.map((f) => [f, fileDigest(at(f))])), blocks, shared: sharedD, unresolved };
+    const names = Array.isArray(named) ? named : [];
+    for (const name of [...new Set(names)].sort()) {
+      if (typeof name !== 'string' || !/^[A-Za-z0-9_-]+$/.test(name)) continue;
+      if (name === 'header' || name === 'footer' || !isDir('blocks/' + name)) continue;
+      const d = blockDigest(name);
+      if (d) blocks[name] = d;
+    }
+    const content = digest(files.map((f) => [f, fileDigest(at(f))]));
+    return { content, blocks, shared: sharedD, unresolved, deployedAt, previewedAt, targets };
   }, { stats });
 }
 /**
@@ -1022,32 +1124,125 @@ export function recordedPass(d, key) {
   if (!origin || !eds || origin.error || eds.error) return { miss: ['a capture record is gone or holds an error'] };
   return { origin, eds, pixel, probes: drop.probes };
 }
-/**
- * passInputs(d, inputs) → { at, changed: [why, …] } | { miss: why }: whether the recorded pass in the page dir `d`
- * still describes the page's local build: its key's local-input entries (inputEntries) against `inputs`, localInputs'
- * answer now. changed [] = unchanged; the unresolved reasons when `inputs` has any. `miss`: the dir holds no pass, or
- * one without a key of this format (an older version's, a --compare-only pass), unless the page's inputs cannot be
- * resolved at all: gate-all records such a page's passes without a key, so `unkeyed` (the reasons), changed [].
- * The unit check's half of § REUSE (gate-evidence.mjs --unit): options, sidecars and instruments stay the gate run's
- * to judge. No browser.
- */
-export function passInputs(d, inputs) {
-  const drop = (readJsonSafe(join(d, 'pixel.json')) || {}).capturesDropped;
-  if (!drop) return { miss: `no recorded pass in ${d} (captured again since, or never recorded)` };
-  if (!drop.key || typeof drop.key !== 'object' || drop.key.v !== PASS_FORMAT) {
-    // a page gate-all cannot key (§ Reuse: its inputs unresolvable) records its passes without one: nothing to check
-    if (inputs && (inputs.unresolved || []).length) return { at: drop.at || null, changed: [], unkeyed: inputs.unresolved };
-    return { miss: `the recorded pass in ${d} has no key of this version (an older version's, or a --compare-only pass)` };
+const buildDigest = (inputs) => inputs.unresolved.length ? null : digest(inputEntries(inputs));
+
+// Unlike repeat accounting, this proof must change even when a new shot looks identical.
+function measurementId(dir, pixel) {
+  const origin = fileDigest(join(dir, 'origin.json'));
+  const eds = fileDigest(join(dir, 'eds.json'));
+  if (!origin || !eds || pixel?.pct == null) return null;
+  const result = { ...pixel };
+  delete result.measurementId;
+  delete result.capturesPruned;
+  delete result.capturesDropped;
+  return sha256(JSON.stringify([origin, eds, fileDigest(join(dir, 'probes.json')), result]));
+}
+
+/** Return the measurement ID only while both captures, probes and pixel result match. */
+function recordedMeasurementId(dir, pixel) {
+  if (!pixel?.measurementId) return null;
+  return pixel.measurementId === measurementId(dir, pixel) ? pixel.measurementId : null;
+}
+
+// Keep only the proof when another host takes over this width's working files.
+function otherHost(dir, origin) {
+  return readJsonSafe(join(dir, 'other-hosts.json'))?.[origin];
+}
+
+function switchHost(dir, url) {
+  const shot = readJsonSafe(join(dir, 'eds.json'));
+  const before = originOf(shot?.url);
+  const after = originOf(url);
+  if (before === after) return;
+  const file = join(dir, 'other-hosts.json');
+  const hosts = readJson(file, {});
+  if (before && isEdge(before)) {
+    const pixel = readJsonSafe(join(dir, 'pixel.json'));
+    const measurementId = recordedMeasurementId(dir, pixel);
+    const { at, width, build, css, cssPaths, imageHash, error } = shot;
+    const prior = pixel?.capturesDropped;
+    const drop = prior && { at: prior.at, edsUrl: prior.edsUrl, key: prior.key };
+    hosts[before] = { at, url: shot.url, width, build, css, cssPaths, imageHash, error,
+      measurementId, drop };
+  } else if (!hosts[after]) return;
+  delete hosts[after];
+  const temp = file + '.' + process.pid + '.tmp';
+  writeFileSync(temp, JSON.stringify(hosts, null, 2));
+  renameSync(temp, file);
+}
+
+function passEvidence(dir, origin) {
+  const shot = readJsonSafe(join(dir, 'eds.json'));
+  if (origin && isEdge(origin) && originOf(shot?.url) !== origin) {
+    const saved = otherHost(dir, origin);
+    return { shot: saved, drop: saved?.drop, id: saved?.measurementId };
   }
-  if (!inputs || (inputs.unresolved || []).length) return { at: drop.at || null, changed: inputs ? inputs.unresolved : ['the local build inputs cannot be resolved'] };
+  const pixel = readJsonSafe(join(dir, 'pixel.json'));
+  return { shot, drop: pixel?.capturesDropped, id: recordedMeasurementId(dir, pixel) };
+}
+
+function heldMeasurement(inputs, origin, width, proof) {
+  const hold = inputs?.targets?.[gateTarget(width, origin)]?.stale;
+  return proof && hold?.row.measurementId === proof;
+}
+
+function captureIssue(shot, inputs, origin, width, drop) {
+  if (shot?.error) return shot.error;
+  if (redeployed(inputs, shot, drop)) {
+    return 'page redeployed after capture. Run with --recapture-eds';
+  }
+  if (!origin) return null;
+  if (shot?.width !== Number(width) || originOf(shot.url) !== origin
+      || (drop && shot.url !== drop.edsUrl) || (isEdge(origin) && !shot.imageHash)) {
+    return 'no checked capture for this host and width. Run with --recapture-eds';
+  }
+  return isEdge(origin) ? cssIssue(shot.css) : null;
+}
+
+/**
+ * Check a published pass against the current inputs without a browser.
+ * An override accepts a measured failure, not a change of build.
+ *
+ * Returns:
+ *   The capture time and changed inputs, or a reason the record is unusable.
+ */
+export function passInputs(d, inputs, { origin, width, override, proof } = {}) {
+  if (!proof && (override || (origin && isEdge(origin)))) {
+    return { miss: 'missing measurement proof. Run with --recapture-eds' };
+  }
+  if (heldMeasurement(inputs, origin, width, proof)) return { miss: 'stale measurement' };
+  const { shot, drop, id } = passEvidence(d, origin);
+  const miss = captureIssue(shot, inputs, origin, width, drop);
+  if (miss) return { miss };
+  if (proof && proof !== id) {
+    return { miss: 'verdict does not match the measured capture. Run with --recapture-eds' };
+  }
+  if (override) {
+    if (!shot?.build || shot.build !== buildDigest(inputs)) return { miss: 'build changed' };
+    return { at: shot.at, changed: [] };
+  }
+  if (!drop) {
+    return { miss: 'no recorded pass in ' + d + ' (captured again since, or never recorded)' };
+  }
+  const at = drop.at || null;
+  const unresolved = inputs?.unresolved || [];
+  if (drop.key?.v !== PASS_FORMAT) {
+    if (unresolved.length) return { at, changed: [], unkeyed: unresolved };
+    return { miss: 'the recorded pass in ' + d + ' has no key of this version'
+      + " (an older version's, or a --compare-only pass)" };
+  }
+  if (!inputs) return { at, changed: ['the local build inputs cannot be resolved'] };
+  if (unresolved.length) return { at, changed: unresolved };
   const now = inputEntries(inputs);
-  return { at: drop.at || null, changed: [...new Set([...Object.keys(drop.key).filter(isInputEntry), ...Object.keys(now)])].filter((k) => drop.key[k] !== now[k]).map((k) => `${k} changed`) };
+  const names = new Set([...Object.keys(drop.key).filter(isInputEntry), ...Object.keys(now)]);
+  const changed = [...names].filter((k) => drop.key[k] !== now[k]).map((k) => k + ' changed');
+  return { at, changed };
 }
 /**
  * inputsPage(slug, { state, coverage }) → the page as localInputs reads it outside a gate run (gate-evidence --unit):
  * the page selectPages hands a gate run that names it (--only <slug> with a build host), so its path resolves as the
  * run resolved it: a deployed state row as it is, a delivered ledger row's path, else any ledger row's path or the
- * migrated file's (a unit's first gate, before update-coverage). The host is a placeholder: localInputs reads paths.
+ * migrated file's. The host is a placeholder because localInputs only reads paths.
  * A page no run would select: its state row.
  */
 const UNIT_HOST = 'https://unit-check.invalid';
@@ -1194,12 +1389,128 @@ function run(cmd, args, { timeoutMs = 480000 } = {}) {
 async function pool(items, n, fn) { const q = [...items]; const workers = []; for (let i = 0; i < Math.max(1, n); i += 1) workers.push((async () => { while (q.length) await fn(q.shift()); })()); await Promise.all(workers); }
 const lastLine = (s) => (s || '').trim().split('\n').filter(Boolean).pop() || '';
 
+function buildError(shot, css, record) {
+  const message = lastLine(shot.err);
+  if (shot.code === 9 && message.startsWith('STALE EDS:')) return message;
+  if (shot.code !== 0) {
+    const error = 'stitch exit ' + shot.code + ': ' + message;
+    return css || shot.code === 9 ? 'STALE EDS: ' + error : error;
+  }
+  if (css) {
+    const problem = cssIssue(record?.css);
+    if (problem) return 'STALE EDS: ' + problem;
+    if (!record.imageHash || Object.keys(css).some((path) => css[path] !== record.css[path])) {
+      return 'STALE EDS: missing CSS capture proof. Recopy stitch-shot';
+    }
+  }
+  return null;
+}
+
+function needsRecapture(old, url, inputs, key, opts) {
+  if (opts.recaptureEds) return null;
+  const edge = isEdge(url);
+  const wrongWidth = old?.width != null && old.width !== opts.width;
+  if (old?.url !== url || wrongWidth) {
+    const known = edge || old?.url || wrongWidth || inputs.deployedAt || inputs.previewedAt;
+    return opts.compareOnly && known ? 'no capture for this URL and width' : null;
+  }
+  if (old.error?.startsWith('STALE EDS:')) return 'last freshness check failed';
+  if (old.error) return opts.compareOnly ? 'last capture failed' : null;
+  if (redeployed(inputs, old)) return 'page redeployed';
+  if (!opts.compareOnly && !edge) return null;
+  if (old.width !== opts.width) return 'capture width unknown';
+  if (!key || old.build !== key || (edge && !old.imageHash)) {
+    return 'build changed or capture predates the CSS check';
+  }
+  return edge ? cssIssue(old.css) : null;
+}
+
+function writeRun(out, name, data) {
+  const stamp = data._provenance.writtenAt.replace(/[:.]/g, '-');
+  const path = join(out, 'runs', stamp + '-' + encodeURIComponent(name) + '.json');
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(data, null, 2));
+  return path;
+}
+
+// A preview sweep or a missing capture must not erase the last check on the live host.
+function keepOtherChecks(out, rows) {
+  const previous = readJson(join(out, 'summary.json'));
+  if (!previous?._provenance?.writtenAt) return;
+  const next = new Map(rows.map((row) => [row.slug, row]));
+  const keep = previous.rows.filter((row) => {
+    const legacy = !row.edsOrigin;
+    row.edsOrigin ??= previous._provenance.eds;
+    if (!row.edsOrigin) return false;
+    if (legacy && gateRowVerdict(row) === false) return true;
+    const failed = gateRowVerdict(row) === false;
+    const now = next.get(row.slug);
+    if (!now) return isErrorRow(row) || row.staleEds || failed;
+    return now.edsOrigin !== row.edsOrigin || (isErrorRow(now) && (failed || !now.staleEds));
+  });
+  if (keep.length) writeRun(out, 'prior', { _provenance: previous._provenance, rows: keep });
+}
+
+function checkSavedMeasurement(dir, url, opts, override, inputs) {
+  const resume = opts.skip && !opts.recaptureEds && !opts.recaptureOrigin;
+  if (!opts.compareOnly && !resume) return;
+  const pixel = readJsonSafe(join(dir, 'pixel.json'));
+  const saved = isEdge(url) && (pixel?.capturesDropped || pixel?.capturesPruned);
+  // An interrupted job can leave an old pixel record beside new shots. Compare those on resume.
+  const id = recordedMeasurementId(dir, pixel);
+  if (heldMeasurement(inputs, originOf(url), opts.width, id)) {
+    throw new Error('stale measurement. Run with --recapture-eds');
+  }
+  if (!id && (saved || (opts.compareOnly && override))) {
+    throw new Error('no matching measurement. Run with --recapture-eds');
+  }
+}
+
+async function checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor,
+  overrides }) {
+  const cache = new Map();
+  const expected = new Map();
+  await pool(pages, 4, async (p) => {
+    if (refused.has(p.slug)) return;
+    const url = edsUrl(p);
+    try {
+      const active = readJsonSafe(join(dir(p), 'eds.json'));
+      const switched = originOf(active?.url) !== originOf(url) && !opts.compareOnly;
+      const old = switched ? otherHost(dir(p), originOf(url)) : active;
+      const styles = {};
+      if (old?.url === url && old.width === opts.width && isEdge(url)) {
+        styles.cssPaths = observedCss(old);
+        if (opts.compareOnly) styles.capture = old;
+      }
+      expected.set(p.slug, styles);
+      const why = needsRecapture(old, url, inputsFor(p), buildFor(p), opts);
+      if (why) {
+        const { changed } = switched ? {} : passInputs(dir(p), inputsFor(p));
+        const reason = changed?.join(', ') || why;
+        throw new Error(reason + '. Run again with --recapture-eds');
+      }
+      if (!switched) checkSavedMeasurement(dir(p), url, opts, overrides[p.slug], inputsFor(p));
+      if (opts.compareOnly || !isEdge(url)) return;
+      styles.css = await checkEdge(url, {
+        contentDir: opts.contentDir, cache, observed: styles.cssPaths,
+      });
+    } catch (error) {
+      const reason = 'STALE EDS: ' + error.message;
+      refused.set(p.slug, reason);
+      console.error('gate-all: ' + p.slug + ': ' + reason);
+    }
+  });
+  return expected;
+}
+
 async function main() {
   const opts = parseArgs(process.argv);
   if (opts.deadlineHint) { // run-bg.mjs's question: one integer, no capture, no file written
     const st = readJsonSafe(opts.state);
     if (!st) { console.error(`gate-all: ${opts.state} not found or unreadable — no deadline hint`); process.exit(1); }
-    const sel = selectPages({ state: st, coverage: opts.stage === 'prototype' ? null : readJsonSafe(opts.coverage), stage: opts.stage, protoBase: opts.protoBase, edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
+    const coverage = gateCoverage(opts, st, readJsonSafe);
+    const sel = selectPages({ state: st, coverage, stage: opts.stage, protoBase: opts.protoBase,
+      edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
     console.log(String(deadlineHint(opts.sample ? pickSample(sel.pages, opts.sample, (p) => sampleSignals(p.slug)).length : sel.pages.length, opts)));
     return;
   }
@@ -1208,7 +1519,7 @@ async function main() {
   if (!existsSync(opts.state)) { console.error(`gate-all: ${opts.state} not found — run from the project root or pass --state`); process.exit(1); }
   if ((opts.clip || opts.content) && !DIFF_DIR) { console.error('gate-all: the diff skill\'s scripts dir was not found next to this one (../../diff/scripts or ../diff) — copy it (replica SKILL.md § Setup) or pass --no-probes'); process.exit(1); }
   const state = readJson(opts.state);
-  const coverage = opts.stage === 'prototype' ? null : readJsonSafe(opts.coverage);
+  const coverage = gateCoverage(opts, state);
   const selected = selectPages({ state, coverage, stage: opts.stage, protoBase: opts.protoBase, edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
   const { skipped, from } = selected;
   if (opts.stage === 'prototype' && !opts.protoBase) console.error('gate-all: --stage prototype without --proto-base — assuming http://localhost:8791 (serve the prototypes dir there, replica SKILL.md § Phase 4)');
@@ -1293,7 +1604,16 @@ async function main() {
   // (staleCapture): retaken, one log line, so both sides of the compare capture alike.
   const reusable = (p, side, png, meta, quiet = false) => {
     if (!existsSync(png) || !existsSync(meta)) return false;
-    const stale = (readJsonSafe(meta) || {}).instrument === 'stitch-live' ? staleReason(png, optsFor(p).holdTimers) : null;
+    const record = readJsonSafe(meta);
+    if (!record || record.error) return false;
+    if (record.width != null && record.width !== opts.width) return false;
+    if (side === 'eds' && opts.stage === 'published') {
+      if (record.url !== edsUrl(p)) return false;
+      if (!record.build || record.build !== buildFor(p)) return false;
+      if (redeployed(inputsFor(p), record)) return false;
+    }
+    const stale = record.instrument === 'stitch-live'
+      ? staleReason(png, optsFor(p).holdTimers) : null;
     if (!stale) return true;
     if (!quiet) log(`${side} ${p.slug}: ${png} ${stale} — retaking it`);
     return false;
@@ -1427,7 +1747,10 @@ async function main() {
       else if (existsSync(crawlShot)) { copyFileSync(crawlShot, out); r = { instrument: 'crawl-fullpage', asymmetric: true, note: `stitch exit ${s.code}: ${lastLine(s.err)} — crawl screenshot used` }; }
       else r = { instrument: 'none', error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     }
-    r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'origin', r);
+    r.at = new Date().toISOString();
+    r.width = opts.width;
+    writeFileSync(meta, JSON.stringify(r, null, 2));
+    rec(p, 'origin', r);
     log(`origin ${p.slug} → ${r.instrument}${r.reference ? ` (frozen reference ${r.reference.dir}${r.reference.noiseFloor != null ? `, noise floor ${r.reference.noiseFloor}%, ${r.reference.variableRows} self-varying rows masked` : ', noise floor not measured'})` : ''}${r.error ? ` ERROR ${r.error}` : ''}`);
     const hint = (r.reference && r.reference.hint) || r.hint || null;
     if (hint) log(`origin ${p.slug}: hint: ${hint}`);
@@ -1435,13 +1758,30 @@ async function main() {
   async function captureEds(p) {
     const d = dir(p); mkdirSync(d, { recursive: true });
     const out = join(d, 'eds.png'); const meta = join(d, 'eds.json');
-    if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) { rec(p, 'eds', readJson(meta)); return; }
+    if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) {
+      rec(p, 'eds', readJson(meta));
+      return;
+    }
     forgetCapture(d, out);
-    const s = await stitch('eds', edsUrl(p), out, ['--build'], optsFor(p));
-    if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
-    const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
-    r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'eds', r);
-    log(`eds ${p.slug} → ${r.instrument}${r.error ? ` ERROR ${r.error}` : ''}`);
+    const { css, cssPaths } = expected.get(p.slug) || {};
+    if (cssPaths?.length) {
+      const pending = { url: edsUrl(p), width: opts.width, cssPaths, error: 'incomplete capture' };
+      writeFileSync(meta, JSON.stringify(pending));
+    } else rmSync(meta, { force: true });
+    const args = css ? ['--build', '--expect-css', JSON.stringify(css)] : ['--build'];
+    const at = new Date().toISOString();
+    const build = opts.stage === 'published' ? buildFor(p) : undefined;
+    const s = await stitch('eds', edsUrl(p), out, args, optsFor(p));
+    const shot = readJsonSafe(captureRecordOf(out));
+    const error = buildError(s, css, shot);
+    if (error) rmSync(out, { force: true });
+    const r = { at, url: edsUrl(p), width: opts.width, build, ...(error
+      ? { instrument: 'none', error, cssPaths }
+      : { instrument: 'stitch-live', ...shotFonts(shot), imageHash: shot?.imageHash,
+        css: shot?.css }) };
+    writeFileSync(meta, JSON.stringify(r, null, 2));
+    rec(p, 'eds', r);
+    log('eds ' + p.slug + ' → ' + r.instrument + (error ? ' ERROR ' + error : ''));
   }
   // The probe processes in flight, across the pages of the job (--probe-concurrency), each inside the browser budget.
   const probeLimit = limiter(opts.pc);
@@ -1459,7 +1799,11 @@ async function main() {
     const snapFile = needsSnapshot(p) && ref && ref.dir && !snapshotStale(SNAPSHOT_LIB, ref.dir, p.url, opts.width, { maxAgeHours: snapMaxAge }) ? join(ref.dir, SNAPSHOT_FILE) : null;
     const liveSide = snapFile ? { source: 'snapshot', file: snapFile, capturedAt: (readJsonSafe(join(ref.dir, 'baseline.json')) || {}).snapshot?.capturedAt ?? null } : { source: 'live' };
     if (needsSnapshot(p) && !snapFile) log(`probes ${p.slug}: the origin side is navigated — ${ref && ref.dir ? `the snapshot in ${ref.dir} is not fresh` : 'no frozen reference for this origin'}`);
-    const put = (k, v) => { got[k] = v; rec(p, k, v); };
+    const put = (k, v, report) => {
+      if (report && expected.get(p.slug)?.css) v.digest = probeDigest(report);
+      got[k] = v;
+      rec(p, k, v);
+    };
     for (const k of ['content', 'clip', 'units']) rec(p, k, undefined);
     // content, then clip only when content gave no clip result — beside the units probe (it shares no file with them)
     const contentThenClip = async () => {
@@ -1473,7 +1817,7 @@ async function main() {
             const c = contentResult(content, pr); const cl = clipOfContent(content);
             writeFileSync(join(d, 'clip.json'), JSON.stringify({ url: edsUrl(p), at: content._provenance.at, source: 'content-presence', counts: content.eds.clip.counts, groups: content.eds.clip.groups, origin: { counts: content.origin.clip.counts } }, null, 1));
             if (content.textBoxes && content.textBoxes.origin) writeFileSync(join(d, 'text-boxes.json'), JSON.stringify({ side: 'origin', boxes: content.textBoxes.origin }));
-            put('content', c); put('clip', cl); ok = true;
+            put('content', c, content); put('clip', cl); ok = true;
             log(`content ${p.slug} → MISSING ${content.totals.missing} HIDDEN ${content.totals.hidden} state ${content.totals.controlState}; clipped ${content.eds.clip.counts.total}`);
           } catch (e) { s.err += `\ncontent.json unreadable: ${e.message}`; }
         }
@@ -1491,7 +1835,10 @@ async function main() {
         rmSync(join(d, 'clip.json'), { force: true });
         const s = await probeSlot(() => run('node', clipArgs(join(DIFF_DIR, 'clip-probe.mjs'), edsUrl(p), join(d, 'clip.json'), optsFor(p))));
         const clip = readJsonSafe(join(d, 'clip.json'));
-        if (clip && clip.counts && (s.code === 0 || s.code === 2)) { put('clip', clipResult(clip)); log(`clip ${p.slug} → ${clip.counts.total}`); }
+        if (clip && clip.counts && (s.code === 0 || s.code === 2)) {
+          put('clip', clipResult(clip), clip);
+          log('clip ' + p.slug + ' → ' + clip.counts.total);
+        }
         else { put('clip', { error: `clip-probe exit ${s.code}: ${lastLine(s.err)}` }); log(`clip ${p.slug} → ERROR ${lastLine(s.err)}`); }
       }
     };
@@ -1502,7 +1849,13 @@ async function main() {
       const s = await probeSlot(() => run('node', unitArgs(join(DIFF_DIR, 'unit-geometry.mjs'), p.url, edsUrl(p), join(d, 'units.json'), p.slug, units, optsFor(p), snapFile)));
       const res = readJsonSafe(join(d, 'units.json'));
       const required = units.some((x) => x.required);
-      if (res && res.verdict && (s.code === 0 || s.code === 2)) { put('units', { verdict: res.verdict, required, errors: (res.results || []).filter((x) => x.error).map((x) => `${String(x.sel).slice(0, 80)} — ${x.error}`) }); log(`units ${p.slug} → off ${res.verdict.off} hidden ${res.verdict.hidden} missing ${res.verdict.missing}`); }
+      if (res && res.verdict && (s.code === 0 || s.code === 2)) {
+        const errors = (res.results || []).filter((x) => x.error)
+          .map((x) => String(x.sel).slice(0, 80) + ' — ' + x.error);
+        const { off, hidden, missing } = res.verdict;
+        put('units', { verdict: res.verdict, required, errors }, res);
+        log(`units ${p.slug} → off ${off} hidden ${hidden} missing ${missing}`);
+      }
       else { put('units', { error: `unit-geometry exit ${s.code}: ${lastLine(s.err)}`, required }); log(`units ${p.slug} → ERROR ${lastLine(s.err)}`); }
     };
     await Promise.all([contentThenClip(), unitsProbe()]);
@@ -1520,12 +1873,22 @@ async function main() {
   async function compare(p) {
     const d = dir(p);
     const originMeta = (results[p.slug] || {}).origin || {};
+    const eds = results[p.slug]?.eds;
+    const stale = (error) => {
+      writeFileSync(join(d, 'pixel.json'), JSON.stringify({ error }));
+      rec(p, 'pixel', { error });
+    };
+    if (eds?.error?.startsWith('STALE EDS:')) return stale(eds.error);
     if (!existsSync(join(d, 'origin.png')) || !existsSync(join(d, 'eds.png'))) {
       // pruned, then measured under other masks or another eds URL: an error row now, the recorded measurement kept on disk
       const pruned = opts.compareOnly && (readJsonSafe(join(d, 'pixel.json')) || {}).capturesPruned;
       const px = { error: asStated(originMeta.error || '') ? originMeta.error : pruned ? 'missing capture — pruned (--prune-captures) and the masks or eds URL changed since; re-capture (run without --compare-only)' : 'missing capture' };
       if (!pruned) { mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'pixel.json'), JSON.stringify(px, null, 2)); }
       rec(p, 'pixel', px); return;
+    }
+    if (eds?.imageHash && opts.stage === 'published' && isEdge(edsUrl(p))) {
+      try { rec(p, 'pair', capturePair(d, eds.imageHash)); }
+      catch (error) { return stale('STALE EDS: ' + error.message + '. Use --recapture-eds'); }
     }
     // the two sides stitched under different timer holds are two instruments: an error row, nothing compared
     const hm = holdMismatch(readJsonSafe(captureRecordOf(join(d, 'origin.png'))), readJsonSafe(captureRecordOf(join(d, 'eds.png'))));
@@ -1539,7 +1902,13 @@ async function main() {
     const r = await run('node', args);
     let px; try { px = JSON.parse(r.out); } catch { px = { error: lastLine(r.err) || `exit ${r.code}` }; }
     if (masks.length && !px.error) px.maskReason = [mk && mk.masks && mk.masks.length ? mk.reason || null : null, ref && ref.maskArg ? `self-varying rows of the frozen reference${ref.noiseFloor != null ? ` (noise floor ${ref.noiseFloor}%)` : ''}` : null].filter(Boolean).join('; ') || null;
-    writeFileSync(join(d, 'pixel.json'), JSON.stringify(px, null, 2)); rec(p, 'pixel', px);
+    const saved = { ...px };
+    if (opts.stage === 'published' && px.pct != null) {
+      saved.measurementId = measurementId(d, px);
+      rec(p, 'measurementId', saved.measurementId);
+    }
+    writeFileSync(join(d, 'pixel.json'), JSON.stringify(saved, null, 2));
+    rec(p, 'pixel', px);
     log(`pixel ${p.slug} → ${px.error ? `ERROR ${px.error}` : `${px.aligned && px.aligned.used ? `aligned ${px.aligned.pct}% (unaligned ${px.pct}%), ${px.aligned.steps.length} offset step(s) ${px.aligned.totalShift}px` : `${px.pct}%`} Δh ${px.heightDelta}${px.textPct != null ? ` text ${px.textPct}%` : ''} ${px.pass ? 'PASS' : 'FAIL'}${!px.pass && withinTolerance(px) ? ' (strict bound; offsets within the roster tolerance — the row decides)' : ''}${px.maskedRows ? ` [MASKED ${px.maskedRows} rows: ${px.maskReason}]` : ''}`}`);
   }
 
@@ -1547,9 +1916,27 @@ async function main() {
   function withinTolerance(px) { return verdict({ pixel: px }, VERDICT_OPTS).offsetsWithinTolerance; }
   const rowOf = (p) => {
     const r = results[p.slug] || {}; const px = r.pixel || {};
-    const v = verdict({ pixel: px, clip: r.clip || null, content: r.content || null, units: r.units || null, override: OVERRIDES[p.slug] || null, allowance: (CLIP_ALLOW[p.slug] || {}).max || 0, capture: { fonts: fontsNotLoaded(r.origin, r.eds), fontsSkipped: fontChecksSkipped(r.origin, r.eds) } }, VERDICT_OPTS);
+    const recheck = opts.stage === 'published' && opts.recaptureEds;
+    const stale = px.error?.startsWith('STALE EDS:');
+    const missing = recheck && px.pct == null;
+    const v = verdict({
+      pixel: px, clip: r.clip || null, content: r.content || null, units: r.units || null,
+      override: stale || missing ? null : OVERRIDES[p.slug] || null,
+      allowance: CLIP_ALLOW[p.slug]?.max || 0,
+      capture: {
+        fonts: fontsNotLoaded(r.origin, r.eds), fontsSkipped: fontChecksSkipped(r.origin, r.eds),
+      },
+    }, VERDICT_OPTS);
     const ref = (r.origin && r.origin.reference) || null;
-    return { slug: p.slug, path: p.deployedPath || new URL(p.liveUrl).pathname, template: p.template, tier: p.fidelityTier, origin: r.origin && r.origin.instrument, originAsymmetric: !!(r.origin && r.origin.asymmetric), eds: r.eds && r.eds.instrument,
+    if (r.repeat) v.notes.push(r.repeat);
+    const inconclusive = recheck && (missing || v.probeErrors.length) && !failedCriterion(v);
+    return {
+      ...(stale || inconclusive ? { staleEds: true } : {}),
+      ...(opts.stage === 'published' ? { edsOrigin: originOf(edsUrl(p)) } : {}),
+      ...(opts.contentDir !== 'content' ? { contentDir: opts.contentDir } : {}),
+      slug: p.slug, path: p.deployedPath || new URL(p.liveUrl).pathname,
+      template: p.template, tier: p.fidelityTier, origin: r.origin?.instrument,
+      originAsymmetric: !!r.origin?.asymmetric, eds: r.eds?.instrument,
       pct: px.pct ?? null, textPct: px.textPct ?? null, heightDelta: px.heightDelta ?? null, ...v,
       clipGroups: r.clip && r.clip.groups ? r.clip.groups.filter((g) => !g.advisory).slice(0, 6) : [], clipAllowReason: (CLIP_ALLOW[p.slug] || {}).reason || null,
       content: r.content && r.content.totals ? { missing: r.content.totals.missing, hidden: r.content.totals.hidden, controlState: r.content.totals.controlState, missingButtons: r.content.totals.missingButtons, hiddenButtons: r.content.totals.hiddenButtons, findings: r.content.totals.findings, scope: r.content.scope, variable: r.content.variable } : null,
@@ -1563,7 +1950,11 @@ async function main() {
   };
   // The reuse key of a page's pass (passKey; header § REUSE), from what this run would gate it with and the capture
   // metas on disk — computed alike when the pass is written and when a later run asks whether it still stands.
-  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, STITCH, REFERENCE, ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs', 'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : [])].map(fileDigest);
+  const INSTRUMENTS = [
+    fileURLToPath(import.meta.url), PIXEL, STITCH, REFERENCE, join(HERE, 'edge-freshness.mjs'),
+    ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs',
+      'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : []),
+  ].map(fileDigest);
   const inputsOf = localInputs({ contentDir: opts.contentDir, stage: opts.stage, coverage });
   const inputsSeen = new Map(); // once per page and job: the key written is the one the run started with
   const inputsFor = (p) => { if (!inputsSeen.has(p.slug)) inputsSeen.set(p.slug, inputsOf(p)); return inputsSeen.get(p.slug); };
@@ -1577,8 +1968,33 @@ async function main() {
       captures: [fileDigest(join(d, 'origin.json')), fileDigest(join(d, 'eds.json'))], instruments: INSTRUMENTS, inputs: inputsFor(p),
       ...(opts.stage === 'prototype' ? { prototype: p.prototypePath ? fileDigest(p.prototypePath) : null } : {}) });
   };
-  // A refused reference is an error row: nothing captured, probed, compared or reused for it.
-  for (const p of pages) if (refused.has(p.slug)) { rec(p, 'origin', { instrument: 'none', error: refused.get(p.slug) }); rec(p, 'pixel', { error: refused.get(p.slug) }); }
+  const referenceRefused = refused.size;
+  const buildFor = (p) => buildDigest(inputsFor(p));
+  const expected = opts.stage === 'published'
+    ? await checkPublished(pages, { opts, refused, edsUrl, dir, inputsFor, buildFor,
+      overrides: OVERRIDES }) : new Map();
+  for (const p of pages) {
+    const error = refused.get(p.slug);
+    if (!error) continue;
+    const blocked = { instrument: 'none', error };
+    if (error.startsWith('STALE EDS:')) {
+      const { cssPaths, capture } = expected.get(p.slug) || {};
+      // An offline refusal must survive a revert even before rollout reads this table.
+      if (capture) {
+        const pixel = readJsonSafe(join(dir(p), 'pixel.json'));
+        blocked.rejectedId = capture.rejectedId || recordedMeasurementId(dir(p), pixel);
+      }
+      rec(p, 'eds', blocked);
+      if (!opts.compareOnly || blocked.rejectedId) {
+        mkdirSync(dir(p), { recursive: true });
+        const file = join(dir(p), 'eds.json');
+        const url = edsUrl(p);
+        switchHost(dir(p), url);
+        writeFileSync(file, JSON.stringify({ ...blocked, url, width: opts.width, cssPaths }));
+      }
+    } else rec(p, 'origin', blocked);
+    rec(p, 'pixel', { error });
+  }
   const reused = new Set();
   if (opts.compareOnly && !opts.recaptureEds && !opts.recaptureOrigin) {
     for (const p of pages) {
@@ -1631,23 +2047,41 @@ async function main() {
     if (!plan.fits) process.exit(4);
   }
   let dropped = 0; let pruned = 0;
-  const measured = [];
-  const stamp = new Date().toISOString(); // one round label for the job, whenever each page's round is written
-  // A page's verdict is known: a pass is on disk NOW — its round, then its record (key + probe results) and its PNGs
-  // gone — so a job killed later keeps it. A failing page keeps its captures and its records, as it has them already;
-  // with --prune-captures a measured one loses its PNGs here too (capturesPruned: a measurement, never a pass to reuse).
+  const overCap = [];
+  const stamp = new Date().toISOString();
   const settle = async (p) => {
+    const r = results[p.slug];
     const row = rowOf(p);
-    if (!row.pass) { if (opts.prune && row.pct != null) pruned += dropPassedCaptures(dir(p), measuredWith(p), 'capturesPruned'); return; }
-    if (!opts.wide) await recordRounds([row], opts, { now: () => stamp });
-    const r = results[p.slug] || {}; const key = keyOf(p, r.origin);
+    if (!opts.wide && !isErrorRow(row)) {
+      const measurement = r.pair && sha256(JSON.stringify([
+        r.pair, edsUrl(p), p.url, opts.width, r.pixel,
+        r.content?.digest, r.content?.error, r.clip?.digest, r.units?.digest, r.units?.required,
+        row.failing, row.unwaived, row.fontsNotLoaded, row.fontChecksSkipped, row.clipAllowance,
+      ]));
+      const repeated = () => {
+        const note = 'unchanged ' + (row.pass ? 'PASS' : 'FAIL') + ', no charge';
+        rec(p, 'repeat', note);
+        log('gate-all: ' + p.slug + ' ' + note);
+      };
+      const proof = { now: () => stamp, measurement, repeated };
+      overCap.push(...await recordRounds([row], opts, proof));
+    }
+    if (!row.pass) {
+      if (opts.prune && row.pct != null) {
+        pruned += dropPassedCaptures(dir(p), measuredWith(p), 'capturesPruned');
+      }
+      return;
+    }
+    const key = keyOf(p, r.origin);
     dropped += dropPassedCaptures(dir(p), { ...measuredWith(p), key, probes: Object.fromEntries(['content', 'clip', 'units'].filter((k) => r[k] !== undefined).map((k) => [k, r[k]])) });
   };
   for (let i = 0; i < pages.length; i += BATCH) {
     const batch = pages.slice(i, i + BATCH);
     const shoot = batch.filter((p) => toGate.includes(p));
-    if (!opts.compareOnly) measured.push(...shoot);
-    if (!opts.compareOnly) for (const p of shoot) forgetDroppedPass(dir(p)); // nothing is re-captured under --compare-only
+    if (!opts.compareOnly) for (const p of shoot) {
+      if (opts.stage === 'published') switchHost(dir(p), edsUrl(p));
+      forgetDroppedPass(dir(p));
+    }
     if (!opts.compareOnly) {
       // the probes read no capture: they start with the batch's captures, under their own limit and the browser budget; a page is
       // compared when its two captures and its probes are done, and settled then — not when the batch is
@@ -1676,13 +2110,22 @@ async function main() {
   }
   if (dropped) log(`dropped ${dropped} PNG(s) of passed pages — their records stay (#156)`);
   if (pruned) log(`pruned ${pruned} PNG(s) of measured failing pages — their records stay (--prune-captures); re-gate a fixed page with --only, or crop its band after a re-capture`);
-  const rows = pages.map(rowOf);
+  const rows = pages.map((p) => {
+    const row = rowOf(p);
+    const result = results[p.slug];
+    if (row.staleEds && result.eds?.rejectedId) row.measurementId = result.eds.rejectedId;
+    if (needsGateProof(row) && !isErrorRow(row)) {
+      row.measurementId = result.measurementId || result.pixel.measurementId;
+    }
+    return row;
+  });
   const n = (f) => rows.filter(f).length;
-  const overCap = opts.wide ? [] : await recordRounds(measured.map((p) => rowOf(p)).filter((r) => !r.pass), opts, { now: () => stamp }); // a report records no round; a pass has its round already (settle)
   if (overCap.length) log(`round cap (source-fidelity-gate.md § Iteration discipline) reached or passed on ${overCap.length} page(s): ${overCap.slice(0, 8).join(', ')}${overCap.length > 8 ? ', …' : ''} — fix per § What a failing row means, or record the decision: rounds.mjs decide ${join(dirname(opts.out), `<slug>-${opts.width}`)} --stage all-pages --decision accept-residual|re-prototype --reason "<why>" (a closed page is not listed again)`);
   const totals = { pages: rows.length, pass: n((r) => r.pass), pixelOnlyPass: n((r) => r.pixelOnlyPass), overridePass: n((r) => !r.pass && r.passWithOverride), fail: n((r) => !r.pass && !isErrorRow(r)), error: n(isErrorRow), probeErrors: n((r) => r.probeErrors.length > 0),
     failPixel: n((r) => r.pct != null && !r.pixelPass), failHeight: n((r) => r.pct != null && !r.heightPass), failClip: n((r) => r.clipPass === false), failContent: n((r) => r.contentPass === false), failUnits: n((r) => r.unitPass === false), unitsNotDeclared: n((r) => r.unitsDeclared === 0), unitsRecordedNotDeclared: n((r) => r.unitsDeclared === 0 && r.unitsRecorded > 0), fontsNotLoaded: n((r) => r.fontsNotLoaded.some(fontFails)), fontsDeadOnSource: n((r) => r.fontsNotLoaded.some((f) => !fontFails(f))), fontChecksSkipped: n((r) => r.fontChecksSkipped && r.fontChecksSkipped.length > 0), contentNA: n((r) => r.contentNA), asymmetricOrigins: n((r) => r.originAsymmetric), degradedTier: n((r) => r.browser && r.browser !== 'chrome'),
-    ...(n((r) => r.referenceSubstitution) ? { referenceSubstituted: n((r) => r.referenceSubstitution) } : {}), ...(refused.size ? { referenceRefused: refused.size } : {}),
+    ...(n((r) => r.referenceSubstitution)
+      ? { referenceSubstituted: n((r) => r.referenceSubstitution) } : {}),
+    ...(referenceRefused ? { referenceRefused } : {}),
     alignedOnlyPass: n((r) => r.pixelPass && r.pct > opts.threshold), failOffsets: n((r) => r.pct != null && !r.pixelPass && r.alignedPct <= opts.threshold), offsetsWithinTolerance: n((r) => r.offsetsWithinTolerance), referenceUnstable: n((r) => UNSTABLE.test(r.error || '')),
     ...(opts.wide ? { overThreshold: n((r) => r.alignedPct != null && r.alignedPct > opts.threshold), heightOff: n((r) => r.pct != null && !r.heightPass) } : {}) };
   const flagged = opts.wide ? wideFlagged(rows, opts) : []; const flaggedLine = wideLine(flagged, opts);
@@ -1690,8 +2133,19 @@ async function main() {
   const originHost = (() => { try { return new URL(pages[0].url).origin; } catch { return null; } })();
   const summary = { _provenance: { writtenBy: 'gate-all.mjs', writtenAt: new Date().toISOString(), stage: opts.stage, breakpoint: opts.width, ...(opts.wide ? { wide: true, report: 'not a delivery criterion — exit 0 whatever the rows say' } : {}), threshold: opts.threshold, offsetMax: opts.offsetMax ?? (opts.stage === 'prototype' ? `${OFFSETS.px}px` : `the larger of ${OFFSETS.px}px and ${OFFSETS.share * 100}% of the origin height; roster tolerance: ${opts.heightTol * 100}% of the origin height with no step over ${ROSTER_OFFSETS.step}px`), originReference: opts.liveOrigin ? 'live' : 'frozen', heightTolerance: opts.heightTol, clipMax: opts.clipMax, unitTol: opts.unitTol, criteria: { pixel: true, height: true, clip: opts.clip, content: opts.content }, verdict: `pixel criterion (aligned % ≤ ${opts.threshold} AND total offset ≤ the bound; alignment not used: unaligned % ≤ ${opts.threshold}) AND |Δh| ≤ ${Math.round(opts.heightTol * 100)}% of origin height${opts.clip ? ` AND clipped ≤ ${opts.clipMax} (+ documented allowance)` : ''}${opts.content ? ' AND content MISSING + HIDDEN links/headings = 0' : ''}`, origin: originHost, eds: opts.edsHost || (() => { try { return new URL(pages[0].liveUrl).origin; } catch { return null; } })(), edsHostOverride: opts.edsHost || null, only: opts.only, ...(sample ? { sample } : {}) }, totals, ...(opts.wide ? { wide: { line: flaggedLine, pages: flagged } } : {}), rows };
   const md = formatSummary(summary);
-  if (opts.only || sample) { mkdirSync(join(opts.out, 'runs'), { recursive: true }); const f = join(opts.out, 'runs', `${new Date().toISOString().replace(/[:.]/g, '-')}-${sample ? 'sample-' : ''}${(opts.only || pages.map((p) => p.slug))[0]}.json`); writeFileSync(f, JSON.stringify(summary, null, 2)); console.log(md); console.log(`run → ${f}`); }
-  else { writeFileSync(join(opts.out, 'summary.json'), JSON.stringify(summary, null, 2)); writeFileSync(join(opts.out, 'summary.md'), md); console.log(md.split('\n').slice(0, 7).join('\n')); console.log(`summary → ${join(opts.out, 'summary.md')}`); }
+  if (opts.only || sample) {
+    const name = (sample ? 'sample-' : '') + (opts.only?.[0] || pages[0].slug);
+    const file = writeRun(opts.out, name, summary);
+    console.log(md);
+    console.log('run → ' + file);
+  } else {
+    if (opts.stage === 'published' && !opts.wide) keepOtherChecks(opts.out, rows);
+    writeFileSync(join(opts.out, 'summary.json'), JSON.stringify(summary, null, 2));
+    const file = join(opts.out, 'summary.md');
+    writeFileSync(file, md);
+    console.log(md.split('\n').slice(0, 7).join('\n'));
+    console.log('summary → ' + file);
+  }
   console.log(JSON.stringify(totals));
   if (flaggedLine) console.log(flaggedLine); // last, where a log tail is read
   process.exitCode = opts.wide || totals.pass + totals.overridePass === totals.pages ? 0 : 2;
@@ -1704,7 +2158,9 @@ async function main() {
  * roster run must not stop on one page's budget. → the slugs at or over the cap with no closing decision
  * (`rounds.mjs decide … --stage all-pages`). Never throws.
  */
-export async function recordRounds(rows, opts, { rounds = null, now = () => new Date().toISOString() } = {}) {
+export async function recordRounds(rows, opts, {
+  rounds = null, now = () => new Date().toISOString(), measurement, repeated,
+} = {}) {
   if (opts.stage !== 'published' || !rows.length) return [];
   const over = [];
   try {
@@ -1714,7 +2170,9 @@ export async function recordRounds(rows, opts, { rounds = null, now = () => new 
       if (!r || isErrorRow(r)) continue;
       const d = join(root, `${r.slug}-${opts.width}`); mkdirSync(d, { recursive: true });
       const { ledger } = R.load(d);
-      R.record(ledger, R.ROSTER_STAGE, label, r.pass ? 'pass' : 'fail');
+      const round = R.record(ledger, R.ROSTER_STAGE, label, r.pass ? 'pass' : 'fail',
+        { measurement });
+      if (round.unchanged) repeated?.();
       R.save(d, ledger);
       const t = R.tally(ledger, R.ROSTER_STAGE);
       if (!r.pass && !t.closed && t.counted >= t.allowance) over.push(r.slug);

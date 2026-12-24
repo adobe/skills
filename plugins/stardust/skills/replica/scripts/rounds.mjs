@@ -13,9 +13,10 @@
  *           other local build URL: a local preview of the delivered build) or published (a deployed
  *           origin) — gate.sh decides it (its --help § Stage); each stage has its own budget. A round without a verdict — deadline 124, capture
  *           error 1 after the retry, bot challenge 3, identity 4 — is never recorded.
- *   kind    first    the triple's first verdict round (the map)
- *           confirm  a PASS directly after a PASS — not counted
- *           fix      every other round (a FAIL after a PASS is a fix round: it found something)
+ *   kind    first      the first verdict for this page, width and stage
+ *           confirm    a PASS directly after a PASS, free
+ *           unchanged  the same verified EDS failure twice, free on the repeat
+ *           fix        every other round. A FAIL after a PASS counts.
  *   cap     3 counted rounds per triple: the first round and two fix rounds. Confirmations are
  *           free. At the cap the next round is refused (exit 6) unless the last round passed (the
  *           round would be its confirmation) or a decision is recorded:
@@ -56,9 +57,8 @@
  * carries a content-presence probe (gate.sh runs it in the published regime only), else prototype. Verdict as gate.sh exits: none (not counted) on any exit 124, a pixel
  * exit other than 0 / 2 or a probe exit other than 0 / 2; fail on pixel 2, structural or
  * nothing-lost > 0, or exit 2 from chrome-parity, clip-probe, content-presence, unit-geometry or header-contract;
- * else pass. Kinds come from order and verdict alone, never from the label: `map0` is `first`
- * only when it is the earliest, and `confirm`, `final*` or `post` count as fix rounds unless they
- * are a PASS directly after a PASS.
+ * else pass. Only matching published measurements can prove an unchanged result.
+ * A label never determines whether a round counts.
  *
  * STARDUST_ROUND_CAP=0 turns the refusal off (check always exits 0 and says so); rounds are still
  * recorded — for a project copy that is mid-run when this script arrives.
@@ -95,7 +95,9 @@ const stageOf = (ledger, stage) => ledger.stages[stage] || emptyStage();
 /** Counted rounds, allowance and state of one stage. */
 export function tally(ledger, stage) {
   const { rounds, decisions } = stageOf(ledger, stage);
-  const counted = rounds.filter((r) => r.kind !== 'confirm').length;
+  const confirm = rounds.filter((r) => r.kind === 'confirm').length;
+  const unchanged = rounds.filter((r) => r.kind === 'unchanged').length;
+  const counted = rounds.length - confirm - unchanged;
   const fix = rounds.filter((r) => r.kind === 'fix').length;
   const extensions = decisions.filter((d) => d.decision === 'extend').length;
   const closed = decisions.find((d) => CLOSING.includes(d.decision)) || null;
@@ -103,7 +105,8 @@ export function tally(ledger, stage) {
   // the cap (a failed confirmation, a reconstructed ledger) would otherwise get nothing from it.
   const allowance = decisions.filter((d) => d.decision === 'extend').reduce((a, d) => Math.max(a, Number(d.counted) || 0) + 1, CAP);
   const last = rounds[rounds.length - 1] || null;
-  return { rounds: rounds.length, counted, fix, confirm: rounds.length - counted, extensions, allowance, closed, last, over: Math.max(0, counted - allowance) };
+  return { rounds: rounds.length, counted, fix, confirm, unchanged, extensions, allowance,
+    closed, last, over: Math.max(0, counted - allowance) };
 }
 
 /** May the next round run? → { ok, reason } — pure. */
@@ -145,13 +148,11 @@ export function reconstruct(dir, { skipLabel = null } = {}) {
     const verdict = verdictOf(v);
     if (!verdict) continue;
     try { at = typeof v.at === 'string' && !Number.isNaN(Date.parse(v.at)) ? v.at : statSync(join(dir, name)).mtime.toISOString(); } catch { continue; }
-    found.push({ label: String(v.round ?? m[1]), at, verdict, stage: stageOfVerdict(m[1], v) });
+    found.push({ label: String(v.round ?? m[1]), at, verdict, stage: stageOfVerdict(m[1], v),
+      measurement: v.measurement, overflow: v.overflow });
   }
   found.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.label.localeCompare(b.label));
-  for (const { stage, ...r } of found) {
-    const s = (ledger.stages[stage] ||= emptyStage());
-    s.rounds.push({ ...r, kind: kindOf(s.rounds, r.verdict) });
-  }
+  for (const r of found) record(ledger, r.stage, r.label, r.verdict, r);
   if (found.length) ledger.reconstructed = new Date().toISOString();
   return ledger;
 }
@@ -187,10 +188,23 @@ export function save(dir, ledger) {
   }
 }
 
-export function record(ledger, stage, label, verdict, at = new Date().toISOString(), { overflow = false } = {}) {
-  const s = (ledger.stages[stage] ||= emptyStage());
-  const round = { label, at, verdict, kind: kindOf(s.rounds, verdict), ...(overflow && verdict === 'fail' ? { overflow: true } : {}) };
-  s.rounds.push(round);
+/** Record a verdict. A repeated failure needs proof from the published capture. */
+export function record(ledger, stage, label, verdict, options = {}) {
+  const { at = new Date().toISOString(), overflow, measurement } = options;
+  const { rounds } = (ledger.stages[stage] ||= emptyStage());
+  const round = { label, at, verdict, kind: kindOf(rounds, verdict) };
+  if (overflow && verdict === 'fail') round.overflow = true;
+  const published = stage === 'published' || stage === ROSTER_STAGE;
+  if (published && /^[a-f0-9]{64}$/.test(measurement)) {
+    round.measurement = measurement;
+    const last = rounds.at(-1);
+    if (last?.measurement === measurement && last.verdict === verdict
+        && last.overflow === round.overflow) {
+      round.unchanged = true;
+      if (verdict === 'fail') round.kind = 'unchanged';
+    }
+  }
+  rounds.push(round);
   return round;
 }
 
@@ -219,11 +233,22 @@ export function decide(ledger, stage, decision, reason, files = [], at = new Dat
   return { entry };
 }
 
-const describe = (t) => `${t.counted} of ${t.allowance} counted round${t.allowance === 1 ? '' : 's'} (first + ${t.fix} fix${t.confirm ? `, ${t.confirm} confirmation${t.confirm === 1 ? '' : 's'} free` : ''}${t.extensions ? `, ${t.extensions} extension${t.extensions === 1 ? '' : 's'}` : ''})`;
+function describe(t) {
+  let kinds = 'first + ' + t.fix + ' fix';
+  if (t.confirm) {
+    kinds += ', ' + t.confirm + ' confirmation' + (t.confirm === 1 ? '' : 's') + ' free';
+  }
+  if (t.unchanged) kinds += ', ' + t.unchanged + ' unchanged';
+  if (t.extensions) kinds += ', ' + t.extensions + ' extension' + (t.extensions === 1 ? '' : 's');
+  return t.counted + ' of ' + t.allowance + ' counted rounds (' + kinds + ')';
+}
 
 function statusLine(name, stage, t, rounds) {
   const state = t.closed ? `closed: ${t.closed.decision}` : t.over ? `OVER the cap by ${t.over}` : t.counted >= t.allowance ? 'cap reached' : `${t.allowance - t.counted} left`;
-  const list = rounds.map((r) => `${r.label}:${r.verdict}${r.kind === 'confirm' ? '(confirm)' : ''}`).join(' ');
+  const list = rounds.map((r) => {
+    const suffix = r.unchanged ? '(unchanged)' : r.kind === 'confirm' ? '(confirm)' : '';
+    return r.label + ':' + r.verdict + suffix;
+  }).join(' ');
   return `${name} ${stage} — ${t.rounds ? describe(t) : '0 rounds'} — ${state}${list ? ` — ${list}` : ''}`;
 }
 
@@ -237,10 +262,17 @@ export function countAll(root) {
     try { if (!statSync(dir).isDirectory()) continue; } catch { continue; }
     const m = /^(.+)-(\d+)$/.exec(name);
     const { ledger, source } = load(dir);
-    for (const stage of STAGES) {
+    for (const stage of [...STAGES, ROSTER_STAGE]) {
       const t = tally(ledger, stage);
       if (!t.rounds && !stageOf(ledger, stage).decisions.length) continue;
-      rows.push({ dir: name, slug: m ? m[1] : name, width: m ? Number(m[2]) : null, stage, rounds: t.rounds, counted: t.counted, fix: t.fix, confirm: t.confirm, allowance: t.allowance, over: t.over, decision: t.closed ? t.closed.decision : t.extensions ? `extend×${t.extensions}` : '', source: source === 'ledger' ? 'ledger' : 'verdict files' });
+      const decision = t.closed?.decision ?? (t.extensions ? 'extend×' + t.extensions : '');
+      rows.push({
+        dir: name, slug: m ? m[1] : name, width: m ? Number(m[2]) : null, stage,
+        rounds: t.rounds, counted: t.counted, fix: t.fix, confirm: t.confirm,
+        unchanged: t.unchanged,
+        allowance: t.allowance, over: t.over, decision,
+        source: source === 'ledger' ? 'ledger' : 'verdict files',
+      });
     }
   }
   return rows;
@@ -282,8 +314,15 @@ export function main(argv, env = process.env) {
     if (flags.json) { console.log(JSON.stringify(rows, null, 2)); return 0; }
     if (!rows.length) { console.log(`rounds: no gate dir with rounds under ${target}`); return 0; }
     const w = Math.max(8, ...rows.map((r) => r.dir.length));
-    console.log(`${'gate dir'.padEnd(w)}  ${'stage'.padEnd(11)}  rounds counted fix confirm cap over  decision  source`);
-    for (const r of rows) console.log(`${r.dir.padEnd(w)}  ${r.stage.padEnd(11)}  ${String(r.rounds).padStart(6)} ${String(r.counted).padStart(7)} ${String(r.fix).padStart(3)} ${String(r.confirm).padStart(7)} ${String(r.allowance).padStart(3)} ${String(r.over).padStart(4)}  ${(r.decision || '-').padEnd(8)}  ${r.source}`);
+    console.log('gate dir'.padEnd(w) + '  ' + 'stage'.padEnd(11)
+      + '  rounds counted fix confirm cap over unchanged  decision  source');
+    for (const r of rows) {
+      const cells = [r.dir.padEnd(w), r.stage.padEnd(11), String(r.rounds).padStart(6),
+        String(r.counted).padStart(7), String(r.fix).padStart(3), String(r.confirm).padStart(7),
+        String(r.allowance).padStart(3), String(r.over).padStart(4),
+        String(r.unchanged).padStart(9)];
+      console.log(cells.join('  ') + '  ' + (r.decision || '-') + '  ' + r.source);
+    }
     const over = rows.filter((r) => r.over > 0);
     console.log(`rounds: ${rows.length} (gate dir, stage) row(s); ${over.length} over the cap`);
     return 0;
@@ -291,8 +330,15 @@ export function main(argv, env = process.env) {
 
   if (cmd === 'status') {
     const { ledger, source } = load(target);
-    if (flags.json) { console.log(JSON.stringify({ source, ledger, tally: Object.fromEntries(STAGES.map((s) => [s, tally(ledger, s)])) }, null, 2)); return 0; }
-    for (const stage of [...STAGES, ...(stageOf(ledger, ROSTER_STAGE).rounds.length ? [ROSTER_STAGE] : [])]) console.log(statusLine(name, stage, tally(ledger, stage), stageOf(ledger, stage).rounds));
+    const stages = STAGES.concat(stageOf(ledger, ROSTER_STAGE).rounds.length ? [ROSTER_STAGE] : []);
+    if (flags.json) {
+      const counts = Object.fromEntries(stages.map((s) => [s, tally(ledger, s)]));
+      console.log(JSON.stringify({ source, ledger, tally: counts }, null, 2));
+      return 0;
+    }
+    for (const stage of stages) {
+      console.log(statusLine(name, stage, tally(ledger, stage), stageOf(ledger, stage).rounds));
+    }
     if (source !== 'ledger') console.log(`rounds: ${source} from the verdict-*.json files in ${target}`);
     return 0;
   }
@@ -322,9 +368,20 @@ export function main(argv, env = process.env) {
     const label = need('label');
     const verdict = need('verdict', ['pass', 'fail']);
     const { ledger } = load(target, { skipLabel: label });
-    const round = record(ledger, stage, label, verdict, undefined, { overflow: Boolean(flags.overflow) });
+    let measurement;
+    if (stage === 'published' && basename(label) === label) {
+      const file = join(target, 'verdict-' + label + '.json');
+      if (existsSync(file)) {
+        const data = JSON.parse(readFileSync(file, 'utf8'));
+        if (data.stage === stage && data.round === label && verdictOf(data) === verdict) {
+          measurement = data.measurement;
+        }
+      }
+    }
+    const round = record(ledger, stage, label, verdict, { overflow: flags.overflow, measurement });
     save(target, ledger);
     const t = tally(ledger, stage);
+    if (round.unchanged) console.log('gate.sh: unchanged ' + verdict.toUpperCase() + ', no charge');
     console.log(`rounds: ${name} ${stage} — recorded "${label}" ${verdict} as ${round.kind}: ${describe(t)}${t.over ? ` — OVER the cap by ${t.over}` : !t.closed && t.counted >= t.allowance && verdict === 'fail' ? ' — cap reached: the next round needs a decision (rounds.mjs decide)' : ''}`);
     return 0;
   }

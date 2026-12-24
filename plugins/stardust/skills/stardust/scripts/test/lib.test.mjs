@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import * as paths from '../lib/paths.mjs';
 import * as names from '../lib/names.mjs';
 import * as kinds from '../lib/kinds.mjs';
+import * as gates from '../lib/gates.mjs';
 import * as taxonomy from '../lib/taxonomy.mjs';
 import * as resolve from '../lib/resolve.mjs';
 import * as daToken from '../lib/da-token.mjs';
@@ -35,7 +36,11 @@ const check = (name, fn) => { try { fn(); console.log(`✓ ${name}`); } catch (e
 
 check('every lib file opens with a header that names what it owns and has no Node I/O import besides resolve.mjs, da-token.mjs, sizing.mjs, tokens.mjs and design-files.mjs (read when called)', () => {
   const files = readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort();
-  assert.deepEqual(files, ['blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'eds-fetch.mjs', 'foundation.mjs', 'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'same-page.mjs', 'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs']);
+  assert.deepEqual(files, [
+    'blocks.mjs', 'da-token.mjs', 'design-files.mjs', 'eds-fetch.mjs', 'foundation.mjs', 'gates.mjs',
+    'kinds.mjs', 'names.mjs', 'paths.mjs', 'resolve.mjs', 'same-page.mjs',
+    'sizing.mjs', 'taxonomy.mjs', 'tokens.mjs',
+  ]);
   for (const f of files) {
     const src = readFileSync(join(LIB, f), 'utf8');
     assert.ok(src.startsWith('/**\n * skills/stardust/scripts/lib/'), `${f}: header`);
@@ -136,6 +141,36 @@ check('names: pageWidgets — stem id, explicit id wins, no href or a page-link 
   assert.deepEqual(names.pageWidgets({ widgets: [{ id: 'given', href: '/widgets/a/b.html' }, { id: 'site-search' }, { href: '/a/b.html' }, { href: '/nav' }, null, 'x'] }), [{ id: 'given', href: '/widgets/a/b.html' }]);
   assert.deepEqual(names.pageWidgets({}), []); assert.deepEqual(names.pageWidgets(null), []);
 });
+check('link blocks: use the runtime loader and only standalone media links', () => {
+  const movie = '<p><a href="https://youtu.be/clip">Clip</a></p>';
+  const doc = movie + '<p><a href="/widgets/books/find.html?q=fiction">Search</a></p>';
+  const known = new Set(['video', 'widget']);
+  assert.deepEqual(names.linkedBlocks(doc, (name) => known.has(name)), ['video', 'widget']);
+  assert.deepEqual(names.linkedBlocks('<p>See <a href="/movie.mp4">more</a></p>', () => true), []);
+  assert.deepEqual(names.linkedBlocks('<p><a href="/fragments/help">Help</a></p>', () => true),
+    ['fragment']);
+});
+
+check('names: keep valid CSS paths on retries until a new capture replaces them', () => {
+  const path = '/blocks/banner/banner.css';
+  const paths = [path, '../wrong.css', null, [path], '/widgets/tools/form.css'];
+  assert.deepEqual(names.observedCss({ cssPaths: paths }), [path, '/widgets/tools/form.css']);
+  assert.deepEqual(names.observedCss({ css: { [path]: null } }), [path]);
+  assert.deepEqual(names.observedCss({ css: {}, cssPaths: paths }), []);
+  assert.deepEqual(names.observedCss({ cssPaths: path }), []);
+  assert.deepEqual(names.observedCss(null), []);
+});
+
+check('names: recognize project stylesheet paths, never arbitrary files', () => {
+  for (const path of ['/blocks/news/news.css', '/widgets/tools/calc.css']) {
+    assert.equal(names.isProjectCss(path), true, path);
+  }
+  for (const path of ['/blocks/../x.css', '/widgets/%2E%2E/x.css', '/styles/styles.css',
+    'https://elsewhere.example/blocks/news/news.css', '/blocks/news/news.js']) {
+    assert.equal(names.isProjectCss(path), false, path);
+  }
+});
+
 check('names: widgetLinks — lone-paragraph (deploy), any (qa, with origin filter and path dedupe), data-widget (migrate)', () => {
   const p = (h) => `<p><a href="${h}">x</a></p>`;
   assert.deepEqual(names.widgetLinks(p('/widgets/search/site-search.html?q=docs')), [{ name: 'site-search', href: '/widgets/search/site-search.html?q=docs', path: '/widgets/search/site-search.html' }]);
@@ -272,12 +307,124 @@ check('same-page: sitePage keeps an absolute URL of the origin whose path is not
   assert.equal(samePage.pathIsUrl('not a url'), false);
 });
 
+check('gate proof applies to preview and live, not custom hosts or a hostname suffix', () => {
+  const pass = { pass: true, pct: 0 };
+  const required = (edsOrigin) => gates.needsGateProof({ ...pass, edsOrigin });
+  for (const tld of ['aem.live', 'aem.page', 'hlx.live', 'hlx.page']) {
+    assert.equal(required('https://main--site--org.' + tld), true);
+  }
+  for (const url of [null, 'https://site.aem.live.example', 'https://web.example']) {
+    assert.equal(required(url), false);
+  }
+});
+
+check('gates: hold initial published errors until the same host and width finish', () => {
+  const live = 'https://main--site--org.aem.live';
+  for (const row of [{ pct: 1, probeErrors: ['clip'] }, { pct: null, error: 'missing capture' }]) {
+    const targets = new Map();
+    const record = (width, edsOrigin, at, data) => {
+      gates.recordGate(targets, width, { at, row: { ...data, edsOrigin } });
+      return gates.gateHolds(targets);
+    };
+    const pass = { pass: true, pct: 0 };
+    const first = record(360, live, 2, row);
+    assert.ok(first.stale);
+    assert.equal(first.failure, undefined);
+    assert.ok(record(360, live, 1, pass).stale);
+    assert.ok(record(360, live.replace('.live', '.page'), 3, pass).stale);
+    assert.ok(record(1440, live, 4, pass).stale);
+    assert.equal(record(360, live, 5, pass).stale, undefined);
+  }
+});
+
+check('gates: another table with the same capture cannot clear a stale result', () => {
+  const targets = new Map();
+  const row = { pass: true, pct: 1, measurementId: 'one', edsOrigin: 'https://example.test' };
+  contracts.recordGate(targets, 360, { row, at: 1 });
+  contracts.recordGate(targets, 360, { row: { ...row, staleEds: true, pct: null }, at: 2 });
+  contracts.recordGate(targets, 360, { row, at: 3 });
+  assert.ok(contracts.gateHolds(targets).stale);
+  const retry = { staleEds: true, edsOrigin: row.edsOrigin, error: 'offline retry' };
+  contracts.recordGate(targets, 360, { row: retry, at: 4 });
+  contracts.recordGate(targets, 360, { row, at: 5 });
+  assert.equal(contracts.gateHolds(targets).stale?.row.error, 'offline retry');
+  contracts.recordGate(targets, 360, { row: { ...row, measurementId: 'two' }, at: 6 });
+  assert.equal(contracts.gateHolds(targets).stale, undefined);
+});
+
+check('gates: an offline hold rejects the last pass even without proof on the error row', () => {
+  const targets = new Map();
+  const edsOrigin = 'https://main--site--org.aem.live';
+  const row = { pass: true, pct: 2, measurementId: 'old', edsOrigin };
+  const retry = { pct: null, staleEds: true, edsOrigin };
+  contracts.recordGate(targets, 360, { row, at: 1 });
+  contracts.recordGate(targets, 360, { row: retry, at: 2 });
+  contracts.recordGate(targets, 360, { row, at: 3 });
+  assert.ok(contracts.gateHolds(targets).stale);
+  contracts.recordGate(targets, 360, { row: { ...row, measurementId: 'new' }, at: 4 });
+  assert.equal(contracts.gateHolds(targets).stale, undefined);
+});
+
+check('gates: a partial failure is decisive but a probe timeout alone is not', () => {
+  const targets = new Map();
+  const record = (at, row) => {
+    contracts.recordGate(targets, 360, { at, row });
+    return contracts.gateHolds(targets).failure?.row;
+  };
+  const error = { pass: false, pct: null, failing: ['capture', 'probe'], probeErrors: ['clip'] };
+  assert.equal(record(1, error), undefined);
+  assert.equal(record(2, { ...error, pct: 1 }), undefined);
+  const failure = { ...error, failing: ['capture', 'content', 'probe'] };
+  assert.deepEqual(record(3, failure), failure);
+  assert.deepEqual(record(4, { pct: null, passWithOverride: true }), failure);
+  assert.deepEqual(record(5, error), failure);
+  assert.equal(record(6, { pct: 1, pass: true }), undefined);
+  for (const key of ['contentPass', 'clipPass', 'unitPass']) {
+    const row = { pass: false, pct: null, [key]: false };
+    assert.deepEqual(record(7, row), row);
+  }
+});
+
+check('gates: only a newer verdict from the same host and width can clear a hold', () => {
+  const targets = new Map();
+  const record = (width, edsOrigin, at, row) => {
+    const hit = { at, row: { edsOrigin, ...row } };
+    contracts.recordGate(targets, width, hit);
+    const { stale, failure } = contracts.gateHolds(targets);
+    return (stale || failure)?.row;
+  };
+  const fail = { pass: false, pct: 15 };
+  const pass = { pass: true, pct: 1 };
+  const live = 'https://main--site--org.aem.live';
+  const preview = live.replace('.live', '.page');
+  assert.equal(record(360, live, 2, fail).pct, 15);
+  assert.equal(record(360, live, 1, pass).pct, 15);
+  assert.equal(record(360, preview, 3, pass).pct, 15);
+  assert.equal(record(1440, live, 4, pass).pct, 15);
+  assert.equal(record(360, live, 5, { ...pass, probeErrors: ['clip'] }).pct, 15);
+  record(360, live, 5, { staleEds: true });
+  assert.equal(contracts.gateHolds(targets).failure?.row.pct, 15);
+  assert.equal(record(360, live, 6, { ...fail, passWithOverride: true }), undefined);
+  assert.equal(record(360, live, 7, { staleEds: true }).staleEds, true);
+  assert.equal(record(360, live, 8, { passWithOverride: true }).staleEds, true);
+  assert.equal(record(360, live, 9, pass), undefined);
+  const error = { error: 'pixel comparison failed', pct: null };
+  assert.equal(record(360, live, 10, error).staleEds, true);
+  assert.equal(record(360, preview, 11, pass).staleEds, true);
+  assert.equal(record(360, live, 12, pass), undefined);
+});
+
 // ---- contracts.mjs ---------------------------------------------------------------------------------------------------
 check('contracts.mjs re-exports every export of every lib file, the same binding (an `export *` name clash would drop one silently)', () => {
-  const all = [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage, edsFetch].flatMap((m) => Object.keys(m));
+  const libs = [paths, names, kinds, gates, taxonomy, resolve, daToken, sizing, tokens,
+    designFiles, samePage, edsFetch];
+  const all = libs.flatMap((m) => Object.keys(m));
   assert.equal(new Set(all).size, all.length, 'two lib files export the same name');
   assert.deepEqual(Object.keys(contracts).sort(), [...all].sort());
-  for (const m of [paths, names, kinds, taxonomy, resolve, daToken, sizing, tokens, designFiles, samePage, edsFetch]) for (const k of Object.keys(m)) assert.equal(contracts[k], m[k], k);
+  const bindings = new Map(Object.entries(contracts));
+  for (const m of libs) {
+    for (const [key, value] of Object.entries(m)) assert.equal(bindings.get(key), value, key);
+  }
 });
 
 console.log(`\n${failed ? `${failed} check(s) failed` : 'all checks passed'}`);

@@ -274,16 +274,14 @@ sibling SKILL.md files whole.
   frozen file is edited mid-wave); each
   archetype deployed and gated on its preview URL BEFORE its siblings
   render; one subagent per template cluster; C-final.
-- **The final gate runs against the PUBLISHED origin, not the harness**
-  (gate doc § The published-origin gate): `gate.sh <slug> "$LIVE"
-  "<preview-url>" <width> pub1 --full --marker "<brand or domain string>"`
-  through `run-bg.mjs`, in the page's ordinary gate dir. Nothing
-  pixel-shaped runs on the local harness.
-- **The delivery gate is the ALL-PAGES run** (gate doc § The all-pages
-  published-origin gate): `node stardust/scripts/replica/gate-all.mjs
-  [--only <slug,…>] [--skip-existing] [--eds-host <host>]` — pixel, height,
-  clipped text and missing or hidden content; a page without a row is
-  ungated. C-final ends with `update-coverage.mjs --gate`.
+- **Final gate on preview or live only** (gate doc § The published-origin gate, #164).
+  Run `gate.sh <slug> "$LIVE" "<preview-url>" <width> pub1 --full --marker "<brand or domain string>"`
+  through `run-bg.mjs` in the usual gate directory. Never judge local pixels.
+- **Delivery gate** (gate doc § The all-pages published-origin gate):
+  `node stardust/scripts/replica/gate-all.mjs [--only <slug,…>] [--eds-host <host>]`.
+  After redeploy add `--recapture-eds` at every width, even with `--skip-existing` (#164).
+  Check pixels, height, clipping and missing or hidden content. A missing or stale row stays open.
+  Finish C-final with `update-coverage.mjs --gate`.
 
 ## What replica never does
 

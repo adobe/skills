@@ -336,32 +336,20 @@ runs over the same stitched PNGs — no live hit):**
 
 ## Iteration discipline
 
-**Hard cap: 3 rounds per page, breakpoint and stage** (prototype, local-build,
-published): the first and two fix rounds. A round is a `gate.sh` or
-`chrome-compare` run ending in a verdict; a PASS after a PASS is free.
-`rounds.mjs` counts; `gate.sh` exits 6 until `rounds.mjs decide` records `accept-residual`, `re-prototype` or
-`extend` (a round lost to a named instrument defect).
+**Hard cap: 3 counted rounds per page, breakpoint and stage.** `rounds.mjs` counts verdicts
+for prototype, local-build, published and all-pages separately. A PASS after a PASS is free.
+For published repeats see #164 below. At the cap, `gate.sh` exits 6 until `rounds.mjs decide`
+records `accept-residual`, `re-prototype` or `extend` for a named instrument defect.
 
 - Measure first (iteration 1 IS the map — do not pre-polish).
 - **Chrome: parity probe first, pixels second.** Before a chrome band's first
   pixel round, run `chrome-parity.mjs` and clear its deltas (§ Pass bar,
   item 5); style deltas are named in one pass, pixels only say where.
 - Every fix cites the instrument line that demanded it.
-- **Before counting an iteration, verify the fix changed the render.** A
-  byte-identical differing-pixel count after a "fix" means the rule was a
-  no-op (recorded: a padding the EDS section wrapper already carried). The
-  count is on the verdict line.
-- **Verify geometry fixes on the RULE-BEARING element, cache-free (#117).**
-  One "parity verified" claim was wrong three ways: the probe matched a
-  heuristic element ("white column wider than 400px"), not the box carrying
-  the lifted rule — pair the same semantic element on both sides (the one
-  the fixed rule targets on the build; the one whose source rule was lifted
-  on live); the re-check ran through a
-  CACHED stylesheet (DevTools showed the old rule while both hosts
-  served the fix) — verify serving and re-render in a fresh context; and a reviewer's
-  screenshot encodes their zoom — back-compute their CSS viewport from an
-  element with a known percentage rule (a card at 851px under `width: 50%`
-  → 1702px) and reproduce it headlessly before their numbers overturn a fix.
+- **Verify geometry on the element that carries the rule (#117).** Match the same element on
+  both sides. Check the served rule and render in a fresh context (#164 for EDS).
+  For a reviewer screenshot, infer the CSS viewport from a known percentage width.
+  A card at 851px under `width: 50%` implies 1702px. Reproduce that viewport first.
 - Probe schedule per fix round: **pixels every round; content-diff +
   visual-diff at milestones** — iteration 1, after any fix that touched
   content or markup (not pure CSS values), and once at final. Across ~25
@@ -739,29 +727,44 @@ uncommented, unledgered edit is still a defect.
 
 ## The published-origin gate (EDS pipeline deltas)
 
-The published round is the Phase 4 command with the preview origin as the
-build URL — `gate.sh <slug> "$LIVE" "<preview-url>" <width> pub1 --full
---marker "<brand or domain string>"` through `run-bg.mjs` — so the same four
-probes, deadlines and verdict lines apply; no hand-written wrapper. The
-`--marker` is required here: the identity assertion greps the served page for
-the marker, and the slug sits in the prototype's file name, not in the
-preview page. Keep the ordinary `stardust/replica/gates/<slug>-<width>/`
-evidence dir — the `pub<N>` label keeps the round apart, and a new dir would
-force a fresh live capture against the hit-minimisation rule.
+**EDS freshness (#164, #117, #125, #126).** Run from the checkout you pushed. On `aem.page` and
+`aem.live`, both gates poll the target host for up to 3 minutes before capture or reuse.
+They match `/blocks/<b>/<b>.css` to the local bytes and check the browser response on capture.
+A purge, HTTP 200 or page marker cannot confirm the CSS.
 
-The prototype gate above proves the RECREATION; it does not prove the
-DELIVERED page. Local render harnesses systematically understate deltas
-because the real delivery pipeline transforms the markup — field rule
-(financial-services site, 8 pages published): a page gating at X% on the harness lands
-at X±(large) on the published origin until the transforms below are
-handled. **Only the published-origin number counts as the final gate** for
-a platform-delivered page: re-run the full gate (same instruments, same
-pass bar, same iteration discipline) with the live site as source and the
-published page — preview or live origin — as build. Judge the result in the
-published-origin regime (§ Pass bar, calibration honesty), not against
-prototype-regime numbers.
+After **every redeploy**, even outside the project ledger, use `--recapture-eds` for each affected
+page at each width. Keep the frozen source. Pass the comma-separated slugs from `site-index.mjs`
+to `--only` verbatim.
 
-Two rules for that final run:
+Set `BLOCK` to the block name, not its path. Set `HOST` to the preview or live host.
+Repeat for each `WIDTH` (defaults 1440 and 360). For a header or footer edit, omit `--only`.
+
+```bash
+set -euo pipefail
+SLUGS=$(node stardust/scripts/rollout/site-index.mjs --pages-using "$BLOCK" --slugs)
+node stardust/scripts/replica/run-bg.mjs start --name "regate-$BLOCK-$WIDTH" -- \
+  node stardust/scripts/replica/gate-all.mjs --only "$SLUGS" --eds-host "$HOST" \
+    --width "$WIDTH" --skip-existing --recapture-eds
+node stardust/scripts/replica/run-bg.mjs wait
+```
+
+**If the score repeats, report the actual gate message and round cost.** Different images can
+round to the same score. A percentage alone never means `unchanged`.
+
+- `STALE EDS`: no verdict, no counted round. Leave the page open (`gate.sh` exit 9 or a table
+  error). Check the branch and Code Sync. Retry when the host serves the new CSS.
+- `unchanged PASS` or `unchanged FAIL`: both images and the checks match after CSS verification.
+  No extra round. A failure still needs a fix.
+- `--skip-existing` alone can reuse a pass or an old shot. Reserve it for the same deploy.
+  `--compare-only` rebuilds the summary without a new capture.
+
+For a single page, run the Phase 4 command through `run-bg.mjs`:
+`gate.sh <slug> "$LIVE" "<preview-url>" <width> pub1 --full --marker "<brand or domain string>"`.
+It always takes a new build shot. The marker must occur in the HTML, unlike the prototype slug.
+
+Keep `stardust/replica/gates/<slug>-<width>/` and use a new `pub<N>` label for each round.
+Only preview or live results count for delivery. Use the published bounds in § Pass bar, not the
+prototype bounds. Two more rules:
 
 - **Re-probe live chrome metrics at deploy time — crawl captures are the
   CONTENT source, live-now is the chrome/metrics source.** The live site
@@ -818,6 +821,8 @@ none visible on a local harness):
   delivered `.plain.html` and rendered DOM, not the authored file.
 
 ## The all-pages published-origin gate (gate-all) — four criteria (#125)
+
+For a redeploy, follow #164 in § The published-origin gate first.
 
 **The recorded case.** A 96-page rollout of a pharmacy retailer gated its five archetypes and
 shipped the other pages unmeasured; the owner's first feedback was that they "don't look

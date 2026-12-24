@@ -44,6 +44,8 @@
  *                                  after it ran (lib.mjs libraryGap)
  *   site_index_missing[:stale]     pages were delivered but site-index.mjs has not indexed them
  *                                  (stardust/site-index.json), or it ran before the last page was (re-)delivered
+ *   stale_eds:N: <w>px: <slugs>    block CSS or capture still stale at this width
+ *   gate_failed:N: <w>px: <slugs>  a published recheck failed at this width
  *   rollout_incomplete             the last stardust:rollout I-dashboard ledger line (of --track, when given) is not
  *                                  an `end`
  *
@@ -61,9 +63,9 @@
 import { readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  readCoverage, readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
-  edsFetcher, RATE_LIMITED,
+import { readCoverage, readJSON, isSourceParity, publicUrl, scopeLine, libraryMarkerPath, libraryGap,
+  loadSibling, gatePassChecker, coverageChecks, gateTargets, recordGate, gateRowVerdict,
+  reconcileGates, edsFetcher, RATE_LIMITED,
 } from './lib.mjs';
 
 const UNFINISHED = new Set(['pending', 'content-pending', 'converting', 'deployed', 'stale']);
@@ -142,7 +144,7 @@ export function siteIndexGap(index, pages = []) {
  */
 export function doneGaps({ pages = [], findings = [], ledgerLines = [], notLive = null, sourceUrl404 = null, rateLimited = [], header = null, library = null, siteIndex = null, track = null }) {
   const gaps = [];
-  const unfinished = pages.filter((p) => UNFINISHED.has(statusOf(p)));
+  const unfinished = pages.filter((p) => UNFINISHED.has(statusOf(p)) || p.delivery?.gate?.staleEds);
   if (unfinished.length) gaps.push(`pages_unfinished:${unfinished.length}`);
   const failed = pages.filter((p) => statusOf(p) === 'failed' || (p.delivery && p.delivery.gate && p.delivery.gate.pass === false));
   if (failed.length) gaps.push(`pages_failed:${failed.length}: ${listed(failed.map(pathOf))}`);
@@ -187,6 +189,56 @@ export function unitsAdvisories(tables = []) {
   }
   return lines;
 }
+
+async function gateIssue(hit, page, check) {
+  const { row, width, file } = hit;
+  if (row.staleEds) return 'stale';
+  if (!row.edsOrigin) return null;
+  if (gateRowVerdict(row) === false) return 'failed';
+  if (row.pct == null) return null;
+  const reason = await check(row, width, file, row.firstPage && page);
+  return reason ? 'stale' : null;
+}
+
+async function historyIssue(history, page, check) {
+  let failure = null;
+  for (const { stale, measured } of history.values()) {
+    const issue = await gateIssue(stale || measured, page, check);
+    if (issue === 'stale') return issue;
+    if (issue) failure = issue;
+  }
+  return failure;
+}
+
+async function gateGaps(gates, pages, check, published) {
+  const names = existsSync(gates) ? readdirSync(gates) : [];
+  const widths = new Set(names.filter((n) => /^all-[0-9]+$/.test(n)).map((n) => n.slice(4)));
+  const coverage = new Map();
+  for (const page of pages) {
+    const checks = coverageChecks(gateTargets(page));
+    coverage.set(page, checks);
+    for (const hit of checks) widths.add(hit.width);
+  }
+  if (!widths.size) return [];
+  const { publishedRuns } = await loadSibling('replica', 'gate-evidence.mjs');
+  const gaps = [];
+  for (const width of widths) {
+    const { targets } = published.get(width) || publishedRuns(gates, width);
+    const issues = { stale: [], failed: [] };
+    for (const [page, checks] of coverage) {
+      const history = targets.get(page.slug) || new Map();
+      for (const hit of checks) if (hit.width === width) recordGate(history, width, hit);
+      const issue = await historyIssue(history, page, check);
+      if (issue) issues[issue].push(page.slug);
+    }
+    const { stale, failed } = issues;
+    const list = (items) => items.length + ': ' + width + 'px: ' + listed(items);
+    if (stale.length) gaps.push('stale_eds:' + list(stale) + '. Use --recapture-eds');
+    if (failed.length) gaps.push('gate_failed:' + list(failed));
+  }
+  return gaps;
+}
+
 /** The published-gate tables under a gates dir, by width (none when the dir or the table is absent). */
 export function readGateTables(gates) {
   let names = [];
@@ -290,7 +342,8 @@ async function main() {
 
   const pages = pagesDoc.pages || [];
   const findings = (readJSON(join(OUT, 'optimize', 'findings.json'), {}) || {}).findings || [];
-  const flow = (readJSON(arg('state', 'stardust/state.json'), {}) || {}).flow || null;
+  const state = arg('state', 'stardust/state.json');
+  const flow = readJSON(state)?.flow || null;
   let request = null; // one pace for both probes: they ask the same host
   try { request = OFFLINE ? null : edsFetcher(); } catch (e) { console.error(`rollout done-check: ${e.message}`); process.exit(2); }
   const live = OFFLINE ? null : await probeLive(host, deliveredPaths(pages), { request });
@@ -304,8 +357,15 @@ async function main() {
   const delivered = pages.filter((p) => DELIVERED.has(statusOf(p)) && p.path).map((p) => ({ path: p.path, deployedAt: p.delivery && p.delivery.deployedAt }));
   const library = libraryGap(readJSON(libraryMarkerPath(OUT)), { da: (config.site && config.site.da) || {}, delivered });
   const siteIndex = siteIndexGap(readJSON(arg('site-index', 'stardust/site-index.json')), pages);
-  const verdict = doneGaps({ pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, rateLimited, header, library, siteIndex, track: TRACK });
   const GATES = arg('gates', 'stardust/replica/gates');
+  const check = gatePassChecker(pages, state);
+  const byWidth = await reconcileGates(pages, GATES, check);
+  const verdict = doneGaps({
+    pages, findings, ledgerLines: readLedger(LEDGER), notLive, sourceUrl404, rateLimited,
+    header, library, siteIndex, track: TRACK,
+  });
+  verdict.gaps.push(...await gateGaps(GATES, pages, check, byWidth));
+  verdict.complete = verdict.gaps.length === 0;
   const advisories = [...wideAdvisories(readWideTables(GATES)), ...unitsAdvisories(readGateTables(GATES))];
 
   if (JSON_OUT) console.log(JSON.stringify({ ...verdict, ...(config.scope ? { scope: config.scope } : {}), ...(advisories.length ? { advisories } : {}) }));

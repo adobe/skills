@@ -52,6 +52,7 @@ const diff = join(root, 'stardust/scripts/diff');
 mkdirSync(replica, { recursive: true });
 mkdirSync(diff, { recursive: true });
 cpSync(join(scripts, 'gate.sh'), join(replica, 'gate.sh'));
+cpSync(join(scripts, 'edge-freshness.mjs'), join(replica, 'edge-freshness.mjs'));
 chmodSync(join(replica, 'gate.sh'), 0o755);
 cpSync(join(scripts, 'run-capped.mjs'), join(replica, 'run-capped.mjs'));
 // The reference URL guard (gate.sh § Reference URL) is real in every section: without it a round does not run.
@@ -88,13 +89,24 @@ stub(replica, 'stitch-shot.mjs', `
   if (once && !existsSync(once)) { writeFileSync(once, '1'); console.error('stitch-shot error: Target page, context or browser has been closed'); process.exit(1); }
   const rc = Number(process.env['STUB_STITCH_RC_' + side] || 0);
   if (rc) { console.error('stitch-shot error: stub exit ' + rc); if (rc === 8) console.error('stitch-shot: SOURCE CHANGED: ' + url + ' now HTTP 404'); process.exit(rc); }
-  writeFileSync(out, 'png');
+  const bytes = process.env.STUB_IMAGE || 'png';
+  const { createHash } = await import('node:crypto');
+  const imageHash = process.argv.includes('--expect-css') && !process.env.STUB_NO_HASH
+    ? createHash('sha256').update(bytes).digest('hex') : undefined;
+  writeFileSync(out, bytes);
   const json = out.replace(/\\.png$/i, '') + '.capture.json';
   const fonts = process.env['STUB_FONTS_NULL_' + side] ? { fontsFailed: null, fontCheck: 'failed: Execution context was destroyed' }
     : { fontsFailed: (process.env['STUB_FONTS_' + side] || '').split(',').filter(Boolean) };
   const hold = process.argv.includes('--hold-min') && !process.env['STUB_NO_HOLD_' + side] ? Number(process.argv[process.argv.indexOf('--hold-min') + 1]) : null; // the timer hold, as stitch-shot records it
   if (json && process.env['STUB_BAD_JSON_' + side]) writeFileSync(json, '{ "url": ');
-  else if (json && !process.env['STUB_NO_JSON_' + side]) writeFileSync(json, JSON.stringify({ url, out, width: 1440, vh: 900, settle: process.argv.includes('--settle'), ...fonts, fixedLayers: { capture: 'once', count: 0, late: 0 }, ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}), height: 2000 }, null, 2) + '\\n');
+  else if (json && !process.env['STUB_NO_JSON_' + side]) writeFileSync(json, JSON.stringify({
+    imageHash, url, out, width: 1440, vh: 900, settle: process.argv.includes('--settle'), ...fonts,
+    css: imageHash && !process.env.STUB_NO_CSS
+      ? JSON.parse(process.argv[process.argv.indexOf('--expect-css') + 1]) : undefined,
+    fixedLayers: { capture: 'once', count: 0, late: 0 },
+    ...(hold ? { timers: { hold, held: 1, intervals: 1, chains: 0, delays: [5000] } } : {}),
+    height: 2000,
+  }, null, 2) + '\\n');
   console.log('stitched ' + out);`);
 stub(replica, 'measure.mjs', `
   import { appendFileSync } from 'node:fs';
@@ -190,12 +202,23 @@ stub(diff, 'content-diff.mjs', `
   console.log('Tiers: looks-same 🔴 ' + s + ' · nothing-lost 🟡 ' + l + ' · accepted 🟢 0 (owner 0, auto 0) · advisory ' + (s || l ? 2 : 0));`);
 stub(diff, 'clip-probe.mjs', `
   console.log('argv ' + process.argv.slice(2).join(' '));
+  import { writeFileSync } from 'node:fs';
   const n = Number(process.env.STUB_CLIPPED || 0);
+  const out = process.argv.indexOf('--json');
+  if (out > 0) writeFileSync(process.argv[out + 1], JSON.stringify({ counts: { total: n } }));
   console.log('Clipped: ' + n + ' (text clipped ' + n + ', text hidden 0, controls hidden 0, controls clipped 0; advisory: clamped 0)');
   process.exit(n ? 2 : 0);`);
 stub(diff, 'content-presence.mjs', `
   console.log('argv ' + process.argv.slice(2).join(' '));
+  import { writeFileSync } from 'node:fs';
   const h = Number(process.env.STUB_HIDDEN || 0);
+  const out = process.argv.indexOf('--json');
+  const at = new Date().toISOString();
+  const findings = h ? [{ kind: 'HIDDEN LINK', n: h, text: process.env.STUB_LINK || 'More' }] : [];
+  const result = { _provenance: { at }, eds: { at }, totals: { hidden: h }, findings };
+  if (out > 0 && !process.env.STUB_NO_DETAIL) {
+    writeFileSync(process.argv[out + 1], JSON.stringify(result));
+  }
   console.log('Content: MISSING 0 (headings 0, links 0) / HIDDEN ' + h + ' (headings 0, links ' + h + ') / control-state 0');
   process.exit(h ? 2 : 0);`);
 stub(diff, 'unit-geometry.mjs', `
@@ -740,6 +763,84 @@ check('--help documents the three stages, the -proposed.html rule and GATE_REGIM
 
 // local-build rounds: their own budget in the same gate dir, the prototype stage's offset bound, stage in the verdict file.
 const stageRounds = (slug, stage) => { try { return JSON.parse(readFileSync(join(root, gdir(slug), 'rounds.json'), 'utf8')).stages[stage]?.rounds || []; } catch { return []; } };
+{
+  const host = 'https://main--site--org.aem.page';
+  const edge = join(root, 'edge.mjs');
+  const bin = join(root, 'bin');
+  for (const d of [bin, join(root, 'blocks/cards'), join(root, 'content')]) {
+    mkdirSync(d, { recursive: true });
+  }
+  const curl = '#!/bin/bash\nset -euo pipefail\necho identity\n';
+  writeFileSync(join(bin, 'curl'), curl, { mode: 0o755 });
+  writeFileSync(join(root, 'content/news.html'), '<main><div class="cards"></div></main>');
+  writeFileSync(join(root, 'blocks/cards/cards.css'), '.cards { color: red; }');
+  writeFileSync(edge, `globalThis.fetch = async url => {
+    const ok = String(url) === '${host}/blocks/cards/cards.css';
+    return new Response(process.env.STUB_CSS, {
+      status: ok ? 200 : 403, headers: { 'content-type': 'text/css' },
+    });
+  };`);
+  const args = ['news', 'https://live.example/news', host + '/news', '1440'];
+  const env = {
+    NODE_OPTIONS: '--import=' + edge, PATH: bin + ':' + process.env.PATH,
+    GATE_EDGE_TIMEOUT: '1', STUB_STITCH_COUNT: countFile, STARDUST_ROUND_CAP: '',
+  };
+  resetCount();
+  r = await gate([...args, 'old', '--marker', 'identity'], { ...env, STUB_CSS: 'old' });
+  check('stale published CSS blocks both captures and spends no round',
+    r.status === 9 && /STALE EDS:.*cards[.]css/.test(r.stderr) && attempts().length === 0
+      && !verdictJson('news', 'old') && !stageRounds('news', 'published').length,
+    'status ' + r.status + ' ' + r.stderr);
+  const log = join(root, 'edge-shot.log');
+  r = await gate([...args, 'fresh', '--marker', 'identity'], {
+    ...env, STUB_CSS: '.cards { color: red; }', STUB_STITCH_ARGS: log,
+  });
+  check('only the build sees the checked preview CSS', r.status === 0
+    && /^BUILD .*--expect-css .*cards[.]css/m.test(lines(log).join('\n'))
+    && !/^LIVE .*--expect-css/m.test(lines(log).join('\n')), r.stderr);
+  const run = (label, extra = {}) => gate([...args, label, '--marker', 'identity', '--full'], {
+    ...env, STUB_CSS: '.cards { color: red; }', STUB_PIXEL_JSON: '{"pct":12.18}', ...extra,
+  });
+  r = await run('repeat1');
+  check('a fresh failure after a pass costs a round', r.status === 2, r.stderr);
+  r = await run('repeat2');
+  check('a repeat with verified CSS and the same image remains FAIL and is free',
+    r.status === 2 && /unchanged/.test(r.stdout)
+      && stageRounds('news', 'published').at(-1)?.kind === 'unchanged', r.stdout);
+  r = await run('changed', { STUB_HIDDEN: '2' });
+  check('a changed probe still counts at the same percentage',
+    r.status === 2 && stageRounds('news', 'published').at(-1)?.kind === 'fix', r.stdout);
+  r = await run('capped');
+  check('the fourth counted round is still refused at the cap', r.status === 6, r.stdout);
+  const g = join(root, gdir('news'));
+  unlinkSync(join(g, 'rounds.json'));
+  const rebuilt = await run('reconstruct');
+  check('reconstruction retains the free repeat and the three counted rounds',
+    rebuilt.status === 6 && stageRounds('news', 'published').map((x) => x.kind).join()
+      === 'first,fix,unchanged,fix', rebuilt.stdout + rebuilt.stderr);
+  const noCss = await run('nocss', { STUB_NO_CSS: 'yes', STARDUST_ROUND_CAP: '0' });
+  check('an old build record without observed styles is not proof', noCss.status === 9
+    && !verdictJson('news', 'nocss') && stageRounds('news', 'published').length === 4,
+    noCss.stdout + noCss.stderr);
+
+  const noProof = await run('missing', { STUB_NO_HASH: 'yes', STARDUST_ROUND_CAP: '0' });
+  check('the build must report proof before comparison', noProof.status === 9
+    && !verdictJson('news', 'missing') && stageRounds('news', 'published').length === 4,
+    noProof.stdout + noProof.stderr);
+  const opts = { STUB_HIDDEN: '2', STARDUST_ROUND_CAP: '0' };
+  r = await run('changed-text', { ...opts, STUB_LINK: 'Help' });
+  check('a different hidden link with identical counts still costs a round', r.status === 2
+    && stageRounds('news', 'published').at(-1)?.kind === 'fix', r.stdout);
+  r = await run('same-text', { ...opts, STUB_LINK: 'Help' });
+  check('the same hidden link does not cost another round when only timestamps change',
+    r.status === 2 && stageRounds('news', 'published').at(-1)?.kind === 'unchanged', r.stdout);
+  r = await run('same-text', { ...opts, STUB_LINK: 'Help', STUB_NO_DETAIL: '1' });
+  check('a missing probe report cannot reuse a previous report for the same label',
+    r.status === 2 && stageRounds('news', 'published').at(-1)?.kind === 'fix', r.stdout);
+  r = await run('missing-again', { ...opts, STUB_NO_DETAIL: '1' });
+  check('two missing reports do not prove a repeat', r.status === 2
+    && stageRounds('news', 'published').at(-1)?.kind === 'fix', r.stdout);
+}
 const lbRound = (label, url, env = {}, extra = []) => gate(['lb', 'https://live.example/lb', url, '1440', label, '--marker', 'home-proposed', ...extra], { GATE_REGIME: '', STARDUST_ROUND_CAP: '', STUB_PIXEL_ARGS: pixelArgsFile, ...env }); // the cap is on here: rounds.mjs is in the sandbox
 const FAIL = { STUB_PIXEL_RC: '2' };
 for (const l of ['iter1', 'iter2', 'iter3']) await lbRound(l, buildUrl, FAIL);

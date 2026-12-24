@@ -15,6 +15,7 @@
 export * from './lib/paths.mjs';
 export * from './lib/names.mjs';
 export * from './lib/kinds.mjs';
+export * from './lib/gates.mjs';
 export * from './lib/taxonomy.mjs';
 export * from './lib/resolve.mjs';
 export * from './lib/da-token.mjs';

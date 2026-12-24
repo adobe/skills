@@ -34,6 +34,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { runInNewContext } from 'node:vm';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -63,6 +64,22 @@ const stderrOf = async (fn) => {
 };
 
 const argv = (...a) => ['node', SCRIPT, ...a];
+await check('expected CSS only applies to a build and needs a map of block hashes', () => {
+  const link = '/blocks/cards/cards.css';
+  const expected = { [link]: 'a'.repeat(64) };
+  const args = ['u', 'o', '--expect-css', JSON.stringify(expected)];
+  assert.deepEqual(parseArgs(argv(...args, '--build')).opts.expectCss, expected);
+  const widget = { '/widgets/tools/calc.css': 'b'.repeat(64) };
+  const build = (map) => parseArgs(argv('u', 'o', '--build', '--expect-css', JSON.stringify(map)));
+  assert.deepEqual(build(widget).opts.expectCss, widget);
+  assert.throws(() => build({ '/widgets/../other.css': 'b'.repeat(64) }), /--expect-css/);
+  assert.throws(() => build({ [link]: null }), /--expect-css/);
+  assert.throws(() => parseArgs(argv(...args)), /--build/);
+  for (const bad of ['null', '[]', '{', '{"/bad":"abc"}', '{"/blocks/cards/cards.css":1}']) {
+    assert.throws(() => parseArgs(argv('u', 'o', '--build', '--expect-css', bad)), /--expect-css/);
+  }
+});
+
 await check('parseArgs: positional url + out, defaults (1440×900, no settle, wait 1200, timeout 60000, dismissal on)', () => {
   const { url, out, opts } = parseArgs(argv('https://a/', 'o.png'));
   assert.equal(url, 'https://a/'); assert.equal(out, 'o.png');
@@ -838,8 +855,41 @@ if (pwProbe.status !== 0) {
   pages['/carousel-interval'] = hero('setInterval(next, 5000);');
   pages['/carousel-chain'] = hero('const tick = () => { next(); setTimeout(tick, 3000); }; setTimeout(tick, 3000);');
   pages['/late-content'] = html('Late', '<div id="a" style="height:100px"></div><div id="b" style="height:100px"></div><div id="c" style="height:100px"></div><section></section><script>const paint = (id, c) => () => { document.getElementById(id).style.background = c; }; setTimeout(paint("a", "#ff0000"), 2500); setTimeout(paint("b", "#00ff00"), 2500); setTimeout(paint("c", "#0000ff"), 3000);</script>');
+  const cardStyle = '.cards { color: red; }';
+  const blue = '.cards { background: rgb(0, 0, 255); }';
+  const inject = (query) => 'const sheet = document.createElement("link");'
+    + 'sheet.rel = "stylesheet";sheet.href = "/blocks/cards/cards.css?' + query + '";'
+    + 'document.head.append(sheet);';
+  const body = '<style>body{background:red;height:3600px}</style><main>Test</main>'
+    + '<script>document.body.className = "cards";';
+  const theme = '@import url("/blocks/cards/cards.css?fast");';
+  pages['/imports'] = html('Imports', '<style>@import url("/blocks/theme/theme.css");</style>'
+    + '<main class="cards" style="height:1200px"><h1>Imports</h1></main>');
+  pages['/no-css'] = html('No CSS', '<link rel="stylesheet" href="/blocks/banner/banner.css">'
+    + '<main><h1>Banner</h1></main>');
+  pages['/delayed-css'] = html('Delayed CSS', body + inject('slow') + '</script>');
+  pages['/slow-headers'] = html('Late headers', body + inject('headers') + '</script>');
+  pages['/late-css'] = html('Late CSS', body + inject('fast')
+    + 'addEventListener("scroll", () => { if (scrollY > 0) {' + inject('late')
+    + '} }, {once:true});</script>');
+  pages['/cards'] = html('Cards', '<link rel="stylesheet" href="/blocks/cards/cards.css?x=1">'
+    + '<section class="cards">One</section>');
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1/').pathname;
+    if (path === '/blocks/theme/theme.css') {
+      res.writeHead(200, { 'content-type': 'text/css' });
+      res.end(theme);
+      return;
+    }
+    if (path === '/blocks/cards/cards.css') {
+      res.writeHead(200, { 'content-type': 'text/css' });
+      if (req.url.endsWith('?slow') || req.url.endsWith('?headers')) {
+        if (req.url.endsWith('?slow')) res.flushHeaders();
+        setTimeout(() => res.end(blue), 2700);
+      } else if (req.url.endsWith('?late') || req.url.endsWith('?fast')) res.end(blue);
+      else res.end(cardStyle);
+      return;
+    }
     const body = pages[path];
     if (!body) { res.writeHead(404); res.end('not here'); return; }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...(path === '/csp' ? { 'content-security-policy': CSP } : {}) });
@@ -857,6 +907,81 @@ if (pwProbe.status !== 0) {
     child.on('close', (status) => resolveRun({ status, stdout, stderr, out, sidecar: sidecarOf(out), cap: existsSync(sidecarOf(out)) ? JSON.parse(readFileSync(sidecarOf(out), 'utf8')) : null }));
   });
   try {
+    const colored = (route, name = route, extra = []) => stitch('/' + route, name, [
+      '--build', '--wait', '50', '--no-dismiss', '--expect-css', JSON.stringify({
+        '/blocks/cards/cards.css': createHash('sha256').update(blue).digest('hex'),
+      }), ...extra,
+    ]);
+    for (const route of ['delayed-css', 'slow-headers']) {
+      await check('e2e: ' + route + ' paints the first chunk as well as the last', async () => {
+        const result = await colored(route);
+        assert.equal(result.status, 0, result.stderr);
+        const { PNG } = await import('pngjs');
+        const { data, width } = PNG.sync.read(readFileSync(result.out));
+        for (const y of [220, 3300]) {
+          const start = (y * width + 255) * 4;
+          assert.equal(data.toString('hex', start, start + 3), '0000ff', 'row ' + y);
+        }
+      });
+    }
+    await check('e2e: timeout while waiting for CSS gives no screenshot', async () => {
+      const result = await colored('slow-headers', 'timeout', ['--timeout', '1000']);
+      assert.equal(result.status, 9, result.stderr);
+      assert.match(result.stderr, /STALE EDS:/);
+      assert.equal(existsSync(result.out), false);
+      assert.equal(result.cap, null);
+    });
+    await check('e2e: reject a stylesheet reload during the stitch', async () => {
+      const result = await colored('late-css');
+      assert.equal(result.status, 9, result.stderr);
+      assert.match(result.stderr, /STALE EDS:.*cards[.]css/);
+      assert.equal(existsSync(result.out), false);
+      assert.equal(result.cap, null);
+    });
+    await check('e2e: wait for nested CSS imports and verify their bytes', async () => {
+      const hash = (text) => createHash('sha256').update(text).digest('hex');
+      const capture = (name, expected) => stitch('/imports', name, [
+        '--build', '--no-dismiss', '--wait', '50', '--timeout', '4000',
+        '--expect-css', JSON.stringify({
+          '/blocks/theme/theme.css': hash(theme), '/blocks/cards/cards.css': hash(expected),
+        }),
+      ]);
+      const stale = await capture('imports-old', cardStyle);
+      assert.equal(stale.status, 9, stale.stderr);
+      assert.match(stale.stderr, /browser CSS differs.*cards[.]css/);
+      assert.equal(existsSync(stale.out), false);
+      const result = await capture('imports', blue);
+      assert.equal(result.status, 0, result.stderr);
+      const { PNG } = await import('pngjs');
+      const { data, width } = PNG.sync.read(readFileSync(result.out));
+      const offset = (width * 215 + 180) * 4;
+      assert.equal(data.toString('hex', offset, offset + 3), '0000ff');
+    });
+    await check('e2e: record absent project CSS without waiting for a missing sheet', async () => {
+      const args = ['--build', '--wait', '50', '--timeout', '3000', '--no-dismiss',
+        '--expect-css', '{}'];
+      const result = await stitch('/no-css', 'missing-css', args);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.cap.css['/blocks/banner/banner.css'], null);
+    });
+    await check('e2e: verify the build CSS before saving its image and hash', async () => {
+      const path = '/blocks/cards/cards.css';
+      const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
+      const capture = (name, css, route = '/cards') => stitch(route, name, [
+        '--build', '--expect-css', JSON.stringify({ [path]: hash(css) }),
+      ]);
+      const fresh = await capture('current', cardStyle);
+      assert.equal(fresh.status, 0, fresh.stderr);
+      assert.equal(fresh.cap.imageHash, hash(readFileSync(fresh.out)));
+      assert.deepEqual(fresh.cap.css, { [path]: hash(cardStyle) });
+      const old = await capture('old', 'new css');
+      for (const stale of [old, await capture('absent', cardStyle, '/ok')]) {
+        assert.equal(stale.status, 9, stale.stderr);
+        assert.match(stale.stderr, /STALE EDS:.*cards[.]css/);
+        assert.equal(existsSync(stale.out), false);
+        assert.equal(stale.cap, null);
+      }
+    });
     const pngSize = (f) => { const b = readFileSync(f); return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }; };
     writeFileSync(join(work, 'failed.capture.json'), '{ "stale": true }\n');
     const [ok, article, consent, noDismiss, allowAll, fixed, late, hiddenFirst, unlisted, fonts, unread, failedCap, ...denied] = await Promise.all([stitch('/ok', 'ok'), stitch('/article', 'article'), stitch('/consent', 'consent', ['--consent', '#yes']), stitch('/consent', 'nodismiss', ['--no-dismiss']), stitch('/cmp-allow-all', 'allow-all'), stitch('/fixed', 'fixed'), stitch('/late', 'late'), stitch('/cmp-hidden-first', 'hidden-first'), stitch('/cmp-unlisted', 'unlisted'), stitch('/fonts', 'fonts'), stitch('/fonts-unreadable', 'unread'), stitch('/nope', 'failed'), stitch('/denied', 'denied'), stitch('/denied-late', 'denied-late'), stitch('/denied-heading', 'denied-heading')]);
