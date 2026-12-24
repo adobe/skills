@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+/**
+ * check-once.mjs after a change: a page that draws exactly what passed keeps its picture, any other is photographed; a page that
+ * failed three rounds is set aside. Real Chrome, local servers. Run: node check-once-same.test.mjs
+ */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'); let modules = null;
+try { modules = dirname(dirname(createRequire(import.meta.url).resolve('playwright/package.json'))); createRequire(import.meta.url).resolve('pixelmatch'); } catch { modules = null; }
+if (!modules) { console.log('skip  check-once same (playwright or pixelmatch not importable from the scripts dir)'); process.exit(0); }
+
+const cwd = mkdtempSync(join(tmpdir(), 'check-once-same-')); let failed = 0; const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:500px;padding:20px;box-sizing:border-box;background:#e8eef7}\n';
+const put = (f, t) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), t); };
+const text = { plain: 'A page without anything special', quote: 'A page with a quote', worse: 'A page that is built wrong' }; const slugs = Object.keys(text); let wrong = 0;
+const doc = (slug, h, more = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title><link rel="canonical" href="http://${h}/${slug}"><link rel="stylesheet" href="/styles/styles.css"><script nonce="${Math.random()}"></script></head><body><main><section><p>${text[slug]}</p></section><section><p${slug === 'quote' ? ' class="quote"' : ''}>Second part</p></section>${more}</main></body></html>`;
+// what a host serves: the live site its own styles, a build the project's file unless told otherwise
+const serve = (css, more = () => '') => new Promise((ok) => {
+  const srv = createServer((q, r) => { const p = q.url.split('?')[0].slice(1); if (p === 'styles/styles.css') { r.setHeader('content-type', 'text/css'); r.end(css()); return; } r.setHeader('content-type', 'text/html'); if (!text[p]) { r.statusCode = 404; r.end('none'); return; } r.end(doc(p, q.headers.host, more(p))); });
+  srv.listen(0, '127.0.0.1', () => ok({ srv, host: `http://127.0.0.1:${srv.address().port}` }));
+});
+const mine = () => readFileSync(join(cwd, 'styles/styles.css')); const bad = (p) => (p === 'worse' ? `<section style="height:${300 + wrong}px"><p>Too much</p></section>` : '');
+const live = await serve(() => CSS); const page = await serve(mine, bad); const other = await serve(mine, bad); const old = await serve(() => CSS, bad);
+const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.slice(0, 1500)}`); } };
+const run = (h, ...args) => new Promise((ok) => { const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', ...(h ? ['--eds-host', h.host, '--no-detail'] : ['freeze']), '--widths', '360', ...args], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0' } }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => ok({ code, out })); });
+const record = (slug) => JSON.parse(readFileSync(join(cwd, `stardust/replica/gates/check/pages/${slug}.json`), 'utf8')).widths[360]; const at = (...s) => s.map((x) => record(x).measuredAt); const two = ['--only', 'plain,quote'];
+try {
+  mkdirSync(join(cwd, 'stardust/scripts'), { recursive: true }); symlinkSync(modules, join(cwd, 'node_modules'));
+  for (const k of ['replica', 'stardust', 'diff', 'dynamics', 'rollout', 'deploy', 'extract']) cpSync(join(SKILLS, k, 'scripts'), join(cwd, 'stardust/scripts', k), { recursive: true, filter: (f) => !/\/test$/.test(f) });
+  put('styles/styles.css', CSS); put('blocks/none/none.css', ''); rmSync(join(cwd, 'blocks/none/none.css')); for (const p of slugs) put(`content/${p}.html`, `<main><div>${p}</div></main>`);
+  put('stardust/state.json', JSON.stringify({ site: { originUrl: live.host }, pages: slugs.map((slug) => ({ slug, url: `${live.host}/${slug}`, title: slug, type: slug, status: 'extracted' })) }));
+  put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: slugs.map((slug) => ({ slug, path: `/${slug}`, title: slug, templateId: slug, source: { sourceUrl: `${live.host}/${slug}` }, delivery: { status: 'deployed', deployedUrl: `${page.host}/${slug}` } })) }));
+  let r = await run(null); assert.equal(r.code, 0, r.out); r = await run(page, ...two); assert.equal(r.code, 0, r.out); let was = at('plain', 'quote'); assert.ok(was.every(Boolean), 'both passes are recorded');
+  await check('a new rule that touches no page: both pictures stand, both pages are read', async () => {
+    put('styles/styles.css', `${CSS}.table td{padding:4px}\n`); r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 of 2 page × width draw exactly what passed/, r.out); assert.match(r.out, /\(2 page loads, 0 reused\)/); assert.deepEqual(at('plain', 'quote'), was);
+    r = await run(page, ...two); assert.match(r.out, /\(0 page loads, 2 reused\)/, r.out);
+  });
+  await check('a rule that touches one page, by one shade: that one is photographed again, the other is not', async () => {
+    put('styles/styles.css', `${CSS}.quote{color:#010101}\n`); r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /1 of 2 page × width draw/, r.out); const now = at('plain', 'quote'); assert.equal(now[0], was[0]); assert.notEqual(now[1], was[1]); was = now;
+  });
+  await check('another host that serves the same: both pictures stand', async () => {
+    r = await run(other, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 of 2 page × width draw/, r.out); assert.deepEqual(at('plain', 'quote'), was);
+  });
+  await check('a host that does not serve the code that is here: nothing stands', async () => {
+    r = await run(old, ...two); assert.match(r.out, /does not serve 1 code file\(s\) as they are here \(styles\/styles\.css\)/, r.out); assert.notDeepEqual(at('plain', 'quote'), was);
+  });
+  await check('a changed page that fails three rounds is set aside; --again measures it once more; without a change no round counts', async () => {
+    const only = ['--only', 'worse']; r = await run(page, ...only); assert.equal(r.code, 2, r.out); assert.equal(record('worse').fails, 1); r = await run(page, ...only); assert.equal(record('worse').fails, 1, 'nothing changed: the same round');
+    for (const n of [2, 3]) { wrong += 10; r = await run(page, ...only); assert.equal(record('worse').fails, n, r.out); }
+    r = await run(page); assert.equal(r.code, 2, r.out); assert.match(r.out, /set aside after 3 failed rounds, not measured .*: worse/, r.out); assert.match(r.out, /check: 2 of 2 page/, r.out); assert.match(readFileSync(join(cwd, 'stardust/replica/gates/check/summary.md'), 'utf8'), /2 of 3/);
+    wrong += 10; r = await run(page, '--again', ...only); assert.match(r.out, /0 of 1 page/, r.out); r = await run(page, '--again', ...only); assert.equal(r.code, 2); assert.match(r.out, /failed after its last round, not measured: list it first in the report: worse/, r.out);
+  });
+  await check('every step leaves its time in log.jsonl', async () => {
+    const l = readFileSync(join(cwd, 'stardust/replica/gates/check/log.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x)); assert.ok(l.some((x) => x.step === 'pictures')); assert.equal(l.at(-1).step, 'end'); assert.ok(!existsSync(join(cwd, 'stardust/replica/gates/check/recheck.lock')));
+  });
+} catch (e) { failed += 1; console.log(`✗ setup\n  ${e.message.slice(0, 1500)}`); } finally { for (const h of [live, page, other, old]) h.srv.close(); rmSync(cwd, { recursive: true, force: true }); }
+console.log(failed ? `\ncheck-once-same: ${failed} check(s) failed` : '\ncheck-once-same: all checks passed'); process.exit(failed ? 1 : 0);

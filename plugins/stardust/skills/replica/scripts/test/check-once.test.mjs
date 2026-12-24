@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, hostless, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, linkKey, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -19,10 +19,6 @@ const item = (text, y = 0, kind = 'text', state = 'visible') => ({ kind, state, 
 const ok = { pass: true, alignedPct: 0.4, pct: 3, heightDelta: 2, reasons: [] };
 const read = { overflow: 0, missing: [] };
 
-check('hostless: the host and the one-time nonce do not make two pages different, anything else does', () => {
-  const page = (h, n, t = 'x') => hostless(`<link href="https://${h}/a"><script nonce="${n}"></script><style nonce="${n}"></style><p>${t}</p>`, h);
-  assert.equal(page('a.aem.page', 'q+1/='), page('a.aem.live', 'z$&2')); assert.notEqual(page('a.aem.page', 'q'), page('a.aem.live', 'q', 'y'));
-});
 check('parseArgs: five widths and 1 % by default; bad values are refused', () => {
   const o = parseArgs(['--only', 'a, b'], {}); assert.deepEqual(o.widths, WIDTHS); assert.deepEqual(WIDTHS, [360, 768, 1024, 1440, 2560]); assert.deepEqual([parseArgs(['recheck', 'a', '--width', '768'], {}).slug, parseArgs(['recheck', 'a', '--width', '768'], {}).width], ['a', 768]); assert.equal(o.threshold, 1); assert.deepEqual(o.only, ['a', 'b']);
   assert.equal(parseArgs(['freeze'], {}).cmd, 'freeze');

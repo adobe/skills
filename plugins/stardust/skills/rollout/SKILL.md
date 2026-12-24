@@ -249,7 +249,10 @@ carousel advances untouched.
 
 **Published-origin gate over the roster (#125).** The DELIVERY verdict is
 replica's `check-once.mjs`
-(`skills/replica/reference/check-once.md`), on the live host.
+(`skills/replica/reference/check-once.md`), on the live host. A page with a
+pass there is done: a second full round is not part of this phase, also not
+when its picture was taken on the preview host (the check has compared what
+both draw).
 `update-coverage.mjs --gate
 stardust/replica/gates/check/summary.json` writes each row into
 `delivery.gate` and flips a failing page to `failed`; `verify` never marks it

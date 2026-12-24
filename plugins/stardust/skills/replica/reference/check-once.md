@@ -20,8 +20,14 @@ A stopped `freeze` keeps what it finished: start it again and it does the rest.
 **A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly wrong
 colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed or cut
 off, every link goes where the live one goes and every image keeps its alt text. A page that passed is not measured
-again until its content, its blocks, the shared code or the live reference change: the script decides that, never you.
-Run it as often as you like; it costs only the pages that changed.
+again until its content, its code, its host or the live reference change: the script decides that, never you. After such
+a change it loads the page and compares what is drawn: every box, style, text, image and font. Where nothing differs
+from what passed, the picture stands and only text, links and overflow are judged again; any difference is photographed.
+Run it as often as you like. Never delete its records to have every page photographed again: that shows nothing new.
+
+**Fix by cause, not by page.** Check all pages of a type, then read all failures together and group them. Fix every
+cause once, publish once, check once. A change in a block's own file touches fewer pages than one in `styles.css`:
+prefer it when the cause is in the block.
 
 **A flagged page:**
 
@@ -32,8 +38,9 @@ Run it as often as you like; it costs only the pages that changed.
 3. Only when the cause is still unknown, run ONE instrument for that width: `measure.mjs --against` (boxes and
    computed styles), `chrome-parity.mjs` (header or footer bands), `gate.sh … --full` (everything). Never on a
    page that passed.
-4. Check again. After three failed checks of a page at a width, stop adjusting: rebuild the block that causes it from
-   the source's own boxes and rules (`source-spec.mjs compare`, `css-rules.mjs`).
+4. Check again. After three failed rounds at a width the script sets the page aside and goes on with the others. Stop
+   adjusting it: when the others pass, rebuild the block that causes it from the source's own boxes and rules
+   (`source-spec.mjs compare`, `css-rules.mjs`), then `check --again --only <slug>`, once.
 
 **The live page is captured once, and looked at again when a page fails.** Start `check-once.mjs recheck` in the
 background as soon as a check reports failures, and fix meanwhile. A page that failed once passes only after its second
@@ -42,8 +49,8 @@ vary by themselves are masked, text that is gone is no longer asked for, a page 
 it) becomes the new reference, twice at most. When the live page has not changed it says so: the difference is in the
 build. No other way to excuse a difference exists; a written reason does not pass a page.
 
-**A page that cannot pass stays `failed`.** Never delete it, hide it or lower the bar. Go on with the others, come back
-once, then list it first in the report with its widths, numbers and cause. The site is not ready while one is left.
+**A page that cannot pass stays `failed`.** Never delete it, hide it or lower the bar. After its last round, list it
+first in the report with its widths, numbers and cause. The site is not ready while one is left.
 
 **When the check itself looks wrong** (the page says what the live page says and it is still flagged): do not change
 right content or code to please it: no invisible characters, no reworded text, no hidden copy. Leave the page `failed`
@@ -56,8 +63,8 @@ build has if the live page shows it.
 source often serves a smaller rendition to small screens, and the platform serves its own sizes.
 
 **Do not wait for the whole `freeze`.** It takes the first page of every type first: check those as soon as their
-pictures are there (`--only <slug,…>`), while the rest is still being captured. A pass on `aem.page` counts on
-`aem.live` when both serve the same page and code: the script compares them and only reads the page again.
+pictures are there (`--only <slug,…>`), while the rest is still being captured. A pass on `aem.page` counts
+on `aem.live` when the page draws the same there: one check on `aem.live` at the end tells, and that is the last one.
 
 **What is not run:** a confirmation round after a pass, a second roster table, the wide report. The content-cap row
 (`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.

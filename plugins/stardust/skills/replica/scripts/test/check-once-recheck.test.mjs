@@ -55,19 +55,6 @@ try {
   await check('second check: what the live page changed is excused, the wrong build is not', async () => {
     const r = await run(...args); assert.equal(r.code, 2, r.out); assert.deepEqual(slugs.filter((x) => !row(x).pass), ['short', 'wrong'], `${r.out}\n${JSON.stringify(slugs.map((x) => row(x).reasons))}`); assert.equal(visits.wrong, 2, 'no third look');
   });
-  await check('a pass carries over to another host only when it serves the same page and code; the page is still read there', async () => {
-    mkdirSync(join(cwd, 'styles'), { recursive: true }); for (const d of ['content', 'blocks']) mkdirSync(join(cwd, d)); for (const p of ['good', 'changed']) writeFileSync(join(cwd, `content/${p}.html`), `<main><div>${p}</div></main>`); // a pass is recorded only for a page whose own file is here
-    writeFileSync(join(cwd, 'styles/styles.css'), 'a{}'); const css = { css: 'a{}' };
-    const host = (pages) => new Promise((ok) => { const srv = createServer((q, r) => { const f = q.url.slice(1); if (f === 'styles/styles.css') { r.end(css.css); return; } r.setHeader('content-type', 'text/html'); if (!pages[f]) { r.statusCode = 404; r.end('none'); return; } r.end(pages[f]().replace('</head>', `<link rel="canonical" href="http://${q.headers.host}/${f}"><script nonce="${Math.random()}"></script></head>`)); }); srv.listen(0, '127.0.0.1', () => ok({ srv, host: `http://127.0.0.1:${srv.address().port}` })); });
-    const x = await host(build); const y = await host({ ...build, changed: () => doc([...base, s('#fff', 'One more line')]) }); const on = (h) => ['--eds-host', h.host, '--widths', '360', '--no-detail', '--only', 'good,changed'];
-    const at = (slug) => JSON.parse(readFileSync(join(cwd, `stardust/replica/gates/all-360/${slug}/pixel.json`), 'utf8')).capturesDropped;
-    let r = await run(...on(x)); assert.equal(r.code, 0, r.out); const before = at('good').at; assert.ok(before, 'the pass is recorded');
-    r = await run(...on(y)); assert.match(r.out, /1 of 2 page\(s\) that passed on another host/, r.out); assert.equal(at('good').at, before, 'the picture stands'); assert.equal(row('good').pass, true); assert.equal(row('changed').pass, false, r.out); assert.match(r.out, /\(2 page loads, 0 reused\)/);
-    r = await run(...on(y)); assert.match(r.out, /1 reused/, r.out);
-    let turn = 0; const z = await new Promise((ok) => { const srv = createServer((q, r) => { if (q.url === '/styles/styles.css') { turn += 1; r.end('b{}'); return; } r.setHeader('content-type', 'text/html'); r.end((build[q.url.slice(1)] || (() => 'none'))()); }); srv.listen(0, '127.0.0.1', () => ok({ srv, host: `http://127.0.0.1:${srv.address().port}` })); });
-    r = await run(...on(z)); assert.ok(turn > 0); assert.match(r.out, /0 of 1 page/, `another stylesheet: nothing carries over\n${r.out}`); assert.notEqual(at('good').at, before); z.srv.close();
-    x.srv.close(); y.srv.close(); for (const d of ['styles', 'content', 'blocks']) rmSync(join(cwd, d), { recursive: true });
-  });
   await check('a style rule for one checked width stops the check', async () => {
     mkdirSync(join(cwd, 'blocks/list'), { recursive: true }); const f = join(cwd, 'blocks/list/list.css'); writeFileSync(f, 'a{}\n@media (width >= 1020px) and (width <= 1030px) { li { margin-bottom: -30px } }\n');
     const r = await run(...args, '--only', 'good'); assert.equal(r.code, 1, r.out); assert.match(r.out, /list\.css:2 @media \(width >= 1020px\) and \(width <= 1030px\)/); rmSync(f);
