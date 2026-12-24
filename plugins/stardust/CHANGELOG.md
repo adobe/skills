@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.3](https://github.com/adobe/skills/compare/plugin/stardust/v1.2.2...plugin/stardust/v1.2.3) (2026-12-24)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate asks for a page at the URL of its delivered document ([#1103](https://github.com/adobe/skills/issues/1103)) ([42acd41](https://github.com/adobe/skills/commit/42acd4131c45092bbba2221feaee1281f0937649)), closes [#1088](https://github.com/adobe/skills/issues/1088) [#1088](https://github.com/adobe/skills/issues/1088)
+
 ## [1.2.2](https://github.com/adobe/skills/compare/plugin/stardust/v1.2.1...plugin/stardust/v1.2.2) (2026-12-24)
 
 
