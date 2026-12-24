@@ -1916,3 +1916,218 @@
     - skills/da-auth/SKILL.md
     - evals/da-auth-admin-403
 
+
+- id: da-app-sdk-import
+  claim: >-
+    The Experience Workspace App SDK is the default export of
+    `https://da.live/nx/utils/sdk.js` (`import DA_SDK from ...`). The module
+    sets no global; the first example on aem.live's apps-plugins page reads
+    `DA_SDK` without importing it in its own module. `await DA_SDK` gives the
+    shell's ready payload plus `actions`: `context` (`org`, `repo` = the site,
+    `ref`, `path`, `search`, `hash`, `daOrigin`, `imsOrigin`), `token` (the
+    user's IMS access token), `email` and, when the shell has panels (full-page apps too),
+    `capabilities`.
+  question: >-
+    How does code in an Experience Workspace (da.live) app get the App SDK,
+    and what does the resolved SDK object contain?
+  source: >-
+    https://www.aem.live/docs/ew/developing/apps-plugins;
+    https://da.live/nx/utils/sdk.js (DA_SDK, resolve({...e.data, actions}));
+    https://da.live/nx/blocks/shell/shell.js (getParts, postMessage in handleLoad);
+    adobe/da-nx@84e6918 nx/utils/sdk.js
+  used_by:
+    - skills/da-app/SKILL.md
+    - skills/da-app/references/sdk.md
+    - evals/da-app-build-tool/criteria.json
+
+- id: da-app-sdk-never-resolves
+  claim: >-
+    `DA_SDK` resolves only when the da.live shell posts its `ready` message
+    with a MessagePort, about 750 ms after the iframe loads. `sdk.js` has no
+    timeout, so in a page opened outside da.live (aem up, a plain tab, a unit
+    test) `await DA_SDK` waits forever without an error.
+  question: >-
+    A da.live app page awaits DA_SDK. A developer opens the page directly at
+    localhost:3000 under aem up. What happens and why?
+  source: >-
+    https://da.live/nx/utils/sdk.js (window message listener, no timer);
+    https://da.live/nx/blocks/shell/shell.js (setTimeout 750 in handleLoad)
+  used_by:
+    - skills/da-app/SKILL.md
+    - skills/da-app/references/testing.md
+    - evals/da-app-build-tool/criteria.json
+    - evals/da-app-broken-registration/criteria.json
+
+- id: da-app-iframe-host
+  claim: >-
+    `https://da.live/app/{org}/{site}/{path}` loads `{path}.html` in an iframe
+    from `https://{ref}--{site}--{org}.preview.da.live` when the preview
+    sign-in (`/gimme_cookie` with the user's token) succeeds, otherwise from
+    `https://{ref}--{site}--{org}.aem.live`; `?ref=local` loads
+    `http://localhost:3000/{path}.html`. The shell appends its own query and
+    hash to the iframe URL. `ref` defaults to `main`.
+  question: >-
+    When an editor opens https://da.live/app/{org}/{site}/tools/report, which
+    URL does da.live actually load, and from which host?
+  source: >-
+    https://da.live/nx/blocks/shell/shell.js (getUrl, createIframe);
+    https://da.live/nx/utils/utils.js (getLivePreviewUrl, livePreviewLogin);
+    https://www.aem.live/docs/ew/developing/apps-plugins (ref, ref=local)
+  used_by:
+    - skills/da-app/SKILL.md
+    - skills/da-app/references/sdk.md
+
+- id: da-app-ref-host-label
+  claim: >-
+    The shell accepts `org`, `repo` and `ref` only if each matches
+    `^[a-z0-9_-]+$` (case-insensitive), because they become the host label
+    `{ref}--{site}--{org}`. Anything else, such as `?ref=feat/x`, shows
+    "Invalid app URL." and loads nothing.
+  question: >-
+    Can you test a da.live app from a branch named feature/new-ui with
+    ?ref=feature/new-ui? What happens?
+  source: >-
+    https://da.live/nx2/utils/site-origin.js (isValidSiteIdentifier, getSiteOrigin);
+    https://da.live/nx/blocks/shell/shell.js (init); adobe/da-nx dea062c (#1126)
+  used_by:
+    - skills/da-app/SKILL.md
+    - skills/da-app/references/sdk.md
+    - evals/da-app-build-tool/criteria.json
+    - evals/da-app-broken-registration/criteria.json
+
+- id: da-app-trust-dialog
+  claim: >-
+    Before loading an app, the da.live shell shows a warning that the app
+    "may take any action on your behalf, including deleting content", unless
+    the org is `adobe` or the repo is `adobe-commerce/storefront-tools` or
+    `adobe-rnd/aem-apps`. Continue stores `trustedApps["org/repo/ref"]` in
+    da.live's localStorage, so it asks once per browser and per ref (a new
+    branch or `local` asks again).
+  question: >-
+    What does a user see the first time they open a custom da.live app from
+    their own GitHub repo, and when does it come back?
+  source: >-
+    https://da.live/nx/blocks/shell/shell.js (TRUSTED_ORGS, TRUSTED_APPS,
+    isAppTrusted, trustApp, showDisclaimer)
+  used_by:
+    - skills/da-app/SKILL.md
+    - skills/da-app/references/sdk.md
+    - evals/da-app-build-tool/criteria.json
+
+- id: da-app-dafetch-any-host
+  claim: >-
+    `actions.daFetch(url, opts)` adds `Authorization: Bearer <IMS token>` to
+    whatever URL it is given; it checks no host. On 401 it starts sign-in and returns
+    the 401 without retrying. `resp.permissions` is the `x-da-actions` value
+    after `=`, split on commas (e.g. `['read','write']`), or `undefined`
+    when the header is absent.
+  question: >-
+    In a da.live app, what does actions.daFetch add to a request, which hosts
+    does it send the token to, what happens on a 401, and how can the app
+    tell whether the user may write?
+  source: >-
+    https://da.live/nx/utils/daFetch.js (daFetch); adobe/da-nx@84e6918
+    nx/utils/daFetch.js
+  used_by:
+    - skills/da-app/SKILL.md
+    - skills/da-app/references/sdk.md
+    - evals/da-app-build-tool/criteria.json
+
+- id: da-app-sethash-one-way
+  claim: >-
+    `actions.setHash(hash)` sets `location.hash` of the da.live page, so the
+    app's state is in a shareable URL that is passed back to the iframe on
+    reload. The shell forwards no later hash change to the iframe, so the
+    browser's Back button changes the da.live URL but not the app.
+  question: >-
+    A da.live full-page app has its own client-side router. How can its
+    current view appear in the da.live URL, and does the browser Back button
+    then navigate inside the app?
+  source: >-
+    https://da.live/nx/blocks/shell/shell.js (port1.onmessage setHash, getUrl);
+    live check on a da.live site 2026-12-16 (Back left the app on the page)
+  used_by:
+    - skills/da-app/SKILL.md
+    - skills/da-app/references/sdk.md
+
+- id: da-app-apps-path-full-url
+  claim: >-
+    An `apps` sheet row in the site config (`title`, `description`, `image`,
+    `path`, `ref`) makes a card at `https://da.live/apps#/{org}/{site}`. Its
+    Open link is the row's `path` as given, resolved against da.live, with
+    `#/{org}/{site}` set as hash; so `path` must be the full app URL
+    `https://da.live/app/{org}/{site}/{path}`, and a relative `/tools/x`
+    opens `https://da.live/tools/x`, a 404. Without `image` the card shows a
+    generic icon; a row whose `ref` is not `main` shows only on
+    `apps?ref=<that ref>`.
+  question: >-
+    You add your da.live app to the apps sheet of the site config. What goes
+    in the path column, and what happens with a path like /tools/report?
+  source: >-
+    https://www.aem.live/docs/ew/developing/apps-plugins (Enable, example rows);
+    https://da.live/nx/blocks/site-apps/site-apps.js (getCard, getIsAppAllowed);
+    https://da.live/nx2/utils/utils.js (withSiteHash)
+  used_by:
+    - skills/da-app/SKILL.md
+    - evals/da-app-build-tool/criteria.json
+    - evals/da-app-broken-registration/criteria.json
+
+- id: da-app-config-replace
+  claim: >-
+    `POST https://admin.da.live/config/{org}/{site}/` (multipart field
+    `config`) stores the given JSON as the whole config: no merge, no
+    history. It needs CONFIG write on the site or org (403 otherwise), and a
+    body with a `permissions` sheet must keep a CONFIG write row with a group
+    (400 otherwise). Adobe's ew-extensions refuse to write after a 404, empty
+    or unrecognised read, because a write built on it wiped a site's config.
+  question: >-
+    A script adds a row to the apps sheet by POSTing only that sheet to the
+    DA config API. What happens to the rest of the site config, and how
+    should such a write be done?
+  source: >-
+    adobe/da-admin@a7041ac src/storage/kv/put.js, src/routes/config.js;
+    https://github.com/adobe-rnd/ew-extensions/pull/96;
+    https://da.live/nx2/utils/api.js (config.save)
+  used_by:
+    - skills/da-app/SKILL.md
+    - skills/da-app/references/config.md
+    - evals/da-app-broken-registration/criteria.json
+
+- id: da-app-data-not-public
+  claim: >-
+    Files an app writes under a dot-folder of the site in DA (for example
+    `PUT https://admin.da.live/source/{org}/{site}/.my-app/data.json`) are
+    read back from admin.da.live with the user's token; `content.da.live`
+    answers 401 for them without a token.
+  question: >-
+    Where can a da.live app keep its own data in the site's content, and can
+    anyone fetch those files without signing in?
+  source: >-
+    live checks on a da.live site 2026-12-15 (PUT 201, GET 200 with token,
+    content.da.live 401 without); https://www.aem.live/docs/ew/developing/apps-plugins
+  used_by:
+    - skills/da-app/SKILL.md
+    - evals/da-app-build-tool/criteria.json
+    - evals/da-app-broken-registration/criteria.json
+
+- id: da-app-library-plugin-row
+  claim: >-
+    A library plugin is a row of the site config's `library` sheet (columns
+    `title`, `path`, `format`, `ref`, `icon`, `experience`). In the classic
+    editor `experience` is `inline` (default, panel iframe), `window` (new
+    tab) or any value containing `dialog`; a `path` starting with `/` is
+    resolved against `{ref}--{site}--{org}.aem.live`; a row with a `ref`
+    other than main shows only with the same `?ref=`. Plugins get
+    `sendText`, `sendHTML`, `closeLibrary`; canvas-only actions depend on
+    `capabilities`.
+  question: >-
+    How do you register a custom plugin in the Experience Workspace editor's
+    library panel, and which options control how it opens?
+  source: >-
+    https://www.aem.live/docs/ew/administering/set-up-library (library tab
+    columns); adobe/da-live@27422c8 blocks/edit/da-library/helpers/helpers.js
+    (fetchLibraryConfig, calculateSources, getIsPluginAllowed),
+    blocks/edit/da-library/da-library.js
+  used_by:
+    - skills/da-app/SKILL.md
+    - skills/da-app/references/library-plugins.md

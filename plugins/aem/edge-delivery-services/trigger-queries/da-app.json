@@ -1,0 +1,122 @@
+{
+  "name": "da-app trigger queries",
+  "description": "Should trigger when building, testing, registering or debugging a page that runs inside da.live / Experience Workspace with the App SDK: a full-page app (apps sheet) or a library plugin (library sheet), the SDK handshake, user, token and daFetch, ?ref= testing, the trust dialog, and the app's own data in DA. Near misses are page HTML (da-content), tokens for scripts outside da.live (da-auth), block library entries (aem-block-library), layout view editability (aem-layout-view), page metadata (da-content), DA permissions (ops) and Sidekick plugins, which are a different extension point.",
+  "fixture": {
+    "repoUrl": "https://github.com/adobe/aem-boilerplate.git",
+    "ref": "5cea543707db900c92014b0bba93564fe325b9e4"
+  },
+  "queries": [
+    {
+      "id": "y-new-tool-page",
+      "query": "Our editors want a page inside da.live that lists every draft with its owner. How do I build that in our site repo so it opens from the Apps page?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-sdk-hangs-locally",
+      "query": "My tools/report.html works when I open it from the Apps page in DA, but under aem up on localhost it sits on its spinner forever with no console error. Why?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-apps-card-404",
+      "query": "I put our tool in the config so it shows as a card on the DA Apps page. The card is there, but clicking it lands on a 404 at da.live/tools/report.",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-ref-branch",
+      "query": "How can I open the version of our internal authoring tool that's on my feature branch inside DA before I merge it to main?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-email-of-user",
+      "query": "Inside our da.live app I need the signed-in editor's email to record who approved a page. Where do I get it?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "y-hide-save",
+      "query": "Our custom da.live tool should hide the Save button for people who can only read the folder. How can the tool know?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "y-library-plugin",
+      "query": "I want authors to click something in the editor's side panel that drops a pre-filled product card into the page they're editing. How do I build and hook that up?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "y-trust-warning",
+      "query": "When colleagues open our custom app in da.live they get a warning that it may delete content. Can we get rid of it, and why does it come back on another branch?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "y-store-app-data",
+      "query": "Our internal tool inside DA needs to save a small JSON file of settings that survives reloads, without committing it to GitHub. Where should it put it?",
+      "should_trigger": true,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "n-page-html-dropped",
+      "query": "I uploaded a page to admin.da.live and the section-metadata style is missing in preview. What's wrong with my HTML?",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "n-script-token",
+      "query": "My Node script gets 401 from admin.da.live/list. How do I authenticate it from my laptop?",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "n-block-library-entry",
+      "query": "The new tabs block is finished. Add it to the block library so authors in Experience Workspace can insert it.",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "n-layout-view",
+      "query": "Authors can't edit the text of our hero block in layout view. What in the block code breaks it?",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "train"
+    },
+    {
+      "id": "n-metadata-ignored",
+      "query": "The metadata block on our DA page sets a template, but the previewed page ignores it. What's wrong with the page content?",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "n-permissions-row",
+      "query": "Give the translation team's group write access to /fr in our DA site's permissions sheet.",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "test"
+    },
+    {
+      "id": "n-sidekick-plugin",
+      "query": "How do I add a custom button to the AEM Sidekick toolbar for our Google Docs authors?",
+      "should_trigger": false,
+      "skill": "da-app",
+      "split": "test"
+    }
+  ]
+}

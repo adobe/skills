@@ -1,0 +1,7 @@
+{
+  "description": "Build a small Experience Workspace app in aem-boilerplate and say how to register and test it (no network needed; evidence is in the files and NOTES.md)",
+  "fixture": {
+    "repoUrl": "https://github.com/adobe/aem-boilerplate.git",
+    "ref": "5cea543707db900c92014b0bba93564fe325b9e4"
+  }
+}
