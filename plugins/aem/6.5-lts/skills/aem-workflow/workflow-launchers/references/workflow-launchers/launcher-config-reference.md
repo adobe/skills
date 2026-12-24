@@ -85,11 +85,11 @@ Example from an OOTB launcher:
 excludeList="lastTransferredForTagging,jcr:lastModified,dc:format,event-user-data:changedByWorkflowProcess,event-user-data:changedByPageManagerCopy"
 ```
 
-### `runModes` (String, optional)
+### `runModes` (String)
 
-Restricts the launcher to specific run modes: `author`, `publish`. Leave empty for all run modes.
+Use `runModes="author"` or `runModes="publish"` to restrict the launcher to that role, or `runModes="*"` for all run modes. Do not omit the property: an absent property did not activate launchers in the tested 6.5 LTS author instance.
 
-> **Note:** `runModes` honoring on `cq:WorkflowLauncher` has known inconsistencies on AEM 6.5 LTS. If reliable run-mode restriction is required, package the launcher's `.content.xml` under a `config.author/` (or `config.publish/`) folder and let Sling's run-mode-aware OSGi config handling drive it, instead of relying solely on this property.
+This is a single JCR String, not a multi-valued property: in FileVault XML use `runModes="author"`, not the array syntax `[author]`. A `config.author/` or `config.publish/` folder under the launcher configuration path does not gate launchers by run mode.
 
 ### `transient` (Boolean, optional)
 
@@ -105,7 +105,7 @@ When `true`, the launcher matches events but does not start the configured workf
 
 ## Complete `.content.xml` Templates
 
-> **Run-mode restriction:** these templates intentionally omit `runModes` because that property's honoring is unreliable on `cq:WorkflowLauncher` in 6.5 LTS (see the property reference above). For author-only restriction, package the launcher's `.content.xml` under a `config.author/` folder in your content package — Sling's run-mode-aware OSGi config handling will keep it off publish reliably.
+> **Run-mode restriction:** these templates use `runModes="author"`. Set the property to the intended role or `*` for all run modes.
 
 The `<!-- launcher-event: ... -->` markers below are a check of this repository: `scripts/check-launcher-events.mjs` fails CI when a marker disagrees with the template's `eventType`, so keep them in sync when you edit a template. Do not copy the markers into the `.content.xml` of a launcher you write.
 
@@ -123,6 +123,7 @@ The `<!-- launcher-event: ... -->` markers below are a check of this repository:
     nodetype="nt:file"
     workflow="/var/workflow/models/dam/update_asset"
     enabled="{Boolean}true"
+    runModes="author"
     description="DAM Update Asset on original rendition upload"/>
 ```
 
@@ -140,6 +141,7 @@ The `<!-- launcher-event: ... -->` markers below are a check of this repository:
     nodetype="cq:PageContent"
     workflow="/var/workflow/models/my-review-workflow"
     enabled="{Boolean}true"
+    runModes="author"
     description="Request review whenever site page content is modified"/>
 ```
 
@@ -158,6 +160,7 @@ For projects that have not migrated to `/conf`:
     glob="/content/legacy-site(/.*)?/jcr:content"
     nodetype="cq:PageContent"
     workflow="/etc/workflow/models/legacy-approval"
+    runModes="author"
     enabled="{Boolean}true"/>
 ```
 
@@ -175,6 +178,7 @@ For projects that have not migrated to `/conf`:
     nodetype="nt:file"
     workflow="/var/workflow/models/dam/update_asset"
     enabled="{Boolean}false"
+    runModes="author"
     description="OVERLAY: disabled OOTB dam_update_asset_create"/>
 ```
 
