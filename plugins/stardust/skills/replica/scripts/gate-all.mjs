@@ -62,6 +62,7 @@
  * local file is not seen, nor is one of the source site — gate those pages without --skip-existing.
  * The EDS capture of a page without a pass follows the same rule: eds.json records the URL and the local build inputs
  * it was taken with (`edsChanged`); one of them differs or is not on record → a new eds.png, the origin side kept.
+ * --compare-only takes no capture: such a page is an error row, unless nothing is on record.
  * summary.* is written once, at the end: a killed job leaves the previous one (or none), never a partial one.
  *
  * VERDICT (all four): the PIXEL CRITERION (pixel-compare.mjs --offset-max owns the rule, `pixelVerdict`: the compare
@@ -327,7 +328,8 @@ Usage: node gate-all.mjs [options]   (from the project root)
   --units <file>            repeated-unit declarations (default <out>/units.json)
   --compare-only            no captures, no probes, no browser: pixel-compare over the existing PNGs (a passed page:
                             its recorded pass; a --prune-captures page: its recorded measurement), the recorded probe
-                            results (<slug>/probes.json), the sidecars
+                            results (<slug>/probes.json), the sidecars. A page whose build URL or local build inputs
+                            changed since its capture is an error row, its records kept
   --sample <n>              with --only <a unit's slugs>: gate a risk-ranked subset of them now — one page per
                             template (its longest), then the longest pages, the most repeated units and the longest
                             block text in turn, from stardust/current/pages/<slug>.json and stardust/eds-schema/
@@ -1600,10 +1602,21 @@ async function main() {
   };
   // A refused reference is an error row: nothing captured, probed, compared or reused for it.
   for (const p of pages) if (refused.has(p.slug)) { rec(p, 'origin', { instrument: 'none', error: refused.get(p.slug) }); rec(p, 'pixel', { error: refused.get(p.slug) }); }
+  // --compare-only takes no capture: a page whose EDS capture is proven out of date is an error row, its records kept.
+  // Its recorded probes and fonts are not read: they are as old, and the row would count as measured.
+  const outdated = new Set();
+  if (opts.compareOnly) for (const p of pages) {
+    const eds = readJsonSafe(join(dir(p), 'eds.json'));
+    if (refused.has(p.slug) || !eds || eds.error) continue;
+    const changed = edsChanged(eds, edsUrl(p), inputsFor(p));
+    if (!changed.length || (!eds.inputs && (!eds.url || eds.url === edsUrl(p)))) continue; // no inputs on record: nothing proven
+    outdated.add(p.slug); rec(p, 'pixel', { error: `old EDS capture: ${changed.join(', ')} — re-run with --skip-existing` });
+    log(`${p.slug} → ERROR ${results[p.slug].pixel.error}`);
+  }
   const reused = new Set();
   if (opts.compareOnly && !opts.recaptureEds && !opts.recaptureOrigin) {
     for (const p of pages) {
-      if (refused.has(p.slug)) continue;
+      if (refused.has(p.slug) || outdated.has(p.slug)) continue;
       const pass = droppedPass(dir(p), measuredWith(p));
       // a failing page whose PNGs --prune-captures deleted: --compare-only keeps its measurement (a FAIL, never a pass on record)
       const kept = pass || prunedMeasurement(dir(p), measuredWith(p));
@@ -1633,7 +1646,7 @@ async function main() {
   // The default is sized to THIS job: the build captures it will really take and the pages it will probe.
   // ONE decision feeds both: `reused` (above) is the set the batches skip (`shoot`) and the set the budget leaves out —
   // a page with a reusable recorded pass opens no browser, so it is neither a page to capture nor a page to probe.
-  const toGate = pages.filter((p) => !reused.has(p.slug) && !refused.has(p.slug));
+  const toGate = pages.filter((p) => !reused.has(p.slug) && !refused.has(p.slug) && !outdated.has(p.slug));
   const jobSize = {
     capture: opts.compareOnly ? 0 : toGate.filter((p) => !(opts.skip && !opts.recaptureEds && reusable(p, 'eds', join(dir(p), 'eds.png'), join(dir(p), 'eds.json'), true))).length,
     probe: opts.compareOnly || !(opts.clip || opts.content || FAMILIES || Object.keys(UNITS).length) ? 0 : toGate.length,
@@ -1686,7 +1699,7 @@ async function main() {
     // --compare-only opens no browser and runs no probe: the recorded results, the sidecars re-applied. Its pass is
     // the pixel pass (no key: a later --skip-existing gates the page), a reused record keeps the key it has.
     for (const p of shoot) for (const side of ['origin', 'eds']) { const m = readJsonSafe(join(dir(p), `${side}.json`)); if (m) rec(p, side, m); }
-    for (const p of batch) if (!refused.has(p.slug)) recallProbes(p);
+    for (const p of batch) if (!refused.has(p.slug) && !outdated.has(p.slug)) recallProbes(p);
     await pool(shoot, 4, compare);
     for (const p of batch) {
       const row = rowOf(p);

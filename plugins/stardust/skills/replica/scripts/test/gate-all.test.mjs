@@ -2551,6 +2551,7 @@ const EDS_FAIL = { STUB_PX: JSON.stringify({ a: { pct: 12.18 } }) };
 const editCards = (put) => put('blocks/cards/cards.css', '.cards { color: blue; }\n');
 const edsOf = (out, slug) => JSON.parse(readFileSync(join(out, slug, 'eds.json'), 'utf8'));
 const roundsOf = (out, slug) => { const f = join(dirname(out), `${slug}-1440`, 'rounds.json'); return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')).stages['all-pages'].rounds.length : 0; };
+const recordsOf = (out, slug) => Object.fromEntries(readdirSync(join(out, slug)).filter((f) => f.endsWith('.json')).map((f) => [f, readFileSync(join(out, slug, f), 'utf8')]));
 
 check('eds reuse: a failed page whose block changed gets one new EDS capture and a round, its frozen source stays; unchanged, nothing is shot', () => {
   const { root, out, gateAll, put, shots, rows, done } = sandbox(['a', 'b']);
@@ -2626,6 +2627,46 @@ check('eds reuse: at the prototype stage an edited prototype is captured again',
     run('--skip-existing'); assert.deepEqual(shots(), []);
     put('stardust/prototypes/a-proposed.html', '<main>two</main>'); run('--skip-existing');
     assert.deepEqual(shots(), ['http://127.0.0.1:1/a-proposed.html']);
+  } finally { done(); }
+});
+for (const [name, args, env] of [['failed', [], EDS_FAIL], ['failed and pruned', ['--prune-captures'], EDS_FAIL], ['passed', [], {}]]) {
+  check(`--compare-only refuses a ${name} page whose block changed: an error row without a verdict or a round, nothing captured, every record kept`, () => {
+    const { root, out, gateAll, put, shots, compares, rows, totals, done } = sandbox(['a', 'b'], { probes: true, units: true });
+    copyFileSync(join(HERE, '..', 'rounds.mjs'), join(root, 'stardust/scripts/replica/rounds.mjs')); // the real ledger
+    try {
+      gateAll(args, { ...env, STUB_BY_SLUG: JSON.stringify({ a: { 'content-presence': { missing: env === EDS_FAIL ? 2 : 0 } } }) });
+      const records = recordsOf(out, 'a'); const rounds = roundsOf(out, 'a');
+      editCards(put);
+      const r = gateAll(['--compare-only', ...args], env);
+      assert.equal(r.status, 2, r.stderr); assert.deepEqual([shots(), compares().a], [[], undefined]);
+      const { a, b } = rows();
+      assert.deepEqual([a.pct, a.pass, a.failing, a.error], [null, false, ['capture'], 'old EDS capture: block cards changed — re-run with --skip-existing']);
+      assert.equal(b.pass, true, 'the page that does not use the block keeps its result');
+      assert.equal(totals().referenceRefused, undefined);
+      assert.deepEqual(recordsOf(out, 'a'), records); assert.equal(roundsOf(out, 'a'), rounds);
+      put('blocks/cards/cards.css', '.cards { color: red; }\n');
+      gateAll(['--compare-only', ...args], env);
+      assert.equal(rows().a.pct, env === EDS_FAIL ? 12.18 : 1, 'the edit undone, the record counts again');
+    } finally { done(); }
+  });
+}
+check('--compare-only after the build URL moved keeps the recorded pass: back at the old URL it is reused', () => {
+  const { gateAll, shots, rows, done } = sandbox(['a']);
+  try {
+    gateAll();
+    gateAll(['--compare-only', '--eds-host', 'https://other.example']);
+    assert.equal(rows().a.error, 'old EDS capture: build URL changed (captured: https://eds.example/a) — re-run with --skip-existing');
+    assert.equal(gateAll(['--skip-existing']).status, 0); assert.deepEqual(shots(), []);
+  } finally { done(); }
+});
+check('--compare-only still compares a capture whose eds.json has no build inputs (an older version\'s)', () => {
+  const { out, gateAll, put, rows, done } = sandbox(['a']);
+  try {
+    gateAll([], EDS_FAIL);
+    const { inputs, ...old } = edsOf(out, 'a');
+    writeFileSync(join(out, 'a/eds.json'), JSON.stringify(old)); editCards(put);
+    gateAll(['--compare-only'], EDS_FAIL);
+    assert.deepEqual([rows().a.pct, rows().a.error], [12.18, null]);
   } finally { done(); }
 });
 // ---- live snapshot (capture-once) --------------------------------------------------------------------------------------
