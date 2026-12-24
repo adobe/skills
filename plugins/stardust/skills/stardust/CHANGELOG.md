@@ -1,3 +1,10 @@
+## [1.17.5](https://github.com/adobe/skills/compare/stardust-v1.17.4...stardust-v1.17.5) (2026-12-24)
+
+
+### Bug Fixes
+
+* **stardust:** rollout and its redirects use the URL of the delivered document ([#1092](https://github.com/adobe/skills/issues/1092)) ([00695b4](https://github.com/adobe/skills/commit/00695b48a7dabbe09555059b1a0f6735caf8491b)), closes [#1091](https://github.com/adobe/skills/issues/1091) [#1071](https://github.com/adobe/skills/issues/1071) [#1091](https://github.com/adobe/skills/issues/1091)
+
 ## [1.17.4](https://github.com/adobe/skills/compare/stardust-v1.17.3...stardust-v1.17.4) (2026-12-22)
 
 
