@@ -1,6 +1,6 @@
 ---
 name: appbuilder-workfront
-description: "Use when orienting, onboarding, or planning before a concrete task — the entry point for building a customized Workfront UI on Adobe App Builder. Reach for this whenever the user has just installed the app-builder skills and asks what they do or what to do next; is new to Workfront UI extensions and asking where to start; describes a Workfront customization idea and asks how to build it; asks for the end-to-end roadmap (set up → build → test → deploy → publish); or asks how the React/Spectrum SPA, the Runtime actions and the Workfront extension points fit together. Routes each stage to its skill: workfront-ui-extension (SPA + extension points), workfront-actions (Runtime actions + Workfront Public API v21), workfront-local-testing (previewing a build inside Workfront); machine setup and aio app init live in appbuilder-project-init. Skip it and go straight to the matching sub-skill when the user already has one specific task."
+description: "Use when orienting, onboarding, or planning before a concrete task — the entry point for building a customized Workfront UI on Adobe App Builder. Reach for this whenever the user has just installed the app-builder skills and asks what they do or what to do next; is new to Workfront UI extensions and asking where to start; describes a Workfront customization idea and asks how to build it; asks for the end-to-end roadmap (set up → build → test → deploy → publish); asks how the React/Spectrum SPA, the Runtime actions and the Workfront extension points fit together; or wants the app’s tools in Coworker. Routes each stage to its skill: workfront-ui-extension (SPA + extension points), workfront-actions (Runtime actions + Workfront Public API v21), workfront-local-testing (previewing a build inside Workfront); machine setup and aio app init live in appbuilder-project-init. Skip it and go straight to the matching sub-skill when the user already has one specific task."
 license: Apache-2.0
 ---
 
@@ -71,6 +71,16 @@ Workfront defaults for common architecture questions:
 | “Should the view poll or have Refresh?” | Manual Refresh + Last updated: fewer API calls; data is current only after refresh. | Polling: fresher data, but repeated calls/load and rate-limit risk; agree interval and pause when hidden. Avoid aggressive polling by default. |
 
 Do not ask the builder to choose unexplained terms such as “OAuth versus S2S.” Carry their chosen consequences into the requirements; reopen the decision only when a new constraint changes it.
+
+## Coworker tools (optional)
+
+If the builder’s team uses Adobe CX Enterprise Coworker, offer some of the app’s operations as tools in Coworker chats too. Build them as a remote MCP server on Runtime (`appbuilder-project-init` → `@adobe/generator-app-remote-mcp-server-generic`) that calls Workfront with the caller’s token. In Coworker, **Customizations → Integrations → Add server** ([Connect a server](https://experienceleague.adobe.com/en/docs/coworker/content/chat/ui-guide)): connection type HTTP, authentication **Adobe IMS**. Coworker then sends the signed-in user’s IMS token; the action validates it and forwards it, so Workfront applies that user’s permissions (`workfront-actions` → Auth & inputs). Before offering it:
+
+- Check that the token belongs to the expected IMS org, not only that it is valid. It carries no name or email; resolve the user through Workfront.
+- Decide how write tools are confirmed: Coworker may call them without asking.
+- Expect Coworker’s tool analysis to report the server could not be inspected: it sends no token. Real calls do.
+
+Deploying the server and adding it to Coworker each need the builder’s approval.
 
 ## Plain-language glossary
 

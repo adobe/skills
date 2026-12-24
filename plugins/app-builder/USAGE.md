@@ -134,6 +134,7 @@ Example: “Manual Refresh uses fewer API calls, but the view stays as old as it
 | **7. Deploy** | `aio app deploy` → actions to Runtime, SPA to CDN | `appbuilder-workfront` (commands) / `appbuilder-project-init` |
 | **8. CI/CD** | GitHub Actions / Azure DevOps / GitLab pipelines | `appbuilder-cicd-pipeline` |
 | **9. Publish org-wide** | Submit for approval from the **Production** workspace | `appbuilder-workfront` (umbrella) |
+| **Optional: Coworker tools** | Offer some of the app's operations as tools in Coworker chats, acting as the signed-in user | `appbuilder-workfront` (umbrella); template in `appbuilder-project-init` |
 
 ---
 

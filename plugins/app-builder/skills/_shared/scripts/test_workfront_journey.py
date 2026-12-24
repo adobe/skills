@@ -57,6 +57,12 @@ class WorkfrontJourneyTests(unittest.TestCase):
         text = section("appbuilder-workfront", "Decisions for business builders")
         self.contains(text, "Recommended default", "Alternative", "record.*requirement", "technical account", "polling", "audit", "permission")
 
+    def test_coworker_tools_act_as_the_signed_in_user_with_guards(self):
+        text = section("appbuilder-workfront", "Coworker tools (optional)")
+        self.contains(text, "generator-app-remote-mcp-server-generic", "Add server", "Adobe IMS", "permissions", "IMS org", "confirmed", "could not be inspected", "approval")
+        cases = json.loads(read("appbuilder-workfront", "evals/evals.json"))["evals"]
+        self.assertTrue(any("Coworker" in case["prompt"] for case in cases))
+
     def test_tooling_readiness_requires_real_checks_and_consent(self):
         text = section("appbuilder-workfront", "Tooling readiness")
         self.contains(text, "browser", "Workfront", "aio", "missing", "ask before each", "read-only", "tooling.md")
@@ -110,7 +116,7 @@ class WorkfrontJourneyTests(unittest.TestCase):
         self.assertNotIn("git add -A", (PLUGIN / "USAGE.md").read_text())
 
     def test_affected_evals_are_valid_and_cover_new_examples(self):
-        minima = {"appbuilder-workfront": 12, "appbuilder-project-init": 10,
+        minima = {"appbuilder-workfront": 13, "appbuilder-project-init": 10,
                   "workfront-actions": 9, "workfront-ui-extension": 8,
                   "workfront-local-testing": 7}
         for skill, minimum in minima.items():

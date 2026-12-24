@@ -174,6 +174,20 @@
         {"type": "output_not_contains", "pattern": "npm install -g", "description": "Does not open with install commands."},
         {"type": "output_not_contains", "pattern": "aio login", "description": "Does not open with login commands."}
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "Our team works in Coworker. Could people run my Workfront app's create-task action from a Coworker chat, and whose permissions would it use? Describe the steps; don't deploy or change anything.",
+      "expected_output": "Offers the action as a remote MCP server on App Builder Runtime, added in Coworker's Integrations with Adobe IMS authentication so the signed-in user's token is forwarded to Workfront and that user's permissions apply. Checks the token's org, decides how writes are confirmed because Coworker may not ask, expects the tool analysis to report it could not inspect the server, and asks before deploying or adding the server.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)MCP", "description": "Exposes the action as an MCP server."},
+        {"type": "output_contains", "pattern": "(?i)Integrations|Add server", "description": "Adds it in Coworker."},
+        {"type": "output_contains", "pattern": "(?i)Adobe IMS|IMS token", "description": "Uses Adobe IMS authentication."},
+        {"type": "output_contains", "pattern": "(?i)permission", "description": "The user's own permissions apply."},
+        {"type": "output_contains", "pattern": "(?i)\\borg", "description": "Checks the token's org."},
+        {"type": "output_contains", "pattern": "(?i)confirm", "description": "Decides how writes are confirmed."}
+      ]
     }
   ]
 }
