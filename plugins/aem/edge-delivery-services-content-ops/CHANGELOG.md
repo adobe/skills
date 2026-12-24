@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.5](https://github.com/adobe/skills/compare/plugin/aem-eds-content-ops/v1.3.4...plugin/aem-eds-content-ops/v1.3.5) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** update dependency lighthouse to v13.9.0 ([#1101](https://github.com/adobe/skills/issues/1101)) ([7f42b16](https://github.com/adobe/skills/commit/7f42b16664194f6b32cfbca04d4cbc6c78b381c8))
+
 ## [1.3.4](https://github.com/adobe/skills/compare/plugin/aem-eds-content-ops/v1.3.3...plugin/aem-eds-content-ops/v1.3.4) (2026-12-21)
 
 
