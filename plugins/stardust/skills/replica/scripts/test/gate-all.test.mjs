@@ -817,6 +817,72 @@ check('selectPages lowercases a saved path that --eds-host will serve', () => {
     assert.deepEqual(pages.map((p) => p.liveUrl), expected);
   }
 });
+// The URL of a page without a saved one: `served` gives it, as main() does from the page's document (#1088).
+const served = (path) => ({ '/news': '/news/', '/c/x/': '/c/x' })[path] ?? path;
+const EDS = 'https://a--b--c.aem.page';
+const pathsOf = (opts) => selectPages({ served, ...opts }).pages.map((p) => [p.liveUrl, p.deployedPath]);
+check('selectPages: a page without a saved URL takes the slash of its document; deployedPath stays the ledger key (#1088)', () => {
+  const state = { pages: [stRow('n')] };
+  for (const [path, url] of [['/news', '/news/'], ['/c/x/', '/c/x'], ['/leaf', '/leaf'], ['/', '/']]) {
+    const row = (status) => [covRow('n', status, { path }, { deployedUrl: null })];
+    const want = [[EDS + url, path]];
+    assert.deepEqual(pathsOf({ state, coverage: row('verified'), edsHost: EDS }), want, `delivered ${path}`);
+    assert.deepEqual(pathsOf({ state, coverage: row('pending'), edsHost: EDS, only: ['n'] }), want, `named ${path}`);
+    const sibling = covRow('s', 'verified', {}, { deployedUrl: `${EDS}/s` });
+    const joined = pathsOf({ state, coverage: [sibling, ...row('verified')] });
+    assert.deepEqual(joined[1], want[0], `a sibling's origin ${path}`);
+  }
+  const named = { pages: [stRow('n', { migratedPath: 'stardust/migrated/news/index.html' })] };
+  assert.deepEqual(pathsOf({ state: named, edsHost: EDS, only: ['n'] }), [[`${EDS}/news/`, '/news']], 'migratedPath only');
+});
+check('selectPages: a saved URL, a page built outside the migrated tree and a prototype are not looked up', () => {
+  const never = { served: (path) => assert.fail(`looked up ${path}`) };
+  for (const url of [`${EDS}/news`, `${EDS}/news/`]) {
+    const coverage = [covRow('n', 'verified', { path: '/news' }, { deployedUrl: url })];
+    assert.deepEqual(pathsOf({ ...never, coverage }), [[url, '/news']]);
+    const state = { pages: [stRow('n', { status: 'deployed', liveUrl: url })] };
+    assert.deepEqual(pathsOf({ ...never, state }), [[url, undefined]]);
+  }
+  const source = { migratedHtml: 'dynamics:search' };
+  const built = selectPages({ served, coverage: [covRow('n', 'verified', { source })] });
+  assert.deepEqual([built.pages, built.skipped[0].noSourcePage], [[], true]);
+  const state = { pages: [stRow('n', { prototypePath: 'stardust/prototypes/n.html' })] };
+  const [[url]] = pathsOf({ ...never, state, stage: 'prototype', protoBase: 'http://localhost:9000' });
+  assert.equal(url, 'http://localhost:9000/n.html');
+});
+check('the gate asks for a page at the URL of its document in --content-dir, before the ledger calls it delivered (#1088)', () => {
+  const { root, gateAll, put, shots, files, done } = sandbox([]);
+  try {
+    const slugs = ['folder', 'flat', 'roster', 'both', 'neither', 'state-only', 'home'];
+    const url = (slug) => `https://origin.example/${slug}`;
+    const pages = slugs.map((slug) => ({ slug, url: url(slug) }));
+    pages[5].migratedPath = 'stardust/migrated/state-only/index.html';
+    put('stardust/state.json', JSON.stringify({ pages }));
+    const row = (slug, path, html) => ({
+      slug, path, source: { migratedHtml: html && `stardust/migrated/${html}` }, delivery: { status: 'pending' },
+    });
+    put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: [
+      row('folder', '/folder', 'folder.html'), row('flat', '/flat', 'flat/index.html'),
+      row('roster', '/c/roster/', null), row('both', '/both', 'both/index.html'),
+      row('neither', '/neither', 'neither/index.html'), row('home', '/', 'index.html'),
+    ] }));
+    const docs = ['folder/index', 'flat', 'c/roster', 'both', 'both/index', 'state-only/index', 'index'];
+    for (const doc of docs) put(`site/${doc}.html`, '<main></main>');
+    put('content/flat/index.html', '<main></main>'); // not the folder this run names
+    put('stardust/migrated/neither/index.html', '<main></main>');
+    const args = ['--only', slugs.join(), '--eds-host', EDS, '--content-dir', 'site'];
+    let r = gateAll(args);
+    assert.equal(r.status, 0, r.stderr);
+    const asked = shots().filter((u) => u.startsWith(EDS)).map((u) => u.slice(EDS.length));
+    assert.deepEqual(asked.sort(), ['/', '/both', '/c/roster', '/flat', '/folder/', '/neither', '/state-only/']);
+    const runs = 'stardust/replica/gates/all-1440/runs'; // an --only run's table
+    const table = JSON.parse(readFileSync(join(root, runs, files(runs)[0]), 'utf8'));
+    const keys = Object.fromEntries(table.rows.map((x) => [x.slug, x.path]));
+    assert.deepEqual(slugs.map((slug) => keys[slug]), ['/folder', '/flat', '/c/roster/', '/both', '/neither', '/state-only', '/']);
+    r = gateAll([...args, '--skip-existing']);
+    assert.deepEqual([r.status, shots()], [0, []], 'every recorded pass is reused');
+  } finally { done(); }
+});
 check('a prototype URL keeps its case', () => {
   const state = { pages: [stRow('Story', { prototypePath: 'stardust/prototypes/Story.html' })] };
   const opts = { state, stage: 'prototype', protoBase: 'http://localhost/Proto' };
