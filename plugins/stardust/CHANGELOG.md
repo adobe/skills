@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2](https://github.com/adobe/skills/compare/plugin/stardust/v1.2.1...plugin/stardust/v1.2.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **stardust:** rollout and its redirects use the URL of the delivered document ([#1092](https://github.com/adobe/skills/issues/1092)) ([00695b4](https://github.com/adobe/skills/commit/00695b48a7dabbe09555059b1a0f6735caf8491b)), closes [#1091](https://github.com/adobe/skills/issues/1091) [#1071](https://github.com/adobe/skills/issues/1071) [#1091](https://github.com/adobe/skills/issues/1091)
+
 ## [1.2.1](https://github.com/adobe/skills/compare/plugin/stardust/v1.2.0...plugin/stardust/v1.2.1) (2026-12-23)
 
 
