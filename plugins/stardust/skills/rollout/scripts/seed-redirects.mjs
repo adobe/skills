@@ -35,7 +35,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deliveredUrl, isFolderIndexFile, outputPathFor, pathKey, publicUrl, servedPath } from './lib.mjs'; // the path rules (lib/paths.mjs)
+import { contentDirOf, deliveredUrl, isFolderIndexFile, isLive, outputPathFor, pathKey, publicUrl, servedPath } from './lib.mjs'; // the path rules (lib/paths.mjs)
 if (typeof outputPathFor !== 'function') { console.error('seed-redirects: contracts.mjs has no outputPathFor: the master skill\'s scripts dir is older than this script. Copy the master skill\'s scripts dir to stardust/scripts/stardust/ again (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
 
 const argv = process.argv.slice(2);
@@ -112,7 +112,10 @@ export function seedRows(redirects, urls, existingSources, { pathKey, deliveredU
   const rows = []; const cdn = []; const seen = new Set(); const held = new Set(); const decisions = [];
   // delivered key → the page's URL; a key two pages share (/about.html and /about) names neither
   const urlByPath = new Map();
-  for (const url of pageUrls?.keys() || []) urlByPath.set(pathKey(url), urlByPath.has(pathKey(url)) ? null : url);
+  for (const url of pageUrls?.keys() || []) {
+    if (url.endsWith('#waits')) continue; // a waiting page's mark (main): the URL is the delivered page's
+    urlByPath.set(pathKey(url), urlByPath.has(pathKey(url)) ? null : url);
+  }
   const named = new Set(urlBySource.values()); // the URLs of the rows that name their source
   // the URL coverage serves a target at, by its source URL, else by its path; `fallback` when no row is that page
   const servedAt = (target, fallback) => {
@@ -192,14 +195,15 @@ async function main() {
   const existing = existsSync(out) ? readFileSync(out, 'utf8') : '';
   const sources = existing.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\t+|\s{2,}/)[0]);
   const coverage = arg('coverage', join('stardust', 'rollout', 'coverage', 'pages.json'));
-  // delivered: every page but the ones not delivered yet. A stale page keeps its delivered URL (coverage-model.md), and so
-  // does a failed one that was deployed before (the gate flipped it); a failed first delivery is not live
   let pageUrls = null; let urlBySource;
   if (existsSync(coverage)) {
-    const live = (d) => d && !['pending', 'content-pending', 'converting'].includes(d.status) && (d.status !== 'failed' || Boolean(d.deployedAt));
+    const contentDir = contentDirOf(dirname(dirname(coverage)));
     // publicUrl keeps a folder index's `/` and the source's spelling (/About_Us); deliveredUrl makes it path-safe
-    const covered = JSON.parse(readFileSync(coverage, 'utf8')).pages.map((pg) => ({ url: deliveredUrl(publicUrl(pg)), source: pg.source?.sourceUrl, delivered: Boolean(live(pg.delivery)) }));
+    const covered = JSON.parse(readFileSync(coverage, 'utf8')).pages.map((pg) => ({ url: deliveredUrl(publicUrl(pg, contentDir)), source: pg.source?.sourceUrl, delivered: isLive(pg) }));
     covered.sort((a, b) => a.delivered - b.delivered); // of two rows with one URL or source, the delivered one wins
+    // a waiting page can fall back to the URL of a delivered one: the mark keeps the two apart, and is never written
+    const liveUrls = new Set(covered.filter((pg) => pg.delivered).map((pg) => pg.url));
+    for (const pg of covered) if (!pg.delivered && liveUrls.has(pg.url)) pg.url += '#waits';
     pageUrls = new Map(covered.map((pg) => [pg.url, pg.delivered]));
     urlBySource = new Map(covered.filter((pg) => pg.source).map((pg) => [documentKey(pg.source), pg.url]));
   }

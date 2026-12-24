@@ -190,12 +190,13 @@ check("a target the knowledge knows by another URL (final_url) takes its page's 
   assert.equal(servedUrlOf("/docs/index"), "/docs/index/", "migrate writes docs/index/index.html");
 });
 // the CLI in a temp project: `pages` = [source path, migrated file, status], `urls` / `redirects` = the knowledge → { rows, out }; `wave2` = the pages of a second run on the same TSV → `later`, its { rows, out }
-const seedCli = ({ pages, wave2, urls: known, redirects: moved = [], crawl: followed = [] }) => {
+const seedCli = ({ pages, wave2, urls: known, redirects: moved = [], crawl: followed = [], content = [] }) => {
   const cwd = mkdtempSync(join(tmpdir(), "seed-redirects-served-"));
   const write = (f, text) => { mkdirSync(dirname(join(cwd, "stardust", f)), { recursive: true }); writeFileSync(join(cwd, "stardust", f), text); };
   try {
     const cover = (list) => write("rollout/coverage/pages.json", JSON.stringify({ pages: list.map(([source, html, status = "verified"]) => ({ slug: html, path: `/${html.replace(/(^|\/)index\.html$|\.html$/, "")}`, source: { migratedHtml: `stardust/migrated/${html}`, sourceUrl: source && `${O}${source}` }, delivery: { status } })) }));
     if (pages) cover(pages);
+    for (const file of content) write(`../content/${file}`, "");
     if (known) { write("spec/knowledge/urls.jsonl", known.map((u) => JSON.stringify(u)).join("\n")); write("spec/knowledge/redirects.jsonl", moved.map((r) => JSON.stringify(r)).join("\n")); }
     write("current/_crawl-log.json", JSON.stringify({ crawl: { redirects: followed } }));
     const run = () => {
@@ -216,6 +217,30 @@ check("CLI: a knowledge legacy redirect goes to the URL coverage serves its page
   const { rows, out } = seedCli({ pages: [["/about", "about/index.html"]], urls: [known("/about", "/about")], redirects: [legacy("/old", "/about")], crawl: [moved301("/old", "/about")] });
   assert.deepEqual(rows, [["/old", "/about/"]]);
   assert.match(out, /1 added \(migration 0, legacy 1, crawl 0\); kept 1 already present/);
+});
+check("CLI: a redirect goes to the URL of the delivered document, not of the migrated file (#1091)", () => {
+  const seed = (html, content) => seedCli({
+    pages: [["/about", html], ["/Team_", "team/index.html"], ["/shop", html.replace("about", "shop")]], content,
+    urls: [known("/about", "/about"), known("/Team_", "/team")],
+    redirects: [legacy("/old", "/about"), { kind: "migration", src: "/Team_", target: "/team" }],
+    crawl: [moved301("/old-shop", "/shop")],
+  }).rows;
+  const flat = [["/old", "/about"], ["/Team_", "/team"], ["/old-shop", "/shop"]];
+  const folders = flat.map(([src, url]) => [src, `${url}/`]);
+  assert.deepEqual(seed("about/index.html", ["about.html", "team.html", "shop.html"]), flat);
+  assert.deepEqual(seed("about.html", ["about/index.html", "team/index.html", "shop/index.html"]), folders);
+  assert.deepEqual(seed("about/index.html", []), folders, "no document: the migrated file");
+});
+check("CLI: a page that waits does not take the URL of the delivered page beside it (#1091)", () => {
+  const seed = (leaf, folder, content) => seedCli({
+    pages: [["/about.html", "about.html", leaf], ["/about", "about/index.html", folder]], content,
+    urls: [known("/about.html", "/about"), known("/about", "/about")],
+    redirects: [legacy("/old-leaf", "/about.html"), legacy("/old-folder", "/about")],
+  }).rows;
+  assert.deepEqual(seed("verified", "pending", ["about.html"]), [["/old-leaf", "/about"]]);
+  assert.deepEqual(seed("pending", "verified", ["about/index.html"]), [["/old-folder", "/about/"]]);
+  const both = [["/old-leaf", "/about"], ["/old-folder", "/about/"]];
+  assert.deepEqual(seed("verified", "verified", ["about.html", "about/index.html"]), both);
 });
 check("CLI: a source that redirects /about/ to /about gets no row when the page is served at /about/: the row would hide the page", () => {
   const { rows, out } = seedCli({ pages: [["/about", "about/index.html"]], urls: [known("/about", "/about")], redirects: [legacy("/about/", "/about")] });
@@ -293,6 +318,31 @@ check("CLI, two waves: a pending folder index without a source URL waits, never 
 check("CLI, two waves: a pending leaf waits, never taking its live folder index's URL, when neither has a source URL", () => {
   const pages = (leaf) => [[null, "about.html", leaf], [null, "about/index.html"]];
   waves({ pages: pages("pending"), wave2: pages("verified"), ...leafAndFolder, redirects: [legacy("/old-leaf", "/about.html"), legacy("/old-folder", "/about")] }, [["/old-folder", "/about/"]], [["/old-folder", "/about/"], ["/old-leaf", "/about"]]);
+});
+check("CLI, two waves: a redirect to a waiting page waits, also when a delivered page has the URL it falls back to (#1091)", () => {
+  // The leaf about.html was delivered as about/index.html. The folder page /about waits.
+  const pages = (folder) => [["/about.html", "about.html"], ["/about", "about/index.html", folder]];
+  const setup = {
+    pages: pages("pending"), wave2: pages("verified"), content: ["about/index.html"],
+    urls: [known("/about.html", "/about"), known("/about", "/about")],
+  };
+  const redirects = [legacy("/old-leaf", "/about.html"), legacy("/old-folder", "/about")];
+  const first = [["/old-leaf", "/about/"]];
+  const second = [...first, ["/old-folder", "/about/"]];
+  assert.match(waves({ ...setup, redirects }, first, second).out, /later wave 1/);
+  const crawl = [moved301("/old-leaf", "/about.html"), moved301("/old-folder", "/about")];
+  waves({ ...setup, urls: undefined, crawl }, first, second);
+  const other = { crawl: [moved301("/old-folder", "/b.html")], content: [...setup.content, "b.html"] };
+  const withB = (folder) => [...pages(folder), ["/b.html", "b.html"]];
+  const held = { ...setup, ...other, pages: withB("pending"), wave2: withB("verified"), redirects };
+  waves(held, first, second); // the waiting redirect keeps its source from the crawl
+  const noSource = setup.pages.map(([, ...row]) => [null, ...row]);
+  const { rows } = seedCli({ ...setup, wave2: undefined, pages: noSource, redirects });
+  assert.deepEqual(rows[0], first[0], "without source URLs, the delivered page keeps its redirect");
+  const leafNoSource = (folder) => [noSource[0], pages(folder)[1]]; // only the waiting page has one
+  const byPath = { ...setup, pages: leafNoSource("pending"), wave2: leafNoSource("verified") };
+  waves({ ...byPath, redirects }, first, second);
+  waves({ ...byPath, urls: undefined, crawl }, first, second);
 });
 check("CLI, two waves: a knowledge redirect that waits for its page keeps its source from the crawl", () => {
   const pages = (leaf, folder) => [["/about.html", "about.html", leaf], ["/about", "about/index.html", folder], ["/b.html", "b.html"]];

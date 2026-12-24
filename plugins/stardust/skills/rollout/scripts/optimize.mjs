@@ -38,7 +38,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  readCoverage, readJSON, writeJSON, loadPageHTML, computeScorecard, autofixFor,
+  readCoverage, readJSON, writeJSON, contentDirOf, loadPageHTML, computeScorecard, autofixFor,
   ASSESSED_BY_BASELINE, markSourceParity, isSourceParity, sourceParityCounts,
 } from './lib.mjs';
 
@@ -164,7 +164,7 @@ const loaded = [];
 const rawDetected = [];
 const captures = new Map();
 for (const p of target) {
-  const r = await loadPageHTML(p, { root: ROOT, base: BASE });
+  const r = await loadPageHTML(p, { root: ROOT, base: BASE, contentDir: contentDirOf(OUT) });
   if (!r.ok) continue; // unreachable pages are verify.mjs's concern, not optimize's
   inspectedSlugs.add(p.slug);
   loaded.push({ slug: p.slug, title: titleOf(r.body), desc: descOf(r.body) });
