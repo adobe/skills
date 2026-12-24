@@ -74,7 +74,7 @@ Do not ask the builder to choose unexplained terms such as “OAuth versus S2S.�
 
 ## Coworker tools (optional)
 
-If the builder’s team uses Adobe CX Enterprise Coworker, offer some of the app’s operations as tools in Coworker chats too. Build them as a remote MCP server on Runtime (`appbuilder-project-init` → `@adobe/generator-app-remote-mcp-server-generic`) that calls Workfront with the caller’s token. In Coworker, **Customizations → Integrations → Add server** ([Connect a server](https://experienceleague.adobe.com/en/docs/coworker/content/chat/ui-guide)): connection type HTTP, authentication **Adobe IMS**. Coworker then sends the signed-in user’s IMS token; the action validates it and forwards it, so Workfront applies that user’s permissions (`workfront-actions` → Auth & inputs). Before offering it:
+If the builder’s team uses Adobe CX Enterprise Coworker, offer some of the app’s operations as tools in Coworker chats too. Build them as a remote MCP server on Runtime (`appbuilder-project-init` → `@adobe/generator-app-remote-mcp-server-generic`) that calls Workfront with the caller’s token. In Coworker, **Customizations → User → Integrations → Add server** ([Connect a server](https://experienceleague.adobe.com/en/docs/coworker/content/chat/ui-guide)): connection type HTTP, authentication **Adobe IMS**. Coworker then sends the signed-in user’s IMS token; the action validates it and forwards it, so Workfront applies that user’s permissions (`workfront-actions` → Auth & inputs). Before offering it:
 
 - Check that the token belongs to the expected IMS org, not only that it is valid. It carries no name or email; resolve the user through Workfront.
 - Decide how write tools are confirmed: Coworker may call them without asking.
