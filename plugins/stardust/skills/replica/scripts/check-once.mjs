@@ -40,7 +40,7 @@ Usage: node check-once.mjs [check] [options]            (project root; through r
        node check-once.mjs recheck [<slug> --width <px>]
 check: exit 0 every page passes, 2 a page is flagged, 1 error
   --only <slug,…>        these pages (default: every delivered page)
-  --eds-host <host>      the live host (https://main--<site>--<org>.aem.live)
+  --eds-host <host>      the preview host (https://main--<site>--<org>.aem.page): record-delivery.mjs compares the live one
   --stage prototype --proto-base <url>   the served prototypes instead of delivered pages
   --widths <px,…>        ${WIDTHS.join(',')}
   --threshold <pct>      1       aligned pixels that may differ
@@ -465,8 +465,8 @@ export async function lateFiles(files, { ask, clear = null, waitMs = 60000, ever
   }
   return new Map([...left].sort().map((f) => { const newer = state.get(f) === 'older' && cleared.has(f); return [f, { newer, why: newer ? `older in the host's cache, for up to two hours (clearing it: ${cleared.get(f)})` : state.get(f) === 'older' ? 'older than the one here: pushed?' : state.get(f) }]; }));
 }
-/** lateFiles for a real host, with the project's own token where there is one. */
-async function lateCode(ctx, origin) {
+/** lateFiles for a real host, with the project's own token where there is one. `ctx.request` is a browser context's, or its like. */
+export async function lateCode(ctx, origin, waitMs = Number(process.env.STARDUST_SERVED_WAIT_MS ?? 60000)) {
   const files = ['blocks', 'styles', 'scripts'].filter(existsSync).flatMap((d) => readdirSync(d, { recursive: true }).filter((f) => /\.(m?js|css)$/.test(f)).map((f) => join(d, f)));
   const live = liveSite(origin); let auth = null;
   const ask = async (f, preview) => { const r = await ctx.request.get(`${preview ? live.preview : origin}/${f}`, { timeout: 20000 }).catch(() => null); if (!r) return 'does not answer'; if (!r.ok()) return `answers ${r.status()}`; const b = await r.body().catch(() => null); return b && b.equals(readFileSync(f)) ? 'same' : 'older'; };
@@ -475,7 +475,7 @@ async function lateCode(ctx, origin) {
     const r = await ctx.request.post(`https://admin.hlx.page/cache/${live.org}/${live.site}/${live.ref}/${f}`, { timeout: 20000, headers: auth }).catch(() => null);
     return !r ? 'no answer' : r.ok() ? 'cleared' : `refused, ${r.status()}`;
   });
-  return lateFiles(files, { ask, clear, waitMs: Number(process.env.STARDUST_SERVED_WAIT_MS ?? 60000) });
+  return lateFiles(files, { ask, clear, waitMs });
 }
 /** Is the recorded pass of this page × width for the code, content and host of now? → { same } or what is needed to move the record, null without a pass. */
 function recordOf(o, { p, w, prev, now, build, gateAll }) {

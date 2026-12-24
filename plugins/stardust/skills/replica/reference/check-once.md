@@ -1,6 +1,6 @@
 # Check once: how a page is judged
 
-One command judges a page, at 360, 768, 1024, 1440 and 2560 px, on the host visitors use. Detailed instruments run only
+One command judges a page, at 360, 768, 1024, 1440 and 2560 px, on the preview host (`aem.page`). Detailed instruments run only
 where it flags something. This page is enough to use it. `source-fidelity-gate.md` explains the instruments behind it;
 where the two differ on when something is measured, this page wins.
 
@@ -10,8 +10,8 @@ C=stardust/scripts/replica/check-once.mjs; BG=stardust/scripts/replica/run-bg.mj
 node $BG start --name freeze -- node $C freeze
 # a prototype
 node $BG start --name <slug>-proto -- node $C --stage prototype --proto-base "$PROTO_BASE" --only <slug>
-# delivered pages, after publish
-node $BG start --name <unit> -- node $C --only <slug,…> --eds-host https://<branch>--<repo>--<org>.aem.live
+# delivered pages, after their code is pushed and their documents are previewed
+node $BG start --name <unit> -- node $C --only <slug,…> --eds-host https://<branch>--<repo>--<org>.aem.page
 node $BG wait
 ```
 
@@ -69,13 +69,13 @@ build has if the live page shows it.
 source often serves a smaller rendition to small screens, and the platform serves its own sizes.
 
 **Do not wait for the whole `freeze`.** It takes the first page of every type first: check those as soon as their
-pictures are there (`--only <slug,…>`), while the rest is still being captured. A pass on `aem.page` counts
-on `aem.live` when the page draws the same there: one check on `aem.live` at the end tells, and that is the last one.
+pictures are there (`--only <slug,…>`), while the rest is still being captured.
 
-**Old code on `aem.live`.** That host may hand out a script or style from its cache for up to two hours after a push,
-`aem.page` for one minute. The check clears such files; where that is refused, it loads a page that already passed with
-the file the platform has now, and does not judge the others ("not judged: the host does not serve …"). Never wait for
-the cache to run out. Fix and check on `aem.page`, and go to `aem.live` when all pages pass there.
+**Pages are judged on `aem.page` only.** `aem.live` gets the same documents and the same code, and holds old files in its
+cache for up to two hours after a push (`aem.page`: one minute). Do not run this check there. When all pages pass, run it
+once without `--only` (what did not change costs nothing) and publish everything; `rollout/record-delivery.mjs` then
+compares the two hosts without a browser: documents, menu and footer, indexes, redirects, code. Publish or push what it
+names as `left`. An old file in the cache is a `note`: copy it to the report, never wait for it.
 
 **What is not run:** a confirmation round after a pass, a second roster table, the wide report. The content-cap row
 (`cap-probe.mjs`) and motion parity stay: once per archetype, on the prototype.

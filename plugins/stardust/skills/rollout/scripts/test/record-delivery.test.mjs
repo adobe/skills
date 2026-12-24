@@ -8,7 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gaps, siteOf } from '../record-delivery.mjs';
+import { compareHosts, gaps, plain, siteOf } from '../record-delivery.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'record-delivery.mjs'); let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message}`); } };
@@ -24,11 +24,34 @@ await check('gaps: failed pages come first; a check at fewer widths or a looser 
   assert.match(l[0], /^failed: 1 — \/b/); assert.match(l.join('\n'), /every width: 1 — \/a \(2560\)/); assert.match(l.join('\n'), /checked at 5 % instead of 1 %/);
   assert.deepEqual(gaps({ pages: pages.slice(0, 1), checked: { _provenance: { threshold: 1 }, rows: [{ slug: 'a', unchecked: [] }] }, p1: 0 }), []);
 });
+const P = 'https://main--s--o.aem.page'; const L = 'https://main--s--o.aem.live';
+const hosts = (page, live) => async (u) => { const side = u.startsWith(P) ? page : live; const t = side[u.slice(P.length)] ?? side[u.slice(P.length).split('?')[0]]; return typeof t === 'string' ? { status: 200, text: t } : { status: t || 404, text: '' }; };
+const html = (h, t = 'hello', nonce = 'AAA=') => `<link rel="canonical" href="${h}/a"><meta content="script-src 'nonce-${nonce}'"><script nonce="${nonce}" src="/scripts/aem.js"></script><p>${t}</p>`;
+await check('two hosts: their names and one-time script code are no difference; a word is', async () => {
+  assert.equal(plain(html(P, `see ${L}/b`), P, L), plain(html(L, 'see /b', 'B+/B'), P, L));
+  const same = await compareHosts({ preview: P, live: L, docs: ['/a', '/a', '/draft'], get: hosts({ '/a': html(P) }, { '/a': html(L, 'hello', 'BBB=') }) }); assert.deepEqual(same, { gaps: [], notes: [] });
+  const other = await compareHosts({ preview: P, live: L, docs: ['/a', '/nav', '/b'], get: hosts({ '/a': html(P, 'new'), '/nav': 'menu', '/b': 'b' }, { '/a': html(L, 'old'), '/b': 401 }) });
+  assert.deepEqual(other.gaps, ['not on both hosts, publish: 2 — /nav (preview 200, live 404), /b (preview 200, live 401)', 'the live host has another version than the one judged, publish again: 1 — /a']);
+});
+await check('an index: the order and the time of a row are no difference; an old copy in the cache is a note, a missing entry a gap', async () => {
+  const ix = (...rows) => JSON.stringify({ total: rows.length, data: rows.map((path, i) => ({ path, lastModified: `${i}` })) }); const go = (live, page = { '/i.json': ix('/x', '/y') }) => compareHosts({ preview: P, live: L, docs: [], indexes: ['/i.json'], get: hosts(page, live) });
+  assert.deepEqual(await go({ '/i.json': ix('/y', '/x') }), { gaps: [], notes: [] });
+  assert.deepEqual((await go({ '/i.json': ix('/x') })).gaps, ['index differs on the live host: 1 — /i.json']);
+  const fresh = hosts({ '/i.json': ix('/x', '/y') }, { '/i.json': ix('/x') }); const r = await compareHosts({ preview: P, live: L, docs: [], indexes: ['/i.json'], get: (u) => (u.includes('?limit=') ? fresh(`${P}/i.json`) : fresh(u)) });
+  assert.deepEqual(r.gaps, []); assert.match(r.notes[0], /older in the live host's cache/);
+  assert.match((await go({})).gaps[0], /index differs.*live 404/);
+});
+await check('redirects have to work on the live host; an old code file in its cache is a note, code that was not pushed a gap', async () => {
+  const get = hosts({ '/redirects.json': JSON.stringify({ data: [{ Source: '/old', Destination: '/a' }, { Source: '/gone', Destination: '/a' }] }) }, { '/old': 301 });
+  const r = await compareHosts({ preview: P, live: L, docs: [], late: new Map([['styles/styles.css', { newer: true, why: '' }], ['blocks/x/x.js', { newer: false, why: 'older than the one here: pushed?' }]]), get });
+  assert.deepEqual(r.gaps, ['redirect does not work on the live host: 1 — /gone (404)', 'code is not what is here, push: 1 — blocks/x/x.js (older than the one here: pushed?)']);
+  assert.match(r.notes[0], /1 code file\(s\) are older in the live host's cache, .*styles\/styles\.css/);
+});
 await check('records what is live and checked, and names what is left', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'record-delivery-')); const live = new Set(['/a']);
   const server = createServer((q, r) => { const p = q.url.split('?')[0]; r.statusCode = live.has(p) ? 200 : 404; r.setHeader('content-type', 'text/html'); r.end(live.has(p) ? doc(p.slice(1)) : 'none'); });
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); }); const host = `http://127.0.0.1:${server.address().port}`;
-  const run = () => new Promise((res) => { const c = spawn(process.execPath, [SCRIPT, '--source', 'https://x.test/', '--live', host], { cwd }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => res({ code, out })); });
+  const run = (...more) => new Promise((res) => { const c = spawn(process.execPath, [SCRIPT, '--source', 'https://x.test/', '--live', host, ...more], { cwd }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => res({ code, out })); });
   const status = () => Object.fromEntries(JSON.parse(readFileSync(join(cwd, 'stardust/rollout/coverage/pages.json'), 'utf8')).pages.map((p) => [p.slug, p.delivery.status]));
   const verdict = (rows) => { mkdirSync(join(cwd, 'stardust/replica/gates/check'), { recursive: true }); writeFileSync(join(cwd, 'stardust/replica/gates/check/summary.json'), JSON.stringify({ rows })); };
   const row = (slug, pass) => ({ slug, path: `/${slug}`, pass, pct: pass ? 0.2 : 4, reasons: pass ? [] : ['360: pixel 4% > 1%'], failing: pass ? [] : ['quick-check'] });
@@ -42,6 +65,11 @@ await check('records what is live and checked, and names what is left', async ()
     live.add('/b'); verdict([row('a', true), row('b', false)]); r = await run(); assert.equal(status().b, 'failed', r.out); assert.match(r.out, /failed: 1 — \/b/);
     verdict([row('a', true), row('b', true)]); r = await run(); assert.deepEqual(status(), { a: 'verified', b: 'verified' }, r.out);
     assert.equal(JSON.parse(readFileSync(join(cwd, 'stardust/rollout/optimize/scorecard.json'), 'utf8')).current.severity.P1, 0, r.out);
+    assert.match(r.out, /note — the live host was not compared: no --preview/);
+    const pre = createServer((q, x) => { const p = q.url.split('?')[0]; const css = p.startsWith('/blocks/'); x.statusCode = live.has(p) || css ? 200 : 404; x.end(css ? 'a{}' : live.has(p) ? doc(p === '/b' ? 'b, reworded,' : p.slice(1)) : 'none'); });
+    await new Promise((ok) => { pre.listen(0, '127.0.0.1', ok); }); writeFileSync(join(cwd, 'blocks/cards/cards.css'), 'a{}');
+    try { r = await run('--preview', `http://127.0.0.1:${pre.address().port}`); } finally { pre.close(); }
+    assert.equal(r.code, 2, r.out); assert.match(r.out, /another version than the one judged, publish again: 1 — \/b/); assert.match(r.out, /push: 1 — blocks\/cards\/cards\.css \(answers 404\)/); assert.doesNotMatch(r.out, /publish again: .*\/a/);
   } finally { server.close(); rmSync(cwd, { recursive: true, force: true }); }
 });
 console.log(failed ? `\nrecord-delivery: ${failed} check(s) failed` : '\nrecord-delivery: all checks passed'); process.exit(failed ? 1 : 0);

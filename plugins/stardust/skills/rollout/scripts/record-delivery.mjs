@@ -5,17 +5,22 @@
  * delivered, how it was judged, what is left. Nothing is measured or published here.
  *
  * Usage: node stardust/scripts/rollout/record-delivery.mjs --source <url> --live <https://branch--repo--org.aem.live>
- *          [--archetypes <slug,…>] [--content content]
+ *          [--preview <host>] [--archetypes <slug,…>] [--content content]
  * In order: content-tree → inventory → blocks (each block with code under blocks/ is converted) → every page that
  * answers 200 on --live is deployed → the verdicts of check-once (gates/check/summary.json) → verify → optimize →
- * assemble. Run it as often as you like: it reads the documents and the check again each time.
- * Prints what is left, one line per gap, failed pages first: a failed page stays failed until it passes the check. Exit 0 nothing left, 2 something is, 1 error.
+ * assemble → the live host against the preview host (default: --live with aem.page), where the pages were judged. No
+ * browser and no pictures: the same documents and the same code draw the same page. Compared are every document, menu
+ * and footer included, the page indexes, the redirects and the code files. What differs has to be published or pushed.
+ * A file the live host still has in its cache from before a push is a note, not a gap: it goes by itself within two hours.
+ * Run it as often as you like: it reads the documents and the check again each time.
+ * Prints what is left, one line per gap, failed pages first: a failed page stays failed until it passes the check; then the notes. Exit 0 nothing left, 2 something is, 1 error.
  * Writes: stardust/migrated/, stardust/rollout/ (through the scripts it runs).
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { edsFetcher, RATE_LIMITED } from './lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = 'stardust/rollout'; const CHECK = 'stardust/replica/gates/check/summary.json';
@@ -40,6 +45,56 @@ export function gaps({ pages = [], checked = null, p1 = null, noDocument = [] })
 }
 /** org, site and ref from https://<ref>--<site>--<org>.aem.live */
 export const siteOf = (live) => { const m = /^https?:\/\/(.+?)--(.+)--([^.-][^.]*?)\.aem\.(?:live|page)/.exec(live); return m ? { ref: m[1], site: m[2], org: m[3] } : null; };
+
+/** A served text without what always differs between two hosts: their names (a page may hold either as text) and the one-time script code. */
+export const plain = (text, ...hosts) => hosts.reduce((t, h) => t.replaceAll(new URL(h).host, 'HOST'), text).replace(/https?:\/\/HOST/g, '').replace(/nonce(="|-)[\w+/=-]+/g, 'nonce');
+/** An index's rows, whatever their order; when a row was written may differ. */
+const rowsOf = (text) => { try { const j = JSON.parse(text); return JSON.stringify([j.total, ...(j.data || []).map((r) => JSON.stringify(Object.entries(r).filter(([k]) => k !== 'lastModified').sort())).sort()]); } catch { return null; } };
+/**
+ * Does the live host serve what was judged on the preview host? → { gaps, notes }. `get(url)` → { status, text } (0: no answer).
+ * `late`: Map code file → { why, newer } (check-once's lateFiles); newer = the platform has the new file, only the cache is old.
+ */
+export async function compareHosts({ preview, live, docs, indexes = [], late = new Map(), get }) {
+  const bare = (r) => plain(r.text, preview, live); const found = { missing: [], differ: [], index: [], redirect: [] }; const notes = []; const queue = [...new Set(docs)];
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (queue.length) {
+      const path = queue.shift(); const [a, b] = await Promise.all([get(preview + path), get(live + path)]);
+      if (a.status === 404 && b.status === 404) continue; // a local document that was never published: 'not live' names it when it is a page
+      if (a.status !== 200 || b.status !== 200) found.missing.push(`${path} (preview ${a.status || 'no answer'}, live ${b.status || 'no answer'})`);
+      else if (bare(a) !== bare(b)) found.differ.push(path);
+    }
+  }));
+  for (const path of indexes) {
+    const [a, b] = await Promise.all([get(preview + path), get(live + path)]);
+    if (a.status !== 200 || b.status !== 200) found.index.push(`${path} (preview ${a.status || 'no answer'}, live ${b.status || 'no answer'})`);
+    else if (rowsOf(bare(a)) !== rowsOf(bare(b))) {
+      const q = `${path}?limit=${1000 + (Date.now() % 9000)}`; const [c, d] = await Promise.all([get(preview + q), get(live + q)]); // an address no cache has
+      if (c.status === 200 && d.status === 200 && rowsOf(bare(c)) === rowsOf(bare(d))) notes.push(`${path} is older in the live host's cache`); else found.index.push(path);
+    }
+  }
+  const redirects = await get(`${preview}/redirects.json`); let rows = []; if (redirects.status === 200) { try { rows = JSON.parse(redirects.text).data || []; } catch { /* no sheet */ } }
+  for (const r of rows.filter((x) => /^\//.test(x.Source || '') && !x.Source.includes('*'))) { const a = await get(live + r.Source); if (a.status < 300 || a.status > 399) found.redirect.push(`${r.Source} (${a.status || 'no answer'})`); }
+  const [m, n] = await Promise.all([get(`${preview}/sitemap.xml`), get(`${live}/sitemap.xml`)]);
+  if (m.status === 200 && (n.status !== 200 || bare(m) !== bare(n))) notes.push(`sitemap.xml on the live host ${n.status === 200 ? 'is not the one of the preview host yet' : `answers ${n.status || 'nothing'}`}`);
+  const code = [...late].filter(([, x]) => !x.newer).map(([f, x]) => `${f} (${x.why})`); const cached = [...late].filter(([, x]) => x.newer).map(([f]) => f);
+  if (cached.length) notes.push(`${cached.length} code file(s) are older in the live host's cache, for up to two hours after the push: ${cached.slice(0, 12).join(', ')}${cached.length > 12 ? ', …' : ''}`);
+  const line = (t, l) => (l.length ? [`${t}: ${l.length} — ${l.slice(0, 12).join(', ')}${l.length > 12 ? ', …' : ''}`] : []);
+  return { gaps: [...line('not on both hosts, publish', found.missing), ...line('the live host has another version than the one judged, publish again', found.differ), ...line('index differs on the live host', found.index), ...line('redirect does not work on the live host', found.redirect), ...line('code is not what is here, push', code)], notes };
+}
+/** compareHosts for a real site. */
+async function liveAsJudged({ preview, live, content, paths }) {
+  const request = edsFetcher(); const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  const send = async (url, init = {}) => { // an answer that is no answer to the question is asked for again
+    for (let i = 0; ; i += 1) { const r = await request(url, { redirect: 'manual', signal: AbortSignal.timeout(20000), ...init }).catch(() => null); if (r === RATE_LIMITED) return { status: 429 }; if ((r && r.status !== 401 && r.status < 500) || i === 2) return r || { status: 0 }; await wait(2000); }
+  };
+  const get = async (url) => { const r = await send(url); return { status: r.status, text: r.status === 200 ? await r.text() : '' }; };
+  const docs = existsSync(content) ? readdirSync(content, { recursive: true }).filter((f) => f.endsWith('.html')).map((f) => `/${f.split(/[\\/]/).join('/')}`.replace(/\.html$/, '').replace(/\/index$/, '/')) : [];
+  const indexes = existsSync('helix-query.yaml') ? [...readFileSync('helix-query.yaml', 'utf8').matchAll(/^\s*target:\s*["']?(\/[^\s"'#]+)/gm)].map((m) => (m[1].endsWith('.json') ? m[1] : `${m[1]}.json`)) : [];
+  const { lateCode } = await import(['../../replica/scripts/check-once.mjs', '../replica/check-once.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u)).href);
+  const like = (r) => (r.status ? { ok: () => r.status >= 200 && r.status < 300, status: () => r.status, body: async () => Buffer.from(await r.arrayBuffer()) } : null);
+  const late = await lateCode({ request: { get: async (u) => like(await send(u)), post: async (u, o) => like(await send(u, { method: 'POST', headers: o.headers })) } }, live, 15000);
+  return compareHosts({ preview, live, docs: [...paths, ...docs], indexes, late, get });
+}
 
 async function main() {
   const argv = process.argv.slice(2);
@@ -72,9 +127,12 @@ async function main() {
   run('assemble.mjs', []);
   const p1 = ((readJson(join(OUT, 'optimize/scorecard.json')) || {}).current || {}).severity?.P1 ?? null;
   const left = gaps({ pages: coverage(), checked: readJson(CHECK), p1, noDocument: ((/^no document yet: (.*)$/m.exec(tree) || [])[1] || '').split(', ').filter(Boolean) });
+  const preview = (arg('preview') || (/\.aem\.live$/.test(live) ? live.replace(/\.aem\.live$/, '.aem.page') : '')).replace(/\/$/, ''); let notes = ['the live host was not compared: no --preview'];
+  if (preview) { const same = await liveAsJudged({ preview, live, content: arg('content') || 'content', paths: coverage().map((p) => p.path) }); left.push(...same.gaps); notes = same.notes; }
   const n = coverage().filter((p) => p.delivery.status === 'verified').length;
   console.log(`record-delivery: ${n} of ${coverage().length} page(s) verified on ${live}`);
   for (const l of left) console.log(`left — ${l}`);
+  for (const l of notes) console.log(`note — ${l}`);
   if (left.some((l) => l.startsWith('failed'))) console.log(v.split('\n').filter((l) => /fail|✗/i.test(l)).slice(0, 10).join('\n'));
   if (p1) console.log(o.split('\n').filter((l) => /P1/.test(l)).slice(0, 10).join('\n'));
   return left.length ? 2 : 0;

@@ -16,7 +16,7 @@ You do not need any other stardust document, except the two named below.
 
 ## The bar
 
-1. **Looks the same.** Every page, on the live host, at 360, 768, 1024, 1440 and 2560 px: at most 1 % of the pixels
+1. **Looks the same.** Every page, on the preview host, at 360, 768, 1024, 1440 and 2560 px: at most 1 % of the pixels
    differ after alignment, height within 1 %, no sideways scroll, no missing text. `check-once.mjs` is the judge; every
    page passes it, none is sampled or excused, because no other tool looks at the site before it goes to production.
 2. **Easy to author.** David's Model (`../deploy/davids-model.md`, read it once): plain content wherever plain content
@@ -32,7 +32,7 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 ## Platform facts
 
 - **Code** is the repository: `blocks/<name>/<name>.{js,css}`, `styles/`, `fonts/`, `scripts/`, `head.html`. No build
-  step. Pushing a branch puts it on `https://<branch>--<repo>--<org>.aem.live` within seconds. Never edit
+  step. Pushing a branch puts it on `https://<branch>--<repo>--<org>.aem.page` within a minute. Never edit
   `scripts/aem.js`. A fallback `@font-face` lists a Linux font beside the usual one (`local('Arial'), local('Liberation
   Sans')`): the browser that checks the page has no Arial, and a face it cannot load fails the page.
 - **Content** is one document per page in DA, kept locally as `content/<path>.html`: a `<body>` with an empty
@@ -53,6 +53,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   serves other sizes, use `createOptimizedPicture` from `aem.js`.
 - Lists of pages come from an index: `helix-query.yaml` in the repository, then publish the pages.
 - Old URLs that change go in the `redirects` sheet (Source, Destination). `/` must answer 200.
+- `aem.page` is the preview, where pages are checked; `aem.live` is the published site, with the same code and the
+  documents you publish. It may hand out old code from its cache for up to two hours after a push: normal, never wait.
 - The delivery hosts answer 429 above 200 requests a second. It passes; never republish because of it.
 
 ## Tools
@@ -68,9 +70,9 @@ this skill) to `stardust/scripts/<skill>/` and run them from the project root. E
 | What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360 |
 | Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs --file content/<path>.html --path /<path>` (`/nav` and `/footer` too); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
 | **Judge pages** | `replica/check-once.mjs` (`reference/check-once.md`, read it once) |
-| **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <live host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "checks": [...] }] }`) |
+| **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <preview host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "checks": [...] }] }`) |
 | Block library for authors | `rollout/da-library.mjs` |
-| **Record the delivery and list what is left** | `rollout/record-delivery.mjs --source <url> --live <live host>` |
+| **Record the delivery, compare the live host with the judged one, list what is left** | `rollout/record-delivery.mjs --source <url> --live <live host>` |
 | Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then `wait` |
 
 Three habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as
