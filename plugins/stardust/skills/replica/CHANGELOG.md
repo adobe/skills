@@ -1,3 +1,10 @@
+## [1.17.1](https://github.com/adobe/skills/compare/replica-v1.17.0...replica-v1.17.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **stardust:** the replica gate asks for a page at the URL of its delivered document ([#1103](https://github.com/adobe/skills/issues/1103)) ([42acd41](https://github.com/adobe/skills/commit/42acd4131c45092bbba2221feaee1281f0937649)), closes [#1088](https://github.com/adobe/skills/issues/1088) [#1088](https://github.com/adobe/skills/issues/1088)
+
 # [1.17.0](https://github.com/adobe/skills/compare/replica-v1.16.3...replica-v1.17.0) (2026-12-23)
 
 
