@@ -13,6 +13,7 @@
  *   sibling(skill, f)      its file: URL for `import()`; throws naming both looked-up places and the copy that fixes it
  *   loadSibling(skill, f)  `import(sibling(skill, f))`
  *   findFile(root, files)  the first of a page's files (paths.mjs contentCandidates) under root
+ *   documentUrl(root, path)  the URL of the one document at a page's path under root; null with none or both forms
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -59,4 +60,14 @@ export function findFile(root, candidates) {
   if (exact) return exact;
   const matches = candidates.map((file) => sameName(root, file)).find((found) => found.length) || [];
   return matches.length === 1 ? matches[0] : null; // two spellings: do not guess
+}
+
+/** EDS serves <path>/index.html at <path>/ and <path>.html at <path>. Null when root has neither or both, or for `/`. */
+export function documentUrl(root, path) {
+  const key = path.replace(/\/+$/, '');
+  if (!key) return null;
+  const [leaf, folder] = [`${key}.html`, `${key}/index.html`]
+    .map((file) => findFile(root, [file.slice(1)]));
+  if (!leaf === !folder) return null;
+  return folder ? `${key}/` : key;
 }

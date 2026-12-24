@@ -16,7 +16,7 @@ const C = await import(CONTRACTS.href);
 export const { RESERVED, edsName, reservedStem, widgetCodePath, pageWidgets, widgetStem, CHROME_IDS, kindOf, DEFAULT_CONTENT, documentKind } = C;
 export const {
   coveragePath, pathKey, safePath, sidecarName, treePath, rosterPath, pathSlug, sitemapKey,
-  servedPath, isFolderIndexFile, deliveredUrl, outputPathFor, contentCandidates, findFile,
+  servedPath, isFolderIndexFile, deliveredUrl, outputPathFor, contentCandidates, documentUrl, findFile,
 } = C;
 export const { daTokenSource, readDaToken, jwtExpiry } = C;
 export const { edsFetcher, RATE_LIMITED } = C;
@@ -204,15 +204,10 @@ function checkSavedUrl({ slug, delivery: { deployedUrl } }, url) {
  */
 export function publicUrl(page, contentDir) {
   const path = coveragePath(page.path || `/${page.slug}`);
-  const key = path.replace(/\/+$/, '');
-  if (key && contentDir && isLive(page)) {
-    const [leaf, folder] = [`${key}.html`, `${key}/index.html`]
-      .map((file) => findFile(contentDir, [file.slice(1)]));
-    if (!leaf !== !folder) {
-      const url = folder ? `${key}/` : key;
-      checkSavedUrl(page, url);
-      return url;
-    }
+  const url = contentDir && isLive(page) ? documentUrl(contentDir, path) : null;
+  if (url) {
+    checkSavedUrl(page, url);
+    return url;
   }
   return servedPath(path, { folderIndex: isFolderIndexFile(page.source?.migratedHtml) });
 }

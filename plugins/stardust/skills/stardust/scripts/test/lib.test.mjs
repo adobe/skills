@@ -80,6 +80,22 @@ check('findFile takes a case-insensitive match only when it is the only one', ()
     assert.equal(read('/team'), 'team/index.html');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+check('documentUrl gives the URL of the one document at a path', () => {
+  const root = mkdtempSync(join(tmpdir(), 'document-url-'));
+  const files = ['index.html', 'leaf.html', 'folder/index.html', 'both.html', 'both/index.html', 'Mixed/Case.html'];
+  try {
+    for (const file of files) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), '');
+    }
+    const urls = {
+      '/leaf': '/leaf', '/leaf/': '/leaf', '/folder': '/folder/', '/folder/': '/folder/',
+      '/mixed/case': '/mixed/case', '/both': null, '/none': null, '/': null,
+    };
+    for (const [path, url] of Object.entries(urls)) assert.equal(resolve.documentUrl(root, path), url, path);
+    assert.equal(resolve.documentUrl(join(root, 'no-such-folder'), '/leaf'), null);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 check('paths: canonical rules unchanged from deploy eds-path.mjs', () => {
   assert.equal(paths.pathKey('/A/index.html?x#f'), '/a'); assert.equal(paths.pathKey('/a/b/'), '/a/b'); assert.equal(paths.pathKey('/widgets/search/site-search.htm'), '/widgets/search/site-search'); assert.equal(paths.pathKey(''), '/');
   assert.equal(paths.deliveredUrl('/a/index.html'), '/a/'); assert.equal(paths.deliveredUrl('/A B/c.html'), '/a-b/c'); assert.equal(paths.deliveredUrl('https://HOST.example/a/b.html?q'), '/https/host-example/a/b');

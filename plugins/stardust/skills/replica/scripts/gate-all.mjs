@@ -196,7 +196,8 @@ const CONTRACTS = ['../../stardust/scripts/contracts.mjs', '../stardust/contract
   .map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u));
 if (!CONTRACTS) { console.error('gate-all: contracts.mjs not found (looked in ../../stardust/scripts/ and ../stardust/). Copy the master skill\'s scripts dir to stardust/scripts/stardust/ (skills/stardust/SKILL.md § Setup).'); process.exit(1); }
 const {
-  SIZING_FILE, SizingError, contentCandidates, coveragePath, findFile, readSizing, siblingPath,
+  SIZING_FILE, SizingError, contentCandidates, coveragePath, documentUrl, findFile, readSizing,
+  siblingPath,
 } = await import(CONTRACTS.href);
 
 // Pages go through in batches, so a passed batch's PNGs are gone before the next batch is captured (peak disk).
@@ -565,7 +566,7 @@ const buildUrl = (url, edsHost) => url.replace(/^(https?:\/\/[^/?#]+)([^?#]*)/i,
   (saved, origin, path) => (edsHost || /\.aem\.(page|live)(:\d+)?$/i.test(origin)
     ? origin + coveragePath(path) : saved));
 /**
- * selectPages({ state, coverage, stage, protoBase, edsHost, only }) → { pages, skipped, from: { state, coverage } }.
+ * selectPages({ state, coverage, stage, protoBase, edsHost, only, served }) → { pages, skipped, from: { state, coverage } }.
  * Prototype stage: the state rows with a prototypePath (liveUrl = the served prototype). Published stage: the state
  * rows with status `deployed` + liveUrl + url, then every delivered ledger row (`coverage` = the parsed
  * coverage/pages.json, or its `pages` array) those do not name — merged (header § PAGES). A ledger row becomes
@@ -573,9 +574,10 @@ const buildUrl = (url, edsHost) => url.replace(/^(https?:\/\/[^/?#]+)([^?#]*)/i,
  * liveUrl = delivery.deployedUrl, else `edsHost` + path, else the delivered rows' commonest deployed origin + path.
  * A delivered row that has no source URL (a page built outside the migrated tree — update-coverage --new — has no
  * source page: `noSourcePage`) or no build URL is returned in `skipped` [{ slug, why }], never guessed.
- * `only` filters both lists. No I/O.
+ * `only` filters both lists. `served(path)` is the path in a joined URL (main: the page's document decides the slash);
+ * deployedPath stays the ledger's key. No I/O.
  */
-export function selectPages({ state = null, coverage = null, stage = 'published', protoBase = null, edsHost = null, only = null, protoExists = () => false } = {}) {
+export function selectPages({ state = null, coverage = null, stage = 'published', protoBase = null, edsHost = null, only = null, protoExists = () => false, served = (path) => path } = {}) {
   const statePages = (state && Array.isArray(state.pages) ? state.pages : []).filter((p) => p && typeof p === 'object');
   const keep = (p) => !only || only.includes(p.slug);
   if (stage === 'prototype') {
@@ -601,7 +603,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
     const url = st.url || (r.source && r.source.sourceUrl) || null;
     const path = typeof r.path === 'string' && r.path.startsWith('/') ? coveragePath(r.path) : null;
     const saved = r.delivery.deployedUrl;
-    const liveUrl = saved ? buildUrl(saved, edsHost) : (base && path ? `${base}${path}` : null);
+    const liveUrl = saved ? buildUrl(saved, edsHost) : (base && path ? base + served(path) : null);
     const built = r.source && typeof r.source.migratedHtml === 'string' && /^[a-z][a-z0-9-]*:[^/]+$/.test(r.source.migratedHtml); // update-coverage --new's origin marker
     if (!url) skipped.push({ slug: r.slug, noSourcePage: !!built, why: built ? `built outside the migrated tree (${r.source.migratedHtml}) — no source page to compare it with` : 'delivered in the rollout ledger, but no source URL (no state.json row with a url, no source.sourceUrl)' });
     else if (!liveUrl) skipped.push({ slug: r.slug, why: 'delivered in the rollout ledger, but no build URL (no delivery.deployedUrl, and no --eds-host or sibling deployed origin to join its path to)' });
@@ -620,7 +622,7 @@ export function selectPages({ state = null, coverage = null, stage = 'published'
       const path = (cov && typeof cov.path === 'string' && cov.path.startsWith('/') ? coveragePath(cov.path) : null) || migratedPathOf(st.migratedPath);
       if (!path) { skipped.push({ slug, why: 'named with --only, but no path: no rollout ledger row and no migratedPath in state.json' }); continue; }
       named.add(slug);
-      fromNamed.push({ ...st, slug, liveUrl: `${hostOrigin(edsHost)}${path}`, deployedPath: path });
+      fromNamed.push({ ...st, slug, liveUrl: hostOrigin(edsHost) + served(path), deployedPath: path });
     }
   }
   return { pages: [...fromState, ...fromCoverage, ...fromNamed].filter(keep), skipped: skipped.filter(keep), from: { state: fromState.filter(keep).length, coverage: fromCoverage.filter(keep).length, ...(fromNamed.length ? { named: fromNamed.length } : {}) } };
@@ -1209,7 +1211,9 @@ async function main() {
   if ((opts.clip || opts.content) && !DIFF_DIR) { console.error('gate-all: the diff skill\'s scripts dir was not found next to this one (../../diff/scripts or ../diff) — copy it (replica SKILL.md § Setup) or pass --no-probes'); process.exit(1); }
   const state = readJson(opts.state);
   const coverage = opts.stage === 'prototype' ? null : readJsonSafe(opts.coverage);
-  const selected = selectPages({ state, coverage, stage: opts.stage, protoBase: opts.protoBase, edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f) });
+  // deploy sent the document before this gate runs, whatever the ledger says
+  const served = (path) => documentUrl(opts.contentDir, path) ?? path;
+  const selected = selectPages({ state, coverage, stage: opts.stage, protoBase: opts.protoBase, edsHost: opts.edsHost, only: opts.only, protoExists: (f) => existsSync(f), served });
   const { skipped, from } = selected;
   if (opts.stage === 'prototype' && !opts.protoBase) console.error('gate-all: --stage prototype without --proto-base — assuming http://localhost:8791 (serve the prototypes dir there, replica SKILL.md § Phase 4)');
   for (const s of skipped) console.error(`gate-all: ${s.slug} NOT gated — ${s.why}`);
