@@ -2650,6 +2650,46 @@ for (const [name, args, env] of [['failed', [], EDS_FAIL], ['failed and pruned',
     } finally { done(); }
   });
 }
+check('--compare-only after a job killed between a new EDS capture and its probes: an error row, never a pass on the old probe results', () => {
+  const { out, gateAll, put, rows, done } = sandbox(['a'], { probes: true });
+  try {
+    gateAll([], EDS_FAIL);
+    const old = edsOf(out, 'a'); editCards(put);
+    gateAll(['--skip-existing'], { STUB_BY_SLUG: JSON.stringify({ a: { 'content-presence': { ms: 2000, killGate: true } } }) });
+    assert.notDeepEqual(edsOf(out, 'a').inputs, old.inputs, 'the new capture is on disk');
+    assert.equal(gateAll(['--compare-only']).status, 2);
+    assert.deepEqual([rows().a.pass, rows().a.failing], [false, ['probe']]);
+    assert.match(rows().a.reasons.join(), /probe-error:content: no result for this EDS capture yet — re-run with --skip-existing/);
+    assert.equal(gateAll(['--skip-existing']).status, 0); assert.equal(gateAll(['--compare-only']).status, 0, 'probed again: the pass stands');
+  } finally { done(); }
+});
+check('--compare-only after a --no-probes retake reads the page as not probed, never the old probe results', () => {
+  const { gateAll, put, rows, done } = sandbox(['a'], { probes: true });
+  try {
+    gateAll([], { ...EDS_FAIL, STUB_BY_SLUG: JSON.stringify({ a: { 'content-presence': { missing: 2 } } }) });
+    editCards(put); gateAll(['--skip-existing', '--no-probes']);
+    gateAll(['--compare-only']);
+    assert.deepEqual([rows().a.pass, rows().a.contentPass, rows().a.contentNA], [true, null, 'not probed']);
+  } finally { done(); }
+});
+check('probes that finish before their page gets a capture slot keep their results', () => {
+  const { gateAll, put, rows, done } = sandbox(['a', 'b'], { probes: true });
+  const env = { STUB_PX: JSON.stringify({ a: { pct: 12.18 }, b: { pct: 20 } }) };
+  try {
+    gateAll([], env); editCards(put); put('blocks/teaser/teaser.css', '.teaser { color: blue; }\n');
+    gateAll(['--skip-existing', '--eds-concurrency', '1', '--max-browsers', '9'], { ...env, STUB_SHOT_MS: '700' });
+    gateAll(['--compare-only'], env);
+    assert.deepEqual(['a', 'b'].map((x) => [rows()[x].contentPass, rows()[x].probeErrors]), [[true, []], [true, []]]);
+  } finally { done(); }
+});
+check('a resumed --no-probes run that keeps the EDS capture keeps its probe results', () => {
+  const { out, gateAll, done } = sandbox(['a'], { probes: true });
+  try {
+    gateAll([], EDS_FAIL); const before = readFileSync(join(out, 'a/probes.json'), 'utf8');
+    gateAll(['--skip-existing', '--no-probes'], EDS_FAIL);
+    assert.equal(readFileSync(join(out, 'a/probes.json'), 'utf8'), before);
+  } finally { done(); }
+});
 check('--compare-only reads no local file for an old capture without build inputs, or for one whose URL moved', () => {
   const { root, out, gateAll, rows, done } = sandbox(['a']);
   try {

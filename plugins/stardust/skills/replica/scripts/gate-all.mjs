@@ -1186,9 +1186,10 @@ const clipOfContent = (content) => ({ counts: content.eds.clip.counts, groups: c
 const clipResult = (clip) => ({ counts: clip.counts, groups: clip.groups, source: clip.source || 'clip-probe', tier: clip.tier || null });
 /**
  * recordedProbes(d, { presence }) → { content?, clip?, units? } — what the last live run's probes returned for the
- * page dir `d`, errors included: <d>/probes.json (written after every live probe pass). A dir from before that file
- * is read from the probes' own JSON (content.json, clip.json, units.json — results only; an error left none). No
- * browser, no child: what --compare-only gates with.
+ * page dir `d`, errors included: <d>/probes.json (written after every live probe pass; before an EDS capture is
+ * retaken, errors that hold until its probes end). A dir from before that file is read from the probes' own JSON
+ * (content.json, clip.json, units.json — results only; an error left none). No browser, no child: what --compare-only
+ * gates with.
  */
 export function recordedProbes(d, { presence = {} } = {}) {
   const saved = readJsonSafe(join(d, 'probes.json'));
@@ -1650,8 +1651,9 @@ async function main() {
   // ONE decision feeds both: `reused` (above) is the set the batches skip (`shoot`) and the set the budget leaves out —
   // a page with a reusable recorded pass opens no browser, so it is neither a page to capture nor a page to probe.
   const toGate = pages.filter((p) => !reused.has(p.slug) && !refused.has(p.slug) && !outdated.has(p.slug));
+  const keepsEds = (p) => opts.skip && !opts.recaptureEds && reusable(p, 'eds', join(dir(p), 'eds.png'), join(dir(p), 'eds.json'), true);
   const jobSize = {
-    capture: opts.compareOnly ? 0 : toGate.filter((p) => !(opts.skip && !opts.recaptureEds && reusable(p, 'eds', join(dir(p), 'eds.png'), join(dir(p), 'eds.json'), true))).length,
+    capture: opts.compareOnly ? 0 : toGate.filter((p) => !keepsEds(p)).length,
     probe: opts.compareOnly || !(opts.clip || opts.content || FAMILIES || Object.keys(UNITS).length) ? 0 : toGate.length,
   };
   const browsers = browserBudget({ max: opts.maxBrowsers, eds: Math.min(jobSize.capture, opts.ec), probe: Math.min(jobSize.probe, opts.pc) });
@@ -1691,6 +1693,11 @@ async function main() {
       const probing = opts.clip || opts.content || FAMILIES || Object.keys(UNITS).length;
       const originSlot = limiter(opts.oc); const edsSlot = limiter(opts.ec); const compareSlot = limiter(4);
       await Promise.all(shoot.map(async (p) => {
+        // the recorded probe results are the old capture's: a job killed before the new ones must not leave a pass for --compare-only
+        if (!keepsEds(p)) {
+          const error = 'no result for this EDS capture yet — re-run with --skip-existing'; mkdirSync(dir(p), { recursive: true });
+          writeFileSync(join(dir(p), 'probes.json'), JSON.stringify({ ...(opts.content ? { content: { error, probeError: true } } : {}), ...(opts.clip ? { clip: { error } } : {}), ...(unitsOf(p).length ? { units: { error } } : {}) }));
+        }
         // a page whose probes read the live snapshot starts them once its origin (the freeze that writes it) is settled
         const after = needsSnapshot(p);
         await Promise.all([originSlot(() => captureOrigin(p)).then(() => (probing && after ? probe(p) : null)), edsSlot(() => captureEds(p)), probing && !after ? probe(p) : null]);
