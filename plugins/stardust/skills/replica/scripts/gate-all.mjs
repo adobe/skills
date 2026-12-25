@@ -1176,6 +1176,7 @@ export function recordedProbes(d, { presence = {} } = {}) {
   return out;
 }
 
+const STILL_LIMIT_MS = 120000; // a page of ours that is photographed when it is still takes 9 to 25 s: one whose script never ends is not waited for
 function run(cmd, args, { timeoutMs = 480000 } = {}) {
   return new Promise((res) => {
     const ch = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -1307,7 +1308,7 @@ async function main() {
     return optsOf.get(p.slug);
   };
   // Every child that opens a browser holds a unit of the job's budget (`browsers`, sized below once the reuse is decided).
-  const stitch = (kind, url, out, tail = [], o = opts) => { rmSync(captureRecordOf(out), { force: true }); return browsers(kind, () => run('node', stitchArgs(STITCH, url, out, o, tail))); };
+  const stitch = (kind, url, out, tail = [], o = opts) => { rmSync(captureRecordOf(out), { force: true }); return browsers(kind, () => run('node', stitchArgs(STITCH, url, out, o, tail), tail.includes('--still') ? { timeoutMs: STILL_LIMIT_MS } : {})); };
   // Before a side is captured again its previous PNG, record and diff go: a capture that fails leaves no picture, so
   // the row is a missing capture (an error, no percentage) — never a diff of the old PNG against the other side.
   const forgetCapture = (d, out) => { for (const f of [out, captureRecordOf(out), join(d, 'diff.png')]) rmSync(f, { force: true }); };

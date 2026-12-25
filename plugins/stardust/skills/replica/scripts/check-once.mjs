@@ -32,6 +32,7 @@ export const FITTED_MAX = 20; // px: a width range this narrow around a gate wid
 export const TINT = 2; // colour distance (CIE76) above which a flat area counts as different; pixelmatch alone passes a footer 12 % too bright
 const LIVE_LOADS = 2; // loads of the source site at once, whatever is running: it is visited slowly
 export const ROUNDS = 3; // failed rounds of a page at one width before it is set aside
+export const READ_LIMIT_MS = Number(process.env.STARDUST_READ_LIMIT_MS) || 30000; // for one page read once, loading included: normal ones take 2 to 5 s, five in a row with their wait for a browser at most 27 s
 export const MASK_MAX = 10; // % of a page's rows that may be masked as varying by themselves
 
 export const HELP = `check-once — one quick check per page at every gate width; details only for flagged pages
@@ -384,7 +385,7 @@ export function lookInPage(refused = []) {
   add(refused.join()); add(`${document.documentElement.scrollWidth} ${document.documentElement.scrollHeight}`);
   return canvas ? null : `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
 }
-export async function readPage({ newContext, newPage, goto }, browser, url, width, inventory, newer = []) {
+export async function readPage({ newContext, newPage, goto }, browser, url, width, inventory, newer = [], limitMs = READ_LIMIT_MS) {
   const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce' });
   try {
     const page = await newPage(ctx); const refused = new Set(); const own = new URL(url).host;
@@ -393,7 +394,7 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
     page.on('request', (q) => { const f = file(q.url()); if (f) code.add(f); });
     if (newer.length) await page.route((u) => newer.includes(file(u.href)), (route) => { const f = file(route.request().url()); return route.fulfill({ path: f, contentType: f.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8' }); });
     page.on('response', (r) => { if (r.status() >= 400) bad(r.url(), r.status()); }); page.on('requestfailed', (r) => bad(r.url(), 'failed'));
-    const res = await goto(page, url, { waitUntil: 'load', timeout: 45000 });
+    const res = await goto(page, url, { waitUntil: 'load', timeout: limitMs + 5000 });
     if (res && res.status() >= 400) return { error: `build answered ${res.status()}` };
     // scroll through once so lazy sections load, then wait until the page stops changing (6 s at most)
     await page.evaluate(async () => {
@@ -421,6 +422,21 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
     const look = await page.evaluate(lookInPage, [...refused].sort()).catch(() => null);
     return { ...seen, look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), text: `${seen.text}\n${shadow}` };
   } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await ctx.close().catch(() => {}); }
+}
+
+/** `job`, or `late` when it takes longer than `ms`. A page whose script never ends answers nothing, not even an error. */
+const within = (job, ms, late) => { let t; return Promise.race([job, new Promise((ok) => { t = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(t)); };
+/** readPage with a time limit: a read that takes longer is left behind and done once more, in a browser of its own; `told(try)` for each one stopped. */
+export async function readInTime(front, browser, url, width, inventory, newer = [], { limitMs = READ_LIMIT_MS, told = () => {} } = {}) {
+  const LATE = { late: true };
+  for (const n of [1, 2]) {
+    const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
+    const read = readPage(front, own || browser, url, width, inventory, newer, limitMs); read.catch(() => {});
+    const r = await within(read, limitMs, LATE).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
+    if (!r.late) return r;
+    told(n);
+  }
+  return { stopped: true, error: `not read: the page was not done after ${Math.round(limitMs / 1000)} s, twice (a request without an answer, or a script that never ends)` };
 }
 
 const referenceDirs = (o, slug, w) => { const table = join(tableDir(o, w), slug); return [((readJson(join(table, 'origin.json')) || {}).reference || {}).dir, join(GATES, `${slug}-${w}`), table].filter(Boolean); };
@@ -539,7 +555,13 @@ async function check(o) {
   const inventory = inPage(presenceInventoryInPage, {}, morePrelude());
   // the look names pictures, icons, fonts and data files: what is in them counts too
   const named = gateAll.digest(Object.entries(snapshot('.', [...DEFAULT_PATHS, 'blocks/', 'icons/'])).filter(([f]) => !/\.(m?js|css|html)$/.test(f)));
-  const load = async (browser, url, w, newer) => { const r = await readPage(front, browser, url, w, inventory, newer); return { ...r, look: r.look ? `${r.look}-${named}` : null }; };
+  const took = []; const unread = new Map(); // a page that was stopped twice is not tried a third time by the same check
+  const load = async (browser, url, w, newer) => {
+    const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();
+    const r = await readInTime(front, browser, url, w, inventory, newer, { told: (n) => { log(o, 'read stopped', { url, width: w, try: n }); console.log(`${url} at ${w} px: not read after ${READ_LIMIT_MS / 1000} s, ${n === 1 ? 'once more' : 'given up'}`); } });
+    if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
+    return { ...r, look: r.look ? `${r.look}-${named}` : null };
+  };
 
   // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
   const docs = new Map([...chosen.values()].map((p) => { const f = o.stage === 'prototype' ? null : docFile(buildOf(p)); return [p.slug, f && existsSync(f) ? gateAll.digest(readFileSync(f, 'utf8')) : null]; }));
@@ -676,6 +698,7 @@ async function check(o) {
   if (flagged.length > 20) console.log(`… and ${flagged.length - 20} more in ${join(out, 'summary.md')}`);
   for (const [k, v] of notes) console.log(`  detail ${k}: ${v.error || `${v.steps.length} offset step(s)${v.steps.length ? ` from y ${v.steps.slice(0, 3).map((s) => `${s.y} (${s.shift > 0 ? '+' : ''}${s.shift}px)`).join(', ')}` : ''}; worst bands ${v.bands.slice(0, 3).map((b) => `y ${b.y} ${b.pct}%`).join(', ') || 'none'}; ${v.totals ? `missing ${v.totals.missing}, hidden ${v.totals.hidden}` : ''}`} → ${join(out, 'detail', `${k}.json`)}`);
   console.log(`check: ${pages.length - flagged.length} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused) → ${join(out, 'summary.md')}`);
+  took.sort((a, b) => a.s - b.s); if (took.length) log(o, 'reads', { n: took.length, median: took[took.length >> 1].s, longest: took.at(-1), stopped: unread.size });
   log(o, 'done', { pass: pages.length - flagged.length, of: pages.length, loads: reads, reused: kept });
   if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
   return flagged.length || aside.length ? 2 : 0;

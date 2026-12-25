@@ -1046,9 +1046,10 @@ async function main() {
     // decision procedure; this warning is what triggers it.
     let fontError = null;
     const faces = await page.evaluate(async () => {
-      await document.fonts.ready;
-      return [...document.fonts].map((f) => ({ family: f.family, weight: f.weight, style: f.style, status: f.status }));
-    }).catch((e) => { fontError = e; return null; });
+      // it stays pending as long as the page has a request without an answer: the picture shows what is missing
+      const late = await Promise.race([document.fonts.ready.then(() => false), new Promise((r) => { setTimeout(r, 10000, true); })]);
+      return { late, all: [...document.fonts].map((f) => ({ family: f.family, weight: f.weight, style: f.style, status: f.status })) };
+    }).then((f) => { if (f.late) process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = '1'; return f.all; }).catch((e) => { fontError = e; return null; }); // playwright's screenshot waits for the same thing, 30 s, and then fails
     const fonts = fontCheckOutcome(faces, fontError);
     for (const line of fontCheckLines(fonts)) console.error(line);
     // --freeze-baseline never freezes a capture whose fonts failed: a baseline in fallback type would bake the

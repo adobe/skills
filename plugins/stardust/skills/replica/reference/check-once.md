@@ -25,6 +25,8 @@ site. Starting several checks at once makes none of them faster: start one for a
 A page of yours is photographed as soon as it is still: no open request, no block loading, no timer up to 12 s left to
 fire, nothing moving. A page that never gets still costs many seconds at every width (`restless` in
 `gates/check/log.jsonl` says why): a script of yours that changes the page all the time, or a request without an answer.
+Reading a page stops after 30 s, is tried once more, and then the page counts as `not read`: it passes nowhere and uses
+up no round. Look for the same two causes.
 
 **A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly wrong
 colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed or cut
