@@ -451,6 +451,26 @@ function liveSide(o, slug, w) {
   return null;
 }
 
+/** What a read of the page says besides its picture: overflow, missing text, other content differences. */
+function textRead(live, read, allowed = []) {
+  const but = { variable: live.variable, allow: allowed.map((x) => x.text) }; const missing = missingText(live.items, read.text, but);
+  const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
+  return { overflow: read.overflow, wide: read.wide, look: read.look, missing, content: contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text)))) };
+}
+/**
+ * Was a page fixed after its last round? Only then it gets one more check: at every width that failed it draws something else now,
+ * and what a read shows of the failure (text, links, overflow) is gone. The picture is judged by that check. `rows` = the failed
+ * widths as recorded, `reads` = the page now. → null, or why not. Pure.
+ */
+export function stillFailing(rows, reads) {
+  for (const [w, r] of Object.entries(rows)) {
+    const read = reads[w]; if (!read || read.error) return `${w}: ${read ? read.error : 'not read'}`;
+    if (!read.look || read.look === r.look) return `${w}: it draws what it drew when it failed`;
+    const { reasons } = widthResult({ pass: true }, read); if (reasons.length) return `${w}: ${reasons[0]}`;
+  }
+  return null;
+}
+
 /** The prototype gate reads the page's archetype dir only: a reference `freeze` put in the all-pages table is copied there, so the live page is not visited twice. */
 export function seedReference(slug, w, gates = GATES) {
   const to = join(gates, `${slug}-${w}`); const from = join(gates, `all-${w}`, slug);
@@ -541,13 +561,9 @@ async function check(o) {
   // a page that failed too often waits, so that the others go on; `--again` gives it one last round
   const aside = []; for (const slug of chosen.keys()) {
     const f = join(out, 'pages', `${slug}.json`); const p = readJson(f); if (!p || !Object.values(p.widths || {}).some((r) => (r.fails || 0) >= ROUNDS)) continue;
-    if (o.again && !p.again) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again });
+    if (o.again && !p.again) writeJson(f, { ...p, again: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) }); else aside.push({ slug, last: !!p.again, late: !!p.late, page: chosen.get(slug), widths: p.widths });
   }
   for (const a of aside) chosen.delete(a.slug);
-  const say1 = (l, t) => { if (l.length) console.log(`${t}: ${l.map((a) => a.slug).join(', ')}`); };
-  say1(aside.filter((a) => !a.last), `set aside after ${ROUNDS} failed rounds, not measured (rebuild what causes it; when the others pass: --again, once)`); say1(aside.filter((a) => a.last), 'failed after its last round, not measured: list it first in the report');
-  if (!chosen.size) return 2;
-  log(o, 'pages', { pages: chosen.size, aside: aside.length });
   const pageFile = (slug) => join(out, 'pages', `${slug}.json`);
   const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
   const { diffDir } = await siblings();
@@ -562,6 +578,34 @@ async function check(o) {
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
     return { ...r, look: r.look ? `${r.look}-${named}` : null };
   };
+
+  // a page that was fixed after its last round gets one more check, once
+  const late = new Map(); const over = aside.filter((a) => a.last && !a.late);
+  if (over.length) {
+    await browse(o, null, async () => {
+      const b = await front.openBrowser({ mode: 'chrome' }); const allow = readJson(join(out, 'text-allow.json'), {});
+      try {
+        if (o.stage !== 'prototype') { const { newContext } = front; const ctx = await newContext(b, {}); for (const origin of new Set(over.map((a) => new URL(buildOf(a.page)).origin))) late.set(origin, await lateCode(ctx, origin)); await ctx.close().catch(() => {}); }
+        await pool(over, 3, async (a) => {
+          const build = buildOf(a.page); const files = late.get(new URL(build).origin) || new Map(); const failed = Object.fromEntries(Object.entries(a.widths).filter(([, r]) => !r.pass)); const reads = {};
+          for (const w of Object.keys(failed)) {
+            const live = liveSide(o, a.slug, w); const read = live ? await load(b, build, Number(w)) : { error: 'no live snapshot' };
+            reads[w] = read.error ? read : (read.code || []).some((f) => files.has(f)) ? { error: 'the host does not serve the code that is here yet' } : textRead(live, read, allow[a.slug]);
+            a.why = stillFailing({ [w]: failed[w] }, reads); if (a.why) return;
+          }
+        });
+      } finally { await b.close().catch(() => {}); }
+    });
+    for (const a of over.filter((x) => !x.why)) {
+      const f = pageFile(a.slug); const p = readJson(f); writeJson(f, { ...p, late: true, widths: Object.fromEntries(Object.entries(p.widths).map(([w, r]) => [w, r.fails ? { ...r, fails: ROUNDS - 1 } : r])) });
+      chosen.set(a.slug, a.page); aside.splice(aside.indexOf(a), 1); console.log(`${a.slug}: fixed after its last round, checked once more. This is its last check`); log(o, 'fixed late', { slug: a.slug });
+    }
+  }
+  const say1 = (l, t) => { if (l.length) console.log(`${t}: ${l.map((a) => a.slug).join(', ')}`); };
+  say1(aside.filter((a) => !a.last), `set aside after ${ROUNDS} failed rounds, not measured (rebuild what causes it; when the others pass: --again, once)`); say1(aside.filter((a) => a.last), 'failed after its last round, not measured: list it first in the report');
+  for (const a of aside) if (a.why) console.log(`  ${a.slug} ${a.why}`);
+  if (!chosen.size) return 2;
+  log(o, 'pages', { pages: chosen.size, aside: aside.length });
 
   // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
   const docs = new Map([...chosen.values()].map((p) => { const f = o.stage === 'prototype' ? null : docFile(buildOf(p)); return [p.slug, f && existsSync(f) ? gateAll.digest(readFileSync(f, 'utf8')) : null]; }));
@@ -587,10 +631,9 @@ async function check(o) {
   stopped = () => { summarize(); console.log(`check: stopped with ${pages.length} of ${chosen.size} page(s) judged. Their results are kept: the same command again does the rest`); };
 
   // 2. the code: judged is only what is here (HELP). Asked when a page has to be loaded at all
-  const late = new Map();
   if (fresh.size && o.stage !== 'prototype') {
     await browse(o, null, async () => {
-      const b = await front.openBrowser({ mode: 'chrome' }); try { const { newContext } = front; const ctx = await newContext(b, {}); for (const origin of new Set([...fresh].map((s) => new URL(buildOf(chosen.get(s))).origin))) late.set(origin, await lateCode(ctx, origin)); await ctx.close().catch(() => {}); } finally { await b.close().catch(() => {}); }
+      const b = await front.openBrowser({ mode: 'chrome' }); try { const { newContext } = front; const ctx = await newContext(b, {}); for (const origin of new Set([...fresh].map((s) => new URL(buildOf(chosen.get(s))).origin))) if (!late.has(origin)) late.set(origin, await lateCode(ctx, origin)); await ctx.close().catch(() => {}); } finally { await b.close().catch(() => {}); }
     });
     for (const [origin, files] of late) if (files.size) { console.log(`${origin} does not serve ${files.size} code file(s) as they are here: ${[...files].slice(0, 6).map(([f, x]) => `${f} (${x.why})`).join(', ')}`); log(o, 'late code', { host: origin, files: Object.fromEntries([...files].map(([f, x]) => [f, x.why])) }); }
   }
@@ -622,7 +665,7 @@ async function check(o) {
   const judge = async (slug) => {
     const p = chosen.get(slug); const build = buildOf(p); const prev = readJson(pageFile(slug)) || { widths: {} }; const rows = rowsOf.get(slug); const files = lateFor(slug);
     const allow = readJson(join(out, 'text-allow.json'), {}); // written by the second looks
-    const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
+    const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), ...(prev.late ? { late: true } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
     const recorded = (w) => { const rec = readJson(join(tableDir(o, w), slug, 'pixel.json')) || {}; return (rec.capturesDropped || {}).at || null; }; // set only by a recorded pass, kept while it is reused
     const reuse = (w) => { const old = prev.widths[w]; const at = recorded(w); return !stands.has(`${slug} ${w}`) && old && old.pass && at && old.measuredAt === at && prev.build === build; };
     for (const w of o.widths) {
@@ -640,16 +683,15 @@ async function check(o) {
         read = got[w]; const live = liveSide(o, slug, w); if (live) reads += 1;
         const old1 = stands.has(`${slug} ${w}`) ? [] : (read.code || []).filter((f) => files.has(f));
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
-          const but = { variable: live.variable, allow: (allow[slug] || []).map((x) => x.text) }; const missing = missingText(live.items, read.text, but);
-          const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
-          read = { overflow: read.overflow, wide: read.wide, look: read.look, missing, content: [...embedProblems(live.embeds, (readJson(join(td, 'eds.capture.json')) || {}).embeds), ...contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text))))] };
+          const text = textRead(live, read, allow[slug]);
+          read = { ...text, content: [...embedProblems(live.embeds, (readJson(join(td, 'eds.capture.json')) || {}).embeds), ...text.content] };
         }
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;
-      const ref = referenceOf(o, slug, w); if (read && ref) read.reference = badReference(ref.base) || (old && ref.pending && lookAgain(old) ? 'the live page still needs its second look: check-once.mjs recheck' : null);
+      const ref = referenceOf(o, slug, w); if (read && ref) read.reference = badReference(ref.base) || (old && ref.pending && lookAgain(old) ? NO_LOOK : null);
       const now = { ...widthResult(rows[w], read), measuredAt, ...(docs.get(slug) ? { doc: docs.get(slug) } : {}) };
       // a round is a failed check of a page that was changed since the last one
-      const fails = now.pass ? 0 : now.error ? (old || {}).fails || 0 : ((old || {}).fails || 0) + (old && !old.pass && old.look && old.look === now.look ? 0 : 1);
+      const fails = roundsUsed(old, now);
       page.widths[w] = fails ? { ...now, fails } : now;
     }
     page.at = new Date().toISOString(); writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
@@ -726,6 +768,12 @@ export function recheckDecision(a, { variable = [], gone = [], height = Infinity
 
 /** Does this recorded failure need a second look at the live page? Sideways scroll and errors are the build's own. Pure. */
 export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).length > 0); }
+const NO_LOOK = 'the live page still needs its second look: check-once.mjs recheck';
+/** The failed rounds of a page at one width after this check. Not one: an error, a page that did not change, and a page that lacks nothing but the second look at the live site, which did not answer. Pure. */
+export function roundsUsed(old, now) {
+  if (now.pass) return 0; const before = (old || {}).fails || 0;
+  return now.error || (now.reasons.length === 1 && now.reasons[0] === NO_LOOK) || (old && !old.pass && old.look && old.look === now.look) ? before : before + 1;
+}
 /** Why a reference cannot judge a page, or null. Pure. */
 export function badReference(base) {
   if (!base) return null;

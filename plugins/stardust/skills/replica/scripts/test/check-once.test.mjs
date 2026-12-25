@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, lateFiles, linkKey, liveSite, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, seedReference, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, lateFiles, linkKey, liveSite, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, seedReference, stillFailing, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -83,6 +83,15 @@ check('recheckDecision: only what the live page itself changes is excused', () =
   assert.deepEqual(m.variable, [reg(100, 80), reg(500, 10)], 'overlapping rows merge, the known ones stay, nothing past the page end');
   assert.equal(recheckDecision(a({ variable: [reg(700, 10)] }), { variable: [reg(500, 20)] }).action, 'mask');
   assert.equal(recheckDecision(a({ variable: [reg(505, 10)] }), { variable: [reg(500, 20)] }).action, 'same', 'rows already masked excuse nothing new');
+});
+check('roundsUsed: a failed check of a changed page, not an error, an unchanged page or a live site that did not answer', () => {
+  const old = { pass: false, fails: 2, look: 'a' }; const bad = { pass: false, look: 'b', reasons: ['pixel 3 %'] }; const wait = 'the live page still needs its second look: check-once.mjs recheck';
+  assert.equal(roundsUsed(null, bad), 1); assert.equal(roundsUsed(old, bad), 3); assert.equal(roundsUsed(old, { ...bad, look: 'a' }), 2); assert.equal(roundsUsed(old, { ...bad, error: 'not read' }), 2); assert.equal(roundsUsed(old, { ...bad, reasons: [wait] }), 2); assert.equal(roundsUsed(old, { ...bad, reasons: [wait, 'pixel 3 %'] }), 3); assert.equal(roundsUsed(old, { pass: true, reasons: [] }), 0);
+});
+check('stillFailing: one more check only where every failed width draws something else and its text is right', () => {
+  const rows = { 360: { look: 'a' }, 768: { look: 'b' } }; const ok = { look: 'x', overflow: 0, missing: [], content: [] };
+  assert.equal(stillFailing(rows, { 360: ok, 768: ok }), null); assert.match(stillFailing(rows, { 360: ok, 768: { ...ok, look: 'b' } }), /^768: it draws what it drew/); assert.match(stillFailing(rows, { 360: { ...ok, look: null }, 768: ok }), /^360: it draws/);
+  assert.match(stillFailing(rows, { 360: { ...ok, content: [{ kind: 'cut', text: 'Read more' }] }, 768: ok }), /^360: text cut off: "Read more"/); assert.match(stillFailing(rows, { 360: { ...ok, overflow: 40 }, 768: ok }), /overflow/); assert.match(stillFailing(rows, { 360: { error: 'not read' } }), /not read/); assert.match(stillFailing(rows, { 360: ok }), /^768: not read/);
 });
 check('contentProblems: a changed word, a link elsewhere, a lost alt text, cut-off text; markup and own-host spelling are no difference', () => {
   const f = (role, text, href) => ({ role, text, href, srOnly: false }); const v = (kind, text, y = 0) => ({ kind, state: 'visible', text, y, h: 20 });
