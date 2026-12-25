@@ -60,6 +60,9 @@
  * (`… cannot be resolved: …`) — there is no weaker key. The key is LOCAL: a file changed in the working tree gates
  * its pages again whether or not it was pushed; a change made on the content source or the CDN without touching a
  * local file is not seen, nor is one of the source site — gate those pages without --skip-existing.
+ * The EDS capture of a page without a pass follows the same rule: eds.json records the URL and the local build inputs
+ * it was taken with (`edsChanged`); one of them differs or is not on record → a new eds.png, the origin side kept.
+ * --compare-only takes no capture: such a page is an error row, unless nothing is on record.
  * summary.* is written once, at the end: a killed job leaves the previous one (or none), never a partial one.
  *
  * VERDICT (all four): the PIXEL CRITERION (pixel-compare.mjs --offset-max owns the rule, `pixelVerdict`: the compare
@@ -289,10 +292,11 @@ Usage: node gate-all.mjs [options]   (from the project root)
   --sizing <file>           stardust/replica/sizing.json (--wide reads its probeWidth; cap-probe --write-sizing writes it)
   --only <slug,…>           subset → runs/<ts>-<slug>.json (summary.* untouched)
   --skip-existing           reuse captures in the page dir (a stitch with no fixedLayers in its capture record —
-                            taken before fixed layers were captured once — is retaken, as is such a cached live.png),
+                            taken before fixed layers were captured once — is retaken, as is such a cached live.png;
+                            so is an eds.png whose build URL or local build inputs changed since, § Reuse below),
                             and a passed page's recorded pass — its whole verdict: no capture, no probe, no compare —
                             while everything it was measured with is unchanged (§ Reuse below)
-  --recapture-eds           (with --skip-existing) re-shoot eds.png only
+  --recapture-eds           (with --skip-existing) re-shoot eds.png only: for a change no local file shows
   --recapture-origin        delete the page's frozen reference and freeze it again, in the same place (the previous
                             origin.png is removed first: a failed or unstable freeze is an error row; never --force)
   --live-origin             the origin as it was before the frozen reference: a fresh stitch on every run (prototype
@@ -324,7 +328,8 @@ Usage: node gate-all.mjs [options]   (from the project root)
   --units <file>            repeated-unit declarations (default <out>/units.json)
   --compare-only            no captures, no probes, no browser: pixel-compare over the existing PNGs (a passed page:
                             its recorded pass; a --prune-captures page: its recorded measurement), the recorded probe
-                            results (<slug>/probes.json), the sidecars
+                            results (<slug>/probes.json), the sidecars. A page whose build URL or local build inputs
+                            changed since its capture is an error row, its records kept
   --sample <n>              with --only <a unit's slugs>: gate a risk-ranked subset of them now — one page per
                             template (its longest), then the longest pages, the most repeated units and the longest
                             block text in turn, from stardust/current/pages/<slug>.json and stardust/eds-schema/
@@ -933,6 +938,20 @@ export function passKey({ build, source, masks = null, presence = null, clipAllo
 /** The local-build-input entries of a pass key ('page content', 'shared code', 'block <name>'), from localInputs' answer. */
 export const inputEntries = (inputs) => ({ 'page content': inputs.content, ...(inputs.shared ? { 'shared code': inputs.shared } : {}), ...Object.fromEntries(Object.entries(inputs.blocks || {}).map(([name, d]) => [`block ${name}`, d])) });
 const isInputEntry = (k) => k === 'page content' || k === 'shared code' || k.startsWith('block ');
+/** `was` (a pass key, or eds.json's `inputs`) against localInputs' answer now → ['<name> changed', …]; what is unresolved, when anything is. */
+function changedInputs(was, inputs) {
+  if (inputs.unresolved.length) return inputs.unresolved;
+  const now = inputEntries(inputs);
+  return [...new Set([...Object.keys(was).filter(isInputEntry), ...Object.keys(now)])].filter((k) => was[k] !== now[k]).map((k) => `${k} changed`);
+}
+/** Why the EDS capture that eds.json (`meta`) describes no longer shows the page (header § REUSE) → [why, …]; [] = it does.
+ * `inputsNow()` reads the local files, so it is called only when the URL is the same. */
+export function edsChanged(meta, url, inputsNow) {
+  if (meta.url && meta.url !== url) return [`build URL changed (captured: ${meta.url})`];
+  const inputs = inputsNow();
+  const changed = changedInputs(meta.inputs || {}, inputs);
+  return meta.inputs || inputs.unresolved.length ? changed : ['no build inputs on record'];
+}
 /**
  * THE PAGE'S LOCAL BUILD INPUTS (header § REUSE): what the page is built from in the project's working tree, by
  * content — never an mtime, never a fetch. localInputs({ root, contentDir, stage, coverage }) → inputsOf(page) →
@@ -1041,9 +1060,7 @@ export function passInputs(d, inputs) {
     if (inputs && (inputs.unresolved || []).length) return { at: drop.at || null, changed: [], unkeyed: inputs.unresolved };
     return { miss: `the recorded pass in ${d} has no key of this version (an older version's, or a --compare-only pass)` };
   }
-  if (!inputs || (inputs.unresolved || []).length) return { at: drop.at || null, changed: inputs ? inputs.unresolved : ['the local build inputs cannot be resolved'] };
-  const now = inputEntries(inputs);
-  return { at: drop.at || null, changed: [...new Set([...Object.keys(drop.key).filter(isInputEntry), ...Object.keys(now)])].filter((k) => drop.key[k] !== now[k]).map((k) => `${k} changed`) };
+  return { at: drop.at || null, changed: inputs ? changedInputs(drop.key, inputs) : ['the local build inputs cannot be resolved'] };
 }
 /**
  * inputsPage(slug, { state, coverage }) → the page as localInputs reads it outside a gate run (gate-evidence --unit):
@@ -1169,9 +1186,10 @@ const clipOfContent = (content) => ({ counts: content.eds.clip.counts, groups: c
 const clipResult = (clip) => ({ counts: clip.counts, groups: clip.groups, source: clip.source || 'clip-probe', tier: clip.tier || null });
 /**
  * recordedProbes(d, { presence }) → { content?, clip?, units? } — what the last live run's probes returned for the
- * page dir `d`, errors included: <d>/probes.json (written after every live probe pass). A dir from before that file
- * is read from the probes' own JSON (content.json, clip.json, units.json — results only; an error left none). No
- * browser, no child: what --compare-only gates with.
+ * page dir `d`, errors included: <d>/probes.json (written after every live probe pass; before an EDS capture is
+ * retaken, errors that hold until its probes end). A dir from before that file is read from the probes' own JSON
+ * (content.json, clip.json, units.json — results only; an error left none). No browser, no child: what --compare-only
+ * gates with.
  */
 export function recordedProbes(d, { presence = {} } = {}) {
   const saved = readJsonSafe(join(d, 'probes.json'));
@@ -1294,10 +1312,13 @@ async function main() {
   // a reused origin or recorded pass (--skip-existing / --compare-only) stands only while its reference's settings do
   const referenceMoved = async (meta) => !opts.liveOrigin && !opts.compareOnly && !!(meta && meta.reference && meta.reference.dir) && existsSync(join(meta.reference.dir, 'baseline.json')) && !!(await settingsOf(meta.reference.dir)).changed;
   // --skip-existing reuses a capture and its meta — unless it is a stitch taken before fixed layers were captured once
-  // (staleCapture): retaken, one log line, so both sides of the compare capture alike.
+  // (staleCapture): retaken, one log line, so both sides of the compare capture alike — or an EDS capture that no longer
+  // shows the page (edsChanged).
   const reusable = (p, side, png, meta, quiet = false) => {
     if (!existsSync(png) || !existsSync(meta)) return false;
-    const stale = (readJsonSafe(meta) || {}).instrument === 'stitch-live' ? staleReason(png, optsFor(p).holdTimers) : null;
+    const record = readJsonSafe(meta) || {};
+    const changed = side === 'eds' ? edsChanged(record, edsUrl(p), () => inputsFor(p)) : [];
+    const stale = (record.instrument === 'stitch-live' && staleReason(png, optsFor(p).holdTimers)) || (changed.length ? `is out of date (${changed.join(', ')})` : null);
     if (!stale) return true;
     if (!quiet) log(`${side} ${p.slug}: ${png} ${stale} — retaking it`);
     return false;
@@ -1441,9 +1462,10 @@ async function main() {
     const out = join(d, 'eds.png'); const meta = join(d, 'eds.json');
     if (opts.skip && !opts.recaptureEds && reusable(p, 'eds', out, meta)) { rec(p, 'eds', readJson(meta)); return; }
     forgetCapture(d, out);
+    const inputs = inputsFor(p); // read before the shot: a file edited during it counts as a change
     const s = await stitch('eds', edsUrl(p), out, ['--build'], optsFor(p));
     if (s.code !== 0) rmSync(out, { force: true }); // a stitch that died mid-write leaves no partial PNG to diff
-    const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
+    const r = s.code === 0 ? { instrument: 'stitch-live', url: edsUrl(p), ...(inputs.unresolved.length ? {} : { inputs: inputEntries(inputs) }), ...shotFonts(readJsonSafe(captureRecordOf(out))) } : { instrument: 'none', url: edsUrl(p), error: `stitch exit ${s.code}: ${lastLine(s.err)}` };
     r.at = new Date().toISOString(); writeFileSync(meta, JSON.stringify(r, null, 2)); rec(p, 'eds', r);
     log(`eds ${p.slug} → ${r.instrument}${r.error ? ` ERROR ${r.error}` : ''}`);
   }
@@ -1583,10 +1605,22 @@ async function main() {
   };
   // A refused reference is an error row: nothing captured, probed, compared or reused for it.
   for (const p of pages) if (refused.has(p.slug)) { rec(p, 'origin', { instrument: 'none', error: refused.get(p.slug) }); rec(p, 'pixel', { error: refused.get(p.slug) }); }
+  // --compare-only takes no capture: a page whose EDS capture is proven out of date is an error row, its records kept.
+  // Its recorded probes and fonts are not read: they are as old, and the row would count as measured.
+  const outdated = new Set();
+  if (opts.compareOnly) for (const p of pages) {
+    const eds = readJsonSafe(join(dir(p), 'eds.json'));
+    if (refused.has(p.slug) || !eds || eds.error) continue;
+    if (!eds.inputs && (!eds.url || eds.url === edsUrl(p))) continue; // no inputs on record: nothing proven
+    const changed = edsChanged(eds, edsUrl(p), () => inputsFor(p));
+    if (!changed.length) continue;
+    outdated.add(p.slug); rec(p, 'pixel', { error: `old EDS capture: ${changed.join(', ')} — re-run with --skip-existing` });
+    log(`${p.slug} → ERROR ${results[p.slug].pixel.error}`);
+  }
   const reused = new Set();
   if (opts.compareOnly && !opts.recaptureEds && !opts.recaptureOrigin) {
     for (const p of pages) {
-      if (refused.has(p.slug)) continue;
+      if (refused.has(p.slug) || outdated.has(p.slug)) continue;
       const pass = droppedPass(dir(p), measuredWith(p));
       // a failing page whose PNGs --prune-captures deleted: --compare-only keeps its measurement (a FAIL, never a pass on record)
       const kept = pass || prunedMeasurement(dir(p), measuredWith(p));
@@ -1616,9 +1650,10 @@ async function main() {
   // The default is sized to THIS job: the build captures it will really take and the pages it will probe.
   // ONE decision feeds both: `reused` (above) is the set the batches skip (`shoot`) and the set the budget leaves out —
   // a page with a reusable recorded pass opens no browser, so it is neither a page to capture nor a page to probe.
-  const toGate = pages.filter((p) => !reused.has(p.slug) && !refused.has(p.slug));
+  const toGate = pages.filter((p) => !reused.has(p.slug) && !refused.has(p.slug) && !outdated.has(p.slug));
+  const keepsEds = (p) => opts.skip && !opts.recaptureEds && reusable(p, 'eds', join(dir(p), 'eds.png'), join(dir(p), 'eds.json'), true);
   const jobSize = {
-    capture: opts.compareOnly ? 0 : toGate.filter((p) => !(opts.skip && !opts.recaptureEds && reusable(p, 'eds', join(dir(p), 'eds.png'), join(dir(p), 'eds.json'), true))).length,
+    capture: opts.compareOnly ? 0 : toGate.filter((p) => !keepsEds(p)).length,
     probe: opts.compareOnly || !(opts.clip || opts.content || FAMILIES || Object.keys(UNITS).length) ? 0 : toGate.length,
   };
   const browsers = browserBudget({ max: opts.maxBrowsers, eds: Math.min(jobSize.capture, opts.ec), probe: Math.min(jobSize.probe, opts.pc) });
@@ -1658,6 +1693,11 @@ async function main() {
       const probing = opts.clip || opts.content || FAMILIES || Object.keys(UNITS).length;
       const originSlot = limiter(opts.oc); const edsSlot = limiter(opts.ec); const compareSlot = limiter(4);
       await Promise.all(shoot.map(async (p) => {
+        // the recorded probe results are the old capture's: a job killed before the new ones must not leave a pass for --compare-only
+        if (!keepsEds(p)) {
+          const error = 'no result for this EDS capture yet — re-run with --skip-existing'; mkdirSync(dir(p), { recursive: true });
+          writeFileSync(join(dir(p), 'probes.json'), JSON.stringify({ ...(opts.content ? { content: { error, probeError: true } } : {}), ...(opts.clip ? { clip: { error } } : {}), ...(unitsOf(p).length ? { units: { error } } : {}) }));
+        }
         // a page whose probes read the live snapshot starts them once its origin (the freeze that writes it) is settled
         const after = needsSnapshot(p);
         await Promise.all([originSlot(() => captureOrigin(p)).then(() => (probing && after ? probe(p) : null)), edsSlot(() => captureEds(p)), probing && !after ? probe(p) : null]);
@@ -1669,7 +1709,7 @@ async function main() {
     // --compare-only opens no browser and runs no probe: the recorded results, the sidecars re-applied. Its pass is
     // the pixel pass (no key: a later --skip-existing gates the page), a reused record keeps the key it has.
     for (const p of shoot) for (const side of ['origin', 'eds']) { const m = readJsonSafe(join(dir(p), `${side}.json`)); if (m) rec(p, side, m); }
-    for (const p of batch) if (!refused.has(p.slug)) recallProbes(p);
+    for (const p of batch) if (!refused.has(p.slug) && !outdated.has(p.slug)) recallProbes(p);
     await pool(shoot, 4, compare);
     for (const p of batch) {
       const row = rowOf(p);
