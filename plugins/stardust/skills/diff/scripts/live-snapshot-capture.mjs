@@ -1,5 +1,5 @@
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len, no-continue, no-nested-ternary, no-plusplus, no-bitwise, no-underscore-dangle */
-/* global __clipChain, __norm, __pageRect, __rendered, __sel, __srOnly, __style, __visibleText, __walk, __parent */
+/* global __clipChain, __inScroller, __norm, __pageRect, __rendered, __sel, __srOnly, __style, __visibleText, __walk, __parent */
 /**
  * skills/diff/scripts/live-snapshot-capture.mjs — take the live snapshot (live-snapshot.mjs § the snapshot) from a page
  * that is ALREADY LOADED AND SETTLED: stitch-shot.mjs calls it after the stitch, on the same page, when the freeze
@@ -15,7 +15,7 @@
  * writeSnapshot(file, snap) writes it atomically.
  */
 import { renameSync, writeFileSync } from 'node:fs';
-import { clipInventoryInPage, inPage, morePrelude, summarize } from './clip-probe.mjs';
+import { MAX_FINDINGS, clipInventoryInPage, inPage, morePrelude, summarize } from './clip-probe.mjs';
 import { inventoryRoots, parseRoots } from './content-diff.mjs';
 import { presenceInventoryInPage } from './content-presence.mjs';
 import { resolveProfile } from './diff-profiles.mjs';
@@ -58,7 +58,7 @@ export function snapshotTableInPage({ attrMax = 512 } = {}) {
       const cc = __clipChain(el, false);
       if (cc.skip) flags |= 4;
       else {
-        for (const clip of cc.chain) { if (clip.mode === 'scroll') continue; const vis = (clip.axes.y ? overlap(r.t, r.b, clip.rect.t, clip.rect.b) : r.h) * (clip.axes.x ? overlap(r.l, r.r, clip.rect.l, clip.rect.r) : r.w); if (vis / (r.w * r.h) < 0.5) { flags |= 8; break; } }
+        let q = r; for (const clip of cc.chain) { if (clip.mode === 'scroll') { q = __inScroller(q, clip); continue; } const vis = (clip.axes.y ? overlap(q.t, q.b, clip.rect.t, clip.rect.b) : q.h) * (clip.axes.x ? overlap(q.l, q.r, clip.rect.l, clip.rect.r) : q.w); if (vis / (q.w * q.h) < 0.5) { flags |= 8; break; } }
       }
     }
     rows.push([n, parentOf(el), scopeOf(el), __sel(el), r.l, r.t, br.width, br.height, flags]);
@@ -117,8 +117,8 @@ export async function captureSnapshot(page, { url, width, vh = 900, flags = {}, 
   await settleTop(page);
   const t = await page.evaluate(inPage(snapshotTableInPage, {}));
   const inv = await page.evaluate(inPage(presenceInventoryInPage, { rootSel: null, variableSels: [] }, morePrelude(null)));
-  const clip = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: 400 }, morePrelude(null)));
-  const contentPresence = { key: { minCut: 2, countWords: null, moreWords: null }, mainN: t.mainN, inv, clip: { counts: clip.counts, groups: summarize(clip.findings), findings: clip.findings }, textBoxes: clip.textBoxes };
+  const clip = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: MAX_FINDINGS }, morePrelude(null)));
+  const contentPresence = { key: { minCut: 2, countWords: null, moreWords: null }, mainN: t.mainN, inv, clip: { counts: clip.counts, groups: summarize(clip.findings), findings: clip.findings, max: MAX_FINDINGS }, textBoxes: clip.textBoxes };
   const chromeParity = [];
   for (const e of want.chromeParity) {
     const regions = e.regions.map((k) => { const i = k.indexOf('='); const name = k.slice(0, i); const live = k.slice(i + 1); return live === '@landmark' ? { name, auto: true, live, build: live } : { name, live, build: live }; });

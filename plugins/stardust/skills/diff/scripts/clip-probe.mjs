@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len, no-console, no-continue, no-nested-ternary, no-plusplus, no-underscore-dangle, no-restricted-globals */
-/* global __clipChain, __controlOf, __isControl, __lineRects, __norm, __pageRect, __path, __rendered, __sel, __srOnly, __walk */
+/* global __clipChain, __controlOf, __isControl, __lineRects, __lost, __norm, __pageRect, __path, __rendered, __sel, __srOnly, __walk */
 /**
  * skills/diff/scripts/clip-probe.mjs — the CLIPPING probe of the published-origin gate (#125, D1).
  *
@@ -130,6 +130,36 @@ function __sel(el) {
   const cls = (typeof el.className === 'string' ? el.className : '').trim().split(/\\s+/).filter(Boolean).slice(0, 2);
   return tag + (cls.length ? '.' + cls.join('.') : '');
 }
+// How much of a line nobody can get to: the px past the edge of a box that hides them. What a box or the page scrolls to is
+// not lost. rects = page coordinates; → { x, y } the largest loss of one line, in px.
+function __lost(rects, chain) {
+  const scrolls = (v) => v === 'auto' || v === 'scroll';
+  const root = document.documentElement; const pageW = root.clientWidth;
+  const held = [root, document.body].some((e) => /hidden|clip/.test(__style(e).overflowX)); const out = { x: 0, y: 0 };
+  for (const line of rects) {
+    let { l, r, t, b } = line; let x = 0; let y = 0;
+    for (const c of chain) {
+      const s = __style(c.el);
+      if (c.axes.x) {
+        const left = scrolls(s.overflowX) ? c.rect.l - c.el.scrollLeft : c.rect.l; x = Math.max(x, left - l, scrolls(s.overflowX) ? 0 : r - c.rect.r);
+        l = Math.max(l, c.rect.l); r = Math.min(r, c.rect.r);
+      }
+      if (c.axes.y) {
+        const top = scrolls(s.overflowY) ? c.rect.t - c.el.scrollTop : c.rect.t; y = Math.max(y, top - t, scrolls(s.overflowY) ? 0 : b - c.rect.b);
+        t = Math.max(t, c.rect.t); b = Math.min(b, c.rect.b);
+      }
+      if (r <= l || b <= t) break; // all of it is lost here, or somewhere the visitor scrolls to
+    }
+    if (held && r > l) x = Math.max(x, r - pageW);
+    out.x = Math.max(out.x, Math.min(x, line.w)); out.y = Math.max(out.y, Math.min(y, line.h));
+  }
+  return { x: Math.round(Math.max(0, out.x)), y: Math.round(Math.max(0, out.y)) };
+}
+// Where a visitor sees r after scrolling this box to it: the part that shows now, or the box itself. The boxes around it hide that, or not.
+function __inScroller(r, clip) {
+  const l = Math.max(r.l, clip.rect.l), t = Math.max(r.t, clip.rect.t), b = Math.min(r.b, clip.rect.b), e = Math.min(r.r, clip.rect.r);
+  return e > l && b > t ? { l, t, r: e, b, w: e - l, h: b - t } : clip.rect;
+}
 function __path(el, depth) {
   const parts = [];
   for (let a = el, i = 0; a && a.nodeType === 1 && a.tagName !== 'BODY' && i < (depth || 4); a = __parent(a), i += 1) parts.unshift(__sel(a));
@@ -185,6 +215,8 @@ export function inPage(fn, arg = {}, prelude = '') { return `(() => { ${prelude}
 /** The "read more" word list is English by default; --more-words <regex> replaces it (both probes). */
 export const morePrelude = (re) => (re ? `const __MORE_OVERRIDE = new RegExp(${JSON.stringify(re)}, 'i');` : '');
 
+/** Findings kept of a page whose two sides are compared: a long list with shortened lines has hundreds, and what is left out of one side looks like a difference. */
+export const MAX_FINDINGS = 4000;
 /**
  * In-page (needs IN_PAGE_LIB): page.evaluate(inPage(clipInventoryInPage, { minCut, rootSel, maxFindings }))
  * → { docH, pageW, counts, findings, textBoxes }
@@ -271,7 +303,7 @@ export function clipInventoryInPage({ minCut = 2, rootSel = null, maxFindings = 
       textBoxes.push({ x: Math.round(r.l), y: Math.round(r.t), w: Math.round(r.w), h: Math.round(r.h) });
     }
     const clip = j.by || j.hiddenBy || cc.chain[0] || null;
-    const base = { path: __path(parent), text: __norm(text).slice(0, 60), clipper: clip ? __sel(clip.el) : null, rect: rnd(lines[0]), clip: clip ? rnd(clip.rect) : null, lines: lines.length };
+    const base = { path: __path(parent), text: __norm(text).slice(0, 60), clipper: clip ? __sel(clip.el) : null, rect: rnd(lines[0]), clip: clip ? rnd(clip.rect) : null, lines: lines.length, lost: __lost(lines, cc.chain), lineH: Math.round(lines[0].h) };
     if (j.partialCut) {
       if (j.by.mode === 'scroll') { counts.scrollHidden += 1; push({ kind: 'TEXT SCROLL-HIDDEN', advisory: true, cut: Math.round(j.partialCut), ...base }); }
       else { counts.textClipped += 1; push({ kind: 'TEXT CLIPPED', cut: Math.round(j.partialCut), hiddenLines: j.hiddenV, ...base }); }

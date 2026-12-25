@@ -28,12 +28,14 @@ fire, nothing moving. A page that never gets still costs many seconds at every w
 Reading a page stops after 30 s, is tried once more, and then the page counts as `not read`: it passes nowhere and uses
 up no round. Look for the same two causes.
 
-**A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly wrong
-colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed or cut
-off, every link goes where the live one goes and every image keeps its alt text. A page that passed is not measured
-again until its content, its code, its host or the live reference change: the script decides that, never you. After such
-a change it loads the page and compares what is drawn: every box, style, text, image and font. Where nothing differs
-from what passed, the picture stands and only text, links and overflow are judged again; any difference is photographed.
+**A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly
+wrong colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed
+or cut off, every link goes where the live one goes and every image keeps its alt text. Cut off = a visitor cannot get
+to a part of it, however small, and the live page does not cut it the same way: let it wrap, or scroll in a box of its
+own. A page that passed is not measured again until its content, its code, its host or the live reference change: the
+script decides that, never you. After such a change it loads the page and compares what is drawn: every box, style,
+text, image and font. Where nothing differs from what passed, the picture stands and only text, links and overflow are
+judged again; any difference is photographed.
 A page is judged only with the scripts and styles that are here: push first.
 Run it as often as you like. Never delete its records to have every page photographed again: that shows nothing new.
 

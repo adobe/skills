@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, lateFiles, linkKey, liveSite, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, seedReference, stillFailing, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, lateFiles, linkKey, liveSite, lostText, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, seedReference, stillFailing, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -83,6 +83,13 @@ check('recheckDecision: only what the live page itself changes is excused', () =
   assert.deepEqual(m.variable, [reg(100, 80), reg(500, 10)], 'overlapping rows merge, the known ones stay, nothing past the page end');
   assert.equal(recheckDecision(a({ variable: [reg(700, 10)] }), { variable: [reg(500, 20)] }).action, 'mask');
   assert.equal(recheckDecision(a({ variable: [reg(505, 10)] }), { variable: [reg(500, 20)] }).action, 'same', 'rows already masked excuse nothing new');
+});
+check('cut-off text: how much nobody can get to, from a new finding and from a snapshot that did not measure it; the live page may cut the same', () => {
+  assert.deepEqual(lostText({ kind: 'TEXT X-CUT', cut: 130, clipper: 'main', lost: { x: 130, y: 0 } }), { x: 130, y: 0, all: false }); assert.deepEqual(lostText({ kind: 'TEXT X-CUT', cut: 130, clipper: null }), { x: 0, y: 0 }); assert.equal(lostText({ kind: 'TEXT X-CUT', cut: 30, clipper: 'div.x' }).x, 30); assert.deepEqual(lostText({ kind: 'TEXT COLLAPSED', lost: { x: 0, y: 24 } }), { x: 0, y: 0 });
+  const live = { url: 'https://live.example/a', items: [{ kind: 'text', state: 'visible', text: 'Write to us at hello@example.com', x: 0, y: 10, w: 100, h: 20 }], full: [], cuts: [] }; const page = (cuts) => ({ url: 'https://b.example/a', text: 'Write to us at hello@example.com', links: [], alts: [], cuts });
+  const f = { kind: 'TEXT X-CUT', text: 'hello@example.com', clipper: 'main', lost: { x: 49, y: 0 }, lineH: 24, lines: 1 }; const kinds = (l, c) => contentProblems(l, page(c)).map((x) => `${x.kind} ${x.px}`);
+  assert.deepEqual(kinds(live, [f]), ['cut 49 px at the side']); assert.deepEqual(kinds({ ...live, cuts: [f] }, [f]), []); assert.deepEqual(kinds({ ...live, cuts: [{ ...f, lost: { x: 10, y: 0 } }] }, [f]), ['cut 49 px at the side']);
+  assert.deepEqual(kinds(live, [{ ...f, lost: { x: 2, y: 0 } }]), []); assert.deepEqual(kinds(live, [{ ...f, text: 'a text the live page does not show' }]), []); assert.deepEqual(kinds(live, [{ ...f, kind: 'TEXT CLIPPED', lost: { x: 0, y: 4 } }]), []); assert.deepEqual(kinds(live, [{ ...f, kind: 'TEXT CLIPPED', lost: { x: 0, y: 12 } }]), ['cut 12 px in height']);
 });
 check('roundsUsed: a failed check of a changed page, not an error, an unchanged page or a live site that did not answer', () => {
   const old = { pass: false, fails: 2, look: 'a' }; const bad = { pass: false, look: 'b', reasons: ['pixel 3 %'] }; const wait = 'the live page still needs its second look: check-once.mjs recheck';

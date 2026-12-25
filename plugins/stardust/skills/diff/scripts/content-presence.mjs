@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* eslint-disable import/no-extraneous-dependencies, import/extensions, no-await-in-loop, no-restricted-syntax, brace-style, object-curly-newline, max-len, no-console, no-continue, no-nested-ternary, no-plusplus, no-underscore-dangle, no-restricted-globals, newline-per-chained-call, object-property-newline */
-/* global __clipChain, __controlOf, __isControl, __norm, __pageRect, __parent, __path, __rendered, __sel, __srOnly, __visibleText, __walk */
+/* global __clipChain, __controlOf, __inScroller, __isControl, __norm, __pageRect, __parent, __path, __rendered, __sel, __srOnly, __visibleText, __walk */
 /**
  * skills/diff/scripts/content-presence.mjs — the CONTENT-PRESENCE gate of the published-origin gate
  * (#125, D2): live origin vs served page, same minute, same settle, compared per band.
@@ -90,12 +90,12 @@ export function presenceInventoryInPage({ rootSel = null, variableSels = [], cou
     if (!__rendered(el) || __srOnly(el)) return null;
     const br = el.getBoundingClientRect();
     if (br.width <= 0 || br.height <= 0) return null;
-    const r = __pageRect(br);
+    let r = __pageRect(br);
     if (r.r <= 0 || r.l >= pageW) return null;
     const cc = __clipChain(el, false);
     if (cc.skip) return null;
     for (const clip of cc.chain) {
-      if (clip.mode === 'scroll') continue;
+      if (clip.mode === 'scroll') { r = __inScroller(r, clip); continue; }
       const vis = (clip.axes.y ? overlap(r.t, r.b, clip.rect.t, clip.rect.b) : r.h) * (clip.axes.x ? overlap(r.l, r.r, clip.rect.l, clip.rect.r) : r.w);
       if (vis / (r.w * r.h) < 0.5) return 'hidden';
     }

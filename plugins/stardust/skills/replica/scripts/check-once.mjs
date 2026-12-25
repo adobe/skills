@@ -175,7 +175,7 @@ function inOrder(all, at, text) {
 /**
  * What the pixels cannot show: words that were changed, links that go elsewhere, images without their alt text, text that is cut off.
  * live = { full (every text and link in full), items (what is visible, with its box), url }, page = { text, links [{ text, href }], alts,
- * hidden [texts clipped past half], url }. → [{ kind: 'words' | 'link' | 'alt' | 'cut', text, live?, build? }]. Pure.
+ * hidden [texts clipped past half], cuts [clip-probe's findings], url }. live.cuts = the same of the live page. → [{ kind: 'words' | 'link' | 'alt' | 'cut', text, live?, build? }]. Pure.
  */
 export function contentProblems(live, page, { variable = [], allow = [] } = {}) {
   const allowed = new Set(allow.map(squash)); const out = []; const seen = new Set();
@@ -201,7 +201,25 @@ export function contentProblems(live, page, { variable = [], allow = [] } = {}) 
   for (const i of visible) if (i.kind === 'image' && squash(i.text) && !alts.some((x) => x.includes(squash(i.text)))) add({ kind: 'alt', text: i.text });
   const cut = new Set((page.hidden || []).map(squash)); const open = new Set((page.shown || []).map(squash));
   for (const i of visible) { const k = squash(i.text); if (['text', 'heading', 'link', 'button'].includes(i.kind) && k.length >= 4 && cut.has(k) && !open.has(k)) add({ kind: 'cut', text: i.text }); }
+  // and what is cut off by less than half: a text the live page shows, of which a visitor of the build cannot get to a part
+  const onLive = [...new Set([...visible.map((i) => squash(i.text)), ...(live.full || []).filter((i) => !i.srOnly && shown(squash(i.text))).map((i) => squash(i.text))])]; const told = out.filter((p) => p.kind === 'cut').map((p) => squash(p.text));
+  const there = new Map(); for (const f of live.cuts || []) { const k = squash(f.text); const l = lostText(f); const o = there.get(k) || { x: 0, y: 0 }; there.set(k, { x: Math.max(o.x, l.x), y: Math.max(o.y, l.y) }); }
+  for (const f of live.cuts === null ? [] : page.cuts || []) {
+    const k = squash(f.text); const l = lostText(f); const o = there.get(k) || { x: 0, y: 0 }; if (k.length < 2 || (l.all && open.has(k)) || told.some((t) => t.includes(k)) || !onLive.some((t) => t.includes(k))) continue;
+    const px = [l.x > CUT_X && l.x > o.x + CUT_X ? `${l.x} px at the side` : '', l.y > CUT_Y * (f.lineH || 0) && l.y > o.y + CUT_X ? `${f.hiddenLines ? `${f.hiddenLines} of ${f.lines} line(s)` : `${l.y} px in height`}` : ''].filter(Boolean).join(', ');
+    if (px) add({ kind: 'cut', text: f.text, px });
+  }
   return out;
+}
+export const CUT_X = 3; // px of a line that may be past an edge: a letter ends before its box does
+export const CUT_Y = 0.2; // the same in height, as a share of the line: above and below the letters it is empty
+/** How much of a text nobody can get to, of one of clip-probe's findings: { x, y } px, all = nothing of it shows. A snapshot from before `lost` was measured says it by its clipper; none = past the page's edge, where the page scrolls to. Pure. */
+export function lostText(f) {
+  if (!/^TEXT/.test(f.kind) || /COLLAPSED$/.test(f.kind)) return { x: 0, y: 0 }; // a "read more" opens it; a control's label is a text of its own
+  const all = f.hiddenLines != null && f.hiddenLines === f.lines;
+  if (f.lost) return { ...f.lost, all };
+  if (!f.clipper || /SCROLL/.test(f.kind)) return { x: 0, y: 0 };
+  return /X-/.test(f.kind) ? { x: f.cut || Infinity, y: 0 } : { x: 0, y: f.cut || Infinity, all };
 }
 /** What an embed shows: its host, path and the long values of its query (a film's or a form's id); how it is shown (rel=0, vq=…) and who shared it (si, utm_…) is left out. */
 export function embedKey(src) {
@@ -214,7 +232,7 @@ export function embedProblems(live = [], build = []) {
   const gone = live.map((e) => embedKey(e.src)).filter((k) => { const i = have.indexOf(k); if (i >= 0) have.splice(i, 1); return i < 0; });
   return [...gone.map((k) => ({ kind: 'embed', text: `${k} is missing` })), ...have.map((k) => ({ kind: 'embed', text: `${k} is not on the live page` }))];
 }
-const say = { invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"` };
+const say = { invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"${p.px ? ` (${p.px}: let it wrap, or scroll in a box of its own)` : ''}` };
 
 /** The media rules of a stylesheet that apply only at, or a few px around, one gate width: [{ line, rule, width }]. */
 export function fittedRules(css, widths = WIDTHS) {
@@ -418,12 +436,14 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
       const links = [...document.querySelectorAll('a[href]')].flatMap((a) => [a.innerText, a.getAttribute('aria-label'), a.getAttribute('title'), a.querySelector('img') && a.querySelector('img').alt].filter((t) => t && t.trim()).map((text) => ({ text, href: a.href })));
       return { overflow, wide, links, alts: extra, text: `${document.body.innerText}\n${extra.join('\n')}` };
     });
-    const items = inventory ? (await page.evaluate(inventory)).items : []; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
+    const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
     const look = await page.evaluate(lookInPage, [...refused].sort()).catch(() => null);
-    return { ...seen, look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), text: `${seen.text}\n${shadow}` };
+    return { ...seen, look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts, text: `${seen.text}\n${shadow}` };
   } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await ctx.close().catch(() => {}); }
 }
 
+/** What a read asks the page: its visible items (content-presence) and every text that is cut (clip-probe). From the diff scripts' functions. */
+export const readScript = ({ presenceInventoryInPage, clipInventoryInPage, inPage, morePrelude, MAX_FINDINGS }) => `({ items: ${inPage(presenceInventoryInPage, {}, morePrelude())}.items, cuts: ${inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: MAX_FINDINGS }, morePrelude())}.findings.filter((f) => /^TEXT/.test(f.kind)) })`;
 /** `job`, or `late` when it takes longer than `ms`. A page whose script never ends answers nothing, not even an error. */
 const within = (job, ms, late) => { let t; return Promise.race([job, new Promise((ok) => { t = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(t)); };
 /** readPage with a time limit: a read that takes longer is left behind and done once more, in a browser of its own; `told(try)` for each one stopped. */
@@ -440,19 +460,21 @@ export async function readInTime(front, browser, url, width, inventory, newer = 
 }
 
 const referenceDirs = (o, slug, w) => { const table = join(tableDir(o, w), slug); return [((readJson(join(table, 'origin.json')) || {}).reference || {}).dir, join(GATES, `${slug}-${w}`), table].filter(Boolean); };
+/** The live page's cut texts, or null when its list was full: what is not in it is then no difference. */
+const cutsOf = (clip) => { const l = (clip || {}).findings || []; return l.length >= (clip && clip.max ? clip.max : 400) ? null : l; };
 /** The page's frozen live side: the visible strings and the rows that vary on their own. */
-function liveSide(o, slug, w) {
+export function liveSide(o, slug, w) {
   for (const d of referenceDirs(o, slug, w)) {
     const s = readJson(join(d, 'live-snapshot.json'));
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { file: join(d, 'live-snapshot.json'), url: s.url, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), variable: (readJson(join(d, 'baseline.json')) || {}).variable || [], embeds: (readJson(join(d, 'baseline.json')) || {}).embeds };
+    if (inv) return { file: join(d, 'live-snapshot.json'), url: s.url, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: (readJson(join(d, 'baseline.json')) || {}).variable || [], embeds: (readJson(join(d, 'baseline.json')) || {}).embeds };
   }
   return null;
 }
 
 /** What a read of the page says besides its picture: overflow, missing text, other content differences. */
-function textRead(live, read, allowed = []) {
+export function textRead(live, read, allowed = []) {
   const but = { variable: live.variable, allow: allowed.map((x) => x.text) }; const missing = missingText(live.items, read.text, but);
   const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
   return { overflow: read.overflow, wide: read.wide, look: read.look, missing, content: contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text)))) };
@@ -567,8 +589,8 @@ async function check(o) {
   const pageFile = (slug) => join(out, 'pages', `${slug}.json`);
   const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
   const { diffDir } = await siblings();
-  const [{ presenceInventoryInPage }, { inPage, morePrelude }, { DEFAULT_PATHS, snapshot }] = await Promise.all([join(diffDir, 'content-presence.mjs'), join(diffDir, 'clip-probe.mjs'), join(HERE, 'foundation-freeze.mjs')].map((f) => import(pathToFileURL(f).href)));
-  const inventory = inPage(presenceInventoryInPage, {}, morePrelude());
+  const [{ presenceInventoryInPage }, clip, { DEFAULT_PATHS, snapshot }] = await Promise.all([join(diffDir, 'content-presence.mjs'), join(diffDir, 'clip-probe.mjs'), join(HERE, 'foundation-freeze.mjs')].map((f) => import(pathToFileURL(f).href)));
+  const inventory = readScript({ presenceInventoryInPage, ...clip });
   // the look names pictures, icons, fonts and data files: what is in them counts too
   const named = gateAll.digest(Object.entries(snapshot('.', [...DEFAULT_PATHS, 'blocks/', 'icons/'])).filter(([f]) => !/\.(m?js|css|html)$/.test(f)));
   const took = []; const unread = new Map(); // a page that was stopped twice is not tried a third time by the same check

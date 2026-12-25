@@ -21,7 +21,7 @@ export async function siteFixture(name, { slugs, body, css, env = {} }) {
       const p = q.url.split('?')[0].slice(1); if (p === 'never.png') return; // never answered
       if (p === 'styles/styles.css') { r.setHeader('content-type', 'text/css'); r.end(styles()); return; }
       r.setHeader('content-type', 'text/html'); if (!slugs.includes(p)) { r.statusCode = 404; r.end('none'); return; }
-      r.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title><link rel="canonical" href="http://${q.headers.host}/${p}"><link rel="stylesheet" href="/styles/styles.css"></head><body class="${side}">${body(p, side)}</body></html>`);
+      r.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title><link rel="canonical" href="http://${q.headers.host}/${p}"><link rel="stylesheet" href="/styles/styles.css"></head><body class="${side} ${p}">${body(p, side)}</body></html>`);
     });
     hosts.push(srv); srv.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${srv.address().port}`));
   });
