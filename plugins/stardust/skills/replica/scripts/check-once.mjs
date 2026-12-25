@@ -477,13 +477,15 @@ export async function lateCode(ctx, origin, waitMs = Number(process.env.STARDUST
   });
   return lateFiles(files, { ask, clear, waitMs });
 }
+/** The document a delivered address is made from. */
+const docFile = (url) => join('content', `${decodeURIComponent(new URL(url).pathname).replace(/^\/|\/$/g, '') || 'index'}.html`);
 /** Is the recorded pass of this page × width for the code, content and host of now? → { same } or what is needed to move the record, null without a pass. */
-function recordOf(o, { p, w, prev, now, build, gateAll }) {
+function recordOf(o, { p, w, prev, now, build, gateAll, doc }) { // doc: the page's own document. The delivery records copy it, and a copy is no change
   const isInput = (k) => k === 'page content' || k === 'shared code' || k.startsWith('block ');
   const r = ((prev || {}).widths || {})[w]; const file = join(tableDir(o, w), p.slug, 'pixel.json'); const px = readJson(file); const d = px && px.capturesDropped;
   if (!r || !r.pass || !d || !d.key || d.at !== r.measuredAt || d.key.build !== prev.build) return null;
   const key = { ...Object.fromEntries(Object.entries(d.key).filter(([k]) => !isInput(k))), build, ...now };
-  return { same: gateAll.digest(Object.entries(key).sort()) === gateAll.digest(Object.entries(d.key).sort()), p, w, file, px, key, build, look: r.look, rewritten: d.key['page content'] !== now['page content'] };
+  return { same: gateAll.digest(Object.entries(key).sort()) === gateAll.digest(Object.entries(d.key).sort()), p, w, file, px, key, build, look: r.look, rewritten: r.doc && doc ? r.doc !== doc : d.key['page content'] !== now['page content'] };
 }
 /**
  * A page that passed is due again when its content, its code or its host changed. Most such changes do not touch it. It is loaded
@@ -499,7 +501,7 @@ async function standing(o, { due, late, front, load }) {
       await pool(due, 3, async (d) => {
         const files = late.get(new URL(d.build).origin) || new Map(); const newer = [...files].filter(([, x]) => x.newer).map(([f]) => f);
         const read = await load(browser, d.build, d.w, newer); if (read.error || !read.look || read.look !== d.look || read.code.some((f) => files.has(f) && !newer.includes(f))) return;
-        const doc = join('content', `${new URL(d.build).pathname.replace(/^\/|\/$/g, '') || 'index'}.html`);
+        const doc = docFile(d.build);
         if (d.rewritten && read.modified && existsSync(doc) && read.modified + 2000 < statSync(doc).mtimeMs) return; // the host still has the document from before the change
         writeJson(d.file, { ...d.px, capturesDropped: { ...d.px.capturesDropped, edsUrl: d.build, key: d.key } }); reads.set(`${d.p.slug} ${d.w}`, read);
       });
@@ -537,11 +539,12 @@ async function check(o) {
   const load = async (browser, url, w, newer) => { const r = await readPage(front, browser, url, w, inventory, newer); return { ...r, look: r.look ? `${r.look}-${named}` : null }; };
 
   // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
+  const docs = new Map([...chosen.values()].map((p) => { const f = o.stage === 'prototype' ? null : docFile(buildOf(p)); return [p.slug, f && existsSync(f) ? gateAll.digest(readFileSync(f, 'utf8')) : null]; }));
   const inputs = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) }); const same = new Set(); const due = []; const fresh = new Set();
   for (const p of chosen.values()) {
     const prev = readJson(pageFile(p.slug)); const local = inputs(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local);
     for (const w of o.widths) {
-      const rec = now && recordOf(o, { p, w, prev, now, build: buildOf(p), gateAll });
+      const rec = now && recordOf(o, { p, w, prev, now, build: buildOf(p), gateAll, doc: docs.get(p.slug) });
       if (rec && rec.same) same.add(`${p.slug} ${w}`); else { fresh.add(p.slug); if (rec && rec.look && o.stage !== 'prototype') due.push(rec); }
     }
   }
@@ -619,7 +622,7 @@ async function check(o) {
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;
       const ref = referenceOf(o, slug, w); if (read && ref) read.reference = badReference(ref.base) || (old && ref.pending && lookAgain(old) ? 'the live page still needs its second look: check-once.mjs recheck' : null);
-      const now = { ...widthResult(rows[w], read), measuredAt };
+      const now = { ...widthResult(rows[w], read), measuredAt, ...(docs.get(slug) ? { doc: docs.get(slug) } : {}) };
       // a round is a failed check of a page that was changed since the last one
       const fails = now.pass ? 0 : now.error ? (old || {}).fails || 0 : ((old || {}).fails || 0) + (old && !old.pass && old.look && old.look === now.look ? 0 : 1);
       page.widths[w] = fails ? { ...now, fails } : now;

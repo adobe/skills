@@ -5,14 +5,14 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'); let modules = null;
+const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..'); let modules = null; let modified = null;
 try { modules = dirname(dirname(createRequire(import.meta.url).resolve('playwright/package.json'))); createRequire(import.meta.url).resolve('pixelmatch'); } catch { modules = null; }
 if (!modules) { console.log('skip  check-once same (playwright or pixelmatch not importable from the scripts dir)'); process.exit(0); }
 
@@ -22,7 +22,7 @@ const text = { plain: 'A page without anything special', quote: 'A page with a q
 const doc = (slug, h, more = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title><link rel="canonical" href="http://${h}/${slug}"><link rel="stylesheet" href="/styles/styles.css"><script nonce="${Math.random()}"></script></head><body><main><section><p>${text[slug]}</p></section><section><p${slug === 'quote' ? ' class="quote"' : ''}>Second part</p></section>${more}</main></body></html>`;
 // what a host serves: the live site its own styles, a build the project's file unless told otherwise
 const serve = (css, more = () => '') => new Promise((ok) => {
-  const srv = createServer((q, r) => { const p = q.url.split('?')[0].slice(1); if (p === 'styles/styles.css') { r.setHeader('content-type', 'text/css'); r.end(css()); return; } r.setHeader('content-type', 'text/html'); if (!text[p]) { r.statusCode = 404; r.end('none'); return; } r.end(doc(p, q.headers.host, more(p))); });
+  const srv = createServer((q, r) => { const p = q.url.split('?')[0].slice(1); if (p === 'styles/styles.css') { r.setHeader('content-type', 'text/css'); r.end(css()); return; } r.setHeader('content-type', 'text/html'); if (!text[p]) { r.statusCode = 404; r.end('none'); return; } if (modified) r.setHeader('last-modified', modified.toUTCString()); r.end(doc(p, q.headers.host, more(p))); });
   srv.listen(0, '127.0.0.1', () => ok({ srv, host: `http://127.0.0.1:${srv.address().port}` }));
 });
 const mine = () => readFileSync(join(cwd, 'styles/styles.css')); const bad = (p) => (p === 'worse' ? `<section style="height:${300 + wrong}px"><p>Too much</p></section>` : '');
@@ -46,6 +46,12 @@ try {
   });
   await check('another host that serves the same: both pictures stand', async () => {
     r = await run(other, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 of 2 page × width draw/, r.out); assert.deepEqual(at('plain', 'quote'), was);
+  });
+  await check('the delivery records copy every page and a new session gives every file a new date: that is no change of a page; a rewritten document the host does not have yet is', async () => {
+    const led = join(cwd, 'stardust/rollout/coverage/pages.json'); const before = readFileSync(led, 'utf8'); const rows = JSON.parse(before); modified = new Date(Date.now() - 3600000);
+    for (const x of rows.pages) { put(`stardust/migrated/${x.slug}.html`, x.slug); x.source.migratedHtml = `stardust/migrated/${x.slug}.html`; const now = new Date(); utimesSync(join(cwd, `content/${x.slug}.html`), now, now); }
+    writeFileSync(led, JSON.stringify(rows)); r = await run(other, ...two); assert.equal(r.code, 0, r.out); assert.match(r.out, /2 of 2 page × width draw/, r.out); assert.deepEqual(at('plain', 'quote'), was);
+    put('content/quote.html', '<main><div>quote, rewritten</div></main>'); r = await run(other, ...two); assert.equal(r.code, 0, r.out); const now = at('plain', 'quote'); assert.equal(now[0], was[0]); assert.notEqual(now[1], was[1], 'photographed again'); was = now; modified = null;
   });
   await check('a host that does not serve the code that is here: nothing is judged, nothing passes, and what passed is not lost', async () => {
     const sum = () => JSON.parse(readFileSync(join(cwd, 'stardust/replica/gates/check/summary.json'), 'utf8')).totals;
