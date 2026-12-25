@@ -154,7 +154,7 @@
  *     stardust/replica/gates/home-1440/live.png --width 1440 --settle
  *
  * Writes <out.png> and <stem>.capture.json beside it (live.png →
- * live.capture.json): { writtenBy, seconds (per step), url, width, vh, height (the PNG's),
+ * live.capture.json): { writtenBy, seconds (per step), still (--still: true, or what the page was still doing after today's pause), url, width, vh, height (the PNG's),
  * chunks, denialCheck ('ok' | 'skipped: <reason>' — the denial-page read
  * after the dismissal sweeps), freeze ('applied' | 'failed: <msg>'), fontsFailed ([] | the dead faces' families |
  * null + fontCheck "failed: <msg>"), fixedLayers ('once', the count, late = those
@@ -209,6 +209,10 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
   --locale <tag>    pin Accept-Language + locale (e.g. en-GB) for geo determinism
   --ua <string>     user agent (default: the browser's own — real Chrome's; the standard headers ride either way)
   --wait <ms>       initial post-load wait (default 1200; 3000 with --settle)
+  --still           with --build --settle only, a page of ours: take the picture as soon as the page is still instead of
+                    after fixed pauses. Still = no open request of the page, no change of its elements for a moment, no
+                    block loading, no announced timer up to 12 s, no running transition, fonts loaded. A page that does
+                    not get still is captured after today's pauses, never later. The live side keeps its pauses.
   --timeout <ms>    goto timeout (default 60000)
   --expect-url <u>  the page <url> must land on, checked after the load and again before the capture (live-session
                     checkLanding). Default <url> itself on a live http(s) URL, nothing on localhost. Pass the page
@@ -287,6 +291,7 @@ export function parseArgs(argv) {
     if (a === '--width') { opts.width = Number(rest[i += 1]); }
     else if (a === '--vh') { opts.vh = Number(rest[i += 1]); }
     else if (a === '--settle') { opts.settle = true; }
+    else if (a === '--still') { opts.still = true; }
     else if (a === '--consent') { opts.consent = rest[i += 1]; }
     else if (a === '--dismiss') { opts.dismiss = (rest[i += 1] || '').split(',').map((s) => s.trim()).filter(Boolean); }
     else if (a === '--hide') { opts.hide = (rest[i += 1] || '').split(',').map((s) => s.trim()).filter(Boolean); }
@@ -311,6 +316,7 @@ export function parseArgs(argv) {
   const [url, out] = pos;
   if (!url || !out) { throw new UsageError('need <url> and <out.png>'); }
   if (opts.wait == null) opts.wait = opts.settle ? 3000 : 1200;
+  if (opts.still && !(opts.build && opts.settle)) throw new UsageError('--still needs --build and --settle: only a page of ours says when it is ready');
   if (opts.build && opts.expectUrl) throw new UsageError('--build compares no landing: drop --expect-url');
   return { url, out, opts };
 }
@@ -351,6 +357,49 @@ export function planCapture(initialH, vh, scrollTo) {
 }
 // capture.json's heightChange: null when the height the capture started with is the one it ended with.
 export const heightChangeOf = (initialH, finalH, capped = false) => (initialH === finalH && !capped ? null : { initial: initialH, final: finalH, ...(capped ? { capped: true } : {}) });
+
+// ── Still (--still) ─────────────────────────────────────────────────────────────────────────────
+// Runs IN THE PAGE before any page script, and before the timer hold (which then wraps this setTimeout, so a held timer
+// is not one the page waits for). Knows the one-shot timers that are still to fire and when the document last changed.
+export function installStill(win, longest = 12000) {
+  const st = { timers: new Set(), changed: Date.now() }; const set = win.setTimeout; const clear = win.clearTimeout;
+  win.setTimeout = function setTimeout(cb, delay, ...args) {
+    const d = Number(delay) || 0; if (typeof cb !== 'function' || d < 50 || d > longest) return set.call(win, cb, delay, ...args);
+    const id = set.call(win, function announced(...a) { st.timers.delete(id); return cb.apply(this, a); }, delay, ...args); st.timers.add(id); return id;
+  };
+  win.clearTimeout = function clearTimeout(id) { st.timers.delete(id); return clear.call(win, id); };
+  if (win.MutationObserver) new win.MutationObserver(() => { st.changed = Date.now(); }).observe(win.document, { subtree: true, childList: true, attributes: true, characterData: true });
+  Object.defineProperty(win, '__sdStill', { value: st }); return st;
+}
+export const stillScript = () => `(${installStill})(window);`;
+/** In the page: why it is not still yet, or null. */
+export function restlessInPage({ quiet, timers }) {
+  const st = window.__sdStill; if (!st) return 'not watched';
+  if (document.readyState !== 'complete') return 'loading';
+  if (document.querySelector('[data-block-status="loading"],[data-section-status="loading"],[data-block-status="initialized"]')) return 'a block is loading';
+  if (timers && st.timers.size) return 'a timer is to fire';
+  if (document.fonts.status !== 'loaded') return 'a font is loading';
+  if (document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) return 'something moves';
+  return Date.now() - st.changed < quiet ? 'it changed a moment ago' : null;
+}
+/** The page's own open requests: films, sockets and frames of others are not waited for. → { open(), since() } */
+export function watchRequests(page) {
+  const open = new Set(); let last = Date.now();
+  const ours = (q) => { try { return q.frame() === page.mainFrame() && !/^(media|websocket|eventsource|ping)$/.test(q.resourceType()); } catch { return false; } };
+  page.on('request', (q) => { if (ours(q)) { open.add(q); last = Date.now(); } });
+  for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => { if (open.delete(q)) last = Date.now(); });
+  return { open: () => open.size, since: () => Date.now() - last };
+}
+/** Wait until the page is still, at most `max` ms (today's pause). → null, or what it was still doing then. */
+export async function untilStill(page, net, { max, quiet = 250, timers = false, everyMs = 40 }) {
+  const end = Date.now() + max;
+  for (;;) {
+    const why = net.open() ? 'a request is open' : net.since() < quiet ? 'a request just ended' : await page.evaluate(restlessInPage, { quiet, timers }).catch(() => 'it navigates');
+    if (!why) return null;
+    if (Date.now() + everyMs >= end) { await page.waitForTimeout(Math.max(0, end - Date.now())); return why; }
+    await page.waitForTimeout(everyMs);
+  }
+}
 
 // ── The timer hold (--hold-timers; header § Timer hold) ────────────────────────────────────────
 export const HOLD_MIN_DEFAULT = 2000;
@@ -684,11 +733,14 @@ export function fontCheckLines({ fontsFailed, fontCheck } = {}) {
 // Dismiss both overlay classes (consent + timed marketing modals) via
 // live-session, log what was closed, and note that the mouse is parked by
 // dismissOverlays itself (bottom-left — rule 10).
+const SWEEP_MS = 6000;
+/** Two frames: what a scroll sets off is laid out. */
+const frames = (page) => page.evaluate(() => new Promise((ok) => { requestAnimationFrame(() => requestAnimationFrame(ok)); })).catch(() => {});
 async function dismissAndLog(page, url, opts) {
   const extra = overlayExtras(opts);
   // late-modal poll window only on live targets — the served prototype's
   // overlays are not timed third-party scripts, they render immediately.
-  const d = await dismissOverlays(page, { extra, lateWindowMs: isLiveHttpUrl(url) ? 6000 : 0 });
+  const d = await dismissOverlays(page, { extra, lateWindowMs: isLiveHttpUrl(url) && !opts.still ? SWEEP_MS : 0 }); // --still: a timed pop-up of our own page is a timer it announced
   if (d.consent) console.log(`consent dismissed via ${d.consent}`);
   for (const sel of d.extra) console.log(`overlay dismissed via extra selector ${sel}`);
   for (const sel of d.marketing) console.log(`marketing modal dismissed via ${sel}`);
@@ -866,8 +918,11 @@ async function main() {
       stateUrl: url,
     });
     // --hold-timers: on the context, so every document of every page gets it before its own scripts (a reload too).
-    if (opts.holdTimers) await ctx.addInitScript({ content: timerHoldScript(opts.holdTimers) });
-    const page = await ctx.newPage();
+    // One script: the order of several is not defined, and the hold has to wrap what --still installs.
+    if (opts.holdTimers || opts.still) await ctx.addInitScript({ content: `${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers) : ''}` });
+    const page = await ctx.newPage(); const net = opts.still ? watchRequests(page) : null; const restless = [];
+    // A pause of `max` ms, or with --still until the page is still.
+    const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers) restless.push(why); };
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
     // challenge page must never be stitched as if it were the source.
     // solveWindow only under --headed: headless clearance never lands, and
@@ -882,7 +937,7 @@ async function main() {
     const hideStyle = opts.hide.length
       ? await page.addStyleTag({ content: opts.hide.map((sel) => `${sel}{display:none!important}`).join('\n') })
       : null;
-    await page.waitForTimeout(opts.wait);
+    const loaded = Date.now(); await pause(opts.wait);
     // --no-dismiss: the capture shows whatever the site shows (the gate's --no-dismiss reaches both sides).
     if (opts.noDismiss) console.log('overlays left as the page shows them (--no-dismiss)');
     else await dismissAndLog(page, url, opts);
@@ -898,13 +953,15 @@ async function main() {
       // forced rendition requests 403 and produce broken-image icons — worse
       // than the site's own designed placeholders. Ground truth is the page as
       // observable by this instrument (capture-state policy).
-      await page.evaluate(async () => {
+      await page.evaluate(async (stepMs) => {
         for (let y = 0; y <= document.body.scrollHeight; y += 300) {
           window.scrollTo(0, y);
-          await new Promise((r) => { setTimeout(r, 220); });
+          await new Promise((r) => { setTimeout(r, stepMs); });
         }
-      });
-      await page.waitForTimeout(3000);
+      }, opts.still ? 60 : 220);
+      // --still: at most until the moment the fixed pauses would have ended: load wait, sweep window (not on a local address), scroll and 3 s
+      const height = opts.still ? await page.evaluate(() => document.body.scrollHeight) : 0;
+      await pause(opts.still ? Math.max(3000, loaded + opts.wait + (isLiveHttpUrl(url) && !opts.noDismiss ? SWEEP_MS : 0) + Math.ceil(height / 300) * 220 + 3000 - Date.now()) : 3000, { timers: true });
       // Timed marketing/newsletter modals (CH-1) often fire DURING the settle
       // window — sweep again so a late interstitial isn't baked into the
       // stitched capture (recorded: a fashion retailer's "Sign up, stay updated!").
@@ -973,7 +1030,7 @@ async function main() {
     });
     const embeds = await coverEmbeds(page);
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.waitForTimeout(800);
+    await frames(page); await pause(800, { quiet: 100 });
 
     step('settle');
     // Font-load assertion (F-B2 companion — header § FONT-LOAD, deadFontFaces): a face that failed to load
@@ -1022,7 +1079,7 @@ async function main() {
     let prevActualY = null;
     while (y < totalH) {
       await page.evaluate((ty) => window.scrollTo(0, ty), chunkTarget(y, totalH, opts.vh));
-      await page.waitForTimeout(450);
+      if (net) await frames(page); await pause(450, { quiet: 80 });
       // wait for in-viewport images to complete (max 3s per chunk)
       await page.evaluate(async () => {
         const t0 = Date.now();
@@ -1097,7 +1154,7 @@ async function main() {
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures');
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

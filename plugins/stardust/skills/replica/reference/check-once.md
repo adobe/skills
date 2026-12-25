@@ -19,8 +19,12 @@ A stopped `freeze` or check keeps what it finished: start the same command again
 page by page and writes each result at once (`gates/check/pages/<slug>.json`; the log names it), so read and fix the
 first failures while the others are still being judged. A page whose check has not ended passes nowhere.
 
-All captures, second looks and checks of the project share one queue of three browsers. Starting several checks at once
-makes none of them faster: start one for all pages that are ready.
+All captures, second looks and checks of the project share one queue of three browsers, at most two of them on the live
+site. Starting several checks at once makes none of them faster: start one for all pages that are ready.
+
+A page of yours is photographed as soon as it is still: no open request, no block loading, no timer up to 12 s left to
+fire, nothing moving. A page that never gets still costs many seconds at every width (`restless` in
+`gates/check/log.jsonl` says why): a script of yours that changes the page all the time, or a request without an answer.
 
 **A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly wrong
 colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed or cut

@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+/**
+ * stitch-shot.mjs --still: a page of ours is captured as soon as it is still, and never before something it announced: a
+ * delayed script, a slow answer, a slow picture. A page that never gets still is captured after today's pauses. Real
+ * Chrome, local server. Run: node stitch-shot-still.test.mjs
+ */
+import assert from 'node:assert/strict'; import { spawn } from 'node:child_process'; import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http'; import { createRequire } from 'node:module'; import { tmpdir } from 'node:os'; import { dirname, join } from 'node:path'; import { fileURLToPath } from 'node:url';
+
+const HERE = join(dirname(fileURLToPath(import.meta.url)), '..'); let PNG = null; try { createRequire(import.meta.url).resolve('playwright/package.json'); ({ PNG } = createRequire(import.meta.url)('pngjs')); } catch { PNG = null; }
+if (!PNG) { console.log('skip  stitch-shot still (playwright or pngjs not importable from the scripts dir)'); process.exit(0); }
+const late = "document.querySelector('main').insertAdjacentHTML('beforeend','<div style=\"height:400px;background:#c00\"></div>')"; const box = '<div style="height:1500px;background:#eee">text</div>';
+const pages = {
+  plain: '', delayed: `<script>window.addEventListener('load',()=>setTimeout(()=>{${late}},3000))</script>`,
+  answer: `<script>fetch('/slow.json').then(()=>{${late}})</script>`, picture: '<img src="/slow.png" loading="lazy" style="display:block;width:300px;height:auto">',
+  chain: `<script>setTimeout(function next(){document.title+='.';setTimeout(next,2500)},2500);setTimeout(()=>{${late}},1000)</script>`,
+  never: '<p id="n"></p><script>setInterval(()=>{document.getElementById("n").textContent=Math.random()},100)</script>',
+  moves: `<style>@keyframes g{from{height:0}to{height:400px}}#g{background:#c00;height:400px;animation:g 1.5s linear}</style><div id="g"></div>`,
+};
+const png = new PNG({ width: 30, height: 40 }); png.data.fill(200); const image = PNG.sync.write(png);
+const srv = createServer((q, r) => { const p = q.url.slice(1); if (p.startsWith('slow')) { setTimeout(() => { r.setHeader('content-type', p.endsWith('png') ? 'image/png' : 'application/json'); r.end(p.endsWith('png') ? image : '{}'); }, 1500); return; } r.setHeader('content-type', 'text/html'); if (!(p in pages)) { r.statusCode = 404; r.end(); return; } r.end(`<!doctype html><html><head><title>t</title></head><body style="margin:0"><main>${box}</main>${pages[p]}</body></html>`); });
+await new Promise((ok) => { srv.listen(0, '127.0.0.1', ok); }); const dir = mkdtempSync(join(tmpdir(), 'still-')); let failed = 0;
+const shot = (p, ...args) => new Promise((ok) => { const from = Date.now(); const f = join(dir, `${p}${args.length}.png`); const c = spawn(process.execPath, [join(HERE, 'stitch-shot.mjs'), `http://127.0.0.1:${srv.address().port}/${p}`, f, '--width', '360', '--settle', '--build', ...args]); let err = ''; c.stderr.on('data', (d) => { err += d; }); c.on('close', (code) => { const s = (Date.now() - from) / 1000; if (code) ok({ code, err, s }); else { const i = PNG.sync.read(readFileSync(f)); ok({ code, err, s, height: i.height, data: i.data, record: JSON.parse(readFileSync(f.replace(/\.png$/, '.capture.json'), 'utf8')) }); } }); });
+const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.slice(0, 600)}`); } };
+const same = async (p, ...args) => { const [a, b] = [await shot(p, '--still', ...args), await shot(p, ...args)]; assert.equal(a.code, 0, a.err); assert.equal(b.code, 0, b.err); assert.equal(a.height, b.height, 'height'); assert.ok(a.data.equals(b.data), 'the same picture'); return [a, b]; };
+await check('a plain page: the same picture, in less than two thirds of the time', async () => { const [a, b] = await same('plain'); assert.equal(a.record.still, true); assert.equal(b.record.still, undefined); assert.ok(a.s < b.s * 0.67, `${a.s} s, with pauses ${b.s} s`); });
+await Promise.all([
+  check('a script that runs 3 s after the load: its element is in the picture', async () => { const [a] = await same('delayed'); assert.ok(a.height >= 1900, `${a.height}`); assert.equal(a.record.still, true); }),
+  check('a slow answer that adds an element', async () => { const [a] = await same('answer'); assert.ok(a.height >= 1900); }),
+  check('a slow lazy picture', async () => { const [a] = await same('picture'); assert.ok(a.height >= 1890, `${a.height}`); }),
+]);
+await Promise.all([
+  check('a chain of timers that is held is not waited for; the timer beside it is', async () => { const [a] = await same('chain', '--hold-timers'); assert.ok(a.height >= 1900); assert.equal(a.record.still, true); }),
+  check('an entrance that is still moving', async () => { const [a] = await same('moves'); assert.ok(a.height >= 1900); }),
+  check('a page that never gets still is captured, no later than with pauses, and the record says why', async () => { const [a, b] = [await shot('never', '--still'), await shot('never')]; assert.equal(a.code, 0, a.err); assert.equal(typeof a.record.still, 'string'); assert.ok(a.s <= b.s + 2.5, `${a.s} s, with pauses ${b.s} s`); }),
+]);
+await check('only for a page of ours', async () => { const c = await new Promise((ok) => { const x = spawn(process.execPath, [join(HERE, 'stitch-shot.mjs'), 'http://127.0.0.1:1/', join(dir, 'x.png'), '--settle', '--still']); let e = ''; x.stderr.on('data', (d) => { e += d; }); x.on('close', () => ok(e)); }); assert.match(c, /--still needs --build/); });
+srv.close(); rmSync(dir, { recursive: true, force: true }); console.log(failed ? `\nstitch-shot still: ${failed} check(s) failed` : '\nstitch-shot still: all checks passed'); process.exit(failed ? 1 : 0);

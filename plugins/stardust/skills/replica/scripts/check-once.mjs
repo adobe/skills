@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { lanes, machineLog, withBrowser } from './run-queue.mjs';
+import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WIDTHS = [360, 768, 1024, 1440, 2560];
@@ -30,6 +30,7 @@ export const REPLACE_MAX = 2; // how often `recheck` may take a newer live page 
 export const MORE_LOOKS = 3; // further looks at a live page whose height differs from the build's
 export const FITTED_MAX = 20; // px: a width range this narrow around a gate width is a rule for the check, not for visitors
 export const TINT = 2; // colour distance (CIE76) above which a flat area counts as different; pixelmatch alone passes a footer 12 % too bright
+const LIVE_LOADS = 2; // loads of the source site at once, whatever is running: it is visited slowly
 export const ROUNDS = 3; // failed rounds of a page at one width before it is set aside
 export const MASK_MAX = 10; // % of a page's rows that may be masked as varying by themselves
 
@@ -296,6 +297,8 @@ const tableDir = (o, w) => join(GATES, `${o.stage === 'prototype' ? 'prototypes'
 
 /** One browser job: a place in the project's queue, and its time in the log. */
 const browse = (o, what, fn) => withBrowser(fn, { slots: o.browsers, told: (t) => { if (what) log(o, what.step, { ...what, ...t }); } });
+/** One that loads the live site: at most LIVE_LOADS in the whole project, however many places there are. */
+const browseLive = (o, what, fn) => withBrowser(() => browse(o, what, fn), { slots: LIVE_LOADS, dir: `${QUEUE}-live` });
 
 async function siblings() {
   const { siblingPath } = await import((['../../stardust/scripts/contracts.mjs', '../stardust/contracts.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
@@ -314,11 +317,11 @@ async function freeze(o) {
   const pages = (state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf && (!o.only || o.only.includes(p.slug)));
   if (!pages.length) throw new Error('no page with a url to freeze');
   const jobs = freezeOrder(pages).flatMap((p) => o.widths.map((w) => ({ p, w }))); let bad = 0; let reused = 0;
-  await pool(jobs, Math.min(2, o.browsers), async ({ p, w }) => { // two at once: the live site is visited slowly
+  await pool(jobs, Math.min(LIVE_LOADS, o.browsers), async ({ p, w }) => { // two at once: the live site is visited slowly
     const archetype = join(GATES, `${p.slug}-${w}`);
     const dir = o.stage === 'prototype' || existsSync(join(archetype, 'baseline.json')) ? archetype : join(GATES, `all-${w}`, p.slug);
     const had = existsSync(join(dir, 'baseline.json')); mkdirSync(dir, { recursive: true });
-    const r = await browse(o, had ? null : { step: 'capture', slug: p.slug, width: w }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, dir, '--width', String(w), '--captures', '1', '--hold-timers', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass]));
+    const r = await browseLive(o, had ? null : { step: 'capture', slug: p.slug, width: w }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', p.url, dir, '--width', String(w), '--captures', '1', '--hold-timers', ...(o.pass.includes('--locale') ? [] : ['--locale', 'en-US']), ...o.pass]));
     if (r.code === 0) { if (had) reused += 1; for (const f of readdirSync(dir)) if (/^ref-(\d|diff-).*\.(png|capture\.json)$/.test(f)) rmSync(join(dir, f), { force: true }); }
     else { bad += 1; console.log(`freeze ${p.slug} ${w}: exit ${r.code} ${last(r.out) || last(r.err)}`); }
   });
@@ -580,7 +583,7 @@ async function check(o) {
   // 4. page by page. A picture: gate-all's pixel and height criteria, one page at one width, one browser
   const lane = lanes(o.browsers); const failures = []; let reads = 0; let kept = 0;
   const pictures = async (w, slugs) => {
-    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--spots', '--max-browsers', '1', '--state', o.state, ...o.pass];
+    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--still', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--spots', '--max-browsers', '1', '--state', o.state, ...o.pass];
     if (o.stage === 'prototype') args.push('--stage', 'prototype', ...(o.protoBase ? ['--proto-base', o.protoBase] : [])); else args.push('--coverage', o.coverage);
     if (o.edsHost) args.push('--eds-host', o.edsHost);
     const r = await run('node', [...args, '--only', slugs.join(',')]);
@@ -649,7 +652,7 @@ async function check(o) {
       const d = join(tableDir(o, w), slug);
       if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(d, f), { force: true });
       const what = { step: 'picture', slug, width: w }; await browse(o, what, async () => { const cap = join(d, 'eds.capture.json'); const from = Date.now(); rowsOf.get(slug)[w] = (await pictures(w, [slug])).get(slug);
-        if (existsSync(cap) && statSync(cap).mtimeMs >= from - 1000) what.steps = (readJson(cap) || {}).seconds; else what.reused = true; }); // a recorded pass that still holds takes no picture
+        if (existsSync(cap) && statSync(cap).mtimeMs >= from - 1000) { const c = readJson(cap) || {}; what.steps = c.seconds; if (typeof c.still === 'string') what.restless = c.still; } else what.reused = true; }); // a recorded pass that still holds takes no picture
     })));
     await judge(slug);
   }));
@@ -661,7 +664,7 @@ async function check(o) {
   await pool(picks, o.browsers, async (d) => {
     const live = liveSide(o, d.slug, d.width); const file = join(out, 'detail', `${d.slug}-${d.width}.json`); mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.presence`; rmSync(tmp, { force: true });
-    const r = await browse(o, null, () => run('node', [join(diffDir, 'content-presence.mjs'), d.url, d.build, '--width', String(d.width), '--json', tmp, '--chrome', ...(live ? ['--live-snapshot', live.file] : []), ...o.pass]));
+    const r = await (live ? browse : browseLive)(o, null, () => run('node', [join(diffDir, 'content-presence.mjs'), d.url, d.build, '--width', String(d.width), '--json', tmp, '--chrome', ...(live ? ['--live-snapshot', live.file] : []), ...o.pass]));
     const p = readJson(tmp); rmSync(tmp, { force: true });
     const px = readJson(join(tableDir(o, d.width), d.slug, 'pixel.json')) || {}; const al = px.aligned || {};
     const bands = ((al.used ? al.bands : px.bands) || []).map((b) => ({ y: b.y0, pct: Number(b.pct.toFixed(1)) })).filter((b) => b.pct > 0).sort((a, b) => b.pct - a.pct).slice(0, 6);
@@ -733,7 +736,7 @@ async function secondLooks(o, done = () => {}) {
   const out = outDir(o); const due = looksDue(o); if (!due.length) return 0; const left = new Map(); for (const d of due) left.set(d.slug, (left.get(d.slug) || 0) + 1);
   const hold = () => writeJson(lockOf(out), { pid: process.pid, at: Date.now() }); hold(); const beat = setInterval(hold, 20000); let changed = 0;
   try {
-    await pool(due, Math.min(2, o.browsers), async (d) => { try { if (await recheck({ ...o, ...d }) === 0) changed += 1; } catch (e) { console.log(`recheck ${e.message}`); } left.set(d.slug, left.get(d.slug) - 1); if (!left.get(d.slug)) done(d.slug); });
+    await pool(due, Math.min(LIVE_LOADS, o.browsers), async (d) => { try { if (await recheck({ ...o, ...d }) === 0) changed += 1; } catch (e) { console.log(`recheck ${e.message}`); } left.set(d.slug, left.get(d.slug) - 1); if (!left.get(d.slug)) done(d.slug); });
   } finally { clearInterval(beat); rmSync(lockOf(out), { force: true }); }
   console.log(`recheck: ${due.length} page × width looked at again, the live page had changed on ${changed}`);
   return due.length;
@@ -751,7 +754,7 @@ async function recheck(o) {
   const f = base.flags || {}; const flags = [...(f.consent ? ['--consent', f.consent] : []), ...(f.dismiss ? ['--dismiss', f.dismiss] : []), ...(f.noDismiss ? ['--no-dismiss'] : []), ...(f.headed ? ['--headed'] : []), '--locale', f.locale || 'en-US', '--hold-timers'];
   const capture = async (into) => {
     rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true });
-    const c = await browse(o, { step: 'second look', slug: o.slug, width: w }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags]));
+    const c = await browseLive(o, { step: 'second look', slug: o.slug, width: w }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags]));
     if (c.code !== 0) { drop(); throw new Error(`${o.slug} ${w}: the live page could not be captured again: ${last(c.out) || last(c.err)}`); }
   };
   const compare = (x, y) => R.assess([join(x, 'baseline.png'), join(y, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });
@@ -805,7 +808,7 @@ async function main() {
     console.log(String((o.cmd !== 'check' ? freezeHintSeconds : hintSeconds)(n, o.widths.length, o.browsers))); return 0;
   }
   const stop = (signal) => { for (const c of children) c.kill(signal); if (stopped) stopped(); log(o, 'end', { stopped: signal }); process.exit(signal === 'SIGINT' ? 130 : 143); };
-  process.once('SIGTERM', () => stop('SIGTERM')); process.once('SIGINT', () => stop('SIGINT')); machineLog((line) => log(o, 'machine', line));
+  process.on('SIGTERM', () => stop('SIGTERM')); process.on('SIGINT', () => stop('SIGINT')); machineLog((line) => log(o, 'machine', line));
   log(o, 'start', { hosts: o.edsHost, only: o.only ? o.only.length : null });
   if (o.cmd === 'recheck' && !o.slug) { await waitForLooks(outDir(o)); if (!await secondLooks(o)) console.log('recheck: nothing to look at again'); log(o, 'second looks'); log(o, 'end'); return 0; }
   try { const c = await { check, freeze, recheck }[o.cmd](o); log(o, 'end', { exit: c }); return c; } catch (e) { log(o, 'end', { error: last(e.message) }); throw e; }
