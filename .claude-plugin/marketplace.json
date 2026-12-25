@@ -151,7 +151,7 @@
       "source": "./plugins/aem/edge-delivery-services-personalization",
       "category": "aem",
       "description": "Section-based personalization for AEM Edge Delivery Services (DA) pages: rules, a decision API, an A/B split or Adobe Target pick the EDS fragment a section shows, with the authored content as default; client runtime plus an optional Cloudflare edge worker; detects what a source site personalizes before a migration.",
-      "version": "1.1.1"
+      "version": "1.1.2"
     },
     {
       "name": "adobe-analytics",
