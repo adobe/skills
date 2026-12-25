@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.8](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.7.7...plugin/aem-edge-delivery-services/v1.7.8) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** update dependency playwright to v1.66.1 ([#1111](https://github.com/adobe/skills/issues/1111)) ([68bf2f9](https://github.com/adobe/skills/commit/68bf2f9e6d94dd31ed50a2ee4bafe94388cc048c))
+
 ## [1.7.7](https://github.com/adobe/skills/compare/plugin/aem-edge-delivery-services/v1.7.6...plugin/aem-edge-delivery-services/v1.7.7) (2026-12-24)
 
 
