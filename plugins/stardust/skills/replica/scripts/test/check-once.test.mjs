@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, lateFiles, linkKey, liveSite, lostText, missingText, notLive, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, seedReference, stillFailing, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, lateFiles, linkKey, liveSite, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, seedReference, stillFailing, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
 let failed = 0;
@@ -94,6 +95,16 @@ check('cut-off text: how much nobody can get to, from a new finding and from a s
 check('roundsUsed: a failed check of a changed page, not an error, an unchanged page or a live site that did not answer', () => {
   const old = { pass: false, fails: 2, look: 'a' }; const bad = { pass: false, look: 'b', reasons: ['pixel 3 %'] }; const wait = 'the live page still needs its second look: check-once.mjs recheck';
   assert.equal(roundsUsed(null, bad), 1); assert.equal(roundsUsed(old, bad), 3); assert.equal(roundsUsed(old, { ...bad, look: 'a' }), 2); assert.equal(roundsUsed(old, { ...bad, error: 'not read' }), 2); assert.equal(roundsUsed(old, { ...bad, reasons: [wait] }), 2); assert.equal(roundsUsed(old, { ...bad, reasons: [wait, 'pixel 3 %'] }), 3); assert.equal(roundsUsed(old, { pass: true, reasons: [] }), 0);
+});
+check('pagesToCheck: delivered pages as before; with a build host also the pages whose document is here; never an empty answer without a reason', () => {
+  const at = (slug, more = {}) => ({ slug, url: `https://live.example/${slug}`, status: 'extracted', ...more }); const has = (u) => !/later/.test(u); const o = { only: null, edsHost: 'https://build.example', stage: 'published', state: 'state.json' };
+  const go = (opt, pages, coverage = null) => { const x = pagesToCheck({ ...o, ...opt }, { state: pages && { pages }, coverage, gateAll, has }); return { ...x, pages: x.pages.map((p) => p.slug), urls: x.pages.map((p) => p.liveUrl) }; };
+  let x = go({}, [at('a'), at('b'), at('later'), at('twin', { duplicateOf: 'a' })]); assert.deepEqual([x.pages, x.unrecorded, x.left, x.none], [['a', 'b'], ['a', 'b'], [{ slug: 'later', why: 'no document in content/ yet' }], null], 'no page marked deployed'); assert.deepEqual(x.urls, ['https://build.example/a', 'https://build.example/b']);
+  const done = { status: 'deployed', liveUrl: 'https://build.example/a' }; x = go({}, [at('a', done), at('b')]); assert.deepEqual([x.pages, x.unrecorded], [['a', 'b'], ['b']], 'one is recorded, the other is not lost');
+  x = go({}, [at('a', done), at('b', { ...done, liveUrl: 'https://build.example/b' })]); assert.deepEqual([x.pages, x.unrecorded, x.left, x.none], [['a', 'b'], [], [], null]);
+  x = go({ edsHost: null }, [at('a', done), at('b')]); assert.deepEqual([x.pages, x.unrecorded, x.none], [['a'], [], null], 'no host: as before');
+  assert.match(go({ edsHost: null }, [at('a')]).none, /none of the 1 page.*--eds-host/); assert.match(go({}, [at('later')]).none, /none of the 1 page.*content\//); assert.match(go({}, null).none, /state\.json lists no pages/); assert.match(go({ stage: 'prototype' }, [at('a')]).none, /has a prototype/);
+  x = go({ only: ['a', 'zz'] }, [at('a')]); assert.deepEqual([x.pages, x.left], [['a'], [{ slug: 'zz', why: 'is not in state.json' }]]); assert.match(go({ only: ['zz'] }, [at('a')]).none, /^zz is not in state\.json$/); assert.match(go({ only: ['a'], edsHost: null }, [at('a')]).none, /^a is not recorded as delivered/);
 });
 check('stillFailing: one more check only where every failed width draws something else and its text is right', () => {
   const rows = { 360: { look: 'a' }, 768: { look: 'b' } }; const ok = { look: 'x', overflow: 0, missing: [], content: [] };

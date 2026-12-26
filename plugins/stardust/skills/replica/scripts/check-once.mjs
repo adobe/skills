@@ -41,7 +41,7 @@ Usage: node check-once.mjs [check] [options]            (project root; through r
        node check-once.mjs freeze [--only <slug,…>] [--stage prototype]
        node check-once.mjs recheck [<slug> --width <px>]
 check: exit 0 every page passes, 2 a page is flagged, 1 error
-  --only <slug,…>        these pages (default: every delivered page)
+  --only <slug,…>        these pages (default: every delivered page and, with --eds-host, every other one whose document is in content/)
   --eds-host <host>      the preview host (https://main--<site>--<org>.aem.page): record-delivery.mjs compares the live one
   --stage prototype --proto-base <url>   the served prototypes instead of delivered pages
   --widths <px,…>        ${WIDTHS.join(',')}
@@ -571,14 +571,43 @@ async function standing(o, { due, late, front, load }) {
   console.log(`${reads.size} of ${due.length} page × width draw exactly what passed, though code, content or host changed: their pictures stand`);
   return reads;
 }
+/**
+ * The pages a check takes. The named ones; else every delivered one and, where the build host is given, every other page of the
+ * list whose document is in content/ (a run that has not recorded its delivery yet would check nothing). `has(url)` = is its
+ * document here. → { pages, unrecorded: [slug], left: [{ slug, why }], none: why nothing is left to check, or null }. Pure.
+ */
+export function pagesToCheck(o, { state, coverage, gateAll, has, protoExists = () => false }) {
+  const pick = (only) => gateAll.selectPages({ state, coverage: o.stage === 'prototype' ? null : coverage, stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only, protoExists });
+  const first = pick(o.only); const taken = new Set(first.pages.map((p) => p.slug)); const left = [...first.skipped]; const pages = [...first.pages]; let unrecorded = [];
+  const rows = [...((state || {}).pages || []), ...((Array.isArray(coverage) ? coverage : (coverage || {}).pages) || [])].filter((p) => p && p.slug && !p.duplicateOf);
+  const known = [...new Set(rows.map((p) => p.slug))];
+  if (o.only) left.push(...gateAll.unselected(o.only, first.pages, first.skipped).map((slug) => ({ slug, why: known.includes(slug) ? (o.stage === 'prototype' ? 'has no prototype' : 'is not recorded as delivered, and no --eds-host says where it is') : `is not in ${o.state}` })));
+  else if (o.stage !== 'prototype' && o.edsHost) {
+    const rest = known.filter((slug) => !taken.has(slug) && !left.some((x) => x.slug === slug)); const more = rest.length ? pick(rest).pages.filter((p) => !taken.has(p.slug)) : [];
+    const here = more.filter((p) => has(p.liveUrl)); pages.push(...here); unrecorded = here.map((p) => p.slug);
+    const urls = new Set(((state || {}).pages || []).filter((p) => p && p.url).map((p) => p.slug));
+    left.push(...rest.filter((slug) => !unrecorded.includes(slug)).map((slug) => ({ slug, why: urls.has(slug) ? 'no document in content/ yet' : `no url in ${o.state}` })));
+  }
+  let none = null;
+  if (!pages.length) none = !known.length ? `${o.state} lists no pages: write it first ({ "pages": [{ "slug", "url" }] })`
+    : o.only ? left.map((x) => `${x.slug} ${x.why}`).join('; ')
+      : o.stage === 'prototype' ? `none of the ${known.length} page(s) has a prototype (stardust/prototypes/<slug>-proposed.html)`
+        : o.edsHost ? `none of the ${known.length} page(s) of ${o.state} has its document in content/ yet` : `none of the ${known.length} page(s) of ${o.state} is recorded as delivered: say where they are with --eds-host <preview host>`;
+  return { pages, unrecorded, left, none };
+}
+const some = (l) => `${l.slice(0, 8).join(', ')}${l.length > 8 ? ` and ${l.length - 8} more` : ''}`;
 /** When each step of a command ended, for whoever asks later where the time went: check/log.jsonl. */
 function log(o, step, more = {}) { try { mkdirSync(outDir(o), { recursive: true }); appendFileSync(join(outDir(o), 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, cmd: o.cmd, step, ...more })}\n`); } catch { /* the check goes on */ } }
+const pagesOf = (o, gateAll) => pagesToCheck(o, { state: readJson(o.state), coverage: readJson(o.coverage), gateAll, has: (url) => existsSync(docFile(url)), protoExists: existsSync });
 async function check(o) {
   const fitted = o.stage === 'prototype' ? [] : fittedFiles();
   if (fitted.length) throw new Error(`style rules for one checked width: visitors have every width. Remove them, then check again (is the live page itself different there? list it for the owner):\n  ${fitted.join('\n  ')}`);
   const out = outDir(o); mkdirSync(join(out, 'pages'), { recursive: true });
-  const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href); const { selectPages } = gateAll;
-  const chosen = new Map(selectPages({ state: readJson(o.state), coverage: o.stage === 'prototype' ? null : readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.map((p) => [p.slug, p]));
+  const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
+  const sel = pagesOf(o, gateAll); if (sel.none) throw new Error(`nothing to check: ${sel.none}`);
+  if (sel.unrecorded.length) console.log(`${sel.unrecorded.length} of ${sel.pages.length} page(s) are not recorded as delivered and are checked too, their documents are here: ${some(sel.unrecorded)}`);
+  if (sel.left.length) console.log(`not checked: ${[...new Set(sel.left.map((x) => x.why))].map((why) => `${some(sel.left.filter((x) => x.why === why).map((x) => x.slug))} (${why})`).join('; ')}`);
+  const chosen = new Map(sel.pages.map((p) => [p.slug, p]));
   const buildOf = (p) => (o.edsHost ? p.liveUrl.replace(/^https?:\/\/[^/]+/, /^https?:/.test(o.edsHost) ? o.edsHost.replace(/\/$/, '') : `https://${o.edsHost.replace(/\/$/, '')}`) : p.liveUrl);
   // a page that failed too often waits, so that the others go on; `--again` gives it one last round
   const aside = []; for (const slug of chosen.keys()) {
@@ -895,9 +924,9 @@ async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.help) { console.log(HELP); return 0; }
   if (o.hint) { // run-bg:deadline-hint
-    const { selectPages } = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
+    const gateAll = await import(pathToFileURL(join(HERE, 'gate-all.mjs')).href);
     const state = readJson(o.state); if (!state) return 1;
-    const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length : selectPages({ state, coverage: readJson(o.coverage), stage: o.stage, protoBase: o.protoBase, edsHost: o.edsHost, only: o.only, protoExists: existsSync }).pages.length;
+    const n = o.cmd === 'freeze' ? (state.pages || []).filter((p) => p.url && (!o.only || o.only.includes(p.slug))).length : pagesOf(o, gateAll).pages.length;
     console.log(String((o.cmd !== 'check' ? freezeHintSeconds : hintSeconds)(n, o.widths.length, o.browsers))); return 0;
   }
   const stop = (signal) => { for (const c of children) c.kill(signal); if (stopped) stopped(); log(o, 'end', { stopped: signal }); process.exit(signal === 'SIGINT' ? 130 : 143); };

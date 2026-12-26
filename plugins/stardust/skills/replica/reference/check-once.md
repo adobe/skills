@@ -10,7 +10,7 @@ C=stardust/scripts/replica/check-once.mjs; BG=stardust/scripts/replica/run-bg.mj
 node $BG start --name freeze -- node $C freeze
 # a prototype
 node $BG start --name <slug>-proto -- node $C --stage prototype --proto-base "$PROTO_BASE" --only <slug>
-# delivered pages, after their code is pushed and their documents are previewed
+# delivered pages, after their code is pushed and their documents are previewed (without --only: every page with a document in content/)
 node $BG start --name <unit> -- node $C --only <slug,…> --eds-host https://<branch>--<repo>--<org>.aem.page
 node $BG wait
 ```
