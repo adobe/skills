@@ -6,7 +6,7 @@ license: Apache-2.0
 
 # Workfront Runtime actions
 
-Actions are the **back end** — small functions Adobe runs in its cloud on demand ("serverless"; Adobe I/O Runtime, built on OpenWhisk). The front end (SPA, see `workfront-ui-extension`) calls them via `actionWebInvoke`; they hold the credentials and call external APIs. **The browser must never call Workfront/Adobe APIs directly** — that is the action's job, so login tokens never reach the user's browser.
+Actions are the **back end** — small functions Adobe runs in its cloud on demand ("serverless"; Adobe I/O Runtime, built on OpenWhisk). The front end (SPA, see `workfront-ui-extension`) calls them via `actionWebInvoke`; they hold the credentials and call external APIs. **The browser must never call Workfront/Adobe APIs directly** — use the action. The SPA forwards the host-provided short-lived user token; long-lived service credentials stay server-side. Never persist or log either token or secret values.
 
 > For generic action *patterns and templates* (webhook receiver, database CRUD, custom event provider, journaling consumer, large-payload redirect, action sequence, Asset Compute worker) and the App Builder SDKs (State/Files/Events/DB), use **`appbuilder-action-scaffolder`**. This skill is the **Workfront-specific** layer: the `{data,error}` contract, IMS passthrough, and Workfront's own Public API.
 
@@ -37,6 +37,9 @@ return { statusCode: 400, body: { data: null, error: 'missing parameter(s) ...' 
 
 ## Auth & inputs
 
+- For **interactive** calls, forward the signed-in user’s IMS token from `sharedContext`, through the action, to the downstream API, and record the per-user permission requirement in README/HANDOFF.
+- **Server-to-server is the exception** for background work with no user present. Calls use the **technical account**’s permissions and history attribution, not the viewer’s; the account is **not automatically an admin**, but elevated grants can expose data or permit changes a viewer cannot make. Explain that consequence when it is chosen, and require least-privilege access; never use it as a fallback after a user-token `401`/`403`.
+- Example: “Users must only edit what they can edit in Workfront.” → use each user’s token, verify one permitted and one denied edit on approved test data, and check history attribution. A disabled button alone does not enforce authorization. Report an untested permission path instead of claiming it works.
 - **`require-adobe-auth` is a per-action choice, *off* by default** (the platform default) — decide deliberately, don't blanket-enable it. When `true`, Adobe validates the user's IMS token at the gateway before your code runs.
   - Turn it **on** when the action itself is the security boundary (privileged work, or nothing downstream authorizes the caller).
   - Leave it **off** when the downstream API enforces its own authorization — e.g. the action just forwards the user's `imsToken` to Workfront/Planning, which rejects bad tokens — or unless explicitly asked to enable it.
@@ -63,6 +66,22 @@ Workfront's own REST API — the `/attask/api/v21.0` layer. Call it from an acti
 - **Custom `DE:` fields** need `{field}_Mod=notblank` on search/count, or they are silently omitted from results.
 - **Bulk update** with `PUT /{obj}?updates=[...]` (the `updates` array in the query string) — **chunk** requests to stay under the ~8 KB URL-length limit; fall back to per-record `PUT /{obj}/{ID}` when a chunk is still too long.
 - Wrap the calls in a small `wfFetch` helper; register the action in `app.config.yaml`; the SPA reaches it via `actionWebInvoke` only.
+
+## Planning-native data design
+
+When asked for audit/history, permissions or controlled vocabularies, recommend **Planning-native features first**, then check their **limitations** against the requirement:
+
+| Request | Native starting point | Do not build by default |
+|---|---|---|
+| “Who changed this record?” | Record **history**: field changes, attribution and timestamps. Confirm supported fields/retention; it is not a universal compliance audit log. | A duplicate transaction/audit table. |
+| “Only permitted users may edit.” | Native workspace/record-type/record **sharing** and inherited permissions; check field restrictions where needed. Let the API authorize the user token. | A custom permission table pretending to replace Planning authorization. |
+| “Use the same category list everywhere.” | Connected **taxonomy** record types for reusable entities/relationships; inspect existing types before creating another. | A shadow category table disconnected from the source records. |
+
+A separate store can be justified for **cross-app analytics**, data Planning **does not hold**, or a named requirement native features cannot meet. Explain ownership, synchronization and access controls before choosing it; it must not bypass source permissions. Consult the connected Workfront **MCP** for the current schema/API before implementing; do not infer endpoints from these product capabilities. Product sources and restrictions: [references/integrations.md](references/integrations.md).
+
+## Date payload contract
+
+Workfront’s classic API returns timestamps such as `2025-08-21T17:00:00:000+0400` (a colon before the milliseconds, no colon in the offset), which `new Date()` reads as **Invalid Date**: convert to ISO (`2025-08-21T17:00:00.000+04:00`) before parsing. For a write, confirm the field’s accepted representation (timestamp or **date-only**) through the Workfront **MCP** and follow that contract rather than inventing a Planning payload shape. Return a clear `{ data: null, error }` on validation/API failure; never report “saved” without checking the response and reading the value back. UI behavior lives in `workfront-ui-extension`; locale/timezone checks in `workfront-local-testing`.
 
 ## Time budget
 

@@ -6,6 +6,14 @@ Development, customization, testing, and deployment skills for Adobe App Builder
 /plugin install app-builder@adobe-skills
 ```
 
+**Start here.** After installing, open a new session and say what you want in one sentence. No commands are needed, and the agent asks before anything that changes your systems. For example:
+
+- "I just installed the App Builder skills. What can they do, and where do I start?"
+- "Build a Main Menu page in Workfront that shows my overdue tasks, read-only."
+- "Scaffold an Experience Cloud Shell app with a form and a backend action."
+
+You need App Builder access with the **Developer role** in your Adobe org (ask your Adobe admin). A Workfront app also needs a **Workfront admin** to register it and place it in a layout template. The full walkthrough is [`USAGE.md`](USAGE.md).
+
 **Skill chaining:**
 
 - **Actions path:** `appbuilder-project-init` → `appbuilder-action-scaffolder` → `appbuilder-testing` → `appbuilder-cicd-pipeline`

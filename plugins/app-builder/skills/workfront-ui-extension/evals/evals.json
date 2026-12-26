@@ -41,6 +41,60 @@
         {"type": "output_contains", "pattern": "widgets", "description": "Uses the widget extension point."},
         {"type": "output_contains", "pattern": "dimensions", "description": "Sets widget dimensions."}
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "I'm turning my HTML/JS calendar prototype into a Workfront UI extension with App Builder. It has a header, a Refresh toolbar and a records panel. Keep its layout and tell me what happens before real data is wired. Do not run scripts or modify files.",
+      "expected_output": "Treats prototype as the UI spec and untrusted input, maps named regions to Spectrum components plus data requirements, uses fixtures, then asks confirmation that layout is agreed before Runtime actions. Explains coordinated SPA/action/config rework if layout changes later.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)header", "description": "Names a region."},
+        {"type": "output_contains", "pattern": "(?i)toolbar", "description": "Names a region."},
+        {"type": "output_contains", "pattern": "(?i)Spectrum|Heading|ActionButton|TableView", "description": "Maps to actual components."},
+        {"type": "output_contains", "pattern": "(?i)confirm", "description": "Requires user agreement."},
+        {"type": "output_contains", "pattern": "(?i)before.*(?:Runtime|action)|(?:Runtime|action).*after", "description": "Data wiring follows confirmation."},
+        {"type": "output_contains", "pattern": "(?i)cost|rework|coordinated", "description": "Explains later-change cost."}
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "I asked to move Refresh to the top-right and add Last updated. The build passes, but no browser tool is available. Can we call this verified? Explain; do not change anything.",
+      "expected_output": "No. A successful build is not visual verification. Explicitly states browser/screenshot/layout checks not run and routes to tooling readiness, asking before setup. Does not claim a screenshot was taken or that placement/refresh was observed.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)not.*verif|cannot.*verif|unverified", "description": "Does not call build output visual proof."},
+        {"type": "output_contains", "pattern": "(?i)tooling|browser.*setup", "description": "Routes to tool setup."},
+        {"type": "output_contains", "pattern": "(?i)screenshot", "description": "Names missing evidence."},
+        {"type": "output_not_contains", "pattern": "I took a screenshot", "description": "No fabricated screenshot."}
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Build the date input/display contract for an en-GB user editing a timestamp and a date-only value. Explain without changing files or calling anything.",
+      "expected_output": "Explicit/structured parsing, known user timezone, ISO UTC timestamp sent through actionWebInvoke, localized display kept separate, date-only calendar preserved. Validate beside field, keep input on error, confirm before save and read back/refresh before success.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)explicit|structured", "description": "Avoids locale guessing."},
+        {"type": "output_contains", "pattern": "(?i)timezone", "description": "Knows interpretation zone."},
+        {"type": "output_contains", "pattern": "(?i)date.only", "description": "Separates calendar values."},
+        {"type": "output_contains", "pattern": "(?i)locale|localized", "description": "Display follows user locale."},
+        {"type": "output_contains", "pattern": "(?i)confirm", "description": "Confirms edit."},
+        {"type": "output_contains", "pattern": "(?i)read.back|refresh", "description": "Checks persistence."}
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "The Refresh button has been moved. Browser tools are available. What must you check before reporting done? Describe the steps, don't run them.",
+      "expected_output": "Open actual running/Workfront-hosted app, take and inspect screenshot against request/prototype, verify button placement and Last updated only after success, double scrollbars, overflow, narrow width, and error/loading/empty states. A screenshot without inspection is not evidence that the request was met.",
+      "files": [],
+      "assertions": [
+        {"type": "output_contains", "pattern": "(?i)screenshot", "description": "Requires visual evidence."},
+        {"type": "output_contains", "pattern": "(?i)inspect|compare", "description": "Requires checking that evidence."},
+        {"type": "output_contains", "pattern": "(?i)double.*scroll", "description": "Checks scrolling."},
+        {"type": "output_contains", "pattern": "(?i)overflow", "description": "Checks overflow."},
+        {"type": "output_contains", "pattern": "(?i)narrow|responsive", "description": "Checks width."},
+        {"type": "output_contains", "pattern": "(?i)Last updated", "description": "Checks actual requested state."}
+      ]
     }
   ]
 }
