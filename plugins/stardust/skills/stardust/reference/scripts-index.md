@@ -5,24 +5,24 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `deploy/ai-readability.mjs` — AI-readability: `--origin <o> [--paths <f> --min 98]`
 - `deploy/block-roundtrip.mjs` — round-trip + editability: `<protoURL> content/<p>.html [--blocks a,b] --ew`
 - `deploy/build-harness.mjs` — structural harness: `content/<p>.html <out.html> [--root <dir>]`
-- `deploy/da-media-upload.mjs` — rehost images/mp4: `--org --repo --scope <under media/> --dir|--manifest [--dry-run]`; exit 3 = token halt
+- `deploy/da-media-upload.mjs` — rehost images/mp4: `--org --repo --scope <under media/> --dir|--manifest`; exit 3 = token halt
 - `deploy/davids-model-lint.mjs` — content-model lint: `content/ | <page>.html [--json]`
-- `deploy/deploy-batch.mjs` — resumable PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-env|--token-file]`; 3 = token, 4 = 429
+- `deploy/deploy-batch.mjs` — resumable PUT→preview→live: `--org --repo --branch --content <d> [--no-publish --token-file <f>]`; 3 = token, 4 = 429
 - `deploy/ew-editability-probe.mjs` — editability gate: `--content <p>.html | <url…> [--simulate-editor]`
 - `deploy/localize-links.mjs` — source hrefs → root-relative: `--source-host <h> [--content <d> --check]`
-- `deploy/martech-scaffold.mjs` — contract → martech.js + hooks: `[--contract <json> --dry-run --force]`; exit 1 = invalid/conflict/no hook
+- `deploy/martech-scaffold.mjs` — contract → martech.js + hooks: `[--contract <json> --dry-run]`; exit 1 = invalid
 - `deploy/qa-gate.mjs` — decoration asserts + width cap: `<harnessURL> --schema eds-schema/<p>.json [--sizing <f>|--no-cap]`
 - `deploy/render-harness.mjs` — screenshot decoration: `content/<p>.html <out.png> [<block>… --ew]`
 - `deploy/sanitise.js` — non-ASCII → entities, in place: `content/<p>.html`
 - `deploy/section-schema.mjs` — section role inventory: `<protoURL> [--out <f> --profile eds|generic]`
 - `deploy/style-fingerprint.mjs` — variation groups: `file:///abs/<proto>.html`
-- `diff/chrome-compare.mjs` — header parity vs contract: `<contract> <build> [--profile replica|functional --json f]`; exit 2 errors, 6 capped
+- `diff/chrome-compare.mjs` — header parity vs contract: `<contract> <build> [--profile replica|functional]`; exit 2 errors, 6 capped
 - `diff/chrome-explore.mjs` — header states, motion, scroll: `<url> <out.json> [--width 1440,390 --max-requests 600]`
 - `diff/clip-probe.mjs` — clipped text/controls: `<url> [--width 1440 --json [f] --advisory]`; exit 2 = clipped > 0
 - `diff/content-diff.mjs` — structure + attribute/icon diff: `<protoURL> <edsURL> [--main <sel> --profile generic --json]`
-- `diff/content-presence.mjs` — content per band + controls: `<originURL> <servedURL> [--variable <selO=selE,…>]`; exit 2 = MISSING/HIDDEN
+- `diff/content-presence.mjs` — content per band + controls: `<originURL> <servedURL>`; exit 2 = MISSING/HIDDEN
 - `diff/live-snapshot.mjs` — the probes' frozen live side: `check|info|html|drift <f>`
-- `diff/unit-geometry.mjs` — repeated-unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`; exit 2 = unit off
+- `diff/unit-geometry.mjs` — repeated-unit Δ: `<origin> <served> (--unit-pair <selO> <selE> | --families <units.json> --slug <s>)`
 - `diff/visual-diff.mjs` — screenshot diff + flags: `<protoURL> <edsURL> [--out <dir> --main <sel>]`
 - `dynamics/dynamics-check.mjs` — replay parity (results, new entries): `--origin <h> [--require-operated --parity <json>]`
 - `dynamics/dynamics-detect.mjs` — detect dynamic features: `--urls a,b [--from-state stardust/state.json]`
@@ -30,18 +30,19 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `dynamics/snapshot-api.mjs` — record same-origin API calls: `--origin <h> --calls calls.json [--out <dir>]`
 - `dynamics/snapshot-forms.mjs` — record live forms: `--urls a,b [--out data/forms]`
 - `dynamics/sync-sheets.mjs` — sheet JSON → DA + preview: `--source <o> --org --repo --paths a.json,b.json`
-- `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics --knowledge <dir>]`; 3 = no live page
+- `extract/crawl.mjs` — pages, shots, gaps: `--url <u> [--pages a,b --max 25 --link-first --out <dir> --dynamics]`; 3 = no live page
 - `extract/style-census.mjs` — computed-style census (one live pass): `[--pages <dir>|--urls a,b --width <px> --headed]`
 - `extract/thumb.mjs` — thumbnails: `<png|dir…> [--width 480 --max-height <px> --max-bytes 150000 --min-share 60 --offset <px>]`
 - `migrate/migrate.mjs` — per-page render driver + sidecar: `render <slug…|--all>`; `gate|deviation|variant|modules <slug>`
 - `qa/from-knowledge.mjs` — knowledge → template map + 404 allowlist: `[--dry-run]`
 - `qa/qa.mjs` — read-only live sweep → report.json: `--base <live-url>`
 - `qa/report-html.mjs` — report.json → report.html: `[--report stardust/qa/report.json]`
+- `replica/blocks-check.mjs` — build vs `stardust/blocks.md` — `[<project>] [--draft|--json]`
 - `replica/breakpoint-lint.mjs` — mobile-first `@media` — `[--target 600,900 --dirs …]` | `--inventory <path…>`
-- `replica/cap-probe.mjs` — content caps — `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; `[--sizing <f>]`; exit 2 = FAIL
+- `replica/cap-probe.mjs` — content caps — `<url…> [--write-sizing]` | `<live> --against <build> [--slug <s>]`; exit 2 = FAIL
 - `replica/anchor.mjs` — section anchors — `<url> [--width 1440 --main <sel> --cache <json>]`
 - `replica/chrome-parity.mjs` — header/footer style parity — `<liveURL> <buildURL> [--width --live-snapshot <f>]`
-- `replica/crop-compare.mjs` — pixel diff, one band — `<a.png> <b.png> --height <px> [--y --y-b --threshold 2 --strip <out.png> [--c <c.png>]]`
+- `replica/crop-compare.mjs` — pixel diff, one band — `<a.png> <b.png> --height <px> [--y --y-b --strip <out.png>]`
 - `replica/css-rules.mjs` — rule blocks by selector regex — `<f.css> "<re>" [--media <re>|--no-media --decl <re>]`
 - `replica/diff-report.mjs` — diff % per block, HTML — `<gateDir> <buildURL> [--blocks <css> --top 4]`
 - `replica/extend-pass.mjs` — extend pass, opening + end: `open|close`
@@ -56,8 +57,9 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/measure.mjs` — rects, computed values + renditions — `<url> --selectors "a,b" [--against <url> --width 1440,360]`
 - `replica/motion-compare.mjs` — live vs build motion, advisory — `<live.json> <build.json> [--tolerance-ms]`
 - `replica/motion-observe.mjs` — observe motion — `<url> <out.json> [--click <sel>]… [--hover <sel>]…`
-- `replica/pixel-compare.mjs` — pixel diff + bands — `<a.png> <b.png> [--out diff.png --threshold 10 --mask yA:h --text-boxes <json>]`
-- `replica/reference.mjs` — frozen origin, noise, live snapshot — `freeze <url> <dir> --width <px>`; `status|mask <dir>`; exit 2 = unstable
+- `replica/page-groups.mjs` — pages built alike, which to build first — `[<html dir>] [--out <f.md>]`
+- `replica/pixel-compare.mjs` — pixel diff + bands — `<a.png> <b.png> [--out diff.png --mask yA:h]`
+- `replica/reference.mjs` — frozen origin, noise, live snapshot — `freeze <url> <dir> --width <px>`; `status|mask <dir>`
 - `replica/reference-url.mjs` — live URL is the inventory page? (gate.sh) — `<slug> <live-url>`; exit 7 = another rendering
 - `replica/rounds.mjs` — round cap ledger, exit 6 — `check|record|decide|status <dir> --stage <s>`; `count <root>`
 - `replica/row-profile.mjs` — row luminance profile — `<a.png> [<b.png> --color #rrggbb]`
@@ -65,7 +67,7 @@ Run the copies under `stardust/scripts/<skill>/`. Read this before `--help`. Ful
 - `replica/run-capped.mjs` — deadline wrapper, exit 124 — `--timeout <s> -- <cmd>`
 - `replica/section.mjs` — one Markdown section / outline — `<doc.md> --list | "<heading re>" [--all --max-lines]`
 - `replica/sibling-variance.mjs` — template deltas across siblings — `<archetypeURL> <siblingURL>… --probe name=<sel>`
-- `replica/source-spec.mjs` — box/font spec — `capture <live> --slug <s> [--widths 1440,360]`; `compare <spec> <build> [--tol 2]`; `view <spec>`; exit 2 = off
+- `replica/source-spec.mjs` — box/font spec — `capture <live> --slug <s> [--widths 1440,360]`; `compare <spec> <build>`; `view <spec>`
 - `replica/stitch-shot.mjs` — stitched shot — `<url> <out.png> [--width --vh --settle --consent --[no-]dismiss --hide]`
 - `reskin/canon-from-reskin.mjs` — migrate bridge — `<s> [--force]`
 - `reskin/capture-content.mjs` — content model — `--url <u> --out <d>`
