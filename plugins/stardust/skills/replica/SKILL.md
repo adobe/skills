@@ -24,10 +24,22 @@ You do not need any other stardust document, except the two named below.
    block. `davids-model-lint.mjs` exits 0. The words, links, images and alt texts are the source's, copied by script
    and never retyped.
 3. **Works the same.** Every menu, carousel, filter, search, form, video and load-more of the source works.
-   `check-once.mjs` uses all it can press; swipes, hover effects and what starts by itself you compare yourself. A list that updates itself on the source updates itself here: typed copies are not done. What cannot be
-   rebuilt (a private backend) is listed with the reason.
+   `check-once.mjs` uses all it can press; swipes, hover effects and what starts by itself you compare yourself. A list
+   that updates itself on the source updates itself here: typed copies are not done. What cannot be rebuilt (a private
+   backend) is listed with the reason.
 
 In that order; then the time taken, then the tokens. No redesign and no improvement: a difference you like is a defect.
+
+## Before you build
+
+- **Which pages are alike.** After the capture, `page-groups.mjs` names the pages built alike, how they differ and which
+  few show every difference. It is a proposal: split or join. Use it for each page's `type` in `state.json`, put the
+  pages to build first at the top there (the live captures follow that order), and build a type against all of its pages
+  on that list, not against one example.
+- **Which blocks.** Before the first block, write `stardust/blocks.md`: a table with one row per pattern (Pattern; Kind:
+  plain, existing, variant or new; Block and Variants, `-` for none; Reason) and, below it, one row per dynamic feature:
+  what updates it on the source, and what does here. Look in this order: plain content, a block of this project, the
+  Block Collection, a new block. A new variant needs its reason. When the plan changes, change the file.
 
 ## Platform facts
 
@@ -59,16 +71,18 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 
 ## Tools
 
-Copy the `scripts/` folders of `replica`, `stardust`, `diff`, `deploy`, `rollout`, `dynamics` and `extract` (next to
-this skill) to `stardust/scripts/<skill>/` and run them from the project root. Each answers `--help`.
+Copy the `scripts/` folders of `replica`, `stardust`, `diff`, `deploy`, `rollout`, `dynamics`, `extract` and `spec` (next
+to this skill) to `stardust/scripts/<skill>/` and run them from the project root. Each answers `--help`.
 
 | For | Script |
 |---|---|
 | Capture pages: text, HTML, screenshots, and the URLs of images and fonts (you download those files) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
+| Group the pages, choose the ones to build first | `replica/page-groups.mjs --out stardust/page-groups.md` |
 | Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build. Takes minutes: use `run-bg.mjs` |
 | The source's CSS rules; boxes of two pages side by side | `replica/css-rules.mjs`; `replica/measure.mjs --against` |
 | What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360 |
 | Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs --file content/<path>.html --path /<path>` (`/nav` and `/footer` too); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
+| Compare the blocks with the plan | `replica/blocks-check.mjs` |
 | **Judge pages** | `replica/check-once.mjs` (`reference/check-once.md`, read it once) |
 | **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <preview host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "checks": [...] }] }`) |
 | Block library for authors | `rollout/da-library.mjs` |
@@ -93,9 +107,9 @@ soon as the page list exists; write one importer per page type and run it over a
   then what was delivered, the check's table, what `recheck` masked or replaced, every feature not rebuilt with its
   reason, and what the owner has to do.
 
-**Done** means `record-delivery.mjs` and `dynamics-check.mjs` both exit 0. Only then write `rollout I-dashboard end` and
-`replica handoff end`. If a page still fails after `check-once.md`'s steps, finish everything else, write the report and
-stop without those two lines: say that the site is not ready, and why.
+**Done** means `record-delivery.mjs`, `dynamics-check.mjs` and `blocks-check.mjs` all exit 0. Only then write `rollout
+I-dashboard end` and `replica handoff end`. If a page still fails after `check-once.md`'s steps, finish everything else,
+write the report and stop without those two lines: say that the site is not ready, and why.
 
 ## Limits
 
