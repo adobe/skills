@@ -244,7 +244,7 @@ export const chromium = { launch: async (o) => {
   `], { cwd: project, encoding: 'utf8', env: { ...process.env, STARDUST_STEALTH: '', STARDUST_HEADED_WINDOW: '' } });
   assert.equal(r.status, 0, r.stderr);
   const [chrome, headed, plainChrome, plain] = r.stdout.trim().split('\n').map((l) => JSON.parse(l));
-  const MERGED = '--disable-features=Foo,Bar,MacAppCodeSignClone'; const PW = '--disable-features=Foo,Bar';
+  const MERGED = '--disable-features=Foo,Bar,MacAppCodeSignClone,UnexportableKeyDeletion'; const PW = '--disable-features=Foo,Bar';
   assert.deepEqual(chrome, { headless: true, channel: 'chrome', args: [MERGED], ignoreDefaultArgs: [PW] });
   assert.deepEqual(headed, { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', MERGED], ignoreDefaultArgs: ['--enable-automation', PW] });
   assert.deepEqual(plainChrome, { headless: true, channel: 'chrome', args: ['--disable-blink-features=AutomationControlled', MERGED], ignoreDefaultArgs: [PW] });

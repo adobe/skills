@@ -1485,7 +1485,11 @@ const STEALTH_LAUNCH = Object.freeze({ args: Object.freeze(['--disable-blink-fea
 // its install and copies nothing; the identity a site sees (user agent, navigator.webdriver) does not change. Chrome
 // keeps only the LAST --disable-features switch, so the feature is merged into one switch with Playwright's own list
 // (which a second switch would cancel) and the caller's; Playwright's switch is dropped through ignoreDefaultArgs.
-export const CHROME_DISABLED_FEATURES = Object.freeze(['MacAppCodeSignClone']);
+// UnexportableKeyDeletion: each time a context closes, or the browser does, Chrome goes through all of its device-bound keys
+// in the Mac's keychain to delete that context's. Where automated Chromes have left thousands of them this takes the
+// keychain service seconds each time (31,808 keys: 4.8 s); a check closes contexts faster than that, and once the service
+// is behind, no Chrome or Chromium on the Mac loads an https page. With the feature off: 0 s.
+export const CHROME_DISABLED_FEATURES = Object.freeze(['MacAppCodeSignClone', 'UnexportableKeyDeletion']);
 const DISABLE_FEATURES = '--disable-features=';
 
 /**
