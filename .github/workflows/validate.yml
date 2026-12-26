@@ -283,6 +283,31 @@ jobs:
       - name: Plugin JavaScript tests pass
         run: node scripts/plugin-tests.mjs
 
+  stardust-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Install pinned Playwright and image comparison packages
+        working-directory: scripts/stardust-browser
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Chromium headless shell and system dependencies
+        working-directory: scripts/stardust-browser
+        run: ./node_modules/.bin/playwright install chromium --only-shell --with-deps
+
+      - name: Stardust browser tests pass
+        run: node scripts/stardust-browser-tests.mjs
+
   codeowners-coverage:
     runs-on: ubuntu-latest
     steps:
