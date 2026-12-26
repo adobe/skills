@@ -44,7 +44,7 @@ import {
   LayoutOverflowError, checkPageSize, baselineExists, baselineProvenance, baselineStatus, baselineTargets, chunkTarget, compareBaseline, deadFaceKeys, deadFontFaces, exitCodeFor, expectUrlFor, faceKey,
   fontCheckLines, fontCheckOutcome, fontFamilies, isBackdrop, layerAction, layerPassScript, liveRecord, overlayExtras, overlaySuspects,
   parseArgs, readBaselineProvenance, recheckDenial, recordCommand, scrollStalled, sidecarOf, stitchRows, writeJsonAtomic,
-  HOLD_MIN_DEFAULT, installTimerHold, timerHoldScript, timersLine, timersOutcome,
+  HOLD_MIN_DEFAULT, installTimerHold, timerHoldScript, timersLine, timersOutcome, loadedStep,
 } from '../stitch-shot.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -1038,6 +1038,12 @@ await check('checkPageSize (#602): a page at Chrome\'s layout maximum is refused
     && /inconsistency-register\.md/.test(e.message));
   assert.throws(() => checkPageSize({ w: 1440, h: 33554432 }), LayoutOverflowError);
   assert.equal(exitCodeFor(new LayoutOverflowError('x')), 1);
+});
+
+await check('loadedStep: the shortest step when nothing loads, longer while a request is open, never past the old pause', async () => {
+  const step = async (openUntil) => { let t = 0; const from = Date.now(); const now = Date.now; Date.now = () => from + t; try {
+    const requests = { open: () => (t < openUntil ? 1 : 0), since: () => t - openUntil }; await loadedStep({ waitForTimeout: async (ms) => { t += ms; } }, requests, { min: 80, max: 220 }); return t; } finally { Date.now = now; } };
+  assert.equal(await step(-1000), 80); assert.equal(await step(60), 140); assert.ok(await step(5000) >= 220 && await step(5000) <= 240);
 });
 
 console.log(failed ? `\n${failed} of ${checks} checks failing` : `\nstitch-shot: all ${checks} checks passed`);

@@ -391,6 +391,11 @@ export function watchRequests(page) {
   for (const e of ['requestfinished', 'requestfailed']) page.on(e, (q) => { if (open.delete(q)) last = Date.now(); });
   return { open: () => open.size, since: () => Date.now() - last };
 }
+/** One step of a scroll through a live page: at least `min` ms, and up to `max` while a request is open or just ended. */
+export async function loadedStep(page, requests, { min, max, quiet = 80 }) {
+  const end = Date.now() + max; await page.waitForTimeout(min);
+  while ((requests.open() || requests.since() < quiet) && Date.now() < end) await page.waitForTimeout(20);
+}
 /** Wait until the page is still, at most `max` ms (today's pause). → null, or what it was still doing then. */
 export async function untilStill(page, net, { max, quiet = 250, timers = false, everyMs = 40 }) {
   const end = Date.now() + max;
@@ -963,7 +968,7 @@ async function main() {
     // --hold-timers: on the context, so every document of every page gets it before its own scripts (a reload too).
     // One script: the order of several is not defined, and the hold has to wrap what --still installs.
     if (opts.holdTimers || opts.still) await ctx.addInitScript({ content: `${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers) : ''}` });
-    const page = await ctx.newPage(); const bytes = filmBytes(page); const net = opts.still ? watchRequests(page) : null; const restless = [];
+    const page = await ctx.newPage(); const bytes = filmBytes(page); const requests = watchRequests(page); const net = opts.still ? requests : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
     const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers) restless.push(why); };
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
@@ -996,12 +1001,8 @@ async function main() {
       // forced rendition requests 403 and produce broken-image icons — worse
       // than the site's own designed placeholders. Ground truth is the page as
       // observable by this instrument (capture-state policy).
-      await page.evaluate(async (stepMs) => {
-        for (let y = 0; y <= document.body.scrollHeight; y += 300) {
-          window.scrollTo(0, y);
-          await new Promise((r) => { setTimeout(r, stepMs); });
-        }
-      }, opts.still ? 60 : 220);
+      const scrollTo = (to) => page.evaluate((y) => { window.scrollTo(0, y); return document.body.scrollHeight; }, to);
+      for (let y = 0; y <= await scrollTo(y); y += 300) await loadedStep(page, requests, opts.still ? { min: 60, max: 60 } : { min: 80, max: 220 });
       // --still: at most until the moment the fixed pauses would have ended: load wait, sweep window (not on a local address), scroll and 3 s
       const height = opts.still ? await page.evaluate(() => document.body.scrollHeight) : 0;
       await pause(opts.still ? Math.max(3000, loaded + opts.wait + (isLiveHttpUrl(url) && !opts.noDismiss ? SWEEP_MS : 0) + Math.ceil(height / 300) * 220 + 3000 - Date.now()) : 3000, { timers: true });
@@ -1126,7 +1127,7 @@ async function main() {
     let prevActualY = null;
     while (y < totalH) {
       await page.evaluate((ty) => window.scrollTo(0, ty), chunkTarget(y, totalH, opts.vh));
-      if (net) await frames(page); await pause(450, { quiet: 80 });
+      if (net) await frames(page); if (net) await pause(450, { quiet: 80 }); else await loadedStep(page, requests, { min: 150, max: 450 });
       // wait for in-viewport images to complete (max 3s per chunk)
       await page.evaluate(async () => {
         const t0 = Date.now();
