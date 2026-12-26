@@ -56,8 +56,8 @@ freeze: capture the live side of every page of state.json at every width, one ca
   roster is known; check reuses it and only then does no page wait for the live site. exit 2 = a page not frozen
 recheck: is the difference the live page's own? Captures the live page again and compares it with the frozen reference;
   when they disagree a third capture decides. Without <slug>: every page × width that failed and has not had its second
-  look. Start it in the background as soon as a check reports failures, and fix meanwhile: a page that failed once passes
-  only after its second look, and check takes the looks that are still missing before it measures.
+  look. check does it by itself, after it has measured, where a page fails again: call it only when a difference looks like
+  the live page's own.
   Rows that differ are masked (at most ${MASK_MAX} % of the page) from then on; strings the live page no longer shows stop counting; a page
   that changed as a whole becomes the new reference (at most ${REPLACE_MAX} times). Then run check. Exit 0 the live page changed,
   2 it did not: the difference is in the build. Nothing else excuses a page: no reason, no residual, no override.
@@ -692,9 +692,9 @@ async function check(o) {
   const stands = await standing(o, { due, late, front, load }); if (due.length) log(o, 'pages that draw the same', { due: due.length, stands: stands.size });
   for (const k of stands.keys()) same.add(k);
 
-  // 3. the second looks at the live site that are still missing go beside the pages that need none
-  const needs = new Set(looksDue(o).map((d) => d.slug).filter((s) => chosen.has(s))); const seen = new Map([...needs].map((s) => { let ok; const p = new Promise((r) => { ok = r; }); return [s, { p, ok }]; }));
-  const looks = (async () => { await waitForLooks(out); await secondLooks(o, (slug) => seen.get(slug)?.ok()); })().finally(() => { for (const x of seen.values()) x.ok(); }); looks.catch(() => {});
+  // 3. a page is measured first; only where it still fails is the live page looked at again (5.). A recheck that runs beside this one
+  // may be replacing the references of the pages that failed: those wait for it
+  const held = new Set(looksDue(o).map((d) => d.slug)); const others = waitForLooks(out); const lookLane = lanes(Math.min(LIVE_LOADS, o.browsers)); const looked = [];
 
   // 4. page by page. A picture: gate-all's pixel and height criteria, one page at one width, one browser
   const lane = lanes(o.browsers); const failures = []; let reads = 0; let kept = 0;
@@ -713,8 +713,10 @@ async function check(o) {
   await Promise.all(o.widths.map((w) => { const l = [...chosen.keys()].filter((s) => same.has(`${s} ${w}`)); return l.length ? lane(() => browse(o, null, async () => { for (const [s, row] of await pictures(w, l)) rowsOf.get(s)[w] = row; })) : null; }));
   if (o.stage === 'prototype') for (const slug of chosen.keys()) for (const w of o.widths) seedReference(slug, w);
 
-  const judge = async (slug) => {
-    const p = chosen.get(slug); const build = buildOf(p); const prev = readJson(pageFile(slug)) || { widths: {} }; const rows = rowsOf.get(slug); const files = lateFor(slug);
+  // `prev` = the page's record from before this check, `got` = what was read of it, `again` = after the second looks.
+  // → the widths whose failure waits for its second look: the page is not judged then
+  const judge = async (slug, { prev, got, again = false }) => {
+    const p = chosen.get(slug); const build = buildOf(p); const rows = rowsOf.get(slug); const files = lateFor(slug);
     const allow = readJson(join(out, 'text-allow.json'), {}); // written by the second looks
     const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), ...(prev.late ? { late: true } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
     const recorded = (w) => { const rec = readJson(join(tableDir(o, w), slug, 'pixel.json')) || {}; return (rec.capturesDropped || {}).at || null; }; // set only by a recorded pass, kept while it is reused
@@ -724,14 +726,15 @@ async function check(o) {
       if (wrong) { rows[w] = { slug, error: wrong }; for (const f of ['origin.png', 'origin.json', 'origin.capture.json', 'pixel.json']) rmSync(join(td, f), { force: true }); }
     }
     // one browser reads the build page at every width that needs it: overflow and text
-    const got = {}; const toRead = o.widths.filter((w) => !reuse(w) && rows[w] && !(rows[w].error && rows[w].pct == null));
+    const toRead = o.widths.filter((w) => !got[w] && !reuse(w) && rows[w] && !(rows[w].error && rows[w].pct == null));
     for (const w of toRead) if (stands.has(`${slug} ${w}`)) got[w] = stands.get(`${slug} ${w}`); else if (!liveSide(o, slug, w)) got[w] = { error: 'no live snapshot (reference.mjs freeze)' };
     const open = toRead.filter((w) => !got[w]);
     if (open.length) await lane(() => browse(o, null, async () => { const b = await front.openBrowser({ mode: 'chrome' }); try { await pool(open, 3, async (w) => { got[w] = await load(b, build, w); }); } finally { await b.close().catch(() => {}); } }), true);
+    const wait = [];
     for (const w of o.widths) {
       const at = recorded(w); const old = prev.widths[w]; const td = join(tableDir(o, w), slug); let read; let measuredAt = at;
-      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look }; kept += 1; } else if (got[w]) {
-        read = got[w]; const live = liveSide(o, slug, w); if (live) reads += 1;
+      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look }; if (!again) kept += 1; } else if (got[w]) {
+        read = got[w]; const live = liveSide(o, slug, w); if (live && !again) reads += 1;
         const old1 = stands.has(`${slug} ${w}`) ? [] : (read.code || []).filter((f) => files.has(f));
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
           const text = textRead(live, read, allow[slug]);
@@ -739,29 +742,36 @@ async function check(o) {
         }
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;
-      const ref = referenceOf(o, slug, w); if (read && ref) read.reference = badReference(ref.base) || (old && ref.pending && lookAgain(old) ? NO_LOOK : null);
-      const now = { ...widthResult(rows[w], read), measuredAt, ...(docs.get(slug) ? { doc: docs.get(slug) } : {}) };
+      const ref = referenceOf(o, slug, w); if (read && ref) read.reference = badReference(ref.base);
+      const result = () => ({ ...widthResult(rows[w], read), measuredAt, ...(docs.get(slug) ? { doc: docs.get(slug) } : {}) }); let now = result();
+      if (ref && ref.pending && lookAgain(old) && lookAgain(now)) { // it failed before, and still does: not without a second look
+        if (!again) { wait.push(w); page.widths[w] = { ...now, look: old.look, fails: old.fails || 0 }; continue; }
+        if (read && !read.reference) { read.reference = NO_LOOK; now = result(); }
+      }
       // a round is a failed check of a page that was changed since the last one
       const fails = roundsUsed(old, now);
       page.widths[w] = fails ? { ...now, fails } : now;
     }
-    page.at = new Date().toISOString(); writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
+    page.at = new Date().toISOString(); if (wait.length) { writeJson(pageFile(slug), { ...page, pending: String(wait[0]) }); return wait; }
+    writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
     if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : `✗ ${row.reasons.join('; ').slice(0, 200)}`}`);
     if (Date.now() - written > 20000) summarize();
+    return wait;
   };
-  // unjudged pages before those that were judged longest ago, the ones that wait for the live site last
-  const when = (slug) => { const x = readJson(pageFile(slug)); return `${needs.has(slug) ? 2 : fresh.has(slug) ? 1 : 0}${(x || {}).at || ''}`; };
+  // unjudged pages before those that were judged longest ago
+  const when = (slug) => { const x = readJson(pageFile(slug)); return `${fresh.has(slug) ? 1 : 0}${(x || {}).at || ''}`; };
   const order = [...chosen.keys()].map((slug, i) => ({ slug, i, k: when(slug) })).sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.i - b.i)).map((x) => x.slug);
   await Promise.all(order.map(async (slug) => {
     const todo = o.widths.filter((w) => !same.has(`${slug} ${w}`)); const files = lateFor(slug); const build = buildOf(chosen.get(slug));
-    if (needs.has(slug)) await seen.get(slug).p;
+    if (held.has(slug)) await others;
+    const prev = readJson(pageFile(slug)) || { widths: {} }; const got = {};
     if (todo.length && files.size) { // does this page use a file the host serves an older version of? Then there is nothing to photograph
       const read = await lane(() => browse(o, null, async () => { const b = await front.openBrowser({ mode: 'chrome' }); try { return await load(b, build, todo[0]); } finally { await b.close().catch(() => {}); } }));
       const old = (read.code || []).filter((f) => files.has(f)); if (old.length) { // it stays unjudged and keeps what passed before: that may stand when the host has the new file
         const x = { ...readJson(pageFile(slug)), why: lateReason(old, files) }; writeJson(pageFile(slug), x); const row = pageRow(x); pages.push(row); console.log(`[${pages.length}/${chosen.size}] ${slug}: ${x.why}`); return;
       }
     }
-    await Promise.all(todo.map((w) => lane(async () => {
+    const shoot = (ws) => Promise.all(ws.map((w) => lane(async () => {
       // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
       // before the fix (a passed page keeps only its record, which is its reuse key)
       const d = join(tableDir(o, w), slug);
@@ -769,11 +779,16 @@ async function check(o) {
       const what = { step: 'picture', slug, width: w }; await browse(o, what, async () => { const cap = join(d, 'eds.capture.json'); const from = Date.now(); rowsOf.get(slug)[w] = (await pictures(w, [slug])).get(slug);
         if (existsSync(cap) && statSync(cap).mtimeMs >= from - 1000) { const c = readJson(cap) || {}; what.steps = c.seconds; if (typeof c.still === 'string') what.restless = c.still; } else what.reused = true; }); // a recorded pass that still holds takes no picture
     })));
-    await judge(slug);
+    await shoot(todo); const wait = await judge(slug, { prev, got }); if (!wait.length) return;
+    // 5. the second look, where the page still fails. What the live page changed is measured again, the rest stands
+    await waitForLooks(out); const release = holdLooks(out); const moved = [];
+    try { await Promise.all(wait.map((w) => lookLane(async () => { if (!(referenceOf(o, slug, w) || {}).pending) { moved.push(w); return; } const changed = await look({ ...o, slug, width: w }); looked.push(changed); if (changed) moved.push(w); }))); } finally { release(); }
+    await shoot(moved); await judge(slug, { prev, got, again: true });
   }));
-  await looks; log(o, 'pictures');
+  if (looked.length) console.log(`looked again at the live page where a page still failed: ${looked.length} page × width, it had changed on ${looked.filter(Boolean).length}`);
+  log(o, 'pictures');
 
-  // 5. the detailed probes, on what was flagged. The verdicts are written already
+  // 6. the detailed probes, on what was flagged. The verdicts are written already
   summarize();
   const flagged = pages.filter((r) => !r.pass); const picks = o.detail ? pickDetails(flagged, o.detailMax) : []; const notes = new Map();
   await pool(picks, o.browsers, async (d) => {
@@ -820,10 +835,10 @@ export function recheckDecision(a, { variable = [], gone = [], height = Infinity
 /** Does this recorded failure need a second look at the live page? Sideways scroll and errors are the build's own. Pure. */
 export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).length > 0); }
 const NO_LOOK = 'the live page still needs its second look: check-once.mjs recheck';
-/** The failed rounds of a page at one width after this check. Not one: an error, a page that did not change, and a page that lacks nothing but the second look at the live site, which did not answer. Pure. */
+/** The failed rounds of a page at one width after this check. Not one: an error, and a page that did not change. Pure. */
 export function roundsUsed(old, now) {
   if (now.pass) return 0; const before = (old || {}).fails || 0;
-  return now.error || (now.reasons.length === 1 && now.reasons[0] === NO_LOOK) || (old && !old.pass && old.look && old.look === now.look) ? before : before + 1;
+  return now.error || (old && !old.pass && old.look && old.look === now.look) ? before : before + 1;
 }
 /** Why a reference cannot judge a page, or null. Pure. */
 export function badReference(base) {
@@ -854,12 +869,17 @@ function looksDue(o) {
   return readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => readJson(join(dir, f))).filter((p) => p && (!o.only || o.only.includes(p.slug)))
     .flatMap((p) => Object.entries(p.widths || {}).filter(([w, r]) => o.widths.includes(Number(w)) && lookAgain(r) && (referenceOf(o, p.slug, w) || {}).pending).map(([w]) => ({ slug: p.slug, width: Number(w) })));
 }
-async function secondLooks(o, done = () => {}) {
-  const out = outDir(o); const due = looksDue(o); if (!due.length) return 0; const left = new Map(); for (const d of due) left.set(d.slug, (left.get(d.slug) || 0) + 1);
-  const hold = () => writeJson(lockOf(out), { pid: process.pid, at: Date.now() }); hold(); const beat = setInterval(hold, 20000); let changed = 0;
-  try {
-    await pool(due, Math.min(LIVE_LOADS, o.browsers), async (d) => { try { if (await recheck({ ...o, ...d }) === 0) changed += 1; } catch (e) { console.log(`recheck ${e.message}`); } left.set(d.slug, left.get(d.slug) - 1); if (!left.get(d.slug)) done(d.slug); });
-  } finally { clearInterval(beat); rmSync(lockOf(out), { force: true }); }
+let holds = 0; let beat = null;
+/** Tells other checks of the project that references may change, until the function it returns is called. */
+function holdLooks(out) {
+  const mark = () => writeJson(lockOf(out), { pid: process.pid, at: Date.now() }); holds += 1; if (holds === 1) { mark(); beat = setInterval(mark, 20000); }
+  return () => { holds -= 1; if (!holds) { clearInterval(beat); rmSync(lockOf(out), { force: true }); } };
+}
+/** One second look. → has the live page changed? */
+async function look(o) { try { return await recheck(o) === 0; } catch (e) { console.log(`recheck ${e.message}`); return false; } }
+async function secondLooks(o) {
+  const due = looksDue(o); if (!due.length) return 0; const release = holdLooks(outDir(o)); let changed = 0;
+  try { await pool(due, Math.min(LIVE_LOADS, o.browsers), async (d) => { if (await look({ ...o, ...d })) changed += 1; }); } finally { release(); }
   console.log(`recheck: ${due.length} page × width looked at again, the live page had changed on ${changed}`);
   return due.length;
 }

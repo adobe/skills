@@ -58,9 +58,9 @@ prefer it when the cause is in the block.
    that, fix it and check: a page that draws something else at every failed width, with its text right, is judged once
    more by the whole gate. The output says what still stands in the way. That check is its last.
 
-**The live page is captured once, and looked at again when a page fails.** Start `check-once.mjs recheck` in the
-background as soon as a check reports failures, and fix meanwhile. A page that failed once passes only after its second
-look; `check` takes the looks that are missing. For a page that already had one: `recheck <slug> --width <w>`. Rows that
+**The live page is captured once, and looked at again where a page fails a second time.** `check` does that by itself,
+after it has measured your fix: a page that is right now costs the live site nothing. Only when a difference looks like
+the live page's own (text or a part it may have changed), look before you fix: `recheck <slug> --width <w>`. Rows that
 vary by themselves are masked, text that is gone is no longer asked for, a page that changed (a third capture confirms
 it) becomes the new reference, twice at most. When the live page has not changed it says so: the difference is in the
 build. No other way to excuse a difference exists; a written reason does not pass a page.

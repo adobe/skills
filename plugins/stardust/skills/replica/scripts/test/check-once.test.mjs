@@ -92,9 +92,9 @@ check('cut-off text: how much nobody can get to, from a new finding and from a s
   assert.deepEqual(kinds(live, [f]), ['cut 49 px at the side']); assert.deepEqual(kinds({ ...live, cuts: [f] }, [f]), []); assert.deepEqual(kinds({ ...live, cuts: [{ ...f, lost: { x: 10, y: 0 } }] }, [f]), ['cut 49 px at the side']);
   assert.deepEqual(kinds(live, [{ ...f, lost: { x: 2, y: 0 } }]), []); assert.deepEqual(kinds(live, [{ ...f, text: 'a text the live page does not show' }]), []); assert.deepEqual(kinds(live, [{ ...f, kind: 'TEXT CLIPPED', lost: { x: 0, y: 4 } }]), []); assert.deepEqual(kinds(live, [{ ...f, kind: 'TEXT CLIPPED', lost: { x: 0, y: 12 } }]), ['cut 12 px in height']);
 });
-check('roundsUsed: a failed check of a changed page, not an error, an unchanged page or a live site that did not answer', () => {
-  const old = { pass: false, fails: 2, look: 'a' }; const bad = { pass: false, look: 'b', reasons: ['pixel 3 %'] }; const wait = 'the live page still needs its second look: check-once.mjs recheck';
-  assert.equal(roundsUsed(null, bad), 1); assert.equal(roundsUsed(old, bad), 3); assert.equal(roundsUsed(old, { ...bad, look: 'a' }), 2); assert.equal(roundsUsed(old, { ...bad, error: 'not read' }), 2); assert.equal(roundsUsed(old, { ...bad, reasons: [wait] }), 2); assert.equal(roundsUsed(old, { ...bad, reasons: [wait, 'pixel 3 %'] }), 3); assert.equal(roundsUsed(old, { pass: true, reasons: [] }), 0);
+check('roundsUsed: a failed check of a changed page, not an error or an unchanged page', () => {
+  const old = { pass: false, fails: 2, look: 'a' }; const bad = { pass: false, look: 'b', reasons: ['pixel 3 %'] };
+  assert.equal(roundsUsed(null, bad), 1); assert.equal(roundsUsed(old, bad), 3); assert.equal(roundsUsed(old, { ...bad, look: 'a' }), 2); assert.equal(roundsUsed(old, { ...bad, error: 'not read' }), 2); assert.equal(roundsUsed(old, { pass: true, reasons: [] }), 0);
 });
 check('pagesToCheck: delivered pages as before; with a build host also the pages whose document is here; never an empty answer without a reason', () => {
   const at = (slug, more = {}) => ({ slug, url: `https://live.example/${slug}`, status: 'extracted', ...more }); const has = (u) => !/later/.test(u); const o = { only: null, edsHost: 'https://build.example', stage: 'published', state: 'state.json' };
