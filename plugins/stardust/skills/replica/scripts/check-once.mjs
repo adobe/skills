@@ -63,7 +63,8 @@ recheck: is the difference the live page's own? Captures the live page again and
   2 it did not: the difference is in the build. Nothing else excuses a page: no reason, no residual, no override.
 Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %, no overflow over ${OVERFLOW_TOL} px, no missing, changed or
   cut-off text, every link to the page it goes to on the live site, every image with its alt text.
-A stopped check keeps what it judged: the same command again does the rest, unjudged pages first.
+A stopped check keeps what it judged: the same command again does the rest. Order: the home page, then in turn a page that failed and
+  was changed since and one never judged, then the rest.
 Code: a page is judged only with the scripts and styles that are here. Where the live host still hands out older ones from its
   cache (up to two hours), they are cleared; where that is refused, a page that passed is loaded with the files its origin
   has now, and any other is not judged.
@@ -596,6 +597,24 @@ export function pagesToCheck(o, { state, coverage, gateAll, has, protoExists = (
   return { pages, unrecorded, left, none };
 }
 const some = (l) => `${l.slice(0, 8).join(', ')}${l.length > 8 ? ` and ${l.length - 8} more` : ''}`;
+/**
+ * What a page waits for. `known` = its recorded result stands; `never` = not judged yet; `fixed` = its last measured result is a failure and
+ * its content or code changed since; `routine` = all others: it passed and something changed, it failed and nothing changed, it could not be measured. Pure.
+ */
+export function waitsFor(prev, { fresh, inputs }) {
+  const ws = Object.values((prev || {}).widths || {}); if (!fresh) return 'known'; if (!ws.length) return 'never';
+  return ws.some((r) => !r.pass && r.pct != null) && !(prev.inputs && prev.inputs === inputs) ? 'fixed' : 'routine';
+}
+/**
+ * The order of a check: the home page, then in turn a fixed page and one never judged, so that neither waits for all of the others,
+ * then the routine ones, judged longest ago first. A home page that failed and did not change has no right of way. rows = [{ slug, home, kind, failed, at }] → slugs. Pure.
+ */
+export function judgeOrder(rows) {
+  const of = (k) => rows.map((x, i) => ({ ...x, i })).filter((x) => x.kind === k && !first(x)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i)); const first = (x) => x.home && x.kind !== 'known' && !(x.kind === 'routine' && x.failed);
+  const fixed = of('fixed'); const never = of('never'); const turns = []; while (fixed.length || never.length) turns.push(...fixed.splice(0, 1), ...never.splice(0, 1));
+  return [...of('known'), ...rows.filter(first), ...turns, ...of('routine')].map((x) => x.slug);
+}
+const pathOf = (u) => { try { return new URL(u).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/'; } catch { return null; } };
 /** When each step of a command ended, for whoever asks later where the time went: check/log.jsonl. */
 function log(o, step, more = {}) { try { mkdirSync(outDir(o), { recursive: true }); appendFileSync(join(outDir(o), 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, cmd: o.cmd, step, ...more })}\n`); } catch { /* the check goes on */ } }
 const pagesOf = (o, gateAll) => pagesToCheck(o, { state: readJson(o.state), coverage: readJson(o.coverage), gateAll, has: (url) => existsSync(docFile(url)), protoExists: existsSync });
@@ -660,9 +679,9 @@ async function check(o) {
 
   // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
   const docs = new Map([...chosen.values()].map((p) => { const f = o.stage === 'prototype' ? null : docFile(buildOf(p)); return [p.slug, f && existsSync(f) ? gateAll.digest(readFileSync(f, 'utf8')) : null]; }));
-  const inputs = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) }); const same = new Set(); const due = []; const fresh = new Set();
+  const inputs = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) }); const same = new Set(); const due = []; const fresh = new Set(); const sums = new Map();
   for (const p of chosen.values()) {
-    const prev = readJson(pageFile(p.slug)); const local = inputs(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local);
+    const prev = readJson(pageFile(p.slug)); const local = inputs(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local); if (now) sums.set(p.slug, gateAll.digest(Object.entries(now).sort()));
     for (const w of o.widths) {
       const rec = now && recordOf(o, { p, w, prev, now, build: buildOf(p), gateAll, doc: docs.get(p.slug) });
       if (rec && rec.same) same.add(`${p.slug} ${w}`); else { fresh.add(p.slug); if (rec && rec.look && o.stage !== 'prototype') due.push(rec); }
@@ -694,7 +713,7 @@ async function check(o) {
 
   // 3. a page is measured first; only where it still fails is the live page looked at again (5.). A recheck that runs beside this one
   // may be replacing the references of the pages that failed: those wait for it
-  const held = new Set(looksDue(o).map((d) => d.slug)); const others = waitForLooks(out); const lookLane = lanes(Math.min(LIVE_LOADS, o.browsers)); const looked = [];
+  const held = new Set(looksOf(out) ? looksDue(o).map((d) => d.slug) : []); const others = waitForLooks(out); const lookLane = lanes(Math.min(LIVE_LOADS, o.browsers)); const looked = [];
 
   // 4. page by page. A picture: gate-all's pixel and height criteria, one page at one width, one browser
   const lane = lanes(o.browsers); const failures = []; let reads = 0; let kept = 0;
@@ -718,7 +737,7 @@ async function check(o) {
   const judge = async (slug, { prev, got, again = false }) => {
     const p = chosen.get(slug); const build = buildOf(p); const rows = rowsOf.get(slug); const files = lateFor(slug);
     const allow = readJson(join(out, 'text-allow.json'), {}); // written by the second looks
-    const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), ...(prev.late ? { late: true } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
+    const page = { slug, path: p.deployedPath || new URL(build).pathname, template: p.template || null, url: p.url, build, ...(prev.again ? { again: true } : {}), ...(prev.late ? { late: true } : {}), ...(sums.has(slug) ? { inputs: sums.get(slug) } : {}), widths: prev.build === build ? { ...prev.widths } : {} };
     const recorded = (w) => { const rec = readJson(join(tableDir(o, w), slug, 'pixel.json')) || {}; return (rec.capturesDropped || {}).at || null; }; // set only by a recorded pass, kept while it is reused
     const reuse = (w) => { const old = prev.widths[w]; const at = recorded(w); return !stands.has(`${slug} ${w}`) && old && old.pass && at && old.measuredAt === at && prev.build === build; };
     for (const w of o.widths) {
@@ -758,9 +777,8 @@ async function check(o) {
     if (Date.now() - written > 20000) summarize();
     return wait;
   };
-  // unjudged pages before those that were judged longest ago
-  const when = (slug) => { const x = readJson(pageFile(slug)); return `${fresh.has(slug) ? 1 : 0}${(x || {}).at || ''}`; };
-  const order = [...chosen.keys()].map((slug, i) => ({ slug, i, k: when(slug) })).sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : a.i - b.i)).map((x) => x.slug);
+  const site = pathOf(((readJson(o.state) || {}).site || {}).originUrl) || '/';
+  const order = judgeOrder([...chosen.values()].map((p) => { const x = readJson(pageFile(p.slug)) || {}; return { slug: p.slug, home: pathOf(buildOf(p)) === '/' || pathOf(p.url) === site, kind: waitsFor(x, { fresh: fresh.has(p.slug), inputs: sums.get(p.slug) }), failed: Object.values(x.widths || {}).some((r) => !r.pass), at: x.at || '' }; }));
   await Promise.all(order.map(async (slug) => {
     const todo = o.widths.filter((w) => !same.has(`${slug} ${w}`)); const files = lateFor(slug); const build = buildOf(chosen.get(slug));
     if (held.has(slug)) await others;
@@ -854,11 +872,13 @@ function referenceOf(o, slug, w) {
 }
 const lockOf = (out) => join(out, 'recheck.lock');
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** Is another process replacing references? A stopped one leaves its lock, and its number may be another program's by now. */
+const looksOf = (out) => { const l = readJson(lockOf(out)); return !!l && l.pid !== process.pid && alive(l.pid) && Date.now() - (l.at || 0) <= 120000; };
 /** A recheck in the background is replacing references: measure after it, not during it. */
 async function waitForLooks(out) {
   let told = false;
   for (;;) {
-    const l = readJson(lockOf(out)); if (!l || l.pid === process.pid || !alive(l.pid) || Date.now() - (l.at || 0) > 120000) return; // a stopped one leaves its lock, and its number may be another program's by now
+    if (!looksOf(out)) return;
     if (!told) { console.log('waiting for the recheck in the background'); told = true; }
     await new Promise((r) => { setTimeout(r, 1000); });
   }

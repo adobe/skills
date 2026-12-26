@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, lateFiles, linkKey, liveSite, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, seedReference, stillFailing, whole, shadowText, shows, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -95,6 +95,20 @@ check('cut-off text: how much nobody can get to, from a new finding and from a s
 check('roundsUsed: a failed check of a changed page, not an error or an unchanged page', () => {
   const old = { pass: false, fails: 2, look: 'a' }; const bad = { pass: false, look: 'b', reasons: ['pixel 3 %'] };
   assert.equal(roundsUsed(null, bad), 1); assert.equal(roundsUsed(old, bad), 3); assert.equal(roundsUsed(old, { ...bad, look: 'a' }), 2); assert.equal(roundsUsed(old, { ...bad, error: 'not read' }), 2); assert.equal(roundsUsed(old, { pass: true, reasons: [] }), 0);
+});
+check('waitsFor: a failure counts as fixed only when it was measured and the page changed since', () => {
+  const bad = { pass: false, pct: 3 }; const ok = { pass: true, pct: 0.1 }; const go = (widths, was, now, fresh = true) => waitsFor(widths && { widths, inputs: was }, { fresh, inputs: now });
+  assert.equal(go(null, null, 'a'), 'never'); assert.equal(go({}, null, 'a'), 'never'); assert.equal(go({ 360: ok, 768: bad }, 'a', 'b'), 'fixed'); assert.equal(go({ 360: bad }, 'a', 'a'), 'routine'); assert.equal(go({ 360: ok }, 'a', 'b'), 'routine');
+  assert.equal(go({ 360: { pass: false, pct: null, error: 'not read' } }, 'a', 'b'), 'routine'); assert.equal(go({ 360: bad }, undefined, 'b'), 'fixed', 'a record without its inputs'); assert.equal(go({ 360: ok }, 'a', 'a', false), 'known');
+});
+check('judgeOrder: the home page, then fixed and never judged pages in turn, then the rest; a page that fails again and again holds nobody up', () => {
+  const n = (k, kind, more = {}) => ({ slug: k, kind, home: false, failed: kind === 'fixed', at: '', ...more }); const never = [...'abcdefgh'].map((k) => n(k, 'never'));
+  assert.deepEqual(judgeOrder([...never, n('home', 'fixed', { home: true, at: '9' })]).slice(0, 2), ['home', 'a'], 'the fixed home page does not wait for the others');
+  assert.deepEqual(judgeOrder([n('old', 'routine', { at: '1' }), n('x', 'fixed', { at: '5' }), n('y', 'fixed', { at: '3' }), ...never.slice(0, 3), n('known', 'known', { at: '2' }), n('older', 'routine', { at: '0' })]), ['known', 'y', 'a', 'x', 'b', 'c', 'older', 'old']);
+  assert.deepEqual(judgeOrder([...never.slice(0, 2), n('home', 'routine', { home: true, failed: true })]), ['a', 'b', 'home'], 'a home page that failed and did not change'); assert.deepEqual(judgeOrder([...never.slice(0, 2), n('home', 'routine', { home: true })]), ['home', 'a', 'b']); assert.deepEqual(judgeOrder([...never.slice(0, 2), n('home', 'never', { home: true })]), ['home', 'a', 'b']);
+  // five checks, each stopped after four pages; one page is changed and fails every time, twelve were never judged
+  const at = new Map(); const left = new Set([...'abcdefghijkl']); for (let i = 1; i <= 5; i += 1) for (const s of judgeOrder([n('bad', 'fixed', { at: `${at.get('bad') || 0}` }), n('home', 'fixed', { home: true }), ...[...left].map((k) => n(k, 'never'))]).slice(0, 4)) { left.delete(s); at.set(s, i); }
+  assert.equal(left.size, 2, 'two new ones at every check');
 });
 check('pagesToCheck: delivered pages as before; with a build host also the pages whose document is here; never an empty answer without a reason', () => {
   const at = (slug, more = {}) => ({ slug, url: `https://live.example/${slug}`, status: 'extracted', ...more }); const has = (u) => !/later/.test(u); const o = { only: null, edsHost: 'https://build.example', stage: 'published', state: 'state.json' };

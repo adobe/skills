@@ -17,7 +17,8 @@ node $BG wait
 
 A stopped `freeze` or check keeps what it finished: start the same command again and it does the rest. A check judges
 page by page and writes each result at once (`gates/check/pages/<slug>.json`; the log names it), so read and fix the
-first failures while the others are still being judged. A page whose check has not ended passes nowhere.
+first failures while the others are still being judged. A page whose check has not ended passes nowhere. The home page
+comes first, then in turn a page you changed after it failed and one never judged, then the rest.
 
 All captures, second looks and checks of the project share one queue of three browsers, at most two of them on the live
 site. Starting several checks at once makes none of them faster: start one for all pages that are ready.
