@@ -1,6 +1,6 @@
 /**
  * A small site for the tests of check-once.mjs that need a real Chrome: a live host, a build host that serves the project's own style
- * file, and a project between them. siteFixture({ slugs, body(slug, side), css }) → { run, record, steps, get, put, page, check, end }, or null
+ * file, and a project between them. siteFixture({ slugs, body(slug, side), css, files: { name: Buffer } }) → { run, record, steps, get, put, page, check, end }, or null
  * where playwright is not installed.
  */
 import { spawn } from 'node:child_process';
@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..'); const G = 'stardust/replica/gates/check';
-export async function siteFixture(name, { slugs, body, css, env = {} }) {
+export async function siteFixture(name, { slugs, body, css, env = {}, files = {} }) {
   let modules; try { modules = dirname(dirname(createRequire(import.meta.url).resolve('playwright/package.json'))); createRequire(import.meta.url).resolve('pixelmatch'); } catch { console.log(`skip  ${name} (playwright or pixelmatch not importable from the scripts dir)`); return null; }
   const cwd = mkdtempSync(join(tmpdir(), `${name}-`)); let failed = 0; const hosts = [];
   const put = (f, t) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), t); }; const get = (f) => readFileSync(join(cwd, f), 'utf8');
@@ -20,6 +20,7 @@ export async function siteFixture(name, { slugs, body, css, env = {} }) {
     const srv = createServer((q, r) => {
       const p = q.url.split('?')[0].slice(1); if (p === 'never.png') return; // never answered
       if (p === 'styles/styles.css') { r.setHeader('content-type', 'text/css'); r.end(styles()); return; }
+      if (files[p]) { r.setHeader('content-type', 'video/webm'); r.setHeader('content-length', files[p].length); r.end(files[p]); return; }
       r.setHeader('content-type', 'text/html'); if (!slugs.includes(p)) { r.statusCode = 404; r.end('none'); return; }
       r.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture</title><link rel="canonical" href="http://${q.headers.host}/${p}"><link rel="stylesheet" href="/styles/styles.css"></head><body class="${side} ${p}">${body(p, side)}</body></html>`);
     });

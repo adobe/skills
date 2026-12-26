@@ -65,6 +65,7 @@ Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %,
   cut-off text, every link to the page it goes to on the live site, every image with its alt text.
 A stopped check keeps what it judged: the same command again does the rest. Order: the home page, then in turn a page that failed and
   was changed since and one never judged, then the rest.
+A film that plays by itself is a plain area in the picture; the film (address, file or running time), its place and its size are compared.
 Code: a page is judged only with the scripts and styles that are here. Where the live host still hands out older ones from its
   cache (up to two hours), they are cleared; where that is refused, a page that passed is loaded with the files its origin
   has now, and any other is not judged.
@@ -233,7 +234,35 @@ export function embedProblems(live = [], build = []) {
   const gone = live.map((e) => embedKey(e.src)).filter((k) => { const i = have.indexOf(k); if (i >= 0) have.splice(i, 1); return i < 0; });
   return [...gone.map((k) => ({ kind: 'embed', text: `${k} is missing` })), ...have.map((k) => ({ kind: 'embed', text: `${k} is not on the live page` }))];
 }
-const say = { invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"${p.px ? ` (${p.px}: let it wrap, or scroll in a box of its own)` : ''}` };
+const filmName = (f) => { try { return new URL(f.src).pathname.split('/').pop() || f.src; } catch { return String(f.src); } };
+/** Is it the same film? The same address, else the same file (length in bytes), else the same running time and shape. → true, false, or null = nothing to tell it by. */
+export function sameFilm(a, b) {
+  if (embedKey(a.src) === embedKey(b.src)) return true;
+  if (a.bytes && b.bytes && a.bytes === b.bytes) return true;
+  if (a.seconds && b.seconds && a.size && b.size) return Math.abs(a.seconds - b.seconds) <= 0.1 && Math.abs(a.size[0] / a.size[1] - b.size[0] / b.size[1]) <= 0.01;
+  return a.bytes && b.bytes ? false : null;
+}
+/**
+ * The films that play by themselves, live and build. Their moment is not in the pictures (stitch-shot coverFilms), so the film, its place and
+ * its size are what is compared: the visible area, and where the whole picture lies in it. `height` = the live page's. `live` is undefined for a
+ * reference that was frozen before films were covered: it shows a moment of the film, and cannot be compared. Pure.
+ */
+export function filmProblems(live, build = [], height = Infinity) {
+  const bad = (text) => ({ kind: 'film', text }); const px = (l) => `${l[2]}×${l[3]} at ${l[0]}, ${l[1]}`;
+  if (!live) return build.length ? [bad('the live picture is from before films were compared: delete its baseline.json and run check-once.mjs freeze')] : [];
+  const have = [...build]; const pairs = []; const rest = [];
+  for (const f of live) { const i = have.findIndex((x) => sameFilm(f, x)); if (i >= 0) pairs.push([f, have.splice(i, 1)[0]]); else rest.push(f); }
+  const out = []; const about = (f) => `${filmName(f)}${f.seconds ? ` (${f.seconds} s)` : ''}`;
+  for (const f of rest) { const x = have.shift(); out.push(bad(!x ? `${filmName(f)} does not play here` : sameFilm(f, x) === null ? `${filmName(x)} did not load, so nothing says that it is the live page's ${filmName(f)}: use the same file` : `${about(x)} is not the live page's ${about(f)}`)); if (x) pairs.push([f, x]); }
+  out.push(...have.map((f) => bad(`${filmName(f)} does not play on the live page`)));
+  for (const [a, b] of pairs) {
+    const off = (p, q, tall) => { const near = (i, room) => Math.abs(p[i] - q[i]) <= room; const w = Math.max(OVERFLOW_TOL, p[2] * HEIGHT_TOL); return !(near(0, w) && near(2, w) && near(3, Math.max(OVERFLOW_TOL, p[3] * HEIGHT_TOL)) && near(1, tall)); };
+    if (off(a.area, b.area, Math.max(OVERFLOW_TOL, height * HEIGHT_TOL))) { out.push(bad(`${filmName(b)} has another place or size: ${px(b.area)}, on the live page ${px(a.area)}`)); continue; }
+    const inside = (f) => [f.frame[0], f.frame[1] - f.area[1], f.frame[2], f.frame[3]]; if (a.frame && b.frame && off(inside(a), inside(b), Math.max(OVERFLOW_TOL, a.frame[3] * HEIGHT_TOL))) out.push(bad(`${filmName(b)} is cut or stretched differently: its whole picture is ${px(inside(b))}, on the live page ${px(inside(a))}`));
+  }
+  return out;
+}
+const say = { film: (p) => `film: ${p.text}`, invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"${p.px ? ` (${p.px}: let it wrap, or scroll in a box of its own)` : ''}` };
 
 /** The media rules of a stylesheet that apply only at, or a few px around, one gate width: [{ line, rule, width }]. */
 export function fittedRules(css, widths = WIDTHS) {
@@ -466,10 +495,10 @@ const cutsOf = (clip) => { const l = (clip || {}).findings || []; return l.lengt
 /** The page's frozen live side: the visible strings and the rows that vary on their own. */
 export function liveSide(o, slug, w) {
   for (const d of referenceDirs(o, slug, w)) {
-    const s = readJson(join(d, 'live-snapshot.json'));
+    const s = readJson(join(d, 'live-snapshot.json')); const base = readJson(join(d, 'baseline.json')) || {};
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { file: join(d, 'live-snapshot.json'), url: s.url, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: (readJson(join(d, 'baseline.json')) || {}).variable || [], embeds: (readJson(join(d, 'baseline.json')) || {}).embeds };
+    if (inv) return { file: join(d, 'live-snapshot.json'), url: s.url, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, height: base.height };
   }
   return null;
 }
@@ -756,8 +785,8 @@ async function check(o) {
         read = got[w]; const live = liveSide(o, slug, w); if (live && !again) reads += 1;
         const old1 = stands.has(`${slug} ${w}`) ? [] : (read.code || []).filter((f) => files.has(f));
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
-          const text = textRead(live, read, allow[slug]);
-          read = { ...text, content: [...embedProblems(live.embeds, (readJson(join(td, 'eds.capture.json')) || {}).embeds), ...text.content] };
+          const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
+          read = { ...text, content: [...embedProblems(live.embeds, here.embeds), ...filmProblems(live.films, here.films, live.height), ...text.content] };
         }
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;

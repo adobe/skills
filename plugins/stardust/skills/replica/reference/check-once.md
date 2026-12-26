@@ -94,6 +94,10 @@ names as `left`. An old file in the cache is a `note`: copy it to the report, ne
 **Another company's player, form or map** is a plain area in both pictures: its place and size count, and its address
 must be the live one. Embed it as the source does. That it really plays or loads is the job of its dynamics check.
 
+**A film that plays by itself** (no controls, no sound) is a plain area too: which moment a picture catches decides
+nothing. Text on it and all around it are compared as always, and the film itself by its file (same address, length in
+bytes, or running time and shape), its place, its size and its fit. Where the live page plays one, a still picture fails.
+
 **Open states are not in the picture.** The check sees the page at rest. Open every menu, drawer, dialog and tab on both
 sides, at 1440 and 360, take a screenshot of each and compare them before you call the page done.
 

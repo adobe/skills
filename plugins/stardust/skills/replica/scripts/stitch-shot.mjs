@@ -47,7 +47,8 @@
  *     a different locale per run — nondeterministic live side.
  *   - animation/transition freeze is injected AFTER the lazyload settle
  *     pass: injecting it before breaks some lazy loaders' swap logic. The
- *     freeze also pauses every <video> at t=0 and clears all pending JS
+ *     freeze also pauses every <video> at t=0 (one that plays by itself is a
+ *     plain area in the picture: coverFilms) and clears all pending JS
  *     timeouts/intervals (CSS-only freezing stops neither <video> playback
  *     nor slick-style autoplay timers — the same page never pixel-matched
  *     itself), then clicks the first slick-convention carousel dot so both
@@ -533,7 +534,7 @@ export function readBaselineProvenance(dir) {
 
 // baseline.json: when the origin was frozen, for which page (url, width) and under which capture settings
 // (vh, settle), what it measured (height, chunks) and whether every declared font face loaded.
-export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, capturedAt = new Date().toISOString() }) {
+export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], capturedAt = new Date().toISOString() }) {
   return {
     writtenBy: BASELINE_WRITER,
     schema: BASELINE_SCHEMA,
@@ -547,6 +548,7 @@ export function baselineProvenance({ url, width, vh, height, settle = false, chu
     fontsFailed: Array.isArray(fontsFailed) ? fontsFailed : [],
     fixedLayers,
     ...(embeds && embeds.length ? { embeds } : {}),
+    films, // always: a picture without this list was taken before films were covered
     ...(timers ? { timers } : {}), // only a capture taken with --hold-timers has it
   };
 }
@@ -687,8 +689,49 @@ export async function coverEmbeds(page) {
     return [{ src: url.href }];
   }));
 }
+/**
+ * A film that plays by itself (no controls, no sound) shows another moment in every picture, and rewinding fails on a slow host. The
+ * picture shows a plain area in its place, on both sides: what lies on it and around it is still compared. The film itself is
+ * compared by this record (check-once filmProblems): → [{ src, seconds, size: [w, h], bytes, area, frame }] in document order;
+ * area = what is visible of its box, frame = where its whole picture lies (object-fit, object-position), both [x, y, w, h] px in the
+ * page. seconds, size, bytes and frame are null when unknown. Playing is what the page asked for, not what the load allowed: call
+ * markFilms before anything stops the films. object-position moves the film out of its own box: no layout and no layer changes.
+ */
+export const markFilms = (page) => page.evaluate(() => { window.__sdFilms = [...document.querySelectorAll('video')].filter((v) => !v.controls && (v.muted || v.defaultMuted) && (v.autoplay || !v.paused || v.played.length > 0) && (v.currentSrc || v.src || v.querySelector('source'))); });
+export async function coverFilms(page, bytes = new Map()) {
+  const films = await page.evaluate(() => (window.__sdFilms || []).flatMap((v) => {
+    const b = v.getBoundingClientRect(); const cs = getComputedStyle(v); if (!v.isConnected || cs.visibility === 'hidden' || !b.width || !b.height) return [];
+    for (let n = v; n; n = n.parentElement) if (Number(getComputedStyle(n).opacity) === 0) return [];
+    let { left, top, right, bottom } = b; let pos = cs.position;
+    for (let a = v.parentElement; a && a !== document.body && a !== document.documentElement && pos !== 'fixed'; a = a.parentElement) {
+      const c = getComputedStyle(a); if (pos === 'absolute' && c.position === 'static' && c.transform === 'none') continue;
+      if (c.overflowX !== 'visible' || c.overflowY !== 'visible') { const o = a.getBoundingClientRect(); left = Math.max(left, o.left); right = Math.min(right, o.right); top = Math.max(top, o.top); bottom = Math.min(bottom, o.bottom); }
+      pos = c.position;
+    }
+    left = Math.max(left, 0); right = Math.min(right, document.documentElement.clientWidth); if (right - left < 50 || bottom - top < 50) return [];
+    const px = (k) => parseFloat(cs[k]) || 0; const round = (l) => l.map((n) => Math.round(n)); const X = b.left + px('borderLeftWidth') + px('paddingLeft'); const Y = b.top + px('borderTopWidth') + px('paddingTop');
+    const W = b.right - px('borderRightWidth') - px('paddingRight') - X; const H = b.bottom - px('borderBottomWidth') - px('paddingBottom') - Y; const [vw, vh] = [v.videoWidth, v.videoHeight]; let frame = null;
+    if (vw && vh) {
+      const inside = Math.min(W / vw, H / vh); const k = { contain: inside, cover: Math.max(W / vw, H / vh), none: 1, 'scale-down': Math.min(1, inside) }[cs.objectFit]; const [w, h] = k ? [vw * k, vh * k] : [W, H];
+      const at = (t, room) => { const m = /^(-?[\d.]+)(%|px)$/.exec(t || ''); return m ? (m[2] === '%' ? (room * m[1]) / 100 : Number(m[1])) : room / 2; }; const [ox, oy] = cs.objectPosition.split(' ');
+      frame = round([X + at(ox, W - w), Y + at(oy, H - h) + window.scrollY, w, h]);
+    }
+    window.__sdFilmStyles = [...(window.__sdFilmStyles || []), [v, v.getAttribute('style')]];
+    for (const [n, t] of [['object-fit', 'none'], ['object-position', '-99999px 0'], ['background', '#8a7f96']]) v.style.setProperty(n, t, 'important');
+    return [{ src: v.currentSrc || v.src || v.querySelector('source').src, seconds: Number.isFinite(v.duration) ? Math.round(v.duration * 100) / 100 : null, size: vw && vh ? [vw, vh] : null, area: round([left, top + window.scrollY, right - left, bottom - top]), frame }];
+  }));
+  return films.map((f) => ({ ...f, bytes: bytes.get(f.src) ?? null }));
+}
+/** Notes the whole length in bytes of every film the page asks for, under the address the page wrote. */
+export function filmBytes(page) {
+  const bytes = new Map(); page.on('response', (r) => {
+    let q = r.request(); if (q.resourceType() !== 'media' || r.status() >= 300) return; const h = r.headers(); const n = Number((/\/(\d+)$/.exec(h['content-range'] || '') || [])[1] || (r.status() === 200 && !h['content-encoding'] ? h['content-length'] : 0));
+    if (n) for (; q; q = q.redirectedFrom()) bytes.set(q.url(), n);
+  });
+  return bytes;
+}
 /** The attributes as the page wrote them, for the snapshot that is read after the picture. */
-const uncoverEmbeds = (page) => page.evaluate(() => { for (const [el, src, style] of window.__sdEmbeds || []) for (const [k, v] of [['src', src], ['style', style]]) if (v == null) el.removeAttribute(k); else el.setAttribute(k, v); delete window.__sdEmbeds; });
+const uncoverEmbeds = (page) => page.evaluate(() => { for (const [el, src, style] of window.__sdEmbeds || []) for (const [k, v] of [['src', src], ['style', style]]) if (v == null) el.removeAttribute(k); else el.setAttribute(k, v); delete window.__sdEmbeds; for (const [v, style] of window.__sdFilmStyles || []) if (style == null) v.removeAttribute('style'); else v.setAttribute('style', style); delete window.__sdFilmStyles; });
 
 /**
  * The dead faces of a capture. `faces` = every FontFace of document.fonts after document.fonts.ready, as
@@ -920,7 +963,7 @@ async function main() {
     // --hold-timers: on the context, so every document of every page gets it before its own scripts (a reload too).
     // One script: the order of several is not defined, and the hold has to wrap what --still installs.
     if (opts.holdTimers || opts.still) await ctx.addInitScript({ content: `${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers) : ''}` });
-    const page = await ctx.newPage(); const net = opts.still ? watchRequests(page) : null; const restless = [];
+    const page = await ctx.newPage(); const bytes = filmBytes(page); const net = opts.still ? watchRequests(page) : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
     const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers) restless.push(why); };
     // Challenge/blocked interstitial → loud BotChallengeError (exit 3); a
@@ -992,7 +1035,8 @@ async function main() {
     // clear all pending timeouts/intervals so timer-driven UI stops mutating
     // mid-capture. Runs AFTER settle, so clearing timers can't starve
     // lazyload — the settle pass already ran.
-    const films = await page.evaluate(async () => {
+    await markFilms(page);
+    const late = await page.evaluate(async () => {
       const vids = [...document.querySelectorAll('video')];
       const until = async (ok, ms) => { const end = Date.now() + ms; while (!ok() && Date.now() < end) await new Promise((r) => { setTimeout(r, 100); }); return ok(); };
       // a film still loading, or a large one whose start must be fetched again, takes seconds to show its first frame
@@ -1002,6 +1046,7 @@ async function main() {
           if (!v.currentSrc && !v.src && !v.querySelector('source')) return true;
           if (v.preload === 'none' && v.readyState === 0) return true; // never asked for: its poster is what shows
           await until(() => v.readyState >= 1 || v.error, 8000); if (v.error || v.readyState < 1) return Boolean(v.poster) || Boolean(v.error);
+          if (window.__sdFilms.includes(v)) return true; // a plain area in the picture (coverFilms): its moment does not matter
           if (v.currentTime !== 0) v.currentTime = 0;
           return await until(() => v.currentTime === 0 && !v.seeking && v.readyState >= 2, 8000);
         } catch { return false; }
@@ -1010,7 +1055,7 @@ async function main() {
       while (id-- > 0) { window.clearTimeout(id); window.clearInterval(id); }
       return rewound.filter((x) => !x).length;
     });
-    if (films) console.error(`stitch-shot WARNING: ${films} film(s) not at their first frame when captured: this picture shows another moment than the other side's`);
+    if (late) console.error(`stitch-shot WARNING: ${late} film(s) not at their first frame when captured: this picture shows another moment than the other side's`);
     // Carousel t=0 determinism (same field run): autoplay advances during the
     // settle window, so each capture lands on an arbitrary slide (the replica
     // freeze policy is slide 1 at t=0). Clicking the first slick-convention
@@ -1030,6 +1075,7 @@ async function main() {
     });
     const embeds = await coverEmbeds(page);
     await page.evaluate(() => window.scrollTo(0, 0));
+    const films = await coverFilms(page, bytes);
     await frames(page); await pause(800, { quiet: 100 });
 
     step('settle');
@@ -1143,7 +1189,7 @@ async function main() {
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
     else writeFileSync(out, pngBuf);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
@@ -1155,7 +1201,7 @@ async function main() {
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures');
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);

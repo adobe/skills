@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, filmProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -109,6 +109,17 @@ check('judgeOrder: the home page, then fixed and never judged pages in turn, the
   // five checks, each stopped after four pages; one page is changed and fails every time, twelve were never judged
   const at = new Map(); const left = new Set([...'abcdefghijkl']); for (let i = 1; i <= 5; i += 1) for (const s of judgeOrder([n('bad', 'fixed', { at: `${at.get('bad') || 0}` }), n('home', 'fixed', { home: true }), ...[...left].map((k) => n(k, 'never'))]).slice(0, 4)) { left.delete(s); at.set(s, i); }
   assert.equal(left.size, 2, 'two new ones at every check');
+});
+check('sameFilm: its address, its file or its running time and shape; unknown is not the same', () => {
+  const f = (src, more = {}) => ({ src: `https://${src}`, seconds: null, size: null, bytes: null, ...more }); const t = { seconds: 15, size: [1920, 1080] };
+  assert.equal(sameFilm(f('a.example/x/film.mp4'), f('www.a.example/x/film.mp4?v=2')), true); assert.equal(sameFilm(f('a.example/x.mp4', { bytes: 900 }), f('b.example/y.mp4', { bytes: 900 })), true); assert.equal(sameFilm(f('a.example/x.mp4', { ...t, bytes: 900 }), f('b.example/y.mp4', { seconds: 15.04, size: [1280, 720], bytes: 500 })), true, 'made smaller');
+  assert.equal(sameFilm(f('a.example/x.mp4', { ...t, bytes: 900 }), f('b.example/x.mp4', { ...t, seconds: 14, bytes: 500 })), false); assert.equal(sameFilm(f('a.example/x.mp4', t), f('b.example/y.mp4', { ...t, size: [1080, 1920] })), false); assert.equal(sameFilm(f('a.example/x.mp4', { bytes: 900 }), f('b.example/y.mp4', { bytes: 500 })), false); assert.equal(sameFilm(f('a.example/x.mp4'), f('b.example/x.mp4')), null);
+});
+check('filmProblems: the film, its place, its size and its fit; a few px and the page being a little higher are nothing', () => {
+  const f = (src, area = [0, 0, 1440, 900], more = {}) => ({ src: `https://a.example/${src}`, seconds: null, size: null, bytes: null, area, frame: null, ...more }); const why = (l, b) => filmProblems(l, b, 7000).map((p) => p.text).join('; ');
+  assert.deepEqual(filmProblems([], []), []); assert.deepEqual(filmProblems(undefined, []), []); assert.equal(why([f('x.mp4')], [f('x.mp4', [2, 40, 1436, 905])]), ''); assert.match(why([f('x.mp4')], [f('x.mp4', [0, 90, 1440, 900])]), /another place or size: 1440×900 at 0, 90/); assert.match(why([f('x.mp4')], [f('x.mp4', [0, 0, 1440, 860])]), /another place/);
+  assert.match(why([f('x.mp4')], []), /x\.mp4 does not play here/); assert.match(why([], [f('x.mp4')]), /does not play on the live page/); assert.match(why([f('x.mp4')], [{ ...f('y.mp4'), src: 'https://b.example/y.mp4' }]), /did not load, so nothing says/); assert.match(why([f('x.mp4'), f('x.mp4', [0, 2000, 700, 400])], [f('x.mp4')]), /x\.mp4 does not play here/);
+  const fit = (frame) => f('x.mp4', undefined, { frame }); assert.equal(why([fit([-80, 0, 1600, 900])], [fit([-80, 0, 1600, 900])]), ''); assert.match(why([fit([-80, 0, 1600, 900])], [fit([0, 45, 1440, 810])]), /cut or stretched differently/);
 });
 check('pagesToCheck: delivered pages as before; with a build host also the pages whose document is here; never an empty answer without a reason', () => {
   const at = (slug, more = {}) => ({ slug, url: `https://live.example/${slug}`, status: 'extracted', ...more }); const has = (u) => !/later/.test(u); const o = { only: null, edsHost: 'https://build.example', stage: 'published', state: 'state.json' };
