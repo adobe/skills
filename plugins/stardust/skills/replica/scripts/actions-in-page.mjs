@@ -1,0 +1,252 @@
+/* eslint-disable no-restricted-syntax, max-len, no-use-before-define, no-continue, no-undef */
+/**
+ * skills/replica/scripts/actions-in-page.mjs
+ *
+ * The browser side of the action check (actions-use.mjs drives it, actions-compare.mjs judges it): which controls a visitor
+ * sees, what is visible now, and the lock that keeps every form on the page. Both functions run in the page and are
+ * self-contained. A library: no CLI.
+ */
+
+/**
+ * Before the page's own code, in every frame: remembers which elements listen to a click or a pointer, and holds back
+ * every form once it is armed. The live side is armed after its picture (armScript), so its load is what it always was.
+ */
+export function watchActions(armed) {
+  if (window.__sdActions) return;
+  const S = { sent: [], listens: new WeakMap() };
+  Object.defineProperty(window, '__sdActions', { value: S });
+  const on = () => armed || window.__sdArmed === true;
+  const add = EventTarget.prototype.addEventListener;
+  const pointer = /^(click|mousedown|pointerdown|touchstart|mouseenter|mouseover|pointerenter)$/;
+  EventTarget.prototype.addEventListener = function addEventListener(type, ...rest) {
+    try { if (this instanceof Element && pointer.test(type)) S.listens.set(this, true); } catch { /* another frame's element */ }
+    return add.call(this, type, ...rest);
+  };
+  const note = (form, how) => {
+    let to = form.getAttribute('action') || ''; try { to = new URL(to, document.baseURI).href; } catch { /* as it is written */ }
+    S.sent.push({ how, to: to.slice(0, 200), method: String(form.getAttribute('method') || 'get').toLowerCase() });
+  };
+  add.call(window, 'submit', (e) => { if (!on()) return; e.preventDefault(); e.stopImmediatePropagation(); note(e.target, 'event'); }, true);
+  const native = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function submit() { if (on()) note(this, 'script'); else native.call(this); };
+}
+export const watchScript = (armed) => `(${watchActions})(${armed === true});`;
+export const armScript = 'window.__sdArmed = true;';
+
+/** Once, on the loaded page: window.__sdAct, what actions-use.mjs asks. Places are page coordinates in px. */
+export function installActions() {
+  if (window.__sdAct) return;
+  const clean = (t) => String(t || '').replace(/[\s\u200b\u00ad]+/g, ' ').trim();
+  // consent tools, accessibility tools, walls of social posts: another company's, not the page's own work
+  const FOREIGN = ['[class*="es-button-base"]', '[class*="embedsocial" i]', '#onetrust-consent-sdk', '#onetrust-pc-sdk', '.ot-sdk-show-settings', '[id^="ot-sdk"]', '#CybotCookiebotDialog', '#usercentrics-root',
+    '#ccc', '#ccc-icon', '[class^="ccc-"]', '[id*="trustarc"]', '[id*="truste"]', '[class*="cookie-control" i]', '[class*="cookiecontrol" i]', '[id*="cookie-control" i]', '[class*="consent" i]', '[id*="consent" i]',
+    '[id*="userway" i]', '[class*="userway" i]', '[class*="uwy" i]', '[id*="accessib" i][class*="widget" i]'].join();
+  const WALL = '[class*=storystream i],[id*=storystream i],[class*=stackla i],[class*=flockler i],[class*=taggbox i],[class*=curalate i],[class*=instagram i]';
+  const FOREIGN_WORDS = /\bcookie[- ]?(control|pref|setting|consent|notice)|(manage|set|tailor|your|accept|reject)( \w+)? cookies?\b|accessibility (tool|menu|widget)|enable accessibility/i;
+  const listens = (e) => window.__sdActions?.listens.has(e);
+  const up = (e) => e.parentElement || e.getRootNode().host || null;
+
+  // ---- visible to a visitor: painted, on the page, not cut to nothing by an ancestor. What an ancestor lets through is worked out once per look
+  let windows = new Map(); let styles = new Map();
+  const fresh = () => { windows = new Map(); styles = new Map(); };
+  const styleOf = (e) => {
+    let c = styles.get(e);
+    if (!c) { const s = getComputedStyle(e); c = { position: s.position, x: s.overflowX, y: s.overflowY, path: s.clipPath, clip: s.clip, cursor: s.cursor, back: s.backgroundColor }; styles.set(e, c); }
+    return c;
+  };
+  const NONE = [0, 0, 0, 0];
+  const meet = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+  const holder = (e) => { // the nearest ancestor that can cut it off
+    const { position } = styleOf(e); if (position === 'fixed') return null;
+    let p = up(e); if (position === 'absolute') while (p && p !== document.body && styleOf(p).position === 'static') p = up(p);
+    return p && p !== document.body && p !== document.documentElement ? p : null;
+  };
+  const tabRow = (e) => e.matches('[role=tablist]') || e.querySelectorAll(':scope > [role=tab], :scope > button, :scope > li > button, :scope > li[role=tab]').length > 1;
+  const through = (e) => { // the part of the page an element's children can be seen in: [left, top, right, bottom]
+    if (!e) return [0, -scrollY, innerWidth, 1e7];
+    if (windows.has(e)) return windows.get(e);
+    let r = through(holder(e)); const s = styleOf(e);
+    if (s.path !== 'none' && /inset\((100|50)%|inset\([^)]* 100%/.test(s.path)) r = NONE;
+    else if (s.position === 'absolute' && /^rect\((0|1)px,? (0|1)px,? (0|1)px/.test(s.clip)) r = NONE;
+    else if (s.x !== 'visible') {
+      const b = e.getBoundingClientRect(); const cut = meet(r, [b.left, b.top, b.right, b.bottom]); const some = cut[2] - cut[0] > 2 && cut[3] - cut[1] > 2;
+      // what a visitor reaches by scrolling a panel counts; a row of tabs is moved sideways the same way
+      r = /auto|scroll/.test(s.y) && b.height > 2 && cut[3] - cut[1] > 2 ? [cut[0], -1e7, cut[2], 1e7] : cut;
+      if (/auto|scroll/.test(s.x) && some && e.scrollWidth > e.clientWidth + 2 && tabRow(e)) r = [-1e7, r[1], 1e7, r[3]];
+    }
+    windows.set(e, r); return r;
+  };
+  const shown = (e) => {
+    if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const b = e.getBoundingClientRect(); if (b.width < 2 || b.height < 2) return false;
+    if (through(e) === NONE && styleOf(e).path === 'none') return false;
+    const r = meet(through(holder(e)), [b.left, b.top, b.right, b.bottom]); return r[2] - r[0] > 1.5 && r[3] - r[1] > 1.5;
+  };
+  const all = () => {
+    const out = [];
+    const walk = (root) => root.querySelectorAll('*').forEach((e) => { if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|LINK|META|BR)$/i.test(e.tagName) || e.ownerSVGElement) return; out.push(e); if (e.shadowRoot) walk(e.shadowRoot); });
+    walk(document.body); return out;
+  };
+
+  // ---- words and links
+  const own = (e) => clean([...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join(' '));
+  const link = (e) => e.closest('a[href]');
+  const goes = (a) => !!a && !/^(#|javascript:|$)/i.test(a.getAttribute('href') || '');
+  const turns = (a) => { try { const u = new URL(a.href); return goes(a) && u.origin === location.origin && u.pathname === location.pathname && u.search !== location.search && !!u.search; } catch { return false; } }; // another part of this page's own list
+  const text = (e) => { // what is written on it now
+    if (e.matches('input,select,textarea')) return ''; let s = '';
+    const walk = (n) => n.childNodes.forEach((c) => {
+      if (c.nodeType === 3) s += c.nodeValue;
+      else if (c.nodeType === 1 && !/^(SVG|STYLE|SCRIPT)$/i.test(c.tagName) && c.checkVisibility?.({ visibilityProperty: true, opacityProperty: true })) { const r = c.getBoundingClientRect(); if (r.width > 1.5 && r.height > 1.5) walk(c); s += ' '; }
+    });
+    walk(e); return clean(s);
+  };
+  const spoken = (e) => clean(e.getAttribute('aria-label') || e.getAttribute('title') || e.querySelector('img[alt]')?.alt || e.querySelector('[aria-label]')?.getAttribute('aria-label') || e.textContent);
+  const where = (e) => {
+    if (e.closest('footer,[role=contentinfo]')) return 'footer'; const main = e.closest('main,article');
+    if (!main && e.closest('header,[role=banner],nav,[role=navigation]')) return 'header';
+    for (let p = e; p && p !== document.body; p = up(p)) if (/(^|[\s_-])(footer)([\s_-]|$)/i.test(`${p.id} ${p.getAttribute('class') || ''}`)) return 'footer';
+    return e.getBoundingClientRect().top + scrollY < 180 && !main ? 'header' : 'page';
+  };
+
+  const S = { ids: new WeakMap(), els: [], ignore: new Set() };
+  const id = (e) => { if (!S.ids.has(e)) { S.ids.set(e, S.els.length); S.els.push(e); } return S.ids.get(e); };
+
+  // ---- what can be seen: words, pictures, fields, players, and layers with a colour of their own
+  const row = (e) => {
+    const tag = e.tagName.toLowerCase(); const t = own(e); let k = null; let words = t; let b;
+    if (/^(input|select|textarea)$/.test(tag)) { if (e.type === 'hidden') return null; k = 'field'; words = clean(e.placeholder || e.getAttribute('aria-label') || e.value || e.name); }
+    else if (t) k = 'text';
+    else if (/^(img|svg|video|iframe|canvas)$/.test(tag)) { k = tag === 'svg' ? 'img' : tag; words = clean(e.alt || ''); }
+    else if (/^(fixed|absolute)$/.test(styleOf(e).position) && !/, 0\)$|transparent/.test(styleOf(e).back) && e.offsetWidth * e.offsetHeight > 6000) k = 'layer';
+    else return null;
+    if (!shown(e)) return null;
+    if (k === 'text') { const range = document.createRange(); range.selectNodeContents(e); b = range.getBoundingClientRect(); if (b.width < 2) b = e.getBoundingClientRect(); } else b = e.getBoundingClientRect();
+    const a = link(e);
+    return { id: id(e), k, t: words.slice(0, 400), x: Math.round(b.left), y: Math.round(b.top + scrollY), w: Math.round(b.width), h: Math.round(b.height), ...(goes(a) ? { href: a.href } : {}) };
+  };
+  S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) m[r.id] = r; } return m; };
+  S.state = () => ({
+    scroll: Math.round(scrollY), height: document.documentElement.scrollHeight, path: location.pathname + location.search + location.hash, step: window.navigation?.currentEntry?.index ?? 0,
+    media: [...document.querySelectorAll('video,audio')].filter((v) => !v.closest(FOREIGN)).map((v) => ({ id: id(v), plays: !v.paused })),
+  });
+
+  // ---- the controls
+  // a link or words beside a hidden block of links, in a box of their own: a menu that opens when it is pointed at
+  const opener = (e) => {
+    const at = e.getBoundingClientRect(); if (at.top + scrollY > 260 || at.height > 120 || !at.width) return false;
+    if (!own(e) && !(e.matches('a') && text(e))) return false;
+    let p = up(e);
+    for (let i = 0; i < 2 && p && p !== document.body; i += 1, p = up(p)) {
+      const others = [...p.querySelectorAll('a[href]')].filter((x) => x !== e && !e.contains(x)); if (!others.length) continue;
+      const hidden = others.filter((x) => !shown(x));
+      return hidden.length >= 2 && hidden.length === others.length && shown(e) && !hidden.every((x) => x.closest('[class*="slide" i],[class*="carousel" i],[class*="swiper" i]'));
+    }
+    return false;
+  };
+  // the arrow of a menu entry: a button without words beside the entry's own link; together they are one control
+  const arrowOf = (e) => {
+    if (!e.matches('button[aria-expanded],[role=button][aria-expanded],button[aria-controls]') || text(e)) return null;
+    const li = e.closest('li'); if (!li) return null; const a = [...li.querySelectorAll('a[href]')].find((x) => x.closest('li') === li && text(x));
+    return a && !a.contains(e) && shown(a) && Math.abs(a.getBoundingClientRect().top - e.getBoundingClientRect().top) < 60 ? a : null;
+  };
+  const ofForm = (e) => { const f = e.closest('form'); return !!f && !f.querySelector('main,header,nav,h1'); }; // some sites put the whole page into one
+  const kindOf = (e) => {
+    const a = link(e); const leads = goes(a); if (e.matches('[role=option]')) return 'choice';
+    if (e.matches('input,textarea,select')) return e.type === 'hidden' ? null : /^(checkbox|radio)$/.test(e.type) ? 'choice' : /^(submit|image)$/.test(e.type) ? 'send' : /^(button|reset)$/.test(e.type) ? 'button' : 'field';
+    if (e.matches('button,summary,[role=button],[role=tab],[role=switch],[role=combobox],[role=slider]') && !leads) return 'button';
+    if (a && !leads) return 'button';
+    if (a && turns(a)) return 'page';
+    if (e.matches('[aria-expanded],[aria-haspopup]:not([aria-haspopup=false])')) return leads ? 'hover' : 'button';
+    if (opener(e)) return 'hover';
+    if (a) return null;
+    // no control by its name, but one for a visitor: the hand over it, or an icon that listens
+    if (!e.closest('button,[role=button],summary,label:not(:scope)') && styleOf(e).cursor === 'pointer' && (listens(e) || (e.tagName === 'LABEL' && e.control) || styleOf(up(e) || e).cursor !== 'pointer')
+      && ![...e.querySelectorAll('a[href]')].some((x) => goes(x) && shown(x))) return ofForm(e) ? 'choice' : 'plain'; // an entry of a form's own list
+    const small = (n) => n > 8 && n < 90;
+    return listens(e) && small(e.offsetWidth) && small(e.offsetHeight) && !e.closest('a[href],button,[role=button],summary,label') && !e.querySelector('a[href],button,input,[role=button]') ? 'plain' : null;
+  };
+  const isOff = (e) => e.disabled === true || e.getAttribute('aria-disabled') === 'true' || /(^|[\s_-])(swiper-button-disabled|slick-disabled|is-disabled)([\s_-]|$)/.test(e.getAttribute('class') || '');
+  /** Every control a visitor sees. `among`: only these row ids and what surrounds them (what an action has just shown); `view`: only what is near the window. */
+  S.controls = (among, view) => {
+    fresh(); const near = (e) => { const b = e.getBoundingClientRect(); return b.width > 1.5 && b.height > 1.5 && b.bottom > -50 && b.top < innerHeight + 50; };
+    const news = among && new Set(among); const isNew = (e) => !news || news.has(S.ids.get(e)) || [...e.querySelectorAll('*')].some((c) => news.has(S.ids.get(c)));
+    let list = [];
+    for (const e of all()) {
+      if (view && !near(e)) continue; const a = link(e); if (a && a !== e) continue;
+      let kind = kindOf(e); const word = kind === 'button' ? arrowOf(e) : null;
+      if (!kind || !shown(e) || !(isNew(e) || (word && isNew(word)))) continue;
+      if (kind === 'button' && !e.matches('button,summary,input,a') && e.offsetWidth * e.offsetHeight > 120000) continue; // a whole section that calls itself a button
+      if (kind === 'button' && e.form && e.type === 'submit') kind = 'send';
+      list.push({ e, kind, word });
+    }
+    // an entry and its arrow: the arrow opens it on a phone, the entry where there is a mouse
+    for (const c of [...list]) if (c.word) { const entry = list.find((o) => o.e === c.word); if (entry) list.splice(list.indexOf(innerWidth < 900 ? entry : c), 1); }
+    // one control for one thing: a wrapper gives way to the control inside it
+    list = list.filter((c) => !list.some((o) => o !== c && c.e.contains(o.e) && !(c.kind === 'hover' && o.kind === 'plain') && (c.kind !== 'button' || o.kind !== 'plain')));
+    list = list.filter((c) => !['plain', 'choice'].includes(c.kind) || c.e.matches('input') || !list.some((o) => o !== c && o.e.contains(c.e)));
+    const seen = [];
+    return list.flatMap(({ e, kind, word }) => {
+      const b = e.getBoundingClientRect(); const x = Math.round(b.left + b.width / 2); const y = Math.round(b.top + scrollY + b.height / 2);
+      if (seen.some((s) => Math.abs(s[0] - x) < 4 && Math.abs(s[1] - y) < 4)) return []; seen.push([x, y]);
+      const form = e.form || e.closest('form'); const a = link(e);
+      return [{
+        id: id(e), kind, text: text(word || e).slice(0, 120), says: spoken(word || e).slice(0, 120), at: where(e), x, y, w: Math.round(b.width), h: Math.round(b.height),
+        foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: isOff(e), among: id(up(e.closest('li') || e) || e),
+        ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(goes(a) ? { href: a.href } : {}),
+      }];
+    });
+  };
+  /** The header with everything in it, hidden panels too: on two pages with the same one its menus need to be used once. */
+  S.header = () => {
+    const heads = [...document.querySelectorAll('header,[role=banner],nav')].filter((e) => !e.closest('main,article,footer') && !e.closest(FOREIGN)); const out = new Set();
+    heads.forEach((h) => h.querySelectorAll('a[href],button,summary,input,[aria-expanded]').forEach((e) => {
+      const b = e.getBoundingClientRect(); let to = ''; try { to = goes(e.closest('a[href]')) ? new URL(e.href).host + new URL(e.href).pathname : ''; } catch { /* no address */ } // "#" is another address on every page
+      out.add(`${e.tagName}|${clean(e.textContent).slice(0, 80)}|${e.getAttribute('aria-label') || ''}|${to}|${Math.round(b.left / 4)},${Math.round(b.width / 4)}`);
+    }));
+    return [...out].sort().join('\n');
+  };
+
+  // ---- pressing
+  const intoView = (e, b, side) => e.scrollIntoView({ block: b.height > innerHeight ? 'start' : 'center', inline: side ? 'center' : 'nearest', behavior: 'instant' });
+  S.here = (i) => !!S.els[i]?.isConnected;
+  S.bring = (i) => {
+    const e = S.els[i]; if (!e?.isConnected) return false; const b = e.getBoundingClientRect(); const mid = b.left + b.width / 2; const side = mid < 0 || mid > innerWidth;
+    if (b.top >= 0 && b.bottom <= innerHeight && !side) return false; intoView(e, b, side); return true;
+  };
+  /** Where to press it, [x, y] in the window; null when it does not show or something else lies over it. */
+  S.point = (i) => {
+    fresh(); const e = S.els[i]; if (!e?.isConnected || !shown(e)) return null;
+    let b = e.getBoundingClientRect(); if (b.top < 0 || b.bottom > innerHeight) { intoView(e, b, false); b = e.getBoundingClientRect(); }
+    const l = Math.max(b.left, 0); const r = Math.min(b.right, innerWidth);
+    for (const [px, py] of [[0.5, 0.5], [0.5, 0.25], [0.2, 0.5], [0.8, 0.5]]) {
+      const x = l + (r - l) * px; const y = b.top + Math.min(b.height * py, 40); let hit = document.elementFromPoint(x, y);
+      while (hit?.shadowRoot) { const n = hit.shadowRoot.elementFromPoint(x, y); if (!n || n === hit) break; hit = n; }
+      const over = hit?.closest('button,summary,[role=button]'); // its own button, laid over the word
+      if (over && !over.contains(e) && !e.contains(over) && spoken(e) && spoken(over).toLowerCase().includes(spoken(e).toLowerCase()) && over.closest('li')?.contains(e)) return [x, y];
+      if (hit && (e.contains(hit) || hit.contains(e))) { const a = hit.closest('a[href]'); if (!a || a.contains(e) || !e.contains(a) || e.tagName === 'LI') return [x, y]; }
+    }
+    return null;
+  };
+  /** The control after it was used: where it is now and what it says of itself. */
+  S.after = (i) => { const e = S.els[i]; if (!e) return null; const b = e.getBoundingClientRect(); return { y: Math.round(b.top + scrollY + b.height / 2), shows: b.width > 0, open: e.getAttribute('aria-expanded') === 'true' }; };
+
+  // ---- calm: nothing was changed for a moment and no animation with an end is running. What never rests is left out
+  let last = performance.now(); const busy = new Map();
+  new MutationObserver((l) => { for (const m of l) { if (S.ignore.has(m.target)) continue; busy.set(m.target, (busy.get(m.target) || 0) + 1); last = performance.now(); } })
+    .observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  S.watch = (begin) => { if (begin) busy.clear(); else for (const [e, n] of busy) if (n > 1) S.ignore.add(e); };
+  const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+  const loading = (i) => { if (i.complete) return false; const b = i.getBoundingClientRect(); return b.width > 2 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth && i.checkVisibility({ visibilityProperty: true }); };
+  S.calm = async (max = 1800, hold = 100) => {
+    const t = performance.now(); let y = scrollY; await wait(40);
+    while (performance.now() - t < max) {
+      const moves = document.getAnimations().some((a) => a.playState === 'running' && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime) && !S.ignore.has(a.effect.target));
+      const rolls = Math.abs(scrollY - y) > 0.5; y = scrollY; const pictures = [...document.images].some(loading) && performance.now() - t < max - 60;
+      if (!moves && !rolls && !pictures && performance.now() - last > hold) return true;
+      await wait(30);
+    }
+    return false;
+  };
+  Object.defineProperty(window, '__sdAct', { value: S });
+}

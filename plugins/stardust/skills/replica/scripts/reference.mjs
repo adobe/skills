@@ -116,6 +116,8 @@ Usage: node reference.mjs freeze <url> <dir> --width <px> [options]
   --chrome-region <name=sel[|buildSel]>   a chrome-parity region the snapshot also measures (repeatable; header and
                        footer by landmark always)
   --no-snapshot        no live snapshot (default: one, when the diff scripts sit beside this dir — below)
+  --actions            the load that becomes baseline.png also uses everything a visitor can use, when the picture and the
+                       snapshot are saved (stitch-shot --actions → <dir>/actions/); --menus <dir> --page <name> as there
        node reference.mjs status <dir> [--json] [--url <u>] [--width <px>]   the stored reference on one line
        node reference.mjs mask <dir>                                         only the pixel-compare --mask argument
        node reference.mjs settings <dir> [--consent <sel>] [--dismiss <sel,…>] [--no-dismiss] [--locale <tag>]
@@ -171,8 +173,8 @@ const round2 = (n) => Number(Number(n).toFixed(2));
 // ── pure ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const HOLD_MIN_DEFAULT = 2000; // stitch-shot's
 const NUM = { '--hold-min': 'holdMin', '--width': 'width', '--vh': 'vh', '--captures': 'captures', '--floor-max': 'floorMax', '--height-max': 'heightMax', '--variable-max': 'variableMax', '--band': 'band', '--band-min': 'bandMin', '--pad': 'pad', '--timeout': 'timeout' };
-const STR = { '--consent': 'consent', '--dismiss': 'dismiss', '--locale': 'locale', '--url': 'url', '--main': 'main', '--expect-url': 'expectUrl' };
-const BOOL = { '--hold-timers': 'holdTimers', '--no-dismiss': 'noDismiss', '--headed': 'headed', '--force': 'force', '--json': 'json', '--inherit': 'inherit', '--no-snapshot': 'noSnapshot' };
+const STR = { '--consent': 'consent', '--dismiss': 'dismiss', '--locale': 'locale', '--url': 'url', '--main': 'main', '--expect-url': 'expectUrl', '--menus': 'menus', '--page': 'page' };
+const BOOL = { '--hold-timers': 'holdTimers', '--no-dismiss': 'noDismiss', '--headed': 'headed', '--force': 'force', '--json': 'json', '--inherit': 'inherit', '--no-snapshot': 'noSnapshot', '--actions': 'actions' };
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
   const o = { cmd, pos: [], width: null, vh: null, consent: null, dismiss: null, noDismiss: false, locale: null, holdTimers: null, holdMin: null, headed: false, force: false, json: false, url: null, main: null, chromeRegions: [], noSnapshot: false, expectUrl: null, ...DEFAULTS };
@@ -394,7 +396,7 @@ export function freeze(o, deps) {
   const snapAt = join(o.dir, 'ref-1.snapshot.json');
   for (const png of names) {
     // ref-1 becomes baseline.png: its load is the one the snapshot is taken from
-    const { code, why } = deps.capture(o.url, png, o, plan && /ref-1\.png$/.test(png) ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec)] : []);
+    const { code, why } = deps.capture(o.url, png, o, /ref-1\.png$/.test(png) ? [...(plan ? ['--snapshot', snapAt, '--snapshot-spec', JSON.stringify(plan.spec)] : []), ...(o.actions ? ['--actions', join(o.dir, 'actions'), ...(o.menus ? ['--menus', o.menus, '--page', o.page || ''] : [])] : [])] : []);
     if (code === SOURCE_CHANGED_EXIT) return { code, line: `reference: not frozen — ${why || `SOURCE CHANGED: ${o.url} (stitch-shot exit ${code})`}` };
     if (code !== 0) return { code: code === 3 || code === 124 ? code : 1, line: `reference: not frozen — the ${o.captures > 1 && png === names[0] ? 'priming ' : ''}capture ${code === 3 ? 'met a bot challenge (stitch-shot exit 3)' : code === 124 ? `exceeded its ${o.timeout}s deadline (exit 124 — no verdict, re-run)` : `failed (stitch-shot exit ${code})`}` };
   }

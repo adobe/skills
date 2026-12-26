@@ -23,8 +23,8 @@ You do not need any other stardust document, except the two named below.
    can hold it, a block only for a composition or a repeating unit, one block per pattern with variants, one name per
    block. `davids-model-lint.mjs` exits 0. The words, links, images and alt texts are the source's, copied by script
    and never retyped.
-3. **Works the same.** Every menu, carousel, filter, search, form, video and load-more of the source works, and a check
-   uses it. A list that updates itself on the source updates itself here: typed copies are not done. What cannot be
+3. **Works the same.** Every menu, carousel, filter, search, form, video and load-more of the source works.
+   `check-once.mjs` uses all it can press; swipes, hover effects and what starts by itself you compare yourself. A list that updates itself on the source updates itself here: typed copies are not done. What cannot be
    rebuilt (a private backend) is listed with the reason.
 
 In that order; then the time taken, then the tokens. No redesign and no improvement: a difference you like is a defect.

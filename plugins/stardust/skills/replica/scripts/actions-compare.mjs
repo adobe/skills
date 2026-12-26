@@ -1,0 +1,157 @@
+/* eslint-disable no-restricted-syntax, max-len, object-curly-newline, no-use-before-define, no-continue */
+/**
+ * skills/replica/scripts/actions-compare.mjs
+ *
+ * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
+ */
+// what a control is called, in the languages of most sites
+export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng)/i;
+export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
+export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
+export const MORE = /\b(load|show|see|view) (more|all)\b|mehr (anzeigen|laden)|voir plus|ver más|mostra altro|toon meer/i;
+const STEP = /\b(next|prev(ious)?|nächste|vorherige|suivant|précédent|siguiente|anterior|volgende|vorige)\b|\b(slide|carousel|page|item)\b.*\d|^\d+$/i;
+/** Why a control was listed and not used. */
+export const UNUSED = { foreign: "another company's", off: 'switched off', form: 'part of a form', time: 'no time left', link: 'a link like its neighbours', like: 'like its neighbours', reach: 'out of reach', gone: 'no longer there', header: 'same header as an earlier page' };
+export const PLACE_TOL = 8; // px an open panel may be away from its place
+const LOOKS_MAX = 10; // % of an open area that may differ before it is noted
+const words = (t) => String(t || '').toLowerCase().normalize('NFKC').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** What a visitor would call it: the words on it, or what it says of itself where it bears only a sign. */
+export const nameOf = (c) => (words(c.text).length ? c.text : c.says || c.text || '');
+const bag = (rows) => { const m = new Map(); rows.filter((r) => r.k === 'text' || r.k === 'field').forEach((r) => words(r.t).forEach((w) => m.set(w, (m.get(w) || 0) + 1))); return m; };
+const lost = (a, b) => [...a].flatMap(([w, n]) => Array(Math.max(0, n - (b.get(w) || 0))).fill(w)); // the words of a that b does not have
+const net = (a, b) => { const m = new Map(); lost(bag(a), bag(b)).forEach((w) => m.set(w, (m.get(w) || 0) + 1)); return m; };
+const overlap = (a, b) => { const x = new Set(words(a)); const y = new Set(words(b)); return x.size && y.size ? [...x].filter((w) => y.has(w)).length / Math.max(x.size, y.size) : 0; };
+const some = (list, n, sep = ' ') => list.slice(0, n).join(sep) + (list.length > n ? ` … (${list.length})` : '');
+/** Where a control is now: a panel that opened may have moved it. */
+const now = (c) => (c.after?.shows ? c.after.y : c.y);
+
+/** Pairs the controls of the two sides: first by their words, then by their place, measured from the nearest pair already found. → { got: Map live index → build index, extra } */
+export function pairs(L, B) {
+  const got = new Map(); const taken = new Set();
+  const each = (score) => {
+    const all = [];
+    L.forEach((l, i) => { if (!got.has(i)) B.forEach((b, j) => { if (taken.has(j) || (b.foreign && !l.foreign) || (l.kind === 'field') !== (b.kind === 'field')) return; const s = score(l, b, i); if (s > 0) all.push({ s, i, j }); }); });
+    all.sort((p, q) => q.s - p.s).forEach(({ i, j }) => { if (!got.has(i) && !taken.has(j)) { got.set(i, j); taken.add(j); } });
+  };
+  const number = (c) => (/\b(slide|carousel|page|item)\b/i.test(c.says) ? Number((c.says.match(/\d+/) || [0])[0]) : 0); const numbers = (l, b) => number(l) && number(b);
+  const alike = (l, b) => (numbers(l, b) ? Number(number(l) === number(b)) : l.text && l.text === b.text ? 1 : l.text && b.text ? overlap(l.text, b.text) : Math.max(overlap(l.says, b.says), overlap(nameOf(l), nameOf(b))));
+  const once = (list, c) => list.filter((o) => nameOf(o) === nameOf(c)).length === 1;
+  each((l, b) => { const w = alike(l, b); return w > 0.6 && once(L, l) && once(B, b) ? w + (l.at === b.at ? 0.5 : 0) + (b.did ? 0.1 : 0) : 0; });
+  const shift = L.map((l) => { let best = null; got.forEach((j, i) => { const d = Math.abs(L[i].y - l.y) + (L[i].at === l.at ? 0 : 1e5); if (!best || d < best.d) best = { d, y: B[j].y - L[i].y }; }); return best ? best.y : 0; });
+  const apart = (l, b, i) => { // null: too far to be the same one
+    const both = Math.min(l.x + l.w / 2, b.x + b.w / 2) - Math.max(l.x - l.w / 2, b.x - b.w / 2); const dy = Math.min(Math.abs(b.y - l.y - shift[i]), Math.abs(b.y - l.y));
+    return (both >= Math.min(l.w, b.w) * 0.5 || Math.abs(l.x - b.x) <= 40) && dy <= 80 ? (Math.abs(l.x - b.x) + dy) / 200 : null;
+  };
+  each((l, b, i) => { const f = apart(l, b, i); return f !== null && alike(l, b) > 0.6 ? 3 - f : 0; });
+  each((l, b, i) => { const f = apart(l, b, i); return f === null || (numbers(l, b) && number(l) !== number(b)) ? 0 : 1.5 - f; });
+  each((l, b, i) => (alike(l, b) > 0.6 && !apart(l, b, i) ? 0.5 : 0));
+  return { got, extra: B.filter((_, j) => !taken.has(j)) };
+}
+
+/** The opened area of both sides, laid on each other: how many of its pixels differ, in per cent; null = nothing to compare. read(side, control) → PNG or null; match = pixelmatch. */
+export function openedArea(l, b, { read, match }) {
+  const d = l.did; if (!d.box || !b.did.box || !d.picture || !b.did.picture) return null; const A = read('live', l); const B = read('build', b); if (!A || !B) return null;
+  const shift = Math.round(now(b) - b.did.picture.y - (now(l) - d.picture.y)); const top = d.box.y - d.picture.y; const foot = d.box.b - d.picture.y;
+  const x0 = Math.max(0, d.box.x - 4); const y0 = Math.round(Math.max(0, -shift, top - 4)); const w = Math.floor(Math.min(A.width, B.width, d.box.r + 4) - x0); const h = Math.floor(Math.min(A.height, B.height - shift, foot + 4) - y0);
+  if (w < 8 || h < 8) return null;
+  const cut = (img, x, y) => { const o = Buffer.alloc(w * h * 4); for (let i = 0; i < h; i += 1) img.data.copy(o, i * w * 4, ((y + i) * img.width + x) * 4, ((y + i) * img.width + x + w) * 4); return o; };
+  const one = cut(A, x0, y0); let best = Infinity;
+  for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { // one px beside is the same picture
+    const x = x0 + dx; const y = y0 + shift + dy; if (x < 0 || x + w > B.width || y < 0 || y + h > B.height) continue;
+    best = Math.min(best, match(one, cut(B, x, y), null, w, h, { threshold: 0.1 })); if (best / (w * h) < 0.003) break;
+  }
+  return Number.isFinite(best) ? Number(((100 * best) / (w * h)).toFixed(2)) : null;
+}
+/** Posts of a social network: other ones every day. */
+const isFeed = (d) => { const h = d.appeared.filter((r) => r.href); return h.length > 2 && h.filter((r) => /\/\/(www\.)?(instagram|facebook|tiktok|twitter|x|pinterest)\.com/.test(r.href)).length > h.length / 2; };
+const textBox = (rows) => { const r = rows.filter((x) => x.k === 'text'); return r.length ? { left: Math.min(...r.map((x) => x.x)), top: Math.min(...r.map((x) => x.y)), right: Math.max(...r.map((x) => x.x + x.w)), bottom: Math.max(...r.map((x) => x.y + x.h)) } : null; };
+
+/**
+ * live, build = two records. place(address, 'live' | 'build') → one spelling for the addresses that mean the same page. eyes = { read, match } of
+ * openedArea, or null: the pictures are not compared. → { problems: they fail the page, notes: they do not, compared }, each [{ control, what, detail }]. Pure.
+ */
+export function compareActions(live, build, { place, eyes = null }) {
+  const problems = []; const notes = []; let compared = 0;
+  const L = (href) => place(href, 'live'); const B = (href) => place(href, 'build');
+  const addresses = (rows, spell) => new Set(rows.filter((r) => r.href).map((r) => spell(r.href)));
+  // a slider is judged as a whole: which slide a dot or an arrow brings depends on the one before
+  const sliders = []; const isDot = (c) => /\d/.test(nameOf(c));
+  for (const l of live.controls) {
+    if (!STEP.test(nameOf(l)) || l.kind === 'page' || l.foreign) continue; const s = sliders.find((x) => Math.abs(x.y - l.y) < 60 && x.at === l.at);
+    if (s) s.of.push(l); else sliders.push({ y: l.y, at: l.at, of: [l], dead: 0 });
+  }
+  const sliderOf = (l) => sliders.find((s) => s.of.includes(l) && s.of.some((x) => x.did && !x.did.none));
+
+  /** What an action shows, on both sides. `pct` = how much of the opened area differs. */
+  const opened = (l, b, say, pct) => {
+    const d = l.did; const e = b.did;
+    // a word that was there before as well says nothing
+    const less = (p, q, r, s) => { const n = new Set(lost(r, s)); return lost(p, q).filter((w) => n.has(w)); };
+    const missing = less(bag(d.appeared), bag(e.appeared), net(d.appeared, d.gone), net(e.appeared, e.gone)); const more = less(bag(e.appeared), bag(d.appeared), net(e.appeared, e.gone), net(d.appeared, d.gone));
+    if (missing.length) say('words missing', some(missing, 14)); if (more.length) say('words too many', some(more, 14));
+    const here = addresses(e.appeared, B); const gone = [...addresses(d.appeared, L)].filter((x) => !here.has(x)); if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5));
+    const p = textBox(d.appeared); const q = textBox(e.appeared); if (!p || !q || missing.length || more.length || (pct !== null && pct <= 1)) return;
+    const away = (k) => { const v = q[k] - p[k]; return k === 'top' || k === 'bottom' ? Math.min(Math.abs(v), Math.abs(v - (now(b) - now(l)))) : Math.abs(v); }; // in height: on the page, or from its control
+    const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (off.some((k) => k !== 'right')) say('another place', off.map((k) => `${k} ${q[k] > p[k] ? '+' : ''}${Math.round(q[k] - p[k])} px`).join(', '));
+  };
+  const one = (l, b, way, near) => {
+    const say = (what, detail = '') => problems.push({ control: way, what, detail }); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
+    if (l.foreign) { note('not compared', UNUSED.foreign); return; }
+    // a button or a menu word that only leads away on the live page may be a link here
+    const to = l.href || (d && !d.appeared.length && d.goes);
+    if (to && l.kind !== 'page' && !(b?.did && !b.did.none)) { const t = L(to); if (near.some((x) => x.href && B(x.href) === t && (overlap(x.t, nameOf(l)) > 0.5 || !words(nameOf(l)).length)) || (b?.action && B(b.action) === t)) { compared += 1; return; } }
+    if (!b && !d?.appeared.length && nameOf(l) && near.some((x) => x.href && overlap(x.t, nameOf(l)) > 0.8)) { compared += 1; return; }
+    if (!b) { // not used on the live page, and not found here: a note, unless the control itself is what counts
+      if (d?.none) return; const sure = d || [UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused);
+      if (sure) say('missing'); else note('not found here', `not used on the live page: ${l.unused}`); return;
+    }
+    if (!d) { if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
+    if (d.none) return; compared += 1; const e = b.did;
+    const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { const dots = slider.of.filter(isDot); if (l !== dots[0] && l !== dots.at(-1)) slider.dead += 1; return; } // the first or last dot may already be the current one
+    if (!e) { say('cannot be used', b.unused); return; }
+    if (e.none) { say('does nothing', `on the live page it ${d.appeared.length ? `shows ${some(d.appeared.filter((r) => r.t).map((r) => r.t.slice(0, 40)), 3, ' / ')}` : d.dx ? 'moves' : d.goes ? `goes to ${L(d.goes) || '/'}` : d.gone.length ? `hides ${some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / ')}` : d.media.join() || 'scrolls'}`); return; }
+    if (d.by !== e.by && d.appeared.length && [d.by, e.by].includes('hover')) say('opens another way', `${d.by === 'hover' ? 'pointed at' : 'pressed'} on the live page, ${e.by === 'hover' ? 'pointed at' : 'pressed'} here`);
+    if (l.kind === 'page') { if (!e.goes && !e.appeared.length) say('does nothing', 'it shows another part of the list on the live page'); } else if (d.goes) { if (!e.goes) say('goes nowhere', `to ${L(d.goes) || '/'} on the live page`); else if (L(d.goes) !== B(e.goes)) say('goes elsewhere', `to ${B(e.goes) || '/'}, on the live page to ${L(d.goes) || '/'}`); }
+    const hides = CLOSE.test(nameOf(l)); const pct = eyes && d.appeared.length ? openedArea(l, b, eyes) : null;
+    if (d.appeared.length && !hides && !slider && !isFeed(d)) opened(l, b, say, pct);
+    else if (d.gone.length && !d.appeared.length && !slider) { // a filter: what it takes away
+      if (!e.gone.length) say('hides nothing', some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / '));
+      else if (!hides) { const p = net(d.gone, d.appeared); const q = net(e.gone, e.appeared); const stays = lost(p, q); const more = lost(q, p); if (stays.length || more.length) say('hides something else', [stays.length ? `stays: ${some(stays, 8)}` : '', more.length ? `is gone: ${some(more, 8)}` : ''].filter(Boolean).join('; ')); }
+    } else if (hides && d.gone.length && !e.gone.length) say('hides nothing', some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / '));
+    if (d.dx && !d.appeared.length && Math.abs(d.dx - e.dx) > Math.max(12, Math.abs(d.dx) * 0.1)) say('moves another way', `${e.dx} px, on the live page ${d.dx}`);
+    if (d.media.length && !e.media.length) say('plays nothing', `the film ${d.media.join()} on the live page`);
+    if (Math.abs(d.scroll) > 40 && !d.appeared.length && Math.abs(d.scroll - e.scroll) > Math.max(60, (live.height || 0) / 100)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`);
+    if (l.closed && b.closed === false) say('does not close');
+    if (pct > LOOKS_MAX && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
+    if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared);
+  };
+  const level = (Ls, Bs, way, near) => {
+    const { got } = pairs(Ls, Bs); Ls.forEach((l, i) => one(l, got.has(i) ? Bs[got.get(i)] : null, [...way, nameOf(l).slice(0, 40) || `(${l.kind} at ${l.x}, ${l.y})`], near)); return got;
+  };
+  const got = level(live.controls, build.controls, [], build.links || []);
+  for (const s of sliders) { // all that its steps bring, together
+    const mine = s.of.map((l) => [l, build.controls[got.get(live.controls.indexOf(l))]]).filter(([, b]) => b); if (!mine.length || !s.of.some((l) => l.did && !l.did.none)) continue;
+    const say = (what, detail) => problems.push({ control: [`slider at ${s.y}`], what, detail }); const rows = (cs) => cs.flatMap((c) => [...(c.did?.appeared || []), ...(c.did?.gone || [])]); const said = (rs) => [...bag(rs.filter((r) => r.k === 'text' && !/^[\d/ ]+$/.test(r.t))).keys()];
+    const there = rows(mine.map(([l]) => l)); const here = rows(mine.map(([, b]) => b));
+    if (s.dead) say('does nothing', `${s.dead} of its ${s.of.filter((l) => isDot(l) && l.did && !l.did.none).length} dots`);
+    const known = new Set([...said(here), ...words((build.words || []).join(' ')), ...live.controls.filter((l) => l.at === 'header').flatMap((l) => words(nameOf(l)))]);
+    const missing = said(there).filter((w) => !known.has(w)); if (missing.length > 1) say('words missing', some(missing, 14));
+    const have = addresses(here, B); const gone = [...addresses(there, L)].filter((x) => !have.has(x)); if (gone.length) say('links missing', some(gone.map((x) => x || '/'), 5));
+  }
+  return { problems, notes, compared };
+}
+/** A problem in one line. */
+export const sayAction = (p) => `action "${p.control.join(' › ')}" ${p.what}${p.detail ? `: ${p.detail}` : ''}`;
+/** What stands after a second look at the live page: a problem counts when both looks say it. A control the second look could not use excuses nothing. Pure. */
+export function bothSay(first, second, secondLive) {
+  const key = (p) => `${p.control.join(' › ')} ${p.what}`; const again = new Set(second.map(key));
+  const unused = new Set(); const walk = (list, way) => list.forEach((c) => { const w = [...way, nameOf(c).slice(0, 40)]; if (c.unused) unused.add(w.join(' › ')); walk(c.inside || [], w); }); walk(secondLive.controls, []);
+  return first.filter((p) => again.has(key(p)) || p.control.some((_, i) => unused.has(p.control.slice(0, i + 1).join(' › '))));
+}
+/** The record with the header controls of the page they were used on. Pure. */
+export function withHeader(record, owner) {
+  if (!record.header.same || !owner) return record;
+  const mine = (c) => c.at === 'header'; return { ...record, header: { key: record.header.key }, controls: [...owner.controls.filter((c) => mine(c) && !c.late), ...record.controls.filter((c) => !(mine(c) && c.unused === UNUSED.header))] };
+}
+/** The record without them: they are judged on the page they were used on. Pure. */
+export const withoutHeader = (record) => ({ ...record, controls: record.controls.filter((c) => c.unused !== UNUSED.header) });

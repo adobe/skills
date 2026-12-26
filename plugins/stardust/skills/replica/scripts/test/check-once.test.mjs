@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, filmProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
+import { contentProblems, embedKey, embedProblems, filmProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lookAgain, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -174,6 +174,7 @@ check('pickDetails: worst first, every template before a second page of one', ()
 });
 check('freezeOrder: one page of every type first', () => {
   assert.deepEqual(freezeOrder([['a', 't'], ['b', 't'], ['c', 't'], ['d', 'u'], ['e']].map(([slug, type]) => ({ slug, type }))).map((p) => p.slug), ['a', 'd', 'e', 'b', 'c']);
+  assert.deepEqual(freezeOrder([['a', '/x'], ['b', '/y'], ['home', '/']].map(([slug, p]) => ({ slug, type: 't', url: `https://s.example${p}` })), '/').map((p) => p.slug), ['home', 'a', 'b']);
 });
 check('hintSeconds: a safety net of half an hour to 6 hours (run-bg refuses more); the summary lists failures first', () => {
   assert.equal(hintSeconds(1, 4, 3), 1800); assert.equal(hintSeconds(5000, 4, 3), 21600); assert.ok(hintSeconds(50, 4, 1) > hintSeconds(50, 4, 3));
@@ -219,5 +220,13 @@ check('--help answers in an empty directory and writes nothing', () => {
   });
   await later('lateFiles: what arrives while waiting is right; a host without a cache is never cleared', async () => { let n = 0; const l = await lateFiles(['a.css'], { ask: async () => { n += 1; return n > 3 ? 'same' : 'older'; }, wait }); assert.equal(l.size, 0); });
 }
+check('actions: a problem fails the width and asks for a second look, a note does not; what is not recorded is an error, not a round', () => {
+  const p = { control: ['Menu', 'Tours'], what: 'links missing', detail: '/night' }; const of = (actions) => widthResult({ pass: true, pct: 0 }, { overflow: 0, look: 'a', actions });
+  const bad = of({ key: 'k1', problems: [p], notes: [] }); assert.deepEqual(bad.reasons, ['action "Menu › Tours" links missing: /night']); assert.equal(bad.pass, false); assert.equal(lookAgain(bad), true);
+  assert.equal(of({ key: 'k1', problems: [], notes: [p] }).pass, true); const none = of({ error: 'not recorded' }); assert.equal(none.pass, false); assert.equal(none.error, 'not recorded'); assert.equal(lookAgain(none), false); assert.equal(roundsUsed(null, none), 0);
+  // a script is repaired without a pixel changing: a round when it still fails, one more check when it does not
+  const old = { ...bad, fails: 1 }; assert.equal(roundsUsed(old, bad), 1); assert.equal(roundsUsed(old, of({ key: 'k2', problems: [p], notes: [] })), 2);
+  assert.match(stillFailing({ 360: bad }, { 360: { look: 'a', overflow: 0, actions: { key: 'k1', problems: [p] } } }), /it draws what it drew/); assert.equal(stillFailing({ 360: bad }, { 360: { look: 'a', overflow: 0, actions: { key: 'k2', problems: [] } } }), null);
+});
 console.log(failed ? `\ncheck-once: ${failed} check(s) failed` : '\ncheck-once: all checks passed');
 process.exit(failed ? 1 : 0);

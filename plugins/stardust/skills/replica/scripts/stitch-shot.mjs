@@ -243,6 +243,11 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
                     (no capture record). The capture record names it: snapshot { file, capturedAt, contentHash }
   --snapshot-spec <json>  what it covers: { contentDiff: [{ profile, main, chrome }], visualDiff: [{ main }],
                     chromeParity: [{ regions }] } (default: --main main, chrome-parity's header and footer)
+  --actions <dir>   then use everything a visitor can use on this very page, menus first, and record what each does
+                    (actions-use.mjs → <dir>/record.json, record.md to read, a picture of every open state). It starts when all
+                    other files are written and changes none of them; no navigation. No form is sent. A failure is one
+                    line and no record, never another exit code
+  --menus <dir> --page <name>   the headers used so far, one file each: menus of the same header are not used again
   --help            this text
 
 Origin baseline (opt-in, default OFF — gate.sh --gate-against-baseline): one frozen origin per page and width,
@@ -286,7 +291,7 @@ export class UsageError extends Error { constructor(msg) { super(msg); this.name
 export function parseArgs(argv) {
   const rest = argv.slice(2);
   const pos = [];
-  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, expectUrl: null, build: false, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false, snapshot: null, snapshotSpec: null };
+  const opts = { width: 1440, vh: 900, settle: false, consent: null, dismiss: [], hide: [], noDismiss: false, headed: false, locale: null, ua: null, wait: null, timeout: 60000, expectUrl: null, build: false, holdTimers: null, freezeBaseline: false, checkBaseline: false, force: false, snapshot: null, snapshotSpec: null, actions: null, menus: null, page: null };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--width') { opts.width = Number(rest[i += 1]); }
@@ -311,6 +316,7 @@ export function parseArgs(argv) {
     else if (a === '--force') { opts.force = true; }
     else if (a === '--snapshot') { opts.snapshot = rest[i += 1]; if (!opts.snapshot) throw new UsageError('--snapshot needs <file>'); }
     else if (a === '--snapshot-spec') { try { opts.snapshotSpec = JSON.parse(rest[i += 1]); } catch (e) { throw new UsageError(`--snapshot-spec needs JSON (${e.message})`); } }
+    else if (['--actions', '--menus', '--page'].includes(a)) { opts[a.slice(2)] = rest[i += 1]; if (!opts[a.slice(2)]) throw new UsageError(`${a} needs a value`); }
     else if (a.startsWith('--')) { throw new UsageError(`unknown flag ${a}`); }
     else pos.push(a);
   }
@@ -319,6 +325,7 @@ export function parseArgs(argv) {
   if (opts.wait == null) opts.wait = opts.settle ? 3000 : 1200;
   if (opts.still && !(opts.build && opts.settle)) throw new UsageError('--still needs --build and --settle: only a page of ours says when it is ready');
   if (opts.build && opts.expectUrl) throw new UsageError('--build compares no landing: drop --expect-url');
+  if (opts.menus && !(opts.actions && opts.page)) throw new UsageError('--menus needs --actions and --page: whose menus are recorded?');
   return { url, out, opts };
 }
 
@@ -464,7 +471,7 @@ export const FREEZE_CSS = '*,*::before,*::after{animation-play-state:paused!impo
 function adoptFreezeSheet(css) {
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; document.__sdFreeze = sheet;
   return document.adoptedStyleSheets.includes(sheet) ? sheet.cssRules.length : 0;
 }
 const firstLine = (e) => String((e && e.message) || e).split('\n')[0];
@@ -927,6 +934,28 @@ async function takeSnapshot(page, url, opts, { html, status, tier }) {
   return snap;
 }
 
+/** Undo what the picture needed, so that the page answers a visitor again: the freeze, the hidden layers, the covered and stopped films. */
+export async function thaw(page) {
+  await uncoverEmbeds(page); await page.evaluate(layerPassScript(0));
+  await page.evaluate((css) => {
+    if (document.__sdFreeze) document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== document.__sdFreeze);
+    for (const s of document.querySelectorAll('style')) if (s.textContent === css) s.remove();
+    for (const v of document.querySelectorAll('video')) { delete v.play; if ((window.__sdFilms || []).includes(v)) { v.autoplay = true; v.play().catch(() => {}); } }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, FREEZE_CSS);
+}
+/** --actions: after everything else is written, on the same page. Never throws: the reference stands without it. */
+async function takeActions(page, opts) {
+  try {
+    const { recordActions } = await import(new URL('./actions-use.mjs', import.meta.url).href); await thaw(page);
+    const file = (key) => join(opts.menus, `${opts.width}-${key}.json`);
+    const earlier = (key) => { try { const { page: name } = JSON.parse(readFileSync(file(key), 'utf8')); return name === opts.page ? null : name; } catch { return null; } };
+    const r = await recordActions(page, opts.actions, { width: opts.width, few: 2, ...(opts.menus ? { earlier } : {}) });
+    if (opts.menus && !r.header.same) { mkdirSync(opts.menus, { recursive: true }); writeJsonAtomic(file(r.header.key), { page: opts.page, at: r.at }); }
+    console.log(`actions ${opts.actions}: ${r.controls.length} controls, ${r.used} uses in ${Math.round(r.ms / 1000)} s${r.header.same ? `, header as on ${r.header.same}` : ''}${r.late ? `, ${r.late} not used: no time left` : ''}${r.forms.length ? `, ${r.forms.length} form(s) held back` : ''}`);
+  } catch (e) { rmSync(opts.actions, { recursive: true, force: true }); console.error(`stitch-shot: actions not recorded: ${firstLine(e)}`); }
+}
+
 async function main() {
   // The browserless subcommands gate.sh calls (HELP § Origin baseline) — before parseArgs, which needs <url> <out.png>.
   const sub = process.argv[2];
@@ -948,6 +977,7 @@ async function main() {
   const sidecar = opts.freezeBaseline ? null : sidecarOf(out);
   if (sidecar) rmSync(sidecar, { force: true }); // a refused or failed capture leaves no record of an earlier one
   if (opts.snapshot) rmSync(opts.snapshot, { force: true }); // nor a snapshot of an earlier load under that name
+  if (opts.actions) rmSync(opts.actions, { recursive: true, force: true });
   // Lazy: --help, the subcommands, the refusals above and the pure tests need neither playwright nor pngjs.
   let PNG;
   try { ({ PNG } = await import('pngjs')); } catch (e) { throw new Error(`pngjs is not importable from ${HERE} (${e.code || e.message}) — from the project root run: npm i -D pngjs --legacy-peer-deps`); }
@@ -962,7 +992,8 @@ async function main() {
     });
     // --hold-timers: on the context, so every document of every page gets it before its own scripts (a reload too).
     // One script: the order of several is not defined, and the hold has to wrap what --still installs.
-    if (opts.holdTimers || opts.still) await ctx.addInitScript({ content: `${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers) : ''}` });
+    const listen = opts.actions ? (await import(new URL('./actions-in-page.mjs', import.meta.url).href)).watchScript(false) : ''; // it only listens until the reference is written
+    if (opts.holdTimers || opts.still || listen) await ctx.addInitScript({ content: `${listen}${opts.still ? stillScript() : ''}${opts.holdTimers ? timerHoldScript(opts.holdTimers) : ''}` });
     const page = await ctx.newPage(); const bytes = filmBytes(page); const net = opts.still ? watchRequests(page) : null; const restless = [];
     // A pause of `max` ms, or with --still until the page is still.
     const pause = async (max, how = {}) => { if (!net) { await page.waitForTimeout(max); return; } const why = await untilStill(page, net, { max, ...how }); if (why && how.timers) restless.push(why); };
@@ -1212,6 +1243,7 @@ async function main() {
       }
     }
     console.log(`stitched ${out}: ${opts.width}x${totalH} from ${chunks.length} chunks`);
+    if (opts.actions) await takeActions(page, opts);
   } finally {
     await browser.close();
   }

@@ -31,12 +31,14 @@ up no round. Look for the same two causes.
 
 **A page passes** when at every width at most 1 % of the pixels differ after alignment (a large area in a slightly
 wrong colour counts), the height is within 1 %, nothing scrolls sideways, no text of the live page is missing, changed
-or cut off, every link goes where the live one goes and every image keeps its alt text. Cut off = a visitor cannot get
+or cut off, every link goes where the live one goes, every image keeps its alt text and every action does what it does
+on the live page. Cut off = a visitor cannot get
 to a part of it, however small, and the live page does not cut it the same way: let it wrap, or scroll in a box of its
 own. A page that passed is not measured again until its content, its code, its host or the live reference change: the
 script decides that, never you. After such a change it loads the page and compares what is drawn: every box, style,
 text, image and font. Where nothing differs from what passed, the picture stands and only text, links and overflow are
-judged again; any difference is photographed.
+judged again; any difference is photographed. A script can break without a pixel changing: the actions are used again
+whenever the page's document, a fragment (menu, footer), a script or a style it loads, or the host changed.
 A page is judged only with the scripts and styles that are here: push first.
 Run it as often as you like. Never delete its records to have every page photographed again: that shows nothing new.
 
@@ -98,8 +100,13 @@ must be the live one. Embed it as the source does. That it really plays or loads
 nothing. Text on it and all around it are compared as always, and the film itself by its file (same address, length in
 bytes, or running time and shape), its place, its size and its fit. Where the live page plays one, a still picture fails.
 
-**Open states are not in the picture.** The check sees the page at rest. Open every menu, drawer, dialog and tab on both
-sides, at 1440 and 360, take a screenshot of each and compare them before you call the page done.
+**What a visitor can use is checked too**, at 1440 and 360, menus first: every menu, tab, accordion, filter, slider, dialog and
+player of the live page is used on both sides. A page fails when an action is missing or does nothing, shows other words or
+links, goes elsewhere, does not close, or opens more than 8 px from its place. The menus of a header that several pages
+share are used on the first one, and fail that page. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
+`freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
+`gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
+pictures beside it. Ours are in `actions-here/`. Left to you: swipes without a control, hover effects, what starts by itself.
 
 **Know what updates a feature.** Give each one `updates: { source, here }` in `parity.json`: `nobody` (a menu, a
 player), `author`, or the address that feeds it (an index, a sheet, an API). A list fed by an address gets a `new-entry`
