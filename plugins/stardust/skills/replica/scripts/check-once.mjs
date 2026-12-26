@@ -503,14 +503,14 @@ export const readScript = ({ presenceInventoryInPage, clipInventoryInPage, inPag
 const within = (job, ms, late) => { let t; return Promise.race([job, new Promise((ok) => { t = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(t)); };
 /** readPage with a time limit: a read that takes longer is left behind and done once more, in a browser of its own; `told(try)` for each one stopped. */
 export async function readInTime(front, browser, url, width, inventory, newer = [], { limitMs = READ_LIMIT_MS, told = () => {}, use = null } = {}) {
-  const LATE = { late: true };
+  const LATE = { late: true }; const STOPPED = { error: 'the page stopped answering' };
   for (const n of [1, 2]) {
     const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
-    const read = readPage(front, own || browser, url, width, inventory, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 2 * ACTION_LIMIT_MS + 20000, { error: 'the page stopped answering' }); })); read.catch(() => {});
+    const read = readPage(front, own || browser, url, width, inventory, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 2 * ACTION_LIMIT_MS + 20000, STOPPED); })); read.catch(() => {});
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
-    if (!r.late) return r;
-    told(n);
+    if (!r.late && (r.used !== STOPPED || n === 2)) return r;
+    told(n, r.late ? `not read after ${Math.round(limitMs / 1000)} s` : 'its actions were not done in time');
   }
   return { stopped: true, error: `not read: the page was not done after ${Math.round(limitMs / 1000)} s, twice (a request without an answer, or a script that never ends)` };
 }
@@ -734,7 +734,7 @@ async function check(o) {
   const took = []; const unread = new Map(); // a page that was stopped twice is not tried a third time by the same check
   const load = async (browser, url, w, newer, use = null) => {
     const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();
-    const full = (look) => (look ? `${look}-${named}` : null); const r = await readInTime(front, browser, url, w, inventory, newer, { use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n) => { log(o, 'read stopped', { url, width: w, try: n }); console.log(`${url} at ${w} px: not read after ${READ_LIMIT_MS / 1000} s, ${n === 1 ? 'once more' : 'given up'}`); } });
+    const full = (look) => (look ? `${look}-${named}` : null); const r = await readInTime(front, browser, url, w, inventory, newer, { use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
     return { ...r, look: full(r.look) };
   };

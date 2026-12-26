@@ -117,11 +117,11 @@ export async function useActions(page, { width, shot = async () => null, earlier
     by, appeared: d.appeared.map(({ id, ...x }) => x), box: boxOf(d.appeared), gone: d.gone.map((g) => ({ k: g.k, t: g.t, ...(g.href ? { href: g.href } : {}) })),
     dx: most(d.moved.map((m) => m.dx).filter(Boolean)), dy: most(d.moved.map((m) => m.dy).filter(Boolean)), scroll: d.scroll, media: d.media, goes: nav || popup || d.path || null, none: nothing(all) && !nav && !popup,
   }; };
-  // links that look like menus and are none: after two in the same list the others are taken as links
-  const links = new Map(); const learn = (c) => { if (c.href) links.set(c.among, c.did.goes === c.href && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
+  // links that look like menus and are none, links to a chapter of the page: after two in the same list the others are not pressed
+  const links = new Map(); const learn = (c) => { if (c.href || c.to) links.set(c.among, (c.to ? !c.did.gone.length && !c.did.media.length : c.did.goes === c.href) && !c.did.appeared.length ? (links.get(c.among) || 0) + 1 : -99); };
   // a long list whose entries nobody can reach: after three of them the others are not tried
   const missed = new Map(); const reached = (c, yes) => missed.set(c.among, yes ? -99 : (missed.get(c.among) || 0) + 1);
-  const skip = (c) => (c.foreign ? UNUSED.foreign : c.off ? UNUSED.off : FORMS.includes(c.kind) ? UNUSED.form : left() < 4000 ? UNUSED.time : c.href && (links.get(c.among) || 0) >= 2 ? UNUSED.link : (missed.get(c.among) || 0) >= 3 ? UNUSED.reach : null);
+  const skip = (c) => (c.foreign ? UNUSED.foreign : c.off ? UNUSED.off : FORMS.includes(c.kind) ? UNUSED.form : left() < 4000 ? UNUSED.time : (c.href || c.to) && (links.get(c.among) || 0) >= 2 ? UNUSED.link : (missed.get(c.among) || 0) >= 3 ? UNUSED.reach : null);
 
   /** The controls an open panel holds, each used from the open panel; three levels deep. */
   const explore = async (path, news, depth) => {
@@ -197,7 +197,7 @@ export function actionsText(r) {
       d.by === 'hover' ? 'pointed at' : d.by === 'press' ? 'pressed' : 'pressed, answers late', d.goes ? `goes to ${d.goes}` : '', d.box ? `shows ${d.appeared.length} things in ${d.box.x}, ${d.box.y}, ${d.box.r - d.box.x} × ${d.box.b - d.box.y}` : '',
       d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '',
     ].filter(Boolean).join('; ');
-    out.push(`${pad}- **${nameOf(c) || `(${c.kind})`}** (${c.at}, ${c.x - Math.round(c.w / 2)}, ${c.y - Math.round(c.h / 2)}, ${c.w} × ${c.h}): ${did}`);
+    out.push(`${pad}- **${nameOf(c) || `(${c.kind})`}** (${c.at}, ${c.x - Math.round(c.w / 2)}, ${c.y - Math.round(c.h / 2)}, ${c.w} × ${c.h}): ${did}${c.to ? `; leads to ${c.there === null ? `#${c.to}, which is not on the page` : `"${c.there.slice(0, 80)}"`}` : ''}`);
     if (d && d.appeared.length) say(d.appeared).slice(0, 80).forEach((t) => out.push(`${pad}  - ${t}`));
     (c.inside || []).forEach((x) => line(x, `${pad}    `));
   };

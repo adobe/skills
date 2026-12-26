@@ -44,6 +44,7 @@ const PAGES = {
     <form action="/send?list"><button type="button" id="land">Country</button><div id="lands" class="hide">${Array.from({ length: 60 }, (_, n) => `<div style="cursor:pointer">Land ${n}</div>`).join('')}</div></form>${[1, 2, 3].map((n) => `<h2 id="p${n}" style="margin-top:900px">Text ${n}</h2>`).join('')}</main>
     <script>const U=document.querySelector('#box ul');const B=document.querySelector('#box button');const set=(o)=>{U.classList.toggle('hide',!o);const old=B.querySelector('svg');if(old)old.remove();B.insertAdjacentHTML('beforeend','<svg height="16" width="'+(o?12:16)+'"></svg>')};set(false);
     B.addEventListener('click',()=>set(U.classList.contains('hide')));U.addEventListener('click',(e)=>{e.preventDefault();set(false);const h=e.target.getAttribute('href');document.querySelector(h).scrollIntoView();history.replaceState(null,'',h)});document.querySelector('#land').addEventListener('click',()=>document.querySelector('#lands').classList.toggle('hide'));</script>`,
+  toc: (f) => `<header><a href="/">Home</a></header><main><ul>${Array.from({ length: 14 }, (_, n) => `<li><a href="#${f && n === 4 ? 'nowhere' : `c${f && n === 9 ? 2 : n}`}">Chapter ${n}</a></li>`).join('')}</ul>${Array.from({ length: 14 }, (_, n) => `<section id="c${n}" style="height:700px"><h2>About subject ${n}</h2><p>What there is to say about it.</p></section>`).join('')}</main>`,
   form: () => `<header><a href="/">Home</a></header><main><iframe name="f" title="f"></iframe><form method="post" action="/send?form" target="f"><input name="mail" placeholder="Your mail"><button>Send</button></form><button id="a">Order now</button><button id="b">Sign up</button><button id="c">Join</button><button id="d">Subscribe</button></main>
     <script>const F=document.querySelector('form');const on=(i,fn)=>document.querySelector(i).addEventListener('click',fn);on('#a',()=>F.submit());on('#b',()=>F.requestSubmit());
     const frame=()=>{const x=document.createElement('iframe');document.body.append(x);return x};on('#c',()=>{const d=frame().contentDocument;d.body.innerHTML='<form method="post" action="/send?frame"></form>';d.querySelector('form').submit()});on('#d',()=>frame().contentWindow.HTMLFormElement.prototype.submit.call(F));</script>`,
@@ -76,7 +77,7 @@ const FAULTS = [ // page, width, fault → the only control that is named, and w
   ['phone', 360, 'deep-link', /^action "Menu › Travel › By car" links missing: \/charging$/],
 ];
 const kinds = [['menu', 1440], ['page', 1440], ['page', 360], ['phone', 360]]; const t0 = Date.now();
-const runs = await all([...kinds.map(([p, w]) => () => use(p, w)), ...kinds.map(([p, w]) => () => use(p, w)), ...FAULTS.map(([p, w, f]) => () => use(p, w, f)), () => use('form', 1440), () => use('menu', 1440, '', { earlier: () => 'home' }), () => use('page', 1440, '', { limitMs: 3200 }), () => use('box', 360)]);
+const runs = await all([...kinds.map(([p, w]) => () => use(p, w)), ...kinds.map(([p, w]) => () => use(p, w)), ...FAULTS.map(([p, w, f]) => () => use(p, w, f)), () => use('form', 1440), () => use('menu', 1440, '', { earlier: () => 'home' }), () => use('page', 1440, '', { limitMs: 3200 }), () => use('box', 360), () => use('toc', 1440), () => use('toc', 1440, 'two')]);
 const live = new Map(kinds.map(([p, w], i) => [`${p} ${w}`, runs[i]])); const say = (l, b) => compareActions(l, b, { place }).problems.map(sayAction).join('\n');
 
 for (const [i, [p, w]] of kinds.entries()) await check(`${p} at ${w} px, the same on both sides: no problem`, () => assert.equal(say(runs[i], runs[kinds.length + i]), ''));
@@ -87,14 +88,18 @@ await check('what is used: menus by pointing, a third level on the phone, what l
   assert.equal(at('page 1440', 'Show prices').did.by, 'press, late'); assert.deepEqual(at('page 1440', 'Only sea').did.gone.map((g) => g.t), ['Mountain hut', 'Forest lodge']);
 });
 for (const [i, [p, w, f, want]] of FAULTS.entries()) await check(`fault ${f}: found, and nothing else`, () => { const s = say(live.get(`${p} ${w}`), runs[2 * kinds.length + i]); assert.match(s, want); const names = new Set(s.split('\n').map((l) => l.match(/^action "([^"]+)"/)[1])); assert.ok(names.size <= (f.startsWith('filter') ? 2 : 1), s); });
-const [form, menus, short, box] = runs.slice(-4);
+const [form, menus, short, box, toc, wrong] = runs.slice(-6);
 await check('no form leaves, in four ways; each attempt is counted with its address', () => { assert.deepEqual(arrived, []); assert.ok(form.forms.length >= 4, JSON.stringify(form.forms)); assert.deepEqual([...new Set(form.forms.map((x) => x.to))].sort(), [`${base}/send?form`, `${base}/send?frame`]); assert.equal(form.controls.find((c) => c.text === 'Send').unused, UNUSED.form); });
 await check('the lock on the network alone stops them too', async () => {
   const c = await newContext(browser); const p = await c.newPage(); await p.goto(`${base}/form`); await use('form', 1440); const r = await useActions(p, { width: 1440 }); await c.close(); assert.deepEqual(arrived, []); assert.ok(r.forms.some((x) => x.how === 'request'), JSON.stringify(r.forms));
 });
 await check('a box that closes when an entry is chosen is opened again for the next one, also when its sign is made anew; what a form offers to choose from is not used', () => {
-  const at = (name) => box.controls.find((c) => nameOf(c) === name); const parts = at('On this page'); assert.equal(parts.closed, true); assert.equal(parts.inside.length, 3); assert.ok(parts.inside.every((c) => c.did && c.did.scroll > 0), JSON.stringify(parts.inside.map((c) => c.unused || c.did.scroll)));
+  const at = (name) => box.controls.find((c) => nameOf(c) === name); const parts = at('On this page'); assert.equal(parts.closed, true); assert.equal(parts.inside.length, 3); assert.ok(parts.inside.slice(0, 2).every((c) => c.did && c.did.scroll > 0), JSON.stringify(parts.inside.map((c) => c.unused || c.did.scroll))); assert.equal(parts.inside[2].unused, UNUSED.link);
   assert.ok(at('Country').did.appeared.length > 50); assert.ok(at('Country').inside.length && at('Country').inside.every((c) => c.unused === UNUSED.form));
+});
+await check('a contents list of 14: two are pressed, each is judged by what stands at its place; one that leads nowhere and one to the wrong chapter are named, and no other', () => {
+  assert.equal(toc.used, 2); assert.ok(toc.controls.every((c) => c.to && /^About subject \d+ What/.test(c.there)), JSON.stringify(toc.controls[3])); assert.equal(say(toc, toc), ''); assert.equal(compareActions(toc, toc, { place }).compared, 14);
+  assert.equal(say(toc, wrong), 'action "Chapter 4" leads nowhere: there is no #nowhere on the page\naction "Chapter 9" leads to another place: "About subject 2 What there is to say abo", on the live page "About subject 9 What there is to say abo"'); assert.ok(toc.ms < 25000, `${toc.ms} ms`);
 });
 await check('a header that was used on an earlier page: listed, not used again', () => { const h = menus.controls.filter((c) => c.at === 'header'); assert.equal(menus.header.same, 'home'); assert.ok(h.length > 2 && h.every((c) => c.unused === UNUSED.header && !c.did)); assert.equal(menus.header.key, live.get('menu 1440').header.key); });
 await check('out of time: listed as not used, and that fails our page', () => { assert.ok(short.late > 0); assert.match(say(live.get('page 1440'), short), /cannot be used: no time left/); const n = compareActions(short, live.get('page 1440'), { place }); assert.deepEqual(n.problems, []); assert.ok(n.notes.some((x) => /no time left/.test(x.detail))); });
@@ -111,6 +116,11 @@ await check('changes: a row that was rebuilt and looks the same did not change; 
 await check('pairs: by words wherever they are, without words by place', () => { const { got } = pairs([c('Open'), c('', { x: 500 })], [c('', { x: 505 }), c('Open', { x: 900, y: 900 })]); assert.deepEqual([...got].sort(), [[0, 1], [1, 0]]); });
 await check('an action the live page listed but could not use, and another company\'s, are notes', () => {
   assert.deepEqual(said([c('More', { unused: UNUSED.reach })], []), [[], ['not found here: not used on the live page: out of reach']]); assert.deepEqual(said([c('Chat', { foreign: true, unused: UNUSED.foreign })], [])[0], []); assert.deepEqual(said([c('Name', { kind: 'field', unused: UNUSED.form })], [])[0], ['action "Name" missing']);
+});
+await check('page links: another page number fails; one side that counts from 0 is no fault', () => {
+  const list = (...n) => n.map((x, i) => c(`${['2', '3', 'Last'][i]}`, { kind: 'page', x: 100 * (i + 1), href: `http://a/news${typeof x === 'number' ? `?page=${x}` : x}` }));
+  assert.deepEqual(said(list(2, 3, 3), list(2, 3, 2))[0], ['action "Last" goes elsewhere: to page 2, on the live page to page 3']); assert.deepEqual(said(list(2, 3, 3), list('/page/2', '/page/3', '/page/3'))[0], []); assert.deepEqual(said(list(1, 2, 2), list(2, 3, 3))[0], []);
+  const [p, n] = said(list(1), list(2)); assert.deepEqual(p, []); assert.ok(n.some((x) => /count from 0/.test(x)), n.join());
 });
 await check('goes elsewhere; 8 px is no other place, 9 px is', () => {
   assert.deepEqual(said([c('Go', { did: did({ goes: 'http://a/x' }) })], [c('Go', { did: did({ goes: 'http://b/y' }) })])[0], ['action "Go" goes elsewhere: to /y, on the live page to /x']);

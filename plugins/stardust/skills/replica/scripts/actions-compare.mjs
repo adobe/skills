@@ -22,6 +22,10 @@ const lost = (a, b) => [...a].flatMap(([w, n]) => Array(Math.max(0, n - (b.get(w
 const net = (a, b) => { const m = new Map(); lost(bag(a), bag(b)).forEach((w) => m.set(w, (m.get(w) || 0) + 1)); return m; };
 const overlap = (a, b) => { const x = new Set(words(a)); const y = new Set(words(b)); return x.size && y.size ? [...x].filter((w) => y.has(w)).length / Math.max(x.size, y.size) : 0; };
 const some = (list, n, sep = ' ') => list.slice(0, n).join(sep) + (list.length > n ? ` … (${list.length})` : '');
+/** The number of the page an address asks for: ?page=3, /page/3. */
+const pageNo = (a) => { const m = /[?&](?:page|paged|pg|p)=(\d+)|\/page\/(\d+)/i.exec(a || ''); return m ? Number(m[1] ?? m[2]) : null; };
+/** Do both links lead to the same place in the page? The name of the place may stand on a heading here and on the box around it there. */
+const sameChapter = (a, b) => { const [x, y] = [a, b].map((t) => words(t).join(' ')); return !x || y.includes(x.slice(0, 40).trim()) || (!!y && x.includes(y.slice(0, 40).trim())); };
 /** Where a control is now: a panel that opened may have moved it. */
 const now = (c) => (c.after?.shows ? c.after.y : c.y);
 
@@ -94,6 +98,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     const away = (k) => { const v = q[k] - p[k]; return k === 'top' || k === 'bottom' ? Math.min(Math.abs(v), Math.abs(v - (now(b) - now(l)))) : Math.abs(v); }; // in height: on the page, or from its control
     const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (off.some((k) => k !== 'right')) say('another place', off.map((k) => `${k} ${q[k] > p[k] ? '+' : ''}${Math.round(q[k] - p[k])} px`).join(', '));
   };
+  const pagers = []; // the links of a list's pages, with the number on both sides
   const one = (l, b, way, near) => {
     const say = (what, detail = '') => problems.push({ control: way, what, detail }); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
     if (l.foreign) { note('not compared', UNUSED.foreign); return; }
@@ -104,6 +109,12 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (!b) { // not used on the live page, and not found here: a note, unless the control itself is what counts
       if (d?.none) return; const sure = d || [UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused);
       if (sure) say('missing'); else note('not found here', `not used on the live page: ${l.unused}`); return;
+    }
+    if (l.kind === 'page') { const [x, y] = [l, b].map((c) => pageNo(c.href || c.did?.goes)); if (x !== null && y !== null) pagers.push({ way, x, y }); }
+    if (typeof l.there === 'string' && b.to) { // a chapter link: judged by what stands at its place, also where nobody pressed it
+      if (b.there === null) { say('leads nowhere', `there is no #${b.to} on the page`); return; }
+      if (!sameChapter(l.there, b.there)) { say('leads to another place', `"${b.there.slice(0, 40)}", on the live page "${l.there.slice(0, 40)}"`); return; }
+      if (!d || !b.did) { compared += 1; return; }
     }
     if (!d) { if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (d.none) return; compared += 1; const e = b.did;
@@ -129,6 +140,10 @@ export function compareActions(live, build, { place, eyes = null }) {
     const { got } = pairs(Ls, Bs); Ls.forEach((l, i) => one(l, got.has(i) ? Bs[got.get(i)] : null, [...way, nameOf(l).slice(0, 40) || `(${l.kind} at ${l.x}, ${l.y})`], near)); return got;
   };
   const got = level(live.controls, build.controls, [], build.links || []);
+  // one side may count its pages from 0 and the other from 1: then all its links differ by the same one
+  const by = pagers.map((p) => p.y - p.x); const counts = by.length && Math.abs(by[0]) === 1 && by.every((d) => d === by[0]);
+  if (!counts || by.length > 1) pagers.filter((p) => !counts && p.x !== p.y).forEach(({ way, x, y }) => problems.push({ control: way, what: 'goes elsewhere', detail: `to page ${y}, on the live page to page ${x}` }));
+  else notes.push({ control: pagers[0].way, what: 'goes elsewhere', detail: `to page ${pagers[0].y}, on the live page to page ${pagers[0].x}: right only if the two count from 0 and from 1` });
   for (const s of sliders) { // all that its steps bring, together
     const mine = s.of.map((l) => [l, build.controls[got.get(live.controls.indexOf(l))]]).filter(([, b]) => b); if (!mine.length || !s.of.some((l) => l.did && !l.did.none)) continue;
     const say = (what, detail) => problems.push({ control: [`slider at ${s.y}`], what, detail }); const rows = (cs) => cs.flatMap((c) => [...(c.did?.appeared || []), ...(c.did?.gone || [])]); const said = (rs) => [...bag(rs.filter((r) => r.k === 'text' && !/^[\d/ ]+$/.test(r.t))).keys()];

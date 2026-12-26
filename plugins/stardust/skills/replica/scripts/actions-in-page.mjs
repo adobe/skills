@@ -93,6 +93,21 @@ export function installActions() {
   const link = (e) => e.closest('a[href]');
   const goes = (a) => !!a && !/^(#|javascript:|$)/i.test(a.getAttribute('href') || '');
   const turns = (a) => { try { const u = new URL(a.href); return goes(a) && u.origin === location.origin && u.pathname === location.pathname && u.search !== location.search && !!u.search; } catch { return false; } }; // another part of this page's own list
+  /** A link to a place in this page: the name of the place, or null. */
+  const chapter = (a) => {
+    try { const u = new URL(a.href); if (!u.hash || (!/^#/.test(a.getAttribute('href')) && u.href.split('#')[0] !== location.href.split('#')[0])) return null; const k = decodeURIComponent(u.hash.slice(1)); return k && k !== 'top' ? k : null; } catch { return null; }
+  };
+  /** The first words a visitor reads at a place; null when the page has no such place. */
+  const wordsAt = (k) => {
+    const from = document.getElementById(k) || document.getElementsByName(k)[0]; if (!from) return null; let s = '';
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); walk.currentNode = from;
+    for (let n = walk.nextNode(); n && s.length < 160; n = walk.nextNode()) if (n.nodeValue.trim() && n.parentElement.checkVisibility({ visibilityProperty: true }) && !n.parentElement.closest('script,style,noscript')) s += ` ${n.nodeValue}`;
+    return clean(s).slice(0, 160);
+  };
+  const chapters = (e) => { // the list a chapter link stands in, however deep
+    let p = up(e); while (p && p !== document.body && [...p.querySelectorAll('a[href*="#"]')].filter(chapter).length < 3) p = up(p);
+    for (let l = p?.closest('ul,ol'); l; l = up(l)?.closest('ul,ol')) p = l; return p || e;
+  };
   const text = (e) => { // what is written on it now
     if (e.matches('input,select,textarea')) return ''; let s = '';
     const walk = (n) => n.childNodes.forEach((c) => {
@@ -152,7 +167,7 @@ export function installActions() {
   };
   const ofForm = (e) => { const f = e.closest('form'); return !!f && !f.querySelector('main,header,nav,h1'); }; // some sites put the whole page into one
   const kindOf = (e) => {
-    const a = link(e); const leads = goes(a); if (e.matches('[role=option]')) return 'choice';
+    const a = link(e); const leads = goes(a) && !chapter(a); if (e.matches('[role=option]')) return 'choice';
     if (e.matches('input,textarea,select')) return e.type === 'hidden' ? null : /^(checkbox|radio)$/.test(e.type) ? 'choice' : /^(submit|image)$/.test(e.type) ? 'send' : /^(button|reset)$/.test(e.type) ? 'button' : 'field';
     if (e.matches('button,summary,[role=button],[role=tab],[role=switch],[role=combobox],[role=slider]') && !leads) return 'button';
     if (a && !leads) return 'button';
@@ -189,11 +204,11 @@ export function installActions() {
     return list.flatMap(({ e, kind, word }) => {
       const b = e.getBoundingClientRect(); const x = Math.round(b.left + b.width / 2); const y = Math.round(b.top + scrollY + b.height / 2);
       if (seen.some((s) => Math.abs(s[0] - x) < 4 && Math.abs(s[1] - y) < 4)) return []; seen.push([x, y]);
-      const form = e.form || e.closest('form'); const a = link(e);
+      const form = e.form || e.closest('form'); const a = link(e); const to = a && chapter(a);
       return [{
         id: id(e), kind, text: text(word || e).slice(0, 120), says: spoken(word || e).slice(0, 120), at: where(e), x, y, w: Math.round(b.width), h: Math.round(b.height),
-        foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: isOff(e), among: id(up(e.closest('li') || e) || e),
-        ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(goes(a) ? { href: a.href } : {}),
+        foreign: !!e.closest(FOREIGN) || FOREIGN_WORDS.test(spoken(e)) || !!e.closest(WALL), off: isOff(e), among: id(to ? chapters(e) : up(e.closest('li') || e) || e),
+        ...(form ? { action: new URL(form.getAttribute('action') || '', document.baseURI).href } : {}), ...(to ? { to, there: wordsAt(to) } : goes(a) ? { href: a.href } : {}),
       }];
     });
   };
