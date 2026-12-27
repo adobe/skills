@@ -64,7 +64,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const park = () => page.mouse.move(Math.round(width / 2), 896);
   const restless = new Set(); // what moves without anybody touching the page
   const watch = async (ms = 900) => { await act('watch', true); const a = await see(); await sleep(ms); await act('watch', false); const b = await see(); const c = changes(a, b); [...c.appeared, ...c.gone, ...c.moved].forEach((r) => restless.add(r.id)); return b; };
-  const controls = (among) => act('controls', among ?? null);
+  const controls = (among) => act('controls', among ?? null); const scrollTo = (y) => page.evaluate((v) => window.scrollTo({ top: v, behavior: 'instant' }), y);
   const same = (list, c) => list.find((x) => x.id === c.id) || list.find((x) => nameOf(x) === nameOf(c) && near(x, c, 5)) || list.find((x) => nameOf(x) && nameOf(x) === nameOf(c) && x.kind === c.kind);
 
   // ---- using
@@ -72,6 +72,8 @@ export async function useActions(page, { width, shot = async () => null, earlier
   const press = async (c, first = true) => {
     if (await act('bring', c.id)) await sleep(350);
     let p = await act('point', c.id); for (let i = 0; !p && i < 3; i += 1) { await sleep(450); p = await act('point', c.id); } // a layer that is just closing, a control that is just coming
+    // it shows only while a visitor is at one part of the page: there, where it was found
+    if (!p && c.seen !== undefined) { await scrollTo(c.seen); for (let i = 0; !p && i < 3; i += 1) { await sleep(350); p = await act('point', c.id); } }
     if (!p) return null;
     await sleep(40); const a = await still(900); nav = null; popup = null; await page.mouse.move(...p, { steps: 3 });
     if (mouse && (c.at === 'header' || c.kind === 'hover' || !first)) {
@@ -134,7 +136,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
       for (let i = 0; !r && i < 2 && await levelUp(path); i += 1) r = await press(c, false).catch(() => null);
       if (!r) { // behind another panel: the way there once more
         await back(path[0].id, path[0].d); let ok = true;
-        for (const p of path) { const q = same(await controls(), p); if (!q || !await press(q).catch(() => null)) { ok = false; break; } }
+        for (const p of path) { const q = same(await controls(), p) || p; if (!await press({ ...q, seen: p.seen }).catch(() => null)) { ok = false; break; } }
         const q = ok && same(await controls(), c); r = q ? await press(q, false).catch(() => null) : null;
       }
       reached(c, !!r); if (!r) { c.unused = UNUSED.reach; continue; }
@@ -161,9 +163,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
 
   // ---- the list. Many pages show a control only when a visitor comes near it: it is made while going down the page
   const list = async () => {
-    const got = new Map(); const height = await page.evaluate(() => document.documentElement.scrollHeight); const to = (y) => page.evaluate((v) => window.scrollTo({ top: v, behavior: 'instant' }), y);
-    for (let y = 0; y < Math.min(height, 40000); y += 600) { await to(y); await sleep(y ? 130 : 30); for (const c of await act('controls', null, true)) if (!got.has(c.id)) got.set(c.id, c); }
-    await to(0); await sleep(120); return [...got.values()].sort((p, q) => (q.at === 'header') - (p.at === 'header') || p.y - q.y || p.x - q.x);
+    const got = new Map(); const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    for (let y = 0; y < Math.min(height, 40000); y += 600) { await scrollTo(y); await sleep(y ? 130 : 30); for (const c of await act('controls', null, true)) if (!got.has(c.id)) got.set(c.id, { ...c, seen: y }); }
+    await scrollTo(0); await sleep(120); return [...got.values()].sort((p, q) => (q.at === 'header') - (p.at === 'header') || p.y - q.y || p.x - q.x);
   };
   await park(); await act('calm', 2500, 300); // a header that is just coming back to its full height is not the same yet
   const header = createHash('sha256').update(await act('header')).digest('hex').slice(0, 16); const twin = await earlier(header, width); if (!twin) limit *= 2;
@@ -184,7 +186,7 @@ export async function useActions(page, { width, shot = async () => null, earlier
     late: unusedOf(tried, UNUSED.time), restless: restless.size, forms: [...sent, ...asked.map((to) => ({ how: 'request', to }))], ms: Date.now() - start,
   };
 }
-const tidy = ({ id, among, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
+const tidy = ({ id, among, seen, ...c }) => ({ ...c, ...(c.inside ? { inside: c.inside.map(tidy) } : {}) });
 /** How many controls, those in panels included, were not used for this reason. Pure. */
 export const unusedOf = (list, why) => list.reduce((n, c) => n + Number(c.unused === why) + unusedOf(c.inside || [], why), 0);
 

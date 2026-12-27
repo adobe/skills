@@ -57,7 +57,8 @@
  *        request), then prints
  *        one line per job and, for ended jobs, its verdict lines: log lines
  *        matching --grep (default: the gate instruments' verdict vocabulary),
- *        else the last --tail (8) lines.
+ *        else the last --tail (8) lines. A job that still runs shows its last
+ *        line that starts with "NOW: ": something to act on before it ends.
  *        Exit 0 = every named job ended; 75 = some still queued/running —
  *        run `wait` again as your NEXT step. Never loop on it inside one
  *        command; that recreates the blocked step this tool removes.
@@ -349,6 +350,9 @@ export function describe(st) {
   return st.timedOut ? `${st.name}  deadline ${st.timeoutSec}s exceeded (exit ${DEADLINE_EXIT}: no verdict — re-run, or raise --timeout for a legitimately huge page)${took}` : `${st.name}  done exit=${st.exit}${took}`;
 }
 
+/** What a job that still runs has to say already: its last line that starts with "NOW: ". */
+const nowLine = (p) => { try { return readFileSync(p, 'utf8').split('\n').filter((l) => l.startsWith('NOW: ')).pop()?.slice(0, 1200) || null; } catch { return null; } };
+
 export function report(dir, names, { tail = DEFAULT_TAIL, grep = null, hidden = 0, elapsedSec = 0, ceilingSec = 0 } = {}) {
   const lines = []; let pending = 0;
   for (const name of names) {
@@ -356,7 +360,7 @@ export function report(dir, names, { tail = DEFAULT_TAIL, grep = null, hidden = 
     if (!st) { lines.push(`${name}  no such job in ${dir}`); continue; }
     if (isPending(st)) pending += 1;
     lines.push(describe(st));
-    if (!isPending(st)) for (const l of verdictLines(logPath(dir, name), { tail, grep })) lines.push(`  ${l}`);
+    if (!isPending(st)) for (const l of verdictLines(logPath(dir, name), { tail, grep })) lines.push(`  ${l}`); else { const now = nowLine(logPath(dir, name)); if (now) lines.push(`  ${now}`); }
   }
   if (!names.length) lines.push(`run-bg: no jobs in ${dir}`);
   else if (pending) lines.push(`run-bg: ${names.length - pending}/${names.length} ended, ${pending} still going${elapsedSec ? ` after ${Math.round(elapsedSec)}s (ceiling ${ceilingSec}s)` : ''} — run \`wait\` again as your next step; logs: ${dir}/<job>.log`);

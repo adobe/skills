@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lookAgain, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
+import { changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -36,6 +36,14 @@ check('whole: a superscript inside a text is given back, so a build that keeps i
   assert.equal(contentProblems(live, page('Town hall: Monday 26 March 2025 Plain text')).length, 1);
   const long = 'The last public meeting will take place in the town on Tuesday 20'; const p = ['p', null, 1, long, ['sup', null, 2, 'th'], ' May with an open day'];
   assert.equal(whole([item(long)], p)[0].text, `${long}th May with an open day`);
+});
+check('whole: a sentence with a link or a bold part inside is found as the page says it, and is missing when one of its words is', () => {
+  const dom = ['body', null, 1, ['p', null, 2, 'Take ', ['a', null, 3, 'one'], ' brand, Acme.'], ['p', null, 4, 'Go to “', ['b', null, 5, 'My idea'], ',” and click “', ['b', null, 6, 'S'], 'tart.”'], ['div', null, 7, 'Prices', ['p', null, 8, 'Free']]];
+  const items = whole([item('Take brand, Acme.'), item('Go to “ ,” and click “ tart.”'), item('Prices')], dom); const live = { url: 'https://a.example/', items, full: items }; const page = (text) => ({ text, links: [], alts: [], url: 'https://b.example/' });
+  const said = (text) => [missingText(items, text).map((x) => x.text), contentProblems(live, page(text)).map((x) => x.text)];
+  assert.deepEqual(items.map((i) => i.said), [['takeonebrandacme'], ['gotomyideaandclickstart'], undefined]); assert.deepEqual(said('Take one brand, Acme. Go to “My idea,” and click “Start.” Prices Free'), [[], []]);
+  assert.deepEqual(missingText([...items, item('one', 0, 'link')], 'Take brand, Acme. Go to “My idea,” and click “Start.” Prices Free').map((x) => x.text), ['one'], 'the linked word is gone: the link itself says it');
+  assert.deepEqual(said('Take one, Acme. Go to “My idea,” and click “Start.” Prices Free')[0], ['Take brand, Acme.'], 'a word of the sentence is gone'); assert.deepEqual(said('Take one brand, Acme. Go to “My idea,” and “Start.” Prices Free')[0], ['Go to “ ,” and click “ tart.”']);
 });
 check('embeds: a value that is new in every load does not count, nor the address of the page; a badge at the edge is a note, a visible embed that is missing still fails', () => {
   const at = (cb, more = {}) => ({ src: `https://check.example/frame?k=abcdefgh1234&cb=${cb}&co=${Buffer.from(`https://${more.on || 'live.example'}:443`).toString('base64').replace(/=/g, '.')}`, ...(more.aside ? { aside: true } : {}) });
@@ -104,6 +112,7 @@ check('roundsUsed: a failed check of a changed page, not an error or an unchange
   const old = { pass: false, fails: 2, look: 'a' }; const bad = { pass: false, look: 'b', reasons: ['pixel 3 %'] };
   assert.equal(roundsUsed(null, bad), 1); assert.equal(roundsUsed(old, bad), 3); assert.equal(roundsUsed(old, { ...bad, look: 'a' }), 2); assert.equal(roundsUsed(old, { ...bad, error: 'not read' }), 2); assert.equal(roundsUsed(old, { pass: true, reasons: [] }), 0);
 });
+check('roundsOf: what the record counts; an older record by its failed rounds', () => { assert.equal(roundsOf({}), 0); assert.equal(roundsOf({ rounds: 2, widths: { 360: { fails: 1 } } }), 2); assert.equal(roundsOf({ widths: { 360: { fails: 1 }, 768: { fails: 2 } } }), 2); });
 check('waitsFor: a failure counts as fixed only when it was measured and the page changed since', () => {
   const bad = { pass: false, pct: 3 }; const ok = { pass: true, pct: 0.1 }; const go = (widths, was, now, fresh = true) => waitsFor(widths && { widths, inputs: was }, { fresh, inputs: now });
   assert.equal(go(null, null, 'a'), 'never'); assert.equal(go({}, null, 'a'), 'never'); assert.equal(go({ 360: ok, 768: bad }, 'a', 'b'), 'fixed'); assert.equal(go({ 360: bad }, 'a', 'a'), 'routine'); assert.equal(go({ 360: ok }, 'a', 'b'), 'routine');
@@ -114,7 +123,7 @@ check('judgeOrder: the home page, then fixed and never judged pages in turn, the
   assert.deepEqual(judgeOrder([...never, n('home', 'fixed', { home: true, at: '9' })]).slice(0, 2), ['home', 'a'], 'every type has a result: the fixed home page does not wait for the others');
   const o = { opens: true }; const mixed = [n('x', 'fixed', { at: '3' }), n('a', 'never'), n('b', 'never', o), n('c', 'never', o), n('e', 'routine', { ...o, failed: true })];
   assert.deepEqual(judgeOrder([...mixed, n('home', 'fixed', { home: true })]), ['b', 'c', 'e', 'home', 'x', 'a'], 'the first page of every type before any second round, the home page included');
-  assert.deepEqual(judgeOrder([...mixed, n('home', 'never', { home: true, opens: true })]), ['home', 'b', 'c', 'e', 'x', 'a'], 'a home page never judged goes first'); assert.deepEqual(judgeOrder([...mixed, n('home', 'routine', { home: true })]), ['b', 'c', 'e', 'home', 'x', 'a']);
+  assert.deepEqual(judgeOrder([...mixed, n('home', 'never', { home: true, opens: true })]), ['home', 'b', 'c', 'e', 'x', 'a'], 'a home page never judged goes first'); assert.deepEqual(judgeOrder([n('y', 'fixed', { late: true }), n('home', 'fixed', { home: true, late: true }), n('r', 'routine'), ...mixed]), ['b', 'c', 'e', 'home', 'x', 'a', 'y', 'r'], 'a third round waits for every page never judged, but not that of the home page'); assert.deepEqual(judgeOrder([...mixed, n('home', 'routine', { home: true })]), ['b', 'c', 'e', 'home', 'x', 'a']);
   assert.deepEqual(judgeOrder([n('old', 'routine', { at: '1' }), n('x', 'fixed', { at: '5' }), n('y', 'fixed', { at: '3' }), ...never.slice(0, 3), n('known', 'known', { at: '2' }), n('older', 'routine', { at: '0' })]), ['known', 'y', 'a', 'x', 'b', 'c', 'older', 'old']);
   assert.deepEqual(judgeOrder([...never.slice(0, 2), n('home', 'routine', { home: true, failed: true })]), ['a', 'b', 'home'], 'a home page that failed and did not change'); assert.deepEqual(judgeOrder([...never.slice(0, 2), n('home', 'routine', { home: true })]), ['home', 'a', 'b']); assert.deepEqual(judgeOrder([...never.slice(0, 2), n('home', 'never', { home: true })]), ['home', 'a', 'b']);
   // five checks, each stopped after four pages; one page is changed and fails every time, twelve were never judged

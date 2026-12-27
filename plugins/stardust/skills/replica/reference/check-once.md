@@ -12,14 +12,14 @@ node $BG start --name freeze -- node $C freeze
 node $BG start --name <slug>-proto -- node $C --stage prototype --proto-base "$PROTO_BASE" --only <slug>
 # delivered pages, after their code is pushed and their documents are previewed (without --only: every page with a document in content/)
 node $BG start --name <unit> -- node $C --only <slug,…> --eds-host https://<branch>--<repo>--<org>.aem.page
-node $BG wait
+node $BG wait <unit> # not `freeze`: it says NOW when there is something to check
 ```
 
 A stopped `freeze` or check keeps what it finished: start the same command again and it does the rest. A check judges
 page by page and writes each result at once (`gates/check/pages/<slug>.json`; the log names it), so read and fix the
 first failures while the others are still being judged. A page whose check has not ended passes nowhere. Every
-page type gets its first result before any page gets a second round: with `--only` too, the check takes along the first
-built page of a type without one, and says so. Then a page you changed and one never judged take turns.
+page type gets its first result before any page gets a second round, and every page before any but the home page
+gets a third: with `--only` too, the check takes along what was built and never judged, and says so.
 
 All captures, second looks and checks of the project share one queue of three browsers, at most two of them on the live
 site. Starting several checks at once makes none of them faster: start one for all pages that are ready.
@@ -82,8 +82,8 @@ build has if the live page shows it.
 **An image that differs everywhere, a little:** compare the file each side loads at that width before touching CSS. The
 source often serves a smaller rendition to small screens, and the platform serves its own sizes.
 
-**Do not wait for the whole `freeze`.** It takes the first page of every type first: check those as soon as their
-pictures are there (`--only <slug,…>`), while the rest is still being captured.
+**Do not wait for the whole `freeze`.** It takes the first page of every type first and prints `NOW: …` with their names
+when they are ready (`run-bg.mjs status` shows it): check those while the rest is still being captured.
 
 **Pages are judged on `aem.page` only.** `aem.live` gets the same documents and the same code, and holds old files in its
 cache for up to two hours after a push (`aem.page`: one minute). Do not run this check there. When all pages pass, run it

@@ -13,12 +13,14 @@
  *
  * Usage:
  *   node html-slice.mjs <file.html> <selector> [--all] [--text] [--count]
- *                       [--keep-attrs class,id,href,src,alt] [--max-chars <n>=6000]
+ *                       [--outline <depth>] [--keep-attrs class,id,href,src,alt] [--max-chars <n>=6000, 12000 with --outline]
  *   selector: tag | .class | #id | tag.class      (first match unless --all)
  *
+ * --outline prints the nesting down to <depth>: tag, class, id and the start of the text, one line an element; neighbours of the
+ * same kind are one line with their number, and only the first is opened: how a long page is built, before its parts are read.
  * --text prints the element's text content only (block boundaries as line
  * breaks). Exit 0 = printed, 2 = no match, 125 = usage (bad selector, unknown
- * flag, or a value flag — --keep-attrs, --max-chars — followed by nothing or
+ * flag, or a value flag — --outline, --keep-attrs, --max-chars — followed by nothing or
  * by another --flag: the flag is named, never swallowed as the value).
  */
 
@@ -26,7 +28,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const HELP = 'Usage: node html-slice.mjs <file.html> <tag|.class|#id|tag.class> [--all] [--text] [--count] [--keep-attrs a,b] [--max-chars <n>]';
+const HELP = 'Usage: node html-slice.mjs <file.html> <tag|.class|#id|tag.class> [--all] [--text] [--count] [--outline <depth>] [--keep-attrs a,b] [--max-chars <n>]';
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const BLOCK = 'div|section|header|footer|nav|main|article|aside|ul|ol|li|p|h[1-6]|picture|figure|figcaption|table|tr|form|button|blockquote|dl|dt|dd';
 export const DEFAULT_KEEP = ['class', 'id', 'href', 'src', 'alt', 'role', 'aria-label', 'type'];
@@ -77,10 +79,28 @@ export function clean(fragment, { keep = DEFAULT_KEEP, text = false } = {}) {
   return s.replace(/\s+/g, ' ').replace(new RegExp(`\\s*<(${BLOCK})\\b`, 'gi'), '\n<$1').replace(new RegExp(`\\s*</(${BLOCK})>`, 'gi'), '</$1>\n').replace(/\n{2,}/g, '\n').trim();
 }
 
+/** The nesting of a fragment down to `depth`, one line an element; neighbours of the same kind are folded into one line. */
+export function outline(fragment, depth) {
+  const root = { name: '', kids: [], text: '' }; const open = [root];
+  for (const [, close, tag, attrs, self, text] of clean(fragment, { keep: ['class', 'id'] }).matchAll(/<(\/?)([a-zA-Z][\w-]*)([^>]*?)(\/?)>|([^<]+)/g)) {
+    if (text !== undefined) open.forEach((n) => { if (n.text.length < 70) n.text += text; });
+    else if (close) { const i = open.findLastIndex((n) => n.tag === tag); if (i > 0) open.length = i; } else {
+      const id = attr(attrs, 'id'); const cls = attr(attrs, 'class'); const n = { tag, name: `${tag}${id ? `#${id}` : ''}${cls ? `.${cls.trim().split(/\s+/).join('.')}` : ''}`, kids: [], text: '' };
+      open.at(-1).kids.push(n); if (!self && !VOID.has(tag.toLowerCase())) open.push(n);
+    }
+  }
+  const out = []; const print = (n, level, said) => {
+    for (let i = 0, k = 1; i < n.kids.length; i += k) {
+      const x = n.kids[i]; for (k = 1; n.kids[i + k]?.name === x.name;) k += 1; const t = x.text.replace(/\s+/g, ' ').trim();
+      out.push(`${'  '.repeat(level)}${x.name}${k > 1 ? ` ×${k}` : ''}${t && t !== said ? ` "${t.length > 69 ? `${t.slice(0, 69)}…` : t}"` : ''}`); if (level + 1 < depth) print(x, level + 1, t);
+    }
+  }; print(root, 0); return out.join('\n');
+}
+
 function cli(argv) {
   const rest = argv.slice(2);
   if (!rest.length || rest.includes('--help') || rest.includes('-h')) { console.log(HELP); return rest.length ? 0 : 125; }
-  const o = { file: null, sel: null, all: false, text: false, count: false, keep: DEFAULT_KEEP, maxChars: 6000 };
+  const o = { file: null, sel: null, all: false, text: false, count: false, outline: 0, keep: DEFAULT_KEEP, maxChars: null };
   // A value flag followed by nothing or by another --flag is a usage error naming the flag (125).
   const need = (i, flag) => { if (i + 1 >= rest.length || rest[i + 1].startsWith('--')) throw new Error(`${flag} needs a value\n${HELP}`); return rest[i + 1]; };
   try {
@@ -90,6 +110,7 @@ function cli(argv) {
       else if (a === '--text') o.text = true;
       else if (a === '--count') o.count = true;
       else if (a === '--keep-attrs') { o.keep = need(i, a).split(',').map((s) => s.trim()).filter(Boolean); i += 1; }
+      else if (a === '--outline') { o.outline = Number(need(i, a)); i += 1; if (!Number.isInteger(o.outline) || o.outline < 1) throw new Error('--outline needs a whole number'); }
       else if (a === '--max-chars') { o.maxChars = Number(need(i, a)); i += 1; }
       else if (a.startsWith('--')) throw new Error(`unknown flag ${a}\n${HELP}`);
       else if (!o.file) o.file = a;
@@ -97,16 +118,17 @@ function cli(argv) {
       else throw new Error(`unexpected argument ${a}\n${HELP}`);
     }
     if (!o.file || !o.sel) throw new Error(`need <file.html> and a selector\n${HELP}`);
-    if (!Number.isFinite(o.maxChars) || o.maxChars < 1) throw new Error('--max-chars needs a positive number');
-    const sel = parseSelector(o.sel);
+    if (o.maxChars !== null && !(Number.isFinite(o.maxChars) && o.maxChars >= 1)) throw new Error('--max-chars needs a positive number');
+    const sel = parseSelector(o.sel); // the outline of a long page needs more room than one of its parts
+    o.maxChars ??= o.outline ? 12000 : 6000;
     let html; try { html = readFileSync(o.file, 'utf8'); } catch (e) { console.error(`html-slice: cannot read ${o.file}: ${e.message}`); return 1; }
     const els = findElements(html, sel, { all: o.all || o.count });
     if (o.count) { console.log(`${o.file}: ${els.length} element(s) match ${o.sel}`); return els.length ? 0 : 2; }
     if (!els.length) { console.error(`html-slice: no element matches ${o.sel} in ${o.file} (${html.length} chars)`); return 2; }
     for (const el of els) {
-      const out = clean(el.html, { keep: o.keep, text: o.text });
+      const out = o.outline ? outline(el.html, o.outline) : clean(el.html, { keep: o.keep, text: o.text });
       console.log(`${o.file} <${el.tag}> at ${el.start}–${el.end} (${el.html.length} chars raw, ${out.length} cleaned)`);
-      console.log(out.length > o.maxChars ? `${out.slice(0, o.maxChars)}\n… truncated at ${o.maxChars} of ${out.length} chars — narrow the selector, use --text, or raise --max-chars` : out);
+      console.log(out.length > o.maxChars ? `${out.slice(0, o.maxChars)}\n… truncated at ${o.maxChars} of ${out.length} chars — narrow the selector, use --outline or --text, or raise --max-chars` : out);
     }
     return 0;
   } catch (e) { console.error(`html-slice: ${e.message}`); return 125; }

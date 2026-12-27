@@ -96,6 +96,10 @@ await check('one slot means strictly sequential launches, first come first serve
   assert.ok(b.launchedAt >= a.endedAt, `b launched ${b.launchedAt} before a ended ${a.endedAt}`);
   assert.ok(c.launchedAt >= b.endedAt, `c launched ${c.launchedAt} before b ended ${b.endedAt}`);
 });
+await check('a job that still runs shows what it has to say already, once it said it', () => {
+  assert.equal(bg('start', '--name', 'n', '--', process.execPath, '-e', "console.log('NOW: the first ones are ready: a,b');console.log('more');setTimeout(()=>{},6000)").code, 0);
+  let r; for (let i = 0; i < 5 && !/NOW/.test(r?.out || ''); i += 1) r = bg('wait', '--max', '1', 'n'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /^n {2}running.*\n {2}NOW: the first ones are ready: a,b$/m); assert.doesNotMatch(r.out, /more/); bg('wait', '--max', '20', 'n');
+});
 await check('log is bounded: --tail and --grep', () => {
   const t = bg('log', 'a', '--tail', '2');
   assert.equal(t.code, 0); const lines = t.out.trim().split('\n'); assert.equal(lines.length, 3, t.out); assert.match(lines[0], /a\.log: \d+ lines, showing the last 2$/); assert.match(lines[2], /run-bg: a ended exit=2/);

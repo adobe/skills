@@ -35,6 +35,7 @@ export const MORE_LOOKS = 3; // further looks at a live page whose height differ
 export const FITTED_MAX = 20; // px: a width range this narrow around a gate width is a rule for the check, not for visitors
 export const TINT = 2; // colour distance (CIE76) above which a flat area counts as different; pixelmatch alone passes a footer 12 % too bright
 const LIVE_LOADS = 2; // loads of the source site at once, whatever is running: it is visited slowly
+export const ALONG_MAX = 30; // pages never judged that one check with --only takes along before a third round
 export const ROUNDS = 3; // failed rounds of a page at one width before it is set aside
 export const READ_LIMIT_MS = Number(process.env.STARDUST_READ_LIMIT_MS) || 30000; // for one page read once, loading included: normal ones take 2 to 5 s, five in a row with their wait for a browser at most 27 s
 export const MASK_MAX = 10; // % of a page's rows that may be masked as varying by themselves
@@ -70,7 +71,9 @@ Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %,
   action does what it does on the live page: menus, tabs, filters, sliders, dialogs, players (what opens, its words, links and place; that it closes). No form is
   sent. At most ${ACTION_LIMIT_MS / 1000} s a page and width, twice that where the menus are used: what was not reached is listed as not used, and fails where the live page used it.
 A stopped check keeps what it judged: the same command again does the rest. Order: a home page never judged, one page of every type
-  without a result (with --only too, before a second round: its document and live pictures are here), then in turn a changed page and one never judged, then the rest.
+  without a result, then a changed home page, then in turn a
+  changed page and one never judged, then third rounds, then the rest. With --only too: before a second round one page of every
+  such type comes along, before a third every page never judged (${ALONG_MAX} a check), where its document and live pictures are here.
 A film that plays by itself is a plain area in the picture; the film (address, file or running time), its place and its size are compared.
 Code: a page is judged only with the scripts and styles that are here. Where the live host still hands out older ones from its
   cache (up to two hours), they are cleared; where that is refused, a page that passed is loaded with the files its origin
@@ -148,26 +151,28 @@ export function missingText(items, buildText, { variable = [], allow = [] } = {}
     if (key.length < 2 || seen.has(key) || allowed.has(key)) continue;
     seen.add(key);
     if (variable.some((r) => it.y < r.y + r.h && it.y + it.h > r.y)) continue;
-    if (!shows(hay, it.text)) out.push({ kind: it.kind, text: it.text, y: it.y });
+    if (!shows(hay, it.text) && !(it.said || []).some((x) => hay.squashed.includes(x))) out.push({ kind: it.kind, text: it.text, y: it.y });
   }
   return out;
 }
 
-const squash = (s) => words(s).join('');
+const squash = (s) => words(s).join(''); const INLINE = /^(a|abbr|b|code|em|i|mark|q|small|span|strong|u)$/;
 /**
  * The snapshot keeps an element's own text without what an inline child adds inside a word ("20<sup>th</sup> May" → "20 May"): each such
- * text is given back in full, from the snapshot's own copy of the page. dom = ["tag", attributes, id, ...children].
+ * text is given back in full, from the snapshot's own copy of the page. A text with another inline child ("Take <a>one</a> brand") keeps its own words
+ * and gets the full sentence as `said`: a page that shows that sentence shows the text. dom = ["tag", attributes, id, ...children].
  */
 export function whole(items, dom) {
-  const full = new Map(); const text = (n) => (typeof n === 'string' ? n : Array.isArray(n) ? n.slice(3).map(text).join('') : '');
+  const full = new Map(); const said = new Map(); const text = (n) => (typeof n === 'string' ? n : Array.isArray(n) ? n.slice(3).map(text).join('') : '');
   (function walk(n) {
     if (!Array.isArray(n)) return; const kids = n.slice(3);
     if (kids.some((k) => Array.isArray(k) && /^(sup|sub)$/.test(k[0]))) { const own = squash(kids.filter((k) => typeof k === 'string').join(' ')); if (own.length >= 2) full.set(own, text(n).replace(/\s+/g, ' ').trim()); }
+    else if (kids.some((k) => typeof k === 'string' && squash(k)) && kids.some((k) => Array.isArray(k) && INLINE.test(k[0]))) { const own = squash(kids.filter((k) => typeof k === 'string').join(' ')); if (own.length >= 2) said.set(own, [...(said.get(own) || []), squash(text(n))]); }
     kids.forEach(walk);
   }(dom));
   // a long text is stored cut short: its beginning finds it
   const find = (k) => full.get(k) || (k.length >= 40 ? ([...full].find(([own]) => own.startsWith(k)) || [])[1] : undefined);
-  return full.size ? items.map((i) => { const t = find(squash(i.text)); return t ? { ...i, text: t } : i; }) : items;
+  return full.size || said.size ? items.map((i) => { const k = squash(i.text); const t = find(k); return t ? { ...i, text: t } : said.has(k) ? { ...i, said: said.get(k) } : i; }) : items;
 }
 /** One spelling for the addresses that mean the same page: own host dropped, no extension, no index, no trailing slash. */
 export function linkKey(href, base, own = []) {
@@ -197,7 +202,7 @@ export function contentProblems(live, page, { variable = [], allow = [] } = {}) 
   const links = page.links.map((l) => ({ k: squash(l.text), to: linkKey(l.href, page.url, own) }));
   for (const i of live.full || []) {
     const k = squash(i.text); if (i.srOnly || k.length < 2 || !shown(k)) continue;
-    if (k.length >= 8 && !stream.includes(k) && !inOrder(all, at, i.text)) add({ kind: 'words', text: i.text });
+    if (k.length >= 8 && !stream.includes(k) && !(i.said || []).some((x) => stream.includes(x)) && !inOrder(all, at, i.text)) add({ kind: 'words', text: i.text });
     if (i.role === 'cta' && i.href && seenLinks.has(`${k} ${path(i.href)}`)) { // a closed menu's copy is judged when it is opened
       const same = links.filter((l) => l.k === k); const want = linkKey(i.href, live.url, own);
       if (same.length && !same.some((l) => l.to === want)) add({ kind: 'link', text: i.text, live: want || '/', build: same[0].to || '/' });
@@ -390,7 +395,10 @@ async function freeze(o) {
   const pages = (state.pages || []).filter((p) => p && p.url && p.slug && !p.duplicateOf && (!o.only || o.only.includes(p.slug)));
   if (!pages.length) throw new Error('no page with a url to freeze');
   const home = homeOf(state); const used = o.widths.filter((w) => ACTION_WIDTHS.includes(w)); const wide = [...used, ...o.widths.filter((w) => !used.includes(w))];
-  const jobs = freezeOrder(pages, home).flatMap((p) => (pathOf(p.url) === home ? wide : o.widths).map((w) => ({ p, w }))); let bad = 0; let reused = 0; let later = 0; let notUsed = 0; let forms = 0; const menus = [];
+  // the point from which there is something to check: the first page of every type is ready
+  const order = freezeOrder(pages, home); const types = new Set(); const firsts = new Map(order.filter((p) => { const k = p.type || p.slug; if (types.has(k)) return false; types.add(k); return true; }).map((p) => [p.slug, o.widths.length])); let open = firsts.size < order.length ? firsts.size : -1;
+  const readyNow = (p) => { if (!firsts.has(p.slug)) return; firsts.set(p.slug, firsts.get(p.slug) - 1); if (!firsts.get(p.slug)) open -= 1; if (!open) { open = -1; console.log(`NOW: the first page of every type has its live pictures. Check these as soon as they are built, the rest is captured meanwhile: --only ${[...firsts.keys()].join(',')}`); } };
+  const jobs = order.flatMap((p) => (pathOf(p.url) === home ? wide : o.widths).map((w) => ({ p, w }))); let bad = 0; let reused = 0; let later = 0; let notUsed = 0; let forms = 0; const menus = [];
   const frozen = async ({ p, w }) => {
     if (ACTION_WIDTHS.includes(w) && pathOf(p.url) !== home) await Promise.all(menus); // the home page's menus first: the others share them
     const archetype = join(GATES, `${p.slug}-${w}`);
@@ -408,7 +416,7 @@ async function freeze(o) {
       for (const f of readdirSync(dir)) if (/^ref-(\d|diff-).*\.(png|capture\.json)$/.test(f)) rmSync(join(dir, f), { force: true }); }
     else { bad += 1; console.log(`freeze ${p.slug} ${w}: exit ${r.code} ${last(r.out) || last(r.err)}`); }
   };
-  await pool(jobs, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r; }); // two at once: the live site is visited slowly
+  await pool(jobs, Math.min(LIVE_LOADS, o.browsers), (j) => { const r = frozen(j); if (pathOf(j.p.url) === home && ACTION_WIDTHS.includes(j.w)) menus.push(r); return r.then(() => readyNow(j.p)); }); // two at once: the live site is visited slowly
   console.log(`freeze: ${jobs.length - bad} of ${jobs.length} references ready (${pages.length} pages × ${o.widths.length} widths, ${reused} already there${later ? `, the actions of ${later} recorded now` : ''})${notUsed ? `; ${notUsed} action(s) of the live pages not used: no time left` : ''}${forms ? `; ${forms} form(s) held back` : ''}`);
   return bad ? 2 : 0;
 }
@@ -729,31 +737,33 @@ export function firstOfTypes(pages) {
 }
 /**
  * The order of a check: a home page never judged, the first page of every type without a result (`opens`, firstOfTypes), a home page that was changed,
- * then in turn a fixed page and one never judged, so that neither waits for all of the others, then the routine ones, judged longest ago first.
- * A home page that failed and did not change has no right of way. rows = [{ slug, home, kind, failed, at, opens }] → slugs. Pure.
+ * then in turn a fixed page and one never judged, so that neither waits for all of the others, then the pages in their third round or later (`late`):
+ * by then every page had its first, and a fault that pages of a type share was fixed once before the others were judged. Then the routine ones, judged
+ * longest ago first. A home page keeps its place in every round; one that failed and did not change has no right of way. rows = [{ slug, home, kind, failed, at, opens, late }] → slugs. Pure.
  */
 export function judgeOrder(rows) {
-  const place = (x) => (x.kind === 'known' ? 'known' : x.home && x.kind === 'never' ? 'start' : x.opens ? 'opens' : x.home && !(x.kind === 'routine' && x.failed) ? 'home' : x.kind);
+  const place = (x) => (x.kind === 'known' ? 'known' : x.home && x.kind === 'never' ? 'start' : x.opens ? 'opens' : x.home && !(x.kind === 'routine' && x.failed) ? 'home' : x.late ? 'late' : x.kind);
   const all = rows.map((x, i) => ({ ...x, i, place: place(x) })); const of = (k) => all.filter((x) => x.place === k); const old = (k) => of(k).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i));
   const fixed = old('fixed'); const never = old('never'); const turns = []; while (fixed.length || never.length) turns.push(...fixed.splice(0, 1), ...never.splice(0, 1));
-  return [...old('known'), ...of('start'), ...of('opens'), ...of('home'), ...turns, ...old('routine')].map((x) => x.slug);
+  return [...old('known'), ...of('start'), ...of('opens'), ...of('home'), ...turns, ...old('late'), ...old('routine')].map((x) => x.slug);
 }
 const homeOf = (state) => pathOf(((state || {}).site || {}).originUrl) || '/';
 const pathOf = (u) => { try { return new URL(u).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/'; } catch { return null; } };
 /** When each step of a command ended, for whoever asks later where the time went: check/log.jsonl. */
 function log(o, step, more = {}) { try { mkdirSync(outDir(o), { recursive: true }); appendFileSync(join(outDir(o), 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, cmd: o.cmd, step, ...more })}\n`); } catch { /* the check goes on */ } }
 const pagesOf = (o, gateAll) => pagesToCheck(o, { state: readJson(o.state), coverage: readJson(o.coverage), gateAll, has: (url) => existsSync(docFile(url)), protoExists: existsSync });
-/** The pages of every type without a result, for firstOfTypes; `more` = also those this check was not asked for, where they have an address and a document. */
-function rosterOf(o, { gateAll, chosen, more, pageFile }) {
+/** The pages without a result: `open` = those of a type without one, for firstOfTypes; `rest` = the others, never judged, asked for by `all`. `more` = also those this check was not asked for, where they have an address and a document. */
+function rosterOf(o, { gateAll, chosen, more, all, pageFile }) {
   const state = readJson(o.state) || {}; const coverage = readJson(o.coverage) || {}; const types = new Map();
   for (const p of [...(state.pages || []), ...((Array.isArray(coverage) ? coverage : coverage.pages) || [])]) if (p && p.slug && !p.duplicateOf && !types.get(p.slug)) types.set(p.slug, p.type || p.templateId || '');
-  const all = [...types].map(([slug, type]) => {
+  const rows = [...types].map(([slug, type]) => {
     const x = readJson(pageFile(slug)) || {}; const ws = Object.values(x.widths || {}); const asked = chosen.has(slug);
     return { slug, type, asked, tried: ws.length > 0, measured: ws.some((r) => r.pass || r.pct != null), busy: !asked && !!x.pending && !!x.by && x.by !== process.pid && alive(x.by) };
   });
-  const done = new Set(all.filter((p) => p.measured || p.busy).map((p) => p.type)); const open = all.filter((p) => !done.has(p.type)); const rest = more ? open.filter((p) => !p.asked).map((p) => p.slug) : [];
-  const here = new Set(rest.length ? pagesOf({ ...o, only: rest }, gateAll).pages.filter((p) => existsSync(docFile(p.liveUrl))).map((p) => p.slug) : []);
-  return open.map((p) => { const built = p.asked || here.has(p.slug); return { ...p, built, live: built && o.widths.every((w) => referenceOf(o, p.slug, w)) }; });
+  const done = new Set(rows.filter((p) => p.measured || p.busy).map((p) => p.type)); const left = rows.filter((p) => !done.has(p.type) || (all && !p.asked && !p.tried && !p.busy)); const ask = more ? left.filter((p) => !p.asked).map((p) => p.slug) : [];
+  const here = new Set(ask.length ? pagesOf({ ...o, only: ask }, gateAll).pages.filter((p) => existsSync(docFile(p.liveUrl))).map((p) => p.slug) : []);
+  const known = left.map((p) => { const built = p.asked || here.has(p.slug); return { ...p, built, live: built && o.widths.every((w) => referenceOf(o, p.slug, w)) }; });
+  return { open: known.filter((p) => !done.has(p.type)), rest: known.filter((p) => done.has(p.type)) };
 }
 async function check(o) {
   const fitted = o.stage === 'prototype' ? [] : fittedFiles();
@@ -856,13 +866,15 @@ async function check(o) {
     }
   };
   for (const p of chosen.values()) stale(p);
-  const waiting = (slug) => { const x = readJson(pageFile(slug)) || {}; return { x, kind: waitsFor(x, { fresh: fresh.has(slug), inputs: sums.get(slug) }) }; };
-  // no second round before every type had its first: with --only the first page of a type without a result comes along
-  const second = !!o.only && [...chosen.keys()].some((slug) => ['fixed', 'routine'].includes(waiting(slug).kind)); const first = o.stage === 'prototype' ? { first: [], wait: [] } : firstOfTypes(rosterOf(o, { gateAll, chosen, more: second, pageFile }));
-  const along = second ? first.first.filter((slug) => !chosen.has(slug)) : [];
+  const waiting = (slug) => { const x = readJson(pageFile(slug)) || {}; const kind = waitsFor(x, { fresh: fresh.has(slug), inputs: sums.get(slug) }); return { x, kind, late: kind === 'fixed' && roundsOf(x) >= 2 }; };
+  // no second round before every type had its first, no third one before every page had: with --only those pages come along
+  const asked = [...chosen.keys()].map(waiting); const second = !!o.only && asked.some((x) => ['fixed', 'routine'].includes(x.kind)); const third = !!o.only && asked.some((x) => x.late);
+  const roster = o.stage === 'prototype' ? { open: [], rest: [] } : rosterOf(o, { gateAll, chosen, more: second, all: third, pageFile }); const first = firstOfTypes(roster.open); const opens = second ? first.first.filter((slug) => !chosen.has(slug)) : [];
+  const never = third ? [...roster.open.filter((p) => !p.asked && !p.tried && !p.busy && !opens.includes(p.slug)), ...roster.rest] : []; const ready = freezeOrder(never.filter((p) => p.built && p.live)).map((p) => p.slug); const along = [...opens, ...ready.slice(0, ALONG_MAX)];
   for (const p of along.length ? pagesOf({ ...o, only: along }, gateAll).pages : []) { chosen.set(p.slug, p); stale(p); }
   if (along.length) log(o, 'taken along', { pages: along });
-  if (second && (along.length || first.wait.length)) console.log(`no page of these types was judged yet${along.length ? `, taken along before the second rounds: ${some(along)}` : ''}${first.wait.length ? `${along.length ? '; not' : ', and none can be'} judged now: ${some(first.wait.map((x) => `${x.type || 'without a type'} (${x.why})`))}` : ''}`);
+  if (never.length) console.log(`never judged${ready.length ? `, taken along before the third rounds: ${some(ready.slice(0, ALONG_MAX))}${ready.length > ALONG_MAX ? ` (${ready.length - ALONG_MAX} more with the next check)` : ''}` : ''}${ready.length < never.length ? `${ready.length ? ';' : ','} ${never.length - ready.length} not built or without live pictures yet` : ''}`);
+  if (second && (opens.length || first.wait.length)) console.log(`no page of these types was judged yet${opens.length ? `, taken along before the second rounds: ${some(opens)}` : ''}${first.wait.length ? `${opens.length ? '; not' : ', and none can be'} judged now: ${some(first.wait.map((x) => `${x.type || 'without a type'} (${x.why})`))}` : ''}`);
   // from here until it is judged, a page passes nowhere
   for (const slug of fresh) writeJson(pageFile(slug), { slug, template: chosen.get(slug).template || null, url: chosen.get(slug).url, build: buildOf(chosen.get(slug)), widths: {}, ...readJson(pageFile(slug)), pending: String(o.widths[0]), by: process.pid, why: undefined });
   const delivered = o.only ? null : new Set([...chosen.keys(), ...aside.map((a) => a.slug)]); let written = 0;
@@ -948,6 +960,7 @@ async function check(o) {
       const fails = roundsUsed(old, now);
       page.widths[w] = fails ? { ...now, fails } : now;
     }
+    page.rounds = roundsOf(prev) + Number(Object.values(page.widths).some((r) => r.pct != null) && !(prev.inputs && prev.inputs === page.inputs));
     page.at = new Date().toISOString(); if (wait.length) { writeJson(pageFile(slug), { ...page, pending: String(wait[0]), by: process.pid }); return wait; }
     writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
     if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : `✗ ${row.reasons.join('; ').slice(0, 200)}`}`);
@@ -955,7 +968,7 @@ async function check(o) {
     return wait;
   };
   const site = homeOf(readJson(o.state));
-  const order = judgeOrder([...chosen.values()].map((p) => { const { x, kind } = waiting(p.slug); return { slug: p.slug, home: pathOf(buildOf(p)) === '/' || pathOf(p.url) === site, kind, failed: Object.values(x.widths || {}).some((r) => !r.pass), at: x.at || '', opens: first.first.includes(p.slug) }; }));
+  const order = judgeOrder([...chosen.values()].map((p) => { const { x, kind, late: again } = waiting(p.slug); return { slug: p.slug, home: pathOf(buildOf(p)) === '/' || pathOf(p.url) === site, kind, failed: Object.values(x.widths || {}).some((r) => !r.pass), at: x.at || '', opens: first.first.includes(p.slug), late: again }; }));
   order.forEach((slug, i) => turn.set(slug, i));
   const judgeAll = async (slug) => {
     const todo = o.widths.filter((w) => !same.has(`${slug} ${w}`)); const files = lateFor(slug); const build = buildOf(chosen.get(slug));
@@ -1032,6 +1045,8 @@ export function recheckDecision(a, { variable = [], gone = [], height = Infinity
 /** Does this recorded failure need a second look at the live page? Sideways scroll and errors are the build's own. Pure. */
 export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).length > 0 || ((r.actions || {}).problems || []).some((p) => !p.on)); } // a header's fault is looked at again on the page that lists it
 const NO_LOOK = 'the live page still needs its second look: check-once.mjs recheck';
+/** How often a page was judged after a change of its content or code, the first time included. Pure. */
+export const roundsOf = (page) => page.rounds ?? Math.max(0, ...Object.values(page.widths || {}).map((r) => r.fails || 0));
 /** The failed rounds of a page at one width after this check. Not one: an error, and a page that did not change. Pure. */
 export function roundsUsed(old, now) {
   if (now.pass) return 0; const before = (old || {}).fails || 0;

@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { parseCss, splitDeclarations } from '../css-rules.mjs';
 import { outline, section } from '../section.mjs';
 import { getPath, matches, parseMatch, shape, tsv } from '../json-query.mjs';
-import { clean, findElements, parseSelector } from '../html-slice.mjs';
+import { clean, findElements, outline as nesting, parseSelector } from '../html-slice.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const S = (name) => join(HERE, '..', name);
@@ -176,6 +176,11 @@ check('html-slice: cleaning keeps structural attributes only, drops script/comme
   assert.match(out, /<header class="site-header" id="top">/); assert.doesNotMatch(out, /data-cmp-is|data-track|width="10"/);
   assert.doesNotMatch(out, /window\.x|<!--/); assert.match(out, /<svg\/>/); assert.match(out, /<a class="lnk" href="\/a.html">A<\/a>/); // kept attributes come out in --keep-attrs order assert.match(out, /<img src="\/logo.png" alt="Logo">/);
   assert.ok(out.split('\n').length >= 4, 'block elements start new lines');
+});
+check('html-slice: --outline shows how a part is built: nesting to a depth, neighbours of the same kind in one line', () => {
+  const list = `<main id="m"><div class="wrap a"><h2>Title</h2>${'<p>Some text</p>'.repeat(5)}<ul><li>${'x'.repeat(90)}</li><li>b<br>c</li></ul><img src="i.png"></div></main>`;
+  assert.equal(nesting(list, 3), `main#m "Title Some text Some text Some text Some text Some text ${'x'.repeat(69 - 56)}…"\n  div.wrap.a\n    h2 "Title"\n    p ×5 "Some text"\n    ul "${'x'.repeat(69)}…"\n    img`);
+  assert.match(nesting(list, 4), /\n {6}li ×2\n/); assert.equal(nesting(list, 1).split('\n').length, 1); assert.match(run('html-slice.mjs', html, 'header', '--outline', '2').out, /\nheader#top\.site-header/); assert.equal(run('html-slice.mjs', html, 'header', '--outline', 'x').code, 125);
 });
 check('html-slice: CLI first match, --all, --text, --count, caps, no match exits 2', () => {
   const r = run('html-slice.mjs', html, 'header'); assert.equal(r.code, 0, r.err); assert.match(r.out, /<header> at \d+–\d+ \(\d+ chars raw, \d+ cleaned\)/); assert.match(r.out, /class="site-header"/);

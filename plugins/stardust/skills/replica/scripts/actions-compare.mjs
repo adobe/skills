@@ -5,7 +5,7 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 3; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 4; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -106,7 +106,7 @@ export function compareActions(live, build, { place, eyes = null }) {
     const off = Object.keys(p).filter((k) => away(k) > PLACE_TOL); if (off.some((k) => k !== 'right')) say('another place', off.map((k) => `${k} ${q[k] > p[k] ? '+' : ''}${Math.round(q[k] - p[k])} px`).join(', '));
   };
   const pagers = []; // the links of a list's pages, with the number on both sides
-  const one = (l, b, way, near) => {
+  const one = (l, b, way, near, over) => {
     const say = (what, detail = '') => problems.push({ control: way, what, detail }); const note = (what, detail = '') => notes.push({ control: way, what, detail }); const d = l.did; const from = problems.length;
     if (l.foreign) { note('not compared', UNUSED.foreign); return; }
     // a button or a menu word that only leads away on the live page may be a link here
@@ -134,8 +134,8 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (d.appeared.length && !hides && !slider && !isFeed(d)) opened(l, b, say, pct);
     else if (d.gone.length && !d.appeared.length && !slider) { // a filter: what it takes away
       if (!e.gone.length) say('hides nothing', some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / '));
-      // one level up: how much was open below depends on what was used before
-      else if (!hides) { const p = net(d.gone, d.appeared); const q = net(e.gone, e.appeared); const stays = lost(p, q); const more = BACK.test(nameOf(l)) ? [] : lost(q, p); if (stays.length || more.length) say('hides something else', [stays.length ? `stays: ${some(stays, 8)}` : '', more.length ? `is gone: ${some(more, 8)}` : ''].filter(Boolean).join('; ')); }
+      // one level up: how much was open below depends on what was used before. What counts is the level it stands on, as it was when it opened (`over`)
+      else if (!hides) { const up = BACK.test(nameOf(l)) && over?.length ? new Set(over.map((r) => r.t)) : null; const p = net(up ? d.gone.filter((r) => up.has(r.t)) : d.gone, d.appeared); const q = net(e.gone, e.appeared); const stays = lost(p, q); const more = BACK.test(nameOf(l)) ? [] : lost(q, p); if (stays.length || more.length) say('hides something else', [stays.length ? `stays: ${some(stays, 8)}` : '', more.length ? `is gone: ${some(more, 8)}` : ''].filter(Boolean).join('; ')); }
     } else if (hides && d.gone.length && !e.gone.length) say('hides nothing', some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / '));
     if (d.dx && !d.appeared.length && Math.abs(d.dx - e.dx) > Math.max(12, Math.abs(d.dx) * 0.1)) say('moves another way', `${e.dx} px, on the live page ${d.dx}`);
     if (d.media.length && !e.media.length) say('plays nothing', `the film ${d.media.join()} on the live page`);
@@ -143,11 +143,11 @@ export function compareActions(live, build, { place, eyes = null }) {
     if (!hides && !(typeof l.there === 'string' && b.to) && Math.abs(d.scroll) > 40 && !d.appeared.length && Math.abs(d.scroll - e.scroll) > Math.max(60, (live.height || 0) / 100)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`);
     if (l.closed && b.closed === false) say('does not close');
     if (pct > LOOKS_MAX && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
-    if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared);
+    if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared, d.appeared);
   };
-  const level = (Ls, Bs, way, near) => {
+  const level = (Ls, Bs, way, near, over) => {
     const { got } = pairs(Ls, Bs); Ls.forEach((l, i) => {
-      const n = problems.length; one(l, got.has(i) ? Bs[got.get(i)] : null, [...way, nameOf(l).slice(0, 40) || `(${l.kind} at ${l.x}, ${l.y})`], near); if (!way.length && l.at === 'header') problems.slice(n).forEach((p) => { p.header = true; });
+      const n = problems.length; one(l, got.has(i) ? Bs[got.get(i)] : null, [...way, nameOf(l).slice(0, 40) || `(${l.kind} at ${l.x}, ${l.y})`], near, over); if (!way.length && l.at === 'header') problems.slice(n).forEach((p) => { p.header = true; });
     }); return got;
   };
   const got = level(live.controls, build.controls, [], build.links || []);

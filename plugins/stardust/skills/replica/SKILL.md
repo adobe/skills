@@ -79,7 +79,8 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | Capture pages: text, HTML, screenshots, and the URLs of images and fonts (you download those files) | `extract/crawl.mjs --url <url> [--pages …] --dynamics` → `stardust/current/` |
 | Group the pages, choose the ones to build first | `replica/page-groups.mjs --out stardust/page-groups.md` |
 | Exact boxes, type and colours of the source, per width | `replica/source-spec.mjs capture <url> --slug <s> --widths 1440,1024,768,360`; `compare` names what is off in a build. Takes minutes: use `run-bg.mjs` |
-| The source's CSS rules; boxes of two pages side by side | `replica/css-rules.mjs`; `replica/measure.mjs --against` |
+| Read a captured page, stylesheet or data file: the part you need, capped | `replica/html-slice.mjs <file> <selector>` (`--outline <depth>`: how it is nested); `replica/css-rules.mjs <file> <regex>`; `replica/json-query.mjs <file> --path …` |
+| Boxes of two pages side by side | `replica/measure.mjs --against` |
 | What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360 |
 | Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs --file content/<path>.html --path /<path>` (`/nav` and `/footer` too); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
 | Compare the blocks with the plan | `replica/blocks-check.mjs` |
@@ -87,11 +88,13 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <preview host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "checks": [...] }] }`) |
 | Block library for authors | `rollout/da-library.mjs` |
 | **Record the delivery, compare the live host with the judged one, list what is left** | `rollout/record-delivery.mjs --source <url> --live <live host>` |
-| Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then `wait` |
+| Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then `wait <n>` |
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
-the page list exists; write one importer per page type, for all its pages; build the first page of every type and check
-them all once before any second round. The menu is the home page's work: no other type waits for it.
+the page list exists; write one importer per page type, for all its pages; check the first page of every type once, as
+soon as its live pictures are there, before any second round, and every page before any third. No type waits for the
+menu. What a step prints is paid for again at every later step: write pages, stylesheets, records and logs to a file
+and read the part you need.
 
 ## Records
 

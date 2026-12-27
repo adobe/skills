@@ -44,6 +44,9 @@ const PAGES = {
     <form action="/send?list"><button type="button" id="land">Country</button><div id="lands" class="hide">${Array.from({ length: 60 }, (_, n) => `<div style="cursor:pointer">Land ${n}</div>`).join('')}</div></form>${[1, 2, 3].map((n) => `<h2 id="p${n}" style="margin-top:900px">Text ${n}</h2>`).join('')}</main>
     <script>const U=document.querySelector('#box ul');const B=document.querySelector('#box button');const set=(o)=>{U.classList.toggle('hide',!o);const old=B.querySelector('svg');if(old)old.remove();B.insertAdjacentHTML('beforeend','<svg height="16" width="'+(o?12:16)+'"></svg>')};set(false);
     B.addEventListener('click',()=>set(U.classList.contains('hide')));U.addEventListener('click',(e)=>{e.preventDefault();set(false);const h=e.target.getAttribute('href');document.querySelector(h).scrollIntoView();history.replaceState(null,'',h)});document.querySelector('#land').addEventListener('click',()=>document.querySelector('#lands').classList.toggle('hide'));</script>`,
+  // a box that shows only while a visitor is at one part of the page
+  part: (f) => `<header><a href="/">Home</a></header><main><h1>Part</h1><div style="height:5000px"></div></main><div id="box" style="position:fixed;right:20px;bottom:20px;width:300px;background:#fff;visibility:hidden"><ul class="hide"><li>First part</li><li>Second part</li></ul><button>On this page</button></div>${f === 'covered' ? '<div style="position:fixed;right:0;bottom:0;width:400px;height:300px;z-index:9"></div>' : ''}
+    <script>const X=document.querySelector('#box');const at=()=>{X.style.visibility=scrollY>1000&&scrollY<3000?'visible':'hidden'};addEventListener('scroll',at);X.querySelector('button').addEventListener('click',()=>X.querySelector('ul').classList.toggle('hide'))</script>`,
   toc: (f) => `<header><a href="/">Home</a></header><main><ul>${Array.from({ length: 14 }, (_, n) => `<li><a href="#${f && n === 4 ? 'nowhere' : `c${f && n === 9 ? 2 : n}`}">Chapter ${n}</a></li>`).join('')}</ul>${Array.from({ length: 14 }, (_, n) => `<section id="c${n}" style="height:700px"><h2>About subject ${n}</h2><p>What there is to say about it.</p></section>`).join('')}</main>`,
   // scrolls in steps with short stops, as a smooth scroll looks on a busy machine
   roll: () => `<header><a href="/">Home</a></header><main><button>Down to the prices</button><div style="height:6000px"></div></main><script>document.querySelector('button').addEventListener('click',()=>{let n=0;const t=setInterval(()=>{scrollBy({top:100,behavior:'instant'});n+=1;if(n===10)clearInterval(t)},95)})</script>`,
@@ -77,8 +80,9 @@ const FAULTS = [ // page, width, fault → the only control that is named, and w
   ['page', 1440, 'filter-wrong', /^action "Only sea" (hides something else|words)/],
   ['phone', 360, 'level-dead', /^action "Menu › Travel › By car" does nothing/],
   ['phone', 360, 'deep-link', /^action "Menu › Travel › By car" links missing: \/charging$/],
+  ['part', 1440, 'covered', /^action "On this page" cannot be used: out of reach$/],
 ];
-const kinds = [['menu', 1440], ['page', 1440], ['page', 360], ['phone', 360]]; const t0 = Date.now();
+const kinds = [['menu', 1440], ['page', 1440], ['page', 360], ['phone', 360], ['part', 1440]]; const t0 = Date.now();
 const runs = await all([...kinds.map(([p, w]) => () => use(p, w)), ...kinds.map(([p, w]) => () => use(p, w)), ...FAULTS.map(([p, w, f]) => () => use(p, w, f)), () => use('form', 1440), () => use('menu', 1440, '', { earlier: () => 'home' }), () => use('page', 1440, '', { limitMs: 3200 }), () => use('box', 360), () => use('toc', 1440), () => use('toc', 1440, 'two'), () => use('roll', 1440)]);
 const live = new Map(kinds.map(([p, w], i) => [`${p} ${w}`, runs[i]])); const say = (l, b) => compareActions(l, b, { place }).problems.map(sayAction).join('\n');
 
@@ -87,6 +91,7 @@ await check('what is used: menus by pointing, a third level on the phone, what l
   const at = (p, name) => live.get(p).controls.find((c) => nameOf(c) === name);
   assert.equal(at('menu 1440', 'Tours').did.by, 'hover'); assert.equal(at('menu 1440', 'Visit us').did.by, 'press'); assert.equal(at('menu 1440', 'Visit us').closed, true);
   const menu = at('phone 360', 'Menu'); const travel = menu.inside.find((c) => c.text === 'Travel'); assert.ok(menu.did.appeared.some((r) => r.t === 'Travel' && r.y > 700)); assert.ok(travel.inside.find((c) => c.text === 'By car').did.appeared.some((r) => r.t === 'Charging'));
+  assert.deepEqual(at('part 1440', 'On this page').did.appeared.map((r) => r.t), ['First part', 'Second part'], 'where it was seen');
   assert.equal(at('page 1440', 'Show prices').did.by, 'press, late'); assert.deepEqual(at('page 1440', 'Only sea').did.gone.map((g) => g.t), ['Mountain hut', 'Forest lodge']);
 });
 for (const [i, [p, w, f, want]] of FAULTS.entries()) await check(`fault ${f}: found, and nothing else`, () => { const s = say(live.get(`${p} ${w}`), runs[2 * kinds.length + i]); assert.match(s, want); const names = new Set(s.split('\n').map((l) => l.match(/^action "([^"]+)"/)[1])); assert.ok(names.size <= (f.startsWith('filter') ? 2 : 1), s); });
@@ -123,6 +128,11 @@ await check('an action the live page listed but could not use, and another compa
 await check('a control that leads back: taking away more than on the live page is no fault, what stays is one; for any other control both are', () => {
   const press = (name, ...gone) => [c(name, { at: 'header', did: did({ gone: gone.map((t) => row(t)) }) })]; const [few, many] = [['Guides', 'News'], ['Guides', 'News', 'Popular', 'Building links']];
   assert.deepEqual(said(press('Back', ...few), press('Back', ...many))[0], []); assert.match(said(press('Back', ...many), press('Back', ...few))[0].join(), /^action "Back" hides something else: stays: popular building links$/); assert.match(said(press('Only sea', ...few), press('Only sea', ...many))[0].join(), /is gone: popular building links$/);
+});
+await check('back inside a panel: its own level has to go, how much of the levels below was open does not count', () => {
+  const level = ['Guides', 'News']; const deep = ['Popular', 'Building links']; const menu = (back) => [c('Tools', { did: did({ appeared: level.map((t) => row(t)) }), inside: [c('Back', { did: did(back) })] })]; const gone = (...l) => ({ gone: l.map((t) => row(t)) });
+  assert.deepEqual(said(menu(gone(...level, ...deep)), menu(gone(...level)))[0], []); assert.deepEqual(said(menu(gone(...level)), menu(gone(...level, ...deep)))[0], []);
+  assert.match(said(menu(gone(...level, ...deep)), menu(gone(...deep)))[0].join(), /^action "Tools › Back" hides something else: stays: guides news$/); assert.match(said(menu(gone(...level, ...deep)), menu({ none: true }))[0].join(), /^action "Tools › Back" does nothing/);
 });
 await check('the faults of a header that is judged on another page: one line, and none where that page has none', () => {
   const p = compareActions({ controls: [c('Menu', { at: 'header', did: did({ appeared: [row('Tours')] }) }), c('More', { y: 900, did: did({ appeared: [row('Text')] }) })] }, { controls: [], links: [] }, { place }).problems; assert.deepEqual(p.map((x) => !!x.header), [true, false]);
