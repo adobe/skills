@@ -28,8 +28,8 @@ const serve = (css, more = () => '') => new Promise((ok) => {
 const mine = () => readFileSync(join(cwd, 'styles/styles.css')); const bad = (p) => (p === 'worse' ? `<section style="height:${300 + wrong}px"><p>Too much</p></section>` : '');
 const live = await serve(() => CSS); const page = await serve(mine, bad); const other = await serve(mine, bad); const old = await serve(() => CSS, bad);
 const check = async (name, fn) => { try { await fn(); console.log(`✓ ${name}`); } catch (e) { failed += 1; console.log(`✗ ${name}\n  ${e.message.slice(0, 1500)}`); } };
-const run = (h, ...args) => new Promise((ok) => { const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', ...(h ? ['--eds-host', h.host, '--no-detail'] : ['freeze']), '--widths', '360', ...args], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0' } }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => ok({ code, out })); });
-const record = (slug) => JSON.parse(readFileSync(join(cwd, `stardust/replica/gates/check/pages/${slug}.json`), 'utf8')).widths[360]; const at = (...s) => s.map((x) => record(x).measuredAt); const two = ['--only', 'plain,quote'];
+const run = (h, ...args) => new Promise((ok) => { const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', ...(h ? ['--eds-host', h.host, '--no-detail'] : ['freeze']), '--widths', '768', ...args], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0' } }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => ok({ code, out })); });
+const record = (slug) => JSON.parse(readFileSync(join(cwd, `stardust/replica/gates/check/pages/${slug}.json`), 'utf8')).widths[768]; const at = (...s) => s.map((x) => record(x).measuredAt); const two = ['--only', 'plain,quote'];
 try {
   mkdirSync(join(cwd, 'stardust/scripts'), { recursive: true }); symlinkSync(modules, join(cwd, 'node_modules'));
   for (const k of ['replica', 'stardust', 'diff', 'dynamics', 'rollout', 'deploy', 'extract']) cpSync(join(SKILLS, k, 'scripts'), join(cwd, 'stardust/scripts', k), { recursive: true, filter: (f) => !/\/test$/.test(f) });
@@ -68,7 +68,7 @@ try {
   });
   await check('a check that is stopped keeps every page it judged; the others pass nowhere until the same command did the rest', async () => {
     put('styles/styles.css', `${CSS}section{border-top:0 solid red}.plain,.quote,.worse{letter-spacing:0.001px}\n`); let out = '';
-    const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', '--eds-host', page.host, '--no-detail', '--widths', '360', '--max-browsers', '1', ...two], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0' } });
+    const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', '--eds-host', page.host, '--no-detail', '--widths', '768', '--max-browsers', '1', ...two], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0' } });
     const over = new Promise((ok) => { c.on('close', ok); }); c.stdout.on('data', (d) => { out += d; if (/\[1\/2\]/.test(out)) c.kill('SIGTERM'); }); assert.equal(await over, 143, out); assert.match(out, /stopped with 1 of 2 page\(s\) judged/);
     const s = JSON.parse(readFileSync(join(cwd, 'stardust/replica/gates/check/summary.json'), 'utf8')); const [first] = out.match(/(?<=\[1\/2\] )\w+/); assert.equal(s.rows.find((x) => x.slug === first).pass, true); assert.match(s.rows.find((x) => x.slug !== first && x.slug !== 'worse').reasons.join(), /not judged yet/);
     const done = at(first); r = await run(page, ...two); assert.equal(r.code, 0, r.out); assert.deepEqual(at(first), done, 'the judged one is not photographed again'); assert.match(r.out, /\(1 page loads, 1 reused\)/, r.out); assert.deepEqual(readdirSync(join(cwd, 'stardust/.work/browsers')).filter((f) => /^(place|wait)/.test(f)), []);

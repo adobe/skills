@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
+import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -107,6 +107,14 @@ check('cut-off text: how much nobody can get to, from a new finding and from a s
   const f = { kind: 'TEXT X-CUT', text: 'hello@example.com', clipper: 'main', lost: { x: 49, y: 0 }, lineH: 24, lines: 1 }; const kinds = (l, c) => contentProblems(l, page(c)).map((x) => `${x.kind} ${x.px}`);
   assert.deepEqual(kinds(live, [f]), ['cut 49 px at the side']); assert.deepEqual(kinds({ ...live, cuts: [f] }, [f]), []); assert.deepEqual(kinds({ ...live, cuts: [{ ...f, lost: { x: 10, y: 0 } }] }, [f]), ['cut 49 px at the side']);
   assert.deepEqual(kinds(live, [{ ...f, lost: { x: 2, y: 0 } }]), []); assert.deepEqual(kinds(live, [{ ...f, text: 'a text the live page does not show' }]), []); assert.deepEqual(kinds(live, [{ ...f, kind: 'TEXT CLIPPED', lost: { x: 0, y: 4 } }]), []); assert.deepEqual(kinds(live, [{ ...f, kind: 'TEXT CLIPPED', lost: { x: 0, y: 12 } }]), ['cut 12 px in height']);
+});
+check('owed actions: no pass, no failure, no round; a fault beside them hides them; their use decides', () => {
+  const good = { pass: true, pct: 0.1, pixelPass: true, look: 'a', reasons: [] }; const owed = owe(good); const row = (...rs) => pageRow({ slug: 'a', build: 'b', widths: Object.fromEntries(rs.map((r, i) => [[1440, 768][i], r])) });
+  assert.equal(owed.pass, false); assert.equal(row(owed, good).pass, false); assert.equal(row(owed, good).owed, true); assert.deepEqual(row(owed, good).reasons, [`1440: ${OWED}`]); assert.equal(gateRowVerdict(row(owed, good)), false);
+  const both = row(owed, { ...good, pass: false, pixelPass: false, reasons: ['pixel 3 %'] }); assert.equal(both.owed, undefined); assert.deepEqual(both.reasons, ['768: pixel 3 %']);
+  assert.equal(lookAgain(owed), false); assert.equal(roundsUsed(null, owed), 0); assert.equal(roundsUsed({ pass: false, fails: 2, look: 'x' }, owed), 2); assert.equal(waitsFor({ widths: { 1440: owed }, inputs: 'x' }, { fresh: true, inputs: 'y' }), 'routine');
+  const p = { control: ['Menu'], what: 'does nothing' }; const bad = withActions(owed, { key: 'k', problems: [p] }); assert.equal(bad.pass, false); assert.equal(bad.owed, undefined); assert.equal(roundsUsed(owed, bad), 1); assert.equal(lookAgain(bad), true); assert.equal(withActions(owed, { key: 'k', problems: [] }).pass, true);
+  const none = withActions(owed, { error: 'no answer' }); assert.equal(none.pass, false); assert.equal(none.error, 'no answer'); assert.equal(roundsUsed(owed, none), 0);
 });
 check('roundsUsed: a failed check of a changed page, not an error or an unchanged page', () => {
   const old = { pass: false, fails: 2, look: 'a' }; const bad = { pass: false, look: 'b', reasons: ['pixel 3 %'] };

@@ -38,8 +38,7 @@ to a part of it, however small, and the live page does not cut it the same way: 
 own. A page that passed is not measured again until its content, its code, its host or the live reference change: the
 script decides that, never you. After such a change it loads the page and compares what is drawn: every box, style,
 text, image and font. Where nothing differs from what passed, the picture stands and only text, links and overflow are
-judged again; any difference is photographed. A script can break without a pixel changing: the actions are used again
-whenever the page's document, a fragment (menu, footer), a script or a style it loads, or the host changed.
+judged again; any difference is photographed.
 A page is judged only with the scripts and styles that are here: push first.
 Run it as often as you like. Never delete its records to have every page photographed again: that shows nothing new.
 
@@ -83,7 +82,8 @@ build has if the live page shows it.
 source often serves a smaller rendition to small screens, and the platform serves its own sizes.
 
 **Do not wait for the whole `freeze`.** It takes the first page of every type first and prints `NOW: …` with their names
-when they are ready (`run-bg.mjs status` shows it): check those while the rest is still being captured.
+when they are ready (`run-bg.mjs status` shows it): check those while the rest is still being captured. A check leaves out
+a page without live pictures and says why: neither passed nor failed, check it again when they are there.
 
 **Pages are judged on `aem.page` only.** `aem.live` gets the same documents and the same code, and holds old files in its
 cache for up to two hours after a push (`aem.page`: one minute). Do not run this check there. When all pages pass, run it
@@ -106,7 +106,11 @@ bytes, or running time and shape), its place, its size and its fit. Where the li
 **What a visitor can use is checked too**, at 1440 and 360, menus first: every menu, tab, accordion, filter, slider, dialog and
 player of the live page is used on both sides. A page fails when an action is missing or does nothing, shows other words or
 links, goes elsewhere, does not close, or opens more than 8 px from its place. The menus of a header that several pages
-share are used on the first one, and fail that page. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
+share are used on the first one, and fail that page. A page's actions are used once its pictures and texts pass at every
+width, and again when its document, a fragment (menu, footer), a script, a block's own style or the host changed: a script
+can break without a pixel changing. When only `styles/` changed since a use without a fault, the page is `actions owed`:
+not passed, no round used, nothing for you to fix. The check that finds every page built and nothing failing uses them
+by itself, so end with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
 `gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
 pictures beside it. Ours are in `actions-here/`. Left to you: swipes without a control, hover effects, what starts by itself.
