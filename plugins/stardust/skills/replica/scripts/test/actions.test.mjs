@@ -125,6 +125,9 @@ await check('the faults of a header that is judged on another page: one line, an
   const p = compareActions({ controls: [c('Menu', { at: 'header', did: did({ appeared: [row('Tours')] }) }), c('More', { y: 900, did: did({ appeared: [row('Text')] }) })] }, { controls: [], links: [] }, { place }).problems; assert.deepEqual(p.map((x) => !!x.header), [true, false]);
   assert.deepEqual(headerOnce(p, 'blog').map(sayAction), ['action "header" see blog: 1 fault of the header they share']); assert.deepEqual(headerOnce(p.slice(1), 'blog'), []);
 });
+await check('a control without a name that stood elsewhere: found by the address it leads to, and only then', () => {
+  const go = (name, x, to) => [c(name, { x, did: did({ goes: `http://other/${to}` }) })]; assert.deepEqual(said(go('', 100, 'find?q='), go('Search', 300, 'find?q='))[0], []); assert.equal(said(go('', 100, 'find?q='), go('Search', 300, 'buy'))[0].length, 1);
+});
 await check('page links: another page number fails; one side that counts from 0 is no fault', () => {
   const list = (...n) => n.map((x, i) => c(`${['2', '3', 'Last'][i]}`, { kind: 'page', x: 100 * (i + 1), href: `http://a/news${typeof x === 'number' ? `?page=${x}` : x}` }));
   assert.deepEqual(said(list(2, 3, 3), list(2, 3, 2))[0], ['action "Last" goes elsewhere: to page 2, on the live page to page 3']); assert.deepEqual(said(list(2, 3, 3), list('/page/2', '/page/3', '/page/3'))[0], []); assert.deepEqual(said(list(1, 2, 2), list(2, 3, 3))[0], []);

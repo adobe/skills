@@ -50,6 +50,9 @@ export function pairs(L, B) {
   each((l, b, i) => { const f = apart(l, b, i); return f !== null && alike(l, b) > 0.6 ? 3 - f : 0; });
   each((l, b, i) => { const f = apart(l, b, i); return f === null || (numbers(l, b) && number(l) !== number(b)) ? 0 : 1.5 - f; });
   each((l, b, i) => (alike(l, b) > 0.6 && !apart(l, b, i) ? 0.5 : 0));
+  // one without a name, in a row that stood elsewhere at that moment: the one that leads to the same address
+  const leads = (c) => { try { const u = new URL(c.did.goes); return u.pathname + u.search; } catch { return null; } };
+  each((l, b) => (l.kind === b.kind && (!nameOf(l) || !nameOf(b)) && leads(l) && leads(l) === leads(b) ? 0.4 : 0));
   return { got, extra: B.filter((_, j) => !taken.has(j)) };
 }
 
