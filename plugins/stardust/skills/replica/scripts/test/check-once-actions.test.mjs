@@ -55,4 +55,11 @@ await check('a reference from before actions were recorded judges no page, and s
 const before = f.loads.live; const again = await f.freeze();
 await check('freeze then records them in one load and leaves the reference as it is', () => { assert.equal(again.code, 0, again.out); assert.match(again.out, /3 already there, the actions of 1 recorded now/); assert.equal(f.loads.live, before + 1); assert.deepEqual(bytes(), was); });
 const whole = await f.run(); await check('and the page passes', () => assert.equal(whole.code, 0, whole.out));
+
+// ours has the header first on another page than the live site: the home page is not part of this check
+for (const s of slugs) { rmSync(join(f.cwd, G, 'all-1440', s, 'actions-here'), { recursive: true, force: true }); rmSync(join(f.cwd, G, 'check/pages', `${s}.json`)); } f.put('content/nav.html', NAV.replace('/boats', '/ships')); const looks = f.loads.live; const two = await f.run('--only', 'blog,shop');
+await check('a header fault is listed on the page whose menus were used, the other one names that page and fails too', () => {
+  assert.equal(two.code, 2, two.out); const lists = ['blog', 'shop'].find((s) => /"Menu" links missing: \/boats/.test(f.record(s).reasons.join())); const names = lists === 'blog' ? 'shop' : 'blog'; assert.ok(lists, two.out); assert.deepEqual(f.record(names).reasons, [`action "header" see ${lists}: 1 fault of the header they share`]);
+});
+f.put('content/nav.html', NAV); const both = await f.run('--only', 'blog,shop'); await check('repaired: both pass', () => { assert.equal(both.code, 0, both.out); assert.equal(f.loads.live, looks); });
 f.end();

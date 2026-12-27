@@ -21,7 +21,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, read
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QUEUE, lanes, machineLog, withBrowser } from './run-queue.mjs';
-import { bothSay, compareActions, sayAction, withHeader, withoutHeader } from './actions-compare.mjs';
+import { RULES, bothSay, compareActions, headerOnce, sayAction, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from './actions-use.mjs';
 import { watchScript } from './actions-in-page.mjs';
 
@@ -551,14 +551,19 @@ async function judgeActions(o, slug, w, old, why = null) {
   const here = actionRecord(ourActions(o, slug, w)); if (!here) return { error: `its actions could not be used: ${why || 'no record'}` };
   const live = liveActions(o, slug, w); if (!live) return { error: NO_ACTIONS };
   const there = here.header.same === live.first.header.same; const menus = here.header.same && !there ? actionRecord(ourActions(o, here.header.same, w)) : null;
-  const of = [here, live.first, live.second, live.owner, menus].map((r) => (r ? r.at : '-')).join(' '); if (old && !old.error && old.of === of && old.key === here.made.key) return old;
+  const keeper = menus && live.first.header.same ? liveActions(o, here.header.same, w) : null; const shared = !!keeper && keeper.first.header.key === live.first.header.key;
+  const of = [`rules ${RULES}`, ...[here, live.first, live.second, live.owner, menus, ...(shared ? [keeper.first, keeper.second] : [])].map((r) => (r ? r.at : '-'))].join(' '); if (old && !old.error && old.of === of && old.key === here.made.key) return old;
   if (here.header.same && !there && !menus) return { error: `its menus were used on ${here.header.same}, whose record is gone: run check again` };
-  const ours = here.header.same && there ? withoutHeader(here) : withHeader(here, menus); const known = (r) => (here.header.same && there ? withoutHeader(r) : withHeader(r, live.owner));
+  // our menus were used on another page than the live ones: where that page has the same live header, its answer about the header holds here too
+  let header = [];
+  if (shared) { const k = `${here.header.same} ${w}`; judged.set(k, await judgeActions(o, here.header.same, w, judged.get(k))); header = headerOnce(judged.get(k).problems || [], here.header.same); }
+  const without = shared || (here.header.same && there); const ours = without ? withoutHeader(here) : withHeader(here, menus); const known = (r) => (without ? withoutHeader(r) : withHeader(r, live.owner));
   const own = [live.first.url, here.url].flatMap((u) => { const { host } = new URL(u); return [host, host.replace(/^www\./, ''), `www.${host}`]; }); const place = (href, side) => linkKey(href, side === 'live' ? live.first.url : here.url, own);
   const how = { place, eyes: await pictureEyes() }; const a = compareActions(known(live.first), ours, how);
   if (live.second && a.problems.length) a.problems = bothSay(a.problems, compareActions(live.second, ours, how).problems, live.second);
-  return { key: here.made.key, of, used: here.used, compared: a.compared, problems: a.problems, notes: a.notes };
+  return { key: here.made.key, of, used: here.used, compared: a.compared, problems: [...header, ...a.problems], notes: a.notes };
 }
+const judged = new Map(); // the answers of the pages whose menus were used, in this run
 
 const referenceDirs = (o, slug, w) => { const table = join(tableDir(o, w), slug); return [((readJson(join(table, 'origin.json')) || {}).reference || {}).dir, join(GATES, `${slug}-${w}`), table].filter(Boolean); };
 /** The live page's cut texts, or null when its list was full: what is not in it is then no difference. */
@@ -986,7 +991,7 @@ export function recheckDecision(a, { variable = [], gone = [], height = Infinity
 }
 
 /** Does this recorded failure need a second look at the live page? Sideways scroll and errors are the build's own. Pure. */
-export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).length > 0 || ((r.actions || {}).problems || []).length > 0); }
+export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).length > 0 || ((r.actions || {}).problems || []).some((p) => !p.on)); } // a header's fault is looked at again on the page that lists it
 const NO_LOOK = 'the live page still needs its second look: check-once.mjs recheck';
 /** The failed rounds of a page at one width after this check. Not one: an error, and a page that did not change. Pure. */
 export function roundsUsed(old, now) {

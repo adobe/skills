@@ -230,7 +230,7 @@ check('--help answers in an empty directory and writes nothing', () => {
 }
 check('actions: a problem fails the width and asks for a second look, a note does not; what is not recorded is an error, not a round', () => {
   const p = { control: ['Menu', 'Tours'], what: 'links missing', detail: '/night' }; const of = (actions) => widthResult({ pass: true, pct: 0 }, { overflow: 0, look: 'a', actions });
-  const bad = of({ key: 'k1', problems: [p], notes: [] }); assert.deepEqual(bad.reasons, ['action "Menu › Tours" links missing: /night']); assert.equal(bad.pass, false); assert.equal(lookAgain(bad), true);
+  const bad = of({ key: 'k1', problems: [p], notes: [] }); assert.deepEqual(bad.reasons, ['action "Menu › Tours" links missing: /night']); assert.equal(bad.pass, false); assert.equal(lookAgain(bad), true); const see = of({ key: 'k1', problems: [{ control: ['header'], what: 'see blog', detail: '2 faults of the header they share', on: 'blog' }], notes: [] }); assert.equal(see.pass, false); assert.equal(lookAgain(see), false);
   assert.equal(of({ key: 'k1', problems: [], notes: [p] }).pass, true); const none = of({ error: 'not recorded' }); assert.equal(none.pass, false); assert.equal(none.error, 'not recorded'); assert.equal(lookAgain(none), false); assert.equal(roundsUsed(null, none), 0);
   // a script is repaired without a pixel changing: a round when it still fails, one more check when it does not
   const old = { ...bad, fails: 1 }; assert.equal(roundsUsed(old, bad), 1); assert.equal(roundsUsed(old, of({ key: 'k2', problems: [p], notes: [] })), 2);

@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { openBrowser, newContext } from '../../../stardust/scripts/browser.mjs';
 import { watchScript } from '../actions-in-page.mjs';
 import { actionsText, changes, useActions } from '../actions-use.mjs';
-import { bothSay, compareActions, nameOf, pairs, sayAction, withHeader, withoutHeader, UNUSED } from '../actions-compare.mjs';
+import { bothSay, compareActions, headerOnce, nameOf, pairs, sayAction, withHeader, withoutHeader, UNUSED } from '../actions-compare.mjs';
 
 const CSS = `body{margin:0;font:16px/24px sans-serif} header{height:80px;background:#eee;display:flex;gap:40px;padding-left:40px;align-items:center} ul{list-style:none;margin:0;padding:0}
   .panel{display:none;position:absolute;top:80px;left:0;width:600px;background:#fff;padding:20px;border:1px solid #333} .open>.panel,.hov:hover>.panel{display:block} main{padding:40px} .row{display:flex;gap:20px} .hide{display:none}
@@ -116,6 +116,14 @@ await check('changes: a row that was rebuilt and looks the same did not change; 
 await check('pairs: by words wherever they are, without words by place', () => { const { got } = pairs([c('Open'), c('', { x: 500 })], [c('', { x: 505 }), c('Open', { x: 900, y: 900 })]); assert.deepEqual([...got].sort(), [[0, 1], [1, 0]]); });
 await check('an action the live page listed but could not use, and another company\'s, are notes', () => {
   assert.deepEqual(said([c('More', { unused: UNUSED.reach })], []), [[], ['not found here: not used on the live page: out of reach']]); assert.deepEqual(said([c('Chat', { foreign: true, unused: UNUSED.foreign })], [])[0], []); assert.deepEqual(said([c('Name', { kind: 'field', unused: UNUSED.form })], [])[0], ['action "Name" missing']);
+});
+await check('a control that leads back: taking away more than on the live page is no fault, what stays is one; for any other control both are', () => {
+  const press = (name, ...gone) => [c(name, { at: 'header', did: did({ gone: gone.map((t) => row(t)) }) })]; const [few, many] = [['Guides', 'News'], ['Guides', 'News', 'Popular', 'Building links']];
+  assert.deepEqual(said(press('Back', ...few), press('Back', ...many))[0], []); assert.match(said(press('Back', ...many), press('Back', ...few))[0].join(), /^action "Back" hides something else: stays: popular building links$/); assert.match(said(press('Only sea', ...few), press('Only sea', ...many))[0].join(), /is gone: popular building links$/);
+});
+await check('the faults of a header that is judged on another page: one line, and none where that page has none', () => {
+  const p = compareActions({ controls: [c('Menu', { at: 'header', did: did({ appeared: [row('Tours')] }) }), c('More', { y: 900, did: did({ appeared: [row('Text')] }) })] }, { controls: [], links: [] }, { place }).problems; assert.deepEqual(p.map((x) => !!x.header), [true, false]);
+  assert.deepEqual(headerOnce(p, 'blog').map(sayAction), ['action "header" see blog: 1 fault of the header they share']); assert.deepEqual(headerOnce(p.slice(1), 'blog'), []);
 });
 await check('page links: another page number fails; one side that counts from 0 is no fault', () => {
   const list = (...n) => n.map((x, i) => c(`${['2', '3', 'Last'][i]}`, { kind: 'page', x: 100 * (i + 1), href: `http://a/news${typeof x === 'number' ? `?page=${x}` : x}` }));
