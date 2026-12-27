@@ -34,7 +34,7 @@ try {
   mkdirSync(join(cwd, 'stardust/scripts'), { recursive: true }); symlinkSync(modules, join(cwd, 'node_modules'));
   for (const k of ['replica', 'stardust', 'diff', 'dynamics', 'rollout', 'deploy', 'extract']) cpSync(join(SKILLS, k, 'scripts'), join(cwd, 'stardust/scripts', k), { recursive: true, filter: (f) => !/\/test$/.test(f) });
   put('styles/styles.css', CSS); put('blocks/none/none.css', ''); rmSync(join(cwd, 'blocks/none/none.css')); for (const p of slugs) put(`content/${p}.html`, `<main><div>${p}</div></main>`);
-  put('stardust/state.json', JSON.stringify({ site: { originUrl: live.host }, pages: slugs.map((slug) => ({ slug, url: `${live.host}/${slug}`, title: slug, type: slug, status: 'extracted' })) }));
+  put('stardust/state.json', JSON.stringify({ site: { originUrl: live.host }, pages: slugs.map((slug) => ({ slug, url: `${live.host}/${slug}`, title: slug, type: 'page', status: 'extracted' })) }));
   put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: slugs.map((slug) => ({ slug, path: `/${slug}`, title: slug, templateId: slug, source: { sourceUrl: `${live.host}/${slug}` }, delivery: { status: 'deployed', deployedUrl: `${page.host}/${slug}` } })) }));
   let r = await run(null); assert.equal(r.code, 0, r.out); r = await run(page, ...two); assert.equal(r.code, 0, r.out); let was = at('plain', 'quote'); assert.ok(was.every(Boolean), 'both passes are recorded');
   await check('a new rule that touches no page: both pictures stand, both pages are read', async () => {

@@ -89,8 +89,9 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | **Record the delivery, compare the live host with the judged one, list what is left** | `rollout/record-delivery.mjs --source <url> --live <live host>` |
 | Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then `wait` |
 
-Three habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as
-soon as the page list exists; write one importer per page type and run it over all its pages, so that a fix is made once.
+Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
+the page list exists; write one importer per page type, for all its pages; build the first page of every type and check
+them all once before any second round. The menu is the home page's work: no other type waits for it.
 
 ## Records
 

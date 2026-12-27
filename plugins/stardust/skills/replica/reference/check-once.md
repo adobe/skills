@@ -17,8 +17,9 @@ node $BG wait
 
 A stopped `freeze` or check keeps what it finished: start the same command again and it does the rest. A check judges
 page by page and writes each result at once (`gates/check/pages/<slug>.json`; the log names it), so read and fix the
-first failures while the others are still being judged. A page whose check has not ended passes nowhere. The home page
-comes first, then in turn a page you changed after it failed and one never judged, then the rest.
+first failures while the others are still being judged. A page whose check has not ended passes nowhere. Every
+page type gets its first result before any page gets a second round: with `--only` too, the check takes along the first
+built page of a type without one, and says so. Then a page you changed and one never judged take turns.
 
 All captures, second looks and checks of the project share one queue of three browsers, at most two of them on the live
 site. Starting several checks at once makes none of them faster: start one for all pages that are ready.
@@ -42,7 +43,7 @@ whenever the page's document, a fragment (menu, footer), a script or a style it 
 A page is judged only with the scripts and styles that are here: push first.
 Run it as often as you like. Never delete its records to have every page photographed again: that shows nothing new.
 
-**Fix by cause, not by page.** Check all pages of a type, then read all failures together and group them. Fix every
+**Fix by cause, not by page.** Check every type once, then read all failures together and group them. Fix every
 cause once, publish once, check once. A change in a block's own file touches fewer pages than one in `styles.css`:
 prefer it when the cause is in the block.
 

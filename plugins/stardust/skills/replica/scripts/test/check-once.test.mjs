@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lookAgain, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
+import { changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lookAgain, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -111,12 +111,23 @@ check('waitsFor: a failure counts as fixed only when it was measured and the pag
 });
 check('judgeOrder: the home page, then fixed and never judged pages in turn, then the rest; a page that fails again and again holds nobody up', () => {
   const n = (k, kind, more = {}) => ({ slug: k, kind, home: false, failed: kind === 'fixed', at: '', ...more }); const never = [...'abcdefgh'].map((k) => n(k, 'never'));
-  assert.deepEqual(judgeOrder([...never, n('home', 'fixed', { home: true, at: '9' })]).slice(0, 2), ['home', 'a'], 'the fixed home page does not wait for the others');
+  assert.deepEqual(judgeOrder([...never, n('home', 'fixed', { home: true, at: '9' })]).slice(0, 2), ['home', 'a'], 'every type has a result: the fixed home page does not wait for the others');
+  const o = { opens: true }; const mixed = [n('x', 'fixed', { at: '3' }), n('a', 'never'), n('b', 'never', o), n('c', 'never', o), n('e', 'routine', { ...o, failed: true })];
+  assert.deepEqual(judgeOrder([...mixed, n('home', 'fixed', { home: true })]), ['b', 'c', 'e', 'home', 'x', 'a'], 'the first page of every type before any second round, the home page included');
+  assert.deepEqual(judgeOrder([...mixed, n('home', 'never', { home: true, opens: true })]), ['home', 'b', 'c', 'e', 'x', 'a'], 'a home page never judged goes first'); assert.deepEqual(judgeOrder([...mixed, n('home', 'routine', { home: true })]), ['b', 'c', 'e', 'home', 'x', 'a']);
   assert.deepEqual(judgeOrder([n('old', 'routine', { at: '1' }), n('x', 'fixed', { at: '5' }), n('y', 'fixed', { at: '3' }), ...never.slice(0, 3), n('known', 'known', { at: '2' }), n('older', 'routine', { at: '0' })]), ['known', 'y', 'a', 'x', 'b', 'c', 'older', 'old']);
   assert.deepEqual(judgeOrder([...never.slice(0, 2), n('home', 'routine', { home: true, failed: true })]), ['a', 'b', 'home'], 'a home page that failed and did not change'); assert.deepEqual(judgeOrder([...never.slice(0, 2), n('home', 'routine', { home: true })]), ['home', 'a', 'b']); assert.deepEqual(judgeOrder([...never.slice(0, 2), n('home', 'never', { home: true })]), ['home', 'a', 'b']);
   // five checks, each stopped after four pages; one page is changed and fails every time, twelve were never judged
   const at = new Map(); const left = new Set([...'abcdefghijkl']); for (let i = 1; i <= 5; i += 1) for (const s of judgeOrder([n('bad', 'fixed', { at: `${at.get('bad') || 0}` }), n('home', 'fixed', { home: true }), ...[...left].map((k) => n(k, 'never'))]).slice(0, 4)) { left.delete(s); at.set(s, i); }
   assert.equal(left.size, 2, 'two new ones at every check');
+});
+check('firstOfTypes: one page of every type without a result, where its document and its live pictures are here', () => {
+  const p = (slug, type, more = {}) => ({ slug, type, asked: false, built: true, live: true, measured: false, tried: false, busy: false, ...more }); const home = p('index', 'home', { asked: true, measured: true, tried: true });
+  const go = (...l) => { const x = firstOfTypes([home, ...l]); return [x.first.join(' '), x.wait.map((w) => `${w.type}: ${w.why}`).join('; ')]; };
+  assert.deepEqual(go(p('a1', 'article'), p('a2', 'article'), p('t', 'tool')), ['a1 t', '']); assert.deepEqual(go(), ['', ''], 'one page'); assert.deepEqual(go(p('a1', 'article'), p('a2', 'article', { measured: true })), ['', ''], 'every type has a result');
+  assert.deepEqual(go(p('a1', 'article', { built: false }), p('a2', 'article'), p('t', 'tool', { built: false }), p('c', 'contact', { live: false })), ['a2', 'tool: not built yet; contact: no live pictures yet']);
+  assert.deepEqual(go(p('a1', 'article'), p('a2', 'article', { asked: true })), ['a2', ''], 'one that is judged anyway'); assert.deepEqual(go(p('a1', 'article', { tried: true, asked: true }), p('a2', 'article')), ['a2', ''], 'an error is no result'); assert.deepEqual(go(p('a1', 'article', { tried: true })), ['a1', '']);
+  assert.deepEqual(go(p('a1', 'article', { busy: true }), p('a2', 'article')), ['', ''], 'another check judges one now'); assert.deepEqual(go(p('x', ''), p('y', '')), ['x', ''], 'pages without a type count as one');
 });
 check('sameFilm: its address, its file or its running time and shape; unknown is not the same', () => {
   const f = (src, more = {}) => ({ src: `https://${src}`, seconds: null, size: null, bytes: null, ...more }); const t = { seconds: 15, size: [1920, 1080] };

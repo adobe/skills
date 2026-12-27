@@ -69,8 +69,8 @@ Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %,
   cut-off text, every link to the page it goes to on the live site, every image with its alt text, and at ${ACTION_WIDTHS.join(' and ')} px every
   action does what it does on the live page: menus, tabs, filters, sliders, dialogs, players (what opens, its words, links and place; that it closes). No form is
   sent. At most ${ACTION_LIMIT_MS / 1000} s a page and width, twice that where the menus are used: what was not reached is listed as not used, and fails where the live page used it.
-A stopped check keeps what it judged: the same command again does the rest. Order: the home page, then in turn a page that failed and
-  was changed since and one never judged, then the rest.
+A stopped check keeps what it judged: the same command again does the rest. Order: a home page never judged, one page of every type
+  without a result (with --only too, before a second round: its document and live pictures are here), then in turn a changed page and one never judged, then the rest.
 A film that plays by itself is a plain area in the picture; the film (address, file or running time), its place and its size are compared.
 Code: a page is judged only with the scripts and styles that are here. Where the live host still hands out older ones from its
   cache (up to two hours), they are cleared; where that is refused, a page that passed is loaded with the files its origin
@@ -713,19 +713,48 @@ export function waitsFor(prev, { fresh, inputs }) {
   return ws.some((r) => !r.pass && r.pct != null) && !(prev.inputs && prev.inputs === inputs) ? 'fixed' : 'routine';
 }
 /**
- * The order of a check: the home page, then in turn a fixed page and one never judged, so that neither waits for all of the others,
- * then the routine ones, judged longest ago first. A home page that failed and did not change has no right of way. rows = [{ slug, home, kind, failed, at }] → slugs. Pure.
+ * The page that gets each type its first result, so that no type waits for the second rounds of another. pages = [{ slug, type, asked, built, live,
+ * measured, tried, busy }]: asked = chosen by this check, built = its document is here, live = its live pictures are, tried = it has a result, if only
+ * an error, busy = another check judges it now. → { first: [slug], wait: [{ type, why }] }: what is not built or not captured yet holds nothing up. Pure.
+ */
+export function firstOfTypes(pages) {
+  const types = new Map(); for (const p of pages) { if (!types.has(p.type)) types.set(p.type, []); types.get(p.type).push(p); }
+  const first = []; const wait = [];
+  for (const [type, l] of types) {
+    if (l.some((p) => p.measured || p.busy)) continue;
+    const ready = l.filter((p) => p.built && p.live).sort((a, b) => !!a.tried - !!b.tried || !!b.asked - !!a.asked);
+    if (ready.length) first.push(ready[0].slug); else wait.push({ type, why: l.some((p) => p.built) ? 'no live pictures yet' : 'not built yet' });
+  }
+  return { first, wait };
+}
+/**
+ * The order of a check: a home page never judged, the first page of every type without a result (`opens`, firstOfTypes), a home page that was changed,
+ * then in turn a fixed page and one never judged, so that neither waits for all of the others, then the routine ones, judged longest ago first.
+ * A home page that failed and did not change has no right of way. rows = [{ slug, home, kind, failed, at, opens }] → slugs. Pure.
  */
 export function judgeOrder(rows) {
-  const of = (k) => rows.map((x, i) => ({ ...x, i })).filter((x) => x.kind === k && !first(x)).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i)); const first = (x) => x.home && x.kind !== 'known' && !(x.kind === 'routine' && x.failed);
-  const fixed = of('fixed'); const never = of('never'); const turns = []; while (fixed.length || never.length) turns.push(...fixed.splice(0, 1), ...never.splice(0, 1));
-  return [...of('known'), ...rows.filter(first), ...turns, ...of('routine')].map((x) => x.slug);
+  const place = (x) => (x.kind === 'known' ? 'known' : x.home && x.kind === 'never' ? 'start' : x.opens ? 'opens' : x.home && !(x.kind === 'routine' && x.failed) ? 'home' : x.kind);
+  const all = rows.map((x, i) => ({ ...x, i, place: place(x) })); const of = (k) => all.filter((x) => x.place === k); const old = (k) => of(k).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.i - b.i));
+  const fixed = old('fixed'); const never = old('never'); const turns = []; while (fixed.length || never.length) turns.push(...fixed.splice(0, 1), ...never.splice(0, 1));
+  return [...old('known'), ...of('start'), ...of('opens'), ...of('home'), ...turns, ...old('routine')].map((x) => x.slug);
 }
 const homeOf = (state) => pathOf(((state || {}).site || {}).originUrl) || '/';
 const pathOf = (u) => { try { return new URL(u).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/'; } catch { return null; } };
 /** When each step of a command ended, for whoever asks later where the time went: check/log.jsonl. */
 function log(o, step, more = {}) { try { mkdirSync(outDir(o), { recursive: true }); appendFileSync(join(outDir(o), 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, cmd: o.cmd, step, ...more })}\n`); } catch { /* the check goes on */ } }
 const pagesOf = (o, gateAll) => pagesToCheck(o, { state: readJson(o.state), coverage: readJson(o.coverage), gateAll, has: (url) => existsSync(docFile(url)), protoExists: existsSync });
+/** The pages of every type without a result, for firstOfTypes; `more` = also those this check was not asked for, where they have an address and a document. */
+function rosterOf(o, { gateAll, chosen, more, pageFile }) {
+  const state = readJson(o.state) || {}; const coverage = readJson(o.coverage) || {}; const types = new Map();
+  for (const p of [...(state.pages || []), ...((Array.isArray(coverage) ? coverage : coverage.pages) || [])]) if (p && p.slug && !p.duplicateOf && !types.get(p.slug)) types.set(p.slug, p.type || p.templateId || '');
+  const all = [...types].map(([slug, type]) => {
+    const x = readJson(pageFile(slug)) || {}; const ws = Object.values(x.widths || {}); const asked = chosen.has(slug);
+    return { slug, type, asked, tried: ws.length > 0, measured: ws.some((r) => r.pass || r.pct != null), busy: !asked && !!x.pending && !!x.by && x.by !== process.pid && alive(x.by) };
+  });
+  const done = new Set(all.filter((p) => p.measured || p.busy).map((p) => p.type)); const open = all.filter((p) => !done.has(p.type)); const rest = more ? open.filter((p) => !p.asked).map((p) => p.slug) : [];
+  const here = new Set(rest.length ? pagesOf({ ...o, only: rest }, gateAll).pages.filter((p) => existsSync(docFile(p.liveUrl))).map((p) => p.slug) : []);
+  return open.map((p) => { const built = p.asked || here.has(p.slug); return { ...p, built, live: built && o.widths.every((w) => referenceOf(o, p.slug, w)) }; });
+}
 async function check(o) {
   const fitted = o.stage === 'prototype' ? [] : fittedFiles();
   if (fitted.length) throw new Error(`style rules for one checked width: visitors have every width. Remove them, then check again (is the live page itself different there? list it for the owner):\n  ${fitted.join('\n  ')}`);
@@ -783,7 +812,8 @@ async function check(o) {
   };
   // the menus of a header are used on the page that has it first on the live site: the others wait for it before they take a browser
   const waits = new Map(); const ended = (slug, w) => { const x = waits.get(`${slug} ${w}`); if (x) x.done(); };
-  const menusFirst = async (slug, w) => { const live = acting.has(`${slug} ${w}`) && liveActions(o, slug, w); const x = live && live.first.header.same && waits.get(`${live.first.header.same} ${w}`); if (x) await x.ready; };
+  // (unless it is judged after them: then the first of them uses the menus)
+  const turn = new Map(); const menusFirst = async (slug, w) => { const live = acting.has(`${slug} ${w}`) && liveActions(o, slug, w); const at = live && live.first.header.same; const x = at && !(turn.get(at) > turn.get(slug)) && waits.get(`${at} ${w}`); if (x) await x.ready; };
   const actionsOf = async (slug, w, old, got) => { if (!wants(w)) return undefined; await Promise.all([...menus.values()].map((m) => m.ready)); return judgeActions(o, slug, w, old, got && got.used && got.used.error); };
 
   // a page that was fixed after its last round gets one more check, once
@@ -815,18 +845,26 @@ async function check(o) {
   log(o, 'pages', { pages: chosen.size, aside: aside.length });
 
   // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
-  const docs = new Map([...chosen.values()].map((p) => { const f = o.stage === 'prototype' ? null : docFile(buildOf(p)); return [p.slug, f && existsSync(f) ? gateAll.digest(readFileSync(f, 'utf8')) : null]; }));
   const inputs = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) }); const same = new Set(); const due = []; const fresh = new Set(); const sums = new Map();
-  for (const p of chosen.values()) {
-    const prev = readJson(pageFile(p.slug)); const local = inputs(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local); if (now) sums.set(p.slug, gateAll.digest(Object.entries(now).sort()));
+  const docs = new Map();
+  const stale = (p) => {
+    const doc = docOf(buildOf(p)); docs.set(p.slug, doc); const prev = readJson(pageFile(p.slug)); const local = inputs(p); const now = local.unresolved.length || !local.content ? null : gateAll.inputEntries(local); if (now) sums.set(p.slug, gateAll.digest(Object.entries(now).sort()));
     for (const w of o.widths) {
-      const rec = now && recordOf(o, { p, w, prev, now, build: buildOf(p), gateAll, doc: docs.get(p.slug) });
+      const rec = now && recordOf(o, { p, w, prev, now, build: buildOf(p), gateAll, doc });
       const again = !!use(p.slug, w); if (again) { acting.add(`${p.slug} ${w}`); fresh.add(p.slug); let done; waits.set(`${p.slug} ${w}`, { ready: new Promise((ok) => { done = ok; }), done }); }
       if (rec && rec.same) same.add(`${p.slug} ${w}`); else { fresh.add(p.slug); if (rec && rec.look && o.stage !== 'prototype') due.push(rec); }
     }
-  }
+  };
+  for (const p of chosen.values()) stale(p);
+  const waiting = (slug) => { const x = readJson(pageFile(slug)) || {}; return { x, kind: waitsFor(x, { fresh: fresh.has(slug), inputs: sums.get(slug) }) }; };
+  // no second round before every type had its first: with --only the first page of a type without a result comes along
+  const second = !!o.only && [...chosen.keys()].some((slug) => ['fixed', 'routine'].includes(waiting(slug).kind)); const first = o.stage === 'prototype' ? { first: [], wait: [] } : firstOfTypes(rosterOf(o, { gateAll, chosen, more: second, pageFile }));
+  const along = second ? first.first.filter((slug) => !chosen.has(slug)) : [];
+  for (const p of along.length ? pagesOf({ ...o, only: along }, gateAll).pages : []) { chosen.set(p.slug, p); stale(p); }
+  if (along.length) log(o, 'taken along', { pages: along });
+  if (second && (along.length || first.wait.length)) console.log(`no page of these types was judged yet${along.length ? `, taken along before the second rounds: ${some(along)}` : ''}${first.wait.length ? `${along.length ? '; not' : ', and none can be'} judged now: ${some(first.wait.map((x) => `${x.type || 'without a type'} (${x.why})`))}` : ''}`);
   // from here until it is judged, a page passes nowhere
-  for (const slug of fresh) writeJson(pageFile(slug), { slug, template: chosen.get(slug).template || null, url: chosen.get(slug).url, build: buildOf(chosen.get(slug)), widths: {}, ...readJson(pageFile(slug)), pending: String(o.widths[0]), why: undefined });
+  for (const slug of fresh) writeJson(pageFile(slug), { slug, template: chosen.get(slug).template || null, url: chosen.get(slug).url, build: buildOf(chosen.get(slug)), widths: {}, ...readJson(pageFile(slug)), pending: String(o.widths[0]), by: process.pid, why: undefined });
   const delivered = o.only ? null : new Set([...chosen.keys(), ...aside.map((a) => a.slug)]); let written = 0;
   /** The whole table, from the per-page files (a concurrent --only run's pages included). */
   const summarize = () => {
@@ -910,14 +948,15 @@ async function check(o) {
       const fails = roundsUsed(old, now);
       page.widths[w] = fails ? { ...now, fails } : now;
     }
-    page.at = new Date().toISOString(); if (wait.length) { writeJson(pageFile(slug), { ...page, pending: String(wait[0]) }); return wait; }
+    page.at = new Date().toISOString(); if (wait.length) { writeJson(pageFile(slug), { ...page, pending: String(wait[0]), by: process.pid }); return wait; }
     writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
     if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : `✗ ${row.reasons.join('; ').slice(0, 200)}`}`);
     if (Date.now() - written > 20000) summarize();
     return wait;
   };
   const site = homeOf(readJson(o.state));
-  const order = judgeOrder([...chosen.values()].map((p) => { const x = readJson(pageFile(p.slug)) || {}; return { slug: p.slug, home: pathOf(buildOf(p)) === '/' || pathOf(p.url) === site, kind: waitsFor(x, { fresh: fresh.has(p.slug), inputs: sums.get(p.slug) }), failed: Object.values(x.widths || {}).some((r) => !r.pass), at: x.at || '' }; }));
+  const order = judgeOrder([...chosen.values()].map((p) => { const { x, kind } = waiting(p.slug); return { slug: p.slug, home: pathOf(buildOf(p)) === '/' || pathOf(p.url) === site, kind, failed: Object.values(x.widths || {}).some((r) => !r.pass), at: x.at || '', opens: first.first.includes(p.slug) }; }));
+  order.forEach((slug, i) => turn.set(slug, i));
   const judgeAll = async (slug) => {
     const todo = o.widths.filter((w) => !same.has(`${slug} ${w}`)); const files = lateFor(slug); const build = buildOf(chosen.get(slug));
     if (held.has(slug)) await others;
