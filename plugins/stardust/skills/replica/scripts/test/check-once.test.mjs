@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { contentProblems, embedKey, embedProblems, filmProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lookAgain, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
+import { changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, linkKey, liveSite, lookAgain, lostText, missingText, notLive, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -36,6 +36,14 @@ check('whole: a superscript inside a text is given back, so a build that keeps i
   assert.equal(contentProblems(live, page('Town hall: Monday 26 March 2025 Plain text')).length, 1);
   const long = 'The last public meeting will take place in the town on Tuesday 20'; const p = ['p', null, 1, long, ['sup', null, 2, 'th'], ' May with an open day'];
   assert.equal(whole([item(long)], p)[0].text, `${long}th May with an open day`);
+});
+check('embeds: a value that is new in every load does not count, nor the address of the page; a badge at the edge is a note, a visible embed that is missing still fails', () => {
+  const at = (cb, more = {}) => ({ src: `https://check.example/frame?k=abcdefgh1234&cb=${cb}&co=${Buffer.from(`https://${more.on || 'live.example'}:443`).toString('base64').replace(/=/g, '.')}`, ...(more.aside ? { aside: true } : {}) });
+  const loads = ['aaaaaaaa1', 'bbbbbbbb2', 'cccccccc3'].map((x) => [at(x)]); const how = { changes: changing(loads), own: ['live.example:443', 'live.example', 'new.example'] };
+  assert.deepEqual([...how.changes], ['check.example/frame cb']); assert.deepEqual([...changing(loads.slice(1))], [], 'two loads prove nothing'); assert.deepEqual([...changing([[at('a1'), at('b2'), at('c3')]])], [], 'three on one page are no three loads');
+  assert.deepEqual(embedProblems([at('dddddddd4')], [at('eeeeeeee5', { on: 'new.example' })], how), []); assert.equal(embedProblems([at('dddddddd4')], [], how).length, 1, 'visible and missing'); assert.equal(embedProblems([at('dddddddd4')], [{ src: 'https://check.example/frame?k=zzzzzzzz9999' }], how).length, 2, 'another key');
+  assert.deepEqual(embedProblems([at('d', { aside: true })], [], how), []); assert.match(embedNotes([at('d', { aside: true })], [], how)[0], /^not rebuilt: check\.example\/frame, a badge/); assert.deepEqual(embedNotes([at('d')], [], how), []);
+  assert.match(formatSummary({ _provenance: { widths: [360], stage: 's', threshold: 1 }, totals: { pass: 1, pages: 1 }, rows: [{ slug: 'p', pass: true, reasons: [], widths: { 360: { pass: true, pct: 0, notes: ['not rebuilt: x'] } } }] }), /Note, fails nothing: p: not rebuilt: x/);
 });
 check('embedProblems: the same film or form passes however it is shown; another one, or none, does not', () => {
   const yt = (id, q = '') => ({ src: `https://www.youtube.com/embed/${id}?rel=0${q}` }); const form = (id) => ({ src: `https://forms.example/r.aspx?id=${id}&embed=true` });

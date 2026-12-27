@@ -230,16 +230,28 @@ export function lostText(f) {
   if (!f.clipper || /SCROLL/.test(f.kind)) return { x: 0, y: 0 };
   return /X-/.test(f.kind) ? { x: f.cut || Infinity, y: 0 } : { x: 0, y: f.cut || Infinity, all };
 }
-/** What an embed shows: its host, path and the long values of its query (a film's or a form's id); how it is shown (rel=0, vq=…) and who shared it (si, utm_…) is left out. */
-export function embedKey(src) {
+/** What an embed shows: its host, path and the long values of its query (a film's or a form's id); how it is shown (rel=0, vq=…) and who shared it (si, utm_…) is left out.
+ *  So is what changing() found, and the address of the page itself (`own` = its hosts), written plainly or in base64. */
+export function embedKey(src, { changes = new Set(), own = [] } = {}) {
   let u; try { u = new URL(src); } catch { return String(src); }
-  return `${u.host.replace(/^www\./, '').replace('youtube-nocookie.', 'youtube.')}${u.pathname.replace(/\/$/, '')} ${[...u.searchParams].filter(([k, v]) => v.length >= 8 && !/^(si|feature|origin|referrer|utm_.*)$/i.test(k)).map(([k, v]) => `${k}=${v}`).sort().join('&')}`.trim();
+  const host = (v) => { try { return new URL(v).host; } catch { return null; } }; const ours = (v) => [v, Buffer.from(v.replace(/\./g, '='), 'base64').toString()].some((x) => own.includes(host(x)));
+  return `${u.host.replace(/^www\./, '').replace('youtube-nocookie.', 'youtube.')}${u.pathname.replace(/\/$/, '')} ${[...u.searchParams].filter(([k, v]) => v.length >= 8 && !/^(si|feature|origin|referrer|utm_.*)$/i.test(k) && !changes.has(`${u.host}${u.pathname} ${k}`) && !ours(v)).map(([k, v]) => `${k}=${v}`).sort().join('&')}`.trim();
 }
 /** Embeds only one side has. Their insides are not in the pictures (stitch-shot coverEmbeds), so the address is what is compared. */
-export function embedProblems(live = [], build = []) {
-  const have = build.map((e) => embedKey(e.src));
-  const gone = live.map((e) => embedKey(e.src)).filter((k) => { const i = have.indexOf(k); if (i >= 0) have.splice(i, 1); return i < 0; });
-  return [...gone.map((k) => ({ kind: 'embed', text: `${k} is missing` })), ...have.map((k) => ({ kind: 'embed', text: `${k} is not on the live page` }))];
+export function embedProblems(live = [], build = [], how = {}) {
+  const { gone, more } = embedsApart(live, build, how);
+  return [...gone.filter((e) => !e.aside).map((e) => ({ kind: 'embed', text: `${embedKey(e.src, how)} is missing` })), ...more.filter((e) => !e.aside).map((e) => ({ kind: 'embed', text: `${embedKey(e.src, how)} is not on the live page` }))];
+}
+function embedsApart(live, build, how) {
+  const more = [...build]; const gone = live.filter((e) => { const i = more.findIndex((x) => embedKey(x.src, how) === embedKey(e.src, how)); if (i >= 0) more.splice(i, 1); return i < 0; }); return { gone, more };
+}
+/** A badge at the edge of the window that only the live page has (a spam check bound to its address): it fails nothing, the owner has to supply it. */
+export const embedNotes = (live = [], build = [], how = {}) => embedsApart(live, build, how).gone.filter((e) => e.aside).map((e) => `not rebuilt: ${embedKey(e.src, how).split(' ')[0]}, a badge at the edge of the window: the owner has to supply it for the new address`);
+/** What another load of the same page writes differently into an embed's address: a value that was never the same in at least three loads. loads = the `embeds` of each. → Set of "host/path name" */
+export function changing(loads) {
+  const seen = new Map();
+  loads.forEach((embeds, n) => (embeds || []).forEach((e) => { let u; try { u = new URL(e.src); } catch { return; } u.searchParams.forEach((v, k) => { const id = `${u.host}${u.pathname} ${k}`; if (!seen.has(id)) seen.set(id, []); seen.get(id).push({ n, v }); }); }));
+  return new Set([...seen].filter(([, l]) => new Set(l.map((x) => x.n)).size >= 3 && new Set(l.map((x) => x.v)).size === l.length).map(([id]) => id));
 }
 const filmName = (f) => { try { return new URL(f.src).pathname.split('/').pop() || f.src; } catch { return String(f.src); } };
 /** Is it the same film? The same address, else the same file (length in bytes), else the same running time and shape. → true, false, or null = nothing to tell it by. */
@@ -289,7 +301,7 @@ const fittedFiles = () => ['blocks', 'styles'].filter(existsSync).flatMap((d) =>
 export function widthResult(row, read) {
   const pct = row ? (row.alignedPct ?? row.pct ?? null) : null;
   const r = { pass: false, pct, heightDelta: row ? row.heightDelta ?? null : null, overflow: read ? read.overflow ?? null : null, missing: read && read.missing ? read.missing : [], content: read && read.content ? read.content : [], reasons: [] };
-  if (read && read.look) r.look = read.look;
+  if (read && read.look) r.look = read.look; if (read && read.notes && read.notes.length) r.notes = read.notes;
   if (!row) return { ...r, error: 'no gate row', reasons: ['no gate row'] };
   if (row.error && row.pct == null) return { ...r, error: row.error, reasons: [row.error] };
   const pixelOk = row.pass; // gate-all's overrides.json is not read here
@@ -340,7 +352,8 @@ export function formatSummary(s) {
   const ws = s._provenance.widths;
   return [`# Quick check: ${s.totals.pass} of ${s.totals.pages} pages pass`, '', `${s._provenance.stage}, ≤ ${s._provenance.threshold} % at ${ws.join(', ')} px, no overflow, no missing text. ${s._provenance.writtenAt}`, '',
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
-    ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), ''].join('\n');
+    ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
+    ...[...new Set(s.rows.flatMap((r) => Object.values(r.widths || {}).flatMap((x) => (x.notes || []).map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
 }
 
 // ---- running ---------------------------------------------------------------------------------------------
@@ -872,12 +885,13 @@ async function check(o) {
     const wait = [];
     for (const w of o.widths) {
       const at = recorded(w); const old = prev.widths[w]; const td = join(tableDir(o, w), slug); let read; let measuredAt = at;
-      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, actions: await actionsOf(slug, w, old.actions) }; if (!again) { kept += 1; if (read.actions) actsKept += 1; } } else if (got[w]) {
+      if (reuse(w)) { read = { overflow: old.overflow, missing: [], look: old.look, notes: old.notes, actions: await actionsOf(slug, w, old.actions) }; if (!again) { kept += 1; if (read.actions) actsKept += 1; } } else if (got[w]) {
         read = got[w]; const live = liveSide(o, slug, w); if (live && !again) { reads += 1; if (wants(w) && !acting.has(`${slug} ${w}`)) actsKept += 1; }
         const old1 = stands.has(`${slug} ${w}`) ? [] : (read.code || []).filter((f) => files.has(f));
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
           const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
-          read = { ...text, content: [...embedProblems(live.embeds, here.embeds), ...filmProblems(live.films, here.films, live.height), ...text.content], actions: await actionsOf(slug, w, (old || {}).actions, got[w]) };
+          const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
+          read = { ...text, notes: embedNotes(live.embeds, here.embeds, how), content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...text.content], actions: await actionsOf(slug, w, (old || {}).actions, got[w]) };
         }
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;

@@ -689,14 +689,24 @@ export function faceKey(f) {
 /**
  * Another company's player, form or map (a frame of at least 50×50 px from another origin) is not the page's own work and draws
  * when its server likes: the picture shows a plain area in its place, on both sides, so its position and size still count. What it
- * shows is judged by its address: → [{ src }] in document order, the record's `embeds` (check-once compares the two sides).
+ * shows is judged by its address: → [{ src, aside? }] in document order, the record's `embeds` (check-once compares the two sides).
+ * aside: a badge at the edge, not content: fixed to the window and mostly outside it, or hidden and no higher than a badge (a spam
+ * check). It is left out of the picture, with the box around it.
  */
 export async function coverEmbeds(page) {
   return page.evaluate(() => [...document.querySelectorAll('iframe')].flatMap((el) => {
+    let f = el; while (f && getComputedStyle(f).position !== 'fixed') f = f.parentElement;
+    const isAside = (b) => {
+      if (!f) return false;
+      const w = Math.max(0, Math.min(b.right, innerWidth) - Math.max(b.left, 0)); const h = Math.max(0, Math.min(b.bottom, innerHeight) - Math.max(b.top, 0)); const hidden = !el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      return hidden ? b.height <= 100 : w * h < (b.width * b.height) / 2;
+    };
     const src = el.getAttribute('src') || el.dataset.src || ''; const b = el.getBoundingClientRect(); let url;
     try { url = new URL(src, location.href); } catch { return []; }
     if (!src || !/^https?:$/.test(url.protocol) || url.origin === location.origin || b.width < 50 || b.height < 50) return [];
-    (window.__sdEmbeds ||= []).push([el, el.getAttribute('src'), el.getAttribute('style')]);
+    const aside = isAside(b); const keep = (n) => (window.__sdEmbeds ||= []).push([n, n.getAttribute('src'), n.getAttribute('style')]);
+    if (aside) { const box = f.innerText.trim() ? el : f; keep(box); box.style.setProperty('visibility', 'hidden', 'important'); if (box !== el) { keep(el); el.style.setProperty('visibility', 'hidden', 'important'); } return [{ src: url.href, aside }]; }
+    keep(el);
     el.style.setProperty('background', '#8a7f96', 'important'); el.src = 'about:blank';
     return [{ src: url.href }];
   }));
@@ -743,7 +753,7 @@ export function filmBytes(page) {
   return bytes;
 }
 /** The attributes as the page wrote them, for the snapshot that is read after the picture. */
-const uncoverEmbeds = (page) => page.evaluate(() => { for (const [el, src, style] of window.__sdEmbeds || []) for (const [k, v] of [['src', src], ['style', style]]) if (v == null) el.removeAttribute(k); else el.setAttribute(k, v); delete window.__sdEmbeds; for (const [v, style] of window.__sdFilmStyles || []) if (style == null) v.removeAttribute('style'); else v.setAttribute('style', style); delete window.__sdFilmStyles; });
+const uncoverEmbeds = (page) => page.evaluate(() => { for (const [el, src, style] of window.__sdEmbeds || []) for (const [k, v] of [['src', src], ['style', style]]) if (v == null) el.removeAttribute(k); else if (el.getAttribute(k) !== v) el.setAttribute(k, v); delete window.__sdEmbeds; for (const [v, style] of window.__sdFilmStyles || []) if (style == null) v.removeAttribute('style'); else v.setAttribute('style', style); delete window.__sdFilmStyles; });
 
 /**
  * The dead faces of a capture. `faces` = every FontFace of document.fonts after document.fonts.ready, as
