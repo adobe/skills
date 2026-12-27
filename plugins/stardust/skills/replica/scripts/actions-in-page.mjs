@@ -254,10 +254,10 @@ export function installActions() {
   const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
   const loading = (i) => { if (i.complete) return false; const b = i.getBoundingClientRect(); return b.width > 2 && b.bottom > 0 && b.top < innerHeight && b.right > 0 && b.left < innerWidth && i.checkVisibility({ visibilityProperty: true }); };
   S.calm = async (max = 1800, hold = 100) => {
-    const t = performance.now(); let y = scrollY; await wait(40);
-    while (performance.now() - t < max) {
+    const t = performance.now(); let y = scrollY; let rolled = -1e4; await wait(40); // a smooth scroll stands still for a moment on a busy machine: rolled = when it last moved
+    while (performance.now() - t < max + (performance.now() - rolled < 200 ? 2000 : 0)) {
       const moves = document.getAnimations().some((a) => a.playState === 'running' && a.effect && Number.isFinite(a.effect.getComputedTiming().endTime) && !S.ignore.has(a.effect.target));
-      const rolls = Math.abs(scrollY - y) > 0.5; y = scrollY; const pictures = [...document.images].some(loading) && performance.now() - t < max - 60;
+      if (Math.abs(scrollY - y) > 0.5) rolled = performance.now(); y = scrollY; const rolls = performance.now() - rolled < 200; const pictures = [...document.images].some(loading) && performance.now() - t < max - 60;
       if (!moves && !rolls && !pictures && performance.now() - last > hold) return true;
       await wait(30);
     }

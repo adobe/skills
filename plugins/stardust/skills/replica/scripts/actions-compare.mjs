@@ -5,7 +5,7 @@
  * Does our page do what the live page does? Compares two records of actions-use.mjs. No browser, no files. A library: no CLI.
  */
 // what a control is called, in the languages of most sites
-export const RULES = 2; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
+export const RULES = 3; // raise it when the same two records get another answer: pages that were judged are then compared again, without using anything
 export const CLOSE = /^(close|dismiss|hide|schlie|fermer|cerrar|chiudi|sluit|luk\b|stäng)/i;
 export const BACK = /^(back|return|main menu|previous menu|zurück|retour|volver|atrás|indietro|terug)\b/i;
 export const NEXT = /\b(next|forward|nächste|suivant|siguiente|avanti|volgende)\b/i;
@@ -50,6 +50,9 @@ export function pairs(L, B) {
   each((l, b, i) => { const f = apart(l, b, i); return f !== null && alike(l, b) > 0.6 ? 3 - f : 0; });
   each((l, b, i) => { const f = apart(l, b, i); return f === null || (numbers(l, b) && number(l) !== number(b)) ? 0 : 1.5 - f; });
   each((l, b, i) => (alike(l, b) > 0.6 && !apart(l, b, i) ? 0.5 : 0));
+  // a field without a name on one side: the only one of its size in its column, not far away
+  const field = (l, b) => l.kind === 'field' && b.kind === 'field' && (!nameOf(l) || !nameOf(b)) && [l.x - b.x, l.w - b.w, l.h - b.h].every((d) => Math.abs(d) <= 8);
+  each((l, b) => (field(l, b) && Math.abs(l.y - b.y) <= Math.max(200, l.y / 20) && L.filter((o, i) => !got.has(i) && field(o, b)).length === 1 && B.filter((o, j) => !taken.has(j) && field(l, o)).length === 1 ? 0.4 : 0));
   // one without a name, in a row that stood elsewhere at that moment: the one that leads to the same address
   const leads = (c) => { try { const u = new URL(c.did.goes); return u.pathname + u.search; } catch { return null; } };
   each((l, b) => (l.kind === b.kind && (!nameOf(l) || !nameOf(b)) && leads(l) && leads(l) === leads(b) ? 0.4 : 0));
@@ -136,7 +139,8 @@ export function compareActions(live, build, { place, eyes = null }) {
     } else if (hides && d.gone.length && !e.gone.length) say('hides nothing', some(d.gone.map((g) => g.t.slice(0, 40)), 2, ' / '));
     if (d.dx && !d.appeared.length && Math.abs(d.dx - e.dx) > Math.max(12, Math.abs(d.dx) * 0.1)) say('moves another way', `${e.dx} px, on the live page ${d.dx}`);
     if (d.media.length && !e.media.length) say('plays nothing', `the film ${d.media.join()} on the live page`);
-    if (Math.abs(d.scroll) > 40 && !d.appeared.length && Math.abs(d.scroll - e.scroll) > Math.max(60, (live.height || 0) / 100)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`);
+    // not for a chapter link, whose place was compared, nor for a button that closes: the page moves up under what it takes away
+    if (!hides && !(typeof l.there === 'string' && b.to) && Math.abs(d.scroll) > 40 && !d.appeared.length && Math.abs(d.scroll - e.scroll) > Math.max(60, (live.height || 0) / 100)) say('scrolls elsewhere', `${e.scroll} px, on the live page ${d.scroll}`);
     if (l.closed && b.closed === false) say('does not close');
     if (pct > LOOKS_MAX && !hides && !slider && problems.length === from) note('looks different', `${pct} % of the opened area`);
     if (l.inside?.length) level(l.inside, b.inside || [], way, e.appeared);

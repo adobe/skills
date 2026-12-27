@@ -45,6 +45,8 @@ const PAGES = {
     <script>const U=document.querySelector('#box ul');const B=document.querySelector('#box button');const set=(o)=>{U.classList.toggle('hide',!o);const old=B.querySelector('svg');if(old)old.remove();B.insertAdjacentHTML('beforeend','<svg height="16" width="'+(o?12:16)+'"></svg>')};set(false);
     B.addEventListener('click',()=>set(U.classList.contains('hide')));U.addEventListener('click',(e)=>{e.preventDefault();set(false);const h=e.target.getAttribute('href');document.querySelector(h).scrollIntoView();history.replaceState(null,'',h)});document.querySelector('#land').addEventListener('click',()=>document.querySelector('#lands').classList.toggle('hide'));</script>`,
   toc: (f) => `<header><a href="/">Home</a></header><main><ul>${Array.from({ length: 14 }, (_, n) => `<li><a href="#${f && n === 4 ? 'nowhere' : `c${f && n === 9 ? 2 : n}`}">Chapter ${n}</a></li>`).join('')}</ul>${Array.from({ length: 14 }, (_, n) => `<section id="c${n}" style="height:700px"><h2>About subject ${n}</h2><p>What there is to say about it.</p></section>`).join('')}</main>`,
+  // scrolls in steps with short stops, as a smooth scroll looks on a busy machine
+  roll: () => `<header><a href="/">Home</a></header><main><button>Down to the prices</button><div style="height:6000px"></div></main><script>document.querySelector('button').addEventListener('click',()=>{let n=0;const t=setInterval(()=>{scrollBy({top:100,behavior:'instant'});n+=1;if(n===10)clearInterval(t)},95)})</script>`,
   form: () => `<header><a href="/">Home</a></header><main><iframe name="f" title="f"></iframe><form method="post" action="/send?form" target="f"><input name="mail" placeholder="Your mail"><button>Send</button></form><button id="a">Order now</button><button id="b">Sign up</button><button id="c">Join</button><button id="d">Subscribe</button></main>
     <script>const F=document.querySelector('form');const on=(i,fn)=>document.querySelector(i).addEventListener('click',fn);on('#a',()=>F.submit());on('#b',()=>F.requestSubmit());
     const frame=()=>{const x=document.createElement('iframe');document.body.append(x);return x};on('#c',()=>{const d=frame().contentDocument;d.body.innerHTML='<form method="post" action="/send?frame"></form>';d.querySelector('form').submit()});on('#d',()=>frame().contentWindow.HTMLFormElement.prototype.submit.call(F));</script>`,
@@ -77,7 +79,7 @@ const FAULTS = [ // page, width, fault → the only control that is named, and w
   ['phone', 360, 'deep-link', /^action "Menu › Travel › By car" links missing: \/charging$/],
 ];
 const kinds = [['menu', 1440], ['page', 1440], ['page', 360], ['phone', 360]]; const t0 = Date.now();
-const runs = await all([...kinds.map(([p, w]) => () => use(p, w)), ...kinds.map(([p, w]) => () => use(p, w)), ...FAULTS.map(([p, w, f]) => () => use(p, w, f)), () => use('form', 1440), () => use('menu', 1440, '', { earlier: () => 'home' }), () => use('page', 1440, '', { limitMs: 3200 }), () => use('box', 360), () => use('toc', 1440), () => use('toc', 1440, 'two')]);
+const runs = await all([...kinds.map(([p, w]) => () => use(p, w)), ...kinds.map(([p, w]) => () => use(p, w)), ...FAULTS.map(([p, w, f]) => () => use(p, w, f)), () => use('form', 1440), () => use('menu', 1440, '', { earlier: () => 'home' }), () => use('page', 1440, '', { limitMs: 3200 }), () => use('box', 360), () => use('toc', 1440), () => use('toc', 1440, 'two'), () => use('roll', 1440)]);
 const live = new Map(kinds.map(([p, w], i) => [`${p} ${w}`, runs[i]])); const say = (l, b) => compareActions(l, b, { place }).problems.map(sayAction).join('\n');
 
 for (const [i, [p, w]] of kinds.entries()) await check(`${p} at ${w} px, the same on both sides: no problem`, () => assert.equal(say(runs[i], runs[kinds.length + i]), ''));
@@ -88,7 +90,7 @@ await check('what is used: menus by pointing, a third level on the phone, what l
   assert.equal(at('page 1440', 'Show prices').did.by, 'press, late'); assert.deepEqual(at('page 1440', 'Only sea').did.gone.map((g) => g.t), ['Mountain hut', 'Forest lodge']);
 });
 for (const [i, [p, w, f, want]] of FAULTS.entries()) await check(`fault ${f}: found, and nothing else`, () => { const s = say(live.get(`${p} ${w}`), runs[2 * kinds.length + i]); assert.match(s, want); const names = new Set(s.split('\n').map((l) => l.match(/^action "([^"]+)"/)[1])); assert.ok(names.size <= (f.startsWith('filter') ? 2 : 1), s); });
-const [form, menus, short, box, toc, wrong] = runs.slice(-6);
+const [form, menus, short, box, toc, wrong, roll] = runs.slice(-7);
 await check('no form leaves, in four ways; each attempt is counted with its address', () => { assert.deepEqual(arrived, []); assert.ok(form.forms.length >= 4, JSON.stringify(form.forms)); assert.deepEqual([...new Set(form.forms.map((x) => x.to))].sort(), [`${base}/send?form`, `${base}/send?frame`]); assert.equal(form.controls.find((c) => c.text === 'Send').unused, UNUSED.form); });
 await check('the lock on the network alone stops them too', async () => {
   const c = await newContext(browser); const p = await c.newPage(); await p.goto(`${base}/form`); await use('form', 1440); const r = await useActions(p, { width: 1440 }); await c.close(); assert.deepEqual(arrived, []); assert.ok(r.forms.some((x) => x.how === 'request'), JSON.stringify(r.forms));
@@ -101,6 +103,7 @@ await check('a contents list of 14: two are pressed, each is judged by what stan
   assert.equal(toc.used, 2); assert.ok(toc.controls.every((c) => c.to && /^About subject \d+ What/.test(c.there)), JSON.stringify(toc.controls[3])); assert.equal(say(toc, toc), ''); assert.equal(compareActions(toc, toc, { place }).compared, 14);
   assert.equal(say(toc, wrong), 'action "Chapter 4" leads nowhere: there is no #nowhere on the page\naction "Chapter 9" leads to another place: "About subject 2 What there is to say abo", on the live page "About subject 9 What there is to say abo"'); assert.ok(toc.ms < 25000, `${toc.ms} ms`);
 });
+await check('how far a page scrolls is measured when it has stopped', () => assert.equal(roll.controls.find((c) => c.text === 'Down to the prices').did.scroll, 1000));
 await check('a header that was used on an earlier page: listed, not used again', () => { const h = menus.controls.filter((c) => c.at === 'header'); assert.equal(menus.header.same, 'home'); assert.ok(h.length > 2 && h.every((c) => c.unused === UNUSED.header && !c.did)); assert.equal(menus.header.key, live.get('menu 1440').header.key); });
 await check('out of time: listed as not used, and that fails our page', () => { assert.ok(short.late > 0); assert.match(say(live.get('page 1440'), short), /cannot be used: no time left/); const n = compareActions(short, live.get('page 1440'), { place }); assert.deepEqual(n.problems, []); assert.ok(n.notes.some((x) => /no time left/.test(x.detail))); });
 await check('the record in words names what opens, its links and its place', () => { const t = actionsText(live.get('menu 1440')); assert.match(t, /\*\*Tours\*\* \(header.*pointed at; shows 4 things in 0, 80, 642 × /); assert.match(t, /- Night tours → http.*\/tours\/night-tours/); });
@@ -127,6 +130,16 @@ await check('the faults of a header that is judged on another page: one line, an
 });
 await check('a control without a name that stood elsewhere: found by the address it leads to, and only then', () => {
   const go = (name, x, to) => [c(name, { x, did: did({ goes: `http://other/${to}` }) })]; assert.deepEqual(said(go('', 100, 'find?q='), go('Search', 300, 'find?q='))[0], []); assert.equal(said(go('', 100, 'find?q='), go('Search', 300, 'buy'))[0].length, 1);
+});
+await check('how far it scrolls: not asked of a chapter link whose place is the right one, nor of a button that closes; asked of any other', () => {
+  const go = (name, scroll, more = {}) => [c(name, { did: did({ scroll }), ...more })]; const at = { to: 'a', there: 'About prices' };
+  assert.deepEqual(said(go('Prices', 3251, at), go('Prices', 2666, at))[0], []); assert.deepEqual(said(go('Close', -62), go('Close', 0, { did: did({ gone: [row('An offer')] }) }))[0], []);
+  assert.match(said(go('Close', -62), go('Close', 0, { did: did({ none: true }) }))[0].join(), /does nothing/); assert.match(said(go('Prices', 3251), go('Prices', 2666))[0].join(), /scrolls elsewhere/);
+});
+await check('a field without a name that stands higher here: the only one of its size in its column is the same one; a missing one, or one of two, fails', () => {
+  const f = (y, says = '', more = {}) => c('', { kind: 'field', says, x: 1241, y, w: 223, h: 56, did: undefined, unused: UNUSED.form, ...more });
+  assert.deepEqual(said([f(13420)], [f(12954, 'Enter keyword')])[0], []); assert.match(said([f(13420)], [])[0].join(), /missing/); assert.match(said([f(13420)], [f(12954, 'Enter keyword', { w: 400 })])[0].join(), /missing/); assert.match(said([f(13420)], [f(4000, 'Enter keyword')])[0].join(), /missing/);
+  assert.equal(said([f(13420), f(14400)], [f(12954, 'Enter keyword')])[0].length, 2);
 });
 await check('page links: another page number fails; one side that counts from 0 is no fault', () => {
   const list = (...n) => n.map((x, i) => c(`${['2', '3', 'Last'][i]}`, { kind: 'page', x: 100 * (i + 1), href: `http://a/news${typeof x === 'number' ? `?page=${x}` : x}` }));
