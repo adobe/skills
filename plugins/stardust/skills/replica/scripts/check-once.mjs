@@ -893,7 +893,7 @@ function listed(o) {
 function rosterOf(o, { gateAll, chosen, more, all, pageFile }) {
   const rows = [...listed(o)].map(([slug, type]) => {
     const x = readJson(pageFile(slug)) || {}; const ws = Object.values(x.widths || {}); const asked = chosen.has(slug);
-    return { slug, type, asked, tried: ws.length > 0, measured: ws.some((r) => r.pass || r.pct != null), busy: !asked && !!x.pending && !!x.by && x.by !== process.pid && alive(x.by) };
+    return { slug, type, asked, tried: ws.length > 0, measured: ws.some((r) => r.pass || r.pct != null || r.fails > 0), busy: !asked && !!x.pending && !!x.by && x.by !== process.pid && alive(x.by) };
   });
   const done = new Set(rows.filter((p) => p.measured || p.busy).map((p) => p.type)); const left = rows.filter((p) => !done.has(p.type) || (all && !p.asked && !p.tried && !p.busy)); const ask = more ? left.filter((p) => !p.asked).map((p) => p.slug) : [];
   const here = new Set(ask.length ? pagesOf({ ...o, only: ask }, gateAll).pages.filter((p) => existsSync(docFile(p.liveUrl))).map((p) => p.slug) : []);
