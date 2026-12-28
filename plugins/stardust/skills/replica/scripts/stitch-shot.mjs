@@ -726,6 +726,25 @@ export async function coverEmbeds(page) {
   }));
 }
 /**
+ * Many pages play a film while it is in view and stop it when it leaves: a scroll that passes faster than it starts would call it
+ * one that does not play. So with --still the reader stops where a silent film without controls has not played yet, until the page
+ * asked it to, STAY_MS at most and once for all films of that screen. One that was not asked by then does not play by itself.
+ */
+const STAY_MS = 1500;
+export async function meetFilms(page) {
+  const from = await page.evaluate(() => window.scrollY); let stops = 0;
+  while (await page.evaluate((stay) => new Promise((done) => {
+    const met = (window.__sdMet ||= new Set()); const plays = (window.__sdPlays ||= []); const add = (list) => { for (const v of list) if (!plays.includes(v) && (!v.paused || v.played.length > 0)) plays.push(v); };
+    add(document.querySelectorAll('video')); // also those of this screen: they stop when it moves on
+    const waits = () => [...document.querySelectorAll('video')].filter((v) => { const b = v.getBoundingClientRect(); return !met.has(v) && !v.controls && (v.muted || v.defaultMuted) && !v.autoplay && !plays.includes(v) && (v.currentSrc || v.src || v.querySelector('source')) && b.width >= 50 && b.height >= 50 && v.checkVisibility({ opacityProperty: true, visibilityProperty: true }); });
+    const first = waits()[0]; if (!first) { done(false); return; }
+    met.add(first); const b = first.getBoundingClientRect(); window.scrollTo({ top: window.scrollY + b.top - Math.max(0, (innerHeight - b.height) / 2), behavior: 'instant' }); const end = performance.now() + stay;
+    const here = [first, ...waits().filter((v) => { const r = v.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })];
+    const look = () => { add(here); if (performance.now() < end && !here.every((v) => plays.includes(v))) requestAnimationFrame(look); else { here.forEach((v) => met.add(v)); done(true); } }; requestAnimationFrame(look);
+  }), STAY_MS)) stops += 1;
+  if (stops) await page.evaluate((y) => window.scrollTo({ top: y, behavior: 'instant' }), from); return stops;
+}
+/**
  * A film that plays by itself (no controls, no sound) shows another moment in every picture, and rewinding fails on a slow host. The
  * picture shows a plain area in its place, on both sides: what lies on it and around it is still compared. The film itself is
  * compared by this record (check-once filmProblems): → [{ src, seconds, size: [w, h], bytes, area, frame }] in document order;
@@ -733,7 +752,7 @@ export async function coverEmbeds(page) {
  * page. seconds, size, bytes and frame are null when unknown. Playing is what the page asked for, not what the load allowed: call
  * markFilms before anything stops the films. object-position moves the film out of its own box: no layout and no layer changes.
  */
-export const markFilms = (page) => page.evaluate(() => { window.__sdFilms = [...document.querySelectorAll('video')].filter((v) => !v.controls && (v.muted || v.defaultMuted) && (v.autoplay || !v.paused || v.played.length > 0) && (v.currentSrc || v.src || v.querySelector('source'))); });
+export const markFilms = (page) => page.evaluate(() => { window.__sdFilms = [...document.querySelectorAll('video')].filter((v) => !v.controls && (v.muted || v.defaultMuted) && (v.autoplay || !v.paused || v.played.length > 0 || (window.__sdPlays || []).includes(v)) && (v.currentSrc || v.src || v.querySelector('source'))); });
 export async function coverFilms(page, bytes = new Map()) {
   const films = await page.evaluate(() => (window.__sdFilms || []).flatMap((v) => {
     const b = v.getBoundingClientRect(); const cs = getComputedStyle(v); if (!v.isConnected || cs.visibility === 'hidden' || !b.width || !b.height) return [];
@@ -1066,6 +1085,7 @@ async function main() {
       // window — sweep again so a late interstitial isn't baked into the
       // stitched capture (recorded: a fashion retailer's "Sign up, stay updated!").
       if (!opts.noDismiss) await dismissAndLog(page, url, opts);
+      if (opts.still && await meetFilms(page)) await pause(800, { quiet: 100 });
     }
 
     // The denial probe temporarily ignores capture-only hiding in one page evaluation.
