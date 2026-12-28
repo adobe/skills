@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { changing, judgeChanging, looksOf } from '../changing.mjs';
-import { ownerPart } from '../dynamics-check.mjs';
+import { ownerPart, widthPart } from '../dynamics-check.mjs';
 
 let failed = 0; const check = (what, fn) => { try { fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 900)}`); } };
 const look = (...own) => ({ dom: { children: own.map((t) => ({ own: t })) } });
@@ -41,6 +41,10 @@ check('it fails until it is loaded by a feature of that page, or named with its 
   assert.equal(ok({}), false); assert.match(judgeChanging({ pages: [page] })[0].detail, /"105 shares" \/ "142 shares"/);
   assert.equal(ok({ pages: [loaded] }), false, 'not in our document, and no feature brings it'); assert.equal(ok({ pages: [loaded], features: feature('/shares.json') }), true); assert.equal(ok({ pages: [loaded], features: feature('author') }), false); assert.equal(ok({ pages: [loaded], features: feature('nobody') }), false, 'the page\'s menu does not bring a number');
   assert.equal(ok({ fixed: [{ value: '120 shares', on: ['/a', '/b'], source: 'its API' }] }), true, 'typed on another day'); assert.equal(ok({ fixed: [{ value: '120 shares', on: '/b', source: 'its API' }] }), false); assert.equal(ok({ fixed: [{ value: '120 shares', on: '/a' }] }), false, 'no source');
+  assert.equal(ok({ fixed: [{ value: '105 shares', on: '/a', why: 'by width' }] }), true); assert.equal(ok({ fixed: [{ value: '105 shares', on: '/a', why: 'it changes' }] }), false, 'no other reason counts');
 });
 check('the report names a written value to the owner', () => assert.match(ownerPart([], [{ value: '120 shares', on: '/a', source: 'its API' }]).join('\n'), /Written down, gets old\*\*: "120 shares" on \/a\. On the source it comes from its API/));
+check('a number that differs by width on purpose is listed, and is not the owner\'s', () => {
+  const by = [{ value: 'Slide 1 of 5', on: '/a', why: 'by width' }]; assert.deepEqual(ownerPart([], by), []); assert.match(widthPart(by).join('\n'), /by width[\s\S]*no check has proved it[\s\S]*"Slide 1 of 5" on \/a/); assert.deepEqual(widthPart([{ value: '1', on: '/a', source: 's' }]), []);
+});
 console.log(failed ? `\nchanging: ${failed} check(s) failed` : '\nchanging: all checks passed'); process.exit(failed ? 1 : 0);

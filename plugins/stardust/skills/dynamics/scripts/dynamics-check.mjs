@@ -50,7 +50,8 @@
  *                  are not looked at
  *   --require-operated   numbers the live page changes by itself: the same text with other digits, or no number, in another frozen look (replica/gates). Each is
  *                  loaded here by a feature with a check on that page, or named in parity.json's own list `fixed: [{ value, on: "/path",
- *                  source }]`, which the report gives to the owner; else it FAILS. Not found: a number equal in all looks or of one digit, two small ones like "1 / 5", one
+ *                  source }]`, which the report gives to the owner, or `{ value, on, why: "by width" }` when it is the page's own text and only the
+ *                  width changes it ("Slide 1 of 5"), which the report lists as said by the run; else it FAILS. Not found: a number equal in all looks or of one digit, two small ones like "1 / 5", one
  *                  hidden at a width, a price or date that changes by the day
  *   search-query   { path*, param?, term*, resultSelector*, titleSelector?, expectIncludes?, expectCount?, expectTitles?[], countTolerance? }
  *                  the results are compared with what the SOURCE showed for the same term (read during detect,
@@ -91,7 +92,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside } from './outside.mjs';
-import { changing, judgeChanging, looksOf } from './changing.mjs';
+import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -613,10 +614,13 @@ async function otherHosts({ origin, live, watch, state, parity, contract, result
 
 /** The report's part for the owner, services that refuse our address first. Pure. */
 export function ownerPart(results, fixed = []) {
-  const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); if (!l.length && !fixed.length) return [];
+  const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); const old = fixed.filter((f) => !byWidth(f)); if (!l.length && !old.length) return [];
   return ['## For the owner', '', ...l.sort((a, b) => !!b.owner - !!a.owner).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`),
-    ...fixed.map((f) => `- **Written down, gets old**: "${f.value}" on ${[f.on].flat().join(', ')}. On the source it comes from ${f.source}`), ''];
+    ...old.map((f) => `- **Written down, gets old**: "${f.value}" on ${[f.on].flat().join(', ')}. On the source it comes from ${f.source}`), ''];
 }
+
+/** The report's part on numbers the run says are the page's own, another one at another width. Pure. */
+export const widthPart = (fixed = []) => { const l = fixed.filter(byWidth); return l.length ? ['## Numbers that differ by width', '', 'The run says so, no check has proved it. They do not get old.', '', ...l.map((f) => `- "${f.value}" on ${[f.on].flat().join(', ')}`), ''] : []; };
 
 /** The report's part for whoever opens the site once: what a service hides from every machine, on the source too. Pure. */
 export const personPart = (results) => { const l = results.filter((r) => !r.pass && r.person); return l.length ? ['## A person has to look once', '', ...l.map((r) => `- **${r.feature}**: ${r.detail}`), ''] : []; };
@@ -655,7 +659,7 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const md = [
     `# Dynamics parity check — ${origin} — ${new Date().toISOString()}`, '',
     `Replayed ${results.length} checks over ${features.length} features · pass ${pass} · fail ${failed}${owner ? ` · ${owner} wait for the owner` : ''}${person ? ` · ${person} a person has to look at once` : ''}. Flows, not presence.`, '',
-    ...ownerPart(results, parity?.fixed), ...personPart(results),
+    ...ownerPart(results, parity?.fixed), ...personPart(results), ...widthPart(parity?.fixed),
     '| feature | class | status | check | result | detail | third-party requests |', '|---|---|---|---|---|---|---|',
     ...results.map((r) => `| ${r.feature} | ${r.class} | ${r.status || ''} | ${r.type} | ${word(r)} | ${String(r.detail).replace(/\|/g, '/')} | ${r.thirdParty} |`),
     '', '## Features without checks', '',

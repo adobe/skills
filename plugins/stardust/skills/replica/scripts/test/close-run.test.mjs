@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { answer, brokenPictures, closeRun, explain, featuresLeft, placeOfService } from '../close-run.mjs';
+import { answer, brokenPictures, closeRun, explain, featuresLeft, placesOfService } from '../close-run.mjs';
 import { buildDigest } from '../../../dynamics/scripts/lib.mjs';
 
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1200)}`); } };
@@ -25,10 +25,10 @@ await check('a broken picture has the room kept for it, not the text beside it; 
 });
 await check('a service\'s place is the innermost element that names its address or id', () => {
   const l = look(['body', { 'data-list': 'film ab12cd34ef' }, [0, 0, 400, 900], {}, ['div', { class: 'film_ab12cd34ef' }, [10, 200, 300, 150], {}, ['b', {}, [10, 200, 300, 20], {}]], ['p', {}, [0, 400, 400, 20], {}]]);
-  assert.deepEqual(placeOfService(l, 'https://films.test/embed/ab12cd34ef'), { x: 10, y: 200, w: 300, h: 150 }); assert.equal(placeOfService(l, 'https://films.test/'), null);
+  assert.deepEqual(placesOfService(l, 'https://films.test/embed/ab12cd34ef'), [{ x: 10, y: 200, w: 300, h: 150 }]); assert.deepEqual(placesOfService(l, 'https://films.test/'), []);
 });
 await check('an embed, a film and the pictures of a refused service are explained; anything else beside them stays open', () => {
-  const c = { kind: 'refused', address: 'https://films.test/embed/ab12', place: { x: 0, y: 0, w: 1, h: 1 }, films: ['clip.mp4'] }; const r = (reasons, content = []) => ({ reasons, content });
+  const c = { kind: 'refused', address: 'https://films.test/embed/ab12', places: [{ x: 0, y: 0, w: 1, h: 1 }], films: ['clip.mp4'] }; const r = (reasons, content = []) => ({ reasons, content });
   const embed = { kind: 'embed', text: 'films.test/embed/ab12 is not on the live page' }; const film = { kind: 'film', text: 'clip.mp4 does not play here' }; const spot = 'nothing where the live page shows something at x 1, y 2 (8×8 px)';
   const of = (x, same = true) => explain(x, [c], () => same).open;
   assert.deepEqual(of(r([`embed: ${embed.text}`, `film: ${film.text}`, spot, 'pixel aligned 1.4% (unaligned 2%) > 1%'], [embed, film])), []);
@@ -40,6 +40,7 @@ await check('a feature: refused is the owner\'s, a check that cannot see it need
   const row = (more) => ({ feature: 'finder', id: 'f', type: 'new-entry', detail: 'not shown', pass: false, ...more }); const blind = [{ id: 'f', cannotSee: { test: 'proof.mjs', why: 'a closed shadow root' } }];
   assert.equal(featuresLeft([row()], [{ id: 'f' }], () => true).open.length, 1); assert.equal(featuresLeft([row()], blind, () => true).blind.length, 1); assert.match(featuresLeft([row()], blind, () => 'exit 1').open[0], /does not prove it: exit 1/);
   assert.equal(featuresLeft([row()], [{ id: 'f', cannotSee: { why: 'x' } }], () => true).open.length, 1); assert.equal(featuresLeft([row({ owner: true, type: 'outside', allow: 'allow us' })], [{ id: 'f' }], () => true).owner[0].todo, 'allow us');
+  assert.match(featuresLeft([row({ owner: true, type: 'outside', detail: 'refused', allow: 'allow us' }), row({ owner: true })], [{ id: 'f' }], () => true).owner[0].text, /finder: refused\. Failed with it, .*new-entry: not shown/);
 });
 
 const need = createRequire(import.meta.url); try { need.resolve('pngjs'); need.resolve('pixelmatch'); } catch { console.log('skip  the command (pngjs or pixelmatch not importable from the scripts dir)'); process.exit(failed ? 1 : 0); }
@@ -73,6 +74,12 @@ await check('open: the file answers, or is gone only once', async () => { assert
 await check('the verdict on the pictures outlives them, for the same check only', async () => {
   const row = page('a', 'gone.png', { 360: [] }); assert.equal(await run([row], good), 3); rmSync('stardust/replica/gates/all-360/a/eds.png'); assert.equal(await run([row], good), 3, said.join('\n'));
   row.widths[360].doc = 'other'; assert.equal(await run([row], good), 2); assert.match(said.join('\n'), /pictures are not here any more/);
+});
+await check('a refused service at two places of a page: what we draw wrong between them stays open', async () => {
+  const at = 'https://films.test/embed/ab12cd34ef'; const D = 'stardust/replica/gates/all-360/w'; const TOP = [20, 20, 320, 60]; const LOW = [20, 500, 320, 60]; const frame = (box) => ['iframe', { src: at }, box, {}]; const row = page('w', 'there.png', { 360: [] });
+  const refused = [...good, { feature: 'film', id: 'film', type: 'outside', owner: true, pass: false, detail: 'refused', allow: 'allow us', refused: [{ page: '/w', address: at }] }];
+  put(`${D}/live-snapshot.json`, look(['body', {}, [0, 0, 360, 600], {}, frame(TOP), ['p', {}, [20, 200, 300, 10], { own: 'text' }], frame(LOW)]));
+  put(`${D}/eds.png`, draw(TOP, LOW)); assert.equal(await run([row], refused), 3, said.join('\n')); put(`${D}/eds.png`, draw(TOP, [20, 250, 80, 60], LOW)); assert.equal(await run([row], refused), 2, said.join('\n')); assert.match(said.join('\n'), /open — \/w at 360/);
 });
 await check('check_cannot_see: counted in the last line, and only with a test that passes', async () => {
   const bad = [...good, { feature: 'finder', id: 'finder', type: 'new-entry', pass: false, detail: 'not shown' }]; put('proof.mjs', ''); assert.equal(await run([], bad), 4, said.join('\n')); assert.match(last(), /^close-run: check_cannot_see · .*1 of 2 features, owner 0, check_cannot_see 1, look_once 0$/); put('proof.mjs', 'process.exit(1)'); assert.equal(await run([], bad), 2);

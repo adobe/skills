@@ -69,15 +69,15 @@ export function brokenPictures(look, html = '', base = undefined) {
     return { place: roomOf(e), files, name: e.attrs.alt || e.attrs.src || 'a picture' };
   });
 }
-/** Where the live page shows what comes from a refused address: the elements that name it, or its long id. */
-export function placeOfService(look, address) {
+/** Where the live page shows what comes from a refused address: one box for each element that names it, or its long id. What lies between two of them is not covered. */
+export function placesOfService(look, address) {
   const u = new URL(address); const last = u.pathname.split('/').filter(Boolean).pop() || ''; const id = last.replace(/\.\w{2,5}$/, ''); const long = id.length > 7 && /\d/.test(id) ? id : null; const whole = u.pathname !== '/' ? u.host + u.pathname : null;
   const names = (e) => { const t = JSON.stringify(e.attrs); return !!e.box && ((whole && t.includes(whole)) || (long && t.includes(long))); }; const inside = (e) => e.kids.some((k) => names(k) || inside(k));
-  return union(elementsOf(look).filter((e) => names(e) && !inside(e)).map((e) => e.box)); // the innermost: a whole section can name it too
+  return elementsOf(look).filter((e) => names(e) && !inside(e)).map((e) => e.box); // the innermost: a whole section can name it too
 }
 
 /**
- * One failing width. causes: [{ kind: 'refused' | 'missing', place, address?, films?, why }], all confirmed. compare(places) → true when the pictures differ nowhere else, false, or a text why it
+ * One failing width. causes: [{ kind: 'refused' | 'missing', places, address?, films?, why }], all confirmed. compare(places) → true when the pictures differ nowhere else, false, or a text why it
  * could not be said. → { open: [lines nothing explains], causes used }. Pure but for compare.
  */
 export function explain(r, causes, compare) {
@@ -90,7 +90,7 @@ export function explain(r, causes, compare) {
     if (by) used.add(by); else if (line !== r.error) open.push(line);
   }
   if (pictures) {
-    const with_ = causes.filter((c) => c.place); const same = with_.length ? compare(with_.map((c) => c.place)) : false;
+    const with_ = causes.filter((c) => c.places.length); const same = with_.length ? compare(with_.flatMap((c) => c.places)) : false;
     if (same === true) with_.forEach((c) => used.add(c)); else open.push(...r.reasons.filter((l) => PIXEL.test(l)).map((l) => l.slice(0, 160)), ...(typeof same === 'string' ? [same] : []));
   }
   return { open, used: [...used] };
@@ -127,9 +127,9 @@ export async function pagesLeft({ rows, services, threshold, proved }) {
     if (!widths.length) open.push(`${row.path}: ${(row.reasons || [])[0] || 'failed'}`);
     for (const [w, r] of widths) {
       const dir = [join(GATES, `all-${w}`, row.slug), join(GATES, `${row.slug}-${w}`)].find((d) => existsSync(join(d, 'live-snapshot.json'))); const look = dir && readJson(join(dir, 'live-snapshot.json')); const causes = [];
-      for (const s of services.filter((x) => x.page === row.path)) { const place = look && placeOfService(look, s.address); const films = (readJson(join(dir || '', 'baseline.json'), {}).films || []).filter((f) => place && f.area && f.area[0] >= place.x - AROUND && f.area[1] >= place.y - AROUND && f.area[0] < place.x + place.w && f.area[1] < place.y + place.h).map((f) => { try { return new URL(f.src).pathname.split('/').pop(); } catch { return f.src; } }); causes.push({ kind: 'refused', address: s.address, place, films, why: `${s.address} is refused to the new address`, todo: s.allow }); }
-      for (const b of look ? brokenPictures(look, html, row.url) : []) for (const f of b.files) { const status = await isGone(f); if (status) { causes.push({ kind: 'missing', place: b.place, why: `the live page shows a broken picture, ${f} answers ${status} there; the new page shows it`, todo: BROKEN_ON_LIVE.todo }); break; } }
-      const compare = dir && causes.some((c) => c.place) && r.reasons.some((l) => PIXEL.test(l)) ? await comparer(dir, threshold) : () => false; let told = false; const places = causes.filter((c) => c.place).map((c) => c.place);
+      for (const s of services.filter((x) => x.page === row.path)) { const places = look ? placesOfService(look, s.address) : []; const films = (readJson(join(dir || '', 'baseline.json'), {}).films || []).filter((f) => f.area && places.some((b) => f.area[0] >= b.x - AROUND && f.area[1] >= b.y - AROUND && f.area[0] < b.x + b.w && f.area[1] < b.y + b.h)).map((f) => { try { return new URL(f.src).pathname.split('/').pop(); } catch { return f.src; } }); causes.push({ kind: 'refused', address: s.address, places, films, why: `${s.address} is refused to the new address`, todo: s.allow }); }
+      for (const b of look ? brokenPictures(look, html, row.url) : []) for (const f of b.files) { const status = await isGone(f); if (status) { causes.push({ kind: 'missing', places: [b.place], why: `the live page shows a broken picture, ${f} answers ${status} there; the new page shows it`, todo: BROKEN_ON_LIVE.todo }); break; } }
+      const compare = dir && causes.some((c) => c.places.length) && r.reasons.some((l) => PIXEL.test(l)) ? await comparer(dir, threshold) : () => false; let told = false; const places = causes.flatMap((c) => c.places);
       if (places.length) { const key = JSON.stringify([r.look, r.doc, r.reasons, places]); const at = `${row.slug} ${w}`; told = await compare(places); if (typeof told === 'string' && proved[at] === key) told = true; if (told === true) proof[at] = key; } // the pictures do not outlive the machine, their verdict does
       const x = explain(r, causes, () => told);
       for (const l of x.open) open.push(`${row.path} at ${w}: ${l}`); for (const c of x.used) seen.set(c.why, { todo: c.todo, widths: [...(seen.get(c.why)?.widths || []), w] });
@@ -145,7 +145,9 @@ export function featuresLeft(results, features, works) {
   const open = []; const owner = []; const blind = []; const person = []; const tested = new Map();
   for (const r of results.filter((x) => !x.pass)) {
     const f = features.find((x) => x.id === r.id && r.id); const own = f?.cannotSee;
-    if (r.owner) { if (r.type === 'outside') owner.push({ feature: r.feature, text: `${r.feature}: ${r.detail}`, todo: r.allow }); continue; } // eslint-disable-line no-continue
+    if (r.owner) { // its checks failed beside the refusal: named, for a fault of ours can hide behind it
+      const beside = results.filter((x) => x.id === r.id && !x.pass && x.owner && x.type !== 'outside').map((x) => `${x.type}: ${x.detail}`); if (r.type === 'outside') owner.push({ feature: r.feature, text: `${r.feature}: ${r.detail}${beside.length ? `. Failed with it, to be tried again once it is allowed: ${beside.join(' | ').slice(0, 300)}` : ''}`, todo: r.allow }); continue;
+    } // eslint-disable-line no-continue
     if (r.person) { person.push({ feature: r.feature, text: `${r.feature}: ${r.detail}` }); continue; } // eslint-disable-line no-continue
     if (!own) { open.push(`${r.feature} (${r.type}): ${r.detail}`); continue; } // eslint-disable-line no-continue
     if (!own.test || !own.why) { open.push(`${r.feature}: cannotSee needs { test, why }`); continue; } // eslint-disable-line no-continue

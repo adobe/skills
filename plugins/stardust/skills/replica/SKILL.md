@@ -134,6 +134,8 @@ answers with one word.
   report, the site is not ready, no page and no feature passes by it. Add the `blocked` line it prints to
   `stardust/status.jsonl`, word for word, and stop. A session that finds this line last runs `close-run.mjs` once and
   nothing else: same answer, same line, end.
+- No answer (exit 1, it stopped by an error of its own): run the three commands one by one and decide by them, all three
+  without a fault = `done`, anything else = `open`. Name the error in the report. It is no reason to stop a finished run.
 
 A feature that works but that no check type can see (`dynamics-check.mjs --help`) stays failed: give it `cannotSee: {
 test, why }` in `parity.json`, `test` being your own script that uses it on the host it is given and exits 0.

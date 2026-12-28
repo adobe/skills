@@ -74,7 +74,8 @@ while the typeahead returned 10 entries for a source answer of 3.
    report. Everything else that does not answer is ours to repair. Nothing may come from the source's own address.
 7. **A number that changes is not text.** What the live page changes by itself (a share count, places left) is loaded, or
    it stands in `fixed` and the owner reads that it gets old. The replay compares the frozen looks of each page and fails
-   one that is in neither; it cannot see a number of one digit, one hidden at a width, or a price or date that changes by the day.
+   one that is in neither. The page's own text with another number at another width ("Slide 1 of 5") stands there as
+   `{ "value", "on", "why": "by width" }` and is only listed. The replay cannot see a number of one digit, one hidden at a width, or a price or date that changes by the day.
 8. **Owner decisions by name.** `scaffolded-awaiting-owner` lists the exact decision, so the report
    is honest about what runs.
 9. **Re-run after every phase** and before the final report. The check is read-only.
