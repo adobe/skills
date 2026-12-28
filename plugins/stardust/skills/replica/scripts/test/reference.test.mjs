@@ -200,7 +200,7 @@ await check('freeze: primes, discards the prime, freezes ref-1 with a mask; stit
     const r = freeze(opts(dir, '--consent', '#ok'), d);
     assert.equal(r.code, 0);
     assert.equal(r.line, 'reference: frozen 1440×3000, primed, noise floor 2.31% in 1 variable region(s) (rows 112–168) → mask 112:56; outside them 0.02%');
-    assert.deepEqual(d.log, ['capture prime --width 1440 --settle --consent #ok', 'capture ref-1 --width 1440 --settle --consent #ok', 'capture ref-2 --width 1440 --settle --consent #ok', 'compare prime|ref-1|', 'compare ref-1|ref-2|', 'compare ref-1|ref-2|112:56']);
+    assert.deepEqual(d.log, ['capture prime --width 1440 --settle --stuck 90 --consent #ok', 'capture ref-1 --width 1440 --settle --stuck 90 --consent #ok', 'capture ref-2 --width 1440 --settle --stuck 90 --consent #ok', 'compare prime|ref-1|', 'compare ref-1|ref-2|', 'compare ref-1|ref-2|112:56']);
     assert.deepEqual(readdirSync(dir).sort(), ['baseline.json', 'baseline.png', 'ref-1.capture.json', 'ref-1.png', 'ref-2.capture.json', 'ref-2.png']);
     assert.equal(readFileSync(join(dir, 'baseline.png'), 'utf8'), 'png ref-1');
     const b = JSON.parse(readFileSync(join(dir, 'baseline.json'), 'utf8'));
@@ -233,7 +233,7 @@ await check('freeze --hold-timers: every capture gets the hold; baseline.json re
     const held = stubs({ heights: [3000, 3000, 3000], compares: same });
     const r = freeze(opts(dir, '--hold-timers'), held);
     assert.equal(r.code, 0); assert.notEqual(r.reused, true, 'the unheld reference is not reused');
-    assert.deepEqual(held.log.slice(0, 3), ['prime', 'ref-1', 'ref-2'].map((n) => `capture ${n} --width 1440 --settle --hold-timers --hold-min 2000`));
+    assert.deepEqual(held.log.slice(0, 3), ['prime', 'ref-1', 'ref-2'].map((n) => `capture ${n} --width 1440 --settle --stuck 90 --hold-timers --hold-min 2000`));
     assert.equal(r.line, 'reference: frozen 1440×3000, primed, noise floor 0.00%, no variable region; timers held: 1');
     const b = JSON.parse(readFileSync(join(dir, 'baseline.json'), 'utf8'));
     assert.equal(b.flags.holdTimers, 2000); assert.deepEqual(b.timers, { hold: 2000, held: 1, intervals: 1, chains: 0, delays: [5000] });
