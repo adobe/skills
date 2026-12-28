@@ -18,7 +18,7 @@ await t.check('a failing page: its places come with the verdict and no page is l
   r = await t.cmd('--eds-host', t.page, '--widths', '360'); assert.equal(r.code, 2, r.out); assert.match(r.out, /✗ wrong — [^\n]*missing text \d+: [^\n]*opening hours/i); assert.match(r.out, /places wrong-360: [^\n]*worst bands y \d+ [\d.]+%/); assert.doesNotMatch(r.out, /places right-/); assert.match(r.out, /check-once\.mjs detail wrong --width 360 /);
   const v = JSON.parse(t.get(`${G}/detail/wrong-360.json`)); assert.ok(v.bands.length); assert.equal(v.findings, undefined);
   const count = () => t.loads.build; const all = count(); r = await t.cmd('--eds-host', t.page, '--widths', '360', '--no-detail', '--only', 'wrong'); assert.equal(r.code, 2, r.out); assert.doesNotMatch(r.out, /places /); const quiet = count() - all;
-  r = await t.cmd('--eds-host', t.page, '--widths', '360', '--only', 'wrong'); assert.match(r.out, /places wrong-360/); assert.equal(count() - all - quiet, quiet, 'with the places it loads no more than without them');
+  r = await t.cmd('--eds-host', t.page, '--widths', '360', '--only', 'wrong'); assert.match(r.out, /places wrong-360/); assert.ok(count() - all - quiet <= quiet, 'with the places it loads no more than without them');
 });
 await t.check('asked for: one load, what is missing in which part; the verdict and the rounds stay', async () => {
   const was = t.file('wrong'); const n = t.loads.build; r = await t.cmd('detail', 'wrong', '--width', '360'); assert.equal(r.code, 0, r.out); assert.match(r.out, /MISSING HEADING: [^\n]*opening hours/i); assert.match(r.out, /detail wrong at 360 px: \d+ finding\(s\), missing [1-9]/);
