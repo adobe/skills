@@ -1642,30 +1642,89 @@ export const CONSENT_CANDIDATES = [
   '[data-testid*="accept"]',
 ];
 
+// A candidate that is no vendor's own control: it finds words, and words stand on other buttons too (consentAnswerInPage).
+const isGenericConsent = (sel) => /^button:(has-text|text-matches)\(|^\[data-testid\*=/.test(sel);
+
+/**
+ * Runs IN THE PAGE: does this element answer a cookie question? 1 = its label as a whole is an answer ("Accept", "Accept all
+ * cookies", "OK, I agree"), 2 = a short label in something that speaks of cookies, consent or, laid over the page, privacy,
+ * 3 = as 2, but it accepts less or refuses ("Accept only necessary"): the last resort. 0 = no: a card "Accept and optimise
+ * payments", a question of an FAQ, the button of a form with fields.
+ */
+export function consentAnswerInPage(el) {
+  const plain = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}?]+/gu, ' ').trim();
+  const seen = (n) => { // the text a visitor sees: not the one kept for screen readers, nor an icon's title
+    if (n.nodeType === 3) return n.data; if (n.nodeType !== 1 || /^(script|style|template|svg)$/i.test(n.tagName)) return '';
+    if (n !== el) { const b = n.getBoundingClientRect(); if (getComputedStyle(n).display !== 'contents' && (b.width <= 1 || b.height <= 1)) return ''; }
+    return [...n.childNodes].map(seen).join(' ');
+  };
+  const labels = [seen(el), el.getAttribute('aria-label'), el.textContent].map(plain).filter(Boolean);
+  const ANSWER = /^(accept|agree|allow|accepter|accepte|accepteer|accepteren|acceptera|accepta|acceptă)$/; // the languages whose word has "accept" in it
+  const BESIDE = /^(i|we|yes|ok|okay|and|to|the|these|this|our|my|use|of|on|all|any|everything|cookies?|optional|additional|recommended|settings|preferences|tracking|site|website|continue|close|proceed|now|oui|j|je|tout|tous|toutes|les|et|fermer|continuer|ja|ik|alles?|en|sluiten|doorgaan|alla|och|og|luk|tot|toate)$/;
+  if (labels.some((l) => { const w = l.split(' '); return w.length <= 8 && w.some((x) => ANSWER.test(x)) && w.every((x) => ANSWER.test(x) || BESIDE.test(x)); })) return 1;
+  const label = labels[0] || ''; if (!label || label.length > 60 || label.includes('?') || el.hasAttribute('aria-expanded') || el.hasAttribute('aria-haspopup')) return 0;
+  for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement || (n.getRootNode() || {}).host) {
+    const PAGE = 'main, nav, [role="main"], [role="navigation"]'; if (n.matches(PAGE) || n.querySelector(PAGE)) return 0;
+    const fields = n.querySelectorAll('input:not([type]), input[type="text"], input[type="email"], input[type="tel"], input[type="password"], input[type="number"], input[type="date"], select, textarea');
+    if ([...fields].some((f) => f.checkVisibility())) return 0;
+    const text = n.innerText || ''; if (text.length > 8000) return 0;
+    const over = /^(fixed|sticky)$/.test(getComputedStyle(n).position) || n.matches('dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+    if (!over && text.length > 1000) continue;
+    const said = `${n.tagName} ${n.id} ${['class', 'aria-label', 'data-testid'].map((a) => n.getAttribute(a)).join(' ')} ${text}`;
+    if (/cookie|consent|gdpr/i.test(said) || (over && /privacy|confidentialité/i.test(said))) {
+      return /\b(only|necessary|essential|required|selected|selection|reject|refuse|decline|deny|not|don t|without|sans|uniquement|nécessaires|alleen|noodzakelijke|niet|kun|nødvendige|ikke|endast|nödvändiga|inte)\b/.test(label) ? 3 : 2;
+    }
+  }
+  return 0;
+}
+
 /**
  * The consent pass every live instrument shares (dismissOverlays, crawl.mjs, dynamics settlePage).
  * Candidates in list order, each resolved to its first VISIBLE match (CMPs repeat the accept
  * class in a hidden preference panel); a click is credited only once that control is hidden or
  * detached, else the next candidate is tried (a second layer, a manager still initialising).
  * One union probe first, so a page with no consent control costs one round trip.
+ * A generic candidate (words, not a vendor's id or class) is pressed only where consentAnswerInPage says that it answers a
+ * cookie question: the banner is often gone when this runs again, and a card of the page has the words too. What was
+ * pressed and did not go away is said on stderr: it may have changed the page.
  * `saveState: false`: the answer is not kept for the next browser, and nothing waits to write it (many pages of ours at once).
  * Returns the credited selector, or null.
  */
 export async function acceptConsent(page, candidates = CONSENT_CANDIDATES, { settleMs = 1500, saveState = true } = {}) {
   if (!(await page.locator(candidates.join(', ')).locator('visible=true').count().catch(() => 0))) return null;
-  for (const sel of candidates) {
+  const pressed = new Set();
+  const press = async (sel, btn) => {
     try {
-      const loc = page.locator(sel).locator('visible=true').first();
-      if (!(await loc.count())) continue;
-      const btn = await loc.elementHandle({ timeout: 1000 });
-      await btn.click({ timeout: 3000 });
-      await btn.waitForElementState('hidden', { timeout: 3000 });
+      const label = await btn.evaluate((e) => (e.innerText || e.getAttribute('aria-label') || e.tagName).replace(/\s+/g, ' ').trim().slice(0, 80));
+      await btn.click({ timeout: 3000 }); pressed.add(label);
+      await btn.waitForElementState('hidden', { timeout: 3000 }); pressed.delete(label);
       await page.waitForTimeout(settleMs);
       if (saveState && typeof page.url === 'function') await persistLiveStorageState(page, page.url(), { waitForRateLimit: true });
-      return sel;
-    } catch { /* candidate absent, or still showing after the click — try next */ }
-  }
-  return null;
+      return true;
+    } catch { return false; /* still showing after the click, or gone before it: try next */ }
+  };
+  const pass = async () => {
+    const vendor = candidates.filter((sel) => !isGenericConsent(sel)); const generic = candidates.filter(isGenericConsent);
+    for (const sel of vendor) {
+      const loc = page.locator(sel).locator('visible=true').first();
+      const btn = await loc.count().catch(() => 0) ? await loc.elementHandle({ timeout: 1000 }).catch(() => null) : null;
+      if (btn && await press(sel, btn)) return sel;
+    }
+    // a whole answer of any candidate before a label that needs its surroundings, before one that accepts less
+    for (const kind of [1, 2, 3]) {
+      for (const sel of generic) {
+        for (const btn of await page.locator(sel).locator('visible=true').elementHandles().catch(() => [])) {
+          if (await btn.evaluate(consentAnswerInPage).catch(() => 0) !== kind) continue;
+          if (await press(sel, btn)) return sel;
+          break;
+        }
+      }
+    }
+    return null;
+  };
+  const answer = await pass();
+  for (const label of pressed) console.error(`[live-session] cookie step: pressed "${label}" and it did not go away. The page may have changed: look at its picture`);
+  return answer;
 }
 
 // Container candidates for timed marketing/newsletter interstitials (CH-1).

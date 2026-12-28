@@ -29,7 +29,7 @@ function stubPage(locator) {
   return page;
 }
 const none = { locator: () => none, count: async () => 0 };
-const button = { click: async () => {}, waitForElementState: async () => {} };
+const button = { evaluate: async () => 'Accept', click: async () => {}, waitForElementState: async () => {} };
 const found = { locator: () => found, first: () => found, count: async () => 1, elementHandle: async () => button };
 const OPTS = { settleMs: 0, maxScroll: 0 };
 
