@@ -296,6 +296,8 @@ export function filmProblems(live, build = [], height = Infinity) {
   }
   return out;
 }
+/** Ours has entrances, and the live picture was taken by a capture that left them at their first frame: it can show a gap, and cannot be compared. Pure. */
+export const entranceProblems = (live, build) => (build.entrances > 0 && live.entrances === undefined ? [{ kind: 'capture', text: 'the live picture is from before entrances were shown at their end, it can have gaps: delete its baseline.json and run check-once.mjs freeze' }] : []);
 /**
  * Text drawn with other edges than on the live page (-webkit-font-smoothing): what macOS shows and no picture made on Linux. live, build = { value:
  * characters }, from smoothingInPage; one side without it (a reference from before) is not compared. → [problem]. Pure.
@@ -304,7 +306,7 @@ export function smoothingProblems(live, build) {
   const share = (s, v) => { const all = Object.values(s || {}).reduce((x, n) => x + n, 0); return all && !s.unknown ? (s[v] || 0) / all : null; }; const pc = (x) => `${Math.round(x * 100)} %`;
   return ['antialiased', 'none'].flatMap((v) => { const [a, b] = [share(live, v), share(build, v)]; return a === null || b === null || Math.abs(a - b) <= 0.1 ? [] : [{ kind: 'smoothing', text: `-webkit-font-smoothing: ${v} is on ${pc(a)} of the live page's text and on ${pc(b)} of ours: set it as there, only a Mac draws the difference` }]; });
 }
-const say = { smoothing: (p) => p.text, film: (p) => `film: ${p.text}`, invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"${p.px ? ` (${p.px}: let it wrap, or scroll in a box of its own)` : ''}` };
+const say = { smoothing: (p) => p.text, capture: (p) => p.text, film: (p) => `film: ${p.text}`, invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"${p.px ? ` (${p.px}: let it wrap, or scroll in a box of its own)` : ''}` };
 
 /** The media rules of a stylesheet that apply only at, or a few px around, one gate width: [{ line, rule, width }]. */
 export function fittedRules(css, widths = WIDTHS) {
@@ -652,7 +654,7 @@ export function liveSide(o, slug, w) {
     const s = readJson(join(d, 'live-snapshot.json')); const base = readJson(join(d, 'baseline.json')) || {};
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, smoothing: s.smoothing, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, height: base.height };
+    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, smoothing: s.smoothing, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, entrances: base.entrances, height: base.height };
   }
   return null;
 }
@@ -1066,7 +1068,7 @@ async function check(o) {
         if (old1.length) { rows[w] = { slug, error: lateReason(old1, files) }; measuredAt = null; rmSync(join(td, 'pixel.json'), { force: true }); read = null; } else if (!read.error) {
           const text = textRead(live, read, allow[slug]); const here = readJson(join(td, 'eds.capture.json')) || {};
           const how = { changes: changing([...new Set([...WIDTHS, ...o.widths])].map((x) => ((referenceOf(o, slug, x) || {}).base || {}).embeds)), own: [live.url, build].map((x) => { try { return new URL(x).host; } catch { return null; } }).filter(Boolean) };
-          read = { ...text, notes: embedNotes(live.embeds, here.embeds, how), content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...text.content] };
+          read = { ...text, notes: embedNotes(live.embeds, here.embeds, how), content: [...embedProblems(live.embeds, here.embeds, how), ...filmProblems(live.films, here.films, live.height), ...entranceProblems(live, here), ...text.content] };
         }
       }
       if (read && (readJson(join(tableDir(o, w), 'masks.json')) || {})[slug]) read.handMask = true;

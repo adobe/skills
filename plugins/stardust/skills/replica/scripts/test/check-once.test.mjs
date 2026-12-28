@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, smoothingProblems, entranceProblems, stillInWork, dueAgain, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -213,6 +213,9 @@ check('smoothingProblems: antialiased text that is not so here is a difference; 
   assert.equal(smoothingProblems({ auto: 1000 }, { antialiased: 990 }).length, 1); assert.equal(smoothingProblems({ none: 900, auto: 100 }, { auto: 1000 }).length, 1);
   for (const [a, b] of [[{ antialiased: 970, auto: 30 }, { antialiased: 900, auto: 40 }], [undefined, { auto: 9 }], [{ antialiased: 9 }, undefined], [{}, {}], [{ unknown: 9 }, { auto: 9 }]]) assert.deepEqual(smoothingProblems(a, b), []);
   const r = widthResult({ pass: true, pct: 0.1 }, { overflow: 0, missing: [], content: p }); assert.equal(r.pass, false); assert.match(r.reasons[0], /^-webkit-font-smoothing/); assert.equal(lookAgain(r), false, 'the build is what differs');
+});
+check('entranceProblems: only where ours has entrances and the live record does not know them', () => {
+  assert.match(entranceProblems({}, { entrances: 2 })[0].text, /run check-once\.mjs freeze/); for (const [a, b] of [[{ entrances: 0 }, { entrances: 2 }], [{}, { entrances: 0 }], [{}, {}]]) assert.deepEqual(entranceProblems(a, b), []);
 });
 check('dueAgain: said once most pages pass, never for one page', () => {
   assert.match(dueAgain(3, 3), /makes the 3 pages that pass due again: collect all such changes first/); assert.match(dueAgain(16, 19), /the 16 pages/); assert.equal(dueAgain(5, 19), null); assert.equal(dueAgain(2, 4), null); assert.equal(dueAgain(1, 1), null);

@@ -506,6 +506,23 @@ export async function applyFreeze(page, css = FREEZE_CSS) {
   try { await page.addStyleTag({ content: css }); return 'applied'; } catch (e) { return `failed: ${why}; <style>: ${firstLine(e)}`; }
 }
 export const freezeLines = (freeze) => (freeze === 'applied' ? [] : [`stitch-shot WARNING: the animation / transition freeze was not applied (${String(freeze).replace(/^failed: /, '')}) — CSS animations and transitions run during this capture: two captures of the same page may differ. The record says freeze: failed.`]);
+/**
+ * Runs IN THE PAGE after the freeze: an animation that has an end is shown at its end, as a visitor sees it a moment later. Many sites start an entrance
+ * whenever a part comes into view: started under the freeze it stayed at its first frame, and the picture showed a gap or words cut off by
+ * their box. Its end is set, not reached: no animationend, so no autoplay goes on. Endless ones, those the page holds itself and those driven by
+ * scrolling stay as they are. → the elements it was done for.
+ */
+export function endEntrances() {
+  const sheet = document.__sdFreeze; if (!sheet) return []; const done = (window.__sdEnded ??= new WeakSet());
+  const list = document.getAnimations().filter((a) => a instanceof CSSAnimation && !done.has(a) && a.playState === 'paused' && a.timeline === document.timeline && a.effect?.target && Number.isFinite(a.effect.getComputedTiming().endTime));
+  if (!list.length) return []; sheet.disabled = true; // for a moment: what the page itself says about them
+  const own = list.map((a) => { const s = getComputedStyle(a.effect.target, a.effect.pseudoElement); const i = s.animationName.split(', ').lastIndexOf(a.animationName); return i >= 0 && s.animationPlayState.split(', ')[i % s.animationPlayState.split(', ').length] !== 'paused'; });
+  sheet.disabled = false; getComputedStyle(document.body).animationPlayState; // eslint-disable-line no-unused-expressions
+  return list.filter((a, i) => own[i]).map((a) => {
+    done.add(a); const { fill, endTime } = a.effect.getComputedTiming(); if (fill === 'both' || fill === 'forwards') a.currentTime = endTime; else a.cancel();
+    const e = a.effect.target; return `${e.localName}${e.id ? `#${e.id}` : e.classList[0] ? `.${e.classList[0]}` : ''}`;
+  });
+}
 // Copy each decoded chunk ({ y, img: { width, height, data } }) into one RGBA buffer of width × totalH;
 // rows past totalH and columns past width are dropped.
 export function stitchRows(chunks, width, totalH) {
@@ -560,7 +577,7 @@ export function readBaselineProvenance(dir) {
 
 // baseline.json: when the origin was frozen, for which page (url, width) and under which capture settings
 // (vh, settle), what it measured (height, chunks) and whether every declared font face loaded.
-export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], capturedAt = new Date().toISOString() }) {
+export function baselineProvenance({ url, width, vh, height, settle = false, chunks = null, fontsFailed = [], fixedLayers = null, timers = null, embeds = null, films = [], entrances = 0, capturedAt = new Date().toISOString() }) {
   return {
     writtenBy: BASELINE_WRITER,
     schema: BASELINE_SCHEMA,
@@ -575,6 +592,7 @@ export function baselineProvenance({ url, width, vh, height, settle = false, chu
     fixedLayers,
     ...(embeds && embeds.length ? { embeds } : {}),
     films, // always: a picture without this list was taken before films were covered
+    entrances, // always, 0 too: without it, before entrances were shown at their end (endEntrances)
     ...(timers ? { timers } : {}), // only a capture taken with --hold-timers has it
   };
 }
@@ -1198,7 +1216,7 @@ async function main() {
     const maxChunks = Math.ceil(heightCap(initialH, opts.vh) / opts.vh) * 2 + 2;
 
     const chunks = [];
-    const layers = []; let lateLayers = 0;
+    const layers = []; let lateLayers = 0; let entrances = 0;
     let y = 0;
     let prevActualY = null;
     while (y < totalH) {
@@ -1213,6 +1231,7 @@ async function main() {
         });
         while (pend() && Date.now() - t0 < 3000) await new Promise((r) => { setTimeout(r, 150); });
       });
+      if (freeze === 'applied') { const n = (await page.evaluate(endEntrances).catch(() => [])).length; if (n) { entrances += n; await frames(page); } } // before the height is read: an entrance can hold it open
       const actualY = await page.evaluate(() => window.scrollY);
       // the document's height now, and this chunk's target clamped to it (heightNow; growth capped at heightCap)
       const measuredH = await measureH().catch(() => null);
@@ -1266,7 +1285,7 @@ async function main() {
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }
     else writeFileSync(out, pngBuf);
     if (opts.freezeBaseline) {
-      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films }));
+      writeJsonAtomic(join(baselineDir, BASELINE_JSON), baselineProvenance({ url, width: opts.width, vh: opts.vh, height: totalH, settle: opts.settle, chunks: chunks.length, fontsFailed: fonts.fontsFailed, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, timers, embeds, films, entrances }));
       console.log(`froze origin baseline in ${baselineDir}: ${BASELINE_PNG} + ${BASELINE_JSON} (${opts.width}x${totalH}px)`);
     }
     // --snapshot: the live side of every gate probe, from this load (live-snapshot-capture.mjs); a failure is exit 1
@@ -1278,7 +1297,7 @@ async function main() {
       console.log(`live snapshot ${opts.snapshot}: ${snap.elements.rows.length} elements, ${Object.keys(snap.nodes).length} content nodes, frozen ${snap.capturedAt}`);
     }
     step('pictures');
-    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+    if (sidecar) writeFileSync(sidecar, `${JSON.stringify({ writtenBy: 'skills/replica/scripts/stitch-shot.mjs', seconds, ...(opts.still ? { still: restless[0] || true } : {}), url, width: opts.width, vh: opts.vh, height: totalH, chunks: chunks.length, denialCheck, freeze, ...fonts, fixedLayers: { capture: 'once', count: layers.length, late: lateLayers }, films, entrances, ...(heightChange ? { heightChange } : {}), ...(embeds.length ? { embeds } : {}), ...(timers ? { timers } : {}), ...(snapshot ? { snapshot } : {}), at: new Date().toISOString() }, null, 2)}\n`);
     if (opts.checkBaseline) {
       const base = readBaselineProvenance(baselineDir);
       if (!base) console.log(`check-baseline: no frozen baseline in ${baselineDir} — freeze one first (nothing to compare)`);
