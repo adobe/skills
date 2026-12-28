@@ -69,7 +69,8 @@ it) becomes the new reference, twice at most. When the live page has not changed
 build. No other way to excuse a difference exists; a written reason does not pass a page.
 
 **A page that cannot pass stays `failed`.** Never delete it, hide it or lower the bar. After its last round, list it
-first in the report with its widths, numbers and cause. The site is not ready while one is left.
+first in the report with its widths, numbers and cause. The site is not ready while one is left. When the check says
+`nothing left that this run may do`, finish the report and stop: no further check or session changes the result.
 
 **When the check itself looks wrong** (the page says what the live page says and it is still flagged): do not change
 right content or code to please it: no invisible characters, no reworded text, no hidden copy. Leave the page `failed`

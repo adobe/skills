@@ -367,7 +367,7 @@ export function formatSummary(s) {
   return [`# Quick check: ${s.totals.pass} of ${s.totals.pages} pages pass${s.totals.owed ? `, ${s.totals.owed} more: ${OWED}` : ''}`, '', `${s._provenance.stage}, ≤ ${s._provenance.threshold} % at ${ws.join(', ')} px, no overflow, no missing text. ${s._provenance.writtenAt}`, '',
     `| page | ${ws.join(' | ')} | why |`, `|---|${ws.map(() => '---').join('|')}|---|`,
     ...[...s.rows].sort((a, b) => Number(a.pass) - Number(b.pass) || Number(!!a.owed) - Number(!!b.owed) || (b.pct || 0) - (a.pct || 0)).map((r) => `| ${r.slug} | ${ws.map((w) => cell(r.widths[w])).join(' | ')} | ${r.reasons.join('; ').replace(/\|/g, '/')} |`), '',
-    ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
+    ...(s.closed ? [`${closedText(s.closed)}.`, ''] : []), ...(s.left || []).flatMap((x) => [`Left out, neither passed nor failed: ${x.slug}: ${x.why}`, '']),
     ...[...new Set(s.rows.flatMap((r) => Object.values(r.widths || {}).flatMap((x) => (x.notes || []).map((n) => `Note, fails nothing: ${r.slug}: ${n}`))))].flatMap((l) => [l, ''])].join('\n');
 }
 
@@ -906,10 +906,11 @@ async function check(o) {
       chosen.set(a.slug, a.page); aside.splice(aside.indexOf(a), 1); console.log(`${a.slug}: fixed after its last round, checked once more. This is its last check`); log(o, 'fixed late', { slug: a.slug });
     }
   }
+  const closed = () => nothingLeft([...listed(o).keys()].map((slug) => readJson(pageFile(slug)))); const sayClosed = () => { const l = o.stage !== 'prototype' && closed(); if (l) console.log(`${closedText(l)}${o.only ? '. Changed something since the last check of all pages? Then that one once more, without --only' : ''}`); };
   const say1 = (l, t) => { if (l.length) console.log(`${t}: ${l.map((a) => a.slug).join(', ')}`); };
   say1(aside.filter((a) => !a.last), `set aside after ${ROUNDS} failed rounds, not measured (rebuild what causes it; when the others pass: --again, once)`); say1(aside.filter((a) => a.last), 'failed after its last round, not measured: list it first in the report');
   for (const a of aside) if (a.why) console.log(`  ${a.slug} ${a.why}`);
-  if (!chosen.size) { if (left.length) console.log('nothing to check yet'); return 2; }
+  if (!chosen.size) { if (left.length) console.log('nothing to check yet'); sayClosed(); return 2; }
   log(o, 'pages', { pages: chosen.size, aside: aside.length, left: left.length });
 
   // 1. what is known already: a recorded pass for exactly this content, code and host is reused, one for others may stand
@@ -942,7 +943,7 @@ async function check(o) {
   const summarize = () => {
     const rows = readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).filter((p) => p && (!delivered || delivered.has(p.slug)) && !left.some((x) => x.slug === p.slug)).map(pageRow).sort((a, b) => a.slug.localeCompare(b.slug));
     const n = (f) => rows.filter(f).length; written = Date.now();
-    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), rows };
+    const summary = { _provenance: { writtenBy: 'check-once.mjs', writtenAt: new Date().toISOString(), stage: o.stage, widths: o.widths, threshold: o.threshold }, totals: { pages: rows.length, pass: n((r) => r.pass), owed: n((r) => r.owed), left: left.length, flagged: n((r) => !r.pass && !r.owed && !r.error), error: n((r) => !r.pass && r.error) }, ...(left.length ? { left } : {}), ...(o.stage !== 'prototype' && closed() ? { closed: closed() } : {}), rows };
     writeJson(join(out, 'summary.json'), summary); writeFileSync(join(out, 'summary.md'), formatSummary(summary));
   };
   summarize(); const pages = [];
@@ -1134,6 +1135,7 @@ async function check(o) {
   for (const [k, v] of notes) console.log(`  detail ${k}: ${v.error || `${v.steps.length} offset step(s)${v.steps.length ? ` from y ${v.steps.slice(0, 3).map((s) => `${s.y} (${s.shift > 0 ? '+' : ''}${s.shift}px)`).join(', ')}` : ''}; worst bands ${v.bands.slice(0, 3).map((b) => `y ${b.y} ${b.pct}%`).join(', ') || 'none'}; ${v.totals ? `missing ${v.totals.missing}, hidden ${v.totals.hidden}` : ''}`} → ${join(out, 'detail', `${k}.json`)}`);
   if (owing.length) console.log(`${OWED} (not passed yet: only shared styles changed since): ${some(owing.map((r) => r.slug))}. The check that finds nothing else open uses them: when the rest passes, check${o.edsHost ? ` --eds-host ${o.edsHost}` : ''} without --only. Open: ${some(stillOpen) || 'nothing: run it now'}`);
   console.log(`check: ${pages.length - flagged.length - owing.length} of ${pages.length} page(s) pass at ${o.widths.join(', ')} px (${reads} page loads, ${kept} reused)${o.widths.some(wants) ? `, actions used on ${uses} page × width, ${actsKept} not again` : ''} → ${join(out, 'summary.md')}`);
+  sayClosed();
   took.sort((a, b) => a.s - b.s); if (took.length) log(o, 'reads', { n: took.length, median: took[took.length >> 1].s, longest: took.at(-1), stopped: unread.size });
   log(o, 'done', { pass: pages.length - flagged.length - owing.length, of: pages.length, owed: owing.length, left: left.length, loads: reads, reused: kept, actions: uses, actionsKept: actsKept });
   if (failures.length) throw new Error(`${failures.length} picture(s) could not be judged, the other results stand:\n${failures.slice(0, 8).join('\n')}`);
@@ -1171,6 +1173,12 @@ export function roundsUsed(old, now) {
   const repaired = old && old.actions && (old.actions.problems || []).length > 0 && now.actions && now.actions.key !== old.actions.key;
   return now.error || (old && !old.pass && !old.owed && old.look && old.look === now.look && !repaired) ? before : before + 1;
 }
+/** The records of all pages of the list: every one passes or has used every check it gets, --again and the late one included. → the slugs that stay open, or null. Pure. */
+export function nothingLeft(pages) {
+  const over = (p) => p.again && p.late && Object.values(p.widths).some((r) => !r.pass && (r.fails || 0) >= ROUNDS); const passed = (p) => Object.values(p.widths).every((r) => r.pass);
+  if (!pages.every((p) => p && !p.pending && Object.keys(p.widths || {}).length && (passed(p) || over(p)))) return null; const open = pages.filter(over).map((p) => p.slug); return open.length ? open : null;
+}
+const closedText = (l) => `nothing left that this run may do: every page passes but ${l.join(', ')}, with every check used. List ${l.length > 1 ? 'them' : 'it'} first in the report and stop: another check or session cannot change it`;
 /** Why a reference cannot judge a page, or null. Pure. */
 export function badReference(base) {
   if (!base) return null;

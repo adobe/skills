@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gateRowVerdict } from '../../../rollout/scripts/lib.mjs';
-import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
+import { OWED, changing, contentProblems, embedKey, embedNotes, embedProblems, filmProblems, firstOfTypes, fittedRules, formatSummary, freezeHintSeconds, freezeOrder, haystack, hintSeconds, judgeOrder, lateFiles, nothingLeft, roundsOf, linkKey, liveSite, lookAgain, lostText, missingText, notLive, owe, pagesToCheck, pageRow, parseArgs, pickDetails, recheckDecision, roundsUsed, sameFilm, seedReference, stillFailing, whole, shadowText, shows, waitsFor, withActions, widthResult, WIDTHS } from '../check-once.mjs';
 import * as gateAll from '../gate-all.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'check-once.mjs');
@@ -202,6 +202,10 @@ check('pageRow: the worst width decides, in the shape the rollout ledger reads',
   assert.deepEqual(page({ 360: bad, 768: bad }).reasons, ['360, 768: overflow +30px']);
   assert.equal(page({}).pass, false);
   assert.deepEqual(page({ 360: good, 1440: good }).unchecked, [768, 1024, 2560], 'the widths nobody looked at are named');
+});
+check('nothingLeft: only when every page passes or has used every check; a page not judged, owed or with a check left keeps the run open', () => {
+  const ok = { slug: 'a', widths: { 360: { pass: true } } }; const over = { slug: 'b', again: true, late: true, widths: { 360: { pass: false, fails: 3 }, 768: { pass: true } } }; assert.deepEqual(nothingLeft([ok, over]), ['b']); assert.equal(nothingLeft([ok]), null, 'all pass: no such line');
+  for (const x of [null, { ...ok, pending: '360' }, { ...ok, widths: {} }, { ...ok, widths: { 360: { pass: false, owed: 'x' } } }, { ...over, late: undefined }, { ...over, again: undefined }, { ...over, widths: { 360: { pass: false, fails: 2 } } }]) assert.equal(nothingLeft([ok, over, x]), null, JSON.stringify(x));
 });
 check('pickDetails: worst first, every template before a second page of one', () => {
   const row = (slug, template, pct) => ({ slug, template, widths: { 360: { pass: false, pixelPass: false, pct, missing: [], overflow: 0 }, 768: { pass: true }, 1024: { pass: false, pixelPass: true, pct: 0, overflow: 90 } } });

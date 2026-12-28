@@ -24,10 +24,11 @@ await t.check('a change that leaves the cause: no extra check, and it is not use
   code(`${CUT}p{letter-spacing:0.05px}`); r = await t.run('--only', 'cut'); assert.equal(r.code, 2, r.out); assert.match(r.out, /cut 360: text cut off/); assert.equal(t.file('cut').late, undefined); assert.equal(t.record('cut').fails, 3);
 });
 await t.check('the cause is fixed: judged once more, by the whole gate, and it passes', async () => {
-  code('body.build p.wide{width:auto;overflow-x:auto}'); r = await t.run('--only', 'cut'); assert.equal(r.code, 0, r.out); assert.match(r.out, /cut: fixed after its last round, checked once more/); assert.match(r.out, /1 of 1 page/); const x = t.record('cut'); assert.equal(x.pass, true); assert.ok(x.pct !== null && x.pixelPass, JSON.stringify(x)); assert.equal(t.steps('picture').at(-1).reused, undefined, 'photographed'); assert.equal(t.file('cut').late, true);
+  code('body.build p.wide{width:auto;overflow-x:auto}'); r = await t.run('--only', 'cut'); assert.equal(r.code, 0, r.out); assert.match(r.out, /cut: fixed after its last round, checked once more/); assert.doesNotMatch(r.out, /nothing left/, 'the other page still has a check'); assert.match(r.out, /1 of 1 page/); const x = t.record('cut'); assert.equal(x.pass, true); assert.ok(x.pct !== null && x.pixelPass, JSON.stringify(x)); assert.equal(t.steps('picture').at(-1).reused, undefined, 'photographed'); assert.equal(t.file('cut').late, true);
 });
 await t.check('a page that fails its extra check gets no second one', async () => {
-  high += 10; r = await t.run('--only', 'high'); assert.equal(r.code, 2, r.out); assert.match(r.out, /high: fixed after its last round/); assert.match(r.out, /0 of 1 page/); assert.equal(t.file('high').late, true); assert.equal(t.record('high').fails, 3);
-  high = 0; r = await t.run('--only', 'high'); assert.equal(r.code, 2, r.out); assert.match(r.out, last); assert.doesNotMatch(r.out, /fixed after its last round/); assert.equal(t.record('high').pass, false);
+  high += 10; r = await t.run('--only', 'high'); assert.equal(r.code, 2, r.out); assert.match(r.out, /high: fixed after its last round/); assert.match(r.out, /0 of 1 page/); assert.match(r.out, /nothing left that this run may do: every page passes but high/); assert.equal(t.file('high').late, true); assert.equal(t.record('high').fails, 3);
+  high = 0; r = await t.run('--only', 'high'); assert.equal(r.code, 2, r.out); assert.match(r.out, last); assert.doesNotMatch(r.out, /fixed after its last round/); assert.equal(t.record('high').pass, false); assert.match(r.out, /nothing left/);
+  r = await t.run(); assert.equal(r.code, 2, r.out); assert.equal(r.out.match(/nothing left/g).length, 1); assert.match(t.get('stardust/replica/gates/check/summary.md'), /nothing left that this run may do: every page passes but high/);
 });
 t.end();
