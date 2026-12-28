@@ -376,22 +376,26 @@ export const heightChangeOf = (initialH, finalH, capped = false) => (initialH ==
 // Runs IN THE PAGE before any page script, and before the timer hold (which then wraps this setTimeout, so a held timer
 // is not one the page waits for). Knows the one-shot timers that are still to fire and when the document last changed.
 // A timer set from inside a timer is one link of a chain; from the 4th link on it is kept apart (`again`): a player that
-// looks every 100 ms whether it is wanted does so for ever.
+// looks every 100 ms whether it is wanted does so for ever. A shadow root (a map, a widget) is noted when it is made: neither an observer
+// of the document nor its list of animations reaches into one, and nobody has to search the page for them.
 export function installStill(win, longest = 12000) {
-  let link = 0; const st = { timers: new Map(), again: new Map(), changed: Date.now() }; const set = win.setTimeout; const clear = win.clearTimeout;
+  let link = 0; const st = { timers: new Map(), again: new Map(), roots: [], changed: Date.now() }; const set = win.setTimeout; const clear = win.clearTimeout;
   win.setTimeout = function setTimeout(cb, delay, ...args) {
     const d = Number(delay) || 0; if (typeof cb !== 'function' || d < 50 || d > longest) return set.call(win, cb, delay, ...args);
     const own = link + 1; const list = own > 3 ? st.again : st.timers;
     const id = set.call(win, function announced(...a) { list.delete(id); const before = link; link = own; try { return cb.apply(this, a); } finally { link = before; } }, delay, ...args); list.set(id, d); return id;
   };
   win.clearTimeout = function clearTimeout(id) { st.timers.delete(id); st.again.delete(id); return clear.call(win, id); };
-  if (win.MutationObserver) new win.MutationObserver((records) => {
+  const observer = win.MutationObserver && new win.MutationObserver((records) => {
     const seen = new Map(); const differs = (m) => { // an attribute that ends as it began is no change: many pages write the same class again at every scroll
       if (m.type !== 'attributes') return true; const names = seen.get(m.target) || new Set(); seen.set(m.target, names); if (names.has(m.attributeName)) return false;
       names.add(m.attributeName); return m.target.getAttributeNS(m.attributeNamespace, m.attributeName) !== m.oldValue;
     };
     if (records.some(differs)) st.changed = Date.now();
-  }).observe(win.document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
+  });
+  const watch = (root) => { if (observer) observer.observe(root, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true }); }; watch(win.document);
+  const proto = win.Element && win.Element.prototype; const attach = proto && proto.attachShadow;
+  if (attach) proto.attachShadow = function attachShadow(...args) { const root = attach.apply(this, args); st.roots.push(root); st.changed = Date.now(); watch(root); return root; };
   Object.defineProperty(win, '__sdStill', { value: st }); return st;
 }
 /** Before the scroll: a page may start something once the reader stays for a moment, a film for example. The scroll would pass it too fast. */
@@ -404,7 +408,7 @@ export function restlessInPage({ quiet, timers, since = Infinity, chainMs = 3000
   if (document.querySelector('[data-block-status="loading"],[data-section-status="loading"],[data-block-status="initialized"]')) return 'a block is loading';
   if (timers === true ? st.timers.size || (st.again.size && Math.min(since, Date.now() - st.changed) < chainMs) : [...st.timers.values()].some((ms) => ms <= timers)) return 'a timer is to fire';
   if (document.fonts.status !== 'loaded') return 'a font is loading';
-  if (document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) return 'something moves';
+  if ([document, ...st.roots].flatMap((r) => r.getAnimations()).some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))) return 'something moves';
   return Date.now() - st.changed < quiet ? 'it changed a moment ago' : null;
 }
 /** The page's own open requests: films, sockets and frames of others are not waited for. → { open(), since() } */
