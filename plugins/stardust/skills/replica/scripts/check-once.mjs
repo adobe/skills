@@ -295,7 +295,15 @@ export function filmProblems(live, build = [], height = Infinity) {
   }
   return out;
 }
-const say = { film: (p) => `film: ${p.text}`, invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"${p.px ? ` (${p.px}: let it wrap, or scroll in a box of its own)` : ''}` };
+/**
+ * Text drawn with other edges than on the live page (-webkit-font-smoothing): what macOS shows and no picture made on Linux. live, build = { value:
+ * characters }, from smoothingInPage; one side without it (a reference from before) is not compared. → [problem]. Pure.
+ */
+export function smoothingProblems(live, build) {
+  const share = (s, v) => { const all = Object.values(s || {}).reduce((x, n) => x + n, 0); return all && !s.unknown ? (s[v] || 0) / all : null; }; const pc = (x) => `${Math.round(x * 100)} %`;
+  return ['antialiased', 'none'].flatMap((v) => { const [a, b] = [share(live, v), share(build, v)]; return a === null || b === null || Math.abs(a - b) <= 0.1 ? [] : [{ kind: 'smoothing', text: `-webkit-font-smoothing: ${v} is on ${pc(a)} of the live page's text and on ${pc(b)} of ours: set it as there, only a Mac draws the difference` }]; });
+}
+const say = { smoothing: (p) => p.text, film: (p) => `film: ${p.text}`, invisible: (p) => `${p.text} inside words that the live page does not have: remove them`, embed: (p) => `embed: ${p.text.slice(0, 160)}`, words: (p) => `words changed: "${p.text.slice(0, 60)}"`, link: (p) => `link "${p.text.slice(0, 40)}" goes to ${p.build}, on the live page to ${p.live}`, alt: (p) => `alt text missing: "${p.text.slice(0, 60)}"`, cut: (p) => `text cut off: "${p.text.slice(0, 60)}"${p.px ? ` (${p.px}: let it wrap, or scroll in a box of its own)` : ''}` };
 
 /** The media rules of a stylesheet that apply only at, or a few px around, one gate width: [{ line, rule, width }]. */
 export function fittedRules(css, widths = WIDTHS) {
@@ -535,7 +543,7 @@ export function lookInPage(refused = []) {
   return canvas ? null : `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
 }
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
-export async function readPage({ newContext, newPage, goto }, browser, url, width, inventory, newer = [], limitMs = READ_LIMIT_MS, use = null) {
+export async function readPage({ newContext, newPage, goto }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null) {
   const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce' });
   try {
     if (use) await ctx.addInitScript({ content: watchScript(false) });
@@ -569,9 +577,10 @@ export async function readPage({ newContext, newPage, goto }, browser, url, widt
       const links = [...document.querySelectorAll('a[href]')].flatMap((a) => [a.innerText, a.getAttribute('aria-label'), a.getAttribute('title'), a.querySelector('img') && a.querySelector('img').alt].filter((t) => t && t.trim()).map((text) => ({ text, href: a.href })));
       return { overflow, wide, links, alts: extra, text: `${document.body.innerText}\n${extra.join('\n')}` };
     });
-    const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
+    const { inventory, smoothing } = asks || {}; const { items, cuts } = inventory ? await page.evaluate(inventory) : { items: [], cuts: [] }; const by = (st) => items.filter((i) => i.state === st && i.text).map((i) => i.text);
     const look = await page.evaluate(lookInPage, [...refused].sort()).catch(() => null);
-    const read = { ...seen, look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts, text: `${seen.text}\n${shadow}` };
+    const drawn = smoothing ? await page.evaluate(smoothing).catch(() => null) : null;
+    const read = { ...seen, ...(drawn ? { smoothing: drawn } : {}), look, code: [...code], modified: res ? Date.parse(res.headers()['last-modified'] || '') || null : null, url: page.url(), hidden: by('hidden'), shown: by('visible'), cuts, text: `${seen.text}\n${shadow}` };
     return use ? { ...read, used: await use(page, read, () => [...code, ...parts].sort()) } : read;
   } catch (e) { return { error: last(e.message.split('\n')[0]) }; } finally { await within(ctx.close().catch(() => {}), 10000); }
 }
@@ -581,12 +590,12 @@ export const readScript = ({ presenceInventoryInPage, clipInventoryInPage, inPag
 /** `job`, or `late` when it takes longer than `ms`. A page whose script never ends answers nothing, not even an error. */
 const within = (job, ms, late) => { let t; return Promise.race([job, new Promise((ok) => { t = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(t)); };
 /** readPage with a time limit: a read that takes longer is left behind and done once more, in a browser of its own; `told(try)` for each one stopped. */
-export async function readInTime(front, browser, url, width, inventory, newer = [], { limitMs = READ_LIMIT_MS, told = () => {}, use = null } = {}) {
+export async function readInTime(front, browser, url, width, asks, newer = [], { limitMs = READ_LIMIT_MS, told = () => {}, use = null } = {}) {
   const LATE = { late: true }; const STOPPED = { error: 'the page stopped answering' };
   for (const n of [1, 2]) {
     const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
-    const read = readPage(front, own || browser, url, width, inventory, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 2 * ACTION_LIMIT_MS + 20000, STOPPED); })); read.catch(() => {});
+    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 2 * ACTION_LIMIT_MS + 20000, STOPPED); })); read.catch(() => {});
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
     if (!r.late && (r.used !== STOPPED || n === 2)) return r;
     told(n, r.late ? `not read after ${Math.round(limitMs / 1000)} s` : 'its actions were not done in time');
@@ -642,7 +651,7 @@ export function liveSide(o, slug, w) {
     const s = readJson(join(d, 'live-snapshot.json')); const base = readJson(join(d, 'baseline.json')) || {};
     const inv = s && s.probes && s.probes.contentPresence && s.probes.contentPresence.inv;
     const full = ((((s || {}).probes || {}).contentDiff || [])[0] || {}).roots || {};
-    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, height: base.height };
+    if (inv) return { dir: d, file: join(d, 'live-snapshot.json'), url: s.url, smoothing: s.smoothing, items: whole(inv.items, s.dom), full: whole((full['P:body'] || {}).items || [], s.dom), cuts: cutsOf(s.probes.contentPresence.clip), variable: base.variable || [], embeds: base.embeds, films: base.films, height: base.height };
   }
   return null;
 }
@@ -651,7 +660,7 @@ export function liveSide(o, slug, w) {
 export function textRead(live, read, allowed = []) {
   const but = { variable: live.variable, allow: allowed.map((x) => x.text) }; const missing = missingText(live.items, read.text, but);
   const said = missing.map((m) => squash(m.text)); // a missing string is not also a changed one
-  return { overflow: read.overflow, wide: read.wide, look: read.look, missing, content: contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text)))) };
+  return { overflow: read.overflow, wide: read.wide, look: read.look, missing, content: smoothingProblems(live.smoothing, read.smoothing).concat(contentProblems(live, read, but).filter((x) => x.kind !== 'words' || !said.some((m) => squash(x.text).includes(m) || m.includes(squash(x.text))))) }; // first: only six are said
 }
 /**
  * Was a page fixed after its last round? Only then it gets one more check: at every width that failed it draws something else now,
@@ -860,13 +869,13 @@ async function check(o) {
   const front = await import((['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => existsSync(u))).href);
   const { diffDir } = await siblings();
   const [{ presenceInventoryInPage }, clip, { DEFAULT_PATHS, snapshot }] = await Promise.all([join(diffDir, 'content-presence.mjs'), join(diffDir, 'clip-probe.mjs'), join(HERE, 'foundation-freeze.mjs')].map((f) => import(pathToFileURL(f).href)));
-  const inventory = readScript({ presenceInventoryInPage, ...clip });
+  const { smoothingInPage } = await import(pathToFileURL(join(diffDir, 'live-snapshot-capture.mjs')).href); const asks = { inventory: readScript({ presenceInventoryInPage, ...clip }), smoothing: smoothingInPage };
   // the look names pictures, icons, fonts and data files: what is in them counts too
   const named = gateAll.digest(Object.entries(snapshot('.', [...DEFAULT_PATHS, 'blocks/', 'icons/'])).filter(([f]) => !/\.(m?js|css|html)$/.test(f)));
   const took = []; const unread = new Map(); // a page that was stopped twice is not tried a third time by the same check
   const load = async (browser, url, w, newer, use = null) => {
     const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();
-    const full = (look) => (look ? `${look}-${named}` : null); const r = await readInTime(front, browser, url, w, inventory, newer, { use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
+    const full = (look) => (look ? `${look}-${named}` : null); const r = await readInTime(front, browser, url, w, asks, newer, { use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
     return { ...r, look: full(r.look) };
   };
@@ -1205,7 +1214,7 @@ export function recheckDecision(a, { variable = [], gone = [], height = Infinity
 }
 
 /** Does this recorded failure need a second look at the live page? Sideways scroll and errors are the build's own. Pure. */
-export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).length > 0 || ((r.actions || {}).problems || []).some((p) => !p.on)); } // a header's fault is looked at again on the page that lists it
+export function lookAgain(r) { return !!r && !r.pass && !(r.error && r.pct == null) && (r.pixelPass === false || (r.missing || []).length > 0 || (r.content || []).some((p) => p.kind !== 'smoothing') || ((r.actions || {}).problems || []).some((p) => !p.on)); } // a header's fault is looked at again on the page that lists it
 const NO_LOOK = 'the live page still needs its second look: check-once.mjs recheck';
 /** How often a page was judged after a change of its content or code, the first time included. Pure. */
 export const roundsOf = (page) => page.rounds ?? Math.max(0, ...Object.values(page.widths || {}).map((r) => r.fails || 0));

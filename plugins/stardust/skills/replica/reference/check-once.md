@@ -39,7 +39,8 @@ wrong colour counts), the height is within 1 %, nothing scrolls sideways, no tex
 or cut off, every link goes where the live one goes, every image keeps its alt text and every action does what it does
 on the live page. Cut off = a visitor cannot get
 to a part of it, however small, and the live page does not cut it the same way: let it wrap, or scroll in a box of its
-own. A page that passed is not measured again until its content, its code, its host or the live reference change: the
+own. The `-webkit-font-smoothing` of the text is compared by its value: only a Mac draws it, no picture made on Linux
+shows that it is missing. A page that passed is not measured again until its content, its code, its host or the live reference change: the
 script decides that, never you. After such a change it loads the page and compares what is drawn: every box, style,
 text, image and font. Where nothing differs from what passed, the picture stands and only text, links and overflow are
 judged again; any difference is photographed.

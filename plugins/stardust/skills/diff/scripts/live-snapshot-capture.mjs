@@ -102,6 +102,20 @@ export function snapshotTableInPage({ attrMax = 512 } = {}) {
 const settleTop = async (page, ms = 400) => { await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(ms); };
 
 /**
+ * Runs IN THE PAGE: how much of the text a visitor sees is drawn with which -webkit-font-smoothing: { value: characters }. Only macOS draws
+ * the difference, so no picture made on Linux shows it.
+ */
+export function smoothingInPage() {
+  const sum = {}; const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const e = n.parentElement; const size = n.data.trim().length; if (!size || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(e.tagName) || !e.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+    const r = e.getBoundingClientRect(); if (r.width <= 1 || r.height <= 1 || r.right <= 0 || r.left >= window.innerWidth) continue; // a closed menu beside the window, words for a screen reader
+    const v = getComputedStyle(e).webkitFontSmoothing || 'unknown'; sum[v] = (sum[v] || 0) + size;
+  }
+  return sum;
+}
+
+/**
  * The snapshot of `page` (loaded and settled by the caller). spec = live-snapshot.mjs's spec ({ contentDiff,
  * visualDiff, chromeParity }); flags = the capture settings to stamp; html / status = the navigation's response body (read
  * right after the navigation: it becomes sourceHash, what `drift` compares) and status. `measureChrome(page, regions)` is chrome-parity's live-side measurement (passed in: it lives in
@@ -116,6 +130,7 @@ export async function captureSnapshot(page, { url, width, vh = 900, flags = {}, 
   await page.setViewportSize({ width, height: 900 });
   await settleTop(page);
   const t = await page.evaluate(inPage(snapshotTableInPage, {}));
+  const smoothing = await page.evaluate(smoothingInPage).catch(() => null);
   const inv = await page.evaluate(inPage(presenceInventoryInPage, { rootSel: null, variableSels: [] }, morePrelude(null)));
   const clip = await page.evaluate(inPage(clipInventoryInPage, { minCut: 2, rootSel: null, maxFindings: MAX_FINDINGS }, morePrelude(null)));
   const contentPresence = { key: { minCut: 2, countWords: null, moreWords: null }, mainN: t.mainN, inv, clip: { counts: clip.counts, groups: summarize(clip.findings), findings: clip.findings, max: MAX_FINDINGS }, textBoxes: clip.textBoxes };
@@ -153,7 +168,7 @@ export async function captureSnapshot(page, { url, width, vh = 900, flags = {}, 
     status, tier, compat: t.compat,
     flags: { consent: flags.consent ?? null, dismiss: flags.dismiss ?? null, noDismiss: flags.noDismiss === true, locale: flags.locale ?? null, holdTimers: flags.holdTimers ?? null, main: [...new Set(want.contentDiff.map((e) => e.main).concat(want.visualDiff.map((e) => e.main)))] },
     contentHash: sha256(t.text), sourceHash: sourceHashOf(html),
-    page: { pageW: t.pageW, docH: t.docH },
+    page: { pageW: t.pageW, docH: t.docH }, ...(smoothing ? { smoothing } : {}),
     spec: want,
     landmarks: t.landmarks,
     elements: { cols: COLS, rows: t.rows }, nodes: t.nodes,

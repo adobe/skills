@@ -297,7 +297,7 @@ export function collectInPage({ main, textCap, imageCap, textMax }) {
     return c.tagName === 'A' ? 'link' : 'button';
   };
 
-  const nodes = []; const stacks = {}; const promoted = new Set();
+  const nodes = []; const stacks = {}; const smoothing = {}; const promoted = new Set();
   let texts = 0; let images = 0; const dropped = { text: 0, image: 0 };
   const pushText = (el, cs, si, region) => {
     let boxEl = el; let kind = isControl(el) ? 'control' : 'text';
@@ -310,7 +310,7 @@ export function collectInPage({ main, textCap, imageCap, textMax }) {
     if (texts >= textCap) { dropped.text += 1; return; }
     texts += 1;
     const fe = ownText(el) ? el : (firstTextEl(el) || el); const fs = fe === el ? cs : getComputedStyle(fe);
-    stacks[fs.fontFamily] = (stacks[fs.fontFamily] || 0) + 1;
+    stacks[fs.fontFamily] = (stacks[fs.fontFamily] || 0) + 1; const sm = fs.webkitFontSmoothing || 'auto'; smoothing[sm] = (smoothing[sm] || 0) + 1;
     const a = el.closest('a[href]');
     nodes.push({
       section: si, region, kind, tag: boxEl.tagName.toLowerCase(), role: roleOf(el), text: cut(text, textMax), ...boxOf(r),
@@ -375,7 +375,7 @@ export function collectInPage({ main, textCap, imageCap, textMax }) {
   return {
     page: {
       url: location.href, width: window.innerWidth, viewport: vw, docHeight: Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0), scrollWidth: de.scrollWidth,
-      root: rootName, rootFallback: !matched, ...(rootError ? { rootError } : {}), records: ['scroll', 'shape'],
+      root: rootName, rootFallback: !matched, ...(rootError ? { rootError } : {}), records: ['scroll', 'shape'], smoothing,
       rootWrapsChrome: !!(root !== document.body && root.querySelector('header, footer') && [...root.querySelectorAll('header, footer')].some((e) => secSet.has(e))),
     },
     sections, nodes, stacks,
@@ -693,6 +693,8 @@ export function formatBrief(spec, { path = '' } = {}) {
   for (const c of st.slice(0, 14)) L.push(`${pad(c.n, 4)} × ${padE(c.key, 34)} ${padE(Object.entries(c.roles).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([r, n]) => `${r}×${n}`).join(' '), 18)} "${clip(c.sample, 28)}"`);
   if (st.length > 14) L.push(`  … ${st.length - 14} more style(s): view <spec> --tsv`);
   L.push(`fonts    ${tokens.fonts.slice(0, 4).map((f) => `${clip(f.stack, 48)} ×${f.n}`).join(' · ') || '—'}${tokens.fonts.length > 4 ? ` · +${tokens.fonts.length - 4}` : ''}`);
+  const smooth = Object.entries(page.smoothing || {}).filter(([v]) => v !== 'auto'); const texts = Object.values(page.smoothing || {}).reduce((x, n) => x + n, 0);
+  if (smooth.length) L.push(`smoothing  ${smooth.map(([v, n]) => `-webkit-font-smoothing: ${v} on ${n} of ${texts} texts`).join(' · ')} — set it too: only a Mac draws it, no picture made on Linux shows that it is missing`);
   L.push(`colours  ${tokens.colours.slice(0, 8).map((c) => `${shortColour(c.color)} ×${c.n}`).join(' · ') || '—'}${tokens.colours.length > 8 ? ` · +${tokens.colours.length - 8}` : ''}`);
   // what a box-by-box copy at rest would miss: nodes that hold their place while the page scrolls, images cut to a shape
   const held = nodes.filter((n) => n.scroll && n.region === 'main');
