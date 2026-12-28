@@ -146,12 +146,14 @@ itself, but not while a page that was set aside still has its `--again` (the hom
 with one without `--only`. Notes (`actions.notes` in `gates/check/pages/<slug>.json`) fail nothing.
 A control named `NOT CHECKED` changes, on the live page, only what also moves there by itself (a slider that turns on its
 own): the check cannot tell what it does. Use each one on the live page and on ours, repair ours where it does less, and
-say in your report what you saw. `NOT TRIED` names choices the check left alone: do the same with them.
+say in your report what you saw. `NOT TRIED` names choices the check left alone: do the same with them. `BY NAME ONLY`
+names lists of which only the first entries were opened (a third menu level, a long list of choices): look at the others.
 What repeats every two seconds or more stands still while a page is used, on both sides. A slider that turns faster, or
 by CSS alone, goes on: beside it "does something" can be wrong for a control that does nothing, and no line says so.
 A text counts only where a visitor sees it at that width: `it is in our page, but a visitor does not see it` means it is
 hidden, see-through, folded shut or beside the page. A text without two letters or digits in a row (`<`, `1`, `...`) is
-never asked for: only the picture shows that it is missing.
+never asked for: only the picture shows that it is missing. Nothing is opened at 768, 1024 and 2560: a text that is in a
+closed part there and missing on ours at that width alone is not found.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
 `gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
 pictures beside it. Ours are in `actions-here/`.

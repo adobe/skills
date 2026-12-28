@@ -128,7 +128,7 @@ export function compareActions(live, build, { place, eyes = null }) {
       if (!sameChapter(l.there, b.there)) { say('leads to another place', `"${b.there.slice(0, 40)}", on the live page "${l.there.slice(0, 40)}"`); return; }
       if (!d || !b.did) { compared += 1; return; }
     }
-    if (!d) { if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
+    if (!d) { if (l.unused === UNUSED.like) note(BY_NAME); if (![UNUSED.off, UNUSED.form, UNUSED.link, UNUSED.like].includes(l.unused)) note('not compared', `not used on the live page: ${l.unused}`); return; }
     if (d.none) return; compared += 1; const e = b.did;
     const slider = sliderOf(l); if (slider && isDot(l) && (!e || e.none)) { const dots = slider.of.filter(isDot); if (l !== dots[0] && l !== dots.at(-1)) slider.dead += 1; return; } // the first or last dot may already be the current one
     if (!e) { say('cannot be used', b.unused); return; }
@@ -190,12 +190,14 @@ export function bothSay(first, second, secondLive) {
 const UNCLEAR = 'not checked'; const OWN = 'is not the same twice on the live page';
 /** The problems a second look at the live page took away, as notes. Pure. */
 export const livesOwn = (first, kept) => first.filter((p) => !kept.includes(p)).map(({ control, what, detail }) => ({ control, what: OWN, detail: `two looks at it differ in this: ${what}${detail ? `: ${detail}` : ''}` }));
+const BY_NAME = 'compared by name'; // like its neighbours, which were opened: a third menu level, a long list of choices
 /** What a reader has to know of the notes: the actions the live page had no time for, in one line, and what is its own. Pure. */
 export function tellNotes(notes) {
   const l = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.time}`);
   const names = (list) => some(list.map((n) => `"${n.control.join(' › ')}"`), 20, ', '); const u = notes.filter((n) => n.what === UNCLEAR); const h = notes.filter((n) => n.detail === `not used on the live page: ${UNUSED.choice}`);
+  const lists = new Map(); for (const n of notes) if (n.what === BY_NAME) { const k = n.control.slice(0, -1).join(' › ') || 'the page'; lists.set(k, (lists.get(k) || 0) + 1); }
   return [...(u.length ? [`${u.length} action(s) NOT CHECKED: on the live page they change only what also moves there by itself. Use each on the live page and on ours, and say what you saw: ${names(u)}`] : []),
-    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...notes.filter((n) => n.what === OWN).map(sayAction)];
+    ...(h.length ? [`${h.length} choice(s) NOT TRIED, no form is around them: ${names(h)}`] : []), ...(l.length ? [`${l.length} action(s) not judged, the live page was not done with them in time: ${some(l.map((n) => `"${n.control.join(' › ')}"`), 5, ', ')}`] : []), ...(lists.size ? [`${lists.size} list(s) compared BY NAME ONLY in part: the live page opened the first entries, the others are there on both sides, what they open was not looked at: ${some([...lists].map(([k, n]) => `"${k}" (${n})`), 10, ', ')}`] : []), ...notes.filter((n) => n.what === OWN).map(sayAction)];
 }
 /** The record with the header controls of the page they were used on. Pure. */
 export function withHeader(record, owner) {

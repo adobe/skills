@@ -182,6 +182,10 @@ await check('a control that leads back: taking away more than on the live page i
   const press = (name, ...gone) => [c(name, { at: 'header', did: did({ gone: gone.map((t) => row(t)) }) })]; const [few, many] = [['Guides', 'News'], ['Guides', 'News', 'Popular', 'Building links']];
   assert.deepEqual(said(press('Back', ...few), press('Back', ...many))[0], []); assert.match(said(press('Back', ...many), press('Back', ...few))[0].join(), /^action "Back" hides something else: stays: popular building links$/); assert.match(said(press('Only sea', ...few), press('Only sea', ...many))[0].join(), /is gone: popular building links$/);
 });
+await check('entries that were only listed, like their neighbours: told by the name of their list, and no fault', () => {
+  const list = (...more) => [c('Menu', { did: did({ appeared: [row('Travel')] }), inside: [c('Travel', { did: did({ appeared: [row('By car'), row('By boat'), row('By train')] }), inside: [c('By car', { did: did({ appeared: [row('Charging')] }) }), ...['By boat', 'By train'].map((t) => c(t, { unused: UNUSED.like })), ...more] })] })];
+  const n = compareActions(rec(list()), rec(list()), { place }); assert.deepEqual(n.problems, []); assert.match(tellNotes(n.notes).join('\n'), /^1 list\(s\) compared BY NAME ONLY in part: [^\n]*"Menu › Travel" \(2\)$/); assert.deepEqual(tellNotes(compareActions(rec([c('More', { did: did({ appeared: [row('a')] }) })]), rec([c('More', { did: did({ appeared: [row('a')] }) })]), { place }).notes), []);
+});
 await check('back inside a panel: its own level has to go, how much of the levels below was open does not count', () => {
   const level = ['Guides', 'News']; const deep = ['Popular', 'Building links']; const menu = (back) => [c('Tools', { did: did({ appeared: level.map((t) => row(t)) }), inside: [c('Back', { did: did(back) })] })]; const gone = (...l) => ({ gone: l.map((t) => row(t)) });
   assert.deepEqual(said(menu(gone(...level, ...deep)), menu(gone(...level)))[0], []); assert.deepEqual(said(menu(gone(...level)), menu(gone(...level, ...deep)))[0], []);
