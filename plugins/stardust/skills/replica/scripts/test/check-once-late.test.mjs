@@ -6,6 +6,13 @@
  */
 import assert from 'node:assert/strict';
 import { siteFixture } from './lib/check-fixture.mjs';
+import { refusedPages, stillInWork } from '../check-once.mjs';
+
+// a page with a service that refuses our address cannot pass: it holds up no other page. Never judged, or judged now, it still does
+const row = (more) => ({ type: 'outside', owner: true, pass: false, refused: [{ page: '/map/', address: 'https://a.test/x' }], ...more });
+assert.deepEqual([...refusedPages({ results: [row(), row({ owner: false, refused: [{ page: '/ours' }] }), { type: 'click-changes', owner: true }] })], ['/map']); assert.equal(refusedPages(null).size, 0);
+const judged = { inputs: 'a', widths: { 360: { pass: false, pct: 2, fails: 1 } } }; const now = { record: judged, inputs: 'b', ready: true, busy: false };
+assert.equal(stillInWork(now), 'failed, changed since'); assert.equal(stillInWork({ ...now, refused: true }), null); assert.equal(stillInWork({ ...now, refused: true, record: null }), 'not judged yet'); assert.ok(stillInWork({ ...now, refused: true, busy: true }));
 
 const CSS = 'body{margin:0;font:16px/1.4 sans-serif}section{height:500px;padding:20px;box-sizing:border-box;background:#e8eef7}.wide{white-space:nowrap;width:max-content}\n';
 // the live page scrolls sideways to its long line; the build cuts it off. The other page is too high: only its picture shows that

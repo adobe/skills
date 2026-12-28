@@ -98,6 +98,7 @@ A page that passed is loaded again when its code, content or host changed. Its p
   when its document, a fragment, a script, a block's style or the host changed. When only styles/ changed since a page passed they
   are owed: no pass, no round. The check that finds every page of the list built and nothing failing uses all owed ones. A page that failed ${ROUNDS} rounds is set aside until --again.
   --again, and the one check of a page fixed after it, wait until no other page is in work: failed with rounds left and changed since, or not judged yet.
+  Not one with a service that refuses our address (dynamics-check.mjs --require-operated has said so): it cannot pass before the owner allows it.
   Only the home page gets its --again as soon as it was changed since it failed.
 Writes: ${GATES}/check/{log.jsonl,pages/<slug>.json,detail/<slug>-<w>.json,summary.json,summary.md} (prototype stage:
   check-prototype/) and gate-all's own tables. update-coverage.mjs --gate reads summary.json.`;
@@ -963,12 +964,12 @@ async function checkNow(o) {
   // a page that failed too often waits, so that the others go on; `--again` gives it one last round. Not before they are done: code they share still
   // changes. Only the home page, which carries most of that code, gets it as soon as it was changed
   const site = homeOf(readJson(o.state)); const isHome = (p) => pathOf(buildOf(p)) === '/' || pathOf(p.url) === site; const madeOf = new Map();
-  const spent = (p) => !!p && Object.values(p.widths || {}).some((r) => (r.fails || 0) >= ROUNDS); const inWork = [];
+  const spent = (p) => !!p && Object.values(p.widths || {}).some((r) => (r.fails || 0) >= ROUNDS); const inWork = []; const refused = refusedPages(readJson('stardust/qa/dynamics-report.json'));
   if (o.stage !== 'prototype' && [...chosen.keys()].some((slug) => spent(readJson(join(out, 'pages', `${slug}.json`))))) {
     const local = gateAll.localInputs({ stage: o.stage, coverage: readJson(o.coverage) });
     for (const p of pagesOf({ ...o, only: null }, gateAll).pages) {
       const record = readJson(join(out, 'pages', `${p.slug}.json`)); const made = local(p); const inputs = made.unresolved.length || !made.content ? null : gateAll.digest(Object.entries(gateAll.inputEntries(made)).sort()); madeOf.set(p.slug, inputs);
-      const why = stillInWork({ record, inputs, ready: existsSync(docFile(buildOf(p))) && !notFrozen(o, p.slug), busy: !!record && !!record.pending && !!record.by && record.by !== process.pid && alive(record.by) }); if (why) inWork.push(`${p.slug} (${why})`);
+      const why = stillInWork({ record, inputs, ready: existsSync(docFile(buildOf(p))) && !notFrozen(o, p.slug), busy: !!record && !!record.pending && !!record.by && record.by !== process.pid && alive(record.by), refused: refused.has(pathOf(buildOf(p))) }); if (why) inWork.push(`${p.slug} (${why})`);
     }
   }
   const aside = []; for (const slug of chosen.keys()) {
@@ -1371,14 +1372,17 @@ export function nothingLeft(pages) {
 /**
  * Is this page in work, so that the last check of another one would be spent too early? It failed with rounds left and was changed since, was never
  * judged though it is ready (document and live pictures are here), or another check judges it now. → why, or null. Not one that is out of rounds,
- * that could only not be read, or that nobody changed since it failed: a check judges what changed, so no page waits for ever. Pure.
+ * that could only not be read, that nobody changed since it failed (a check judges what changed, so no page waits for ever), or that cannot pass
+ * because a service refuses our address (`refused`): it is still judged, and keeps its own faults and rounds. Pure.
  */
-export function stillInWork({ record, inputs, ready, busy }) {
+export function stillInWork({ record, inputs, ready, busy, refused = false }) {
   if (busy) return 'another check judges it now'; const rows = Object.values((record || {}).widths || {});
   if (!rows.length || record.pending) return ready ? 'not judged yet' : null;
   if (rows.some((r) => (r.fails || 0) >= ROUNDS) || !rows.some((r) => !r.pass && !r.owed && r.pct != null)) return null;
-  return inputs && inputs !== record.inputs ? 'failed, changed since' : null;
+  return !refused && inputs && inputs !== record.inputs ? 'failed, changed since' : null;
 }
+/** The pages with a service that refuses our address, as dynamics-check.mjs measured it: they cannot pass before the owner allows it. → Set of paths. Pure. */
+export const refusedPages = (report) => new Set(((report && report.results) || []).filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => pathOf(`http://x${x.page}`))));
 const closedText = (l) => `nothing left that this run may do: every page passes but ${l.join(', ')}, with every check used. List ${l.length > 1 ? 'them' : 'it'} first in the report and stop: another check or session cannot change it`;
 /**
  * Said as soon as the home page failed while this check still has other pages to judge: it does not wait for them, and run-bg.mjs ends its wait at

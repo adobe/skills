@@ -1,0 +1,180 @@
+#!/usr/bin/env node
+/* eslint-disable no-console, no-restricted-syntax, no-await-in-loop, max-len, object-curly-newline */
+/**
+ * skills/replica/scripts/close-run.mjs — may this run end, and with which word? Runs the three commands of "done" and judges what they leave.
+ *
+ * Usage: node close-run.mjs --source <url> --live <https://branch--repo--org.aem.live> [--preview <host>] [--archetypes <slug,…>] [--content content]
+ *
+ * record-delivery.mjs and blocks-check.mjs run each time. dynamics-check.mjs runs only when its report is not about the documents, code, list of
+ * checks and hosts that are here now. No page and no feature passes through this command: what failed stays failed.
+ *
+ * One of four answers, on the last line, with the numbers:
+ *   done              exit 0   nothing is left
+ *   owner_needed      exit 3   only the owner can go on: EVERY open line of every page and feature has a cause this script has confirmed:
+ *                       refused here       a service the source uses refuses our address (dynamics-check's OWNER), and the page differs only in that
+ *                                          service's place
+ *                       missing on live    the live page shows a broken picture whose file answers 404 or 410 there, asked twice, and the page differs
+ *                                          only in that picture's place
+ *   check_cannot_see  exit 4   as owner_needed or done, but for features with `cannotSee: { test, why }` in parity.json: the feature fails its check, your own test
+ *                       (`node <test> <origin>`, exit 0) proves that it works, and no check type fits. It stays failed
+ *   open              exit 2   something else is left: go on working
+ * "Differs only there": both pictures of the check are compared again with that place covered, by the same rule. They have to be here: check the page
+ * again when they are not. Exit 1: an error.
+ * Prints the first lines of the report: page, width, cause, what the owner has to do; then the line for stardust/status.jsonl.
+ * Writes: stardust/replica/closing.json.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readPng, writePng } from './png-fast.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const GATES = 'stardust/replica/gates'; const REPORT = 'stardust/qa/dynamics-report.json'; const PARITY = 'stardust/dynamics/parity.json'; const OUT = 'stardust/replica/closing.json';
+/** A picture that is broken on the live page and works here is the owner's to decide. This line is the only place that says so. */
+const BROKEN_ON_LIVE = { todo: 'put the file back on the live site, or accept that the new page shows the picture' };
+const AROUND = 8; // px: a frame or a shadow around the place
+const PIXEL = /^(pixel |nothing where the live page shows something at |something the live page does not show at )/;
+const readJson = (f, d = null) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
+const other = (skill, f) => [`../../${skill}/scripts/${f}`, `../${skill}/${f}`].map((p) => fileURLToPath(new URL(p, import.meta.url))).find((p) => existsSync(p));
+
+/** The live page as it was frozen: its elements with attributes, box and what they show. */
+export function elementsOf(look) {
+  const out = []; const { cols = [], rows = [] } = look?.elements || {}; const at = ['x', 'y', 'w', 'h'].map((k) => cols.indexOf(k));
+  const walk = (n, parent) => {
+    if (!Array.isArray(n)) return; const [tag, attrs, i, ...kids] = n; const row = i >= 0 ? rows[i] : null; const [x, y, w, h] = row ? at.map((k) => row[k]) : [];
+    const e = { tag, attrs: attrs || {}, box: row && w > 1 && h > 1 ? { x, y, w, h } : null, shows: look.nodes?.[i] || {}, parent, kids: [] }; if (parent) parent.kids.push(e); out.push(e); kids.forEach((k) => walk(k, e));
+  };
+  walk(look?.dom, null); return out;
+}
+const union = (l) => { const b = l.filter(Boolean); if (!b.length) return null; const x = Math.min(...b.map((r) => r.x)); const y = Math.min(...b.map((r) => r.y)); return { x, y, w: Math.max(...b.map((r) => r.x + r.w)) - x, h: Math.max(...b.map((r) => r.y + r.h)) - y }; };
+/** The place a picture has on the page: its own box, or the box around it that holds nothing else (the room kept for it). */
+function roomOf(e) {
+  const holds = (n) => n !== e && ((n.shows.own || '').trim() || ['img', 'video', 'iframe', 'svg', 'canvas'].includes(n.tag)) ? true : n.kids.some(holds);
+  let top = e; while (top.parent?.box && top.parent.box.w <= e.box.w + 2 * AROUND && !holds(top.parent)) top = top.parent; return union([e.box, top.box]);
+}
+const addresses = (attrs) => [attrs.src, ...String(attrs.srcset || '').split(/,\s+/).map((s) => s.trim().split(/\s+/)[0])].filter((u) => u && !u.startsWith('data:'));
+/** The broken pictures of a frozen look: [{ place, files, name }]. `html` = the captured page: the look cuts long attributes. */
+export function brokenPictures(look, html = '', base = undefined) {
+  const tags = html.match(/<picture[\s\S]*?<\/picture>|<img\b[^>]*>/gi) || []; const attr = (t, n) => [...t.matchAll(new RegExp(`\\s${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'gi'))].map((m) => (m[1] ?? m[2]).replaceAll('&amp;', '&'));
+  const whole = (u) => { try { return new URL(u, base).href; } catch { return null; } };
+  return elementsOf(look).filter((e) => e.tag === 'img' && e.box && e.shows.nat === '0x0').map((e) => {
+    const inPage = tags.filter((t) => e.attrs.src && attr(t, 'src').some((u) => whole(u) === whole(e.attrs.src))).flatMap((t) => [...attr(t, 'src'), ...attr(t, 'srcset').flatMap((s) => addresses({ srcset: s }))]);
+    const cut = (l) => (String(e.attrs.srcset || '').length >= 500 ? l.slice(0, -1) : l); // its last address is not whole
+    const files = [...new Set([...inPage, ...cut(addresses(e.attrs))])].map(whole).filter((u) => /^https?:/.test(u || ''));
+    return { place: roomOf(e), files, name: e.attrs.alt || e.attrs.src || 'a picture' };
+  });
+}
+/** Where the live page shows what comes from a refused address: the elements that name it, or its long id. */
+export function placeOfService(look, address) {
+  const u = new URL(address); const last = u.pathname.split('/').filter(Boolean).pop() || ''; const id = last.replace(/\.\w{2,5}$/, ''); const long = id.length > 7 && /\d/.test(id) ? id : null; const whole = u.pathname !== '/' ? u.host + u.pathname : null;
+  const names = (e) => { const t = JSON.stringify(e.attrs); return !!e.box && ((whole && t.includes(whole)) || (long && t.includes(long))); }; const inside = (e) => e.kids.some((k) => names(k) || inside(k));
+  return union(elementsOf(look).filter((e) => names(e) && !inside(e)).map((e) => e.box)); // the innermost: a whole section can name it too
+}
+
+/**
+ * One failing width. causes: [{ kind: 'refused' | 'missing', place, address?, films?, why }], all confirmed. compare(places) → true when the pictures differ nowhere else, false, or a text why it
+ * could not be said. → { open: [lines nothing explains], causes used }. Pure but for compare.
+ */
+export function explain(r, causes, compare) {
+  const open = []; const used = new Set(); const refused = causes.filter((c) => c.kind === 'refused'); let pictures = false;
+  if (r.error) open.push(r.error);
+  for (const line of r.reasons || []) {
+    if (PIXEL.test(line)) { pictures = true; continue; } // eslint-disable-line no-continue
+    const item = (r.content || []).find((c) => line.startsWith(`${c.kind}: `) && line.includes(c.text.slice(0, 100)));
+    const by = item && refused.find((c) => { const u = new URL(c.address); return (item.kind === 'embed' && item.text.startsWith(u.host + u.pathname)) || (item.kind === 'film' && / does not play here$/.test(item.text) && (c.films || []).some((f) => item.text.startsWith(f))); });
+    if (by) used.add(by); else if (line !== r.error) open.push(line);
+  }
+  if (pictures) {
+    const with_ = causes.filter((c) => c.place); const same = with_.length ? compare(with_.map((c) => c.place)) : false;
+    if (same === true) with_.forEach((c) => used.add(c)); else open.push(...r.reasons.filter((l) => PIXEL.test(l)).map((l) => l.slice(0, 160)), ...(typeof same === 'string' ? [same] : []));
+  }
+  return { open, used: [...used] };
+}
+
+/** The word for the run. Pure. */
+export function answer({ open = [], owner = [], blind = [] }) { return open.length ? 'open' : blind.length ? 'check_cannot_see' : owner.length ? 'owner_needed' : 'done'; }
+export const EXIT = { done: 0, open: 2, owner_needed: 3, check_cannot_see: 4 };
+
+/** The check's own comparison with the places covered in both pictures. */
+async function comparer(dir, threshold) {
+  const files = ['origin.png', 'eds.png'].map((f) => join(dir, f)); const px = readJson(join(dir, 'pixel.json')); if (!px || !files.every((f) => existsSync(f))) return () => 'its pictures are not here any more: check this page again';
+  const { PNG } = createRequire(import.meta.url)('pngjs'); const tmp = mkdtempSync(join(tmpdir(), 'close-')); const images = files.map((f) => { const b = readFileSync(f); return readPng(b) || PNG.sync.read(b); });
+  const cover = (img, p) => { const x0 = Math.max(0, Math.floor(p.x - AROUND)); const x1 = Math.min(img.width, Math.ceil(p.x + p.w + AROUND)); for (let y = Math.max(0, Math.floor(p.y - AROUND)); y < Math.min(img.height, p.y + p.h + AROUND); y += 1) img.data.fill(255, (y * img.width + x0) * 4, (y * img.width + x1) * 4); };
+  return async (places) => {
+    try {
+      for (const [i, img] of images.entries()) { places.forEach((p) => cover(img, p)); writeFileSync(join(tmp, `${i}.png`), await writePng(PNG, img)); }
+      const args = [join(HERE, 'pixel-compare.mjs'), join(tmp, '0.png'), join(tmp, '1.png'), '--out', join(tmp, 'd.png'), '--threshold', String(threshold), '--offset-max', 'published', '--json', '--timeout', '300', '--tint', '2', '--spots', '--no-pass-picture', ...(px.masks?.length ? ['--mask', px.masks.map((m) => (typeof m === 'string' ? m : `${m.yA}:${m.h}@${m.yB ?? m.yA}`)).join(',')] : [])];
+      const r = spawnSync(process.execPath, args, { encoding: 'utf8', maxBuffer: 64e6 }); const j = JSON.parse(r.stdout); return j.pass && !(j.spots || []).length;
+    } catch (e) { return `the pictures could not be compared: ${String(e.message).slice(0, 100)}`; } finally { rmSync(tmp, { recursive: true, force: true }); }
+  };
+}
+/** Is the file gone on the live site? Asked twice. */
+async function gone(url, ask = fetch) {
+  for (let i = 0; i < 2; i += 1) { if (i) await new Promise((k) => { setTimeout(k, 2000); }); const r = await ask(url, { signal: AbortSignal.timeout(20000) }).catch(() => null); if (!r || ![404, 410].includes(r.status)) return 0; if (i) return r.status; }
+  return 0;
+}
+
+/** The pages that failed: → { open: [text], owner: [{ page, text, todo }] }. */
+export async function pagesLeft({ rows, services, threshold, proved }) {
+  const open = []; const owner = []; const proof = {}; const asked = new Map(); const isGone = (u) => { if (!asked.has(u)) asked.set(u, gone(u)); return asked.get(u); };
+  for (const row of rows.filter((r) => !r.pass)) {
+    const html = readTextOf(`stardust/current/pages/${row.slug}.html`); const widths = Object.entries(row.widths || {}).filter(([, r]) => !r.pass); const seen = new Map();
+    if (!widths.length) open.push(`${row.path}: ${(row.reasons || [])[0] || 'failed'}`);
+    for (const [w, r] of widths) {
+      const dir = [join(GATES, `all-${w}`, row.slug), join(GATES, `${row.slug}-${w}`)].find((d) => existsSync(join(d, 'live-snapshot.json'))); const look = dir && readJson(join(dir, 'live-snapshot.json')); const causes = [];
+      for (const s of services.filter((x) => x.page === row.path)) { const place = look && placeOfService(look, s.address); const films = (readJson(join(dir || '', 'baseline.json'), {}).films || []).filter((f) => place && f.area && f.area[0] >= place.x - AROUND && f.area[1] >= place.y - AROUND && f.area[0] < place.x + place.w && f.area[1] < place.y + place.h).map((f) => { try { return new URL(f.src).pathname.split('/').pop(); } catch { return f.src; } }); causes.push({ kind: 'refused', address: s.address, place, films, why: `${s.address} is refused to the new address`, todo: s.allow }); }
+      for (const b of look ? brokenPictures(look, html, row.url) : []) for (const f of b.files) { const status = await isGone(f); if (status) { causes.push({ kind: 'missing', place: b.place, why: `the live page shows a broken picture, ${f} answers ${status} there; the new page shows it`, todo: BROKEN_ON_LIVE.todo }); break; } }
+      const compare = dir && causes.some((c) => c.place) && r.reasons.some((l) => PIXEL.test(l)) ? await comparer(dir, threshold) : () => false; let told = false; const places = causes.filter((c) => c.place).map((c) => c.place);
+      if (places.length) { const key = JSON.stringify([r.look, r.doc, r.reasons, places]); const at = `${row.slug} ${w}`; told = await compare(places); if (typeof told === 'string' && proved[at] === key) told = true; if (told === true) proof[at] = key; } // the pictures do not outlive the machine, their verdict does
+      const x = explain(r, causes, () => told);
+      for (const l of x.open) open.push(`${row.path} at ${w}: ${l}`); for (const c of x.used) seen.set(c.why, { todo: c.todo, widths: [...(seen.get(c.why)?.widths || []), w] });
+    }
+    for (const [why, { todo, widths: at }] of seen) owner.push({ page: row.path, text: `${row.path} at ${at.join(', ')}: ${why}`, todo });
+  }
+  return { open, owner, proof };
+}
+function readTextOf(f) { try { return readFileSync(f, 'utf8'); } catch { return ''; } }
+
+/** The features that failed. `works(test)` runs the run's own test. Pure but for it. */
+export function featuresLeft(results, features, works) {
+  const open = []; const owner = []; const blind = []; const tested = new Map();
+  for (const r of results.filter((x) => !x.pass)) {
+    const f = features.find((x) => x.id === r.id && r.id); const own = f?.cannotSee;
+    if (r.owner) { if (r.type === 'outside') owner.push({ feature: r.feature, text: `${r.feature}: ${r.detail}`, todo: r.allow }); continue; } // eslint-disable-line no-continue
+    if (!own) { open.push(`${r.feature} (${r.type}): ${r.detail}`); continue; } // eslint-disable-line no-continue
+    if (!own.test || !own.why) { open.push(`${r.feature}: cannotSee needs { test, why }`); continue; } // eslint-disable-line no-continue
+    if (!tested.has(own.test)) tested.set(own.test, works(own.test));
+    if (tested.get(own.test) !== true) open.push(`${r.feature} (${r.type}): ${r.detail}; ${own.test} does not prove it: ${tested.get(own.test)}`);
+    else if (!blind.some((b) => b.feature === r.feature)) blind.push({ feature: r.feature, text: `${r.feature} (${r.type}): ${own.why}. ${own.test} passes`, test: own.test });
+  }
+  return { open, owner, blind };
+}
+
+const TOOLS = { delivery: other('rollout', 'record-delivery.mjs'), blocks: join(HERE, 'blocks-check.mjs'), features: other('dynamics', 'dynamics-check.mjs') };
+/** tools: for the test only. → the exit code. */
+export async function closeRun(argv, tools = TOOLS) {
+  const arg = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : null; };
+  if (argv.includes('--help') || argv.includes('-h')) { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/\n\/\*\*[\s\S]*?\*\//)[0].replace(/^\n\/\*\*\s*|\s*\*\/$/g, '').replace(/^\s*\* ?/gm, '').trim()); return 0; }
+  const live = (arg('live') || '').replace(/\/$/, ''); if (!arg('source') || !live) { console.error('usage: close-run.mjs --source <url> --live <https://branch--repo--org.aem.live>'); return 1; }
+  const preview = (arg('preview') || live.replace(/\.aem\.live$/, '.aem.page')).replace(/\/$/, ''); const open = []; const run = (file, args) => spawnSync(process.execPath, [file, ...args], { encoding: 'utf8', maxBuffer: 64e6 });
+  const d = run(tools.delivery, argv); if (![0, 2].includes(d.status)) throw new Error((d.stderr || d.stdout).trim().split('\n').pop()); const delivery = readJson('stardust/rollout/left.json');
+  const checked = readJson(join(GATES, 'check/summary.json'), { rows: [] }); open.push(...delivery.left.filter((l) => !l.startsWith('failed: ')));
+  const b = run(tools.blocks, arg('content') ? ['--content', arg('content')] : []); if (b.status) open.push(...b.stdout.trim().split('\n').slice(0, 8).map((l) => `blocks: ${l}`));
+  const { buildDigest } = await import(new URL(`file://${other('dynamics', 'lib.mjs')}`).href); let report = readJson(REPORT); const p = report?._provenance || {};
+  const valid = p.operated && p.origin === preview && p.live === live && p.build === buildDigest(PARITY);
+  if (!valid) { console.error('close-run: the features are used again, their report is not about this build'); const x = run(tools.features, ['--origin', preview, '--live', live, '--source', arg('source'), '--require-operated']); report = [0, 1].includes(x.status) ? readJson(REPORT) : null; if (!report || report._provenance.build !== buildDigest(PARITY)) throw new Error(`dynamics-check: ${(x.stderr || '').trim().split('\n').pop()}`); }
+  const parity = readJson(PARITY, { features: [] }); const works = (test) => { if (!existsSync(test)) return 'the file is not there'; const x = spawnSync(process.execPath, [test, preview], { encoding: 'utf8', timeout: 180000 }); return x.status === 0 ? true : `exit ${x.status ?? 'none, over 3 minutes'}`; };
+  const f = featuresLeft(report.results, parity.features || [], works); const services = report.results.filter((r) => r.type === 'outside' && r.owner).flatMap((r) => (r.refused || []).map((x) => ({ ...x, allow: r.allow })));
+  const failed = checked.rows.filter((r) => !r.pass); const pages = await pagesLeft({ rows: failed, services, threshold: checked._provenance?.threshold ?? 1, proved: readJson(OUT, {}).proof || {} });
+  open.push(...pages.open, ...f.open); const owner = [...pages.owner, ...f.owner]; const word = answer({ open, owner, blind: f.blind });
+  for (const l of open) console.log(`open — ${l}`); for (const l of owner) console.log(`owner — ${l.text}. To do: ${l.todo}`); for (const l of f.blind) console.log(`the check cannot see — ${l.text}`);
+  const bad = new Set(report.results.filter((r) => !r.pass).map((r) => r.feature)); const all = new Set([...(parity.features || []).map((x) => x.feature), ...bad]); const counts = `${delivery.verified} of ${delivery.pages} pages pass, ${all.size - bad.size} of ${all.size} features, owner ${owner.length}, check_cannot_see ${f.blind.length}`;
+  if (EXIT[word] > 2) { const first = [...f.blind, ...owner].map((l) => l.text).join(' | ').slice(0, 700); console.log(`write to stardust/status.jsonl, skill stardust:replica, phase handoff: "event":"blocked","detail":${JSON.stringify(`${word}: ${first}`)}`); }
+  writeFileSync(OUT, `${JSON.stringify({ writtenAt: new Date().toISOString(), answer: word, counts, open, owner, cannotSee: f.blind, proof: pages.proof }, null, 1)}\n`);
+  console.log(`close-run: ${word} · ${counts}`); return EXIT[word];
+}
+const real = (f) => { try { return realpathSync(f); } catch { return f; } };
+if (process.argv[1] && fileURLToPath(import.meta.url) === real(process.argv[1])) closeRun(process.argv.slice(2)).then((c) => { process.exitCode = c; }, (e) => { console.error(`close-run: ${e.message}`); process.exitCode = 1; });

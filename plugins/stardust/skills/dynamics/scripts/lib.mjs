@@ -4,7 +4,8 @@
  * values live here; everything a site contributes arrives as arguments or files.
  */
 /* eslint-disable import/no-extraneous-dependencies, no-await-in-loop, no-restricted-syntax */
-import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +30,11 @@ export function writeJSON(file, obj) { mkdirSync(dirname(file), { recursive: tru
 export function writeText(file, text) { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text.endsWith('\n') ? text : `${text}\n`); }
 export function provenance(script, extra = {}) {
   return { writtenBy: `stardust:dynamics ${script}`, writtenAt: new Date().toISOString(), ...extra };
+}
+/** What a replay used: the documents, the code and the list of checks as they are here. The same digest = its report still says how the site is. */
+export function buildDigest(parity = 'stardust/dynamics/parity.json', roots = ['content', 'blocks', 'scripts', 'styles', 'fonts', 'icons', 'head.html', 'helix-query.yaml', 'stardust/martech-contract.json']) {
+  const h = createHash('sha256'); const add = (f) => { if (!existsSync(f)) return; if (statSync(f).isDirectory()) readdirSync(f).sort().forEach((x) => add(join(f, x))); else h.update(`${f}\0`).update(readFileSync(f)).update('\0'); };
+  [...roots, parity].forEach(add); return h.digest('hex').slice(0, 16);
 }
 
 /* ------------------------------------------------------------- browser --- */

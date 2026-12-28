@@ -87,7 +87,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside } from './outside.mjs';
 import { changing, judgeChanging, looksOf } from './changing.mjs';
-import { arg, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
+import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
@@ -612,6 +612,7 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const live = arg('live') ? String(arg('live')).replace(/\/$/, '') : /\.aem\.(page|live)$/.test(origin) ? origin.replace(/\.aem\.page$/, '.aem.live') : null;
   const deliver = flag('require-operated'); const authHeader = resolveAuthHeader(); const headed = flag('headed'); const state = readJSON('stardust/state.json', {});
   const watch = deliver ? { ours: [origin, live].filter(Boolean).map(hostOf), source: hostOf(arg('source') || state.site?.originUrl) || null } : null;
+  const build = deliver ? buildDigest(parityFile) : null; // before the pages are loaded: what changes meanwhile was not judged
   const results = await replay({ origin, parity, contract, authHeader, headed, watch }).catch(stopOnSetupError);
   if (deliver) {
     const fail = (f, type, detail) => results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type, pass: false, detail, thirdParty: '', ms: 0, environmentLimit: f.environmentLimit || null });
@@ -633,7 +634,7 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
     ...features.filter((f) => !(f.checks || []).length).map((f) => `- ${f.feature} (${f.class}) — ${f.status}${f.owner ? ` · owner: ${f.owner}` : ''}${f.environmentLimit ? ` · environment limit: ${f.environmentLimit}` : ''}`),
   ];
   writeText(join(out, 'dynamics-report.md'), md.join('\n'));
-  writeJSON(join(out, 'dynamics-report.json'), { _provenance: provenance('check', { origin, parity: parityFile, ...(contractFile && { contract: contractFile }) }), results });
+  writeJSON(join(out, 'dynamics-report.json'), { _provenance: provenance('check', { origin, parity: parityFile, ...(deliver && { live, operated: true, build }), ...(contractFile && { contract: contractFile }) }), results });
   console.error(`[dynamics-check] ${pass}/${results.length} pass${owner ? `, ${owner} wait for the owner (the report says what to allow)` : ''} → ${join(out, 'dynamics-report.md')}`);
   process.exitCode = failed ? 1 : 0; // set first: the unref'd timer below never fires once nothing else is open
   setTimeout(() => process.exit(), 200).unref();

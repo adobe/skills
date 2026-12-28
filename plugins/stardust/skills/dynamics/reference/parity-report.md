@@ -32,7 +32,8 @@ site *do* now?".
 Check types (closed set, all replayable): `fetch-json` · `dom-count` · `click-dialog` · `click-changes` ·
 `new-entry` · `by-date` · `search-query` · `form-flow` · `video-plays` · `consent-gate` · `martech` (from the martech contract,
 `martech.md`) · `no-page-errors` — fields in the
-script header. A feature with no checks is listed under "features without checks" with its status
+script header. A feature that works and that none of them can see stays failed, with `"cannotSee": { "test", "why" }`
+(replica `SKILL.md`, "Done"). A feature with no checks is listed under "features without checks" with its status
 and owner; `decided-out` rows belong there.
 
 `search-query` compares with what the SOURCE showed for the same term, read at detect time and

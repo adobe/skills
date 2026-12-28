@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+/* eslint-disable no-console, max-len, object-curly-newline, no-await-in-loop */
+/** The closing command: which word a run may end with. A made-up site, a small server for the live page's files, real pictures, no browser.   node test/close-run.test.mjs */
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { answer, brokenPictures, closeRun, explain, featuresLeft, placeOfService } from '../close-run.mjs';
+import { buildDigest } from '../../../dynamics/scripts/lib.mjs';
+
+let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${String(e.message).slice(0, 1200)}`); } };
+/** [tag, attrs, box, shows, ...children] → a frozen look */
+const look = (tree) => { const rows = []; const nodes = {}; const walk = ([tag, attrs, box, shows, ...kids]) => { const i = rows.push(['', ...box]) - 1; nodes[i] = shows || {}; return [tag, attrs, i, ...kids.map(walk)]; }; const dom = walk(tree); return { dom, nodes, elements: { cols: ['sel', 'x', 'y', 'w', 'h'], rows } }; };
+const picture = (attrs, box, shows = { nat: '0x0' }) => ['img', attrs, box, shows];
+
+await check('the four words: one line nothing explains is enough for open', () => {
+  assert.equal(answer({}), 'done'); assert.equal(answer({ owner: [1] }), 'owner_needed'); assert.equal(answer({ owner: [1], blind: [1] }), 'check_cannot_see'); assert.equal(answer({ open: [1], owner: [1], blind: [1] }), 'open');
+});
+await check('a broken picture has the room kept for it, not the text beside it; one that loads or waits is none', () => {
+  const l = look(['body', {}, [0, 0, 400, 900], {}, ['div', {}, [20, 100, 320, 240], {}, picture({ src: '/a.png', alt: 'A' }, [20, 100, 320, 30])], picture({ src: '/b.png' }, [20, 500, 320, 200], { nat: '640x400' }), picture({ src: '/c.png' }, [20, 720, 320, 100], {}), ['p', {}, [20, 860, 320, 20], { own: 'text' }]]);
+  const b = brokenPictures(l, '<picture><source srcset="/a-480.webp 480w, /a-900.webp 900w"><img alt="A" src="https://x.test/a.png"></picture><img src="/b.png">', 'https://x.test/page');
+  assert.equal(b.length, 1); assert.deepEqual(b[0].place, { x: 20, y: 100, w: 320, h: 240 }); assert.ok(b[0].files.includes('https://x.test/a-480.webp') && !b[0].files.some((f) => f.includes('/b')));
+});
+await check('a service\'s place is the innermost element that names its address or id', () => {
+  const l = look(['body', { 'data-list': 'film ab12cd34ef' }, [0, 0, 400, 900], {}, ['div', { class: 'film_ab12cd34ef' }, [10, 200, 300, 150], {}, ['b', {}, [10, 200, 300, 20], {}]], ['p', {}, [0, 400, 400, 20], {}]]);
+  assert.deepEqual(placeOfService(l, 'https://films.test/embed/ab12cd34ef'), { x: 10, y: 200, w: 300, h: 150 }); assert.equal(placeOfService(l, 'https://films.test/'), null);
+});
+await check('an embed, a film and the pictures of a refused service are explained; anything else beside them stays open', () => {
+  const c = { kind: 'refused', address: 'https://films.test/embed/ab12', place: { x: 0, y: 0, w: 1, h: 1 }, films: ['clip.mp4'] }; const r = (reasons, content = []) => ({ reasons, content });
+  const embed = { kind: 'embed', text: 'films.test/embed/ab12 is not on the live page' }; const film = { kind: 'film', text: 'clip.mp4 does not play here' }; const spot = 'nothing where the live page shows something at x 1, y 2 (8×8 px)';
+  const of = (x, same = true) => explain(x, [c], () => same).open;
+  assert.deepEqual(of(r([`embed: ${embed.text}`, `film: ${film.text}`, spot, 'pixel aligned 1.4% (unaligned 2%) > 1%'], [embed, film])), []);
+  assert.equal(of(r([spot]), false).length, 1, 'it differs elsewhere too'); assert.equal(of(r([spot]), 'no pictures').length, 2); assert.deepEqual(of(r(['missing text 1: "Contact"', spot])), ['missing text 1: "Contact"']);
+  const two = { kind: 'embed', text: 'maps.test/x is missing' }; assert.equal(of(r([`embed: ${two.text}`], [two])).length, 1, 'another service'); const cut = { kind: 'film', text: 'clip.mp4 has another place or size' }; assert.equal(of(r([`film: ${cut.text}`], [cut])).length, 1);
+  assert.equal(explain(r([spot]), [], () => true).open.length, 1, 'no cause, no look at the pictures');
+});
+await check('a feature: refused is the owner\'s, a check that cannot see it needs a test that passes, the rest is open', () => {
+  const row = (more) => ({ feature: 'finder', id: 'f', type: 'new-entry', detail: 'not shown', pass: false, ...more }); const blind = [{ id: 'f', cannotSee: { test: 'proof.mjs', why: 'a closed shadow root' } }];
+  assert.equal(featuresLeft([row()], [{ id: 'f' }], () => true).open.length, 1); assert.equal(featuresLeft([row()], blind, () => true).blind.length, 1); assert.match(featuresLeft([row()], blind, () => 'exit 1').open[0], /does not prove it: exit 1/);
+  assert.equal(featuresLeft([row()], [{ id: 'f', cannotSee: { why: 'x' } }], () => true).open.length, 1); assert.equal(featuresLeft([row({ owner: true, type: 'outside', allow: 'allow us' })], [{ id: 'f' }], () => true).owner[0].todo, 'allow us');
+});
+
+const need = createRequire(import.meta.url); try { need.resolve('pngjs'); need.resolve('pixelmatch'); } catch { console.log('skip  the command (pngjs or pixelmatch not importable from the scripts dir)'); process.exit(failed ? 1 : 0); }
+const { PNG } = need('pngjs'); const home = process.cwd(); const cwd = mkdtempSync(join(tmpdir(), 'closing-')); process.chdir(cwd); const asked = [];
+const server = createServer((q, r) => { asked.push(q.url); r.statusCode = /gone|once/.test(q.url) && !(q.url.includes('once') && asked.filter((u) => u === q.url).length > 1) ? 404 : 200; r.end(); }); await new Promise((k) => { server.listen(0, '127.0.0.1', k); }); const site = `http://127.0.0.1:${server.address().port}`;
+const put = (f, x) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, typeof x === 'string' || Buffer.isBuffer(x) ? x : JSON.stringify(x)); };
+const draw = (...boxes) => { const p = new PNG({ width: 360, height: 600 }); p.data.fill(255); for (const [x, y, w, h] of boxes) for (let j = y; j < y + h; j += 1) for (let i = x; i < x + w; i += 1) { const k = (j * 360 + i) * 4; p.data[k] = (i * 7 + j * 3) % 200; p.data[k + 1] = 40; p.data[k + 2] = 90; } return PNG.sync.write(p); };
+const PLACE = [20, 100, 320, 200]; const ELSEWHERE = [20, 420, 80, 60]; const SPOT = 'something the live page does not show at x 24, y 104 (300×180 px)';
+/** One page with a broken picture on the live side, at the widths given; `more` = drawn on our side beside it. */
+const page = (slug, file, widths) => {
+  put(`stardust/current/pages/${slug}.html`, `<img src="${site}/${file}">`);
+  for (const [w, more] of Object.entries(widths)) { const d = `stardust/replica/gates/all-${w}/${slug}`; put(`${d}/live-snapshot.json`, look(['body', {}, [0, 0, 360, 600], {}, ['div', {}, PLACE, {}, picture({ src: `${site}/${file}` }, [20, 100, 320, 20])], ['p', {}, [20, 400, 300, 10], { own: 'text' }]])); put(`${d}/pixel.json`, { masks: [] }); put(`${d}/origin.png`, draw()); put(`${d}/eds.png`, draw(PLACE, ...more)); }
+  return { slug, path: `/${slug}`, url: `${site}/${slug}`, pass: false, widths: { 2560: { pass: true, reasons: [] }, ...Object.fromEntries(Object.keys(widths).map((w) => [w, { pass: false, reasons: [SPOT], content: [], look: 'l', doc: 'd' }])) } };
+};
+const stub = (name, body) => { put(name, `import { mkdirSync, writeFileSync } from 'node:fs'; ${body}`); return join(cwd, name); };
+const tools = { delivery: stub('t/delivery.mjs', "mkdirSync('stardust/rollout', { recursive: true }); writeFileSync('stardust/rollout/left.json', JSON.stringify({ verified: 1, pages: 2, left: process.env.LEFT ? process.env.LEFT.split('|') : [], notes: [] }));"), blocks: stub('t/blocks.mjs', ''), features: stub('t/features.mjs', "throw new Error('it was not to run');") };
+const replayed = stub('t/replayed.mjs', `import { buildDigest } from ${JSON.stringify(new URL('../../../dynamics/scripts/lib.mjs', import.meta.url).href)}; writeFileSync('stardust/qa/dynamics-report.json', JSON.stringify({ _provenance: { operated: true, build: buildDigest() }, results: [{ feature: 'menu', id: 'menu', type: 'click-changes', pass: false, detail: 'new' }] })); process.exitCode = 1;`);
+const live = 'https://main--x--y.aem.live'; const said = []; const log = console.log; const run = async (rows, results, t = tools) => {
+  put('stardust/dynamics/parity.json', { features: [{ id: 'menu', feature: 'menu' }, { id: 'finder', feature: 'finder', cannotSee: { test: 'proof.mjs', why: 'a closed shadow root' } }] }); put('stardust/replica/gates/check/summary.json', { _provenance: { threshold: 1 }, rows });
+  if (results) put('stardust/qa/dynamics-report.json', { _provenance: { operated: true, origin: 'https://main--x--y.aem.page', live, build: buildDigest() }, results }); said.length = 0; console.log = (l) => said.push(l);
+  try { return await closeRun(['--source', site, '--live', live], t); } finally { console.log = log; }
+};
+const good = [{ feature: 'menu', id: 'menu', type: 'click-changes', pass: true, detail: '' }]; const last = () => said.at(-1);
+await check('done: nothing is left', async () => { assert.equal(await run([], good), 0, said.join('\n')); assert.match(last(), /^close-run: done · 1 of 2 pages pass, 2 of 2 features, owner 0, check_cannot_see 0$/); });
+await check('owner_needed: the file is gone on the live site, and the page differs only in its place', async () => {
+  process.env.LEFT = 'failed: 1 — /a'; assert.equal(await run([page('a', 'gone.png', { 360: [] })], good), 3, said.join('\n')); assert.match(said.join('\n'), /owner — \/a at 360: the live page shows a broken picture, .*gone\.png answers 404 there.*To do: put the file back/);
+  assert.match(said.join('\n'), /"event":"blocked","detail":"owner_needed: \/a at 360/); assert.equal(asked.filter((u) => u === '/gone.png').length, 2, 'asked twice');
+});
+await check('open: the same page fails at another width for something else', async () => { assert.equal(await run([page('a', 'gone.png', { 360: [], 1440: [ELSEWHERE] })], good), 2); assert.match(said.join('\n'), /open — \/a at 1440: something the live page does not show/); assert.doesNotMatch(said.join('\n'), /status\.jsonl/); });
+await check('open: the file answers, or is gone only once', async () => { assert.equal(await run([page('b', 'there.png', { 360: [] })], good), 2); assert.equal(await run([page('c', 'once.png', { 360: [] })], good), 2); });
+await check('the verdict on the pictures outlives them, for the same check only', async () => {
+  const row = page('a', 'gone.png', { 360: [] }); assert.equal(await run([row], good), 3); rmSync('stardust/replica/gates/all-360/a/eds.png'); assert.equal(await run([row], good), 3, said.join('\n'));
+  row.widths[360].doc = 'other'; assert.equal(await run([row], good), 2); assert.match(said.join('\n'), /pictures are not here any more/);
+});
+await check('check_cannot_see: counted in the last line, and only with a test that passes', async () => {
+  const bad = [...good, { feature: 'finder', id: 'finder', type: 'new-entry', pass: false, detail: 'not shown' }]; put('proof.mjs', ''); assert.equal(await run([], bad), 4, said.join('\n')); assert.match(last(), /^close-run: check_cannot_see · .*1 of 2 features, owner 0, check_cannot_see 1$/); put('proof.mjs', 'process.exit(1)'); assert.equal(await run([], bad), 2);
+});
+await check('any other gap of the delivery keeps it open; a report about another build is made again', async () => {
+  process.env.LEFT = 'not live: 1 — /z'; assert.equal(await run([], good), 2); process.env.LEFT = ''; put('content/new.html', '<p>x</p>'); const at = readFileSync('stardust/qa/dynamics-report.json', 'utf8'); assert.equal(await run([], null, { ...tools, features: replayed }), 2); assert.notEqual(readFileSync('stardust/qa/dynamics-report.json', 'utf8'), at); assert.match(said.join('\n'), /menu \(click-changes\): new/);
+});
+process.chdir(home); server.closeAllConnections(); server.close(); rmSync(cwd, { recursive: true, force: true }); console.log(failed ? `\nclose-run: ${failed} check(s) failed` : '\nclose-run: all checks passed'); process.exit(failed ? 1 : 0);

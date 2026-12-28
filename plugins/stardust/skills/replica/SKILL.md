@@ -91,6 +91,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <preview host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "outside": [...], "checks": [...] }] }`) |
 | Block library for authors | `rollout/da-library.mjs` |
 | **Record the delivery, compare the live host with the judged one, list what is left** | `rollout/record-delivery.mjs --source <url> --live <live host>` |
+| **End the run**: may it, and with which word | `replica/close-run.mjs --source <url> --live <live host>` |
 | Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then one `wait <n>` per step, never two in one command |
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
@@ -121,9 +122,17 @@ the part you need.
   then what was delivered, the check's table, what `recheck` masked or replaced, every feature not rebuilt with its
   reason, each form whose service was not tried (`form-flow` says so), and what the owner has to do.
 
-**Done** means `record-delivery.mjs`, `dynamics-check.mjs` and `blocks-check.mjs` all exit 0. Only then write `rollout
-I-dashboard end` and `replica handoff end`. If a page still fails after `check-once.md`'s steps, finish everything else,
-write the report and stop without those two lines: say that the site is not ready, and why.
+**Done** is what `close-run.mjs` says: it runs `record-delivery.mjs`, `dynamics-check.mjs` and `blocks-check.mjs` and
+answers with one word.
+- `done`: only then write `rollout I-dashboard end` and `replica handoff end`.
+- `open`: go on with what it lists. If a page still fails after `check-once.md`'s steps, finish everything else, write
+  the report and stop without those two lines: say that the site is not ready, and why.
+- `owner_needed`, `check_cannot_see`: nothing is left for you to do. Its lines come first in the report, the site is not
+  ready, no page and no feature passes by it. Add the `blocked` line it prints to `stardust/status.jsonl`, word for word,
+  and stop. A session that finds this line last runs `close-run.mjs` once and nothing else: same answer, same line, end.
+
+A feature that works but that no check type can see (`dynamics-check.mjs --help`) stays failed: give it `cannotSee: {
+test, why }` in `parity.json`, `test` being your own script that uses it on the host it is given and exits 0.
 
 ## Limits
 

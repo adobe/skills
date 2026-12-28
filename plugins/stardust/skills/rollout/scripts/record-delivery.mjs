@@ -18,7 +18,7 @@
  * A file the live host still has in its cache from before a push is a note, not a gap: it goes by itself within two hours.
  * Run it as often as you like: it reads the documents and the check again each time.
  * Prints what is left, one line per gap, failed pages first: a failed page stays failed until it passes the check; then the notes. Exit 0 nothing left, 2 something is, 1 error.
- * Writes: stardust/migrated/, stardust/rollout/ (through the scripts it runs).
+ * Writes: stardust/migrated/, stardust/rollout/ (through the scripts it runs), stardust/rollout/left.json (what is left, for close-run.mjs).
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
@@ -157,6 +157,7 @@ async function main() {
   const preview = (arg('preview') || (/\.aem\.live$/.test(live) ? live.replace(/\.aem\.live$/, '.aem.page') : '')).replace(/\/$/, ''); let notes = ['the live host was not compared: no --preview'];
   if (preview) { const same = await liveAsJudged({ preview, live, content: arg('content') || 'content', paths: coverage().map((p) => p.path) }); left.push(...same.gaps); notes = same.notes; }
   const n = coverage().filter((p) => p.delivery.status === 'verified').length;
+  writeFileSync(join(OUT, 'left.json'), `${JSON.stringify({ writtenAt: new Date().toISOString(), live, verified: n, pages: coverage().length, left, notes }, null, 1)}\n`);
   console.log(`record-delivery: ${n} of ${coverage().length} page(s) verified on ${live}`);
   for (const l of left) console.log(`left — ${l}`);
   for (const l of notes) console.log(`note — ${l}`);

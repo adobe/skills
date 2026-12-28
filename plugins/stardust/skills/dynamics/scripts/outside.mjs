@@ -112,7 +112,7 @@ export function judgeOutside({ seen, features, known = [], source = null, tried 
   for (const host of new Set(loose.map((x) => x.host))) { const l = loose.filter((x) => x.host === host); rows.push({ feature: 'other hosts', type: 'not-named', pass: false, detail: `${host} is loaded on ${at(l)} (${short(l.map((x) => x.type.toLowerCase()))}) and no feature in parity.json names it in \`outside\`` }); }
   for (const f of features) {
     for (const o of f.outside || []) {
-      const row = (pass, detail, owner = false) => rows.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: 'outside', host: o.host, kind: o.kind, pass, owner, allow: o.owner, detail });
+      const row = (pass, detail, owner = false, refusals = []) => rows.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: 'outside', host: o.host, kind: o.kind, pass, owner, allow: o.owner, detail, ...(owner && { refused: [...new Map(refusals.map((x) => [`${x.page} ${x.address}`, { page: x.page, address: x.address }])).values()] }) });
       if (!o.host || !OUTSIDE.includes(o.kind) || !o.owner) { row(false, `outside needs { host, kind: "embedded" | "data", owner: what the owner has to allow }: ${JSON.stringify(o)}`); continue; }
       const l = seen.filter((x) => x.host === o.host && (!x.feature || x.feature === f.id)); const real = l.filter((x) => !x.made && x.state !== 'dropped');
       const what = o.kind === 'embedded' ? `embedded from ${o.host}` : `data from ${o.host}`;
@@ -123,7 +123,7 @@ export function judgeOutside({ seen, features, known = [], source = null, tried 
       else if (!real.length && l.some((x) => !x.made)) row(false, `${what}: asked, but the page was closed or gave up before an answer came (${short(l.map((x) => x.address), 3)})`);
       else if (!real.length) row(true, `${what}: only a form's send, caught by this check. The service was not tried`);
       else if (!tried.some((t) => t.startsWith('live'))) row(false, `${what}: not tried on the published host (--live)`);
-      else if (refused.length) row(false, `${what}, does not load from the new address: refused in ${new Set(refused.map((x) => `${x.where} ${x.round}`)).size} of ${tried.length} rounds. ${say(refused)}`, true);
+      else if (refused.length) row(false, `${what}, does not load from the new address: refused in ${new Set(refused.map((x) => `${x.where} ${x.round}`)).size} of ${tried.length} rounds. ${say(refused)}`, true, refused);
       else row(true, `${what}: every request answered (${real.length}, in ${tried.length} rounds: ${tried.join(', ')})`);
     }
   }

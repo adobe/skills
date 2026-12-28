@@ -84,7 +84,9 @@ them together, then one check.
    for the others**: rebuild and check it that way as soon as you know its cause. When you find the cause after
    that, fix it and check: a page that draws something else at every failed width, with its text right, is judged once
    more by the whole gate. The output says what still stands in the way. That check is its last. Both are kept while
-   another page is in work, and the output names it: fix all of them first, then check without `--only`.
+   another page is in work, and the output names it: fix all of them first, then check without `--only`. A page whose
+   film, map or widget is refused to our address cannot pass: use the features before the last checks
+   (`dynamics-check.mjs --require-operated`), then it holds up no other page. Its other faults are yours.
 
 **The live page is captured once, and looked at again where a page fails a second time.** `check` does that by itself,
 after it has measured your fix: a page that is right now costs the live site nothing. Only when a difference looks like
