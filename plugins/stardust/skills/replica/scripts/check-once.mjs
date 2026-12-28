@@ -26,6 +26,7 @@ import { comesAndGoes, elementsOf, minority, nameOf, newLoad } from './page-stat
 import { RULES, bothSay, compareActions, headerOnce, livesOwn, sayAction, tellNotes, withHeader, withoutHeader } from './actions-compare.mjs';
 import { ACTIONS_VERSION, ACTION_LIMIT_MS, ACTION_WIDTHS, recordActions } from './actions-use.mjs';
 import { watchScript } from './actions-in-page.mjs';
+import { clockArg, clockScript, clockZone } from './capture-clock.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WIDTHS = [360, 768, 1024, 1440, 2560];
@@ -637,11 +638,11 @@ const READ_WAY = `held-${READ_HOLD_MS}-seen`; const readOtherwise = (r) => !!r.l
 const ARRIVE_MS = 12000;
 /** `lacks(read)` = the live texts a read does not have. Where there are some, the page is read once more, whole, when it is still (untilStill, as for its picture): that read counts alone, with `arrived: { waited: s, came, left }`. */
 /** `use(page, read, files)` works on after the page was read, in the same load; files() = the own scripts, styles and fragments it has loaded by then. Its answer is the read's `used`. */
-export async function readPage({ newContext, newPage, goto }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null } = {}) {
-  const begun = Date.now(); const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce' });
+export async function readPage({ newContext, newPage, goto }, browser, url, width, asks, newer = [], limitMs = READ_LIMIT_MS, use = null, { lacks = null, clock = null } = {}) {
+  const begun = Date.now(); const ctx = await newContext(browser, { viewport: { width, height: 900 }, reducedMotion: 'reduce', ...clockZone(clock) });
   try {
     const { timerHoldScript, stillScript, untilStill, watchRequests } = await import('./stitch-shot.mjs'); // here, not at the top: that file reads the command line when it is loaded first
-    await ctx.addInitScript({ content: `${use ? watchScript(false) : ''}${lacks ? stillScript() : ''}${timerHoldScript(READ_HOLD_MS)}` });
+    await ctx.addInitScript({ content: `${clockScript(clock, url)}${use ? watchScript(false) : ''}${lacks ? stillScript() : ''}${timerHoldScript(READ_HOLD_MS)}` });
     const page = await newPage(ctx); const net = lacks && watchRequests(page); const refused = new Set(); const parts = new Set(); const own = new URL(url).host;
     const bad = (u, why) => { const x = new URL(u); if (x.host === own) refused.add(`${why} ${x.pathname}`); };
     const code = new Set(); const file = (u) => { const x = new URL(u); return x.host === own && /\.(m?js|css)$/.test(x.pathname) ? decodeURIComponent(x.pathname.slice(1)) : null; };
@@ -688,12 +689,12 @@ export const readScript = ({ presenceInventoryInPage, clipInventoryInPage, inPag
 /** `job`, or `late` when it takes longer than `ms`. A page whose script never ends answers nothing, not even an error. */
 const within = (job, ms, late) => { let t; return Promise.race([job, new Promise((ok) => { t = setTimeout(ok, ms, late); })]).finally(() => clearTimeout(t)); };
 /** readPage with a time limit: a read that takes longer is left behind and done once more, in a browser of its own; `told(try)` for each one stopped. */
-export async function readInTime(front, browser, url, width, asks, newer = [], { limitMs = READ_LIMIT_MS, told = () => {}, use = null, lacks = null } = {}) {
+export async function readInTime(front, browser, url, width, asks, newer = [], { limitMs = READ_LIMIT_MS, told = () => {}, use = null, lacks = null, clock = null } = {}) {
   const LATE = { late: true }; const STOPPED = { error: 'the page stopped answering' };
   for (const n of [1, 2]) {
     const own = n === 2 ? await within(front.openBrowser({ mode: 'chrome' }), limitMs, null) : null; if (n === 2 && !own) break;
     const USING = {}; let begun; const using = new Promise((ok) => { begun = ok; }); // the limit is the read's: the use of its actions has its own
-    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 2 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks }); read.catch(() => {});
+    const read = readPage(front, own || browser, url, width, asks, newer, limitMs, use && ((...a) => { begun(USING); return within(use(...a), 2 * ACTION_LIMIT_MS + 20000, STOPPED); }), { lacks, clock }); read.catch(() => {});
     const r = await within(Promise.race([read, using]), limitMs, LATE).then((x) => (x === USING ? read : x)).finally(() => { if (own) within(own.close().catch(() => {}), 5000); });
     if (!r.late && (r.used !== STOPPED || n === 2)) return r;
     told(n, r.late ? `not read after ${Math.round(limitMs / 1000)} s` : 'its actions were not done in time');
@@ -933,6 +934,7 @@ const homeOf = (state) => pathOf(((state || {}).site || {}).originUrl) || '/';
 const pathOf = (u) => { try { return new URL(u).pathname.replace(/\/(index(\.html?)?)?$/, '') || '/'; } catch { return null; } };
 /** When each step of a command ended, for whoever asks later where the time went: check/log.jsonl. */
 function log(o, step, more = {}) { try { mkdirSync(outDir(o), { recursive: true }); appendFileSync(join(outDir(o), 'log.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, cmd: o.cmd, step, ...more })}\n`); } catch { /* the check goes on */ } }
+const logStep = log; // for a function with a `log` of its own
 const pagesOf = (o, gateAll) => pagesToCheck(o, { state: readJson(o.state), coverage: readJson(o.coverage), gateAll, has: (url) => existsSync(docFile(url)), protoExists: existsSync });
 /** Every page of the list: slug → type. */
 function listed(o) {
@@ -1000,9 +1002,9 @@ async function checkNow(o) {
   const named = gateAll.digest(Object.entries(snapshot('.', [...DEFAULT_PATHS, 'blocks/', 'icons/'])).filter(([f]) => !/\.(m?js|css|html)$/.test(f)));
   const took = []; const unread = new Map(); // a page that was stopped twice is not tried a third time by the same check
   const lacksOf = (slug, w) => { const live = liveSide(o, slug, w); const but = readJson(join(out, 'text-allow.json'), {})[slug]; return live && ((read) => { const t = textRead(live, read, but); return [...t.missing, ...t.content.filter((x) => /^(words|link|alt)$/.test(x.kind))].map((x) => `${x.kind} ${x.text}`); }); };
-  const load = async (browser, slug, url, w, newer, use = null) => {
+  const load = async (browser, slug, url, w, newer, use = null) => { // at the hour of its live picture (capture-clock.mjs)
     const k = `${url} ${w}`; if (unread.has(k)) return unread.get(k); const from = Date.now();
-    const full = (look) => (look ? `${look}-${named}-${READ_WAY}` : null); const r = await readInTime(front, browser, url, w, asks, newer, { lacks: lacksOf(slug, w), use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
+    const full = (look) => (look ? `${look}-${named}-${READ_WAY}` : null); const r = await readInTime(front, browser, url, w, asks, newer, { clock: (referenceOf(o, slug, w)?.base || {}).clock || null, lacks: lacksOf(slug, w), use: use && ((page, read, files) => use(page, read, files, full(read.look))), told: (n, why) => { log(o, 'read stopped', { url, width: w, try: n, why }); console.log(`${url} at ${w} px: ${why}, ${n === 1 ? 'once more' : 'given up'}`); } });
     if (r.stopped) unread.set(k, r); else took.push({ s: Math.round((Date.now() - from) / 100) / 10, url, width: w });
     if (r.arrived) log(o, 'read again', { slug, width: w, ...r.arrived });
     return { ...r, look: full(r.look) };
@@ -1469,9 +1471,15 @@ async function recheck(o) {
   const f = base.flags || {}; const flags = [...(f.consent ? ['--consent', f.consent] : []), ...(f.dismiss ? ['--dismiss', f.dismiss] : []), ...(f.noDismiss ? ['--no-dismiss'] : []), ...(f.headed ? ['--headed'] : []), '--locale', f.locale || 'en-US', '--hold-timers'];
   // using every action again takes as long as the picture: only where one of ours fails, and for a page that becomes the new reference
   let acts = ACTION_WIDTHS.includes(w) && actionFails(r); const second = join(dir, 'actions-2'); const keep = (from) => { if (actionRecord(join(from, 'actions'))) { rmSync(second, { recursive: true, force: true }); renameSync(join(from, 'actions'), second); } };
+  // at the hour of the frozen picture: whether the page has changed is asked, and the hour is no change. A page that does not come up properly with an
+  // older clock is looked at with the time of now, and that is said
+  let clock = clockArg(base.clock); const honest = (why) => { clock = null; logStep(o, 'older clock', { slug: o.slug, width: w, why }); console.log(`${o.slug} ${w}: with the clock of the frozen picture (${base.clock.at}) the live page ${why}: looked at again with the time of now`); };
+  const seenIn = (d) => new Set((readJson(join(d, 'live-snapshot.json'))?.probes?.contentPresence?.inv?.items || []).filter((x) => x.state === 'visible' && x.text).map((x) => squash(x.text)));
+  const poorer = (d) => { const was = [...seenIn(dir)]; const is = seenIn(d); const lost = was.filter((t) => !is.has(t)).length; const h = (readJson(join(d, 'baseline.json')) || {}).height || 0; return h < 0.8 * base.height ? `is ${h} px high and not ${base.height}` : lost > 5 && lost > 0.2 * was.length ? `lacks ${lost} of ${was.length} texts` : null; };
   const capture = async (into, extra = []) => {
-    rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true });
-    const c = await browseLive(o, { step: 'second look', slug: o.slug, width: w }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags, ...extra]));
+    rmSync(into, { recursive: true, force: true }); mkdirSync(into, { recursive: true }); const used = clock;
+    const c = await browseLive(o, { step: 'second look', slug: o.slug, width: w }, () => run('node', [join(HERE, 'reference.mjs'), 'freeze', base.url, into, '--width', String(w), '--captures', '1', ...flags, ...(used ? ['--clock', used] : []), ...extra]));
+    const why = used && (c.code !== 0 ? 'could not be captured' : poorer(into)); if (why) { honest(why); await capture(into, extra); return; }
     if (c.code !== 0) { drop(); throw new Error(`${o.slug} ${w}: the live page could not be captured again: ${last(c.out) || last(c.err)}`); }
   };
   const compare = (x, y) => R.assess([join(x, 'baseline.png'), join(y, 'baseline.png')], { ...R.DEFAULTS }, R.realDeps, { diffDir: now });

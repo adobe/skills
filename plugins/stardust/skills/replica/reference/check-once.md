@@ -137,6 +137,12 @@ A badge fixed to the edge of the window (a spam check) works only on the source'
 nothing. Text on it and all around it are compared as always, and the film itself by its file (same address, length in
 bytes, or running time and shape), its place, its size and its fit. Where the live page plays one, a still picture fails.
 
+**A page that follows the hour or the date** (a sky by the time of day, what is on today) is compared at the moment its
+live picture was taken: our page and every later look at the live page get that clock (`clock` in `baseline.json`), and it
+runs on. So let the code follow the visitor's clock as the live page does; never fix the state the picture shows. Not seen
+by the check: a copy that is wrong only at another hour. Read the hours from the live page's script. Where the server
+chooses the state and not the browser, say so in your report.
+
 **What a visitor can use is checked too**, at 1440 and 360, menus first: every menu, tab, accordion, filter, slider, dialog and
 player of the live page is used on both sides. A page fails when an action is missing or does nothing, shows other words or
 links, goes elsewhere, does not close, or opens more than 8 px from its place. The menus of a header that several pages
