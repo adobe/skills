@@ -165,8 +165,8 @@ hidden, see-through, folded shut or beside the page. A text without two letters 
 never asked for: only the picture shows that it is missing. Nothing is opened at 768, 1024 and 2560: a text that is in a
 closed part there and missing on ours at that width alone is not found.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
-`gates/all-1440/<home>/actions/record.md` and the one at 360** (what opens, its words, links and place) and look at the
-pictures beside it. Ours are in `actions-here/`.
+`gates/all-1440/<home>/actions/header.md` and the one at 360** (what opens, its words, links and place) and look at the
+pictures beside it. What the page itself has is in `record.md`. Ours are in `actions-here/`.
 
 **Know what updates a feature.** Give each one `updates: { source, here }` in `parity.json`: `nobody` (a menu, a
 player), `author`, or the address that feeds it (an index, a sheet, an API). A list fed by an address gets a `new-entry`

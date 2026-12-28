@@ -27,7 +27,7 @@ const bare = await f.freeze();
 await check('freeze: one live load a page, the actions and what they show beside the reference, the menus used on the first page only', () => {
   assert.equal(bare.code, 0, bare.out); assert.equal(f.loads.live, 3); const r = slugs.map((s) => json(`${G}/all-1440/${s}/actions/record.json`));
   assert.deepEqual(r.map((x) => x.header.same || null).sort(), [null, 'index', 'index'].sort()); assert.ok(r.every((x) => x.controls.length === 3));
-  assert.match(f.get(`${G}/all-1440/index/actions/record.md`), /\*\*Menu\*\*[^\n]*pressed; shows/); assert.match(f.get(`${G}/all-1440/index/actions/record.md`), /- Boats → http/);
+  assert.match(f.get(`${G}/all-1440/index/actions/header.md`), /\*\*Menu\*\*[^\n]*pressed; shows/); assert.match(f.get(`${G}/all-1440/index/actions/header.md`), /- Boats → http/); assert.match(f.get(`${G}/all-1440/index/actions/record.md`), /controls of the header are in header\.md/); assert.doesNotMatch(f.get(`${G}/all-1440/index/actions/record.md`), /Boats/);
 });
 const first = await f.run();
 await check('our pages do the same: they pass, the menus were used once', () => { assert.equal(first.code, 0, first.out); assert.match(first.out, /actions used on 3 page × width, 0 not again/); assert.equal(f.steps('actions').filter((x) => x.header === 'index').length, 2); assert.deepEqual(slugs.map((s) => acts(s).problems), [[], [], []]); });

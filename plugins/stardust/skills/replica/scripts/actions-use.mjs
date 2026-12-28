@@ -200,23 +200,43 @@ const tidy = ({ id, among, seen, lies, loose, free, inForm, ...c }) => ({ ...c, 
 /** How many controls, those in panels included, were not used for this reason. Pure. */
 export const unusedOf = (list, why) => list.reduce((n, c) => n + Number(c.unused === why) + unusedOf(c.inside || [], why), 0);
 
-/** The record in words, for whoever builds the page: what each control opens, with its words, links, place and picture. Pure. */
-export function actionsText(r) {
-  const out = [`# What a visitor can use: ${r.url} at ${r.width} px`, '', `${r.controls.length} controls, ${r.used} uses. Places are px in the page: left, top, width × height. Pictures are beside this file.`, ''];
-  const line = (c, pad) => {
-    const d = c.did; const say = (rows) => rows.filter((x) => x.t).map((x) => `${x.t.slice(0, 200)}${x.href ? ` → ${x.href}` : ''}`);
+/**
+ * The record in words, for whoever builds the page: what each control opens, with its words, links, place and picture. The header's controls are a text
+ * of their own (`header`): its menus are long, and one person builds them, not everyone who builds a page. What several controls open alike (one form
+ * behind each of five stars) is written once, then only what is different. Pure.
+ */
+export function actionsText(r, { header = false } = {}) {
+  const mine = r.controls.filter((c) => (c.at === 'header') === header); const others = r.controls.length - mine.length;
+  const out = [`# What a visitor can use${header ? ' in the header' : ''}: ${r.url} at ${r.width} px`, '', `${mine.length} controls${header ? '' : `, ${r.used} uses on the whole page`}. Places are px in the page: left, top, width × height. Pictures are beside this file.`];
+  if (r.header.same && (header || others)) out.push(`The header is the one of "${r.header.same}": its menus were used there, see that page's actions/header.md.`); else if (!header && others) out.push(`The ${others} controls of the header are in header.md.`);
+  out.push('');
+  const nameAt = (c) => ({ name: nameOf(c), x: c.x - Math.round(c.w / 2), y: c.y - Math.round(c.h / 2) });
+  const read = (c, pad) => { // → { its line, and below it: the words that appear, the controls among them }
+    const d = c.did; const say = (rows) => rows.filter((x) => x.t).map((x) => `${x.t.slice(0, 200)}${x.href ? ` → ${x.href}` : ''}`); const { name, x: left, y: top } = nameAt(c);
     const did = c.unused ? `not used: ${c.unused}` : d.none ? (d.unclear ? `NOT CLEAR: only what also moves by itself changed (${told(d.unclear)}): try it yourself` : 'nothing happens') : [
       d.by === 'hover' ? 'pointed at' : d.by === 'press' ? 'pressed' : 'pressed, answers late', d.goes ? `goes to ${d.goes}` : '', d.box ? `shows ${d.appeared.length} things in ${d.box.x}, ${d.box.y}, ${d.box.r - d.box.x} × ${d.box.b - d.box.y}` : '',
       d.gone.length ? `hides ${d.gone.length}` : '', d.dx ? `moves ${d.dx} px sideways` : '', !d.dx && d.dy ? `moves ${d.dy} px down` : '', d.scroll ? `scrolls ${d.scroll} px` : '', d.media.join(), d.picture ? `picture ${d.picture.f}` : '', c.closed === false ? 'does not close' : '',
     ].filter(Boolean).join('; ');
-    out.push(`${pad}- **${nameOf(c) || `(${c.kind})`}** (${c.at}, ${c.x - Math.round(c.w / 2)}, ${c.y - Math.round(c.h / 2)}, ${c.w} × ${c.h}): ${did}${c.to ? `; leads to ${c.there === null ? `#${c.to}, which is not on the page` : `"${c.there.slice(0, 80)}"`}` : ''}`);
-    if (d && d.appeared.length) say(d.appeared).slice(0, 80).forEach((t) => out.push(`${pad}  - ${t}`));
-    (c.inside || []).forEach((x) => line(x, `${pad}    `));
+    const line = `${pad}- **${name || `(${c.kind})`}** (${c.at}, ${left}, ${top}, ${c.w} × ${c.h}): ${did}${c.to ? `; leads to ${c.there === null ? `#${c.to}, which is not on the page` : `"${c.there.slice(0, 80)}"`}` : ''}`;
+    const all = d ? say(d.appeared) : []; const words = [...all.slice(0, 80), ...(all.length > 80 ? [`… and ${all.length - 80} more, in record.json`] : [])].map((t) => `${pad}  - ${t}`); const inside = (c.inside || []).map((x) => read(x, `${pad}    `));
+    return { c, pad, line, words, inside, below: [...words, ...inside.flatMap((x) => [x.line, ...x.below])] };
   };
-  r.controls.forEach((c) => line(c, '')); return `${out.join('\n')}\n`;
+  const panels = []; const box = (n) => (n.c.did || {}).box || { x: 0, y: 0 };
+  // as if the panel stood `dx`, `dy` px further on, at another depth of the list and with other names for its pictures
+  const as = (t, { dx = 0, dy = 0 } = {}) => t.trim().replace(/picture [\w.-]+\.png/, 'picture').replace(/(\*\* \(\w+, |things in )(-?\d+), (-?\d+)/g, (_, k, x, y) => `${k}${Number(x) + dx}, ${Number(y) + dy}`);
+  const without = (a, b) => { const n = new Map(); b.forEach((t) => n.set(t, (n.get(t) || 0) + 1)); return a.map((t) => { const k = n.get(t) || 0; if (k) n.set(t, k - 1); return !k; }); };
+  const write = (n) => {
+    out.push(n.line); if (n.below.length < 6) { out.push(...n.below); return; }
+    const like = panels.map((e) => { const by = { dx: box(n).x - box(e).x, dy: box(n).y - box(e).y }; const was = e.below.map((t) => as(t, by)); const is = n.below.map((t) => as(t)); const only = without(is, was); const not = without(was, is); return { e, by, only: n.below.filter((_, k) => only[k]), not: was.filter((_, k) => not[k]) }; }).sort((a, b) => a.only.length + a.not.length - b.only.length - b.not.length)[0];
+    if (!like || like.only.length + like.not.length > n.below.length / 3) { panels.push(n); out.push(...n.words); n.inside.forEach(write); return; }
+    const { name, x, y } = nameAt(like.e.c); const { dx, dy } = like.by;
+    out.push(`${n.pad}  - the same ${n.below.length - like.only.length} lines as under **${name || `(${like.e.c.kind})`}** (${x}, ${y})${dx || dy ? `, ${dx} px to the right and ${dy} px down` : ''}${like.only.length ? '. Only here:' : ''}`, ...like.only);
+    if (like.not.length) out.push(`${n.pad}  - Not here:`, ...like.not.map((t) => `${n.pad}    ${t}`));
+  };
+  mine.forEach((c) => write(read(c, ''))); return `${out.join('\n')}\n`;
 }
 
-/** useActions, with its record (record.json), its text (record.md) and its pictures in `dir`, which is emptied first. more() = what the caller adds to the record. */
+/** useActions, with its record (record.json), its text (record.md, the header's in header.md) and its pictures in `dir`, which is emptied first. more() = what the caller adds to the record. */
 export async function recordActions(page, dir, { more = () => ({}), ...options }) {
   rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
   const shot = async (name) => {
@@ -224,5 +244,5 @@ export async function recordActions(page, dir, { more = () => ({}), ...options }
     return page.screenshot({ path: join(dir, f), timeout: 6000, animations: 'allow' }).then(() => ({ f, y }), () => undefined);
   };
   const r = { ...await useActions(page, { ...options, shot }), ...more(), at: new Date().toISOString() };
-  writeFileSync(join(dir, 'record.md'), actionsText(r)); writeFileSync(join(dir, 'record.json'), `${JSON.stringify(r)}\n`); return r;
+  writeFileSync(join(dir, 'record.md'), actionsText(r)); if (r.controls.some((c) => c.at === 'header')) writeFileSync(join(dir, 'header.md'), actionsText(r, { header: true })); writeFileSync(join(dir, 'record.json'), `${JSON.stringify(r)}\n`); return r;
 }

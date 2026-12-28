@@ -253,7 +253,7 @@ Usage: node stitch-shot.mjs <url> <out.png> [options]
   --snapshot-spec <json>  what it covers: { contentDiff: [{ profile, main, chrome }], visualDiff: [{ main }],
                     chromeParity: [{ regions }] } (default: --main main, chrome-parity's header and footer)
   --actions <dir>   then use everything a visitor can use on this very page, menus first, and record what each does
-                    (actions-use.mjs → <dir>/record.json, record.md to read, a picture of every open state). It starts when all
+                    (actions-use.mjs → <dir>/record.json, record.md and header.md to read, a picture of every open state). It starts when all
                     other files are written and changes none of them; no navigation. No form is sent. A failure is one
                     line and no record, never another exit code
   --menus <dir> --page <name>   the headers used so far, one file each: menus of the same header are not used again

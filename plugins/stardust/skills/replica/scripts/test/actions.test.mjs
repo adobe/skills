@@ -164,10 +164,21 @@ await check('choices with no form around them are used, eight of a long list; a 
 });
 await check('a header that was used on an earlier page: listed, not used again', () => { const h = menus.controls.filter((c) => c.at === 'header'); assert.equal(menus.header.same, 'home'); assert.ok(h.length > 2 && h.every((c) => c.unused === UNUSED.header && !c.did)); assert.equal(menus.header.key, live.get('menu 1440').header.key); });
 await check('out of time: listed as not used, and that fails our page', () => { assert.ok(short.late > 0); assert.match(say(live.get('page 1440'), short), /cannot be used: no time left/); const n = compareActions(short, live.get('page 1440'), { place }); assert.deepEqual(n.problems, []); assert.ok(n.notes.some((x) => /no time left/.test(x.detail))); });
-await check('the record in words names what opens, its links and its place', () => { const t = actionsText(live.get('menu 1440')); assert.match(t, /\*\*Tours\*\* \(header.*pointed at; shows 4 things in 0, 80, 642 × /); assert.match(t, /- Night tours → http.*\/tours\/night-tours/); });
+await check('the record in words names what opens, its links and its place', () => { const t = actionsText(live.get('menu 1440'), { header: true }); assert.match(t, /\*\*Tours\*\* \(header.*pointed at; shows 4 things in 0, 80, 642 × /); assert.match(t, /- Night tours → http.*\/tours\/night-tours/); });
+
+await check('the menus are a text of their own: every control is in one of the two, none in both, and the page says where the menus are', () => {
+  const count = (t) => (t.match(/^- \*\*/gm) || []).length; for (const r of [live.get('menu 1440'), menus]) { const [page, head] = [actionsText(r), actionsText(r, { header: true })]; assert.equal(count(page) + count(head), r.controls.length); assert.doesNotMatch(page, /\(header, /); assert.doesNotMatch(head, /\(page, /); assert.ok(count(head) > 0); }
+  assert.match(actionsText(live.get('menu 1440')), /controls of the header are in header\.md/); assert.match(actionsText(menus), /The header is the one of "home"[^\n]*header\.md/); assert.doesNotMatch(actionsText({ ...menus, header: {}, controls: [] }), /header/);
+});
 
 // ---- pure
 const c = (text, more = {}) => ({ kind: 'button', text, says: text, at: 'page', x: 100, y: 100, w: 80, h: 20, ...more }); const row = (t, more = {}) => ({ k: 'text', t, x: 100, y: 140, w: 90, h: 20, ...more });
+await check('a panel that several controls open alike is written once: then where it stands and what is different', () => {
+  const panel = (sum, y, extra = []) => ({ by: 'press', box: { x: 40, y, r: 340, b: y + 200 }, appeared: [row('Your order'), row('Name'), row('Street'), row('Town'), row('Post code'), row('Country'), row(`Sum ${sum}`), ...extra], gone: [], media: [], picture: { f: `${sum}.png` } });
+  const inside = (y) => [c('Pay', { x: 90, y: y + 180, did: { none: true, appeared: [], gone: [], media: [] } })]; const r = { url: 'https://a.example/', width: 1440, used: 3, header: {}, controls: [c('Small', { did: panel(1, 100), inside: inside(100) }), c('Large', { y: 300, did: panel(2, 250, [row('Gift')]), inside: inside(250) }), c('Help', { y: 500, did: { ...panel(3, 400), appeared: ['How', 'Why', 'When', 'Who', 'Where', 'What'].map((t) => row(t)) } })] };
+  const t = actionsText(r); assert.equal((t.match(/Post code/g) || []).length, 1); assert.match(t, /\*\*Large\*\*[^\n]*2\.png\n  - the same 7 lines as under \*\*Small\*\* \(60, 90\), 0 px to the right and 150 px down\. Only here:\n  - Sum 2\n  - Gift\n  - Not here:\n    - Sum 1\n/); assert.match(t, /- Where\n/);
+  const long = { ...r, controls: [c('List', { did: { ...panel(1, 1), appeared: Array.from({ length: 95 }, (_, i) => row(`Entry ${i}`)) } })] }; assert.match(actionsText(long), /- Entry 79\n  - … and 15 more, in record\.json/);
+});
 const did = (more = {}) => ({ by: 'press', appeared: [], box: null, gone: [], dx: 0, dy: 0, scroll: 0, media: [], goes: null, none: false, ...more }); const rec = (controls, more = {}) => ({ header: { key: 'k' }, controls, links: [], words: [], ...more });
 const said = (l, b) => { const r = compareActions(rec(l), rec(b), { place }); return [r.problems.map(sayAction), r.notes.map((n) => `${n.what}: ${n.detail}`)]; };
 await check('changes: a row that was rebuilt and looks the same did not change; one that moves by itself says nothing', () => {
