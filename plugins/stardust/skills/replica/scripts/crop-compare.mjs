@@ -26,6 +26,9 @@
  *     --strip <path>  also write the bands side by side (A | B [| C]) — the
  *                     evidence image for an inconsistency-register entry
  *                     (replica target breakpoints: source | before | after)
+ *     --box <x,y,w,h> b is a picture FILE (png, webp, jpg, svg) that is to stand in this area of a: it is drawn at that size
+ *                     by the browser and compared with the area, one px beside counts as the same. For a drawing kept as a
+ *                     picture, before it is uploaded. --background <css> where the picture is see-through (default white)
  *     --c <c.png>     third column for --strip; --y-c <px> its band top
  *                     (default: --y-b). Never part of the diff or the verdict.
  *
@@ -40,8 +43,12 @@
  *   node skills/replica/scripts/crop-compare.mjs live.png proto.png \
  *     --y 8840 --y-b 8846 --height 400 --out gates/home-1440/chrome-footer-diff.png
  *
+ *   A drawing's file against the frozen live picture:
+ *   node skills/replica/scripts/crop-compare.mjs stardust/replica/gates/all-1440/home/baseline.png card.webp \
+ *     --box 117,1181,560,477 --threshold 1
+ *
  * Requires: pixelmatch, pngjs (project devDependencies — same as
- * pixel-compare.mjs). Exit codes: 0 under threshold, 1 error, 2 over
+ * pixel-compare.mjs); playwright with --box. Exit codes: 0 under threshold, 1 error, 2 over
  * threshold (gate FAIL).
  */
 import fs from 'node:fs';
@@ -70,9 +77,11 @@ for (let i = 2; i < process.argv.length; i += 1) {
   positional.push(t);
 }
 const [fileA, fileB] = positional;
-const y0 = Number(arg('y', 0));
-const h = Number(arg('height', NaN));
-const y1 = Number(arg('y-b', y0));
+const box = arg('box', null) ? arg('box').split(',').map((v) => Math.round(Number(v))) : null;
+if (box && (box.length !== 4 || !box.every(Number.isFinite) || box[2] < 1 || box[3] < 1)) { console.error('crop-compare error: --box wants x,y,width,height'); process.exit(1); }
+const h = box ? box[3] : Number(arg('height', NaN));
+const y0 = box ? 0 : Number(arg('y', 0));
+const y1 = box ? 0 : Number(arg('y-b', y0));
 const out = arg('out', 'stardust/.work/crop-diff.png');
 const bar = Number(arg('threshold', 2));
 const pmThreshold = Number(arg('pm-threshold', 0.1));
@@ -81,9 +90,31 @@ const strip = arg('strip', null);
 const fileC = arg('c', null);
 const y2 = Number(arg('y-c', y1));
 
-if (!fileA || !fileB || Number.isNaN(h) || h <= 0) {
-  console.error('usage: crop-compare.mjs <a.png> <b.png> --height <px> [--y <px>] [--y-b <px>] [--out diff.png] [--threshold pct]');
+if (!fileA || !fileB || (!box && !(h > 0))) {
+  console.error('usage: crop-compare.mjs <a.png> <b.png> --height <px> | --box <x,y,w,h> [--y <px>] [--y-b <px>] [--out diff.png] [--threshold pct]');
   process.exit(1);
+}
+
+/** The picture file as the page would show it: at the area's size. */
+async function drawn(file, [, , bw, bh]) {
+  const { newContext, openBrowser } = await import(['../../stardust/scripts/browser.mjs', '../stardust/browser.mjs'].map((p) => new URL(p, import.meta.url)).find((u) => fs.existsSync(u)).href);
+  const type = { '.svg': 'image/svg+xml', '.jpg': 'image/jpeg' }[path.extname(file).toLowerCase()] || `image/${path.extname(file).slice(1).toLowerCase()}`;
+  const src = `data:${type};base64,${fs.readFileSync(file).toString('base64')}`; const browser = await openBrowser({ mode: 'chrome' });
+  try {
+    const page = await (await newContext(browser, { viewport: { width: bw, height: bh } })).newPage(); await page.setContent(`<body style="margin:0;background:${arg('background', '#fff')}"><img style="display:block;width:${bw}px;height:${bh}px"></body>`);
+    const ok = await page.evaluate((u) => { const i = document.images[0]; i.src = u; return i.decode().then(() => true, () => false); }, src); if (!ok) throw new Error(`${file} is no picture the browser can draw`);
+    return PNG.sync.read(await page.screenshot());
+  } finally { await browser.close(); }
+}
+/** The area of the live picture, at the place (it may begin one px beside) where it is nearest to the drawing. */
+function nearest(live, own, [x, y, bw, bh]) {
+  let best = null;
+  for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    if (x + dx < 0 || y + dy < 0 || x + dx + bw > live.width || y + dy + bh > live.height) continue;
+    const c = new PNG({ width: bw, height: bh }); PNG.bitblt(live, c, x + dx, y + dy, bw, bh, 0, 0); const off = pixelmatch(c.data, own.data, null, bw, bh, { threshold: pmThreshold }); if (!best || off < best.off) best = { off, c };
+  }
+  if (!best) throw new Error(`the area ${x},${y},${bw},${bh} is outside ${fileA} (${live.width} × ${live.height})`);
+  return best.c;
 }
 
 let A;
@@ -91,7 +122,7 @@ let B;
 let C = null;
 try {
   A = PNG.sync.read(fs.readFileSync(fileA));
-  B = PNG.sync.read(fs.readFileSync(fileB));
+  if (box) { B = await drawn(fileB, box); A = nearest(A, B, box); } else B = PNG.sync.read(fs.readFileSync(fileB));
   if (strip && fileC) C = PNG.sync.read(fs.readFileSync(fileC));
 } catch (e) {
   console.error(`crop-compare error: ${e.message}`);

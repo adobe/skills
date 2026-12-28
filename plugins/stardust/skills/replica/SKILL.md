@@ -40,6 +40,13 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
   plain, existing, variant or new; Block and Variants, `-` for none; Reason) and, below it, one row per dynamic feature:
   what updates it on the source, and what does here. Look in this order: plain content, a block of this project, the
   Block Collection, a new block. A new variant needs its reason. When the plan changes, change the file.
+  `blocks-check.mjs` compares the build with it: run it after the first page of each type, and at the end.
+- **Drawings.** A drawing the source builds from elements (a pretend screen, a chart; nothing in it is pressed) becomes
+  one picture file, taken in the state the frozen live picture shows. Its alt text is its name on the source and all the
+  words in it, copied by script. Before you upload it, compare it with the frozen picture, at each width where it differs:
+  `replica/crop-compare.mjs stardust/replica/gates/all-<width>/<slug>/baseline.png <file> --box <x,y,w,h> --threshold 1`.
+  Above 1 % it is another state or place: take it again. What stays above goes in the report, with the reason. A drawing
+  that answers a press or the pointer is code of your own. Never the source's markup: `blocks-check.mjs` finds it.
 
 ## Platform facts
 
@@ -88,7 +95,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | Boxes of two pages side by side, for a cause the check does not name | `replica/measure.mjs --against` |
 | What moves and what reacts | `replica/motion-observe.mjs`; `dynamics/dynamics-detect.mjs`. They miss some: also use the page yourself, at 1440 and at 360 |
 | Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs --file content/<path>.html --path /<path>` (`/nav` and `/footer` too); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
-| Compare the blocks with the plan | `replica/blocks-check.mjs` |
+| Compare the blocks with the plan, find markup copied from the source | `replica/blocks-check.mjs` |
 | **Judge pages** | `replica/check-once.mjs` (`reference/check-once.md`, read it once) |
 | **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <preview host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "outside": [...], "checks": [...] }] }`) |
 | Block library for authors | `rollout/da-library.mjs` |

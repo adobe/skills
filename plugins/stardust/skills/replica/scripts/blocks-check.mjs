@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * skills/replica/scripts/blocks-check.mjs — do the blocks of a build follow the plan in stardust/blocks.md?
+ * skills/replica/scripts/blocks-check.mjs — do the blocks of a build follow the plan in stardust/blocks.md, and is its code its own?
  * Reads files only: no browser, no request.
  *
  * Usage: node blocks-check.mjs [<project folder>] [--content <dir>] [--json]
@@ -9,7 +9,10 @@
  * The plan is a table with the columns "Block" and "Variants" (comma separated, "-" for none); its other columns are for
  * people. Reported: a block or variant that is used and not planned, a folder in blocks/ that is not planned, a planned
  * block or variant that no document uses. Header, footer, fragment and blocks the code builds by itself are left out.
- * Exit 0 = follows the plan, 2 = it does not, or there is no plan.
+ * Copied: markup in our documents and code that is the source's own (compared with stardust/current/pages): five tags in a row with the
+ * same names and classes, without what is inside an svg. COPIED such elements in a build are no chance. No author can edit them. Without the
+ * saved pages nothing can be said, and that is a fault too.
+ * Exit 0 = follows the plan and copies nothing, 2 = it does not, or there is no plan.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -33,6 +36,20 @@ function doc(file) {
   const main = (function find(n) { if (n.tag === 'main') return n; for (const c of n.children || []) { const r = find(c); if (r) return r; } return null; }(tree)) || tree;
   for (const s of (main.children || []).filter((c) => c.tag === 'div')) for (const b of (s.children || []).filter((c) => c.tag === 'div' && c.attrs?.class)) { const [name, ...variants] = b.attrs.class.split(/\s+/).filter(Boolean); if (!FREE.has(name)) blocks.push({ name, variants }); }
   return { file: relative(content, file), blocks };
+}
+
+const RUN = 5; // tags in a row, three of them with a class
+const COPIED = 10; // elements in the whole build: builds that wrote their own code have none at all
+const TAGS = /<!--[\s\S]*?-->|<(script|style|svg)\b[\s\S]*?<\/\1\s*>|<([a-z][\w-]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)>/gi;
+const tags = (text) => [...text.matchAll(TAGS)].filter((m) => m[2]).map((m) => { const c = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[3]); return `${m[2].toLowerCase()}.${c ? (c[1] ?? c[2] ?? c[3]).split(/\s+/).filter(Boolean).sort().join('.') : ''}`; });
+const runs = (t) => t.flatMap((_, i) => { const r = t.slice(i, i + RUN); return r.length === RUN && r.filter((x) => !x.endsWith('.')).length >= 3 ? [[i, r.join('>')]] : []; });
+/** The files of the build that hold markup of the source: [{ file, copied, all }], most first; null = the source's pages are not here. */
+function copies() {
+  const list = (dir, re) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.name === 'node_modules' || e.name.startsWith('.') ? [] : e.isDirectory() ? list(join(dir, e.name), re) : re.test(e.name) ? [join(dir, e.name)] : [])) : []);
+  const pages = list(join(root, 'stardust', 'current', 'pages'), /\.html$/); if (!pages.length) return null;
+  const source = new Set(pages.flatMap((f) => runs(tags(readFileSync(f, 'utf8'))).map(([, r]) => r)));
+  const ours = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory() && !/^(node_modules|stardust|tools|\..*)$/.test(e.name)).flatMap((e) => list(join(root, e.name), /\.(html|m?js)$/));
+  return ours.map((f) => { const t = tags(readFileSync(f, 'utf8')); const hit = new Set(runs(t).filter(([, r]) => source.has(r)).flatMap(([i]) => [0, 1, 2, 3, 4].map((k) => i + k))); return { file: relative(root, f), copied: hit.size, all: t.length }; }).filter((x) => x.copied).sort((a, b) => b.copied - a.copied);
 }
 
 function readPlan(file) { // the table with a column named "block"
@@ -65,6 +82,9 @@ else {
   for (const b of code) if (!used.has(b) && !plan.has(b) && !SITE.has(b) && !auto.has(b)) problems.push({ kind: 'not planned', what: `folder blocks/${b}` });
   for (const [b, vs] of plan) { if (!used.has(b) && !auto.has(b) && !SITE.has(b)) problems.push({ kind: 'never used', what: `block ${b}` }); else for (const v of vs) if (!used.get(b)?.has(v)) problems.push({ kind: 'never used', what: `variant ${b} ${v}` }); }
 }
+const own = copies(); const sum = (own || []).reduce((n, x) => n + x.copied, 0);
+if (!own) problems.push({ kind: 'not compared', what: 'stardust/current/pages holds no page of the source: capture them (extract/crawl.mjs --dynamics)' });
+else if (sum >= COPIED) problems.push({ kind: 'copied', what: `${sum} elements in ${own.length} file(s) are the source's own markup: ${own.slice(0, 5).map((x) => `${x.file} (${x.copied} of ${x.all})`).join(', ')}${own.length > 5 ? ` and ${own.length - 5} more` : ''}. A drawing: keep it as a picture; what is read or pressed: a block with the author's elements` });
 
 if (process.argv.includes('--json')) console.log(JSON.stringify({ problems }));
 else { for (const p of problems) console.log(`${p.kind}: ${p.what}`); console.log(`blocks-check: ${docs.length} documents, ${used.size} blocks, ${problems.length} problems, ${((Date.now() - t0) / 1000).toFixed(1)} s`); }
