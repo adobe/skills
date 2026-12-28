@@ -129,9 +129,11 @@ answers with one word.
 - `done`: only then write `rollout I-dashboard end` and `replica handoff end`.
 - `open`: go on with what it lists. If a page still fails after `check-once.md`'s steps, finish everything else, write
   the report and stop without those two lines: say that the site is not ready, and why.
-- `owner_needed`, `check_cannot_see`: nothing is left for you to do. Its lines come first in the report, the site is not
-  ready, no page and no feature passes by it. Add the `blocked` line it prints to `stardust/status.jsonl`, word for word,
-  and stop. A session that finds this line last runs `close-run.mjs` once and nothing else: same answer, same line, end.
+- `owner_needed`, `check_cannot_see`, `look_once` (an outside player takes the machine for a robot, on the live site too:
+  a person presses play once, more tries are of no use): nothing is left for you to do. Its lines come first in the
+  report, the site is not ready, no page and no feature passes by it. Add the `blocked` line it prints to
+  `stardust/status.jsonl`, word for word, and stop. A session that finds this line last runs `close-run.mjs` once and
+  nothing else: same answer, same line, end.
 
 A feature that works but that no check type can see (`dynamics-check.mjs --help`) stays failed: give it `cannotSee: {
 test, why }` in `parity.json`, `test` being your own script that uses it on the host it is given and exits 0.

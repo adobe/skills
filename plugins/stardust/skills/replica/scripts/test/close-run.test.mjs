@@ -63,7 +63,7 @@ const live = 'https://main--x--y.aem.live'; const said = []; const log = console
   try { return await closeRun(['--source', site, '--live', live], t); } finally { console.log = log; }
 };
 const good = [{ feature: 'menu', id: 'menu', type: 'click-changes', pass: true, detail: '' }]; const last = () => said.at(-1);
-await check('done: nothing is left', async () => { assert.equal(await run([], good), 0, said.join('\n')); assert.match(last(), /^close-run: done · 1 of 2 pages pass, 2 of 2 features, owner 0, check_cannot_see 0$/); });
+await check('done: nothing is left', async () => { assert.equal(await run([], good), 0, said.join('\n')); assert.match(last(), /^close-run: done · 1 of 2 pages pass, 2 of 2 features, owner 0, check_cannot_see 0, look_once 0$/); });
 await check('owner_needed: the file is gone on the live site, and the page differs only in its place', async () => {
   process.env.LEFT = 'failed: 1 — /a'; assert.equal(await run([page('a', 'gone.png', { 360: [] })], good), 3, said.join('\n')); assert.match(said.join('\n'), /owner — \/a at 360: the live page shows a broken picture, .*gone\.png answers 404 there.*To do: put the file back/);
   assert.match(said.join('\n'), /"event":"blocked","detail":"owner_needed: \/a at 360/); assert.equal(asked.filter((u) => u === '/gone.png').length, 2, 'asked twice');
@@ -75,7 +75,11 @@ await check('the verdict on the pictures outlives them, for the same check only'
   row.widths[360].doc = 'other'; assert.equal(await run([row], good), 2); assert.match(said.join('\n'), /pictures are not here any more/);
 });
 await check('check_cannot_see: counted in the last line, and only with a test that passes', async () => {
-  const bad = [...good, { feature: 'finder', id: 'finder', type: 'new-entry', pass: false, detail: 'not shown' }]; put('proof.mjs', ''); assert.equal(await run([], bad), 4, said.join('\n')); assert.match(last(), /^close-run: check_cannot_see · .*1 of 2 features, owner 0, check_cannot_see 1$/); put('proof.mjs', 'process.exit(1)'); assert.equal(await run([], bad), 2);
+  const bad = [...good, { feature: 'finder', id: 'finder', type: 'new-entry', pass: false, detail: 'not shown' }]; put('proof.mjs', ''); assert.equal(await run([], bad), 4, said.join('\n')); assert.match(last(), /^close-run: check_cannot_see · .*1 of 2 features, owner 0, check_cannot_see 1, look_once 0$/); put('proof.mjs', 'process.exit(1)'); assert.equal(await run([], bad), 2);
+});
+await check('look_once: a service that refuses every machine is no failed feature; beside an owner\'s part it is only counted, beside an open line it closes nothing', async () => {
+  const film = { feature: 'finder', id: 'other', type: 'video-plays', pass: false, person: true, detail: 'takes this machine for a robot, on the source too' }; assert.equal(await run([], [...good, film]), 5, said.join('\n')); assert.match(last(), /^close-run: look_once · .*owner 0, check_cannot_see 0, look_once 1$/); assert.match(said.join('\n'), /"event":"blocked","detail":"look_once: finder/);
+  assert.equal(await run([page('a', 'gone.png', { 360: [] })], [...good, film]), 3); assert.match(last(), /owner 1, .*look_once 1$/); assert.equal(await run([], [film, { ...good[0], pass: false }]), 2);
 });
 await check('any other gap of the delivery keeps it open; a report about another build is made again', async () => {
   process.env.LEFT = 'not live: 1 — /z'; assert.equal(await run([], good), 2); process.env.LEFT = ''; put('content/new.html', '<p>x</p>'); const at = readFileSync('stardust/qa/dynamics-report.json', 'utf8'); assert.equal(await run([], null, { ...tools, features: replayed }), 2); assert.notEqual(readFileSync('stardust/qa/dynamics-report.json', 'utf8'), at); assert.match(said.join('\n'), /menu \(click-changes\): new/);

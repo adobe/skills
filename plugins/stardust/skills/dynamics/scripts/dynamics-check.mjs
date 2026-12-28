@@ -63,13 +63,17 @@
  *                  filled submit sent to the right address. NOTHING LEAVES THE ORIGIN: from the first press on, a send to any other address is
  *                  caught and gets a made-up answer (200 with `answer`, default {}), so the success text can be tested; it proves nothing about
  *                  that service. sends: false = the form has no address yet: it must send nothing and show successIncludes ("not connected yet")
- *   video-plays    { path*, trigger?, iframeSelector?, videoSelector?, playbackHost?, reducedMotionPauses? }
+ *   video-plays    { path*, trigger?, iframeSelector?, videoSelector?, playbackHost?, reducedMotionPauses?, sourceTrigger? }
  *                  PLAYBACK, not presence: a vendor iframe must issue a playback request to playbackHost with
  *                  status < 400; a native <video> (scrolled to ≥ ¼ visible) must be PLAYING — not paused,
  *                  currentTime advancing between two samples; with reducedMotionPauses the page is reloaded
  *                  under prefers-reduced-motion and the video must be paused. "Video elements present and
  *                  controllable" passed 26/26 on a recorded run while nothing played — the capture freeze
  *                  (video at t=0) had become the spec. Exported as `judgeVideoPlayback(sample, check)`.
+ *                  When the player says that it takes this machine for a robot, the same player is started on the source's page at once
+ *                  (sourceTrigger: what has to be pressed there first, a selector or a list). The same refusal there = LOOK ONCE: a person presses play once, no
+ *                  further try is of use, and the exit code does not count it. It plays there = tried once more here, then FAIL. A film that played in an earlier
+ *                  check of the same documents and code, or in this one, stays passed.
  *   consent-gate   { path*, forbiddenHosts*[] }                    no request to those hosts before consent
  *   martech        { path*, mode*: gate|accept, forbiddenHosts?[], expect?[{ id, hosts[] }], productionHosts?[] }
  *                  gate: no forbiddenHosts host is requested; accept: each expected id requests one of its hosts.
@@ -85,6 +89,7 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax, max-len */
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { onSource, refusedPlayer } from './refusal.mjs';
 import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside } from './outside.mjs';
 import { changing, judgeChanging, looksOf } from './changing.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
@@ -336,6 +341,28 @@ export function judgeMartechRequests(hosts, c) {
   return { pass: expect.length > 0 && missing.length === 0, detail: missing.length ? `not requested after consent: ${missing.map((g) => `${g.id} (${g.hosts.join(' | ')})`).join(', ')}` : `${expect.length} route(s) requested after consent` };
 }
 
+/** Starts the film of a video-plays check on our page once. refused = the player takes this machine for a robot. */
+async function filmLook(c, ctx, origin) {
+  const { page, thirdParty } = await openPage(ctx, origin, c.path);
+  if (c.trigger) { await page.click(c.trigger, { timeout: 8000 }); await settle(4000); } else await settle(3000);
+  const frames = c.iframeSelector || 'iframe[src*="player" i], dialog iframe, [role=dialog] iframe'; const iframe = await page.locator(frames).count() > 0;
+  const videoSel = c.videoSelector || 'video';
+  const video = await sampleVideo(page, videoSel);
+  let reduced = null;
+  if (video && c.reducedMotionPauses) {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    if (c.trigger) { await page.click(c.trigger, { timeout: 8000 }); }
+    await settle(2000);
+    reduced = await sampleVideo(page, videoSel);
+  }
+  const refused = iframe ? await refusedPlayer(page, frames) : null; await page.close();
+  const playback = c.playbackHost ? thirdParty.filter((t) => new RegExp(c.playbackHost, 'i').test(t.host)) : [];
+  const ok = playback.some((t) => t.status < 400); const failed = playback.filter((t) => t.status >= 400);
+  const v = judgeVideoPlayback({ iframe, video, reduced, vendorOk: ok, vendorRequests: playback.length }, c);
+  return { pass: v.pass && !refused, refused, detail: `${v.detail}${failed.length ? ` · ${failed.length} ≥400 — check whether the probe leaked auth to the vendor` : ''}`, thirdParty };
+}
+
 const RUNNERS = {
   /** made by this script for a round that only has to load the page; not a check type */
   async load(c, { ctx, origin }) { const { page, thirdParty } = await openPage(ctx, origin, c.path); await page.close(); return { pass: true, detail: 'loaded', thirdParty }; },
@@ -461,25 +488,15 @@ const RUNNERS = {
       return { ...judgeForm({ emptyRefused, emptyStatus, sent, emptyPosted, says: !c.successIncludes || text.includes(c.successIncludes.toLowerCase()) }, c), thirdParty };
     } finally { await ctx.setOffline(true).catch(() => {}); await ctx.close().catch(() => {}); } // nothing leaves with the page either
   },
-  async 'video-plays'(c, { ctx, origin }) {
-    const { page, thirdParty } = await openPage(ctx, origin, c.path);
-    if (c.trigger) { await page.click(c.trigger, { timeout: 8000 }); await settle(4000); } else await settle(3000);
-    const iframe = await page.locator(c.iframeSelector || 'iframe[src*="player" i], dialog iframe, [role=dialog] iframe').count() > 0;
-    const videoSel = c.videoSelector || 'video';
-    const video = await sampleVideo(page, videoSel);
-    let reduced = null;
-    if (video && c.reducedMotionPauses) {
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      if (c.trigger) { await page.click(c.trigger, { timeout: 8000 }); }
-      await settle(2000);
-      reduced = await sampleVideo(page, videoSel);
-    }
-    await page.close();
-    const playback = c.playbackHost ? thirdParty.filter((t) => new RegExp(c.playbackHost, 'i').test(t.host)) : [];
-    const ok = playback.some((t) => t.status < 400); const failed = playback.filter((t) => t.status >= 400);
-    const v = judgeVideoPlayback({ iframe, video, reduced, vendorOk: ok, vendorRequests: playback.length }, c);
-    return { pass: v.pass, detail: `${v.detail}${failed.length ? ` · ${failed.length} ≥400 — check whether the probe leaked auth to the vendor` : ''}`, thirdParty };
+  async 'video-plays'(c, { ctx, origin, films }) {
+    const first = await filmLook(c, ctx, origin); const key = JSON.stringify(c); if (!first.refused) { if (first.pass) films.played.set(key, new Date().toISOString()); return first; }
+    const { player, words } = first.refused; const says = `${player.split('/')[0]} takes this machine for a robot ("${words}")`; const played = films.played.get(key);
+    if (played) return { ...first, pass: true, robot: true, played, detail: `played at ${played} with the same documents and code; now ${says}` };
+    const s = await films.source(c, player);
+    if (s.words) return { ...first, pass: false, robot: true, person: true, detail: `${says}, on the source's page too, asked in the same session ("${s.words}"). Open ${c.path} in an ordinary browser and press play once` };
+    if (!s.plays) return { ...first, pass: false, detail: `${says}. Nobody knows yet whether the source is refused too: ${s.why}` };
+    const again = await filmLook(c, ctx, origin); if (again.pass) { films.played.set(key, new Date().toISOString()); return again; }
+    return { ...again, pass: false, detail: `${says}, twice, and plays on the source's page: ${again.detail}` };
   },
   async 'consent-gate'(c, { ctx, origin }) {
     const { page, thirdParty } = await openPage(ctx, origin, c.path);
@@ -519,13 +536,20 @@ const featuresOf = (parity, contract) => [...(parity?.features || []), ...(contr
 /** Checks that answer a request themselves, or move the clock: what they saw says nothing about the service. */
 const ANSWERED_HERE = ['form-flow', 'new-entry', 'by-date'];
 
+const word = (r) => (r.pass ? 'PASS' : r.owner ? 'OWNER' : r.person ? 'LOOK ONCE' : 'FAIL');
+/** What the film checks of one command share: when a film played with this build, the source's page of a path, and what its player said there. */
+export function filmsOf({ report = null, code = null, origin = null, urlOf = () => null } = {}) {
+  const same = !!code && report?._provenance?.code === code && report._provenance.origin === origin;
+  return { played: new Map((same ? report.results : []).filter((r) => r.pass && r.film && r.played).map((r) => [r.film, r.played])), looks: new Map(), urlOf };
+}
+
 /** replay every check of every feature; returns results with per-check third-party statuses */
-export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null }) {
+export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null, browser: shared = null, films = filmsOf() }) {
   const features = featuresOf(parity, contract); const takes = [];
   const browser = shared || await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
   const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
   const ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
-  const results = [];
+  const results = []; const source = async (c, player) => { const key = player + c.path; if (!films.looks.has(key)) films.looks.set(key, (async () => { const url = films.urlOf(c.path); if (!url) return { why: 'the source is not known (--source <url>)' }; const own = await newContext(browser, { viewport: { width: 1440, height: 900 } }); return onSource(own, url, player, c.sourceTrigger || []).finally(() => own.close().catch(() => {})); })()); return films.looks.get(key); };
   for (const f of features) {
     for (const c of f.checks || []) {
       const t0 = Date.now();
@@ -533,10 +557,10 @@ export async function replay({ origin, parity, contract = null, authHeader = nul
       let r;
       if (!runner) r = { pass: false, detail: `unknown check type "${c.type}"` };
       const asked = []; const take = (made) => { asked.push(...takes.flatMap((t) => t()).map((x) => ({ ...x, feature: f.id, made }))); }; // what a check answers itself is made up; before that it can call real()
-      if (runner) { try { r = await runner(c, { ctx, origin, fresh, feature: f, real: () => take(false) }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
+      if (runner) { try { r = await runner(c, { ctx, origin, fresh, feature: f, real: () => take(false), films: { played: films.played, source } }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
       take(ANSWERED_HERE.includes(c.type)); if (takes.length > 1) takes.length = 1;
-      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
-      console.error(`[dynamics-check] ${r.pass ? 'PASS' : 'FAIL'} ${f.feature} · ${c.type} — ${r.detail}`);
+      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(r.mine && { mine: true }), ...(r.person && { person: true }), ...(r.robot && { robot: true }), ...(c.type === 'video-plays' && r.pass && { film: JSON.stringify(c), played: films.played.get(JSON.stringify(c)) }), ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
+      console.error(`[dynamics-check] ${word(r)} ${f.feature} · ${c.type} — ${r.detail}`);
     }
   }
   if (shared) await ctx.close().catch(() => {}); else await browser.close().catch(() => {});
@@ -557,7 +581,7 @@ const herePath = (url) => { try { return new URL(url).pathname.replace(/\.html?$
  * --require-operated: the other hosts. Every page once; then every feature with `outside` is used once more on `origin` and twice on the other host, side by
  * side. Adds its rows to `results`, and hands the owner the checks that failed because a service refused our address.
  */
-async function otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed }) {
+async function otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed, films }) {
   const from = watch.source;
   const covered = readJSON('stardust/rollout/coverage/pages.json', { pages: [] }).pages.map((p) => p.path);
   const paths = [...new Set(covered.length ? covered : (state.pages || []).filter((p) => p.url && !p.duplicateOf).map((p) => herePath(p.url)))].filter(Boolean);
@@ -573,18 +597,18 @@ async function otherHosts({ origin, live, watch, state, parity, contract, result
   const features = (parity?.features || []).filter((f) => !/^decided-out/.test(f.status || '')); const outside = features.filter((f) => (f.outside || []).length); const tried = [`${on(origin, 1).where} 1`];
   const uses = sourceUses('stardust/current/pages'); const owners = (r) => { if (r.mine) return false; const f = outside.find((x) => x.id === r.id); return (r.asked || []).some((x) => (f?.outside || []).some((o) => o.host === x.host && byOwner(x, o.kind, { source: from, uses }))); };
   for (const r of results) if (!r.pass && owners(r)) r.owner = true;
-  const only = (f) => (results.some((r) => r.id === f.id && r.owner) ? { ...f, checks: (f.checks || []).map(({ path }) => ({ type: 'load', path })) } : f); // refused already: its checks would only wait
+  const only = (f) => (results.some((r) => r.id === f.id && (r.owner || r.robot)) ? { ...f, checks: (f.checks || []).map(({ path }) => ({ type: 'load', path })) } : f); // refused already: its checks would only wait
   const again = outside.map((f) => roundOf(only(f), seen.find((x) => f.outside.some((o) => o.host === x.host))?.page));
   const rounds = outside.length ? [on(origin, 2), ...(live && live !== origin ? [on(live, 1), on(live, 2)] : [])] : [];
   if (rounds.length) { // side by side in one browser: one after the other they took most of this command's time
     console.error(`[dynamics-check] features with another host once more: ${rounds.map((r) => `${r.where} ${r.round}`).join(', ')}`); const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
-    const made = await Promise.all(rounds.map((at) => replay({ origin: at.where === 'live' ? live : origin, parity: { features: again }, authHeader, headed, watch, browser }))).finally(() => browser.close().catch(() => {}));
+    const made = await Promise.all(rounds.map((at) => replay({ origin: at.where === 'live' ? live : origin, parity: { features: again }, authHeader, headed, watch, browser, films }))).finally(() => browser.close().catch(() => {}));
     rounds.forEach((at, i) => { tried.push(`${at.where} ${at.round}`); for (const r of made[i]) { seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${at.round})`, owner: owners(r) }); } });
   }
   const known = [...new Set((contract ? martechChecks(contract).checks : []).flatMap((c) => [...(c.forbiddenHosts || []), ...(c.expect || []).flatMap((e) => e.hosts)]))];
   results.push(...judgeOutside({ seen, features, known, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
   for (const x of results.filter((r) => r.type === 'outside' && r.owner)) for (const r of results) if (r.id === x.id) r.status = `${x.kind}, does not load from the new address`;
-  for (const r of results.slice(had)) console.error(`[dynamics-check] ${r.pass ? 'PASS' : r.owner ? 'OWNER' : 'FAIL'} ${r.feature} · ${r.type} — ${r.detail}`);
+  for (const r of results.slice(had)) console.error(`[dynamics-check] ${word(r)} ${r.feature} · ${r.type} — ${r.detail}`);
 }
 
 /** The report's part for the owner, services that refuse our address first. Pure. */
@@ -593,6 +617,9 @@ export function ownerPart(results, fixed = []) {
   return ['## For the owner', '', ...l.sort((a, b) => !!b.owner - !!a.owner).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`),
     ...fixed.map((f) => `- **Written down, gets old**: "${f.value}" on ${[f.on].flat().join(', ')}. On the source it comes from ${f.source}`), ''];
 }
+
+/** The report's part for whoever opens the site once: what a service hides from every machine, on the source too. Pure. */
+export const personPart = (results) => { const l = results.filter((r) => !r.pass && r.person); return l.length ? ['## A person has to look once', '', ...l.map((r) => `- **${r.feature}**: ${r.detail}`), ''] : []; };
 
 /* ---------------------------------------------------------------- cli ---- */
 if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
@@ -612,30 +639,31 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const live = arg('live') ? String(arg('live')).replace(/\/$/, '') : /\.aem\.(page|live)$/.test(origin) ? origin.replace(/\.aem\.page$/, '.aem.live') : null;
   const deliver = flag('require-operated'); const authHeader = resolveAuthHeader(); const headed = flag('headed'); const state = readJSON('stardust/state.json', {});
   const watch = deliver ? { ours: [origin, live].filter(Boolean).map(hostOf), source: hostOf(arg('source') || state.site?.originUrl) || null } : null;
-  const build = deliver ? buildDigest(parityFile) : null; // before the pages are loaded: what changes meanwhile was not judged
-  const results = await replay({ origin, parity, contract, authHeader, headed, watch }).catch(stopOnSetupError);
+  const build = deliver ? buildDigest(parityFile) : null; const code = buildDigest(''); const out = arg('out', 'stardust/qa'); const source = arg('source') || state.site?.originUrl || null;
+  const urlOf = (path) => (state.pages || []).find((p) => p.url && !p.duplicateOf && herePath(p.url) === herePath(`http://x${path}`))?.url || (source ? new URL(path, source).href : null); const films = filmsOf({ report: readJSON(join(out, 'dynamics-report.json'), null), code, origin, urlOf });
+  // before the pages are loaded: what changes meanwhile was not judged
+  const results = await replay({ origin, parity, contract, authHeader, headed, watch, films }).catch(stopOnSetupError);
   if (deliver) {
     const fail = (f, type, detail) => results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type, pass: false, detail, thirdParty: '', ms: 0, environmentLimit: f.environmentLimit || null });
     for (const f of notOperated(featuresOf(parity, null))) fail(f, 'operated', `no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`);
     for (const { f, why } of notUpdated(featuresOf(parity, null))) fail(f, 'updates', why);
-    await otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed });
+    await otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed, films });
     for (const r of results) { delete r.asked; delete r.mine; }
   }
-  const out = arg('out', 'stardust/qa');
-  const pass = results.filter((r) => r.pass).length; const owner = results.filter((r) => !r.pass && r.owner).length; const failed = results.length - pass - owner;
+  const pass = results.filter((r) => r.pass).length; const owner = results.filter((r) => !r.pass && r.owner).length; const person = results.filter((r) => !r.pass && !r.owner && r.person).length; const failed = results.length - pass - owner - person;
   const features = featuresOf(parity, contract);
   const md = [
     `# Dynamics parity check — ${origin} — ${new Date().toISOString()}`, '',
-    `Replayed ${results.length} checks over ${features.length} features · pass ${pass} · fail ${failed}${owner ? ` · ${owner} wait for the owner` : ''}. Flows, not presence.`, '',
-    ...ownerPart(results, parity?.fixed),
+    `Replayed ${results.length} checks over ${features.length} features · pass ${pass} · fail ${failed}${owner ? ` · ${owner} wait for the owner` : ''}${person ? ` · ${person} a person has to look at once` : ''}. Flows, not presence.`, '',
+    ...ownerPart(results, parity?.fixed), ...personPart(results),
     '| feature | class | status | check | result | detail | third-party requests |', '|---|---|---|---|---|---|---|',
-    ...results.map((r) => `| ${r.feature} | ${r.class} | ${r.status || ''} | ${r.type} | ${r.pass ? 'PASS' : r.owner ? 'OWNER' : 'FAIL'} | ${String(r.detail).replace(/\|/g, '/')} | ${r.thirdParty} |`),
+    ...results.map((r) => `| ${r.feature} | ${r.class} | ${r.status || ''} | ${r.type} | ${word(r)} | ${String(r.detail).replace(/\|/g, '/')} | ${r.thirdParty} |`),
     '', '## Features without checks', '',
     ...features.filter((f) => !(f.checks || []).length).map((f) => `- ${f.feature} (${f.class}) — ${f.status}${f.owner ? ` · owner: ${f.owner}` : ''}${f.environmentLimit ? ` · environment limit: ${f.environmentLimit}` : ''}`),
   ];
   writeText(join(out, 'dynamics-report.md'), md.join('\n'));
-  writeJSON(join(out, 'dynamics-report.json'), { _provenance: provenance('check', { origin, parity: parityFile, ...(deliver && { live, operated: true, build }), ...(contractFile && { contract: contractFile }) }), results });
-  console.error(`[dynamics-check] ${pass}/${results.length} pass${owner ? `, ${owner} wait for the owner (the report says what to allow)` : ''} → ${join(out, 'dynamics-report.md')}`);
+  writeJSON(join(out, 'dynamics-report.json'), { _provenance: provenance('check', { origin, parity: parityFile, code, ...(deliver && { live, operated: true, build }), ...(contractFile && { contract: contractFile }) }), results });
+  console.error(`[dynamics-check] ${pass}/${results.length} pass${owner ? `, ${owner} wait for the owner (the report says what to allow)` : ''}${person ? `, ${person} a person has to look at once` : ''} → ${join(out, 'dynamics-report.md')}`);
   process.exitCode = failed ? 1 : 0; // set first: the unref'd timer below never fires once nothing else is open
   setTimeout(() => process.exit(), 200).unref();
 }
