@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /* eslint-disable no-console, max-len, object-curly-newline */
 /**
- * When check-once.mjs uses a page's actions, with a real Chrome: after its pictures pass, at once where a fault is likely, else owed until nothing
- * else is open. Owed is never a pass, the last check finds a menu that only a shared style broke, nobody waits for a page that does not use its
+ * When check-once.mjs uses a page's actions, with a real Chrome: after its pictures pass or fail a second time, at once where a fault is likely,
+ * else owed until nothing else is open. Owed is never a pass, the last check finds a menu that only a shared style broke, nobody waits for a page that does not use its
  * menus. And a page without live pictures is left out: no live load, no verdict, no exit 0.
  *   node test/check-once-owed.test.mjs
  */
@@ -42,7 +42,12 @@ style('.index h1{margin-top:90px}\n'); f.put('scripts/scripts.js', `${JS}// chan
 await check('the page with the shared menus fails its picture: its actions are not used, the next page uses the menus, nobody waits', () => {
   assert.equal(r.code, 2, r.out); assert.deepEqual(r.acted, ['blog', 'shop']); assert.match(r.out, /2 of 3 page\(s\) pass/); assert.deepEqual([same('blog'), same('shop')].filter(Boolean).length, 1); assert.ok(Date.now() - from < 60000);
   assert.equal(f.record('index').pass, false); assert.equal(f.record('index').actions, undefined);
+}); const was = f.file('index').rounds;
+style('.index h1{margin-top:95px}\n'); f.put('scripts/scripts.js', JS.replace('x.nextElementSibling.hidden = !x.nextElementSibling.hidden;', "if (!/index/.test(x.textContent)) x.nextElementSibling.hidden = !x.nextElementSibling.hidden;")); r = await since('--only', 'index');
+await check('it fails its picture a second time: its actions are used all the same, and both faults are on the list; its round is one', () => {
+  assert.equal(r.code, 2, r.out); assert.ok(r.acted.includes('index')); const x = f.record('index'); assert.equal(x.pixelPass, false); assert.equal(x.fails, 2); assert.equal(f.file('index').rounds, was + 1); assert.match(x.reasons.join(), /px[\s\S]*action "Opening hours index" does nothing/);
 });
+f.put('scripts/scripts.js', `${JS}// changed\n`);
 style(''); r = await since(); await check('repaired: it passes with its actions, the others too', () => { assert.equal(r.code, 0, r.out); assert.ok(r.acted.includes('index')); });
 await f.freeze('--widths', '768'); r = await since('--widths', '768,1440'); assert.equal(r.code, 0, r.out);
 f.put('scripts/scripts.js', JS); style('@media (width<1000px){.shop h1{margin-top:90px}}\n'); r = await since('--widths', '768,1440');
