@@ -11,12 +11,13 @@
  * qa `dynamics` check.
  *
  *   node dynamics-check.mjs --origin https://main--site--org.aem.live [--parity stardust/dynamics/parity.json]
+ *        [--require-operated [--live <published host>] [--source <source site>]]
  *        [--contract stardust/martech-contract.json] [--out stardust/qa] [--auth-header "token …" | --token-env SITE_TOKEN] [--headed]
  *
  * Writes (under --out, default stardust/qa):
- *   dynamics-report.md     one row per replayed check (PASS/FAIL, detail, third-party requests)
+ *   dynamics-report.md     for the owner first, then one row per replayed check (PASS/FAIL/OWNER, detail, third-party requests)
  *   dynamics-report.json   the same results with _provenance
- * Progress lines go to stderr. Exit 0 when every check passed, 1 otherwise, 2 on usage or a setup error.
+ * Progress lines go to stderr. Exit 0 when nothing failed (what waits for the owner is no failure), 1 otherwise, 2 on usage or a setup error.
  *
  * Check types (* = required). Selectors and texts are read through open shadow roots:
  *   fetch-json     { url*, minRows?, expectKeys? }                 GET on the origin returns JSON with rows / keys
@@ -39,6 +40,14 @@
  *   --require-operated   every feature marked done or interim also says what updates it, `updates: { source, here }`:
  *                  "nobody" (a menu, a player), "author", or the index, sheet or API address. A list that updates itself on the
  *                  source and is typed here is not done; one with an address here needs a `new-entry` or `search-query` check
+ *   --require-operated   what our pages load from other hosts. Every page is looked at once. From the source's own address (site.originUrl in
+ *                  stardust/state.json, or --source) nothing may come, pictures and fonts included: it is gone when the domain moves.
+ *                  A script, data or a frame of any other host must be named by a feature: `outside: [{ host, kind: "embedded" (their code) |
+ *                  "data", owner: "what the owner has to allow" }]`. Such a feature is used twice on --origin and twice on --live (default: the
+ *                  .aem.live of an .aem.page origin), one after the other. A request that fails there FAILS: 404, a wrong address, our own
+ *                  security rules, no answer. When the service itself refuses our address, and serves the source, the row says OWNER: not done,
+ *                  first in the report with what to allow, and the exit code does not count it. Third-party pictures, fonts and style sheets
+ *                  are not looked at
  *   search-query   { path*, param?, term*, resultSelector*, titleSelector?, expectIncludes?, expectCount?, expectTitles?[], countTolerance? }
  *                  the results are compared with what the SOURCE showed for the same term (read during detect,
  *                  recorded here — at least one expectation): a result includes expectIncludes; the result COUNT
@@ -72,6 +81,7 @@
 /* eslint-disable no-await-in-loop, no-restricted-syntax, max-len */
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside } from './outside.mjs';
 import { arg, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
 
 const settle = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -85,7 +95,7 @@ export const sendsForm = (el) => {
 /**
  * No form leaves our own origin: once `on`, a request of any page, frame or window of `ctx` to another origin is caught when it is not a GET, when it
  * opens a page, or when its address holds a filled value. It gets a made-up answer. sent = what was sent, [{ to, caught }]; caught and not in it:
- * a visit counter's beacon, a frame that only loads.
+ * a visit counter's beacon, a frame that only loads. What goes through a WebSocket is not caught.
  */
 export async function lockSends(ctx, origin, { fill = {}, answer = {} } = {}) {
   let on = false; const sent = []; const own = new URL(origin).origin; const values = Object.values(fill).map((v) => String(v).toLowerCase()).filter((v) => v.length > 3);
@@ -188,7 +198,7 @@ export function judgeByDate(now, then, { at: day, from = 'today', gone, comes } 
 }
 
 /** Checks that look at a feature without using it. */
-export const PASSIVE = ['dom-count', 'fetch-json', 'no-page-errors'];
+export const PASSIVE = ['dom-count', 'fetch-json', 'no-page-errors', 'load'];
 /** Features reported as working whose checks never use them. */
 export function notOperated(features = []) {
   return features.filter((f) => /^(done|interim)/.test(f.status || '') && !(f.checks || []).some((c) => !PASSIVE.includes(c.type)));
@@ -322,6 +332,8 @@ export function judgeMartechRequests(hosts, c) {
 }
 
 const RUNNERS = {
+  /** made by this script for a round that only has to load the page; not a check type */
+  async load(c, { ctx, origin }) { const { page, thirdParty } = await openPage(ctx, origin, c.path); await page.close(); return { pass: true, detail: 'loaded', thirdParty }; },
   async 'fetch-json'(c, { ctx, origin }) {
     const { page } = await openPage(ctx, origin, '/');
     const r = await page.evaluate(async (u) => { const res = await fetch(u); const t = await res.text(); let j = null; try { j = JSON.parse(t); } catch { /* not json */ } const rows = j ? (Array.isArray(j) ? j.length : Array.isArray(j.data) ? j.data.length : (j.total ?? Object.keys(j).length)) : -1; return { status: res.status, rows, keys: j && !Array.isArray(j) ? Object.keys(j).slice(0, 10) : [] }; }, c.url.startsWith('http') ? c.url : origin + c.url);
@@ -491,11 +503,14 @@ const RUNNERS = {
 
 const featuresOf = (parity, contract) => [...(parity?.features || []), ...(contract ? [martechChecks(contract)] : [])];
 
+/** Checks that answer a request themselves, or move the clock: what they saw says nothing about the service. */
+const ANSWERED_HERE = ['form-flow', 'new-entry', 'by-date'];
+
 /** replay every check of every feature; returns results with per-check third-party statuses */
-export async function replay({ origin, parity, contract = null, authHeader = null, headed = false }) {
-  const features = featuresOf(parity, contract);
+export async function replay({ origin, parity, contract = null, authHeader = null, headed = false, watch = null }) {
+  const features = featuresOf(parity, contract); const takes = [];
   const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } });
-  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); return c; };
+  const context = async (more) => { const c = await newContext(browser, { viewport: { width: 1440, height: 900 }, ...more }); await attachOriginAuth(c, origin, authHeader); await c.addInitScript(readDeep); if (watch) takes.push(await watchOutside(c, watch)); return c; };
   const ctx = await context(); const fresh = () => context({ serviceWorkers: 'block' }); // a worker's requests cannot be caught
   const results = [];
   for (const f of features) {
@@ -505,12 +520,59 @@ export async function replay({ origin, parity, contract = null, authHeader = nul
       let r;
       if (!runner) r = { pass: false, detail: `unknown check type "${c.type}"` };
       else { try { r = await runner(c, { ctx, origin, fresh, feature: f }); } catch (e) { r = { pass: false, detail: `error: ${String(e.message).slice(0, 140)}` }; } }
-      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null });
+      const asked = takes.flatMap((t) => t()).map((x) => ({ ...x, feature: f.id, made: ANSWERED_HERE.includes(c.type) })); if (takes.length > 1) takes.length = 1;
+      results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: c.type, pass: !!r.pass, detail: r.detail, thirdParty: summarize(r.thirdParty || []), ms: Date.now() - t0, environmentLimit: f.environmentLimit || null, ...(watch && { asked: c.type === 'martech' ? [] : asked }) });
       console.error(`[dynamics-check] ${r.pass ? 'PASS' : 'FAIL'} ${f.feature} · ${c.type} — ${r.detail}`);
     }
   }
   await browser.close().catch(() => {});
   return results;
+}
+
+/** What a feature that loads from another host does in one more round: its checks that use it, and its pages without one are only loaded. Pure. */
+export function roundOf(f, seenOn = null) {
+  const paths = [...new Set((f.checks || []).flatMap((c) => c.path || c.paths || []))]; if (!paths.length && seenOn) paths.push(seenOn);
+  const use = (f.checks || []).filter((c) => !ANSWERED_HERE.includes(c.type) && !PASSIVE.includes(c.type));
+  return { ...f, checks: [...use, ...paths.filter((p) => !use.some((c) => c.path === p)).map((path) => ({ type: 'load', path }))] };
+}
+
+/** Our path of a page of the source. */
+const herePath = (url) => { try { return new URL(url).pathname.replace(/\.html?$/, '').replace(/\/index$/, '/').replace(/(.)\/$/, '$1'); } catch { return null; } };
+
+/**
+ * --require-operated: the other hosts. Every page once; then every feature with `outside` is used once more on `origin` and twice on the other host, one after the
+ * other. Adds its rows to `results`, and hands the owner the checks that failed because a service refused our address.
+ */
+async function otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed }) {
+  const from = watch.source;
+  const covered = readJSON('stardust/rollout/coverage/pages.json', { pages: [] }).pages.map((p) => p.path);
+  const paths = [...new Set(covered.length ? covered : (state.pages || []).filter((p) => p.url && !p.duplicateOf).map((p) => herePath(p.url)))].filter(Boolean);
+  const had = results.length; const fail = (type, detail) => results.push({ feature: 'other hosts', type, pass: false, detail, thirdParty: '', ms: 0 });
+  if (!from) fail('old-address', 'the source is not known: --source <url>, or site.originUrl in stardust/state.json');
+  if (!paths.length) fail('every-page', 'no page list: stardust/state.json names no pages');
+  const on = (o, round) => ({ where: o === live ? 'live' : 'preview', round }); const seen = results.flatMap((r) => (r.asked || []).map((x) => ({ ...x, ...on(origin, 1) })));
+  const look = await lookAtPages({ origin, paths, authHeader, headed, ...watch }); seen.push(...look.seen.map((x) => ({ ...x, ...on(origin, 1) })));
+  if (look.closed.length) fail('every-page', `${look.closed.length} page(s) could not be looked at: ${look.closed.slice(0, 8).join(', ')}`);
+  const features = (parity?.features || []).filter((f) => !/^decided-out/.test(f.status || '')); const outside = features.filter((f) => (f.outside || []).length); const tried = [`${on(origin, 1).where} 1`];
+  const uses = sourceUses('stardust/current/pages'); const owners = (r) => { const f = outside.find((x) => x.id === r.id); return (r.asked || []).some((x) => (f?.outside || []).some((o) => o.host === x.host && byOwner(x, o.kind, { source: from, uses }))); };
+  for (const r of results) if (!r.pass && owners(r)) r.owner = true;
+  const again = outside.map((f) => roundOf(f, seen.find((x) => f.outside.some((o) => o.host === x.host))?.page));
+  for (const [o, n] of outside.length ? [[origin, 2], ...(live && live !== origin ? [[live, 1], [live, 2]] : [])] : []) {
+    const at = on(o, n); tried.push(`${at.where} ${n}`); console.error(`[dynamics-check] features with another host, ${at.where} ${n}`);
+    for (const r of await replay({ origin: o, parity: { features: again }, authHeader, headed, watch })) {
+      seen.push(...r.asked.map((x) => ({ ...x, ...at }))); if (!r.pass) results.push({ ...r, type: `${r.type} (${at.where} ${n})`, owner: owners(r) });
+    }
+  }
+  const known = [...new Set((contract ? martechChecks(contract).checks : []).flatMap((c) => [...(c.forbiddenHosts || []), ...(c.expect || []).flatMap((e) => e.hosts)]))];
+  results.push(...judgeOutside({ seen, features, known, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
+  for (const x of results.filter((r) => r.type === 'outside' && r.owner)) for (const r of results) if (r.id === x.id) r.status = `${x.kind}, does not load from the new address`;
+  for (const r of results.slice(had)) console.error(`[dynamics-check] ${r.pass ? 'PASS' : r.owner ? 'OWNER' : 'FAIL'} ${r.feature} · ${r.type} — ${r.detail}`);
+}
+
+/** The report's part for the owner, services that refuse our address first. Pure. */
+export function ownerPart(results) {
+  const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); if (!l.length) return [];
+  return ['## For the owner', '', ...l.sort((a, b) => !!b.owner - !!a.owner).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`), ''];
 }
 
 /* ---------------------------------------------------------------- cli ---- */
@@ -528,26 +590,32 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const contractFile = arg('contract') || (existsSync(DEFAULT_CONTRACT) ? DEFAULT_CONTRACT : null);
   const contract = contractFile ? readJSON(contractFile) : null;
   const parity = readJSON(parityFile, contract ? { features: [] } : undefined);
-  const results = await replay({ origin, parity, contract, authHeader: resolveAuthHeader(), headed: flag('headed') }).catch(stopOnSetupError);
-  if (flag('require-operated')) {
+  const live = arg('live') ? String(arg('live')).replace(/\/$/, '') : /\.aem\.(page|live)$/.test(origin) ? origin.replace(/\.aem\.page$/, '.aem.live') : null;
+  const deliver = flag('require-operated'); const authHeader = resolveAuthHeader(); const headed = flag('headed'); const state = readJSON('stardust/state.json', {});
+  const watch = deliver ? { ours: [origin, live].filter(Boolean).map(hostOf), source: hostOf(arg('source') || state.site?.originUrl) || null } : null;
+  const results = await replay({ origin, parity, contract, authHeader, headed, watch }).catch(stopOnSetupError);
+  if (deliver) {
     const fail = (f, type, detail) => results.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type, pass: false, detail, thirdParty: '', ms: 0, environmentLimit: f.environmentLimit || null });
     for (const f of notOperated(featuresOf(parity, null))) fail(f, 'operated', `no check uses it (${(f.checks || []).map((c) => c.type).join(', ') || 'none'})`);
     for (const { f, why } of notUpdated(featuresOf(parity, null))) fail(f, 'updates', why);
+    await otherHosts({ origin, live, watch, state, parity, contract, results, authHeader, headed });
+    for (const r of results) delete r.asked;
   }
   const out = arg('out', 'stardust/qa');
-  const pass = results.filter((r) => r.pass).length;
+  const pass = results.filter((r) => r.pass).length; const owner = results.filter((r) => !r.pass && r.owner).length; const failed = results.length - pass - owner;
   const features = featuresOf(parity, contract);
   const md = [
     `# Dynamics parity check — ${origin} — ${new Date().toISOString()}`, '',
-    `Replayed ${results.length} checks over ${features.length} features · pass ${pass} · fail ${results.length - pass}. Flows, not presence.`, '',
+    `Replayed ${results.length} checks over ${features.length} features · pass ${pass} · fail ${failed}${owner ? ` · ${owner} wait for the owner` : ''}. Flows, not presence.`, '',
+    ...ownerPart(results),
     '| feature | class | status | check | result | detail | third-party requests |', '|---|---|---|---|---|---|---|',
-    ...results.map((r) => `| ${r.feature} | ${r.class} | ${r.status || ''} | ${r.type} | ${r.pass ? 'PASS' : 'FAIL'} | ${String(r.detail).replace(/\|/g, '/')} | ${r.thirdParty} |`),
+    ...results.map((r) => `| ${r.feature} | ${r.class} | ${r.status || ''} | ${r.type} | ${r.pass ? 'PASS' : r.owner ? 'OWNER' : 'FAIL'} | ${String(r.detail).replace(/\|/g, '/')} | ${r.thirdParty} |`),
     '', '## Features without checks', '',
     ...features.filter((f) => !(f.checks || []).length).map((f) => `- ${f.feature} (${f.class}) — ${f.status}${f.owner ? ` · owner: ${f.owner}` : ''}${f.environmentLimit ? ` · environment limit: ${f.environmentLimit}` : ''}`),
   ];
   writeText(join(out, 'dynamics-report.md'), md.join('\n'));
   writeJSON(join(out, 'dynamics-report.json'), { _provenance: provenance('check', { origin, parity: parityFile, ...(contractFile && { contract: contractFile }) }), results });
-  console.error(`[dynamics-check] ${pass}/${results.length} pass → ${join(out, 'dynamics-report.md')}`);
-  process.exitCode = pass === results.length ? 0 : 1; // set first: the unref'd timer below never fires once nothing else is open
+  console.error(`[dynamics-check] ${pass}/${results.length} pass${owner ? `, ${owner} wait for the owner (the report says what to allow)` : ''} → ${join(out, 'dynamics-report.md')}`);
+  process.exitCode = failed ? 1 : 0; // set first: the unref'd timer below never fires once nothing else is open
   setTimeout(() => process.exit(), 200).unref();
 }

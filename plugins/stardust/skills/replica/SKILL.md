@@ -88,7 +88,7 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | Lint and publish documents | `deploy/davids-model-lint.mjs`; `rollout/delivery-lint.mjs --file content/<path>.html --path /<path>` (`/nav` and `/footer` too); `deploy/localize-links.mjs`; `deploy/deploy-batch.mjs` (writes, previews, publishes) |
 | Compare the blocks with the plan | `replica/blocks-check.mjs` |
 | **Judge pages** | `replica/check-once.mjs` (`reference/check-once.md`, read it once) |
-| **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <preview host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "checks": [...] }] }`) |
+| **Use every dynamic feature** | `dynamics/dynamics-check.mjs --origin <preview host> --require-operated`, from `stardust/dynamics/parity.json` (types in its `--help`; shape: `{ "features": [{ "id", "feature", "class", "status": "done", "updates": { "source", "here" }, "outside": [...], "checks": [...] }] }`) |
 | Block library for authors | `rollout/da-library.mjs` |
 | **Record the delivery, compare the live host with the judged one, list what is left** | `rollout/record-delivery.mjs --source <url> --live <live host>` |
 | Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then one `wait <n>` per step, never two in one command |

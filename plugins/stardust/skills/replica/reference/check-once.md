@@ -165,6 +165,12 @@ updates itself on the source and is typed here is `interim`, with what the owner
 with the calendar gets a `by-date` check; a typed list without any behaviour is content, not a feature: leave it out. What
 has a control on the source is used through that control, whatever else it does.
 
+**What comes from another host is named.** A feature that runs the customer's own widget, or reads another service, gets
+`outside: [{ host, kind: "embedded" | "data", owner: "what the owner has to allow" }]`. `--require-operated` finds every
+such host and tries it on both of our hosts; nothing may come from the source's own address, not even a picture. A service
+that refuses our address is the owner's: write `dynamics-report.md`'s part "For the owner" at the top of what the owner
+has to do in your report, and never call that feature done.
+
 **Dynamic features are used, not counted.** Every feature marked `done` or `interim` has a check that clicks, types or
 plays it, at 1440, and at 360 where the control differs; `dynamics-check.mjs --require-operated` fails the rest. A form
 that has no endpoint yet gets `form-flow` with `sends: false` and what it says then, and is marked `interim`.

@@ -17,6 +17,7 @@ site *do* now?".
       "disposition": "rebuild-native", "reproducibility": "self",
       "status": "done | interim | scaffolded-awaiting-owner | decided-out | pending <phase> | skipped-source-broken",
       "updates": { "source": "nobody | author | <address>", "here": "nobody | author | <address>" },
+      "outside": [ { "host": "maps.example.net", "kind": "embedded | data", "owner": "what the owner has to allow, and where" } ],
       "verifiedBy": "numbers: dialog 731px; heading; 22 fields; Escape closes",
       "owner": "optional: the exact decision the owner must take",
       "environmentLimit": "optional: what the test network cannot reach, egress region, why it is not a defect",
@@ -62,6 +63,11 @@ while the typeahead returned 10 entries for a source answer of 3.
    referer, record the egress region, ask for verification from the right region.
 5. **Decided-out is explicit.** Reason + production statement, here and in the inconsistency
    register.
-6. **Owner decisions by name.** `scaffolded-awaiting-owner` lists the exact decision, so the report
+6. **Other hosts by name.** A feature whose code (`embedded`) or data (`data`) comes from another host says so in
+   `outside`; without it the feature is rebuilt. `dynamics-check.mjs --require-operated` finds the hosts by itself, fails
+   the ones no feature names, and uses such a feature on the preview and on the published host, twice each. A service
+   that refuses our address, and serves the source, is the owner's: the feature is not done and stands first in the
+   report. Everything else that does not answer is ours to repair. Nothing may come from the source's own address.
+7. **Owner decisions by name.** `scaffolded-awaiting-owner` lists the exact decision, so the report
    is honest about what runs.
-7. **Re-run after every phase** and before the final report. The check is read-only.
+8. **Re-run after every phase** and before the final report. The check is read-only.

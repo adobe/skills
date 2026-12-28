@@ -1,0 +1,148 @@
+/* eslint-disable no-await-in-loop, no-restricted-syntax, max-len, object-curly-newline */
+/**
+ * outside.mjs — what our pages load from other addresses, and whether it answers there (dynamics-check --require-operated).
+ *
+ * Recorded in the browser's own network log, blocked requests included: every script, data request, WebSocket and frame of another
+ * host, and everything of any kind from the source's own address. Third-party pictures, fonts and style sheets are left out, so is what
+ * a foreign frame loads inside itself. Not seen: what a web worker asks for, and a window a click opens.
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathPattern, openBrowser, newContext, attachOriginAuth, goto } from './lib.mjs';
+
+const KINDS = ['Script', 'XHR', 'Fetch', 'EventSource', 'WebSocket', 'Frame'];
+/** The platform's own measuring script: it comes on some page views only. */
+const PLATFORM = ['rum.hlx.page', 'ot.aem.live'];
+const OUTSIDE = ['embedded', 'data'];
+const urlOf = (u) => { try { return new URL(u); } catch { return null; } };
+const bare = (h) => String(h || '').replace(/^www\./, '');
+/** The source's own address, with and without www. Another subdomain of the customer is another host. */
+export const isOld = (host, source) => !!source && bare(host) === bare(source);
+
+/** Why a request failed. refused: the service answered and does not serve this address, as far as the browser can tell. failed: anything else. Pure. */
+export function causeOf({ status = 0, cors = '', allows = '', blocked = '', error = '' }) {
+  if (blocked === 'csp') return { state: 'failed', why: 'blocked by our own security rules (CSP)' };
+  if ([401, 403].includes(status)) return { state: 'refused', why: `answers ${status}` };
+  if (status >= 400) return { state: 'failed', why: `answers ${status}` };
+  if (/^(Preflight)?(MissingAllowOriginHeader|AllowOriginMismatch)$/.test(cors)) return { state: 'refused', why: allows ? `allows only ${allows}` : 'does not allow our address (CORS)', allows };
+  if (/^corp-not-same/.test(blocked) || error === 'net::ERR_BLOCKED_BY_RESPONSE') return { state: 'refused', why: 'does not allow our address to embed it' };
+  return { state: 'failed', why: cors ? `CORS: ${cors}` : blocked ? `blocked: ${blocked}` : error || 'no answer' };
+}
+
+/** dropped: the page itself gave the request up, or was closed first. */
+const outcome = (e, status, allows) => (!e || (e.canceled && !e.blocked && !e.cors) ? { state: 'dropped' } : e.failed || status >= 400 ? causeOf({ ...e, status, allows }) : { state: 'ok' });
+
+/** Records what the pages of `ctx` ask of other hosts, from now on. ours: our hosts; source: the source's host. → take(): what was asked since the last time, [{ host, address, type, page, state, why, allows }]; read it when the pages are closed. */
+export async function watchOutside(ctx, { ours, source = null }) {
+  let seen = []; const make = ctx.newPage.bind(ctx); const own = new Set(ours);
+  ctx.newPage = async () => {
+    const page = await make(); const cdp = await ctx.newCDPSession(page); const frames = new Map(); const asked = new Map();
+    const mine = (id) => { const f = frames.get(id); if (!f) return false; return f.host ? own.has(f.host) : !f.parent || mine(f.parent); };
+    const add = (id, f) => frames.set(id, { ...frames.get(id), ...f });
+    const end = (id, r) => { const q = asked.get(id); if (q && !q.end) q.end = r; }; // its answer's headers can come later than its end
+    cdp.on('Page.frameAttached', (e) => add(e.frameId, { parent: e.parentFrameId }));
+    cdp.on('Page.frameNavigated', ({ frame: f }) => add(f.id, { parent: f.parentId, host: (urlOf(f.url) || {}).host || '' }));
+    const ask = (id, url, type, frameId) => {
+      const u = urlOf(url); asked.delete(id); if (!u || !/^(https?|wss?):$/.test(u.protocol) || type === 'Document' || !mine(frameId)) return;
+      if (own.has(u.host) || PLATFORM.includes(u.host) || !(KINDS.includes(type) || isOld(u.host, source))) return;
+      const q = { host: u.host, address: `${u.origin}${u.pathname}`, type, page: (urlOf(page.url()) || {}).pathname || '' }; asked.set(id, q); seen.push(q);
+    };
+    cdp.on('Network.requestWillBeSent', (e) => { if (e.redirectResponse) end(e.requestId, {}); ask(e.requestId, e.request.url, e.type, e.frameId); });
+    cdp.on('Network.responseReceived', (e) => { const q = asked.get(e.requestId); if (q) { q.status = e.response.status; if (q.type === 'EventSource') end(e.requestId, {}); } }); // an event stream has no end
+    cdp.on('Network.responseReceivedExtraInfo', (e) => { const q = asked.get(e.requestId); if (q) { q.status = e.statusCode; q.allows = Object.entries(e.headers).find(([n]) => n.toLowerCase() === 'access-control-allow-origin')?.[1] || ''; } });
+    cdp.on('Network.loadingFinished', (e) => end(e.requestId, {}));
+    cdp.on('Network.loadingFailed', (e) => end(e.requestId, { failed: true, canceled: e.canceled, cors: e.corsErrorStatus?.corsError || '', blocked: e.blockedReason || '', error: e.errorText }));
+    cdp.on('Network.webSocketCreated', (e) => ask(e.requestId, e.url, 'WebSocket', [...frames.keys()][0]));
+    cdp.on('Network.webSocketHandshakeResponseReceived', (e) => { const q = asked.get(e.requestId); if (q) q.status = e.response.status; end(e.requestId, { failed: e.response.status !== 101 }); });
+    cdp.on('Network.webSocketFrameError', (e) => end(e.requestId, { failed: true, error: e.errorMessage }));
+    // a frame's document can move to another process, out of this log: Playwright follows it
+    const inPage = (q) => { try { return q.isNavigationRequest() && !!q.frame().parentFrame() && mine([...frames.keys()][0]) && !q.frame().parentFrame().parentFrame(); } catch { return false; } };
+    page.on('request', (q) => { if (inPage(q)) ask(q, q.url(), 'Frame', [...frames.keys()][0]); });
+    page.on('response', (a) => { const q = asked.get(a.request()); if (q) { q.status = a.status(); end(a.request(), {}); } });
+    page.on('requestfailed', (q) => { const f = asked.get(q); const error = q.failure()?.errorText || ''; if (f) f.end = { failed: true, canceled: error === 'net::ERR_ABORTED', error }; });
+    // what our own security rules stop is never asked: the page itself says so
+    await page.exposeBinding('stardustBlocked', ({ frame }, u, rule) => { const id = `rule ${asked.size} ${u}`; const type = /^script/.test(rule) ? 'Script' : /^(frame|child)/.test(rule) ? 'Frame' : /^connect/.test(rule) ? 'Fetch' : 'Other'; if (frame === page.mainFrame()) { ask(id, u, type, [...frames.keys()][0]); end(id, { failed: true, blocked: 'csp' }); } });
+    await page.addInitScript(() => document.addEventListener('securitypolicyviolation', (e) => { if (e.disposition === 'enforce') window.stardustBlocked(e.blockedURI, e.effectiveDirective); }));
+    await cdp.send('Page.enable'); await cdp.send('Network.enable');
+    const walk = ({ frame: f, childFrames = [] }) => { add(f.id, { parent: f.parentId, host: '' }); childFrames.forEach(walk); }; walk((await cdp.send('Page.getFrameTree')).frameTree);
+    return page;
+  };
+  return () => { const l = seen; seen = []; return l.map(({ end: e, status = 0, allows = '', ...q }) => ({ ...q, allows, ...outcome(e, status, allows) })); };
+}
+
+/** In the page: the addresses its elements name, loaded or not (a lazy picture, one for another width). Links to other pages are none. */
+export function namedInPage() {
+  const all = (s) => [...document.querySelectorAll(s)]; const set = (v) => (v || '').split(/,\s+/).map((x) => x.trim().split(/\s+/)[0]);
+  return [...all('[src]').map((e) => e.getAttribute('src')), ...all('[srcset]').flatMap((e) => set(e.getAttribute('srcset'))), ...all('[poster]').map((e) => e.getAttribute('poster')),
+    ...all('link[href]').filter((e) => /stylesheet|icon|preload/.test(e.rel)).map((e) => e.getAttribute('href')), ...all('object[data]').map((e) => e.getAttribute('data')),
+    ...[...document.styleSheets].flatMap((s) => { try { return [...s.cssRules].flatMap((r) => [...r.cssText.matchAll(/url\("([^"]+)"\)/g)].map((m) => new URL(m[1], s.href || document.baseURI).href)); } catch { return []; } })]
+    .filter(Boolean).map((u) => { try { return new URL(u, document.baseURI).href; } catch { return ''; } }).filter((u) => /^http/.test(u));
+}
+
+/** Did the source page get an answer from this address, or does it name it? From the capture (`current/pages`): the data addresses that answered, and the saved pages. */
+export function sourceUses(dir) {
+  const files = existsSync(dir) ? readdirSync(dir) : []; const data = new Set(); let html = null;
+  for (const f of files.filter((x) => x.endsWith('.json'))) { try { for (const e of JSON.parse(readFileSync(join(dir, f), 'utf8')).dynamic?.endpoints || []) if (e.status >= 200 && e.status < 400) data.add(e.host + e.path); } catch { /* not a page */ } }
+  return (address) => {
+    const u = new URL(address); if (data.has(u.host + pathPattern(u.pathname))) return true;
+    html = html || files.filter((x) => x.endsWith('.html')).map((f) => readFileSync(join(dir, f), 'utf8'));
+    return u.pathname !== '/' && html.some((t) => t.includes(u.host + u.pathname));
+  };
+}
+
+const short = (l, n = 4) => `${[...new Set(l)].slice(0, n).join(', ')}${new Set(l).size > n ? ` and ${new Set(l).size - n} more` : ''}`;
+/**
+ * A refusal nobody but the owner can lift: the service names the source as the address it allows, or the source's page uses this same address. A 401 or 403
+ * to a request of our own code can be a key we do not send: that is not certain, so it counts only for a feature that runs their code.
+ */
+export const byOwner = (x, kind, { source, uses }) => x.state === 'refused' && (isOld((urlOf(x.allows) || {}).host, source) || (uses(x.address) && (kind === 'embedded' || !/^answers/.test(x.why))));
+
+/**
+ * The verdict. seen: what the pages asked for, each with `where` (preview | live), `round` and `feature` (null: the look at every page). tried: the rounds made, ['preview 1', …].
+ * → rows [{ feature, type, pass, owner, detail }]. owner: the run cannot repair it, the owner has to allow our address. Pure.
+ */
+export function judgeOutside({ seen, features, known = [], source = null, tried = [], uses = () => false }) {
+  const rows = []; const at = (l) => short(l.map((x) => x.page)); const named = new Set([...known, ...features.flatMap((f) => (f.outside || []).map((o) => o.host))]);
+  const old = seen.filter((x) => isOld(x.host, source));
+  if (old.length) rows.push({ feature: 'other hosts', type: 'old-address', pass: false, detail: `loaded from the site's old address, gone when the domain moves: ${short(old.map((x) => `${x.address} on ${x.page}`), 6)}` });
+  const loose = seen.filter((x) => !isOld(x.host, source) && ![...named].some((h) => h === x.host || (known.includes(h) && x.host.endsWith(`.${h}`))));
+  for (const host of new Set(loose.map((x) => x.host))) { const l = loose.filter((x) => x.host === host); rows.push({ feature: 'other hosts', type: 'not-named', pass: false, detail: `${host} is loaded on ${at(l)} (${short(l.map((x) => x.type.toLowerCase()))}) and no feature in parity.json names it in \`outside\`` }); }
+  for (const f of features) {
+    for (const o of f.outside || []) {
+      const row = (pass, detail, owner = false) => rows.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: 'outside', host: o.host, kind: o.kind, pass, owner, allow: o.owner, detail });
+      if (!o.host || !OUTSIDE.includes(o.kind) || !o.owner) { row(false, `outside needs { host, kind: "embedded" | "data", owner: what the owner has to allow }: ${JSON.stringify(o)}`); continue; }
+      const l = seen.filter((x) => x.host === o.host && (!x.feature || x.feature === f.id)); const real = l.filter((x) => !x.made && x.state !== 'dropped');
+      const what = o.kind === 'embedded' ? `embedded from ${o.host}` : `data from ${o.host}`;
+      const refused = real.filter((x) => byOwner(x, o.kind, { source, uses })); const bad = real.filter((x) => x.state !== 'ok' && !refused.includes(x));
+      const say = (y) => short(y.map((x) => `${x.address} ${x.why}${x.state === 'refused' && !refused.includes(x) ? ', which can be our mistake: the source is not recorded to use this address the same way' : ''} (${x.where})`), 3);
+      if (!l.length) row(false, `${what}: named, but no page asks for it`);
+      else if (bad.length) row(false, `${what}: ${say(bad)}`);
+      else if (!real.length && l.some((x) => !x.made)) row(false, `${what}: asked, but the page was closed or gave up before an answer came (${short(l.map((x) => x.address), 3)})`);
+      else if (!real.length) row(true, `${what}: only a form's send, caught by this check. The service was not tried`);
+      else if (!tried.some((t) => t.startsWith('live'))) row(false, `${what}: not tried on the published host (--live)`);
+      else if (refused.length) row(false, `${what}, does not load from the new address: refused in ${new Set(refused.map((x) => `${x.where} ${x.round}`)).size} of ${tried.length} rounds. ${say(refused)}`, true);
+      else row(true, `${what}: every request answered (${real.length}, in ${tried.length} rounds: ${tried.join(', ')})`);
+    }
+  }
+  return rows;
+}
+
+/** Every page once, scrolled to its end: what it asks of other hosts, and what of the source's address it names. → { seen, closed: ['/path (404)', …] } */
+export async function lookAtPages({ origin, paths, authHeader = null, ours, source = null, headed = false }) {
+  const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); const seen = []; const closed = []; const queue = [...paths];
+  try {
+    await Promise.all(Array.from({ length: 3 }, async () => {
+      const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } }); await attachOriginAuth(ctx, origin, authHeader); const take = await watchOutside(ctx, { ours, source });
+      while (queue.length) {
+        const path = queue.shift(); const page = await ctx.newPage(); let named = [];
+        try {
+          const r = await goto(page, origin + path, { waitUntil: 'load', timeout: 60000 }); if (!r || !r.ok()) closed.push(`${path} (${r ? r.status() : 'no answer'})`);
+          await page.evaluate(async () => { for (let y = 0; y < document.documentElement.scrollHeight && y < 60000; y += 700) { window.scrollTo(0, y); await new Promise((k) => { setTimeout(k, 60); }); } });
+          await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {}); named = await page.evaluate(namedInPage);
+        } catch (e) { closed.push(`${path} (${String(e.message).split('\n')[0].slice(0, 80)})`); }
+        await page.close(); seen.push(...take(), ...named.map(urlOf).filter((u) => u && isOld(u.host, source)).map((u) => ({ host: u.host, address: `${u.origin}${u.pathname}`, type: 'named', page: path, state: 'ok' })));
+      }
+    }));
+  } finally { await browser.close().catch(() => {}); }
+  return { seen, closed };
+}
