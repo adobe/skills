@@ -163,7 +163,8 @@ by CSS alone, goes on: beside it "does something" can be wrong for a control tha
 A text counts only where a visitor sees it at that width: `it is in our page, but a visitor does not see it` means it is
 hidden, see-through, folded shut or beside the page. A text without two letters or digits in a row (`<`, `1`, `...`) is
 never asked for: only the picture shows that it is missing. Nothing is opened at 768, 1024 and 2560: a text that is in a
-closed part there and missing on ours at that width alone is not found.
+closed part there and missing on ours at that width alone is not found. Nor are words that stand in an element without a
+box of its own (`display: contents`) themselves, not in a child.
 `freeze` records the live side in the load it makes anyway, the home page first: **before you write the header, read
 `gates/all-1440/<home>/actions/header.md` and the one at 360** (what opens, its words, links and place) and look at the
 pictures beside it. What the page itself has is in `record.md`. Ours are in `actions-here/`.

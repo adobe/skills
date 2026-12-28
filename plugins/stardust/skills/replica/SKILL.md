@@ -33,8 +33,8 @@ In that order; then the time taken, then the tokens. No redesign and no improvem
 ## Before you build
 
 - **Which pages are alike.** After the capture, `page-groups.mjs` names the pages built alike, how they differ and which
-  few show every difference. It is a proposal: split or join. Use it for each page's `type` in `state.json`, put the
-  pages to build first at the top there (the live captures follow that order), and build a type against all of its pages
+  few show every difference. It is a proposal: split or join. Use it for each page's `type` in `state.json`, put the home
+  page and then the pages to build first at the top there (the live captures follow that order), and build a type against all of its pages
   on that list, not against one example.
 - **Which blocks.** Before the first block, write `stardust/blocks.md`: a table with one row per pattern (Pattern; Kind:
   plain, existing, variant or new; Block and Variants, `-` for none; Reason) and, below it, one row per dynamic feature:
@@ -114,8 +114,12 @@ the check names more, and in one go; check the first page of every type once, as
 On a site with several designs build the home page's first and nothing of the others: then the home page, publish it, check it.
 All else comes after that or beside it.
 Helpers (agents that build beside you) are fine where many page types have little in common. The first gets the home page as
-soon as its design stands, the others start when theirs does. Each builds and publishes its pages and says so; you run the
-checks, one at a time, for all that is published by then, and commit their records; each repairs its own pages.
+soon as its design stands, the others start when theirs does; each when the page file of its first page is there
+(`page-file.mjs`, right after that page's freeze), and it gets the others as they come. Give it these files, a long one to
+be read part by part, and the block list (`stardust/blocks.md`), not the captured pages. Each builds and publishes its
+pages, says so, with one line per page on what it left open and why, and ends there. You run the checks, one at a time, for all
+that is published by then, and commit their records. Pages that fail go to a new helper, with the check's lines, each
+`failing.jpg`, the page files and the first helper's lines; it asks `page-file.mjs off` for the cause before it changes code.
 What a step prints is paid for again at every later step: write pages, stylesheets, records and logs to a file and read
 the part you need.
 
