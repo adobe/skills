@@ -15,7 +15,7 @@
  *        [--contract stardust/martech-contract.json] [--out stardust/qa] [--auth-header "token …" | --token-env SITE_TOKEN] [--headed]
  *
  * Writes (under --out, default stardust/qa):
- *   dynamics-report.md     for the owner first, then one row per replayed check (PASS/FAIL/OWNER, detail, third-party requests)
+ *   dynamics-report.md     for the owner first, then one row per replayed check (PASS/FAIL/OWNER/REPAIR, detail, third-party requests)
  *   dynamics-report.json   the same results with _provenance
  * Progress lines go to stderr. Exit 0 when nothing failed (what waits for the owner is no failure), 1 otherwise, 2 on usage or a setup error.
  *
@@ -46,7 +46,10 @@
  *                  "data", owner: "what the owner has to allow" }]`. Such a feature is used twice on --origin and twice on --live (default: the
  *                  .aem.live of an .aem.page origin), one after the other. A request that fails there FAILS: 404, a wrong address, our own
  *                  security rules, no answer. When the service itself refuses our address, and serves the source, the row says OWNER: not done,
- *                  first in the report with what to allow, and the exit code does not count it. Third-party pictures, fonts and style sheets
+ *                  first in the report with what to allow, and the exit code does not count it. An answer that a cache may keep, with a permission
+ *                  that may not be the same for everyone (one address, Vary: Origin, a file store that gives it on request), passes and "depends on
+ *                  the place". NOT SEEN: a service that gives `*` on request only, without any of these signs. An embedded widget is loaded once more
+ *                  with its data refused in this browser: a page without a link to the service then is REPAIR, listed, no failure. Third-party pictures, fonts and style sheets
  *                  are not looked at
  *   --require-operated   numbers the live page changes by itself: the same text with other digits, or no number, in another frozen look (replica/gates). Each is
  *                  loaded here by a feature with a check on that page, or named in parity.json's own list `fixed: [{ value, on: "/path",
@@ -91,7 +94,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { onSource, refusedPlayer } from './refusal.mjs';
-import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside } from './outside.mjs';
+import { byOwner, judgeOutside, lookAtPages, sourceUses, watchOutside, withoutData } from './outside.mjs';
 import { byWidth, changing, judgeChanging, looksOf } from './changing.mjs';
 import { arg, buildDigest, flag, readJSON, writeJSON, writeText, provenance, openBrowser, newContext, goto, resolveAuthHeader, attachOriginAuth, sameSite, stopOnSetupError } from './lib.mjs';
 
@@ -537,7 +540,7 @@ const featuresOf = (parity, contract) => [...(parity?.features || []), ...(contr
 /** Checks that answer a request themselves, or move the clock: what they saw says nothing about the service. */
 const ANSWERED_HERE = ['form-flow', 'new-entry', 'by-date'];
 
-const word = (r) => (r.pass ? 'PASS' : r.owner ? 'OWNER' : r.person ? 'LOOK ONCE' : 'FAIL');
+const word = (r) => (r.repair ? 'REPAIR' : r.pass ? 'PASS' : r.owner ? 'OWNER' : r.person ? 'LOOK ONCE' : 'FAIL');
 /** What the film checks of one command share: when a film played with this build, the source's page of a path, and what its player said there. */
 export function filmsOf({ report = null, code = null, origin = null, urlOf = () => null } = {}) {
   const same = !!code && report?._provenance?.code === code && report._provenance.origin === origin;
@@ -608,16 +611,20 @@ async function otherHosts({ origin, live, watch, state, parity, contract, result
   }
   const known = [...new Set((contract ? martechChecks(contract).checks : []).flatMap((c) => [...(c.forbiddenHosts || []), ...(c.expect || []).flatMap((e) => e.hosts)]))];
   results.push(...judgeOutside({ seen, features, known, source: from, tried, uses }).map((r) => ({ thirdParty: '', ms: 0, ...r })));
+  results.push(...(await withoutData({ origin, features: outside, seen, authHeader, headed })).map((r) => ({ thirdParty: '', ms: 0, ...r })));
   for (const x of results.filter((r) => r.type === 'outside' && r.owner)) for (const r of results) if (r.id === x.id) r.status = `${x.kind}, does not load from the new address`;
   for (const r of results.slice(had)) console.error(`[dynamics-check] ${word(r)} ${r.feature} · ${r.type} — ${r.detail}`);
 }
 
-/** The report's part for the owner, services that refuse our address first. Pure. */
+/** The report's part for the owner, services that refuse our address first, then those that depend on the place. Pure. */
 export function ownerPart(results, fixed = []) {
   const l = results.filter((r) => r.type === 'outside' && r.allow && (r.owner || r.pass)); const old = fixed.filter((f) => !byWidth(f)); if (!l.length && !old.length) return [];
-  return ['## For the owner', '', ...l.sort((a, b) => !!b.owner - !!a.owner).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`),
+  return ['## For the owner', '', ...l.sort((a, b) => !!b.owner - !!a.owner || !!b.place - !!a.place).map((r) => `- **${r.feature}**: ${r.detail}. ${r.owner ? 'NOT DONE until this is allowed' : r.place ? 'NOT CERTAIN for every visitor until this is allowed' : 'It works on these hosts; the final domain could not be tried'}: ${r.allow}`),
     ...old.map((f) => `- **Written down, gets old**: "${f.value}" on ${[f.on].flat().join(', ')}. On the source it comes from ${f.source}`), ''];
 }
+
+/** The report's part on what is still ours to repair, and fails nothing. Pure. */
+export const repairPart = (results) => { const l = results.filter((r) => r.repair); return l.length ? ['## Ours to repair, still open', '', ...l.map((r) => `- **${r.feature}**: ${r.detail}`), ''] : []; };
 
 /** The report's part on numbers the run says are the page's own, another one at another width. Pure. */
 export const widthPart = (fixed = []) => { const l = fixed.filter(byWidth); return l.length ? ['## Numbers that differ by width', '', 'The run says so, no check has proved it. They do not get old.', '', ...l.map((f) => `- "${f.value}" on ${[f.on].flat().join(', ')}`), ''] : []; };
@@ -658,8 +665,8 @@ if (process.argv[1] && process.argv[1].endsWith('dynamics-check.mjs')) {
   const features = featuresOf(parity, contract);
   const md = [
     `# Dynamics parity check — ${origin} — ${new Date().toISOString()}`, '',
-    `Replayed ${results.length} checks over ${features.length} features · pass ${pass} · fail ${failed}${owner ? ` · ${owner} wait for the owner` : ''}${person ? ` · ${person} a person has to look at once` : ''}. Flows, not presence.`, '',
-    ...ownerPart(results, parity?.fixed), ...personPart(results), ...widthPart(parity?.fixed),
+    `Replayed ${results.length} checks over ${features.length} features · pass ${pass} · fail ${failed}${owner ? ` · ${owner} wait for the owner` : ''}${person ? ` · ${person} a person has to look at once` : ''}${repairPart(results).length ? ` · ${results.filter((r) => r.repair).length} of ours to repair, listed` : ''}. Flows, not presence.`, '',
+    ...ownerPart(results, parity?.fixed), ...repairPart(results), ...personPart(results), ...widthPart(parity?.fixed),
     '| feature | class | status | check | result | detail | third-party requests |', '|---|---|---|---|---|---|---|',
     ...results.map((r) => `| ${r.feature} | ${r.class} | ${r.status || ''} | ${r.type} | ${word(r)} | ${String(r.detail).replace(/\|/g, '/')} | ${r.thirdParty} |`),
     '', '## Features without checks', '',

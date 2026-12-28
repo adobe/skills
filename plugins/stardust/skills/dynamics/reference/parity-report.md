@@ -71,7 +71,10 @@ while the typeahead returned 10 entries for a source answer of 3.
    `outside`; without it the feature is rebuilt. `dynamics-check.mjs --require-operated` finds the hosts by itself, fails
    the ones no feature names, and uses such a feature on the preview and on the published host, twice each. A service
    that refuses our address, and serves the source, is the owner's: the feature is not done and stands first in the
-   report. Everything else that does not answer is ours to repair. Nothing may come from the source's own address.
+   report. An answer that a cache may keep, with a permission that may not be the same for everyone, passes and "depends on
+   the place": the owner reads that some visitors may see it empty. The check does not see a service that gives `*` on request
+   only and shows no sign of it. A widget without a link to its service when its data is refused is `REPAIR`: listed, no
+   failure. Everything else that does not answer is ours to repair. Nothing may come from the source's own address.
 7. **A number that changes is not text.** What the live page changes by itself (a share count, places left) is loaded, or
    it stands in `fixed` and the owner reads that it gets old. The replay compares the frozen looks of each page and fails
    one that is in neither. The page's own text with another number at another width ("Slide 1 of 5") stands there as

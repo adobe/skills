@@ -29,6 +29,23 @@ export function causeOf({ status = 0, cors = '', allows = '', blocked = '', erro
   return { state: 'failed', why: cors ? `CORS: ${cors}` : blocked ? `blocked: ${blocked}` : error || 'no answer' };
 }
 
+/** File stores that give the permission only to a request that names an origin. */
+const ON_REQUEST = /^AmazonS3$/i;
+/**
+ * May an answer our page was allowed to read be refused to a visitor elsewhere? A shared cache may keep it (`cached`), and the permission may not be the
+ * same for everyone (`sign`): then a cache in another place can hold a copy without it, or one for another address. headers: of the answer. → the sign,
+ * or null. Not seen: a service that gives `*` on request only and shows none of these signs. Never tested by asking without an origin: a cache that has
+ * no copy yet would keep that answer, and refuse the customer's own visitors. Pure.
+ */
+export function mayDiffer(headers = {}) {
+  const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)])); const allows = (h['access-control-allow-origin'] || '').trim(); const rule = h['cache-control'] || ''; const vary = h.vary || '';
+  const cached = !/no-store|private/i.test(rule) && vary.trim() !== '*' && (/\bpublic\b|s-maxage=[1-9]/i.test(rule) || 'age' in h || /hit|miss/i.test(h['x-cache'] || '') || /^(hit|miss|expired|stale|updating|revalidated)$/i.test(h['cf-cache-status'] || ''));
+  if (!allows || !cached) return null;
+  if (allows !== '*') return `a cache may keep it, and it allows only ${allows}`;
+  if (/(^|,)\s*origin\s*(,|$)/i.test(vary)) return 'a cache may keep it, and its permission depends on who asks (Vary: Origin)';
+  return ON_REQUEST.test((h.server || '').trim()) ? `a cache may keep it, and ${h.server.trim()} gives the permission only to a request that names an origin` : null;
+}
+
 /** dropped: the page itself gave the request up, or was closed first. */
 const outcome = (e, status, allows) => (!e || (e.canceled && !e.blocked && !e.cors) ? { state: 'dropped' } : e.failed || status >= 400 ? causeOf({ ...e, status, allows }) : { state: 'ok' });
 
@@ -42,15 +59,17 @@ export async function watchOutside(ctx, { ours, source = null }) {
     const end = (id, r) => { const q = asked.get(id); if (q && !q.end) q.end = r; }; // its answer's headers can come later than its end
     cdp.on('Page.frameAttached', (e) => add(e.frameId, { parent: e.parentFrameId }));
     cdp.on('Page.frameNavigated', ({ frame: f }) => add(f.id, { parent: f.parentId, host: (urlOf(f.url) || {}).host || '' }));
-    const ask = (id, url, type, frameId) => {
+    const ask = (id, url, type, frameId, method = 'GET') => {
       const u = urlOf(url); asked.delete(id); if (!u || !/^(https?|wss?):$/.test(u.protocol) || type === 'Document' || !mine(frameId)) return;
       if (own.has(u.host) || PLATFORM.includes(u.host) || !(KINDS.includes(type) || isOld(u.host, source))) return;
-      const q = { host: u.host, address: `${u.origin}${u.pathname}`, type, page: (urlOf(page.url()) || {}).pathname || '' }; asked.set(id, q); seen.push(q); if (early.has(id)) { headers(q, early.get(id)); early.delete(id); }
+      const q = { host: u.host, address: `${u.origin}${u.pathname}`, type, page: (urlOf(page.url()) || {}).pathname || '', needs: () => method === 'GET' && named.has(id) }; asked.set(id, q); seen.push(q); if (early.has(id)) { headers(q, early.get(id)); early.delete(id); }
     };
-    cdp.on('Network.requestWillBeSent', (e) => { if (e.redirectResponse) end(e.requestId, {}); ask(e.requestId, e.request.url, e.type, e.frameId); });
+    cdp.on('Network.requestWillBeSent', (e) => { if (e.redirectResponse) end(e.requestId, {}); ask(e.requestId, e.request.url, e.type, e.frameId, e.request.method); });
     cdp.on('Network.responseReceived', (e) => { const q = asked.get(e.requestId); if (q) { q.status = e.response.status; if (q.type === 'EventSource') end(e.requestId, {}); } }); // an event stream has no end
     // the headers of an answer come on their own, before the request is named or after its end: without them a refusal has no name
-    const headers = (q, e) => { q.status = e.statusCode; q.allows = Object.entries(e.headers).find(([n]) => n.toLowerCase() === 'access-control-allow-origin')?.[1] || ''; };
+    const headers = (q, e) => { q.status = e.statusCode; q.allows = Object.entries(e.headers).find(([n]) => n.toLowerCase() === 'access-control-allow-origin')?.[1] || ''; q.differs = mayDiffer(e.headers); };
+    // only a request that names an origin needs the permission (data, module scripts): that too comes on its own, before the request is named or after
+    const named = new Set(); cdp.on('Network.requestWillBeSentExtraInfo', (e) => { if (Object.keys(e.headers).some((n) => n.toLowerCase() === 'origin')) named.add(e.requestId); });
     cdp.on('Network.responseReceivedExtraInfo', (e) => { const q = asked.get(e.requestId); if (q) headers(q, e); else early.set(e.requestId, e); });
     const close = page.close.bind(page); page.close = async (o) => { for (let i = 0; i < 20 && [...asked.values()].some((q) => q.end?.cors && q.allows === undefined); i += 1) await new Promise((k) => { setTimeout(k, 50); }); return close(o); };
     cdp.on('Network.loadingFinished', (e) => end(e.requestId, {}));
@@ -70,7 +89,7 @@ export async function watchOutside(ctx, { ours, source = null }) {
     const walk = ({ frame: f, childFrames = [] }) => { add(f.id, { parent: f.parentId, host: '' }); childFrames.forEach(walk); }; walk((await cdp.send('Page.getFrameTree')).frameTree);
     return page;
   };
-  return () => { const l = seen; seen = []; return l.map(({ end: e, status = 0, allows = '', ...q }) => ({ ...q, allows, ...outcome(e, status, allows) })); };
+  return () => { const l = seen; seen = []; return l.map(({ end: e, status = 0, allows = '', needs, differs, ...q }) => ({ ...q, allows, ...(differs && needs() && { differs }), ...outcome(e, status, allows) })); };
 }
 
 /** In the page: the addresses its elements name, loaded or not (a lazy picture, one for another width). Links to other pages are none. */
@@ -124,9 +143,38 @@ export function judgeOutside({ seen, features, known = [], source = null, tried 
       else if (!real.length) row(true, `${what}: only a form's send, caught by this check. The service was not tried`);
       else if (!tried.some((t) => t.startsWith('live'))) row(false, `${what}: not tried on the published host (--live)`);
       else if (refused.length) row(false, `${what}, does not load from the new address: refused in ${new Set(refused.map((x) => `${x.where} ${x.round}`)).size} of ${tried.length} rounds. ${say(refused)}`, true, refused);
-      else row(true, `${what}: every request answered (${real.length}, in ${tried.length} rounds: ${tried.join(', ')})`);
+      else {
+        const apart = [...new Map(real.filter((x) => x.differs).map((x) => [x.address, `${x.address}: ${x.differs}`])).values()]; const all = `${what}: every request answered (${real.length}, in ${tried.length} rounds: ${tried.join(', ')})`;
+        row(true, apart.length ? `${all}, but it depends on the place: some visitors may see it empty until the owner sends the permission with every answer. ${short(apart, 3)}` : all); if (apart.length) rows.at(-1).place = true;
+      }
     }
   }
+  return rows;
+}
+
+/**
+ * A widget whose service does not give its data: does the page show a link to the service instead? One load of each page with such a widget, with the
+ * service's data refused in this browser; its script still loads. seen: what the pages asked for (watchOutside). → rows, `repair` = no link: ours, but no
+ * failure. A frame (a film player) is left out: its page cannot see into it.
+ */
+export async function withoutData({ origin, features, seen, authHeader = null, headed = false, wait = 12000 }) {
+  const due = features.flatMap((f) => (f.outside || []).filter((o) => o.kind === 'embedded').map((o) => { const l = seen.filter((x) => x.host === o.host && (!x.feature || x.feature === f.id)); const hosts = (f.outside || []).map((x) => x.host); return { f, o, hosts, at: l.find((x) => x.type === 'Script' && seen.some((y) => y.page === x.page && hosts.includes(y.host) && ['XHR', 'Fetch'].includes(y.type))) }; })).filter((x) => x.at);
+  if (!due.length) return []; const browser = await openBrowser({ mode: 'plain', launchOptions: { headless: !headed } }); const rows = [];
+  try {
+    for (const { f, o, hosts, at } of due) {
+      const ctx = await newContext(browser, { viewport: { width: 1440, height: 900 } }); let refused = 0; let link = null; let why = ''; await attachOriginAuth(ctx, origin, authHeader);
+      await ctx.route((u) => hosts.includes(u.host), (r) => { if (!['xhr', 'fetch'].includes(r.request().resourceType())) return r.fallback(); refused += 1; return r.abort('accessdenied'); });
+      try {
+        const page = await ctx.newPage(); await goto(page, origin + at.page, { waitUntil: 'load', timeout: 60000 });
+        for (const end = Date.now() + wait; !link && Date.now() < end;) {
+          await page.evaluate(() => { const y = window.scrollY + 700; window.scrollTo(0, y > document.documentElement.scrollHeight - window.innerHeight + 699 ? 0 : y); }); await new Promise((k) => { setTimeout(k, 250); }); // some widgets start when they are seen
+          link = await page.evaluate((host) => [...document.querySelectorAll('main a[href]')].filter((a) => a.host === host && a.textContent.trim() && a.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && a.getBoundingClientRect().height > 0).map((a) => a.textContent.trim().replace(/\s+/g, ' ').slice(0, 80))[0] || null, o.host);
+        }
+      } catch (e) { why = String(e.message).split('\n')[0].slice(0, 100); } finally { await ctx.close().catch(() => {}); }
+      const said = why ? `could not be tried: ${why}` : link ? `when ${o.host} does not give its data, the page shows a link to it: "${link}"` : `when ${o.host} does not give its data, ${at.page} shows no link to it within ${wait / 1000} s`;
+      if (why || link || refused) rows.push({ feature: f.feature, id: f.id, class: f.class, status: f.status, type: 'link-without-data', host: o.host, pass: true, detail: said, ...(!link && { repair: true }) });
+    }
+  } finally { await browser.close().catch(() => {}); }
   return rows;
 }
 
