@@ -35,7 +35,8 @@
  *        group, stdout+stderr in <dir>/<job>.log, state in <dir>/<job>.json.
  *        --slots (default 3; env RUN_BG_SLOTS, else STARDUST_BROWSER_SLOTS) is a
  *        soft concurrency cap: a job waits, first come first served, until fewer
- *        than that many jobs are running. Both sides of the number: each capture
+ *        than that many jobs are running (one with more slots does not wait for
+ *        those that queue under fewer). Both sides of the number: each capture
  *        is a Chromium and one `gate.sh --full` round holds three of them at its
  *        peak (the three probes run in parallel), so the cap bounds the Chromiums
  *        at three per slot; yet at 3 slots a recorded hands-off fan-out (several
@@ -58,7 +59,8 @@
  *        one line per job and, for ended jobs, its verdict lines: log lines
  *        matching --grep (default: the gate instruments' verdict vocabulary),
  *        else the last --tail (8) lines. A job that still runs shows its last
- *        line that starts with "NOW: ": something to act on before it ends.
+ *        line that starts with "NOW: ": something to act on before it ends. A
+ *        new one ends the wait at once; each ends one wait only.
  *        Exit 0 = every named job ended; 75 = some still queued/running —
  *        run `wait` again as your NEXT step. Never loop on it inside one
  *        command; that recreates the blocked step this tool removes.
@@ -120,7 +122,7 @@
 
 /* eslint-disable no-restricted-syntax, brace-style, object-curly-newline, max-len */
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, realpathSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEADLINE_EXIT, runCapped } from './run-capped.mjs';
@@ -189,6 +191,7 @@ class UsageError extends Error { constructor(msg, code = 125) { super(msg); this
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const statePath = (dir, name) => join(dir, `${name}.json`);
 export const logPath = (dir, name) => join(dir, `${name}.log`);
+const toldPath = (dir, name) => join(dir, `${name}.told`); // how many of its NOW lines were shown
 const secondsBetween = (a, b) => Math.max(0, Math.round((new Date(b || Date.now()) - new Date(a)) / 1000));
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
 
@@ -301,6 +304,7 @@ export function start(dir, name, cmd, args, { timeoutSec = null, slots = DEFAULT
     deadline = h && h.seconds ? { sec: h.seconds, source: `hint from ${h.script}`, note: null }
       : { sec: DEFAULT_TIMEOUT_SEC, source: 'default', note: h ? `${h.script} gave no usable deadline hint (${h.why}) — the default ${DEFAULT_TIMEOUT_SEC}s applies` : null };
   }
+  rmSync(toldPath(dir, name), { force: true });
   // Written once, before the spawn; from here on the wrapper is the file's only writer.
   const st = { name, cmd, args, cwd: process.cwd(), timeoutSec: deadline.sec, timeoutSource: deadline.source, slots, queuedAt: new Date().toISOString(), wrapperPid: null, wrapperStart: null, launchedAt: null, childPid: null, childStart: null, endedAt: null, exit: null, timedOut: false };
   writeState(dir, st);
@@ -319,7 +323,7 @@ async function runWrapper(dir, name) {
   for (;;) {
     const others = listJobs(dir).filter((j) => j.name !== name);
     const running = others.filter((j) => phase(j) === 'running').length;
-    const ahead = others.filter((j) => phase(j) === 'queued' && (j.queuedAt < st.queuedAt || (j.queuedAt === st.queuedAt && j.name < name))).length;
+    const ahead = others.filter((j) => phase(j) === 'queued' && (j.slots || DEFAULT_SLOTS) >= st.slots && (j.queuedAt < st.queuedAt || (j.queuedAt === st.queuedAt && j.name < name))).length;
     if (running < st.slots && ahead === 0) break;
     await sleep(Math.min(POLL_MS, 1000));
   }
@@ -355,8 +359,17 @@ export function describe(st, ph = phase(st)) {
   return st.timedOut ? `${st.name}  deadline ${st.timeoutSec}s exceeded (exit ${DEADLINE_EXIT}: no verdict — re-run, or raise --timeout for a legitimately huge page)${took}` : `${st.name}  done exit=${st.exit}${took}`;
 }
 
-/** What a job that still runs has to say already: its last line that starts with "NOW: ". */
-const nowLine = (p) => { try { return readFileSync(p, 'utf8').split('\n').filter((l) => l.startsWith('NOW: ')).pop()?.slice(0, 1200) || null; } catch { return null; } };
+/** What a job that still runs has to say already: its lines that start with "NOW: ". The report shows the last one. */
+const nowLines = (p) => { try { return readFileSync(p, 'utf8').split('\n').slice(0, -1).filter((l) => l.startsWith('NOW: ')); } catch { return []; } };
+const nowLine = (p) => nowLines(p).pop()?.slice(0, 1200) || null;
+const toldOf = (dir, name) => { try { return Number(readFileSync(toldPath(dir, name), 'utf8')) || 0; } catch { return 0; } };
+const news = (dir, name) => nowLines(logPath(dir, name)).length > toldOf(dir, name);
+/** The report, and a note of which NOW lines it showed: none of them ends another wait. */
+function tell(dir, names, opts) {
+  const seen = names.filter((n) => existsSync(logPath(dir, n))).map((n) => [n, nowLines(logPath(dir, n)).length]); const r = report(dir, names, opts);
+  for (const [n, k] of seen) if (k) writeFileSync(toldPath(dir, n), String(k));
+  return r;
+}
 
 export function report(dir, names, { tail = DEFAULT_TAIL, grep = null, hidden = 0, elapsedSec = 0, ceilingSec = 0 } = {}) {
   const lines = []; let pending = 0;
@@ -394,13 +407,13 @@ export async function wait(dir, requested, { maxSec = DEFAULT_MAX_SEC, tail, gre
   const t0 = Date.now();
   for (;;) {
     const pending = names.map((n) => readState(dir, n)).filter((st) => st && isPending(st));
-    if (!pending.length || (Date.now() - t0) / 1000 >= ceilingSec) break;
+    if (!pending.length || (Date.now() - t0) / 1000 >= ceilingSec || pending.some((st) => news(dir, st.name))) break;
     await sleep(Math.min(POLL_MS, Math.max(50, ceilingSec * 1000 - (Date.now() - t0))));
   }
-  return report(dir, names, { tail, grep, hidden, elapsedSec: (Date.now() - t0) / 1000, ceilingSec });
+  return tell(dir, names, { tail, grep, hidden, elapsedSec: (Date.now() - t0) / 1000, ceilingSec });
 }
 
-export function status(dir, requested, { tail, grep, all = false } = {}) { const { names, hidden } = pickNames(dir, requested, { all }); return report(dir, names, { tail, grep, hidden }); }
+export function status(dir, requested, { tail, grep, all = false } = {}) { const { names, hidden } = pickNames(dir, requested, { all }); return tell(dir, names, { tail, grep, hidden }); }
 
 export function showLog(dir, name, { tail = 40, grep = null } = {}) {
   if (!name) throw new UsageError(`run-bg: log needs a <job>\n${HELP}`);
@@ -443,7 +456,7 @@ export async function clean(dir, { all = false } = {}) {
   }
   for (const j of listJobs(dir)) {
     if ((isPending(j) || isOrphan(j)) && (!all || (targets.get(j.name) || []).some((x) => survivors.has(x.pid)))) continue;
-    for (const p of [statePath(dir, j.name), logPath(dir, j.name)]) { try { unlinkSync(p); } catch { /* gone */ } }
+    for (const p of [statePath(dir, j.name), logPath(dir, j.name), toldPath(dir, j.name)]) { try { unlinkSync(p); } catch { /* gone */ } }
     if (!targets.has(j.name)) out.push(`run-bg: removed ${j.name}`);
   }
   return out.join('\n');

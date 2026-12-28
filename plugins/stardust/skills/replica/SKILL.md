@@ -91,10 +91,10 @@ to this skill) to `stardust/scripts/<skill>/` and run them from the project root
 | Run anything long | `replica/run-bg.mjs start --name <n> -- <command>`, then one `wait <n>` per step, never two in one command |
 
 Habits that earlier runs proved: measure before writing CSS; start `check-once.mjs freeze` in the background as soon as
-the page list exists; write one importer per page type, for all its pages; check the first page of every type once, as
-soon as its live pictures are there, before any second round, and every page before any third. No type waits for the
-menu. What a step prints is paid for again at every later step: write pages, stylesheets, records and logs to a file
-and read the part you need.
+the page list exists; write one importer per page type, for all its pages; build the home page in the first batch and
+repair it first when it fails; check the first page of every type once, as soon as its live pictures are there, before
+any second round, and every page before any third. No type waits for the menu. What a step prints is paid for again at
+every later step: write pages, stylesheets, records and logs to a file and read the part you need.
 
 ## Records
 

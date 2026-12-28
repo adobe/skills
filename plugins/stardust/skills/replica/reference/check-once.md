@@ -15,9 +15,9 @@ node $BG start --name <unit> -- node $C --only <slug,…> --eds-host https://<br
 node $BG wait <unit> # not `freeze`: it says NOW when there is something to check
 ```
 
-**One `run-bg.mjs wait` per step.** It returns after two minutes at the latest; while it says `still going`, call it again
-as your next step. Never put several waits or a `sleep` in one command, and never run a check in the foreground: the
-shell's time limit stops it half way. After about 5 minutes without a step of yours, everything you have read so far is paid for again.
+**One `run-bg.mjs wait` per step.** It returns after two minutes at the latest, and at once at a new `NOW` line;
+while it says `still going`, call it again as your next step. Never put several waits or a `sleep` in one command, and
+never run a check in the foreground: the shell's time limit stops it half way. After about 5 minutes without a step of yours, everything you have read so far is paid for again.
 
 A stopped `freeze` or check keeps what it finished: start the same command again and it does the rest. A check judges
 page by page and writes each result at once (`gates/check/pages/<slug>.json`; the log names it), so read and fix the
@@ -27,6 +27,11 @@ gets a third: with `--only` too, the check takes along what was built and never 
 
 All captures, second looks and checks of the project share one queue of three browsers, at most two of them on the live
 site. Starting several checks at once makes none of them faster: start one for all pages that are ready.
+
+**The home page does not wait for the others.** When it fails, the check says `NOW: the home page failed` with its causes and
+goes on. Repair it first, publish it, shared code too, and check it alone beside that check
+(`run-bg.mjs start --slots 9 … --only <home>`); nobody comes along then. It has the same three rounds as every page. After
+the third the line names `--again`: one more check, as soon as it is repaired. If that fails too, go on with the others.
 
 A page of yours is photographed as soon as it is still: no open request, no block loading, no timer up to 12 s left to
 fire, nothing moving. A page that never gets still costs many seconds at every width (`restless` in

@@ -79,7 +79,8 @@ Passes when, at every width: ≤ threshold, height within ${HEIGHT_TOL * 100} %,
 A stopped check keeps what it judged: the same command again does the rest. Order: a home page never judged, one page of every type
   without a result, then a changed home page, then in turn a
   changed page and one never judged, then third rounds, then the rest. With --only too: before a second round one page of every
-  such type comes along, before a third every page never judged (${ALONG_MAX} a check), where its document and live pictures are here.
+  such type comes along, before a third every page never judged (${ALONG_MAX} a check), where its document and live pictures are here;
+  nobody with the home page alone while another check works. A home page that failed is named at once in a line NOW.
 A page without live pictures at one of the widths is left out: neither passed nor failed. Only freeze captures them.
 A film that plays by itself is a plain area in the picture; the film (address, file or running time), its place and its size are compared.
 Code: a page is judged only with the scripts and styles that are here. Where the live host still hands out older ones from its
@@ -984,11 +985,13 @@ async function check(o) {
     }
   };
   for (const p of chosen.values()) await stale(p);
+  // the home page alone, beside a check that still works: that one judges the others, nobody comes along
+  const beside = !!o.only && o.stage !== 'prototype' && [...chosen.values()].every(isHome) && readdirSync(join(out, 'pages')).filter((f) => f.endsWith('.json')).map((f) => readJson(join(out, 'pages', f))).some((x) => x && x.pending && x.by && x.by !== process.pid && alive(x.by));
   const waiting = (slug) => { const x = readJson(pageFile(slug)) || {}; const kind = waitsFor(x, { fresh: fresh.has(slug), inputs: sums.get(slug) }); return { x, kind, late: kind === 'fixed' && roundsOf(x) >= 2 }; };
   // no second round before every type had its first, no third one before every page had: with --only those pages come along
   const asked = [...chosen.keys()].map(waiting); const second = !!o.only && asked.some((x) => ['fixed', 'routine'].includes(x.kind)); const third = !!o.only && asked.some((x) => x.late);
-  const roster = o.stage === 'prototype' ? { open: [], rest: [] } : rosterOf(o, { gateAll, chosen, more: second, all: third, pageFile }); const first = firstOfTypes(roster.open); const opens = second ? first.first.filter((slug) => !chosen.has(slug)) : [];
-  const never = third ? [...roster.open.filter((p) => !p.asked && !p.tried && !p.busy && !opens.includes(p.slug)), ...roster.rest] : []; const ready = freezeOrder(never.filter((p) => p.built && p.live)).map((p) => p.slug); const along = [...opens, ...ready.slice(0, ALONG_MAX)];
+  const roster = o.stage === 'prototype' ? { open: [], rest: [] } : rosterOf(o, { gateAll, chosen, more: second, all: third, pageFile }); const first = firstOfTypes(roster.open); const opens = second && !beside ? first.first.filter((slug) => !chosen.has(slug)) : [];
+  const never = third && !beside ? [...roster.open.filter((p) => !p.asked && !p.tried && !p.busy && !opens.includes(p.slug)), ...roster.rest] : []; const ready = freezeOrder(never.filter((p) => p.built && p.live)).map((p) => p.slug); const along = [...opens, ...ready.slice(0, ALONG_MAX)];
   for (const p of along.length ? pagesOf({ ...o, only: along }, gateAll).pages : []) { chosen.set(p.slug, p); await stale(p); }
   if (along.length) log(o, 'taken along', { pages: along });
   if (never.length) console.log(`never judged${ready.length ? `, taken along before the third rounds: ${some(ready.slice(0, ALONG_MAX))}${ready.length > ALONG_MAX ? ` (${ready.length - ALONG_MAX} more with the next check)` : ''}` : ''}${ready.length < never.length ? `${ready.length ? ';' : ','} ${never.length - ready.length} not built or without live pictures yet` : ''}`);
@@ -1114,6 +1117,7 @@ async function check(o) {
     page.at = new Date().toISOString(); if (wait.length) { writeJson(pageFile(slug), { ...page, pending: String(wait[0]), by: process.pid }); return wait; }
     writeJson(pageFile(slug), page); const row = pageRow(page); pages.push(row);
     if (fresh.has(slug)) console.log(`[${pages.length}/${chosen.size}] ${slug}: ${row.pass ? 'pass' : row.owed ? OWED : `✗ ${row.reasons.join('; ').slice(0, 200)}`}`);
+    const back = fresh.has(slug) && o.stage !== 'prototype' && isHome(chosen.get(slug)) && homeAgain({ slug, row, fails: Math.max(...Object.values(page.widths).map((r) => r.fails || 0)), again: !!page.again, left: chosen.size - pages.length }); if (back) console.log(back);
     if (Date.now() - written > 20000) summarize();
     return wait;
   };
@@ -1251,6 +1255,15 @@ export function stillInWork({ record, inputs, ready, busy }) {
   return inputs && inputs !== record.inputs ? 'failed, changed since' : null;
 }
 const closedText = (l) => `nothing left that this run may do: every page passes but ${l.join(', ')}, with every check used. List ${l.length > 1 ? 'them' : 'it'} first in the report and stop: another check or session cannot change it`;
+/**
+ * Said as soon as the home page failed while this check still has other pages to judge: it does not wait for them, and run-bg.mjs ends its wait at
+ * such a line. After its last round it names --again, which the home page gets as soon as it was changed. Not where that is used too, where it could
+ * not be judged, or only owes its actions. → a line, or null. Pure.
+ */
+export function homeAgain({ slug, row, fails, again, left }) {
+  const last = fails >= ROUNDS; if (!left || row.pass || row.owed || row.error || (last && again)) return null;
+  return `NOW: the home page failed${last ? `, its ${ROUNDS} rounds are used` : ''}, ${left} other page(s) are still being judged. Repair it first, all its causes, publish it, and check it beside this check, which goes on: run-bg.mjs start --slots 9 … --only ${slug}${last ? ' --again, once' : ''}. ${row.reasons.join('; ').slice(0, 600)}`;
+}
 /** Said once most pages pass: what a late change to shared code costs. → a line, or null. Pure. */
 export const dueAgain = (pass, of) => (pass > 1 && pass * 2 > of ? `a change to shared code now makes the ${pass} pages that pass due again: collect all such changes first, publish them together, check once` : null);
 /** Why a reference cannot judge a page, or null. Pure. */

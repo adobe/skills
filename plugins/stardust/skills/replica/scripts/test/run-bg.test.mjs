@@ -100,6 +100,17 @@ await check('a job that still runs shows what it has to say already, once it sai
   assert.equal(bg('start', '--name', 'n', '--', process.execPath, '-e', "console.log('NOW: the first ones are ready: a,b');console.log('more');setTimeout(()=>{},6000)").code, 0);
   let r; for (let i = 0; i < 5 && !/NOW/.test(r?.out || ''); i += 1) r = bg('wait', '--max', '1', 'n'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /^n {2}running.*\n {2}NOW: the first ones are ready: a,b$/m); assert.doesNotMatch(r.out, /more/); bg('wait', '--max', '20', 'n');
 });
+await check('a new NOW line ends the wait at once, each line one wait only; a job started again tells anew', async () => {
+  const job = "console.log('NOW: one');setTimeout(()=>console.log('NOW: two'),4000);setTimeout(()=>{},9000)"; assert.equal(bg('start', '--name', 'now', '--slots', '9', '--', process.execPath, '-e', job).code, 0);
+  const took = (...args) => { const t0 = Date.now(); const r = bg('wait', ...args, 'now'); return { ...r, s: (Date.now() - t0) / 1000 }; };
+  let r = took('--max', '20'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /NOW: one/); r = took('--max', '20'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /NOW: two/);
+  r = took('--max', '1'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.ok(r.s >= 1, 'told already: the wait goes on'); r = took('--max', '30'); assert.equal(r.code, 0, r.out);
+  assert.equal(bg('start', '--name', 'now', '--slots', '9', '--', process.execPath, '-e', job).code, 0); r = took('--max', '20'); assert.equal(r.code, STILL_RUNNING_EXIT, r.out); assert.match(r.out, /NOW: one/); took('--max', '30'); took('--max', '30');
+});
+await check('a job with more slots does not wait behind those that queue under fewer', () => {
+  for (const [name, slots, ms] of [['s1', '1', 6000], ['s2', '1', 10], ['s3', '9', 10]]) assert.equal(bg('start', '--name', name, '--slots', slots, '--', process.execPath, '-e', `setTimeout(()=>{},${ms})`).code, 0);
+  assert.equal(bg('wait', '--max', '30', 's1', 's2', 's3').code, 0); const [a, b, c] = ['s1', 's2', 's3'].map(state); assert.ok(c.launchedAt < a.endedAt, 's3 did not wait'); assert.ok(b.launchedAt >= a.endedAt, 's2 did');
+});
 await check('log is bounded: --tail and --grep', () => {
   const t = bg('log', 'a', '--tail', '2');
   assert.equal(t.code, 0); const lines = t.out.trim().split('\n'); assert.equal(lines.length, 3, t.out); assert.match(lines[0], /a\.log: \d+ lines, showing the last 2$/); assert.match(lines[2], /run-bg: a ended exit=2/);
