@@ -144,7 +144,8 @@ export function installActions() {
   S.rows = () => { fresh(); const m = {}; for (const e of all()) { if (e.closest(FOREIGN)) continue; const r = row(e); if (r) m[r.id] = r; } return m; };
   S.state = () => ({
     scroll: Math.round(scrollY), height: document.documentElement.scrollHeight, path: location.pathname + location.search + location.hash, step: window.navigation?.currentEntry?.index ?? 0,
-    media: [...document.querySelectorAll('video,audio')].filter((v) => !v.closest(FOREIGN)).map((v) => ({ id: id(v), plays: !v.paused })),
+    // `plays`: not one whose file is broken or missing; `waits`: it starts by itself as soon as enough of it is here
+    media: [...document.querySelectorAll('video,audio')].filter((v) => !v.closest(FOREIGN)).map((v) => { const works = !v.error && v.networkState !== 3; return { id: id(v), plays: !v.paused && works, waits: v.paused && v.autoplay && works && v.networkState !== 0 }; }),
   });
 
   // ---- the controls
@@ -183,11 +184,16 @@ export function installActions() {
     return listens(e) && small(e.offsetWidth) && small(e.offsetHeight) && !e.closest('a[href],button,[role=button],summary,label') && !e.querySelector('a[href],button,input,[role=button]') ? 'plain' : null;
   };
   const isOff = (e) => e.disabled === true || e.getAttribute('aria-disabled') === 'true' || /(^|[\s_-])(swiper-button-disabled|slick-disabled|is-disabled)([\s_-]|$)/.test(e.getAttribute('class') || '');
+  // one control for one thing: a wrapper gives way to the control inside it
+  const single = (list) => list.filter((c) => !list.some((o) => o !== c && c.e.contains(o.e) && !(c.kind === 'hover' && o.kind === 'plain') && (c.kind !== 'button' || o.kind !== 'plain')))
+    .filter((c, _, l) => !['plain', 'choice'].includes(c.kind) || c.e.matches('input') || !l.some((o) => o !== c && o.e.contains(c.e)));
+  /** Of controls found at different places of the page, { id, kind } each: the ids of those that are one with another. A tall wrapper is near the window before the button inside it is. */
+  S.doubles = (found) => { const l = found.map((c) => ({ ...c, e: S.els[c.id] })); const kept = new Set(single(l)); return l.filter((c) => !kept.has(c)).map((c) => c.id); };
   /** Every control a visitor sees. `among`: only these row ids and what surrounds them (what an action has just shown); `view`: only what is near the window. */
   S.controls = (among, view) => {
     fresh(); const near = (e) => { const b = e.getBoundingClientRect(); return b.width > 1.5 && b.height > 1.5 && b.bottom > -50 && b.top < innerHeight + 50; };
     const news = among && new Set(among); const isNew = (e) => !news || news.has(S.ids.get(e)) || [...e.querySelectorAll('*')].some((c) => news.has(S.ids.get(c)));
-    let list = [];
+    const list = [];
     for (const e of all()) {
       if (view && !near(e)) continue; const a = link(e); if (a && a !== e) continue;
       let kind = kindOf(e); const word = kind === 'button' ? arrowOf(e) : null;
@@ -198,11 +204,8 @@ export function installActions() {
     }
     // an entry and its arrow: the arrow opens it on a phone, the entry where there is a mouse
     for (const c of [...list]) if (c.word) { const entry = list.find((o) => o.e === c.word); if (entry) list.splice(list.indexOf(innerWidth < 900 ? entry : c), 1); }
-    // one control for one thing: a wrapper gives way to the control inside it
-    list = list.filter((c) => !list.some((o) => o !== c && c.e.contains(o.e) && !(c.kind === 'hover' && o.kind === 'plain') && (c.kind !== 'button' || o.kind !== 'plain')));
-    list = list.filter((c) => !['plain', 'choice'].includes(c.kind) || c.e.matches('input') || !list.some((o) => o !== c && o.e.contains(c.e)));
     const seen = [];
-    return list.flatMap(({ e, kind, word }) => {
+    return single(list).flatMap(({ e, kind, word }) => {
       const b = e.getBoundingClientRect(); const x = Math.round(b.left + b.width / 2); const y = Math.round(b.top + scrollY + b.height / 2);
       if (seen.some((s) => Math.abs(s[0] - x) < 4 && Math.abs(s[1] - y) < 4)) return []; seen.push([x, y]);
       const form = e.form || e.closest('form'); const a = link(e); const to = a && chapter(a);

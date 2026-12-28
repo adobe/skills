@@ -79,11 +79,18 @@ const PAGES = {
     ${[['Dawn', 'Noon', 'Dusk', 'Night'], Array.from({ length: 12 }, (_, i) => `Number ${i}`), ['Austria', 'Belgium', 'Chile']].map((l, i) => `<div id="l${i}" role="listbox" class="hide">${l.map((t) => `<div role="option">${t}</div>`).join('')}</div>`).join('')}<div style="height:900px"></div></main>
     <script>[0,1,2].forEach((i)=>{const B=document.querySelector('#b'+i);const L=document.querySelector('#l'+i);const set=(o)=>{L.classList.toggle('hide',!o);B.setAttribute('aria-expanded',o)};B.addEventListener('click',()=>set(L.classList.contains('hide')));addEventListener('keydown',(e)=>{if(e.key==='Escape')set(false)});
     L.addEventListener('click',(e)=>{if(${f === 'choice'}&&e.target.textContent==='Night')return;if(i===0)document.querySelector('#said').textContent='It is '+e.target.textContent.toLowerCase();if(i===2)document.title='touched';set(false)})})</script>`,
+  // a film behind a button. '': the player stands there and the button starts it. The others make a new player in place of all the frame holds, and the whole
+  // tall frame has the hand: `made` starts by itself when its file has come, `still` only stands there, `broken` has no file, `dead`: the button does nothing
+  film: (f) => `<header><a href="/">Home</a></header><main><div style="height:700px"></div><div id="f" style="width:302px;height:600px;background:#ddd;${f ? 'cursor:pointer' : ''}">${f ? '' : '<video id="v" class="hide" muted width="302" height="300" src="/tone.wav"></video>'}<p style="height:260px;margin:0">The harbour in the morning</p><button>Play video</button></div><div style="height:900px"></div></main>
+    <script>const F=document.querySelector('#f');document.querySelector('button').addEventListener('click',(e)=>{${f === 'dead' ? '' : f ? `F.innerHTML='<video muted ${f === 'still' ? '' : 'autoplay'} width="302" height="300" src="/${f === 'broken' ? 'none' : 'tone'}.wav"></video>'` : "const v=document.querySelector('#v');document.querySelector('#f p').remove();e.target.remove();v.classList.remove('hide');v.play()"}})</script>`,
   form: () => `<header><a href="/">Home</a></header><main><iframe name="f" title="f"></iframe><form method="post" action="/send?form" target="f"><input name="mail" placeholder="Your mail"><button>Send</button></form><button id="a">Order now</button><button id="b">Sign up</button><button id="c">Join</button><button id="d">Subscribe</button></main>
     <script>const F=document.querySelector('form');const on=(i,fn)=>document.querySelector(i).addEventListener('click',fn);on('#a',()=>F.submit());on('#b',()=>F.requestSubmit());
     const frame=()=>{const x=document.createElement('iframe');document.body.append(x);return x};on('#c',()=>{const d=frame().contentDocument;d.body.innerHTML='<form method="post" action="/send?frame"></form>';d.querySelector('form').submit()});on('#d',()=>frame().contentWindow.HTMLFormElement.prototype.submit.call(F));</script>`,
 };
+// half a minute of silence, one byte for each of 8000 samples a second: a player plays it as it plays a film
+const tone = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVEfmt '), Buffer.from([16, 0, 0, 0, 1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x40, 0x1f, 0, 0, 1, 0, 8, 0]), Buffer.from('data'), Buffer.alloc(4), Buffer.alloc(240000, 128)]); tone.writeUInt32LE(tone.length - 8, 4); tone.writeUInt32LE(240000, 40);
 const arrived = []; const server = createServer((q, r) => {
+  if (q.url === '/tone.wav') { setTimeout(() => { r.setHeader('content-type', 'audio/wav'); r.end(tone); }, 1200); return; } if (q.url === '/none.wav') { r.statusCode = 404; r.end(); return; }
   const u = new URL(q.url, 'http://x'); if (u.pathname === '/send') { arrived.push(q.url); r.end('ok'); return; } const body = PAGES[u.pathname.slice(1)]; r.setHeader('content-type', 'text/html');
   r.end(body ? `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title><style>${CSS}</style></head><body>${body(u.searchParams.get('f') || '')}</body></html>` : 'none');
 });
@@ -150,6 +157,12 @@ await check('a control that changes only what also moves by itself: not checked,
   const [, r, dead] = more; const at = (n) => r.controls.find((x) => x.text === n); assert.ok(r.restless.length && r.restless.every((x) => /^Scene \d/.test(x.t)), JSON.stringify(r.restless)); assert.ok(at('Next scene').did.unclear.every((x) => /^Scene/.test(x.t))); assert.ok(!at('More').did.none && !at('More').did.unclear);
   const n = compareActions(r, r, { place }); assert.deepEqual(n.problems, []); assert.match(tellNotes(n.notes).join('\n'), /^1 action\(s\) NOT CHECKED: [^\n]*"Next scene"$/); assert.match(actionsText(r), /\*\*Next scene\*\*[^\n]*NOT CLEAR/); assert.match(say(r, dead), /^action "More" does nothing: on the live page it shows More about it; here only what also moves by itself changed: /);
 });
+const films = await all(['', 'made', 'still', 'broken', 'dead'].map((f) => () => use('film', 1440, f)));
+await check('a player the button makes counts as playing, also when its file takes a second; one that only stands there, has no file or never comes is named', () => {
+  const [player, made, still, broken, dead] = films; for (const r of films) assert.deepEqual(r.controls.filter((x) => x.at === 'page').map((x) => [x.text, x.kind]), [['Play video', 'button']], 'the frame is not a control of its own');
+  assert.deepEqual(player.controls.find((x) => x.text === 'Play video').did.media, ['plays']); assert.equal(say(player, made), ''); assert.equal(say(made, player), ''); assert.equal(say(made, made), '');
+  for (const r of [still, broken]) assert.equal(say(player, r), 'action "Play video" plays nothing: the film plays on the live page'); assert.match(say(player, dead), /^action "Play video" does nothing[^\n]*$/);
+});
 const slow = await all([['turner'], ['brief'], ['brief', 'own'], ['brief', 'silent']].map(([p, f]) => () => use(p, 1440, f)));
 await check('a slider that turns every three seconds stands still: its arrow has an effect, ten buttons that do nothing have none', () => {
   const [r] = slow; assert.deepEqual(r.restless, []); assert.ok(!r.controls.find((x) => x.text === 'Next slide').did.none); const dead = r.controls.filter((x) => /^Dead/.test(x.text)); assert.equal(dead.length, 10); assert.ok(dead.every((x) => x.did.none && !x.did.unclear), JSON.stringify(dead.map((x) => x.did)));
@@ -184,6 +197,8 @@ const said = (l, b) => { const r = compareActions(rec(l), rec(b), { place }); re
 await check('changes: a row that was rebuilt and looks the same did not change; one that moves by itself says nothing', () => {
   const look = (rows, more = {}) => ({ rows: Object.fromEntries(rows.map((r) => [r.id, r])), state: { scroll: 0, path: '/', media: [], ...more } }); const r = (id, t, x = 0) => ({ id, k: 'text', t, x, y: 0 });
   assert.deepEqual(changes(look([r(1, 'a')]), look([r(2, 'a')])).appeared, []); assert.deepEqual(changes(look([r(1, 'a')]), look([r(1, 'b')]), new Set([1])).appeared, []); assert.equal(changes(look([r(1, 'a')]), look([r(1, 'a', 50)])).moved[0].dx, 50);
+  const media = (l, m) => changes(look([], { media: l }), look([], { media: m })).media; const v = (id, plays) => ({ id, plays }); assert.deepEqual(media([v(1, true)], [v(2, true)]), [], 'it was playing before and was only made anew');
+  assert.deepEqual(media([v(1, true)], [v(2, true), v(3, true)]), ['plays']); assert.deepEqual(media([v(1, true)], [v(1, false), v(2, true)]), ['stops', 'plays']); assert.deepEqual(media([], [v(1, false)]), []);
 });
 await check('pairs: by words wherever they are, without words by place', () => { const { got } = pairs([c('Open'), c('', { x: 500 })], [c('', { x: 505 }), c('Open', { x: 900, y: 900 })]); assert.deepEqual([...got].sort(), [[0, 1], [1, 0]]); });
 await check('an action the live page listed but could not use, and another company\'s, are notes', () => {

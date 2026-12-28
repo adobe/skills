@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { armScript, installActions } from './actions-in-page.mjs';
 import { BACK, CLOSE, MORE, NEXT, UNUSED, nameOf, told } from './actions-compare.mjs';
 
-export const ACTIONS_VERSION = 3; // a record of another version is not compared: raise it when what is recorded changes
+export const ACTIONS_VERSION = 4; // a record of another version is not compared: raise it when what is recorded changes
 export const ACTION_WIDTHS = [1440, 360]; // where there is a mouse, and a phone
 export const ACTION_LIMIT_MS = Number(process.env.STARDUST_ACTION_LIMIT_MS) || 60000; // for all actions of one page at one width; twice that where the menus are used, for all pages with that header
 const MOUSE_FROM = 900; // px: from here on a menu may open when it is pointed at
@@ -28,7 +28,9 @@ export function changes(a, b, restless = new Set()) {
   const only = (x, y) => Object.values(x.rows).filter((r) => free(r.id) && (!y.rows[r.id] || y.rows[r.id].t !== r.t) && !twin(r, y.rows));
   const moved = Object.values(b.rows).filter((r) => free(r.id) && a.rows[r.id] && a.rows[r.id].t === r.t).map((r) => ({ id: r.id, dx: r.x - a.rows[r.id].x, dy: r.y - a.rows[r.id].y }))
     .filter((m) => Math.abs(m.dx) > 2 || (Math.abs(m.dy) > 2 && Math.abs(m.dy - scroll) > 2)); // what is fixed to the window goes with the scroll
-  const was = new Map(a.state.media.map((m) => [m.id, m.plays])); const media = b.state.media.filter((m) => was.has(m.id) && was.get(m.id) !== m.plays).map((m) => (m.plays ? 'plays' : 'stops'));
+  const was = new Map(a.state.media.map((m) => [m.id, m.plays])); const now = new Set(b.state.media.map((m) => m.id)); const media = b.state.media.filter((m) => was.has(m.id) && was.get(m.id) !== m.plays).map((m) => (m.plays ? 'plays' : 'stops'));
+  // a player the action has made plays too; not one that was playing before and was only made anew
+  const anew = a.state.media.filter((m) => m.plays && !now.has(m.id)).length; media.push(...b.state.media.filter((m) => !was.has(m.id) && m.plays).slice(anew).map(() => 'plays'));
   return { appeared: only(b, a), gone: only(a, b), moved, scroll, media, path: a.state.path !== b.state.path ? b.state.path : null, step: b.state.step > a.state.step };
 }
 /** The rows that differ between two looks, each once, as { k, t }; `of`: only these. Pure. */
@@ -88,6 +90,9 @@ export async function useActions(page, { width, shot = async () => null, earlier
     for (let i = 0; i < 3 && nothing(d) && !nav && !popup; i += 1) { // some answer only after a second
       await sleep(500); d = changes(a, await see(), restless); if (!nothing(d)) { by = 'press, late'; d = changes(a, await still(), restless); }
     }
+    // a film that starts by itself starts when enough of it has come
+    const film = async () => (await act('state')).media.some((m) => m.waits && !a.state.media.some((o) => o.id === m.id && o.waits));
+    for (let i = 0; i < 6 && await film(); i += 1) { await sleep(500); if (!await film()) d = changes(a, await still(), restless); }
     // it changed something after all, but only what also moves without it: that cannot be told from nothing, and is said (`unclear`)
     const unclear = nothing(d) && !nav && !popup && restless.size ? movers(a, await see(), restless) : [];
     return { by, d, unclear };
@@ -171,16 +176,18 @@ export async function useActions(page, { width, shot = async () => null, earlier
   };
 
   // ---- the list. Many pages show a control only when a visitor comes near it: it is made while going down the page
+  const known = new Set(); // what was found already
   const list = async () => {
     const got = new Map(); const height = await page.evaluate(() => document.documentElement.scrollHeight);
     for (let y = 0; y < Math.min(height, 40000); y += 600) { await scrollTo(y); await sleep(y ? 130 : 30); for (const c of await act('controls', null, true)) if (!got.has(c.id)) got.set(c.id, { ...c, seen: y }); }
+    (await act('doubles', [...got.values()].map(({ id, kind }) => ({ id, kind })))).forEach((id) => { known.add(id); got.delete(id); });
     await scrollTo(0); await sleep(120); return [...got.values()].sort((p, q) => (q.at === 'header') - (p.at === 'header') || p.y - q.y || p.x - q.x);
   };
   await park(); await act('calm', 2500, 300); // a header that is just coming back to its full height is not the same yet
   const header = createHash('sha256').update(await act('header')).digest('hex').slice(0, 16); const twin = await earlier(header, width); if (!twin) limit *= 2;
   // with nothing to use there is nothing to tell apart from what moves by itself. The way back to the top starts moves of its own, a header that
   // slides back: they end first, or their rows count as restless on every action
-  const all = await list(); rest = all.some((c) => !c.foreign && !c.off && !FORMS.includes(c.kind) && !(twin && c.at === 'header')) ? (await act('calm', 900, 300, 0), await watch()) : await see(); const known = new Set(all.map((c) => c.id)); all.forEach((c, i) => { c.n = i + 1; });
+  const all = await list(); rest = all.some((c) => !c.foreign && !c.off && !FORMS.includes(c.kind) && !(twin && c.at === 'header')) ? (await act('calm', 900, 300, 0), await watch()) : await see(); all.forEach((c, i) => { known.add(c.id); c.n = i + 1; });
   const shown = Object.values(rest.rows); const height = rest.state.height;
   const base = { links: shown.filter((x) => x.href).map((x) => ({ t: x.t, href: x.href, x: x.x, y: x.y })), words: [...new Set(shown.filter((x) => x.k === 'text').map((x) => x.t.slice(0, 200)))] };
   // the header first; what closes or lengthens the page last; a slider's way forward before its way back
