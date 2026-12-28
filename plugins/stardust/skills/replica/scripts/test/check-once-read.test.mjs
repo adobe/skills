@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import { siteFixture } from './lib/check-fixture.mjs';
 
 const text = { plain: 'A page without anything special', stuck: 'A page that waits for a picture for ever', loop: 'A page with a script that never ends' };
-// the picture is not visible, and the endless script leaves the capture alone: only reading hangs
-const bad = { stuck: '<img src="/never.png" alt="" style="position:absolute;width:0;height:0">', loop: '<script>addEventListener("scroll",()=>{if(!window.__sdStill)for(;;);});</script>' };
+// the picture is not visible, and the endless script leaves the capture alone, which does not ask for reduced motion: only reading hangs
+const bad = { stuck: '<img src="/never.png" alt="" style="position:absolute;width:0;height:0">', loop: '<script>addEventListener("scroll",()=>{if(matchMedia("(prefers-reduced-motion: reduce)").matches)for(;;);});</script>' };
 const t = await siteFixture('check-once-read', { slugs: Object.keys(text), env: { STARDUST_READ_LIMIT_MS: '6000' }, css: 'body{margin:0;font:16px/1.4 sans-serif}section{height:500px;padding:20px;box-sizing:border-box;background:#e8eef7}\n', body: (p, side) => `<main><section><p>${text[p]}</p></section><section><p>Second part</p></section></main>${side === 'build' ? bad[p] || '' : ''}` });
 if (!t) process.exit(0);
 await t.check('a page that never finishes loading and one whose script never ends: each stopped, tried once more and reported; the other page is judged', async () => {
