@@ -34,11 +34,12 @@ export async function siteFixture(name, { slugs, body, css, env = {}, files = {}
   for (const p of slugs) put(`content/${p}.html`, `<main><div>${p}</div></main>`);
   put('stardust/state.json', JSON.stringify({ site: { originUrl: live }, pages: slugs.map((slug) => ({ slug, url: `${live}/${slug}`, title: slug, type: slug, status: 'extracted' })) }));
   put('stardust/rollout/coverage/pages.json', JSON.stringify({ pages: slugs.map((slug) => ({ slug, path: `/${slug}`, title: slug, templateId: slug, source: { sourceUrl: `${live}/${slug}` }, delivery: { status: 'deployed', deployedUrl: `${page}/${slug}` } })) }));
-  const go = (args) => new Promise((ok) => { const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', ...args], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0', ...env } }); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => ok({ code, out })); });
+  const running = new Set(); const go = (args) => new Promise((ok) => { const c = spawn(process.execPath, ['stardust/scripts/replica/check-once.mjs', ...args], { cwd, env: { ...process.env, STARDUST_SERVED_WAIT_MS: '0', ...env } }); running.add(c); let out = ''; c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => { running.delete(c); ok({ code, out }); }); });
   return {
     put, get, page, loads, cwd, freeze: (...args) => go(['freeze', '--widths', String(width), ...args]), run: (...args) => go(['--eds-host', page, '--no-detail', '--widths', String(width), ...args]),
     file: (slug) => JSON.parse(get(`${G}/pages/${slug}.json`)), record: (slug) => JSON.parse(get(`${G}/pages/${slug}.json`)).widths[width], steps: (step) => get(`${G}/log.jsonl`).trim().split('\n').map((x) => JSON.parse(x)).filter((x) => x.step === step),
     check: async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message.slice(0, 1800)}`); } },
-    end: () => { for (const h of hosts) { h.closeAllConnections(); h.close(); } rmSync(cwd, { recursive: true, force: true }); console.log(failed ? `\n${name}: ${failed} check(s) failed` : `\n${name}: all checks passed`); process.exit(failed ? 1 : 0); },
+    // a check that is still running is ended first: in a folder that is gone, node's own mkdir never returns
+    end: async () => { await Promise.all([...running].map((c) => new Promise((ok) => { const t = setTimeout(() => c.kill('SIGKILL'), 8000); c.once('close', () => { clearTimeout(t); ok(); }); c.kill('SIGTERM'); }))); for (const h of hosts) { h.closeAllConnections(); h.close(); } rmSync(cwd, { recursive: true, force: true }); console.log(failed ? `\n${name}: ${failed} check(s) failed` : `\n${name}: all checks passed`); process.exit(failed ? 1 : 0); },
   };
 }
