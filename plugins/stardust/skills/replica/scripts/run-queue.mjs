@@ -15,6 +15,7 @@ import { cpus, freemem, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
 
 export const QUEUE = 'stardust/.work/browsers';
+export const COMPARES = 'stardust/.work/compares'; // comparing two pictures needs no browser: a queue of its own, limited by memory
 const STALE_MS = 120000; // a holder says every 20 s that it is there; its number may be another program's by now
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
@@ -40,26 +41,30 @@ function take(f) {
   if (!gone(old)) { try { writeFileSync(f, readFileSync(old, 'utf8'), { flag: 'wx' }); } catch { /* taken meanwhile */ } rmSync(old, { force: true }); return false; }
   rmSync(old, { force: true }); return take(f);
 }
-/** Run `fn` when one of `slots` places is free. → fn's result; `told({ waited, took })` in seconds, also when it throws. */
-export async function withBrowser(fn, { slots = 3, dir = QUEUE, pollMs = 200, told = () => {} } = {}) {
+/**
+ * Run `fn` when one of `slots` places is free, or `takes` of them. → fn's result; `told({ waited, took })` in seconds, also when it throws. `fits()` = is
+ * there room for it now? While others hold a place it waits for a yes; with nobody there it runs anyway.
+ */
+export async function withBrowser(fn, { slots = 3, dir = QUEUE, pollMs = 200, told = () => {}, takes = 1, fits = () => true } = {}) {
   mkdirSync(dir, { recursive: true }); const came = Date.now(); tickets += 1;
   const name = `wait-${String(came).padStart(15, '0')}-${process.pid}-${String(tickets).padStart(6, '0')}`; const ticket = join(dir, name);
-  writeFileSync(ticket, ''); hold(ticket); let place = null;
+  const wants = Math.min(takes, slots); writeFileSync(ticket, wants > 1 ? String(wants) : ''); hold(ticket); const places = [];
+  const asks = (f) => { try { return Number(readFileSync(join(dir, f), 'utf8')) || 1; } catch { return 1; } };
   try {
     for (;;) {
       const line = readdirSync(dir).filter((f) => /^wait-\d+-\d+-\d+$/.test(f)).sort().filter((f) => { if (f === name || !gone(join(dir, f), Number(f.split('-')[2]))) return true; rmSync(join(dir, f), { force: true }); return false; });
-      const before = line.indexOf(name); let free = 0;
-      for (let i = 0; i < slots && !place; i += 1) {
-        const f = join(dir, `place-${i}`); let there = true; try { statSync(f); } catch { there = false; }
-        if (there && !gone(f)) continue;
-        if (free >= before && take(f)) place = f; else free += 1; // those who came earlier get the other free ones
+      const before = line.slice(0, line.indexOf(name)).reduce((n, f) => n + asks(f), 0); const free = [];
+      for (let i = 0; i < slots; i += 1) { const f = join(dir, `place-${i}`); let there = true; try { statSync(f); } catch { there = false; } if (!there || gone(f)) free.push(f); }
+      if (free.length - before >= wants && (free.length === slots || fits())) { // those who came earlier get the other free ones
+        for (const f of free.slice(before)) if (places.length < wants && take(f)) places.push(f);
+        if (places.length === wants) break;
+        for (const f of places.splice(0)) drop(f);
       }
-      if (place) break;
       await sleep(pollMs + Math.random() * 50);
     }
   } finally { drop(ticket); }
   const start = Date.now(); const s = (a, b) => Math.round((b - a) / 100) / 10;
-  try { return await fn(); } finally { drop(place); told({ waited: s(came, start), took: s(start, Date.now()) }); }
+  try { return await fn(); } finally { for (const f of places) drop(f); told({ waited: s(came, start), took: s(start, Date.now()) }); }
 }
 /** At most `n` at once in this process, in order; `urgent` ones go before those that wait. */
 export function lanes(n) {
@@ -71,6 +76,11 @@ export function lanes(n) {
 const cpuTimes = () => cpus().reduce((a, c) => { const t = c.times; const all = t.user + t.nice + t.sys + t.idle + t.irq; return { all: a.all + all, busy: a.busy + all - t.idle }; }, { all: 0, busy: 0 });
 const number = (f) => { try { const n = Number(readFileSync(f, 'utf8').trim()); return Number.isFinite(n) ? n : null; } catch { return null; } };
 const available = () => { try { return Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))[1]) * 1024; } catch { return freemem(); } };
+/** Bytes a process can still take here, or null where the system does not say. What a container holds of files counts as free: it gives it back. */
+export function room() {
+  if (process.platform !== 'linux') return null; const limit = number('/sys/fs/cgroup/memory.max'); const used = number('/sys/fs/cgroup/memory.current'); if (limit == null || used == null) return available();
+  let files = 0; try { files = Number(/^inactive_file (\d+)/m.exec(readFileSync('/sys/fs/cgroup/memory.stat', 'utf8'))[1]); } catch { /* counted as taken */ } return Math.min(available(), limit - used + files);
+}
 /** The machine since `last` (a cpuTimes()): processors, how busy, memory, places taken. */
 export function machine(last, dir = QUEUE) {
   const now = cpuTimes(); const d = now.all - last.all; const mb = (n) => Math.round(n / 1048576);

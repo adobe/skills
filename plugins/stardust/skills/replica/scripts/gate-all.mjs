@@ -183,7 +183,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync, openSync, readSync, closeSync } from 'node:fs';
 import { freemem } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -349,7 +349,7 @@ Verdict = pixel criterion AND |Δh| ≤ height-tol × origin height AND clipped 
   tolerance: …"), counted in totals.offsetsWithinTolerance. gate.sh and --stage prototype keep the strict bound.
   Origin = the page's frozen reference (reference.mjs: primed, noise floor measured): the archetype gate dir's
   (gates/<slug>-<width>/), else one frozen once into the page's dir and reused; its self-varying rows are masked and
-  the row records noiseFloor and variableRows (--ref-captures <n>: reference.mjs --captures; --ref-actions: its --actions; --tint <dE>, --spots: pixel-compare's; --still: stitch-shot's, for the build side; a spot fails
+  the row records noiseFloor and variableRows (--compare-queue: for check-once.mjs, which gives its browser place back at "captured <slug>"; comparisons of the project then share two places; --ref-captures <n>: reference.mjs --captures; --ref-actions: its --actions; --tint <dE>, --spots: pixel-compare's; --still: stitch-shot's, for the build side; a spot fails
   the pixel criterion). A source that changed (exit 8 of the origin capture) is an error
   row, SOURCE CHANGED: <url> now <final URL | HTTP n>, with no crawl shot in its place. An UNSTABLE reference is an
   error row — reference-unstable: <line> — never a FAIL or a pass: pin the page's state (--consent / --dismiss /
@@ -445,7 +445,7 @@ export function parseArgs(argv) {
     else if (a === '--skip-existing') o.skip = true; else if (a === '--recapture-eds') o.recaptureEds = true; else if (a === '--recapture-origin') o.recaptureOrigin = true;
     else if (a === '--eds-host') o.edsHost = hostOrigin(v()); else if (a === '--blocked') o.blocked = new RegExp(v()); else if (a === '--try-blocked') o.tryBlocked = true; else if (a === '--crawl-shots') o.crawlShots = v();
     else if (a === '--origin-concurrency') o.oc = Number(v()); else if (a === '--eds-concurrency') o.ec = Number(v()); else if (a === '--probe-concurrency') o.pc = Number(v());
-    else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--tint') o.tint = Number(v()); else if (a === '--still') o.still = true; else if (a === '--spots') o.spots = true; else if (a === '--ref-captures') o.refCaptures = Number(v()); else if (a === '--ref-actions') o.refActions = true; else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
+    else if (a === '--threshold') o.threshold = Number(v()); else if (a === '--height-tol') o.heightTol = Number(v()); else if (a === '--tint') o.tint = Number(v()); else if (a === '--still') o.still = true; else if (a === '--spots') o.spots = true; else if (a === '--compare-queue') o.compareQueue = true; else if (a === '--ref-captures') o.refCaptures = Number(v()); else if (a === '--ref-actions') o.refActions = true; else if (a === '--clip-max') o.clipMax = Number(v()); else if (a === '--unit-tol') o.unitTol = Number(v());
     else if (a === '--no-clip') o.clip = false; else if (a === '--no-content') o.content = false; else if (a === '--no-probes') { o.clip = false; o.content = false; }
     else if (a === '--units') o.units = v(); else if (a === '--compare-only') o.compareOnly = true; else if (a === '--warmup') o.warmup = v(); else if (a === '--vh') o.vh = Number(v());
     else if (a === '--coverage') o.coverage = need(a, v()); else if (a === '--content-dir') o.contentDir = need(a, v());
@@ -850,7 +850,7 @@ export function formatSummary(summary) {
 // ---- runner ---------------------------------------------------------------------------------------------
 const HERE = dirname(fileURLToPath(import.meta.url));
 const STITCH = join(HERE, 'stitch-shot.mjs');
-const PIXEL = join(HERE, 'pixel-compare.mjs');
+const PIXEL = join(HERE, 'pixel-compare.mjs'); const PNG_FAST = join(HERE, 'png-fast.mjs');
 const REFERENCE = join(HERE, 'reference.mjs');
 // The diff skill's scripts dir (content-presence, clip-probe, unit-geometry), in whichever layout holds it (lib/resolve.mjs).
 const DIFF_DIR = (() => { const p = siblingPath('diff', 'unit-geometry.mjs'); return p ? dirname(p) : null; })();
@@ -909,6 +909,11 @@ export function dropPassedCaptures(d, { masks = [], edsUrl, key = null, probes =
   renameSync(tmp, join(d, 'pixel.json'));
   return pngs.length;
 }
+/** { width, height } of a PNG from its first bytes, or null. */
+export function pngSize(f) { let fd = null; try { fd = openSync(f, 'r'); const b = Buffer.alloc(24); return readSync(fd, b, 0, 24, 0) === 24 ? { width: b.readUInt32BE(16), height: b.readUInt32BE(20) } : null; } catch { return null; } finally { if (fd !== null) closeSync(fd); } }
+/** What comparing these two takes at most: a little over four times the larger picture (measured), and the program itself. Pure. */
+export const compareBytes = (sizes) => 150e6 + 4.2 * Math.max(0, ...sizes.map((s) => (s ? s.width * s.height * 4 : 0)));
+export const COMPARE_LARGE = 1.9e9; // from here on (at 2560 px: 40,000 rows) one comparison has the queue for itself
 /** A short digest of a value (canonical enough: the same code builds both sides) or of a file's bytes (null: unreadable). */
 export const digest = (v) => createHash('sha256').update(Buffer.isBuffer(v) ? v : JSON.stringify(v ?? null)).digest('hex').slice(0, 16);
 export const fileDigest = (f) => { try { return digest(readFileSync(f)); } catch { return null; } };
@@ -1532,6 +1537,7 @@ async function main() {
     if (masks.length) args.push('--mask', masks.join(','));
     if (opts.tint) args.push('--tint', String(opts.tint));
     if (opts.spots) args.push('--spots');
+    if (opts.compareQueue && !opts.clip && !opts.content) args.push('--no-pass-picture'); // settle deletes it with the page's pass
     if (existsSync(join(d, 'text-boxes.json'))) args.push('--text-boxes', join(d, 'text-boxes.json'));
     const r = await run('node', args);
     let px; try { px = JSON.parse(r.out); } catch { px = { error: lastLine(r.err) || `exit ${r.code}` }; }
@@ -1539,6 +1545,13 @@ async function main() {
     writeFileSync(join(d, 'pixel.json'), JSON.stringify(px, null, 2)); rec(p, 'pixel', px);
     log(`pixel ${p.slug} → ${px.error ? `ERROR ${px.error}` : `${px.aligned && px.aligned.used ? `aligned ${px.aligned.pct}% (unaligned ${px.pct}%), ${px.aligned.steps.length} offset step(s) ${px.aligned.totalShift}px` : `${px.pct}%`} Δh ${px.heightDelta}${px.textPct != null ? ` text ${px.textPct}%` : ''} ${px.pass ? 'PASS' : 'FAIL'}${!px.pass && withinTolerance(px) ? ' (strict bound; offsets within the roster tolerance — the row decides)' : ''}${px.maskedRows ? ` [MASKED ${px.maskedRows} rows: ${px.maskReason}]` : ''}`}`);
   }
+
+  // --compare-queue: a place in the project's queue for comparisons, two for one that needs much memory
+  const queued = async (p) => {
+    const { COMPARES, room, withBrowser } = await import('./run-queue.mjs');
+    const need = compareBytes([join(dir(p), 'origin.png'), join(dir(p), 'eds.png')].map(pngSize));
+    return withBrowser(() => compare(p), { dir: COMPARES, slots: 2, takes: need > COMPARE_LARGE ? 2 : 1, fits: () => { const free = room(); return free === null || free > need; }, told: (t) => console.log(`compared ${p.slug} waited ${t.waited} took ${t.took}`) });
+  };
 
   const VERDICT_OPTS = { threshold: opts.threshold, heightTol: opts.heightTol, clipMax: opts.clipMax, clipOn: opts.clip, contentOn: opts.content, stage: opts.stage, offsetMax: opts.offsetMax };
   function withinTolerance(px) { return verdict({ pixel: px }, VERDICT_OPTS).offsetsWithinTolerance; }
@@ -1560,7 +1573,7 @@ async function main() {
   };
   // The reuse key of a page's pass (passKey; header § REUSE), from what this run would gate it with and the capture
   // metas on disk — computed alike when the pass is written and when a later run asks whether it still stands.
-  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, STITCH, REFERENCE, ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs', 'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : [])].map(fileDigest);
+  const INSTRUMENTS = [fileURLToPath(import.meta.url), PIXEL, PNG_FAST, STITCH, REFERENCE, ...(DIFF_DIR ? ['content-presence.mjs', 'clip-probe.mjs', 'unit-geometry.mjs', 'live-snapshot.mjs', 'live-snapshot-capture.mjs'].map((f) => join(DIFF_DIR, f)) : [])].map(fileDigest);
   const inputsOf = localInputs({ contentDir: opts.contentDir, stage: opts.stage, coverage });
   const inputsSeen = new Map(); // once per page and job: the key written is the one the run started with
   const inputsFor = (p) => { if (!inputsSeen.has(p.slug)) inputsSeen.set(p.slug, inputsOf(p)); return inputsSeen.get(p.slug); };
@@ -1654,7 +1667,8 @@ async function main() {
         // a page whose probes read the live snapshot starts them once its origin (the freeze that writes it) is settled
         const after = needsSnapshot(p);
         await Promise.all([originSlot(() => captureOrigin(p)).then(() => (probing && after ? probe(p) : null)), edsSlot(() => captureEds(p)), probing && !after ? probe(p) : null]);
-        await compareSlot(() => compare(p));
+        if (opts.compareQueue) console.log(`captured ${p.slug}`); // no browser of this page from here on
+        await compareSlot(() => (opts.compareQueue ? queued(p) : compare(p)));
         await settle(p);
       }));
       continue;

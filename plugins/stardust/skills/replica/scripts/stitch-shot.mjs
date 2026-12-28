@@ -179,6 +179,7 @@
 import { writeFileSync, mkdirSync, existsSync, readFileSync, realpathSync, renameSync, rmSync } from 'fs';
 import { basename, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { readPng, writePng } from './png-fast.mjs';
 
 // browser.mjs lives in the master skill's scripts dir. Two layouts exist:
 // the plugin tree (skills/replica/scripts ↔ skills/stardust/scripts) and the
@@ -1222,10 +1223,10 @@ async function main() {
     const heightChange = heightChangeOf(initialH, totalH, capped);
     if (heightChange) console.error(`stitch-shot WARNING: the document's height changed during the capture (${initialH}px → ${totalH}px${capped ? `, still growing: followed up to the cap of ${heightCap(initialH, opts.vh)}px — an endless feed?` : ''}) — captured to ${capped ? 'the cap' : 'the settled height'}; the record says heightChange.`);
 
-    const outPng = new PNG({ width: opts.width, height: totalH });
-    outPng.data = stitchRows(chunks.map(({ y: cy, buf }) => ({ y: cy, img: PNG.sync.read(buf) })), opts.width, totalH);
+    const outPng = { width: opts.width, height: totalH };
+    outPng.data = stitchRows(chunks.map(({ y: cy, buf }) => ({ y: cy, get img() { return readPng(buf) || PNG.sync.read(buf); } })), opts.width, totalH); // one by one: a long page once in memory, not twice
     mkdirSync(dirname(out), { recursive: true });
-    const pngBuf = PNG.sync.write(outPng);
+    const pngBuf = await writePng(PNG, outPng);
     // --freeze-baseline writes baseline.png atomically (sibling temp + rename): a crash mid-write never leaves a
     // torn PNG a gate round would read as the origin. A normal capture keeps the plain write.
     if (opts.freezeBaseline) { const tmp = `${out}.${process.pid}.tmp`; writeFileSync(tmp, pngBuf); renameSync(tmp, out); }

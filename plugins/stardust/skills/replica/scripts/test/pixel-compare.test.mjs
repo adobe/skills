@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ALIGN, alignVerdict, alignedCompare, alignedPathOf, chroma, alignedLine, offsetBound, offsetBreakpoints, offsetMap, offsetsText, pixelVerdict, rowSignatures, spots, stepsOf, tinted,
+  ALIGN, alignVerdict, alignedCompare, alignedPathOf, chroma, alignedLine, offsetBound, offsetBreakpoints, offsetMap, offsetsText, pixelVerdict, rowSignatures, spots, stepsOf, stretchDiff, tinted,
 } from '../pixel-compare.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -59,11 +59,11 @@ const cards = (textSeed = (c) => c) => {
 };
 
 // the exact-match stand-in for pixelmatch: a pixel differs when any colour channel differs; red where it does
-const exact = (a, b, out, w, h) => {
+const exact = (a, b, out, w, h, reds = null) => {
   let n = 0;
   for (let i = 0; i < w * h * 4; i += 4) {
     const d = a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2];
-    if (d) n += 1;
+    if (d) n += 1; if (d && reds) reds[Math.floor(i / 4 / w)] += 1;
     if (out) { out[i] = d ? 255 : 230; out[i + 1] = d ? 0 : 230; out[i + 2] = d ? 0 : 230; out[i + 3] = 255; }
   }
   return n;
@@ -112,7 +112,7 @@ function suite(label, countDiff) {
     near(r.cand.pct, (100 * 10) / (H + 10), 1e-9, 'aligned pct');
     // the per-band breakdown names the one band that still differs
     assert.deepEqual(r.cand.bands.filter((b) => b.pct > 0).map((b) => b.y0), [0]);
-    assert.equal(r.cand.diff.length, H * W * 4);
+    assert.equal(r.cand.draw().length, H * W * 4);
   });
 
   check(`${label}: an inserted band inside a blank separator is found too (the step lands in the separator)`, () => {
@@ -218,7 +218,7 @@ function suite(label, countDiff) {
 
   check(`${label}: deterministic — the same inputs give the same result`, () => {
     const B = insertAt([...A.slice(0, 700), ...other(55), ...A.slice(740)], 300, blanks(10));
-    const strip = (r) => JSON.stringify({ ...r.cand, diff: r.cand.diff.toString('base64').length, pct: r.pct, used: r.used });
+    const strip = (r) => JSON.stringify({ ...r.cand, diff: r.cand.draw().toString('base64').length, pct: r.pct, used: r.used });
     assert.equal(strip(compare(A, B, countDiff)), strip(compare(A, B, countDiff)));
   });
 }
@@ -373,7 +373,7 @@ check('flag errors: a bad --verdict / --align-max is exit 1 before any read', ()
 });
 
 if (PNG && pixelmatch) {
-  suite('aligned (pixelmatch)', (a, b, out, w, h) => pixelmatch(a, b, out, w, h, { threshold: 0.1 }));
+  suite('aligned (pixelmatch)', stretchDiff(pixelmatch, { threshold: 0.1 }));
 
   const dir = mkdtempSync(join(tmpdir(), 'pc-align-'));
   const write = (name, rows) => { const p = join(dir, name); writeFileSync(p, PNG.sync.write({ width: W, height: rows.length, data: buf(rows) })); return p; };

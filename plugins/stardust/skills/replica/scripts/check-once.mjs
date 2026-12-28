@@ -36,6 +36,7 @@ export const MORE_LOOKS = 3; // further looks at a live page whose height differ
 export const FITTED_MAX = 20; // px: a width range this narrow around a gate width is a rule for the check, not for visitors
 export const TINT = 2; // colour distance (CIE76) above which a flat area counts as different; pixelmatch alone passes a footer 12 % too bright
 const FREEZE_BEAT_MS = 900000; // a freeze that finished no capture for this long is not running
+const AHEAD = 4; // pictures taken that may wait for their comparison, besides those being taken
 const LIVE_LOADS = 2; // loads of the source site at once, whatever is running: it is visited slowly
 export const ALONG_MAX = 30; // pages never judged that one check with --only takes along before a third round
 export const ROUNDS = 3; // failed rounds of a page at one width before it is set aside
@@ -372,9 +373,9 @@ export function formatSummary(s) {
 
 // ---- running ---------------------------------------------------------------------------------------------
 const children = new Set();
-const run = (cmd, args, { quiet = true } = {}) => new Promise((res) => {
+const run = (cmd, args, { quiet = true, heard = null } = {}) => new Promise((res) => {
   const c = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; let err = ''; children.add(c); c.on('exit', () => children.delete(c));
-  c.stdout.on('data', (d) => { out += d; if (!quiet) process.stdout.write(d); }); c.stderr.on('data', (d) => { err += d; });
+  c.stdout.on('data', (d) => { out += d; if (heard) heard(out); if (!quiet) process.stdout.write(d); }); c.stderr.on('data', (d) => { err += d; });
   c.on('error', (e) => res({ code: 1, out, err: String(e.message) })); c.on('close', (code) => res({ code: code ?? 1, out, err }));
 });
 async function pool(items, n, fn) { const q = [...items]; await Promise.all(Array.from({ length: Math.max(1, Math.min(n, q.length)) }, async () => { while (q.length) await fn(q.shift()); })); }
@@ -967,12 +968,14 @@ async function check(o) {
   const held = new Set(looksOf(out) ? looksDue(o).map((d) => d.slug) : []); const others = waitForLooks(out); const lookLane = lanes(Math.min(LIVE_LOADS, o.browsers)); const looked = [];
 
   // 4. page by page. A picture: gate-all's pixel and height criteria, one page at one width, one browser
-  const failures = []; let reads = 0; let kept = 0;
-  const pictures = async (w, slugs) => {
-    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--still', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--spots', ...(wants(w) ? ['--ref-actions'] : []), '--max-browsers', '1', '--state', o.state, ...o.pass];
+  const shots = lanes(o.browsers + AHEAD); const failures = []; let reads = 0; let kept = 0;
+  // `captured()` is called when the picture is on disk: what follows is the comparison, which needs no browser
+  const pictures = async (w, slugs, captured = () => {}) => {
+    const args = [join(HERE, 'gate-all.mjs'), '--width', String(w), '--no-probes', '--skip-existing', '--still', '--threshold', String(o.threshold), '--height-tol', String(HEIGHT_TOL), '--ref-captures', '1', '--tint', String(TINT), '--spots', '--compare-queue', ...(wants(w) ? ['--ref-actions'] : []), '--max-browsers', '1', '--state', o.state, ...o.pass];
     if (o.stage === 'prototype') args.push('--stage', 'prototype', ...(o.protoBase ? ['--proto-base', o.protoBase] : [])); else args.push('--coverage', o.coverage);
     if (o.edsHost) args.push('--eds-host', o.edsHost);
-    const r = await run('node', [...args, '--only', slugs.join(',')]);
+    const r = await run('node', [...args, '--only', slugs.join(',')], { heard: (t) => { if (/^captured /m.test(t)) captured(); } });
+    for (const m of r.out.matchAll(/^compared (\S+) waited ([\d.]+) took ([\d.]+)$/gm)) log(o, 'compare', { slug: m[1], width: w, waited: Number(m[2]), took: Number(m[3]) });
     const t = readJson((r.out.match(/^run → (.+)$/m) || [])[1] || '');
     const over = r.out.match(/round cap .*reached or passed on [^—]*/); if (over) console.log(`${w}: ${over[0].trim()}`);
     if (t && [0, 2].includes(r.code)) return new Map(t.rows.map((x) => [x.slug, x]));
@@ -1064,14 +1067,14 @@ async function check(o) {
         const x = { ...readJson(pageFile(slug)), why: lateReason(old, files) }; writeJson(pageFile(slug), x); const row = pageRow(x); pages.push(row); console.log(`[${pages.length}/${chosen.size}] ${slug}: ${x.why}`); return;
       }
     }
-    const shoot = (ws) => Promise.all(ws.map((w) => lane(async () => {
+    const shoot = (ws) => Promise.all(ws.map((w) => shots(async () => { let row; await lane(async () => {
       // a page without a recorded pass is photographed again: gate-all --skip-existing would reuse its last picture, taken
       // before the fix (a passed page keeps only its record, which is its reuse key)
       const d = join(tableDir(o, w), slug);
       if (!(readJson(join(d, 'pixel.json')) || {}).capturesDropped) for (const f of ['eds.png', 'eds.json', 'eds.capture.json', 'diff.png']) rmSync(join(d, f), { force: true });
-      const what = { step: 'picture', slug, width: w }; await browse(o, what, async () => { const cap = join(d, 'eds.capture.json'); const from = Date.now(); rowsOf.get(slug)[w] = (await pictures(w, [slug])).get(slug);
+      const what = { step: 'picture', slug, width: w }; await browse(o, what, async () => { const cap = join(d, 'eds.capture.json'); const from = Date.now(); await new Promise((free) => { row = pictures(w, [slug], free).finally(free); });
         if (existsSync(cap) && statSync(cap).mtimeMs >= from - 1000) { const c = readJson(cap) || {}; what.steps = c.seconds; if (typeof c.still === 'string') what.restless = c.still; } else what.reused = true; }); // a recorded pass that still holds takes no picture
-    })));
+    }); rowsOf.get(slug)[w] = (await row).get(slug); })));
     await shoot(todo); const wait = await judge(slug, { prev, got }); if (!wait.length) return;
     // 5. the second look, where the page still fails. What the live page changed is measured again, the rest stands
     await waitForLooks(out); const release = holdLooks(out); const moved = [];

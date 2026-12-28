@@ -139,6 +139,7 @@
 import { readFileSync, writeFileSync, mkdirSync, realpathSync, rmSync } from 'fs';
 import { dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { readPng, writePng } from './png-fast.mjs';
 import { runCapped, DEADLINE_EXIT } from './run-capped.mjs';
 
 const HELP = `pixel-compare — pixelmatch two stitched full-page PNGs with per-band breakdown
@@ -175,6 +176,7 @@ Usage: node pixel-compare.mjs <a.png> <b.png> [options]
                       "offsets: <n> step(s), <px>px total — …" (the fix list), not a percentage; alignment
                       not used → the unaligned rule. JSON: offsets { bound, totalShift, pass }, reason
   --json-out <file>   also write the --json summary to <file> (text stays on stdout)
+  --no-pass-picture   write no diff picture where nothing fails: under the bar, no spots, height within 1 %
   --timeout <s>       hard deadline, exit 124 when hit (default 120; 0 disables)
   --help              this text
 
@@ -184,7 +186,7 @@ function parseArgs(argv) {
   const rest = argv.slice(2);
   if (rest.includes('--help') || rest.includes('-h')) { console.log(HELP); process.exit(0); }
   const pos = [];
-  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0, spots: false };
+  const opts = { out: 'diff.png', threshold: 10, band: 500, pmThreshold: 0.1, json: false, masks: [], timeout: 120, worker: false, textBoxes: null, align: false, alignMax: 400, verdict: 'unaligned', offsetMax: null, jsonOut: null, tint: 0, spots: false, passPicture: true };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
     if (a === '--out') { opts.out = rest[i += 1]; }
@@ -193,6 +195,7 @@ function parseArgs(argv) {
     else if (a === '--pm-threshold') { opts.pmThreshold = Number(rest[i += 1]); }
     else if (a === '--tint') { opts.tint = Number(rest[i += 1]); if (!(opts.tint > 0)) { console.error(`bad --tint "${rest[i]}" — expected a colour distance above 0\n\n${HELP}`); process.exit(1); } }
     else if (a === '--spots') { opts.spots = true; }
+    else if (a === '--no-pass-picture') { opts.passPicture = false; }
     else if (a === '--json') { opts.json = true; }
     else if (a === '--timeout') { opts.timeout = Number(rest[i += 1]); }
     else if (a === '--worker') { opts.worker = true; }
@@ -281,12 +284,25 @@ export function rowSignatures(data, w, h) {
   return { sig, S, flat, rows: h };
 }
 
+// Rows with the same signature get the same number, over both sides.
+function rowIds(sides) {
+  const ids = new Map(); const { S } = sides[0];
+  return sides.map(({ sig, rows }) => { const buf = Buffer.from(sig.buffer, sig.byteOffset, sig.length); return Int32Array.from({ length: rows }, (_, y) => { const k = buf.latin1Slice(y * S, (y + 1) * S); let n = ids.get(k); if (n === undefined) { n = ids.size; ids.set(k, n); } return n; }); });
+}
+// What the alignment costs at most: the same alignment within a narrow band. Costs only grow along a path, so in the
+// whole band a cell above this bound is on no best path and need not be looked at: the answer, ties included, is the same.
+const NARROW = 24;
+export function alignRows(sa, sb, { max = 400 } = {}) {
+  const ids = rowIds([sa, sb]); const narrow = Math.abs(sa.rows - sb.rows) + NARROW;
+  const bound = narrow < Math.min(max, Math.max(sa.rows, sb.rows)) ? alignBand(sa, sb, { max: narrow, ids }).cost : Infinity;
+  return alignBand(sa, sb, { max, ids, bound });
+}
 // Banded global alignment of A's rows to B's rows, affine gaps. Cell (i, d): i rows of A and i + d rows of B consumed,
 // |d| ≤ max. States: 0 = last pair matched, 1 = last A row unmatched (deleted in B), 2 = last B row unmatched
 // (inserted in B). Returns, per A row, the offset of the B row it is matched to, or NONE.
-export function alignRows(sa, sb, { max = 400 } = {}) {
+export function alignBand(sa, sb, { max = 400, ids = rowIds([sa, sb]), bound = Infinity } = {}) {
   const A = sa.sig; const B = sb.sig; const { S } = sa; const fA = sa.flat; const fB = sb.flat;
-  const HA = sa.rows; const HB = sb.rows;
+  const HA = sa.rows; const HB = sb.rows; const [iA, iB] = ids;
   const M = Math.max(1, Math.min(max, Math.max(HA, HB)));
   const n = Math.min(HA, HB + M); // A rows past HB + M can match nothing: they stay unmatched
   const D = 2 * M + 1; const INF = 0x3fffffff; const { tol } = ALIGN;
@@ -299,11 +315,17 @@ export function alignRows(sa, sb, { max = 400 } = {}) {
     const fromM = cM[di - 1] + (fB[di - M - 1] ? OPENF : OPEN); const fromY = cY[di - 1];
     if (fromM <= fromY) { cY[di] = fromM + EXT; } else { cY[di] = fromY + EXT; tb[di] = 2 << 4; }
   }
+  // the cells of the row before that are within the bound: from first to last. Rows still to be inserted or deleted cost EXT each
+  const target = n === HA ? HB - HA + M : null; const within = (di) => { const v = Math.min(cM[di], cX[di], cY[di]); return v < INF && v + (target === null ? 0 : EXT * Math.abs(target - di)) <= bound; };
+  const ends = (from, to) => { let a = from; let b = to; while (a <= b && !within(a)) a += 1; while (b >= a && !within(b)) b -= 1; return [a, b]; };
+  let was = new Int32Array(D + 1); let now = new Int32Array(D + 1); // what row pairs cost: a row that repeats the one above it, on either side, costs the same again
+  let [first, last] = bound === Infinity ? [0, D - 1] : ends(M, D - 1);
   for (let i = 1; i <= n; i += 1) {
     let t = pM; pM = cM; cM = t; t = pX; pX = cX; cX = t; t = pY; pY = cY; cY = t;
     cM.fill(INF); cX.fill(INF); cY.fill(INF);
-    const lo = Math.max(0, M - i); const hi = Math.min(D - 1, HB - i + M);
+    const lo = Math.max(0, M - i, first - 1); const top = Math.min(D - 1, HB - i + M); let hi = Math.min(top, last);
     const ao = (i - 1) * S; const oA = fA[i - 1] ? OPENF : OPEN; const row = i * D;
+    const id = iA[i - 1]; const again = i > 1 && id === iA[i - 2]; const swap = was; was = now; now = swap; now.fill(-1);
     for (let di = lo; di <= hi; di += 1) {
       const j = i + di - M; let bits = 0;
       if (j >= 1) {
@@ -311,12 +333,15 @@ export function alignRows(sa, sb, { max = 400 } = {}) {
         if (pX[di] < best) { best = pX[di]; st = 1; }
         if (pY[di] < best) { best = pY[di]; st = 2; }
         if (best < INF) {
-          let c = 0; const bo = (j - 1) * S;
-          for (let k = 0; k < S; k += 1) {
-            let v = A[ao + k] - B[bo + k]; if (v < 0) v = -v;
-            if (v > tol) { c += v - tol; if (c >= CAP) { c = CAP; break; } }
+          let c = id === iB[j - 1] ? 0 : again ? was[di + 1] : -1; const bo = (j - 1) * S;
+          if (c < 0 && j > 1 && di > lo && iB[j - 1] === iB[j - 2]) c = now[di - 1];
+          if (c < 0) {
+            c = 0; for (let k = 0; k < S; k += 1) {
+              let v = A[ao + k] - B[bo + k]; if (v < 0) v = -v;
+              if (v > tol) { c += v - tol; if (c >= CAP) { c = CAP; break; } }
+            }
           }
-          cM[di] = best + c; bits = st;
+          now[di] = c; cM[di] = best + c; bits = st;
         }
       }
       if (di + 1 < D) {
@@ -333,7 +358,9 @@ export function alignRows(sa, sb, { max = 400 } = {}) {
         if (best < INF) { cY[di] = best + EXT; bits |= st << 4; }
       }
       tb[row + di] = bits;
+      if (di === hi && hi < top && bound !== Infinity && within(di)) hi += 1; // inserted rows may go on to the right
     }
+    if (bound !== Infinity) [first, last] = ends(lo, hi);
   }
   // end: all n rows of A consumed; B rows left over are one more gap
   let endCost = INF; let di = M; let st = 0;
@@ -488,22 +515,60 @@ const toLab = (r, g, b) => {
  * too, painted red in `out`. Returns how many it added. Two captures of one page: 0 in 80 of 80. Pure but for `out`.
  */
 export function tinted(A, B, out, w, h, dE, size = 16) {
-  let added = 0;
-  const flat = (D, x0, y0) => {
-    const sum = [0, 0, 0]; const sq = [0, 0, 0];
-    for (let y = y0; y < y0 + size; y += 1) for (let x = x0; x < x0 + size; x += 1) { const i = (y * w + x) * 4; for (let c = 0; c < 3; c += 1) { const v = D[i + c]; sum[c] += v; sq[c] += v * v; } }
-    const n = size * size; const mean = sum.map((s) => s / n);
-    return mean.every((m, c) => sq[c] / n - m * m < 9) ? mean : null;
+  let added = 0; const n = size * size; const mean = [new Float64Array(3), new Float64Array(3)];
+  const flat = (D, x0, y0, m) => {
+    let r = 0; let g = 0; let b = 0; let rr = 0; let gg = 0; let bb = 0;
+    for (let y = y0; y < y0 + size; y += 1) for (let i = (y * w + x0) * 4, e = i + size * 4; i < e; i += 4) { const u = D[i]; const v = D[i + 1]; const t = D[i + 2]; r += u; g += v; b += t; rr += u * u; gg += v * v; bb += t * t; }
+    m[0] = r / n; m[1] = g / n; m[2] = b / n; return rr / n - m[0] * m[0] < 9 && gg / n - m[1] * m[1] < 9 && bb / n - m[2] * m[2] < 9;
   };
+  const px = (D) => new Uint32Array(D.buffer, D.byteOffset, w * h); const a32 = px(A); const b32 = px(B);
+  const same = (x0, y0) => { for (let y = y0; y < y0 + size; y += 1) for (let i = y * w + x0, e = i + size; i < e; i += 1) if (a32[i] !== b32[i]) return false; return true; };
   for (let y = 0; y + size <= h; y += size) for (let x = 0; x + size <= w; x += size) {
-    const a = flat(A, x, y); const b = a && flat(B, x, y);
-    if (!b || (a[0] === b[0] && a[1] === b[1] && a[2] === b[2])) continue;
+    if (same(x, y) || !flat(A, x, y, mean[0]) || !flat(B, x, y, mean[1])) continue; const [a, b] = mean;
+    if (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]) continue;
     const p = toLab(...a); const q = toLab(...b);
     if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) <= dE) continue;
     for (let yy = y; yy < y + size; yy += 1) for (let xx = x; xx < x + size; xx += 1) { const i = (yy * w + xx) * 4; if (!(out[i] === 255 && out[i + 1] < 100)) { out[i] = 255; out[i + 1] = 0; out[i + 2] = 0; out[i + 3] = 255; added += 1; } }
   }
   return added;
 }
+
+/** Which rows are the same on both sides, byte by byte: → Uint8Array, 1 = the same. */
+export function sameRows(A, B, w, rows) {
+  const stride = w * 4; const a = Buffer.from(A.buffer, A.byteOffset, A.length); const b = Buffer.from(B.buffer, B.byteOffset, B.length); const out = new Uint8Array(rows);
+  for (let y = 0; y < rows; y += 1) if (a.compare(b, y * stride, (y + 1) * stride, y * stride, (y + 1) * stride) === 0) out[y] = 1;
+  return out;
+}
+const SQUARE = 16; const BLOCK = 128 * SQUARE; // judged at once at most, so that no second picture is needed for it
+/**
+ * countDiff for alignedCompare and the overlap: pixelmatch and `tinted`, only where the sides differ and a block at a time. Every block begins on
+ * `tinted`'s squares and is judged with the square before and after it (pixelmatch's anti-aliasing test reads two rows further), so the count
+ * is the one of the whole picture. `reds` = Int32Array: what each row counts. `out`: the picture; rows that are the same stay empty
+ * (alpha 0) until finishPicture. `opaque` = no transparent pixel: pixelmatch blends those by their place in the picture, so with one the whole is judged at once.
+ */
+export function stretchDiff(pixelmatch, { threshold, tint = 0, opaque = true }) {
+  let scratch = new Uint8Array(0);
+  return (x, y, out, w, rows, reds = null) => {
+    const stride = w * 4; const same = opaque ? sameRows(x, y, w, rows) : null; let n = 0;
+    const alike = (from) => { if (!same) return false; for (let k = from; k < Math.min(rows, from + SQUARE); k += 1) if (!same[k]) return false; return true; };
+    for (let from = 0; from < rows;) {
+      if (alike(from)) { from += SQUARE; continue; }
+      let to = same ? from + SQUARE : rows; while (to < rows && to - from < BLOCK && !alike(to)) to += SQUARE; to = Math.min(rows, to);
+      const y0 = Math.max(0, from - SQUARE); const y1 = Math.min(rows, to + SQUARE); const size = (y1 - y0) * stride; if (scratch.length < size) scratch = new Uint8Array(size); const o = scratch.subarray(0, size).fill(0);
+      const a = x.subarray(y0 * stride, y1 * stride); const b = y.subarray(y0 * stride, y1 * stride); pixelmatch(a, b, o, w, y1 - y0, { threshold, diffMask: !out }); if (tint) tinted(a, b, o, w, y1 - y0, tint, SQUARE);
+      for (let k = from; k < to; k += 1) { let c = 0; for (let i = (k - y0) * stride, e = i + stride; i < e; i += 4) if (isRed(o, i)) c += 1; n += c; if (reds) reds[k] = c; }
+      if (out) out.set(o.subarray((from - y0) * stride, (to - y0) * stride), from * stride); from = to;
+    }
+    return n;
+  };
+}
+/** The rows of a diff picture that nothing was drawn in: `base` in pale grey, as pixelmatch draws what is alike. */
+export function finishPicture(out, base, w, rows) {
+  const stride = w * 4;
+  for (let y = 0; y < rows; y += 1) { const o = y * stride; if (out[o + stride - 1]) continue; for (let i = o; i < o + stride; i += 4) if (!out[i + 3]) { const v = 255 + ((base[i] * 0.29889531 + base[i + 1] * 0.58662247 + base[i + 2] * 0.11448223 - 255) * 0.1 * base[i + 3]) / 255; out[i] = v; out[i + 1] = v; out[i + 2] = v; out[i + 3] = 255; } }
+  return out;
+}
+const opaqueOf = (data) => { const px = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2); for (let i = 0; i < px.length; i += 1) if (px[i] < 0xff000000) return false; return true; }; // little endian: alpha is the high byte
 
 /**
  * --spots: places where one side shows something and the other is empty, on aligned pictures of the same size. In squares of
@@ -514,17 +579,19 @@ export function tinted(A, B, out, w, h, dE, size = 16) {
  */
 export const SPOT_MIN = 5;
 export function spots(A, B, w, h, { skip = null, size = 8, ink = 60, flat = 12, min = SPOT_MIN } = {}) {
-  const W = Math.floor(w / size); const H = Math.floor(h / size);
+  const W = Math.floor(w / size); const H = Math.floor(h / size); const same = sameRows(A, B, w, h);
+  // where both sides are the same nothing is missing: only squares with a row that differs are looked at, and those around them
+  const differs = Uint8Array.from({ length: H }, (_, r) => { for (let y = r * size; y < (r + 1) * size; y += 1) if (!same[y] && !(skip && skip[y])) return 1; return 0; }); const near = (r) => differs[r] || differs[r - 1] || differs[r + 1];
   const range = (D) => {
     const lo = new Uint8Array(W * H).fill(255); const hi = new Uint8Array(W * H);
-    for (let y = 0; y < H * size; y += 1) { if (skip && skip[y]) continue; for (let x = 0; x < W * size; x += 1) { const i = (y * w + x) * 4; const v = (D[i] * 299 + D[i + 1] * 587 + D[i + 2] * 114) / 1000; const c = Math.floor(y / size) * W + Math.floor(x / size); if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; } }
+    for (let y = 0; y < H * size; y += 1) { if ((skip && skip[y]) || !near(Math.floor(y / size))) continue; for (let x = 0; x < W * size; x += 1) { const i = (y * w + x) * 4; const v = (D[i] * 299 + D[i + 1] * 587 + D[i + 2] * 114) / 1000; const c = Math.floor(y / size) * W + Math.floor(x / size); if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; } }
     return { lo, hi };
   };
   const ra = range(A); const rb = range(B); const out = [];
   const around = ({ lo, hi }, cx, cy) => { let l = 255; let t = 0; for (let y = Math.max(0, cy - 1); y <= Math.min(H - 1, cy + 1); y += 1) for (let x = Math.max(0, cx - 1); x <= Math.min(W - 1, cx + 1); x += 1) { l = Math.min(l, lo[y * W + x]); t = Math.max(t, hi[y * W + x]); } return t - l; };
   for (const [kind, p, q] of [['missing', ra, rb], ['extra', rb, ra]]) {
     const hit = new Uint8Array(W * H);
-    for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1) if (p.hi[y * W + x] - p.lo[y * W + x] >= ink && around(q, x, y) < flat) hit[y * W + x] = 1;
+    for (let y = 0; y < H; y += 1) if (differs[y]) for (let x = 0; x < W; x += 1) if (p.hi[y * W + x] - p.lo[y * W + x] >= ink && around(q, x, y) < flat) hit[y * W + x] = 1;
     for (let c = 0; c < hit.length; c += 1) {
       if (hit[c] !== 1) continue;
       const todo = [c]; hit[c] = 2; let n = 0; let [x0, x1, y0, y1] = [W, 0, H, 0];
@@ -550,23 +617,20 @@ export function alignedCompare(A, B, w, HA, HB, { alignMax = 400, band = 500, ma
   const mapB = offsetMap(chooseOffsets(settleBreakpoints(offsetBreakpoints(dOf), sa, sb), HA, HB, w, evalRows), HA, HB);
   const shape = stepsOf(mapB, HA, HB);
   // B in A's coordinates; an unmatched A row is compared with itself and counted whole below
-  const moved = Buffer.allocUnsafe(HA * stride);
-  for (let i = 0; i < HA;) {
+  const still = HA <= HB && mapB.every((j, i) => j === i); const moved = still ? B.subarray(0, HA * stride) : Buffer.allocUnsafe(HA * stride);
+  for (let i = 0; i < HA && !still;) {
     let e = i + 1; const j = mapB[i];
     while (e < HA && (j < 0 ? mapB[e] < 0 : mapB[e] === j + (e - i))) e += 1;
     (j < 0 ? A : B).copy(moved, i * stride, (j < 0 ? i : j) * stride, (j < 0 ? e : j + (e - i)) * stride);
     i = e;
   }
-  const diff = Buffer.alloc(HA * stride);
-  if (HA > 0) countDiff(A, moved, diff, w, HA);
+  const reds = new Int32Array(HA); const all = HA > 0 ? countDiff(A, moved, null, w, HA, reds) : 0; if (reds.reduce((n, c) => n + c, 0) !== all) throw new Error('the rows do not add up to the count');
+  const skip = Uint8Array.from({ length: HA }, (_, i) => ((maskA && maskA[i]) || (mapB[i] >= 0 && maskB && maskB[mapB[i]]) ? 1 : 0));
   const rowDiff = new Int32Array(HA); const rowDen = new Uint8Array(HA);
   let differing = 0; let rows = 0;
   for (let i = 0; i < HA; i += 1) {
-    const j = mapB[i]; const o = i * stride;
-    if ((maskA && maskA[i]) || (j >= 0 && maskB && maskB[j])) { diff.fill(128, o, o + stride); for (let x = 3; x < stride; x += 4) diff[o + x] = 255; continue; }
-    let c = 0;
-    if (j < 0) { c = w; for (let x = 0; x < stride; x += 4) { diff[o + x] = 255; diff[o + x + 1] = 0; diff[o + x + 2] = 0; diff[o + x + 3] = 255; } }
-    else for (let x = 0; x < stride; x += 4) if (isRed(diff, o + x)) c += 1;
+    if (skip[i]) continue;
+    const c = mapB[i] < 0 ? w : reds[i];
     rowDiff[i] = c; rowDen[i] = 1; differing += c; rows += 1;
   }
   const insAt = new Int32Array(HA + 1); // counted inserted rows per A row they precede
@@ -574,9 +638,17 @@ export function alignedCompare(A, B, w, HA, HB, { alignMax = 400, band = 500, ma
     let c = 0;
     for (let j = ins.j0; j < ins.j0 + ins.count; j += 1) if (!(maskB && maskB[j])) c += 1;
     insAt[ins.y] += c; differing += c * w; rows += c;
-    // marker: a blue flag on the left edge where B has rows A lacks (drawn after the count)
-    for (let y = ins.y; y < Math.min(HA, ins.y + Math.max(2, Math.min(c, 24))); y += 1) for (let x = 0; x < Math.min(w, 12); x += 1) { const p = y * stride + x * 4; diff[p] = 0; diff[p + 1] = 90; diff[p + 2] = 255; diff[p + 3] = 255; }
   }
+  // the picture, drawn when asked for: grey = masked, red = only A has the row, a blue flag on the left edge where B has rows A lacks
+  const draw = () => {
+    const diff = Buffer.alloc(HA * stride); if (HA > 0) countDiff(A, moved, diff, w, HA);
+    for (let i = 0; i < HA; i += 1) { const o = i * stride; if (skip[i]) diff.fill(128, o, o + stride); if (skip[i]) for (let x = 3; x < stride; x += 4) diff[o + x] = 255; else if (mapB[i] < 0) for (let x = 0; x < stride; x += 4) { diff[o + x] = 255; diff[o + x + 1] = 0; diff[o + x + 2] = 0; diff[o + x + 3] = 255; } }
+    for (const ins of shape.inserts) {
+      let c = 0; for (let j = ins.j0; j < ins.j0 + ins.count; j += 1) if (!(maskB && maskB[j])) c += 1;
+      for (let y = ins.y; y < Math.min(HA, ins.y + Math.max(2, Math.min(c, 24))); y += 1) for (let x = 0; x < Math.min(w, 12); x += 1) { const p = y * stride + x * 4; diff[p] = 0; diff[p + 1] = 90; diff[p + 2] = 255; diff[p + 3] = 255; }
+    }
+    return diff;
+  };
   const bands = [];
   for (let y0 = 0; y0 < HA; y0 += band) {
     const y1 = Math.min(HA, y0 + band); let num = 0; let den = 0;
@@ -585,7 +657,7 @@ export function alignedCompare(A, B, w, HA, HB, { alignMax = 400, band = 500, ma
     bands.push({ y0, y1, pct: den ? (100 * num) / den : 0 });
   }
   const { steps, insertedRows, deletedRows, maxOffset, totalShift } = shape;
-  return { differing, rows, pct: rows ? (100 * differing) / (rows * w) : 0, steps, insertedRows, deletedRows, maxOffset, totalShift, bands, diff, moved, skip: Uint8Array.from({ length: HA }, (_, i) => ((maskA && maskA[i]) || (mapB[i] >= 0 && maskB && maskB[mapB[i]]) ? 1 : 0)) };
+  return { differing, rows, pct: rows ? (100 * differing) / (rows * w) : 0, steps, insertedRows, deletedRows, maxOffset, totalShift, bands, draw, moved, skip };
 }
 
 // Header step 6: the reason a candidate map is not used, or null.
@@ -683,20 +755,18 @@ async function main() {
   if (!opts.worker && opts.timeout > 0) { await supervise(opts.timeout); return; }
   const { PNG } = await import('pngjs');
   const { default: pixelmatch } = await import('pixelmatch');
-  const a = PNG.sync.read(readFileSync(aPath));
-  const b = PNG.sync.read(readFileSync(bPath));
+  const read = (f) => { const file = readFileSync(f); return readPng(file) || PNG.sync.read(file); };
+  const a = read(aPath);
+  const b = read(bPath);
   const w = Math.min(a.width, b.width);
   const h = Math.min(a.height, b.height);
   const heightDelta = a.height - b.height;
   const stem = opts.out.replace(/\.png$/i, '');
   mkdirSync(dirname(opts.out), { recursive: true });
 
-  const countDiff = (x, y, out, ww, hh) => {
-    const o = out || (opts.tint ? new Uint8Array(ww * hh * 4) : null); const n = pixelmatch(x, y, o, ww, hh, { threshold: opts.pmThreshold });
-    return opts.tint ? n + tinted(x, y, o, ww, hh, opts.tint) : n;
-  };
   // Full-height, width-cropped sides; the overlap compare reads their first h rows.
   const fa = cropWidth(a, w); const fb = cropWidth(b, w);
+  const countDiff = stretchDiff(pixelmatch, { threshold: opts.pmThreshold, tint: opts.tint, opaque: opaqueOf(fa.data) && opaqueOf(fb.data) });
   // --align runs first: it needs each side masked at its OWN rows, and the union painted below is a superset.
   let cand = null;
   if (opts.align) {
@@ -715,7 +785,7 @@ async function main() {
   // denominator. When yA ≠ yB the UNION of both row ranges is masked on both
   // sides — masking each side at its own offset would compare grey against real
   // content on the other side and manufacture a false diff.
-  const masked = new Uint8Array(h);
+  const masked = new Uint8Array(h); const under = []; // rows painted for the overlap only: the aligned picture is drawn without
   for (const mk of opts.masks) {
     for (const y0 of [mk.yA, mk.yB]) for (let y = Math.max(0, y0); y < Math.min(h, y0 + mk.h); y += 1) masked[y] = 1;
   }
@@ -723,11 +793,10 @@ async function main() {
   for (let y = 0; y < h; y += 1) {
     if (!masked[y]) continue;
     maskedRows += 1;
-    for (const img of [ca, cb]) img.data.fill(128, y * w * 4, (y + 1) * w * 4);
+    for (const img of [ca, cb]) { if (cand) under.push([img.data, y * w * 4, Buffer.from(img.data.subarray(y * w * 4, (y + 1) * w * 4))]); img.data.fill(128, y * w * 4, (y + 1) * w * 4); }
   }
-  const diff = new PNG({ width: w, height: h });
-  const n = countDiff(ca.data, cb.data, diff.data, w, h);
-  writeFileSync(opts.out, PNG.sync.write(diff));
+  const reds = new Int32Array(h); const n = countDiff(ca.data, cb.data, null, w, h, reds);
+  const draw = () => { const diff = { width: w, height: h, data: Buffer.alloc(w * h * 4) }; countDiff(ca.data, cb.data, diff.data, w, h); return diff; };
   const denom = w * (h - maskedRows);
   const pct = denom > 0 ? (100 * n) / denom : 0;
 
@@ -737,12 +806,7 @@ async function main() {
   for (let y0 = 0; y0 < h; y0 += opts.band) {
     const hh = Math.min(opts.band, h - y0);
     let count = 0;
-    for (let y = y0; y < y0 + hh; y += 1) {
-      for (let x = 0; x < w; x += 1) {
-        const i = (y * w + x) * 4;
-        if (diff.data[i] === 255 && diff.data[i + 1] < 100) count += 1;
-      }
-    }
+    for (let y = y0; y < y0 + hh; y += 1) count += reds[y];
     bands.push({ y0, y1: y0 + hh, pct: (100 * count) / (w * hh) });
   }
 
@@ -756,7 +820,6 @@ async function main() {
       aligned = { used: false, pct: Number(pct.toFixed(2)), differingPixels: n, compared: { width: w, height: h, mode: 'overlap' }, steps: [], maxOffset: 0, totalShift: 0, insertedRows: 0, deletedRows: 0, bands: bands.map((x) => ({ y0: x.y0, y1: x.y1, pct: r1(x.pct), unaligned: r1(x.pct) })), diff: null, reason, candidate: { pct: Number(cand.pct.toFixed(2)), steps: cand.steps.length, totalShift: cand.totalShift } };
     } else {
       const alignedOut = alignedPathOf(stem);
-      writeFileSync(alignedOut, PNG.sync.write({ width: w, height: a.height, data: cand.diff }));
       aligned = { used: true, pct: Number(cand.pct.toFixed(2)), differingPixels: cand.differing, compared: { width: w, height: cand.rows, mode: 'aligned' }, steps: cand.steps, maxOffset: cand.maxOffset, totalShift: cand.totalShift, insertedRows: cand.insertedRows, deletedRows: cand.deletedRows, bands: cand.bands.map((x, i) => ({ y0: x.y0, y1: x.y1, pct: r1(x.pct), unaligned: bands[i] && bands[i].y1 === x.y1 ? r1(bands[i].pct) : null })), diff: alignedOut, reason: null };
     }
   }
@@ -766,9 +829,15 @@ async function main() {
   const crit = opts.offsetMax === null ? null : pixelVerdict({ pct: round2(pct), heightDelta, compared: { width: w, height: h }, aligned }, { threshold: opts.threshold, offsetMax: opts.offsetMax });
   const pass = crit ? crit.pass : (opts.verdict === 'aligned' ? aligned.pct : pct) <= opts.threshold;
   // Auxiliary number (never the verdict — header): --text-boxes text-only %.
-  const text = opts.textBoxes ? textBoxPct(diff, readTextBoxes(opts.textBoxes), w, h, masked) : null;
+  const text = opts.textBoxes ? textBoxPct(draw(), readTextBoxes(opts.textBoxes), w, h, masked) : null;
   const inked = !opts.spots ? null : aligned && aligned.used ? spots(fa.data, cand.moved, w, a.height, { skip: cand.skip }) : spots(ca.data, cb.data, w, h, { skip: masked });
   const summary = () => JSON.stringify({ a: aPath, b: bPath, compared: { width: w, height: h, mode: 'overlap' }, heightDelta, differingPixels: n, pct: Number(pct.toFixed(2)), threshold: opts.threshold, pass, diff: opts.out, masks: opts.masks, maskedRows, textPct: text ? Number(text.pct.toFixed(2)) : null, textBoxes: text ? text.boxes : null, textPixels: text ? text.pixels : null, bands: bands.map((x) => ({ ...x, pct: Number(x.pct.toFixed(1)) })), ...(inked ? { spots: inked.slice(0, 12), spotCount: inked.length } : {}), ...(aligned ? { verdict: opts.verdict, aligned } : {}), ...(crit ? { offsets: { bound: crit.bound, totalShift: crit.totalShift, pass: crit.offsetsPass }, reason: crit.reason } : {}) }, null, 2);
+  // the pictures, for whoever looks for the cause. --no-pass-picture: gate-all deletes those of a page that passes, so they are not drawn
+  if (opts.passPicture || !pass || (inked && inked.length) || Math.abs(heightDelta) > 0.01 * a.height) {
+    const save = async (file, height, data, base) => writeFileSync(file, await writePng(PNG, { width: w, height, data: finishPicture(data, base, w, height) }));
+    await save(opts.out, h, draw().data, ca.data);
+    if (aligned && aligned.used) { for (const [to, at, bytes] of under) bytes.copy(to, at); await save(aligned.diff, a.height, cand.draw(), fa.data); }
+  } else for (const f of [opts.out, alignedPathOf(stem)]) rmSync(f, { force: true });
   if (opts.jsonOut) writeFileSync(opts.jsonOut, `${summary()}\n`);
   if (opts.json) {
     console.log(summary());

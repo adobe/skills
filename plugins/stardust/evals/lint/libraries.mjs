@@ -23,6 +23,7 @@ export const LIBRARIES = {
   'replica/scripts/actions-compare.mjs': 'library: does our page do what the live page does? Compares two action records, imported by check-once; no CLI',
   'replica/scripts/actions-in-page.mjs': 'library: the browser side of the action check, imported by actions-use, check-once and stitch-shot; no CLI',
   'replica/scripts/actions-use.mjs': 'library: uses every action of an open page and records what it does, imported by check-once and stitch-shot; no CLI',
+  'replica/scripts/png-fast.mjs': 'library: full-page PNGs read and written fast, imported by pixel-compare and stitch-shot; no CLI',
   'replica/scripts/run-queue.mjs': 'library: one queue for every browser of a run + the machine log, imported by check-once; no CLI',
   'rollout/scripts/lib.mjs': 'library: shared IO + roll-up helpers for the rollout scripts; no CLI',
   'spec/scripts/lib.mjs': 'library: shared args, config, HTML tree reader and pool for the spec stages; no CLI',
