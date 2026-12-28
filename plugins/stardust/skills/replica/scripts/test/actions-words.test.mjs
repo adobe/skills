@@ -9,12 +9,11 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PNG } from 'pngjs';
-import pixelmatch from 'pixelmatch';
 import { newContext, openBrowser } from '../../../stardust/scripts/browser.mjs';
 import { compareActions, sayAction, withHeader } from '../actions-compare.mjs';
 import { recordActions } from '../actions-use.mjs';
 
+let PNG = null; let pixelmatch = null; try { await import('playwright'); ({ PNG } = await import('pngjs')); pixelmatch = (await import('pixelmatch')).default; } catch { console.log('skip  actions-words (playwright, pngjs or pixelmatch not importable from the scripts dir)'); process.exit(0); }
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message}`); } };
 const root = mkdtempSync(join(tmpdir(), 'words-')); const browser = await openBrowser({ mode: 'chrome' });
 /** Each link holds a second box as wide as itself, as for a sign at its end: that is where the measured box begins. `how`: where the 25 px beside the words are: padding = inside their box, margin = outside, far = 50 px.  */

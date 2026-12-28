@@ -10,10 +10,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, uti
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PNG } from 'pngjs';
 import { openBrowser } from '../../../stardust/scripts/browser.mjs';
 import { FILE, sheet, trimRows, worstRows, writeJpeg } from '../failing-rows.mjs';
 
+let PNG = null; try { await import('playwright'); await import('pixelmatch'); ({ PNG } = await import('pngjs')); } catch { console.log('skip  failing-rows (playwright, pngjs or pixelmatch not importable from the scripts dir)'); process.exit(0); }
 const COMPARE = fileURLToPath(new URL('../pixel-compare.mjs', import.meta.url)); const dir = mkdtempSync(join(tmpdir(), 'failing-rows-'));
 let failed = 0; const check = async (what, fn) => { try { await fn(); console.log(`✓ ${what}`); } catch (e) { failed += 1; console.log(`✗ ${what}\n  ${e.message}`); } };
 /** A page of `w` px, 1500 rows, coloured by `at(x, y)`. */
