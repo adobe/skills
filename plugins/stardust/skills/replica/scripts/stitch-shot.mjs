@@ -483,7 +483,7 @@ export function timersOutcome(state, min) {
 export const timersLine = (t) => `timers held: ${t.held} of ≥ ${t.hold} ms (${t.intervals} interval(s), ${t.chains} timeout chain link(s)${t.delays.length ? `; delays ${t.delays.join(', ')} ms` : ''})${t.chains ? ' — a timeout chain is held after its first tick: that region shows the state after one advance' : ''}`;
 
 // ── The animation / transition freeze ─────────────────────────────────────────────────────────
-export const FREEZE_CSS = '*,*::before,*::after{animation-play-state:paused!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important;}html{scroll-behavior:auto!important}';
+export const FREEZE_CSS = '*,*::before,*::after{animation-play-state:paused!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important;pointer-events:none!important;}html{scroll-behavior:auto!important}';
 // Runs IN THE PAGE: the freeze as a constructed stylesheet adopted by the document. No element is inserted, so a
 // Content-Security-Policy style-src without 'unsafe-inline' has nothing to reject (and reports no violation), and
 // the page's mutation observers see nothing. → the number of rules adopted (0 = not applied).
@@ -1120,6 +1120,9 @@ async function main() {
     // A constructed stylesheet (applyFreeze): a strict style-src CSP rejects an injected <style>. Never throws.
     const freeze = await applyFreeze(page);
     for (const line of freezeLines(freeze)) console.error(line);
+    // The mouse is parked in the window's corner, and another part of the page lies under it in every piece: it answers no mouse now (moved outside, it
+    // would open the pop-ups that wait for a visitor who leaves). One step, so that the page takes back what it shows under it.
+    if (!opts.noDismiss) await page.mouse.move(0, opts.vh - 2).catch(() => {});
     // The CSS freeze above stabilizes CSS animations only (an energy-company replica run,
     // 2026-08-26 — field-validated instrument fix). It does NOT stop
     // (a) <video> playback — autoplaying teaser videos capture an arbitrary
